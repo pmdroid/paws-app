@@ -18,7 +18,6 @@ export const JOB_KIND = {
   workLiveness: "work.liveness",
   runnerSetupCheck: "runner_setup.check",
   schedulerTick: "scheduler.tick",
-  runnerTurn: "runner.turn",
   // Invariant: The job is stored under the name of the first provider that had snapshots.
   vmSnapshots: "issue-vm.boat-snapshot",
 } as const;

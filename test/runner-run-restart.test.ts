@@ -550,16 +550,7 @@ test("a result committed before the deadline completes a turn reattached after i
     await f.finish(f.placed[0]!);
     await f.restart();
     await recoverOnStartup(f.db);
-    const wait = (await listJobs(f.db)).find(
-      (job) => job.queue === "runner.turn" && job.status === "pending",
-    )!;
-    const past = Date.now() - 1_000;
-    await seed(f.db, (q) =>
-      q.orm
-        .update(q.t.job)
-        .set({ payload: { ...(wait.payload as object), deadline: past } })
-        .where(eq(q.t.job.id, wait.id)),
-    );
+    await seed(f.db, (q) => q.orm.update(q.t.execution).set({ limitMs: 1 }));
     const resumed = f.services.backend.forItem(f.item.id)(f.options(new AbortController().signal));
     expect(await resumed).toMatchObject({ stopReason: "end_turn" });
     expect(f.placed).toHaveLength(1);

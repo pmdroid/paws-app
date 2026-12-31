@@ -479,8 +479,9 @@ test("a runner silent past the grace while Paws is up is still fenced", async ()
       { type: "resume", freshSession: true, checkpoint: null },
     ]);
     expect(await f.leaseUntil()).toBe(before);
-    expect((await f.work.heartbeat(f.runnerId)).fenced).toEqual([
-      { runId: f.run.id, generation: 1 },
+    expect((await f.work.heartbeat(f.runnerId)).leases).toEqual([]);
+    expect((await f.work.commands(f.runnerId)).map(({ payload }) => payload)).toEqual([
+      expect.objectContaining({ type: "cancel", runId: f.run.id, generation: 1 }),
     ]);
   } finally {
     await f.close();

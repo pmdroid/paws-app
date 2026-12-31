@@ -31,7 +31,6 @@ import {
   recordRunHangSteps,
   attachableRunnerWorkCommandSteps,
   reopenPublishedRunnerWorkSteps,
-  runnerTurnWaitSteps,
   runnerLastSeenSteps,
   repositoryNameSteps,
   runnerNameSteps,
@@ -55,6 +54,7 @@ import {
   lockOpenTurnSteps,
   runnerCancelSentSteps,
   turnAtLimitSteps,
+  turnLimitAtSteps,
   TURN_TIME_LIMIT,
   clearCiWaitSteps,
   recordFallbackAttemptSteps,
@@ -445,7 +445,7 @@ export function createRemoteAgentRunner(options: {
       return false;
     });
     if (!acquired) return undefined;
-    const wait = await store.run((q) => runnerTurnWaitSteps(q, runId));
+    const limitAt = await store.run((q) => turnLimitAtSteps(q, runId));
     return {
       selected: {
         id: row.runnerId,
@@ -456,10 +456,7 @@ export function createRemoteAgentRunner(options: {
       assigned: command,
       baseSha: command.repository.baseSha,
       mainSha: command.repository.mainSha,
-      deadline:
-        wait?.generation === row.generation
-          ? wait.deadline
-          : command.expiresAt - STOP_CHECKPOINT_WINDOW_MS,
+      deadline: limitAt ?? command.expiresAt - STOP_CHECKPOINT_WINDOW_MS,
       cursor: row.cursor,
     };
   }

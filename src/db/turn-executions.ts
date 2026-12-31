@@ -66,6 +66,14 @@ export function* itemTurnSteps(q: Q, itemId: string): Steps<Execution | null> {
 
 export const turnRunId = (turn: Execution) => (turn.input as TurnInput).runId;
 
+/* Invariant: When the newest turn of this run reaches its own limit, also while a stop gives it less time. */
+export function* turnLimitAtSteps(q: Q, runId: string): Steps<number | null> {
+  const { runnerWork: r } = q.t;
+  const work = yield* q.one(q.orm.select({ id: r.executionId }).from(r).where(eq(r.runId, runId)));
+  const turn = work?.id ? yield* executionSteps(q, work.id) : null;
+  return turn && turn.createdAt + turn.limitMs;
+}
+
 /* Invariant: Who works on the item now. An open turn says it itself. Between two turns it is the run of the last one. */
 export function* itemWorkRunSteps(
   q: Q,

@@ -492,7 +492,6 @@ import {
   RUNNER_EVENT_KEY_FILE,
   RUNNER_EVENT_PRUNE_EVERY_MS,
   RUNNER_EVENT_PRUNE_JOB,
-  runnerTurnWaitHandler,
 } from "./runner-work";
 import {
   encryptRunnerTranscripts,
@@ -2767,14 +2766,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         }),
       );
       created.jobs.register(
-        JOB_KIND.runnerTurn,
-        runnerTurnWaitHandler(store, {
-          instanceId: instance.id,
-          takeOver: (only) =>
-            takeOverGoneRuns(store, instance.id, Date.now(), { role: runtime.role, only }),
-        }),
-      );
-      created.jobs.register(
         PUBLISH_BUNDLE_JOB,
         async (job, context) => {
           const authority = await runnerReady;
@@ -3340,6 +3331,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           const inputs = await orchestrator!.turnInputs(turn, to.runId, signal);
           return stageTurn((await runnerReady)?.inputs, inputs, to);
         },
+        takeOver: (only) =>
+          takeOverGoneRuns(store, instance.id, Date.now(), { role: runtime.role, only }),
       });
       const hostOf = (repository: string) => orchestrator?.hostOf(repository) ?? null;
       const kinds = {

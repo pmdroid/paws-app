@@ -3,7 +3,6 @@ import { and, eq, gt, inArray, isNull, notExists, sql } from "drizzle-orm";
 import { type Q, type Steps } from "./db";
 import { jsonField, jsonFromText, jsonText } from "./json-text";
 import { JOB_KIND } from "../core";
-import { wakeRunnerTurnWaitSteps } from "./runner-turn-waits";
 
 export type StoredRunnerEventRow = {
   runId: string;
@@ -53,8 +52,7 @@ export function* insertRunnerResultSteps(q: Q, row: NewRunnerResult): Steps<bool
   yield* q.exec(
     q.orm.insert(q.t.runnerResult).values({ ...row, payload: jsonFromText(row.payload) }),
   );
-  const turn = yield* wakeRunnerTurnWaitSteps(q, row, row.receivedAt);
-  return (yield* wakeVerificationWaitsSteps(q, row.runId, row.receivedAt)) || turn;
+  return yield* wakeVerificationWaitsSteps(q, row.runId, row.receivedAt);
 }
 
 export function* wakeVerificationWaitsSteps(q: Q, runId: string, now: number): Steps<boolean> {

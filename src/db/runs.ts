@@ -5,7 +5,6 @@ import type { Q, Steps, Db } from "./db";
 import { stopExecutionSteps } from "./executions";
 import { jsonText } from "./json-text";
 import { publicationHoldsRunSteps } from "./runner-backend-reads";
-import { closeRunnerTurnWaitsForRunSteps } from "./runner-turn-waits";
 import { endTurnSteps, lockOpenTurnSteps } from "./turn-executions";
 
 export type StoredRun = {
@@ -163,7 +162,6 @@ export function* markRunSteps(q: Q, id: string, status: RunStatus, now: number):
   const turn = yield* lockOpenTurnSteps(q, id);
   yield* saveRunStatusSteps(q, id, status, now);
   if (!turn || (yield* publicationHoldsRunSteps(q, id, now))) return;
-  yield* closeRunnerTurnWaitsForRunSteps(q, id, `Run ${status}`, now);
   yield* stopExecutionSteps(q, turn.id, `Its run is ${status}.`, now);
 }
 
@@ -185,7 +183,6 @@ export function* releaseRunCapacitySteps(q: Q, runId: string, now: number): Step
       .set({ endedAt: now })
       .where(and(eq(runnerWork.runId, runId), isNull(runnerWork.endedAt))),
   );
-  yield* closeRunnerTurnWaitsForRunSteps(q, runId, "Run capacity released", now);
   yield* q.exec(q.orm.delete(runnerWorkGrant).where(eq(runnerWorkGrant.runId, runId)));
   yield* endTurnSteps(q, turn, { cancelled: "Paws released the runner." }, now);
   const stored = yield* getRunSteps(q, runId);

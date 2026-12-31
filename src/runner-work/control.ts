@@ -46,8 +46,6 @@ import {
   getWorkItemSteps,
   insertRunnerCommandSteps,
   issueVmItemAgentsSteps,
-  parkRunnerTurnWaitSteps,
-  wakeRunnerTurnWaitSteps,
   insertRunnerEventSteps,
   insertRunnerWorkGrantSteps,
   lastInstanceHeartbeatSteps,
@@ -143,7 +141,6 @@ import {
   RunnerHealthResultSchema,
   runnerCommandAccount,
   RUNNER_CHECKPOINT_LIMIT_MS,
-  wakesRunnerTurn,
 } from "../runner-protocol";
 import { workspaceSecret, workspaceTokenHash } from "../workspace";
 import { findOpenQuestionSteps } from "../questions";
@@ -563,16 +560,6 @@ export function createRunnerWork(options: {
       ...(execution ? { executionId: execution } : {}),
       leaseUntil,
     });
-    // Invariant: The item's own job takes the answer of a turn in, so that one also gets woken.
-    if (!executionId)
-      yield* parkRunnerTurnWaitSteps(q, {
-        runId: command.runId,
-        commandId: command.id,
-        generation: command.generation,
-        deadline: until,
-        wakeAt: command.expiresAt,
-        now: at,
-      });
     yield* deleteRunnerWorkGrantsSteps(q, command.runId);
     if (beforeDispatch) yield* beforeDispatch(q);
     if (item.state === "queued")
@@ -1296,13 +1283,6 @@ export function createRunnerWork(options: {
           )) !== 1
         )
           throw new RunnerWorkFencedError("Runner work is fenced or its lease expired.");
-        if (wakesRunnerTurn(input.event))
-          woke =
-            (yield* wakeRunnerTurnWaitSteps(
-              q,
-              { runId: input.runId, generation: input.generation, commandId: command.id },
-              at,
-            )) || woke;
         // Invariant: A turn that Paws stops ends with the commit that it saved.
         if (checkpoint?.reason === "stop" && (yield* endStoppedTurnSteps(q, input.runId, at)))
           woke = true;

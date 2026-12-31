@@ -32,9 +32,9 @@ import {
   resumeUsagePauseNow,
   runnerReservationHolder,
   saveRunProfileSteps,
-  runnerTurnWaitSteps,
+  RUN_TAKEOVER_JOB,
+  enqueueJob,
   takeOverGoneRuns,
-  wakeRunnerTurnWaitSteps,
   type Q,
 } from "../src/db";
 import { boundGitHubHost } from "../packages/plugin-github/src/host";
@@ -56,7 +56,7 @@ import {
   type RunnerPreparation,
 } from "../src/runner-protocol";
 import { createRunnerResults } from "../src/runner-results";
-import { createRunnerWork, RUNNER_LIVE_GRACE_MS, runnerTurnWaitHandler } from "../src/runner-work";
+import { createRunnerWork, RUNNER_LIVE_GRACE_MS } from "../src/runner-work";
 import { CHECKPOINT_COMMIT_MESSAGE } from "../src/runner-worker";
 import { restoredCheckpointNote } from "../src/runner-backend";
 import { workspaceId } from "../src/workspace";
@@ -871,19 +871,13 @@ async function runRemoteFault(fault: Fault, probe?: HandoffProbe) {
     helper = "restart";
     await heartbeatInstance(db, worker.instanceId, Date.now() - 2 * INSTANCE_DEAD_MS);
     const next = startWorker(await runnerFixtureInstance(db, clockNow()), true);
-    next.jobs.register(
-      JOB_KIND.runnerTurn,
-      runnerTurnWaitHandler(db, {
-        instanceId: next.instanceId,
-        takeOver: async (only) => {
-          runner.takeOvers++;
-          foreground = "takeover";
-          await takeOverGoneRuns(db, next.instanceId, Date.now(), { role: "worker", only });
-          last = "taken-over";
-          foreground = "tick";
-        },
-      }),
-    );
+    next.jobs.register(RUN_TAKEOVER_JOB, async () => {
+      runner.takeOvers++;
+      foreground = "takeover";
+      await takeOverGoneRuns(db, next.instanceId, Date.now(), { role: "worker" });
+      last = "taken-over";
+      foreground = "tick";
+    });
     worker = next;
     const runId = (await listRuns(db))[0]!.id;
     await expireLease(runId, 120_000, 1 + RUNNER_LEASE_GRACE_MS);
@@ -894,8 +888,7 @@ async function runRemoteFault(fault: Fault, probe?: HandoffProbe) {
       };
       yield* saveRunProfileSteps(q, runId, snapshot, Date.now());
     });
-    const wait = (await db.run((q) => runnerTurnWaitSteps(q, runId)))!;
-    await db.transaction((q) => wakeRunnerTurnWaitSteps(q, wait, Date.now()));
+    await enqueueJob(db, { queue: RUN_TAKEOVER_JOB, jobKey: RUN_TAKEOVER_JOB });
     helper = "await-attachment";
   }
   async function recoverAfterAttach() {

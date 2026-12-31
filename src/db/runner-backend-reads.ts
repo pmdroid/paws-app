@@ -5,7 +5,6 @@ import { jsonText } from "./json-text";
 import { lastRunCandidateSteps, PUBLISH_BUNDLE_JOB, publishBundleJobKey } from "./run-bundles";
 import { runnerLeaseCutoff } from "./runner-lease";
 import { runnerResultForCommandSteps } from "./runner-results";
-import { closeRunnerTurnWaitSteps } from "./runner-turn-waits";
 import { runnerWorkAssignmentSteps } from "./runner-work";
 import { endTurnSteps, lockOpenTurnSteps } from "./turn-executions";
 import { workspaceMemberUsableWhere } from "./workspace";
@@ -394,7 +393,6 @@ export function* endLostRunnerWorkSteps(
       .set({ endedAt: at, lostAt: sql`COALESCE(${work.lostAt}, ${at})` })
       .where(and(eq(work.runId, runId), eq(work.generation, generation), isNull(work.endedAt))),
   );
-  yield* closeRunnerTurnWaitSteps(q, runId, generation, "cancelled", "Runner work was lost", at);
   yield* q.exec(q.orm.delete(grant).where(eq(grant.runId, runId)));
   if ((yield* runnerWorkAssignmentSteps(q, runId))?.generation === generation)
     yield* endTurnSteps(q, turn, { failed: reason }, at);

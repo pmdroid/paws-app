@@ -94,7 +94,6 @@ export {
   type RunnerPreparation,
   type RunnerRecallRequest,
   type RunnerRememberOperation,
-  wakesRunnerTurn,
   withoutJournalTime,
   type RunnerEvent,
 } from "./events";

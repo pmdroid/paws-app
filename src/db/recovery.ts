@@ -95,7 +95,7 @@ export type RecoveryOptions = {
   role?: InstanceRole;
   offlineBudgetMs?: number;
   beforeClaim?: () => Promise<void>;
-  only?: { runId: string; guard: (q: Q) => Steps<boolean> };
+  only?: string;
 };
 
 export function* recoverOnStartupSteps(
@@ -143,7 +143,7 @@ async function recoverItems(
   const { only } = options;
   const candidates = (
     await store.transaction((q) => recoveryCandidatesSteps(q, now, instanceId, unowned))
-  ).filter((candidate) => only === undefined || candidate.item.currentRunId === only.runId);
+  ).filter((candidate) => only === undefined || candidate.item.currentRunId === only);
   await options.beforeClaim?.();
   const pass = recoveryPass(now);
   const decisions: StartupDecision[] = [];
@@ -152,7 +152,6 @@ async function recoverItems(
     let recovered;
     try {
       recovered = await store.transaction(function* (q) {
-        if (only && !(yield* only.guard(q))) return null;
         return yield* recoverCandidateSteps(q, candidate, instanceId, unowned, pass, wake);
       });
     } catch (error) {

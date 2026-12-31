@@ -19,13 +19,10 @@ import { type Q, type Steps } from "./db";
 import { jsonFromText, jsonText } from "./json-text";
 import { laneHelperSql, runnerSignInWaitingSteps } from "./runner-capacity";
 import { awaitLostPublicationSteps } from "./runner-backend-reads";
-import { closeRunnerTurnWaitSteps } from "./runner-turn-waits";
 import { runnerLeaseCutoff } from "./runner-lease";
 import type { WorkItemRecord } from "./items";
 import { branchHeldByOtherItemSteps } from "./work-item-fields";
 import { itemWorkRunSteps } from "./turn-executions";
-
-export * from "./runner-turn-waits";
 
 export function* itemOpenRunnerWorkRunsSteps(q: Q, itemId: string) {
   const { run, runnerWork } = q.t;
@@ -606,7 +603,6 @@ export function* endRunnerWorkSteps(q: Q, runId: string, generation: number, at:
       .set({ endedAt: at })
       .where(and(eq(w.runId, runId), eq(w.generation, generation))),
   );
-  yield* closeRunnerTurnWaitSteps(q, runId, generation, "cancelled", "Runner work ended", at);
 }
 
 /* Invariant: False while Paws still brings the commit of this work to the host, since that can become its answer. */
@@ -619,7 +615,6 @@ export function* loseRunnerWorkSteps(q: Q, runId: string, generation: number, at
       .set({ endedAt: at, lostAt: at })
       .where(and(eq(w.runId, runId), eq(w.generation, generation))),
   );
-  yield* closeRunnerTurnWaitSteps(q, runId, generation, "cancelled", "Runner work was lost", at);
   return true;
 }
 
@@ -632,7 +627,6 @@ export function* finishRunnerWorkSteps(q: Q, runId: string, generation: number, 
       .where(and(eq(w.runId, runId), eq(w.generation, generation), isNull(w.endedAt)))
       .returning({ runId: w.runId }),
   );
-  if (rows.length > 0) yield* closeRunnerTurnWaitSteps(q, runId, generation, "done", null, at);
   return rows.length;
 }
 

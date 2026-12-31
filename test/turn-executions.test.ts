@@ -16,11 +16,14 @@ import {
   repairExecutionsSteps,
   runnerWorkAssignmentSteps,
   setCurrentRunSteps,
+  setRunnerWorkConsumedSequenceSteps,
+  setRunnerWorkCursorSteps,
   TURN_TIME_LIMIT,
   turnAtLimitSteps,
+  turnLimitAtSteps,
 } from "../src/db";
 import { createTurnStop } from "../src/runner-backend/stop";
-import type { RunnerEvent } from "../src/runner-protocol";
+import { RUNNER_LEASE_GRACE_MS, type RunnerEvent } from "../src/runner-protocol";
 import { seed } from "./pglite-fixtures";
 import { runnerWorkFixture } from "./runner-work-fixture";
 import { waitFor } from "./wait-for";
@@ -234,6 +237,40 @@ test("a runner that never took the command is cancelled at once", async () => {
   await db.transaction((q) => cancelItemExecutionsSteps(q, item.id, "paused", now()));
   expect(await turn()).toMatchObject({ state: "cancelled", reason: "paused" });
   expect(await sent()).toEqual(["run", "cancel"]);
+});
+
+test("what a turn has read of its events never goes back, and the next command begins at the start", async () => {
+  const { db, started, run, clock } = await setup();
+  await started();
+  const read = () =>
+    db.run(function* (q) {
+      const { runnerWork: w } = q.t;
+      const row = yield* q.one(
+        q.orm.select({ read: w.consumedSequence }).from(w).where(eq(w.runId, run.id)),
+      );
+      return row?.read;
+    });
+  await db.run((q) => setRunnerWorkCursorSteps(q, run.id, 1, 6));
+  await db.run((q) => setRunnerWorkCursorSteps(q, run.id, 1, 2));
+  await db.run((q) => setRunnerWorkConsumedSequenceSteps(q, run.id, 1, 4));
+  expect(await read()).toBe(6);
+  await db.run((q) => setRunnerWorkCursorSteps(q, run.id, 1, 9));
+  expect(await read()).toBe(9);
+  clock.at += 60_001 + RUNNER_LEASE_GRACE_MS;
+  await started(2);
+  await db.run((q) => setRunnerWorkConsumedSequenceSteps(q, run.id, 1, 9));
+  expect(await read()).toBe(0);
+});
+
+test("a control plane that starts later knows when the turn reaches its limit, also while it stops", async () => {
+  const { fixture, db, turn, started, run, item, now, clock } = await setup();
+  const limitAt = clock.at + TURN_MS;
+  await started();
+  expect(await db.run((q) => turnLimitAtSteps(q, run.id))).toBe(limitAt);
+  await db.transaction((q) => cancelItemExecutionsSteps(q, item.id, "paused", now()));
+  expect(await turn()).toMatchObject({ state: "stopping" });
+  await fixture.reopen();
+  expect(await fixture.db.run((q) => turnLimitAtSteps(q, run.id))).toBe(limitAt);
 });
 
 test("another run that takes the item ends the turn of the one before", async () => {
