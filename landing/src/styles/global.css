@@ -674,7 +674,7 @@ footer .brand {
   .bar {
     min-height: 70px;
     flex-wrap: wrap;
-    gap: 14px;
+    gap: 10px;
   }
   .github {
     margin-left: auto;
