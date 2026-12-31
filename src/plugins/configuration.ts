@@ -111,7 +111,7 @@ export function resolvePluginInputs(
     if (!registry.validateConfig(pluginId, values)) {
       // Why: An admin needs the settings form before supplying the first required value.
       if (
-        mode === "settings" &&
+        (mode === "settings" || kind === "extension") &&
         [
           "agent-provider",
           "agent-tool",
