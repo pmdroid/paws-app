@@ -244,6 +244,7 @@ function localTurns(deps: AcpAgentDeps): ReviewTurns {
       const result = await (deps.agentRunner ?? runAgent)({
         repository: deps.repository,
         prepareInputFiles: deps.prepareInputFiles,
+        postUpdate: deps.postUpdate,
         role: "reviewer",
         profile,
         itemId: request.taskId,

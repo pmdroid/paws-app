@@ -87,13 +87,15 @@ export type RunnerAsk = {
 
 type CheckInputs = Pick<Extract<RunnerCommand, { type: "checks" }>, "inputFiles" | "secrets">;
 
+export type TurnInputs = Partial<Pick<AgentCommand, "prompt" | "inputFiles" | "promptContext">>;
+
 type Sending = {
   execution: Execution;
   ask: RunnerAsk;
   sender: Pick<RunnerWork, "assignSteps">;
   send: SendExecution;
   to: { commandId: string; runId: string };
-  inputs?: CheckInputs;
+  inputs?: CheckInputs & TurnInputs;
   chosen?: string;
   account?: PlacementAccount;
 };
@@ -123,6 +125,12 @@ export function createRunnerKind(options: {
       signal: AbortSignal,
     ): Promise<CheckInputs>;
   };
+  /* Why: Files and a long prompt travel beside the command, under its id. */
+  turnInputs?(
+    turn: { itemId: string; purpose: WorkExecution["purpose"]; prompt: string },
+    to: { commandId: string; runId: string },
+    signal: AbortSignal,
+  ): Promise<TurnInputs>;
   now?: () => number;
 }): ExecutionKind {
   const now = options.now ?? Date.now;
@@ -187,7 +195,7 @@ export function createRunnerKind(options: {
 
   async function sendTurn(
     sending: Sending,
-    { profile }: Pick<AgentCommand, "profile">,
+    { profile, prompt }: Pick<AgentCommand, "profile" | "prompt">,
     signal: AbortSignal,
   ): Promise<ExecutionOutcome> {
     const { store } = options;
@@ -204,9 +212,13 @@ export function createRunnerKind(options: {
         excludeRunnerIds: exclude,
         ...(sending.ask.runnerId ? { preferRunnerId: sending.ask.runnerId } : {}),
       });
+      const turn = { itemId, purpose: work.purpose, prompt };
+      const inputs = await options.turnInputs?.(turn, sending.to, signal);
       for (const { id, account } of offers)
         try {
-          return await store.transaction((q) => sendSteps(q, { ...sending, chosen: id, account }));
+          return await store.transaction((q) =>
+            sendSteps(q, { ...sending, inputs, chosen: id, account }),
+          );
         } catch (error) {
           if (!full(error) && !(error instanceof PlacementRaceError)) throw error;
           wait = later((full(error) ? new RunnerCapacityWait([id]) : (error as Error)).message);

@@ -33,6 +33,8 @@ const MOST_NUMBERS = 10;
  */
 export function reviewTurns(
   options: AskOptions & {
+    /* Why: What the repository and its plugins give a reviewer. */
+    equipment(): Promise<Pick<ReviewCommand, "runtimes" | "languages" | "tools">>;
     refusedTool?(execution: Execution): Promise<{ tool: string; reason: string } | null>;
     limitMs?: number;
   },
@@ -93,7 +95,7 @@ export function reviewTurns(
         {
           ...{ purpose: "review", check, binding, position: `${position}${turn}` },
           limitMs: options.limitMs ?? DEFAULT_RUN_TIMEOUT_MS,
-          input: async (before) => before ?? askOf(await question()),
+          input: async (before) => before ?? askOf(await question(), await options.equipment()),
           again,
         },
       );
@@ -131,7 +133,10 @@ export function reviewTurns(
     },
   };
 
-  function askOf({ prompt, resume, profile, reviewCommand, kept }: ReviewQuestion): RunnerAsk {
+  function askOf(
+    { prompt, resume, profile, reviewCommand, kept }: ReviewQuestion,
+    equipment: Awaited<ReturnType<typeof options.equipment>>,
+  ): RunnerAsk {
     if (!profile) throw new Error("Remote agent profile is required");
     if (reviewCommand && (!profile.model || agentFacts(store, profile.agent)?.review !== "command"))
       throw new Error(
@@ -142,6 +147,7 @@ export function reviewTurns(
       type: "review",
       profile: { agent, model: model ?? null, ...(effort ? { effort } : {}) },
       prompt: resume?.replayPrompt ?? prompt,
+      ...equipment,
       ...(reviewCommand ? { reviewCommand: contextOf(reviewCommand) } : {}),
       repository: {
         baseSha: head,

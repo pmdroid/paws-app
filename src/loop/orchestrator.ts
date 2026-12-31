@@ -63,8 +63,10 @@ import {
 } from "../plugins";
 import { closeoutStages, type CheckIdentity, type VerifyRegistration } from "./verify-stages";
 import { checkCommands, type CheckCommands } from "./check-commands";
+import type { HostToolDefinitions } from "../runner-protocol";
 import { reviewTurns } from "./review-commands";
-import type { RunnerCommandResult } from "../executions";
+import { turnInputs } from "./turn-inputs";
+import type { RunnerCommandResult, RunnerEventHandlers } from "../executions";
 import { stageToolCommand, stageToolResult } from "./stage-tool";
 import { pathsIn, stageBrowserPages } from "./stage-browser";
 import { drainPendingSessionMessages } from "../session-controls";
@@ -5338,6 +5340,15 @@ export class Orchestrator {
         {
           ...asking,
           ready: () => publish(head),
+          equipment: async () => {
+            const tools = (
+              await this.reviewerTools(item, item.currentRunId ?? item.id, deps.signal)
+            )?.definitions;
+            return {
+              ...(await this.toolchain(item)),
+              ...(tools?.length ? { tools: [...tools] as HostToolDefinitions } : {}),
+            };
+          },
           refusedTool: this.options.remoteExecution?.refusedTool,
         },
         {
@@ -5634,6 +5645,47 @@ export class Orchestrator {
     });
     return runSecrets ?? null;
   }
+
+  private async reviewerTools(item: WorkItemRecord, runId: string, signal?: AbortSignal) {
+    const { hostTools } = await this.trustedRunInputs(item, {
+      ...{ role: "reviewer", runId, worktreePath: this.options.pawsRoot },
+      signal,
+    });
+    return hostTools;
+  }
+
+  async turnInputs(
+    { itemId, prompt }: { itemId: string; prompt: string },
+    runId: string,
+    signal: AbortSignal,
+  ): ReturnType<typeof turnInputs> {
+    const item = await this.store.run((q) => getWorkItemSteps(q, itemId));
+    return turnInputs(item ? this.prepareInputFiles(item, runId) : undefined, prompt, signal);
+  }
+
+  /* Invariant: What a reviewer asks for while it works. No control plane reads along, so any of them answers. */
+  readonly reviewerEvents: RunnerEventHandlers = {
+    tool: async ({ itemId, purpose, runId }, call, signal) => {
+      const item = await this.store.run((q) => getWorkItemSteps(q, itemId));
+      const tools =
+        item && purpose === "review" ? await this.reviewerTools(item, runId, signal) : undefined;
+      const unavailable = { text: "That tool is not available.", isError: true };
+      if (!tools) return unavailable;
+      return tools.call(call.name, call.arguments).catch((error: unknown) => {
+        journalCaught(error, "orchestrator.reviewerEvents.tool", itemId);
+        return unavailable;
+      });
+    },
+    progress: async ({ itemId, ...origin }, text) => {
+      const item = await this.store.run((q) => getWorkItemSteps(q, itemId));
+      if (!item) return;
+      await this.updateHook(item)
+        .post(text, origin)
+        .catch((error: unknown) =>
+          journalCaught(error, "orchestrator.reviewerEvents.progress", itemId),
+        );
+    },
+  };
 
   private itemWorkspace(item: WorkItemRecord): Promise<string | null | undefined> {
     return this.store.run(function* (q) {
@@ -11870,7 +11922,8 @@ export class Orchestrator {
 
   private async trustedRunInputs(
     item: WorkItemRecord,
-    input: RunAgentOptions,
+    input: Pick<RunAgentOptions, "role" | "runId" | "worktreePath" | "signal"> &
+      Partial<Pick<RunAgentOptions, "prepareOnly" | "readOnly" | "closeoutChecks">>,
   ): Promise<
     Pick<
       RunAgentOptions,

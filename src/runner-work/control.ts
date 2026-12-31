@@ -19,6 +19,7 @@ import {
   answerExecutionSteps,
   lockExecutionSteps,
   openRunnerExecutionsSteps,
+  queueExecutionEventSteps,
   runExecutionSteps,
   runHoldsItemSteps,
   recordPreviewSteps,
@@ -1235,6 +1236,12 @@ export function createRunnerWork(options: {
         if (input.sequence !== work.lastSequence + 1) throw new Error("Event sequence has a gap.");
         const sealed = sealRunnerEvent(eventKey, input, event);
         yield* insertRunnerEventSteps(q, key, sealed, at);
+        const { event: came } = input;
+        const answered =
+          command.type !== "checks" &&
+          (came.type === "tool" ||
+            (came.type === "progress" && !came.notice && came.preparation === undefined));
+        if (answered) woke = yield* queueExecutionEventSteps(q, key, at);
         // Why: Nobody reads along while Closeout waits for an execution, so its steps are saved as they come.
         if (step && executionId && step.type !== "report")
           yield* applyRunnerCloseoutStepSteps(q, command.itemId, step.head, step, at);
@@ -1280,11 +1287,12 @@ export function createRunnerWork(options: {
         )
           throw new RunnerWorkFencedError("Runner work is fenced or its lease expired.");
         if (wakesRunnerTurn(input.event))
-          woke = yield* wakeRunnerTurnWaitSteps(
-            q,
-            { runId: input.runId, generation: input.generation, commandId: command.id },
-            at,
-          );
+          woke =
+            (yield* wakeRunnerTurnWaitSteps(
+              q,
+              { runId: input.runId, generation: input.generation, commandId: command.id },
+              at,
+            )) || woke;
         return { duplicate: false };
       });
       if (woke) emitJobReady(store);

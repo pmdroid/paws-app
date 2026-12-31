@@ -1,3 +1,4 @@
+export { registerExecutionEvents, toolAnswerText, type RunnerEventHandlers } from "./events";
 export { lookKind, type LookStep } from "./look";
 export {
   Refused,
@@ -14,6 +15,7 @@ export {
   readRunnerCommand,
   type RunnerAsk,
   type RunnerCommandResult,
+  type TurnInputs,
 } from "./runner";
 export { commandAccount, commandProfile } from "./agent-command";
 export { createAgentPlaces, heardNothing, type HeardRunners } from "./agent-places";

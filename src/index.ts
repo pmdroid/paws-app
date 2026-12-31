@@ -83,6 +83,7 @@ import {
   readRefusedTool,
   readRunnerCommand,
   Refused,
+  registerExecutionEvents,
   registerExecutions,
   restoreForRun,
 } from "./executions";
@@ -541,6 +542,7 @@ import {
   remoteCommandsGoneSteps,
   type StoredCheckpoint,
   stageCheckSecrets,
+  stageTurn,
 } from "./runner-backend";
 
 export type PawsProcess = {
@@ -3333,9 +3335,17 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             return stageCheckSecrets((await runnerReady)?.inputs, secrets, to);
           },
         },
+        turnInputs: async (turn, to, signal) => {
+          const inputs = await orchestrator!.turnInputs(turn, to.runId, signal);
+          return stageTurn((await runnerReady)?.inputs, inputs, to);
+        },
       });
       const kinds = { ...workflows.kinds, runner: runnerKind };
       await registerExecutions(store, created.jobs, systemClock, kinds, abort.signal);
+      registerExecutionEvents(store, created.jobs, async () => {
+        const { work, results } = (await runnerReady)!;
+        return { work, results, handlers: orchestrator!.reviewerEvents };
+      });
       created.jobs.register(FLOW_QUEUE, (job) =>
         workflows.follow((job.payload as { run: string }).run),
       );

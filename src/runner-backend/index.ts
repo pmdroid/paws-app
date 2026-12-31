@@ -109,7 +109,6 @@ import type { RunnerResults } from "../runner-results";
 import type { RunnerHealth } from "../runner-health";
 import type { RunnerArtifactStore } from "../runner-artifacts";
 import {
-  HOST_TOOL_LIMITS,
   REVIEW_BRIEF_LIMIT,
   REVIEW_EXPLANATION_LIMIT,
   REVIEW_LOCATION_LIMIT,
@@ -149,6 +148,7 @@ import {
   heardNothing,
   restoreForRun,
   sessionOnRunnerSteps,
+  toolAnswerText,
   UsageLimitPause,
   type HeardRunners,
   type UsageLimit,
@@ -3101,7 +3101,7 @@ export {
   type GitHubCommits,
 } from "./start-commit";
 
-export { createCheckPlacement, publishCheckedCommit, stageCheckSecrets } from "./checks";
+export { createCheckPlacement, publishCheckedCommit, stageCheckSecrets, stageTurn } from "./checks";
 export { remoteCommandsGoneSteps } from "./released";
 
 const HANDOVER_FAILURE_STEP = {
@@ -3169,20 +3169,6 @@ async function hiddenCheckpoint(
   }
 }
 
-const TOOL_ANSWER_SERIALIZED_LIMIT = 65_000;
-
-function toolAnswerText(text: string): string {
-  let bytes = 0;
-  let serialized = 0;
-  let end = 0;
-  for (const character of text) {
-    bytes += Buffer.byteLength(character);
-    serialized += JSON.stringify(character).length - 2;
-    if (bytes > HOST_TOOL_LIMITS.answerBytes || serialized > TOOL_ANSWER_SERIALIZED_LIMIT) break;
-    end += character.length;
-  }
-  return end === text.length ? text : text.slice(0, end);
-}
 export { publishBundleHandler, type PublishReceipt } from "./publish-bundle";
 
 function routeFields(
