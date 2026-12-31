@@ -1,4 +1,4 @@
-import { afterAll, afterEach, expect, test } from "bun:test";
+import { afterAll, afterEach, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -280,6 +280,14 @@ test("a runner joins a local Paws that has no GitHub App and no public address",
     PAWS_RUNNER_ENROLLMENT_PORT: String(enrollmentPort),
     PAWS_RUNNER_ENROLLMENT_URL: `https://${host}:${enrollmentPort}`,
   });
+  const network = globalThis.fetch;
+  /* Why: The page names the newest runner release, and a test doesn't ask the real servers for it. */
+  using _ = spyOn(globalThis, "fetch").mockImplementation((async (
+    ...[url, init]: Parameters<typeof fetch>
+  ) =>
+    String(url).startsWith("https://get.paws.boo/")
+      ? new Response("Package: paws-runner\nVersion: 0.1.1\n")
+      : network(url, init)) as typeof fetch);
   const offered = await send("/api/runners/enrollments", { name: "Home server", kind: "vm_host" });
   expect(offered.status).toBe(200);
   const { token, config } = offered.body as {
