@@ -126,7 +126,9 @@ function* planSteps(
   const [by = null] = decidersOf(run, [from]);
   const lost = by ? yield* personRefusalSteps(q, run, by) : "Nobody approved what this step takes.";
   if (lost !== null) throw new NotStarted(lost);
-  const shown = run.definition.steps[from]!.takes.show === "trigger";
+  const show = run.definition.steps[from]!.takes.show as string;
+  const seen = (show === "trigger" ? run.input : run.steps[show]?.gives) as Plan | undefined;
+  const shown = seen?.text === (run.input as Plan).text;
   return { plan: (run.steps[from]!.gives as { value: Plan }).value, by, shown };
 }
 
@@ -145,10 +147,13 @@ function* approvedTextSteps(
     throw new NotStarted("This issue is too long to change it here. Change it in the tracker.");
   const flag = plan.flag ? `\n\nPut the new code behind the feature flag \`${plan.flag}\`.` : "";
   if (!text && !flag && plan.title === was.title && plan.repository === was.repository) return;
+  // Why: The plan may hold only the beginning of a long text, so a flag alone is added to the whole one.
+  const whole = (yield* getWorkItemSteps(q, itemId))?.brief?.issue?.description ?? "";
   const changed = must(
     yield* reviseWorkSteps(q, {
       ...{ actor, itemId, title: plan.title, decided: true, byFlow: true, now },
-      ...(text || flag ? { brief: `${plan.text}${flag}`, acceptanceCriteria: null } : {}),
+      ...(text || flag ? { brief: `${text ? plan.text : whole}${flag}` } : {}),
+      ...(text ? { acceptanceCriteria: null } : {}),
       ...(plan.repository === was.repository ? {} : { repository: plan.repository || null }),
     }),
   );

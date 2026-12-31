@@ -408,6 +408,35 @@ describe("an issue that waits for a yes", () => {
   });
 });
 
+const LONG = `${"a".repeat(MOST_TEXT)} and the end`;
+async function longWork() {
+  const world = await open({ "flagged.yaml": FLAGGED.replace("test/plan", "test/flag") });
+  const brief = {
+    ...{ key: "A-1", title: "Sort A-1", description: LONG, labels: ["flagged"] },
+    acceptanceCriteria: "It is sorted.",
+  };
+  await world.hand("A-1", { brief });
+  await world.settle();
+  return { world, plan: (await world.runOf("A-1")).steps.triage!.gives as object };
+}
+
+test("a plan that only adds a flag leaves a long text and its criteria whole", async () => {
+  const { world, plan } = await longWork();
+  expect(await world.decide("A-1", "go", "bo", plan)).toEqual({ kind: "saved" });
+  const saved = (await world.itemOf("A-1")).brief!.issue!;
+  expect(saved.description).toStartWith(`${LONG}\n`);
+  expect(saved.description).toContain("`colour-sort`");
+  expect(saved.acceptanceCriteria).toBe("It is sorted.");
+});
+
+test("a person can't cut a long text that a step passed on", async () => {
+  const { world, plan } = await longWork();
+  await world.decide("A-1", "go", "bo", { ...plan, text: "Only the beginning." });
+  expect((await world.runOf("A-1")).steps.implement).toMatchObject({
+    ...{ state: "failed", reason: expect.stringContaining("too long to change it here") },
+  });
+});
+
 describe("sub-issues", () => {
   const child = (key: string) => {
     const { issue: at, brief } = issue(key);

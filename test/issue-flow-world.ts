@@ -94,6 +94,12 @@ export async function issueWorld(files: Files | null, { connections = 1 } = {}) 
           gives: { ...issue, text: `Planned: ${issue.text}`, flag: "colour-sort" },
         }),
       }),
+      flag: step([], {
+        title: "Name a flag",
+        takes: { issue: one(Work) },
+        gives: Work,
+        run: async (_, { takes: { issue } }) => ({ gives: { ...issue, flag: "colour-sort" } }),
+      }),
     },
   } satisfies WorkflowKit;
   const installed = { extension: { definition: { name: "test" }, workflows: parts } };
