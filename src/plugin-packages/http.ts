@@ -68,7 +68,9 @@ export async function handlePluginPackages(
         ? routes.install
         : request.method === "PUT"
           ? routes.provider
-          : routes.remove;
+          : request.method === "PATCH"
+            ? routes.turnOn
+            : routes.remove;
   const denied = (error = "Workspace access denied.") => send(op, 403, { error });
   if (!localRequest(request, options.trustedOrigin)) return denied();
   const member = await options.store.run((q) =>
@@ -113,7 +115,7 @@ export async function handlePluginPackages(
     });
   }
   if (!sameToken(request.headers.get("x-paws-csrf"), options.csrfToken)) return denied();
-  if (!["POST", "PUT", "DELETE"].includes(request.method))
+  if (!["POST", "PUT", "PATCH", "DELETE"].includes(request.method))
     return send(op, 405, { error: "Method not allowed." });
   try {
     const answer = await change(request, packages, actor);
@@ -173,6 +175,13 @@ async function change(
     return send(routes.install, 200, {
       installed: { package: manifest.package, version: manifest.version },
     });
+  }
+  if (request.method === "PATCH") {
+    const input = await readBody(routes.turnOn, request, 128 * 1024).catch(() => null);
+    if (!input) return send(routes.turnOn, 400, { error: "Name the package to turn on." });
+    return (await packages.turnOnAgain(actor, input.package))
+      ? send(routes.turnOn, 200, { turnedOn: true })
+      : send(routes.turnOn, 404, { error: "Paws didn't turn this plugin off." });
   }
   const input = await readBody(routes.remove, request, 128 * 1024).catch(() => null);
   if (!input) return send(routes.remove, 400, { error: "Name the package to remove." });

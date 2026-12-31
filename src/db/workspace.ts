@@ -502,6 +502,7 @@ export function* listPluginAuditSteps(
     "settings.plugins",
     "plugin.installed",
     "plugin.removed",
+    "plugin.turned_on",
     "agent.default_provider",
   ];
   const rows = yield* q.all(

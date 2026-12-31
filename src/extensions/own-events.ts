@@ -91,7 +91,7 @@ export function branchEvent(
   };
 }
 
-export function createOwnEvents(store: Db, own: OwnExtensions) {
+export function createOwnEvents(store: Db, own: OwnExtensions, stop: AbortSignal) {
   const working = new Map<string, number>();
 
   function* receiversSteps(q: Q, workspaceId: string, name: ExtensionEventName) {
@@ -184,7 +184,7 @@ export function createOwnEvents(store: Db, own: OwnExtensions) {
     try {
       await store.run((q) => renewOutboxLeaseSteps(q, row, started + LEASE_MS));
       const secrets: string[] = [];
-      const limit = AbortSignal.any([signal, AbortSignal.timeout(ATTEMPT_MS)]);
+      const limit = AbortSignal.any([signal, stop, AbortSignal.timeout(ATTEMPT_MS)]);
       const place = {
         repository: data.repository,
         ...("itemId" in data ? { itemId: data.itemId } : {}),
@@ -196,6 +196,8 @@ export function createOwnEvents(store: Db, own: OwnExtensions) {
         });
         if (answer?.again === false) problem = { reason: String(answer.reason), again: false };
       } catch (error) {
+        // Invariant: The stop of Paws is no failure of the plugin. The event waits without losing a try, and comes again after the start.
+        if (stop.aborted) throw new OutboxWait("Paws stopped during the delivery.", 0);
         const reason = !limit.aborted
           ? error instanceof Error
             ? error.message

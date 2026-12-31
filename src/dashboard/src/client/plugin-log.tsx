@@ -16,6 +16,7 @@ import type { AuditEntry } from "./workspace-audit";
 function logText({ action, subject }: AuditEntry, id: string): string {
   if (action === "plugin.installed") return `Installed ${subject}`;
   if (action === "plugin.removed") return "Removed";
+  if (action === "plugin.turned_on") return "Turned on again";
   if (action === "agent.default_provider") return `Default provider ${subject}`;
   return [` of ${id}`, ` for ${id}`, ` ${id}`]
     .reduce((text, name) => text.replace(name, ""), subject)

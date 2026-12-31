@@ -18,6 +18,7 @@ const defaultProvider = z.strictObject({
   agent: z.string().max(64),
   provider: z.string().max(64),
 });
+const turnOn = z.strictObject({ package: z.string().max(214) });
 const remove = z.strictObject({
   package: z.string().max(214),
   deleteData: z.literal(true).optional(),
@@ -45,7 +46,7 @@ const plugin = manifest.extend({
   detection: text.optional(),
   automatic: flag.optional(),
   source: z.enum(["npm", "file", "clone"]),
-  state: z.enum(["running", "waiting_for_restart", "failed", "off"]),
+  state: z.enum(["running", "waiting_for_restart", "failed", "turned_off", "off"]),
   problem: text.nullable(),
 });
 const listing = z.object({
@@ -94,6 +95,13 @@ export const packageContracts = {
     summary: "Set the default agent provider",
     request: defaultProvider,
     responses: { 200: z.object({ saved: z.literal(true) }), ...errors },
+  }),
+  turnOn: route({
+    method: "PATCH",
+    path,
+    summary: "Turn on a plugin that Paws turned off",
+    request: turnOn,
+    responses: { 200: z.object({ turnedOn: z.literal(true) }), ...errors, 404: errorBody },
   }),
   remove: route({
     method: "DELETE",

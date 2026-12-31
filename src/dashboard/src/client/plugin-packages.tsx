@@ -50,7 +50,7 @@ type Installed = Manifest & {
   installedAt: number;
   /* Why: Only a plugin that keeps data has them. */
   rows?: number;
-  state: "running" | "waiting_for_restart" | "failed" | "off";
+  state: "running" | "waiting_for_restart" | "failed" | "turned_off" | "off";
   problem: string | null;
 };
 type Moved = Omit<Manifest, "needs" | "version"> & {

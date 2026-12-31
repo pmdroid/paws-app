@@ -687,6 +687,32 @@ export default [
     api,
   },
   {
+    name: "workspace-plugin-turned-off",
+    path: `${path}/agent-provider/quill`,
+    widths: [1440, 390],
+    ready: "#plugin-page [aria-label=Folder]",
+    api: {
+      ...api,
+      [LIST]: {
+        entries: [
+          pluginEntry(
+            { id: "quill", label: "Quill", settings: FOLDER },
+            {
+              id: "agent-provider:quill",
+              package: "paws-quill",
+              version: "2.0.0",
+              state: "turned_off",
+              reason:
+                'Paws turned this version off on 2026-10-09 at 21:40 UTC, because it kept Paws from working for 30 seconds in "sessions.open". Install a fixed version, or turn this one on again.',
+              runningVersion: null,
+              canCheck: false,
+            },
+          ),
+        ],
+      },
+    },
+  },
+  {
     name: "workspace-plugin-cost-export",
     path: `${path}/exporter/parquet`,
     widths: [1440, 390],

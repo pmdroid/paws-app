@@ -29,21 +29,25 @@ export function commandToStartAgain(current: Current): string[] {
     : [execPath, ...ownOptions(current), ...argv.slice(1)];
 }
 
+/* Invariant: The program comes first, also as its own first argument. */
+export const commandOfPaws = () => {
+  const { execPath, argv, execArgv, env } = process;
+  return commandToStartAgain({ execPath, argv, execArgv, env, binary: compiled() });
+};
+
 /* Why: The new Paws takes the place of this process and keeps its number. So the terminal, systemd or container that started Paws still watches and stops the right process, and the new one loads all plugin code from the start. */
 export function startAgain(
   replace: Execve | undefined = execve,
   exit: (code: number) => void = (code) => process.exit(code),
 ): void {
-  const { execPath, argv, execArgv } = process;
   const env = Object.fromEntries(
     Object.entries(process.env).filter(
       (entry): entry is [string, string] => entry[1] !== undefined,
     ),
   );
-  const command = commandToStartAgain({ execPath, argv, execArgv, env, binary: compiled() });
   try {
     if (!replace) throw new Error("This version of Bun can't replace the running program.");
-    replace(execPath, command, env);
+    replace(process.execPath, commandOfPaws(), env);
   } catch (error) {
     journalCaught(error, "restart.startAgain", null);
     journal("Paws stopped but could not start again. Start it yourself.");

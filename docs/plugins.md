@@ -286,6 +286,17 @@ If Paws doesn't come back within a minute, the page says so. The reason is in th
 
 Start Paws with [`PAWS_PLUGINS=off`](configuration.md#environment-variables). No installed plugin runs then, GitHub included, and Doctor says so. Work on your repositories waits. Remove the plugin on the Plugins page and start Paws normally again.
 
+## When a plugin keeps Paws from working
+
+Plugins run inside the Paws program, so an endless loop in one of them stops everything else. Paws notices this by itself:
+
+- If Paws stands still for 30 seconds in one call of a plugin, or while a plugin loads, it starts again without that plugin. Running work goes on as after any restart. The plugin's page says **Turned off by Paws**, with the call and the time. An admin can install a fixed version or select **Turn on again** there. Paws turns it off again if it still loops.
+- If Paws stands still for 60 seconds and can't tell why, it starts again and turns nothing off. This happens when the loop comes after an `await`, or in a timer. If the same plugin was the only one with unfinished work in the last three such stops within a day, Paws turns it off. Until then Doctor names the plugins that had unfinished work.
+- After the second stop in a day that turned nothing off, Paws waits twice as long each time, up to an hour.
+- Paws never turns off the plugin of your code host, because you may need it to sign in. It starts again, and Doctor names the plugin.
+
+Time in which the computer sleeps doesn't count. If Paws can't start itself again, it ends, and a service or container starts it. If you run it in a terminal, start it yourself. Paws doesn't watch for this under a debugger (`--inspect`) or with `PAWS_PLUGINS=off`.
+
 ## Build a plugin
 
 1. Create a folder with your source and a `package.json` that names it:
@@ -463,8 +474,9 @@ on: {
 
 - Only repositories that choose the plugin send events to it.
 - Return nothing when you are done. Throw to try again later. Return `{ again: false, reason }` when trying again can't help. Admins see the reason on the plugin's page.
-- One try may take 60 seconds, and Paws tries up to 5 times. Pass `paws.signal` on, so your work stops in time.
+- One try may take 60 seconds, and Paws tries up to 5 times. Pass `paws.signal` on, so your work stops in time. The signal also comes when Paws stops. The event then arrives again after the start, and that costs no try.
 - An event can arrive more than once, and in another order. `meta.id` is the same each time, so use it, or a finding's `key`, to do things once.
+- Long work without an `await` stops all of Paws, also other plugins. After 30 seconds [Paws turns the plugin off](#when-a-plugin-keeps-paws-from-working).
 - When `truncated` is set on a review, some findings are missing. Don't treat a missing finding as solved.
 
 ### Give agents tools
