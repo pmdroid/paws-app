@@ -503,11 +503,30 @@ export function* revokeMcpTokenSteps(q: Q, tokenHash: string, now: number): Step
   });
 }
 
-export function* pruneMcpConnectionsSteps(q: Q, now: number): Steps<void> {
-  const before = now - DAY_MS;
-  const { mcpAuthCode, mcpToken } = q.t;
-  yield* q.exec(q.orm.delete(mcpAuthCode).where(lt(mcpAuthCode.expiresAt, before)));
-  yield* q.exec(q.orm.delete(mcpToken).where(lt(mcpToken.expiresAt, before)));
+export function* pruneMcpAuthCodesSteps(q: Q, cutoff: number, limit: number): Steps<number> {
+  const c = q.t.mcpAuthCode;
+  const expired = q.orm
+    .select({ hash: c.codeHash })
+    .from(c)
+    .where(lt(c.expiresAt, cutoff))
+    .limit(limit);
+  const deleted = yield* q.all(
+    q.orm.delete(c).where(inArray(c.codeHash, expired)).returning({ hash: c.codeHash }),
+  );
+  return deleted.length;
+}
+
+export function* pruneMcpTokensSteps(q: Q, cutoff: number, limit: number): Steps<number> {
+  const t = q.t.mcpToken;
+  const expired = q.orm
+    .select({ hash: t.tokenHash })
+    .from(t)
+    .where(lt(t.expiresAt, cutoff))
+    .limit(limit);
+  const deleted = yield* q.all(
+    q.orm.delete(t).where(inArray(t.tokenHash, expired)).returning({ hash: t.tokenHash }),
+  );
+  return deleted.length;
 }
 
 export function* setMcpGrantStartRepositoriesSteps(
