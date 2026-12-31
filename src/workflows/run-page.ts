@@ -29,7 +29,7 @@ import { Evidence, type Contract, type Thing } from "../plugins";
 import { LOOK_MINUTES } from "../runner-protocol";
 import { personRefusalSteps, seesRunSteps } from "./access";
 import { after, before, ways, type Definition, type Kit } from "./definition";
-import { SHIPPED } from "../issue-flows";
+import { MOST_TEXT, SHIPPED } from "../issue-flows";
 import { PLACE } from "./reading";
 import { callOf, DECISION, mayWrite, type Run, type With } from "./runner";
 import { changesOf, formOf, shownOf, workIn, type Sight } from "./shown";
@@ -92,6 +92,15 @@ export function* repositoriesSteps(q: Q, run: Run): Steps<readonly string[]> {
     ? repositories
     : [repository, ...repositories];
 }
+
+const GOES_ON =
+  "The end of the text. It is too long for this page, but the agent gets all of it. Read it in the tracker first.";
+/* Security: An issue can come from anybody, so whoever says yes to it must know that they don't see all of it. */
+const goesOn = ({ itemId, input }: Run, show: unknown) => {
+  const { text } = input as { text?: string };
+  const long = itemId !== null && text !== undefined && text.length >= MOST_TEXT;
+  return long && (show as { text?: string } | undefined)?.text === text ? [GOES_ON] : [];
+};
 
 export const askedOf = (kit: Kit, run: Run, id: string, repositories: readonly string[]) => {
   const { takes, missing } = callOf(kit, run, id);
@@ -235,7 +244,8 @@ export function* pageSteps(
         : show;
       const source = definition.steps[from];
       return {
-        ...{ step: id, title: titleOf(id), form, missing: [...missing] },
+        ...{ step: id, title: titleOf(id), form },
+        missing: [...missing, ...goesOn(run, show)],
         show: shownOf(contract, rest, sight, "show"),
         notes: notes.map((note, index) => shownOf(Evidence, note, sight, String(index))),
         buttons: buttonsOf(run, id),

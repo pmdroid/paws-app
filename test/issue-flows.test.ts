@@ -429,6 +429,19 @@ test("a plan that only adds a flag leaves a long text and its criteria whole", a
   expect(saved.acceptanceCriteria).toBe("It is sorted.");
 });
 
+test.each([true, false])("the page says that a text goes on (%p)", async (long) => {
+  const world = await open({ "ask-first.yaml": ASK });
+  const description = long ? LONG : "Short.";
+  const brief = { key: "A-1", title: "Sort A-1", description, labels: ["ask first"] };
+  await world.hand("A-1", { brief });
+  await world.settle();
+  const { contextOf } = world.workflows;
+  const people = createPeople({ store: world.db, own: { list: () => [] }, contextOf });
+  const viewer = { ...actor("bo"), keys: [`item:${(await world.itemOf("A-1")).id}`] };
+  const { missing } = (await people.read(viewer, (await world.runOf("A-1")).id))!.asks[0]!;
+  expect(missing).toEqual(long ? [expect.stringContaining("The end of the text.")] : []);
+});
+
 test("a person can't cut a long text that a step passed on", async () => {
   const { world, plan } = await longWork();
   await world.decide("A-1", "go", "bo", { ...plan, text: "Only the beginning." });
