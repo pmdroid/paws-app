@@ -333,7 +333,6 @@ import {
   bypassable,
   readReviewRounds,
   reviewFindingText,
-  bugClass,
   snapshotRetryBaseline,
   storedReviewFindings,
   loggedSessionCloseout,
@@ -569,7 +568,6 @@ import {
   getWorkItemRepositorySteps,
   itemOwnerScopeRowSteps,
   completeMergedItemSteps,
-  failedCloseoutReviewsSteps,
   listLinkAsksSteps,
   listCloseoutProgressSteps,
   getPublishedHeadSteps,
@@ -582,7 +580,6 @@ import {
   recordItemPullRequestSteps,
   enqueueIssuePullUpdate,
   recordRebaseReturnSteps,
-  recordReviewFindingsSteps,
   runnerHoldsRunWorkSteps,
   runPlacementCommandSteps,
   runnerLoadSteps,
@@ -905,7 +902,7 @@ import {
 } from "./runner-wait";
 import { createRepositoryGit } from "./repository-git";
 import { readFixDiff, settleReviewEscapes } from "./review-escapes";
-import { acceptedReviewEvent, recordAcceptedFindings } from "./review-findings";
+import { acceptedReviewEvent } from "./review-findings";
 import {
   failedReviewFindings,
   openFindings,
@@ -4584,17 +4581,6 @@ export class Orchestrator {
               this.options.journal,
             ),
           );
-        if (mergeJob !== null)
-          await this.recordFindings(item, worktree, base, acceptedHead, resolve).catch(
-            (error: unknown) =>
-              journalCaught(
-                error,
-                "orchestrator.evaluateHead.recordFindings",
-                item.id,
-                undefined,
-                this.options.journal,
-              ),
-          );
         return;
       }
       if (pass < 2 && !verdict.result?.reviewerFault && awaitsVisualReview(verdict.result)) {
@@ -4811,32 +4797,6 @@ export class Orchestrator {
     if (!event) return;
     const file = await this.readRepositoryFile(item.id, binding);
     return extensions.reviewed(workspaceId, file, event);
-  }
-
-  private async recordFindings(
-    item: WorkItemRecord,
-    worktree: string,
-    base: string,
-    head: string,
-    resolve: MergeBase,
-  ): Promise<void> {
-    const fork = await resolve(base, head);
-    const changed = await git([
-      "-C",
-      worktree,
-      "diff",
-      "--no-renames",
-      "--name-only",
-      "-z",
-      `${fork}..${head}`,
-    ]);
-    await recordAcceptedFindings(this.store, {
-      itemId: item.id,
-      head,
-      pawsRoot: this.options.pawsRoot,
-      now: this.now(),
-      changedPaths: changed.split("\0").filter(Boolean),
-    });
   }
 
   private async withVerificationRun(
@@ -6706,39 +6666,6 @@ export class Orchestrator {
         : null;
     if (fixing) {
       if (stop === null && (await this.askOverloadedTimeout(current, free))) return;
-      const reviews = result?.reviewFindings ?? [];
-      const repository = await this.repositoryForItem(item);
-      const judgedReviews =
-        (await this.store.run((q) => failedCloseoutReviewsSteps(q, item.id)))?.reviews ?? [];
-      if (repository && reviews.length > 0) {
-        const report = {
-          itemId: item.id,
-          repository: repositoryIdOf(repository),
-          head: result!.head,
-          seenAt: this.now(),
-          findings: reviews.flatMap((review) =>
-            review.findings
-              .filter((finding) => {
-                const failOn = judgedReviews.find((entry) => entry.id === review.itemId)?.failOn;
-                return (
-                  !review.preExisting?.includes(finding) &&
-                  failOn != null &&
-                  finding.severity <= failOn
-                );
-              })
-              .map((finding) => ({
-                review: review.itemId,
-                severity: finding.severity,
-                location: finding.location,
-                text: finding.explanation,
-                bugClass: bugClass(finding.explanation),
-                why: "meets failOn" as const,
-              })),
-          ),
-          reviewed: [],
-        };
-        await this.store.transaction((q) => recordReviewFindingsSteps(q, report));
-      }
     }
     const escalate =
       fixing && stop?.early !== null ? await this.routeEscalationReviews(current, free) : [];

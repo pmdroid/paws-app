@@ -182,7 +182,7 @@ Work takes its agents from [paws.yaml](#choose-the-agents-in-pawsyaml), not from
 
 ### Background helpers
 
-Background helpers choose the kind of work and the repository, group findings and [suggest rules](plugins.md#suggest-closeout-rules) when the plugin is enabled. Under **Workspace › Background helpers**, an admin chooses a provider, one of its models and a monthly token limit. **OpenRouter is the default for first setup.** Install it under **Workspace › Plugins** or choose any other [inference provider](plugins.md) that supports helpers. The page lists every installed provider. One that can't run helpers yet says why, such as a missing key. Each provider, including a local or custom service, requires its own workspace API key saved under **Workspace › Agent accounts**. That key pays for the helpers, also when each member pays for their own work. Member keys, subscriptions, browser logins and keyless connections cannot pay for helpers. These requirements apply only to helpers. Coding agents keep their usual sign-in options.
+Background helpers choose the kind of work and the repository, and [suggest rules](plugins.md#suggest-closeout-rules) when the plugin is enabled. Under **Workspace › Background helpers**, an admin chooses a provider, one of its models and a monthly token limit. **OpenRouter is the default for first setup.** Install it under **Workspace › Plugins** or choose any other [inference provider](plugins.md) that supports helpers. The page lists every installed provider. One that can't run helpers yet says why, such as a missing key. Each provider, including a local or custom service, requires its own workspace API key saved under **Workspace › Agent accounts**. That key pays for the helpers, also when each member pays for their own work. Member keys, subscriptions, browser logins and keyless connections cannot pay for helpers. These requirements apply only to helpers. Coding agents keep their usual sign-in options.
 
 With a workspace key in place, the setup form preselects OpenRouter. Save a text model with **Enable helpers** checked to start calls. A saved key alone never starts them. If a provider becomes unavailable, Paws keeps your selection and never switches to another provider on its own. Helpers pause when the provider is off or removed, or when its key is missing, refused or used up. The page then says why. Without helpers, new work starts as a code task and Paws asks which repository to use. A provider that refuses the key from a helper marks it as refused for coding work too, and Paws checks it again every 10 minutes.
 
@@ -222,14 +222,6 @@ Workspace › Agent instructions.
 ### GitHub access
 
 Paws reads repositories through the GitHub API and keeps no local repository mirrors. In every implementation and fix turn the agent can read its repository's pull requests, issues and logs with `gh`; see [What the agent can read on GitHub](runner-enrollment.md#what-the-agent-can-read-on-github). There is no setting for either; a saved `[github_access]` section is dropped at startup.
-
-### Findings
-
-This is about the page that Paws has without the **Findings** plugin. The plugin replaces it, see [Decide what happens with findings](plugins.md#decide-what-happens-with-findings).
-
-On the Findings page, an admin sets **Daily grouping time (UTC)**, `06:00` by default; a save moves the next run without a restart. **Group similar findings into suggested fixes once a day** turns grouping off for the workspace; while it is off, the daily job skips the workspace and **Run now** is refused.
-
-Each workspace spends at most one helper turn per UTC day, including **Run now**; failed or interrupted attempts consume it. Unchanged findings skip the helper. Grouping uses the workspace's [background helpers](#background-helpers). A member chooses **File as one issue**, **Add to** the suggested issue, or **Dismiss group** with a reason. Filing creates an undelegated Triage issue with the `review finding` label.
 
 ### VM providers
 

@@ -574,7 +574,6 @@ export type ProofContext = {
   deliverIssueUpdates(handler: Parameters<OutboxDispatcher["setTargetHandler"]>[1]): void;
   deliverGitHub(event: string, body: unknown): Promise<boolean>;
   linkReviewers(logins: readonly string[]): Promise<void>;
-  storedReviewFindings(): Promise<number>;
   closeoutReports(): string[];
   hostTools(launch: LaunchInput): string[];
   toolResults(launch: LaunchInput): { name: string; ok: boolean; text?: string; error?: string }[];
@@ -961,7 +960,6 @@ export async function runProof(name: string, proof: Proof, dir: string) {
     issueUpdates,
     deliverGitHub: deliver,
     linkReviewers: async (logins) => linkReviewers(db, (await items())[0]!.id, logins),
-    storedReviewFindings: () => count((q) => q.t.reviewFinding),
     closeoutReports: () =>
       launches.flatMap((_, index) => {
         const file = join(dir, `agent-${index + 1}-result.json`);

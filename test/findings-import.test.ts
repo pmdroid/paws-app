@@ -4,17 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eq, sql, type SQL } from "drizzle-orm";
 import { reviewFindingKey } from "../src/core";
-import { handleFindingsRequest } from "../src/dashboard";
 import {
   claimReviewFindingIssueSteps,
-  findingGroupingEnabledSteps,
   findingsMovedSteps,
   listOutbox,
-  listReviewFindings,
-  markReviewFindingFiled,
-  recordReviewFindings,
   saveReviewFindingIssueSteps,
-  setReviewFindingStatus,
   type Db,
 } from "../src/db";
 import { startInstalledPlugins } from "../src/plugin-packages";
@@ -37,16 +31,35 @@ const keyOf = (text: string, repository = "acme/app") =>
 const rowKey = (text: string, repository?: string) =>
   `api:${Bun.SHA256.hash(keyOf(text, repository), "hex")}`;
 
-async function found(db: Db, itemId: string, texts: string[], more: object = {}) {
-  await recordReviewFindings(db, {
-    ...{ itemId, repository: "acme/app", head: "a".repeat(40), seenAt: AT, reviewed: [] },
-    findings: texts.map((text) => ({
-      ...{ review: "api", severity: "P2", location: `src/${text}.ts:3-4`, text },
-      ...{ bugClass: "logic", why: "pre-existing" },
-    })),
-    ...more,
-  } as Parameters<typeof recordReviewFindings>[1]);
-}
+/* Why: Paws wrote these rows until the plugin took over. Nothing in Paws writes them any more. */
+const found = (db: Db, itemId: string, texts: string[], seenAt = AT, repository = "acme/app") =>
+  db.transaction(function* (q) {
+    const { reviewFinding: old, reviewFindingItem: link } = q.t;
+    const headSha = "a".repeat(40);
+    for (const text of texts) {
+      const last = { lastItemId: itemId, lastHead: headSha, lastSeenAt: seenAt };
+      const [row] = yield* q.all(
+        q.orm
+          .insert(old)
+          .values({
+            ...{ dedupeKey: keyOf(text, repository), repository, path: `src/${text}.ts` },
+            ...{ lines: "3-4", severity: "P2", review: "api", text, bugClass: "logic" },
+            ...{ why: "pre-existing", firstItemId: itemId, firstHead: headSha },
+            ...{ firstSeenAt: seenAt, ...last },
+          })
+          .onConflictDoUpdate({ target: old.dedupeKey, set: last })
+          .returning({ id: old.id }),
+      );
+      yield* q.exec(q.orm.insert(link).values({ findingId: row!.id, itemId, headSha, seenAt }));
+    }
+  });
+const decided = (db: Db, text: string, status: string, more: object = {}) =>
+  seed(db, (q) =>
+    q.orm
+      .update(q.t.reviewFinding)
+      .set({ status, statusBy: "Ada", statusAt: AT, ...more })
+      .where(eq(q.t.reviewFinding.text, text)),
+  );
 const pressed = (db: Db, text: string, itemId: string, issue?: string) =>
   db.transaction(function* (q) {
     const key = Bun.SHA256.hash(text, "hex");
@@ -68,21 +81,12 @@ async function setup() {
   await seedWork(db);
   const texts = ["open", "dismissed", "filed", "gone", "half", "pressed", "both"];
   await found(db, "one", texts);
-  await found(db, "two", ["open"], { seenAt: AT + 1 });
-  await found(db, "else", ["both"], { seenAt: AT + 2 });
-  await found(db, "web", ["web"], { repository: "acme/web" });
-  const old = await listReviewFindings(db);
-  const idOf = (text: string) => old.find((finding) => finding.text === text)!.id;
-  await setReviewFindingStatus(db, {
-    ...{ id: idOf("dismissed"), status: "dismissed", reason: "On purpose.", by: "Ada", now: AT },
-  });
-  await markReviewFindingFiled(db, { key: keyOf("filed"), issue: "APP-1", by: "Ada", now: AT });
-  await seed(db, (q) =>
-    q.orm
-      .update(q.t.reviewFinding)
-      .set({ status: "gone" })
-      .where(eq(q.t.reviewFinding.id, idOf("gone"))),
-  );
+  await found(db, "two", ["open"], AT + 1);
+  await found(db, "else", ["both"], AT + 2);
+  await found(db, "web", ["web"], AT, "acme/web");
+  await decided(db, "dismissed", "dismissed", { statusReason: "On purpose." });
+  await decided(db, "filed", "filed", { filedIssue: "APP-1" });
+  await decided(db, "gone", "gone");
   await pressed(db, "half", "one");
   await pressed(db, "pressed", "one", "APP-2");
   await pressed(db, "both", "one", "APP-3");
@@ -93,7 +97,7 @@ async function setup() {
       value: value as Record<string, unknown>,
     }));
   const links = () => db.run((q) => q.all(q.orm.select().from(q.t.pluginRowItem)));
-  return { db, start, rows, links, idOf };
+  return { db, start, rows, links };
 }
 
 test("the plugin starts with every old finding, its decision and its work", async () => {
@@ -163,31 +167,6 @@ test("a person sees only the moved findings of work that they may see", async ()
   expect(await seen(["one", "two", "web"])).toBe(8);
   expect(await seen(["web"])).toBe(1);
   expect(await seen(["else"])).toBe(0);
-});
-
-test("Paws' own list takes no more changes once the plugin has it", async () => {
-  const { db, start, idOf } = await setup();
-  expect(await db.run((q) => findingGroupingEnabledSteps(q, "w"))).toBe(true);
-  await installPackagedPlugin(db, "findings");
-  await start();
-  const before = await listReviewFindings(db);
-  await found(db, "one", ["new", "open"], { seenAt: AT + 9 });
-  expect(await listReviewFindings(db)).toEqual(before);
-  expect(await db.run((q) => findingGroupingEnabledSteps(q, "w"))).toBe(false);
-  const response = await handleFindingsRequest(
-    new Request("https://paws.example.test/api/findings", {
-      method: "POST",
-      headers: { "content-type": "application/json", origin: "https://paws.example.test" },
-      body: JSON.stringify({ action: "dismiss", id: idOf("open"), reason: "Late" }),
-    }),
-    {
-      store: db,
-      principal: { workspaceId: "w", userId: "admin", role: "admin" },
-      sessionIds: ["item:one", "item:two"],
-    } as never,
-  );
-  expect(response!.status).toBe(409);
-  expect(await listReviewFindings(db)).toEqual(before);
 });
 
 test("a finding that the plugin already has takes over what people decided, and keeps its newer facts", async () => {

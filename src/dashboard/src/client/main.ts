@@ -115,12 +115,11 @@ import { questionTarget } from "./question-link";
 const RUNNER_PRESENCE_POLL_MS = 60_000;
 
 installSettingsHelp();
-const shell = mountShell((key) =>
-  currentRoute().view === "findings"
-    ? (findingsPage.value?.key(key) ?? false)
-    : issueShortcut(key) ||
-      mergeQueueShortcut(key, paint, () => void reload()) ||
-      (runnerPage.value?.shortcut(key) ?? false),
+const shell = mountShell(
+  (key) =>
+    issueShortcut(key) ||
+    mergeQueueShortcut(key, paint, () => void reload()) ||
+    (runnerPage.value?.shortcut(key) ?? false),
 );
 const router = shell.router;
 
@@ -153,9 +152,6 @@ const newWork = createNewWork(
       paint();
     else refreshOverview();
   },
-);
-const findingsPage = lazyPage(async () =>
-  (await import("./findings")).createFindings(newWork, shell.setSummary),
 );
 const needsInput = createNeedsInput((list) => {
   shell.setCounts({ issues: list?.count ?? 0 });
@@ -848,17 +844,15 @@ function paint(): void {
         : route.view === "evidence" ||
             ((route.view === "issues" || route.view === "approvals") && route.id !== null)
           ? evidencePage
-          : route.view === "findings"
-            ? findingsPage
-            : route.view === "costs"
-              ? costsPage
-              : route.view === "projects"
-                ? projectsPage
-                : route.view === "repositories"
-                  ? repositoriesPage
-                  : route.view === "page"
-                    ? pluginPage
-                    : null;
+          : route.view === "costs"
+            ? costsPage
+            : route.view === "projects"
+              ? projectsPage
+              : route.view === "repositories"
+                ? repositoriesPage
+                : route.view === "page"
+                  ? pluginPage
+                  : null;
   lazy?.load();
   const board = showsBoard(route, router.state.location.search);
   const browserList =
@@ -1190,7 +1184,7 @@ function paint(): void {
       newWorkRoot,
       currentEngine(),
       source(),
-      model.route.view === "findings" || (model.route.view === "issues" && model.route.id === null),
+      model.route.view === "issues" && model.route.id === null,
     );
   const executionRoot = document.querySelector<HTMLElement>("#execution-controls");
   if (executionRoot) {
@@ -1204,9 +1198,6 @@ function paint(): void {
   const runnerRoot = document.querySelector<HTMLElement>("#runner-settings");
   if (runnerRoot && model.route.view === "runners")
     runnerPage.value?.mount(runnerRoot, currentEngine(), source(), model.route.id);
-  const findingsRoot = document.querySelector<HTMLElement>("#findings-page");
-  if (findingsRoot && model.route.view === "findings")
-    findingsPage.value?.mount(findingsRoot, currentEngine(), source());
   if (loadOpenLogs()) paint();
 }
 

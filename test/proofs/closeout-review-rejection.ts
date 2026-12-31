@@ -123,10 +123,6 @@ items:
       listed?.some((line) => line.includes(FAILURE) && line.includes("widgets.txt:1")) === true,
       report.required?.map((entry) => ({ id: entry.id, findings: entry.findings })) ?? null,
     );
-    proof.expect(
-      "the rejected finding was stored before restart",
-      (await proof.storedReviewFindings()) > 0,
-    );
     const log = await proof.originMainLog();
     proof.expect(
       "the fix commit is merged into origin main",

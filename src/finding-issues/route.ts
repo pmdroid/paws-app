@@ -193,7 +193,7 @@ function* keepFindingSteps(
   }
   if (stored) return reply(stored, false);
   if (yield* alreadyFiledFindingSteps(q, [kept.finding]))
-    throw new NotKept("This finding already has work. Refresh the Findings page.");
+    throw new NotKept("This finding already has work. Refresh the issue.");
   const saved = yield* saveFollowUpsSteps(q, {
     originItemId: item.id,
     kind: "finding",

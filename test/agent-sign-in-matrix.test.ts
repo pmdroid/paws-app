@@ -117,7 +117,6 @@ const LAUNCH_PATHS: Record<string, (agent: Agent) => Record<string, unknown> & {
   review: (agent) => ({ type: "review", ...work(agent) }),
   "helper classify": helper("classify"),
   "helper select_repository": helper("select_repository"),
-  "helper finding_groups": helper("finding_groups"),
   "helper conversation": helper("conversation", {
     conversation: { itemId: "item", runId: "run", resumeSessionId: "session" },
   }),

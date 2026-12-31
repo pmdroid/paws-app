@@ -16,7 +16,7 @@ import { sameToken } from "../settings";
 import { readBody, send } from "../http-contract";
 import { collectContract } from "../probe-collector";
 import { statusContracts as contracts } from "../server-status";
-import { approvePreview, findingsMovedSteps, workspacePluginSwitchesSteps } from "../db";
+import { approvePreview, workspacePluginSwitchesSteps } from "../db";
 import { ISSUE_VM_DEBUG_PATH, type IssueVmDebug } from "./issue-vm-debug";
 import { routeApp } from "./connected-app";
 import {
@@ -71,7 +71,7 @@ import {
 import type { PublicTls } from "../deployment";
 import { DEFAULT_HOST, DEFAULT_PORT, loadRuntime, pawsPaths } from "../config";
 import { sessionVisibility } from "../session-search";
-import { createFollowUpRoute, saveFindingGroupSteps } from "../follow-ups";
+import { createFollowUpRoute } from "../follow-ups";
 import { webhookChecksNeeded } from "../config";
 import {
   AGENTS_API_PATH,
@@ -81,10 +81,6 @@ import {
   FOLLOW_UP_DISMISS_PATH,
   FOLLOW_UP_START_PATH,
   fakeStatusProvider,
-  FINDINGS_API_PATH,
-  handleFindingsRequest,
-  handleFindingGroupsRequest,
-  FINDING_GROUPS_API_PATH,
   handleStatusRequest,
   dashboardResources,
   SETUP_API_PATH,
@@ -112,13 +108,11 @@ import {
 import {
   BRIEF_SETTINGS_PATH,
   handleBriefSettingsRequest,
-  FINDING_SETTINGS_PATH,
   handleQueueSettingsRequest,
   REQUIRED_ACCOUNTS_PATH,
   handleRequiredAccountsRequest,
   handleMergeSettingsRequest,
   type MergeSettingsOptions,
-  handleFindingSettingsRequest,
   handleIssueVmSettingsRequest,
   ISSUE_VM_SETTINGS_PATH,
   handlePluginSettings,
@@ -1187,27 +1181,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       sessionIds,
     });
   }
-  const oldFindings = path === FINDING_GROUPS_API_PATH || path === FINDINGS_API_PATH;
-  if (oldFindings && (await secrets.store?.run(findingsMovedSteps)))
-    return Response.json({ error: "Not found." }, { status: 404 });
-  if (path === FINDING_GROUPS_API_PATH) {
-    if (!secrets.store) return Response.json({ error: "Not found." }, { status: 404 });
-    return (await handleFindingGroupsRequest(request, {
-      saveGroup: saveFindingGroupSteps,
-      ...(workspace ? { clientId: await workspace.clientId() } : {}),
-      store: secrets.store,
-      ...(principal ? { principal } : {}),
-      ...(sessionIds ? { sessionIds } : {}),
-    }))!;
-  }
-  if (path === FINDINGS_API_PATH) {
-    if (secrets.store === undefined) return Response.json({ error: "Not found." }, { status: 404 });
-    return (await handleFindingsRequest(request, {
-      store: secrets.store,
-      ...(principal === undefined ? {} : { principal }),
-      ...(sessionIds === undefined ? {} : { sessionIds }),
-    }))!;
-  }
   if (isEvidenceFilePath(path)) {
     if (secrets.db === undefined || secrets.evidenceDir === undefined)
       return Response.json({ error: "Not found." }, { status: 404 });
@@ -1224,28 +1197,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       setupRequired: true,
       workspaceReady: workspace !== undefined,
     });
-  if (path === FINDING_SETTINGS_PATH && secrets.store) {
-    const store = secrets.store;
-    const workspaceId = principal?.workspaceId ?? (await store.run(firstWorkspaceIdSteps));
-    if (!workspaceId) return Response.json({ error: "Set up a workspace first." }, { status: 404 });
-    const home = secrets.agentSettings?.home;
-    return (await handleFindingSettingsRequest(request, {
-      store,
-      csrfToken,
-      workspaceId,
-      ...(home === undefined ? {} : { home }),
-      ...(principal === undefined ? {} : { role: principal.role }),
-      audit: (action, subject) =>
-        auditWorkspaceAccess(store, {
-          workspaceId: principal?.workspaceId ?? null,
-          userId: principal?.userId ?? null,
-          action,
-          subject,
-          now: Date.now(),
-        }),
-      ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
-    }))!;
-  }
   if (
     (path === ISSUE_SOURCES_PATH || path.startsWith(`${ISSUE_SOURCES_PATH}/`)) &&
     secrets.issueSources &&

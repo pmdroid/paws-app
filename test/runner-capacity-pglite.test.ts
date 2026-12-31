@@ -65,13 +65,13 @@ function envelope(command: { type: string; purpose?: string }) {
   return { payload: Buffer.from(JSON.stringify(command)).toString("base64url"), signature: "s" };
 }
 
-const FINDING_GROUPS = { type: "helper", purpose: "finding_groups" };
+const CLASSIFY = { type: "helper", purpose: "classify" };
 
 function seedHelper(
   db: Db,
   id: string,
   row: { purpose?: string; result?: unknown; endedAt?: number; expiresAt?: number } = {},
-  command: { type: string; purpose?: string } = FINDING_GROUPS,
+  command: { type: string; purpose?: string } = CLASSIFY,
 ) {
   const { result, ...rest } = row;
   return seed(db, (q) =>
