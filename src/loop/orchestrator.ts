@@ -370,6 +370,7 @@ import {
   trustedRootFilesAt,
   trustedKnownMain,
   trustedChangedPaths,
+  trustedContents,
   hasRulecheckRules,
   repositorySkillNames,
   changedRepositoryConfigError,
@@ -882,7 +883,12 @@ import {
   validateRemoteCandidateAttribution,
 } from "./candidate-reads";
 import { classifyPathsRisk, candidateRiskInputs } from "./candidate-risk";
-import { askRiskApproval, riskApprovalFor, type FixRisk } from "./risk-approval";
+import {
+  askRiskApproval,
+  riskApprovalFor,
+  type FixRisk,
+  type HumanApproval,
+} from "./risk-approval";
 import { sweepWorktrees } from "./worktree-sweep";
 import { sweepCheckpointRefs } from "./checkpoint-ref";
 import {
@@ -1236,15 +1242,10 @@ export class Orchestrator {
     return this.riskDisplayReader.read(itemId, head);
   }
 
-  refreshRiskDisplaySettings(): void {
-    this.riskDisplayReader.refreshSettings();
-  }
-
   constructor(private readonly options: OrchestratorOptions) {
     this.store = options.store;
     this.riskDisplayReader = new RiskDisplayReader({
       store: this.store,
-      readSettings: () => this.readMergePolicy(),
       publicUrl: options.publicUrl,
       journal: options.journal,
     });
@@ -1315,7 +1316,6 @@ export class Orchestrator {
 
   async shutdown(): Promise<void> {
     this.shuttingDown = true;
-    this.riskDisplayReader.close();
     this.closing.abort();
     const owned = [...this.live.values()];
     for (const live of owned) live.controller.abort(new PawsShutdown());
@@ -3836,6 +3836,8 @@ export class Orchestrator {
             ? await mainRerun((await this.itemHead(item)).repo, await this.rulesCommit(item.id))
             : null,
         briefs: Boolean(suggestions),
+        highRiskGlobs: async () =>
+          repository ? (await this.repositoryMerge(item.id, repository)).highRiskPaths : [],
       });
       const ci = await ciChecksFor(this.store, {
         itemId: item.id,
@@ -7346,36 +7348,6 @@ export class Orchestrator {
     });
   }
 
-  private async riskDisplayInputs(item: WorkItemRecord, worktree: string) {
-    const settings = this.riskDisplayReader.inputs();
-    let policyDigest: string | null = null;
-    let policyPaths: readonly string[] | null = null;
-    let policyFiles: ReturnType<RiskDisplayReader["observeFiles"]> = [];
-    try {
-      if (settings.autoApproveHighRisk) {
-        const read = await this.candidatePolicy(item, worktree);
-        const current = read !== null && !("ok" in read) ? read : null;
-        policyDigest = current?.digest ?? null;
-        policyPaths = current?.paths ?? null;
-        const roots = (await this.itemHead(item)).ref === "HEAD" ? [worktree] : [];
-        policyFiles = this.riskDisplayReader.observeFiles(
-          roots.flatMap((root) =>
-            [...(policyPaths ?? []), ".paws/high-risk-paths"].map((path) => join(root, path)),
-          ),
-        );
-      }
-    } catch (error) {
-      journalCaught(
-        error,
-        "orchestrator.riskDisplayInputs",
-        item.id,
-        undefined,
-        this.options.journal,
-      );
-    }
-    return { ...settings, policyDigest, policyPaths, policyFiles };
-  }
-
   private async merge(job: Job): Promise<MergeStep> {
     const itemId = readString(job.payload, "itemId");
     if (itemId === null) return { kind: "obsolete" };
@@ -7464,33 +7436,23 @@ export class Orchestrator {
         mirrorsOff: () => this.mirrorsOff(),
         assertReady: (item) => this.assertPublicationReady(item, run.signal!),
         riskApproval: async (item, published) => {
-          const context = await this.riskDisplayInputs(item, published.worktree);
-          const { autoApproveHighRisk, policyDigest, policyPaths } = context;
-          let approvedHead: string | undefined;
-          let approvalKind: "exact" | "same_patch" | "fix" | undefined;
-          return riskApprovalFor(this.store, {
+          let given: HumanApproval | undefined;
+          const approval = await riskApprovalFor(this.store, {
             itemId: item.id,
             head: published.head,
             publicUrl: this.options.publicUrl,
-            onHumanApproval: (head, kind) => {
-              approvedHead = head;
-              approvalKind = kind;
+            onHumanApproval: (found) => {
+              given = found;
             },
-            autoApproveHighRisk,
-            policyDigest,
-            policyPaths,
+            contents: (paths) => trustedContents(published.worktree, published.head, paths),
             journal: this.options.journal,
             samePatch: (approved, base) =>
               this.sameCandidatePatch(item, published.worktree, approved, published.head, base),
             fixRisk: (approved, base) => this.fixRisk(item, published, approved, base),
             now: this.now(),
-          }).then(async (approval) => {
-            await this.riskDisplayReader.remember(item.id, published.head, {
-              ...context,
-              ...(approvedHead ? { approvedHead, approvalKind } : {}),
-            });
-            return approval;
           });
+          this.riskDisplayReader.remember(item.id, published.head, given);
+          return approval;
         },
         askRiskApproval: async (item, published) => {
           const asked = await askRiskApproval(this.store, {
@@ -7989,12 +7951,7 @@ export class Orchestrator {
         this.options.journal,
       ),
     );
-    if (risk?.tier === "high")
-      await this.riskDisplayReader.remember(
-        item.id,
-        published.head,
-        await this.riskDisplayInputs(item, worktree),
-      );
+    if (risk?.tier === "high") this.riskDisplayReader.remember(item.id, published.head);
     await this.postReviewReplies(item, repository, published.pull.number, published.head);
     const { generation, runs, filed } = await this.store.run(function* (q) {
       return {
@@ -8109,7 +8066,7 @@ export class Orchestrator {
       (candidate?.sha === head
         ? candidate.baseSha
         : (await run(["merge-base", ref, await this.upstreamMainRef(worktree, item.id)])).trim());
-    const { changed, fileGlobs } = await this.riskPaths(
+    const { changed, choiceChanged } = await this.riskPaths(
       worktree,
       repository,
       base,
@@ -8120,9 +8077,10 @@ export class Orchestrator {
     const risk = await classifyPathsRisk({
       git: run,
       base,
+      head,
       changed,
-      ...(fileGlobs ? { fileGlobs } : {}),
-      settingsGlobs: (await this.repositoryMerge(item.id, repository)).highRiskPaths,
+      ...(choiceChanged === undefined ? {} : { choiceChanged }),
+      person: (await this.repositoryMerge(item.id, repository)).ruleFilesForPerson,
     });
     await this.store.run((q) =>
       saveCandidateRiskSteps(q, {
@@ -8144,7 +8102,7 @@ export class Orchestrator {
     base: string,
     head: string,
     remote: boolean,
-  ): Promise<{ changed: string[]; fileGlobs?: string[] }> {
+  ): Promise<{ changed: string[]; choiceChanged?: boolean }> {
     const source = remote ? this.requiredSource(repository) : null;
     if (source)
       return candidateRiskInputs(
@@ -8223,10 +8181,10 @@ export class Orchestrator {
     return carried;
   }
 
-  /* Security: The files the fix from the approved head to the published head changed, and which
-   * of them are high-risk against the repository's paws.yaml on main and `.paws/high-risk-paths`
-   * at `base`. Null when the head is no fix on the approved patch, as after a rebase that changed
-   * it, or when git cannot read it, so the head asks again rather than carrying over.
+  /* Security: The files the fix from the approved head to the published head changed, and which of
+   * them need a person by the repository's paws.yaml on main. Null when the head is no fix on the
+   * approved patch, as after a rebase that changed it, or when git cannot read it, so the head asks
+   * again rather than carrying over.
    */
   private async fixRisk(
     item: WorkItemRecord,
@@ -8239,9 +8197,10 @@ export class Orchestrator {
       if (changed === null) return null;
       const risk = await classifyPathsRisk({
         git: (args) => git(["-C", published.worktree, ...args]),
-        base,
+        base: approved,
+        head: published.head,
         changed,
-        settingsGlobs: (await this.repositoryMerge(item.id, published.repository)).highRiskPaths,
+        person: (await this.repositoryMerge(item.id, published.repository)).ruleFilesForPerson,
       });
       return { changed, paths: risk.paths };
     } catch (error) {
@@ -9028,7 +8987,8 @@ export class Orchestrator {
         journalCaught(error, "orchestrator.routeScope", item.id, undefined, this.options.journal);
         return null;
       });
-      const reason = routeScopeExceeded({ route, ...change, lines });
+      const { highRiskPaths } = await this.repositoryMerge(item.id, repository);
+      const reason = routeScopeExceeded({ route, ...change, lines, highRiskPaths });
       if (reason === null) return false;
       exceeded = {
         runId,

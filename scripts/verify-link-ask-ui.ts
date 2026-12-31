@@ -286,7 +286,7 @@ try {
       });
       await page.goto(`http://127.0.0.1:${server.port}/dashboard/workspace/merging`);
       const gate = page.locator("#merge-risk-gate");
-      await expect(gate.getByRole("heading", { name: "High-risk approval" })).toBeVisible();
+      await expect(gate.getByRole("heading", { name: "Changes to rule files" })).toBeVisible();
       await expect(gate).toContainText("Set PAWS_PUBLIC_URL to an https address.");
       await expect
         .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))

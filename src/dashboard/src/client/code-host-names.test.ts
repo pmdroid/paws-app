@@ -21,7 +21,6 @@ const merging = (upToDateRule: string[] = []) =>
       default: { order: "queue", mainMoved: "overlap" },
       parallel: 3,
       riskGate: { on: true },
-      autoApproveHighRisk: false,
       ciFixAttempts: 3,
       overlapHold: true,
       conflictProneAfter: 2,

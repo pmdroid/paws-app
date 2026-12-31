@@ -1857,7 +1857,7 @@ describe("live status provider", () => {
         { path: "src/auth/session.ts", lists: ["settings", "file"] },
       ],
       securityReview: { state: "passed", detail: null, head },
-      automaticApproval: "Manual approval required",
+      approval: "Manual approval required",
     });
     expect((await provider.issue("ENG-12"))?.risk).toMatchObject({
       tier: "normal",

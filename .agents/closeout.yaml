@@ -123,7 +123,6 @@ items:
     paths:
       - ".agents/**"
       - ".github/workflows/**"
-      - ".paws/high-risk-paths"
       - "deploy/**"
       - "src/acp/env.ts"
       - "src/acp/paths.ts"

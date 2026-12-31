@@ -180,6 +180,21 @@
         "high_risk_paths": {
           "$ref": "#/$defs/strings"
         },
+        "rule_files": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            ".agents/**": {
+              "enum": ["person", "checks"]
+            },
+            ".paws/**": {
+              "enum": ["person", "checks"]
+            },
+            ".rulecheck/**": {
+              "enum": ["person", "checks"]
+            }
+          }
+        },
         "review_apps": {
           "$ref": "#/$defs/strings"
         },

@@ -88,6 +88,11 @@ export function effectivePolicy(
             ...(merging.highRiskPaths.length
               ? [fact("High risk paths", merging.highRiskPaths.join(", "))]
               : []),
+            fact(
+              "Rule files that need a person",
+              merging.ruleFilesForPerson.join(", ") || "None",
+              merge?.ruleFiles === undefined ? "Default" : file,
+            ),
             ...(merging.parallelFiles.length
               ? [fact("Parallel files", merging.parallelFiles.join(", "))]
               : []),

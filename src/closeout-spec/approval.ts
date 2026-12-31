@@ -1,5 +1,5 @@
 import { canonicalJson, sha256Text } from "./policy/canonical";
-import type { Approval, ApprovalFile, ApprovalItem } from "./types";
+import type { Approval, ApprovalFile, ApprovalItem, ChangedContent } from "./types";
 
 export const APPROVAL_LIMITS = { items: 41, question: 300, title: 200, text: 20_000 } as const;
 
@@ -58,7 +58,9 @@ function item(value: unknown): ApprovalItem {
           `the text "${title}" is longer than ${APPROVAL_LIMITS.text.toLocaleString("en-US")} characters`,
         );
       if (TEXT_CONTROL.test(text)) throw new ApprovalRefused(`"${title}" is not plain text`);
-      return { kind: "text", title, text };
+      if (given.once !== undefined && given.once !== true)
+        throw new ApprovalRefused(`once can only be true in "${title}"`);
+      return { kind: "text", title, text, ...(given.once === true ? { once: true } : {}) };
     }
     case "preview":
       return { kind: "preview", title };
@@ -106,19 +108,34 @@ export function parseApproval(value: {
 
 const hashOf = (shown: ApprovalFile) => shown.sha256.toLowerCase().replace(/^sha256:/, "");
 
+const asked = (approval: Approval, show: readonly ApprovalItem[]) => ({
+  question: approval.question,
+  show: show.map((entry) =>
+    entry.kind === "text" || entry.kind === "preview"
+      ? entry
+      : { kind: entry.kind, title: entry.title, files: approvalFiles([entry]).map(hashOf) },
+  ),
+  draw: approval.draw === true,
+});
+
+/* Security: What a later commit must have in common with the approved one: the same check with the same options and code, the same question, and the same files with the same content. A preview shows one commit's app, so it never carries over. */
+export function changesDigest(
+  check: unknown,
+  approval: Approval,
+  files: readonly ChangedContent[],
+): string | undefined {
+  if (!files.length || approval.show.some((entry) => entry.kind === "preview")) return undefined;
+  const lasting = approval.show.filter((entry) => entry.kind !== "text" || entry.once !== true);
+  return sha256Text(canonicalJson({ check, ...asked(approval, lasting), files }));
+}
+
 /* Invariant: One approval counts for this and nothing else: the inputs of the check, the question, every item in its order and the preview.
    Files count by what is in them, so a check that ran again and found the same thing keeps its open request. */
 export function approvalDigest(key: string, approval: Approval, preview: string | null): string {
   return sha256Text(
     canonicalJson({
       key,
-      question: approval.question,
-      show: approval.show.map((entry) =>
-        entry.kind === "text" || entry.kind === "preview"
-          ? entry
-          : { kind: entry.kind, title: entry.title, files: approvalFiles([entry]).map(hashOf) },
-      ),
-      draw: approval.draw === true,
+      ...asked(approval, approval.show),
       preview: approval.show.some((entry) => entry.kind === "preview") ? preview : null,
     }),
   );

@@ -21,6 +21,8 @@ const NEEDS: Readonly<Record<CheckNeed, readonly StageNeed[]>> = {
   compare: ["compareScreenshots"],
   progress: ["reportProgress"],
   agentEvidence: ["readAgentEvidence"],
+  changes: ["readChanges"],
+  reviews: ["readReviews"],
   programs: ["runTool"],
 };
 const isCheckNeed = (need: string): need is CheckNeed => Object.hasOwn(NEEDS, need);
@@ -54,6 +56,8 @@ function partsOf(needs: readonly CheckNeed[], context: VerifyContext, signal: Ab
     }),
     progress: () => ({ report: (note) => context.reportProgress(note) }),
     agentEvidence: () => ({ read: (checkId) => context.readAgentEvidence(checkId) }),
+    changes: () => ({ matched: () => context.readChanges() }),
+    reviews: () => ({ results: () => context.readReviews() }),
     programs: () => ({ run: ({ tool, args, on }) => context.runTool({ tool, args, on }) }),
   };
   return Object.freeze({

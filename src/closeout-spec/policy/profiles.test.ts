@@ -82,7 +82,7 @@ describe("profiles in closeout.yaml", () => {
     const applied = applyProfile(
       policy,
       { ...route, highRiskGlobs: [] },
-      { paths: ["a"], lines: 1, baseHighRiskGlobs: [] },
+      { paths: ["a"], lines: 1 },
     );
     if (!applied.ok) throw new Error(applied.message);
     expect(applied.policy.items[1]).not.toHaveProperty("optional");
@@ -114,7 +114,7 @@ describe("profiles in closeout.yaml", () => {
       highRiskGlobs: [],
     };
     const applied = (paths: string[] | null, name = "infra") =>
-      applyProfile(policy, { ...route, profile: name }, { paths, lines: 1, baseHighRiskGlobs: [] });
+      applyProfile(policy, { ...route, profile: name }, { paths, lines: 1 });
     const fits = applied(["terraform/main.tf"]);
     if (!fits.ok) throw new Error(fits.message);
     expect(fits.note).toBeUndefined();

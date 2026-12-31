@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { checkoutPatterns } from "../worktree-checkout";
 import { delimiter, join } from "node:path";
 import { afterOrder, earlyCommands, prerequisites, waitingMessage } from "./policy/after";
-import { anyPathMatches, pathsMatch } from "./policy/paths";
+import { anyPathMatches, matchedPaths } from "./policy/paths";
 import { loadMemoryPolicy, type TreePolicy } from "./policy/resolve";
 import type { PolicyFilesLoad } from "./policy/load";
 import { changesPolicyInput } from "./policy/inputs";
@@ -31,7 +31,7 @@ import {
 } from "./run/env";
 import { scrubText } from "./run/scrub";
 import { trackCommandOutput, type LiveCommandOutput } from "./command-output";
-import { changedLines, git, highRiskGlobsAt, readHead, resolveCommit } from "./run/exec";
+import { changedLines, git, readHead, resolveCommit } from "./run/exec";
 import { applyProfile, skipReason, type CloseoutRoute } from "./evaluate/profile";
 import { executeProbe, PROBE_TIMEOUT_SECONDS } from "./run/probe";
 import { probeArgv, probeCheckId } from "./rule-result";
@@ -49,7 +49,6 @@ import { withSince } from "./since";
 import type {
   PublishedEvidence,
   ResolvedEvidence,
-  ResolvedItem,
   ResolvedRequirement,
   ResolvedRule,
   ResolvedSetup,
@@ -1931,20 +1930,6 @@ function describeItem(item: ResolvedSetup | ResolvedRequirement, paths: readonly
   };
 }
 
-function matchedPaths(
-  item: Pick<ResolvedItem, "paths" | "except">,
-  paths: readonly string[],
-): string[] {
-  const patterns = item.paths;
-  const matched =
-    patterns === undefined || patterns.length === 0
-      ? paths
-      : paths.filter((path) => patterns.some((pattern) => pathsMatch(pattern, path)));
-  return [...matched]
-    .filter((path) => !item.except?.some((pattern) => pathsMatch(pattern, path)))
-    .sort();
-}
-
 async function changedPaths(
   workspace: string,
   needed: boolean,
@@ -1957,7 +1942,7 @@ async function changedPaths(
 }
 
 async function profiled(workspace: string, route: CloseoutRoute | undefined, policy: TreePolicy) {
-  const unknown = { paths: undefined, lines: undefined, baseHighRiskGlobs: undefined };
+  const unknown = { paths: undefined, lines: undefined };
   if (!route || !(await clean(workspace))) return applyProfile(policy, route, unknown);
   const base = await comparisonBase(workspace);
   if (base === undefined) return applyProfile(policy, route, unknown);
@@ -1966,7 +1951,6 @@ async function profiled(workspace: string, route: CloseoutRoute | undefined, pol
   return applyProfile(policy, route, {
     paths: listed?.paths,
     lines: await changedLines(workspace, base, "HEAD", env),
-    baseHighRiskGlobs: await highRiskGlobsAt(workspace, base, env),
   });
 }
 

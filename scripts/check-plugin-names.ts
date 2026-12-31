@@ -11,6 +11,7 @@ const PLAIN_WORDS = new Set([
   "ci-main",
   "cost-export",
   "findings",
+  "high-risk",
   "mcp",
   "page-speed",
   "screenshots",

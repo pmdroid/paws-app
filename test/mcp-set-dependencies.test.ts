@@ -414,7 +414,9 @@ test("more than 20 blockers, finished work and a read-only connection are refuse
   expect((await call(target.key, [])).body.code).toBe("work_finished");
   const readOnly = await connect(db, [RUNTIME_READ_SCOPE]);
   expect(await readOnly.tools()).not.toContain("set_dependencies");
-  const audit = await db.run((q) => q.all(q.orm.select().from(q.t.workspaceAccessAudit)));
+  const audit = await db.run((q) =>
+    q.all(q.orm.select().from(q.t.workspaceAccessAudit).orderBy(q.t.workspaceAccessAudit.id)),
+  );
   expect(audit.map((row) => row.action)).toEqual([
     "mcp.set_dependencies.too_many_dependencies",
     "mcp.set_dependencies.accepted",

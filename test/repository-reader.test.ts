@@ -353,10 +353,16 @@ test("remote preflight reads review requirements through an explicit cold reader
   expect(calls).not.toEqual([]);
 });
 
-test("remote risk classification reads changed paths and the base policy without a mirror", async () => {
-  const { work, head: base, access } = fixture({ ".paws/high-risk-paths": "src/app.ts\n" });
+test("remote risk classification reads changed paths and both choices without a mirror", async () => {
+  const {
+    work,
+    head: base,
+    access,
+  } = fixture({
+    ".agents/paws.yaml": "version: 1\nmerge: { rule_files: { '.agents/**': checks } }\n",
+  });
   writeFileSync(join(work, "src/app.ts"), "export const changed = true;\n");
-  rmSync(join(work, ".paws/high-risk-paths"));
+  writeFileSync(join(work, ".agents/paws.yaml"), "version: 1\n");
   execFileSync("git", ["-C", work, "add", "."]);
   execFileSync("git", [
     "-C",
@@ -376,12 +382,12 @@ test("remote risk classification reads changed paths and the base policy without
       throw new Error("local Git must not run");
     },
     base,
-    changed: input.changed,
-    fileGlobs: input.fileGlobs,
-    settingsGlobs: [],
+    head,
+    ...input,
+    person: [],
   });
   expect(risk.tier).toBe("high");
-  expect(risk.paths).toEqual([".paws/high-risk-paths", "src/app.ts"]);
+  expect(risk.paths).toEqual([".agents/paws.yaml"]);
 });
 
 test("a GitHub outage while reading risk inputs is retried, not classified", async () => {
@@ -396,7 +402,7 @@ test("a GitHub outage while reading risk inputs is retried, not classified", asy
   expect(isTransient(await outcome("invalid"))).toBe(false);
   const failedFill = await candidateRiskInputs(
     {
-      changedPaths: async () => ({ ok: true, paths: ["a.ts"] }),
+      changedPaths: async () => ({ ok: true, paths: [".agents/paws.yaml"] }),
       listBlobs: async () => ({ ok: false, stderr: "not read from the repository yet" }),
       fill: async () => ({ ok: false, stderr: "HTTP 403", kind: "unavailable" }),
     } as never,

@@ -241,15 +241,14 @@ export {
   BUILT_IN_HIGH_RISK_GLOBS,
   classifyRisk,
   HIGH_RISK_GLOBS_MAX,
-  HIGH_RISK_PATHS_FILE,
-  HIGH_RISK_PATHS_FILE_MAX_BYTES,
-  classifyRiskByList,
+  RULE_FILE_CHOICE_CHANGED,
+  classifyRuleFiles,
   highRiskGlobError,
-  parseHighRiskPathsFile,
   riskCarryOverReason,
   riskLine,
   type RiskClassification,
   type RiskMatch,
+  type RuleFileGlob,
   type RiskTier,
 } from "./risk";
 export { routeFits } from "./route";

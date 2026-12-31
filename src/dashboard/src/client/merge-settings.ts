@@ -351,32 +351,16 @@ function checksSection({ ciFixAttempts, source }: MergeSettingsView): string {
 }
 
 function riskApprovalSection(data: MergeSettingsView): string {
-  const { riskGate: gate, autoApproveHighRisk: auto } = data;
-  if (!gate && auto === undefined) return "";
-  const on = gate?.on === true;
-  const effective = on
-    ? `A pull request that changes a high-risk path waits for an approval on its issue page before it joins the merge queue${auto ? ", unless both reviews are clean" : ""}. The person who delegated the issue or the project lead approves each high-risk head.`
-    : (gate?.reason ?? (gate ? "The risk gate is off." : undefined));
-  const toggle =
-    auto === undefined
-      ? ""
-      : settingsChoice({
-          kind: "toggle",
-          name: "auto-approve-high-risk",
-          defaultChecked: auto,
-          disabled: !on,
-          label: "Let high-risk changes through when both reviews are clean",
-          "aria-describedby": "auto-approve-high-risk-help",
-        }) +
-        `<small class="ds-hint" id="auto-approve-high-risk-help">Off by default. When on, a high-risk change can merge without a person only when Closeout accepted the exact commit, neither security nor independent review has a P2-or-worse finding, including in pre-existing code, and no rule probe failed. A new commit needs its own reviews. Changes to the risk rules or agent instructions still need a person.${on ? "" : " Turn on the risk gate before changing this setting."}</small>`;
-  return `<section id="merge-risk-gate">${settingsSection("High-risk approval")}${settingsRow({ label: "High-risk approval", hint: effective }, toggle)}</section>`;
+  const { riskGate: gate } = data;
+  if (!gate) return "";
+  const hint = gate.on
+    ? "A pull request that changes Paws' own rule files waits for an approval on its issue page before it joins the merge queue, unless merge.rule_files in the repository leaves that folder to the checks. The person who delegated the issue or a workspace admin approves."
+    : (gate.reason ?? "The risk gate is off.");
+  return `<section id="merge-risk-gate">${settingsSection("Changes to rule files")}${settingsRow({ label: "Approval before the merge", hint }, "")}</section>`;
 }
 
 export function mergeSettingsBody(data: MergeSettingsView): MergeSettings {
   return {
-    ...(data.autoApproveHighRisk === undefined
-      ? {}
-      : { autoApproveHighRisk: data.autoApproveHighRisk }),
     default: data.default,
     ...(data.parallel === undefined ? {} : { parallel: data.parallel }),
     ...(data.overlapHold === undefined ? {} : { overlapHold: data.overlapHold }),
@@ -479,9 +463,6 @@ export function createMergeSettings(invalidate: () => void): {
     data.default = read("default", data.default);
     if (data.parallel !== undefined)
       data.parallel = Number(value("merge-parallel") ?? data.parallel);
-    if (data.autoApproveHighRisk !== undefined)
-      data.autoApproveHighRisk =
-        root!.querySelector<HTMLInputElement>('[name="auto-approve-high-risk"]')?.checked ?? false;
     if (data.overlapHold !== undefined)
       data.overlapHold =
         form.querySelector<HTMLInputElement>('[name="overlap-hold"]')?.checked ?? data.overlapHold;

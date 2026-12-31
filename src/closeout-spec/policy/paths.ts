@@ -168,3 +168,17 @@ function segmentMatch(pattern: string, text: string): boolean {
   }
   return patternIndex === patternChars.length;
 }
+
+export function matchedPaths(
+  item: { paths?: readonly string[]; except?: readonly string[] },
+  paths: readonly string[],
+): string[] {
+  const patterns = item.paths;
+  const matched =
+    patterns === undefined || patterns.length === 0
+      ? paths
+      : paths.filter((path) => patterns.some((pattern) => pathsMatch(pattern, path)));
+  return [...matched]
+    .filter((path) => !item.except?.some((pattern) => pathsMatch(pattern, path)))
+    .sort();
+}

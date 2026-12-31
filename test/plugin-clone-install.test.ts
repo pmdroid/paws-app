@@ -240,6 +240,7 @@ test("a local Paws offers what it can use, installs it with one request and runs
     "Screenshot comparison",
     "Page speed",
     "Security scan",
+    "High-risk files",
     "Agent pictures",
     "Findings",
     "Triage",

@@ -23,7 +23,6 @@ const ci = z.object({
 });
 const merging = ci.extend({
   default: z.object({ order: z.enum(MERGE_ORDERS), mainMoved: z.enum(MAIN_MOVED) }),
-  autoApproveHighRisk: flag,
   overlapHold: flag,
   parallel: number.optional(),
   conflictProneAfter: number,
