@@ -1,13 +1,5 @@
-export {
-  DEFAULT,
-  FLOW_WHYS,
-  issueProblems,
-  pickFlow,
-  type Flow,
-  type Issue,
-  type Picked,
-} from "./pick";
-export { BLOCK, blockOf, ISSUE, SHIPPED, SHIPPED_FLOW, type FlowShape } from "./shape";
+export { DEFAULT, FLOW_WHYS, issueProblems, pickFlow, type Flow } from "./pick";
+export { BLOCK, blockOf, ISSUE, SHIPPED, SHIPPED_FLOW } from "./shape";
 export {
   beginFlowSteps,
   flowElsewhereSteps,
@@ -17,7 +9,5 @@ export {
   issueWork,
   leaveFlowSteps,
   MOST_TEXT,
-  waitsForFlow,
-  type IssueRun,
 } from "./flows";
-export { itemFlowSteps, type ItemFlow } from "./shown";
+export { itemFlowSteps } from "./shown";

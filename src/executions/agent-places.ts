@@ -368,7 +368,6 @@ export function createAgentPlaces(options: {
   };
 }
 
-export type AgentPlaces = ReturnType<typeof createAgentPlaces>;
 
 function noRunnerError(agent: string, details: readonly string[]): UserFacingError {
   const named = details.length ? `: ${details.join("; ")}.` : ".";

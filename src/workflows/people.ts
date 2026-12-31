@@ -172,4 +172,3 @@ export function createPeople(options: PeopleOptions) {
     },
   };
 }
-export type People = ReturnType<typeof createPeople>;

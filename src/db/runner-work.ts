@@ -856,21 +856,6 @@ export function* extendStalledRunnerWorkSteps(
   );
 }
 
-export function* setRunnerWorkConsumedSequenceSteps(
-  q: Q,
-  runId: string,
-  generation: number,
-  sequence: number,
-) {
-  const w = q.t.runnerWork;
-  yield* q.exec(
-    q.orm
-      .update(w)
-      .set({ consumedSequence: sql`greatest(${w.consumedSequence}, ${sequence})` })
-      .where(and(eq(w.runId, runId), eq(w.generation, generation))),
-  );
-}
-
 export function* itemSessionResultsSteps(q: Q, itemId: string) {
   const { runnerResult: result, runnerCommand: command, run } = q.t;
   return yield* q.all(

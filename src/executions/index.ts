@@ -1,5 +1,5 @@
 export { registerExecutionEvents, toolAnswerText, type RunnerEventHandlers } from "./events";
-export { actHere, ExecutionTaken, lookHere, type ActHere } from "./act";
+export { actHere, ExecutionTaken, lookHere } from "./act";
 export { lookKind, type LookStep } from "./look";
 export {
   Refused,
@@ -7,7 +7,6 @@ export {
   workOnExecution,
   type ExecutionKind,
   type ExecutionKinds,
-  type HoldExecution,
   type SendExecution,
 } from "./work";
 export {
@@ -16,7 +15,6 @@ export {
   readRunnerCommand,
   type RunnerAsk,
   type RunnerCommandResult,
-  type TurnInputs,
 } from "./runner";
 export {
   machineWaitLine,
@@ -33,6 +31,5 @@ export {
   sessionOnRunnerSteps,
   type SessionRestoreFailure,
   type SessionRestoreInput,
-  type SessionRestorePlan,
 } from "./session-restore";
 export { USAGE_LIMIT_RESUME_SLACK_MS, UsageLimitPause, type UsageLimit } from "./usage-limit";

@@ -190,4 +190,3 @@ export function createSetup({ store, clock, contextOf, readNow }: SetupOptions) 
     },
   };
 }
-export type Setup = ReturnType<typeof createSetup>;

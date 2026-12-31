@@ -16,7 +16,6 @@ import {
   repairExecutionsSteps,
   runnerWorkAssignmentSteps,
   setCurrentRunSteps,
-  setRunnerWorkConsumedSequenceSteps,
   setRunnerWorkCursorSteps,
   TURN_TIME_LIMIT,
   turnAtLimitSteps,
@@ -252,13 +251,13 @@ test("what a turn has read of its events never goes back, and the next command b
     });
   await db.run((q) => setRunnerWorkCursorSteps(q, run.id, 1, 6));
   await db.run((q) => setRunnerWorkCursorSteps(q, run.id, 1, 2));
-  await db.run((q) => setRunnerWorkConsumedSequenceSteps(q, run.id, 1, 4));
+  await db.run((q) => setRunnerWorkCursorSteps(q, run.id, 1, 4));
   expect(await read()).toBe(6);
   await db.run((q) => setRunnerWorkCursorSteps(q, run.id, 1, 9));
   expect(await read()).toBe(9);
   clock.at += 60_001 + RUNNER_LEASE_GRACE_MS;
   await started(2);
-  await db.run((q) => setRunnerWorkConsumedSequenceSteps(q, run.id, 1, 9));
+  await db.run((q) => setRunnerWorkCursorSteps(q, run.id, 1, 9));
   expect(await read()).toBe(0);
 });
 
