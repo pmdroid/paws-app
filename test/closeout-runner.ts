@@ -1,6 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { runDir, type RunAgentOptions, type RunAgentResult } from "../src/acp";
+import { createCloseoutGate } from "../src/closeout";
 import { JOB_KIND, systemClock, type Clock } from "../src/core";
 import {
   answerExecutionSteps,
@@ -42,20 +43,29 @@ function closeoutRunner(options: {
   clock?: Clock;
   pawsRoot: string;
   agent(itemId: string): FakeRunner;
+  launch: OrchestratorOptions["launch"];
 }): { readCommand(at: RunnerExecutionResult): Promise<RunnerCommandResult> } {
   const { store, pawsRoot, clock = systemClock } = options;
   const results = new Map<string, RunnerCommandResult>();
   /* Why: How a review ends decides whether another number follows, so its answer comes as a runner's does. */
   async function review({ id, limitMs }: Execution, command: ReviewCommand, itemId: string) {
     const item = (await getWorkItem(store, itemId))!;
-    const { prompt, reviewCommand, repository } = command;
-    const { agent, model, effort } = command.profile;
+    const { prompt, reviewCommand, repository, runtimes } = command;
+    const profile = command.profile as NonNullable<RunAgentOptions["profile"]>;
+    const worktreePath = join(pawsRoot, "worktrees", itemPathId(item));
+    const { command: program, ...launched } =
+      options.launch?.({
+        ...{ role: "reviewer", profile, purpose: "review", prompt },
+        ...{ itemId: itemPathId(item), worktree: worktreePath },
+      }) ?? {};
     let text = "";
     const result = await options
       .agent(itemId)({
         ...{ role: "reviewer", itemId: itemPathId(item), runId: `review-${id}`, prompt, pawsRoot },
-        worktreePath: join(pawsRoot, "worktrees", itemPathId(item)),
-        profile: { agent, model, effort } as RunAgentOptions["profile"],
+        ...{ worktreePath, profile },
+        ...(program ? { command: program } : {}),
+        ...launched,
+        ...(runtimes ? { runtimes: async () => ({ runtimes, notices: [] }) } : {}),
         ...{ checkpoint: false, readOnly: true, timeoutMs: limitMs },
         ...(reviewCommand ? { reviewCommand } : {}),
         mainSha: repository.mainSha ?? repository.baseSha,
@@ -156,11 +166,31 @@ function closeoutRunner(options: {
 
 /* Why: A test that fakes its runner fakes the commands of Closeout with it, unless it reads them itself. */
 export function withCloseoutRunner<
-  O extends Pick<OrchestratorOptions, "store" | "jobs" | "clock" | "pawsRoot" | "remoteExecution">,
+  O extends Pick<
+    OrchestratorOptions,
+    "store" | "jobs" | "clock" | "pawsRoot" | "remoteExecution" | "launch"
+  >,
 >(options: O): O {
-  const { store, jobs, clock, pawsRoot, remoteExecution: remote } = options;
+  const { store, jobs, clock, pawsRoot, launch, remoteExecution: remote } = options;
   if (!remote || !jobs || remote.readCommand) return options;
   const agent = (itemId: string) => remote.agentForItem(itemId);
-  const { readCommand } = closeoutRunner({ store, jobs, clock, pawsRoot, agent });
+  const { readCommand } = closeoutRunner({ store, jobs, clock, pawsRoot, agent, launch });
   return { ...options, remoteExecution: { ...remote, readCommand } };
+}
+
+/* Why: Closeout has no run of its own, so a test that wants to know how often it ran counts the verdicts. */
+export function countedVerdicts() {
+  let count = 0;
+  const closeoutGate: OrchestratorOptions["closeoutGate"] = (options) => {
+    const gate = createCloseoutGate(options);
+    return {
+      ...gate,
+      async run(input) {
+        const verdict = await gate.run(input);
+        count += 1;
+        return verdict;
+      },
+    };
+  };
+  return { closeoutGate, count: () => count };
 }

@@ -1239,8 +1239,7 @@ export function createRunnerWork(options: {
         const { event: came } = input;
         const answered =
           command.type !== "checks" &&
-          (came.type === "tool" ||
-            (came.type === "progress" && !came.notice && came.preparation === undefined));
+          (came.type === "tool" || (came.type === "progress" && came.preparation === undefined));
         if (answered) woke = yield* queueExecutionEventSteps(q, key, at);
         // Why: Nobody reads along while Closeout waits for an execution, so its steps are saved as they come.
         if (step && executionId && step.type !== "report")

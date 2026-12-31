@@ -1445,7 +1445,7 @@ export class Orchestrator {
       const item =
         itemId === null ? null : await this.store.run((q) => getWorkItemSteps(q, itemId));
       if (!item || !this.reverifyEligible(item) || !(await context.isCurrent())) return;
-      if (await this.waitingForItemOwner(job, context)) return;
+      if (await this.waitingForItemOwner(job, context, withVerificationWait(job, item))) return;
       if (!(await this.reverifyJobCurrent(job, item))) {
         await this.replaceStaleReverify(job, context, item.id);
         return;
@@ -5678,7 +5678,7 @@ export class Orchestrator {
     },
     progress: async ({ itemId, ...origin }, text) => {
       const item = await this.store.run((q) => getWorkItemSteps(q, itemId));
-      if (!item) return;
+      if (!item || /^Installed runtimes /.test(text)) return;
       await this.updateHook(item)
         .post(text, origin)
         .catch((error: unknown) =>
@@ -6971,20 +6971,11 @@ export class Orchestrator {
       !this.reverifyEligible(current)
     )
       return;
-    const payload = job.payload as Record<string, unknown>;
+    const { payload } = withVerificationWait(job, current);
     const now = this.now();
     const runAt = reviewer.deadlineAt ?? now + REVIEWER_WAIT_POLL_MS;
     const wait = { ...reviewer, detail: { reviewer: true } };
-    await this.store.transaction((q) =>
-      parkVerificationSteps(q, job, now, runAt, wait, {
-        ...payload,
-        verificationWaitRunId: current.currentRunId,
-        verificationWaitAccepted:
-          "verificationWaitAccepted" in payload
-            ? payload.verificationWaitAccepted
-            : current.acceptedHead,
-      }),
-    );
+    await this.store.transaction((q) => parkVerificationSteps(q, job, now, runAt, wait, payload));
   }
 
   private acceptedWhileWaiting(payload: unknown, item: WorkItemRecord, head: string): boolean {
@@ -10571,11 +10562,15 @@ export class Orchestrator {
     return item?.state === "queued" && !item.cancelRequested;
   }
 
-  private async waitingForItemOwner(job: Job, context: JobContext): Promise<boolean> {
+  private async waitingForItemOwner(
+    job: Job,
+    context: JobContext,
+    waiting: Job = job,
+  ): Promise<boolean> {
     const itemId = readString(job.payload, "itemId");
     if (itemId === null || !this.jobContexts.has(itemId) || !(await context.isCurrent()))
       return false;
-    if ((await waitForMergeTurn(this.store, job, this.now())) !== "parked") return false;
+    if ((await waitForMergeTurn(this.store, waiting, this.now())) !== "parked") return false;
     this.options.journal?.(
       `resume job ${job.id} for item ${itemId} waits for the job that still owns the item`,
     );
@@ -13297,6 +13292,14 @@ function sameRunnerWait(
 
 /* Why: A Closeout that began in the job of the agent's turn still needs these in its own job. */
 type Turn = { runId: string; conflict?: ConflictChecks; ci?: CiChecks };
+
+/* Why: The work can move on while its job waits, and only this says that the job still belongs to it. */
+function withVerificationWait(job: Job, { currentRunId, acceptedHead }: WorkItemRecord) {
+  const before = job.payload as Record<string, unknown>;
+  const { verificationWaitAccepted = acceptedHead } = before;
+  const wait = { verificationWaitRunId: currentRunId, verificationWaitAccepted };
+  return { ...job, payload: { ...before, ...wait } };
+}
 
 const REVIEWER_WAIT_POLL_MS = 5 * 60_000;
 const REVIEWER_WAITS =
