@@ -13,7 +13,7 @@ import { BASE, HEAD, type workExecutionFixture } from "./work-execution-fixture"
 
 export type Fixture = Awaited<ReturnType<typeof workExecutionFixture>>;
 type Review = Extract<RunnerCommand, { type: "review" }>;
-type Look = { waits: readonly string[] } | { failed: string } | { found: string[] };
+export type Look = { waits: readonly string[] } | { failed: string } | { found: string[] };
 type Asked = { head?: string; round?: number; itemId?: string; policyDigest?: string };
 
 export const LEASE_MS = 30_000;

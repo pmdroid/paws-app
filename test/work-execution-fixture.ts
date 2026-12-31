@@ -44,6 +44,7 @@ const LIMIT_MS = 30 * 60_000;
 const REPOSITORY = { owner: "acme", repo: "fixture", remoteUrl: "https://github.com/acme/fixture" };
 
 type Command = Extract<RunnerCommand, { type: "checks" }>;
+type Taken = Pick<Command, "id" | "runnerId" | "runId" | "generation">;
 
 export const download = { url: "https://example.com/scan", sha256: "a".repeat(64) };
 
@@ -219,7 +220,7 @@ export async function workExecutionFixture(
       if (found?.type !== "checks") throw new Error("The command was not sent.");
       return found;
     },
-    async take(command: Command, to = command.runnerId) {
+    async take(command: Taken, to = command.runnerId) {
       await main.work.acknowledge(to, command.id);
       return main.work.issueGrant({
         ...{ runnerId: to, runId: command.runId, generation: command.generation },
@@ -238,7 +239,7 @@ export async function workExecutionFixture(
         },
       });
     },
-    confirmStopped({ runId, generation, id }: Command, of = runnerId) {
+    confirmStopped({ runId, generation, id }: Taken, of = runnerId) {
       return main.work.heartbeat(of, {}, undefined, undefined, undefined, [
         { runId, generation, commandId: id },
       ]);
