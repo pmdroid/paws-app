@@ -1,7 +1,6 @@
 export { createFollowUpRoute, type FollowUpAccess, type FollowUpRouteOptions } from "./route";
 export {
   saveAndStartSplitChildrenSteps,
-  saveFindingGroupSteps,
   followUpActorSteps,
   saveFollowUpsSteps,
   type FollowUpKind,

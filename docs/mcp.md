@@ -37,7 +37,7 @@ When the client also asks for `paws:work:write` and you tick the box for it on t
 
 A person approves the exact commit of work that came in through `add_work` before Paws merges it, also when high-risk approval is off. A new commit needs a new approval. A workspace admin or the member who started the item approves it on the item page. A request to start, a reply in a tracker and a passed check don't count.
 
-The same holds for work that Paws makes from it: the pieces of a split, follow-ups, continuations, scheduled runs, finding groups and combined rule work. When Paws can't tell where work comes from, it asks for the approval as well. Putting items under one parent by hand adds no approval.
+The same holds for work that Paws makes from it: the pieces of a split, follow-ups, continuations, scheduled runs and combined rule work. When Paws can't tell where work comes from, it asks for the approval as well. Putting items under one parent by hand adds no approval.
 
 ## Pause, resume and stop
 

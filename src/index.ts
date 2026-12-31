@@ -34,11 +34,6 @@ import { createAccountUsage, createAgentAuth, createSignInFacts } from "./agent-
 import { browserSetup, deploymentSettings, pendingLink, seedPreset } from "./first-run";
 import { forgetSetupToken, SETUP_TOKEN_FILE, setupLink, setupToken } from "./onboarding";
 import {
-  createFindingGrouping,
-  registerFindingGrouping,
-  workspaceGroupingSources,
-} from "./finding-groups";
-import {
   canStartAgain,
   createShutdown,
   handleRestart,
@@ -165,7 +160,6 @@ import {
   runnerHasCapacitySteps,
   workspaceMemberSteps,
   enabledRunnerIdsSteps,
-  listWorkspaceIds,
   CLOSEOUT_POLICY_REFRESH,
   enqueueCloseoutPolicyRefresh,
   githubConnectionSteps,
@@ -1733,11 +1727,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   void remote?.catch((caughtError4) => {
     journalCaught(caughtError4, "index.startPaws", null);
   });
-  const findingGrouping = await createFindingGrouping({
-    store,
-    secretsDir: paths.secretsDir,
-    sources: async (workspaceId) => workspaceGroupingSources(store, workspaceId, ""),
-  });
   const remoteExecution: OrchestratorOptions["remoteExecution"] = remote
     ? {
         dispatchOnAssignment: true,
@@ -2997,12 +2986,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           Date.now,
           issueIntake.freshIssue,
         );
-      });
-      await registerFindingGrouping(created.jobs, {
-        groupingTime: () => loadSettings(paths.home).findingsGroupingTime ?? "06:00",
-        workspaces: () => listWorkspaceIds(store),
-        run: (workspaceId, signal) =>
-          findingGrouping.run(workspaceId, AbortSignal.any([signal, abort.signal])),
       });
       await registerRecoveryJobs(created.jobs, () => attached.requestExecution());
       await registerScheduler(created.jobs, (signal) => attached.reconcileExecution(signal));

@@ -14,11 +14,7 @@ import {
   workStartSteps,
   type Db,
 } from "../src/db";
-import {
-  saveAndStartSplitChildrenSteps,
-  saveFindingGroupSteps,
-  saveFollowUpsSteps,
-} from "../src/follow-ups";
+import { saveAndStartSplitChildrenSteps, saveFollowUpsSteps } from "../src/follow-ups";
 import { riskApprovalFor } from "../src/loop";
 import { createLiveWorkWriter } from "../src/outside-requests";
 import { handleSessionMessage, SESSION_MESSAGE_PATH } from "../src/session-controls";
@@ -205,38 +201,6 @@ async function continuation(db: Db, itemId: string) {
   return links.at(-1)!.sourceRef;
 }
 
-async function findingGroup(db: Db, itemId: string) {
-  const plain = await saveWork(db, {
-    actor: ADA,
-    title: "Other work",
-    brief: "Other work.",
-    repository: REPOSITORY,
-    idempotencyKey: "other",
-    now: 100,
-  });
-  if (!plain.ok) throw new Error(plain.refusal.message);
-  type Input = Parameters<typeof saveFindingGroupSteps>[1];
-  const finding = (id: number) => ({ id }) as unknown as Input["rows"][number];
-  const from = (id: string) => [{ itemId: id, sessionKey: null }];
-  const key = await db.transaction((q) =>
-    saveFindingGroupSteps(q, {
-      actor: ADA,
-      group: { id: "g", repository: REPOSITORY } as Input["group"],
-      rows: [finding(1), finding(2)],
-      items: new Map([
-        [1, from(plain.item.id)],
-        [2, from(itemId)],
-      ]) as Input["items"],
-      sessions: null as unknown as Input["sessions"],
-      now: 600,
-    }),
-  );
-  const [row] = await db.run((q) =>
-    q.all(q.orm.select().from(q.t.workItem).where(eq(q.t.workItem.pawsKey, key))),
-  );
-  return row!.id;
-}
-
 async function scheduled(db: Db, itemId: string) {
   const { version } = (await db.run((q) => workStartSteps(q, itemId)))!;
   const made = await createWorkSchedule(db, {
@@ -281,7 +245,6 @@ const made: [string, Make][] = [
     started(async (db, first) => followUp(db, await followUp(db, await split(db, first)))),
   ],
   ["a continuation", started(continuation)],
-  ["a finding group with other work", started(findingGroup)],
   ["a scheduled run", scheduled],
   ["a rule from a pull request comment", started(keptRule({ comments: ["Keep it apart."] }))],
   ["a rule from a review thread", started(keptRule({ thread: "Keep it apart." }))],

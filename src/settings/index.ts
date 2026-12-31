@@ -23,8 +23,6 @@ export type { BriefSettingsOptions } from "./brief";
 export type { QueueSettingsOptions } from "./handler";
 export { handleMergeSettingsRequest } from "./merging";
 export type { HotFileView, MergeSettingsOptions, OverlapHoldView } from "./merging";
-export { FINDING_SETTINGS_PATH, handleFindingSettingsRequest } from "./findings";
-export type { FindingSettingsOptions } from "./findings";
 export {
   HTTP_CONTRACTS as RESOURCE_HTTP_CONTRACTS,
   resourceContracts,

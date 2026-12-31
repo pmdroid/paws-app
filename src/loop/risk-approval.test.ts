@@ -15,9 +15,6 @@ import {
   mcpWorkOriginSteps,
   recordItemFiledIssueSteps,
   ITEM_DEPENDENCY,
-  recordReviewFindings,
-  listReviewFindings,
-  setReviewFindingStatus,
   beginImplementRun,
   enqueueJob,
   createMcpGrantSteps,
@@ -675,31 +672,7 @@ async function cleanRiskFixture() {
       },
       ...overrides,
     });
-  const report = async (
-    review: string,
-    severity: "P0" | "P1" | "P2" | "P3",
-    text = "Review detail",
-    at = NOW,
-  ) => {
-    await recordReviewFindings(db, {
-      itemId,
-      repository: "acme/repo",
-      head: heads.s,
-      seenAt: at,
-      findings: [
-        {
-          review,
-          severity,
-          location: "session.ts:12",
-          text,
-          bugClass: "review",
-          why: "below failOn",
-        },
-      ],
-      reviewed: [],
-    });
-  };
-  return { ...fixture, identity, progress, step, read, report };
+  return { ...fixture, identity, progress, step, read };
 }
 
 async function automaticMerge(f: Awaited<ReturnType<typeof cleanRiskFixture>>) {
@@ -743,7 +716,6 @@ for (const review of ["security-review", "independent-review"]) {
   test(`a P2 finding in ${review} asks even when Closeout passed it`, async () => {
     const f = await cleanRiskFixture();
     await f.step(review, "Display text is not a severity source", ["P2"]);
-    await f.report(review, "P2");
     expect(await automaticMerge(f)).toEqual({ ok: false, block: "risk_approval" });
     await f.close();
   });
@@ -869,7 +841,6 @@ test("P3 snapshots pass, regardless of display text", async () => {
     "P3 session.ts:12: Notes\nP1 and P10 are terms in the explanation",
     ["P3"],
   );
-  expect(await listReviewFindings(f.db)).toEqual([]);
   expect(await f.read()).toBe("approved");
   await f.step("security-review", "A completely different display format", ["P3"]);
   expect(await f.read()).toBe("approved");
@@ -975,11 +946,8 @@ test("a cached review keeps only the snapshot of its unchanged attempt", async (
   await f.close();
 });
 
-test("only this head's own review decides, whatever is saved about older or other work", async () => {
+test("only this head's own review decides, without the old list of findings", async () => {
   const f = await cleanRiskFixture();
-  await f.report("security-review", "P1", "Open since an earlier commit");
-  expect((await listReviewFindings(f.db))[0]).toMatchObject({ severity: "P1", status: "open" });
-  expect(await f.read()).toBe("approved");
   await exec(f.db, sql`DROP TABLE review_finding CASCADE`);
   expect(await f.read()).toBe("approved");
   await f.step("security-review", "Notes", ["P2"]);
@@ -1051,19 +1019,9 @@ test("a plugin's check needs its list, and has no evidence file", async () => {
 });
 
 for (const severity of ["P0", "P1", "P2"] as const) {
-  test(`structured ${severity} in a passed review blocks regardless of display format or dismissal`, async () => {
+  test(`structured ${severity} in a passed review blocks regardless of display format`, async () => {
     const f = await cleanRiskFixture();
     await f.step("independent-review", "P3 misleading display text", [severity]);
-    await f.report("independent-review", severity);
-    expect(await f.read()).toBe("missing");
-    const finding = (await listReviewFindings(f.db))[0]!;
-    await setReviewFindingStatus(f.db, {
-      id: finding.id,
-      status: "dismissed",
-      reason: "Acknowledged",
-      by: "starter",
-      now: NOW,
-    });
     expect(await f.read()).toBe("missing");
     await f.close();
   });

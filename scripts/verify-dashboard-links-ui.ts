@@ -63,10 +63,6 @@ try {
       "This Paws runs on this computer for one owner",
     );
 
-    await page.goto(`${origin}/dashboard/findings?status=all&severity=high#finding-1`);
-    await expect(page).toHaveURL(`${origin}/dashboard/findings?status=all&severity=high#finding-1`);
-    await expect(heading(page)).toHaveText("Findings");
-
     await page.goto(`${origin}/dashboard/sessions`);
     await expect(page).toHaveURL(`${origin}/dashboard/issues`);
     await expect(heading(page)).toHaveText("Issues");

@@ -37,7 +37,6 @@ export type PawsConfigFile = {
   overlapHold?: boolean;
   queueStartTimeoutHours?: number;
   queueMaxRunningPerOwner?: number;
-  findingsGroupingTime?: string;
   vmSizes?: VmSizes;
   issueVm?: StoredIssueVmSettings;
   briefTemplate?: string | null;
@@ -96,12 +95,6 @@ function assignConfig(
   value: ConfigValue,
 ): void {
   const at = `${section}.${key}`;
-  if (section === "findings") {
-    if (key !== "grouping_time" || typeof value !== "string" || !GROUPING_TIME_PATTERN.test(value))
-      throw new Error(`Saved settings findings.grouping_time must be HH:MM UTC`);
-    config.findingsGroupingTime = value;
-    return;
-  }
   if (section === "merge") {
     if (key === "auto_approve_high_risk") config.autoApproveHighRisk = asBoolean(value, at);
     else if (key === "overlap_hold") config.overlapHold = asBoolean(value, at);
@@ -188,14 +181,6 @@ function updateMemberVmProvidersOff(
     const saved = configFromSections(stored).vmSizes?.offProviders ?? [];
     return { vm_sizes: memberVmSection({ offProviders: change(saved) }) };
   });
-}
-
-const GROUPING_TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
-
-export function writeFindingsGroupingTime(path: string, groupingTime: string): Promise<void> {
-  if (!GROUPING_TIME_PATTERN.test(groupingTime))
-    throw new Error("findings.grouping_time must be HH:MM UTC");
-  return saveSettingsSection(path, "findings", { grouping_time: groupingTime });
 }
 
 function oneOf<T extends string>(

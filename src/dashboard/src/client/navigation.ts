@@ -1,4 +1,3 @@
-import { pluginPageLinks } from "./plugin-page-links";
 import { settingsAreEditable } from "./settings-pages";
 import { hasProjects, localWorkspace } from "./workspace-identity";
 import type { Route } from "./route";
@@ -12,7 +11,6 @@ export const PAGES = {
   costs: { title: "Costs" },
   repositories: { title: "Repositories" },
   projects: { title: "Projects" },
-  findings: { title: "Findings" },
   page: { title: "Plugin page" },
   evidence: { title: "Evidence" },
   approvals: { title: "Approvals" },
@@ -35,7 +33,6 @@ export const NAVIGATION = [
       "notebooks",
       "approvals",
       "mergeQueue",
-      "findings",
       "repositories",
       "projects",
     ],
@@ -44,7 +41,6 @@ export const NAVIGATION = [
 ] as const;
 
 export function visiblePage(view: Route["view"]) {
-  if (view === "findings") return !pluginPageLinks().some(({ plugin }) => plugin === "findings");
   if (view === "projects") return settingsAreEditable() && hasProjects();
   return view !== "runners" || settingsAreEditable();
 }
