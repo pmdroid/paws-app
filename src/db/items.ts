@@ -74,6 +74,7 @@ import {
   type SubIssueDraft,
 } from "../core";
 import { cancelOpenJobsSteps, emitJobReady, enqueueJobOnceSteps, type Job } from "./jobs";
+import { cancelItemExecutionsSteps } from "./work-executions";
 import { closeFixRecordsSteps, type FixOutcome } from "./fix-records";
 import { journal } from "./journal";
 import { enqueueOutboxOnceSteps } from "./outbox";
@@ -1136,7 +1137,7 @@ export async function endAgentWait(
 }
 
 function* awakeJobActivitySteps(q: Q, itemId: string, now: number, exceptJobId: number) {
-  const { job, workItem, runnerWork, usagePause, agentWait } = q.t;
+  const { job, workItem, runnerWork, usagePause, agentWait, workExecution } = q.t;
   const jobs = yield* q.all(
     q.orm
       .select({
@@ -1169,13 +1170,17 @@ function* awakeJobActivitySteps(q: Q, itemId: string, now: number, exceptJobId: 
     );
   });
   const cutoff = runnerLeaseCutoff(now);
-  const currentRun = and(eq(workItem.id, itemId), eq(workItem.currentRunId, runnerWork.runId));
+  const ownWork = and(
+    eq(workItem.id, itemId),
+    or(eq(workItem.currentRunId, runnerWork.runId), eq(workExecution.itemId, workItem.id)),
+  );
   const leased = and(isNull(runnerWork.endedAt), gt(runnerWork.leaseUntil, cutoff));
   const runner = yield* q.one(
     q.orm
       .select({ one: sql`1` })
       .from(runnerWork)
-      .innerJoin(workItem, currentRun)
+      .leftJoin(workExecution, eq(workExecution.executionId, runnerWork.executionId))
+      .innerJoin(workItem, ownWork)
       .where(leased)
       .limit(1),
   );
@@ -1856,6 +1861,7 @@ function* commitFailureSteps(
     if (run && (run.status === "active" || run.status === "provisioning"))
       yield* markRunSteps(q, run.id, "lost", now);
   }
+  yield* cancelItemExecutionsSteps(q, item.id, "The work failed.", now);
   yield* cancelOpenJobsSteps(q, { itemId: item.id, reason, now });
   const sessionId = item.sessionKey ?? item.id;
   const generation = yield* getLinearSessionGenerationSteps(q, sessionId);

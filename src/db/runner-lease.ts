@@ -17,7 +17,7 @@ import {
   RUNNER_LEASE_GRACE_MS,
   RUNNER_OFFLINE_BUDGET_MS,
 } from "../runner-protocol";
-import { type Q, type Db } from "./db";
+import { type Q, type Db, type Steps } from "./db";
 import { ownerGoneSteps } from "./instances";
 
 export { PAWS_ALIVE_LEASE_SKEW_MS };
@@ -143,6 +143,27 @@ function ownerDowntime(
   }
   uncovered += Math.max(0, now - coveredTo);
   return uncovered > 0 ? { aliveAt, until: aliveAt + uncovered } : null;
+}
+
+/* Invariant: The part of the time since then in which no control plane was alive to take an answer. */
+export function* timeWithoutPawsSteps(q: Q, since: number, now: number): Steps<number> {
+  const { instance } = q.t;
+  const spans = yield* q.all(
+    q.orm
+      .select({ startedAt: instance.startedAt, heartbeatAt: instance.heartbeatAt })
+      .from(instance)
+      .orderBy(instance.startedAt),
+  );
+  const newest = Math.max(...spans.map((span) => span.heartbeatAt));
+  let covered = since;
+  let without = 0;
+  for (const span of spans) {
+    const until = span.heartbeatAt === newest ? now : Math.min(span.heartbeatAt, now);
+    if (until <= covered) continue;
+    without += Math.max(0, span.startedAt - covered);
+    covered = until;
+  }
+  return without;
 }
 
 /* Why: When `self` takes over the runs of gone instances, move the lease of their open runner

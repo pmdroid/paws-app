@@ -10,6 +10,7 @@ import {
   primaryKey,
   text,
   unique,
+  uniqueIndex,
 } from "drizzle-orm/pg-core";
 import type { VmProviderState } from "../vm-provider";
 import { jsonb } from "./types";
@@ -18,6 +19,7 @@ import { workspace, workspaceMember, workspaceUser } from "./workspace";
 import { run, workItem } from "./items";
 import { linearSession } from "./linear";
 import { agentAccountBinding } from "./accounts";
+import { execution } from "./executions";
 
 export const runner = pgTable(
   "runner",
@@ -89,6 +91,8 @@ export const runnerWork = pgTable(
     generation: bigint({ mode: "number" }).notNull(),
     runnerFence: bigint("runner_fence", { mode: "number" }).notNull(),
     commandId: text("command_id").notNull(),
+    /* Invariant: Null only for an implementation turn, which its item finds by its current run. */
+    executionId: text("execution_id").references(() => execution.id),
     leaseUntil: bigint("lease_until", { mode: "number" }).notNull(),
     lastSequence: bigint("last_sequence", { mode: "number" }).default(0).notNull(),
     endedAt: bigint("ended_at", { mode: "number" }),
@@ -102,6 +106,7 @@ export const runnerWork = pgTable(
   },
   (table) => [
     unique().on(table.commandId),
+    uniqueIndex("runner_work_execution").on(table.executionId),
     index("runner_work_runner").on(table.runnerId),
     check("runner_work_check_1", sql`generation>0`),
     check("runner_work_check_2", sql`runner_fence>=0`),

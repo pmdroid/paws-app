@@ -9,6 +9,7 @@ import {
   type WorkItemRecord,
 } from "./items";
 import { emitJobReady, cancelOpenJobsSteps, enqueueJobOnceSteps } from "./jobs";
+import { cancelItemExecutionsSteps } from "./work-executions";
 import {
   ensureRestartQuestionSteps,
   holdRestartSteps,
@@ -105,6 +106,7 @@ function* applyAskRestartSteps(q: Q, item: WorkItemRecord, now: number): Steps<b
   const held = (yield* getWorkItemSteps(q, item.id)) ?? item;
   yield* holdRestartSteps(q, held, now);
   if (yield* restartQuestionStandsSteps(q, held)) return false;
+  yield* cancelItemExecutionsSteps(q, item.id, "The work waits for an answer.", now);
   yield* cancelOpenJobsSteps(q, { itemId: item.id, reason: "restart_question", now });
   if (held.currentRunId) yield* releaseRunCapacitySteps(q, held.currentRunId, now);
   return (yield* ensureRestartQuestionSteps(q, held, now)).armed;

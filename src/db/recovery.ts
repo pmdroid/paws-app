@@ -57,6 +57,8 @@ import {
   runnerLeaseCutoff,
   shiftRunnerLeasesForDowntimeSteps,
 } from "./runner-lease";
+import { answerExecutionSteps, lockExecutionSteps } from "./executions";
+import { runExecutionSteps } from "./runner-executions";
 import { mergeCallInFlightSteps } from "./remote-merges";
 import { publicationHoldsRunSteps } from "./runner-backend-reads";
 import { PUBLISH_BUNDLE_JOB } from "./run-bundles";
@@ -804,12 +806,14 @@ function expiredLeases(q: Q, now: number, runId?: string) {
       id: sql<string>`r.item_id`,
       runId: sql<string>`w.run_id`,
       generation: sql<number>`w.generation`.mapWith(Number),
+      commandId: sql<string>`w.command_id`,
     })
     .from(sql`runner_work w JOIN run r ON r.id = w.run_id`)
     .where(
       sql`w.ended_at IS NULL AND w.lease_until <= ${cutoff}${runId === undefined ? sql`` : sql` AND w.run_id = ${runId}`}
-           AND NOT EXISTS (SELECT 1 FROM job j WHERE ${jobPayloadText(q, "j", "itemId")}=r.item_id
-             AND j.status='running' AND (j.locked_until IS NULL OR j.locked_until> ${now}))
+           AND (w.execution_id IS NOT NULL OR NOT EXISTS (
+             SELECT 1 FROM job j WHERE ${jobPayloadText(q, "j", "itemId")}=r.item_id
+             AND j.status='running' AND (j.locked_until IS NULL OR j.locked_until> ${now})))
            AND r.status IN ('active', 'provisioning')
            AND NOT EXISTS (SELECT 1 FROM runner_result result
              WHERE result.run_id=w.run_id AND result.generation=w.generation
@@ -836,34 +840,43 @@ export function* closeExpiredRunnerLeasesSteps(
   return yield* closeLeaseSteps(q, now, runId);
 }
 
-function* closeLeaseSteps(q: Q, now: number, runId: string, generation?: number) {
+/* Invariant: Locks the item, then the execution, then the machine's row, and only then believes that the lease expired. */
+function* closeLeaseSteps(
+  q: Q,
+  now: number,
+  runId: string,
+  generation?: number,
+): Steps<RecoveryResult> {
   const { runnerWork, runnerWorkGrant } = q.t;
-  const rows = yield* q.all(expiredLeases(q, now, runId).for("update", { skipLocked: true }));
-  let armed = false;
-  const closed: string[] = [];
-  for (const row of rows) {
-    if (generation !== undefined && row.generation !== generation) continue;
-    if (yield* publicationHoldsRunSteps(q, row.runId, now, row.generation)) continue;
-    const run = (yield* getRunSteps(q, row.runId))!;
-    const item = yield* getWorkItemSteps(q, run.itemId, true);
-    if (item?.currentRunId === row.runId && (yield* waitingForRetrySteps(q, item, now))) continue;
-    closed.push(row.runId);
-    const current =
-      item?.currentRunId === row.runId &&
-      ["running", "verifying", "merge_queue"].includes(item.state);
-    if (current && !keepsVerification(item))
-      yield* applyWorkItemEventSteps(q, item.id, "lease_expired");
-    yield* markRunSteps(q, row.runId, "lost", now);
-    yield* q.exec(
-      q.orm
-        .update(runnerWork)
-        .set({ endedAt: now })
-        .where(and(eq(runnerWork.runId, row.runId), isNull(runnerWork.endedAt))),
-    );
-    yield* q.exec(q.orm.delete(runnerWorkGrant).where(eq(runnerWorkGrant.runId, row.runId)));
-    if (current) armed = (yield* followExpiredLeaseSteps(q, item, row.generation, now)) || armed;
+  const none = { ids: [], armed: false };
+  const run = yield* getRunSteps(q, runId);
+  if (!run) return none;
+  const item = yield* getWorkItemSteps(q, run.itemId, true);
+  const executionId = yield* runExecutionSteps(q, runId);
+  if (executionId) yield* lockExecutionSteps(q, executionId);
+  const row = yield* q.one(expiredLeases(q, now, runId).for("update", { skipLocked: true }));
+  if (!row || (generation !== undefined && row.generation !== generation)) return none;
+  if (yield* publicationHoldsRunSteps(q, runId, now, row.generation)) return none;
+  if (executionId) {
+    const failed = "The runner stopped answering.";
+    const came = yield* answerExecutionSteps(q, executionId, row.commandId, { failed }, now);
+    if (came === "saved") return { ids: [runId], armed: true };
   }
-  return { ids: closed, armed };
+  if (item?.currentRunId === runId && (yield* waitingForRetrySteps(q, item, now))) return none;
+  const current =
+    item?.currentRunId === runId && ["running", "verifying", "merge_queue"].includes(item.state);
+  if (current && !keepsVerification(item))
+    yield* applyWorkItemEventSteps(q, item.id, "lease_expired");
+  yield* markRunSteps(q, runId, "lost", now);
+  yield* q.exec(
+    q.orm
+      .update(runnerWork)
+      .set({ endedAt: now })
+      .where(and(eq(runnerWork.runId, runId), isNull(runnerWork.endedAt))),
+  );
+  yield* q.exec(q.orm.delete(runnerWorkGrant).where(eq(runnerWorkGrant.runId, runId)));
+  const armed = current && (yield* followExpiredLeaseSteps(q, item, row.generation, now));
+  return { ids: [runId], armed };
 }
 
 export async function closeExpiredRunnerLeases(store: Db, now: number): Promise<string[]> {

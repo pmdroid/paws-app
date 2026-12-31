@@ -3,6 +3,12 @@ import { incrementCounter, type MetricsRecorder } from "../metrics";
 import { jsonResponse, readBoundedJson } from "../webhook-body";
 import { z } from "zod";
 import {
+  answerExecutionSteps,
+  lockRunExecutionSteps,
+  runExecutionSteps,
+  runnerAnswer,
+  runnerWorkAssignmentSteps,
+  type RunnerExecutionResult,
   drainRunnerOutOfMemorySteps,
   emitJobReady,
   finishSessionMessageSteps,
@@ -124,7 +130,11 @@ export function* recordRunnerResultSteps(
       ...(result.usage ? { usage: result.usage } : {}),
     });
   }
-  return { woke, drained };
+  const executionId = yield* runExecutionSteps(q, input.runId);
+  if (executionId === null) return { woke, drained };
+  const sent = { runId: input.runId, generation: input.generation, commandId: command.id };
+  yield* answerExecutionSteps(q, executionId, command.id, runnerAnswer(sent, result), at);
+  return { woke: true, drained };
 }
 
 export function createRunnerResults(options: {
@@ -178,6 +188,7 @@ export function createRunnerResults(options: {
       let woke = false;
       let drained = false;
       const receipt = await store.transaction(function* (q) {
+        yield* lockRunExecutionSteps(q, input.runId);
         const { command } = yield* work.authorizeSteps(q, input);
         if (
           (command.type !== "run" && command.type !== "checks" && command.type !== "review") ||
@@ -236,6 +247,15 @@ export function createRunnerResults(options: {
         return yield* runnerResultForCommandSteps(q, { runId, generation }, commandId);
       });
       return payload === null ? null : RunnerResultSchema.parse(JSON.parse(payload));
+    },
+    async saved(at: RunnerExecutionResult): Promise<{ runnerId: string; result: RunnerResult }> {
+      return store.run(function* (q) {
+        const payload = yield* runnerResultForCommandSteps(q, at, at.commandId);
+        const assigned = yield* runnerWorkAssignmentSteps(q, at.runId);
+        if (payload === null || !assigned) throw new Error("The runner result is missing.");
+        const result = RunnerResultSchema.parse(JSON.parse(payload));
+        return { runnerId: assigned.runnerId, result };
+      });
     },
     events(runId: string, generation: number, after: number) {
       integer.parse(generation);

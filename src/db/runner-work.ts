@@ -358,6 +358,7 @@ export type RunnerAssignment = {
   lastSequence: number;
   endedAt: number | null;
   lostAt?: number | null;
+  executionId?: string | null;
 };
 
 function assignmentColumns(w: Q["t"]["runnerWork"]) {
@@ -372,6 +373,7 @@ function assignmentColumns(w: Q["t"]["runnerWork"]) {
     lastSequence: w.lastSequence,
     endedAt: w.endedAt,
     lostAt: w.lostAt,
+    executionId: w.executionId,
   };
 }
 
@@ -612,8 +614,9 @@ export function* endRunnerWorkSteps(q: Q, runId: string, generation: number, at:
   yield* closeRunnerTurnWaitSteps(q, runId, generation, "cancelled", "Runner work ended", at);
 }
 
+/* Invariant: False while Paws still brings the commit of this work to the host, since that can become its answer. */
 export function* loseRunnerWorkSteps(q: Q, runId: string, generation: number, at: number) {
-  if (yield* awaitLostPublicationSteps(q, runId, generation, at)) return;
+  if (yield* awaitLostPublicationSteps(q, runId, generation, at)) return false;
   const { runnerWork: w } = q.t;
   yield* q.exec(
     q.orm
@@ -622,6 +625,7 @@ export function* loseRunnerWorkSteps(q: Q, runId: string, generation: number, at
       .where(and(eq(w.runId, runId), eq(w.generation, generation))),
   );
   yield* closeRunnerTurnWaitSteps(q, runId, generation, "cancelled", "Runner work was lost", at);
+  return true;
 }
 
 export function* finishRunnerWorkSteps(q: Q, runId: string, generation: number, at: number) {
@@ -809,6 +813,8 @@ export function* extendStalledRunnerWorkSteps(
   ownerInstance: string,
 ) {
   const { runnerWork: w, runnerWorkGrant: g, runnerCommand: c, run } = q.t;
+  // Why: No control plane owns the run of an execution, so whichever one stalled gives it the time back.
+  const stalled = or(eq(run.ownerInstance, ownerInstance), isNotNull(w.executionId));
   const rows = yield* q.all(
     q.orm
       .select({
@@ -819,13 +825,7 @@ export function* extendStalledRunnerWorkSteps(
       })
       .from(w)
       .innerJoin(run, eq(run.id, w.runId))
-      .where(
-        and(
-          eq(run.ownerInstance, ownerInstance),
-          isNull(w.endedAt),
-          gt(w.leaseUntil, runnerLeaseCutoff(startedAt)),
-        ),
-      ),
+      .where(and(stalled, isNull(w.endedAt), gt(w.leaseUntil, runnerLeaseCutoff(startedAt)))),
   );
   if (rows.length === 0) return;
   const until = sql.join(
@@ -844,7 +844,7 @@ export function* extendStalledRunnerWorkSteps(
             q.orm
               .select({ one: sql`1` })
               .from(run)
-              .where(and(eq(run.id, w.runId), eq(run.ownerInstance, ownerInstance))),
+              .where(and(eq(run.id, w.runId), stalled)),
           ),
         ),
       )

@@ -347,7 +347,8 @@ export function* schedulerRunnerSlotsSteps(q: Q, now: number) {
             eq(job.status, "pending"),
             and(eq(job.status, "running"), or(isNull(job.lockedUntil), gt(job.lockedUntil, now))),
           ),
-          sql`(${item.state}='queued' OR NOT EXISTS(SELECT 1 FROM runner_work w WHERE w.run_id=${item.currentRunId} AND w.ended_at IS NULL AND w.lease_until>${runnerLeaseCutoff(now)}))`,
+          sql`(${item.state}='queued' OR NOT EXISTS(SELECT 1 FROM runner_work w LEFT JOIN work_execution own ON own.execution_id=w.execution_id
+            WHERE (w.run_id=${item.currentRunId} OR own.item_id=${item.id}) AND w.ended_at IS NULL AND w.lease_until>${runnerLeaseCutoff(now)}))`,
           sql`NOT EXISTS(SELECT 1 FROM runner_reservation v WHERE v.run_id=${item.currentRunId} AND v.expires_at>${now})`,
         ),
       ),

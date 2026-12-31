@@ -10,12 +10,17 @@ import { isOwnAgent, type AgentWithSignIns } from "../plugins";
 import { expireSignInSteps, runnerSignIn } from "../agent-auth";
 import { setTimeout as delay } from "node:timers/promises";
 import type { z } from "zod";
-import { RunnerBlockedError, RunnerCapacityWait, repositoryIdOf } from "../core";
+import { errorSummary, RunnerBlockedError, RunnerCapacityWait, repositoryIdOf } from "../core";
 import { RunnerWorkFencedError } from "./failure";
 import { blockingIssuesSteps } from "../intake";
 import {
   agentFacts,
   agentAuthFailureSteps,
+  answerExecutionSteps,
+  lockExecutionSteps,
+  openRunnerExecutionsSteps,
+  runExecutionSteps,
+  runHoldsItemSteps,
   recordPreviewSteps,
   activeAccountRunnerWorkSteps,
   extendStalledRunnerWorkSteps,
@@ -222,6 +227,7 @@ export function createRunnerWork(options: {
     runId: string,
     allowPendingQuestion = false,
     allowQueued = false,
+    executionId?: string,
     retryAfterAnswer = true,
   ): Steps<{
     item: WorkItemRecord;
@@ -229,15 +235,16 @@ export function createRunnerWork(options: {
     startedIn: string | null;
     startedBy: string | null;
   }> {
-    const execution = yield* getRunSteps(q, runId);
-    const item = execution ? yield* getWorkItemSteps(q, execution.itemId) : null;
+    const run = yield* getRunSteps(q, runId);
+    const item = run ? yield* getWorkItemSteps(q, run.itemId) : null;
+    const workId = executionId ?? (yield* runExecutionSteps(q, runId));
     const checkpointing =
       item !== null && (yield* savesFinalCheckpointSteps(q, item, runId, now()));
     if (
       !item ||
-      item.currentRunId !== runId ||
+      !(yield* runHoldsItemSteps(q, item, runId, workId)) ||
       (!checkpointing &&
-        (!["provisioning", "active"].includes(execution!.status) ||
+        (!["provisioning", "active"].includes(run!.status) ||
           item.cancelRequested ||
           (!(allowQueued && item.state === "queued") &&
             !["running", "verifying", "awaiting_input"].includes(item.state))))
@@ -253,9 +260,17 @@ export function createRunnerWork(options: {
       throw new Error("Linear task access is unavailable.");
     if (item.state === "awaiting_input" && !allowPendingQuestion && !checkpointing) {
       const question = yield* findOpenQuestionSteps(q, item.sessionId);
-      if (question?.itemId !== item.id || question.runId !== runId) {
+      const asking = workId === null ? runId : item.currentRunId;
+      if (question?.itemId !== item.id || question.runId !== asking) {
         if (retryAfterAnswer)
-          return yield* activeTaskSteps(q, runId, allowPendingQuestion, allowQueued, false);
+          return yield* activeTaskSteps(
+            q,
+            runId,
+            allowPendingQuestion,
+            allowQueued,
+            executionId,
+            false,
+          );
         throw new Error("Run has no matching open question.");
       }
     }
@@ -267,12 +282,14 @@ export function createRunnerWork(options: {
     workspaceId: string,
     allowPendingQuestion = false,
     allowQueued = false,
+    executionId?: string,
   ) {
     const { item, sessionId, startedIn } = yield* activeTaskSteps(
       q,
       runId,
       allowPendingQuestion,
       allowQueued,
+      executionId,
     );
     const repository = yield* getWorkItemRepositorySteps(q, item.id);
     if (!repository) throw new Error("Run repository is not bound.");
@@ -469,6 +486,7 @@ export function createRunnerWork(options: {
     startQueued = false,
     beforeDispatch?: (q: Q) => Steps<void>,
     deadline?: number,
+    executionId?: string,
   ) {
     const command = RunnerCommandSchema.parse(input);
     if (command.type !== "run" && command.type !== "checks" && command.type !== "review")
@@ -483,14 +501,19 @@ export function createRunnerWork(options: {
       command.expiresAt <= at
     )
       throw new Error("Runner is not accepting this assignment.");
+    // Why: An execution works for the run that asked, so that run's own hold on the slot is not in its way.
+    const holder = executionId
+      ? (yield* getWorkItemSteps(q, command.itemId))?.currentRunId
+      : command.runId;
     const held =
-      command.type === "checks"
-        ? yield* runnerSlotsHeldBetweenCommandsSteps(q, command.runnerId, at, command.runId)
+      command.type === "checks" || executionId
+        ? yield* runnerSlotsHeldBetweenCommandsSteps(q, command.runnerId, at, holder ?? undefined)
         : 0;
     if (!(yield* runnerHasCapacitySteps(q, command.runnerId, at, command.runId, held))) {
       if (yield* runnerCancelPendingSteps(q, command.runnerId))
         throw new RunnerTeardownPending([command.runnerId]);
-      if (command.type === "checks") throw new RunnerCapacityWait([command.runnerId]);
+      if (command.type === "checks" || executionId)
+        throw new RunnerCapacityWait([command.runnerId]);
       throw new Error("Runner is occupied by active work.");
     }
     const { item, repository } = yield* taskSteps(
@@ -499,6 +522,7 @@ export function createRunnerWork(options: {
       command.workspaceId,
       false,
       startQueued,
+      executionId,
     );
     if (item.id !== command.itemId || repositoryIdOf(repository) !== command.repository.id)
       throw new Error("Run assignment repository or task changed.");
@@ -525,16 +549,19 @@ export function createRunnerWork(options: {
       generation: command.generation,
       runnerFence: accepting.fence,
       commandId: command.id,
+      ...(executionId ? { executionId } : {}),
       leaseUntil,
     });
-    yield* parkRunnerTurnWaitSteps(q, {
-      runId: command.runId,
-      commandId: command.id,
-      generation: command.generation,
-      deadline: deadline ?? command.expiresAt - STOP_CHECKPOINT_WINDOW_MS,
-      wakeAt: command.expiresAt,
-      now: at,
-    });
+    // Invariant: An execution's own job holds its deadline.
+    if (!executionId)
+      yield* parkRunnerTurnWaitSteps(q, {
+        runId: command.runId,
+        commandId: command.id,
+        generation: command.generation,
+        deadline: deadline ?? command.expiresAt - STOP_CHECKPOINT_WINDOW_MS,
+        wakeAt: command.expiresAt,
+        now: at,
+      });
     yield* deleteRunnerWorkGrantsSteps(q, command.runId);
     if (beforeDispatch) yield* beforeDispatch(q);
     if (item.state === "queued")
@@ -1023,6 +1050,9 @@ export function createRunnerWork(options: {
       let woke = false;
       const reply = await store.transaction(function* (q) {
         yield* runnerSteps(q, runnerId);
+        // Invariant: An execution is locked before its machine. One that was sent since then waits for the next report.
+        const executions = new Set(yield* openRunnerExecutionsSteps(q, runnerId));
+        for (const id of executions) yield* lockExecutionSteps(q, id);
         const aliveAt = yield* lastInstanceHeartbeatSteps(q);
         const offlineCredit =
           aliveAt !== null ? { offlineBudgetMs: RUNNER_OFFLINE_BUDGET_MS, aliveAt } : undefined;
@@ -1058,6 +1088,14 @@ export function createRunnerWork(options: {
         const sampledAfter =
           running && liveAfter !== undefined ? Math.min(liveAfter, at) : at - RUNNER_LIVE_GRACE_MS;
         for (const row of rows) {
+          const { executionId } = row;
+          if (executionId && !executions.has(executionId)) continue;
+          function* endExecutionSteps(failed: string) {
+            if (executionId)
+              woke =
+                (yield* answerExecutionSteps(q, executionId, row.commandId, { failed }, at)) ===
+                  "saved" || woke;
+          }
           try {
             const settled = yield* acceptedSteps(q, row);
             const key = `${row.runId}:${row.generation}`;
@@ -1082,8 +1120,9 @@ export function createRunnerWork(options: {
                 at,
               });
             else if (!named && running && !settled && observed) {
-              yield* loseRunnerWorkSteps(q, row.runId, row.generation, at);
+              const gone = yield* loseRunnerWorkSteps(q, row.runId, row.generation, at);
               yield* deleteRunnerWorkGrantsSteps(q, row.runId);
+              if (gone) yield* endExecutionSteps("The runner no longer has the command.");
               fenced.push({ runId: row.runId, generation: row.generation });
               continue;
             }
@@ -1099,6 +1138,7 @@ export function createRunnerWork(options: {
             journalCaught(caughtError2, "control.heartbeat.live", null);
             yield* endRunnerWorkSteps(q, row.runId, row.generation, at);
             yield* deleteRunnerWorkGrantsSteps(q, row.runId);
+            yield* endExecutionSteps(errorSummary(caughtError2));
             fenced.push({ runId: row.runId, generation: row.generation });
           }
         }
