@@ -41,7 +41,7 @@ import {
   recordItemCandidateSteps,
   wakeMergesBehindSteps,
 } from "../db";
-import { actHere, lookHere } from "../executions";
+import { actHere, ExecutionTaken, lookHere } from "../executions";
 import { journal, journalCaught } from "../journal";
 import type { UpdateBranchResult } from "../plugins";
 import { rerunItemCi } from "./ci-rerun";
@@ -546,6 +546,8 @@ export async function advanceMerge(
             ? { result: { merged: false, outcome: "refused" } satisfies MergeCame }
             : { later: caps.now() + LOOK_MS, reason: errorSummary(error) },
         );
+        if (error instanceof ExecutionTaken)
+          return { merged: false, outcome: "unknown", branch: facts.branch, head } as const;
         throw error;
       });
       if (squashed.outcome === "unknown")

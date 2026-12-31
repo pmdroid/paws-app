@@ -43,7 +43,7 @@ import {
   type Steps,
   type WorkItemRecord,
 } from "../db";
-import { actHere } from "../executions";
+import { actHere, ExecutionTaken } from "../executions";
 import type { ChangeRef, CodeHost } from "../plugins";
 import { LOOK_MS, PENDING_MERGE, pendingMergeOutcome, type HostOf } from "./call";
 import { readReview } from "./host";
@@ -640,7 +640,8 @@ export async function mergeThroughGitHubQueue(
     queued: watch.queued,
     ...(cache ? { cache } : {}),
     beforeEnqueue: async () => {
-      await act.begin((q) =>
+      sent = true;
+      return act.begin((q) =>
         enqueueWorkspaceWebhookSteps(q, {
           type: "pull_request.ready",
           itemId: item.id,
@@ -650,12 +651,13 @@ export async function mergeThroughGitHubQueue(
           now: caps.now(),
         }),
       );
-      sent = true;
     },
   }).catch(async (error: unknown) => {
     await unknown(errorSummary(error));
+    if (error instanceof ExecutionTaken) return null;
     throw error;
   });
+  if (!result) return pendingMergeOutcome();
   const lost = sent && result.outcome === "unreadable";
   if (lost) await unknown(PENDING_MERGE);
   else {

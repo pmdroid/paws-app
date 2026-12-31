@@ -5,6 +5,7 @@ import {
   emitJobReady,
   extendJobLease,
   lockExecutionSteps,
+  renewExecutionSteps,
   saveExecutionSteps,
   type Db,
   type Execution,
@@ -27,6 +28,9 @@ export class ExecutionTaken extends Error {
   }
 }
 
+/* Why: The code host can still finish a request that Paws gave up. */
+const FINISHES_MS = 30_000;
+
 /* Why: The job loop doesn't know this lease, so whoever took the job by hand keeps it alive. */
 function keepLease(store: Db, clock: Pick<Clock, "now">, job: Job): () => void {
   const timer = setInterval(() => {
@@ -38,9 +42,13 @@ function keepLease(store: Db, clock: Pick<Clock, "now">, job: Job): () => void {
   return () => clearInterval(timer);
 }
 
+type Acting = { claim: ExecutionClaim; callMs: number };
+
 export type ActHere = {
-  /* Invariant: Right before the change outside. `along` is saved with it. It throws when Paws may not act. */
-  begin(along?: (q: Q) => Steps<void>): Promise<void>;
+  /* Invariant: Right before each change outside. `along` is saved with it. It throws when Paws may not act. The signal
+   * has to end the request, so that it is over before the deadline of the execution.
+   */
+  begin(along?: (q: Q) => Steps<void>): Promise<AbortSignal>;
   end(came: ExecutionOutcome): Promise<void>;
 };
 
@@ -52,23 +60,26 @@ export function actHere(
   clock: Pick<Clock, "now">,
   ask: (q: Q) => Steps<string>,
 ): ActHere {
-  let mine: { claim: ExecutionClaim; stop(): void } | null = null;
+  let mine: (Acting & { stop(): void }) | null = null;
   return {
     async begin(along) {
-      const held = mine?.claim;
-      if (held && !(await extendJobLease(store, held.job, clock.now(), DEFAULT_LEASE_MS)))
-        throw new ExecutionTaken();
-      const claim = await store.transaction(function* (q): Steps<ExecutionClaim | null> {
+      const held = mine;
+      const begun = await store.transaction(function* (q): Steps<Acting> {
         if (along) yield* along(q);
-        if (held) return null;
+        if (held) {
+          if (!(yield* renewExecutionSteps(q, held.claim, clock.now()))) throw new ExecutionTaken();
+          return held;
+        }
         const id = yield* ask(q);
         const row = yield* lockExecutionSteps(q, id);
         const job = row?.starts === 0 ? yield* claimExecutionJobSteps(q, id, clock.now()) : null;
-        const begun = job && (yield* beginExecutionSteps(q, job, id, clock.now()));
-        if (!begun) throw new ExecutionTaken();
-        return { job, id, starts: begun.starts };
+        const working = job && (yield* beginExecutionSteps(q, job, id, clock.now()));
+        if (!working) throw new ExecutionTaken();
+        const { starts, limitMs } = working;
+        return { claim: { job, id, starts }, callMs: Math.max(0, limitMs - FINISHES_MS) };
       });
-      if (claim) mine = { claim, stop: keepLease(store, clock, claim.job) };
+      mine = held ?? { ...begun, stop: keepLease(store, clock, begun.claim.job) };
+      return AbortSignal.timeout(begun.callMs);
     },
     async end(came) {
       if (!mine) return;
@@ -80,6 +91,12 @@ export function actHere(
     },
   };
 }
+
+/* Invariant: What a look says instead of "it didn't happen" while the lost request can still change something. */
+export const canLand = (deadlineAt: number | null, now: number) =>
+  deadlineAt !== null && deadlineAt > now
+    ? { later: deadlineAt, reason: "Waiting until the last request is surely over." }
+    : null;
 
 /* Invariant: Looks now instead of when its job is due. False while another control plane has it. */
 export async function lookHere(

@@ -79,6 +79,9 @@ async function world() {
 }
 type World = Awaited<ReturnType<typeof world>>;
 
+/* Why: After this time a request that got lost can't change anything any more. */
+const OVER_MS = 90_000;
+
 type Death =
   | "before the request"
   | "after the request, before the answer"
@@ -89,7 +92,13 @@ const deaths: Death[] = [
   "after the answer, before saving",
 ];
 
-async function died(w: World, write: Write, when: Death, more: Partial<PublishChangeInput> = {}) {
+async function died(
+  w: World,
+  write: Write,
+  when: Death,
+  more: Partial<PublishChangeInput> = {},
+  since = OVER_MS,
+) {
   const plane = dying(w.db, Infinity);
   const gone = Promise.withResolvers<"stopped">();
   const forEver = () => {
@@ -107,7 +116,7 @@ async function died(w: World, write: Write, when: Death, more: Partial<PublishCh
   expect(await Promise.race([pass, gone.promise])).toBe("stopped");
   expect(await w.call()).toMatchObject({ state: "working", starts: 1 });
   w.state.around = null;
-  w.clock.advance(DEFAULT_LEASE_MS + 1);
+  w.clock.advance(since);
 }
 
 describe("a control plane that dies around the pull request", () => {
@@ -155,6 +164,29 @@ describe("a control plane that dies around the pull request", () => {
       expect(w.sent.filter((write) => write === "open")).toHaveLength(1);
     },
   );
+});
+
+describe("a pull request call that may still land", () => {
+  test.each<Write>(["open", "edit"])("nobody goes on before the lost %s is over", async (write) => {
+    const w = await world();
+    const more = write === "edit" ? { title: "Better title", recordedPull: 1 } : {};
+    if (write === "edit") await w.publish();
+    await died(w, write, "before the request", more, DEFAULT_LEASE_MS + 1);
+    const before = [...w.sent];
+    await expect(w.publish(more)).rejects.toBeInstanceOf(RepositoryUnavailableError);
+    await w.loop();
+    expect(w.sent).toEqual(before);
+    expect((await w.call())?.state).toBe("waiting");
+    w.clock.advance(OVER_MS);
+    expect(await w.publish(more)).toMatchObject({ outcome: "published", pull: { number: 1 } });
+    expect(w.remote.changes).toHaveLength(1);
+  });
+
+  test("one that Paws opened is known at once", async () => {
+    const w = await world();
+    await died(w, "open", "after the request, before the answer", {}, DEFAULT_LEASE_MS + 1);
+    expect(await w.last()).toMatchObject({ state: "done", result: { number: 1 } });
+  });
 });
 
 describe("the pull request execution", () => {

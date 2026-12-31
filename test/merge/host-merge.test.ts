@@ -77,7 +77,7 @@ function scripted(input: {
       lane,
       { head: HEAD, base: BASE },
       { title: "ENG-7", message: "", summary: "Done." },
-      { beforeMergeCall: async (head) => void markers.push(head) },
+      { beforeMergeCall: async (head) => (markers.push(head), new AbortController().signal) },
     );
   return { lane, slept, sent, markers, merge };
 }
@@ -147,7 +147,7 @@ describe("a merge through a code host", () => {
         });
         const result = await mergeThroughHostQueue(lane, HEAD, {
           queued: false,
-          beforeEnqueue: async () => {},
+          beforeEnqueue: async () => new AbortController().signal,
         });
         expect(result.outcome).not.toBe("queued");
         expect(entered).toEqual([]);
@@ -320,7 +320,7 @@ describe("a merge on the fake host", () => {
         lane,
         expected,
         { title: "Change", message: "", summary: "" },
-        { beforeMergeCall: async () => {} },
+        { beforeMergeCall: async () => new AbortController().signal },
       );
     return { ...fake, merge, state: () => remote.changes[0]!.state };
   }

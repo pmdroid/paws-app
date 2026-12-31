@@ -16,7 +16,8 @@ import { itemOwnerScopeRowSteps } from "./runner-eligibility";
 export const MERGE_EXECUTION = "merge";
 export const PULL_EXECUTION = "pull-request";
 type Kind = typeof MERGE_EXECUTION | typeof PULL_EXECUTION;
-const LIMIT_MS = 10 * 60_000;
+/* Invariant: After this time, a request that Paws sent can't change anything at the code host any more. */
+const LIMIT_MS = 90_000;
 
 export type MergeInput = Readonly<{
   itemId: string;

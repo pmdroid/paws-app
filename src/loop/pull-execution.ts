@@ -9,7 +9,7 @@ import {
   type PullExecution,
   type PullInput,
 } from "../db";
-import { actHere, ExecutionTaken, lookHere, type ExecutionKind } from "../executions";
+import { actHere, canLand, ExecutionTaken, lookHere, type ExecutionKind } from "../executions";
 import { RepositoryUnavailableError } from "../git";
 import type { HostOf } from "../merge";
 import type { Change } from "../plugins";
@@ -24,7 +24,7 @@ const OUTCOMES = { open: "published", merged: "merged", closed: "closed" } as co
 export function pullKind(options: { hostOf: HostOf; now(): number }): ExecutionKind {
   const { hostOf, now } = options;
   return {
-    async run({ input, createdAt }, signal) {
+    async run({ input, createdAt, deadlineAt }, signal) {
       const { repository, branch, head } = input as PullInput;
       const found = await hostOf(repository)?.changes.find(repository, branch, { signal });
       if (found?.state !== "ready")
@@ -36,6 +36,9 @@ export function pullKind(options: { hostOf: HostOf; now(): number }): ExecutionK
         change.head.commit === head || (change.state === "open" && change.createdAt >= createdAt);
       const own = found.value.filter(ours);
       const change = own.find(({ state }) => state === "open") ?? own[0];
+      const opened = change && change.createdAt >= createdAt;
+      const wait = opened ? null : canLand(deadlineAt, now());
+      if (wait) return wait;
       const came: PullCame = change
         ? { outcome: OUTCOMES[change.state], number: change.ref.number, url: change.url }
         : { outcome: "not_opened" };
@@ -87,12 +90,15 @@ export async function publishOnce(
   await lastPullCall(around, itemId);
   const ask = { itemId, repository, branch, head };
   const act = actHere(store, clock, (q) => askDeliverySteps(q, PULL_EXECUTION, ask, clock.now()));
+  let signal: AbortSignal | undefined;
+  const begin = async () => (signal = await act.begin());
   try {
-    const result = await publishChange({ ...input, begin: () => act.begin() });
+    const result = await publishChange({ ...input, begin });
     await act.end({ result: cameOf(result) });
     return result;
   } catch (error) {
     await act.end({ later: clock.now() + LOOK_MS, reason: errorSummary(error) });
-    throw error instanceof ExecutionTaken ? new RepositoryUnavailableError(error.message) : error;
+    const waits = error instanceof ExecutionTaken || signal?.aborted;
+    throw waits ? new RepositoryUnavailableError(errorSummary(error)) : error;
   }
 }
