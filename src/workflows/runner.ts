@@ -55,7 +55,7 @@ const put = (run: Run, id: string, row: WorkflowStepRow): Run => ({
   steps: { ...run.steps, [id]: row },
 });
 
-export const takesOf = (run: Run, id: string) =>
+const takesOf = (run: Run, id: string) =>
   Object.fromEntries(
     Object.entries(run.definition.steps[id]!.takes).map(([port, ref]) => {
       const values = list(ref)

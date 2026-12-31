@@ -48,7 +48,10 @@ describePglite((open) => {
     setups.push(at);
     return at;
   };
-  const with_ = (name: string, body: (at: Awaited<ReturnType<typeof setup>>) => Promise<void>) =>
+  const withWorld = (
+    name: string,
+    body: (at: Awaited<ReturnType<typeof setup>>) => Promise<void>,
+  ) =>
     test(name, async () => {
       const at = await world();
       try {
@@ -59,7 +62,7 @@ describePglite((open) => {
     });
 
   describe("who sees a run", () => {
-    with_("the team's people and admins, in this workspace only", async (at) => {
+    withWorld("the team's people and admins, in this workspace only", async (at) => {
       const mine = await at.begin("1");
       const theirs = await at.begin("2", { team: "ops", workflow: "ops" });
       const nobodys = await at.begin("3", { team: null, workflow: "alone" });
@@ -79,7 +82,7 @@ describePglite((open) => {
       expect(await at.people.read(at.viewer("admin"), "nothing")).toBeNull();
     });
 
-    with_(
+    withWorld(
       "somebody who left the team, the workspace or work itself sees and presses nothing",
       async (at) => {
         const id = await at.asked();
@@ -115,7 +118,7 @@ describePglite((open) => {
       },
     );
 
-    with_(
+    withWorld(
       "a team that is gone leaves the run to admins, who hear why nothing goes on",
       async (at) => {
         const id = await at.asked();
@@ -131,7 +134,7 @@ describePglite((open) => {
   });
 
   describe("the list", () => {
-    with_("shows what waits first, counts it, and filters", async (at) => {
+    withWorld("shows what waits first, counts it, and filters", async (at) => {
       const waits = await at.asked("1");
       const failed = await at.begin("2");
       await at.end(failed, "search", { gives: FOUND });
@@ -157,7 +160,7 @@ describePglite((open) => {
       expect(await at.people.waiting(at.viewer("member"))).toBe(1);
     });
 
-    with_("gives 50 at a time, and each run once", async (at) => {
+    withWorld("gives 50 at a time, and each run once", async (at) => {
       const waiting = await at.asked("first");
       for (let index = 0; index < 101; index += 1) await at.begin(`k${index}`);
       const seen: string[] = [];
@@ -178,61 +181,64 @@ describePglite((open) => {
   });
 
   describe("the page", () => {
-    with_("shows the steps in their order, the text to decide on and its buttons", async (at) => {
-      const id = await at.asked();
-      const page = await at.page(id);
-      expect(page).toMatchObject({
-        ...{ title: TICKET.title, state: "waiting", open: true, blocked: null, work: null },
-        file: { path: ".paws/workflows/support/triage.yaml", link: null },
-        trigger: {
-          title: "A ticket",
-          shown: { title: TICKET.title, link: `https://${HOST}/41` },
-        },
-      });
-      expect(page.trigger.shown.parts.map(({ label, text }) => [label, text])).toEqual([
-        ["Came from", "Desk"],
-        ["Text", "It broke at noon."],
-        ["Number", "41"],
-        ["Severity", "high"],
-      ]);
-      expect(page.steps.map(({ name, state }) => [name, state])).toEqual([
-        ...[
-          ["search", "done"],
-          ["plan", "done"],
-          ["ask", "asking"],
-        ],
-        ...[
-          ["save", "open"],
-          ["build", "open"],
-        ],
-      ]);
-      const [ask] = page.asks;
-      expect(ask!.buttons).toEqual([
-        { choice: "start", label: "Start work" },
-        { choice: "later", label: "Save for later" },
-        { choice: "dismiss", label: "Dismiss" },
-      ]);
-      expect(ask!.form!.fields.map(({ name, kind }) => [name, kind])).toEqual([
-        ...[
-          ["title", "text"],
-          ["problem", "text"],
-          ["evidence", "text"],
-          ["scope", "text"],
-        ],
-        ...[
-          ["accept", "text"],
-          ["repository", "repository"],
-        ],
-      ]);
-      expect(ask!.form!.fields.at(-1)!.schema.oneOf).toEqual([
-        { const: "acme/app", title: "acme/app" },
-        { const: "acme/web", title: "acme/web" },
-      ]);
-      expect(ask!.form!.value).toMatchObject({ title: PLAN.title, repository: "acme/app" });
-      expect(ask!.show.parts).toEqual([{ label: "Notes for you", text: PLAN.notes, at: null }]);
-    });
+    withWorld(
+      "shows the steps in their order, the text to decide on and its buttons",
+      async (at) => {
+        const id = await at.asked();
+        const page = await at.page(id);
+        expect(page).toMatchObject({
+          ...{ title: TICKET.title, state: "waiting", open: true, blocked: null, work: null },
+          file: { path: ".paws/workflows/support/triage.yaml", link: null },
+          trigger: {
+            title: "A ticket",
+            shown: { title: TICKET.title, link: `https://${HOST}/41` },
+          },
+        });
+        expect(page.trigger.shown.parts.map(({ label, text }) => [label, text])).toEqual([
+          ["Came from", "Desk"],
+          ["Text", "It broke at noon."],
+          ["Number", "41"],
+          ["Severity", "high"],
+        ]);
+        expect(page.steps.map(({ name, state }) => [name, state])).toEqual([
+          ...[
+            ["search", "done"],
+            ["plan", "done"],
+            ["ask", "asking"],
+          ],
+          ...[
+            ["save", "open"],
+            ["build", "open"],
+          ],
+        ]);
+        const [ask] = page.asks;
+        expect(ask!.buttons).toEqual([
+          { choice: "start", label: "Start work" },
+          { choice: "later", label: "Save for later" },
+          { choice: "dismiss", label: "Dismiss" },
+        ]);
+        expect(ask!.form!.fields.map(({ name, kind }) => [name, kind])).toEqual([
+          ...[
+            ["title", "text"],
+            ["problem", "text"],
+            ["evidence", "text"],
+            ["scope", "text"],
+          ],
+          ...[
+            ["accept", "text"],
+            ["repository", "repository"],
+          ],
+        ]);
+        expect(ask!.form!.fields.at(-1)!.schema.oneOf).toEqual([
+          { const: "acme/app", title: "acme/app" },
+          { const: "acme/web", title: "acme/web" },
+        ]);
+        expect(ask!.form!.value).toMatchObject({ title: PLAN.title, repository: "acme/app" });
+        expect(ask!.show.parts).toEqual([{ label: "Notes for you", text: PLAN.notes, at: null }]);
+      },
+    );
 
-    with_("shows no work and no address that this person may not open", async (at) => {
+    withWorld("shows no work and no address that this person may not open", async (at) => {
       const id = await at.asked();
       const known = await at.db.run((q) => visibleWorkSteps(q, ["one"], KEYS));
       const [note] = (await at.page(id)).asks[0]!.notes;
@@ -248,7 +254,7 @@ describePglite((open) => {
       expect(blind).toMatchObject({ hidden: 2, things: [{ id: "0.2" }] });
     });
 
-    with_("names the newer run of the same ticket", async (at) => {
+    withWorld("names the newer run of the same ticket", async (at) => {
       const old = await at.begin("41");
       const newer = await at.begin("41", { gives: { text: "It is worse." } });
       expect(await at.page(old)).toMatchObject({
@@ -261,7 +267,7 @@ describePglite((open) => {
   });
 
   describe("a press", () => {
-    with_("saves the person's text and gives it to the next step", async (at) => {
+    withWorld("saves the person's text and gives it to the next step", async (at) => {
       const id = await at.asked();
       const value = { title: "Fix it well", repository: "acme/web", notes: "Slipped in", extra: 1 };
       const did = await at.press(id, {
@@ -283,7 +289,7 @@ describePglite((open) => {
       ]);
     });
 
-    with_("on an old page changes nothing and shows the newer one", async (at) => {
+    withWorld("on an old page changes nothing and shows the newer one", async (at) => {
       const id = await at.asked();
       const seen = (await at.run(id)).revision;
       const start = { do: "press", step: "ask", choice: "start" } as const;
@@ -298,7 +304,7 @@ describePglite((open) => {
       expect(changed.page.asks).toEqual([]);
     });
 
-    with_("refuses what the workflow or the form doesn't allow", async (at) => {
+    withWorld("refuses what the workflow or the form doesn't allow", async (at) => {
       const id = await at.asked();
       const base = { do: "press", step: "ask", choice: "start" } as const;
       const refused = async (what: Do) => {
@@ -323,7 +329,7 @@ describePglite((open) => {
       expect((await at.run(id)).steps.ask!.state).toBe("asking");
     });
 
-    with_("asks the helper again with a hint", async (at) => {
+    withWorld("asks the helper again with a hint", async (at) => {
       const id = await at.asked();
       expect((await at.page(id)).asks[0]!.mayAskAgain).toBe(true);
       const did = await at.press(id, { do: "again", step: "ask", hint: " Smaller. " });
@@ -335,7 +341,7 @@ describePglite((open) => {
       });
     });
 
-    with_("a person writes the plan when the helper can't", async (at) => {
+    withWorld("a person writes the plan when the helper can't", async (at) => {
       const id = await at.begin("1");
       await at.end(id, "search", { gives: FOUND });
       await at.end(id, "plan", { state: "waiting", reason: "The helper is at its limit." });
@@ -354,7 +360,7 @@ describePglite((open) => {
       expect((await at.page(id)).steps[1]).toMatchObject({ state: "done", by: "Mia" });
     });
 
-    with_(
+    withWorld(
       "starts the machine, shows what it ran, and says how an unclear step ended",
       async (at) => {
         const id = await at.begin("1", { flow: LOOKS });
@@ -387,7 +393,7 @@ describePglite((open) => {
       },
     );
 
-    with_("goes on without the machine", async (at) => {
+    withWorld("goes on without the machine", async (at) => {
       const id = await at.begin("1", { flow: LOOKS });
       await at.press(id, { do: "machine", step: "look", go: false });
       expect((await at.page(id)).steps[0]).toMatchObject({

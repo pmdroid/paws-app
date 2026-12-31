@@ -7,7 +7,7 @@ import { workflowPageFixture, type WorkflowPageFixture } from "./workflow-page-f
 import { FLOW, FOUND, PLAN } from "./workflow-people-world";
 
 describePglite((open) => {
-  const with_ = (name: string, body: (at: WorkflowPageFixture) => Promise<void>) =>
+  const withPage = (name: string, body: (at: WorkflowPageFixture) => Promise<void>) =>
     test(name, async () => {
       const at = await workflowPageFixture(await open());
       try {
@@ -30,7 +30,7 @@ describePglite((open) => {
       at.clock.now(),
     );
 
-  with_("a person reads the runs, opens one and presses", async (at) => {
+  withPage("a person reads the runs, opens one and presses", async (at) => {
     const id = await at.begin("41");
     await at.end(id, "search", { gives: FOUND });
     await at.end(id, "plan", { gives: PLAN });
@@ -47,7 +47,7 @@ describePglite((open) => {
     });
   });
 
-  with_("answers what it can't do with a status and a reason", async (at) => {
+  withPage("answers what it can't do with a status and a reason", async (at) => {
     const hidden = await at.begin("1", { team: "ops" });
     const none = "This run doesn't exist, or you don't have access to it.";
     for (const [method, body] of [["GET"], ["POST", { do: "stop", seen: 1 }]] as const)
@@ -62,7 +62,7 @@ describePglite((open) => {
       expect((await at.ask("admin", "GET", path)).status).toBe(404);
   });
 
-  with_("lists the files with their triggers and what is wrong with them", async (at) => {
+  withPage("lists the files with their triggers and what is wrong with them", async (at) => {
     await readFiles(at, {
       "support/a": FLOW,
       "ops/b": FLOW,
@@ -93,7 +93,7 @@ describePglite((open) => {
     expect(mine.teams).toEqual(["support"]);
   });
 
-  with_("anybody who may start work has the files read again", async (at) => {
+  withPage("anybody who may start work has the files read again", async (at) => {
     expect((await at.ask("member", "POST", "/read")).status).toBe(200);
     expect(at.reads).toHaveLength(1);
     await seed(at.db, (q) => q.orm.update(q.t.workspaceMember).set({ role: "observer" }));
@@ -101,7 +101,7 @@ describePglite((open) => {
     expect(at.reads).toHaveLength(1);
   });
 
-  with_("only admins read and change the settings", async (at) => {
+  withPage("only admins read and change the settings", async (at) => {
     const team = { people: ["member"], repositories: ["acme/app"], machines: "automatic" };
     for (const [method, path, body] of [
       ["GET", "/settings"],
@@ -115,7 +115,7 @@ describePglite((open) => {
     expect((await at.ask("admin", "GET", "/settings")).body.teams).toHaveLength(2);
   });
 
-  with_("an admin saves a team, its machines and the repository", async (at) => {
+  withPage("an admin saves a team, its machines and the repository", async (at) => {
     for (const repository of ["acme/app", "acme/config"])
       await seed(at.db, (q) =>
         q.orm.insert(q.t.workspaceRepository).values({

@@ -46,6 +46,7 @@ export default defineRule({
     "docs/security-considerations.md",
     "docs/standalone.md",
     "docs/webhook-address.md",
+    "docs/workflows.md",
     "docs/workspace-access.md",
     "docs/workspace-webhooks.md",
     "examples/paws-demo/.agents/skills/adversarial-review/SKILL.md",

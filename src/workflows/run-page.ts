@@ -188,21 +188,21 @@ export function* pageSteps(
   const order = inOrder(definition);
 
   const steps = order.map((id): WorkflowRunStep => {
-    const own_ = definition.steps[id]!;
+    const step = definition.steps[id]!;
     const row = run.steps[id]!;
     const execution = row.execution ? executions.get(row.execution) : undefined;
     const contract = contractOf(kit, run, id);
-    const decided = own_.use === DECISION && row.state === "done";
+    const decided = step.use === DECISION && row.state === "done";
     const value = decided ? (row.gives as { value: unknown }).value : row.gives;
-    const { choices = {} } = own_.with as { choices?: Readonly<Record<string, string>> };
+    const { choices = {} } = step.with as { choices?: Readonly<Record<string, string>> };
     const failed = row.state === "failed" || row.state === "unclear";
     const usable =
-      !own_.optional ||
+      !step.optional ||
       after(definition, id).some((one) => ["open", "asking"].includes(run.steps[one]!.state));
     const free = open && !blocked;
     return {
-      ...{ name: id, title: titleOf(id), after: before(own_), state: row.state },
-      ...{ optional: own_.optional, tries: execution?.number ?? 0 },
+      ...{ name: id, title: titleOf(id), after: before(step), state: row.state },
+      ...{ optional: step.optional, tries: execution?.number ?? 0 },
       result: value === undefined ? null : shownOf(contract, value, sight, id),
       looked: lookedOf(execution),
       choice: row.choice ? (choices[row.choice] ?? row.choice) : null,

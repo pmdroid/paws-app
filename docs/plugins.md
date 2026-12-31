@@ -1182,7 +1182,7 @@ When a waiting ticket changes in Pylon, its old plan goes and the helper writes 
 
 ## Start workflows from Pylon
 
-Install **Pylon** to start a [workflow](#workflow-files-for-pylon) from a support ticket. Each trigger in Pylon sends a **route**, which is a name that you choose. Every workflow that lists this route starts, so different triggers can start different workflows.
+Install **Pylon** to start a [workflow](workflows.md) from a support ticket. Each trigger in Pylon sends a **route**, which is a name that you choose. Every workflow that lists this route starts, so different triggers can start different workflows.
 
 ### Send tickets to Paws
 
@@ -1213,7 +1213,7 @@ trigger:
     with: { route: checkout }
 ```
 
-The route in the file and the one from Pylon have to be exactly the same.
+The route in the file and the one from Pylon have to be exactly the same. [Workflows](workflows.md#an-example) has a whole file.
 
 ### What Pylon hears
 
