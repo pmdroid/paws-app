@@ -578,7 +578,7 @@ export function* beginExecutionSteps(
     return null;
   }
   if (lost > row.lost && isLate(row, now)) {
-    yield* endExecutionSteps(q, row, "failed", now, { lost, reason: TOO_LONG });
+    yield* tryAgainSteps(q, job, { ...row, lost }, TOO_LONG, now);
     return null;
   }
   const starts = row.starts + 1;
@@ -663,21 +663,33 @@ export function* saveExecutionSteps(
     );
     return true;
   }
-  const reason = came.failed;
+  if (came.again) return yield* tryAgainSteps(q, job, row, came.failed, now);
+  yield* endExecutionSteps(q, row, "failed", now, { reason: came.failed });
+  return true;
+}
+
+/* Invariant: What ends an attempt with an error, here or because Paws was away for longer than its limit. */
+function* tryAgainSteps(
+  q: Q,
+  job: Job,
+  row: Execution,
+  reason: string,
+  now: number,
+): Steps<boolean> {
   const errors = row.errors + 1;
-  if (!came.again) yield* endExecutionSteps(q, row, "failed", now, { reason });
-  else if (row.changes && (!looksOf(row) || errors >= ERRORS))
-    yield* endExecutionSteps(q, row, "unclear", now, { errors, reason });
-  else if (errors >= ERRORS) yield* endExecutionSteps(q, row, "failed", now, { errors, reason });
-  else {
-    if (!(yield* parkSteps(q, job, id, now + RETRY_MS[errors - 1]!))) return false;
-    yield* q.exec(
-      q.orm
-        .update(e)
-        .set({ state: "waiting", ...nextDeadline(row), errors, reason: storable(reason) })
-        .where(eq(e.id, id)),
-    );
+  const { lost } = row;
+  if (errors >= ERRORS || (row.changes && !looksOf(row))) {
+    yield* endExecutionSteps(q, row, endingOf(row, "failed"), now, { errors, lost, reason });
+    return true;
   }
+  if (!(yield* parkSteps(q, job, row.id, now + RETRY_MS[errors - 1]!))) return false;
+  const { execution: e } = q.t;
+  yield* q.exec(
+    q.orm
+      .update(e)
+      .set({ state: "waiting", ...nextDeadline(row), errors, lost, reason: storable(reason) })
+      .where(eq(e.id, row.id)),
+  );
   return true;
 }
 

@@ -434,16 +434,40 @@ describe("execution", () => {
     expect(await at.read(id)).toMatchObject({ deadlineAt: at.clock.now() + 60_000 });
   });
 
-  test("one whose time was over when another control plane took it ends", async () => {
+  test("one whose time ran out while Paws was away goes on with its next attempt, three times at most", async () => {
     const at = bench(await open());
     const id = await at.start("a", { limitMs: LEASE });
-    await at.begin(id);
-    at.clock.advance(LEASE);
-    await at.pass(async () => ({ result: "too late" }));
+    const lose = async () => {
+      await at.begin(id);
+      at.clock.advance(10 * 60_000);
+      await at.pass(async () => ({ result: "too early" }));
+    };
+    await lose();
     expect(await at.read(id)).toMatchObject({
-      ...{ state: "failed", reason: "It took too long.", lost: 1, starts: 1 },
+      ...{ state: "waiting", reason: "It took too long.", errors: 1, lost: 1, starts: 1 },
+    });
+    expect(await at.jobs(executionJobKey(id))).toMatchObject([
+      { status: "pending", runAt: at.clock.now() + 10_000 },
+    ]);
+    at.clock.advance(10_000);
+    await lose();
+    at.clock.advance(40_000);
+    await lose();
+    expect(await at.read(id)).toMatchObject({
+      ...{ state: "failed", reason: "It took too long.", errors: 3, lost: 3, starts: 3 },
     });
     expect(await at.jobs(executionJobKey(id))).toMatchObject([{ status: "done" }]);
+  });
+
+  test("a restart of ten minutes loses no work that changes nothing outside", async () => {
+    const at = bench(await open());
+    const id = await at.start("a", { limitMs: 2 * 60_000 });
+    await at.begin(id);
+    at.clock.advance(10 * 60_000);
+    await at.pass(async () => ({ result: "too early" }));
+    at.clock.advance(10_000);
+    await at.pass(async () => ({ result: "came" }));
+    expect(await at.read(id)).toMatchObject({ state: "done", result: "came", number: 1 });
   });
 
   test.each([
