@@ -1,5 +1,4 @@
 import { hostAddress, type Clock } from "../core";
-import { findFile } from "../configuration";
 import type {
   WorkflowFile,
   WorkflowSettingsResponse,
@@ -22,14 +21,12 @@ import {
   type Db,
   type Q,
   type Steps,
-  type WorkflowFileRow,
 } from "../db";
 import { canStartWork } from "../workspace";
 import { teamsOfSteps } from "./access";
 import { problems, type Definition, type Kit } from "./definition";
-import { FOLDER } from "./files";
 import { DEFAULT } from "../issue-flows";
-import { takenOf } from "./reading";
+import { foundFiles, type FoundFile } from "./reading";
 import type { With } from "./runner";
 
 export type SetupOptions = Readonly<{
@@ -52,12 +49,7 @@ const settingText = (value: unknown) =>
       ? JSON.stringify(value)
       : String(value);
 
-function fileOf(
-  kit: Kit,
-  row: WorkflowFileRow,
-  found: ReturnType<typeof findFile>,
-  repository: string | null,
-): WorkflowFile {
+function fileOf(kit: Kit, { row, found }: FoundFile, repository: string | null): WorkflowFile {
   const definition = row.definition as Definition | null;
   /* Why: A plugin can go after a file was read. Then the file is right, and still nothing can start it. */
   const missing = found.kind === "file" && definition ? problems(kit, definition) : [];
@@ -93,11 +85,9 @@ export function createSetup({ store, clock, contextOf, readNow }: SetupOptions) 
         const source = yield* workflowSourceSteps(q, workspaceId);
         const rows = yield* workflowFilesSteps(q, workspaceId);
         const repository = source?.repository ?? null;
-        const taken = takenOf(rows);
-        const byName = Object.fromEntries(teams.map(({ name, ...team }) => [name, team]));
-        const files = rows
-          .filter(({ team }) => !mine || team === null || mine.includes(team))
-          .map((row) => fileOf(kit, row, findFile(FOLDER, taken, byName, row.workflow), repository))
+        const files = foundFiles(rows, teams)
+          .filter(({ row: { team } }) => !mine || team === null || mine.includes(team))
+          .map((file) => fileOf(kit, file, repository))
           .toSorted((a, b) => Number(isDefault(b)) - Number(isDefault(a)));
         return {
           source: source && {
