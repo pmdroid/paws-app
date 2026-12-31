@@ -262,7 +262,7 @@ Before enabling browser checks on a new runner release, run this on a disposable
 sudo -u paws-runner env PAWS_VERIFY_BROWSER_SANDBOX=1 /opt/paws-runner/bin/bun --no-env-file --config=/dev/null test /opt/paws-runner/src/runner-worker/browser/browser.test.ts
 ```
 
-Expect every test to pass and none to be skipped. The browser fixture installs and starts two synthetic app versions in succession, checks their distinct output, obtains PNG screenshots, and proves that the app has no network, cannot change git's settings and cannot read a synthetic account marker or driver files, and that the page cannot reach another loopback origin. The normal CI run does not qualify a real browser sandbox. Repeat with one disposable Paws issue, the exact released runner and the installed check plugin before enabling this capability.
+Expect every test to pass and none to be skipped. The browser fixture installs and starts two synthetic app versions in succession, checks their distinct output, obtains PNG screenshots, and proves that the app has no network, cannot change git's settings and cannot read a synthetic account marker or driver files, and that the page cannot reach another loopback origin. CI runs the same test on GitHub's Ubuntu machines, which doesn't replace a run on a real VM. Repeat with one disposable Paws issue, the exact released runner and the installed check plugin before enabling this capability.
 
 ## What the agent can read on GitHub
 
