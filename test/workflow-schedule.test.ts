@@ -35,7 +35,10 @@ test("one report each week, without a ticket, a person, a model or an agent", as
   expect(new Set((await w.executions()).map(({ kind }) => kind))).toEqual(new Set(["step"]));
   w.to(FIRST + 7 * DAY);
   await w.tick();
-  expect(await w.runs()).toEqual(["paws:2027-01-04", "paws:2027-01-11"]);
+  expect(await w.runs()).toEqual([
+    "paws:quality/weekly-digest:2027-01-04",
+    "paws:quality/weekly-digest:2027-01-11",
+  ]);
 });
 
 test("two control planes at the same moment give exactly one", async () => {
@@ -43,7 +46,7 @@ test("two control planes at the same moment give exactly one", async () => {
   const second = await w.plane("two");
   w.to(FIRST);
   await Promise.all([w.tick(), second.service.tick(), w.tick(), second.service.tick()]);
-  expect(await w.runs()).toEqual(["paws:2027-01-04"]);
+  expect(await w.runs()).toEqual(["paws:quality/weekly-digest:2027-01-04"]);
   await Promise.all([w.drain(), second.drain()]);
   expect(await w.executions()).toHaveLength(4);
 });

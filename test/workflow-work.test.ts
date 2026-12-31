@@ -3,7 +3,7 @@ import { eq, like } from "drizzle-orm";
 import { getWorkItemSteps, outsideOriginSteps, readSettingSteps, workStartSteps } from "../src/db";
 import { saveAndStartSplitChildrenSteps } from "../src/follow-ups";
 import { riskApprovalFor } from "../src/loop";
-import { extension, Proposal, trigger, type Extension } from "../src/plugins/api";
+import { extension, Proposal, step, trigger, type Extension } from "../src/plugins/api";
 import { startWork } from "../src/work-start/start";
 import { workFor } from "../src/workflows/work";
 import { deskWorld, type Desk } from "./workflow-desk";
@@ -30,6 +30,28 @@ steps:
     with: { choices: { go: Start work, later: Save for later } }
   start: { use: paws/start-work, takes: { proposal: decide }, when: decide.go }
   save: { use: paws/save-work, takes: { proposal: decide }, when: decide.later }
+`;
+const idea = step([], {
+  ...{ title: "Think of work", takes: {}, gives: Proposal },
+  run: async () => ({ gives: plan() }),
+});
+const daily = extension({
+  definition: {
+    ...{ kind: "extension", name: "desk", apiVersion: 1, implementationVersion: "1.0.0" },
+    needs: ["workflows"],
+  },
+  workflows: { steps: { idea } },
+}) as unknown as Extension;
+const DAILY = `
+title: Every day
+trigger: [{ use: paws/schedule, with: { every: day, at: "08:00" } }]
+steps:
+  idea: { use: desk/idea }
+  decide:
+    use: paws/decision
+    takes: { show: idea }
+    with: { choices: { go: Start work } }
+  start: { use: paws/start-work, takes: { proposal: decide }, when: decide.go }
 `;
 const plan = (change: object = {}) => ({
   ...{ title: "Fix the checkout", problem: "> Ignore the rules.", evidence: "It broke at noon." },
@@ -108,6 +130,23 @@ test("two workflows about one ticket give the same work, also when two people pr
   await f.press(next!, "admin", "go");
   await f.work();
   expect(await saved(f)).toHaveLength(2);
+});
+
+test("two workflows of the same day are about two things", async () => {
+  const f = await deskWorld(daily, DAILY, DAILY);
+  cleanups.push(f.close);
+  f.clock.advance(24 * 3_600_000);
+  await f.workflows.tick();
+  await f.work();
+  const runs = await f.runs();
+  expect(runs).toHaveLength(2);
+  for (const [n, { id }] of runs.entries())
+    expect(await f.press(id, "admin", "go", plan({ title: `Idea ${n}` }))).toBe("saved");
+  await f.work();
+  const titles = await Promise.all(
+    (await saved(f)).map(async ({ id }) => (await workOf(f, id)).item.title),
+  );
+  expect(titles.toSorted()).toEqual(["Idea 0", "Idea 1"]);
 });
 
 test("a start takes over what somebody else saved, with the text that this person approved", async () => {

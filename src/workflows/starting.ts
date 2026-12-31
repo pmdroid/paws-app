@@ -83,8 +83,11 @@ export async function startScheduled(
       if (use !== SCHEDULE) continue;
       try {
         const schedule = context.kit.triggers.get(use)!.settings!.parse(settings) as Schedule;
-        const { key, from, to } = due(schedule, createdAt, context.now) ?? {};
-        if (key === undefined) continue;
+        const time = due(schedule, createdAt, context.now);
+        if (!time) continue;
+        const { from, to } = time;
+        /* Why: Two workflows of one day are about two things, so what they start is two pieces of work. */
+        const key = `${id}:${time.key}`;
         const subject = `paws:${key}`;
         const run = await store.transaction(function* (q) {
           if (yield* lockNewestWorkflowRunSteps(q, { workspaceId, workflow: id, subject }))
