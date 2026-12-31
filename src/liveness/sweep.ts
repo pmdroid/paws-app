@@ -67,8 +67,8 @@ function* askDeadlineSteps(q: Q, item: WorkItemRecord, wait: WaitRecord, now: nu
     const { version, body, options } = yield* runnerWaitQuestionSteps(
       q,
       item.id,
-      runId,
       Math.round(Number(wait.detail.durationMs) / 60_000),
+      now,
     );
     yield* askSteps(
       q,

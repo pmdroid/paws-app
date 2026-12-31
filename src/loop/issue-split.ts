@@ -17,6 +17,7 @@ import {
   getIssueSplitSteps,
   getWorkItemRepositorySteps,
   getWorkItemSteps,
+  itemWorkRunSteps,
   insertIssueSplitSteps,
   issueSplitForQuestionSteps,
   markRunSteps,
@@ -196,7 +197,7 @@ export async function splitToolsFor(input: SplitToolsInput): Promise<HostTools |
       const current = yield* getWorkItemSteps(q, item.id);
       if (
         current?.state !== "running" ||
-        current.currentRunId !== runId ||
+        (yield* itemWorkRunSteps(q, current)) !== runId ||
         !nativeSplitItem(current)
       )
         throw new Error("This turn is no longer current.");

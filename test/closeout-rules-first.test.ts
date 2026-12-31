@@ -25,6 +25,7 @@ import {
   OutboxDispatcher,
   getLinkAsk,
   getRun,
+  EXECUTION_QUEUE,
   getWorkItem,
   listCloseoutProgress,
   listWorkItems,
@@ -344,6 +345,27 @@ test("idle checks ask once at the quiet limit and a twenty-minute command keeps 
     return { command: process.execPath, args: [fakeAgent, "", scriptPath], env: process.env };
   };
   const github = createFakeGitHub();
+  let waited = false;
+  const waitForRunner = async () => {
+    if (waited) return;
+    waited = true;
+    elapsed += 14 * 60_000;
+    await checkCloseout(db, { now: clock.now(), ...orchestrator.closeoutMonitor() });
+    expect(checksCommands).toBe(0);
+    expect(await openQuestion(db)).toBeNull();
+    elapsed -= 14 * 60_000;
+  };
+  const register = jobs.register.bind(jobs);
+  jobs.register = (queue, handler) =>
+    register(
+      queue,
+      queue === EXECUTION_QUEUE
+        ? async (job, context) => {
+            await waitForRunner();
+            await handler(job, context);
+          }
+        : handler,
+    );
   const orchestrator = attachTestWork({
     store: db,
     issues,
@@ -362,21 +384,9 @@ test("idle checks ask once at the quiet limit and a twenty-minute command keeps 
       client: githubClient(bare, github),
     })),
     launch,
-    remoteExecution: { agentForItem: () => runner, agentForSession: () => runAgent },
-  });
-  const wait = Reflect.get(orchestrator, "waitForTaskRunner").bind(orchestrator);
-  let waited = false;
-  Object.defineProperty(orchestrator, "waitForTaskRunner", {
-    value: async (...args: unknown[]) => {
-      await seedRows(db, (q) => q.orm.update(q.t.runner).set({ lastSeenAt: clock.now() }));
-      await wait(...args);
-      if (waited) return;
-      waited = true;
-      elapsed += 14 * 60_000;
-      await checkCloseout(db, { now: clock.now(), ...orchestrator.closeoutMonitor() });
-      expect(checksCommands).toBe(0);
-      expect(await openQuestion(db)).toBeNull();
-      elapsed -= 14 * 60_000;
+    remoteExecution: {
+      agentForItem: () => runner,
+      agentForSession: () => runAgent,
     },
   });
   const flush = async () => {
@@ -411,6 +421,7 @@ test("idle checks ask once at the quiet limit and a twenty-minute command keeps 
     await jobs.tick([JOB_KIND.reverify]);
     await flush();
     expect(checksCommands).toBe(2);
+    expect(waited).toBe(true);
 
     expect(midRun).toMatchObject([{ install: "passed", test: "running" }]);
     const item = (await listWorkItems(db))[0]!;

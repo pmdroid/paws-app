@@ -105,7 +105,6 @@ export async function checkQuietCloseout(
     current?.state === "verifying" &&
     !current.cancelRequested &&
     current.version === item.version &&
-    current.currentRunId === item.currentRunId &&
     current.checkpoint?.wipCommit === item.checkpoint?.wipCommit;
   const quiet = await store.transaction(function* (q) {
     const current = yield* getWorkItemSteps(q, id, true);

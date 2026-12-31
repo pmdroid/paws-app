@@ -246,6 +246,7 @@ import {
   unsupportedModelsSteps,
   getCloseoutProgressSteps,
   getWorkItemSteps,
+  itemWorkRunSteps,
   itemHasOpenQuestionSteps,
   listJobsForItemsSteps,
   openSpendLinkAsksSteps,
@@ -466,7 +467,6 @@ import {
   RunnerBlockedError,
   type AgentSignInNeed,
   CloseoutWaiting,
-  RunnerCapacityWait,
   RunnerModelUnavailable,
   StaleQuestionOwner,
   ReviewerModelConflict,
@@ -501,7 +501,6 @@ import {
   getConfirmedRemoteMergeSteps,
   getWorkItemProjectIdSteps,
   getWorkItemScopeSteps,
-  setRunningCloseoutStepDetailSteps,
   latestHumanTurnSteps,
   itemIdsWithKeySteps,
   itemParentTaskKeySteps,
@@ -639,8 +638,6 @@ import {
   type AnswerEffects,
   type QuestionReply,
   cancelItemQuestionsSteps,
-  cancelQuestionSteps,
-  findAskedQuestionSteps,
   findOpenQuestionSteps,
   handoffNote,
   getQuestionSteps,
@@ -894,16 +891,10 @@ import {
   AGENT_HUNG_REASON,
   AGENT_HUNG_RETRY,
   AGENT_HUNG_STOP,
-  closeoutRunnerSteps,
-  runnerWaitQuestionSteps,
   missingModelReason,
   applyModelAnswersSteps,
   reviewerModelAlternatives,
   type ReviewerRunner,
-  waitForRunner,
-  checksFitElsewhereSteps,
-  runnerWaitReason,
-  type RunnerWaitQuestion,
 } from "./runner-wait";
 import { createRepositoryGit } from "./repository-git";
 import { readFixDiff, settleReviewEscapes } from "./review-escapes";
@@ -921,7 +912,8 @@ import type { RuntimeList } from "../runtimes";
 import { createRuntimeLists } from "./runtime-lists";
 import { toolchainPullContext } from "./toolchain-pull";
 import { HOST_DISK_FULL_THOUGHT, hostDiskFullThoughtKeySteps } from "./disk-full";
-import { questionEffects, verifyAgainSteps } from "./question-effects";
+import { questionEffects } from "./question-effects";
+import { keepForRunnerAnswerSteps } from "./closeout-runner-wait";
 import { keepLeftForLaterSteps } from "./left-for-later";
 import {
   CONTINUE_FROM_TIP,
@@ -1069,7 +1061,6 @@ export type OrchestratorOptions = {
       signal: AbortSignal;
     }): Promise<void>;
   };
-  runnerWait?: { pollMs: number; askAfterMs: number; sleep?: (ms: number) => Promise<void> };
   admission?: ItemAdmission;
   journal?: (line: string) => void;
   scheduling?: () => Promise<Pick<SchedulerOptions, "ownerCap">>;
@@ -1444,7 +1435,9 @@ export class Orchestrator {
       const itemId = readString(job.payload, "itemId");
       const item =
         itemId === null ? null : await this.store.run((q) => getWorkItemSteps(q, itemId));
-      if (!item || !this.reverifyEligible(item) || !(await context.isCurrent())) return;
+      if (!item || !(await context.isCurrent())) return;
+      if (await this.store.transaction((q) => keepForRunnerAnswerSteps(q, job, this.now()))) return;
+      if (!this.reverifyEligible(item)) return;
       if (await this.waitingForItemOwner(job, context, withVerificationWait(job, item))) return;
       if (!(await this.reverifyJobCurrent(job, item))) {
         await this.replaceStaleReverify(job, context, item.id);
@@ -4843,7 +4836,8 @@ export class Orchestrator {
       lock = false,
     ) {
       const current = yield* getWorkItemSteps(q, id, lock);
-      if (current?.currentRunId !== runId || current.cancelRequested) return null;
+      if (!current || current.cancelRequested) return null;
+      if ((yield* itemWorkRunSteps(q, current)) !== runId) return null;
       if (!states.includes(current.state)) {
         const question =
           !lock && current.state === "awaiting_input"
@@ -5159,14 +5153,6 @@ export class Orchestrator {
         assertCurrent,
         read: readCommand,
       };
-    const ready = async (
-      commit: string,
-      stepId?: string,
-      testNeed?: () => Promise<TestNeed | null>,
-    ) => {
-      await this.waitForTaskRunner(item, commit, stepId, deps.signal, assertCurrent, testNeed);
-      await publish(commit);
-    };
     const publish = async (commit: string) => {
       if ((await this.candidateAt(item)) !== commit)
         throw new Error("The candidate moved before its checks were sent.");
@@ -5185,17 +5171,16 @@ export class Orchestrator {
       asked: Pick<
         Parameters<typeof runRepositoryChecks>[2],
         "part" | "fromCi" | "carried" | "rulecheck"
-      > & { stepId?: string },
+      >,
     ): Promise<string | undefined> => {
       if (!asking) return "remote execution is unavailable";
-      const { stepId, ...checks } = asked;
       const [route, draft] = [await this.closeoutRoute(item.id), await this.savedDraft(item.id)];
       const need = (skipped: readonly string[]) =>
         this.testNeed(item, { base, head: commit }, skipped);
       return runRepositoryChecks(
         {
           ...asking,
-          ready: () => ready(commit, stepId, () => need([...checks.fromCi, ...checks.carried])),
+          ready: () => publish(commit),
           ...(deps.signal ? { signal: deps.signal } : {}),
           report: (body) => report(body),
           need,
@@ -5209,7 +5194,7 @@ export class Orchestrator {
           policyDigest: "",
         },
         {
-          ...checks,
+          ...asked,
           rulesFirst,
           rulecheckScheduled: !!rulecheckScheduled && commit !== base,
           rulecheckMode,
@@ -5254,7 +5239,6 @@ export class Orchestrator {
         checks = Promise.all([probes, rulecheck]).then(([ids, reused]) =>
           repositoryChecks(commit, {
             part: key,
-            stepId,
             fromCi:
               commit === head
                 ? fromCi.filter((entry) => !later || entry.id !== stepId).map((entry) => entry.id)
@@ -5403,7 +5387,7 @@ export class Orchestrator {
             const asked = checkCommands(
               {
                 ...asking,
-                ready: () => ready(head),
+                ready: () => publish(head),
                 runtimes: async () =>
                   (await this.runtimeList(item, mirror.path, "mirror")).runtimes,
               },
@@ -5723,115 +5707,6 @@ export class Orchestrator {
       cpus: Math.max(...checks.map((check) => check.resources.cpus)),
       memoryGb: Math.max(...checks.map((check) => check.resources.memory_gb)),
     };
-  }
-
-  private async waitForTaskRunner(
-    item: WorkItemRecord,
-    head: string,
-    stepId: string | undefined,
-    signal: AbortSignal | undefined,
-    assertCurrent: () => Promise<void>,
-    testNeed?: () => Promise<TestNeed | null>,
-  ): Promise<void> {
-    const waits = this.runnerWaitState();
-    const runId = item.currentRunId;
-    if (runId === null) return;
-    const { pollMs, askAfterMs } = this.options.runnerWait ?? {};
-    const outcome = await waitForRunner({
-      runner: async () => {
-        await assertCurrent();
-        const runner = await this.store.run((q) => closeoutRunnerSteps(q, item.id, runId));
-        const need = runner && runnerWaitReason(runner, this.now()) && (await testNeed?.());
-        const preview = this.options.runnerPlacement?.previewSteps;
-        return need &&
-          preview &&
-          (await this.store.run(function* (q) {
-            const candidates = yield* preview(q, {
-              itemId: item.id,
-              role: "implementer",
-              purpose: "work",
-            });
-            return yield* checksFitElsewhereSteps(q, runner.id, need, candidates);
-          }))
-          ? null
-          : runner;
-      },
-      now: () => this.now(),
-      sleep: (ms) =>
-        waitWithoutAwake(waits, item.id, "runner", ms, signal, this.options.runnerWait?.sleep),
-      deadline: async (line, deadlineAt) => {
-        const now = this.now();
-        const row = await this.store.transaction((q) =>
-          closeoutWaitSteps(q, item.id, { reason: "task_runner", line, deadlineAt }, now),
-        );
-        return row?.deadlineAt ?? deadlineAt;
-      },
-      waiting: async (reason) => {
-        if (reason === null && !signal?.aborted && !this.shuttingDown)
-          await this.store.transaction((q) =>
-            closeoutWaitSteps(q, item.id, null, this.now(), "task"),
-          );
-        if (stepId)
-          await this.store.transaction((q) =>
-            setRunningCloseoutStepDetailSteps(q, item.id, head, stepId, reason, this.now()),
-          );
-      },
-      notify: (reason) => {
-        void this.post(item, "thought", reason, `${runId}:closeout-runner-wait:${head}:${reason}`);
-        void this.flush().catch((caughtError4) => {
-          journalCaught(
-            caughtError4,
-            "orchestrator.notify.flush",
-            item?.id,
-            undefined,
-            this.options.journal,
-          );
-        });
-      },
-      ask: (_, reason) => this.askRunnerWait(item, runId, reason),
-      asked: async () => {
-        const asked = await this.store.run((q) => findAskedQuestionSteps(q, runId, "runner-wait"));
-        return asked === null ? null : this.runnerWaitQuestion(asked.id);
-      },
-      ...(pollMs === undefined ? {} : { pollMs }),
-      ...(askAfterMs === undefined ? {} : { askAfterMs }),
-    });
-    if (outcome === "replaced") throw new RunnerCapacityWait([]);
-  }
-
-  private async askRunnerWait(
-    item: WorkItemRecord,
-    runId: string,
-    reason: string,
-  ): Promise<RunnerWaitQuestion> {
-    const sessionId = this.questionSession(item);
-    const minutes = Math.round((this.options.runnerWait?.askAfterMs ?? 30 * 60_000) / 60_000);
-    await this.assertJobCurrent(item.id);
-    const now = this.now();
-    const { question } = await this.store.transaction(function* (q) {
-      const { version, body, options } = yield* runnerWaitQuestionSteps(q, item.id, runId, minutes);
-      return yield* askSteps(
-        q,
-        { itemId: item.id, runId, sessionId, version },
-        "runner-wait",
-        body,
-        {
-          options,
-          context: reason,
-          now,
-        },
-      );
-    });
-    void this.flush().catch((caughtError5) => {
-      journalCaught(
-        caughtError5,
-        "orchestrator.askRunnerWait.flush",
-        question.itemId,
-        undefined,
-        this.options.journal,
-      );
-    });
-    return this.runnerWaitQuestion(question.id);
   }
 
   private async askAgentHung(
@@ -6183,24 +6058,6 @@ export class Orchestrator {
     });
     if (asked) await this.flush();
     return asked;
-  }
-
-  private runnerWaitQuestion(id: string): RunnerWaitQuestion {
-    return {
-      answer: async () => {
-        const question = await this.store.run((q) => getQuestionSteps(q, id));
-        return question?.status === "answered" ? question.answer : null;
-      },
-      cancel: (available) => {
-        const now = this.now();
-        return this.store.transaction(function* (q) {
-          const question = yield* getQuestionSteps(q, id);
-          if (question?.status !== "open" && question?.status !== "queued") return;
-          yield* cancelQuestionSteps(q, id, now);
-          if (available) yield* verifyAgainSteps(q, question, { now, key: "runner-wait" });
-        });
-      },
-    };
   }
 
   private async startCloseoutRound(item: WorkItemRecord, head: string): Promise<void> {

@@ -1,0 +1,183 @@
+import { afterEach, expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
+import { JOB_KIND, RETRY_NEW_VM } from "../src/core";
+import {
+  claimNextJobSteps,
+  handOverCloseoutSteps,
+  latestItemIssueVmSteps,
+  listJobs,
+  listWaitsSteps,
+  openQuestionRowSteps,
+  saveCheckpoint,
+} from "../src/db";
+import { sweepLiveness } from "../src/liveness";
+import { questionEffects, runnerWaitQuestionSteps } from "../src/loop";
+import { keepForRunnerAnswerSteps } from "../src/loop/closeout-runner-wait";
+import type { RunnerAsk } from "../src/executions";
+import { seed } from "./pglite-fixtures";
+import { answerPg } from "./questions";
+import { seedWork } from "./runner-rows";
+import { postedTexts } from "./start-work";
+import { HEAD, scan, workExecutionFixture } from "./work-execution-fixture";
+
+type Fixture = Awaited<ReturnType<typeof workExecutionFixture>>;
+const open: Fixture[] = [];
+const MINUTE = 60_000;
+const PAUSED = "Waiting: the issue VM's runner is paused.";
+
+afterEach(async () => {
+  for (const f of open.splice(0)) await f.close();
+});
+
+/* Why: Closeout asked for a command and gave its job up. Only the database knows that it waits. */
+async function waiting(input: RunnerAsk = { command: scan }) {
+  const f = await workExecutionFixture();
+  open.push(f);
+  const { db, clock, item } = f;
+  await saveCheckpoint(db, item.id, { phase: "verifying", baseSha: "", wipCommit: HEAD });
+  const runner = (set: { status?: "active" | "paused"; lastSeenAt?: number; revokedAt?: number }) =>
+    seed(db, (q) => q.orm.update(q.t.runner).set(set).where(eq(q.t.runner.id, f.runnerId)));
+  await runner({ status: "paused" });
+  const id = await f.ask(0, { input });
+  await db.transaction((q) =>
+    handOverCloseoutSteps(q, item, { executions: [id], payload: {} }, clock.now()),
+  );
+  const seen = () => runner({ lastSeenAt: clock.now() });
+  /* Why: What the control planes do while time goes by. */
+  const pass = async (minutes: number) => {
+    for (let gone = 0; gone < minutes; gone++) {
+      clock.advance(MINUTE);
+      await seen();
+      await f.main.pass();
+      await sweepLiveness(db, clock.now(), { pickup: ["verifying"] });
+    }
+  };
+  const question = () => db.run((q) => openQuestionRowSteps(q, item.sessionKey!));
+  const answer = async (body: string) =>
+    answerPg(
+      db,
+      {
+        ...{ sessionId: item.sessionKey!, deliveryId: `${clock.now()}`, body },
+        ...{ answeredBy: f.userId, now: clock.now() },
+      },
+      questionEffects(db, { now: clock.now() }),
+    );
+  const line = async () =>
+    (await db.run((q) => listWaitsSteps(q, [item.id]))).find(
+      ({ reason }) => reason === "task_runner",
+    )?.line;
+  const notes = async () => (await postedTexts(db)).filter(({ body }) => body === PAUSED).length;
+  /* Why: Closeout's own job looks every five minutes. Here it finds an open question. */
+  const look = () =>
+    db.transaction(function* (q) {
+      const job = yield* claimNextJobSteps(q, {
+        ...{ now: clock.now(), queues: [JOB_KIND.reverify], leaseMs: 30_000, workerId: "look" },
+      });
+      return job && (yield* keepForRunnerAnswerSteps(q, job, clock.now()));
+    });
+  const due = async () =>
+    (await listJobs(db)).filter(
+      (job) =>
+        job.queue === JOB_KIND.reverify && job.status === "pending" && job.runAt <= clock.now(),
+    ).length;
+  await f.main.pass();
+  return { ...f, id, runner, seen, pass, question, answer, line, notes, look, due };
+}
+
+for (const [kind, input] of [
+  ["a tool", { command: scan }],
+  ["the repository's checks", { command: scan, room: { need: null } }],
+] as const)
+  test(`${kind} waits for a paused runner, asks after thirty minutes and goes on when it is back`, async () => {
+    const f = await waiting(input);
+    expect((await f.read(f.id)).state).toBe("waiting");
+    expect(await f.line()).toBe(PAUSED);
+    await f.pass(29);
+    expect(await f.question()).toBeNull();
+    expect(await f.commands()).toEqual([]);
+    await f.pass(2);
+    const asked = (await f.question())!;
+    expect(asked.body).toContain("The issue VM's runner has been unavailable for 30 minutes");
+    expect(asked.body).toContain(HEAD.slice(0, 8));
+    expect(JSON.parse(asked.options!)).toEqual([RETRY_NEW_VM, "Keep waiting"]);
+    expect((await f.current()).state).toBe("awaiting_input");
+    expect(await f.look()).toBe(true);
+    expect(await f.due()).toBe(0);
+
+    await f.answer("Keep waiting");
+    expect((await f.current()).state).toBe("verifying");
+    await f.pass(29);
+    expect(await f.question()).toBeNull();
+    await f.pass(3);
+    expect((await f.question())?.id).not.toBe(asked.id);
+    expect(await f.question()).not.toBeNull();
+    expect(await f.notes()).toBe(1);
+
+    await f.runner({ status: "active" });
+    await f.pass(1);
+    expect((await f.read(f.id)).state).toBe("away");
+    expect(await f.question()).toBeNull();
+    expect((await f.current()).state).toBe("verifying");
+    expect(await f.line()).toBeUndefined();
+    expect(await f.due()).toBe(1);
+  });
+
+test("a runner that is back right before the deadline needs no question", async () => {
+  const f = await waiting();
+  await f.pass(29);
+  await f.runner({ status: "active" });
+  await f.pass(1);
+  expect((await f.read(f.id)).state).toBe("away");
+  await f.pass(5);
+  expect(await f.question()).toBeNull();
+});
+
+test("another reason for the wait doesn't start the thirty minutes again", async () => {
+  const f = await waiting();
+  await f.pass(29);
+  await f.runner({ revokedAt: f.clock.now() });
+  f.clock.advance(10_000);
+  await f.seen();
+  await f.main.pass();
+  expect(await f.line()).toBe("Waiting: the issue VM's runner was removed.");
+  await f.pass(2);
+  expect((await f.question())?.body).toContain("The issue VM's runner has been unavailable");
+});
+
+test("a new VM is asked for on the answer, and the old one holds nothing up", async () => {
+  const f = await waiting();
+  await seedWork(f.db, f.run.id, f.runnerId, {
+    ...{ workspaceId: f.workspaceId, leaseUntil: f.clock.now(), endedAt: f.clock.now() },
+  });
+  await f.pass(31);
+  expect(await f.question()).not.toBeNull();
+  await f.answer(RETRY_NEW_VM);
+  expect((await f.db.run((q) => latestItemIssueVmSteps(q, f.item.id)))?.state).toBe("deleting");
+  expect((await f.current()).state).toBe("verifying");
+  expect(await f.due()).toBe(1);
+  await seed(f.db, (q) => q.orm.update(q.t.issueVm).set({ state: "deleted" }));
+  const next = await f.addRunner("next");
+  await seed(f.db, (q) =>
+    q.orm.insert(q.t.issueVm).values({
+      ...{ id: "vm-next", workspaceId: f.workspaceId, itemId: f.item.id, memberUserId: f.userId },
+      ...{ provider: "fixture", runnerId: next, state: "awake", createdAt: f.clock.now() },
+      stateAt: f.clock.now(),
+    }),
+  );
+  await seed(f.db, (q) =>
+    q.orm
+      .update(q.t.runner)
+      .set({ lastSeenAt: f.clock.now() + 60 * MINUTE })
+      .where(eq(q.t.runner.id, next)),
+  );
+  await f.pass(2);
+  expect(await f.commands(next)).toHaveLength(1);
+});
+
+test("the question says so when the machine is there and only no runner has room", async () => {
+  const f = await waiting();
+  await f.runner({ status: "active" });
+  await f.seen();
+  const { body } = await f.db.run((q) => runnerWaitQuestionSteps(q, f.item.id, 30, f.clock.now()));
+  expect(body).toContain("No runner had room for 30 minutes");
+});

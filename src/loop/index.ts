@@ -49,7 +49,7 @@ export { itemCiJob } from "./item-ci";
 export { repositoryCommentFilter, type PullCommentFilter } from "./pull-comments";
 export { restart, askSteps } from "./operations";
 
-export { runnerWaitQuestionSteps } from "./runner-wait";
+export { closeoutRunnerWaitSteps, runnerWaitQuestionSteps } from "./closeout-runner-wait";
 export {
   pendingVisualReviewSteps,
   cancelVisualReviewQuestionSteps,

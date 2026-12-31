@@ -1,5 +1,4 @@
 import {
-  askedQuestionRowSteps,
   insertQuestionRowSteps,
   nextQueuedQuestionRowSteps,
   openQuestionRowSteps,
@@ -110,15 +109,6 @@ export function* findOpenQuestionSteps(q: Q, sessionId: string): Steps<StoredQue
 
 export function findOpenQuestion(store: Db, sessionId: string): Promise<StoredQuestion | null> {
   return store.run((q) => findOpenQuestionSteps(q, sessionId));
-}
-
-export function* findAskedQuestionSteps(
-  q: Q,
-  runId: string,
-  kind: QuestionKind,
-): Steps<StoredQuestion | null> {
-  const row = yield* askedQuestionRowSteps(q, runId, kind);
-  return row === null ? null : mapQuestion(row);
 }
 
 export function* nextQueuedQuestionSteps(q: Q, sessionId: string): Steps<StoredQuestion | null> {

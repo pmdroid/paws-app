@@ -25,6 +25,7 @@ import {
   type WorkAsk,
 } from "../src/db";
 import { createRunnerKind, workOnExecution, type RunnerAsk } from "../src/executions";
+import { closeoutRunnerWaitSteps } from "../src/loop";
 import { createRunnerArtifactStore } from "../src/runner-artifacts";
 import { createCheckPlacement } from "../src/runner-backend";
 import { createRunnerControl } from "../src/runner-control";
@@ -102,7 +103,7 @@ export async function workExecutionFixture(
     await seed(db, (q) =>
       q.orm
         .update(q.t.runner)
-        .set({ status: "active", isolation: "issue_vm" })
+        .set({ status: "active", isolation: "issue_vm", lastSeenAt: now() + 24 * 60 * 60_000 })
         .where(eq(q.t.runner.id, runnerId)),
     );
     return runnerId;
@@ -166,6 +167,7 @@ export async function workExecutionFixture(
     const kinds = {
       runner: createRunnerKind({
         ...{ store: db, work: async () => work, placement, repositoryChecks, now },
+        waits: closeoutRunnerWaitSteps,
       }),
     };
     return {
