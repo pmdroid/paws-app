@@ -258,13 +258,15 @@ function* endExecutionSteps(
 }
 
 function* wakeForEndSteps(q: Q, id: string, now: number) {
-  return yield* enqueueJobOnceSteps(q, {
-    queue: EXECUTION_ENDED_QUEUE,
-    jobKey: `ended:${id}`,
-    payload: { execution: id },
-    now,
-  });
+  return yield* enqueueJobOnceSteps(q, wakeOf(id, now));
 }
+
+const wakeOf = (id: string, now: number) => ({
+  queue: EXECUTION_ENDED_QUEUE,
+  jobKey: `ended:${id}`,
+  payload: { execution: id },
+  now,
+});
 
 /* Invariant: What one control plane got from `beginExecutionSteps`. A later start makes it worthless. */
 export type ExecutionClaim = Readonly<{ job: Job; id: string; starts: number }>;
@@ -485,8 +487,8 @@ export function* saveExecutionSteps(
   return true;
 }
 
-/* Why: The queue gives a job up after too many failed transactions, and a person or an update can remove one.
- * An open execution without a job would wait for ever.
+/* Why: The queue gives a job up after too many failures, and a person or an update can remove one. An open execution
+ * without a job would wait for ever, and so would whoever asked for one that ended without a wake-up.
  */
 export function* repairExecutionsSteps(q: Q, now: number, limit = 200): Steps<number> {
   const { execution: e, job: j } = q.t;
@@ -530,9 +532,14 @@ export function* repairExecutionsSteps(q: Q, now: number, limit = 200): Steps<nu
       .select({ id: e.id })
       .from(e)
       .leftJoin(j, jobOf("ended:"))
-      .where(and(gt(e.endedAt, now - WAKE_REPAIR_MS), lte(e.endedAt, now), isNull(j.id)))
+      .where(
+        and(
+          ...[gt(e.endedAt, now - WAKE_REPAIR_MS), lte(e.endedAt, now)],
+          or(isNull(j.id), inArray(j.status, ["cancelled", "dead"])),
+        ),
+      )
       .limit(limit),
   );
-  for (const { id } of silent) yield* wakeForEndSteps(q, id, now);
+  for (const { id } of silent) yield* reenqueueJobSteps(q, wakeOf(id, now));
   return repaired + over.length + silent.length;
 }

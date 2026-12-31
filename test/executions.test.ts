@@ -493,6 +493,28 @@ describe("execution", () => {
     expect(await at.jobs(`ended:${over}`)).toMatchObject([{ status: "pending" }]);
   });
 
+  test("a wake-up that the queue gave up comes again, and one that came doesn't", async () => {
+    const at = bench(await open());
+    const setWake = (id: string, status: string) =>
+      at.db.run((q) =>
+        q.exec(
+          q.orm
+            .update(q.t.job)
+            .set({ status })
+            .where(eq(q.t.job.jobKey, `ended:${id}`)),
+        ),
+      );
+    const repair = () => at.db.run((q) => repairExecutionsSteps(q, at.clock.now()));
+    const [dead, heard] = [await at.start("a"), await at.start("b")];
+    for (const id of [dead, heard]) await at.stop(id);
+    await setWake(dead, "dead");
+    await setWake(heard, "done");
+    expect(await repair()).toBe(1);
+    expect(await repair()).toBe(0);
+    expect(await at.jobs(`ended:${dead}`)).toMatchObject([{ status: "pending", attempts: 0 }]);
+    expect(await at.jobs(`ended:${heard}`)).toMatchObject([{ status: "done" }]);
+  });
+
   test("the job loop runs it to its end and wakes the one who asked", async () => {
     const at = bench(await open());
     const loop = new JobLoop(at.db, at.clock, { pollMs: 5 });
