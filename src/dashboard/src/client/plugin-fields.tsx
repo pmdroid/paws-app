@@ -93,8 +93,6 @@ export function Field({
         ))}
       </select>
     );
-  if (s.shows === "repository")
-    return <p>You can’t start work in any repository. An admin connects one in the settings.</p>;
   if (s.type === "boolean")
     return (
       <SettingsChoice

@@ -1,6 +1,5 @@
 import { openSecret } from "../credentials";
 import {
-  expireHelperRunsSteps,
   expirePluginPressesSteps,
   expirePluginRowsSteps,
   failedCheckCountsSteps,
@@ -33,10 +32,8 @@ import {
 } from "../plugins";
 import { redactAgentText } from "../runner-protocol";
 import { bindingName } from "../settings";
-import { pluginRows } from "./data";
-import { startHelperRun } from "./helper-start";
+import { dataPart } from "./data";
 import { signalsPart } from "./signals";
-import { startPart, type TakePress } from "./start";
 
 /* Security: Whose rows and issues these are. Paws fills it in, and a plugin never does. */
 export type Owner = Readonly<{ workspaceId: string; package: string; plugin: string }>;
@@ -67,7 +64,6 @@ const readsOnly = (part: DataPart): DataPart => ({
 
 const DAY = 86_400_000;
 const PRESS_DAYS = 180;
-const HELPER_RUN_DAYS = 30;
 const MOST_WORDS = 12;
 /* Why: Short words stand in every title, so they show nothing. */
 const rareWords = (text: string) =>
@@ -117,8 +113,6 @@ export function createOwnExtensions(
       signal: AbortSignal;
       /* Security: For a tool that nobody allowed to change something. */
       readOnly?: boolean;
-      /* Security: Only a press of a button brings it, so nothing else can start work. */
-      take?: TakePress;
       /* Security: The call sees the settings and the secret of this one server alone. */
       server?: ToolServer;
       /* Why: A saved secret can be an address in a vault. Without this, the plugin gets the address. */
@@ -126,13 +120,12 @@ export function createOwnExtensions(
     },
     secrets: string[],
   ): Paws {
-    const { definition, data = [], helper } = installed.extension;
-    const { workspaceId, place, values, signal, readOnly = false, take, server, open } = call;
+    const { definition, data = [] } = installed.extension;
+    const { workspaceId, place, values, signal, readOnly = false, server, open } = call;
     const owner = ownerOf(workspaceId, installed);
-    const rows = pluginRows(store, owner, place, data);
+    const rows = dataPart(store, owner, place, data);
     const parts: { [K in keyof WorkParts]: () => WorkParts[K] } = {
-      data: () => (readOnly ? readsOnly(rows.part) : rows.part),
-      start: () => startPart(owner, rows, signal, take),
+      data: () => (readOnly ? readsOnly(rows) : rows),
       issues: () => ({
         create: async (issue) =>
           readOnly
@@ -151,15 +144,6 @@ export function createOwnExtensions(
                 why: "no_tracker",
                 reason: "No issue tracker is connected.",
               }),
-      }),
-      helper: () => ({
-        start: async ({ key }) => {
-          if (readOnly) return onlyReads();
-          if (!helper) throw new Error("The extension has no helper.");
-          signal.throwIfAborted();
-          const scope = place.repository ?? "";
-          return startHelperRun(store, owner, { collection: helper.reads, scope, key });
-        },
       }),
       workflows: () => ({
         start: async (trigger, event) => {
@@ -220,7 +204,6 @@ export function createOwnExtensions(
       }
     };
     await every((q) => expirePluginPressesSteps(q, now - PRESS_DAYS * DAY, PRUNE_AT_ONCE));
-    await every((q) => expireHelperRunsSteps(q, now - HELPER_RUN_DAYS * DAY, PRUNE_AT_ONCE));
     for (const { package: name, extension } of running())
       for (const { name: collection, keepDays } of extension.data ?? []) {
         if (keepDays === undefined) continue;

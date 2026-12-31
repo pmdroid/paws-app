@@ -16,7 +16,6 @@ import type {
   WorkParts,
 } from "./extension-parts";
 import type { AgentToolCall, AgentToolDefinition, ExtensionCheck } from "./extensions";
-import type { ExtensionHelper } from "./helper";
 import type { PluginMember } from "./member";
 import type { ExtensionPage } from "./page";
 import type { Collection } from "./store";
@@ -240,8 +239,6 @@ export type Extension<N extends readonly ExtensionNeed[] = readonly ExtensionNee
   }>;
   data?: readonly Collection[];
   page?: ExtensionPage<N>;
-  /* Why: Reads one row with the model of the background helpers and answers a question about it. */
-  helper?: ExtensionHelper<N>;
   /* Security: Takes the messages that another service sends to the plugin's own address. Anyone can send one, so it checks the signature first and answers a wrong one with `verified: false`. `refused` tells a sender with a right signature why nothing starts. */
   request?: (
     paws: Paws<N>,

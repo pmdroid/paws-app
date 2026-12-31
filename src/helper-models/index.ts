@@ -187,7 +187,7 @@ export async function manageHelpers(request: Request, principal: WorkspacePrinci
   }
 }
 
-type Purpose = "classify" | "select_repository" | "probe_distill" | "plugin" | "workflow";
+type Purpose = "classify" | "select_repository" | "probe_distill" | "workflow";
 type Input = {
   workspaceId: string;
   purpose: Purpose;
@@ -196,7 +196,7 @@ type Input = {
   /* Why: A run of several steps counts what each of them used, also a step without an answer. */
   spent?: (tokens: number) => void;
 };
-/* Why: A plugin's helper and a workflow's step read long texts and write long answers. */
+/* Why: A workflow's step reads long texts and writes long answers. */
 const LONG_STEP_MS = 60_000;
 const LONG_ANSWER_TOKENS = 8192;
 type Result<T> =
@@ -233,7 +233,7 @@ export async function callHelper(
   input: Input & { schema?: z.ZodType },
 ): Promise<Result<unknown>> {
   const { workspaceId, purpose, prompt, schema, signal } = input;
-  const long = purpose === "plugin" || purpose === "workflow";
+  const long = purpose === "workflow";
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(long ? LONG_STEP_MS : 30000)]);
   const call = await admit(host, workspaceId, purpose, signal, deadline);
   if (call.reason) return { reason: call.reason };

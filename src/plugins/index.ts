@@ -380,8 +380,6 @@ export type * from "./stage-api";
 export type * from "./extension-api";
 export type * from "./extension-parts";
 export type * from "./member";
-export type { Answered, ExtensionHelper, HelperPart, HelperStart } from "./helper";
-export type { Plan, StartPart } from "./start";
 export { PAGE_ICONS, type ExtensionPage, type PageButton, type Press, type Pressed } from "./page";
 export type { Collection, DataPart, Removed, Row, Saved } from "./store";
 export * from "./workflow-parts";

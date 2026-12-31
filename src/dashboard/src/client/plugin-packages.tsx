@@ -36,10 +36,8 @@ type Parts = {
   skills: string[];
   data: string[];
   page: string | null;
-  helper: { reads: string; tools: boolean } | null;
   request: boolean;
   requests: boolean;
-  start: boolean;
   signals: boolean;
   servers: boolean;
 };
@@ -93,7 +91,7 @@ function detail(plugin: Installed): string {
 }
 
 function abilities(parts: Parts): string[] {
-  const { check, programs, events, tools, servers, skills, data, page, helper } = parts;
+  const { check, programs, events, tools, servers, skills, data, page } = parts;
   const changes = tools.some((tool) => tool.changes);
   const list = tools.map((tool) => tool.name + (tool.changes ? " (changes things)" : ""));
   return [
@@ -109,13 +107,10 @@ function abilities(parts: Parts): string[] {
     skills.length > 0 && `Skills for the coding agent: ${skills.join(", ")}.`,
     data.length > 0 && `It keeps data in Paws: ${data.join(", ")}.`,
     page !== null && `It adds the page “${page}”.`,
-    helper !== null &&
-      `The model of the background helpers reads its ${helper.reads}${helper.tools ? " and uses the tools of the MCP servers that helpers may use" : ""}.`,
     parts.request && "It takes signed messages from another service at its own address.",
     parts.requests &&
       "It answers requests from outside at its own address, as the member who connected.",
     parts.signals && "It proposes or starts work from what it hears.",
-    parts.start && "Can start work when a person presses a button.",
   ].filter((line) => line !== false);
 }
 

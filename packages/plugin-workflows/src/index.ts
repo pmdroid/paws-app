@@ -200,6 +200,43 @@ export default () =>
       apiVersion: PLUGIN_API_VERSION,
       implementationVersion: "0.1.0",
       needs: ["work", "quality"],
+      worksWith: [
+        {
+          with: "background-helpers",
+          label: "Background helpers",
+          for: "They investigate and write the plans. The text of each ticket goes to the provider that you choose there.",
+        },
+        {
+          with: "extension:mcp",
+          label: "Datadog",
+          for: "Lets a step look at logs and traces. Use a service access token that may only read (mcp_read). Change the address if your Datadog isn't on datadoghq.com.",
+          optional: true,
+          entry: {
+            value: {
+              ...{ id: "datadog", url: "https://mcp.datadoghq.com/v1/mcp", format: "bearer" },
+              tools: [
+                ...["search_datadog_logs", "search_datadog_spans"],
+                ...["get_datadog_trace", "search_datadog_incidents"],
+              ],
+              ...{ roles: ["helper"], enabled: true },
+            },
+            must: { roles: ["helper"] },
+          },
+        },
+        {
+          with: "extension:mcp",
+          label: "Sentry",
+          for: "Lets a step look at errors. As the key, save the word Sentry-Bearer, a space and a Sentry token that may only read. The Sentry plugin itself only turns alerts into proposals.",
+          optional: true,
+          entry: {
+            value: {
+              ...{ id: "sentry", url: "https://mcp.sentry.dev/mcp", format: "plain" },
+              ...{ tools: ["search_issues"], roles: ["helper"], enabled: true },
+            },
+            must: { roles: ["helper"] },
+          },
+        },
+      ],
     },
     workflows,
   });
