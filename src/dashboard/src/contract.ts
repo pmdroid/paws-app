@@ -155,6 +155,7 @@ export interface StatusItem {
   currentPhase?: StatusCurrentPhase;
   origin?: StatusItemOrigin;
   start?: StatusItemStart;
+  flow?: StatusItemFlow;
   relations?: StatusWorkRelations;
 }
 
@@ -184,6 +185,17 @@ export const START_STATES = ["requested", "started"] as const;
 export type StatusItemStart =
   | { state: "requested"; requestedAt: string }
   | { state: "started"; owner: string; startedAt: string };
+
+export const FLOW_WHYS = ["label", "team default", "default", "shipped"] as const;
+
+/* Invariant: The flow of an issue and why it took it. `waits` is null once the agent began. */
+export interface StatusItemFlow {
+  run: string;
+  title: string;
+  file: string | null;
+  why: (typeof FLOW_WHYS)[number];
+  waits: { step: string; reason: string | null }[] | null;
+}
 
 export const PHASE_KINDS = ["working", "waiting", "attention", "inactive", "unknown"] as const;
 export type PhaseKind = (typeof PHASE_KINDS)[number];
@@ -1554,6 +1566,24 @@ function readStart(input: unknown, path: string): StatusItemStart {
     : { state, owner: text(body, "owner", path), startedAt: dateString(body, "startedAt", path) };
 }
 
+export function readFlow(input: unknown, path: string): StatusItemFlow {
+  const body = object(input, path);
+  return {
+    run: text(body, "run", path),
+    title: text(body, "title", path),
+    file: nullableText(body, "file", path),
+    why: oneOf(string(body, "why", path), FLOW_WHYS, `${path}.why`),
+    waits:
+      body.waits === null
+        ? null
+        : array(body, "waits", path).map((entry, index) => {
+            const at = `${path}.waits[${index}]`;
+            const one = object(entry, at);
+            return { step: text(one, "step", at), reason: nullableText(one, "reason", at) };
+          }),
+  };
+}
+
 function readOverviewIssue(input: unknown, path: string): OverviewIssue {
   const body = object(input, path);
   const optional = <K extends string, T>(key: K, read: (entry: unknown, at: string) => T) =>
@@ -2616,6 +2646,7 @@ function readItem(input: unknown, index: number): StatusItem {
     ...readCurrentPhase(body, path),
     ...(body.origin === undefined ? {} : { origin: readOrigin(body.origin, `${path}.origin`) }),
     ...(body.start === undefined ? {} : { start: readStart(body.start, `${path}.start`) }),
+    ...(body.flow === undefined ? {} : { flow: readFlow(body.flow, `${path}.flow`) }),
     ...(body.relations === undefined
       ? {}
       : { relations: readWorkRelations(body.relations, `${path}.relations`) }),

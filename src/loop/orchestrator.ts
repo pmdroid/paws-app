@@ -886,7 +886,7 @@ import {
   draftConflicts,
   validateRemoteCandidateAttribution,
 } from "./candidate-reads";
-import { classifyPathsRisk, candidateRiskInputs } from "./candidate-risk";
+import { classifyPathsRisk, candidateRiskInputs, personFilesSteps } from "./candidate-risk";
 import {
   askRiskApproval,
   riskApprovalFor,
@@ -8102,7 +8102,7 @@ export class Orchestrator {
       head,
       changed,
       ...(choiceChanged === undefined ? {} : { choiceChanged }),
-      person: (await this.repositoryMerge(item.id, repository)).ruleFilesForPerson,
+      person: await this.personFiles(item.id, repository),
     });
     await this.store.run((q) =>
       saveCandidateRiskSteps(q, {
@@ -8222,7 +8222,7 @@ export class Orchestrator {
         base: approved,
         head: published.head,
         changed,
-        person: (await this.repositoryMerge(item.id, published.repository)).ruleFilesForPerson,
+        person: await this.personFiles(item.id, published.repository),
       });
       return { changed, paths: risk.paths };
     } catch (error) {
@@ -8574,6 +8574,11 @@ export class Orchestrator {
     const [owner = "", repo = ""] =
       typeof repository === "string" ? repository.split("/") : [repository.owner, repository.repo];
     return resolveRepositoryMergeSettings(await this.readRepositoryFile(itemId, { owner, repo }));
+  }
+
+  private async personFiles(itemId: string, repository: { owner: string; repo: string }) {
+    const { ruleFilesForPerson } = await this.repositoryMerge(itemId, repository);
+    return this.store.run((q) => personFilesSteps(q, repository, ruleFilesForPerson));
   }
 
   private async splitSettings(item: WorkItemRecord) {
@@ -9291,6 +9296,14 @@ export class Orchestrator {
     // Why: A start reads the probes too and records their fault, so they need a second look only then.
     if (!(await this.store.run((q) => getPolicyOutageSteps(q, repository)))) return null;
     return (await probesError(file)) ?? null;
+  }
+
+  async readMerge(
+    itemId: string,
+  ): Promise<Omit<ConfirmedRemoteMerge, "itemId" | "confirmedAt"> | null> {
+    const item = await this.store.run((q) => getWorkItemSteps(q, itemId));
+    const read = item && (await this.mergedOutsideLane(item));
+    return read === "unknown" ? null : read;
   }
 
   async sweepHandMerges(): Promise<string[]> {

@@ -8,15 +8,13 @@ import type {
 import {
   emitJobReady,
   lockWorkflowRunSteps,
-  waitingWorkflowRunsSteps,
-  workflowRunHeadsSteps,
   workspaceMemberSteps,
   type Q,
   type Steps,
   type WorkflowRunLine as StoredLine,
 } from "../db";
 import { canStartWork } from "../workspace";
-import { personRefusalSteps, seesRunSteps, teamsOfSteps } from "./access";
+import { personRefusalSteps, seenRunsSteps, seesRunSteps, waitingForSteps } from "./access";
 import type { Definition } from "./definition";
 import {
   askedOf,
@@ -125,10 +123,9 @@ export function createPeople(options: PeopleOptions) {
     async list({ workspaceId, userId }: Viewer, asked: RunsAsked): Promise<WorkflowRunsResponse> {
       const { team, workflow, state, after: last } = asked;
       return store.run(function* (q) {
-        const teams = yield* teamsOfSteps(q, workspaceId, userId);
         const may = canStartWork(yield* workspaceMemberSteps(q, workspaceId, userId)).allowed;
-        const lines = yield* workflowRunHeadsSteps(q, {
-          ...{ workspaceId, teams, limit: AT_ONCE + 1 },
+        const lines = yield* seenRunsSteps(q, userId, {
+          ...{ workspaceId, limit: AT_ONCE + 1 },
           ...(team ? { team } : {}),
           ...(workflow ? { workflow } : {}),
           ...(state ? { state } : {}),
@@ -145,8 +142,7 @@ export function createPeople(options: PeopleOptions) {
     async waiting({ workspaceId, userId }: Viewer): Promise<number> {
       return store.run(function* (q) {
         if (!canStartWork(yield* workspaceMemberSteps(q, workspaceId, userId)).allowed) return 0;
-        const teams = yield* teamsOfSteps(q, workspaceId, userId);
-        return yield* waitingWorkflowRunsSteps(q, { workspaceId, teams });
+        return yield* waitingForSteps(q, workspaceId, userId);
       });
     },
     /* Invariant: Null when there is no such run for this person. */

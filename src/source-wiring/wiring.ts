@@ -34,7 +34,7 @@ import type { RunnerReleases, RunningDeploy } from "../intake";
 import { createSourceWebhookRoute } from "./webhook";
 import { defaultRecorder } from "../metrics";
 import type { IssueSourceHost } from "../plugins";
-import { dashboardUrl } from "../dashboard-links";
+import { dashboardIssuePath, dashboardUrl } from "../dashboard-links";
 import type { IssueProviderInstance, IssueSource, RepositoryTracker } from "../plugins";
 import { createSessionMirror, type SessionMirrorActs } from "../session-mirror";
 import { createBlockerHolds } from "./blocker-holds";
@@ -120,7 +120,13 @@ export async function createSourceWiring(options: SourceWiringOptions) {
       return source !== "github-issues" || !runningTrackers.has(source);
     },
     handlers: {
-      start: (request) => startWorkFromIssue(store, request),
+      start: (request) =>
+        startWorkFromIssue(store, request, {
+          workUrl: (key) =>
+            options.publicUrl &&
+            `${options.publicUrl.replace(/\/+$/, "")}${dashboardIssuePath(key)}`,
+          flowsUrl: () => options.publicUrl && dashboardUrl(options.publicUrl, "/workflows"),
+        }),
       changed: (changed) => refreshWorkFromIssue(store, changed),
       closed: async ({ instance, issue, install, outcome, closedAtMs }) => {
         await options.closeIssue({

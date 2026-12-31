@@ -8,6 +8,7 @@ export default [
   "extensions",
   "helper-models",
   "http-contract",
+  "issue-flows",
   "journal",
   "plugin-packages",
   "plugins",

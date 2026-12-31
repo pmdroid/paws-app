@@ -1,0 +1,16 @@
+title: Normal issue
+trigger:
+  - use: paws/issue # every issue that no label sends elsewhere
+steps:
+  implement:
+    use: paws/implement # the agent, on the issue's own machine
+    takes: { plan: trigger }
+  closeout:
+    use: paws/closeout # checks and reviews from .agents/closeout.yaml
+    takes: { change: implement }
+  pr:
+    use: paws/pull-request # opens it, waits for CI and comments
+    takes: { passed: closeout }
+  merge:
+    use: paws/merge # merges exactly the commit that passed
+    takes: { pull: pr }

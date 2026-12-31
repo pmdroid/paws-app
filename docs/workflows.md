@@ -18,7 +18,7 @@ Whoever can change the main branch of this repository decides what Paws does by 
 | File                                  | What it is for                                                                               |
 | ------------------------------------- | -------------------------------------------------------------------------------------------- |
 | `.paws/workflows/<team>/<name>.yaml`  | A workflow of one team. Only the people of the team and admins see its runs and decide them. |
-| `default.yaml`, not in a team folder  | What happens with issues, for every team                                                     |
+| `default.yaml`, not in a team folder  | [What happens with issues](issue-flows.md), for every team                                   |
 | `.paws/workflows/<team>/default.yaml` | What happens with issues of this team, instead of the one above                              |
 
 Names use small letters, numbers and hyphens. When a file is wrong, Paws keeps using its last version that was right. Runs that already started finish with the version they started with.
@@ -69,10 +69,11 @@ steps:
 
 `trigger` lists up to five ways to start. All of them have to give the same kind of thing, so a ticket and a schedule can't share a file.
 
-| Trigger         | Starts when                                        | Settings                                                                           |
-| --------------- | -------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| `pylon/ticket`  | [Pylon](plugins.md#send-tickets-to-paws) sends one | `route`                                                                            |
-| `paws/schedule` | The time comes                                     | `every: day` or `week`, `at` such as `"08:00"`, `day` such as `monday`, and `zone` |
+| Trigger         | Starts when                                                                              | Settings                                                                           |
+| --------------- | ---------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `pylon/ticket`  | [Pylon](plugins.md#send-tickets-to-paws) sends one                                       | `route`                                                                            |
+| `paws/issue`    | Somebody hands an issue to Paws, see [Choose what happens with an issue](issue-flows.md) | `label`, `from`                                                                    |
+| `paws/schedule` | The time comes                                                                           | `every: day` or `week`, `at` such as `"08:00"`, `day` such as `monday`, and `zone` |
 
 ## Steps
 
@@ -83,18 +84,19 @@ Each step has a name of your choice and says with `use` what it does. A file has
 - `when` runs a step only after a certain choice, such as `decide.start`. A list means that any of them is enough. Steps that weren't chosen are skipped.
 - `optional: true` lets the run go on when the step fails. Without it, a failed step holds the run up until somebody presses **Retry**. After an optional step, `when: look.failed` runs a step only if `look` failed.
 
-| Step                                                   | What it does                                                                                 |
-| ------------------------------------------------------ | -------------------------------------------------------------------------------------------- |
-| `paws/decision`                                        | Asks a person. `choices` names the buttons.                                                  |
-| `paws/start-work`, `paws/save-work`                    | Starts a coding agent with the plan, or saves the plan as work for later                     |
-| `paws/report`                                          | Keeps a text as the result of the run                                                        |
-| `workflows/find-work`                                  | Looks for work that already covers the same                                                  |
-| `workflows/investigate`                                | Lets the helper look for the cause in the code. Its ways are `sure`, `unsure` and `missing`. |
-| `workflows/try`                                        | Lets a coding agent try it on a [virtual machine](#virtual-machines)                         |
-| `workflows/plan`, `workflows/answer`                   | Writes a plan for the coding agent, or an answer that a person can send                      |
-| `workflows/route`                                      | Goes different ways by the severity of a report                                              |
-| `workflows/failed-checks`, `workflows/review-findings` | Counts what went wrong since the last run of a schedule                                      |
-| `workflows/summary`                                    | Puts the counts into one text                                                                |
+| Step                                                                 | What it does                                                                                  |
+| -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `paws/decision`                                                      | Asks a person. `choices` names the buttons.                                                   |
+| `paws/start-work`, `paws/save-work`                                  | Starts a coding agent with the plan, or saves the plan as work for later                      |
+| `paws/report`                                                        | Keeps a text as the result of the run                                                         |
+| `paws/implement`, `paws/closeout`, `paws/pull-request`, `paws/merge` | Take an issue from the agent to the merge. Only a file [for issues](issue-flows.md) has them. |
+| `workflows/find-work`                                                | Looks for work that already covers the same                                                   |
+| `workflows/investigate`                                              | Lets the helper look for the cause in the code. Its ways are `sure`, `unsure` and `missing`.  |
+| `workflows/try`                                                      | Lets a coding agent try it on a [virtual machine](#virtual-machines)                          |
+| `workflows/plan`, `workflows/answer`                                 | Writes a plan for the coding agent, or an answer that a person can send                       |
+| `workflows/route`                                                    | Goes different ways by the severity of a report                                               |
+| `workflows/failed-checks`, `workflows/review-findings`               | Counts what went wrong since the last run of a schedule                                       |
+| `workflows/summary`                                                  | Puts the counts into one text                                                                 |
 
 Steps that write or look for something use the [background helper](configuration.md#background-helpers). An admin has to choose its provider first. It answers up to 100 questions of workflows a day.
 

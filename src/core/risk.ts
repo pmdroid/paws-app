@@ -7,6 +7,8 @@ export type RiskClassification = {
 /* Invariant: The folders with Paws' own rules. Routing, a skipped check and the short check after a conflict fix never apply to them, whoever has to approve them. */
 export const BUILT_IN_HIGH_RISK_GLOBS = [".agents/**", ".paws/**", ".rulecheck/**"] as const;
 export type RuleFileGlob = (typeof BUILT_IN_HIGH_RISK_GLOBS)[number];
+/* Security: In a configuration repository these files say who may start an agent, so `merge.rule_files` can't leave them to the checks. */
+export const WORKFLOW_FILES = ".paws/workflows/**";
 export const HIGH_RISK_GLOB_MAX = 300;
 export const HIGH_RISK_GLOBS_MAX = 200;
 
@@ -48,7 +50,7 @@ export type RiskMatch = { path: string; lists: RiskList[] };
  * asks a person about, and the file with that choice when the change edits the choice itself. */
 export function classifyRuleFiles(
   changed: readonly string[],
-  person: readonly RuleFileGlob[],
+  person: readonly string[],
   choiceChangedIn: string | null,
 ): RiskClassification & { matches: RiskMatch[] } {
   const asked = classifyRisk(changed, person).paths;

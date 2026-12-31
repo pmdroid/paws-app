@@ -4,11 +4,11 @@ import { bounded, type OwnExtensions } from "../extensions";
 import { redactAgentText } from "../runner-protocol";
 import { errorSummary } from "../core";
 import type { Step } from "../plugins";
-import { personRefusalSteps, runRefusalSteps } from "./access";
+import { decidersOf, personRefusalSteps, runRefusalSteps } from "./access";
 import { list, type Definition } from "./definition";
 import type { Offered } from "./kit";
 import { checkedResult, withoutSecrets } from "./results";
-import { callOf, DECISION, type AnyCall, type Run, type StepInput } from "./runner";
+import { callOf, type AnyCall, type Run, type StepInput } from "./runner";
 
 export type Doing = Readonly<{
   kit: Offered;
@@ -19,18 +19,10 @@ export type Doing = Readonly<{
   hint?: string;
 }>;
 
-/* Security: Only a decision that a person really made can approve something, whatever else gave a value in its form. */
-function decidersOf({ definition, steps }: Run, id: string, step: Step): (string | null)[] {
-  return Object.entries(step.takes)
+const approvedPorts = ({ definition }: Run, id: string, step: Step) =>
+  Object.entries(step.takes)
     .filter(([, { contract }]) => contract.approves)
-    .flatMap(([port]) => list(definition.steps[id]!.takes[port] ?? []))
-    .map((from) => {
-      const row = steps[from];
-      const by = (row?.gives as { by?: unknown } | undefined)?.by;
-      const real = definition.steps[from]?.use === DECISION && row?.state === "done";
-      return real && row.by && row.by === by ? row.by : null;
-    });
-}
+    .flatMap(([port]) => list(definition.steps[id]!.takes[port] ?? []));
 
 /* Invariant: What this execution still has to do. A run that went on without it gives a refusal. */
 export async function doingOf(
@@ -50,7 +42,7 @@ export async function doingOf(
     const step = kit.steps.get(use);
     if (!step) throw new Refused(`No installed plugin has the step ${use}.`);
     /* Security: Whoever decided may have lost the access since. */
-    for (const by of decidersOf(held, id, step)) {
+    for (const by of decidersOf(held, approvedPorts(held, id, step))) {
       const lost = by
         ? yield* personRefusalSteps(q, held, by)
         : "Nobody approved what this step takes.";

@@ -2,6 +2,7 @@ import { projectRoutesRequest, type ProjectDiscovery } from "./project-routes";
 import type { z } from "zod";
 import { ContractBodyError, readBody, send } from "../http-contract";
 import { workContracts as routes } from "./http-contracts";
+import { itemFlowSteps } from "../issue-flows";
 import { PROPOSED_PRIORITIES, ulid, type ProposedPriority, repositoryIdOf } from "../core";
 import {
   auditWorkspaceAccessSteps,
@@ -188,6 +189,11 @@ function csrfAllowed(request: Request, options: WorkRequestOptions): boolean {
   return options.session === undefined || validWorkspaceCsrf(request, options.session);
 }
 
+function* flowFieldSteps(q: Q, itemId: string) {
+  const flow = yield* itemFlowSteps(q, itemId);
+  return flow?.waits ? { flow } : {};
+}
+
 async function proposalView(store: Db, item: WorkItemRecord, start: WorkStartRecord) {
   const proposer = await store.run((q) =>
     workspaceMemberSteps(q, start.workspaceId, start.proposedBy),
@@ -208,6 +214,7 @@ async function proposalView(store: Db, item: WorkItemRecord, start: WorkStartRec
     proposedBy: start.proposedBy,
     proposedAt: start.proposedAt,
     proposedByName: proposer?.name ?? null,
+    ...(await store.run((q) => flowFieldSteps(q, item.id))),
   };
 }
 
@@ -279,7 +286,11 @@ async function handleProposalsRequest(
         const visible = [];
         for (const row of rows)
           if (yield* proposalVisibleSteps(q, row.itemId, sessionIds))
-            visible.push({ ...row, proposedByName: names.get(row.proposedBy) ?? null });
+            visible.push({
+              ...row,
+              proposedByName: names.get(row.proposedBy) ?? null,
+              ...(yield* flowFieldSteps(q, row.itemId)),
+            });
         return visible;
       }),
     });

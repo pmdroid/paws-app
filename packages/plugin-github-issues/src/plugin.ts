@@ -82,6 +82,7 @@ const listed = z.object({
 });
 /* Why: A zero-width space keeps the name readable, and GitHub notifies nobody. */
 const quiet = (text: string) => text.replaceAll("@", "@\u200b");
+const linkText = (text: string) => quiet(text).replace(/[\\[\]<`]/g, "\\$&");
 const refused = (reason: string): IssueCreateResult => ({ kind: "refused", reason });
 const LIMITED = refused("GitHub takes no more requests right now. Ask again later.");
 const limited = (error: unknown) => isCodeHostError(error) && error.code === "rate_limited";
@@ -377,7 +378,7 @@ function createGitHubIssuesProvider(options: RepositoryTrackerOptions): IssuePro
           return;
         if (rows.length < 100) {
           await call(path, opts, "POST", {
-            body: "[Open the Paws session](" + link.url + ")\n\n" + marker,
+            body: "Paws: [" + linkText(link.title) + "](" + link.url + ")\n\n" + marker,
           });
           return;
         }

@@ -202,6 +202,7 @@ import {
   pluginAtWorkSteps,
   usedAlertDestinationsSteps,
   pluginPackagesSteps,
+  FLOW_QUEUE,
 } from "./db";
 import {
   METRICS_FLUSH_EVERY_MS,
@@ -1144,6 +1145,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       run: () => workflows.read(),
     },
     { queue: "workflows.schedule", everyMs: 60_000, run: () => workflows.tick() },
+    { queue: "workflows.repair", everyMs: 60_000, run: () => workflows.repair() },
   );
   const probeCollection = createProbeCollection({
     store,
@@ -1928,6 +1930,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       tools: extensions.forHelper,
       openCode: () => ({ reader: repositoryReader, pathOf: repositoryPath }),
     },
+    readMerge: async (itemId) => (orchestrator ? orchestrator.readMerge(itemId) : null),
     machines: {
       async repository(name) {
         if (!(await runnerReady)) throw new Refused("This Paws can't reach any runner.");
@@ -3307,6 +3310,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       });
       const kinds = { ...workflows.kinds, runner: runnerKind };
       await registerExecutions(store, created.jobs, systemClock, kinds, abort.signal);
+      created.jobs.register(FLOW_QUEUE, (job) =>
+        workflows.follow((job.payload as { run: string }).run),
+      );
       created.jobs.register("probes.review", async (job) => {
         await probeCollection.review(job.payload as Parameters<typeof probeCollection.review>[0]);
       });

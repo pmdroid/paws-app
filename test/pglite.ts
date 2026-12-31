@@ -420,8 +420,25 @@ async function acquirePglite(): Promise<PgliteDb> {
   return pg ?? (await pgliteDb());
 }
 
+let prepare: ((db: Db) => Promise<void>) | null = null;
+/* Why: The tests of a file run a second time on stores that begin with something else in them. */
+export function beginStoresWith(work: (db: Db) => Promise<void>): void {
+  prepare = work;
+  afterAll(() => {
+    prepare = null;
+  });
+}
+
 export async function tempStore(
   env: Record<string, string | undefined> = process.env,
+): Promise<{ db: Db; close(): Promise<void> }> {
+  const opened = await openTempStore(env);
+  await prepare?.(opened.db);
+  return opened;
+}
+
+async function openTempStore(
+  env: Record<string, string | undefined>,
 ): Promise<{ db: Db; close(): Promise<void> }> {
   closingStores = false;
   const base = env.PAWS_TEST_DATABASE_URL;

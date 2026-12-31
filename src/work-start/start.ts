@@ -34,6 +34,7 @@ import {
   issuesClosedSinceSteps,
   listItemBlockerNodesSteps,
   lockIssueBlockerSteps,
+  lockWorkItemStateSteps,
   saveItemDependenciesSteps,
   saveItemSchedulingSteps,
   type Db,
@@ -43,6 +44,7 @@ import {
   type WorkItemRecord,
   type WorkStartRecord,
 } from "../db";
+import { beginFlowSteps, flowFrontSteps, issueChangedSteps } from "../issue-flows";
 import { canStartWork } from "../workspace";
 
 export type StartRefusal = {
@@ -53,7 +55,8 @@ export type StartRefusal = {
     | "not_found"
     | "not_proposed"
     | "approval"
-    | "changed";
+    | "changed"
+    | "flow";
   message: string;
 };
 
@@ -93,11 +96,15 @@ export type StartWorkInput = {
   itemId: string;
   expectedVersion?: number;
   fromDashboardProposals?: boolean;
+  /* Security: Only the run of the issue's flow names itself, once it has come to the agent. */
+  flow?: { run: string; content: string };
   now?: number;
 };
 
 export type StartWorkResult =
-  | ({ ok: true; started: boolean } & SavedWork)
+  | ({ ok: true; started: boolean; waits?: never } & SavedWork)
+  /* Invariant: The issue has its flow, and the flow asks for something before the agent starts. */
+  | ({ ok: true; started: false; waits: { run: string } } & SavedWork)
   | { ok: false; refusal: StartRefusal };
 
 /* Security: The kinds of saved work that a member's Start in the dashboard approves: a person's proposal, a scheduled run and a plugin's report of a failure. Any other kind, such as work added through MCP, needs its own approval first. */
@@ -321,6 +328,8 @@ function* resolveSupersededStartRequestSteps(
 
 /* Invariant: Start a proposed work item: check the caller, the approval where one is needed, the repository, and that the request did not change since it was approved. Then give the item its session, make the caller its owner and queue it, exactly once. A second start returns the started item. */
 export function* startWorkSteps(q: Q, input: StartWorkInput): Steps<StartWorkResult> {
+  // Invariant: The lock order is the work item, then the run of its flow, then its start request.
+  yield* lockWorkItemStateSteps(q, input.itemId);
   const saved = yield* savedWorkSteps(q, input.actor.workspaceId, input.itemId);
   if (saved === null) return refuse("not_found", "Paws has no such work in this workspace.");
   if (saved.start.startedAt !== null) {
@@ -347,6 +356,8 @@ export function* startWorkSteps(q: Q, input: StartWorkInput): Steps<StartWorkRes
     return refuse("changed", "The work changed after you looked at it. Check it again first.");
   const checked = yield* repositoryCheckSteps(q, input.actor.workspaceId, start.repository);
   if (!checked.ok) return checked;
+  const front = yield* flowFrontSteps(q, saved, input.flow);
+  if (front.kind === "refused") return refuse("flow", front.message);
   const now = input.now ?? Date.now();
   if (start.needsApproval && start.approvedVersion !== start.version) {
     if (start.approvedVersion !== null)
@@ -367,6 +378,16 @@ export function* startWorkSteps(q: Q, input: StartWorkInput): Steps<StartWorkRes
       return refuse("approval", "This work waits for an approval before it starts.");
     }
   }
+  const resolved = () =>
+    resolveSupersededStartRequestSteps(q, {
+      ...{ actor: input.actor, itemId: start.itemId, resolution: "started" as const, now },
+    });
+  if (front.kind === "take" && !front.first) {
+    const { userId } = input.actor;
+    const run = yield* beginFlowSteps(q, saved, front.flow, { userId, first: false }, now);
+    if (input.fromDashboardProposals) yield* resolved();
+    return { ok: true, started: false, waits: { run }, ...saved };
+  }
   const marked = yield* markWorkStartedSteps(q, {
     brief: saved.item.brief,
     itemId: start.itemId,
@@ -380,15 +401,11 @@ export function* startWorkSteps(q: Q, input: StartWorkInput): Steps<StartWorkRes
     if (latest?.start.startedAt != null) return { ok: true, started: false, ...latest };
     return refuse("changed", "The work changed while it was being started. Check it again.");
   }
+  if (front.kind === "take")
+    yield* beginFlowSteps(q, saved, front.flow, { userId: input.actor.userId, first: true }, now);
   if (checked.binding) yield* bindWorkItemRepositorySteps(q, start.itemId, checked.binding);
   const item = yield* applyWorkItemEventSteps(q, start.itemId, "work_started", { now });
-  if (input.fromDashboardProposals)
-    yield* resolveSupersededStartRequestSteps(q, {
-      actor: input.actor,
-      itemId: start.itemId,
-      resolution: "started",
-      now,
-    });
+  if (input.fromDashboardProposals) yield* resolved();
 
   return { ok: true, started: true, item, start: (yield* workStartSteps(q, start.itemId))! };
 }
@@ -431,11 +448,14 @@ export type ReviseWorkInput = {
   proposedPriority?: ProposedPriority | null;
   /* Security: Only for a person who just decided about this work in a workflow that they may use. */
   decided?: true;
+  /* Invariant: The flow of the issue saves what a person approved in it, so that text is not a change of the issue. */
+  byFlow?: true;
   now?: number;
 };
 
 /* Invariant: Change a proposed item before it starts. Each change is a new version of the request, so an approval given before it no longer lets the item start. */
 export function* reviseWorkSteps(q: Q, input: ReviseWorkInput): Steps<StartWorkResult> {
+  yield* lockWorkItemStateSteps(q, input.itemId);
   const saved = yield* savedWorkSteps(q, input.actor.workspaceId, input.itemId);
   if (saved === null) return refuse("not_found", "Paws has no such work in this workspace.");
   if (saved.item.state !== "proposed" || saved.start.startedAt !== null)
@@ -519,6 +539,7 @@ export function* reviseWorkSteps(q: Q, input: ReviseWorkInput): Steps<StartWorkR
     resolution: "changed",
     now,
   });
+  if (!input.byFlow) yield* issueChangedSteps(q, input.itemId, now);
   return { ok: true, started: false, ...latest };
 }
 
@@ -555,6 +576,7 @@ export function* dismissWorkSteps(
     now?: number;
   },
 ): Steps<StartWorkResult> {
+  yield* lockWorkItemStateSteps(q, input.itemId);
   const saved = yield* savedWorkSteps(q, input.actor.workspaceId, input.itemId);
   if (saved === null) return refuse("not_found", "Paws has no such work in this workspace.");
   if (saved.item.state === "cancelled" && saved.start.startedAt === null)
@@ -589,7 +611,9 @@ export async function retryRacedWrite<T>(store: Db, steps: (q: Q) => Steps<T>): 
   try {
     return await store.transaction(steps);
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    // Why: Postgres says what was taken in the cause. The message of the outer error is only the query.
+    const cause = error instanceof Error && error.cause instanceof Error ? error.cause.message : "";
+    const message = `${error instanceof Error ? error.message : String(error)} ${cause}`;
     const raced =
       error instanceof WorkStartKeyTakenError ||
       /changed before work_started|duplicate key|unique constraint/i.test(message);

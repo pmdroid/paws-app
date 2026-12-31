@@ -1,0 +1,226 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { z } from "zod";
+import { FakeClock } from "../src/core";
+import {
+  FLOW_QUEUE,
+  JobLoop,
+  listWorkItems,
+  newestFlowSteps,
+  workStartSteps,
+  type Db,
+  type WorkflowRunRow,
+} from "../src/db";
+import { registerExecutions } from "../src/executions";
+import { contract, Merged, one, step, Work, type WorkflowKit } from "../src/plugins";
+import { createWorkflows, type WorkflowOptions } from "../src/workflows";
+import { personRefusalSteps } from "../src/workflows/access";
+import type { Definition } from "../src/workflows/definition";
+import { close, decide, personSteps, retry, type Run } from "../src/workflows/runner";
+import { startWorkFromIssue } from "../src/work-start";
+import type { IssueStart } from "../src/work-start/from-issue";
+import { serverPostgres, tempStore } from "./pglite";
+import { seed } from "./pglite-fixtures";
+
+export const FLOWS = join(import.meta.dir, "fixtures/issue-flows");
+export const flowFile = (name: string) => readFileSync(join(FLOWS, `${name}.yaml`), "utf8");
+export const START = 1_700_000_000_000;
+export const REPOSITORY = "acme/widgets";
+export const actor = (userId: string) => ({ workspaceId: "workspace", userId });
+
+const catalog = (name: string) => {
+  const [owner, repo] = name.split("/") as [string, string];
+  const remoteUrl = `https://github.com/${name}.git`;
+  return { repository: name, owner, repo, remoteUrl, defaultBranch: "main", refreshedAt: 1 };
+};
+
+export async function issueStore(connections = 1): Promise<{ db: Db; close(): Promise<void> }> {
+  const base = process.env.PAWS_TEST_DATABASE_URL;
+  const opened =
+    base && connections > 1 ? await serverPostgres(base, connections) : await tempStore();
+  const db = "store" in opened ? opened.store : opened.db;
+  const people = ["ada", "bo", "cy"];
+  await seed(
+    db,
+    (q) =>
+      q.orm
+        .insert(q.t.workspace)
+        .values({ id: "workspace", linearOrganizationId: "org", name: "Acme", createdAt: 1 }),
+    (q) =>
+      q.orm.insert(q.t.workspaceUser).values(
+        people.map((id) => ({
+          ...{ id, linearUserId: `linear-${id}`, name: id, email: `${id}@example.test` },
+        })),
+      ),
+    (q) =>
+      q.orm.insert(q.t.workspaceMember).values(
+        people.map((userId) => ({
+          ...{ workspaceId: "workspace", userId, role: userId === "ada" ? "admin" : "member" },
+          ...{ source: "linear", active: 1, checkedAt: 1 },
+        })),
+      ),
+    (q) => q.orm.insert(q.t.repositoryCatalog).values([catalog(REPOSITORY), catalog("acme/api")]),
+  );
+  return { db, close: () => opened.close() };
+}
+
+const Told = contract("told@1", z.strictObject({ merged: z.string() }));
+
+export type Files = Readonly<Record<string, string>>;
+
+/* Invariant: One workspace with a configuration repository, and as many control planes as a test wants. */
+export async function issueWorld(files: Files | null, { connections = 1 } = {}) {
+  const { db, close: end } = await issueStore(connections);
+  const clock = new FakeClock(START);
+  const told: string[] = [];
+  let folder: Files = files ?? {};
+  let merged: string | null = null;
+  const parts = {
+    steps: {
+      after: step([], {
+        title: "Tell what was merged",
+        takes: { merged: one(Merged) },
+        gives: Told,
+        run: async (_, { takes }) => {
+          told.push(takes.merged.merged);
+          return { gives: { merged: takes.merged.merged } };
+        },
+      }),
+      plan: step([], {
+        title: "Plan it",
+        takes: { issue: one(Work) },
+        gives: Work,
+        run: async (_, { takes: { issue } }) => ({
+          gives: { ...issue, text: `Planned: ${issue.text}`, flag: "colour-sort" },
+        }),
+      }),
+    },
+  } satisfies WorkflowKit;
+  const installed = { extension: { definition: { name: "test" }, workflows: parts } };
+  const own = {
+    list: () => [installed],
+    ready: async () => ({ values: {} }),
+    stepHostOf: async (_: unknown, given: object) => given,
+  } as unknown as WorkflowOptions["own"];
+
+  async function plane(name = "one", { stopped = false } = {}) {
+    const workflows = createWorkflows({
+      ...{ store: db, clock, own },
+      readFolder: async () => ({
+        ...{ ok: true as const, commit: "c".repeat(40) },
+        files: Object.entries(folder).map(([path, text]) => ({
+          ...{ path: `.paws/workflows/${path}`, object: String(Bun.hash(text)), text },
+        })),
+      }),
+      readMerge: async () =>
+        merged === null
+          ? null
+          : {
+              ...{ repositoryOwner: "acme", repositoryName: "widgets", pullNumber: 7 },
+              ...{ pullUrl: "https://example.test/7", mergeSha: merged },
+            },
+      helper: { host: {}, tools: {}, openCode: () => ({}) } as unknown as WorkflowOptions["helper"],
+      machines: {} as WorkflowOptions["machines"],
+    });
+    const loop = new JobLoop(db, clock, { workerId: name });
+    await registerExecutions(db, loop, clock, workflows.kinds, new AbortController().signal);
+    if (!stopped)
+      loop.register(FLOW_QUEUE, (job) => workflows.follow((job.payload as { run: string }).run));
+    return {
+      workflows,
+      async settle() {
+        while (await loop.tick());
+      },
+    };
+  }
+  const main = await plane();
+  const write = async (next: Files) => {
+    folder = next;
+    await main.workflows.read();
+  };
+  if (files) {
+    await seed(db, (q) =>
+      q.orm
+        .insert(q.t.workflowSource)
+        .values({ workspaceId: "workspace", repository: "acme/mono" }),
+    );
+    await write(files);
+  }
+
+  const runs = () =>
+    db.run((q) => q.all(q.orm.select().from(q.t.workflowRun).orderBy(q.t.workflowRun.version)));
+  const items = () => listWorkItems(db);
+  const itemOf = async (key: string) => {
+    const [item] = (await items()).filter(({ issue }) => issue?.key === key).slice(-1);
+    if (!item) throw new Error(`No work for ${key}`);
+    return item;
+  };
+  const runOf = async (key: string) => {
+    const { id } = await itemOf(key);
+    return (await db.run((q) => newestFlowSteps<Definition>(q, id))) as WorkflowRunRow<Definition>;
+  };
+  const press = async (
+    key: string,
+    by: string,
+    how: (
+      run: Run,
+      context: Awaited<ReturnType<typeof main.workflows.contextOf>>,
+    ) => Parameters<typeof personSteps>[4],
+    seen?: number,
+  ) => {
+    const run = await runOf(key);
+    const context = await main.workflows.contextOf("workspace");
+    return db.transaction((q) =>
+      personSteps(
+        q,
+        context,
+        { workspaceId: "workspace", runId: run.id, by, seen: seen ?? run.revision },
+        (tx, current) => personRefusalSteps(tx, current, by),
+        how(run, context),
+      ),
+    );
+  };
+  return {
+    ...{ db, clock, end, told, plane, write, runs, items, itemOf, runOf },
+    workflows: main.workflows,
+    settle: () => main.settle(),
+    mergedAt(sha: string | null) {
+      merged = sha;
+    },
+    startOf: async (key: string) => {
+      const { id } = await itemOf(key);
+      return (await db.run((q) => workStartSteps(q, id)))!;
+    },
+    hand: (key: string, more: Partial<IssueStart> = {}, by = "bo") =>
+      startWorkFromIssue(db, issue(key, { owner: actor(by), ...more }), {
+        now: () => clock.now(),
+        workUrl: (item) => `https://paws.test/issues/${item}`,
+        flowsUrl: () => "https://paws.test/workflows",
+      }),
+    decide: (key: string, choice: string, by = "bo", value?: unknown, seen?: number) =>
+      press(
+        key,
+        by,
+        (run, context) => decide(context, "go", by, { choice, value: value ?? run.input }),
+        seen,
+      ),
+    retry: (key: string, step_: string, by = "ada") =>
+      press(key, by, (_, context) => retry(context, step_, by)),
+    stop: (key: string, by = "ada") => press(key, by, () => close),
+  };
+}
+export type IssueWorld = Awaited<ReturnType<typeof issueWorld>>;
+
+let events = 0;
+export const issue = (key: string, more: Partial<IssueStart> = {}): IssueStart => ({
+  instance: "fake",
+  eventKey: `event-${++events}`,
+  issue: { provider: "fake", externalId: `id-${key}`, key, url: `https://tracker.test/${key}` },
+  repository: REPOSITORY,
+  brief: { key, title: `Sort ${key}`, description: "Sort it by colour.", labels: [] },
+  owner: actor("bo"),
+  ...more,
+});
+export const labelled = (key: string, ...labels: string[]): Partial<IssueStart> => ({
+  brief: { key, title: `Sort ${key}`, description: "Sort it by colour.", labels },
+});

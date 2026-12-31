@@ -139,7 +139,7 @@ test("people see the runs of their teams, the newest first, page by page", async
         ...{ trigger: "a/b", definition: {}, commit: null, input: {}, content: "", itemId: null },
         why: null,
       },
-      [],
+      {},
       at,
     );
   await db.transaction(function* (q) {
@@ -152,7 +152,7 @@ test("people see the runs of their teams, the newest first, page by page", async
   const subjects = async (of: object) => (await list(of)).map(({ subject }) => subject);
   const page = await list({ teams: ["support"] });
   expect(page.map(({ subject }) => subject)).toEqual(["s7", "s5", "s3"]);
-  expect(await subjects({ teams: ["support"], before: page.at(-1)!.id })).toEqual(["s1"]);
+  expect(await subjects({ teams: ["support"], after: page.at(-1)! })).toEqual(["s1"]);
   expect(await subjects({})).toEqual(["s8", "s7", "s6"]);
   expect(await subjects({ workflow: "quality/a" })).toEqual(["s6", "s4", "s2"]);
   expect(await subjects({ teams: [] })).toEqual([]);

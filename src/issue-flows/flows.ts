@@ -1,0 +1,245 @@
+import { createHash } from "node:crypto";
+import { parse } from "yaml";
+import { findFile } from "../configuration";
+import {
+  addWorkflowRunSteps,
+  endWorkflowRunSteps,
+  getWorkItemSteps,
+  issueScopeSteps,
+  lockNewestWorkflowRunSteps,
+  lockOpenFlowSteps,
+  openFlowSteps,
+  saveWorkflowRunSteps,
+  wakeRunSteps,
+  workflowFilesSteps,
+  workflowSourceSteps,
+  workflowTeamsSteps,
+  workItemParentSteps,
+  workStartSteps,
+  type Q,
+  type Steps,
+  type WorkflowFileRow,
+  type WorkflowRunRow,
+  type WorkItemRecord,
+  type WorkStartRecord,
+} from "../db";
+import { DEFAULT, pickFlow, type Picked } from "./pick";
+import { blockOf, ISSUE, SHIPPED, SHIPPED_FLOW, type FlowShape } from "./shape";
+
+export type IssueRun = WorkflowRunRow<FlowShape>;
+type Saved = Readonly<{
+  item: Pick<WorkItemRecord, "id" | "title" | "brief" | "issue">;
+  start: Pick<WorkStartRecord, "workspaceId" | "repository">;
+}>;
+export type Chosen = Readonly<{
+  id: string;
+  team: string | null;
+  definition: FlowShape;
+  commit: string | null;
+  why: Extract<Picked, { kind: "flow" }>["why"];
+}>;
+
+/* Invariant: What `work@1` can hold. The agent gets the whole text from the work itself. */
+export const MOST_TEXT = 17_000;
+
+/* Invariant: `content` names exactly the text and the repository that somebody approves. */
+export function issueWork({ item, start }: Saved) {
+  const { description = "", acceptanceCriteria = null } = item.brief?.issue ?? {};
+  const text = [
+    description,
+    ...(acceptanceCriteria ? [`Acceptance criteria:\n${acceptanceCriteria}`] : []),
+  ].join("\n\n");
+  const { title } = item;
+  const repository = start.repository ?? "";
+  const link = item.issue?.url;
+  return {
+    work: { title, text: text.slice(0, MOST_TEXT), repository, ...(link ? { link } : {}) },
+    content: createHash("sha256")
+      .update(JSON.stringify([title, text, repository]))
+      .digest("hex"),
+  };
+}
+
+/* Invariant: The agent has not begun, so the text can still change and a person can still say no. */
+export function waitsForFlow({ definition, steps }: IssueRun): boolean {
+  const { implement } = blockOf(definition)!;
+  return ["open", "ready", "failed"].includes(steps[implement]!.state);
+}
+
+/* Why: A file that was never right may stand for a yes that the team wants, so an issue that would have taken it must not
+ * silently take another flow. */
+function doorsOf({ definition, text, workflow }: WorkflowFileRow): Pick<FlowShape, "trigger"> {
+  if (definition !== null) return definition as FlowShape;
+  if (workflow.split("/").at(-1) === DEFAULT) return { trigger: [{ use: ISSUE, with: {} }] };
+  let read: unknown;
+  try {
+    read = parse(text);
+  } catch {
+    // Why: Nobody can tell which label this file wants. The Workflows page shows what is wrong with it.
+    return { trigger: [] };
+  }
+  const { trigger } = (read ?? {}) as { trigger?: unknown };
+  const named = (Array.isArray(trigger) ? trigger : []) as ({
+    use?: unknown;
+    with?: { label?: unknown } | null;
+  } | null)[];
+  return {
+    trigger: named.flatMap((one) =>
+      one?.use === ISSUE && typeof one.with?.label === "string"
+        ? [{ use: ISSUE, with: { label: one.with.label } }]
+        : [],
+    ),
+  };
+}
+
+function* chooseSteps(q: Q, { item, start }: Saved): Steps<Chosen | { refused: string }> {
+  const { workspaceId, repository } = start;
+  const shipped = { id: SHIPPED, team: null, definition: SHIPPED_FLOW, commit: null } as const;
+  const source = yield* workflowSourceSteps(q, workspaceId);
+  if (!source) return { ...shipped, why: "shipped" };
+  if (source.commit === null)
+    return {
+      refused: `Paws could not read the workflows of ${source.repository} yet. ${source.problem ?? "Hand the issue over again in a few minutes."}`,
+    };
+  const rows = yield* workflowFilesSteps(q, workspaceId);
+  const teams = Object.fromEntries(
+    (yield* workflowTeamsSteps(q, workspaceId)).map((team) => [team.name, team]),
+  );
+  const scope = yield* issueScopeSteps(q, item.id);
+  const picked = pickFlow(
+    rows.flatMap((row) => {
+      const team = row.team === null ? null : teams[row.team];
+      if (team === undefined) return [];
+      const repositories = team?.repositories ?? null;
+      return [{ id: row.workflow, team: row.team, repositories, definition: doorsOf(row) }];
+    }),
+    {
+      repository,
+      labels: scope.labels,
+      team: scope.team ?? undefined,
+      project: scope.project ?? undefined,
+    },
+  );
+  if (picked.kind === "refused") return { refused: picked.reason };
+  const row = rows.find(({ workflow }) => workflow === picked.id);
+  if (!row) return { ...shipped, why: picked.why };
+  const value = row.definition as FlowShape | null;
+  const good = value && { value, version: row.goodObject! };
+  const taken = { id: row.workflow, team: row.team, problem: row.problem, good };
+  const found = findFile("workflows", [taken], teams, row.workflow);
+  if (found.kind === "none") return { refused: found.reason };
+  const { id, team } = found.file;
+  return { id, team, definition: value!, commit: row.commit, why: picked.why };
+}
+
+export type Front =
+  /* Invariant: Nothing stands before the start: it takes no flow, or its flow has come to the agent. */
+  | { kind: "none" }
+  | { kind: "refused"; message: string }
+  /* Invariant: `first` says that the agent is the first step, so the work starts now. */
+  | { kind: "take"; flow: Chosen; first: boolean };
+
+const refused = (message: string): Front => ({ kind: "refused", message });
+
+/* Security: The one question in front of every start of work. Called with the lock of the item. Only the run itself can name
+ * `flow`, so no button, outside request or second hand-over gets past a yes that the flow asks for. */
+export function* flowFrontSteps(
+  q: Q,
+  saved: Saved,
+  flow?: Readonly<{ run: string; content: string }>,
+): Steps<Front> {
+  const { item } = saved;
+  if (!item.issue) return { kind: "none" };
+  const open = yield* lockOpenFlowSteps<FlowShape>(q, item.id);
+  if (flow)
+    return open?.id === flow.run && issueWork(saved).content === flow.content
+      ? { kind: "none" }
+      : refused("The issue changed after this step. Its flow has to begin again.");
+  if (open) return refused("This work waits for its flow.");
+  const parent = yield* workItemParentSteps(q, item.id);
+  if (parent)
+    return parent.state === "proposed" && (yield* openFlowSteps(q, parent.id))
+      ? refused("This belongs to an issue that waits for its flow.")
+      : { kind: "none" };
+  const chosen = yield* chooseSteps(q, saved);
+  if ("refused" in chosen) return refused(chosen.refused);
+  const { when, takes } = chosen.definition.steps[blockOf(chosen.definition)!.implement]!;
+  const first = !when && Object.values(takes).every((from) => from === "trigger");
+  return { kind: "take", flow: chosen, first };
+}
+
+/* Invariant: Called with the lock of the item, which has no open run. `userId` handed the issue over, and pays for the work. */
+export function* beginFlowSteps(
+  q: Q,
+  saved: Saved,
+  flow: Chosen,
+  how: Readonly<{ userId: string; first: boolean }>,
+  now: number,
+): Steps<string> {
+  const { workspaceId } = saved.start;
+  const { id: workflow, definition, ...rest } = flow;
+  const of = { workspaceId, workflow, subject: `paws:${saved.item.id}` };
+  const last = yield* lockNewestWorkflowRunSteps(q, of);
+  const { work: input, content } = issueWork(saved);
+  const { implement } = blockOf(definition)!;
+  const names = Object.keys(definition.steps);
+  const steps = {
+    ...Object.fromEntries(names.map((name) => [name, { state: "open" as const }])),
+    [implement]: { state: how.first ? ("running" as const) : ("open" as const), by: how.userId },
+  };
+  const run = yield* addWorkflowRunSteps(
+    q,
+    {
+      ...{ ...of, ...rest, definition, input, content },
+      ...{ trigger: ISSUE, itemId: saved.item.id, version: (last?.version ?? 0) + 1 },
+    },
+    steps,
+    now,
+  );
+  if (!run) throw new Error("Another start already gave this issue a flow");
+  if (!how.first || names.length > 4) yield* wakeRunSteps(q, run.id, "start", now);
+  return run.id;
+}
+
+/* Invariant: Called with the lock of the item, after its text or repository changed. A yes for the old text no longer counts,
+ * so the same flow begins again at the same commit. */
+export function* issueChangedSteps(q: Q, itemId: string, now: number): Steps<void> {
+  const run = yield* lockOpenFlowSteps<FlowShape>(q, itemId);
+  if (!run || !waitsForFlow(run)) return;
+  const item = yield* getWorkItemSteps(q, itemId);
+  const start = yield* workStartSteps(q, itemId);
+  if (!item || !start || issueWork({ item, start }).content === run.content) return;
+  yield* endWorkflowRunSteps(q, run, "replaced", "The issue changed.", now);
+  const { workflow: id, team, definition, commit } = run;
+  const flow = { id, team, definition, commit, why: run.why as Chosen["why"] };
+  const userId = run.steps[blockOf(definition)!.implement]!.by!;
+  yield* beginFlowSteps(q, { item, start }, flow, { userId, first: false }, now);
+}
+
+/* Why: An issue that becomes a sub-issue of another hand-over starts with it, so a question of its own is over. */
+export function* leaveFlowSteps(q: Q, itemId: string, now: number): Steps<void> {
+  const run = yield* lockOpenFlowSteps<FlowShape>(q, itemId);
+  if (run && waitsForFlow(run))
+    yield* endWorkflowRunSteps(q, run, "replaced", "It now starts with its parent.", now);
+}
+
+/* Why: Handing the issue over again is the way on when the agent could not start, also for somebody else when the first person
+ * lost access. It never answers what the flow asks. Gives the run that the issue waits for, or null. */
+export function* handedAgainSteps(
+  q: Q,
+  itemId: string,
+  userId: string,
+  usable: (q: Q, userId: string) => Steps<boolean>,
+  now: number,
+): Steps<string | null> {
+  const run = yield* lockOpenFlowSteps<FlowShape>(q, itemId);
+  if (!run || !waitsForFlow(run)) return null;
+  const { implement } = blockOf(run.definition)!;
+  const { reason: _reason, ...row } = run.steps[implement]!;
+  const by = (yield* usable(q, row.by!)) ? row.by! : userId;
+  const state = row.state === "failed" ? "ready" : row.state;
+  const steps = { ...run.steps, [implement]: { ...row, by, state } };
+  if (yield* saveWorkflowRunSteps(q, run, { ...run, steps }, now))
+    yield* wakeRunSteps(q, run.id, `again:${run.revision}`, now);
+  return run.id;
+}

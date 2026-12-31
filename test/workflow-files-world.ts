@@ -175,6 +175,7 @@ export async function workflowWorld(
     const own = createOwnExtensions(store, dir, () => plugins);
     const service = createWorkflows({
       ...{ store, clock, own, readFolder },
+      readMerge: async () => null,
       helper: {
         host: { ...host, store },
         tools: rest.tools ?? (async () => ({ definitions: [], call: async () => ({ text: "" }) })),

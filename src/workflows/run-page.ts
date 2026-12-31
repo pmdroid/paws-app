@@ -27,9 +27,9 @@ import {
 import type { OwnExtensions } from "../extensions";
 import { Evidence, type Contract, type Thing } from "../plugins";
 import { LOOK_MINUTES } from "../runner-protocol";
-import { personRefusalSteps, teamsOfSteps } from "./access";
+import { personRefusalSteps, seesRunSteps } from "./access";
 import { after, before, ways, type Definition, type Kit } from "./definition";
-import { SHIPPED } from "./pick";
+import { SHIPPED } from "../issue-flows";
 import { PLACE } from "./reading";
 import { callOf, DECISION, mayWrite, type Run, type With } from "./runner";
 import { changesOf, formOf, shownOf, workIn, type Sight } from "./shown";
@@ -166,8 +166,8 @@ export function* pageSteps(
   const run = yield* workflowRunSteps<Definition>(q, runId);
   if (run?.workspaceId !== viewer.workspaceId) return null;
   const { workspaceId, definition } = run;
-  const teams = yield* teamsOfSteps(q, workspaceId, viewer.userId);
-  const [line] = yield* workflowRunHeadsSteps(q, { workspaceId, teams, id: runId, limit: 1 });
+  if (!(yield* seesRunSteps(q, run, viewer.userId))) return null;
+  const [line] = yield* workflowRunHeadsSteps(q, { workspaceId, teams: null, id: runId, limit: 1 });
   if (!line) return null;
 
   const open = run.endedAt === null;

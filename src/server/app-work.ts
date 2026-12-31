@@ -48,6 +48,7 @@ const refusalStatus: Record<StartRefusal["reason"], number> = {
   not_proposed: 409,
   approval: 409,
   changed: 409,
+  flow: 409,
 };
 
 export function createAppWork(options: {

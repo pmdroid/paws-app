@@ -6,6 +6,7 @@ import {
   itemIssueVmStatusSteps,
 } from "../../../issue-vm";
 import { effectiveItemLimits } from "../../../config";
+import { itemFlowSteps } from "../../../issue-flows";
 import { readIssueTimeCost } from "./time-cost-reads";
 import { issueCheckLogPath } from "../contract";
 import { journalCaught } from "../journal";
@@ -1472,6 +1473,7 @@ async function readIssueScope(
     );
     const ownerId = facts.get(record.id)?.ownerId;
     const relations = reads.relations.get(record.id) ?? null;
+    const flow = reads.flows.get(record.id);
     items.push({
       ...item,
       ...(issuesOnly && ownerId != null ? { ownerId } : {}),
@@ -1480,6 +1482,7 @@ async function readIssueScope(
       ...history,
       ...doing,
       ...(relations === null ? {} : { relations }),
+      ...(flow ? { flow } : {}),
       stageTimes: stageTimesOf(record),
     });
   }
@@ -1862,8 +1865,21 @@ function* itemReadsSteps(
     relations: withRelations
       ? yield* relationsForRecordsSteps(q, records, visibleIds, viewerId)
       : new Map<string, StatusWorkRelations>(),
+    flows: withRelations ? yield* flowsSteps(q, records) : new Map<string, StatusItem["flow"]>(),
     archiveEligible: yield* archiveEligibleItemIdsSteps(q, records, viewer ?? null),
   };
+}
+
+function* flowsSteps(
+  q: Q,
+  records: readonly WorkItemRecord[],
+): Steps<Map<string, StatusItem["flow"]>> {
+  const found = new Map<string, StatusItem["flow"]>();
+  for (const { id, issue } of records) {
+    const flow = issue ? yield* itemFlowSteps(q, id) : null;
+    if (flow) found.set(id, { ...flow, waits: flow.waits && [...flow.waits] });
+  }
+  return found;
 }
 
 const EDITABLE_RELATION_STATES = new Set(["proposed", "queued", "failed", "manual"]);

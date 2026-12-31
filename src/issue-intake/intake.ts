@@ -94,7 +94,12 @@ export function issueBlockers(dependencies: readonly IssueDependency[]): IssueBl
   });
 }
 
-export type IssueStartOutcome = { kind: "started" } | { kind: "refused"; reason: string };
+export type IssueStartOutcome =
+  | { kind: "started" }
+  /* Invariant: The work waits for a yes in Paws, and `url` is where to give it. */
+  | { kind: "waits"; url: string | null }
+  /* Invariant: `url` is there when the issue itself has to say the reason. */
+  | { kind: "refused"; reason: string; url?: string | null };
 
 export type IssueInstall = { workspaceId: string; label: string };
 
@@ -521,7 +526,18 @@ export function createIssueIntake(options: IssueIntakeOptions) {
       owner: ownerOfWork,
       actor,
     });
-    if (started.kind === "refused") return { outcome: "refused", reason: started.reason };
+    const say = (url: string, title: string) =>
+      provider
+        .postSessionLink(record.externalId, { url, title })
+        .catch((error) => journalCaught(error, "issueIntake.say", null));
+    if (started.kind === "refused") {
+      // Why: A tracker shows one link for each address, so every reason has an address of its own.
+      if (started.url)
+        await say(`${started.url}#${Bun.hash(started.reason).toString(36)}`, started.reason);
+      return { outcome: "refused", reason: started.reason };
+    }
+    if (started.kind === "waits" && started.url)
+      await say(started.url, "This waits for a yes in Paws.");
     return { outcome: "handled" };
   }
 

@@ -28,7 +28,7 @@ import { canStartWork } from "../workspace";
 import { teamsOfSteps } from "./access";
 import { problems, type Definition, type Kit } from "./definition";
 import { FOLDER } from "./files";
-import { DEFAULT } from "./pick";
+import { DEFAULT } from "../issue-flows";
 import { takenOf } from "./reading";
 import type { With } from "./runner";
 

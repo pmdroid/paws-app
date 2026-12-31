@@ -7,6 +7,7 @@ import {
   exists,
   gte,
   inArray,
+  isNotNull,
   isNull,
   lt,
   notExists,
@@ -16,7 +17,8 @@ import {
 } from "drizzle-orm";
 import { ulid } from "../core";
 import type { Q, Steps } from "./db";
-import { cancelTeamExecutionsSteps } from "./executions";
+import { cancelExecutionSteps, cancelTeamExecutionsSteps } from "./executions";
+import { lockWorkItemStateSteps } from "./remote-merges";
 import type {
   workflowFile,
   workflowRun,
@@ -109,9 +111,13 @@ export function* workflowRunSteps<D>(q: Q, id: string): Steps<WorkflowRunRow<D> 
   return row ? yield* mapRunSteps<D>(q, row) : null;
 }
 
-/* Invariant: The first lock of everything that changes a run. */
+/* Invariant: The first lock of everything that changes a run. A run of an issue follows its item and also starts it, so the
+ * order everywhere is the work item, then its run, then the executions of the run.
+ */
 export function* lockWorkflowRunSteps<D>(q: Q, id: string): Steps<WorkflowRunRow<D> | null> {
   const { workflowRun: r } = q.t;
+  const of = yield* q.one(q.orm.select({ itemId: r.itemId }).from(r).where(eq(r.id, id)));
+  if (of?.itemId) yield* lockWorkItemStateSteps(q, of.itemId);
   const row = yield* q.one(q.orm.select().from(r).where(eq(r.id, id)).for("update"));
   return row ? yield* mapRunSteps<D>(q, row) : null;
 }
@@ -159,7 +165,7 @@ export type NewWorkflowRun = Pick<
 export function* addWorkflowRunSteps<D>(
   q: Q,
   input: NewWorkflowRun,
-  names: readonly string[],
+  steps: Readonly<Record<string, Pick<WorkflowStepRow, "state" | "by">>>,
   now: number,
 ): Steps<WorkflowRunRow<D> | null> {
   const { workflowRun: r, workflowStep: s } = q.t;
@@ -179,11 +185,10 @@ export function* addWorkflowRunSteps<D>(
       .returning(),
   );
   if (!row) return null;
+  const names = Object.entries(steps);
   if (names.length)
     yield* q.exec(
-      q.orm
-        .insert(s)
-        .values(names.map((name) => ({ runId: row.id, name, state: "open" as const }))),
+      q.orm.insert(s).values(names.map(([name, step]) => ({ runId: row.id, name, ...step }))),
     );
   return yield* mapRunSteps<D>(q, row);
 }
@@ -232,10 +237,25 @@ export function* saveWorkflowRunSteps(
   return true;
 }
 
+/* Invariant: Called with the lock of the run. Nothing of it goes on. */
+export function* endWorkflowRunSteps(
+  q: Q,
+  run: WorkflowRunRow,
+  closed: "stopped" | "replaced",
+  reason: string,
+  now: number,
+): Steps<void> {
+  for (const { execution, state } of Object.values(run.steps))
+    if (execution && state === "running") yield* cancelExecutionSteps(q, execution, reason, now);
+  yield* saveWorkflowRunSteps(q, run, { ...run, closed, state: closed }, now);
+}
+
 export type WorkflowRunFilter = {
   workspaceId: string;
   /* Security: The teams that the person may see, or null for an admin. */
   teams: readonly string[] | null;
+  /* Security: Also the runs of issues that belong to no team. The caller then checks each issue for this person. */
+  issues?: boolean;
   id?: string;
   team?: string;
   workflow?: string;
@@ -270,10 +290,11 @@ function shownRuns(q: Q, filter: Omit<WorkflowRunFilter, "after" | "limit">) {
   const waits = sql<boolean>`(${isNull(r.endedAt)} and ${exists(step)})`;
   const now = sql<WorkflowRunLine["now"]>`case
     when ${r.state} = 'stopped' and ${r.closed} is null then 'stuck' else ${r.state} end`;
-  const { workspaceId, teams, id, team, workflow, state } = filter;
+  const { workspaceId, teams, issues, id, team, workflow, state } = filter;
+  const ofIssues = issues && and(isNull(r.team), isNotNull(r.itemId));
   const where = and(
     eq(r.workspaceId, workspaceId),
-    teams ? inArray(r.team, [...teams]) : undefined,
+    teams ? or(inArray(r.team, [...teams]), ofIssues || undefined) : undefined,
     id ? eq(r.id, id) : undefined,
     team ? eq(r.team, team) : undefined,
     workflow ? eq(r.workflow, workflow) : undefined,
@@ -288,7 +309,7 @@ export function* workflowRunHeadsSteps(
   { after, limit, ...filter }: WorkflowRunFilter,
 ): Steps<WorkflowRunLine[]> {
   const { workflowRun: r } = q.t;
-  if (filter.teams && !filter.teams.length) return [];
+  if (filter.teams && !filter.teams.length && !filter.issues) return [];
   const { definition, input, content: _c, ...head } = columnsOf(q);
   const { waits, now, where } = shownRuns(q, filter);
   const workflowTitle = sql<string>`coalesce(${definition}->>'title', ${r.workflow})`;

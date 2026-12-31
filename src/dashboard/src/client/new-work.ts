@@ -2,6 +2,7 @@ import { hasGuide } from "./onboarding";
 import { workspaceReader } from "./workspace-identity";
 import { PROPOSED_PRIORITIES, type ProposedPriority } from "../../../core";
 import { clearAllTextDrafts, readTextDraft, writeTextDraft, type DraftTarget } from "./draft-store";
+import { readFlow, type StatusItemFlow } from "../contract";
 import { journalCaught } from "../journal";
 import { renderMarkup } from "./theme";
 import { FOLDER_PICKER_BUTTON, renderFolderPicker } from "./folder-picker";
@@ -76,6 +77,8 @@ export type ProposedWork = {
   proposedAt?: number;
   proposedBy?: string;
   proposedByName?: string | null;
+  /* Invariant: Set while the issue waits for its flow. Then Start does nothing, because the flow starts the agent. */
+  flow?: StatusItemFlow;
 };
 
 export type WorkTemplate = {
@@ -222,6 +225,7 @@ function parsedProposal(value: unknown): ProposedWork | null {
     ...(typeof value.proposedBy === "string" ? { proposedBy: value.proposedBy } : {}),
     ...(typeof value.proposedAt === "number" ? { proposedAt: value.proposedAt } : {}),
     proposedByName: text("proposedByName"),
+    ...(value.flow === undefined ? {} : { flow: readFlow(value.flow, "proposal.flow") }),
   };
 }
 
@@ -1410,7 +1414,7 @@ function readerPanel(open: (key: string) => Promise<void>, onProposalsChanged?: 
         });
         if (!root) return;
         if (!started.ok) return showError(started.error);
-        updateProposal(started.proposal, true);
+        updateProposal(started.proposal, !started.proposal.flow);
         if (editing?.itemId === target.itemId) clearEditing();
         showFiles([]);
         closeWorkPanel(NEW_WORK_PANEL);
@@ -1462,7 +1466,7 @@ function readerPanel(open: (key: string) => Promise<void>, onProposalsChanged?: 
       });
       if (!root) return;
       if (!result.ok) return showError(result.error);
-      updateProposal(result.proposal, true);
+      updateProposal(result.proposal, action === "dismiss" || !result.proposal.flow);
       if (editing?.itemId === itemId) clearEditing();
       if (action === "dismiss") {
         showStatus("Removed from backlog.");

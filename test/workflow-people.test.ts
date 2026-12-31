@@ -82,6 +82,39 @@ describePglite((open) => {
       expect(await at.people.read(at.viewer("admin"), "nothing")).toBeNull();
     });
 
+    withWorld("the run of an issue without a team, for whoever sees that issue", async (at) => {
+      const ofItem = async (key: string, itemId: string) => {
+        const id = await at.begin(key, { team: null, workflow: "default" });
+        await seed(at.db, (q) =>
+          q.orm.update(q.t.workflowRun).set({ itemId }).where(eq(q.t.workflowRun.id, id)),
+        );
+        await at.end(id, "search", { gives: FOUND });
+        await at.end(id, "plan", { gives: PLAN });
+        return id;
+      };
+      /* Why: The only issue here that this person can't see in Linear. */
+      await seed(at.db, (q) =>
+        q.orm
+          .update(q.t.workItem)
+          .set({
+            ...{ issueProvider: "linear", issueExternalId: "private", issueKey: "PRI-1" },
+            issueUrl: "https://linear.app/acme/issue/PRI-1",
+          })
+          .where(eq(q.t.workItem.id, "two")),
+      );
+      const open = await ofItem("1", "one");
+      const hidden = await ofItem("2", "two");
+      const ids = async (userId: string) =>
+        (await at.people.list(at.viewer(userId), {})).runs.map(({ id }) => id);
+      expect(await ids("admin")).toEqual([hidden, open]);
+      expect(await ids("member")).toEqual([open]);
+      expect(await at.people.waiting(at.viewer("admin"))).toBe(2);
+      expect(await at.people.waiting(at.viewer("member"))).toBe(1);
+      expect(await at.page(open)).toMatchObject({ id: open });
+      expect(await at.people.read(at.viewer("member"), hidden)).toBeNull();
+      expect(await at.press(hidden, { do: "stop" })).toBeNull();
+    });
+
     withWorld(
       "somebody who left the team, the workspace or work itself sees and presses nothing",
       async (at) => {

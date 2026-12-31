@@ -1,15 +1,20 @@
 import { z } from "zod";
 import {
   approved,
+  Changed,
   contract,
   many,
   Evidence,
+  Merged,
   Message,
   one,
+  Passed,
   Period,
   Proposal,
+  Pull,
   step,
   trigger,
+  Work as WorkText,
   type WorkflowKit,
 } from "../plugins";
 import { Anything } from "./definition";
@@ -33,9 +38,27 @@ const handed = (did: Did) => {
   return { gives: did };
 };
 
+/* Why: Until the refactor has moved them, these four follow the work of the issue, and nothing runs them here. */
+const followed = async (): Promise<never> => {
+  throw new Refused("Paws does this on the work of the issue.");
+};
+
 export const ownParts = (work: Work) =>
   ({
     triggers: {
+      issue: trigger({
+        title: "An issue is handed to Paws",
+        gives: WorkText,
+        settings: z.strictObject({
+          label: z.string().min(1).max(100).optional().meta({ title: "Only with this label" }),
+          from: z
+            .string()
+            .min(1)
+            .max(200)
+            .optional()
+            .meta({ title: "Only from this team or project" }),
+        }),
+      }),
       schedule: trigger({
         title: "On a schedule",
         gives: Period,
@@ -85,6 +108,32 @@ export const ownParts = (work: Work) =>
         gives: Handed,
         run: async (_, { subject, takes: { proposal } }) =>
           handed(await work.start(proposal.by, subject, proposal.value)),
+      }),
+      implement: step([], {
+        title: "Build it",
+        takes: { plan: one(approved(WorkText)) },
+        gives: Changed,
+        run: followed,
+      }),
+      closeout: step([], {
+        title: "Check and review it",
+        takes: { change: one(Changed) },
+        gives: Passed,
+        run: followed,
+      }),
+      "pull-request": step([], {
+        title: "Open the pull request",
+        outside: true,
+        takes: { passed: one(Passed) },
+        gives: Pull,
+        run: followed,
+      }),
+      merge: step([], {
+        title: "Merge the commit that passed",
+        outside: true,
+        takes: { pull: one(Pull) },
+        gives: Merged,
+        run: followed,
       }),
       report: step([], {
         title: "Keep it as the result",

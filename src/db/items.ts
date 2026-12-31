@@ -27,6 +27,7 @@ import {
 } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { afterCommit, type Db, type Q, type Steps } from "./db";
+import { wakeFlowSteps } from "./issue-flows";
 import { journalCaught } from "../journal";
 import { haltSteps } from "./halt";
 import { jsonField } from "./json-text";
@@ -349,8 +350,10 @@ export function* applyWorkItemEventSteps(
       q.orm.delete(itemReconciliationRequest).where(eq(itemReconciliationRequest.itemId, id)),
     );
   const next = yield* requireWorkItemSteps(q, id);
-  if (isTerminalWorkItemState(next.state) && !isTerminalWorkItemState(current.state))
+  if (isTerminalWorkItemState(next.state) && !isTerminalWorkItemState(current.state)) {
     yield* finishItemCommandDeliveriesSteps(q, id, record.now ?? Date.now());
+    yield* wakeFlowSteps(q, id, next.version, record.now ?? Date.now());
+  }
   if (
     isTerminalWorkItemState(next.state) &&
     !isTerminalWorkItemState(current.state) &&
