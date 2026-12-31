@@ -11,3 +11,4 @@ export {
   waitsForFlow,
   type IssueRun,
 } from "./flows";
+export { itemFlowSteps, type ItemFlow } from "./shown";

@@ -115,6 +115,7 @@ import {
 import { issueTimeCost, timeCostToggleKey } from "./issue-time-cost";
 import { deadDeliveriesSection } from "./dead-deliveries";
 import { visualReviewSection } from "./visual-review";
+import { flowLine } from "./issue-flow";
 import { originLine, originMark } from "./work-origin";
 import { NEW_WORK_PANEL, ISSUE_START_PANEL, workPanelButton } from "./work-panel";
 import { renderApprovals } from "./approvals";
@@ -835,7 +836,7 @@ function issuePage(
                         : line("No action needed.", now.reason);
     const next = `${!settled && run?.usagePause ? usagePauseSection(item, run, run.usagePause) : ""}${panel}`;
     const costsOpen = sectionOpen(closeout, timeCostToggleKey(item.id, mode), false);
-    const summary = `${originLine(item, snapshot.generatedAt)}${
+    const summary = `${originLine(item, snapshot.generatedAt)}${flowLine(item)}${
       issueTimeCost(snapshot.timeCost, {
         view: mode,
         itemId: item.id,
@@ -943,7 +944,7 @@ function issuePage(
     <nav class="crumbs" aria-label="Breadcrumb" hidden><a href="${routeHref({ view: "issues", id: null })}">Issues</a></nav>
     <header class="issue-heading">
       <div class="issue-id-row"><span class="lin-id">${esc(item.id)}</span>${status}${delegated ? `<span>${esc(ago(delegated, snapshot.generatedAt).replace(/ ago$/, ""))} since delegated</span>` : ""}${issueActions(item, visibilityControl(snapshot))}</div>
-      <h1 class="issue-title">${esc(item.title)}</h1>${originLine(item, snapshot.generatedAt)}
+      <h1 class="issue-title">${esc(item.title)}</h1>${originLine(item, snapshot.generatedAt)}${flowLine(item)}
       ${previewLink}
       <p id="issue-costs" class="mt-2 text-xs tabular-nums text-muted-foreground" hidden></p>
     </header>

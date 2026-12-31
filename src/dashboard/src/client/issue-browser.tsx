@@ -47,6 +47,7 @@ import { issueQuestions } from "./issue-questions";
 import { issueFilterFromSearch, issueFilterSearch, NO_PROJECT_FILTER } from "./issue-filter";
 import { themedMarkup } from "./theme";
 import { ISSUE_START_PANEL, NEW_WORK_PANEL } from "./work-panel";
+import { flowHref, waitText } from "./issue-flow";
 import type { createNewWork, ProposedWork } from "./new-work";
 import { journalCaught } from "../journal";
 import type { issueStatusText } from "./render";
@@ -380,7 +381,7 @@ function Preview({
   close?: () => void;
 } & PreviewActions) {
   const controls: Partial<Record<Work["state"], [string, typeof Play]>> = {
-    draft: ["Start work", Play],
+    draft: w.proposal?.flow ? undefined : ["Start work", Play],
     paused: w.canControl ? ["Resume", Play] : undefined,
     running: w.canControl ? ["Pause", Pause] : undefined,
     needs_human: w.canControl ? ["Retry", RotateCcw] : undefined,
@@ -435,6 +436,7 @@ function Preview({
         <div className="il-update">
           <h3>{w.result ? "Result" : "Latest update"}</h3>
           <p>{w.result || w.detail}</p>
+          {w.proposal?.flow && <a href={flowHref(w.proposal.flow)}>{waitText(w.proposal.flow)}</a>}
           {shortcut && (
             <Button variant="outline" onClick={() => action(w)}>
               <Icon />

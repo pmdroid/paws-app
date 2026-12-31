@@ -23,6 +23,13 @@ const started = z.object({
   created: z.boolean(),
   admission: z.enum(["queued", "accepted"]).optional(),
 });
+const flow = z.object({
+  run: text,
+  title: text,
+  file: nullable,
+  why: text,
+  waits: z.object({ step: text, reason: nullable }).array().nullable(),
+});
 const proposal = z.object({
   itemId: text,
   key: text,
@@ -35,6 +42,7 @@ const proposal = z.object({
   proposedBy: text,
   proposedAt: z.number(),
   proposedByName: nullable,
+  flow: flow.optional(),
 });
 const retry = "Reload the dashboard and try again.";
 const inputText = z
