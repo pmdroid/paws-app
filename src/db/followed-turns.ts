@@ -5,14 +5,16 @@ import type { Q, Steps } from "./db";
 import { applyWorkItemEventSteps, getWorkItemSteps, type WorkItemRecord } from "./items";
 import { parkLeasedJobSteps, saveLeasedPayloadSteps, type Job } from "./jobs";
 import { jsonField } from "./json-text";
-import { getRunSteps, markRunSteps } from "./runs";
-import { itemTurnSteps, turnRunId } from "./turn-executions";
+import { getRunSteps, markRunSteps, releaseRunCapacitySteps } from "./runs";
+import { itemTurnSteps, TURN_TIME_LIMIT, turnRunId } from "./turn-executions";
 import { dropUsagePauseSteps, usagePauseSteps } from "./usage-pause";
 import { workExecutionSteps } from "./work-executions";
 
 /* Why: What an agent does all the time only shows on a page, so its steps are read together. */
 const STEPS_TOGETHER_MS = 30_000;
 const STEPS = ["activity", "plan", "permission", "checkpoint", "closeout"];
+/* Why: The end of the turn wakes who waits for it, and its own job ends it in time. */
+const STOPPING_LOOK_MS = 60_000;
 const TURN_JOBS = [JOB_KIND.start, JOB_KIND.resume];
 
 const followers = (q: Q, itemId: string) =>
@@ -187,4 +189,29 @@ export function* followedItemSteps(
   const run = yield* getRunSteps(q, turnRunId(turn));
   if (run?.status === "active") yield* markRunSteps(q, run.id, "ended", now);
   return null;
+}
+
+/* Invariant: Nobody takes up a turn that Paws stopped, since its answer belongs to what came before. The next turn waits
+ * until that one is over, and lets go of its machine.
+ */
+export function* behindStoppedTurnSteps(q: Q, job: Job, now: number): Steps<boolean> {
+  const payload = job.payload as { itemId: string };
+  const newest = yield* itemTurnSteps(q, payload.itemId);
+  if (newest?.state !== "stopping" && newest?.state !== "cancelled") return false;
+  const turn = (yield* lockExecutionSteps(q, newest.id))!;
+  if (turn.state === "stopping")
+    return yield* parkLeasedJobSteps(q, job, {
+      ...{ runAt: now + STOPPING_LOOK_MS, now, attempts: job.attempts - 1 },
+      payload: { ...payload, waitsFor: [turn.id] },
+    });
+  if (turn.reason === TURN_TIME_LIMIT) return false;
+  const { runnerWork: w } = q.t;
+  const held = yield* q.one(
+    q.orm
+      .select({ runId: w.runId })
+      .from(w)
+      .where(and(eq(w.executionId, turn.id), isNull(w.endedAt))),
+  );
+  if (held) yield* releaseRunCapacitySteps(q, held.runId, now);
+  return false;
 }

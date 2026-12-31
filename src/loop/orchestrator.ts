@@ -157,6 +157,8 @@ import {
   insertRunSteps,
   parkCloseoutSteps,
   handOverCloseoutSteps,
+  onlyJobOfWorkSteps,
+  takeOverCloseoutSteps,
   setCurrentRunSteps,
   workItemStatesSteps,
 } from "../db";
@@ -3132,6 +3134,10 @@ export class Orchestrator {
     if (this.shuttingDown) throw new Error("Paws is shutting down");
     const itemId = readString(payload, "itemId");
     if (itemId === null) return;
+    if (await this.store.transaction((q) => takeOverCloseoutSteps(q, job, itemId, this.now()))) {
+      emitJobReady(this.store);
+      return;
+    }
     const follows = followedTurn(payload);
     if (follows) {
       const item = await this.store.transaction((q) =>
@@ -3350,6 +3356,7 @@ export class Orchestrator {
   }
 
   private async beginQueuedItem(item: WorkItemRecord): Promise<WorkItemRecord | null> {
+    const context = this.jobContexts.get(item.id);
     return this.store.transaction(function* (q) {
       const start = yield* workStartSteps(q, item.id);
       if (start) yield* lockWorkRelationsSteps(q, start.workspaceId);
@@ -3357,6 +3364,8 @@ export class Orchestrator {
       if (!current || current.version !== item.version || current.cancelRequested) return null;
       if (current.state === "queued") {
         if ((yield* blockingIssuesSteps(q, current.id)).length > 0) return null;
+        // Why: The control plane that has the job by now would find its item changed, and drop the job.
+        if (context && !(yield* context.isCurrentSteps(q))) throw context.signal.reason;
         return yield* applyWorkItemEventSteps(q, current.id, "dispatched");
       }
       return current.state === "running" ? current : null;
@@ -10471,7 +10480,7 @@ export class Orchestrator {
     try {
       await operation();
       if (!(await context.isCurrent())) throw context.signal.reason;
-      if (this.shuttingDown && (await this.stillQueued(itemId))) throw new PawsShutdown();
+      if (this.shuttingDown && (await this.cutShort(job, itemId))) throw new PawsShutdown();
       return true;
     } catch (error) {
       if (this.shuttingDown)
@@ -10496,9 +10505,12 @@ export class Orchestrator {
     }
   }
 
-  private async stillQueued(itemId: string): Promise<boolean> {
-    const item = await this.store.run((q) => getWorkItemSteps(q, itemId));
-    return item?.state === "queued" && !item.cancelRequested;
+  /* Why: A job that fails is taken up by another control plane. One that ends leaves its work to nobody. */
+  private async cutShort(job: Job, itemId: string): Promise<boolean> {
+    return (
+      followedTurn(job.payload) !== undefined ||
+      (await this.store.run((q) => onlyJobOfWorkSteps(q, itemId, job.id)))
+    );
   }
 
   private async waitingForItemOwner(
