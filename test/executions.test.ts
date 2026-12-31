@@ -544,30 +544,33 @@ describe("execution", () => {
     ["a result", { result: "good" }, { state: "done", result: "good" }],
     ["an unclear end", { unclear: "Nobody knows." }, { state: "unclear" }],
     ["a refusal", { failed: "Not allowed.", again: false }, { state: "failed" }],
-  ])("%s right after its lease ran out counts until somebody takes the job", async (_, came, end) => {
-    const at = bench(await open());
-    const alone = await at.start("a");
-    const held = await at.begin(alone, "a");
-    at.clock.advance(LEASE + 1);
-    expect(await at.save(held, came)).toBe(true);
-    expect(await at.read(alone)).toMatchObject({ ...end, lost: 0, starts: 1 });
-    expect(await at.jobs(`ended:${alone}`)).toHaveLength(1);
+  ])(
+    "%s right after its lease ran out counts until somebody takes the job",
+    async (_, came, end) => {
+      const at = bench(await open());
+      const alone = await at.start("a");
+      const held = await at.begin(alone, "a");
+      at.clock.advance(LEASE + 1);
+      expect(await at.save(held, came)).toBe(true);
+      expect(await at.read(alone)).toMatchObject({ ...end, lost: 0, starts: 1 });
+      expect(await at.jobs(`ended:${alone}`)).toHaveLength(1);
 
-    const taken = await at.start("b");
-    const old = await at.begin(taken, "a");
-    at.clock.advance(LEASE + 1);
-    const job = (await at.claim("b"))!;
-    expect(await at.save(old, came)).toBe(false);
-    expect(await at.read(taken)).toMatchObject({ state: "working", starts: 1 });
-    await workOnExecution(
-      at.db,
-      at.clock,
-      { step: { run: async () => ({ result: "second" }) } },
-      job,
-      never,
-    );
-    expect(await at.read(taken)).toMatchObject({ state: "done", result: "second", lost: 1 });
-  });
+      const taken = await at.start("b");
+      const old = await at.begin(taken, "a");
+      at.clock.advance(LEASE + 1);
+      const job = (await at.claim("b"))!;
+      expect(await at.save(old, came)).toBe(false);
+      expect(await at.read(taken)).toMatchObject({ state: "working", starts: 1 });
+      await workOnExecution(
+        at.db,
+        at.clock,
+        { step: { run: async () => ({ result: "second" }) } },
+        job,
+        never,
+      );
+      expect(await at.read(taken)).toMatchObject({ state: "done", result: "second", lost: 1 });
+    },
+  );
 
   test("the answer of a command counts after its deadline, until that ended the execution", async () => {
     const at = bench(await open());

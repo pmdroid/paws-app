@@ -430,6 +430,29 @@ describe("a run that ends before the answer", () => {
     expect(at.provider.vms.size).toBe(0);
   });
 
+  test("the same event with its fields in another order starts nothing, and another value does", async () => {
+    const at = await world("automatic");
+    const { workspaceId: of, definition } = await at.run();
+    const place = {
+      workspaceId: of,
+      workflow: "reports",
+      team: "support",
+      definition,
+      commit: COMMIT,
+    };
+    const begin = (gives: object) =>
+      at.db.transaction((q) =>
+        beginSteps(q, { kit, now: at.now() }, place, "test/came", { key: "week", gives }),
+      );
+    const first = await begin({ text: "A week.", period: { from: 1, to: 7 }, list: [1, 2] });
+    expect(await begin({ list: [1, 2], period: { to: 7, from: 1 }, text: "A week." })).toBe(first);
+    const second = await begin({ text: "A week.", period: { from: 1, to: 8 }, list: [1, 2] });
+    expect(second).not.toBe(first);
+    expect(await begin({ text: "A week.", period: { from: 1, to: 8 }, list: [2, 1] })).not.toBe(
+      second,
+    );
+  });
+
   test("a look that a cancel ended, and Retry: a new execution with a new machine", async () => {
     const at = await world("automatic");
     await at.work();

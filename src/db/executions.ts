@@ -302,8 +302,7 @@ export const executionTimeLeft = (row: Execution, now: number) =>
  * a command or began before it only looked. Nobody may take that for failed or stopped.
  */
 function endingOf(row: Execution, otherwise: "failed" | "cancelled"): Ending {
-  const acted =
-    row.state === "working" || isSent(row.state) || (looksOf(row) && row.starts > 0);
+  const acted = row.state === "working" || isSent(row.state) || (looksOf(row) && row.starts > 0);
   return row.changes && acted ? "unclear" : otherwise;
 }
 

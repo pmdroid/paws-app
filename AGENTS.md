@@ -221,8 +221,9 @@ Repository documentation is for people installing, configuring and using Paws. R
 
 An execution is one piece of work that takes time or can fail, such as an agent's turn, a check, a review, a question to the helper, a pull request or a merge. New work of this kind becomes an execution instead of a job or a table of its own.
 
-- **One row.** `execution` in Postgres holds what to do (`kind`, `input`), who allowed it, its limit, its state and its result. The same `key` gives the same execution. Only a retry on purpose makes another one, with the next `number`.
-- **One lease.** The job `execution:<id>` is the only lease that a control plane has on it. `starts` goes up with each start, and only the newest start may send, finish or put it off. Save nothing for an execution without `hold` or `send`, which check that in your transaction.
+- **One row.** `execution` in Postgres holds what to do (`kind`, `input`), who allowed it, its limit, its state and its result. The same `key` gives the same execution. Only a retry on purpose makes another one, with the next `number`. A key stands for what its first number asked for (`kind`, `team`, `changes`, `input`). A start that asks something else throws, also when two come at once and also after a retry with other input.
+- **One lease.** The job `execution:<id>` is the only lease that a control plane has on it. `starts` goes up with each start, and only the newest start may send, finish or put it off. Save nothing for an execution without `hold` or `send`, which check that in your transaction. They also refuse once the lease or the time ran out. An outcome that is already there still counts after the lease ran out, until somebody else takes the job.
+- **One time limit.** `deadlineAt` is fixed when an attempt starts, and a control plane that takes over keeps it. A result that comes later ends as `failed`, or as `unclear` with `changes`. A new attempt after an error or a `later` gets new time. What a look finds and what a runner answers count whenever they come, as long as the execution is open.
 - **One result.** Only `endExecutionSteps` in `src/db/executions.ts` ends an execution. The state, the result, the closed job, the freed VM and the wake-up for whoever asked (`execution.ended`) are one transaction. That wake-up can come twice, so `ended` reads the state and never counts.
 
 | State       | Meaning                                                                                     |
@@ -236,7 +237,7 @@ An execution is one piece of work that takes time or can fail, such as an agent'
 | `cancelled` | Somebody or something stopped it                                                            |
 | `unclear`   | It may have changed something outside, and Paws can't tell. A person decides                |
 
-`changes: true` marks an execution that changes something outside of Paws. When its control plane dies, or it fails with an error that isn't `Refused`, it ends as `unclear` instead of running again. `merge` and `pull-request` only look at the code host after that, so they start again. A look may not say that the change didn't happen before `deadlineAt`, since the lost request can still land until then. Every execution ends at its third error or its fifth lost control plane.
+`changes: true` marks an execution that changes something outside of Paws. When its control plane dies, or it fails with an error that isn't `Refused`, it ends as `unclear` instead of running again. So does one that is stopped, fails or runs out of time while its command is out, unless its answer has a result. `merge` and `pull-request` only look at the code host after that, so they start again. A look may not say that the change didn't happen before `deadlineAt`, since the lost request can still land until then. Every execution ends at its third error or its fifth lost control plane.
 
 | Kind                    | What it does                                                                 | Code                           |
 | ----------------------- | ---------------------------------------------------------------------------- | ------------------------------ |
