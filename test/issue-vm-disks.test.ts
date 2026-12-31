@@ -206,7 +206,8 @@ test("the folder's filesystem less 20% limits new disks, counting each disk's me
     freeBytes: 30 * GIB,
   });
   expect(await disks.clone(B, { diskGb: 10, memoryGb: 20 })).toMatchObject({ ok: true });
-  expect(await disks.list()).toEqual([
+  // Why: The filesystem lists files in any order.
+  expect((await disks.list()).sort((a, b) => a.id.localeCompare(b.id))).toEqual([
     { id: A, sizeBytes: 30 * GIB, memoryBytes: 4 * GIB },
     { id: B, sizeBytes: 10 * GIB, memoryBytes: 20 * GIB },
   ]);
