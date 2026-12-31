@@ -53,7 +53,6 @@ export const SETTINGS_ROUTES: RouteEntry[] = [
     "queue",
     "brief",
     "brief/preview",
-    "findings",
     "issue-vm",
     "experimental",
     "merging",
@@ -61,7 +60,7 @@ export const SETTINGS_ROUTES: RouteEntry[] = [
     "storage",
   ].map((page) =>
     api(
-      page === "brief/preview" ? "POST" : page === "findings" ? "GET POST PUT" : "GET PUT",
+      page === "brief/preview" ? "POST" : "GET PUT",
       `/api/settings/${page}`,
       "preserved",
       "src/settings",
