@@ -32,8 +32,8 @@ export const NAVIGATION = [
     views: [
       "overview",
       "issues",
-      "workflows",
       "notebooks",
+      "workflows",
       "approvals",
       "mergeQueue",
       "repositories",
