@@ -171,8 +171,9 @@ export function createEvents(
     },
     async webhook(workspaceId: string, name: string, request: Request) {
       const p = sources.find((s) => s.definition.name === name && s.webhook);
-      const v = p && (await settings(workspaceId, p));
-      if (!p?.webhook || !v) return new Response(null, { status: 401 });
+      if (!p?.webhook) return null;
+      const v = await settings(workspaceId, p);
+      if (!v) return new Response(null, { status: 401 });
       const bytes = await body(request, 1048576);
       if (bytes instanceof Response) return bytes;
       const result = await p.webhook(context(workspaceId, p, v), {

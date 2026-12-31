@@ -47,6 +47,7 @@ import { routeHref, pluginHref } from "./route";
 import { renderMarkup } from "./theme";
 import { SettingsRow, SettingsSection, SettingsFold, StatusGlyph } from "./ui/design";
 import { workspaceReader } from "./workspace-identity";
+import { PluginWorksWith, takeAddedEntry, type WorkLine } from "./plugin-works-with";
 import { Button } from "./ui/button";
 
 export type Entry = PluginSummary &
@@ -76,6 +77,8 @@ export type Entry = PluginSummary &
     /* Why: Only a coding agent has one. */
     defaultProvider?: DefaultProvider;
     repository?: RepositoryPart;
+    /* Why: Only an admin gets it, and only from a plugin that names others. */
+    worksWith?: WorkLine[];
   };
 type Listing = {
   entries: Entry[];
@@ -166,7 +169,7 @@ type Health = {
   state: keyof typeof stateLabels;
   facts: { name: string; text: string }[];
 };
-type Run = (action: () => Promise<void>) => Promise<void>;
+export type Run = (action: () => Promise<void>) => Promise<void>;
 
 function PluginHead({ plugin, name }: { plugin: Entry | undefined; name: string }) {
   return (
@@ -717,15 +720,15 @@ export function PluginPage({
     }
   };
   /* Invariant: A form that stays as it is keeps the revision it started from, so a save still finds out that someone else saved. */
-  const load = async (keep?: "form" | "secrets") => {
+  const read = async (keep?: "form" | "secrets"): Promise<Listing | undefined> => {
     const next: Listing = await request("GET");
     if (!next.entries.some((entry) => entry.id === id)) {
       const known = next.switches?.entries.find((entry) => entry.id === id)?.label;
       openPluginsWithNote(open, `${known ?? name} isn’t installed.`);
       return;
     }
-    if (keep === "form")
-      return setData((current) => {
+    if (keep === "form") {
+      setData((current) => {
         const before = pending.current && current?.entries.find((entry) => entry.id === id);
         if (!before) return next;
         const { revision, workspace } = before;
@@ -736,12 +739,22 @@ export function PluginPage({
           ),
         };
       });
+      return next;
+    }
     setData(next);
     setChanges(undefined);
     setSecrets(keep ? keys : {});
+    return next;
   };
+  const load = async (keep?: "form" | "secrets") => void (await read(keep));
   useEffect(() => {
-    void run(() => load());
+    void run(async () => {
+      const next = await read();
+      const added = next && takeAddedEntry(id, next.entries);
+      if (!added) return;
+      if (added.changes) setChanges(added.changes);
+      setNote(added.note);
+    });
   }, [engine]);
   // Why: These are saved together with the settings, because the plugin checks them together.
   const withSettings = plugin?.canEdit ? (plugin.secrets ?? []) : [];
@@ -915,6 +928,17 @@ export function PluginPage({
       {!data && busy && <p role="status">Loading the plugin’s settings…</p>}
       {data && plugin && (
         <div data-plugin-settings="">
+          {!!plugin.worksWith?.length && (
+            <PluginWorksWith
+              engine={engine}
+              plugin={id}
+              lines={plugin.worksWith}
+              switches={data.switches}
+              busy={busy}
+              run={run}
+              reload={() => load("form")}
+            />
+          )}
           <PluginAddresses
             id={id}
             links={plugin.links}

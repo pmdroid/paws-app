@@ -133,6 +133,15 @@ function reviewApi(): Record<string, unknown> {
   const [desktop, phone, earlier] = SHOWN;
   const at = (minutesAgo: number) =>
     new Date(Date.parse(SCREEN_NOW) - minutesAgo * MINUTE).toISOString();
+  const asked = (files: StatusEvidence[]) => ({
+    question: "Do the changed screens look right?",
+    draw: true,
+    items: files.map(({ id, displayName }) => ({
+      kind: "image" as const,
+      title: displayName,
+      evidenceId: id,
+    })),
+  });
   item.owner = "Aisha Khan";
   item.visualReviews = [
     {
@@ -147,6 +156,7 @@ function reviewApi(): Record<string, unknown> {
       answeredAt: at(72),
       feedback: "Put New export on the right, level with the heading.",
       marks: [{ id: "mark-1", evidenceId: earlier!.id }],
+      approval: asked([earlier!]),
     },
     {
       questionId: "q-2",
@@ -159,6 +169,7 @@ function reviewApi(): Record<string, unknown> {
       answeredBy: null,
       answeredAt: null,
       feedback: null,
+      approval: asked([desktop!, phone!]),
     },
   ];
   full.evidence = SHOWN.slice(0, 3).map((entry) => ({ ...entry, runId: run.id }));
@@ -192,7 +203,7 @@ function reviewApi(): Record<string, unknown> {
 const review = {
   path: "/issues/ENG-101#visual-review",
   api: reviewApi(),
-  pictures,
+  pictures: { ...pictures, "/api/evidence/mark-1": drawing(DRAWINGS[2]!) },
   ready: "#visual-review h2",
 };
 

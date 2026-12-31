@@ -25,9 +25,13 @@ const serverValues = z.strictObject({
   tools: names.meta({ title: "Tools", uniqueItems: true }),
   read_only_confirmed: names.optional().meta({ title: "Read only confirmed", uniqueItems: true }),
   roles: z
-    .array(z.enum(["implementer", "reviewer"]))
-    .max(2)
-    .meta({ title: "Roles", uniqueItems: true }),
+    .array(z.enum(["implementer", "reviewer", "helper"]))
+    .max(3)
+    .meta({
+      title: "Roles",
+      description: "Helper means the background helper models that plugins use.",
+      uniqueItems: true,
+    }),
   data_may_leave_item: z.boolean().optional().meta({ title: "Data may leave item" }),
   enabled: z.boolean().optional().meta({ title: "Enabled" }),
   default_for_repositories: z.boolean().optional().meta({ title: "Default for repositories" }),

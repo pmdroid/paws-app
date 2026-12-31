@@ -192,8 +192,13 @@ export function riskAskDetail(risk: CandidateRisk | null, fix: RiskFix | null = 
     : `High-risk paths changed: ${line.replace(/^Risk: high — /, "")}.`;
 }
 
-/* Security: The ask for work an external agent added through MCP, or for work Paws made from it. The client name is the connection's own untrusted text: one line, without the quotes it is shown in, and never longer than 80 characters. */
+/* Security: The ask for work an external agent added through MCP or a plugin added, or for work Paws made from it. The client name is the connection's own untrusted text: one line, without the quotes it is shown in, and never longer than 80 characters. */
 export function outsideRiskAskDetail(origin: OutsideOrigin, itemId: string, head: string): string {
+  const ask = `A person has to approve commit ${shortCommit(head)} before it merges.`;
+  if (origin !== "unknown" && "plugin" in origin)
+    return origin.itemId === itemId
+      ? `This work was added by the plugin “${origin.plugin}”. ${ask}`
+      : `This work comes from work that the plugin “${origin.plugin}” added. ${ask}`;
   const name = (origin === "unknown" ? "" : (origin.clientName ?? ""))
     .replace(/[\p{Cc}\p{Cf}\u201c\u201d]/gu, " ")
     .replace(/\s+/g, " ")
@@ -207,14 +212,15 @@ export function outsideRiskAskDetail(origin: OutsideOrigin, itemId: string, head
       : origin.itemId === itemId
         ? `This work was added by an external agent${through}.`
         : `This work comes from work that an external agent added${through}.`;
-  return `${why} A person has to approve commit ${shortCommit(head)} before it merges.`;
+  return `${why} ${ask}`;
 }
 
 export function outsideWorkReason(origin: OutsideOrigin, itemId: string): string {
   if (origin === "unknown") return "Paws can't tell where this work comes from";
+  const who = "plugin" in origin ? `the plugin ${origin.plugin}` : "an external agent";
   return origin.itemId === itemId
-    ? "an external agent added this work"
-    : "this work comes from work an external agent added";
+    ? `${who} added this work`
+    : `this work comes from work ${who} added`;
 }
 
 /* Security: Who may decide the ask for outside work: a workspace admin, or the member who started this item. Starting the work it comes from is not enough. */

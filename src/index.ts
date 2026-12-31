@@ -6,7 +6,8 @@ import {
   pluginButtonsOf,
   readInstallationPlugin,
 } from "./settings";
-import { createExtensions, createPluginIssues } from "./extensions";
+import { createExtensions, createPluginIssues, PLUGIN_HELPER_JOB } from "./extensions";
+import { helperReady } from "./helper-models";
 import {
   createIssueVmBootstrap,
   canCreateIssueVmSteps,
@@ -2512,6 +2513,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               ...(options?.pluginChecks ?? []),
             ]);
           },
+          helpersReady: (workspaceId) => helperReady(store, workspaceId),
+          entryTools: (...input) => extensions.entryTools(...input),
           vmKeyChanged: (provider) => vmProviderChecks.runVmProviderCheck(provider),
           saved: async (id) => {
             doctorCache.forget();
@@ -2571,7 +2574,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                     : null,
               };
             return !networkSetup.policy &&
-              kind === "event-source" &&
+              (kind === "event-source" ||
+                (kind === "extension" && extensions.takesRequests(name!))) &&
               webhookOrigin &&
               webhookReceivers.webhooks()
               ? {
@@ -3248,6 +3252,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           AbortSignal.any([context.signal, abort.signal]),
           job.id,
         );
+      });
+      created.jobs.register(PLUGIN_HELPER_JOB, async (job, context) => {
+        const signal = AbortSignal.any([context.signal, abort.signal]);
+        await extensions.runHelper(job.payload, signal, job.id);
       });
       created.jobs.register("probes.review", async (job) => {
         await probeCollection.review(job.payload as Parameters<typeof probeCollection.review>[0]);

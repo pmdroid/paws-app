@@ -59,6 +59,12 @@ export function* pluginRowSteps(
   return (yield* withItemsSteps(q, rows))[0] ?? null;
 }
 
+/* Invariant: For Paws' own reads. A plugin finds its rows by their key and never by this number. */
+export function* pluginRowByIdSteps(q: Q, id: number) {
+  const { pluginRow: r } = q.t;
+  return (yield* q.one(q.orm.select().from(r).where(eq(r.id, id)))) ?? null;
+}
+
 export const pluginValueIs = ({ pluginRow: r }: Q["t"], field: string, value: unknown) =>
   value === undefined
     ? sql`${r.value} -> ${field}::text IS NULL`
@@ -257,9 +263,10 @@ export function* pluginRowCountsSteps(q: Q): Steps<Map<string, number>> {
 }
 
 export function* deletePluginDataSteps(q: Q, name: string): Steps<number> {
-  const { pluginRow: r, pluginPagePress: p } = q.t;
+  const { pluginRow: r, pluginPagePress: p, pluginHelperRun: h } = q.t;
   yield* lockPluginRowsSteps(q, name);
   yield* q.exec(q.orm.delete(p).where(eq(p.package, name)));
+  yield* q.exec(q.orm.delete(h).where(eq(h.package, name)));
   const gone = yield* q.all(q.orm.delete(r).where(eq(r.package, name)).returning({ id: r.id }));
   return gone.length;
 }
