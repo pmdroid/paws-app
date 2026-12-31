@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import type { GitCommitPolicy } from "../src/core";
 import {
-  claimRunSteps,
   getItemRunCommitPolicySteps,
   getRunCheckoutSteps,
   getRunSteps,
@@ -10,7 +9,6 @@ import {
   listRunsSteps,
   markRunSteps,
   releaseRunCapacitySteps,
-  runOwnerSteps,
   saveRunCommitPolicySteps,
   saveRunResultSteps,
   type Q,
@@ -20,7 +18,7 @@ import { describePglite, insertWorkItem, withoutForeignKeys } from "./pglite-fix
 const POLICY = { bot: { login: "paws[bot]" }, credit: null } as unknown as GitCommitPolicy;
 
 describePglite((open) => {
-  test("a run stores its checkpoint and owner, and lists oldest first", async () => {
+  test("a run stores its checkpoint, and lists oldest first", async () => {
     const { db, close } = await open();
     try {
       await insertWorkItem(db, "item");
@@ -30,7 +28,6 @@ describePglite((open) => {
           now: 20,
           checkpoint: { phase: "running", turn: 2 },
           freshSession: true,
-          ownerInstance: "a",
         }),
       );
       const earlier = await db.run((q) => insertRunSteps(q, { itemId: "item", now: 10 }));
@@ -52,10 +49,6 @@ describePglite((open) => {
         later.id,
       ]);
       expect(await db.run((q) => listRunsSteps(q, "other"))).toEqual([]);
-      expect(await db.run((q) => runOwnerSteps(q, later.id))).toBe("a");
-      expect(await db.run((q) => runOwnerSteps(q, earlier.id))).toBeNull();
-      await db.run((q) => claimRunSteps(q, later.id, "b"));
-      expect(await db.run((q) => runOwnerSteps(q, later.id))).toBe("b");
     } finally {
       await close();
     }

@@ -31,9 +31,8 @@ import {
   reserveRunnerSlot,
   resumeUsagePauseNow,
   saveRunProfileSteps,
-  RUN_TAKEOVER_JOB,
   enqueueJob,
-  takeOverGoneRuns,
+  recoverOnStartup,
   type Q,
 } from "../src/db";
 import { boundGitHubHost } from "../packages/plugin-github/src/host";
@@ -877,10 +876,10 @@ async function runRemoteFault(fault: Fault, probe?: HandoffProbe) {
     helper = "restart";
     await heartbeatInstance(db, worker.instanceId, Date.now() - 2 * INSTANCE_DEAD_MS);
     const next = startWorker(await runnerFixtureInstance(db, clockNow()), true);
-    next.jobs.register(RUN_TAKEOVER_JOB, async () => {
+    next.jobs.register("fixture.start", async () => {
       runner.takeOvers++;
       foreground = "takeover";
-      await takeOverGoneRuns(db, next.instanceId, Date.now(), { role: "worker" });
+      await recoverOnStartup(db, Date.now(), { role: "worker" });
       last = "taken-over";
       await db.run((q) =>
         q.exec(
@@ -904,7 +903,7 @@ async function runRemoteFault(fault: Fault, probe?: HandoffProbe) {
       };
       yield* saveRunProfileSteps(q, runId, snapshot, Date.now());
     });
-    await enqueueJob(db, { queue: RUN_TAKEOVER_JOB, jobKey: RUN_TAKEOVER_JOB });
+    await enqueueJob(db, { queue: "fixture.start", jobKey: "fixture.start" });
     helper = "await-attachment";
   }
   async function recoverAfterAttach() {

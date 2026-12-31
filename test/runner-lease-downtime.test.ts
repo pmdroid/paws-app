@@ -8,7 +8,6 @@ import {
   beginImplementRun,
   bindLinearSessionTask,
   bindWorkItemRepository,
-  claimRun,
   closeExpiredRunnerLeases,
   consumeWorkspaceBootstrap,
   getWorkItem,
@@ -22,9 +21,7 @@ import {
   recordLinearInstallation,
   recoverOnStartup,
   registerInstance,
-  runOwner,
   stopInstance,
-  takeOverGoneRuns,
   type Db,
 } from "../src/db";
 import { createRunnerControl } from "../src/runner-control";
@@ -97,7 +94,6 @@ async function fixture() {
   const start = async () =>
     await registerInstance(db, { role: "all", host: "acme", version: null, now: now() });
   let instance = await start();
-  await claimRun(db, run.id, instance.id);
   await recordLinearInstallation(db, {
     organizationId: "org",
     oauthClientId: "app",
@@ -209,7 +205,7 @@ test("a runner that never returns retains only its remaining lease plus grace af
     await f.admit();
     const remaining = (await f.leaseUntil()) - f.clock.at;
     await f.down(25 * MINUTE);
-    await recoverOnStartup(f.db, f.clock.at, BUDGET, f.instance.id);
+    await recoverOnStartup(f.db, f.clock.at, { offlineBudgetMs: BUDGET });
     expect((await f.leaseUntil()) - f.clock.at).toBe(remaining);
     /* Why: No renewal arrives. The shifted deadline expires after the original remaining lease
      * and grace, rather than another offline budget after startup.
@@ -217,7 +213,7 @@ test("a runner that never returns retains only its remaining lease plus grace af
     f.clock.at = (await f.leaseUntil()) + RUNNER_LEASE_GRACE_MS;
     await stopInstance(f.db, f.instance.id, f.clock.at);
     await f.crash();
-    expect(await recoverOnStartup(f.db, f.clock.at, BUDGET, f.instance.id)).toEqual([
+    expect(await recoverOnStartup(f.db, f.clock.at, { offlineBudgetMs: BUDGET })).toEqual([
       { type: "resume", freshSession: true, checkpoint: null },
     ]);
   } finally {
@@ -231,7 +227,7 @@ test("Paws down 20 minutes with a 30-minute budget: the runner still holds the w
     await f.admit();
     const before = await f.leaseUntil();
     await f.down(20 * MINUTE);
-    expect(await recoverOnStartup(f.db, f.clock.at, BUDGET, f.instance.id)).toEqual([
+    expect(await recoverOnStartup(f.db, f.clock.at, { offlineBudgetMs: BUDGET })).toEqual([
       { type: "resume", freshSession: true, checkpoint: null, reattach: true },
     ]);
     expect(await f.leaseUntil()).toBe(before + 20 * MINUTE);
@@ -247,7 +243,7 @@ test("Paws down 20 minutes with a 30-minute budget: the runner still holds the w
     expect(beat.aliveAt).toBe(f.clock.at);
     expect(await f.leaseUntil()).toBe(f.clock.at + BUDGET - RUNNER_LEASE_GRACE_MS);
     const renewed = await f.leaseUntil();
-    await recoverOnStartup(f.db, f.clock.at, BUDGET, f.instance.id);
+    await recoverOnStartup(f.db, f.clock.at, { offlineBudgetMs: BUDGET });
     expect(await f.leaseUntil()).toBe(renewed);
   } finally {
     await f.close();
@@ -269,7 +265,7 @@ async function serveUntilExpiry(
     f.clock.at += 5_000;
     await heartbeatInstance(b, other.id, f.clock.at);
     if (step) await step(f.clock.at);
-    else if (i % 6 === 0) await takeOverGoneRuns(b, other.id, f.clock.at);
+    else if (i % 6 === 0) await recoverOnStartup(b, f.clock.at);
     if ((await closeExpiredRunnerLeases(b, f.clock.at)).includes(f.run.id)) return f.clock.at;
   }
   throw new Error("The lease never expired.");
@@ -289,8 +285,7 @@ test("with a second instance alive throughout, a restart gives no credit and the
       }
       if (at === before + 4 * MINUTE) {
         await f.crash();
-        await recoverOnStartup(f.db, at, BUDGET, f.instance.id);
-        expect(await runOwner(f.db, f.run.id)).toBe(f.instance.id);
+        await recoverOnStartup(f.db, at, { offlineBudgetMs: BUDGET });
         expect(await f.leaseUntil()).toBe(before);
       }
     });
@@ -302,15 +297,13 @@ test("with a second instance alive throughout, a restart gives no credit and the
   }
 }, 30_000);
 
-test("an instance alive throughout takes over a crashed instance's run without credit", async () => {
+test("an instance alive throughout gives a crashed instance's run no credit", async () => {
   const f = await fixture();
   const b = f.second();
   try {
     await f.admit();
     const before = await f.leaseUntil();
-    const acme = f.instance.id;
     const expiredAt = await serveUntilExpiry(f, b, null);
-    expect(await runOwner(b, f.run.id)).not.toBe(acme);
     expect(await f.leaseUntil()).toBe(before);
     expect(expiredAt).toBe(before + RUNNER_LEASE_GRACE_MS);
   } finally {
@@ -333,15 +326,14 @@ test("a second instance started during the outage credits only the time before i
     });
     f.clock.at += 5 * MINUTE;
     await heartbeatInstance(b, other.id, f.clock.at);
-    await takeOverGoneRuns(b, other.id, f.clock.at);
-    expect(await runOwner(b, f.run.id)).toBe(other.id);
+    await recoverOnStartup(b, f.clock.at);
     expect(await f.leaseUntil()).toBe(before + 10 * MINUTE);
   } finally {
     await f.close();
   }
 }, 30_000);
 
-test("an instance that outlived the owner and then stopped credits only the time after it stopped", async () => {
+test("an instance that outlived another and then stopped credits only the time after it stopped", async () => {
   const f = await fixture();
   const b = f.second();
   try {
@@ -358,15 +350,14 @@ test("an instance that outlived the owner and then stopped credits only the time
     const stoppedAt = f.clock.at;
     f.clock.at += 20 * MINUTE;
     await f.crash();
-    await recoverOnStartup(f.db, f.clock.at, BUDGET, f.instance.id);
-    expect(await runOwner(f.db, f.run.id)).toBe(f.instance.id);
+    await recoverOnStartup(f.db, f.clock.at, { offlineBudgetMs: BUDGET });
     expect(await f.leaseUntil()).toBe(before + f.clock.at - stoppedAt);
   } finally {
     await f.close();
   }
 }, 30_000);
 
-test("an instance that came and went during the outage without taking over leaves the rest credited", async () => {
+test("an instance that came and went during the outage leaves the rest credited", async () => {
   const f = await fixture();
   const b = f.second();
   try {
@@ -383,7 +374,7 @@ test("an instance that came and went during the outage without taking over leave
     await stopInstance(b, other.id, f.clock.at);
     f.clock.at += 14 * MINUTE;
     await f.crash();
-    await recoverOnStartup(f.db, f.clock.at, BUDGET, f.instance.id);
+    await recoverOnStartup(f.db, f.clock.at, { offlineBudgetMs: BUDGET });
     expect(await f.leaseUntil()).toBe(before + 19 * MINUTE);
   } finally {
     await f.close();
@@ -396,7 +387,7 @@ test("Paws down longer than the budget: the run resumes as today", async () => {
     await f.admit();
     const before = await f.leaseUntil();
     await f.down(40 * MINUTE);
-    expect(await recoverOnStartup(f.db, f.clock.at, BUDGET, f.instance.id)).toEqual([
+    expect(await recoverOnStartup(f.db, f.clock.at, { offlineBudgetMs: BUDGET })).toEqual([
       { type: "resume", freshSession: true, checkpoint: null },
     ]);
     expect(await f.leaseUntil()).toBe(before + BUDGET);
@@ -417,7 +408,7 @@ test("the shift stops at the command's expiresAt", async () => {
   try {
     const { command } = await f.admit(10 * MINUTE);
     await f.down(20 * MINUTE);
-    expect(await recoverOnStartup(f.db, f.clock.at, BUDGET, f.instance.id)).toEqual([
+    expect(await recoverOnStartup(f.db, f.clock.at, { offlineBudgetMs: BUDGET })).toEqual([
       { type: "resume", freshSession: true, checkpoint: null },
     ]);
     expect(await f.leaseUntil()).toBe(command.expiresAt);
@@ -433,7 +424,7 @@ test("work with a result or an acknowledged cancel is not extended", async () =>
     await submit();
     const before = await withResult.leaseUntil();
     await withResult.down(20 * MINUTE);
-    await recoverOnStartup(withResult.db, withResult.clock.at, BUDGET, withResult.instance.id);
+    await recoverOnStartup(withResult.db, withResult.clock.at, { offlineBudgetMs: BUDGET });
     expect(await withResult.leaseUntil()).toBe(before);
   } finally {
     await withResult.close();
@@ -456,7 +447,7 @@ test("work with a result or an acknowledged cancel is not extended", async () =>
     const before = await cancelled.leaseUntil();
     await cancelled.down(20 * MINUTE);
     expect(
-      await recoverOnStartup(cancelled.db, cancelled.clock.at, BUDGET, cancelled.instance.id),
+      await recoverOnStartup(cancelled.db, cancelled.clock.at, { offlineBudgetMs: BUDGET }),
     ).toEqual([{ type: "resume", freshSession: true, checkpoint: null }]);
     expect(await cancelled.leaseUntil()).toBe(before);
   } finally {
@@ -475,7 +466,7 @@ test("a runner silent past the grace while Paws is up is still fenced", async ()
     }
     await f.down(1_000);
     expect(await f.leaseUntil()).toBe(before);
-    expect(await recoverOnStartup(f.db, f.clock.at, BUDGET, f.instance.id)).toEqual([
+    expect(await recoverOnStartup(f.db, f.clock.at, { offlineBudgetMs: BUDGET })).toEqual([
       { type: "resume", freshSession: true, checkpoint: null },
     ]);
     expect(await f.leaseUntil()).toBe(before);
@@ -514,7 +505,7 @@ test("a lease renewed within the alive skew still receives downtime credit", asy
     await heartbeatInstance(f.db, f.instance.id, aliveAt);
     f.clock.at += 20 * MINUTE;
     await f.crash();
-    expect(await recoverOnStartup(f.db, f.clock.at, BUDGET, f.instance.id)).toEqual([
+    expect(await recoverOnStartup(f.db, f.clock.at, { offlineBudgetMs: BUDGET })).toEqual([
       { type: "resume", freshSession: true, checkpoint: null, reattach: true },
     ]);
     expect(await f.leaseUntil()).toBe(before + f.clock.at - aliveAt);
@@ -531,7 +522,7 @@ test("a lease renewed past the alive skew receives no downtime credit", async ()
     await heartbeatInstance(f.db, f.instance.id, before - PAWS_ALIVE_LEASE_SKEW_MS - 1);
     f.clock.at += 20 * MINUTE;
     await f.crash();
-    expect(await recoverOnStartup(f.db, f.clock.at, BUDGET, f.instance.id)).toEqual([
+    expect(await recoverOnStartup(f.db, f.clock.at, { offlineBudgetMs: BUDGET })).toEqual([
       { type: "resume", freshSession: true, checkpoint: null },
     ]);
     expect(await f.leaseUntil()).toBe(before);
@@ -548,7 +539,7 @@ test("leases renewed after an obsolete alive mark receive no downtime credit", a
     const before = await f.leaseUntil();
     f.clock.at += 20 * MINUTE;
     await f.crash();
-    expect(await recoverOnStartup(f.db, f.clock.at, BUDGET, f.instance.id)).toEqual([
+    expect(await recoverOnStartup(f.db, f.clock.at, { offlineBudgetMs: BUDGET })).toEqual([
       { type: "resume", freshSession: true, checkpoint: null },
     ]);
     expect(await f.leaseUntil()).toBe(before);
@@ -569,7 +560,7 @@ test("revoked runners receive no downtime credit", async () => {
     );
     const before = await f.leaseUntil();
     await f.down(20 * MINUTE);
-    expect(await recoverOnStartup(f.db, f.clock.at, BUDGET, f.instance.id)).toEqual([
+    expect(await recoverOnStartup(f.db, f.clock.at, { offlineBudgetMs: BUDGET })).toEqual([
       { type: "resume", freshSession: true, checkpoint: null },
     ]);
     expect(await f.leaseUntil()).toBe(before);

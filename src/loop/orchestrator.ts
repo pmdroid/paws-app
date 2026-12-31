@@ -156,7 +156,6 @@ import {
   parkCloseoutSteps,
   handOverCloseoutSteps,
   setCurrentRunSteps,
-  claimRunSteps,
   workItemStatesSteps,
 } from "../db";
 import { dashboardIssuePath, dashboardUrl } from "../dashboard-links";
@@ -537,7 +536,6 @@ import {
   blockConversationSteps,
   saveWorkItemRepositoryQuestionSteps,
   getPullRequestDraft,
-  drainInstanceCommands,
   listRunsSteps,
   itemFiledIssuesSteps,
   type Job,
@@ -953,7 +951,6 @@ export type { RepositoryBinding } from "../core";
 
 export type OrchestratorOptions = {
   store: Db;
-  instanceId?: string;
   jobs: JobLoop;
   outbox: OutboxDispatcher;
   executes?: boolean;
@@ -8885,31 +8882,6 @@ export class Orchestrator {
     return { armed: restarted.armed };
   }
 
-  async deliverInstanceCommands(): Promise<number> {
-    const self = this.options.instanceId;
-    if (self === undefined) return 0;
-    return await drainInstanceCommands(
-      this.store,
-      self,
-      ({ command, stoppedAtVersion }) => {
-        const live = [...this.live.values()].filter((entry) => entry.itemId === command.itemId);
-        const stopped = live.filter((entry) => entry.version < stoppedAtVersion);
-        if (stopped.length === 0) return;
-        if (stopped.length < live.length) {
-          for (const entry of stopped) entry.controller.abort();
-          return;
-        }
-        void this.interruptItem(command.itemId).catch((error) => {
-          journalCaught(error, "orchestrator.deliverInstanceCommands", command.itemId);
-        });
-      },
-      this.now(),
-    ).catch((error: unknown) => {
-      journalCaught(error, "orchestrator.deliverInstanceCommands.drain", null);
-      return 0;
-    });
-  }
-
   async interruptItem(itemId: string): Promise<void> {
     await this.joinChangedItems([itemId]);
   }
@@ -9606,7 +9578,6 @@ export class Orchestrator {
       const existing = await this.store.run((q) => getRunSteps(q, item.currentRunId!));
       if (existing && (existing.status === "active" || existing.status === "ended")) {
         await this.store.run((q) => markRunSteps(q, existing.id, "active", this.now()));
-        await this.claimRun(existing.id);
         return existing;
       }
       /* Why: A runner-setup hold stopped this run before any work. The resume continues it, so
@@ -9617,7 +9588,6 @@ export class Orchestrator {
         (await this.store.run((q) => takeRunnerSetupResumeSteps(q, item.id, existing.id)))
       ) {
         await this.store.run((q) => markRunSteps(q, existing.id, "active", this.now()));
-        await this.claimRun(existing.id);
         return existing;
       }
     }
@@ -9689,7 +9659,6 @@ export class Orchestrator {
       ...selection,
       ...(pluginInputs ? { pluginInputs } : {}),
     };
-    const ownerInstance = this.options.instanceId ?? null;
     const cooled = fresh ? usageLimitSwitchIn(payload) : null;
     const previousRunId = item.currentRunId;
     const sessionId = this.questionSession(item);
@@ -9703,7 +9672,6 @@ export class Orchestrator {
         kind: "implement",
         agent: selection.profiles.implementer.agent,
         freshSession: true,
-        ownerInstance,
       });
       yield* saveRunProfileSteps(q, run.id, snapshot, now);
       yield* setCurrentRunSteps(q, item.id, run.id, now);
@@ -12953,11 +12921,6 @@ export class Orchestrator {
 
   private now(): number {
     return (this.options.clock ?? systemClock).now();
-  }
-
-  private async claimRun(runId: string): Promise<void> {
-    const instanceId = this.options.instanceId;
-    if (instanceId !== undefined) await this.store.run((q) => claimRunSteps(q, runId, instanceId));
   }
 
   private async waitForCiDelivery(itemId: string, head: string, ms: number, signal?: AbortSignal) {

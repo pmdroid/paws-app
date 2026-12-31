@@ -157,13 +157,9 @@ import {
   PgliteInUseError,
   type PawsStore,
   prepareShutdown,
-  COMMAND_DELIVERY_MS,
-  bindInstance,
   INSTANCE_HEARTBEAT_MS,
   roleComponents,
   roleRunsJobs,
-  RUN_TAKEOVER_JOB,
-  RUN_TAKEOVER_MS,
   refreshRepositoryCatalog,
   startLoops,
   type JobLoop,
@@ -194,7 +190,6 @@ import {
   runPendingJobNowSteps,
   runRunnerAvailability,
   stopInstanceSteps,
-  takeOverGoneRuns,
   enqueueRunnerSetupChecks,
   failedWorkspaceKeysSteps,
   lastScheduledCostExportSteps,
@@ -933,7 +928,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       pid: process.pid,
     }),
   );
-  bindInstance(store, instance.id);
   const savedSettings = await useSettingsStore(
     paths.home,
     settingSectionsStore(store, SETTINGS_SECTIONS),
@@ -1110,7 +1104,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   );
   useGitReader(repositoryReader);
   if (components.worker) {
-    await recoverOnStartup(store, Date.now(), undefined, instance.id, { role: runtime.role });
+    await recoverOnStartup(store, Date.now(), { role: runtime.role, instanceId: instance.id });
   }
   const abort = new AbortController();
   let orchestrator: Orchestrator | null = null;
@@ -2787,15 +2781,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         },
         60 * 60_000,
       );
-      created.jobs.register(RUN_TAKEOVER_JOB, async () => {
-        await takeOverGoneRuns(store, instance.id, Date.now(), { role: runtime.role });
-      });
-      await enqueueJobOnce(store, {
-        queue: RUN_TAKEOVER_JOB,
-        jobKey: RUN_TAKEOVER_JOB,
-        recurringEveryMs: RUN_TAKEOVER_MS,
-        now: Date.now(),
-      });
       created.jobs.register(VM_PROVIDER_CHECK_JOB, (_job, context) =>
         vmProviderChecks.runVmProviderChecks(context.signal),
       );
@@ -2848,7 +2833,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           granted: options?.pluginGrant,
         },
         store,
-        instanceId: instance.id,
         jobs: created.jobs,
         outbox: created.outbox,
         executes: components.worker,
@@ -3333,8 +3317,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           const inputs = await orchestrator!.turnInputs(turn, to.runId, signal);
           return stageTurn((await runnerReady)?.inputs, inputs, to);
         },
-        takeOver: (only) =>
-          takeOverGoneRuns(store, instance.id, Date.now(), { role: runtime.role, only }),
       });
       const hostOf = (repository: string) => orchestrator?.hostOf(repository) ?? null;
       const kinds = {
@@ -3381,7 +3363,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
 
   const hostMetrics = { recordDuration, setGauge };
   const lagWatchdog = createLagWatchdog({
-    recover: (lag, startedAt) => recoverRunnerWorkStall(store, startedAt, lag, instance.id),
+    recover: (lag, startedAt) => recoverRunnerWorkStall(store, startedAt, lag),
     metrics: hostMetrics,
   });
   const processMetrics = createProcessMetrics({ metrics: hostMetrics, signal: abort.signal });
@@ -3426,16 +3408,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       });
   }, METRICS_FLUSH_EVERY_MS);
   metricsTimer.unref();
-  const commandTimer = setInterval(() => {
-    if (!components.worker) return;
-    orchestrator
-      ?.deliverInstanceCommands()
-      .catch((error: unknown) =>
-        journalCaught(error, "index.startPaws.deliverInstanceCommands", null),
-      );
-  }, COMMAND_DELIVERY_MS);
-  commandTimer.unref?.();
-
   let stopping: Promise<void> | undefined;
   return {
     env,
@@ -3472,7 +3444,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           startedOrchestrator,
           [{ name: "job and outbox loops", stop: () => loops.stop() }],
         ],
-        [instanceTimer, commandTimer, metricsTimer],
+        [instanceTimer, metricsTimer],
       );
       return stopping;
     },

@@ -178,7 +178,7 @@ export function claimWhere(
   const itemId = `COALESCE(${jsonTextSql("candidate.payload", "itemId")}, '')`;
   const heldItemId = `COALESCE(${jsonTextSql("held.payload", "itemId")},'')`;
   const needsReservation = `((candidate.queue = ${sqlLiteral(JOB_KIND.start)}
-  AND (COALESCE(${jsonTextSql("candidate.payload", "capacityWait")}, ${jsonTextSql("candidate.payload", "follows")}) IS NULL OR EXISTS
+  AND ((candidate.status <> 'running' AND COALESCE(${jsonTextSql("candidate.payload", "capacityWait")}, ${jsonTextSql("candidate.payload", "follows")}) IS NULL) OR EXISTS
     (SELECT 1 FROM work_item mine WHERE mine.id=${itemId} AND mine.state='queued'))) OR
   (candidate.queue = ${sqlLiteral(JOB_KIND.resume)} AND EXISTS
     (SELECT 1 FROM work_item mine WHERE mine.id=${itemId} AND mine.state='queued')))`;
@@ -477,6 +477,9 @@ function claimJobQuery(q: Q, options: ClaimOptions) {
       lockedBy: workerId,
       lockedUntil: now + leaseMs,
       attempts: drizzleSql`${job.attempts} + 1`,
+      // Why: A job whose control plane died goes on where that one left the item, like a job that failed.
+      itemVersion: drizzleSql`CASE WHEN ${job.status} = 'running'
+        THEN ${itemVersionOf(drizzleSql`${job.payload}`)} ELSE ${job.itemVersion} END`,
     })
     .where(
       and(
@@ -913,24 +916,24 @@ export function* noteJobErrorSteps(q: Q, id: number, error: unknown) {
   );
 }
 
-export function* cancelLostStartSteps(q: Q, itemId: string, owner: string, now: number) {
+/* Why: A resume takes the place of what a control plane that is gone had claimed. */
+export function* cancelLostTurnJobsSteps(q: Q, itemId: string, now: number) {
   const { job } = q.t;
   yield* q.exec(
     q.orm
       .update(job)
       .set({
         status: "cancelled",
-        lastError: "owner_gone",
+        lastError: "control_plane_gone",
         lockedBy: null,
         lockedUntil: null,
         finishedAt: now,
       })
       .where(
         and(
-          eq(job.queue, JOB_KIND.start),
+          inArray(job.queue, [JOB_KIND.start, JOB_KIND.resume]),
           eq(job.status, "running"),
           eq(jobItemId(q), itemId),
-          drizzleSql`split_part(${job.lockedBy}, ':', 1) = ${owner}`,
         ),
       ),
   );

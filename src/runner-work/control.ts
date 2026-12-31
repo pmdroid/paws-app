@@ -1330,11 +1330,6 @@ export function createRunnerWork(options: {
 }
 export type RunnerWork = ReturnType<typeof createRunnerWork>;
 
-export function recoverRunnerWorkStall(
-  store: Db,
-  startedAt: number,
-  lagMs: number,
-  ownerInstance: string,
-): Promise<void> {
-  return store.transaction((q) => extendStalledRunnerWorkSteps(q, startedAt, lagMs, ownerInstance));
+export function recoverRunnerWorkStall(store: Db, startedAt: number, lagMs: number): Promise<void> {
+  return store.transaction((q) => extendStalledRunnerWorkSteps(q, startedAt, lagMs));
 }

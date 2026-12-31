@@ -365,9 +365,7 @@ export class World {
   async start(): Promise<void> {
     this.trace.push(`start@${this.now - T0}`);
     const wake = { armed: false };
-    await this.db.transaction((q) =>
-      recoverOnStartupSteps(q, this.now, undefined, undefined, wake),
-    );
+    await this.db.transaction((q) => recoverOnStartupSteps(q, this.now, undefined, wake));
   }
 
   async sweep(): Promise<void> {

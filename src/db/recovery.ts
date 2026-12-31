@@ -4,11 +4,10 @@ import { journalCaught, journalReason } from "../journal";
 import { journal } from "./journal";
 import {
   heartbeatInstanceSteps,
-  ownerGoneSteps,
+  otherPlaneWorksSteps,
   roleRunsJobs,
   type InstanceRole,
 } from "./instances";
-import { finishOrphanedCommandDeliveriesSteps } from "./command-delivery";
 import {
   and,
   desc,
@@ -36,7 +35,7 @@ import {
 } from "../core";
 import { stopRunningCloseoutSteps } from "./closeout-progress";
 import { applyDecisionSteps } from "./decisions";
-import { cancelLostStartSteps, claimWhere, emitJobReady, enqueueJobOnceSteps } from "./jobs";
+import { cancelLostTurnJobsSteps, claimWhere, emitJobReady, enqueueJobOnceSteps } from "./jobs";
 import { itemStateSinceSql } from "./item-state-since";
 import { itemHasOpenQuestionSteps } from "./question-handoffs";
 import { queueMergeSteps } from "./queue-merge";
@@ -64,13 +63,7 @@ import { mergeCallInFlightSteps } from "./delivery-executions";
 import { publicationHoldsRunSteps } from "./runner-backend-reads";
 import { PUBLISH_BUNDLE_JOB } from "./run-bundles";
 import { ensureRestartQuestionSteps } from "./restart-hold";
-import {
-  claimRunFromSteps,
-  getRunSteps,
-  markRunSteps,
-  releaseRunCapacitySteps,
-  runOwnerSteps,
-} from "./runs";
+import { getRunSteps, markRunSteps, releaseRunCapacitySteps } from "./runs";
 import { pendingRestartHandoffSteps, restartSteps } from "./restart";
 import { dropSchedulerAdmissionSteps, lockSchedulerAdmissionSteps } from "./scheduling";
 import { jsonField } from "./json-text";
@@ -86,182 +79,106 @@ const STARTUP_STATES = [
   "merge_queue",
 ] as const satisfies readonly WorkItemState[];
 
-const STARTUP_RESUME_SPACING_MS = 5_000;
+const ITEM_JOBS = [JOB_KIND.start, JOB_KIND.resume, JOB_KIND.reverify, JOB_KIND.merge];
 
-export const RUN_TAKEOVER_JOB = "run.takeover";
-export const RUN_TAKEOVER_MS = 30_000;
+const STARTUP_RESUME_SPACING_MS = 5_000;
 
 export type RecoveryOptions = {
   role?: InstanceRole;
+  instanceId?: string;
   offlineBudgetMs?: number;
   beforeClaim?: () => Promise<void>;
-  only?: string;
 };
 
 export function* recoverOnStartupSteps(
   q: Q,
   now: number,
   offlineBudgetMs: number | undefined,
-  instanceId: string | undefined,
   wake: { armed: boolean },
-) {
-  yield* shiftRunnerLeasesForDowntimeSteps(q, now, offlineBudgetMs, instanceId);
-  return yield* recoverItemsSteps(q, now, instanceId, true, wake);
+): Steps<StartupDecision[]> {
+  yield* shiftRunnerLeasesForDowntimeSteps(q, now, offlineBudgetMs);
+  const pass = recoveryPass(now);
+  const decisions: StartupDecision[] = [];
+  const taken: WorkItemRecord[] = [];
+  for (const item of yield* recoveryCandidatesSteps(q, false)) {
+    taken.push(item);
+    const decision = yield* decideRecoverySteps(q, item, pass, wake);
+    if (decision) decisions.push(decision);
+  }
+  yield* finishRecoverySteps(q, taken, now);
+  return decisions;
 }
 
+/* Invariant: While another control plane works, only work that no job has. The job of one that died comes back through
+ * its own lease.
+ */
 export async function recoverOnStartup(
   store: Db,
   now = Date.now(),
-  offlineBudgetMs?: number,
-  instanceId?: string,
-  options: Omit<RecoveryOptions, "offlineBudgetMs"> = {},
-): Promise<StartupDecision[]> {
-  return recoverItems(store, now, instanceId, true, { ...options, offlineBudgetMs });
-}
-
-export async function takeOverGoneRuns(
-  store: Db,
-  instanceId: string,
-  now = Date.now(),
-  options: Omit<RecoveryOptions, "offlineBudgetMs"> = {},
-): Promise<StartupDecision[]> {
-  return recoverItems(store, now, instanceId, false, options);
-}
-
-async function recoverItems(
-  store: Db,
-  now: number,
-  instanceId: string | undefined,
-  unowned: boolean,
-  options: RecoveryOptions,
+  options: RecoveryOptions = {},
 ): Promise<StartupDecision[]> {
   if (!roleRunsJobs(options.role ?? "all")) return [];
   const wake = { armed: false };
   await store.transaction((q) =>
-    shiftRunnerLeasesForDowntimeSteps(q, now, options.offlineBudgetMs, instanceId),
+    shiftRunnerLeasesForDowntimeSteps(q, now, options.offlineBudgetMs),
   );
-  const { only } = options;
-  const candidates = (
-    await store.transaction((q) => recoveryCandidatesSteps(q, now, instanceId, unowned))
-  ).filter((candidate) => only === undefined || candidate.item.currentRunId === only);
+  const { instanceId } = options;
+  const others =
+    instanceId !== undefined && (await store.run((q) => otherPlaneWorksSteps(q, instanceId, now)));
+  const candidates = await store.transaction((q) => recoveryCandidatesSteps(q, others));
   await options.beforeClaim?.();
   const pass = recoveryPass(now);
   const decisions: StartupDecision[] = [];
-  const taken: RecoveryCandidate[] = [];
+  const taken: WorkItemRecord[] = [];
   for (const candidate of candidates) {
-    let recovered;
     try {
-      recovered = await store.transaction(function* (q) {
-        return yield* recoverCandidateSteps(q, candidate, instanceId, unowned, pass, wake);
+      const recovered = await store.transaction(function* (q) {
+        const item = yield* getWorkItemSteps(q, candidate.id, true);
+        if (item?.version !== candidate.version) return null;
+        if (others && (yield* jobDrivesSteps(q, item))) return null;
+        return { decision: yield* decideRecoverySteps(q, item, pass, wake) };
       });
+      if (recovered === null) continue;
+      taken.push(candidate);
+      if (recovered.decision) decisions.push(recovered.decision);
     } catch (error) {
       if (isTransientDatabaseError(error)) throw error;
-      const { item } = candidate;
-      journalCaught(error, "recovery.recoverItems", item.id);
-      try {
-        await store.transaction((q) =>
-          recordSessionActivitySteps(q, {
-            sessionId: item.sessionId,
-            itemId: item.id,
-            kind: "error",
-            body: `Paws could not recover ${item.key}. ${journalReason(error)}`,
-            sourceKey: `recovery-error:${item.id}:${item.version}`,
-            now,
-          }),
-        );
-      } catch (noteError) {
-        journalCaught(noteError, "recovery.recordError", item.id);
-      }
-      continue;
+      await noteRecoveryError(store, candidate, error, now);
     }
-    if (recovered === null) continue;
-    taken.push(candidate);
-    if (recovered.decision) decisions.push(recovered.decision);
   }
   await store.transaction((q) => finishRecoverySteps(q, taken, now));
   if (wake.armed) emitJobReady(store);
   return decisions;
 }
 
-type RecoveryCandidate = { item: WorkItemRecord; owner: string | null };
+async function noteRecoveryError(store: Db, item: WorkItemRecord, error: unknown, now: number) {
+  journalCaught(error, "recovery.recoverOnStartup", item.id);
+  try {
+    await store.transaction((q) =>
+      recordSessionActivitySteps(q, {
+        sessionId: item.sessionId,
+        itemId: item.id,
+        kind: "error",
+        body: `Paws could not recover ${item.key}. ${journalReason(error)}`,
+        sourceKey: `recovery-error:${item.id}:${item.version}`,
+        now,
+      }),
+    );
+  } catch (noteError) {
+    journalCaught(noteError, "recovery.recordError", item.id);
+  }
+}
 
 function recoveryPass(now: number) {
   let resumes = 0;
   return { now, nextResumeAt: () => now + STARTUP_RESUME_SPACING_MS * resumes++ };
 }
 
-function* recoveryCandidatesSteps(
-  q: Q,
-  now: number,
-  instanceId: string | undefined,
-  unowned: boolean,
-): Steps<RecoveryCandidate[]> {
-  const gone = instanceId === undefined ? null : yield* ownerGoneSteps(q, instanceId, now);
-  if (instanceId !== undefined) yield* finishOrphanedCommandDeliveriesSteps(q, now);
-  const candidates: RecoveryCandidate[] = [];
-  for (const item of yield* listWorkItemsByStatesSteps(q, STARTUP_STATES)) {
-    const owner = item.currentRunId === null ? null : yield* runOwnerSteps(q, item.currentRunId);
-    if (gone === null || (owner === null ? unowned : gone(owner))) candidates.push({ item, owner });
-  }
+function* recoveryCandidatesSteps(q: Q, others: boolean): Steps<WorkItemRecord[]> {
+  const candidates: WorkItemRecord[] = [];
+  for (const item of yield* listWorkItemsByStatesSteps(q, STARTUP_STATES))
+    if (!others || !(yield* jobDrivesSteps(q, item))) candidates.push(item);
   return candidates;
-}
-
-function* claimCandidateSteps(
-  q: Q,
-  candidate: RecoveryCandidate,
-  instanceId: string,
-  unowned: boolean,
-  now: number,
-): Steps<WorkItemRecord | null> {
-  const item = yield* getWorkItemSteps(q, candidate.item.id, true);
-  if (!item || item.currentRunId !== candidate.item.currentRunId) return null;
-  if (!(STARTUP_STATES as readonly WorkItemState[]).includes(item.state)) return null;
-  if (item.currentRunId === null) return item.version === candidate.item.version ? item : null;
-  const owner = yield* runOwnerSteps(q, item.currentRunId);
-  if (owner !== candidate.owner) return null;
-  if (owner === null ? !unowned : !(yield* ownerGoneSteps(q, instanceId, now))(owner)) return null;
-  if (!(yield* claimRunFromSteps(q, item.currentRunId, owner, instanceId))) return null;
-  if (owner !== null)
-    journal(`run ${item.currentRunId} taken over item=${item.id} from=${owner} by=${instanceId}`);
-  return item;
-}
-
-function* recoverCandidateSteps(
-  q: Q,
-  candidate: RecoveryCandidate,
-  instanceId: string | undefined,
-  unowned: boolean,
-  pass: ReturnType<typeof recoveryPass>,
-  wake: { armed: boolean },
-): Steps<{ decision: StartupDecision | null } | null> {
-  const item =
-    instanceId === undefined
-      ? candidate.item
-      : yield* claimCandidateSteps(q, candidate, instanceId, unowned, pass.now);
-  if (item === null) return null;
-  if (instanceId !== undefined && candidate.owner !== null)
-    yield* cancelLostStartSteps(q, item.id, candidate.owner, pass.now);
-  return { decision: yield* decideRecoverySteps(q, item, pass, wake) };
-}
-
-function* recoverItemsSteps(
-  q: Q,
-  now: number,
-  instanceId: string | undefined,
-  unowned: boolean,
-  wake: { armed: boolean },
-): Steps<StartupDecision[]> {
-  const pass = recoveryPass(now);
-  const decisions: StartupDecision[] = [];
-  const taken: RecoveryCandidate[] = [];
-  for (const candidate of yield* recoveryCandidatesSteps(q, now, instanceId, unowned)) {
-    const recovered = yield* recoverCandidateSteps(q, candidate, instanceId, unowned, pass, wake);
-    if (recovered === null) continue;
-    taken.push(candidate);
-    if (recovered.decision) decisions.push(recovered.decision);
-  }
-  yield* finishRecoverySteps(q, taken, now);
-  return decisions;
 }
 
 function* waitingForRetrySteps(q: Q, item: WorkItemRecord, now: number) {
@@ -310,6 +227,7 @@ function* decideRecoverySteps(
         (yield* hasOpenReverifySteps(q, item.id));
   if (followed && decision.type === "resume" && !decision.reattach)
     yield* markResumedSteps(q, item.id, now);
+  if (!followed && decision.type === "resume") yield* cancelLostTurnJobsSteps(q, item.id, now);
   if (
     !followed &&
     (yield* applyDecisionSteps(q, item, decision, now, {
@@ -320,11 +238,12 @@ function* decideRecoverySteps(
   return decision;
 }
 
-function* finishRecoverySteps(q: Q, taken: readonly RecoveryCandidate[], now: number): Steps<void> {
-  const takenIds = new Set(taken.map(({ item }) => item.id));
+function* finishRecoverySteps(q: Q, taken: readonly WorkItemRecord[], now: number): Steps<void> {
+  const takenIds = new Set(taken.map(({ id }) => id));
   for (const item of yield* listWorkItemsByStatesSteps(q, ["awaiting_input"])) {
-    if (takenIds.has(item.id) && item.currentRunId !== null)
-      yield* releaseRunCapacitySteps(q, item.currentRunId, now);
+    if (!takenIds.has(item.id) || item.currentRunId === null) continue;
+    if (yield* lockOpenTurnSteps(q, item.currentRunId)) continue;
+    yield* releaseRunCapacitySteps(q, item.currentRunId, now);
   }
 }
 
@@ -437,28 +356,34 @@ function* hasPendingResumeSteps(q: Q, item: WorkItemRecord, reason: string) {
   );
 }
 
-function* ownsSteps(q: Q, item: WorkItemRecord, instanceId: string | undefined) {
-  if (instanceId === undefined || item.currentRunId === null) return true;
-  const owner = yield* runOwnerSteps(q, item.currentRunId);
-  return owner === null || owner === instanceId;
+/* Invariant: What a job has goes on with that job, on whichever control plane claims it next. */
+function* jobDrivesSteps(q: Q, item: WorkItemRecord) {
+  const { job } = q.t;
+  return yield* jobExistsSteps(
+    q,
+    inArray(job.status, ["pending", "running"]),
+    inArray(job.queue, ITEM_JOBS),
+    payloadIs(q, "itemId", item.id),
+  );
 }
 
 export function* prepareShutdownSteps(q: Q, now: number, instanceId: string | undefined) {
   if (instanceId !== undefined) yield* heartbeatInstanceSteps(q, instanceId, now);
+  const others = instanceId !== undefined && (yield* otherPlaneWorksSteps(q, instanceId, now));
   for (const item of yield* listWorkItemsByStatesSteps(q, ["running", "verifying"])) {
-    if (!(yield* ownsSteps(q, item, instanceId))) continue;
+    if (others && (yield* jobDrivesSteps(q, item))) continue;
     if (yield* waitingForRetrySteps(q, item, now)) continue;
     if ((yield* hasParkedWorkSteps(q, item)) || (yield* runnerHoldsWorkSteps(q, item, now)))
       continue;
     if (item.currentRunId !== null) {
       yield* markRunSteps(q, item.currentRunId, "lost", now);
-      if (instanceId === undefined || (yield* runOwnerSteps(q, item.currentRunId)) === instanceId)
-        yield* forgetRecoveryAttemptSteps(q, item.id);
+      yield* forgetRecoveryAttemptSteps(q, item.id);
     }
     if (!keepsVerification(item)) yield* applyWorkItemEventSteps(q, item.id, "lease_expired");
   }
   for (const item of yield* listWorkItemsByStatesSteps(q, ["merge_queue"])) {
-    if (!(yield* ownsSteps(q, item, instanceId))) continue;
+    if (others && (yield* jobDrivesSteps(q, item))) continue;
+    if (yield* mergeCallInFlightSteps(q, item.id)) continue;
     if (yield* waitingForRetrySteps(q, item, now)) continue;
     if (!(yield* runActiveSteps(q, item))) continue;
     yield* markRunSteps(q, item.currentRunId!, "lost", now);
@@ -474,7 +399,6 @@ export async function prepareShutdown(
 ): Promise<void> {
   if (commitWip !== undefined) {
     for (const item of await store.run(listInFlightItemsSteps)) {
-      if (!(await store.run((q) => ownsSteps(q, item, instanceId)))) continue;
       try {
         await commitWip(item);
       } catch (caughtError1) {

@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { FakeClock, JOB_KIND, type Checkpoint, type StartupDecision } from "../src/core";
+import { FakeClock, JOB_KIND, type Checkpoint } from "../src/core";
 import {
   beginImplementRun,
-  claimRun,
-  enqueueJobOnce,
+  enqueueJob,
+  getJob,
   getRun,
   getWorkItem,
   heartbeatInstance,
@@ -13,29 +13,24 @@ import {
   prepareShutdown,
   recoverOnStartup,
   registerInstance,
-  RUN_TAKEOVER_JOB,
-  RUN_TAKEOVER_MS,
-  runOwner,
-  takeOverGoneRuns,
   type Db,
 } from "../src/db";
+import { holdItemJob, jobHolder, leaseJobTo } from "./held-job";
 import { tempHome } from "./helpers";
 import { seed } from "./pglite-fixtures";
 import { pgliteServer, tempStore } from "./pglite";
+import { waitFor } from "./wait-for";
 
 const ROOT = new URL("..", import.meta.url).pathname;
 const checkpoint: Checkpoint = { phase: "running", wipCommit: "wip", turn: 1, baseSha: "base" };
 
-async function sharedStore(): Promise<{ open: () => Db; close(): Promise<void> }> {
-  const { db, close } = await tempStore();
-  return { open: () => db, close };
-}
+const instance = async (db: Db, host: string) =>
+  (await registerInstance(db, { role: "all", host, version: null, now: 0 })).id;
 
-async function runningItem(db: Db, id: string, owner: string, now: number): Promise<string> {
-  await insertQueuedItem(db, { id, sessionKey: `${id}-session`, now });
-  const { run } = await beginImplementRun(db, id, now, checkpoint);
-  await claimRun(db, run.id, owner);
-  return run.id;
+async function workingItem(db: Db, id: string, held?: Parameters<typeof holdItemJob>[2]) {
+  await insertQueuedItem(db, { id, sessionKey: `${id}-session`, now: held?.now ?? 0 });
+  const { run } = await beginImplementRun(db, id, held?.now ?? 0, checkpoint);
+  return { runId: run.id, job: held && (await holdItemJob(db, id, held)) };
 }
 
 async function resumeJobs(db: Db, itemId: string) {
@@ -45,195 +40,88 @@ async function resumeJobs(db: Db, itemId: string) {
   );
 }
 
-describe("run ownership", () => {
-  test("a starting instance leaves a live instance's run alone and recovers an unowned one", async () => {
-    const shared = await sharedStore();
-    const a = shared.open();
-    const b = shared.open();
+describe("the lease of the item's job", () => {
+  test("a starting control plane leaves an item alone whose job another one holds and recovers one without a job", async () => {
+    const { db, close } = await tempStore();
     try {
-      const acme = await registerInstance(a, {
-        role: "all",
-        host: "acme-a",
-        version: null,
-        now: 0,
-      });
-      const ownedRun = await runningItem(a, "acme-1", acme.id, 0);
-      await insertQueuedItem(a, { id: "acme-2", sessionKey: "acme-2-session", now: 0 });
-      await beginImplementRun(a, "acme-2", 0, checkpoint);
-
-      const other = await registerInstance(b, {
-        role: "all",
-        host: "acme-b",
-        version: null,
-        now: 1_000,
-      });
-      expect(await recoverOnStartup(b, 1_000, undefined, other.id)).toEqual([
+      const [a, b] = [await instance(db, "acme-a"), await instance(db, "acme-b")];
+      const held = await workingItem(db, "acme-1", { by: a, until: 30_000, now: 0 });
+      await workingItem(db, "acme-2");
+      expect(await recoverOnStartup(db, 1_000, { instanceId: b })).toEqual([
         { type: "resume", freshSession: true, checkpoint },
       ]);
-      expect(await getWorkItem(b, "acme-1")).toMatchObject({
+      expect(await getWorkItem(db, "acme-1")).toMatchObject({
         state: "running",
         recoveryAttempts: 0,
       });
-      expect(await resumeJobs(b, "acme-1")).toEqual([]);
-      expect(await runOwner(b, ownedRun)).toBe(acme.id);
-      expect(await getWorkItem(b, "acme-2")).toMatchObject({
+      expect(await resumeJobs(db, "acme-1")).toEqual([]);
+      expect(await jobHolder(db, held.job!)).toBe(a);
+      expect(await getWorkItem(db, "acme-2")).toMatchObject({
         state: "recovering",
         recoveryAttempts: 1,
       });
-      expect(await runOwner(b, (await getWorkItem(b, "acme-2"))!.currentRunId!)).toBe(other.id);
+      expect(await resumeJobs(db, "acme-2")).toHaveLength(1);
     } finally {
-      await shared.close();
+      await close();
     }
   });
 
-  test("a killed instance's run moves to one live instance within 90 s, once", async () => {
-    const shared = await sharedStore();
-    const a = shared.open();
-    const b = shared.open();
-    const c = shared.open();
+  test("a killed control plane's job goes to one live one within its lease, once", async () => {
+    const { db, close } = await tempStore();
     const clock = new FakeClock(0);
     try {
-      const acme = await registerInstance(a, {
-        role: "all",
-        host: "acme-a",
-        version: null,
-        now: 0,
-      });
-      const runId = await runningItem(a, "acme-1", acme.id, 0);
-      const live = [
-        {
-          db: b,
-          id: (
-            await registerInstance(b, {
-              role: "all",
-              host: "acme-b",
-              version: null,
-              now: 0,
-            })
-          ).id,
-        },
-        {
-          db: c,
-          id: (
-            await registerInstance(c, {
-              role: "all",
-              host: "acme-c",
-              version: null,
-              now: 0,
-            })
-          ).id,
-        },
-      ];
-      const decisions: { by: string; decision: StartupDecision }[] = [];
-      const loops = await Promise.all(
-        live.map(async ({ db, id }) => {
-          const loop = new JobLoop(db, clock, { workerId: id });
-          loop.register(RUN_TAKEOVER_JOB, async () => {
-            for (const decision of await takeOverGoneRuns(db, id, clock.now()))
-              decisions.push({ by: id, decision });
-          });
-          await enqueueJobOnce(db, {
-            queue: RUN_TAKEOVER_JOB,
-            jobKey: RUN_TAKEOVER_JOB,
-            recurringEveryMs: RUN_TAKEOVER_MS,
-            now: clock.now(),
-          });
-          return loop;
-        }),
+      const [a, b, c] = await Promise.all(
+        ["acme-a", "acme-b", "acme-c"].map((host) => instance(db, host)),
       );
-
-      let takenAt: number | null = null;
+      const { job } = await workingItem(db, "acme-1", { by: a!, until: 30_000, now: 0 });
+      const claims: { by: string; job: number; at: number }[] = [];
+      const loops = [b!, c!].map((id) => {
+        const loop = new JobLoop(db, clock, { workerId: id });
+        loop.register(JOB_KIND.start, (claimed) => {
+          claims.push({ by: id, job: claimed.id, at: clock.now() });
+        });
+        return loop;
+      });
       while (clock.now() <= 120_000) {
-        for (const [index, loop] of loops.entries()) {
-          await heartbeatInstance(live[index]!.db, live[index]!.id, clock.now());
-          await loop.tick([RUN_TAKEOVER_JOB]);
-        }
-        if (takenAt === null && decisions.length > 0) takenAt = clock.now();
+        for (const id of [b!, c!]) await heartbeatInstance(db, id, clock.now());
+        await recoverOnStartup(db, clock.now(), { instanceId: b! });
+        await Promise.all(loops.map((loop) => loop.tick([JOB_KIND.start])));
         clock.advance(5_000);
+        if (claims.length > 0) break;
       }
-
-      expect(takenAt).not.toBeNull();
-      expect(takenAt!).toBeLessThanOrEqual(90_000);
-      expect(decisions).toHaveLength(1);
-      expect(decisions[0]!.decision).toEqual({ type: "resume", freshSession: true, checkpoint });
-      expect(await runOwner(b, runId)).toBe(decisions[0]!.by);
-      expect(await getWorkItem(b, "acme-1")).toMatchObject({
-        state: "recovering",
-        recoveryAttempts: 1,
+      expect(claims).toEqual([{ by: claims[0]!.by, job: job!, at: 30_000 }]);
+      expect(await getWorkItem(db, "acme-1")).toMatchObject({
+        state: "running",
+        recoveryAttempts: 0,
       });
-      expect(await resumeJobs(b, "acme-1")).toHaveLength(1);
+      expect(await resumeJobs(db, "acme-1")).toEqual([]);
     } finally {
-      await shared.close();
+      await close();
     }
   });
 
-  test("an earlier process on this host whose pid is gone is taken over without waiting", async () => {
-    const shared = await sharedStore();
-    const db = shared.open();
+  test("a clean stop leaves the items that a job drives and releases one without a job", async () => {
+    const { db, close } = await tempStore();
     try {
-      const exited = Bun.spawnSync(["true"]).pid;
-      const crashed = await registerInstance(db, {
-        role: "all",
-        host: "acme",
-        version: null,
-        now: 0,
-        pid: exited,
-      });
-      const runId = await runningItem(db, "acme-1", crashed.id, 0);
-      const restarted = await registerInstance(db, {
-        role: "all",
-        host: "acme",
-        version: null,
-        now: 1_000,
-        pid: process.pid,
-      });
-      expect(await recoverOnStartup(db, 1_000, undefined, restarted.id)).toEqual([
-        { type: "resume", freshSession: true, checkpoint },
-      ]);
-      expect(await runOwner(db, runId)).toBe(restarted.id);
+      const a = await instance(db, "acme-a");
+      await instance(db, "acme-b");
+      const mine = await workingItem(db, "acme-1", { by: a, until: 30_000, now: 0 });
+      const waiting = await workingItem(db, "acme-2");
+      await enqueueJob(db, { queue: JOB_KIND.resume, payload: { itemId: "acme-2" }, now: 0 });
+      const lost = await workingItem(db, "acme-3");
+      await seed(db, (q) => q.orm.update(q.t.workItem).set({ recoveryAttempts: 1 }));
+
+      await prepareShutdown(db, 1_000, undefined, a);
+
+      const now = async (id: string, runId: string) => {
+        const item = (await getWorkItem(db, id))!;
+        return [item.state, item.recoveryAttempts, (await getRun(db, runId))?.status];
+      };
+      expect(await now("acme-1", mine.runId)).toEqual(["running", 1, "active"]);
+      expect(await now("acme-2", waiting.runId)).toEqual(["running", 1, "active"]);
+      expect(await now("acme-3", lost.runId)).toEqual(["recovering", 0, "lost"]);
     } finally {
-      await shared.close();
-    }
-  });
-
-  test("a clean stop releases only the stopping instance's runs", async () => {
-    const shared = await sharedStore();
-    const a = shared.open();
-    const b = shared.open();
-    try {
-      const acme = await registerInstance(a, {
-        role: "all",
-        host: "acme-a",
-        version: null,
-        now: 0,
-      });
-      const other = await registerInstance(b, {
-        role: "all",
-        host: "acme-b",
-        version: null,
-        now: 0,
-      });
-      const mine = await runningItem(a, "acme-1", acme.id, 0);
-      const theirs = await runningItem(b, "acme-2", other.id, 0);
-      await insertQueuedItem(a, { id: "acme-3", sessionKey: "acme-3-session", now: 0 });
-      await beginImplementRun(a, "acme-3", 0, checkpoint);
-      await seed(a, (q) => q.orm.update(q.t.workItem).set({ recoveryAttempts: 1 }));
-
-      await prepareShutdown(a, 1_000, undefined, acme.id);
-
-      const attempts = async (id: string) => (await getWorkItem(a, id))?.recoveryAttempts;
-      expect([
-        await attempts("acme-1"),
-        await attempts("acme-2"),
-        await attempts("acme-3"),
-      ]).toEqual([0, 1, 1]);
-
-      expect((await getRun(a, mine))?.status).toBe("lost");
-      expect((await getWorkItem(a, "acme-1"))?.state).toBe("recovering");
-      expect((await getRun(a, theirs))?.status).toBe("active");
-      expect((await getWorkItem(a, "acme-2"))?.state).toBe("running");
-    } finally {
-      await shared.close();
+      await close();
     }
   });
 });
@@ -271,8 +159,8 @@ async function readyInstance(proc: ReturnType<typeof spawnPaws>): Promise<string
   throw new Error(`Paws did not print ready: ${text}`);
 }
 
-describe("run ownership across two Paws processes", () => {
-  test("B leaves A's run alone at start, and A's clean stop releases only A's run", async () => {
+describe("the lease of the item's job across two Paws processes", () => {
+  test("B leaves the item that A works on alone at start, and goes on with its job after A stops", async () => {
     const home = tempHome();
     const server = await pgliteServer();
     const first = spawnPaws(home, server.url);
@@ -280,7 +168,9 @@ describe("run ownership across two Paws processes", () => {
     const db = server.store;
     try {
       const a = await readyInstance(first);
-      const aRun = await runningItem(db, "acme-1", a, Date.now());
+      const now = Date.now();
+      const held = { by: a, until: now + 600_000, now };
+      const { runId, job } = await workingItem(db, "acme-1", held);
 
       second = spawnPaws(home, server.url);
       const b = await readyInstance(second);
@@ -289,21 +179,28 @@ describe("run ownership across two Paws processes", () => {
         recoveryAttempts: 0,
       });
       expect(await resumeJobs(db, "acme-1")).toEqual([]);
-      expect(await runOwner(db, aRun)).toBe(a);
-      const bRun = await runningItem(db, "acme-2", b, Date.now());
+      expect(await jobHolder(db, job!)).toBe(a);
 
       first.kill("SIGTERM");
       expect(await first.exited).toBe(0);
+      expect((await getRun(db, runId))?.status).toBe("active");
+      expect((await getWorkItem(db, "acme-1"))?.state).toBe("running");
 
-      expect((await getRun(db, aRun))?.status).toBe("lost");
-      expect((await getWorkItem(db, "acme-1"))?.state).toBe("recovering");
-      expect((await getRun(db, bRun))?.status).toBe("active");
-      expect((await getWorkItem(db, "acme-2"))?.state).toBe("running");
+      const holders = new Set<string | undefined>();
+      await leaseJobTo(db, job!, a, Date.now());
+      await waitFor(
+        async () => {
+          holders.add(await jobHolder(db, job!));
+          return (await getJob(db, job!))!.attempts > 1;
+        },
+        { timeoutMs: 20_000, what: "the second Paws to claim the job" },
+      );
+      expect([...holders].filter((id) => id !== undefined && id !== a && id !== b)).toEqual([]);
     } finally {
       first.kill("SIGKILL");
       second?.kill("SIGKILL");
       await Promise.all([first.exited, second?.exited]);
       await server.close();
     }
-  }, 40_000);
+  }, 60_000);
 });

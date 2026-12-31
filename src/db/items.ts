@@ -6,7 +6,6 @@ import { itemKeySql, pawsSessionIdOf } from "./item-key";
 import { type RunnerAccountLimit, hostAddress, repositoryIdOf } from "../core";
 import { pendingRestartHandoffSteps } from "./restart";
 import { supersedeCloseoutProgressSteps } from "./closeout-progress";
-import { finishItemCommandDeliveriesSteps } from "./command-delivery";
 import {
   and,
   asc,
@@ -349,9 +348,6 @@ export function* applyWorkItemEventSteps(
       q.orm.delete(itemReconciliationRequest).where(eq(itemReconciliationRequest.itemId, id)),
     );
   const next = yield* requireWorkItemSteps(q, id);
-  if (isTerminalWorkItemState(next.state) && !isTerminalWorkItemState(current.state)) {
-    yield* finishItemCommandDeliveriesSteps(q, id, record.now ?? Date.now());
-  }
   if (current.state !== next.state)
     yield* wakeFlowSteps(q, id, String(next.version), record.now ?? Date.now());
   if (

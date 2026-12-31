@@ -18,7 +18,7 @@ import {
   RUNNER_OFFLINE_BUDGET_MS,
 } from "../runner-protocol";
 import { type Q, type Db, type Steps } from "./db";
-import { ownerGoneSteps } from "./instances";
+import { INSTANCE_DEAD_MS } from "./instances";
 
 export { PAWS_ALIVE_LEASE_SKEW_MS };
 export const RUNNER_ONLINE_MS = 60_000;
@@ -111,123 +111,79 @@ export async function runnerWorkSettled(store: Db, runId: string, now: number): 
   return store.run((q) => runnerWorkSettledSteps(q, runId, now));
 }
 
-type InstanceSpan = { id: string; startedAt: number; heartbeatAt: number };
-
-function ownerDowntime(
-  spans: readonly InstanceSpan[],
-  owner: string,
-  self: string | undefined,
-  now: number,
-): { aliveAt: number; until: number } | null {
-  let aliveAt = spans.find((span) => span.id === owner)?.heartbeatAt;
-  if (aliveAt === undefined) return null;
-  const others = spans
-    .filter((span) => span.id !== owner)
-    .map((span) => (span.id === self ? { ...span, heartbeatAt: now } : span));
-  for (let extended = true; extended;) {
-    extended = false;
-    for (const span of others)
-      if (span.startedAt <= aliveAt && span.heartbeatAt > aliveAt) {
-        aliveAt = span.heartbeatAt;
-        extended = true;
-      }
-  }
-  let uncovered = 0;
-  let coveredTo = aliveAt;
-  const later = others
-    .filter((span) => span.startedAt > aliveAt && span.startedAt < now)
-    .sort((a, b) => a.startedAt - b.startedAt);
-  for (const span of later) {
-    uncovered += Math.max(0, span.startedAt - coveredTo);
-    coveredTo = Math.max(coveredTo, Math.min(span.heartbeatAt, now));
-  }
-  uncovered += Math.max(0, now - coveredTo);
-  return uncovered > 0 ? { aliveAt, until: aliveAt + uncovered } : null;
-}
-
-/* Invariant: The part of the time since then in which no control plane was alive to take an answer. */
-export function* timeWithoutPawsSteps(q: Q, since: number, now: number): Steps<number> {
+/* Invariant: The times in which no control plane was alive, oldest first. The newest one counts as alive. */
+function* gapsSteps(q: Q, now: number): Steps<{ from: number; until: number }[]> {
   const { instance } = q.t;
   const spans = yield* q.all(
     q.orm
-      .select({ startedAt: instance.startedAt, heartbeatAt: instance.heartbeatAt })
+      .select({
+        startedAt: instance.startedAt,
+        heartbeatAt: instance.heartbeatAt,
+        stoppedAt: instance.stoppedAt,
+      })
       .from(instance)
       .orderBy(instance.startedAt),
   );
   const newest = Math.max(...spans.map((span) => span.heartbeatAt));
-  let covered = since;
-  let without = 0;
-  for (const span of spans) {
-    const until = span.heartbeatAt === newest ? now : Math.min(span.heartbeatAt, now);
-    if (until <= covered) continue;
-    without += Math.max(0, span.startedAt - covered);
-    covered = until;
+  const gaps: { from: number; until: number }[] = [];
+  let covered: number | null = null;
+  for (const { startedAt, heartbeatAt, stoppedAt } of spans) {
+    const alive =
+      heartbeatAt === newest || (stoppedAt === null && heartbeatAt > now - INSTANCE_DEAD_MS);
+    if (covered !== null && startedAt > covered) gaps.push({ from: covered, until: startedAt });
+    covered = Math.max(covered ?? 0, alive ? now : Math.min(heartbeatAt, now));
   }
+  return gaps;
+}
+
+/* Invariant: The part of the time since then in which no control plane was alive to take an answer. */
+export function* timeWithoutPawsSteps(q: Q, since: number, now: number): Steps<number> {
+  let without = 0;
+  for (const { from, until } of yield* gapsSteps(q, now))
+    without += Math.max(0, Math.min(until, now) - Math.max(from, since));
   return without;
 }
 
-/* Why: When `self` takes over the runs of gone instances, move the lease of their open runner
- * work forward by the time no instance was alive, so that downtime does not count against it. The
- * downtime is the time no instance was alive between the owning instance's last heartbeat, or the
- * end of instances alive since without a break, and the takeover; it is none when another
- * instance was alive throughout. Work without an owner counts the newest other instance as its
- * owner. The new deadline is `creditedLeaseUntil`, capped by `budgetMs` and by each command's
- * `expiresAt`. Work the runner gave up on stays given up: a row with a result, an acknowledged
- * cancel, or a lease already past the grace when its owner was last alive is not extended. Run
- * inside the transaction that takes the runs over.
+/* Why: The runner could not renew its lease while no control plane was alive, so that time does not count against it.
+ * The new deadline is `creditedLeaseUntil`, capped by `budgetMs` and by each command's `expiresAt`. A lease that was
+ * renewed after such a gap doesn't get it again. Work the runner gave up on stays given up: a row with a result, an
+ * acknowledged cancel, or a lease that was past its grace when Paws was last alive.
  */
 export function* shiftRunnerLeasesForDowntimeSteps(
   q: Q,
   now: number,
   budgetMs = RUNNER_OFFLINE_BUDGET_MS,
-  self?: string,
-) {
-  const { instance, runner, runnerCommand, runnerWork, run } = q.t;
-  const hosts = yield* q.all(
-    q.orm
-      .select({ id: runner.id })
-      .from(runner)
-      .where(and(isNull(runner.revokedAt), ne(runner.status, "revoked"))),
-  );
-  const eligible = new Set(hosts.map((host) => host.id));
-  if (eligible.size === 0) return;
-  const open = yield* q.all(
+): Steps<void> {
+  const gaps = yield* gapsSteps(q, now);
+  if (gaps.length === 0) return;
+  const { runner, runnerCommand, runnerWork } = q.t;
+  const rows = yield* q.all(
     q.orm
       .select({
         runId: runnerWork.runId,
-        runnerId: runnerWork.runnerId,
         leaseUntil: runnerWork.leaseUntil,
         expiresAt: runnerCommand.expiresAt,
-        owner: run.ownerInstance,
       })
       .from(runnerWork)
       .innerJoin(runnerCommand, eq(runnerCommand.id, runnerWork.commandId))
-      .leftJoin(run, eq(run.id, runnerWork.runId))
-      .where(and(isNull(runnerWork.endedAt), unsettledRunnerWork(q))),
+      .innerJoin(runner, eq(runner.id, runnerWork.runnerId))
+      .where(
+        and(
+          isNull(runnerWork.endedAt),
+          isNull(runner.revokedAt),
+          ne(runner.status, "revoked"),
+          unsettledRunnerWork(q),
+        ),
+      ),
   );
-  const rows = open.filter((row) => eligible.has(row.runnerId));
-  if (rows.length === 0) return;
-  const spans: InstanceSpan[] = yield* q.all(
-    q.orm
-      .select({ id: instance.id, startedAt: instance.startedAt, heartbeatAt: instance.heartbeatAt })
-      .from(instance),
-  );
-  const gone = self === undefined ? () => true : yield* ownerGoneSteps(q, self, now);
-  const newest = spans
-    .filter((span) => span.id !== self)
-    .reduce<InstanceSpan | null>((a, b) => (a && a.heartbeatAt >= b.heartbeatAt ? a : b), null);
   for (const row of rows) {
-    const owner = row.owner ?? newest?.id;
-    if (owner === undefined || !gone(owner)) continue;
-    const down = ownerDowntime(spans, owner, self, now);
-    if (down === null) continue;
+    const missed = gaps.filter(({ from }) => from >= row.leaseUntil - PAWS_ALIVE_LEASE_SKEW_MS);
+    if (missed.length === 0) continue;
+    const aliveAt = missed[0]!.from;
+    const down = missed.reduce((sum, { from, until }) => sum + until - from, 0);
     const leaseUntil = creditedLeaseUntil({
-      leaseUntil: row.leaseUntil,
-      expiresAt: row.expiresAt,
-      aliveAt: down.aliveAt,
-      now: down.until,
-      budgetMs,
-      skewMs: PAWS_ALIVE_LEASE_SKEW_MS,
+      ...{ leaseUntil: row.leaseUntil, expiresAt: row.expiresAt, aliveAt },
+      ...{ now: aliveAt + down, budgetMs, skewMs: PAWS_ALIVE_LEASE_SKEW_MS },
     });
     if (leaseUntil !== row.leaseUntil)
       yield* q.exec(

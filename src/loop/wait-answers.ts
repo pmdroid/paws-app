@@ -14,12 +14,7 @@ import {
 } from "../db";
 import type { StoredQuestion } from "../questions";
 
-export function* answerWaitSteps(
-  q: Q,
-  question: StoredQuestion,
-  now: number,
-  self: string | undefined,
-) {
+export function* answerWaitSteps(q: Q, question: StoredQuestion, now: number) {
   if (!question.reason.startsWith(WAIT_QUESTION)) return false;
   const answer = question.answer?.trim().toLowerCase();
   const waits = yield* questionWaitsSteps(q, question.id);
@@ -51,9 +46,6 @@ export function* answerWaitSteps(
           requestedAt: now,
         },
         now,
-        undefined,
-        {},
-        self,
       );
     } else {
       const deadlineAt =

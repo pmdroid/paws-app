@@ -782,15 +782,9 @@ export function ownRunOfExecution(q: Q) {
   );
 }
 
-export function* extendStalledRunnerWorkSteps(
-  q: Q,
-  startedAt: number,
-  lagMs: number,
-  ownerInstance: string,
-) {
-  const { runnerWork: w, runnerWorkGrant: g, runnerCommand: c, run } = q.t;
-  // Why: No control plane owns the run of a check or a review, so whichever one stalled gives it the time back.
-  const stalled = or(eq(run.ownerInstance, ownerInstance), ownRunOfExecution(q));
+export function* extendStalledRunnerWorkSteps(q: Q, startedAt: number, lagMs: number) {
+  // Why: Any control plane can take what a runner sends, so whichever one stalled gives all of them the time back.
+  const { runnerWork: w, runnerWorkGrant: g, runnerCommand: c } = q.t;
   const rows = yield* q.all(
     q.orm
       .select({
@@ -800,8 +794,7 @@ export function* extendStalledRunnerWorkSteps(
         commandId: w.commandId,
       })
       .from(w)
-      .innerJoin(run, eq(run.id, w.runId))
-      .where(and(stalled, isNull(w.endedAt), gt(w.leaseUntil, runnerLeaseCutoff(startedAt)))),
+      .where(and(isNull(w.endedAt), gt(w.leaseUntil, runnerLeaseCutoff(startedAt)))),
   );
   if (rows.length === 0) return;
   const until = sql.join(
@@ -816,12 +809,6 @@ export function* extendStalledRunnerWorkSteps(
         and(
           or(...rows.map((row) => and(eq(w.runId, row.runId), eq(w.generation, row.generation)))),
           isNull(w.endedAt),
-          exists(
-            q.orm
-              .select({ one: sql`1` })
-              .from(run)
-              .where(and(eq(run.id, w.runId), stalled)),
-          ),
         ),
       )
       .returning({ runId: w.runId, generation: w.generation, commandId: w.commandId }),

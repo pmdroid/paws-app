@@ -2,28 +2,26 @@ import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { JOB_KIND } from "../src/core";
 import {
-  claimRun,
+  claimNextJob,
   enqueueJob,
   EXECUTION_ENDED_QUEUE,
   finishRunnerWorkSteps,
   getWorkItem,
   insertRunnerResultSteps,
   itemTurnSteps,
-  INSTANCE_DEAD_MS,
   JobLoop,
   listJobs,
   PUBLISH_BUNDLE_JOB,
   publicationHeldWorkSteps,
-  registerInstance,
+  recoverOnStartup,
   reopenPublishedRunnerWorkSteps,
   whileJobSlotReleased,
-  runOwner,
-  takeOverGoneRuns,
   runnerResultForCommandSteps,
   type Db,
 } from "../src/db";
 import { RUNNER_LEASE_GRACE_MS } from "../src/runner-protocol";
 import { createRunnerKind, registerExecutions } from "../src/executions";
+import { holdItemJob, jobHolder } from "./held-job";
 import { seed } from "./pglite-fixtures";
 import { runnerWorkFixture } from "./runner-work-fixture";
 import { waitFor } from "./wait-for";
@@ -34,18 +32,9 @@ const resumes = async (db: Db) =>
 async function turnEnds(f: Awaited<ReturnType<typeof runnerWorkFixture>>, self: string) {
   const clock = { now: () => f.clock.at, mono: () => f.clock.at };
   const jobs = new JobLoop(f.db, clock, { workerId: self, instanceId: self });
-  const taken: string[] = [];
-  const runner = createRunnerKind({
-    store: f.db,
-    work: async () => null,
-    takeOver: async (runId) => {
-      taken.push(runId);
-      await takeOverGoneRuns(f.db, self, f.clock.at, { only: runId });
-    },
-    now: clock.now,
-  });
+  const runner = createRunnerKind({ store: f.db, work: async () => null, now: clock.now });
   await registerExecutions(f.db, jobs, clock, { runner }, new AbortController().signal);
-  return { jobs, taken };
+  return jobs;
 }
 
 test("with one worker slot a second job runs while the first waits, and the first resumes after", async () => {
@@ -181,51 +170,35 @@ test("without a released slot the second job waits for the first", async () => {
   }
 }, 30_000);
 
-test("after a dropped notification and a killed owner, another worker takes the run over once", async () => {
+test("after a dropped notification and a killed control plane, another one claims the same job once", async () => {
   const f = await runnerWorkFixture();
   try {
-    const dead = await registerInstance(f.db, {
-      role: "worker",
-      host: "gone-host",
-      version: null,
-      now: f.clock.at - 2 * INSTANCE_DEAD_MS,
-    });
-    await claimRun(f.db, f.run.id, dead.id);
     const { command, submit } = await f.admit(1);
+    const until = f.clock.at + 30_000;
+    const held = { by: "gone", now: f.clock.at, until, queue: JOB_KIND.resume };
+    const job = await holdItemJob(f.db, f.item.id, held);
     const at = { runId: f.run.id, generation: 1 };
     expect(await submit()).toEqual({ duplicate: false });
 
     await f.reopen();
-    const live = await registerInstance(f.db, {
-      role: "worker",
-      host: "live-host",
-      version: null,
-      now: f.clock.at,
-    });
-    const { jobs, taken } = await turnEnds(f, live.id);
+    const jobs = await turnEnds(f, "live");
     expect((await jobs.tick([EXECUTION_ENDED_QUEUE]))?.queue).toBe(EXECUTION_ENDED_QUEUE);
-    expect(taken).toEqual([f.run.id]);
-    expect(await runOwner(f.db, f.run.id)).toBe(live.id);
-    expect(await resumes(f.db)).toHaveLength(1);
+    expect(await jobHolder(f.db, job)).toBe("gone");
     expect(await f.db.run((q) => runnerResultForCommandSteps(q, at, command.id))).not.toBeNull();
 
-    await takeOverGoneRuns(f.db, live.id, f.clock.at, { only: f.run.id });
+    f.clock.at = until;
+    const next = { workerId: "live", now: f.clock.at, queues: [JOB_KIND.resume] };
+    expect((await claimNextJob(f.db, next))?.id).toBe(job);
+    expect(await claimNextJob(f.db, next)).toBeNull();
     expect(await resumes(f.db)).toHaveLength(1);
   } finally {
     await f.close();
   }
 }, 30_000);
 
-test("a takeover of lost work with a sealed candidate re-attaches and schedules its publication", async () => {
+test("recovery of lost work with a sealed candidate re-attaches and schedules its publication", async () => {
   const f = await runnerWorkFixture();
   try {
-    const dead = await registerInstance(f.db, {
-      role: "worker",
-      host: "gone-host",
-      version: null,
-      now: f.clock.at - 2 * INSTANCE_DEAD_MS,
-    });
-    await claimRun(f.db, f.run.id, dead.id);
     const { command } = await f.admit(1);
     await seed(f.db, (q) =>
       q.orm.insert(q.t.runBundle).values({
@@ -236,15 +209,8 @@ test("a takeover of lost work with a sealed candidate re-attaches and schedules 
       }),
     );
     f.clock.at = command.expiresAt + RUNNER_LEASE_GRACE_MS + 1;
-    const live = await registerInstance(f.db, {
-      role: "worker",
-      host: "live-host",
-      version: null,
-      now: f.clock.at,
-    });
-    const decisions = await takeOverGoneRuns(f.db, live.id, f.clock.at);
+    const decisions = await recoverOnStartup(f.db, f.clock.at);
     expect(decisions).toEqual([expect.objectContaining({ type: "resume", reattach: true })]);
-    expect(await runOwner(f.db, f.run.id)).toBe(live.id);
     expect(await getWorkItem(f.db, f.item.id)).toMatchObject({
       state: "running",
       recoveryAttempts: 0,
@@ -310,16 +276,9 @@ test("the publication hold is read-only, spares a runner within its lease, and r
   }
 }, 30_000);
 
-test("the end of a turn wakes the job of the item that follows it instead of taking the run over", async () => {
+test("the end of a turn wakes the job of the item that follows it", async () => {
   const f = await runnerWorkFixture();
   try {
-    const self = await registerInstance(f.db, {
-      role: "worker",
-      host: "live-host",
-      version: null,
-      now: f.clock.at,
-    });
-    await claimRun(f.db, f.run.id, self.id);
     const { submit } = await f.admit(1);
     const turn = (await f.db.run((q) => itemTurnSteps(q, f.item.id)))!;
     const follower = await enqueueJob(f.db, {
@@ -332,11 +291,10 @@ test("the end of a turn wakes the job of the item that follows it instead of tak
       runAt: f.clock.at + 3_600_000,
     });
     await submit();
-    const { jobs, taken } = await turnEnds(f, self.id);
+    const jobs = await turnEnds(f, "live");
     expect((await jobs.tick([EXECUTION_ENDED_QUEUE]))?.queue).toBe(EXECUTION_ENDED_QUEUE);
     const woken = (await listJobs(f.db)).find((job) => job.id === follower)!;
     expect(woken.runAt).toBeLessThanOrEqual(f.clock.at);
-    expect(taken).toEqual([]);
   } finally {
     await f.close();
   }

@@ -9,7 +9,6 @@ import {
   transition,
   type WorkCommand,
 } from "../core";
-import { commandInstance, forwardCommandSteps } from "./command-delivery";
 import { applyWorkItemEventSteps, getWorkItemSteps, type WorkItemRecord } from "./items";
 import {
   claimNextJobSteps,
@@ -70,9 +69,8 @@ export async function applyWorkCommand(
   options: CommandOptions = {},
 ): Promise<{ applied: boolean; deferred?: boolean }> {
   const notifications = { ready: false };
-  const self = commandInstance(store);
   const result = await store.transaction((q) =>
-    applyWorkCommandSteps(q, command, now, response, options, self, notifications),
+    applyWorkCommandSteps(q, command, now, response, options, notifications),
   );
   if (notifications.ready) emitJobReady(store);
   return result;
@@ -84,14 +82,11 @@ export function* applyWorkCommandSteps(
   now = command.requestedAt,
   response?: string,
   options: CommandOptions = {},
-  self?: string,
   notifications = { ready: false },
 ): Steps<{ applied: boolean; deferred?: boolean }> {
   const result = yield* applyCommandRowsSteps(q, command, now, response, options, notifications);
-  if (result.applied && self !== undefined) {
-    const forwarded = yield* forwardCommandSteps(q, self, command, now);
-    notifications.ready ||= forwarded.inserted;
-  }
+  // Why: Every control plane that still works on the item then sees at once that it lost its job.
+  notifications.ready ||= result.applied;
   return result;
 }
 
@@ -307,7 +302,6 @@ export function* drainCommandsSteps(
   q: Q,
   delivered: (command: WorkCommand) => void,
   now = Date.now(),
-  self?: string,
   ready: () => void = () => {},
 ): Steps<number> {
   let handled = 0;
@@ -327,15 +321,7 @@ export function* drainCommandsSteps(
     const result =
       command !== null
         ? yield* q.transaction((tx) =>
-            applyWorkCommandSteps(
-              tx,
-              command,
-              now,
-              saved.response,
-              saved.options,
-              self,
-              notifications,
-            ),
+            applyWorkCommandSteps(tx, command, now, saved.response, saved.options, notifications),
           )
         : null;
     if (notifications.ready) ready();
@@ -364,18 +350,12 @@ export function* drainCommandsSteps(
   return handled;
 }
 
-export async function drainCommands(
-  store: Db,
-  bus: CommandBus,
-  now = Date.now(),
-  self = commandInstance(store),
-): Promise<number> {
+export async function drainCommands(store: Db, bus: CommandBus, now = Date.now()): Promise<number> {
   return await store.run((q) =>
     drainCommandsSteps(
       q,
       (command) => bus.emit(command),
       now,
-      self,
       () => emitJobReady(store),
     ),
   );
@@ -386,13 +366,12 @@ export function* submitCommandSteps(
   command: WorkCommand,
   delivered: (command: WorkCommand) => void,
   ready: () => void,
-  self?: string,
   options?: CommandOptions,
 ): Steps<{ applied: boolean }> {
   const before = (yield* getWorkItemSteps(q, command.itemId))?.state;
   const enqueued = yield* enqueueCommandSteps(q, command, command.requestedAt, options);
   if (enqueued.inserted) ready();
-  yield* drainCommandsSteps(q, delivered, command.requestedAt, self, ready);
+  yield* drainCommandsSteps(q, delivered, command.requestedAt, ready);
   const after = yield* getWorkItemSteps(q, command.itemId);
   return {
     applied:
@@ -404,7 +383,6 @@ export async function submitCommand(
   store: Db,
   bus: CommandBus,
   command: WorkCommand,
-  self = commandInstance(store),
 ): Promise<{ applied: boolean }> {
   return await store.run((q) =>
     submitCommandSteps(
@@ -412,7 +390,6 @@ export async function submitCommand(
       command,
       (c) => bus.emit(c),
       () => emitJobReady(store),
-      self,
     ),
   );
 }

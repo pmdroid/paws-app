@@ -28,7 +28,6 @@ type RunInput = {
   status?: RunStatus;
   checkpoint?: Checkpoint | null;
   freshSession?: boolean;
-  ownerInstance?: string | null;
 };
 
 export function* insertRunSteps(q: Q, input: RunInput): Steps<StoredRun> {
@@ -45,7 +44,6 @@ export function* insertRunSteps(q: Q, input: RunInput): Steps<StoredRun> {
       freshSession: input.freshSession === true ? 1 : 0,
       createdAt: input.now,
       updatedAt: input.now,
-      ownerInstance: input.ownerInstance ?? null,
     }),
   );
   const stored = yield* getRunSteps(q, id);
@@ -107,49 +105,6 @@ export function* listRunsForItemsSteps(q: Q, itemIds: readonly string[]): Steps<
 
 export async function listRuns(store: Db, itemId?: string): Promise<StoredRun[]> {
   return store.run((q) => listRunsSteps(q, itemId));
-}
-
-export function* runOwnerSteps(q: Q, runId: string): Steps<string | null> {
-  const { run: runTable } = q.t;
-  const row = yield* q.one(
-    q.orm.select({ owner: runTable.ownerInstance }).from(runTable).where(eq(runTable.id, runId)),
-  );
-  return row?.owner ?? null;
-}
-
-export async function runOwner(store: Db, runId: string): Promise<string | null> {
-  return store.run((q) => runOwnerSteps(q, runId));
-}
-
-export function* claimRunSteps(q: Q, runId: string, ownerInstance: string): Steps<void> {
-  const { run: runTable } = q.t;
-  yield* q.exec(q.orm.update(runTable).set({ ownerInstance }).where(eq(runTable.id, runId)));
-}
-
-export function* claimRunFromSteps(
-  q: Q,
-  runId: string,
-  observed: string | null,
-  ownerInstance: string,
-): Steps<boolean> {
-  const { run: runTable } = q.t;
-  const rows = yield* q.all(
-    q.orm
-      .update(runTable)
-      .set({ ownerInstance })
-      .where(
-        and(
-          eq(runTable.id, runId),
-          observed === null ? isNull(runTable.ownerInstance) : eq(runTable.ownerInstance, observed),
-        ),
-      )
-      .returning({ id: runTable.id }),
-  );
-  return rows.length > 0;
-}
-
-export async function claimRun(store: Db, runId: string, ownerInstance: string): Promise<void> {
-  await store.run((q) => claimRunSteps(q, runId, ownerInstance));
 }
 
 function* saveRunStatusSteps(q: Q, id: string, status: RunStatus, now: number): Steps<void> {

@@ -10,7 +10,6 @@ import {
   itemTurnSteps,
   listJobs,
   parkTurnSteps,
-  takeOverGoneRuns,
 } from "../src/db";
 import { followedTurn } from "../src/loop/followed-turn";
 import { seed } from "./pglite-fixtures";
@@ -64,11 +63,16 @@ test(
       const job = (await follower(f.db))!;
       const { follows: _, waitsFor: __, ...payload } = job.payload as Record<string, unknown>;
       const now = Date.now();
-      const held = { payload, status: "running", lockedBy: "gone", lockedUntil: now - 1 } as const;
+      const held = {
+        payload,
+        status: "running",
+        lockedBy: "gone",
+        lockedUntil: now - 1,
+        runAt: 0,
+      } as const;
       await seed(f.db, (q) => q.orm.update(q.t.job).set(held).where(eq(q.t.job.id, job.id)));
       await heartbeatInstance(f.db, f.first.instanceId, now - 2 * INSTANCE_DEAD_MS);
       const second = await f.plane();
-      await takeOverGoneRuns(f.db, second.instanceId, now, { role: "worker" });
       const followed = async () => followedTurn((await follower(f.db))?.payload)?.execution;
       await f.until(async () => {
         await second.look();

@@ -41,7 +41,6 @@ import {
   setRetryAnswerSteps,
   unreportedReviewRepliesSteps,
   applyWorkCommandSteps,
-  commandInstance,
   type HeldHandoff,
   type Q,
   type Steps,
@@ -285,10 +284,7 @@ export function questionEffects(
     );
   }
   function* mergeHelp(q: Q, question: StoredQuestion): Steps<void> {
-    if (
-      question.reason !== MERGE_REVIEW_REASON &&
-      (yield* answerWaitSteps(q, question, input.now, commandInstance(store)))
-    )
+    if (question.reason !== MERGE_REVIEW_REASON && (yield* answerWaitSteps(q, question, input.now)))
       return;
     const replies = (yield* unreportedReviewRepliesSteps(q, question.itemId)).filter(
       (reply) => reply.restartKey === `ci-help:${question.id}`,
@@ -442,7 +438,6 @@ export function questionEffects(
           input.now,
           undefined,
           {},
-          commandInstance(store),
           { ready: false },
         );
       return;
@@ -551,9 +546,8 @@ export function questionEffects(
     "time-limit": timeLimit,
     agent: resume,
     clarification: function* (q, question) {
-      if (yield* answerWaitSteps(q, question, input.now, commandInstance(store))) return;
-      if (!(yield* answerStoppedBlockersSteps(q, question, input.now, commandInstance(store))))
-        yield* resume(q, question);
+      if (yield* answerWaitSteps(q, question, input.now)) return;
+      if (!(yield* answerStoppedBlockersSteps(q, question, input.now))) yield* resume(q, question);
     },
     repository: resume,
     "ci-help": mergeHelp,

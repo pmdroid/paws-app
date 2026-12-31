@@ -2,12 +2,10 @@ import {
   workspaceMemberUsable,
   CLEANUP_BLOCKED_NOTICE,
   auditWorkspaceAccessSteps,
-  commandInstance,
   deadDeliveryItemIdSteps,
   emitJobReady,
   cancelUnhandledJobSteps,
   enqueueCommandJob,
-  forwardCommandSteps,
   getConversationSteps,
   getWorkItemSteps,
   isNativeWorkItem,
@@ -37,7 +35,7 @@ import { ContractBodyError, readBody, send } from "../http-contract";
 import { executionContracts as contracts } from "./http-contracts";
 export { executionContracts, HTTP_CONTRACTS } from "./http-contracts";
 import { journalCaught } from "../journal";
-import { CommandBus, TERMINAL_WORK_ITEM_STATES, type WorkCommand } from "../core";
+import { CommandBus, TERMINAL_WORK_ITEM_STATES } from "../core";
 import { actorRefusalSteps } from "../work-start";
 import type { WorkspacePrincipal } from "../workspace";
 
@@ -280,7 +278,6 @@ export function createExecutionControls(input: {
           now: at,
         });
     };
-    const self = commandInstance(input.db);
     let ready = false;
     if (action === "stop") {
       const applied = await store.transaction(function* (q) {
@@ -291,7 +288,6 @@ export function createExecutionControls(input: {
           { type: "stop", source: "dashboard", itemId: item.id, requestedAt: now() },
           (command) => input.bus.emit(command),
           () => (ready = true),
-          self,
         );
         if (!result.applied) throw new Error("Item changed before Stop committed");
         return true;
@@ -318,10 +314,7 @@ export function createExecutionControls(input: {
     if (action === "pause") {
       const paused = await port.pauseItem(item.id, canAct, function* (q) {
         yield* onCommitted(q);
-        if (self === undefined) return;
-        const at = now();
-        const command = { type: "stop", source: "dashboard", itemId: item.id, requestedAt: at };
-        ready = (yield* forwardCommandSteps(q, self, command as WorkCommand, at)).inserted;
+        ready = true;
       });
       if (ready) emitJobReady(input.db);
       return paused;
@@ -432,7 +425,6 @@ export function createExecutionControls(input: {
         command,
         (applied) => input.bus.emit(applied),
         () => (ready = true),
-        commandInstance(input.db),
         { keepPullRequest: true },
       );
       if (!result.applied) {

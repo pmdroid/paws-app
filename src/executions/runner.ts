@@ -23,7 +23,6 @@ import {
   runHoldsItemSteps,
   runnerEventPageSteps,
   runnerCommandExpiry,
-  turnRunId,
   wakeWaitingJobSteps,
   workExecutionSteps,
   type Db,
@@ -133,8 +132,6 @@ export function createRunnerKind(options: {
     to: { commandId: string; runId: string },
     signal: AbortSignal,
   ): Promise<TurnInputs>;
-  /* Why: The turn is over, and the control plane that followed it can be gone. */
-  takeOver?(runId: string): Promise<unknown>;
   /* Invariant: Called in the transaction that saves why a command waits, and with null in the one that sends it. */
   waits?(q: Q, itemId: string, line: string | null, now: number): Steps<void>;
   now?: () => number;
@@ -154,13 +151,8 @@ export function createRunnerKind(options: {
   }
   return {
     async ended(execution) {
-      if (await options.store.run((q) => wakeWaitingJobSteps(q, execution.id, now()))) {
+      if (await options.store.run((q) => wakeWaitingJobSteps(q, execution.id, now())))
         emitJobReady(options.store);
-        return;
-      }
-      const work = await options.store.run((q) => workExecutionSteps(q, execution.id));
-      if (work?.purpose !== "implement") return;
-      await options.takeOver?.(turnRunId(execution));
     },
     /* Invariant: The command, its row and `away` are one transaction. A crash before it sends nothing, and after it the
      * answer finds the execution without this control plane.
