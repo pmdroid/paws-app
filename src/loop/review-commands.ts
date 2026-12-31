@@ -7,6 +7,7 @@ import {
   dropWorkResultsSteps,
   emitJobReady,
   executionRunnerWorkSteps,
+  isWorkspaceKeySteps,
   runnerExecutionReceiptSteps,
   type Execution,
 } from "../db";
@@ -64,23 +65,25 @@ export function reviewTurns(
       return {
         outcome: (yield* runnerExecutionReceiptSteps(q, at.commandId, at.runnerId))?.outcome,
         place: account?.named ? account.bindingId : at.runnerId,
+        workspacePays: yield* isWorkspaceKeySteps(q, account?.accountId),
       };
     });
-    const limited = receipt?.outcome === "quota_exhausted";
+    const signedOut = receipt?.outcome === "auth_required";
+    // Why: The next number waits for an account's limit, or for an admin to renew the workspace's key.
+    const waits = receipt?.outcome === "quota_exhausted" || (signedOut && receipt.workspacePays);
     const { exclude = [], after, ...turn } = ask.turn ?? {};
-    const tries = (after?.tries ?? 0) + (limited ? 0 : 1);
+    const tries = (after?.tries ?? 0) + (waits ? 0 : 1);
     if (tries >= TRIES) return null;
-    const signedOut = receipt?.outcome === "auth_required" ? receipt.place : null;
     return {
       ...ask,
       turn: {
         ...turn,
-        exclude: [...exclude, ...(signedOut ? [signedOut] : [])],
+        exclude: [...exclude, ...(signedOut && !waits ? [receipt.place] : [])],
         after: {
           execution: last.id,
           reason: last.reason ?? NOT_FINISHED,
           tries,
-          startAt: last.endedAt! + (limited ? 0 : RETRY_MS[tries - 1]!),
+          startAt: last.endedAt! + (waits ? 0 : RETRY_MS[tries - 1]!),
         },
       },
     };

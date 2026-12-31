@@ -3,6 +3,7 @@ import { asc, eq } from "drizzle-orm";
 import { CloseoutWaiting, JOB_KIND } from "../src/core";
 import {
   bindAgentAccount,
+  bindingAccountHealthSteps,
   claimNextJobSteps,
   createAgentAccount,
   enqueueJob,
@@ -54,7 +55,7 @@ function plane(f: Fixture, name: string) {
         ...{ now: f.clock.now(), queues: [queue], leaseMs: LEASE_MS, workerId: name },
       }),
     );
-  const reviews = ({ head = HEAD }: Asked) =>
+  const turns = ({ head = HEAD }: Asked) =>
     reviewTurns(
       {
         store: f.db,
@@ -70,7 +71,7 @@ function plane(f: Fixture, name: string) {
   async function look(asked: Asked = {}): Promise<Look> {
     const { head = HEAD, round = 1, itemId = "review", policyDigest = "p" } = asked;
     const reviewer = createAcpReviewer({
-      ...{ pawsRoot: f.root, launch: () => ({}), reviewTurns: reviews(asked) },
+      ...{ pawsRoot: f.root, launch: () => ({}), reviewTurns: turns(asked) },
       profiles: async () => ({
         implementer: { agent: "codex", model: null },
         reviewer: { agent: "claude", model: "model" },
@@ -90,6 +91,7 @@ function plane(f: Fixture, name: string) {
   return {
     ...runs,
     look,
+    turns,
     /* Why: The turn of Closeout's own job. It ends when a review isn't there yet. */
     async closeout(asked?: Asked, dies = false): Promise<Look | null> {
       const job = await claim(JOB_KIND.reverify);
@@ -155,7 +157,7 @@ const reviews = (f: Fixture) =>
         .from(q.t.execution)
         .innerJoin(q.t.workExecution, eq(q.t.workExecution.executionId, q.t.execution.id))
         .where(eq(q.t.workExecution.purpose, "review"))
-        .orderBy(asc(q.t.execution.id)),
+        .orderBy(asc(q.t.execution.createdAt), asc(q.t.execution.number)),
     ),
   );
 
@@ -180,6 +182,8 @@ for (const point of points)
     }
     reached("parked");
     const command = await at.sent();
+    for (const session of ["resumeSessionId", "restoreSession"])
+      expect(command).not.toHaveProperty(session);
     reached("sent");
     expect(await at.closeout()).toBeNull();
     await at.answer(command, FINDINGS);
@@ -323,6 +327,45 @@ test("a usage limit moves the review to another account and is no error of it", 
   expect((await costs(f)).map(({ commandId }) => commandId).toSorted()).toEqual(
     [first.id, next.id].toSorted(),
   );
+});
+
+test("a review whose agent says it is signed out moves to another account", async () => {
+  const f = await fixture();
+  const at = plane(f, "one");
+  await at.look();
+  const first = await at.sent();
+  await secondAccount(f);
+  await at.answer(first, {
+    stopReason: "error",
+    errorMessage: "claude -p exited 1: Not logged in · Please run /login",
+  });
+  expect(await at.look()).toMatchObject({ waits: [expect.any(String)] });
+  f.clock.advance(10_000);
+  const next = await at.sent();
+  expect(next.account?.bindingId).not.toBe(first.account?.bindingId);
+  const health = await f.db.run((q) => bindingAccountHealthSteps(q, first.account!.bindingId!));
+  expect(health.map(({ state }) => state)).toContain("auth_required");
+});
+
+test("a review command carries the brief and earlier findings", async () => {
+  const f = await fixture();
+  const at = plane(f, "one");
+  const earlier = [
+    {
+      ...{ location: "app.txt:1", explanation: "wrong constant", head: "c".repeat(40) },
+      ...({ severity: "P1", status: "open" } as const),
+    },
+  ];
+  const request = {
+    ...{ worktree: f.root, taskId: "task", itemId: "review", base: BASE, head: HEAD, round: 1 },
+    ...{ policyDigest: "p", candidate: { session: "s", model: "m", provider: "p" } },
+  };
+  const review = at.turns({}).take(request, "first", async () => ({
+    ...{ prompt: "Review it", profile: { agent: "claude", model: "model" }, kept: {} },
+    reviewCommand: { base: BASE, brief: " Issue: PAS-1 ", earlier },
+  }));
+  await expect(review).rejects.toBeInstanceOf(CloseoutWaiting);
+  expect((await at.sent()).reviewCommand).toEqual({ base: BASE, brief: "Issue: PAS-1", earlier });
 });
 
 test("a new round of the same review asks again", async () => {
