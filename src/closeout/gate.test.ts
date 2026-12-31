@@ -419,14 +419,12 @@ describe("closeout gate", () => {
     }
   });
 
-  for (const [failures, message, outcome, calls] of [
-    [2, "Rate limited", "accepted", 3],
-    [2, "Invalid review findings: acme JSON Parse error", "accepted", 3],
-    [9, "Rate limited", "blocked", 4],
-    [9, "Invalid review findings: acme JSON Parse error", "blocked", 4],
-    [9, "ACP connection closed", "blocked", 1],
-  ] as const) {
-    test(`a reviewer that fails ${failures} times with "${message}" ends ${outcome} after ${calls} calls`, async () => {
+  for (const message of [
+    "Rate limited",
+    "Invalid review findings: acme JSON Parse error",
+    "ACP connection closed",
+  ])
+    test(`a reviewer that fails with "${message}" is a fault of the reviewer`, async () => {
       const repo = await originRepo({
         ".agents/closeout.yaml": policy([reviewItem("adversarial-review")], 5),
         ".agents/skills/adversarial-review/SKILL.md": SKILL,
@@ -439,25 +437,20 @@ describe("closeout gate", () => {
         head: repo.head,
         candidate: candidate(),
         pawsHome: repo.pawsHome,
-        reviewRetryDelaysMs: [0, 0, 0],
         reviewer: {
           async review() {
             reviews += 1;
-            if (reviews <= failures) throw new Error(message);
-            return { session: "codex-session", model: "codex", provider: "openai", findings: [] };
+            throw new Error(message);
           },
         },
       });
-      expect(result.outcome).toBe(outcome);
-      expect(reviews).toBe(calls);
+      expect(result.outcome).toBe("blocked");
+      expect(reviews).toBe(1);
       expect(result.reviewerFault).toBe(
-        outcome === "blocked"
-          ? `reviewer failed for adversarial-review: ${message.startsWith("Invalid review findings") ? "review output unreadable: " : ""}${message}`
-          : undefined,
+        `reviewer failed for adversarial-review: ${message.startsWith("Invalid review findings") ? "review output unreadable: " : ""}${message}`,
       );
       await repo.cleanup();
     });
-  }
 
   test("a head with no commits beyond its base accepts without running the review", async () => {
     const repo = await originRepo({
@@ -516,7 +509,6 @@ describe("closeout gate", () => {
           head: repo.head,
           candidate: candidate(),
           pawsHome: repo.pawsHome,
-          reviewRetryDelaysMs: [0, 0, 0],
           reviewer: {
             async review() {
               reviews += 1;

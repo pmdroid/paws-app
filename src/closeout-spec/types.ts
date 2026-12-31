@@ -598,6 +598,8 @@ export type ReviewRequest = {
   base: string;
   head: string;
   policyDigest: string;
+  /* Invariant: The number that this review gets when it is recorded, so the same round asks only once. */
+  round: number;
   worktree: string;
   earlier?: readonly EarlierFinding[];
 };

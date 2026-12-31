@@ -3,11 +3,13 @@ import { join } from "node:path";
 import { runDir, type RunAgentOptions, type RunAgentResult } from "../src/acp";
 import { JOB_KIND, systemClock, type Clock } from "../src/core";
 import {
+  answerExecutionSteps,
   applyRunnerCloseoutStepSteps,
   EXECUTION_ENDED_QUEUE,
   EXECUTION_QUEUE,
   getItemCandidate,
   getWorkItem,
+  runnerAnswer,
   wakeCloseoutSteps,
   workExecutionSteps,
   type Db,
@@ -20,14 +22,16 @@ import {
   Refused,
   type RunnerAsk,
   type RunnerCommandResult,
+  type SendExecution,
   workOnExecution,
 } from "../src/executions";
 
+type ReviewCommand = Extract<RunnerAsk["command"], { type: "review" }>;
 type ChecksCommand = Extract<RunnerAsk["command"], { type: "checks" }>;
 
 export type FakeRunner = (options: RunAgentOptions) => Promise<RunAgentResult>;
 
-/* Why: One fake runner does the turns and the checks, as a real one does. This tells them apart. */
+/* Why: One fake runner does the turns, the reviews and the checks, as a real one does. This tells them apart. */
 export const checksOf = (options: RunAgentOptions) =>
   (options as { checksCommand?: ChecksCommand }).checksCommand;
 
@@ -41,9 +45,50 @@ function closeoutRunner(options: {
 }): { readCommand(at: RunnerExecutionResult): Promise<RunnerCommandResult> } {
   const { store, pawsRoot, clock = systemClock } = options;
   const results = new Map<string, RunnerCommandResult>();
+  /* Why: How a review ends decides whether another number follows, so its answer comes as a runner's does. */
+  async function review({ id, limitMs }: Execution, command: ReviewCommand, itemId: string) {
+    const item = (await getWorkItem(store, itemId))!;
+    const { prompt, reviewCommand, repository } = command;
+    const { agent, model, effort } = command.profile;
+    let text = "";
+    const result = await options
+      .agent(itemId)({
+        ...{ role: "reviewer", itemId: itemPathId(item), runId: `review-${id}`, prompt, pawsRoot },
+        worktreePath: join(pawsRoot, "worktrees", itemPathId(item)),
+        profile: { agent, ...(model ? { model } : {}), ...(effort ? { effort } : {}) },
+        ...{ checkpoint: false, readOnly: true, timeoutMs: limitMs },
+        ...(reviewCommand ? { reviewCommand } : {}),
+        mainSha: repository.mainSha ?? repository.baseSha,
+        onEvent(event) {
+          if (event.type !== "session_update") return;
+          if (event.update.sessionUpdate !== "agent_message_chunk") return;
+          if (event.update.content.type === "text") text += event.update.content.text ?? "";
+        },
+      })
+      .catch((error: unknown) => ({
+        errorMessage: error instanceof Error ? error.message : String(error),
+      }));
+    return {
+      ...{ executionId: id, commandId: id, role: "reviewer", checkRunnerId: "runner" },
+      ...{ timedOut: false, cancelled: false, authRequired: false, agentExited: true },
+      ...(result as object),
+      reviewText: text,
+    } as RunnerCommandResult;
+  }
   const kind = {
-    async run({ id, input }: Execution, signal: AbortSignal) {
+    async run(execution: Execution, signal: AbortSignal, send: SendExecution) {
+      const { id, input } = execution;
       const { command } = input as RunnerAsk;
+      if (command.type === "review") {
+        const { itemId } = (await store.run((q) => workExecutionSteps(q, id)))!;
+        const until = clock.now() + execution.limitMs;
+        await store.transaction((q) => send(q, { dispatchId: id, until }));
+        const result = await review(execution, command, itemId);
+        results.set(id, result);
+        const answer = runnerAnswer({ runId: id, generation: 1, commandId: id }, result);
+        await store.transaction((q) => answerExecutionSteps(q, id, id, answer, clock.now()));
+        return "away" as const;
+      }
       if (command.type !== "checks") throw new Error(`Not a check: ${command.type}`);
       const { itemId } = (await store.run((q) => workExecutionSteps(q, id)))!;
       const item = (await getWorkItem(store, itemId))!;

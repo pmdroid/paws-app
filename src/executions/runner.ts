@@ -3,6 +3,7 @@ import {
   availableRunnerIdentitySteps,
   closeoutWaitSteps,
   dedicatedCheckRunnerSteps,
+  executionRunnerWorkSteps,
   emitJobReady,
   DEDICATED_CHECK_RUNNER_REQUIRED,
   getRunSteps,
@@ -14,6 +15,7 @@ import {
   latestItemIssueVmSteps,
   lockWorkRelationsSteps,
   runHoldsItemSteps,
+  runnerEventPageSteps,
   runnerCommandExpiry,
   wakeCloseoutSteps,
   workExecutionSteps,
@@ -55,6 +57,12 @@ export type RunnerAsk = {
    * needs a machine of its own.
    */
   room?: { need: TestNeed | null };
+  /* Why: The provider that the agent's profile names. A command carries it only with its account. */
+  provider?: string;
+  /* Invariant: An earlier number of this execution failed. This one starts at `startAt`, and `tries` counts the errors. */
+  after?: { number: number; reason: string; tries: number; startAt: number };
+  /* Why: What the asker needs to read the answer, as it was when it asked. */
+  kept?: unknown;
 };
 
 type CheckInputs = Pick<Extract<RunnerCommand, { type: "checks" }>, "inputFiles" | "secrets">;
@@ -104,6 +112,8 @@ export function createRunnerKind(options: {
      */
     async run(execution, signal, send) {
       const ask = execution.input as RunnerAsk;
+      if (ask.after && ask.after.startAt > now())
+        return { later: ask.after.startAt, reason: ask.after.reason };
       const sender = await options.work();
       if (!sender) return later("This control plane has no runners.");
       const to = { commandId: ulid(now()), runId: crypto.randomUUID() };
@@ -230,4 +240,28 @@ export async function readRunnerCommand(
   const file = output && (await services.artifacts?.read(at.runId, at.commandId, output));
   if (output && !file) throw new Error("The check tool output artifact is missing.");
   return { ...result, checkRunnerId: runnerId, ...(file ? { checkToolOutput: file.bytes } : {}) };
+}
+
+/* Why: An agent that was refused a tool can stop without an answer. Then this is what a person has to know. */
+export async function readRefusedTool(
+  store: Db,
+  work: Pick<RunnerWork, "openEventSteps">,
+  execution: Pick<Execution, "id">,
+): Promise<{ tool: string; reason: string } | null> {
+  return store.run(function* (q) {
+    const at = yield* executionRunnerWorkSteps(q, execution.id);
+    if (!at) return null;
+    let refused: { tool: string; reason: string } | null = null;
+    for (let after = 0; ;) {
+      const page = yield* runnerEventPageSteps(q, at, after);
+      for (const row of page) {
+        after = row.sequence;
+        const event = yield* work.openEventSteps(q, row);
+        if (event.type !== "permission" || event.permission.decision !== "deny") continue;
+        const { name, title, kind, reason } = event.permission;
+        refused = { tool: name || title || kind || "a tool", reason };
+      }
+      if (page.length === 0) return refused;
+    }
+  });
 }

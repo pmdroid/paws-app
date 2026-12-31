@@ -78,7 +78,13 @@ import {
   type RepositoryConfigReader,
 } from "./repository-config";
 import { trustedMainFolder, trustedRootFilesAt, useGitReader } from "./closeout-spec";
-import { createRunnerKind, readRunnerCommand, Refused, registerExecutions } from "./executions";
+import {
+  createRunnerKind,
+  readRefusedTool,
+  readRunnerCommand,
+  Refused,
+  registerExecutions,
+} from "./executions";
 import { parseRuntimeFiles, RUNTIME_FILES } from "./runtimes";
 import { createWorkflows, createWorkflowsRoute, WORKFLOWS_FOLDER } from "./workflows";
 import { useEvidenceRecordObjects } from "./closeout-spec";
@@ -1758,8 +1764,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           await backend.agents.cancelItem(itemId);
         },
         commandsGone: (q, itemId, since) => remoteCommandsGoneSteps(q, itemId, since),
-        runInProgress: async (runId) => (await remote).agents.runInProgress(runId),
         readCommand: async (at) => readRunnerCommand(store, (await remote).coordinator, at),
+        refusedTool: async (review) =>
+          readRefusedTool(store, (await remote).coordinator.work, review),
         publishCommit: (input) => publishCheckedCommit({ store, commits: itemCommits }, input),
         slotFree: () =>
           store.run(function* (q) {

@@ -205,7 +205,7 @@ export class RunnerCapacityWait extends Error {
 export class CloseoutWaiting extends Error {
   override readonly name = "CloseoutWaiting";
   constructor(readonly executions: readonly string[]) {
-    super("Closeout waits for its checks.");
+    super("Closeout waits for its checks and reviews.");
   }
 }
 

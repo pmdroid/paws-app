@@ -99,6 +99,7 @@ import {
   type RerunPolicy,
   type RetryPolicy,
   type ReviewRecord,
+  type ReviewRequest,
   type ReviewResult,
   type Reviewer,
   type Severity,
@@ -194,7 +195,7 @@ export type RunRequest = {
 
 export type ReviewIntake = Reviewer;
 
-export type AddReviewInput = {
+export type PrepareReviewInput = {
   checkoutExclusions?: readonly string[];
   repo: string;
   base: string;
@@ -203,7 +204,6 @@ export type AddReviewInput = {
   task?: string;
   itemId: string;
   candidate: CandidateIdentity;
-  reviewer: ReviewIntake;
   evidenceDir?: string;
   retryBaseline?: readonly string[];
   trust?: EvaluateTrust;
@@ -212,6 +212,13 @@ export type AddReviewInput = {
 };
 
 export type AddReviewResult = { ok: true; record: ReviewRecord } | { ok: false; message: string };
+
+/* Invariant: The reviewer works between the two, also for hours and on another control plane. `record` judges again
+ * whether the review still counts.
+ */
+export type PreparedReview =
+  | { ok: true; request: ReviewRequest; record(reviewed: ReviewResult): Promise<AddReviewResult> }
+  | { ok: false; message: string };
 
 export function createGitReader(
   options: { env?: NodeJS.ProcessEnv; fetchTimeoutMs?: number; remoteTimeoutMs?: number } = {},
@@ -1315,7 +1322,15 @@ export async function preExistingFindings<T extends Finding>(
   return findings.filter((finding) => isPreExisting(finding, changed));
 }
 
-export async function addReview(input: AddReviewInput): Promise<AddReviewResult> {
+export async function addReview(
+  input: PrepareReviewInput & { reviewer: ReviewIntake },
+): Promise<AddReviewResult> {
+  const prepared = await prepareReview(input);
+  if (!prepared.ok) return prepared;
+  return prepared.record(await input.reviewer.review(prepared.request));
+}
+
+export async function prepareReview(input: PrepareReviewInput): Promise<PreparedReview> {
   const loaded = await loadOrigin(
     input.repo,
     input.checkoutExclusions,
@@ -1359,7 +1374,9 @@ export async function addReview(input: AddReviewInput): Promise<AddReviewResult>
     },
     env,
   );
-  const reviewed = await input.reviewer.review({
+  const slot = { policyDigest: policy.digest, head: resolved.head, itemId: input.itemId };
+  const round = await createEvidenceStore({ root: evidenceDir }).nextAttempt(slot);
+  const request: ReviewRequest = {
     checkoutExclusions: input.checkoutExclusions,
     item,
     candidate,
@@ -1368,9 +1385,10 @@ export async function addReview(input: AddReviewInput): Promise<AddReviewResult>
     policyDigest: policy.digest,
     skillFiles: policy.skillFiles,
     worktree: input.repo,
+    round,
     ...(earlier.length > 0 ? { earlier } : {}),
-  });
-  return withRetryLock(evidenceDir, policy.retry !== undefined, async () => {
+  };
+  const save = async (reviewed: ReviewResult): Promise<AddReviewResult> => {
     const current = await finish(
       input,
       policy,
@@ -1384,17 +1402,13 @@ export async function addReview(input: AddReviewInput): Promise<AddReviewResult>
       return { ok: false, message: row?.message ?? current.message ?? "review is blocked" };
     }
     const evidence = createEvidenceStore({ root: evidenceDir });
-    const attempt = await evidence.nextAttempt({
-      policyDigest: policy.digest,
-      head: resolved.head,
-      itemId: input.itemId,
-    });
+    const attempt = await evidence.nextAttempt(slot);
     const record = toReviewRecord(
       input,
       item.id,
       resolved.base,
       resolved.head,
-      policy.digest,
+      slot.policyDigest,
       attempt,
       reviewed,
     );
@@ -1420,7 +1434,13 @@ export async function addReview(input: AddReviewInput): Promise<AddReviewResult>
       };
     }
     return { ok: true, record: written };
-  });
+  };
+  return {
+    ok: true,
+    request,
+    record: (reviewed) =>
+      withRetryLock(evidenceDir, policy.retry !== undefined, () => save(reviewed)),
+  };
 }
 
 async function earlierRounds(
@@ -1988,7 +2008,7 @@ async function loadOrigin(
 }
 
 function toReviewRecord(
-  input: AddReviewInput,
+  input: PrepareReviewInput,
   itemId: string,
   base: string,
   head: string,
