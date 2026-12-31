@@ -1,13 +1,34 @@
 import { CARRIED_PREFIX } from "../closeout-spec";
-import { HIGH_RISK_PATHS_FILE } from "../core";
+import { HIGH_RISK_PATHS_FILE, VERIFY_STAGE_PREFIX } from "../core";
 import {
   getCloseoutProgressSteps,
   getCandidatePathsSteps,
-  listReviewFindingsSteps,
   type CandidateRisk,
+  type CloseoutStepRecord,
   type Q,
   type Steps,
 } from "../db";
+
+const NO_MATCH = "no changed path matches";
+const STANDARD_REVIEWS = new Map([
+  ["security-review", "security review"],
+  ["independent-review", "independent review"],
+]);
+const skippedByPaths = (step: CloseoutStepRecord) =>
+  step.state === "skipped" && step.detail === NO_MATCH;
+
+/* Security: A review without a list never counts as one that found nothing. A plugin's check has no evidence file, only its list. */
+function reviewProblem(review: CloseoutStepRecord): string | null {
+  const severity = review.findingSeverities?.find((level) => level !== "P3");
+  if (severity) return `has a ${severity} finding`;
+  const evidence = review.command.startsWith(VERIFY_STAGE_PREFIX) || review.evidencePath;
+  return review.state === "passed" &&
+    review.attempt >= 1 &&
+    evidence &&
+    Array.isArray(review.findingSeverities)
+    ? null
+    : "has no clean evidence for this head";
+}
 
 export function* automaticRiskApprovalSteps(
   q: Q,
@@ -60,38 +81,18 @@ export function* automaticRiskApprovalSteps(
     )
   )
     return manual(paths === null ? "changed paths are unavailable" : "changes the risk rules");
-  for (const id of ["security-review", "independent-review"]) {
-    const review = run.steps.find((step) => step.id === id && step.kind === "review");
-    const name = id === "security-review" ? "security review" : "independent review";
-    if (review === undefined) return manual(`${name} is missing`);
-    const severity = review.findingSeverities?.find((level) => level !== "P3");
-    if (severity) return manual(`${name} has a ${severity} finding`);
-    if (
-      review.state !== "passed" ||
-      review.attempt < 1 ||
-      !review.evidencePath ||
-      !Array.isArray(review.findingSeverities)
-    )
-      return manual(`${name} has no clean evidence for this head`);
+  const reviews = run.steps.filter((step) => step.kind === "review");
+  for (const [id, name] of STANDARD_REVIEWS)
+    if (!reviews.some((step) => step.id === id)) return manual(`${name} is missing`);
+  for (const review of reviews) {
+    const standard = STANDARD_REVIEWS.get(review.id);
+    if (!standard && skippedByPaths(review)) continue;
+    const problem = reviewProblem(review);
+    if (problem) return manual(`${standard ?? review.id} ${problem}`);
   }
   if (run.steps.some((step) => step.detail?.startsWith(CARRIED_PREFIX)))
     return manual("a Closeout check was carried from an earlier commit");
-  if (
-    run.steps.some(
-      (step) =>
-        step.state !== "passed" &&
-        !(step.state === "skipped" && step.detail === "no changed path matches"),
-    )
-  )
+  if (run.steps.some((step) => step.state !== "passed" && !skippedByPaths(step)))
     return manual("a Closeout check has not passed");
-  const finding = (yield* listReviewFindingsSteps(q, {
-    itemId: risk.itemId,
-    head: risk.head,
-    status: "open",
-  })).find((entry) => entry.severity !== "P3");
-  if (finding)
-    return manual(
-      `${finding.review === "security-review" ? "security review" : finding.review === "independent-review" ? "independent review" : finding.review} has a ${finding.severity} finding`,
-    );
   return { eligible: true, detail: "Passes automatically: both reviews clean" };
 }

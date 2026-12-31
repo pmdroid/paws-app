@@ -137,6 +137,7 @@ import {
   readHostAddress,
   riskCarryOverReason,
   repositoryIdOf,
+  VERIFY_STAGE_PREFIX,
   type ApprovalItem,
 } from "../../../core";
 import { linkAnswererId } from "../../../questions";
@@ -3021,13 +3022,12 @@ function toLiveCheck(
   row: CloseoutProgressRecord,
 ): StatusCheck {
   const end = step.finishedAt ?? nowMs;
-  const prefix = "Verify stage · ";
-  const stage = step.kind === "review" && step.command.startsWith(prefix);
+  const stage = step.kind === "review" && step.command.startsWith(VERIFY_STAGE_PREFIX);
   return {
     id: step.id,
     kind: stage ? "verify" : isRuleStep(step, row) ? "rule" : step.kind,
     state: step.state,
-    command: stage ? step.command.slice(prefix.length).trim() || step.id : step.command,
+    command: stage ? step.command.slice(VERIFY_STAGE_PREFIX.length).trim() || step.id : step.command,
     detail: step.detail,
     attempt: step.attempt,
     timeoutSeconds: step.timeoutSeconds,

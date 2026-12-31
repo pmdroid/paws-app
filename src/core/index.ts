@@ -251,7 +251,12 @@ export {
   type RiskTier,
 } from "./risk";
 export { routeFits } from "./route";
-export { findingPlace, reviewFindingKey, type ReviewFindingStatus } from "./review-finding";
+export {
+  findingPlace,
+  reviewFindingKey,
+  VERIFY_STAGE_PREFIX,
+  type ReviewFindingStatus,
+} from "./review-finding";
 
 export {
   BRIEF_PLACEHOLDERS,

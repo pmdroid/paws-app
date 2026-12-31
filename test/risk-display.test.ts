@@ -18,7 +18,6 @@ import {
   finishCloseoutProgress,
   insertLinkAsk,
   recordLinkAskDecision,
-  recordReviewFindings,
   saveCheckpoint,
   type Db,
 } from "../src/db";
@@ -43,6 +42,7 @@ const scenarios = ["clean", "P2", "missing security", "rules change", "off", "un
 async function fixture(
   scenario: (typeof scenarios)[number] = "clean",
   publicUrl: string | null = "https://paws.example",
+  more: Record<string, string[]> = {},
 ) {
   const { db, close: closeDb } = await tempStore();
   const now = 1_700_000_000_000;
@@ -89,7 +89,7 @@ async function fixture(
     policyPaths: ["rules.ts"],
   };
   await reader.remember(item.id, "head", context);
-  for (const id of ["security-review", "independent-review"]) {
+  for (const id of ["security-review", "independent-review", ...Object.keys(more)]) {
     if (id === "security-review" && scenario === "missing security") continue;
     await upsertCloseoutStep(
       db,
@@ -112,7 +112,7 @@ async function fixture(
         logPath: null,
         evidencePath: `${id}.json`,
         findings: null,
-        findingSeverities: scenario === "P2" && id === "security-review" ? ["P2"] : [],
+        findingSeverities: scenario === "P2" && id === "security-review" ? ["P2"] : (more[id] ?? []),
         ordinal: 0,
       },
       now,
@@ -339,25 +339,8 @@ test("a human approval carried over by the lane is displayed as approved", async
   );
 });
 
-test("custom review findings name the actual review", async () => {
-  const f = await fixture();
-  await recordReviewFindings(f.db, {
-    itemId: f.item.id,
-    repository: "acme/repo",
-    head: "head",
-    seenAt: 3,
-    findings: [
-      {
-        review: "custom-review",
-        severity: "P2",
-        location: "auth.ts:1",
-        text: "Unsafe access",
-        bugClass: "review",
-        why: "below failOn",
-      },
-    ],
-    reviewed: [],
-  });
+test("a problem in a custom review names that review", async () => {
+  const f = await fixture("clean", undefined, { "custom-review": ["P2"] });
   expect((await f.reader.read(f.item.id))?.detail).toBe(
     "Manual approval required: custom-review has a P2 finding",
   );

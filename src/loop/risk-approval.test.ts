@@ -860,7 +860,7 @@ test("a failed rule probe asks even if the run was accepted", async () => {
   await f.close();
 });
 
-test("P3 snapshots pass before the shared finding import, regardless of display text", async () => {
+test("P3 snapshots pass, regardless of display text", async () => {
   const f = await cleanRiskFixture();
   await f.step(
     "security-review",
@@ -973,34 +973,80 @@ test("a cached review keeps only the snapshot of its unchanged attempt", async (
   await f.close();
 });
 
-for (const severity of ["P2", "P3"] as const) {
-  test(`shared reports can veto but cannot authorize this head's ${severity} review`, async () => {
-    const f = await cleanRiskFixture();
-    await f.step("security-review", "Original report", [severity]);
-    await f.report("security-review", severity, "Same finding");
-    await insertSavedWork(f.db, { id: "other-item", title: "Other" });
-    await recordReviewFindings(f.db, {
-      itemId: "other-item",
-      repository: "acme/repo",
-      head: heads.changed,
-      seenAt: NOW + 1,
-      findings: [
-        {
-          severity: severity === "P2" ? "P3" : "P2",
-          review: "independent-review",
-          location: "session.ts:12",
-          text: "Same finding",
-          bugClass: "review",
-          why: "below failOn",
-        },
-      ],
-      reviewed: [],
+test("only this head's own review decides, whatever is saved about older or other work", async () => {
+  const f = await cleanRiskFixture();
+  await f.report("security-review", "P1", "Open since an earlier commit");
+  expect((await listReviewFindings(f.db))[0]).toMatchObject({ severity: "P1", status: "open" });
+  expect(await f.read()).toBe("approved");
+  await exec(f.db, sql`DROP TABLE review_finding CASCADE`);
+  expect(await f.read()).toBe("approved");
+  await f.step("security-review", "Notes", ["P2"]);
+  expect(await f.read()).toBe("missing");
+  await f.close();
+});
+
+const reasonNow = async (f: Awaited<ReturnType<typeof cleanRiskFixture>>) => {
+  const risk = (await getCandidateRisk(f.db, f.itemId, heads.s))!;
+  return f.db.run((q) =>
+    automaticRiskApprovalSteps(q, risk, {
+      autoApproveHighRisk: true,
+      policyDigest: "policy",
+      policyPaths: [],
+    }),
+  );
+};
+
+test("every other configured review has to be clean too, and a problem names it", async () => {
+  const f = await cleanRiskFixture();
+  const asks = async (why: string) =>
+    expect(await reasonNow(f)).toEqual({
+      eligible: false,
+      detail: `Manual approval required: reviews/database ${why}`,
     });
-    expect((await listReviewFindings(f.db))[0]?.severity).toBe(severity === "P2" ? "P3" : "P2");
-    expect(await f.read()).toBe("missing");
-    await f.close();
+  await f.step("reviews/database", "Notes", ["P3"]);
+  expect(await f.read()).toBe("approved");
+  await f.step("reviews/database", "Notes", ["P3", "P2"]);
+  await asks("has a P2 finding");
+  await f.step("reviews/database", null, null);
+  await asks("has no clean evidence for this head");
+  await f.step("reviews/database");
+  await updateStep(f.db, "reviews/database", { findings: "{bad" });
+  await asks("has no clean evidence for this head");
+  await f.step("reviews/database");
+  await updateStep(f.db, "reviews/database", { evidencePath: null });
+  await asks("has no clean evidence for this head");
+  await f.step("reviews/database");
+  await updateStep(f.db, "reviews/database", { detail: carriedMessage(heads.base) });
+  expect((await reasonNow(f)).detail).toContain("carried from an earlier commit");
+  await updateStep(f.db, "reviews/database", {
+    state: "skipped",
+    detail: "no changed path matches",
+    evidencePath: null,
+    findings: null,
   });
-}
+  expect(await f.read()).toBe("approved");
+  await updateStep(f.db, "security-review", {
+    state: "skipped",
+    detail: "no changed path matches",
+  });
+  expect(await f.read()).toBe("missing");
+  await f.close();
+});
+
+test("a plugin's check needs its list, and has no evidence file", async () => {
+  const f = await cleanRiskFixture();
+  await f.step("accessibility");
+  await updateStep(f.db, "accessibility", {
+    command: "Verify stage · Accessibility",
+    evidencePath: null,
+  });
+  expect(await f.read()).toBe("approved");
+  await updateStep(f.db, "accessibility", { findings: null });
+  expect((await reasonNow(f)).detail).toBe(
+    "Manual approval required: accessibility has no clean evidence for this head",
+  );
+  await f.close();
+});
 
 for (const severity of ["P0", "P1", "P2"] as const) {
   test(`structured ${severity} in a passed review blocks regardless of display format or dismissal`, async () => {
@@ -1103,30 +1149,6 @@ test("the exact-head progress reader selects the latest run and preserves the un
     ),
   );
   expect((await getCloseoutProgress(f.db, f.itemId, heads.s))?.policyDigest).toBe("other-policy");
-  await f.close();
-});
-
-test("a new or reopened finding at S revokes automatic eligibility", async () => {
-  const f = await cleanRiskFixture();
-  expect(await f.read()).toBe("approved");
-  await f.report("security-review", "P2", "Unsafe reuse");
-  expect(await f.read()).toBe("missing");
-  const finding = (await listReviewFindings(f.db))[0]!;
-  await setReviewFindingStatus(f.db, {
-    id: finding.id,
-    status: "dismissed",
-    reason: "Reviewed",
-    by: "starter",
-    now: NOW,
-  });
-  expect(await f.read()).toBe("approved");
-  await setReviewFindingStatus(f.db, {
-    id: finding.id,
-    status: "open",
-    by: "starter",
-    now: NOW + 1,
-  });
-  expect(await automaticMerge(f)).toEqual({ ok: false, block: "risk_approval" });
   await f.close();
 });
 
