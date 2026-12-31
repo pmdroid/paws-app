@@ -23,6 +23,7 @@ import { closeRunnerTurnWaitSteps } from "./runner-turn-waits";
 import { runnerLeaseCutoff } from "./runner-lease";
 import type { WorkItemRecord } from "./items";
 import { branchHeldByOtherItemSteps } from "./work-item-fields";
+import { itemWorkRunSteps } from "./turn-executions";
 
 export * from "./runner-turn-waits";
 
@@ -442,8 +443,8 @@ export function* savesFinalCheckpointSteps(
   runId: string,
   now: number,
 ): Steps<boolean> {
-  if (item.currentRunId !== runId || !(yield* runnerCheckpointPendingSteps(q, runId, now)))
-    return false;
+  if ((yield* itemWorkRunSteps(q, item)) !== runId) return false;
+  if (!(yield* runnerCheckpointPendingSteps(q, runId, now))) return false;
   if (!item.cancelRequested && item.state !== "cancelled") return true;
   return !(yield* branchHeldByOtherItemSteps(q, item.branchName, item.id));
 }

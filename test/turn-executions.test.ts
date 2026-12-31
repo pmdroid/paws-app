@@ -5,6 +5,7 @@ import {
   cancelItemExecutionsSteps,
   claimNextJobSteps,
   closeExpiredRunnerLeases,
+  driveItemSteps,
   EXECUTION_QUEUE,
   getWorkItem,
   haltSteps,
@@ -252,4 +253,20 @@ test("a turn whose runner is gone fails once its lease is over", async () => {
   expect(await closeExpiredRunnerLeases(db, clock.at)).toEqual([run.id]);
   expect(await turn()).toMatchObject({ state: "failed", reason: "The runner stopped answering." });
   expect((await work())?.endedAt).toBe(clock.at);
+});
+
+test("while a turn is open it says who works on the item, whatever run the item links to", async () => {
+  const { fixture, turn, started, report, saved, db, item, now, clock } = await setup();
+  const { command, submit } = await started();
+  await seed(db, (q) => q.orm.update(q.t.workItem).set({ currentRunId: null, state: "running" }));
+  await report(command, { type: "checkpoint", reason: "interval", sha });
+  expect(await saved()).toBe(sha);
+  await db.run((q) => q.exec(q.orm.delete(q.t.job)));
+  clock.at += 600_000;
+  expect(await db.transaction((q) => driveItemSteps(q, item.id, now()))).toBeNull();
+  clock.at -= 600_000;
+  await submit();
+  expect(await turn()).toMatchObject({ state: "done" });
+  await expect(report(command, { type: "progress", text: "late" })).rejects.toThrow();
+  await expect(fixture.results.read(command.runId, 1, command.id)).rejects.toThrow();
 });

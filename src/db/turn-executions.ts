@@ -1,4 +1,4 @@
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, sql, type SQL } from "drizzle-orm";
 import { OUTBOX_ACTIVITY, ulid } from "../core";
 import {
   RUNNER_CHECKPOINT_LIMIT_MS,
@@ -17,7 +17,7 @@ import {
   sendExecutionSteps,
   type Execution,
 } from "./executions";
-import { getWorkItemSteps, saveCheckpointSteps } from "./items";
+import { getWorkItemSteps, saveCheckpointSteps, type WorkItemRecord } from "./items";
 import { enqueueOutboxOnceSteps } from "./outbox";
 import { RUNNER_ONLINE_MS } from "./runner-lease";
 import {
@@ -65,6 +65,19 @@ export function* itemTurnSteps(q: Q, itemId: string): Steps<Execution | null> {
 }
 
 export const turnRunId = (turn: Execution) => (turn.input as TurnInput).runId;
+
+/* Invariant: Who works on the item now. An open turn says it itself. Between two turns it is the run of the last one. */
+export function* itemWorkRunSteps(
+  q: Q,
+  item: Pick<WorkItemRecord, "id" | "currentRunId">,
+): Steps<string | null> {
+  const turn = yield* itemTurnSteps(q, item.id);
+  return turn && isOpenExecution(turn.state) ? turnRunId(turn) : item.currentRunId;
+}
+
+export const itemTurnOpen = (itemId: SQL) => sql`EXISTS (SELECT 1 FROM work_execution own
+  JOIN execution turn ON turn.id = own.execution_id
+  WHERE own.item_id = ${itemId} AND own.purpose = 'implement' AND turn.ended_at IS NULL)`;
 
 /* Invariant: The open turn that this run has on a machine. Its row is locked before the machine's. */
 export function* lockOpenTurnSteps(q: Q, runId: string): Steps<Execution | null> {
@@ -183,7 +196,7 @@ export function* recordTurnCheckpointSteps(
   const { sha, dropped, reason } = event;
   if (!sha || dropped !== undefined) return;
   const item = yield* getWorkItemSteps(q, command.itemId);
-  if (!item || item.currentRunId !== command.runId) return;
+  if (!item || (yield* itemWorkRunSteps(q, item)) !== command.runId) return;
   const { baseSha, mainSha } = command.repository;
   const { checkpointMain: _, ...checkpoint } = item.checkpoint ?? {
     phase: "running" as const,

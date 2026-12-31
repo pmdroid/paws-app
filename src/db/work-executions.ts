@@ -17,6 +17,7 @@ import { getWorkItemSteps, type WorkItemRecord } from "./items";
 import { itemOwnerScopeRowSteps } from "./runner-eligibility";
 import { RUNNER_EXECUTION, runExecutionSteps } from "./runner-executions";
 import type { workExecution } from "./schema-pg";
+import { itemWorkRunSteps } from "./turn-executions";
 
 export type WorkExecution = typeof workExecution.$inferSelect;
 
@@ -101,8 +102,9 @@ function* workExecutionStandsSteps(
   return (yield* getItemCandidateSteps(q, item.id))?.sha === work.head;
 }
 
-/* Security: Work without an execution belongs to the item only while it is its current run. So does the turn of the
- * item's agent, which ends as soon as another run takes the item.
+/* Security: The open turn of the item's agent has the right to work on it by itself. It ends as soon as another run
+ * takes the item. A turn that is over may still hand in what it did while no other run has the item, and so may work
+ * without an execution.
  */
 export function* runHoldsItemSteps(
   q: Q,
@@ -110,10 +112,10 @@ export function* runHoldsItemSteps(
   runId: string,
   executionId: string | null,
 ): Steps<boolean> {
-  const turn =
-    executionId === null || (yield* workExecutionSteps(q, executionId))?.purpose === "implement";
-  if (turn) return item.currentRunId === runId;
-  return yield* workExecutionStandsSteps(q, executionId, item);
+  if (executionId === null) return (yield* itemWorkRunSteps(q, item)) === runId;
+  const work = yield* workExecutionSteps(q, executionId);
+  if (work?.purpose !== "implement") return yield* workExecutionStandsSteps(q, executionId, item);
+  return work.itemId === item.id && (yield* itemWorkRunSteps(q, item)) === runId;
 }
 
 /* Why: Two commands of one work share a checkout, so they never run at the same time. */

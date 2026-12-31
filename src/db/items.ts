@@ -697,8 +697,13 @@ export function* setCurrentRunSteps(q: Q, id: string, runId: string | null, now 
     yield* cancelExecutionSteps(q, turn.id, "Another run took the work over.", now);
 }
 
-export async function setCurrentRun(store: Db, id: string, runId: string | null): Promise<void> {
-  await store.run((q) => setCurrentRunSteps(q, id, runId));
+export async function setCurrentRun(
+  store: Db,
+  id: string,
+  runId: string | null,
+  now = Date.now(),
+): Promise<void> {
+  await store.run((q) => setCurrentRunSteps(q, id, runId, now));
 }
 
 export function* syncClockSteps(q: Q, id: string, mono: number) {
