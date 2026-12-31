@@ -51,6 +51,11 @@ import {
   type TestNeed,
 } from "../db";
 import { pluginSettings, type PluginHost } from "./plugin-inputs";
+import {
+  agentPluginProblemSteps,
+  neededStagesProblemSteps,
+  PluginNotReady,
+} from "./required-plugins";
 import { hostPart, NO_CODE_HOST } from "../code-host";
 import {
   PluginConfigError,
@@ -403,6 +408,8 @@ import {
   candidatePolicyDigests,
   diskMirrorMain,
   readMainPolicy,
+  neededStages,
+  type NeededStage,
   ciMappings,
   trustedMergeResultPolicyError,
   mainTestChecks,
@@ -1224,6 +1231,11 @@ export class Orchestrator {
       file?: RepositoryConfig;
       expires: number;
     }
+  >();
+  /* Why: The plugin checks of a main commit never change, so each repository keeps those of its newest one. */
+  private readonly neededStages = new Map<
+    string,
+    { commit: string; stages: readonly NeededStage[] }
   >();
   private readonly repositoryReadRetries = new Map<string, number>();
   private readonly repositoryReads = new Set<string>();
@@ -2221,7 +2233,13 @@ export class Orchestrator {
       if (
         modelWait &&
         !(item.state === "queued" && sameRunnerWait(runnerCapacityWait(job.payload), modelWait)) &&
-        (await this.requeueForModel(item, job, undefined, undefined, modelWait))
+        (await this.requeueForModel(
+          item,
+          job,
+          error instanceof PluginNotReady ? "Retry now that the plugin is ready." : undefined,
+          undefined,
+          modelWait,
+        ))
       ) {
         journalCaught(
           error,
@@ -9448,6 +9466,8 @@ export class Orchestrator {
         }
       }
     }
+    if (repository && file?.mainCommit && !isLocalRepository(repository.owner))
+      await this.readNeededStages(repository, file.mainCommit, signal);
     signal.throwIfAborted();
     this.repositoryAdmissions.set(item.id, {
       version: item.version,
@@ -9455,6 +9475,44 @@ export class Orchestrator {
       file,
       expires: this.now() + 60_000,
     });
+  }
+
+  /* Why: What can't be read now holds nothing up. Closeout reads it again and says what is wrong. */
+  private async readNeededStages(
+    repository: RepositoryBinding,
+    commit: string,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const name = repositoryIdOf(repository);
+    if (!this.options.verifyStages || this.neededStages.get(name)?.commit === commit) return;
+    const source = this.mirrorsOff() ? this.repositorySource(repository) : null;
+    const path = mirrorPath(this.options.pawsRoot, repository.owner, repository.repo);
+    try {
+      const stages = await (source
+        ? neededStages(path, commit, createRepositoryReader({ locate: () => source, signal }))
+        : neededStages(path, commit));
+      this.neededStages.set(name, { commit, stages });
+    } catch (error) {
+      signal.throwIfAborted();
+      journalCaught(error, "orchestrator.readNeededStages", name, undefined, this.options.journal);
+    }
+  }
+
+  /* Invariant: Names the first plugin that this work can't do without and that isn't ready. A plugin that the work can do without is never here. */
+  private *requiredPluginsProblemSteps(
+    q: Q,
+    itemId: string,
+    agent: AgentProfile["agent"],
+    file: RepositoryConfig | undefined,
+  ): Steps<string | null> {
+    const workspaceId = (yield* itemOwnerScopeRowSteps(q, itemId))?.workspaceId;
+    if (!workspaceId) return null;
+    const installations = this.options.pluginHost?.installations ?? [];
+    const problem = yield* agentPluginProblemSteps(q, workspaceId, agent, installations);
+    if (problem || !file) return problem;
+    return (
+      (yield* this.options.extensions?.secretsProblemSteps(q, workspaceId, file) ?? []) ?? null
+    );
   }
 
   private async implementerUse(item: WorkItemRecord) {
@@ -9515,6 +9573,24 @@ export class Orchestrator {
     const blocked = yield* itemPluginProfilesWaitSteps(q, item.id, resolved);
     if (blocked) {
       onBlocked?.(blocked);
+      return undefined;
+    }
+    const file = entry?.file ?? saved?.repositoryConfig;
+    const { agent } = resolved.implementer;
+    let problem = yield* this.requiredPluginsProblemSteps(q, item.id, agent, file);
+    if (!problem && !saved && entry?.repository) {
+      const needed = this.neededStages.get(repositoryIdOf(entry.repository));
+      const workspaceId = (yield* itemOwnerScopeRowSteps(q, item.id))?.workspaceId;
+      if (workspaceId && needed && needed.commit === file?.mainCommit)
+        problem = yield* neededStagesProblemSteps(
+          q,
+          workspaceId,
+          needed.stages,
+          this.options.verifyStages ?? [],
+        );
+    }
+    if (problem) {
+      onBlocked?.(problem);
       return undefined;
     }
     return refusedRoute ? { ...resolved, refusedRoute } : resolved;
@@ -9699,6 +9775,7 @@ export class Orchestrator {
       itemPluginProfilesWaitSteps(q, item.id, selection.profiles),
     );
     if (blocked) throw new ReviewerNotInstalled(blocked);
+    await this.assertPluginsReady(item.id, selection);
     const pluginInputs =
       retry && previous
         ? previous.pluginInputs
@@ -10015,6 +10092,14 @@ export class Orchestrator {
     await this.savePluginInputs(runId, saved, pluginInputs);
   }
 
+  private async assertPluginsReady(itemId: string, snapshot: ProfileSnapshot): Promise<void> {
+    const { profiles, repositoryConfig } = snapshot;
+    const problem = await this.store.run((q) =>
+      this.requiredPluginsProblemSteps(q, itemId, profiles.implementer.agent, repositoryConfig),
+    );
+    if (problem) throw new PluginNotReady(problem);
+  }
+
   private async checkRunProfiles(item: WorkItemRecord, runId: string): Promise<boolean> {
     const saved = await this.readProfileSnapshot(runId);
     if (!saved) return true;
@@ -10030,8 +10115,10 @@ export class Orchestrator {
         )) ||
         (!item.cancelRequested && (await this.heldByPublication(item)));
       if (!working) gone = await this.goneAgent(item);
+      if (!gone && !working) await this.assertPluginsReady(item.id, saved);
       if (!gone) await this.updatePluginInputs(item.id, runId, saved, working);
     } catch (error) {
+      if (error instanceof PluginNotReady) throw error;
       await this.fail(
         item,
         "plugin_configuration",

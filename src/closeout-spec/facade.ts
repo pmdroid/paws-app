@@ -1166,6 +1166,35 @@ export async function readMainPolicy(
   };
 }
 
+export type NeededStage = { check: string; stage: string };
+
+/* Invariant: Only the plugin checks that every change needs. One that a path, a profile or a person decides isn't here. */
+export async function neededStages(
+  repo: string,
+  main: string,
+  reader: GitReader = mirrorReader,
+): Promise<NeededStage[]> {
+  const input = { repo, git: reader };
+  const loaded = await filled(input, () => loadCommitPolicy(input, main));
+  if (!loaded.ok) {
+    if (loaded.kind === "unavailable")
+      throw new PolicyReadUnavailable(loaded.message, loaded.retryAfterMs, PUBLIC_POLICY_PATH);
+    return [];
+  }
+  const { items = [], profiles = {} } = loaded.policy ?? {};
+  const skipped = new Set(Object.values(profiles).flatMap(({ skip }) => skip ?? []));
+  return items.flatMap((item) =>
+    item.kind !== "verify" ||
+    "supported" in item ||
+    item.paths ||
+    item.except ||
+    item.optional ||
+    skipped.has(item.id)
+      ? []
+      : [{ check: item.id, stage: item.stageId }],
+  );
+}
+
 async function lastPolicyChange(repo: string, main: string): Promise<string | null> {
   const logged = await git(
     repo,

@@ -5,6 +5,7 @@ import {
   opensPullRequestsAsMember,
   pluginButtonsOf,
   readInstallationPlugin,
+  pluginSetUpSteps,
 } from "./settings";
 import { createExtensions, createPluginIssues } from "./extensions";
 import { helperReady } from "./helper-models";
@@ -348,6 +349,7 @@ import {
   createRepositoryGit,
   repositoryCommentFilter,
   BUILTIN_VERIFY_STAGES,
+  STAGE_OFF,
   verifyStageInfo,
   verifyRegistrations,
   mainCommitRepository,
@@ -2103,7 +2105,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     (await store.run((q) => workspacePluginSwitchesSteps(q, workspaceId))).off.includes(
       `extension:${id}`,
     )
-      ? "which is turned off for this workspace. An admin can turn it on under Workspace › Plugins."
+      ? STAGE_OFF
       : undefined;
   let server: TlsServer;
   let webhookServer: WebhookServer | null = null;
@@ -2168,6 +2170,23 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         };
       },
       doctor: async (scope) => {
+        /* Why: Work goes on without a plugin that isn't set up, so an admin has to see it here. */
+        const notSetUpRow = async (workspaceId: string, id: string) => {
+          if (!/^(extension|agent-provider):/.test(id)) return [];
+          const installation = vmPlugins.installations.find(
+            ({ definition }) => pluginIdOf(definition) === id,
+          );
+          if (!installation || !runSettingsOf(installation.definition)) return [];
+          const { values, secrets } = await store.run((q) =>
+            pluginSetUpSteps(q, workspaceId, installation),
+          );
+          // Why: An extension can have a secret that isn't always needed. An agent needs each of its own.
+          const enough = id.startsWith("extension:")
+            ? Math.min(1, secrets.declared)
+            : secrets.declared;
+          const complete = values && secrets.saved >= enough;
+          return complete ? [] : pluginHealthRows(id, { state: "limited", facts: [] });
+        };
         /* Why: The checks of plugins that bring their own (agent tools, secrets, event sources),
          * the exporters' last results and the agents' accounts, for this workspace.
          */
@@ -2187,7 +2206,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             running.map(async (plugin) => {
               const id = `${plugin.kind}:${plugin.pluginId}`;
               const run = runs.get(id);
-              if (!run) return [];
+              if (!run) return await notSetUpRow(workspaceId, id);
               try {
                 const { value, at } = await doctorCache.read(
                   `plugin:${workspaceId}:${id}`,

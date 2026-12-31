@@ -10,6 +10,7 @@ export {
   type PluginCheckRun,
 } from "./plugin-administration";
 export type { EntryTools } from "./works-with";
+export { pluginSetUpSteps } from "./plugin-setup";
 export { readInstallationPlugin } from "./installation-plugin";
 export {
   PLUGIN_ACTIONS_PATH,

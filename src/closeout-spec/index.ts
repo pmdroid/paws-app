@@ -102,6 +102,8 @@ export {
   checkoutPolicyFiles,
   createGitReader,
   COMMIT_LOOKUP_UNREACHABLE,
+  neededStages,
+  type NeededStage,
   readMainPolicy,
   useGitReader,
   trustedChangedPaths,

@@ -392,6 +392,7 @@ export {
   validatePluginInput,
   resolvePluginInputs,
   PluginConfigError,
+  PluginNotSetUp,
   type PluginInputs,
 } from "./configuration";
 

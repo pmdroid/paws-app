@@ -22,6 +22,9 @@ type Registry = {
 
 export class PluginConfigError extends Error {}
 
+/* Why: An admin didn't finish the plugin's settings. It is no mistake of the repository's paws.yaml. */
+export class PluginNotSetUp extends PluginConfigError {}
+
 function record(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype;
 }
@@ -127,11 +130,8 @@ export function resolvePluginInputs(
       )
         continue;
       const wrong = mode === "settings" ? wrongSetting(spec, values) : null;
-      throw new PluginConfigError(
-        wrong === null
-          ? pluginId + " invalid workspace configuration"
-          : `Check "${wrong}" and try again.`,
-      );
+      if (wrong !== null) throw new PluginConfigError(`Check "${wrong}" and try again.`);
+      throw new PluginNotSetUp(pluginId + " invalid workspace configuration");
     }
     merge("trusted-main", repository?.values[pluginId]);
     if (!registry.validateConfig(pluginId, values))

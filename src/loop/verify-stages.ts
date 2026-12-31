@@ -105,7 +105,7 @@ function digest(value: unknown): string {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
 
-const holdText = (checkId: string, stageId: string, reason: string) =>
+export const holdText = (checkId: string, stageId: string, reason: string) =>
   `${checkId} needs the ${stageId} plugin, ${reason}`;
 
 /* Why: What a repository's page says of a plugin check before any work runs it. What the work itself must bring,
@@ -126,6 +126,9 @@ export async function verifyStageInfo(
     ? { label }
     : { label, hold: holdText(check.id, id, BAD_SETTINGS) };
 }
+
+export const STAGE_OFF =
+  "which is turned off for this workspace. An admin can turn it on under Workspace › Plugins.";
 
 const BAD_SETTINGS = "which doesn't accept this check's settings. Correct them on main.";
 

@@ -1,6 +1,6 @@
 import type { HostTools, RunAgentOptions, SentSkill } from "../acp";
 import { openSecret } from "../credentials";
-import { workspacePluginSwitchesSteps, readSecretSteps, type Db, type Q } from "../db";
+import { workspacePluginSwitchesSteps, readSecretSteps, type Db, type Q, type Steps } from "../db";
 import { journal } from "../journal";
 import { pluginIdOf, readPluginSettingsSteps } from "../plugin-settings";
 import {
@@ -16,7 +16,7 @@ import {
 } from "../plugins";
 import { secretsForRun, type RepositoryConfig } from "../repository-config";
 import { HostToolDefinitionsSchema } from "../runner-protocol";
-import { bindingName, type PluginCheckRun } from "../settings";
+import { bindingName, pluginSetUpSteps, type PluginCheckRun } from "../settings";
 import type { InstalledExtension } from "../plugin-packages";
 import { bounded } from "./bounded";
 import {
@@ -99,6 +99,28 @@ function extensionsOf(
       const values = { ...runSettingsOf(p.definition)?.defaults, ...row.values };
       return row.revision && registry.validateConfig(id, values) ? values : null;
     });
+  }
+  /* Why: Work never starts without a secret that its repository names, so the work can say what is missing before it gets a machine. */
+  function* secretsProblemSteps(
+    q: Q,
+    workspaceId: string,
+    file: RepositoryConfig,
+  ): Steps<string | null> {
+    if (!secretsForRun(file, "implementer").length && !secretsForRun(file, "checks").length)
+      return null;
+    const id = file.secrets!.provider;
+    const problem = (reason: string) =>
+      `This repository's secrets come from the ${id.slice(id.indexOf(":") + 1)} plugin, ${reason} under Workspace › Plugins.`;
+    const provider = byId.get(id);
+    if (!provider || !("resolve" in provider))
+      return problem("which isn't running. An admin can install or fix it");
+    if ((yield* workspacePluginSwitchesSteps(q, workspaceId)).off.includes(id))
+      return problem("which is turned off for this workspace. An admin can turn it on");
+    // Why: A provider can have a secret that isn't always needed, so one is enough here.
+    const { values, saved, secrets } = yield* pluginSetUpSteps(q, workspaceId, provider);
+    return saved && values && (secrets.saved || !secrets.declared)
+      ? null
+      : problem("which isn't set up. An admin can finish it");
   }
   function context(
     workspaceId: string,
@@ -334,6 +356,7 @@ function extensionsOf(
     forRun,
     forHelper,
     inspectRepository,
+    secretsProblemSteps,
     suggestions,
     reviewJob,
   };
@@ -400,6 +423,8 @@ export function createExtensions(
     forHelper: (...input: Parameters<Running["forHelper"]>) => current.forHelper(...input),
     inspectRepository: (...input: Parameters<Running["inspectRepository"]>) =>
       current.inspectRepository(...input),
+    secretsProblemSteps: (...input: Parameters<Running["secretsProblemSteps"]>) =>
+      current.secretsProblemSteps(...input),
     details: health.details,
     webhook: async (workspaceId: string, name: string, request: Request) =>
       (await takeRequest(workspaceId, name, request)) ?? new Response(null, { status: 401 }),
