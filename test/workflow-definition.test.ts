@@ -7,7 +7,7 @@ import { Changed, Evidence, Merged, Message, one, Report, step } from "../src/pl
 import { Definition, problems, type Kit } from "../src/workflows/definition";
 import { readDefinition } from "../src/workflows/files";
 import { offeredKit } from "../src/workflows/kit";
-import { sendBack, settle, stateOf, type Now } from "../src/workflows/next";
+import { settle, stateOf, type Now } from "../src/workflows/next";
 import { example } from "./workflow-files-world";
 import { examplePlugin, examplePlugins } from "./workflow-plugins";
 
@@ -301,13 +301,6 @@ describe("what can start", () => {
     expect(stateOf(flow, { ...now, b: { state: "unclear" }, only: { state: "done" } })).toBe(
       "stopped",
     );
-  });
-
-  test("a change that is sent back starts its maker and opens everything after it again", () => {
-    const done = Object.fromEntries(Object.keys(open).map((id) => [id, { state: "done" }])) as Now;
-    expect(states(sendBack(flow, done, "b"))).toEqual({
-      ...{ a: "done", b: "ready", join: "open", only: "done", went: "open", after: "open" },
-    });
   });
 });
 

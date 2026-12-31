@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { spyOn } from "bun:test";
 import * as acp from "../../src/acp";
 import * as closeoutSpec from "../../src/closeout-spec";
+import * as executionRecords from "../../src/executions";
 import * as loop from "../../src/loop";
 import { startPaws } from "../../src/index";
 import {
@@ -125,6 +126,16 @@ let services!: {
   health: ReturnType<typeof createRunnerHealth>;
 };
 let orchestrator!: ReturnType<typeof loop.attachOrchestrator>;
+const { createRunnerKind, registerExecutionEvents } = executionRecords;
+spyOn(executionRecords, "createRunnerKind").mockImplementation((options) =>
+  createRunnerKind({ ...options, work: async () => services.work }),
+);
+spyOn(executionRecords, "registerExecutionEvents").mockImplementation((store, jobs) =>
+  registerExecutionEvents(store, jobs, async () => ({
+    ...services,
+    handlers: orchestrator.reviewerEvents,
+  })),
+);
 const attach = loop.attachOrchestrator;
 spyOn(loop, "attachOrchestrator").mockImplementation((options) => {
   const { store, jobs, outbox } = options;
@@ -175,9 +186,7 @@ spyOn(loop, "attachOrchestrator").mockImplementation((options) => {
     })),
     remoteExecution: {
       agentForItem: backend.forItem,
-      agentForSession() {
-        throw new Error("Unexpected routing helper");
-      },
+      readCommand: (at) => executionRecords.readRunnerCommand(store, { results }, at),
       cancelItem: (id) => backend.cancelItem(id),
     },
     launch() {
@@ -580,18 +589,20 @@ function finish(command: RunnerCommand) {
 async function restartMidTurn(command: RunnerCommand) {
   assert(command.type === "run" || command.type === "review");
   const execution = executions.get(command.id)!;
-  const consumed = async () =>
-    (await paws.store.run((q) =>
-      q.one(
+  // Why: Nobody follows a review while it runs, so its activity is only stored.
+  const arrived = async () =>
+    (await paws.store.run((q) => {
+      const { runnerWork: w } = q.t;
+      return q.one(
         q.orm
-          .select({ n: q.t.runnerWork.consumedSequence })
-          .from(q.t.runnerWork)
-          .where(eq(q.t.runnerWork.commandId, command.id)),
-      ),
-    ))!.n;
-  const previous = await consumed();
+          .select({ n: command.type === "run" ? w.consumedSequence : w.lastSequence })
+          .from(w)
+          .where(eq(w.commandId, command.id)),
+      );
+    }))!.n;
+  const previous = await arrived();
   say(command, `Before restart ${command.id}.`);
-  await until("activity consumed", async () => (await consumed()) > previous);
+  await until("activity stored", async () => (await arrived()) > previous);
   await paws.stop();
   down = true;
   const offlineBefore = offlineCalls;

@@ -167,19 +167,6 @@ export function* runnerHandoverSentSteps(q: Q, runId: string, generation: number
   return row !== undefined;
 }
 
-export function* lastRunnerEventSequenceSteps(q: Q, runId: string, generation: number) {
-  const { runnerEvent } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({
-        sequence: sql<number>`COALESCE(MAX(${runnerEvent.sequence}),0)`.mapWith(Number),
-      })
-      .from(runnerEvent)
-      .where(and(eq(runnerEvent.runId, runId), eq(runnerEvent.generation, generation))),
-  );
-  return row!.sequence;
-}
-
 export function* lastRunnerWorkEventTimeSteps(q: Q, runId: string) {
   const { runnerEvent, runnerWork } = q.t;
   const row = yield* q.one(
@@ -226,17 +213,6 @@ export function* runnerEventsAfterSteps(q: Q, input: EventsAfter) {
       )
       .orderBy(runnerEvent.sequence),
   );
-}
-
-export function* runnerResultPayloadSteps(q: Q, runId: string, generation: number) {
-  const { runnerResult } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({ payload: jsonText(runnerResult.payload) })
-      .from(runnerResult)
-      .where(and(eq(runnerResult.runId, runId), eq(runnerResult.generation, generation))),
-  );
-  return row?.payload ?? null;
 }
 
 export function* runnerWorkActiveForRunsSteps(q: Q, runIds: readonly string[]) {

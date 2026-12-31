@@ -55,7 +55,7 @@ Each call takes:
 Every call leaves a receipt with its status:
 
 - `requested`: the request waits for you to approve it in Paws.
-- `queued`: you approved it and the worker that owns the run applies it.
+- `queued`: you approved it and Paws applies it next.
 - `applied`: the work paused, resumed or stopped.
 - `refused`: nothing changed. The reason says why: you refused it, or the work changed before you approved it (`expired`).
 

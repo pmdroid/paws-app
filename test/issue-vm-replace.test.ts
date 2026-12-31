@@ -5,7 +5,6 @@ import {
   discardStaleAgentSessionsSteps,
   insertRunSteps,
   moveIssueVmSteps,
-  runnerOnlineSteps,
   runnerStandingSteps,
   saveIssueVmSpendSettingsSteps,
   updateSettingSteps,
@@ -333,7 +332,6 @@ describePglite((connect) => {
     expect(w.driver.vms.has(old)).toBe(false);
     expect(w.driver.calls.at(-1)).toMatchObject({ op: "delete", name: old });
     expect((await w.db.run((q) => runnerStandingSteps(q, "runner-old")))?.revokedAt).not.toBeNull();
-    expect(await w.db.run((q) => runnerOnlineSteps(q, "runner-old", 0))).toBe(false);
 
     await createIssueVmLifecycle(w.db, options(w)).sweep();
     expect((await rows(w.db))[1]).toMatchObject({ state: "awake" });

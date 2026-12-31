@@ -240,7 +240,7 @@ For F45, take the first matching row. Sample 1,799,999 ms, 1,800,000 ms and 1,80
 
 - **F03 and F37** — Where supported, repeat for native work and each installed source. Distinguish the external issue, work item, attempt and split family. Replay events on both sides of a commit.
 - **F06** — Vary slot, quota and runner waits. Exercise blocked, project, reconciling, snapshot, cap, slot, workspace, overlap and paused holds.
-- **F15 and F43** — Vary plan, implementation, fix, rebase, review and recheck runs. Track provisioning, active, ended and lost attempts separately from the work item.
+- **F15 and F43** — Vary plan, implementation, fix and rebase runs, reviews and rechecks. Track provisioning, active, ended and lost attempts separately from the work item.
 - **F23–F31** — Repeat loops zero times, once and several times before exhaustion and recovery. Capture the candidate SHA, policy, review round, check attempt and evidence ID with the decision.
 - **F32** — Compare queue and CI-green order. Exercise waits for earlier items, CI, review, branch updates, Closeout and rate limits. Move main both inside and outside the changed paths.
 - **F38–F42** — Track the approved revision, stale flag, filing time, each child's merge and the family's closure independently.

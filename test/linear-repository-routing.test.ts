@@ -11,6 +11,7 @@ import {
   getWorkItem,
   getWorkItemRepository,
   getWorkItemRepositoryChoiceSteps,
+  FLOW_QUEUE,
   listJobs,
   listOutbox,
   refreshRepositoryCatalog,
@@ -291,7 +292,9 @@ test("a transient repository access error waits out the retry backoff instead of
     f.flaky.add("two");
     await f.route();
     expect(await f.state()).toBe("recovering");
-    const pending = (await listJobs(f.db)).filter((job) => job.status === "pending");
+    const pending = (await listJobs(f.db)).filter(
+      (job) => job.status === "pending" && job.queue !== FLOW_QUEUE,
+    );
     expect(pending.map((job) => (job.payload as { reason?: string }).reason)).not.toContain(
       "follow_up",
     );

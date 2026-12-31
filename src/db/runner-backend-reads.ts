@@ -83,24 +83,6 @@ export function* runnerLoadSteps(
     : null;
 }
 
-export function* runnerOnlineSteps(q: Q, runnerId: string, seenAfter: number): Steps<boolean> {
-  const { runner } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({ one: sql`1` })
-      .from(runner)
-      .where(
-        and(
-          eq(runner.id, runnerId),
-          eq(runner.status, "active"),
-          isNull(runner.revokedAt),
-          gt(runner.lastSeenAt, seenAfter),
-        ),
-      ),
-  );
-  return row !== undefined;
-}
-
 export function* leasedRunnerWorkCommandSteps(q: Q, runId: string, leaseCutoff: number) {
   const { runnerWork: w, runnerCommand: c, runnerResult: r } = q.t;
   return yield* q.one(
