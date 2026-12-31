@@ -1,5 +1,5 @@
 import type { AccountRedaction } from "./account-redaction";
-import type { AcceptanceSnapshot, GitCommitIdentity, GitCommitPolicy } from "../core";
+import type { AcceptanceSnapshot, FollowedTurn, GitCommitIdentity, GitCommitPolicy } from "../core";
 import type { InferenceRoute, RunnerCommand, RunnerResult } from "../runner-protocol";
 import type { AgentInputFile } from "./input-files";
 import type {
@@ -105,6 +105,10 @@ export interface RunAgentOptions {
   // Why: A private folder that the runner made for this turn.
   turnHome?: string;
   turnRecoveries?: number | undefined;
+  /* Invariant: The turn that this job already sent. It is looked at, and not sent again. */
+  follows?: FollowedTurn;
+  /* Invariant: The turn it follows ended badly, and what comes next no longer reads its end. */
+  turnOver?(): Promise<void>;
   beforeRecovery?: () => Promise<void>;
   onAgentProcessState?: (state: "running" | "closeout" | "exited") => void;
   repository?: string;

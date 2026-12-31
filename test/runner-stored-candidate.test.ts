@@ -231,6 +231,7 @@ test("with mirrors off a runner run starts from the stored candidate and never c
   const handled = new Set<string>();
   const runner = (async () => {
     while (!sim.stopped) {
+      clock.advance(Math.max(0, Date.now() - clock.now()));
       await work.heartbeat(runnerId);
       for (const envelope of await work.commands(runnerId)) {
         const command = envelope.payload as RunnerCommand;

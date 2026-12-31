@@ -16,7 +16,6 @@ import {
   runnerWorkAssignmentSteps,
   savesFinalCheckpointSteps,
   updateRunBundleSteps,
-  wakeRunWatches,
   type Db,
   type Job,
   type JobContext,
@@ -235,7 +234,7 @@ export function publishBundleHandler(
           yield* answerExecutionSteps(q, executionId, commandId, { failed: why }, now());
         return true;
       });
-      if (candidate) wakeRunWatches(store, candidate.runId);
+      if (saved && candidate) emitJobReady(store);
       journal(`${label} ${why}${saved ? "" : "; the job claim changed"}`);
     };
     const succeed = async (published: string, ref: string) => {
@@ -261,7 +260,6 @@ export function publishBundleHandler(
         };
       });
       if (saved?.woke) emitJobReady(store);
-      if (candidate) wakeRunWatches(store, candidate.runId);
       journal(`${label} published ${published} to ${ref}${saved?.note ?? "; the claim changed"}`);
     };
 

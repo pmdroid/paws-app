@@ -11,7 +11,7 @@ import {
   getItemCandidate,
   getWorkItem,
   runnerAnswer,
-  wakeCloseoutSteps,
+  wakeWaitingJobSteps,
   workExecutionSteps,
   type Db,
   type Execution,
@@ -146,7 +146,7 @@ function closeoutRunner(options: {
   );
   options.jobs.register(EXECUTION_ENDED_QUEUE, async ({ payload }) => {
     const { execution } = payload as { execution: string };
-    await store.transaction((q) => wakeCloseoutSteps(q, execution, clock.now()));
+    await store.transaction((q) => wakeWaitingJobSteps(q, execution, clock.now()));
   });
   const tick = options.jobs.tick.bind(options.jobs);
   /* Why: One tick of a test is a job with all that it asks a runner for, so a test needs no ticks for the commands. */

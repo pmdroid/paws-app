@@ -1,4 +1,6 @@
-import { open, stat } from "node:fs/promises";
+import { open, readFile, stat } from "node:fs/promises";
+import type { AcpEvent } from "../acp";
+import { createAcpActivityReporter } from "./activity";
 import { journalCaught } from "../journal";
 
 export const PULL_REQUEST_SUMMARY_LIMIT = 1_500;
@@ -95,6 +97,26 @@ export async function transcriptOffset(path: string): Promise<number> {
     (info) => info.size,
     () => 0,
   );
+}
+
+/* Invariant: The last thing the agent said in this part of the transcript. */
+export async function turnResultBody(path: string, offset: number): Promise<string> {
+  const reporter = createAcpActivityReporter(() => {});
+  const text = await readFile(path).then(
+    (bytes) => bytes.subarray(offset <= bytes.length ? offset : 0).toString("utf8"),
+    () => "",
+  );
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      const { event } = JSON.parse(line) as { event?: AcpEvent };
+      if (event) reporter.onEvent(event);
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+    }
+  }
+  reporter.flush();
+  return reporter.resultBody();
 }
 
 export async function readTurnSummary(

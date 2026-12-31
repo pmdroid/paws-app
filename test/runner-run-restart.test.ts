@@ -1,3 +1,4 @@
+import { followTurn } from "./followed-turn";
 import { openStoreWithAgents } from "./agent-facts";
 import { boundResultSubmissions } from "./bound-runner-account";
 import { boundHeartbeat } from "./bound-runner-account";
@@ -348,12 +349,13 @@ test("an implement turn keeps running through a Paws restart and finishes once",
   const f = await fixture();
   try {
     const shutdown = new AbortController();
-    const first = f.services.backend
-      .forItem(f.item.id)(f.options(shutdown.signal))
-      .then(
-        () => null,
-        (error: unknown) => error,
-      );
+    const first = followTurn(
+      f.services.backend,
+      f.item.id,
+    )(f.options(shutdown.signal)).then(
+      () => null,
+      (error: unknown) => error,
+    );
     await f.until(() => f.placed.length === 1);
     const command = f.placed[0]!;
     await f.say(command, 1, "Before the restart.");
@@ -392,7 +394,10 @@ test("an implement turn keeps running through a Paws restart and finishes once",
 
     const commands = await f.commandCount();
     f.events.length = 0;
-    const resumed = f.services.backend.forItem(f.item.id)(f.options(new AbortController().signal));
+    const resumed = followTurn(
+      f.services.backend,
+      f.item.id,
+    )(f.options(new AbortController().signal));
     await f.say(command, 2, "After the restart.");
     expect(await f.finish(command)).toEqual({ duplicate: false });
     const result = await resumed;
@@ -438,15 +443,16 @@ test("a stopped reader cannot cancel, finish or publish after a successor attach
     await gate.promise;
     return read(...args);
   };
-  const old = backend
-    .forItem(f.item.id)(f.options(abort.signal))
-    .catch((error: unknown) => error);
+  const old = followTurn(
+    backend,
+    f.item.id,
+  )(f.options(abort.signal)).catch((error: unknown) => error);
   let successor: ReturnType<ReturnType<typeof backend.forItem>> | undefined;
   try {
     await reading.promise;
     await f.until(() => f.placed.length === 1);
     const candidate = await f.open();
-    const run = candidate.backend.forItem(f.item.id);
+    const run = followTurn(candidate.backend, f.item.id);
     await expect(run(f.options(abort.signal))).rejects.toBeInstanceOf(RunnerCapacityWait);
     await stopInstance(f.db, instanceId, Date.now());
     const successorRead = candidate.results.read;
@@ -481,7 +487,7 @@ test("a stopped reader cannot cancel, finish or publish after a successor attach
 }, 60_000);
 
 async function started(f: Awaited<ReturnType<typeof fixture>>) {
-  const run = f.services.backend.forItem(f.item.id)(f.options(new AbortController().signal));
+  const run = followTurn(f.services.backend, f.item.id)(f.options(new AbortController().signal));
   await f.until(() => f.placed.length === 1);
   return { run, command: f.placed[0]! };
 }
@@ -518,9 +524,10 @@ test("a result committed while Paws is down completes the reattached run", async
   const f = await fixture(null);
   try {
     const shutdown = new AbortController();
-    const first = f.services.backend
-      .forItem(f.item.id)(f.options(shutdown.signal))
-      .catch((error: unknown) => error);
+    const first = followTurn(
+      f.services.backend,
+      f.item.id,
+    )(f.options(shutdown.signal)).catch((error: unknown) => error);
     await f.until(() => f.placed.length === 1);
     shutdown.abort(new PawsShutdown());
     await first;
@@ -528,7 +535,10 @@ test("a result committed while Paws is down completes the reattached run", async
     await f.finish(f.placed[0]!);
     await f.restart();
     await recoverOnStartup(f.db);
-    const resumed = f.services.backend.forItem(f.item.id)(f.options(new AbortController().signal));
+    const resumed = followTurn(
+      f.services.backend,
+      f.item.id,
+    )(f.options(new AbortController().signal));
     expect(await resumed).toMatchObject({ stopReason: "end_turn" });
     expect(f.placed).toHaveLength(1);
   } finally {
@@ -540,9 +550,10 @@ test("a result committed before the deadline completes a turn reattached after i
   const f = await fixture(null);
   try {
     const shutdown = new AbortController();
-    const first = f.services.backend
-      .forItem(f.item.id)(f.options(shutdown.signal))
-      .catch((error: unknown) => error);
+    const first = followTurn(
+      f.services.backend,
+      f.item.id,
+    )(f.options(shutdown.signal)).catch((error: unknown) => error);
     await f.until(() => f.placed.length === 1);
     shutdown.abort(new PawsShutdown());
     await first;
@@ -551,7 +562,10 @@ test("a result committed before the deadline completes a turn reattached after i
     await f.restart();
     await recoverOnStartup(f.db);
     await seed(f.db, (q) => q.orm.update(q.t.execution).set({ limitMs: 1 }));
-    const resumed = f.services.backend.forItem(f.item.id)(f.options(new AbortController().signal));
+    const resumed = followTurn(
+      f.services.backend,
+      f.item.id,
+    )(f.options(new AbortController().signal));
     expect(await resumed).toMatchObject({ stopReason: "end_turn" });
     expect(f.placed).toHaveLength(1);
   } finally {
@@ -588,9 +602,10 @@ const refusals = (f: Awaited<ReturnType<typeof fixture>>) =>
 test("an implement turn on a runner whose slot filled before assignment is still refused as busy", async () => {
   const f = await fixture(5, occupy);
   try {
-    const error = await f.services.backend
-      .forItem(f.item.id)(f.options(new AbortController().signal))
-      .catch((caught: unknown) => caught);
+    const error = await followTurn(
+      f.services.backend,
+      f.item.id,
+    )(f.options(new AbortController().signal)).catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(RunnerCapacityWait);
     expect(f.placed).toEqual([]);
     expect(await refusals(f)).toEqual([

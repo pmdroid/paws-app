@@ -78,7 +78,7 @@ import { cancelOpenJobsSteps, emitJobReady, enqueueJobOnceSteps, type Job } from
 import { endMergeExecutionSteps } from "./delivery-executions";
 import { cancelItemExecutionsSteps } from "./work-executions";
 import { cancelExecutionSteps, isOpenExecution } from "./executions";
-import { itemTurnSteps, turnRunId } from "./turn-executions";
+import { itemTurnSteps, TURN_TAKEN_OVER, turnRunId } from "./turn-executions";
 import { closeFixRecordsSteps, type FixOutcome } from "./fix-records";
 import { journal } from "./journal";
 import { enqueueOutboxOnceSteps } from "./outbox";
@@ -692,7 +692,7 @@ export function* setCurrentRunSteps(q: Q, id: string, runId: string | null, now 
   yield* setItemSteps(q, id, { currentRunId: runId });
   const turn = yield* itemTurnSteps(q, id);
   if (turn && isOpenExecution(turn.state) && turnRunId(turn) !== runId)
-    yield* cancelExecutionSteps(q, turn.id, "Another run took the work over.", now);
+    yield* cancelExecutionSteps(q, turn.id, TURN_TAKEN_OVER, now);
 }
 
 export async function setCurrentRun(

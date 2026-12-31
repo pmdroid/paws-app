@@ -24,8 +24,7 @@ import {
   runnerEventPageSteps,
   runnerCommandExpiry,
   turnRunId,
-  wakeCloseoutSteps,
-  wakeRunWatches,
+  wakeWaitingJobSteps,
   workExecutionSteps,
   type Db,
   type Execution,
@@ -142,12 +141,13 @@ export function createRunnerKind(options: {
   const later = (reason: string) => ({ later: now() + BUSY_MS, reason });
   return {
     async ended(execution) {
-      if (await options.store.run((q) => wakeCloseoutSteps(q, execution.id, now())))
+      if (await options.store.run((q) => wakeWaitingJobSteps(q, execution.id, now()))) {
         emitJobReady(options.store);
+        return;
+      }
       const work = await options.store.run((q) => workExecutionSteps(q, execution.id));
       if (work?.purpose !== "implement") return;
-      const runId = turnRunId(execution);
-      if (!wakeRunWatches(options.store, runId)) await options.takeOver?.(runId);
+      await options.takeOver?.(turnRunId(execution));
     },
     /* Invariant: The command, its row and `away` are one transaction. A crash before it sends nothing, and after it the
      * answer finds the execution without this control plane.

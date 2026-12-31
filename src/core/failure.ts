@@ -209,6 +209,25 @@ export class CloseoutWaiting extends Error {
   }
 }
 
+/* Invariant: Nothing failed. The agent's turn runs without this control plane, and the item's job goes on at `lookAt`, or
+ * earlier when the turn says something or ends. `kept` is what the next look needs, and the job saves it.
+ */
+export class TurnAway extends Error {
+  override readonly name = "TurnAway";
+  constructor(
+    readonly turn: FollowedTurn,
+    readonly lookAt: number,
+  ) {
+    super("The agent's turn runs on its runner.");
+  }
+}
+
+export type FollowedTurn = {
+  execution: string;
+  kept: Record<string, unknown>;
+  loop?: Record<string, unknown>;
+};
+
 export class RunnerModelUnavailable extends RunnerCapacityWait {
   constructor(
     readonly role: "implementer" | "reviewer",

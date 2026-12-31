@@ -7,6 +7,7 @@ import {
   shareIssueVmRunners,
 } from "../pglite-fixtures";
 import { boundHeartbeat, boundResultSubmissions } from "../bound-runner-account";
+import { followTurn } from "../followed-turn";
 import assert from "node:assert/strict";
 import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { createAcpActivityReporter } from "../../src/loop";
@@ -473,7 +474,7 @@ export async function probeRunnerBackend(
   try {
     const denied = await item();
     await assert.rejects(
-      backend.forItem(denied.id)(input(denied)),
+      followTurn(backend, denied.id)(input(denied)),
       /No available runner .*outside the runner workspace repository access/,
     );
     assert.equal((await work.commands(runnerId)).length, 0);
@@ -505,9 +506,10 @@ export async function probeRunnerBackend(
             .where(eq(q.t.workItem.id, task.id)),
         );
         const expiresAfter = 10_000;
-        const running = backend.forItem(task.id)(
-          input(task, { timeoutMs: expiresAfter, networkGit: undefined }),
-        );
+        const running = followTurn(
+          backend,
+          task.id,
+        )(input(task, { timeoutMs: expiresAfter, networkGit: undefined }));
         const expected = attempts === 1 ? RemoteRunTimedOut : RecoveryBudgetExhausted;
         const stopped = assert.rejects(running, expected);
         for (let attempt = 0; attempt < attempts; attempt++) {
@@ -542,7 +544,10 @@ export async function probeRunnerBackend(
     }
     const unsupported = await item();
     await assert.rejects(
-      backend.forItem(unsupported.id)(
+      followTurn(
+        backend,
+        unsupported.id,
+      )(
         input(unsupported, {
           async prepareInputFiles({ workspace: directory, prompt }) {
             return {
@@ -562,7 +567,7 @@ export async function probeRunnerBackend(
     );
     assert.equal((await work.commands(runnerId)).length, 0);
     await assert.rejects(
-      backend.forItem(unsupported.id)(input(unsupported, { readOnly: true })),
+      followTurn(backend, unsupported.id)(input(unsupported, { readOnly: true })),
       /reviewer role/,
     );
     observe(
@@ -574,7 +579,10 @@ export async function probeRunnerBackend(
     const events: AcpEvent[] = [];
     const updates: string[] = [];
     const replies: { text: string; sequence?: number }[] = [];
-    const running = backend.forItem(first.id)(
+    const running = followTurn(
+      backend,
+      first.id,
+    )(
       input(first, {
         closeoutCheckResults: "notify",
         onEvent: (e) => {
@@ -789,7 +797,7 @@ export async function probeRunnerBackend(
     const fetchedBefore = fetched;
     const stopped = await item();
     await reportRunnerVersion(runnerId, CURRENT_RUNNER_RELEASE, Date.now());
-    const stoppedAgent = backend.forItem(stopped.id);
+    const stoppedAgent = followTurn(backend, stopped.id);
     const early = stoppedAgent(input(stopped));
     const earlyCommand = await next();
     if (earlyCommand.type !== "run") throw new Error("Expected an implementation run");
@@ -890,7 +898,7 @@ export async function probeRunnerBackend(
      */
     for (const publication of ["refused", "failed", "missing"] as const) {
       const record = await item();
-      const publicationRun = backend.forItem(record.id)(input(record));
+      const publicationRun = followTurn(backend, record.id)(input(record));
       const command = await next();
       if (command.type !== "run") throw new Error("Expected implementation");
       const previousWip = (await getWorkItem(db, record.id))?.checkpoint?.wipCommit;
@@ -933,7 +941,10 @@ export async function probeRunnerBackend(
     if (interruptionOnly) {
       await git(["-C", source, "reset", "--hard", base]);
       const stalled = await item();
-      const outcome = assert.rejects(backend.forItem(stalled.id)(input(stalled)), /worker stalled/);
+      const outcome = assert.rejects(
+        followTurn(backend, stalled.id)(input(stalled)),
+        /worker stalled/,
+      );
       const command = await next();
       const assignment = { runnerId, runId: stalled.run.id, generation: 1 };
       const stalledGrant = await work.issueGrant({ ...assignment, commandId: command.id });
@@ -959,7 +970,7 @@ export async function probeRunnerBackend(
     }
     const stoppedWith = async (errorMessage: string, sessionId: string) => {
       const record = await item();
-      const run = backend.forItem(record.id)(input(record));
+      const run = followTurn(backend, record.id)(input(record));
       const command = await next();
       if (command.type !== "run") throw new Error("Expected an implementation run");
       const stopGrant = await work.issueGrant({
@@ -994,9 +1005,10 @@ export async function probeRunnerBackend(
       const stop = new AbortController();
       await finishRuns();
       await setRunStatus(record.run.id, "active");
-      const again = backend.forItem(record.id)(
-        input(record, { signal: stop.signal, networkGit: undefined }),
-      );
+      const again = followTurn(
+        backend,
+        record.id,
+      )(input(record, { signal: stop.signal, networkGit: undefined }));
       void again.catch(() => undefined);
       let command = await next();
       while (command.type !== "run" || command.itemId !== record.id) command = await next();
@@ -1012,7 +1024,7 @@ export async function probeRunnerBackend(
       await finishRuns();
       await setRunStatus(first.run.id, "active");
       const stop = new AbortController();
-      const again = backend.forItem(first.id)(input(first, { profile, signal: stop.signal }));
+      const again = followTurn(backend, first.id)(input(first, { profile, signal: stop.signal }));
       void again.catch(() => undefined);
       let command = await next();
       while (command.type !== "run" || command.itemId !== first.id) command = await next();
@@ -1042,7 +1054,10 @@ export async function probeRunnerBackend(
       await reportRunnerVersion(runnerId, CURRENT_RUNNER_RELEASE, Date.now());
       const record = await item();
       const stop = new AbortController();
-      const sent = backend.forItem(record.id)(
+      const sent = followTurn(
+        backend,
+        record.id,
+      )(
         input(record, {
           signal: stop.signal,
           checkpoint: false,
@@ -1085,7 +1100,10 @@ export async function probeRunnerBackend(
     const detached = await item();
     const shutdown = new AbortController();
     const beforeEvents: string[] = [];
-    const beforeRestart = backend.forItem(detached.id)(
+    const beforeRestart = followTurn(
+      backend,
+      detached.id,
+    )(
       input(detached, {
         signal: shutdown.signal,
         onEvent: (event) => {
@@ -1117,7 +1135,10 @@ export async function probeRunnerBackend(
     const leftLive = (await runnerWorkOf(detachedCommand.runId))?.endedAt === null;
     const cancelSent = (await work.commands(runnerId)).length > 0;
     const afterEvents: string[] = [];
-    const afterRestart = backend.forItem(detached.id)(
+    const afterRestart = followTurn(
+      backend,
+      detached.id,
+    )(
       input(detached, {
         onEvent: (event) => {
           if (event.type === "progress" && !event.text.startsWith("Starting on "))
@@ -1189,7 +1210,7 @@ export async function probeRunnerBackend(
         },
       });
     const replayShutdown = new AbortController();
-    const beforeReplay = backend.forItem(replayed.id)(replayInput(replayShutdown.signal));
+    const beforeReplay = followTurn(backend, replayed.id)(replayInput(replayShutdown.signal));
     void beforeReplay.catch(() => undefined);
     const replayCommand = await next();
     if (replayCommand.type !== "run") throw new Error("Expected an implementation run");
@@ -1241,7 +1262,7 @@ export async function probeRunnerBackend(
         .set({ consumedSequence: 0 })
         .where(eq(q.t.runnerWork.runId, replayCommand.runId)),
     );
-    const afterReplay = backend.forItem(replayed.id)(replayInput());
+    const afterReplay = followTurn(backend, replayed.id)(replayInput());
     for (let attempt = 0; attempt < 500 && origins.length < 2; attempt++) await delay(2);
     await results.submit({
       runnerId,
@@ -1278,9 +1299,10 @@ export async function probeRunnerBackend(
     await git(["-C", source, "reset", "--hard", base]);
     const accepted = await item();
     const acceptedShutdown = new AbortController();
-    const beforeExpiry = backend.forItem(accepted.id)(
-      input(accepted, { signal: acceptedShutdown.signal }),
-    );
+    const beforeExpiry = followTurn(
+      backend,
+      accepted.id,
+    )(input(accepted, { signal: acceptedShutdown.signal }));
     void beforeExpiry.catch(() => undefined);
     const acceptedCommand = await next();
     if (acceptedCommand.type !== "run") throw new Error("Expected an implementation run");
@@ -1302,9 +1324,10 @@ export async function probeRunnerBackend(
     });
     await advance(now + 60_001);
     const fetchedBeforeExpiry = fetched;
-    const recovered = await backend
-      .forItem(accepted.id)(input(accepted))
-      .catch((error: unknown) => error);
+    const recovered = await followTurn(
+      backend,
+      accepted.id,
+    )(input(accepted)).catch((error: unknown) => error);
     const recoveredFetches = fetched - fetchedBeforeExpiry;
     fetched = fetchedBeforeExpiry;
     const placedAgain = (await work.commands(runnerId)).length > 0;
@@ -1323,7 +1346,10 @@ export async function probeRunnerBackend(
     );
     const reviewer = await item();
     let text = "";
-    const reviewed = backend.forItem(reviewer.id)(
+    const reviewed = followTurn(
+      backend,
+      reviewer.id,
+    )(
       input(reviewer, {
         role: "reviewer",
         closeoutCheckResults: "notify",
@@ -1402,14 +1428,20 @@ export async function probeRunnerBackend(
       },
     ]) {
       const record = await item();
-      await backend
-        .forItem(record.id)(input(record, { ...overrides, reviewCommand: { base: reviewBase } }))
-        .catch((error: Error) => refusedReviews.push(error.message));
+      await followTurn(
+        backend,
+        record.id,
+      )(input(record, { ...overrides, reviewCommand: { base: reviewBase } })).catch(
+        (error: Error) => refusedReviews.push(error.message),
+      );
     }
     await reportRunnerVersion(runnerId, CURRENT_RUNNER_RELEASE, Date.now());
     const commandReviewer = await item();
     let commandText = "";
-    const commandReviewed = backend.forItem(commandReviewer.id)({
+    const commandReviewed = followTurn(
+      backend,
+      commandReviewer.id,
+    )({
       ...reviewCommandInput(commandReviewer),
       onEvent: (e) => {
         if (
@@ -1540,7 +1572,10 @@ export async function probeRunnerBackend(
       const publicActivities: { body: string; action?: unknown }[] = [];
       const reporter = createAcpActivityReporter((activity) => publicActivities.push(activity));
       const beforeFetch: number = fetched;
-      const response = sealedBackend.forItem(record.id)(
+      const response = followTurn(
+        sealedBackend,
+        record.id,
+      )(
         input(record, {
           role: "reviewer",
           readOnly: true,
@@ -1747,7 +1782,7 @@ export async function probeRunnerBackend(
           };
         },
       });
-      const pendingInput = inputBackend.forItem(record.id)(request);
+      const pendingInput = followTurn(inputBackend, record.id)(request);
       const dispatched = await next();
       if (dispatched.type !== "run" && dispatched.type !== "review")
         throw new Error("Expected input-bearing command");
@@ -1853,7 +1888,10 @@ export async function probeRunnerBackend(
     }
     const badInputs = await item();
     await assert.rejects(
-      inputBackend.forItem(badInputs.id)(
+      followTurn(
+        inputBackend,
+        badInputs.id,
+      )(
         input(badInputs, {
           inputFiles: [
             { path: join(root, "outside"), mimeType: "text/plain", bytes: Buffer.from("outside") },
@@ -1863,7 +1901,10 @@ export async function probeRunnerBackend(
       /inside the workspace/,
     );
     await assert.rejects(
-      inputBackend.forItem(badInputs.id)(
+      followTurn(
+        inputBackend,
+        badInputs.id,
+      )(
         input(badInputs, {
           inputFiles: Array.from({ length: 20 }, (_, i) => ({
             path: `private/${i}.txt`,
@@ -1883,7 +1924,7 @@ export async function probeRunnerBackend(
       /file limit/,
     );
     await assert.rejects(
-      backend.forItem(badInputs.id)(input(badInputs, { prompt: "h".repeat(65537) })),
+      followTurn(backend, badInputs.id)(input(badInputs, { prompt: "h".repeat(65537) })),
       /conversation context transfer is unavailable/,
     );
     assert.equal((await work.commands(runnerId)).length, 0);
@@ -1939,7 +1980,10 @@ export async function probeRunnerBackend(
     const receivedProgress: string[] = [];
     for (let turn = 0; turn < 2; turn++) {
       const before = readFileSync(sealedPath);
-      const response = sealedBackend.forItem(sealed.id)(
+      const response = followTurn(
+        sealedBackend,
+        sealed.id,
+      )(
         input(sealed, {
           role: "reviewer",
           readOnly: true,
@@ -1995,9 +2039,10 @@ export async function probeRunnerBackend(
     );
     for (const failure of ["unsealed", "mismatched", "cancelled"] as const) {
       const rejected = await item();
-      const response = sealedBackend.forItem(rejected.id)(
-        input(rejected, { role: "reviewer", readOnly: true }),
-      );
+      const response = followTurn(
+        sealedBackend,
+        rejected.id,
+      )(input(rejected, { role: "reviewer", readOnly: true }));
       const rejection = assert.rejects(
         response,
         failure === "unsealed"
@@ -2042,7 +2087,10 @@ export async function probeRunnerBackend(
       );
     }
     const prepared = await item();
-    const preparation = backend.forItem(prepared.id)(
+    const preparation = followTurn(
+      backend,
+      prepared.id,
+    )(
       input(prepared, {
         prepareOnly: true,
         role: "reviewer",
@@ -2067,7 +2115,10 @@ export async function probeRunnerBackend(
     const asked = await item();
     let opened = false;
     let contextBody: string | undefined;
-    const questioning = backend.forItem(asked.id)(
+    const questioning = followTurn(
+      backend,
+      asked.id,
+    )(
       input(asked, {
         askTeam: {
           async ask(request, context) {
@@ -2213,7 +2264,10 @@ export async function probeRunnerBackend(
     });
     const unpushed = await item();
     const pushQuestions: string[] = [];
-    const pushing = backend.forItem(unpushed.id)(
+    const pushing = followTurn(
+      backend,
+      unpushed.id,
+    )(
       input(unpushed, {
         askTeam: {
           async ask(request, context) {
@@ -2261,7 +2315,7 @@ export async function probeRunnerBackend(
     await git(["-C", source, "reset", "--hard", base]);
     const mismatched = await item();
     importWrongHead = true;
-    const mismatchRun = backend.forItem(mismatched.id)(input(mismatched));
+    const mismatchRun = followTurn(backend, mismatched.id)(input(mismatched));
     const mismatchRejection = assert.rejects(mismatchRun, /HEAD does not match/);
     const mismatchCommand = await next();
     if (mismatchCommand.type !== "run") throw new Error("Unexpected candidate command");
@@ -2288,7 +2342,7 @@ export async function probeRunnerBackend(
       canonicalState: "running",
     });
     const absent = await item();
-    const absentRun = backend.forItem(absent.id)(input(absent));
+    const absentRun = followTurn(backend, absent.id)(input(absent));
     const absentRejection = assert.rejects(absentRun, /no candidate commit/);
     const absentCommand = await next();
     if (absentCommand.type !== "run") throw new Error("Unexpected absent candidate command");
@@ -2314,9 +2368,10 @@ export async function probeRunnerBackend(
     );
     const unauthorized = await item();
     const beforeUnauthorized = fetched;
-    const unauthorizedRun = backend.forItem(unauthorized.id)(
-      input(unauthorized, { networkGit: undefined }),
-    );
+    const unauthorizedRun = followTurn(
+      backend,
+      unauthorized.id,
+    )(input(unauthorized, { networkGit: undefined }));
     const unauthorizedRejection = assert.rejects(
       unauthorizedRun,
       /authorized implementation import/,
@@ -2346,7 +2401,10 @@ export async function probeRunnerBackend(
     });
     const cancelled = await item();
     const abort = new AbortController();
-    const cancelledRun = backend.forItem(cancelled.id)(input(cancelled, { signal: abort.signal }));
+    const cancelledRun = followTurn(
+      backend,
+      cancelled.id,
+    )(input(cancelled, { signal: abort.signal }));
     const rejection = assert.rejects(cancelledRun);
     const waiting = await next();
     assert.equal(waiting.type, "run");
@@ -2361,7 +2419,7 @@ export async function probeRunnerBackend(
       canonicalState: "running",
     });
     const expired = await item();
-    const expiring = backend.forItem(expired.id)(input(expired));
+    const expiring = followTurn(backend, expired.id)(input(expired));
     const expiry = assert.rejects(expiring, /lease expired/);
     await next();
     await advance(now + 60_000 + RUNNER_LEASE_GRACE_MS);
@@ -2490,7 +2548,10 @@ export async function probeRunnerBackend(
         )[0]!.id;
         const step = async (host: string, role: "implementer" | "reviewer") => {
           const model = role === "reviewer" ? "reviewer-v2" : "model";
-          const affinityTurn = affinityBackend.forItem(record.id)(
+          const affinityTurn = followTurn(
+            affinityBackend,
+            record.id,
+          )(
             input(record, {
               role,
               readOnly: role === "reviewer",
@@ -2565,7 +2626,10 @@ export async function probeRunnerBackend(
           purpose: "prepare" as const,
         };
         const reviewerPrepareHost = (await placement.candidates(prepareRequest))[0]!.id;
-        const reviewerPreparation = affinityBackend.forItem(record.id)(
+        const reviewerPreparation = followTurn(
+          affinityBackend,
+          record.id,
+        )(
           input(record, {
             role: "reviewer",
             prepareOnly: true,
@@ -2609,7 +2673,10 @@ export async function probeRunnerBackend(
     await git(["-C", source, "reset", "--hard", base]);
     const selectionsBeforeWork = selectionReads;
     let delayedPreparation = false;
-    const failover = placedBackend.forItem(failoverItem.id)(
+    const failover = followTurn(
+      placedBackend,
+      failoverItem.id,
+    )(
       input(failoverItem, {
         signal: failoverAbort.signal,
         prepareInputFiles: async ({ prompt }) => {
@@ -2790,9 +2857,10 @@ export async function probeRunnerBackend(
         purpose: "prepare",
       })
     )[0]!.id;
-    const preparing = placedBackend.forItem(failoverItem.id)(
-      input(failoverItem, { prepareOnly: true, signal: failoverAbort.signal }),
-    );
+    const preparing = followTurn(
+      placedBackend,
+      failoverItem.id,
+    )(input(failoverItem, { prepareOnly: true, signal: failoverAbort.signal }));
     pendingFailover = preparing;
     const failoverProbe = await next(probeHost);
     assert.equal(failoverProbe.type, "probe");
@@ -2805,7 +2873,10 @@ export async function probeRunnerBackend(
     await git(["-C", source, "reset", "--hard", base]);
     const continuationState: { answer: string | null; questionId?: string } = { answer: null };
     let publications = 0;
-    const artifactFailover = placedBackend.forItem(artifactItem.id)(
+    const artifactFailover = followTurn(
+      placedBackend,
+      artifactItem.id,
+    )(
       input(artifactItem, {
         signal: failoverAbort.signal,
         publishArtifact: {
@@ -2947,7 +3018,10 @@ export async function probeRunnerBackend(
       await advance(now + 120_001);
       for (const id of hostIds) await work.heartbeat(id);
       const reviewEvents: string[] = [];
-      const independentReview = placedBackend.forItem(artifactItem.id)(
+      const independentReview = followTurn(
+        placedBackend,
+        artifactItem.id,
+      )(
         input(artifactItem, {
           role: "reviewer",
           readOnly: true,
@@ -3050,7 +3124,10 @@ export async function probeRunnerBackend(
     {
       const reviewHosts = new Set<string>();
       const rejectedReviewEvents: string[] = [];
-      const repeatedConflict = placedBackend.forItem(artifactItem.id)(
+      const repeatedConflict = followTurn(
+        placedBackend,
+        artifactItem.id,
+      )(
         input(artifactItem, {
           role: "reviewer",
           readOnly: true,
@@ -3142,7 +3219,10 @@ export async function probeRunnerBackend(
       const limitAbort = new AbortController();
       const lines: string[] = [];
       await coolDown(now + 120_000);
-      const limitedRun = placedBackend.forItem(limited.id)(
+      const limitedRun = followTurn(
+        placedBackend,
+        limited.id,
+      )(
         input(limited, {
           signal: limitAbort.signal,
           checkpoint: false,
@@ -3186,9 +3266,10 @@ export async function probeRunnerBackend(
       const exhausted = await item();
       const exhaustedAbort = new AbortController();
       await coolDown(now + 3_600_000);
-      const exhaustedRun = placedBackend.forItem(exhausted.id)(
-        input(exhausted, { signal: exhaustedAbort.signal, checkpoint: false }),
-      );
+      const exhaustedRun = followTurn(
+        placedBackend,
+        exhausted.id,
+      )(input(exhausted, { signal: exhaustedAbort.signal, checkpoint: false }));
       void exhaustedRun.catch(() => undefined);
       const exhaustedRunId = (await getWorkItem(db, exhausted.id))!.currentRunId!;
       assert(await paused(exhaustedRunId));
@@ -3216,9 +3297,10 @@ export async function probeRunnerBackend(
         occupied.push(`busy-${hostId}`);
       }
       const queued = await item();
-      const fullWait = await placedBackend
-        .forItem(queued.id)(input(queued))
-        .catch((error: unknown) => error);
+      const fullWait = await followTurn(
+        placedBackend,
+        queued.id,
+      )(input(queued)).catch((error: unknown) => error);
       assert(fullWait instanceof RunnerCapacityWait);
       assert(fullWait.runnerIds.length > 0);
       assert(fullWait.runnerIds.every((id) => hostIds.includes(id)));
@@ -3238,9 +3320,10 @@ export async function probeRunnerBackend(
           ),
       );
       const waitAbort = new AbortController();
-      const waitingRun = placedBackend
-        .forItem(queued.id)(input(queued, { signal: waitAbort.signal, checkpoint: false }))
-        .catch(() => undefined);
+      const waitingRun = followTurn(
+        placedBackend,
+        queued.id,
+      )(input(queued, { signal: waitAbort.signal, checkpoint: false })).catch(() => undefined);
       const placedWhenFree = await dispatched();
       assert.equal(placedWhenFree, hostIds[0]);
       await next(placedWhenFree!);
@@ -3279,9 +3362,10 @@ export async function probeRunnerBackend(
           wipCommit: head,
         });
         const stopVersioned = new AbortController();
-        const versionedRun = backend.forItem(record.id)(
-          input(record, { signal: stopVersioned.signal, checkpoint: false }),
-        );
+        const versionedRun = followTurn(
+          backend,
+          record.id,
+        )(input(record, { signal: stopVersioned.signal, checkpoint: false }));
         void versionedRun.catch(() => undefined);
         const command = await firstDispatch();
         stopVersioned.abort();
@@ -3334,9 +3418,10 @@ export async function probeRunnerBackend(
       const restarted = await item();
       const restartAbort = new AbortController();
       let restartFailure: unknown = null;
-      const restartedRun = placedBackend.forItem(restarted.id)(
-        input(restarted, { signal: restartAbort.signal, checkpoint: false }),
-      );
+      const restartedRun = followTurn(
+        placedBackend,
+        restarted.id,
+      )(input(restarted, { signal: restartAbort.signal, checkpoint: false }));
       void restartedRun.catch((error: unknown) => (restartFailure = error));
       const firstPlacement = await nextRun();
       await leaseUntil(firstPlacement.runId, now - 1 - RUNNER_LEASE_GRACE_MS);
@@ -3365,9 +3450,10 @@ export async function probeRunnerBackend(
       };
       let offlineWait: unknown;
       try {
-        offlineWait = await placedBackend
-          .forItem(offline.id)(input(offline))
-          .catch((error: unknown) => error);
+        offlineWait = await followTurn(
+          placedBackend,
+          offline.id,
+        )(input(offline)).catch((error: unknown) => error);
       } finally {
         console.warn = warn;
       }
@@ -3388,9 +3474,10 @@ export async function probeRunnerBackend(
       }
       for (const hostId of hostIds) await work.heartbeat(hostId);
       const offlineAbort = new AbortController();
-      const offlineRun = placedBackend.forItem(offline.id)(
-        input(offline, { signal: offlineAbort.signal, checkpoint: false }),
-      );
+      const offlineRun = followTurn(
+        placedBackend,
+        offline.id,
+      )(input(offline, { signal: offlineAbort.signal, checkpoint: false }));
       void offlineRun.catch(() => undefined);
       const placedWhenOnline = await dispatched();
       assert.notEqual(placedWhenOnline, null);
@@ -3406,7 +3493,10 @@ export async function probeRunnerBackend(
       const racedAbort = new AbortController();
       let racedFailure: unknown = null;
       const filled: string[] = [];
-      const racedRun = backend.forItem(raced.id)(
+      const racedRun = followTurn(
+        backend,
+        raced.id,
+      )(
         input(raced, {
           signal: racedAbort.signal,
           prepareInputFiles: async ({ prompt }) => {
@@ -3429,9 +3519,10 @@ export async function probeRunnerBackend(
       assert(racedFailure instanceof RunnerCapacityWait);
       await endWork(filled);
       await finishRuns();
-      const retriedRun = backend.forItem(raced.id)(
-        input(raced, { signal: racedAbort.signal, checkpoint: false }),
-      );
+      const retriedRun = followTurn(
+        backend,
+        raced.id,
+      )(input(raced, { signal: racedAbort.signal, checkpoint: false }));
       void retriedRun.catch(() => undefined);
       const placedAfterRace = await dispatched();
       assert.notEqual(placedAfterRace, null);

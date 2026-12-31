@@ -3,12 +3,12 @@ import { eq } from "drizzle-orm";
 import { JOB_KIND } from "../src/core";
 import {
   claimRun,
-  createRunWaker,
   enqueueJob,
   EXECUTION_ENDED_QUEUE,
   finishRunnerWorkSteps,
   getWorkItem,
   insertRunnerResultSteps,
+  itemTurnSteps,
   INSTANCE_DEAD_MS,
   JobLoop,
   listJobs,
@@ -310,7 +310,7 @@ test("the publication hold is read-only, spares a runner within its lease, and r
   }
 }, 30_000);
 
-test("the end of a turn wakes whoever follows it in this process instead of taking it over", async () => {
+test("the end of a turn wakes the job of the item that follows it instead of taking the run over", async () => {
   const f = await runnerWorkFixture();
   try {
     const self = await registerInstance(f.db, {
@@ -321,13 +321,21 @@ test("the end of a turn wakes whoever follows it in this process instead of taki
     });
     await claimRun(f.db, f.run.id, self.id);
     const { submit } = await f.admit(1);
-    using watch = createRunWaker(f.db, 60_000).watch(f.run.id);
-    const controller = new AbortController();
-    const woken = watch.wait(60_000, controller.signal);
+    const turn = (await f.db.run((q) => itemTurnSteps(q, f.item.id)))!;
+    const follower = await enqueueJob(f.db, {
+      queue: JOB_KIND.resume,
+      jobKey: "follower",
+      payload: {
+        ...{ itemId: f.item.id, waitsFor: [turn.id] },
+        follows: { execution: turn.id, kept: {} },
+      },
+      runAt: f.clock.at + 3_600_000,
+    });
     await submit();
     const { jobs, taken } = await turnEnds(f, self.id);
     expect((await jobs.tick([EXECUTION_ENDED_QUEUE]))?.queue).toBe(EXECUTION_ENDED_QUEUE);
-    await woken;
+    const woken = (await listJobs(f.db)).find((job) => job.id === follower)!;
+    expect(woken.runAt).toBeLessThanOrEqual(f.clock.at);
     expect(taken).toEqual([]);
   } finally {
     await f.close();

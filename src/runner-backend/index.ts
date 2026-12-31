@@ -10,6 +10,7 @@ import {
   renameSync,
   rmSync,
   existsSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
@@ -18,7 +19,6 @@ import {
   isIssueVmTargetSteps,
   livePreviewSteps,
   unansweredRunnerQuestionsSteps,
-  setRunnerWorkConsumedSequenceSteps,
   askedQuestionRowSteps,
   questionRowByIdSteps,
   endLostRunnerWorkSteps,
@@ -55,8 +55,13 @@ import {
   runnerCancelSentSteps,
   turnAtLimitSteps,
   turnLimitAtSteps,
+  followedTurnSteps,
+  turnOfCommandSteps,
+  turnStoppedSteps,
+  TURN_TAKEN_OVER,
   TURN_TIME_LIMIT,
   clearCiWaitSteps,
+  leaveFailedTurnSteps,
   recordFallbackAttemptSteps,
   runnerCommandAcknowledgedBySteps,
   runnerHasCapacitySteps,
@@ -80,9 +85,7 @@ import {
   type Db,
   type Q,
   type Steps,
-  createRunWaker,
   unpublishedCandidateSteps,
-  whileJobSlotReleased,
   itemPhaseOperation,
 } from "../db";
 import {
@@ -178,6 +181,8 @@ import {
   SavedWorkNotOnBranch,
   SavedWorkRewritten,
   systemClock,
+  TurnAway,
+  type FollowedTurn,
   ulid,
 } from "../core";
 import {
@@ -203,6 +208,36 @@ export class RemotePreparationTimeout extends Error {
 }
 
 const FENCED = Symbol("fenced");
+
+class TurnStopped extends Error {}
+
+type StepsResult<T> = T extends (...args: never[]) => Steps<infer R> ? R : never;
+
+/* Invariant: What one look at a turn saves for the next one, on whichever control plane that is. */
+type KeptTurn = {
+  heardAt: number;
+  savedAt: number;
+  preparingSince: number | null;
+  transcriptStart: number;
+  turnStarted: boolean;
+  asked: boolean;
+  publishedEffects: boolean;
+  recovering: boolean;
+  retried: boolean;
+  toldLost: boolean;
+  openQuestion?: string;
+  replayTo?: number;
+  restore?: {
+    notice: Omit<Parameters<typeof sessionMoveNotice>[0], "store" | "outcome">;
+    plan: Extract<
+      NonNullable<StepsResult<typeof sessionOnRunnerSteps>["restore"]>,
+      { eligible: true }
+    >;
+  };
+};
+
+const LOOK_MS = 60_000;
+const OPEN_ASK_CHECK_MS = 2_000;
 const ALREADY_PLACING: Omit<PlacementRefusal, "runnerId"> = {
   code: "no_free_capacity",
   detail: "the run is already being placed",
@@ -279,8 +314,7 @@ export function createRemoteAgentRunner(options: {
   const now = options.now ?? Date.now;
   const mono = options.mono ?? systemClock.mono;
   const interval = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
-  const waker = createRunWaker(store, interval);
-  const runCheckMs = options.pollIntervalMs ?? waker.backstopMs;
+  const lookMs = options.pollIntervalMs ?? LOOK_MS;
   const silentRunMs = options.silentRunMs ?? DEFAULT_SILENT_RUN_MS;
   const hungRunMs = Math.max(silentRunMs, options.hungRunMs ?? DEFAULT_HUNG_RUN_MS);
   const { instanceId } = options;
@@ -290,8 +324,6 @@ export function createRemoteAgentRunner(options: {
   const { offered, fullSteps, refused, modelMissing, signInWait, runnerName } = places;
   const { unassigned, unassignedSteps } = places;
   const readers = new Set<string>();
-  // Why: Items told that their runner lost a run, so a run lost again on a retry says it once.
-  const toldLost = new Set<string>();
   async function select(itemId: string, placement: WorkPlacement, limit?: UsageLimit) {
     const heard = heardNothing();
     const selected = await place(itemId, placement, heard);
@@ -460,6 +492,30 @@ export function createRemoteAgentRunner(options: {
       cursor: row.cursor,
     };
   }
+  /* Invariant: The turn that this job already sent, also when it is over or its machine is gone. */
+  async function followedWork(itemId: string, follows: FollowedTurn) {
+    const turn = await store.run((q) => followedTurnSteps(q, itemId, follows.execution));
+    if (!turn) return undefined;
+    const command = RunnerCommandSchema.parse(savedRunnerCommand(turn.envelope));
+    if (command.type !== "run") return undefined;
+    if (
+      !(await store.transaction((q) =>
+        reserveRunnerSlotSteps(q, {
+          ...{ runId: command.runId, runnerId: command.runnerId },
+          ...{ instanceId, now: now() },
+        }),
+      ))
+    )
+      throw new TurnAway(follows, now() + Math.min(lookMs, OPEN_ASK_CHECK_MS));
+    return {
+      selected: {
+        ...{ id: command.runnerId, workspaceId: command.workspaceId, runId: command.runId },
+        ...(command.account ? { account: { ...command.account, named: true } } : {}),
+      },
+      ...{ assigned: command, deadline: turn.limitAt, cursor: turn.cursor },
+      ...{ baseSha: command.repository.baseSha, mainSha: command.repository.mainSha },
+    };
+  }
   const stopTurn = createTurnStop(options);
   const cancelItem = createRemoteCancellation({ ...options, stopTurn });
   return {
@@ -483,8 +539,9 @@ export function createRemoteAgentRunner(options: {
         limit: UsageLimit | undefined,
         chargePlacement: Parameters<FailoverAttempt>[3],
         move: HandoverMove,
-        interruption: { retried: boolean; unidentified: string[] },
+        interruption: { retried: boolean; toldLost: boolean; unidentified: string[] },
         recovery: Parameters<FailoverAttempt>[4],
+        follows: FollowedTurn | undefined,
       ): Promise<RunAgentResult> => {
         const clock = startPhaseClock({ ids: { item: itemId, run: input.runId }, now });
         input.signal?.throwIfAborted();
@@ -570,13 +627,15 @@ export function createRemoteAgentRunner(options: {
             : {}),
           signal: input.signal,
         };
+        const kept = (follows?.kept ?? {}) as Partial<KeptTurn>;
         const attached = input.prepareOnly
           ? undefined
-          : await attachedWork(
+          : ((follows && (await followedWork(itemId, follows))) ??
+            (await attachedWork(
               itemId,
               closeoutWork ? input.prompt : undefined,
               input.githubRead?.prompt,
-            );
+            )));
         const starting =
           attached || input.prepareOnly || !runId ? undefined : startPhase(input, runId);
         let phaseWrites: Promise<void> = Promise.resolve();
@@ -619,7 +678,8 @@ export function createRemoteAgentRunner(options: {
           queuePhase(restoring.clear);
           if (turning) queuePhase(turning.clear);
         }
-        let turnStarted = false;
+        let turnStarted = kept.turnStarted === true;
+        let away: TurnAway | undefined;
         const restored = (code: string, reason?: string) =>
           phaseStep(async () =>
             restoring.begin({ runnerName: await runnerName(selected.id), reason }, code),
@@ -649,15 +709,12 @@ export function createRemoteAgentRunner(options: {
         if (input.signal?.aborted) abort();
         const signal = controller.signal;
         let command: WorkCommand | undefined = attached?.assigned;
-        let question: Promise<void> | undefined;
-        let questionText: string | undefined;
-        let questionAnswer: string | undefined;
         let questionError: unknown;
         let questionSession: string | null = null;
         let timedOut = false;
         let failure: string | null = null;
-        let publishedEffects = false;
-        let asked = false;
+        let publishedEffects = kept.publishedEffects === true;
+        let asked = kept.asked === true;
         let transcriptBytes = 0;
         let previousTranscript = Buffer.alloc(0);
         const transcript = `${runDir(input.pawsRoot, input.runId)}/acp.jsonl`;
@@ -749,7 +806,9 @@ export function createRemoteAgentRunner(options: {
           mkdirSync(runDir(input.pawsRoot, input.runId), { recursive: true, mode: 0o700 });
           signal.throwIfAborted();
           if (options.transcripts && existsSync(transcript))
-            previousTranscript = readFileSync(transcript);
+            previousTranscript = readFileSync(transcript).subarray(0, kept.transcriptStart);
+          const transcriptStart =
+            kept.transcriptStart ?? (existsSync(transcript) ? statSync(transcript).size : 0);
           if (input.prepareOnly) {
             const probeProfile = profile!;
             const id = Bun.randomUUIDv7();
@@ -1691,11 +1750,11 @@ export function createRemoteAgentRunner(options: {
               };
             })());
           const { assigned, baseSha, mainSha, deadline } = placed;
-          let restore = "restore" in placed ? placed.restore : undefined;
+          let restore = "restore" in placed ? placed.restore : kept.restore;
           const scoped = await work.scope(selected.runId, selected.workspaceId);
           let cursor = attached?.cursor ?? 0;
-          const replayTo = cursor;
-          let preparingSince: number | null = null;
+          const replayTo = follows ? (kept.replayTo ?? 0) : cursor;
+          let preparingSince = kept.preparingSince ?? null;
           function observePreparation(event: RunnerEvent, receivedAt: number) {
             if (event.type !== "progress") return;
             if (event.preparation === "started") preparingSince ??= receivedAt;
@@ -1709,8 +1768,10 @@ export function createRemoteAgentRunner(options: {
             command = undefined;
             return await signInWait(itemId, profile!, input.role);
           };
-          let heardAt = now();
-          let savedAt = heardAt;
+          let heardAt = kept.heardAt ?? now();
+          let savedAt = kept.savedAt ?? heardAt;
+          let openAsk = false;
+          let openQuestion = kept.openQuestion;
           const liveness = () =>
             store.run((q) => runnerWorkLivenessSteps(q, assigned.runId, assigned.generation));
           const heartbeatLost = async () =>
@@ -1741,8 +1802,9 @@ export function createRemoteAgentRunner(options: {
               journal(
                 `item ${itemId} does not count the ${Math.round(refunded / 60_000)} minutes run ${assigned.runId} spent after its last checkpoint`,
               );
-            if (!toldLost.has(itemId)) {
-              toldLost.add(itemId);
+            // Why: A run lost again on a retry says it once.
+            if (!interruption.toldLost) {
+              interruption.toldLost = true;
               await emit({ type: "progress", text: `${thought}\n` });
             }
             return new RetryableRunnerError(
@@ -1760,7 +1822,7 @@ export function createRemoteAgentRunner(options: {
               ? new RunnerTurnTimedOut(selected.id, transcript, publishedEffects)
               : new RemoteRunTimedOut();
           };
-          let recovering = false;
+          let recovering = kept.recovering === true;
           const awaitingPublication = async () =>
             (recovering = await owned(function* (q) {
               const { runId: lostRunId, generation } = assigned;
@@ -1770,13 +1832,25 @@ export function createRemoteAgentRunner(options: {
                 yield* endLostRunnerWorkSteps(q, lostRunId, generation, now(), false);
               return false;
             }));
-          const pause = () =>
-            whileJobSlotReleased(() =>
-              watch.wait(
-                recovering ? runCheckMs : Math.min(runCheckMs, Math.max(0, deadline - now())),
-                signal,
-              ),
+          const turnId = await store.run((q) => turnOfCommandSteps(q, assigned.id));
+          if (!turnId) throw new RunnerWorkFencedError("The command belongs to no turn.");
+          /* Invariant: Nobody waits here for the runner. The job of the item saves this and looks again later. */
+          const leave = () => {
+            const at = now();
+            const next = at + (openAsk || recovering ? OPEN_ASK_CHECK_MS : lookMs);
+            const state: KeptTurn = {
+              ...{ heardAt, savedAt, preparingSince, transcriptStart },
+              ...{ turnStarted, asked, publishedEffects, recovering },
+              ...{ retried: interruption.retried, toldLost: interruption.toldLost },
+              ...(restore ? { restore } : {}),
+              ...(openQuestion ? { openQuestion } : {}),
+              ...(replayed < replayTo ? { replayTo } : {}),
+            };
+            return new TurnAway(
+              { execution: turnId, kept: state },
+              recovering ? next : Math.max(at, Math.min(next, deadline)),
             );
+          };
           const unlessFenced = async <T>(read: () => Promise<T>): Promise<T | typeof FENCED> => {
             try {
               return await read();
@@ -1790,10 +1864,103 @@ export function createRemoteAgentRunner(options: {
               return FENCED;
             }
           };
-          using watch = waker.watch(assigned.runId);
+          const reviewPreview = async (head: string, sequence: number) => {
+            await check();
+            const current = await store.run((q) =>
+              livePreviewSteps(q, itemId, assigned.runId, now()),
+            );
+            if (current?.head === head && !current.approvedBy) {
+              openAsk = true;
+              return;
+            }
+            await answerOwned({
+              ...{ runId: assigned.runId, generation: assigned.generation, sequence },
+              answer: current?.head === head ? "approved" : "expired",
+            });
+          };
+          const ask = async (event: Extract<RunnerEvent, { type: "question" }>) => {
+            if (!input.askTeam) throw new Error("Remote question channel is unavailable");
+            const stored = await store.run((q) =>
+              openQuestion === undefined
+                ? askedQuestionRowSteps(q, selected.runId, "agent")
+                : questionRowByIdSteps(q, openQuestion),
+            );
+            if (stored && stored.body !== event.text)
+              throw new Error("Remote runner sent overlapping questions");
+            const alreadyAsked = asked;
+            const reminded = openQuestion !== undefined;
+            publishedEffects = true;
+            asked = true;
+            if (!reminded) await emit({ type: "ask_team", question: event.text, phase: "asked" });
+            questionSession = stored?.sessionId ?? scoped.item.sessionId;
+            let answer: string;
+            try {
+              await check();
+              if (stored) {
+                const { itemId: owner, sessionId } = stored;
+                assertQuestionOwner(
+                  { itemId: owner, sessionId, runId: selected.runId },
+                  await store.run((q) => getWorkItemSteps(q, owner)),
+                );
+                if (stored.status === "cancelled" || stored.cancelledAt !== null)
+                  throw new Error("Remote runner question was cancelled");
+                if (stored.status !== "answered" || stored.answer === null) {
+                  openQuestion = stored.id;
+                  openAsk = true;
+                  return;
+                }
+                openQuestion = undefined;
+                answer = stored.answer;
+              } else
+                ({ answer } = await input.askTeam.ask(
+                  { question: event.text, options: event.options, context: event.context },
+                  { itemId: input.itemId, runId: selected.runId, role: input.role, signal },
+                ));
+            } catch (error) {
+              if (
+                !(error instanceof StaleQuestionOwner) ||
+                (error.reason !== "version" && error.reason !== "pending")
+              ) {
+                if (!(error instanceof StaleQuestionOwner))
+                  journalCaught(error, "runner-backend.forItem.ask", itemId);
+                questionError = error;
+                throw error;
+              }
+              journalStaleQuestion(error, selected.runId);
+              asked = alreadyAsked;
+              answer = "Question not delivered. Ask again.";
+            }
+            signal.throwIfAborted();
+            // Invariant: Replays have distinct journal sequences, and every outstanding copy is answered.
+            for (const pending of await store.run((q) =>
+              unansweredRunnerQuestionsSteps(q, assigned, ["question"]),
+            )) {
+              const replay = await work.openEvent(pending);
+              if (replay.type !== "question" || replay.text !== event.text) continue;
+              await answerOwned({
+                ...{ runId: assigned.runId, generation: assigned.generation },
+                ...{ sequence: pending.sequence, answer },
+              });
+            }
+            await emit({ type: "ask_team", question: event.text, phase: "answered", answer });
+          };
           /* Why: One pass always runs once the deadline is reached, so a result stored before it
            * is read.
            */
+          if (attached)
+            for (const row of await store.run((q) =>
+              unansweredRunnerQuestionsSteps(q, assigned, ["question"]),
+            )) {
+              if (row.sequence > cursor) break;
+              if (
+                (await results.answered(assigned.runId, assigned.generation, row.sequence)) !== null
+              )
+                continue;
+              const event = await work.openEvent(row);
+              if (event.type !== "question") continue;
+              if (event.previewReview) await reviewPreview(event.previewReview.head, row.sequence);
+              else await ask(event);
+            }
           for (let pastDeadline = false; ;) {
             if (now() >= deadline && !recovering && (await liveness())?.lostAt != null)
               await awaitingPublication();
@@ -1805,16 +1972,12 @@ export function createRemoteAgentRunner(options: {
             } catch (error) {
               if (!(error instanceof RunnerWorkFencedError)) throw error;
               if ((await limitedCommand(assigned.runId)) === assigned.id) throw turnTimedOut();
+              const stopped = await store.run((q) => turnStoppedSteps(q, turnId));
+              if (stopped === TURN_TAKEN_OVER) throw error;
+              if (stopped !== null) throw new TurnStopped();
               if (!options.placement) throw error;
               signal.throwIfAborted();
-              if (await awaitingPublication()) {
-                await pause();
-                continue;
-              }
-              if (recovering) {
-                await pause();
-                continue;
-              }
+              if ((await awaitingPublication()) || recovering) throw leave();
               if ((await liveness())?.lostAt != null) {
                 const recovered = await owned(function* (q) {
                   return (
@@ -1860,7 +2023,6 @@ export function createRemoteAgentRunner(options: {
                 true,
               );
             }
-            if (questionError) throw questionError;
             let consumedPage: Awaited<ReturnType<typeof results.events>> | typeof FENCED = [];
             while (replayed < replayTo) {
               consumedPage = await unlessFenced(() =>
@@ -2062,25 +2224,7 @@ export function createRemoteAgentRunner(options: {
                 );
               }
               if (event.type === "question" && event.previewReview && !answered) {
-                let approved = false;
-                while (!signal.aborted) {
-                  await check();
-                  const current = await store.run((q) =>
-                    livePreviewSteps(q, itemId, assigned.runId, now()),
-                  );
-                  if (!current || current.head !== event.previewReview.head) break;
-                  if (current.approvedBy) {
-                    approved = true;
-                    break;
-                  }
-                  await delay(1500, undefined, { signal });
-                }
-                await answerOwned({
-                  runId: assigned.runId,
-                  generation: assigned.generation,
-                  sequence: row.sequence,
-                  answer: approved ? "approved" : "expired",
-                });
+                await reviewPreview(event.previewReview.head, row.sequence);
               }
               if (answered && event.type === "artifact" && event.dropped === undefined)
                 publishedEffects = true;
@@ -2278,111 +2422,7 @@ export function createRemoteAgentRunner(options: {
                 !event.previewReview &&
                 (await results.answered(assigned.runId, assigned.generation, row.sequence)) === null
               ) {
-                if (question) {
-                  if (questionText !== event.text)
-                    throw new Error("Remote runner sent overlapping questions");
-                  if (questionAnswer !== undefined)
-                    await answerOwned({
-                      runId: assigned.runId,
-                      generation: assigned.generation,
-                      sequence: row.sequence,
-                      answer: questionAnswer,
-                    });
-                  cursor = row.sequence;
-                  const { runId: consumedRun, generation } = assigned;
-                  await owned((q) =>
-                    setRunnerWorkConsumedSequenceSteps(q, consumedRun, generation, row.sequence),
-                  );
-                  continue;
-                }
-                const stored = await store.run((q) =>
-                  askedQuestionRowSteps(q, selected.runId, "agent"),
-                );
-                if (!input.askTeam) throw new Error("Remote question channel is unavailable");
-                publishedEffects = true;
-                const alreadyAsked = asked;
-                asked = true;
-                await emit({ type: "ask_team", question: event.text, phase: "asked" });
-                const currentCommand = assigned;
-                questionSession = stored?.sessionId ?? scoped.item.sessionId;
-                questionText = event.text;
-                questionAnswer = undefined;
-                question = (async () => {
-                  await check();
-                  const response = stored
-                    ? (async () => {
-                        const { itemId: questionItemId, sessionId } = stored;
-                        const owner = { itemId: questionItemId, sessionId, runId: selected.runId };
-                        for (;;) {
-                          signal.throwIfAborted();
-                          assertQuestionOwner(
-                            owner,
-                            await store.run((q) => getWorkItemSteps(q, questionItemId)),
-                          );
-                          if (stored.body !== event.text)
-                            throw new Error("Remote runner sent overlapping questions");
-                          const current = await store.run((q) =>
-                            questionRowByIdSteps(q, stored.id),
-                          );
-                          if (
-                            !current ||
-                            current.status === "cancelled" ||
-                            current.cancelledAt !== null
-                          )
-                            throw new Error("Remote runner question was cancelled");
-                          if (current.status === "answered" && current.answer !== null)
-                            return { answer: current.answer };
-                          await delay(interval, undefined, { signal });
-                        }
-                      })()
-                    : input.askTeam!.ask(
-                        { question: event.text, options: event.options, context: event.context },
-                        { itemId: input.itemId, runId: selected.runId, role: input.role, signal },
-                      );
-                  const answer = await response.catch((error: unknown) => {
-                    if (
-                      !(error instanceof StaleQuestionOwner) ||
-                      (error.reason !== "version" && error.reason !== "pending")
-                    )
-                      throw error;
-                    journalStaleQuestion(error, selected.runId);
-                    asked = alreadyAsked;
-                    return { answer: "Question not delivered. Ask again." };
-                  });
-                  signal.throwIfAborted();
-                  questionAnswer = answer.answer;
-                  /* Invariant: Replays have distinct journal sequences. Answer every outstanding
-                   * copy, including copies consumed by an attachment before this one.
-                   */
-                  const unanswered = await store.run((q) =>
-                    unansweredRunnerQuestionsSteps(q, currentCommand, ["question"]),
-                  );
-                  for (const pending of unanswered) {
-                    const replay = await work.openEvent(pending);
-                    if (replay.type !== "question" || replay.text !== event.text) continue;
-                    await answerOwned({
-                      runId: currentCommand.runId,
-                      generation: currentCommand.generation,
-                      sequence: pending.sequence,
-                      answer: answer.answer,
-                    });
-                  }
-                  await emit({
-                    type: "ask_team",
-                    question: event.text,
-                    phase: "answered",
-                    answer: answer.answer,
-                  });
-                })()
-                  .catch((error) => {
-                    if (!(error instanceof StaleQuestionOwner))
-                      journalCaught(error, "runner-backend.forItem.ask", itemId);
-                    questionError = error;
-                  })
-                  .finally(() => {
-                    question = undefined;
-                    watch.wake();
-                  });
+                await ask(event);
               }
               cursor = row.sequence;
               const consumed = cursor;
@@ -2406,7 +2446,7 @@ export function createRemoteAgentRunner(options: {
               if (!recovering) break;
               pastDeadline = false;
             }
-            if (question) heardAt = now();
+            if (openAsk) heardAt = now();
             if (
               options.placement &&
               !recovering &&
@@ -2446,8 +2486,7 @@ export function createRemoteAgentRunner(options: {
                   journal(
                     `item ${itemId} run ${assigned.runId} generation ${assigned.generation} lost on runner ${selected.id}; publishing its sealed candidate`,
                   );
-                  await pause();
-                  continue;
+                  throw leave();
                 }
                 if (hangs && hangs.count >= HANG_ASK_AFTER) {
                   journal(
@@ -2502,16 +2541,15 @@ export function createRemoteAgentRunner(options: {
                 publishedEffects,
               );
             }
-            await pause();
+            throw leave();
           }
           if (!complete) throw turnTimedOut();
           if (complete.failureReason === "preparation_failed" && complete.errorMessage)
             await emit({ type: "progress", text: complete.errorMessage + "\n", visible: true });
           if (complete.failureReason !== "worker_stalled") {
             await check();
-            if (question && (complete.handedOver || complete.handoverFailure)) await question;
-            if (questionError) throw questionError;
-            if (question) throw new Error("Remote run completed with an unanswered question");
+            if (openAsk && !complete.handedOver && !complete.handoverFailure)
+              throw new Error("Remote run completed with an unanswered question");
           }
           const lost = (await liveness())?.lostAt != null;
           if (options.transcripts && !lost) {
@@ -2781,8 +2819,12 @@ export function createRemoteAgentRunner(options: {
             transcriptPath: transcript,
           };
         } catch (caught) {
-          let error = questionError instanceof StaleQuestionOwner ? questionError : caught;
-          if (question && questionSession !== null && !(error instanceof StaleQuestionOwner)) {
+          if (caught instanceof TurnAway) {
+            away = caught;
+            throw caught;
+          }
+          let error = caught;
+          if (questionError && questionSession !== null && !(error instanceof StaleQuestionOwner)) {
             const owner = { itemId, runId: selected.runId, sessionId: questionSession };
             const current = await store.run((q) => getWorkItemSteps(q, itemId));
             try {
@@ -2808,7 +2850,10 @@ export function createRemoteAgentRunner(options: {
           if (claimLost) throw ownershipLost;
           retrying = error instanceof RetryableRunnerError;
           if (!signal.aborted) failure = errorSummary(error);
-          if (!(error instanceof Error) || error.message !== "cancelled" || !signal.aborted) {
+          if (
+            !(error instanceof TurnStopped) &&
+            (!(error instanceof Error) || error.message !== "cancelled" || !signal.aborted)
+          ) {
             throw error;
           }
           journalCaught(
@@ -2832,11 +2877,13 @@ export function createRemoteAgentRunner(options: {
             const state = (await store.run((q) => getWorkItemSteps(q, itemId)))?.state;
             const detached =
               claimLost ||
+              away !== undefined ||
               (signal.reason instanceof PawsShutdown &&
                 command !== undefined &&
                 (closeoutWork
                   ? state === "verifying"
-                  : command.checkpoint !== false && state === "running"));
+                  : command.checkpoint !== false &&
+                    (state === "running" || state === "awaiting_input")));
             if (!detached)
               await phaseStep(async () => {
                 await restoring.end();
@@ -2862,9 +2909,7 @@ export function createRemoteAgentRunner(options: {
                 !claimLost &&
                 ((questionError !== undefined && !(questionError instanceof StaleQuestionOwner)) ||
                   timedOut ||
-                  (signal.aborted &&
-                    (!(signal.reason instanceof PawsShutdown) ||
-                      (asked && (await waitsOnQuestion(store, command.runId))))))
+                  (signal.aborted && !(signal.reason instanceof PawsShutdown)))
               )
                 await stopTurn(
                   command.runId,
@@ -2906,11 +2951,6 @@ export function createRemoteAgentRunner(options: {
               }
             }
             controller.abort();
-            try {
-              await question;
-            } catch (error) {
-              journalCaught(error, "runner-backend.cleanup.question", itemId);
-            }
             input.signal?.removeEventListener("abort", abort);
             if (retrying && !detached && !claimLost && !input.signal?.aborted)
               await cancelItem(itemId, input.signal, ownedStore);
@@ -2925,11 +2965,23 @@ export function createRemoteAgentRunner(options: {
         if (runId) readers.add(runId);
         try {
           const move: HandoverMove = {};
-          const interruption = { retried: false, unidentified: [] as string[] };
+          const { retried = false, toldLost = false } = (input.follows?.kept ??
+            {}) as Partial<KeptTurn>;
+          const interruption = { retried, toldLost, unidentified: [] as string[] };
+          let { follows } = input;
+          let failed: string | undefined;
           const moving: FailoverAttempt = async (next, excluded, limit, placed, recovery) => {
+            const turn = follows;
+            follows = undefined;
             try {
-              return await attempt(next, excluded, limit, placed, move, interruption, recovery);
+              return await attempt(
+                ...([next, excluded, limit, placed, move, interruption, recovery, turn] as const),
+              );
             } catch (error) {
+              if (turn && !(error instanceof TurnAway) && !next.signal?.aborted) {
+                if (error instanceof RetryableRunnerError) failed = turn.execution;
+                else await input.turnOver?.();
+              }
               if (error instanceof RunnerTurnTimedOut && !next.signal?.aborted) {
                 const outcome = await reachTimeLimit(store, itemId, mono(), now());
                 if (outcome.capped || outcome.stopAgent) throw new RemoteRunTimedOut();
@@ -2940,7 +2992,12 @@ export function createRemoteAgentRunner(options: {
           /* Why: Without a control plane the turn's own job ended it at its limit, and nobody asked yet whether the
            * item has time left.
            */
-          if (runId && turnNeeds(input).workspace === "branch" && (await limitedCommand(runId))) {
+          if (
+            runId &&
+            !input.follows &&
+            turnNeeds(input).workspace === "branch" &&
+            (await limitedCommand(runId))
+          ) {
             const running =
               (await store.run((q) => getWorkItemSteps(q, itemId)))?.state === "running";
             if (running && (await reachTimeLimit(store, itemId, mono(), now())).capped)
@@ -2952,9 +3009,13 @@ export function createRemoteAgentRunner(options: {
                 load: (policyKey) =>
                   store.run((q) => fallbackHistorySteps(q, runId, callId, policyKey)),
                 record: async (entry) => {
-                  await store.transaction((q) =>
-                    recordFallbackAttemptSteps(q, { ...entry, runId, callId, now: now() }),
-                  );
+                  const left = failed;
+                  failed = undefined;
+                  await store.transaction(function* (q) {
+                    yield* recordFallbackAttemptSteps(q, { ...entry, runId, callId, now: now() });
+                    if (left) yield* leaveFailedTurnSteps(q, itemId, left);
+                  });
+                  if (left) await input.turnOver?.();
                 },
                 finish: () => store.run((q) => closeFallbackAttemptsSteps(q, runId, callId, now())),
               }
@@ -2975,7 +3036,6 @@ export function createRemoteAgentRunner(options: {
           );
         } finally {
           if (runId) readers.delete(runId);
-          toldLost.delete(itemId);
         }
       };
     },

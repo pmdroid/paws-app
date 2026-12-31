@@ -196,6 +196,8 @@ export {
   RUNNER_CAPACITY_WAIT_MS,
   RunnerCapacityWait,
   CloseoutWaiting,
+  TurnAway,
+  type FollowedTurn,
   RunnerModelUnavailable,
   type RunnerAccountLimit,
   ReviewerModelConflict,

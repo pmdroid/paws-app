@@ -14,7 +14,7 @@ import {
   parkCloseoutSteps,
   recordItemCandidate,
   storedRunnerAnswerSteps,
-  wakeCloseoutSteps,
+  wakeWaitingJobSteps,
   type Execution,
 } from "../src/db";
 import { readRefusedTool, readRunnerCommand, registerExecutionEvents } from "../src/executions";
@@ -111,7 +111,7 @@ function plane(f: Fixture, name: string) {
     async wake() {
       const job = await claim(EXECUTION_ENDED_QUEUE);
       const { execution } = job!.payload as { execution: string };
-      return f.db.transaction((q) => wakeCloseoutSteps(q, execution, f.clock.now()));
+      return f.db.transaction((q) => wakeWaitingJobSteps(q, execution, f.clock.now()));
     },
     async sent(): Promise<Review> {
       const id = (await runs.pass())!;

@@ -1,3 +1,4 @@
+import { followTurn } from "./followed-turn";
 import { checksSender, type SentChecks } from "./checks-sender";
 import { runnerAgentRules } from "../src/plugins";
 import { boundHeartbeat, boundAccountSteps } from "./bound-runner-account";
@@ -15,7 +16,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { and, eq, gt, inArray, isNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { AgentProfile } from "../src/config";
 import { inferenceModels } from "./inference-catalogue";
 import { JOB_KIND, PawsShutdown, RunnerCapacityWait } from "../src/core";
@@ -494,55 +495,49 @@ async function setup() {
       | "answered"
       | "open"
       | "stale"
-      | "waiting"
       | ((request: { question: string }, signal: AbortSignal) => Promise<{ answer: string }>),
     hostTools?: RunAgentOptions["hostTools"],
     addRepositories?: true,
   ) {
     const stop = new AbortController();
-    const running = backend
-      .forItem(record.id)({
-        profile: { agent: "claude", model: "model" },
-        role: "implementer",
-        itemId: `display-${record.id}`,
-        runId: record.runId,
-        prompt: "Implement fixture",
-        worktreePath: join(root, "workspace"),
-        pawsRoot: root,
-        networkGit: async () => "",
-        signal: stop.signal,
-        ...(hostTools ? { hostTools } : {}),
-        ...(addRepositories ? { addRepositories } : {}),
-        ...(question
-          ? {
-              askTeam: {
-                async ask(request: { question: string }) {
-                  if (question === "stale") throw new Error("Question owner is stale");
-                  if (question === "waiting")
-                    return await new Promise<never>((_, reject) =>
-                      stop.signal.addEventListener("abort", () => reject(stop.signal.reason), {
-                        once: true,
-                      }),
-                    );
-                  if (typeof question === "function") return question(request, stop.signal);
-                  await insertQuestion(db, {
-                    itemId: record.id,
-                    runId: record.runId,
-                    sessionId: `session-${record.id}`,
-                    body: request.question,
-                    status: question,
-                    ...(question === "answered" ? { answer: "Use the default." } : {}),
-                  });
-                  return { answer: "Use the default." };
-                },
+    const running = followTurn(
+      backend,
+      record.id,
+    )({
+      profile: { agent: "claude", model: "model" },
+      role: "implementer",
+      itemId: `display-${record.id}`,
+      runId: record.runId,
+      prompt: "Implement fixture",
+      worktreePath: join(root, "workspace"),
+      pawsRoot: root,
+      networkGit: async () => "",
+      signal: stop.signal,
+      ...(hostTools ? { hostTools } : {}),
+      ...(addRepositories ? { addRepositories } : {}),
+      ...(question
+        ? {
+            askTeam: {
+              async ask(request: { question: string }) {
+                if (question === "stale") throw new Error("Question owner is stale");
+                if (typeof question === "function") return question(request, stop.signal);
+                await insertQuestion(db, {
+                  itemId: record.id,
+                  runId: record.runId,
+                  sessionId: `session-${record.id}`,
+                  body: request.question,
+                  status: question,
+                  ...(question === "answered" ? { answer: "Use the default." } : {}),
+                });
+                return { answer: "Use the default." };
               },
-            }
-          : {}),
-        onEvent(event) {
-          if (event.type === "progress") notices.push(event.text);
-        },
-      })
-      .catch((error: unknown) => error);
+            },
+          }
+        : {}),
+      onEvent(event) {
+        if (event.type === "progress") notices.push(event.text);
+      },
+    }).catch((error: unknown) => error);
     turns.add({ stop, running });
     return { running, stop };
   }
@@ -883,33 +878,37 @@ test("a question that cannot be asked keeps the turn's work as a WIP commit befo
   expect((await getWorkItem(db, record.id))?.checkpoint?.wipCommit).toBe(wip);
 });
 
-test("a Paws shutdown while the run waits on its question keeps the turn's work before the cancel", async () => {
+test("a Paws shutdown after the agent asked leaves its turn alone, and the next control plane takes the answer", async () => {
   const { db, runners } = context;
   const record = await context.item();
   await setRunner(db, runners.b, { status: "paused" });
-  const { running, stop } = context.turn(record, [], "waiting");
+  const ask = async (request: { question: string }) => {
+    await insertQuestion(db, {
+      itemId: record.id,
+      runId: record.runId,
+      sessionId: record.sessionKey,
+      body: request.question,
+      status: "open",
+    });
+    return { answer: "Question posted to the team. End your turn now." };
+  };
+  const { running, stop } = context.turn(record, [], ask);
   const onA = (await context.next(runners.a)) as RunCommand;
   await context.events(onA, runners.a, [
     { type: "question", text: "Which delimiter?", options: [] },
   ]);
-  await until(() =>
-    db.run((q) =>
-      q.one(
-        q.orm
-          .select({ runId: q.t.runnerWork.runId })
-          .from(q.t.runnerWork)
-          .where(and(eq(q.t.runnerWork.runId, onA.runId), gt(q.t.runnerWork.consumedSequence, 0))),
-      ),
-    ),
-  );
+  await until(() => openedQuestion(db, record.runId));
+  await until(() => context.results.answered(onA.runId, onA.generation, 1));
   await setWorkItem(db, record.id, { state: "awaiting_input" });
   stop.abort(new PawsShutdown());
-  expect(await context.next(runners.a)).toMatchObject({ type: "checkpoint", runId: onA.runId });
+  await running;
+  expect(await context.next(runners.a, 50)).toBeNull();
   const wip = "b".repeat(40);
   await context.events(onA, runners.a, [{ type: "checkpoint", reason: "stop", sha: wip }]);
-  expect(await context.next(runners.a)).toMatchObject({ type: "cancel", runId: onA.runId });
-  await running;
+  await context.submit(onA, runners.a, { candidateSha: context.base });
+  expect(await context.turn(record, [], ask).running).toMatchObject({ stopReason: "end_turn" });
   expect((await getWorkItem(db, record.id))?.checkpoint?.wipCommit).toBe(wip);
+  expect(await openedQuestion(db, record.runId)).toBeTruthy();
 });
 
 test("after a restart the handed-over run still avoids the runner it left and waits", async () => {
@@ -1360,23 +1359,22 @@ test("different text while a question is open still fails as overlapping questio
   const { runners } = context;
   const record = await context.item();
   await setRunner(context.db, runners.b, { status: "paused" });
-  let release!: (answer: { answer: string }) => void;
-  const turn = context.turn(
-    record,
-    [],
-    async (_, signal) =>
-      new Promise((resolve, reject) => {
-        release = resolve;
-        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-      }),
-  );
+  const turn = context.turn(record, [], async (request) => {
+    await insertQuestion(context.db, {
+      itemId: record.id,
+      runId: record.runId,
+      sessionId: record.sessionKey,
+      body: request.question,
+      status: "open",
+    });
+    return { answer: "Question posted" };
+  });
   const command = (await context.next(runners.a)) as RunCommand;
   await context.events(command, runners.a, [
     { type: "question", text: "Which delimiter?", options: [] },
     { type: "question", text: "Which encoding?", options: [] },
   ]);
   expect(await context.next(runners.a)).toMatchObject({ type: "cancel" });
-  release({ answer: "Unused after cancellation" });
   expect(String(await turn.running)).toContain("overlapping questions");
 });
 
@@ -1598,22 +1596,23 @@ async function firstJob(profile: AgentProfile, notices: string[] = []) {
   const record = await context.item();
   await setRunner(context.db, runners.b, { status: "paused" });
   const stop = new AbortController();
-  const running = context.backend
-    .forItem(record.id)({
-      profile,
-      role: "implementer",
-      itemId: `display-${record.id}`,
-      runId: record.runId,
-      prompt: "Implement fixture",
-      worktreePath: join(context.root, "workspace"),
-      pawsRoot: context.root,
-      networkGit: async () => "",
-      signal: stop.signal,
-      onEvent(event) {
-        if (event.type === "progress") notices.push(event.text);
-      },
-    })
-    .catch((error: unknown) => error);
+  const running = followTurn(
+    context.backend,
+    record.id,
+  )({
+    profile,
+    role: "implementer",
+    itemId: `display-${record.id}`,
+    runId: record.runId,
+    prompt: "Implement fixture",
+    worktreePath: join(context.root, "workspace"),
+    pawsRoot: context.root,
+    networkGit: async () => "",
+    signal: stop.signal,
+    onEvent(event) {
+      if (event.type === "progress") notices.push(event.text);
+    },
+  }).catch((error: unknown) => error);
   // Why: This test holds no real key, so a stand-in takes the place of the stored one.
   const job = (await context.next(runners.a, Infinity, {
     version: 1,

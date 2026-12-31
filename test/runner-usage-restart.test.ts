@@ -1,3 +1,4 @@
+import { followTurn } from "./followed-turn";
 import { runnerFixtureInstance } from "./runner-instance-fixture";
 import {
   boundPlacementAccounts,
@@ -545,12 +546,13 @@ async function usageLimitScenario(
   try {
     let finished;
     if (restart) {
-      shutdownError = await services.backend
-        .forItem(item.id)(options(shutdown.signal))
-        .then(
-          () => null,
-          (error: unknown) => error,
-        );
+      shutdownError = await followTurn(
+        services.backend,
+        item.id,
+      )(options(shutdown.signal)).then(
+        () => null,
+        (error: unknown) => error,
+      );
       sim.paused = true;
       receiptBeforeRestart = await receipt(limitedCommand);
       policyBeforeRestart = await policy();
@@ -560,7 +562,7 @@ async function usageLimitScenario(
       services = await open();
       sim.paused = false;
     }
-    finished = await services.backend.forItem(item.id)(options(new AbortController().signal));
+    finished = await followTurn(services.backend, item.id)(options(new AbortController().signal));
     const [cancel] = await rows(
       sql`SELECT acknowledged_at AS acknowledged FROM runner_command WHERE kind='cancel' AND generation=(SELECT generation FROM runner_command WHERE id=${limitedCommand})`,
     );

@@ -128,7 +128,10 @@ import {
 import { leaveMergeQueueSteps, recordConfirmedRemoteMergeSteps } from "../db";
 import {
   saveCheckpointSteps,
+  followedItemSteps,
   jobVersionCurrentSteps,
+  leaveTurnSteps,
+  parkTurnSteps,
   lockJobClaimSteps,
   refreshVerificationJobVersionSteps,
 } from "../db";
@@ -159,7 +162,8 @@ import {
 import { dashboardIssuePath, dashboardUrl } from "../dashboard-links";
 import { RiskDisplayReader, type RiskDisplay } from "./risk-display";
 import { monitorRulecheckParagraph, pullRequestReadyResponse } from "./pull-request-response";
-import { readTurnSummary, transcriptOffset } from "./turn-summary";
+import { readTurnSummary, transcriptOffset, turnResultBody } from "./turn-summary";
+import { behindTurn, followedTurn, type KeptLoop } from "./followed-turn";
 import {
   runnerVerdictsOnly,
   type ItemRunnerVerdicts,
@@ -196,6 +200,7 @@ import {
   postSteps,
   postWhileReporting,
   queuePost,
+  postDueKeepalive,
   startKeepalive,
   type ProgressPostState,
 } from "./progress-posts";
@@ -466,6 +471,8 @@ import {
   RunnerBlockedError,
   type AgentSignInNeed,
   CloseoutWaiting,
+  TurnAway,
+  type FollowedTurn,
   RunnerCapacityWait,
   RunnerModelUnavailable,
   StaleQuestionOwner,
@@ -832,7 +839,7 @@ import {
   type AgentLaunch,
   type AcpAgentDeps,
 } from "./agents";
-import { durableConversation } from "./conversation";
+import { durableConversation, followedConversation } from "./conversation";
 import { type LinearSessionProgress } from "./session-progress";
 import { renderWorkContext, sameModel, withLeftForLater, type WorkContextInput } from "../core";
 import {
@@ -1350,6 +1357,7 @@ export class Orchestrator {
         loop.register(queue, async (job, context) =>
           queue === JOB_KIND.command ||
           queue === JOB_KIND.reverify ||
+          followedTurn(job.payload) !== undefined ||
           (await this.store.run((q) => jobVersionCurrentSteps(q, job)))
             ? (await this.heldForCodeHost(job, context))
               ? undefined
@@ -1428,15 +1436,17 @@ export class Orchestrator {
     });
     jobs.register(JOB_KIND.start, async (job, context) => {
       if (await waitingForRunnerSlot(waits, job)) return;
-      if (!(await this.runLeasedJob(job, context, () => this.executeRetried(job, context)))) return;
+      if (!(await this.runTurnJob(job, context))) return;
       await this.settleVerifying(job, context);
     });
     jobs.register(JOB_KIND.resume, async (job, context) => {
       if (await this.waitingForItemOwner(job, context)) return;
       if (await waitingForRunnerSlot(waits, job)) return;
-      if (await this.mergeInsteadOfTurn(job, context)) return;
-      await announceFixRound(this.sessionActivityState(), job);
-      if (!(await this.runLeasedJob(job, context, () => this.executeRetried(job, context)))) return;
+      if (!followedTurn(job.payload)) {
+        if (await this.mergeInsteadOfTurn(job, context)) return;
+        await announceFixRound(this.sessionActivityState(), job);
+      }
+      if (!(await this.runTurnJob(job, context))) return;
       await this.settleVerifying(job, context);
       await finishFixRound(this.sessionActivityState(), job);
     });
@@ -2073,6 +2083,26 @@ export class Orchestrator {
     return repository !== null && this.lacksCodeHost(repository);
   }
 
+  /* Invariant: False when the job goes on later, because the turn of the agent still runs. */
+  private async runTurnJob(job: Job, context: JobContext): Promise<boolean> {
+    if (await behindTurn(this.store, job, this.now())) return false;
+    try {
+      return await this.runLeasedJob(job, context, () => this.executeRetried(job, context));
+    } catch (error) {
+      if (!(error instanceof TurnAway)) throw error;
+      const parked = await this.store.transaction((q) =>
+        parkTurnSteps(q, job, { turn: error.turn, lookAt: error.lookAt }, this.now()),
+      );
+      if (parked) emitJobReady(this.store);
+      return false;
+    }
+  }
+
+  private async leaveTurn(job: Job): Promise<void> {
+    if (followedTurn(job.payload))
+      job.payload = await this.store.transaction((q) => leaveTurnSteps(q, job));
+  }
+
   private async executeRetried(job: Job, context: JobContext): Promise<void> {
     const waits = this.runnerWaitState();
     let capacityRun: { itemId: string; runId: string } | undefined;
@@ -2080,7 +2110,8 @@ export class Orchestrator {
     try {
       await this.executeQueued(job, context);
     } catch (error) {
-      if (error instanceof PolicyReadUnavailable) throw error;
+      if (error instanceof PolicyReadUnavailable || error instanceof TurnAway) throw error;
+      if (!this.shuttingDown) await this.leaveTurn(job);
       const itemId = readString(job.payload, "itemId");
       let item = itemId === null ? null : await this.store.run((q) => getWorkItemSteps(q, itemId));
       if (
@@ -3111,6 +3142,18 @@ export class Orchestrator {
     if (this.shuttingDown) throw new Error("Paws is shutting down");
     const itemId = readString(payload, "itemId");
     if (itemId === null) return;
+    const follows = followedTurn(payload);
+    if (follows) {
+      const item = await this.store.transaction((q) =>
+        followedItemSteps(q, itemId, follows.execution, this.now()),
+      );
+      if (item)
+        await this.runItem(item, readString(payload, "handoff") ?? undefined, false, {
+          turn: follows,
+          over: () => this.leaveTurn(job),
+        });
+      return;
+    }
     const loaded = await this.store.run((q) => getWorkItemSteps(q, itemId));
     if (loaded === null) return;
     if (loaded.cancelRequested || loaded.state === "cancelled") return;
@@ -3720,7 +3763,12 @@ export class Orchestrator {
     return "bind" in choice ? choice.bind : null;
   }
 
-  private async runItem(item: WorkItemRecord, handoff?: string, freshRun = false): Promise<void> {
+  private async runItem(
+    item: WorkItemRecord,
+    handoff?: string,
+    freshRun = false,
+    follows?: { turn: FollowedTurn; over(): Promise<void> },
+  ): Promise<void> {
     const repository = await this.repositoryForItem(item);
     if (repository === null || repository === undefined) {
       await this.fail(item, "no_repository", "No repository is selected for this item.");
@@ -3732,15 +3780,19 @@ export class Orchestrator {
     if (item.branchName !== branch) {
       await this.store.run((q) => setItemBranchNameSteps(q, item.id, branch));
     }
-    const run = await this.ensureRun(item, freshRun);
-    if (!(await this.checkRunProfiles(item, run.id))) return;
+    const run = follows ? { id: item.currentRunId! } : await this.ensureRun(item, freshRun);
+    if (!follows && !(await this.checkRunProfiles(item, run.id))) return;
+    const kept = (follows?.turn.loop ?? {}) as Partial<KeptLoop>;
+    if (kept.asked || (follows && item.state === "awaiting_input")) this.askedRuns.add(run.id);
     item = (await this.store.run((q) => getWorkItemSteps(q, item.id)))!;
     const profiles = await this.profileSnapshot(run.id);
     const live = await this.beginLive(item.id, run.id);
     await this.deliverPendingSessionMessages(item.id);
     const controller = live.controller;
+    live.progress = kept.progress ?? null;
     const sessionProgress = await openSessionProgress(this.sessionActivityState(), item);
     const posts = this.progressPostState();
+    let { keptAt = this.now(), liveAt = 0 } = kept;
     const stopKeepalive = startKeepalive(posts, item, live, sessionProgress, run.id);
     const askTeam = this.askHook(item, run.id);
     let liveTool: ActionDetails | null = null;
@@ -3788,23 +3840,23 @@ export class Orchestrator {
     let deferred = false;
     let capacityWaiting = false;
     let starting = true;
-    let toolCalled = false;
-    let workBefore: string[] | undefined;
+    let toolCalled = kept.toolCalled === true;
+    let workBefore = kept.workBefore;
+    let turnStart = 0;
+    let away = false;
 
     try {
-      if (!(await this.localFolderReady(item, repository, controller.signal))) return;
-      const working = await this.post(
-        item,
-        "action",
-        `Working on ${item.key}.`,
-        `${run.id}:working`,
-        { ephemeral: true },
-      );
+      if (!follows && !(await this.localFolderReady(item, repository, controller.signal))) return;
+      const working = follows
+        ? undefined
+        : await this.post(item, "action", `Working on ${item.key}.`, `${run.id}:working`, {
+            ephemeral: true,
+          });
       const returned = await this.store.run((q) => latestRestartEventSteps(q, item.id));
       const fixing =
         returned !== null && ["findings", "ci", "review", "conflict"].includes(returned.reason);
-      if (!fixing) await sessionProgress?.phase("implementing");
-      if (fixing) {
+      if (!fixing && !follows) await sessionProgress?.phase("implementing");
+      if (fixing && !follows) {
         const round = await this.store.run((q) => fixRoundsSteps(q, item.id));
         const limit = await this.fixAttemptLimit(item, returned.reason);
         const label =
@@ -3825,9 +3877,10 @@ export class Orchestrator {
         await this.post(item, "thought", live.progress, `${item.id}:fix:${item.version}`);
       }
       if (working !== undefined) await startPost(this.sessionActivityState(), working);
-      const promptRunner = await this.prepareConversation(item);
+      const promptRunner = await this.prepareConversation(item, follows !== undefined);
       const checkout = await this.runCheckout(item);
-      const suggestions = returned === null ? "" : await this.suggestionBrief(item, repository);
+      const suggestions =
+        returned === null || follows ? "" : await this.suggestionBrief(item, repository);
       const turnHandoff = [handoff, suggestions].filter((part) => part).join("\n\n");
       const conflict = await conflictChecksFor(this.store, {
         itemId: item.id,
@@ -3867,8 +3920,10 @@ export class Orchestrator {
       if (await this.stopped(item.id)) return;
       try {
         const remote = Boolean(this.options.remoteExecution);
-        const early = remote ? await this.adoptBranchArrivals(item, controller.signal) : "";
+        const early =
+          remote && !follows ? await this.adoptBranchArrivals(item, controller.signal) : "";
         if (
+          !follows &&
           !(await this.readProfileSnapshot(run.id))?.candidate &&
           !(await this.heldByPublication(item))
         )
@@ -3909,16 +3964,25 @@ export class Orchestrator {
         await this.askCloseoutHelp(item, undefined, summary, undefined, true);
         return;
       }
-      const main = await this.refreshMain(item, "orchestrator.runItem.fetchUpstreamMain");
-      const pullRequestTemplate = await withPullRequestTemplate(
-        "",
-        mirrorPath(this.options.pawsRoot, repository.owner, repository.repo),
-        this.mirrorsOff() ? main : null,
-        (line) => (this.options.journal ?? journal)(`item ${item.key}: ${line}`),
-      );
+      const main = follows
+        ? null
+        : await this.refreshMain(item, "orchestrator.runItem.fetchUpstreamMain");
+      const pullRequestTemplate = follows
+        ? ""
+        : await withPullRequestTemplate(
+            "",
+            mirrorPath(this.options.pawsRoot, repository.owner, repository.repo),
+            this.mirrorsOff() ? main : null,
+            (line) => (this.options.journal ?? journal)(`item ${item.key}: ${line}`),
+          );
       const transcript = `${runDir(this.options.pawsRoot, run.id)}/acp.jsonl`;
-      const turnStart = await transcriptOffset(transcript);
-      workBefore = await workMark(this.sessionActivityState(), item.id);
+      const written = await transcriptOffset(transcript);
+      // Why: Another control plane wrote the first part, and its file is not here.
+      turnStart =
+        kept.turnStart === undefined ? written : written < kept.turnStart ? 0 : kept.turnStart;
+      workBefore ??= await workMark(this.sessionActivityState(), item.id);
+      const resultBody = async () =>
+        follows ? await turnResultBody(transcript, turnStart) : activity.resultBody();
       const implement = async (prompt: string) => {
         const launched = this.launchAgent({
           role: "implementer",
@@ -3948,6 +4012,7 @@ export class Orchestrator {
           ...(this.mirrorsOff() ? { storedCandidate: true } : {}),
           signal: controller.signal,
           promptRunner,
+          ...(follows ? { follows: follows.turn, turnOver: follows.over } : {}),
           askTeam,
           updatePlan: planHook(this.planStepState(), item, sessionProgress),
           pullRequest: this.pullRequestHook(item),
@@ -4101,9 +4166,10 @@ export class Orchestrator {
         return;
       }
       activity.flush();
+      const said = await resultBody();
       const worked = await readTurnSummary(transcript, turnStart, item.id, this.options.journal);
       if (worked) await this.post(item, "thought", worked, `${run.id}:worked:${turnStart}`);
-      await this.store.run((q) => saveRunResultSteps(q, run.id, activity.resultBody(), this.now()));
+      await this.store.run((q) => saveRunResultSteps(q, run.id, said, this.now()));
       /* Invariant: A fix turn for pull request comments must reply to each one it was handed
        * before Closeout. Not complete: restart() or ask() has ended the run, or another writer
        * moved the item on (`stale`, nothing stored). Closeout does not start.
@@ -4112,7 +4178,7 @@ export class Orchestrator {
         item: finished,
         runId: run.id,
         sessionId: null,
-        finalMessage: activity.resultBody(),
+        finalMessage: said,
         now: this.now(),
       });
       if (replies !== "complete") return;
@@ -4167,7 +4233,7 @@ export class Orchestrator {
       await recordAgentFindingDecisions(
         this.store,
         item.id,
-        activity.resultBody(),
+        said,
         await this.fixCommit(at.repo, item.id, head),
         this.now(),
       );
@@ -4228,7 +4294,7 @@ export class Orchestrator {
         await this.flush();
         return;
       }
-      if (await this.askUnchangedPull(finished, head, activity.resultBody())) return;
+      if (await this.askUnchangedPull(finished, head, said)) return;
       await this.verify(
         finished,
         at.repo,
@@ -4240,6 +4306,21 @@ export class Orchestrator {
         ci,
       );
     } catch (error) {
+      if (error instanceof TurnAway) {
+        away = true;
+        const at = this.now();
+        if (at - liveAt >= (this.options.liveLineMs ?? LIVE_LINE_MS) && liveTool) {
+          postLiveLine();
+          liveAt = at;
+        }
+        if (await postDueKeepalive(posts, item, live, sessionProgress, run.id, keptAt)) keptAt = at;
+        const loop: KeptLoop = {
+          ...{ asked: this.askedRuns.delete(run.id), toolCalled, turnStart, keptAt, liveAt },
+          ...(workBefore ? { workBefore } : {}),
+          ...(live.progress ? { progress: live.progress } : {}),
+        };
+        throw new TurnAway({ ...error.turn, loop }, error.lookAt);
+      }
       if (error instanceof StaleQuestionOwner) return;
       if (recoveryBudgetIn(error)) {
         deferred = true;
@@ -4324,8 +4405,9 @@ export class Orchestrator {
       activity.flush();
       clearTimeout(liveTimer);
       stopKeepalive();
-      await this.releaseAskedRun(run.id);
+      if (!away) await this.releaseAskedRun(run.id);
       if (
+        !away &&
         this.options.remoteExecution &&
         !capacityWaiting &&
         !this.shuttingDown &&
@@ -11452,7 +11534,7 @@ export class Orchestrator {
     await this.store.run((q) => blockConversationSteps(q, itemId, this.now()));
   }
 
-  private async prepareConversation(item: WorkItemRecord) {
+  private async prepareConversation(item: WorkItemRecord, follows = false) {
     const taskKey = await this.parentTaskKey(item);
     const classification = taskKey
       ? await this.store.run((q) => getTaskClassificationSteps(q, taskKey))
@@ -11465,7 +11547,8 @@ export class Orchestrator {
       await this.store.run((q) => saveConversationSteps(q, item.id, entries, null));
     }
     const backend = this.remoteAgentForItem(item.id) ?? runAgent;
-    const runner = await durableConversation(this.store, item.id, async (input) => {
+    const talk = follows ? followedConversation : durableConversation;
+    const runner = await talk(this.store, item.id, async (input) => {
       const policy =
         input.role === "implementer" && !input.prepareOnly
           ? await this.commitPolicy(item)

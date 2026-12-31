@@ -279,7 +279,7 @@ function* decideRecoverySteps(
 ): Steps<StartupDecision | null> {
   const { now } = pass;
   if (yield* waitingForRetrySteps(q, item, now)) return null;
-  if (yield* closeoutWaitsForExecutionsSteps(q, item)) return null;
+  if (yield* jobWaitsForExecutionsSteps(q, item)) return null;
   const holds = yield* runnerHoldsWorkSteps(q, item, now);
   if (item.state === "verifying" && !holds)
     yield* stopRunningCloseoutSteps(q, item.id, now, "Paws recovered an interrupted Closeout.");
@@ -328,14 +328,16 @@ function* finishRecoverySteps(q: Q, taken: readonly RecoveryCandidate[], now: nu
   }
 }
 
-/* Invariant: The executions have their own recovery, and their end wakes this Closeout. */
-function* closeoutWaitsForExecutionsSteps(q: Q, item: WorkItemRecord) {
-  if (item.cancelRequested || item.state !== "verifying") return false;
+/* Invariant: The executions have their own recovery, and their end wakes this job. */
+function* jobWaitsForExecutionsSteps(q: Q, item: WorkItemRecord) {
+  if (item.cancelRequested) return false;
+  const queues =
+    item.state === "verifying" ? [JOB_KIND.reverify] : [JOB_KIND.start, JOB_KIND.resume];
   const { job } = q.t;
   return yield* jobExistsSteps(
     q,
     eq(job.status, "pending"),
-    eq(job.queue, JOB_KIND.reverify),
+    inArray(job.queue, queues),
     payloadIs(q, "itemId", item.id),
     isNotNull(jsonField(job.payload, "waitsFor")),
   );

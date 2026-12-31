@@ -1,3 +1,4 @@
+import { followTurn } from "./followed-turn";
 import { waitFor } from "./wait-for";
 import { boundResultSubmissions } from "./bound-runner-account";
 import { boundHeartbeat } from "./bound-runner-account";
@@ -33,7 +34,6 @@ import {
   runnerOccupancySteps,
   runnerSlotsHeldBetweenCommandsSteps,
   saveCheckpoint,
-  wakeRunWatches,
 } from "../src/db";
 import { createRemoteAgentRunner } from "../src/runner-backend";
 import { createRunnerArtifactStore } from "../src/runner-artifacts";
@@ -428,12 +428,13 @@ async function shutDownMidCommand(
   check = false,
 ) {
   const shutdown = new AbortController();
-  const first = f.services.backend
-    .forItem(f.item.id)(options(shutdown.signal))
-    .then(
-      () => null,
-      (error: unknown) => error,
-    );
+  const first = followTurn(
+    f.services.backend,
+    f.item.id,
+  )(options(shutdown.signal)).then(
+    () => null,
+    (error: unknown) => error,
+  );
   await f.until(() => f.placed.length === 1);
   const command = f.placed[0]!;
   if (check)
@@ -524,7 +525,10 @@ test("a Closeout check run keeps running through a Paws restart and its report i
     const commands = await f.commandCount();
     f.events.length = 0;
     const restored: string[] = [];
-    const resumed = f.services.backend.forItem(f.item.id)({
+    const resumed = followTurn(
+      f.services.backend,
+      f.item.id,
+    )({
       ...f.checks(new AbortController().signal),
       closeoutProgress: {
         record: async (event) => {
@@ -575,7 +579,10 @@ test("a takeover of expired work with a pending publication replays Closeout pro
     const jobKey = `${PUBLISH_BUNDLE_JOB}:${f.run.id}:1`;
     await enqueueJob(f.db, { queue: PUBLISH_BUNDLE_JOB, jobKey, payload: {} });
     const restored: string[] = [];
-    const resumed = f.services.backend.forItem(f.item.id)({
+    const resumed = followTurn(
+      f.services.backend,
+      f.item.id,
+    )({
       ...f.checks(new AbortController().signal),
       closeoutProgress: {
         record: async (event) => {
@@ -601,7 +608,6 @@ test("a takeover of expired work with a pending publication replays Closeout pro
     await f.db.transaction((q) =>
       insertRunnerResultSteps(q, { ...row, payload: JSON.stringify(result) }),
     );
-    wakeRunWatches(f.db, f.run.id);
     expect(await resumed).toMatchObject({ stopReason: "end_turn", closeoutReport: REPORT });
     expect(restored).toEqual(["long-test"]);
     expect(f.placed).toHaveLength(1);
@@ -628,11 +634,11 @@ test("a delivered Closeout result has only one backend importer", async () => {
       entered = true;
       await held;
     };
-    const reader = f.services.backend.forItem(f.item.id)(input);
+    const reader = followTurn(f.services.backend, f.item.id)(input);
     try {
       await f.until(() => entered);
       await expect(
-        f.services.backend.forItem(f.item.id)(f.checks(new AbortController().signal)),
+        followTurn(f.services.backend, f.item.id)(f.checks(new AbortController().signal)),
       ).rejects.toBeInstanceOf(RunnerCapacityWait);
     } finally {
       release();
@@ -652,7 +658,7 @@ test("a kept Closeout command for another head is cancelled and the checks are p
     await restartWithRunnerHolding(f);
 
     const attempt = () =>
-      f.services.backend.forItem(f.item.id)(f.checks(new AbortController().signal));
+      followTurn(f.services.backend, f.item.id)(f.checks(new AbortController().signal));
     const resumed = attempt().catch(async (error: unknown) => {
       if (!(error instanceof RunnerCapacityWait)) throw error;
       await f.until(() => f.cancelAcknowledged());
@@ -777,9 +783,10 @@ for (const [turn, agentRead, repository, told] of [
       const f = await fixture(agentRead, false, 1, repository);
       const stop = new AbortController();
       const { networkGit: _, ...work } = f.checks(stop.signal);
-      const running = f.services.backend
-        .forItem(f.item.id)({ ...work, githubRead: { prompt: READ_PROMPT } })
-        .catch((error: unknown) => error);
+      const running = followTurn(
+        f.services.backend,
+        f.item.id,
+      )({ ...work, githubRead: { prompt: READ_PROMPT } }).catch((error: unknown) => error);
       try {
         await f.until(() => f.placed.length === 1);
         const command = f.placed[0]!;
@@ -807,7 +814,10 @@ test("a turn that Paws attaches to again after a restart keeps its command and i
     const command = await shutDownMidCommand(f, withRead);
     expect(command.type === "run" && command.githubRead).toBe(true);
     await restartWithRunnerHolding(f);
-    const resumed = f.services.backend.forItem(f.item.id)(withRead(new AbortController().signal));
+    const resumed = followTurn(
+      f.services.backend,
+      f.item.id,
+    )(withRead(new AbortController().signal));
     await f.finish(command, { candidateSha: f.head, closeoutReport: REPORT });
     expect(await resumed).toMatchObject({ stopReason: "end_turn", closeoutReport: REPORT });
     expect(f.placed).toHaveLength(1);
@@ -822,7 +832,10 @@ test("a Closeout check fenced after restart is placed again without a setup time
     const stale = await shutDownMidCommand(f, f.checks);
     await restartWithRunnerHolding(f);
     await f.services.work.finish(stale.runId, stale.generation);
-    const resumed = f.services.backend.forItem(f.item.id)(f.checks(new AbortController().signal));
+    const resumed = followTurn(
+      f.services.backend,
+      f.item.id,
+    )(f.checks(new AbortController().signal));
     await f.until(() => f.placed.length === 2);
     const placed = f.placed[1]!;
     expect(placed.generation).toBe(stale.generation + 1);
@@ -835,7 +848,7 @@ test("a Closeout check fenced after restart is placed again without a setup time
 
 test("the backend of an item refuses a read-only turn and a stage the runner can't serve", async () => {
   const setup = await fixture();
-  const agent = setup.services.backend.forItem(setup.item.id);
+  const agent = followTurn(setup.services.backend, setup.item.id);
   const readOnly = {
     workspace: "read-only",
     tools: false,
@@ -866,18 +879,19 @@ test("a branch stage gets a run command without the tools and checkpoints it doe
   const setup = await fixture();
   const controller = new AbortController();
   try {
-    const turn = setup.services.backend
-      .forItem(setup.item.id)({
-        ...setup.checks(controller.signal),
-        profile: { agent: "claude", model: "review-model" },
-        checkpoint: true,
-        fromCi: ["test"],
-        stage: {
-          name: "format",
-          needs: { workspace: "branch", tools: false, checkpoint: false, resume: false },
-        },
-      })
-      .catch((error: unknown) => error);
+    const turn = followTurn(
+      setup.services.backend,
+      setup.item.id,
+    )({
+      ...setup.checks(controller.signal),
+      profile: { agent: "claude", model: "review-model" },
+      checkpoint: true,
+      fromCi: ["test"],
+      stage: {
+        name: "format",
+        needs: { workspace: "branch", tools: false, checkpoint: false, resume: false },
+      },
+    }).catch((error: unknown) => error);
     await setup.until(() => setup.placed.length === 1);
     expect(setup.placed[0]).toMatchObject({ type: "run", checkpoint: false });
     expect(setup.placed[0]).not.toHaveProperty("fromCi");

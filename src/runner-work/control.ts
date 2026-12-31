@@ -47,6 +47,7 @@ import {
   insertRunnerCommandSteps,
   issueVmItemAgentsSteps,
   insertRunnerEventSteps,
+  wakeTurnJobSteps,
   insertRunnerWorkGrantSteps,
   lastInstanceHeartbeatSteps,
   lockWorkRelationsSteps,
@@ -1283,6 +1284,8 @@ export function createRunnerWork(options: {
           )) !== 1
         )
           throw new RunnerWorkFencedError("Runner work is fenced or its lease expired.");
+        if (command.type === "run" && (yield* wakeTurnJobSteps(q, input.runId, came.type, at)))
+          woke = true;
         // Invariant: A turn that Paws stops ends with the commit that it saved.
         if (checkpoint?.reason === "stop" && (yield* endStoppedTurnSteps(q, input.runId, at)))
           woke = true;

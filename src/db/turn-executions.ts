@@ -18,6 +18,7 @@ import {
   type Execution,
 } from "./executions";
 import { getWorkItemSteps, saveCheckpointSteps, type WorkItemRecord } from "./items";
+import { jsonText } from "./json-text";
 import { enqueueOutboxOnceSteps } from "./outbox";
 import { RUNNER_ONLINE_MS } from "./runner-lease";
 import {
@@ -43,6 +44,7 @@ export type TurnInput = {
 };
 
 export const TURN_TIME_LIMIT = "The turn reached its time limit.";
+export const TURN_TAKEN_OVER = "Another run took the work over.";
 
 const DELIVERY_GRACE_MS = 30_000;
 
@@ -72,6 +74,46 @@ export function* turnLimitAtSteps(q: Q, runId: string): Steps<number | null> {
   const work = yield* q.one(q.orm.select({ id: r.executionId }).from(r).where(eq(r.runId, runId)));
   const turn = work?.id ? yield* executionSteps(q, work.id) : null;
   return turn && turn.createdAt + turn.limitMs;
+}
+
+/* Invariant: A turn that is still the newest of its item, with the command it sent. */
+export function* followedTurnSteps(q: Q, itemId: string, id: string) {
+  const { execution: e, runnerCommand: c, runnerWork: w } = q.t;
+  if ((yield* itemTurnSteps(q, itemId))?.id !== id) return null;
+  const row = yield* q.one(
+    q.orm
+      .select({
+        envelope: jsonText(c.envelope),
+        cursor: w.consumedSequence,
+        createdAt: e.createdAt,
+        limitMs: e.limitMs,
+      })
+      .from(e)
+      .innerJoin(c, eq(c.id, e.dispatchId))
+      .innerJoin(w, and(eq(w.runId, c.runId), eq(w.generation, c.generation)))
+      .where(eq(e.id, id)),
+  );
+  return row ? { ...row, limitAt: row.createdAt + row.limitMs } : null;
+}
+
+export function* turnOfCommandSteps(q: Q, commandId: string): Steps<string | null> {
+  const { execution: e, workExecution: w } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select({ id: e.id })
+      .from(e)
+      .innerJoin(w, eq(w.executionId, e.id))
+      .where(and(eq(e.dispatchId, commandId), eq(w.purpose, "implement"))),
+  );
+  return row?.id ?? null;
+}
+
+/* Invariant: Why Paws itself let go of this turn, and whoever did that says what happens next. */
+export function* turnStoppedSteps(q: Q, id: string): Steps<string | null> {
+  const turn = yield* executionSteps(q, id);
+  return turn?.state === "cancelled" && turn.reason !== TURN_TIME_LIMIT
+    ? (turn.reason ?? "")
+    : null;
 }
 
 /* Invariant: Who works on the item now. An open turn says it itself. Between two turns it is the run of the last one. */

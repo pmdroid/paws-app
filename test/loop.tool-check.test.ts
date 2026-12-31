@@ -20,7 +20,7 @@ import {
   JobLoop,
   listWorkItems,
   OutboxDispatcher,
-  wakeCloseoutSteps,
+  wakeWaitingJobSteps,
   type Execution,
 } from "../src/db";
 import { registerExecutions, type ExecutionKinds, type RunnerAsk } from "../src/executions";
@@ -103,7 +103,7 @@ async function fixture(kind?: (asked: Execution[]) => Kind, found: () => string 
     const outbox = new OutboxDispatcher(db, systemClock);
     const closing = new AbortController();
     const ended = async (execution: Execution) => {
-      await db.transaction((q) => wakeCloseoutSteps(q, execution.id, systemClock.now()));
+      await db.transaction((q) => wakeWaitingJobSteps(q, execution.id, systemClock.now()));
     };
     const kinds = { runner: { ...runner, ended } };
     await registerExecutions(db, jobs, systemClock, kinds, closing.signal);

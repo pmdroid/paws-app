@@ -1,4 +1,4 @@
-import { and, eq, gt, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, sql } from "drizzle-orm";
 import { JOB_KIND } from "../core";
 import { parkVerificationSteps } from "./closeout-waits";
 import type { Q, Steps } from "./db";
@@ -66,8 +66,10 @@ export function* handOverCloseoutSteps(
   return true;
 }
 
-/* Invariant: Can come twice and changes nothing then. A Closeout that isn't parked looks by itself before it parks. */
-export function* wakeCloseoutSteps(q: Q, executionId: string, now: number): Steps<boolean> {
+/* Invariant: Wakes the job of the item that waits for this execution. Can come twice and changes nothing then. A job that
+ * isn't parked looks by itself before it parks.
+ */
+export function* wakeWaitingJobSteps(q: Q, executionId: string, now: number): Steps<boolean> {
   const { job: j } = q.t;
   const itemId = (yield* workExecutionSteps(q, executionId))?.itemId;
   if (itemId === undefined) return false;
@@ -77,7 +79,7 @@ export function* wakeCloseoutSteps(q: Q, executionId: string, now: number): Step
       .set({ runAt: now })
       .where(
         and(
-          eq(j.queue, JOB_KIND.reverify),
+          inArray(j.queue, [JOB_KIND.reverify, JOB_KIND.start, JOB_KIND.resume]),
           eq(j.status, "pending"),
           gt(j.runAt, now),
           eq(jsonField(j.payload, "itemId"), itemId),

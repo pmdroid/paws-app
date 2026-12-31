@@ -178,7 +178,7 @@ export function claimWhere(
   const itemId = `COALESCE(${jsonTextSql("candidate.payload", "itemId")}, '')`;
   const heldItemId = `COALESCE(${jsonTextSql("held.payload", "itemId")},'')`;
   const needsReservation = `((candidate.queue = ${sqlLiteral(JOB_KIND.start)}
-  AND (${jsonTextSql("candidate.payload", "capacityWait")} IS NULL OR EXISTS
+  AND (COALESCE(${jsonTextSql("candidate.payload", "capacityWait")}, ${jsonTextSql("candidate.payload", "follows")}) IS NULL OR EXISTS
     (SELECT 1 FROM work_item mine WHERE mine.id=${itemId} AND mine.state='queued'))) OR
   (candidate.queue = ${sqlLiteral(JOB_KIND.resume)} AND EXISTS
     (SELECT 1 FROM work_item mine WHERE mine.id=${itemId} AND mine.state='queued')))`;
@@ -803,6 +803,11 @@ export function* parkLeasedJobSteps(
       gt(q.t.job.lockedUntil, input.now),
     )) > 0
   );
+}
+
+/* Invariant: The holder goes on with another payload, also when it dies right after this. */
+export function* saveLeasedPayloadSteps(q: Q, job: Job, payload: unknown): Steps<boolean> {
+  return (yield* updateLeasedSteps(q, job, { payload })) > 0;
 }
 
 /* Invariant: Closes the job of one execution that the caller has locked, whoever holds the job. It needs no lease,
