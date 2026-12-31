@@ -3360,12 +3360,12 @@ export class Orchestrator {
     return this.store.transaction(function* (q) {
       const start = yield* workStartSteps(q, item.id);
       if (start) yield* lockWorkRelationsSteps(q, start.workspaceId);
-      const current = yield* getWorkItemSteps(q, item.id);
+      const current = yield* getWorkItemSteps(q, item.id, true);
       if (!current || current.version !== item.version || current.cancelRequested) return null;
       if (current.state === "queued") {
         if ((yield* blockingIssuesSteps(q, current.id)).length > 0) return null;
-        // Why: The control plane that has the job by now would find its item changed, and drop the job.
-        if (context && !(yield* context.isCurrentSteps(q))) throw context.signal.reason;
+        // Why: A control plane that gets the job meanwhile would find its item changed, and drop the job.
+        if (context && !(yield* context.isCurrentSteps(q, true))) throw context.signal.reason;
         return yield* applyWorkItemEventSteps(q, current.id, "dispatched");
       }
       return current.state === "running" ? current : null;

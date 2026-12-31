@@ -376,8 +376,9 @@ export async function enqueueCommandJob(store: Db, job: NewJob & { jobKey: strin
   if (armed) emitJobReady(store);
 }
 
-export function* getJobSteps(q: Q, id: number) {
-  const row = yield* q.one(q.orm.select().from(q.t.job).where(eq(q.t.job.id, id)));
+export function* getJobSteps(q: Q, id: number, lock = false) {
+  const jobs = q.orm.select().from(q.t.job).where(eq(q.t.job.id, id));
+  const row = yield* q.one(lock ? jobs.for("update") : jobs);
   return row === undefined ? null : mapJob(q, row);
 }
 
@@ -651,8 +652,9 @@ export function* releaseJobKeySteps(q: Q, job: Job) {
   return (yield* updateLeasedSteps(q, job, { jobKey: null })) > 0;
 }
 
-export function* isJobCurrentSteps(q: Q, job: Job, now?: number) {
-  const current = yield* getJobSteps(q, job.id);
+/* Invariant: With `lock` nobody else claims the job before this transaction is over. Lock the item first. */
+export function* isJobCurrentSteps(q: Q, job: Job, now?: number, lock = false) {
+  const current = yield* getJobSteps(q, job.id, lock);
   return (
     current?.status === "running" &&
     (now === undefined || (current.lockedUntil ?? 0) > now) &&
