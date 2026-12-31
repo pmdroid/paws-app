@@ -41,6 +41,7 @@ import {
   canStartAgain,
   createShutdown,
   handleRestart,
+  commandOfPaws,
   startAgain,
   watchForRestart,
 } from "./restart";
@@ -262,6 +263,13 @@ import {
   startInstalledPlugins,
   takeInstalledVms,
 } from "./plugin-packages";
+import {
+  beginPluginGuard,
+  createPluginGuard,
+  stuckStopChecks,
+  stuckStopsSteps,
+  type PluginGuard,
+} from "./plugin-guard";
 import { createPluginPageRoute } from "./plugin-pages";
 import {
   createGitHubIssueRoutes,
@@ -565,6 +573,8 @@ export type StartOptions = {
   healthStatfs?: (path: string) => { bavail: number; blocks: number; bsize: number };
   /* Why: Stops this Paws and starts it again. Without it the dashboard says how to restart by hand. */
   restart?: () => void;
+  /* Why: Starts Paws again when a plugin keeps it from working. Tests run without it. */
+  guard?: PluginGuard;
   /* Invariant: How Paws asks a network plugin for this computer's address, for tests. */
   networkAddress?: { run?: NetworkComputerHost["run"]; everyMs?: number };
 };
@@ -776,7 +786,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       throw error;
     }));
   const networks = createNetworkHost(database.store, paths);
+  if (options?.guard && !pluginsOff) await beginPluginGuard(database.store, options.guard);
   const startedPlugins = await startInstalledPlugins({
+    guard: options?.guard,
     store: database.store,
     folder: paths.tmpDir,
     off: pluginsOff,
@@ -1879,6 +1891,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         runtime.publicUrl &&
         `${runtime.publicUrl.replace(/\/+$/, "")}${dashboardIssuePath(itemId)}`,
     }),
+    abort.signal,
   );
   periodic.push({ queue: "event-source.poll", everyMs: 60000, run: extensions.poll });
   const forWorkspace = (id: string, stopped: readonly PluginInstallation[] = []) =>
@@ -2205,6 +2218,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         const failedKeys = await store.run((q) =>
           failedWorkspaceKeysSteps(q, scope?.workspaceId ?? undefined),
         );
+        const storedPlugins = await pluginPackages.list();
         const keyChecks = [
           ...workspaceKeyAlerts(failedKeys).map(({ title, detail }) => ({
             name: title,
@@ -2218,7 +2232,13 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             scope?.workspaceId ?? undefined,
           )),
           ...movedChecks,
-          ...pluginsOffChecks(installedPlugins, await pluginPackages.list()),
+          ...pluginsOffChecks(installedPlugins, storedPlugins),
+          ...stuckStopChecks(
+            await store.run((q) => stuckStopsSteps(q, Date.now())),
+            (name) =>
+              storedPlugins.findLast(({ manifest }) => manifest.package === name)?.manifest.label ??
+              name,
+          ),
         ];
         const codeHostHealth = async (chosen: readonly string[]) => {
           const { value, at } = await doctorCache.read(
@@ -3664,17 +3684,21 @@ if (import.meta.main || compiled()) {
       exit: (code) => process.exit(code),
     }),
   );
+  const guard = createPluginGuard({ command: canStartAgain() ? commandOfPaws() : null });
   const firstRun = await browserSetup(process.env, setupRequested);
   const starting = startPaws(process.env, {
     refreshRepositories: true,
+    guard,
     restart: canStartAgain() ? () => shutdown(0, true) : undefined,
   });
   const { shutdown, stopping } = createShutdown({
-    stop: (exitCode, done) =>
-      starting.then(
+    stop: (exitCode, done) => {
+      guard.ending();
+      return starting.then(
         (started) => shutdownPaws(started, exitCode, done),
         () => undefined,
-      ),
+      );
+    },
     exit: (code) => process.exit(code),
     startAgain: () => {
       removeRepositoryCopies();

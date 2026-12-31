@@ -12,10 +12,12 @@ import {
 import { createExtensions, type OwnEvent } from "../src/extensions";
 import { setJournalSink } from "../src/journal";
 import { createPluginPackages, shownPlugins } from "../src/plugin-packages";
-import type { CodeHost, HostCheck } from "../src/plugins";
+import { systemClock } from "../src/core";
+import type { CodeHost, HostCheck, Paws } from "../src/plugins";
 import { admin, extensionSite, repositoryFile } from "./extension-site";
 import { pluginPage } from "./plugin-page";
 import { savePluginValues, workspaceSettings } from "./plugin-values";
+import { waitFor } from "./wait-for";
 
 const MINUTE = 60_000;
 const cleanups: (() => unknown)[] = [];
@@ -23,8 +25,8 @@ afterEach(async () => {
   for (const close of cleanups.splice(0).reverse()) await close();
 });
 
-async function setup() {
-  const site = await extensionSite(cleanups);
+async function setup(stop?: AbortSignal) {
+  const site = await extensionSite(cleanups, stop);
   const { db, extensions } = site;
   let at = Date.now();
   const dispatcher = new OutboxDispatcher(db, { now: () => at, mono: () => at });
@@ -318,6 +320,50 @@ test("a try ends after 60 seconds", async () => {
   expect(limit).toHaveBeenCalledWith(MINUTE);
   expect(await failureOf(db, "slow")).toMatchObject({ reason: "It took longer than 60 seconds." });
   expect((await rows())[0]!.status).toBe("pending");
+});
+
+test("a stop of Paws ends a listener at once, and the event comes again without losing a try", async () => {
+  const stop = new AbortController();
+  const site = await setup(stop.signal);
+  const { db, dir, running, install, rows } = site;
+  const got: string[] = [];
+  let hangs = true;
+  const listen = (name: string) => ({
+    on: {
+      "review.completed": (paws: Paws, _event: unknown, { attempt }: { attempt: number }) => {
+        got.push(`${name} ${attempt}`);
+        if (!hangs) return Promise.resolve();
+        return new Promise<void>((_, reject) => {
+          if (name === "listens")
+            paws.signal.addEventListener("abort", () => reject(new Error("Stopped early.")));
+        });
+      },
+    },
+  });
+  await install("hangs", listen("hangs"));
+  await install("listens", listen("listens"));
+  await install("quick", { on: { "review.completed": async () => void got.push("quick") } });
+  await send(site, ["hangs", "listens", "quick"]);
+  const delivered = site.deliver();
+  await waitFor(() => got.length === 3);
+  expect(got.sort()).toEqual(["hangs 1", "listens 1", "quick"]);
+  stop.abort();
+  await delivered;
+  for (const name of ["hangs", "listens"]) expect(await failureOf(db, name)).toBeNull();
+  expect((await rows()).map(({ status, lockedBy }) => [status, lockedBy])).toEqual([
+    ["pending", null],
+    ["pending", null],
+    ["sent", null],
+  ]);
+  hangs = false;
+  got.splice(0);
+  const next = createExtensions(db, dir, [], () => running);
+  const dispatcher = new OutboxDispatcher(db, systemClock);
+  dispatcher.setTargetHandler("extension", next.deliverEvent);
+  await dispatcher.tick();
+  await dispatcher.idle();
+  expect(got.sort()).toEqual(["hangs 1", "listens 1"]);
+  expect((await rows()).map(({ status }) => status)).toEqual(["sent", "sent", "sent"]);
 });
 
 test("turning a plugin off or removing it ends its waiting events, and the others keep theirs", async () => {

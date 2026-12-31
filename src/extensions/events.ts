@@ -24,6 +24,7 @@ import type {
 import type { RepositoryConfig } from "../repository-config";
 import { createBodyReader } from "../webhook-body";
 import { saveWorkSteps, saveAndStartWorkSteps } from "../work-start";
+import { bounded } from "./bounded";
 
 type Values = Record<string, JsonValue>;
 type Seen = { itemId: string; at: number };
@@ -138,6 +139,7 @@ export function createEvents(
     server?: undefined,
     exact?: string[],
   ) => ExtensionContext,
+  stop: AbortSignal,
 ) {
   async function processSignals(
     workspaceId: string,
@@ -184,7 +186,8 @@ export function createEvents(
     },
     async poll() {
       for (const p of sources) {
-        if (!p.poll) continue;
+        const { poll } = p;
+        if (!poll) continue;
         const prefix = "plugin-settings.v1:workspace:";
         const suffix = ":" + pluginIdOf(p.definition);
         const rows = await store.run((q) => readSettingsByPrefixSteps(q, prefix));
@@ -195,7 +198,11 @@ export function createEvents(
           if (!v) continue;
           const key = "event-cursor.v1:" + w + suffix;
           const before = await readSetting(store, key);
-          const result = await p.poll(context(w, p, v), before ? JSON.parse(before) : null);
+          const usual = context(w, p, v);
+          const call = { ...usual, signal: AbortSignal.any([usual.signal, stop]) };
+          const result = await bounded(call.signal, () =>
+            poll.call(p, call, before ? JSON.parse(before) : null),
+          );
           await processSignals(w, p, v, result.signals);
           await replaceSetting(store, key, before, JSON.stringify(result.cursor));
         }

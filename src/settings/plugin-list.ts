@@ -6,7 +6,7 @@ type InstalledPackage = Readonly<{
   package: string;
   label: string;
   version: string;
-  state: "running" | "waiting_for_restart" | "failed" | "off";
+  state: "running" | "waiting_for_restart" | "failed" | "turned_off" | "off";
   problem: string | null;
   runningVersion: string | null;
   definition: PluginDefinition;

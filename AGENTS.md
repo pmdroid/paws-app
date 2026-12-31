@@ -96,6 +96,7 @@ See the verification skill for [pilot and proof scenarios](.agents/skills/verify
 | `src/merge`                      | Merge lane: `mergeable(S)`, squash at head S, rebase returns, CI      |
 | `src/onboarding`                 | GitHub setup links                                                    |
 | `src/probe-collector`            | Helper rule suggestions and code task creation                        |
+| `src/plugin-guard`               | Restarts a Paws that a plugin blocks and keeps that plugin off        |
 | `src/plugin-packages`            | Plugin package format: build, check and load a package from outside   |
 | `src/plugin-settings`            | Saved plugin settings: rows and revisions                             |
 | `src/process`                    | Owned child processes and process anchors                             |

@@ -153,6 +153,7 @@ export function PluginList({
                   {(!works ||
                     !health?.[id] ||
                     plugin.state === "failed" ||
+                    plugin.state === "turned_off" ||
                     plugin.state === "waiting_for_restart") &&
                     (state === "Running" ? (
                       <span className="item-extra">
