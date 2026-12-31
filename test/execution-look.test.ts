@@ -332,6 +332,20 @@ describe("the end of a job", () => {
     expect((await at.read(id)).result).toMatchObject({ answer: { why: "A leak." } });
   });
 
+  test("an answer with characters that the database can't keep counts all the same", async () => {
+    const at = await world();
+    const id = await at.start("a");
+    const dispatchId = await at.sent(id);
+    const answer = { why: "A \0 in the file." };
+    const look = { answer, commands: ["echo \u{1F408}".slice(0, -1)], commit: COMMIT };
+    expect(await at.answer(dispatchId, { look })).toEqual({ duplicate: false });
+    expect(await at.answer(dispatchId, { look })).toEqual({ duplicate: true });
+    expect(await at.read(id)).toMatchObject({
+      state: "done",
+      result: { answer: { why: "A  in the file." }, commands: ["echo \uFFFD"] },
+    });
+  });
+
   test("an answer about another commit is refused", async () => {
     const at = await world();
     const id = await at.start("a");

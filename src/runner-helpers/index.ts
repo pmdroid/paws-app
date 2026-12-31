@@ -1,3 +1,4 @@
+import { storableJson } from "../core";
 import { jsonResponse, readBoundedJson } from "../webhook-body";
 import {
   agentFacts,
@@ -326,7 +327,7 @@ export function createRunnerHelpers(options: {
       });
     },
     async submit(runnerId: string, result: RunnerHelperResult) {
-      const parsed = RunnerHelperResultSchema.parse(result);
+      const parsed = storableJson(RunnerHelperResultSchema.parse(result));
       const received = await store.transaction(function* (q) {
         const saved = yield* runnerHelperRowSteps(q, parsed.commandId);
         if (saved?.executionId)
