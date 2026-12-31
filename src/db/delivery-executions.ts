@@ -1,0 +1,146 @@
+import { and, eq, gt } from "drizzle-orm";
+import { JOB_KIND, isTerminalWorkItemState } from "../core";
+import type { Db, Q, Steps } from "./db";
+import {
+  isOpenExecution,
+  newestExecutionSteps,
+  retryExecutionSteps,
+  settleExecutionSteps,
+  startExecutionSteps,
+  type Execution,
+} from "./executions";
+import { getWorkItemSteps } from "./items";
+import { jsonField, jsonFromText } from "./json-text";
+import { itemOwnerScopeRowSteps } from "./runner-eligibility";
+
+export const MERGE_EXECUTION = "merge";
+export const PULL_EXECUTION = "pull-request";
+type Kind = typeof MERGE_EXECUTION | typeof PULL_EXECUTION;
+const LIMIT_MS = 10 * 60_000;
+
+export type MergeInput = Readonly<{
+  itemId: string;
+  repository: string;
+  number: number;
+  url: string | null;
+  /* Security: The exact commit that passed Closeout. Nothing else may be merged under this execution. */
+  head: string;
+  base: string;
+}>;
+/* Invariant: `looked` means that Paws only saw afterwards how it ended. */
+export type MergeCame = Readonly<
+  { looked?: true; seen?: true } & (
+    | { merged: true; commit: string | null }
+    | { merged: false; outcome: string }
+  )
+>;
+export type MergeExecution = Omit<Execution, "input" | "result"> & {
+  input: MergeInput;
+  result: MergeCame | null;
+};
+
+export type PullInput = Readonly<{
+  itemId: string;
+  repository: string;
+  branch: string;
+  head: string;
+}>;
+export type PullCame = Readonly<{ outcome: string; number?: number; url?: string }>;
+export type PullExecution = Omit<Execution, "input" | "result"> & {
+  input: PullInput;
+  result: PullCame | null;
+};
+
+function* newestSteps(q: Q, itemId: string, kind: Kind): Steps<Execution | null> {
+  const scope = yield* itemOwnerScopeRowSteps(q, itemId);
+  return scope?.workspaceId
+    ? yield* newestExecutionSteps(q, scope.workspaceId, `${kind}:${itemId}`)
+    : null;
+}
+
+export const mergeExecutionSteps = (q: Q, itemId: string) =>
+  newestSteps(q, itemId, MERGE_EXECUTION) as Steps<MergeExecution | null>;
+
+export const pullExecutionSteps = (q: Q, itemId: string) =>
+  newestSteps(q, itemId, PULL_EXECUTION) as Steps<PullExecution | null>;
+
+/* Invariant: Gives a new execution, or the one that is still open. Only a new one may act. */
+export function* askDeliverySteps(
+  q: Q,
+  kind: Kind,
+  input: MergeInput | PullInput,
+  now: number,
+): Steps<string> {
+  const { itemId } = input;
+  yield* getWorkItemSteps(q, itemId, true);
+  const last = yield* newestSteps(q, itemId, kind);
+  if (last) return yield* retryExecutionSteps(q, last.id, null, now, input);
+  const scope = yield* itemOwnerScopeRowSteps(q, itemId);
+  if (!scope?.workspaceId) throw new Error("This work belongs to no workspace.");
+  return yield* startExecutionSteps(
+    q,
+    {
+      ...{ workspaceId: scope.workspaceId, team: scope.teamId, allowedBy: null },
+      ...{ kind, key: `${kind}:${itemId}`, input, changes: true, limitMs: LIMIT_MS },
+    },
+    now,
+  );
+}
+
+/* Invariant: True from right before the merge call until Paws knows that it changed nothing, or until the merged item is
+ * closed. Nothing may stop or restart the work in between.
+ */
+export function* mergeCallInFlightSteps(q: Q, itemId: string): Steps<boolean> {
+  const merge = yield* mergeExecutionSteps(q, itemId);
+  if (!merge) return false;
+  if (isOpenExecution(merge.state)) return true;
+  if (merge.state !== "done" || !merge.result?.merged) return false;
+  const item = yield* getWorkItemSteps(q, itemId);
+  return item !== null && !isTerminalWorkItemState(item.state);
+}
+
+export async function mergeCallInFlight(store: Db, itemId: string): Promise<boolean> {
+  return store.run((q) => mergeCallInFlightSteps(q, itemId));
+}
+
+/* Why: How a lost merge call ended is dealt with once: Closeout checks the commit again, or a person is asked. */
+export function* seeMergeSteps(q: Q, merge: MergeExecution): Steps<void> {
+  const { execution: e } = q.t;
+  const value = { ...merge.result, seen: true };
+  yield* q.exec(
+    q.orm
+      .update(e)
+      .set({ result: jsonFromText(JSON.stringify({ value })) })
+      .where(eq(e.id, merge.id)),
+  );
+}
+
+/* Why: The item can learn of its merge before the one who sent it does, such as from an event of the code host. */
+export function* endMergeExecutionSteps(
+  q: Q,
+  itemId: string,
+  commit: string | null,
+  now: number,
+): Steps<void> {
+  const merge = yield* mergeExecutionSteps(q, itemId);
+  const came: MergeCame = { merged: true, commit, looked: true };
+  if (merge) yield* settleExecutionSteps(q, merge.id, came, now);
+}
+
+/* Why: The merge job waits for the outcome of a lost call, and the job loop may see it first. */
+export function* wakeMergeCallSteps(q: Q, itemId: string, now: number): Steps<void> {
+  const { job } = q.t;
+  yield* q.exec(
+    q.orm
+      .update(job)
+      .set({ runAt: now })
+      .where(
+        and(
+          eq(job.queue, JOB_KIND.merge),
+          eq(job.status, "pending"),
+          gt(job.runAt, now),
+          eq(jsonField(job.payload, "itemId"), itemId),
+        ),
+      ),
+  );
+}

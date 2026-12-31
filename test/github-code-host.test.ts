@@ -663,6 +663,7 @@ describe("GitHub as a code host", () => {
         head,
         expected: head,
         changed: null,
+        begin: async () => {},
         push: async () => ({ branch: "paws/contract", head }),
         ...more,
       });

@@ -65,7 +65,7 @@ function executionId(job: Job): string {
  */
 export async function workOnExecution(
   store: Db,
-  clock: Clock,
+  clock: Pick<Clock, "now">,
   kinds: ExecutionKinds,
   job: Job,
   signal: AbortSignal,
@@ -102,7 +102,7 @@ export async function workOnExecution(
 export async function registerExecutions(
   store: Db,
   jobs: Pick<JobLoop, "register">,
-  clock: Clock,
+  clock: Pick<Clock, "now">,
   kinds: ExecutionKinds,
   closing: AbortSignal,
 ): Promise<void> {

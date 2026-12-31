@@ -848,7 +848,8 @@ import { createIntakeHelper, type IntakeHelper } from "./intake-helper";
 import { boundRunnerError } from "./prompt-fit";
 import { withPullRequestTemplate } from "./pull-request-template";
 import { guardCodeHost, publicationGuard } from "./publication";
-import { ForeignPullError, publishChange, type ChangeMember } from "./publish-change";
+import { ForeignPullError, type ChangeMember } from "./publish-change";
+import { lastPullCall, publishOnce } from "./pull-execution";
 import { draftLabelsLine } from "./pull-request-labels";
 import { applyPullRequestDraft } from "./pull-request-text";
 import {
@@ -7587,7 +7588,8 @@ export class Orchestrator {
       (await git(["-C", worktree, "rev-parse", ref])).trim() !== candidateHead
     )
       throw new Error("The candidate head changed before publication.");
-    const published = await publishChange({
+    const branch = moved?.read.branch ?? worktreeBranch(item);
+    const published = await publishOnce(this.aroundPull(), branch, {
       host,
       repository: repositoryName,
       itemId: item.id,
@@ -7615,7 +7617,6 @@ export class Orchestrator {
       ...(member ? { member } : {}),
     }).catch((error: unknown) => this.branchMoved(item, error));
     if (published === null) return { kind: "returned" };
-    const branch = moved?.read.branch ?? worktreeBranch(item);
     if (published.outcome === "foreign")
       return {
         kind: "failed",
@@ -8097,7 +8098,7 @@ export class Orchestrator {
       (await git(["-C", source.repo, "rev-parse", source.ref])).trim() !== head
     )
       throw new Error("The candidate moved before draft publication.");
-    const result = await publishChange({
+    const result = await publishOnce(this.aroundPull(), worktreeBranch(item), {
       early: true,
       host: guardCodeHost(host, guard),
       repository: name,
@@ -8254,6 +8255,7 @@ export class Orchestrator {
         if (admitted.ok || admitted.held !== "blocked") return null;
         return yield* blockingIssuesSteps(q, id);
       },
+      hostOf: (repository) => this.hostOf(repository),
       mergeParallel: () => this.readMergePolicy().parallel,
       mergeLane: async (item) =>
         mergeLaneKey(
@@ -12354,7 +12356,19 @@ export class Orchestrator {
     const name = repositoryIdOf(repository);
     const found = readyValue(await host.changes.find(name, branch, { signal }));
     const open = found.find(({ state }) => state === "open");
+    // Why: Paws may have opened it and stopped before it saved the number.
+    const last = open && (await lastPullCall(this.aroundPull(), item.id));
+    if (last && last.input.branch === branch && last.result?.number === open.ref.number)
+      return { ownPulls: [open.ref.number] };
     return open ? new ForeignPullError(branch, open.ref.number, open.url) : { ownPulls: [] };
+  }
+
+  private aroundPull() {
+    return {
+      store: this.store,
+      clock: { now: () => this.now() },
+      hostOf: (repository: string) => this.hostOf(repository),
+    };
   }
 
   private async descends(
@@ -12927,6 +12941,11 @@ export class Orchestrator {
       // Security: A file of the branch can name a program from the owner's own Git settings.
       env: { ...gitEnv(), GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" },
     };
+  }
+
+  hostOf(repository: string): CodeHost | null {
+    const [owner = "", repo = ""] = repository.split("/");
+    return this.codeHost({ owner, repo, remoteUrl: "" });
   }
 
   private codeHost(repository: RepositoryBinding): CodeHost | null {

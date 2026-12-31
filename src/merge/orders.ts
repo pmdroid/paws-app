@@ -41,6 +41,7 @@ import {
   type WorkItemRecord,
 } from "../db";
 import type { ChangeRef, CodeHost } from "../plugins";
+import type { HostOf } from "./call";
 import { readReview } from "./host";
 import { githubQueueLine, mergeThroughHostQueue, type QueueCache } from "./host-queue";
 import type { OwnComment, PullCi, PullMergeable, Readiness } from "./readiness";
@@ -271,6 +272,7 @@ export type OrderCapabilities = {
   sleep?(ms: number): Promise<void>;
   countRead?: StateLane["countRead"];
   readPull(item: WorkItemRecord, pullNumber: number): Promise<PullMergeable | null>;
+  hostOf: HostOf;
   /* Invariant: Null when the task's Linear dependencies let it merge. Otherwise the identifiers
    * of the blockers it waits for, empty when none can be named. A held task takes no place in the
    * queue.

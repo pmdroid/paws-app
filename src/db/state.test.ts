@@ -11,7 +11,6 @@ import {
   applyDecision,
   applyWorkItemEvent,
   beginImplementRun,
-  beginMergeCall,
   bindWorkItemRepository,
   cancelOpenJobs,
   claimNextJob,
@@ -38,9 +37,11 @@ import {
   syncClockSteps,
   TransitionRejectedError,
   type Db,
+  mergeExecutionSteps,
 } from "./index";
 import { seed } from "../../test/pglite-fixtures";
 import { copyMigratedPglite, tempStore } from "../../test/pglite";
+import { beginMergeCall } from "../../test/merge-calls";
 
 const closes: (() => Promise<void>)[] = [];
 
@@ -82,8 +83,7 @@ const insertRunnerWork = (db: Db, runId: string, leaseUntil: number) =>
     );
   });
 
-const mergeCallOf = (db: Db, itemId: string) =>
-  db.run((q) => q.one(q.orm.select().from(q.t.mergeCall).where(eq(q.t.mergeCall.itemId, itemId))));
+const mergeCallOf = (db: Db, itemId: string) => db.run((q) => mergeExecutionSteps(q, itemId));
 
 const checkpoint: Checkpoint = { phase: "running", wipCommit: "wip", turn: 2, baseSha: "base" };
 

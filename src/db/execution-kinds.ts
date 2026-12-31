@@ -19,6 +19,8 @@ type ExecutionHooks = {
    * nothing to wait for.
    */
   stop?(q: Q, row: Execution, now: number): Steps<number | null>;
+  /* Invariant: Its kind only looks at what came of the change and never makes it again, so one that got lost begins again. */
+  looks?: true;
 };
 
 export const executionHooks: Readonly<Record<string, ExecutionHooks>> = {
@@ -27,4 +29,6 @@ export const executionHooks: Readonly<Record<string, ExecutionHooks>> = {
     stop: runnerExecutionStopSteps,
     over: runnerExecutionOverSteps,
   },
+  merge: { looks: true },
+  "pull-request": { looks: true },
 };

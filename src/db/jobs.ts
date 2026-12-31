@@ -834,6 +834,34 @@ export function* moveExecutionJobSteps(q: Q, executionId: string, runAt: number)
   );
 }
 
+/* Invariant: Takes this one job now, also before its time. Null while another control plane has it. */
+export function* claimExecutionJobSteps(
+  q: Q,
+  executionId: string,
+  now: number,
+  leaseMs = DEFAULT_LEASE_MS,
+): Steps<Job | null> {
+  const { job } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .update(job)
+      .set({
+        status: "running",
+        lockedBy: `paws:${randomUUID()}`,
+        lockedUntil: now + leaseMs,
+        attempts: drizzleSql`${job.attempts} + 1`,
+      })
+      .where(
+        and(
+          eq(job.jobKey, executionJobKey(executionId)),
+          or(eq(job.status, "pending"), and(eq(job.status, "running"), lte(job.lockedUntil, now))),
+        ),
+      )
+      .returning(),
+  );
+  return row === undefined ? null : mapJob(q, row);
+}
+
 export function executionJobKey(executionId: string): string {
   return `execution:${executionId}`;
 }

@@ -38,7 +38,7 @@ const handed = (did: Did) => {
   return { gives: did };
 };
 
-/* Why: Until the refactor has moved them, these four follow the work of the issue, and nothing runs them here. */
+/* Why: These four follow the work of the issue and its executions, so nothing runs them here. */
 const followed = async (): Promise<never> => {
   throw new Refused("Paws does this on the work of the issue.");
 };

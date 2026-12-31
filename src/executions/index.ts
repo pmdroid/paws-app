@@ -1,4 +1,5 @@
 export { registerExecutionEvents, toolAnswerText, type RunnerEventHandlers } from "./events";
+export { actHere, ExecutionTaken, lookHere, type ActHere } from "./act";
 export { lookKind, type LookStep } from "./look";
 export {
   Refused,

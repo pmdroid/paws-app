@@ -356,6 +356,7 @@ import {
   verifyStageInfo,
   verifyRegistrations,
   mainCommitRepository,
+  deliveryKinds,
 } from "./loop";
 import { registerLiveness } from "./liveness";
 import {
@@ -3340,7 +3341,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           return stageTurn((await runnerReady)?.inputs, inputs, to);
         },
       });
-      const kinds = { ...workflows.kinds, runner: runnerKind };
+      const hostOf = (repository: string) => orchestrator?.hostOf(repository) ?? null;
+      const kinds = {
+        ...workflows.kinds,
+        runner: runnerKind,
+        ...deliveryKinds({ store, hostOf, now: () => systemClock.now() }),
+      };
       await registerExecutions(store, created.jobs, systemClock, kinds, abort.signal);
       registerExecutionEvents(store, created.jobs, async () => {
         const { work, results } = (await runnerReady)!;

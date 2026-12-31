@@ -75,6 +75,7 @@ import {
   type SubIssueDraft,
 } from "../core";
 import { cancelOpenJobsSteps, emitJobReady, enqueueJobOnceSteps, type Job } from "./jobs";
+import { endMergeExecutionSteps } from "./delivery-executions";
 import { cancelItemExecutionsSteps } from "./work-executions";
 import { cancelExecutionSteps, isOpenExecution } from "./executions";
 import { itemTurnSteps, turnRunId } from "./turn-executions";
@@ -85,11 +86,7 @@ import { getLinearSessionGenerationSteps } from "./linear-sessions";
 import { pullRequestOpenPostedSteps } from "./session-done";
 import { withOpenFindingsSteps } from "./stop-response";
 import { getRunSteps, markRunSteps, releaseRunCapacitySteps } from "./runs";
-import {
-  endMergeCallSteps,
-  getConfirmedRemoteMergeSteps,
-  mergeStopRequestedSteps,
-} from "./remote-merges";
+import { getConfirmedRemoteMergeSteps, mergeStopRequestedSteps } from "./remote-merges";
 import { getPullRequestDraftSteps } from "./pull-request-drafts";
 import { closeMergedSplitSteps, splitPartIdForWorkSteps } from "./issue-splits";
 import { recordSessionActivitySteps } from "./session-activity";
@@ -354,8 +351,9 @@ export function* applyWorkItemEventSteps(
   const next = yield* requireWorkItemSteps(q, id);
   if (isTerminalWorkItemState(next.state) && !isTerminalWorkItemState(current.state)) {
     yield* finishItemCommandDeliveriesSteps(q, id, record.now ?? Date.now());
-    yield* wakeFlowSteps(q, id, next.version, record.now ?? Date.now());
   }
+  if (current.state !== next.state)
+    yield* wakeFlowSteps(q, id, String(next.version), record.now ?? Date.now());
   if (
     isTerminalWorkItemState(next.state) &&
     !isTerminalWorkItemState(current.state) &&
@@ -1551,7 +1549,7 @@ export function* completeMergedItemSteps(
     mergeSha: fact.mergeSha,
     now: input.now,
   });
-  yield* endMergeCallSteps(q, current.id);
+  yield* endMergeExecutionSteps(q, current.id, fact.mergeSha, input.now);
   yield* endActiveRunSteps(q, current.currentRunId, input.now);
   yield* cancelAdvancingJobsSteps(q, current.id, "merged", input.now);
   return merged;

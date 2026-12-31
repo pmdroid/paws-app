@@ -1,6 +1,8 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { MERGE_WAITS, type MergeReason } from "../core";
 import type { Q } from "./db";
+import { mergeExecutionSteps } from "./delivery-executions";
+import { isOpenExecution } from "./executions";
 import { clearWaitSteps, recordWaitSteps, updateWaitSteps } from "./wait-record";
 
 export function* mergeWaitsSteps(q: Q, ids: readonly string[]) {
@@ -53,9 +55,8 @@ export function* mergeClockSteps(
       .where(and(eq(w.itemId, itemId), eq(w.reason, reason))),
   );
   if (reason === "merge_outcome") {
-    const c = q.t.mergeCall;
-    const call = yield* q.one(q.orm.select().from(c).where(eq(c.itemId, itemId)));
-    if (call) return call.startedAt;
+    const merge = yield* mergeExecutionSteps(q, itemId);
+    if (merge && isOpenExecution(merge.state)) return merge.createdAt;
   }
   if (reason === "github_queue" && !current) {
     const parked = (yield* mergeWaitsSteps(q, [itemId])).get(itemId);

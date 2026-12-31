@@ -340,6 +340,12 @@ export function* awayExecutionSteps(
   return true;
 }
 
+/* Invariant: For whoever learned the outcome another way. Whoever works on it loses its claim. */
+export function* settleExecutionSteps(q: Q, id: string, result: unknown, now: number): Steps<void> {
+  const row = yield* lockExecutionSteps(q, id);
+  if (row && isOpenExecution(row.state)) yield* endExecutionSteps(q, row, "done", now, { result });
+}
+
 /* Security: An answer has to name the command that it is about, so an older command can't end a newer one. */
 export function* answerExecutionSteps(
   q: Q,
@@ -480,7 +486,8 @@ export function* beginExecutionSteps(
     return null;
   }
   const lost = row.lost + Number(row.state === "working");
-  if (lost > row.lost && row.changes) {
+  const looks = executionHooks[row.kind]?.looks;
+  if (lost > row.lost && row.changes && !looks) {
     yield* endExecutionSteps(q, row, "unclear", now, {
       lost,
       reason: "Paws stopped while this was running.",
@@ -488,7 +495,8 @@ export function* beginExecutionSteps(
     return null;
   }
   if (lost >= LOST) {
-    yield* endExecutionSteps(q, row, "failed", now, { lost, reason: "It never came to an end." });
+    const state = row.changes ? "unclear" : "failed";
+    yield* endExecutionSteps(q, row, state, now, { lost, reason: "It never came to an end." });
     return null;
   }
   const starts = row.starts + 1;
@@ -563,7 +571,8 @@ export function* saveExecutionSteps(
   const reason = came.failed;
   const errors = row.errors + 1;
   if (!came.again) yield* endExecutionSteps(q, row, "failed", now, { reason });
-  else if (row.changes) yield* endExecutionSteps(q, row, "unclear", now, { errors, reason });
+  else if (row.changes && (!executionHooks[row.kind]?.looks || errors >= ERRORS))
+    yield* endExecutionSteps(q, row, "unclear", now, { errors, reason });
   else if (errors >= ERRORS) yield* endExecutionSteps(q, row, "failed", now, { errors, reason });
   else {
     if (!(yield* parkSteps(q, job, id, now + RETRY_MS[errors - 1]!, now))) return false;

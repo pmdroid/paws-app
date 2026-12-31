@@ -2,7 +2,6 @@ import { askSteps as rawAsk } from "../questions";
 import { afterEach, describe, expect, test } from "bun:test";
 import {
   applyWorkItemEventSteps,
-  beginMergeCall,
   DEFAULT_PULL_FEEDBACK_WAIT,
   mergeCallInFlight,
   beginImplementRun,
@@ -15,6 +14,7 @@ import {
 } from "../db";
 import { advanceMerge, type MergeCapabilities } from "./advance";
 import { tempStore } from "../../test/pglite";
+import { beginMergeCall, openPullHost } from "../../test/merge-calls";
 
 const open: (() => Promise<void>)[] = [];
 
@@ -58,6 +58,7 @@ function capabilities(overrides: Partial<MergeCapabilities> = {}) {
     readPullCi: unused("readPullCi"),
     readPull: unused("readPull"),
     dependencyHold: () => syncSteps(() => null),
+    hostOf: () => openPullHost("h"),
     mergeLane: async () => "",
     mergedOutsideLane: async () => null,
     completed: () => calls.push("completed"),

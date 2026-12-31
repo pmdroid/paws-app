@@ -7,7 +7,7 @@ import { haltSteps } from "./halt";
 import { spendSplitGrantedSteps } from "./link-asks";
 import { applyWorkItemEventSteps, saveCheckpointSteps, type WorkItemRecord } from "./items";
 import { emitJobReady, reenqueueJobSteps } from "./jobs";
-import { mergeCallInFlightSteps } from "./remote-merges";
+import { mergeCallInFlightSteps } from "./delivery-executions";
 import { markRunSteps } from "./runs";
 
 export type RestartHandoff = {

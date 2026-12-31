@@ -8,8 +8,6 @@ import {
   applyDecision,
   applyWorkItemEvent,
   beginImplementRun,
-  beginMergeCall,
-  endMergeCall,
   listMergeQueues,
   bindWorkItemRepository,
   claimNextJob,
@@ -46,6 +44,7 @@ import { answerPg, askPg } from "./questions";
 import { seed } from "./pglite-fixtures";
 import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
+import { beginMergeCall, endMergeCall } from "./merge-calls";
 
 const opened: (() => Promise<void>)[] = [];
 
@@ -124,9 +123,9 @@ describe("restart and ask", () => {
     const { db } = await fixture();
     await setItem(db, { state: "merge_queue" });
     await joinMergeQueue(db, { itemId: "item", repository: "owner/repo", now: 2 });
-    const jobs = (await listJobs(db)).length;
     const queue = await listMergeQueues(db);
     await beginMergeCall(db, "item", "head", 3);
+    const jobs = (await listJobs(db)).length;
     expect(
       await restart(db, (await getWorkItem(db, "item"))!, {
         reason: "review",

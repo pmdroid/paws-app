@@ -1,15 +1,13 @@
 import type { PolicyDigests } from "../closeout-spec";
-import { JOB_KIND, sleep, type SubIssueDraft } from "../core";
+import { errorSummary, JOB_KIND, sleep, type SubIssueDraft } from "../core";
 import {
   applyWorkItemEventSteps,
-  beginMergeCallSteps,
   mergeStopRequestedSteps,
   carriedAcceptForSteps,
   closeoutPolicyDigestsSteps,
   completeMergedItemSteps,
   countMergeDenialsSteps,
   emitJobReady,
-  endMergeCallSteps,
   enqueueJobOnceSteps,
   enqueueWorkspaceWebhookSteps,
   fixRoundsSteps,
@@ -19,13 +17,20 @@ import {
   ciRerunLimitReachedSteps,
   leaveMergeQueueSteps,
   MERGE_DENIED_REASON,
+  askDeliverySteps,
+  isOpenExecution,
+  MERGE_EXECUTION,
   mergeCallInFlightSteps,
+  mergeExecutionSteps,
   recordCarriedAcceptSteps,
   recordConfirmedRemoteMergeSteps,
   recordRebaseReturnSteps,
+  seeMergeSteps,
   syncSteps,
   type ConfirmedRemoteMerge,
   type Db,
+  type MergeCame,
+  type MergeExecution,
   type TaskMergeSettings,
   type Q,
   type Steps,
@@ -36,6 +41,7 @@ import {
   recordItemCandidateSteps,
   wakeMergesBehindSteps,
 } from "../db";
+import { actHere, lookHere } from "../executions";
 import { journal, journalCaught } from "../journal";
 import type { UpdateBranchResult } from "../plugins";
 import { rerunItemCi } from "./ci-rerun";
@@ -78,6 +84,7 @@ import {
   requireBaseQueue,
 } from "./base-queue";
 import { recordLaneMerge } from "./batch";
+import { mergeKind } from "./call";
 import { cancelled, hostOutage, mergeOnHost, readLaneFacts } from "./host";
 import { mainMoved as checkQueueBehind } from "./queue-conflicts";
 import {
@@ -89,7 +96,7 @@ import {
   type PullFacts,
   type RebaseResult,
 } from "./result";
-import { rebaseBudgetForSteps } from "./returns";
+import { askMergeHelpSteps, rebaseBudgetForSteps } from "./returns";
 import {
   laneTurn,
   serialMergeStep,
@@ -315,23 +322,19 @@ export async function advanceMerge(
   )
     return { kind: "obsolete" };
   if (confirmed) {
-    await store.run((q) => endMergeCallSteps(q, item.id));
     await completeMerged(store, item, caps, caps.announceMerged);
     return { kind: "obsolete" };
   }
   const outside = await mergedOutsideLane(store, item, caps);
   if (outside) return outside;
-  const gates = await store.run(function* (q) {
-    const inFlight = yield* mergeCallInFlightSteps(q, item.id);
-    const feedback = !inFlight && (yield* feedbackPendingSteps(q, item.id));
-    const blockers = inFlight || feedback ? null : yield* caps.dependencyHold(q, item.id);
-    return { inFlight, feedback, blockers };
-  });
-  if (gates.inFlight) {
-    await reverifyAfterRestart(store, item, input.jobId, caps.now());
-    return { kind: "returned" };
-  }
   const merge: MergeContext = { store, item, caps };
+  const called = await afterMergeCall(merge, caps, input.jobId);
+  if (called) return called;
+  const gates = await store.run(function* (q) {
+    const feedback = yield* feedbackPendingSteps(q, item.id);
+    const blockers = feedback ? null : yield* caps.dependencyHold(q, item.id);
+    return { feedback, blockers };
+  });
   const held = await feedbackHold(merge, input.payload, gates.feedback);
   if (held) return held;
   const waiting = await dependencyWait(store, item, caps, gates.feedback ? undefined : gates);
@@ -488,6 +491,17 @@ export async function advanceMerge(
         if (!(await mergeHeld(merge))) manualReady = { base: facts.base, head };
         return { merged: false, outcome: "blocked", branch: facts.branch, base: facts.base, head };
       }
+      const act = actHere(store, caps, (q) =>
+        askDeliverySteps(
+          q,
+          MERGE_EXECUTION,
+          {
+            ...{ itemId: item.id, repository: queueName(repository), number: pull.number },
+            ...{ url: pull.url, head, base: facts.base },
+          },
+          caps.now(),
+        ),
+      );
       const squashed = await mergeOnHost(
         lane,
         { head, base: facts.base },
@@ -497,7 +511,7 @@ export async function advanceMerge(
             ? { beforeSquash: () => caps.syncPullComments!(item, published) }
             : {}),
           beforeMergeCall: (expectedHead) =>
-            store.transaction(function* (q) {
+            act.begin(function* (q) {
               yield* voice.status(
                 q,
                 item,
@@ -505,7 +519,6 @@ export async function advanceMerge(
                 `${item.id}:squash:${expectedHead}`,
                 "squash",
               );
-              yield* beginMergeCallSteps(q, item.id, expectedHead, caps.now());
               yield* enqueueWorkspaceWebhookSteps(q, {
                 type: "pull_request.ready",
                 itemId: item.id,
@@ -517,11 +530,20 @@ export async function advanceMerge(
             }),
         },
       ).catch(async (error: unknown) => {
-        if (error instanceof MergeCallError) await store.run((q) => endMergeCallSteps(q, item.id));
+        await act.end(
+          error instanceof MergeCallError
+            ? { result: { merged: false, outcome: "refused" } satisfies MergeCame }
+            : { later: caps.now() + LOOK_MS, reason: errorSummary(error) },
+        );
         throw error;
       });
-      if (!squashed.merged && squashed.outcome !== "unknown")
-        await store.run((q) => endMergeCallSteps(q, item.id));
+      if (squashed.outcome === "unknown")
+        await act.end({ later: caps.now() + LOOK_MS, reason: PENDING_MERGE });
+      else {
+        const { merged, outcome, sha = null } = squashed;
+        const came: MergeCame = merged ? { merged, commit: sha } : { merged, outcome };
+        await act.end({ result: came });
+      }
       return squashed;
     },
   });
@@ -1026,12 +1048,24 @@ function queueName(repository: { owner: string; repo: string }): string {
   return `${repository.owner}/${repository.repo}`;
 }
 
+/* Why: The merge went through, and Paws stopped before it told the work. */
+function* calledMergeSteps(q: Q, itemId: string) {
+  const call = yield* mergeExecutionSteps(q, itemId);
+  if (call?.state !== "done" || !call.result?.merged) return null;
+  const [repositoryOwner = "", repositoryName = ""] = call.input.repository.split("/");
+  return {
+    ...{ repositoryOwner, repositoryName, mergeSha: call.result.commit },
+    ...{ pullNumber: call.input.number, pullUrl: call.input.url },
+  };
+}
+
 async function mergedOutsideLane(
   store: Db,
   item: WorkItemRecord,
   caps: MergeCapabilities,
 ): Promise<MergeStep | null> {
-  const merge = await caps.mergedOutsideLane(item);
+  const merge =
+    (await store.run((q) => calledMergeSteps(q, item.id))) ?? (await caps.mergedOutsideLane(item));
   if (merge === "unknown")
     return (await store.run((q) => mergeCallInFlightSteps(q, item.id)))
       ? pendingMergeOutcome()
@@ -1071,26 +1105,67 @@ async function completeMerged(
   if (completed) await caps.completed();
 }
 
+const LOOK_MS = 30_000;
+const PENDING_MERGE = "Waiting for GitHub to confirm the previous merge outcome.";
+
 function pendingMergeOutcome(): MergeStep {
-  return {
-    kind: "wait",
-    reason: "merge_outcome",
-    message: "Waiting for GitHub to confirm the previous merge outcome.",
-  };
+  return { kind: "wait", reason: "merge_outcome", message: PENDING_MERGE };
 }
 
-/* Why: GitHub does not show the merge that may have been in flight when Paws stopped, so the
- * merge fails closed: Closeout checks the head again before the lane does, and the item keeps its
- * place.
- */
-async function reverifyAfterRestart(
-  store: Db,
-  item: WorkItemRecord,
+/* Invariant: While a merge call is open, this only looks at what came of it. Null means that the lane may go on. */
+async function afterMergeCall(
+  merge: MergeContext,
+  caps: MergeCapabilities,
   jobId: number,
-  now: number,
+): Promise<MergeStep | null> {
+  const { store, item } = merge;
+  const read = () => store.run((q) => mergeExecutionSteps(q, item.id));
+  let call = await read();
+  if (call && isOpenExecution(call.state)) {
+    const signal = AbortSignal.timeout(LOOK_MS);
+    if (!(await lookHere(store, caps, mergeKind(caps), call, signal))) return pendingMergeOutcome();
+    call = await read();
+  }
+  if (!call || call.result?.seen) return null;
+  if (isOpenExecution(call.state)) return pendingMergeOutcome();
+  if (call.state === "done") {
+    if (call.result?.merged) return mergedOutsideLane(store, item, caps);
+    if (!call.result?.looked) return null;
+    await reverifyAfterCall(merge, call, jobId);
+    return { kind: "returned" };
+  }
+  return askAboutCall(merge, call);
+}
+
+async function askAboutCall(
+  { store, item, caps }: MergeContext,
+  call: MergeExecution,
+): Promise<MergeStep> {
+  const { number, head } = call.input;
+  const message = `Paws sent the merge of #${number} at ${head.slice(0, 7)} and got no answer. ${call.reason ?? ""}`;
+  const asked = await store.transaction(function* (q) {
+    yield* seeMergeSteps(q, call);
+    return yield* askMergeHelpSteps(q, {
+      ...{ itemId: item.id, now: caps.now(), session: caps.session, ask: caps.ask },
+      body: `${message} Look at the pull request. Reply with guidance to continue, or stop the task.`,
+    });
+  });
+  if (!asked) return { kind: "failed", reason: "merge", message };
+  await caps.voice.flush();
+  return { kind: "asked" };
+}
+
+/* Why: GitHub does not show the merge that Paws may have sent, so the merge fails closed: Closeout checks the head again
+ * before the lane does, and the item keeps its place.
+ */
+async function reverifyAfterCall(
+  { store, item, caps }: MergeContext,
+  call: MergeExecution,
+  jobId: number,
 ): Promise<void> {
+  const now = caps.now();
   const job = await store.transaction(function* (q) {
-    yield* endMergeCallSteps(q, item.id);
+    yield* seeMergeSteps(q, call);
     yield* applyWorkItemEventSteps(q, item.id, "reverify_requested", { now });
     return yield* enqueueJobOnceSteps(q, {
       queue: JOB_KIND.reverify,

@@ -10,7 +10,6 @@ import {
   insertQueuedItem,
   saveItemDependenciesSteps,
   applyWorkCommandSteps,
-  beginMergeCall,
   claimNextJob,
   enqueueJob,
   getJob,
@@ -26,6 +25,7 @@ import {
 } from "../src/db";
 import { parkMerge } from "../src/merge";
 import { sweepLiveness } from "../src/liveness";
+import { beginMergeCall } from "./merge-calls";
 
 const hour = 3600000;
 const link = "https://github.com/acme/app/pull/11";

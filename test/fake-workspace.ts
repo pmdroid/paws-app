@@ -43,7 +43,7 @@ const present = (q: Q) =>
       ),
   );
 
-function* joinFakeWorkspaceSteps(q: Q, id: string, byItem: boolean): Steps<void> {
+export function* joinFakeWorkspaceSteps(q: Q, id: string, byItem: boolean): Steps<void> {
   const item = q.t.workItem;
   const delegationId = byItem
     ? (yield* q.one(q.orm.select({ id: item.delegationId }).from(item).where(eq(item.id, id))))?.id

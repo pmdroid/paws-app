@@ -53,6 +53,7 @@ import {
   type RunnerRebase,
 } from "../../src/merge/advance";
 import type { CodeHost } from "../../src/plugins";
+import { joinFakeWorkspaceSteps } from "../fake-workspace";
 import type { RiskApproval } from "../../src/merge/mergeable";
 import { gitHubRepository } from "../../packages/plugin-github/src/host";
 import { mergePublication, mergePull } from "../../src/loop/merge-host";
@@ -564,6 +565,7 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
     const head = await git(worktree, "rev-parse", "HEAD");
     const base = await git(worktree, "rev-parse", "origin/main");
     await insertQueuedItem(store, { id, now: clock.now(), sessionKey: `ses-${id}` });
+    await store.transaction((q) => joinFakeWorkspaceSteps(q, id, true));
     const { run } = await beginImplementRun(store, id, clock.now());
     await enterMergeQueue(store, id, {
       phase: "merge_queue",
@@ -714,6 +716,7 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
         flush: async () => {},
       },
       openPull: async (current) => openPull(item, current),
+      hostOf: () => openPull(item, { checkpoint: null } as WorkItemRecord).host,
       publish: async (current) => {
         publishedIds.push(current.id);
         const gitExec: GitExec = async (args, gitOptions) => {
@@ -797,10 +800,14 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
     lines.push({ kind, body });
   }
 
-  async function pass(id: string, jobPayload?: Record<string, unknown>): Promise<MergeStep> {
+  async function pass(
+    id: string,
+    jobPayload?: Record<string, unknown>,
+    plane = store,
+  ): Promise<MergeStep> {
     jobId += 1;
     const payload = jobPayload ?? payloads.get(id)!;
-    const step = await advanceMerge(store, { itemId: id, payload, jobId }, capabilities(id));
+    const step = await advanceMerge(plane, { itemId: id, payload, jobId }, capabilities(id));
     if (step.kind === "wait" && step.githubReview) {
       const queue = "native-review-" + jobId;
       await enqueueJob(store, { queue, payload, now: clock.now() });
@@ -837,6 +844,7 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
 
   return {
     clock,
+    hostOf: (id: string) => capabilities(id).hostOf,
     github,
     root,
     bare,
