@@ -1,0 +1,94 @@
+---
+const rays = Array.from({ length: 63 }, (_, i) => (i - 41) * 98);
+const rows = [1, 5, 10, 17, 26, 39, 56, 79, 112, 156, 218];
+---
+
+<div class="sky" aria-hidden="true">
+  <svg viewBox="0 0 1440 660" preserveAspectRatio="none" width="100%" height="100%">
+    <defs>
+      <pattern id="stars" width="421" height="273" patternUnits="userSpaceOnUse">
+        <path
+          fill="#d0c9ff"
+          d="M15 78h2v2h-2zM312 211h2v2h-2zM147 41h1v1h-1zM201 188h1.5v1.5h-1.5zM383 109h2v2h-2zM86 242h1v1h-1zM264 89h1v1h-1zM117 119h1v1h-1zM370 23h1.5v1.5h-1.5zM312 160h1v1h-1zM15 186h1v1h-1zM200 7h1v1h-1zM240 245h1v1h-1z"
+        />
+        <circle cx="170" cy="152" r="1.4" fill="#9b74fc" />
+        <circle cx="48" cy="21" r="1.2" fill="#89ccff" />
+      </pattern>
+      <linearGradient id="ridge" x2="0" y2="1">
+        <stop stop-color="#5a1a99" />
+        <stop offset="1" stop-color="#120b31" />
+      </linearGradient>
+      <linearGradient id="wire">
+        <stop stop-color="#7451ff" />
+        <stop offset=".47" stop-color="#9535ff" />
+        <stop offset=".75" stop-color="#ff4ada" />
+        <stop offset="1" stop-color="#783aff" />
+      </linearGradient>
+      <linearGradient id="ground" x2="0" y2="1">
+        <stop stop-color="#300b5b" />
+        <stop offset="1" stop-color="#09061b" />
+      </linearGradient>
+    </defs>
+    <path fill="url(#stars)" opacity=".75" d="M0 0H1440V510H0z" />
+    <g transform="translate(0,485)">
+      <path
+        fill="url(#ridge)"
+        stroke="#b650fb"
+        stroke-opacity=".7"
+        d="M-2 -119L55 -96 90 -105 175 -65 224 -73 343 -31 453 -53 518 -36 578 -63 636 -51 698 -74 787 -44 865 -70 955 -46 1067 -100 1130 -78 1190 -104 1237 -76 1331 -126 1356 -118 1442 -175V20H-2Z"
+      />
+      <path
+        fill="#180c3b"
+        stroke="#9940fb"
+        d="M-2 -94L93 -61 158 -71 265 -26 311 -33 393 -10 529 -42 576 -28 637 -42 690 -31 754 -64 807 -39 916 -48 1047 -16 1132 -63 1170 -49 1260 -89 1300 -75 1394 -124 1442 -102V22H-2Z"
+      />
+      <path
+        fill="#0d0929"
+        stroke="#873ffa"
+        d="M-2 -64L67 -35 110 -42 204 -7 335 -9 440 -28 512 -13 592 -23 654 -10 729 -30 785 -23 814 -37 880 -17 971 -33 1084 -3 1152 -33 1179 -27 1232 -58 1296 -31 1358 -65 1442 -91V28H-2Z"
+      />
+      <path
+        fill="none"
+        stroke="#6d27c8"
+        stroke-width="1.1"
+        d="M-1 -43L67 -35 16 0M110 -42L75 0M158 -71L178 -44 232 -26M529 -42L553 -21M637 -42L613 -23M754 -64L728 -32M754 -64L792 -29M729 -30L690 0M814 -37L766 0M814 -37L846 0M1152 -33L1108 0M1232 -58L1261 -24 1315 0M1232 -58L1213 -22 1160 0M1296 -31L1213 -22 1179 -27M1296 -31L1261 -24 1250 0M1358 -65L1328 -25 1296 -31M1328 -25L1301 0M1358 -65L1370 -39 1328 -25 1358 0M1442 -91L1370 -39 1418 0M1370 -39L1442 -51M1394 -124L1350 -83 1300 -75M1394 -124L1380 -91 1442 -102M1260 -89L1190 -45M1331 -126L1320 -100"
+      />
+      <rect width="1440" height="180" fill="url(#ground)" />
+      <g stroke="url(#wire)" opacity=".55">
+        <path fill="none" d={rows.map((y) => `M0 ${y}H1440`).join("")} />
+        <path
+          fill="none"
+          d={rays.map((x) => `M${1040 + x * 0.28} 0L${1040 + x * 1.75} 180`).join("")}
+        />
+      </g>
+    </g>
+  </svg>
+</div>
+<style>
+  .sky {
+    position: absolute;
+    inset: 0;
+    background:
+      radial-gradient(ellipse 54% 43% at 75% 73%, #f92dce 0, #6a1bbf 42%, transparent 90%),
+      radial-gradient(ellipse 51% 75% at 76% 52%, #311060, transparent);
+  }
+  .sky::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background:
+      linear-gradient(0deg, #090817 0%, transparent 23%),
+      radial-gradient(ellipse 60% 90% at 21% 46%, #090817 12%, #090817ed 40%, transparent 84%);
+  }
+  @media (max-width: 760px) {
+    .sky {
+      top: auto;
+      height: 54%;
+      width: 180%;
+      left: -80%;
+    }
+    .sky::after {
+      background: linear-gradient(#090817, transparent 25%, transparent 78%, #090817);
+    }
+  }
+</style>

@@ -1,0 +1,97 @@
+---
+import Copy from "./Copy.astro";
+
+const agents = { claude: "Claude Code", codex: "Codex", opencode: "OpenCode" };
+---
+
+<div class="example">
+  <div class="pair" hidden>
+    {["Implementer", "Reviewer"].map((role, i) => (
+      <label>
+        {role}
+        <select>
+          {Object.entries(agents).map(([id, label], index) => (
+            <option value={id} selected={index === i}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </label>
+    ))}
+  </div>
+  <div class="editor">
+    <div>
+      <span>.agents/paws.yaml</span>
+      <Copy label="Copy repository configuration" target="config" />
+    </div>
+    <pre><code id="config"><b>version:</b> 1
+<b>agents:</b>
+  <b>implementer:</b>
+    <b>agent:</b> <span>claude</span>
+  <b>reviewer:</b>
+    <b>agent:</b> <span>codex</span>
+<b>plugins:</b>
+  - findings
+  - rule-suggestions</code></pre>
+  </div>
+  <span class="sr-only" role="status"></span>
+</div>
+<script>
+  const pair = document.querySelector<HTMLElement>(".pair")!;
+  const selectors = pair.querySelectorAll("select");
+  const values = document.querySelectorAll("#config span");
+  const summary = document.querySelector(".example > [role=status]")!;
+  selectors.forEach((select, i) => {
+    select.addEventListener("change", () => {
+      const other = selectors[1 - i];
+      if (other.value === select.value) other.value = values[i].textContent!;
+      selectors.forEach((agent, index) => {
+        const value = values[index];
+        if (value.textContent === agent.value) return;
+        value.textContent = agent.value;
+        if (matchMedia("(prefers-reduced-motion: no-preference)").matches) {
+          value.animate([{ backgroundColor: "#ffd42e", color: "#100e18" }, {}], 640);
+        }
+      });
+      summary.textContent = `Example updated. ${selectors[0].selectedOptions[0].text} writes the code and ${selectors[1].selectedOptions[0].text} reviews it.`;
+    });
+  });
+  pair.hidden = false;
+</script>
+<style>
+  .pair {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 18px;
+    margin-bottom: 24px;
+  }
+  label {
+    font: 14px var(--mono);
+    color: var(--muted);
+  }
+  select {
+    display: block;
+    margin-top: 6px;
+    padding: 10px 6px;
+    width: 100%;
+    border: none;
+    border-bottom: 2px solid var(--cyan);
+    background: var(--ink);
+    color: var(--paper);
+    font:
+      650 17px Inter,
+      sans-serif;
+    cursor: pointer;
+  }
+  label + label select {
+    border-color: var(--pink);
+  }
+  @media (max-width: 480px) {
+    select {
+      font-size: 15px;
+    }
+    .pair {
+      gap: 10px;
+    }
+  }
+</style>
