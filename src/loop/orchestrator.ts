@@ -2476,8 +2476,7 @@ export class Orchestrator {
       if (
         capacityRun &&
         !capacityParked &&
-        (await this.store.run((q) => getWorkItemSteps(q, capacityRun!.itemId)))?.currentRunId ===
-          capacityRun.runId &&
+        (await this.worksOn(capacityRun.itemId, capacityRun.runId)) &&
         !(await this.store.run((q) => hasLiveJobSteps(q, capacityRun!.itemId, this.now(), job.id)))
       )
         await this.store.run((q) => closeActiveRunSteps(q, capacityRun!.runId, this.now(), "lost"));
@@ -4193,7 +4192,7 @@ export class Orchestrator {
           isCurrent: async () => !(await this.stopped(item.id)),
           assert: async () => {
             const current = await this.store.run((q) => getWorkItemSteps(q, item.id));
-            if (!current || current.currentRunId !== run.id)
+            if (!current || !(await this.worksOn(item.id, run.id)))
               throw new Error("The candidate publication belongs to an obsolete run.");
             await this.assertPublicationReady(current, controller.signal);
           },
@@ -4330,7 +4329,8 @@ export class Orchestrator {
         !(error instanceof RemoteRunTimedOut) &&
         !this.askedRuns.has(run.id) &&
         !controller.signal.aborted &&
-        current?.currentRunId === run.id &&
+        current &&
+        (await this.worksOn(item.id, run.id)) &&
         current.state !== "cancelled" &&
         current.state !== "awaiting_input" &&
         !current.cancelRequested
@@ -6042,14 +6042,15 @@ export class Orchestrator {
       );
     if (!(conflict instanceof ReviewerModelConflict)) return false;
     const sessionId = item && this.questionSession(item);
-    const runId = item?.currentRunId;
+    const runId = item && (await this.store.run((q) => itemWorkRunSteps(q, item)));
     if (!item || !sessionId || !runId) return false;
     const choices = conflict.alternatives.length ? conflict.alternatives : ["Retry"];
     const body = `${item.key} was implemented with ${conflict.implementation}, and its reviewer is set to the same model. The reviewer must be a different model, so no runner can review it. ${conflict.alternatives.length ? "Pick another reviewer model for this item, or stop." : "No runner offers another model: change the reviewer in .agents/paws.yaml and choose Retry, or stop."}`;
     const now = this.now();
     await this.store.transaction(function* (q) {
       const current = yield* getWorkItemSteps(q, item.id);
-      if (current?.currentRunId !== runId || current.state === "awaiting_input") return;
+      if (!current || current.state === "awaiting_input") return;
+      if ((yield* itemWorkRunSteps(q, current)) !== runId) return;
       yield* askSteps(
         q,
         { itemId: item.id, runId, sessionId, version: current.version },
@@ -6962,16 +6963,25 @@ export class Orchestrator {
     const runId = readString(job.payload, "verificationWaitRunId");
     return (
       runId !== null &&
-      runId === item.currentRunId &&
+      (await this.worksOn(item.id, runId)) &&
       (await this.store.run((q) => refreshVerificationJobVersionSteps(q, job, runId, this.now())))
     );
   }
 
+  private worksOn(itemId: string, runId: string | null): Promise<boolean> {
+    return this.store.run(function* (q) {
+      const item = yield* getWorkItemSteps(q, itemId);
+      return item !== null && (yield* itemWorkRunSteps(q, item)) === runId;
+    });
+  }
+
   private async heldByPublication(item: WorkItemRecord): Promise<boolean> {
-    const runId = item.currentRunId;
-    if (!this.options.remoteExecution || item.state !== "running" || runId === null) return false;
+    if (!this.options.remoteExecution || item.state !== "running") return false;
     const now = this.now();
-    return (await this.store.run((q) => publicationHeldWorkSteps(q, runId, now))) !== null;
+    return await this.store.run(function* (q) {
+      const runId = yield* itemWorkRunSteps(q, item);
+      return runId !== null && (yield* publicationHeldWorkSteps(q, runId, now)) !== null;
+    });
   }
 
   private async issueVmOnTheWay(item: WorkItemRecord): Promise<boolean> {
@@ -10622,8 +10632,7 @@ export class Orchestrator {
       onCleanupFailure: () => this.blockConversation(item.id),
       assert: async () => {
         signal.throwIfAborted();
-        const current = await this.store.run((q) => getWorkItemSteps(q, item.id));
-        if (!current || (await this.stopped(item.id)) || current.currentRunId !== item.currentRunId)
+        if ((await this.stopped(item.id)) || !(await this.worksOn(item.id, item.currentRunId)))
           throw new Error("The repository read belongs to an obsolete task.");
       },
     });
@@ -11401,25 +11410,22 @@ export class Orchestrator {
   private async commitPolicy(item: WorkItemRecord): Promise<GitCommitPolicy | undefined> {
     if (!this.options.commitPolicyForItem) return undefined;
     const current = await this.store.run((q) => getWorkItemSteps(q, item.id));
-    if (!current?.currentRunId) throw new Error("Attribution run is missing");
+    const runId = current && (await this.store.run((q) => itemWorkRunSteps(q, current)));
+    if (!runId) throw new Error("Attribution run is missing");
     const prior =
-      (await this.store.run((q) => getRunSteps(q, current.currentRunId!)))?.checkpoint
-        ?.commitPolicy ?? (await this.store.run((q) => getItemRunCommitPolicySteps(q, item.id)));
+      (await this.store.run((q) => getRunSteps(q, runId)))?.checkpoint?.commitPolicy ??
+      (await this.store.run((q) => getItemRunCommitPolicySteps(q, item.id)));
     if (prior) {
       policyCoauthors(prior);
-      await this.store.run((q) => saveRunCommitPolicySteps(q, current.currentRunId!, prior));
+      await this.store.run((q) => saveRunCommitPolicySteps(q, runId, prior));
       return prior;
     }
     const resolved = await this.options.commitPolicyForItem(current);
-    if (
-      (await this.store.run((q) => getWorkItemSteps(q, item.id)))?.currentRunId !==
-        current.currentRunId ||
-      (await this.signalForItem(item.id))?.aborted
-    )
+    if (!(await this.worksOn(item.id, runId)) || (await this.signalForItem(item.id))?.aborted)
       throw new Error("Attribution run changed while resolving identities");
     if (!resolved) throw new Error("Run attribution authority is unavailable");
     policyCoauthors(resolved);
-    await this.store.run((q) => saveRunCommitPolicySteps(q, current.currentRunId!, resolved));
+    await this.store.run((q) => saveRunCommitPolicySteps(q, runId, resolved));
     return resolved;
   }
 
@@ -11976,7 +11982,7 @@ export class Orchestrator {
             ciRerun: async (reason: string) => {
               await this.assertJobCurrent(item.id);
               const current = await this.store.run((q) => getWorkItemSteps(q, item.id));
-              if (current?.state !== "running" || current.currentRunId !== input.runId)
+              if (current?.state !== "running" || !(await this.worksOn(item.id, input.runId)))
                 return "This agent turn is no longer running.";
               return rerunItemCi({
                 store: this.store,
@@ -12482,7 +12488,7 @@ export class Orchestrator {
               !current ||
               current.state !== item.state ||
               current.cancelRequested ||
-              current.currentRunId !== item.currentRunId
+              (yield* itemWorkRunSteps(q, current)) !== item.currentRunId
             )
               return false;
             const localCode = current.delivery === "local_branch";
