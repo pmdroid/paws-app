@@ -1470,7 +1470,9 @@ export class Orchestrator {
           await this.waitForVerification(job, context, item);
           return;
         }
-        const blocked = await this.reviewerBlocked(item);
+        /* Why: A Closeout that goes on after its checks asks for a reviewer only if it comes to a review. */
+        const goesOn = "waitsFor" in (job.payload as Record<string, unknown>);
+        const blocked = goesOn ? null : await this.reviewerBlocked(item);
         if (blocked !== null && blocked !== "asked")
           await this.waitForVerification(job, context, item, blocked);
         if (blocked !== null) return;
@@ -13459,7 +13461,7 @@ class VerificationHeld extends Error {
 const VERIFICATION_OWNER_POLL_MS = 5_000;
 const REVIEWER_WAIT_POLL_MS = 5 * 60_000;
 const REVIEWER_WAITS =
-  "no_free_capacity account_concurrency_limit offline paused quota_cooldown model_not_offered runner_fault".split(
+  "no_free_capacity account_concurrency_limit offline paused quota_cooldown model_not_offered runner_fault installing".split(
     " ",
   ) as PlacementRefusalCode[];
 

@@ -10,6 +10,7 @@ export type PlacementRefusalCode =
   | "offline"
   | "paused"
   | "runner_fault"
+  | "installing"
   | "other";
 
 export type ItemRunnerVerdict = {

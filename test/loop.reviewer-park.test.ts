@@ -328,7 +328,7 @@ async function verified(
 }
 
 const cases =
-  "model_not_offered model_not_offered:changed model_not_offered:unnamed model_not_offered:implementer no_free_capacity no_free_capacity:held";
+  "model_not_offered model_not_offered:changed model_not_offered:unnamed model_not_offered:implementer no_free_capacity no_free_capacity:held installing";
 for (const name of [...cases.split(" "), "empty", "not_signed_in"])
   test(`a recheck no runner can review (${name}) parks without a run, then starts`, async () => {
     const [refusal, variant] = name.split(":") as [Refusal, string?];
@@ -391,6 +391,17 @@ for (const name of [...cases.split(" "), "empty", "not_signed_in"])
       "`.agents/paws.yaml` now names codex gpt-alt as the reviewer, so it reviews from here on.",
     );
   });
+
+test("a Closeout that goes on after its checks doesn't look for a reviewer first", async () => {
+  await using f = await verified();
+  f.offered.refusal = "other";
+  await f.reattach();
+  const waitsFor = ["ended"];
+  const jobId = await f.enqueueReverify({ waitsFor });
+  await f.drainReverify();
+  expect((await f.reverifyJobs()).find((job) => job.id === jobId)!.status).toBe("done");
+  expect(await listOpenQuestions(f.db)).toEqual([]);
+});
 
 test("a recheck with no runner and no issue VM asks for the item's issue VM", async () => {
   await using f = await verified();

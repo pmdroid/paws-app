@@ -522,7 +522,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
         })) {
       const refusal: Omit<PlacementRefusal, "runnerId"> | null = !runner.eligible
         ? {
-            code: eligibleRefusalCode(runner.reason),
+            code: eligibleRefusalCode(runner),
             detail: eligibleReasonText(runner),
             eligibilityReason: runner.reason,
           }
