@@ -144,6 +144,8 @@ These plugins have their own packages:
 | Ruby                      | `packages/plugin-language-ruby`       | `@pmdroid/paws-plugin-language-ruby`       |
 | Findings                  | `packages/plugin-findings`            | `@pmdroid/paws-plugin-findings`            |
 | Triage                    | `packages/plugin-triage`              | `@pmdroid/paws-plugin-triage`              |
+| Workflows                 | `packages/plugin-workflows`           | `@pmdroid/paws-plugin-workflows`           |
+| Pylon                     | `packages/plugin-pylon`               | `@pmdroid/paws-plugin-pylon`               |
 | Sentry                    | `packages/plugin-sentry`              | `@pmdroid/paws-plugin-sentry`              |
 | Hoot                      | `packages/plugin-hoot`                | `@pmdroid/paws-plugin-hoot`                |
 | Budget alerts for chat    | `packages/plugin-alert-chat`          | `@pmdroid/paws-plugin-alert-chat`          |
@@ -1175,6 +1177,52 @@ Leave names, email addresses and accounts out of the payload. Paws doesn't need 
 - **Dismiss** closes the ticket on this page. Pylon doesn't hear about it.
 
 When a waiting ticket changes in Pylon, its old plan goes and the helper writes a new one. After **Go** or **Dismiss**, a change in Pylon does nothing here. Paws deletes a ticket when it didn't change for 90 days.
+
+## Start workflows from Pylon
+
+Install **Pylon** to start a [workflow](#workflow-files-for-pylon) from a support ticket. Each trigger in Pylon sends a **route**, which is a name that you choose. Every workflow that lists this route starts, so different triggers can start different workflows.
+
+### Send tickets to Paws
+
+1. Open **Workspace › Plugins › Pylon** and copy the **Webhook URL**. Paws shows it once it has [a public address for webhooks](webhook-address.md).
+2. In Pylon, create a webhook with the method POST and that address. Pylon shows its secret once. Save it in Paws as **Webhook secret**.
+3. In Pylon, create a trigger for the issues that you want to send. As its action, choose to send a webhook, with this payload. `route` is your own name, such as `checkout`:
+
+```json
+{
+  "route": "checkout",
+  "id": "{{ issue.id }}",
+  "number": "{{ issue.number }}",
+  "title": "{{ issue.title }}",
+  "body": "{{ issue.body }}",
+  "link": "{{ issue.link }}"
+}
+```
+
+`route`, `id` and `title` are required, and every value is text. A route has up to 100 characters. Paws keeps the first 16 KB of `body` and drops a `link` that isn't an `https:` address. Leave names, email addresses and accounts out of the payload. Paws doesn't need them.
+
+### Workflow files for Pylon
+
+Name the route in the trigger of a workflow file, `.paws/workflows/<team>/<name>.yaml` in your configuration repository:
+
+```yaml
+trigger:
+  - use: pylon/ticket
+    with: { route: checkout }
+```
+
+The route in the file and the one from Pylon have to be exactly the same.
+
+### What Pylon hears
+
+| Answer | What it means                                                                                                |
+| ------ | ------------------------------------------------------------------------------------------------------------ |
+| `200`  | The ticket started its workflows, or they already had it. The **Test** button in Pylon gets this answer too. |
+| `401`  | The signature is wrong or older than 5 minutes, or the plugin is off or has no secret.                       |
+| `422`  | No workflow takes this route, or a value is missing. The answer names the reason.                            |
+| `503`  | Paws couldn't start the workflows. Sending the ticket again tries once more.                                 |
+
+The same ticket again starts nothing. A changed ticket replaces a run in which nobody has decided yet, and changes nothing after a decision. When two messages about a ticket arrive in the wrong order, the one that Pylon signed last counts. To compare them, Paws keeps the newest message of each ticket for a day.
 
 ## Suggest Closeout rules
 
