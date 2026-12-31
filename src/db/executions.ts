@@ -376,8 +376,8 @@ export function* holdExecutionSteps(q: Q, claim: ExecutionClaim, now: number): S
 }
 
 /* Invariant: Before one more change outside, and only for a kind that looks. It renews the lease and the deadline in one
- * transaction, so it may also begin after both ran out, as long as nobody took the job. A look has to wait until this deadline before it may say that the
- * change didn't happen.
+ * transaction, so it works after both ran out too, as long as nobody took the job. A look has to wait until this deadline
+ * before it may say that the change didn't happen.
  */
 export function* renewExecutionSteps(q: Q, claim: ExecutionClaim, now: number): Steps<boolean> {
   const row = yield* lockClaimedSteps(q, claim);
