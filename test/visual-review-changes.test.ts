@@ -29,14 +29,7 @@ import {
   handleVisualReviewChanges,
   type VisualReviewChanges,
 } from "../src/evidence";
-import {
-  askSteps,
-  getQuestion,
-  getVisualReview,
-  insertVisualReviewSteps,
-  VISUAL_REVIEW_OPTIONS,
-  VISUAL_REVIEW_QUESTION,
-} from "../src/questions";
+import { getQuestion, getVisualReview, insertVisualReviewSteps } from "../src/questions";
 import { attachOrchestrator } from "../src/loop";
 import { askWithLinkSteps, decideLinkAsk } from "../src/loop/link-ask";
 import { askForVisualReviewSteps } from "../src/loop/visual-review";
@@ -45,6 +38,7 @@ import { tempStore } from "./pglite";
 import { sessionTimeline } from "./session-timeline";
 
 const HEAD = "a".repeat(40);
+const APPROVAL = { question: "Is this right?", show: [], draw: true as const, digest: "d" };
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 7, 7, 7]);
 const MARKED = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 9, 9, 9, 9]);
 const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
@@ -150,25 +144,16 @@ async function harness(input: { active?: boolean; native?: boolean } | boolean =
   const second = await shot("item", "second.png", PNG);
   const other = await shot("item", "other.png", PNG);
   const foreign = await shot("foreign", "foreign.png", PNG);
-  const sessionId = native ? "ses-native" : "ses_1";
   const { question } = await db.transaction(function* (q) {
-    const asked = native
-      ? yield* askWithLinkSteps(q, {
-          item: (yield* getWorkItemSteps(q, "item"))!,
-          runId: null,
-          kind: "screenshots",
-          head: HEAD,
-          detail: "Review the screenshots.",
-          publicUrl: "https://paws.example/",
-          now: 1,
-        })
-      : yield* askSteps(
-          q,
-          { itemId: "item", runId: "run-1", sessionId },
-          "visual-review",
-          VISUAL_REVIEW_QUESTION,
-          { options: [...VISUAL_REVIEW_OPTIONS], now: 1 },
-        );
+    const asked = yield* askWithLinkSteps(q, {
+      item: (yield* getWorkItemSteps(q, "item"))!,
+      runId: null,
+      kind: "screenshots",
+      head: HEAD,
+      detail: "Review the screenshots.",
+      publicUrl: "https://paws.example/",
+      now: 1,
+    });
     yield* insertVisualReviewSteps(q, {
       questionId: asked.question.id,
       itemId: "item",
@@ -176,6 +161,7 @@ async function harness(input: { active?: boolean; native?: boolean } | boolean =
       evidenceIds: [first.id, second.id],
       headCommit: HEAD,
       now: 1,
+      approval: APPROVAL,
     });
     return asked;
   });
@@ -285,11 +271,12 @@ describe("POST /api/visual-review-changes", () => {
     expect(new Uint8Array(readFileSync(evidencePath(h.root, h.first.id)))).toEqual(PNG);
   });
 
-  test("marks on several screenshots stay with their own screenshot, and no note gets a default", async () => {
+  test("marks on several screenshots stay with their own screenshot", async () => {
     const h = await harness();
     const response = await h.send(
       h.form({
         questionId: h.questionId,
+        note: "Fix both",
         [`mark:${h.second.id}`]: MARKED,
         [`mark:${h.first.id}`]: PNG,
       }),
@@ -299,7 +286,6 @@ describe("POST /api/visual-review-changes", () => {
     expect(marks.map((mark) => mark.evidenceId)).toEqual([h.second.id, h.first.id]);
     expect(new Uint8Array(readFileSync(evidencePath(h.root, marks[0]!.id)))).toEqual(MARKED);
     expect(new Uint8Array(readFileSync(evidencePath(h.root, marks[1]!.id)))).toEqual(PNG);
-    expect(h.calls[0]!.note).toBe("See the marks on the screenshots.");
   });
 
   test("refuses a request without a session or with another method", async () => {
@@ -340,9 +326,10 @@ describe("POST /api/visual-review-changes", () => {
   test("a mark must be a PNG of a screenshot in this review", async () => {
     const h = await harness();
     const invalid: Record<string, string | Uint8Array>[] = [
-      { [`mark:${h.other.id}`]: MARKED },
-      { [`mark:${h.first.id}`]: JPEG },
-      { [`mark:${h.first.id}`]: "not a file" },
+      { note: "x", [`mark:${h.other.id}`]: MARKED },
+      { note: "x", [`mark:${h.first.id}`]: JPEG },
+      { note: "x", [`mark:${h.first.id}`]: "not a file" },
+      { [`mark:${h.first.id}`]: MARKED },
       { note: "   " },
     ];
     for (const fields of invalid) {
@@ -357,7 +344,7 @@ describe("POST /api/visual-review-changes", () => {
     const h = await harness();
     h.answer("forbidden");
     const forbidden = await h.send(
-      h.form({ questionId: h.questionId, [`mark:${h.first.id}`]: MARKED }),
+      h.form({ questionId: h.questionId, note: "x", [`mark:${h.first.id}`]: MARKED }),
     );
     expect(forbidden.status).toBe(403);
     expect(((await forbidden.json()) as { error: string }).error).toBe(
@@ -365,7 +352,7 @@ describe("POST /api/visual-review-changes", () => {
     );
     h.answer("rejected");
     const rejected = await h.send(
-      h.form({ questionId: h.questionId, [`mark:${h.first.id}`]: MARKED }),
+      h.form({ questionId: h.questionId, note: "x", [`mark:${h.first.id}`]: MARKED }),
     );
     expect(rejected.status).toBe(409);
     expect(h.markFiles()).toEqual([]);
@@ -422,7 +409,7 @@ describe("POST /api/visual-review-changes", () => {
   test("a native member who is not the starter or an admin gets 403", async () => {
     const h = await harness({ native: true });
     const response = await h.send(
-      h.form({ questionId: h.questionId, [`mark:${h.first.id}`]: MARKED }),
+      h.form({ questionId: h.questionId, note: "x", [`mark:${h.first.id}`]: MARKED }),
       { userId: h.users.member },
     );
     expect(response.status).toBe(403);
@@ -596,7 +583,11 @@ describe("POST /api/visual-review-changes", () => {
         .where(eq(q.t.visualReview.questionId, h.questionId)),
     );
     expect(
-      (await h.send(h.form({ questionId: h.questionId, [`mark:${h.foreign.id}`]: MARKED }))).status,
+      (
+        await h.send(
+          h.form({ questionId: h.questionId, note: "x", [`mark:${h.foreign.id}`]: MARKED }),
+        )
+      ).status,
     ).toBe(400);
     expect(
       (await h.send(h.form({ questionId: h.questionId, note: "Cross workspace" }))).status,
@@ -608,7 +599,11 @@ describe("POST /api/visual-review-changes", () => {
   test("native marks reject foreign evidence and a stale head without storing files", async () => {
     const h = await harness({ native: true });
     expect(
-      (await h.send(h.form({ questionId: h.questionId, [`mark:${h.foreign.id}`]: MARKED }))).status,
+      (
+        await h.send(
+          h.form({ questionId: h.questionId, note: "x", [`mark:${h.foreign.id}`]: MARKED }),
+        )
+      ).status,
     ).toBe(400);
     await seed(h.db, (q) =>
       q.orm
@@ -617,7 +612,11 @@ describe("POST /api/visual-review-changes", () => {
         .where(eq(q.t.visualReview.questionId, h.questionId)),
     );
     expect(
-      (await h.send(h.form({ questionId: h.questionId, [`mark:${h.foreign.id}`]: MARKED }))).status,
+      (
+        await h.send(
+          h.form({ questionId: h.questionId, note: "x", [`mark:${h.foreign.id}`]: MARKED }),
+        )
+      ).status,
     ).toBe(400);
     await seed(h.db, (q) =>
       q.orm
@@ -632,7 +631,11 @@ describe("POST /api/visual-review-changes", () => {
         .where(eq(q.t.linkAsk.questionId, h.questionId)),
     );
     expect(
-      (await h.send(h.form({ questionId: h.questionId, [`mark:${h.first.id}`]: MARKED }))).status,
+      (
+        await h.send(
+          h.form({ questionId: h.questionId, note: "x", [`mark:${h.first.id}`]: MARKED }),
+        )
+      ).status,
     ).toBe(409);
     expect((await h.send(h.form({ questionId: h.questionId, note: "stale" }))).status).toBe(409);
     expect(h.calls).toHaveLength(0);
@@ -642,7 +645,7 @@ describe("POST /api/visual-review-changes", () => {
 
 test("a stored mark is served like evidence to members who can see the task", async () => {
   const h = await harness();
-  await h.send(h.form({ questionId: h.questionId, [`mark:${h.first.id}`]: MARKED }));
+  await h.send(h.form({ questionId: h.questionId, note: "x", [`mark:${h.first.id}`]: MARKED }));
   const [mark] = h.calls[0]!.marks;
   await saveVisualReviewMarks(h.db, [mark!]);
   const get = (sessionIds: string[]) =>
@@ -735,6 +738,7 @@ test("native marks resolve one review on the Paws session and deliver once", asy
         head: HEAD,
         publicUrl: "https://paws.example/",
         now: NOW,
+        approval: APPROVAL,
       }),
     );
     expect(asked).toBe(true);

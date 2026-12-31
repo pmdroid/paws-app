@@ -345,6 +345,7 @@ const evidence = z.object({
       error: nullable,
     })
     .optional(),
+  copyDeletedAt: text.optional(),
 });
 const evidenceHead = { ...resource, project: workspace };
 const checkLog = z.object({
@@ -375,7 +376,6 @@ const visualReview = review.extend({
         approvalId: text,
         approvedBy: text,
         approvedAt: text,
-        match: z.enum(["identical", "similar"]),
       }),
     )
     .optional(),

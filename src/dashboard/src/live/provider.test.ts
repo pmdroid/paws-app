@@ -489,7 +489,6 @@ describe("live status provider", () => {
         approvalId: "q-1",
         approvedBy: "lin-ada",
         approvedAt: 3000,
-        match: "identical" as const,
       },
     ];
     const shared = { itemId: item.id, checkId: "visual-proof", answeredBy: "lin-ada" };

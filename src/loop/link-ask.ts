@@ -532,11 +532,10 @@ export async function closeLinkAsksOnHead(
   itemId: string,
   head: string,
   now: number,
-  keep: readonly string[] = [],
 ): Promise<number> {
   return await store.transaction(function* (q) {
     const moved = (yield* openLinkAsksSteps(q, itemId)).filter(
-      (entry) => entry.headCommit !== head && !keep.includes(entry.questionId),
+      (entry) => entry.headCommit !== head,
     );
     const item = yield* getWorkItemSteps(q, itemId);
     for (const linkAsk of moved) yield* closeMovedLinkAskSteps(q, item, linkAsk, head, now);

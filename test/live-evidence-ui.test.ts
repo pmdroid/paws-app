@@ -7,6 +7,7 @@ import {
   insertQueuedItem,
   insertRun,
   listEvidenceUploadsSteps,
+  recordCopyDeletedSteps,
   saveEvidence,
   startEvidenceUploadSteps,
   type EvidenceUploadResult,
@@ -300,6 +301,37 @@ describe("live evidence", () => {
     const file = await evidencePage(db, VIDEO);
     expect(file).toContain("GitHub answered &lt;422&gt;");
     expect(file).toContain('data-action="evidence-upload-retry"');
+  });
+
+  test("a deleted copy keeps its details and shows the link that the pull request confirmed", async () => {
+    const { db } = await seeded();
+    await db.run(function* (q) {
+      const files = [{ id: IMAGE, sha256: "f".repeat(64) }];
+      const pull = { itemId: "item", destination: "acme/web", files };
+      yield* addEvidenceUploadsSteps(q, { ...pull, pullRequest: 1, now: 1 });
+      yield* addEvidenceUploadsSteps(q, { ...pull, pullRequest: 2, now: 2 });
+      const [first, second] = yield* listEvidenceUploadsSteps(q, ["item"]);
+      const url = "https://files.example/1";
+      yield* startEvidenceUploadSteps(q, { uploadId: first!.id, attempt: 1 }, 3);
+      const confirmed = { state: "confirmed", url } as const;
+      yield* finishEvidenceUploadSteps(q, { uploadId: first!.id, attempt: 1 }, confirmed, 3);
+      yield* startEvidenceUploadSteps(q, { uploadId: second!.id, attempt: 1 }, 4);
+      const failed = { state: "failed", error: "Refused" } as const;
+      yield* finishEvidenceUploadSteps(q, { uploadId: second!.id, attempt: 1 }, failed, 4);
+      yield* recordCopyDeletedSteps(q, IMAGE, 1_700_000_005_000);
+    });
+    const entry = (await galleryFor(db)).evidence.find(({ id }) => id === IMAGE)!;
+    expect(entry).toMatchObject({
+      displayName: "Cart <total>.png",
+      sizeBytes: 3 * 1024 * 1024,
+      headCommit: HEAD,
+      checkId: "e2e",
+      copyDeletedAt: new Date(1_700_000_005_000).toISOString(),
+      upload: { state: "confirmed", url: "https://files.example/1" },
+    });
+    const html = await evidencePage(db, IMAGE);
+    expect(html).toContain("https://files.example/1");
+    expect(html).not.toContain(`/api/evidence/${IMAGE}`);
   });
 
   test("evidence the reader cannot see shows the no-access state and nothing about it", async () => {

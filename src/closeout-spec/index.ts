@@ -26,8 +26,8 @@ export type {
   DecisionPolicy,
   DecisionWarning,
   EarlierFinding,
-  EvidenceApproval,
-  EvidenceApprovalMode,
+  PreviewApproval,
+  PreviewApprovalMode,
   EvidenceInvalid,
   EvidenceMedia,
   EvidenceRecord,
@@ -160,7 +160,7 @@ export {
   reviewIndependenceFailure,
 } from "./evaluate/evaluate";
 export { POLICY_SCHEMA_SUMMARY } from "./policy/schema-summary";
-export { approvalsAtHead, fixChangedPaths, samePatch } from "./published";
+export { fixChangedPaths, samePatch } from "./published";
 export {
   decodePolicyFiles,
   encodePolicyFiles,

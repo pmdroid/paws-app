@@ -1,8 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
-import { approvalsAtHead, type DecisionItem, type ResolvedEvidence } from "../closeout-spec";
+import type { DecisionItem } from "../closeout-spec";
 import { JOB_KIND } from "../core";
 import {
   applyWorkItemEvent,
@@ -12,7 +9,6 @@ import {
   getWorkItemSteps,
   listJobs,
   listVisualReviewMarks,
-  listEvidence,
   saveEvidence,
   type Db,
 } from "../db";
@@ -21,12 +17,7 @@ import { closeLinkAsksOnHead, decideLinkAsk } from "./link-ask";
 import { closeOldVisualReviews } from "./old-visual-reviews";
 import { awaitQuestionSteps } from "./operations";
 import { approvalGivenSteps, openStageReview } from "./stage-review";
-import {
-  askForVisualReviewSteps,
-  dueVisualReviewSteps,
-  pendingVisualReviewSteps,
-  visualReviewApprovalsSteps,
-} from "./visual-review";
+import { pendingVisualReviewSteps } from "./visual-review";
 import { eq } from "drizzle-orm";
 import { seed } from "../../test/pglite-fixtures";
 import { tempStore } from "../../test/pglite";
@@ -41,15 +32,6 @@ afterEach(async () => {
 
 const NOW = 1_700_000_000_000;
 const HEAD = "4b317d5aa1b2c3d4e5f6";
-const REQUIREMENT: ResolvedEvidence = {
-  id: "visual-proof",
-  kind: "evidence",
-  gate: "beforePR",
-  media: ["image"],
-  minimum: 1,
-  approval: "human",
-  paths: ["web/"],
-};
 const actor = { workspaceId: TEST_WORKSPACE, userId: TEST_STARTER, name: "Ada" };
 const starter = pawsAnswererId(TEST_STARTER);
 
@@ -98,7 +80,7 @@ async function seedEvidence(db: Db, itemId: string, runId: string) {
     });
 }
 
-async function reviewing(stage = false) {
+async function reviewing() {
   const { db, close } = await tempStore();
   open.push(close);
   const item = await insertSavedWork(db, {
@@ -109,30 +91,15 @@ async function reviewing(stage = false) {
   const { run } = await beginImplementRun(db, item.id, NOW - 10);
   await applyWorkItemEvent(db, item.id, "turn_ended");
   await seedEvidence(db, item.id, run.id);
-  const current = (await getWorkItem(db, item.id))!;
-  const asked = stage
-    ? await openStageReview(db, {
-        item: current,
-        checks: [asking()],
-        sessionId: item.sessionId,
-        base: "base",
-        head: HEAD,
-        publicUrl: "https://paws.example/",
-        now: NOW,
-      })
-    : await db.transaction((q) =>
-        askForVisualReviewSteps(q, {
-          item: current,
-          runId: run.id,
-          sessionId: item.sessionId,
-          checkId: "visual-proof",
-          evidenceIds: ["ev-1", "ev-2"],
-          base: "base",
-          head: HEAD,
-          publicUrl: "https://paws.example/",
-          now: NOW,
-        }),
-      );
+  const asked = await openStageReview(db, {
+    item: (await getWorkItem(db, item.id))!,
+    checks: [asking()],
+    sessionId: item.sessionId,
+    base: "base",
+    head: HEAD,
+    publicUrl: "https://paws.example/",
+    now: NOW,
+  });
   expect(asked).toBe(true);
   return {
     db,
@@ -140,6 +107,18 @@ async function reviewing(stage = false) {
     sessionId: item.sessionId,
     question: (await findOpenQuestion(db, item.sessionId))!,
   };
+}
+
+/* Why: An older Paws saved a review without what a check asked. */
+async function reviewingOld() {
+  const review = await reviewing();
+  await seed(review.db, (q) =>
+    q.orm
+      .update(q.t.visualReview)
+      .set({ approval: null })
+      .where(eq(q.t.visualReview.questionId, review.question.id)),
+  );
+  return review;
 }
 
 test("the visual review is a link ask with options, asked once", async () => {
@@ -150,8 +129,7 @@ test("the visual review is a link ask with options, asked once", async () => {
     kind: "screenshots",
     headCommit: HEAD,
     link: "https://paws.example/dashboard/issues/ENG-103#visual-review",
-    detail:
-      "2 changed screens for visual-proof: Settings · Audit · 1440px, Settings · Audit · 390px.",
+    detail: "visual-proof asks about 4b317d5 and shows: ev-1, ev-2.",
   });
   expect(await getVisualReview(db, question.id)).toMatchObject({
     evidenceIds: ["ev-1", "ev-2"],
@@ -183,15 +161,6 @@ test("Approve on the page passes the check for that head and those files", async
     answeredBy: starter,
     headCommit: HEAD,
   });
-  expect(await db.run((q) => visualReviewApprovalsSteps(q, itemId, "ENG-103"))).toMatchObject([
-    { checkId: "visual-proof", evidenceIds: ["ev-1", "ev-2"], approvedBy: starter, commit: HEAD },
-  ]);
-  expect(
-    await db.run(function* (q) {
-      const approvals = yield* visualReviewApprovalsSteps(q, itemId, "ENG-103");
-      return yield* dueVisualReviewSteps(q, itemId, [REQUIREMENT], approvals);
-    }),
-  ).toBeNull();
   expect((await getWorkItem(db, itemId))?.state).toBe("verifying");
   expect((await listJobs(db)).filter((job) => job.queue === JOB_KIND.resume)).toEqual([]);
   expect((await postedTexts(db)).map(({ body }) => body)).toContain(
@@ -333,79 +302,27 @@ test("Request changes with a note that says approve never approves", async () =>
     outcome: "changes_requested",
     feedback: "approve",
   });
-  expect(await db.run((q) => visualReviewApprovalsSteps(q, itemId, "ENG-103"))).toEqual([]);
+  expect(await db.run((q) => approvalGivenSteps(q, itemId, "visual-proof", HEAD, DIGEST))).toBe(
+    false,
+  );
   expect((await getWorkItem(db, itemId))?.state).toBe("queued");
   const [resume] = (await listJobs(db)).filter((job) => job.queue === JOB_KIND.resume);
   expect((resume!.payload as { handoff: string }).handoff).toContain(
-    "The reviewer requested changes in the visual review of check visual-proof:\napprove",
+    "The person asked for changes:\napprove\n",
   );
 });
 
-test("a new head closes the open ask unless it has the same patch", async () => {
+test("a new head closes the open ask", async () => {
   const { db, itemId, sessionId, question } = await reviewing();
-  expect(await closeLinkAsksOnHead(db, itemId, "rebased", NOW + 10, [question.id])).toBe(0);
+  expect(await closeLinkAsksOnHead(db, itemId, HEAD, NOW + 10)).toBe(0);
   expect((await getLinkAsk(db, question.id))?.closedAt).toBeNull();
   expect(await closeLinkAsksOnHead(db, itemId, "different", NOW + 20)).toBe(1);
   expect((await getLinkAsk(db, question.id))?.closedReason).toBe("head_moved");
   expect(await findOpenQuestion(db, sessionId)).toBeNull();
 });
 
-let repo: string | null = null;
-afterEach(() => {
-  if (repo) rmSync(repo, { recursive: true, force: true });
-  repo = null;
-});
-
-test("a later commit with a different patch asks again", async () => {
-  repo = mkdtempSync(path.join(tmpdir(), "paws-visual-review-"));
-  const dir = repo;
-  const git = (...args: string[]) => {
-    const result = Bun.spawnSync(
-      ["git", "-c", "user.name=Paws Test", "-c", "user.email=paws-test@example.invalid", ...args],
-      { cwd: dir, env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1" } },
-    );
-    if (result.exitCode !== 0) throw new Error(result.stderr.toString());
-    return result.stdout.toString().trim();
-  };
-  const commit = (text: string) => {
-    mkdirSync(path.join(dir, "web"), { recursive: true });
-    writeFileSync(path.join(dir, "web/page.tsx"), `${text}\n`);
-    git("add", "-A");
-    git("commit", "-q", "--no-gpg-sign", "-m", text);
-    return git("rev-parse", "HEAD");
-  };
-  git("init", "-q", "-b", "main");
-  const base = commit("base");
-  const approved = commit("retry button on one line");
-  const { db, itemId, question } = await reviewing();
-  await seed(db, (q) =>
-    q.orm
-      .update(q.t.linkAsk)
-      .set({ headCommit: approved })
-      .where(eq(q.t.linkAsk.questionId, question.id)),
-  );
-  await decideLinkAsk(db, {
-    questionId: question.id,
-    decision: "approve",
-    note: null,
-    answeredBy: starter,
-    actor,
-    now: NOW + 100,
-  });
-  const approvals = await db.run((q) => visualReviewApprovalsSteps(q, itemId, "ENG-103"));
-  expect(await approvalsAtHead(dir, approved, approvals, [REQUIREMENT], undefined, base)).toEqual(
-    approvals,
-  );
-  const changed = commit("retry button wraps again");
-  const kept = await approvalsAtHead(dir, changed, approvals, [REQUIREMENT], undefined, base);
-  expect(kept).toEqual([]);
-  expect(
-    (await db.run((q) => dueVisualReviewSteps(q, itemId, [REQUIREMENT], kept)))?.evidenceIds,
-  ).toEqual(["ev-1", "ev-2"]);
-});
-
 test("an approved request counts for its own check, commit and list only", async () => {
-  const { db, itemId, question } = await reviewing(true);
+  const { db, itemId, question } = await reviewing();
   const approved = (head = HEAD, digest = DIGEST, check = "visual-proof") =>
     db.run((q) => approvalGivenSteps(q, itemId, check, head, digest));
   expect(await approved()).toBe(false);
@@ -450,7 +367,7 @@ test("an approved request counts for its own check, commit and list only", async
 });
 
 test("a new commit is asked about again, even with the same pictures", async () => {
-  const { db, itemId, question } = await reviewing(true);
+  const { db, itemId, question } = await reviewing();
   expect(
     await decideLinkAsk(db, {
       questionId: question.id,
@@ -482,12 +399,11 @@ test("a new commit is asked about again, even with the same pictures", async () 
   expect(await getVisualReview(db, pending.id)).toMatchObject({
     evidenceIds: ["ev-1", "ev-2"],
     headCommit: "new-head",
-    carried: [],
   });
 });
 
 test("a request from an older Paws closes at the start and its check runs again", async () => {
-  const { db, itemId, question } = await reviewing();
+  const { db, itemId, question } = await reviewingOld();
   await db.transaction(function* (q) {
     yield* awaitQuestionSteps(q, (yield* getWorkItemSteps(q, itemId))!, question, NOW + 50);
   });
@@ -523,27 +439,15 @@ test("a request from an older Paws closes at the start and its check runs again"
 });
 
 test("the start leaves a request in today's form alone, and paused work paused", async () => {
-  const today = await reviewing(true);
+  const today = await reviewing();
   await closeOldVisualReviews(today.db, NOW + 100);
   expect((await getQuestion(today.db, today.question.id))?.status).toBe("open");
 
-  const paused = await reviewing();
+  const paused = await reviewingOld();
   await applyWorkItemEvent(paused.db, paused.itemId, "pause");
   expect((await getWorkItem(paused.db, paused.itemId))?.state).toBe("paused");
   await closeOldVisualReviews(paused.db, NOW + 100);
   expect((await getQuestion(paused.db, paused.question.id))?.status).toBe("cancelled");
   expect((await getWorkItem(paused.db, paused.itemId))?.state).toBe("paused");
   expect((await listJobs(paused.db)).filter((job) => job.queue === JOB_KIND.reverify)).toEqual([]);
-});
-
-test("a JSON report never counts as the picture a person has to look at", async () => {
-  const { db, itemId } = await reviewing();
-  const row = (await listEvidence(db, itemId))[0]!;
-  const requirement = { ...REQUIREMENT, id: "report-only" };
-  const due = () => db.run((q) => dueVisualReviewSteps(q, itemId, [requirement], []));
-  const file = { ...row, checkId: requirement.id, sha256: "c".repeat(64) };
-  await saveEvidence(db, { ...file, id: "report", mediaType: "application/json" });
-  expect(await due()).toBeNull();
-  await saveEvidence(db, { ...file, id: "picture", displayName: "Settings.png" });
-  expect((await due())?.evidenceIds).toEqual(["picture"]);
 });

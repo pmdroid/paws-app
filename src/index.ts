@@ -338,6 +338,8 @@ import {
   POLICY_BLOCK_CHECK_MS,
   HAND_MERGE_SWEEP_JOB,
   HAND_MERGE_SWEEP_MS,
+  UPLOADED_COPIES_EVERY_MS,
+  UPLOADED_COPIES_JOB,
   listedRepository,
   repositoryGrant,
   createRepositoryGit,
@@ -3034,6 +3036,15 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         queue: HAND_MERGE_SWEEP_JOB,
         jobKey: HAND_MERGE_SWEEP_JOB,
         recurringEveryMs: HAND_MERGE_SWEEP_MS,
+        now: Date.now(),
+      });
+      created.jobs.register(UPLOADED_COPIES_JOB, async (_job, { signal }) => {
+        await attached.deleteUploadedCopies(signal);
+      });
+      await enqueueJobOnce(store, {
+        queue: UPLOADED_COPIES_JOB,
+        jobKey: UPLOADED_COPIES_JOB,
+        recurringEveryMs: UPLOADED_COPIES_EVERY_MS,
         now: Date.now(),
       });
       created.jobs.register(TRACES_EXPORT_JOB, async () => {

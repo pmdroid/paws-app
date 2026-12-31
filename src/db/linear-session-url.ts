@@ -18,35 +18,6 @@ function* hasTableSteps(q: Q, name: string) {
   return row !== undefined;
 }
 
-export function* getLinearConversationSourceSteps(q: Q, sessionId: string) {
-  const { inboxEvent, linearTurn } = q.t;
-  if (yield* hasTableSteps(q, "inbox_event")) {
-    const { url, present } = sessionUrl(q, sql`${inboxEvent.payload}`);
-    const row = yield* q.one(
-      q.orm
-        .select({ url })
-        .from(inboxEvent)
-        .where(and(eq(inboxEvent.sessionId, sessionId), eq(inboxEvent.action, "created"), present))
-        .orderBy(asc(inboxEvent.receivedAt))
-        .limit(1),
-    );
-    if (row) return row.url;
-  }
-  if (yield* hasTableSteps(q, "linear_turn")) {
-    const { url, present } = sessionUrl(q, sql`${linearTurn.payload}`);
-    const row = yield* q.one(
-      q.orm
-        .select({ url })
-        .from(linearTurn)
-        .where(and(eq(linearTurn.sessionId, sessionId), present))
-        .orderBy(asc(linearTurn.ordinal))
-        .limit(1),
-    );
-    if (row) return row.url;
-  }
-  return null;
-}
-
 export function* getLinearConversationSourcesSteps(q: Q, sessionIds: readonly string[]) {
   const { inboxEvent, linearTurn } = q.t;
   const sources = new Map<string, string | null>();

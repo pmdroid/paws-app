@@ -49,7 +49,7 @@ import {
   type CloseoutProgressStep,
   type CloseoutStepState,
   approvalRules,
-  type EvidenceApproval,
+  type PreviewApproval,
   type PublishedEvidence,
   DraftCiTimeout,
   DraftConflict,
@@ -84,7 +84,7 @@ export type EvaluateInput = {
   reviewRetryDelaysMs?: readonly number[];
   published?: () => Promise<readonly PublishedEvidence[]>;
   acceptanceJudgement?: () => Promise<import("../core").AcceptanceJudgement>;
-  approvals?: () => readonly EvidenceApproval[] | Promise<readonly EvidenceApproval[]>;
+  approvals?: () => readonly PreviewApproval[] | Promise<readonly PreviewApproval[]>;
   fromCi?: readonly CiSource[];
   fromTurn?: readonly TurnPass[];
   onTurnReused?: (ids: readonly string[]) => void;
@@ -132,7 +132,7 @@ export type GateInput = {
   reviewRetryDelaysMs?: readonly number[];
   published?: () => Promise<readonly PublishedEvidence[]>;
   acceptanceJudgement?: () => Promise<import("../core").AcceptanceJudgement>;
-  approvals?: () => readonly EvidenceApproval[] | Promise<readonly EvidenceApproval[]>;
+  approvals?: () => readonly PreviewApproval[] | Promise<readonly PreviewApproval[]>;
   fromCi?: readonly CiSource[];
   fromTurn?: readonly TurnPass[];
   onTurnReused?: (ids: readonly string[]) => void;
@@ -644,7 +644,7 @@ async function pullRequestOf(input: EvaluateInput): Promise<{ pullRequest?: Pull
 async function publishedOf(input: EvaluateInput): Promise<{
   published?: readonly PublishedEvidence[];
   acceptanceJudgement?: import("../core").AcceptanceJudgement;
-  approvals?: readonly EvidenceApproval[];
+  approvals?: readonly PreviewApproval[];
 }> {
   const published = await input.published?.();
   const approvals = await input.approvals?.();

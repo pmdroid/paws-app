@@ -379,7 +379,6 @@ function walk(
         minimum: raw.minimum ?? 1,
       };
       if (raw.hint !== undefined) item.hint = raw.hint;
-      if (raw.approval !== undefined) item.approval = raw.approval;
       if (scoped.paths !== undefined) item.paths = scoped.paths;
       if (scoped.except !== undefined) item.except = scoped.except;
       if (raw.recheck === true) item.recheck = true;

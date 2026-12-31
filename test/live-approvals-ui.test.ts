@@ -14,6 +14,7 @@ import {
   getWorkItem,
   listJobs,
   nativeItemVisibilityKey,
+  recordCopyDeletedSteps,
   recordPreviewSteps,
   saveEvidence,
   type Db,
@@ -328,11 +329,19 @@ describe("the Approvals page", () => {
     const { handoff } = resume!.payload as { handoff: string };
     expect(handoff).toContain("Move the button.");
     expect(handoff).toContain(picture);
-    for (const html of [await requestPage(db, id), await workPage(db, "ENG-1")]) {
+    const pages = async () => [await requestPage(db, id), await workPage(db, "ENG-1")];
+    const check = (html: Awaited<ReturnType<typeof workPage>>) => {
       const mark = html.querySelector('img[src$="/mark-1"]')!;
       expect(mark.getAttribute("alt")).toBe("Marked Export page");
       expect(mark.getAttribute("loading")).toBe("lazy");
       expect(text(html.querySelector(".visual-review-feedback"))).toBe("Move the button.");
+    };
+    (await pages()).forEach(check);
+    await db.run((q) => recordCopyDeletedSteps(q, picture, NOW + 200));
+    for (const html of await pages()) {
+      check(html);
+      expect(html.querySelector(`img[src$="/${picture}"]`)).toBeNull();
+      expect(text(html)).toContain("Export page");
     }
   });
 
