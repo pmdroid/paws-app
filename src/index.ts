@@ -6,7 +6,7 @@ import {
   pluginButtonsOf,
   readInstallationPlugin,
 } from "./settings";
-import { createExtensions, createPluginIssues, PLUGIN_HELPER_JOB } from "./extensions";
+import { createExtensions, createPluginIssues } from "./extensions";
 import { helperReady } from "./helper-models";
 import {
   createIssueVmBootstrap,
@@ -3303,10 +3303,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       });
       const kinds = { ...workflows.kinds, runner: runnerKind };
       await registerExecutions(store, created.jobs, systemClock, kinds, abort.signal);
-      created.jobs.register(PLUGIN_HELPER_JOB, async (job, context) => {
-        const signal = AbortSignal.any([context.signal, abort.signal]);
-        await extensions.runHelper(job.payload, signal, job.id);
-      });
       created.jobs.register("probes.review", async (job) => {
         await probeCollection.review(job.payload as Parameters<typeof probeCollection.review>[0]);
       });

@@ -30,8 +30,6 @@ const TYPES = [
   "extension-api",
   "member",
   "extension-parts",
-  "helper",
-  "start",
   "page",
   "store",
   "workflow-parts",

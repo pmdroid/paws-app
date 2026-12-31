@@ -196,8 +196,6 @@ test("the check says what an extension does, and marks the tools that change thi
       skills: ["triage"],
       data: ["notes"],
       page: "Findings",
-      helper: { reads: "notes", tools: true },
-      start: true,
       signals: true,
       servers: true,
     },
@@ -210,10 +208,6 @@ test("the check says what an extension does, and marks the tools that change thi
   expect(text()).toContain("Skills for the coding agent: triage.");
   expect(text()).toContain("It keeps data in Paws: notes.");
   expect(text()).toContain("It adds the page “Findings”.");
-  expect(text()).toContain(
-    "The model of the background helpers reads its notes and uses the tools",
-  );
-  expect(text()).toContain("Can start work when a person presses a button.");
   expect(text()).toContain("It proposes or starts work from what it hears.");
   expect(text()).toContain("It gives agents tools from the MCP servers that an admin adds");
 });

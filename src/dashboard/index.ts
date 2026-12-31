@@ -35,7 +35,6 @@ export {
 export type {
   PluginField,
   PluginPage,
-  PluginPageHelper,
   PluginPageProblem,
   PluginPageRow,
   PluginPressEntry,

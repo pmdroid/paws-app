@@ -243,7 +243,6 @@ test("a local Paws offers what it can use, installs it with one request and runs
     "High-risk files",
     "Agent pictures",
     "Findings",
-    "Triage",
     "Workflows",
     "Pylon",
     "Tailscale",

@@ -19,7 +19,6 @@ import { HostToolDefinitionsSchema } from "../runner-protocol";
 import { bindingName, type PluginCheckRun } from "../settings";
 import type { InstalledExtension } from "../plugin-packages";
 import { bounded } from "./bounded";
-import { createHelperRunner } from "./helper-run";
 import {
   createOwnExtensions,
   type CreateIssue,
@@ -41,8 +40,6 @@ import { createServers, failure, type AgentScope, type Used } from "./servers";
 
 export { bounded } from "./bounded";
 export { cutAnswer } from "./own-tools";
-export { createHelperRunner } from "./helper-run";
-export { PLUGIN_HELPER_JOB, startHelperRun, type HelperStop } from "./helper-start";
 export { createPluginIssues } from "./issues";
 export type { CreateIssue, OwnExtensions, Owner, Place, StartWorkflows } from "./own";
 export type { RequestPlugin, SignedInRequests } from "./signed-in";
@@ -372,14 +369,8 @@ export function createExtensions(
   let current = extensionsOf(store, dir, plugins, own, ownTools);
   const takeRequest = createOwnRequests(own, stop);
   const health = createOwnHealth(store, own, stop);
-  const runHelper = createHelperRunner({
-    host: { store, secretsDir: dir },
-    own,
-    tools: (...input) => current.forHelper(...input),
-  });
   return {
     own,
-    runHelper,
     entryTools: (...input: Parameters<Running["servers"]["entryTools"]>) =>
       current.servers.entryTools(...input),
     get checks() {

@@ -1,6 +1,4 @@
 import type { HostCheck, JsonValue } from "./api";
-import type { HelperPart } from "./helper";
-import type { StartPart } from "./start";
 import type { DataPart } from "./store";
 import type { WorkflowsPart } from "./workflow-parts";
 
@@ -48,8 +46,6 @@ export interface SignalsPart {
 export interface WorkParts {
   data: DataPart;
   issues: IssuesPart;
-  helper: HelperPart;
-  start: StartPart;
   signals: SignalsPart;
   workflows: WorkflowsPart;
 }
