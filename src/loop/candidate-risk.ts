@@ -3,12 +3,25 @@ import {
   classifyRuleFiles,
   type RiskClassification,
   type RiskMatch,
-  type RuleFileGlob,
+  WORKFLOW_FILES,
 } from "../core";
+import { workflowSourcesSteps, type Q, type Steps } from "../db";
 import { REPOSITORY_CONFIG_PATH, ruleFileChoice } from "../repository-config";
 
 export type RiskGit = (args: string[]) => Promise<string>;
 type CandidateReader = Pick<RepositoryReader, "changedPaths" | "fill" | "listBlobs" | "readBlob">;
+
+/* Security: The folders of this repository that need a person before the merge. `chosen` comes from its own file on main. */
+export function* personFilesSteps(
+  q: Q,
+  repository: { owner: string; repo: string },
+  chosen: readonly string[],
+): Steps<string[]> {
+  const name = `${repository.owner}/${repository.repo}`.toLowerCase();
+  const sources = yield* workflowSourcesSteps(q);
+  const configures = sources.some((one) => one.repository.toLowerCase() === name);
+  return configures ? [...chosen, WORKFLOW_FILES] : [...chosen];
+}
 
 /* Security: `person` comes from main. A change to the choice itself always asks a person, whatever main says about its folder. */
 export async function classifyPathsRisk(input: {
@@ -17,7 +30,7 @@ export async function classifyPathsRisk(input: {
   head: string;
   changed: readonly string[];
   choiceChanged?: boolean;
-  person: readonly RuleFileGlob[];
+  person: readonly string[];
 }): Promise<RiskClassification & { matches: RiskMatch[] }> {
   const { git, base, head, changed, person } = input;
   const choiceChanged =

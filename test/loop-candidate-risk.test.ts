@@ -2,9 +2,11 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { RuleFileGlob } from "../src/core";
-import { classifyPathsRisk } from "../src/loop/candidate-risk";
+import { classifyPathsRisk, personFilesSteps } from "../src/loop/candidate-risk";
 import { parseRepositoryConfig, resolveRepositoryMergeSettings } from "../src/repository-config";
 import { tempHome } from "./helpers";
+import { tempStore } from "./pglite";
+import { seed } from "./pglite-fixtures";
 
 function repo() {
   const dir = tempHome();
@@ -41,7 +43,7 @@ async function classify(input: {
   git: (args: string[]) => Promise<string>;
   base: string;
   head: string;
-  person?: readonly RuleFileGlob[];
+  person?: readonly string[];
 }) {
   const changed = await input.git(["diff", "--name-only", "--no-renames", input.base, input.head]);
   return classifyPathsRisk({
@@ -55,7 +57,7 @@ async function classify(input: {
 async function change(
   before: Record<string, string>,
   after: Record<string, string | null>,
-  person?: readonly RuleFileGlob[],
+  person?: readonly string[],
 ) {
   const { dir, write, commit, git } = repo();
   for (const [path, text] of Object.entries(before)) write(path, text);
@@ -163,4 +165,33 @@ describe("merge.rule_files", () => {
   ])("%s is refused with its place", (list, place) => {
     expect(parseRepositoryConfig(choice(list)).error).toContain(place);
   });
+});
+
+test("workflows of a configuration repository need a person, whatever its own file says", async () => {
+  const { db, close } = await tempStore();
+  try {
+    await seed(
+      db,
+      (q) => q.orm.insert(q.t.workspace).values({ id: "w", name: "Acme", createdAt: 1 }),
+      (q) =>
+        q.orm.insert(q.t.workflowSource).values({ workspaceId: "w", repository: "Acme/Config" }),
+    );
+    const { ruleFilesForPerson } = resolveRepositoryMergeSettings(
+      parseRepositoryConfig(choice('".paws/**": checks')),
+    );
+    const needs = async (repo: string, path: string) =>
+      (
+        await change(
+          {},
+          { [path]: "a\n" },
+          await db.run((q) => personFilesSteps(q, { owner: "acme", repo }, ruleFilesForPerson)),
+        )
+      ).paths;
+    const flow = ".paws/workflows/support/default.yaml";
+    expect(await needs("config", flow)).toEqual([flow]);
+    expect(await needs("config", ".paws/notes")).toEqual([]);
+    expect(await needs("widgets", flow)).toEqual([]);
+  } finally {
+    await close();
+  }
 });

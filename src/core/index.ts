@@ -241,6 +241,7 @@ export {
   classifyRisk,
   HIGH_RISK_GLOBS_MAX,
   RULE_FILE_CHOICE_CHANGED,
+  WORKFLOW_FILES,
   classifyRuleFiles,
   highRiskGlobError,
   riskCarryOverReason,
