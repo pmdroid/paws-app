@@ -4,6 +4,7 @@ import { BEFORE_MERGE, withFlow } from "./flow-run";
 import { createFakeMergeQueue, mergeHarnessPg } from "./merge/advance-harness";
 import { tempStore } from "./pglite";
 import { seed } from "./pglite-fixtures";
+import { waitFor } from "./wait-for";
 
 const ends: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -79,4 +80,66 @@ test("the code host's own queue doesn't get a commit that Closeout replaced mean
   before(h, () => accepts(h, NEXT));
   await h.pass("ENG-1");
   expect(queue.enqueued).toEqual([]);
+});
+
+test("a merge call that main made fail isn't sent again once Closeout accepted another commit", async () => {
+  const h = await open();
+  await h.addItem("ENG-1");
+  let sent = 0;
+  h.state.mergeDenial = async () => {
+    sent++;
+    await accepts(h, NEXT);
+    return {
+      status: 405,
+      body: { message: "Base branch was modified. Review and try the merge again." },
+    };
+  };
+  expect((await h.pass("ENG-1")).kind).not.toBe("merged");
+  expect([sent, h.github.merged]).toEqual([1, []]);
+});
+
+test("a commit that somebody pushes while a person thinks isn't merged with their yes", async () => {
+  const h = await open();
+  const { accepted } = await h.addItem("ENG-1");
+  const flow = await withFlow(h, "ENG-1", BEFORE_MERGE);
+  await flow.publish(accepted);
+  expect(await flow.states()).toMatchObject({ land: "asking" });
+  h.state.pullHead = () => NEXT;
+  await h.pass("ENG-1");
+  await flow.answer("land", "go");
+  await flow.settle();
+  expect((await h.pass("ENG-1")).kind).not.toBe("merged");
+  expect(h.github.merged).toEqual([]);
+  expect(await calls(h)).toBeNull();
+});
+
+describe("a commit that Closeout accepts while the merge call for the older one is out", () => {
+  test("the older one is merged, because nobody can take the call back, and the newer one isn't sent", async () => {
+    const h = await open();
+    const { accepted } = await h.addItem("ENG-1");
+    const gate = Promise.withResolvers<void>();
+    h.state.squashGate = gate.promise;
+    const pass = h.pass("ENG-1");
+    await waitFor(() => h.state.squashing);
+    await accepts(h, NEXT);
+    gate.resolve();
+    expect(await pass).toEqual({ kind: "merged" });
+    expect(h.github.merged.map((merge) => merge.expectedHeadSha)).toEqual([accepted]);
+  });
+
+  test("a lost call that merged nothing doesn't stand for the newer one, which Closeout sees again", async () => {
+    const h = await open();
+    await h.addItem("ENG-1");
+    h.state.mergeDenial = async () => {
+      await accepts(h, NEXT);
+      throw new Error("The connection closed.");
+    };
+    await h.pass("ENG-1").catch(() => null);
+    h.state.mergeDenial = null;
+    expect(await h.pass("ENG-1")).toMatchObject({ kind: "wait", reason: "merge_outcome" });
+    h.clock.advance(5 * 60_000);
+    expect(await h.pass("ENG-1")).toEqual({ kind: "returned" });
+    expect((await getWorkItem(h.db, "ENG-1"))!.state).toBe("verifying");
+    expect(h.github.merged).toEqual([]);
+  });
 });
