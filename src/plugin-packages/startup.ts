@@ -19,6 +19,7 @@ import {
 import { journal, journalCaught } from "../journal";
 import {
   type CheckExtension,
+  type Extension,
   usualAgentOf,
   createAgentProviderRegistry,
   knownVm,
@@ -48,6 +49,7 @@ import {
   verifyPluginPackage,
   type PluginManifest,
 } from "./manifest";
+import { convertRows } from "./rows";
 
 const LOAD_TIMEOUT_MS = 10_000;
 
@@ -64,6 +66,12 @@ type InstalledStage = Readonly<{
   plugin: StagePlugin<StageNeed> | CheckExtension;
   displayName: string;
   build?: string;
+}>;
+export type InstalledExtension = Readonly<{
+  extension: Extension;
+  package: string;
+  label: string;
+  build: string;
 }>;
 export type InstalledPlugins = Readonly<{
   off: boolean;
@@ -82,7 +90,9 @@ export type InstalledPlugins = Readonly<{
   modelCatalogs?: readonly ModelCatalog[];
   vmProviders: readonly VmProviderPlugin[];
   networks?: readonly NetworkPlugin[];
-  extensions?: readonly Extension[];
+  extensions?: readonly HostedPlugin[];
+  /* Invariant: The running extensions. One with a check is also among the stages. */
+  ownExtensions?: readonly InstalledExtension[];
   exporters: readonly Exporter[];
   alertAdapter?: (kind: AlertAdapter["kind"]) => Promise<AlertAdapter | null>;
   stages: readonly InstalledStage[];
@@ -94,7 +104,7 @@ export type InstalledPlugins = Readonly<{
   sync(retry?: "failed"): Promise<boolean>;
 }>;
 
-const referencesOf = (plugin: Extension) => ("references" in plugin && plugin.references) || [];
+const referencesOf = (plugin: HostedPlugin) => ("references" in plugin && plugin.references) || [];
 
 async function within<T>(work: Promise<T>, ms: number): Promise<T> {
   let timer: Timer | undefined;
@@ -107,7 +117,7 @@ async function within<T>(work: Promise<T>, ms: number): Promise<T> {
   return Promise.race([work, late]).finally(() => clearTimeout(timer));
 }
 
-type Extension = AgentToolPlugin | EventSource | SecretsProvider;
+type HostedPlugin = AgentToolPlugin | EventSource | SecretsProvider;
 type StoredRow = Omit<StoredPluginPackage, "code">;
 type Running = { kind: string; pluginId: string; put: () => () => void; take: () => void };
 
@@ -157,7 +167,8 @@ export async function startInstalledPlugins(options: {
   const modelCatalogs: ModelCatalog[] = [];
   const vmProviders: VmProviderPlugin[] = [];
   const networks: NetworkPlugin[] = [];
-  const extensions: Extension[] = [];
+  const extensions: HostedPlugin[] = [];
+  const ownExtensions: InstalledExtension[] = [];
   const exporters: Exporter[] = [];
   const alerts = new Map<string, { adapter: AlertAdapter; row: StoredPluginPackage }>();
   const stages: InstalledStage[] = [];
@@ -172,6 +183,7 @@ export async function startInstalledPlugins(options: {
   const result: { -readonly [K in keyof InstalledPlugins]: InstalledPlugins[K] } = {
     off,
     extensions,
+    ownExtensions,
     connectedApps,
     languages,
     issueSources,
@@ -377,7 +389,7 @@ export async function startInstalledPlugins(options: {
       };
     }
     if (kind === "agent-tool" || kind === "event-source" || kind === "secrets-provider") {
-      const extension = plugin as Extension;
+      const extension = plugin as HostedPlugin;
       for (const address of referencesOf(extension)) {
         const reader = extensions.find((other) => referencesOf(other).includes(address));
         if (reader)
@@ -396,12 +408,25 @@ export async function startInstalledPlugins(options: {
       requireStageNeeds(stage.definition.needs, pluginId);
       return addCheck({ plugin: stage, displayName: (manifest as PluginManifest).label });
     }
-    if (kind === "extension")
-      return addCheck({
-        plugin: plugin as CheckExtension,
-        displayName: (manifest as PluginManifest).label,
-        build: row.sha256,
-      });
+    if (kind === "extension") {
+      const extension = plugin as Extension;
+      const { label } = manifest as PluginManifest;
+      // Invariant: Data, pages and tools stand under the ID, so one running extension has it.
+      if (ownExtensions.some((other) => other.extension.definition.name === pluginId))
+        throw new PluginPackageError("Another installed plugin has the same ID.");
+      const takeCheck =
+        extension.check &&
+        addCheck({
+          plugin: extension as CheckExtension,
+          displayName: label,
+          build: row.sha256,
+        });
+      const take = add(ownExtensions, { extension, package: name, label, build: row.sha256 });
+      return () => {
+        takeCheck?.();
+        take();
+      };
+    }
     if (kind === "code-host") {
       if (!options.runsCodeHost?.(plugin))
         throw new PluginPackageError("This Paws can't use this version of GitHub.");
@@ -425,6 +450,8 @@ export async function startInstalledPlugins(options: {
       // Why: Another process may have stored a new build of this version since the list was read.
       sha256 = row.sha256;
       const plugin = await load(row);
+      if (plugin.definition.kind === "extension")
+        await convertRows(store, row, (plugin as Extension).data ?? []);
       const before = running.get(name);
       before?.take();
       try {

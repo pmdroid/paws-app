@@ -6,7 +6,7 @@ import {
   pluginButtonsOf,
   readInstallationPlugin,
 } from "./settings";
-import { createExtensions } from "./extensions";
+import { createExtensions, createPluginIssues } from "./extensions";
 import {
   createIssueVmBootstrap,
   canCreateIssueVmSteps,
@@ -242,7 +242,7 @@ import {
   type PluginInstallation,
 } from "./plugins";
 import { createNetworkAddress, networkLabel } from "./network";
-import { startupPluginSettingsSteps, trackerSessionReader } from "./plugin-settings";
+import { pluginIdOf, startupPluginSettingsSteps, trackerSessionReader } from "./plugin-settings";
 import {
   costExporter,
   monitoringExporter,
@@ -262,6 +262,7 @@ import {
   startInstalledPlugins,
   takeInstalledVms,
 } from "./plugin-packages";
+import { createPluginPageRoute } from "./plugin-pages";
 import {
   createGitHubIssueRoutes,
   githubIssueCredentials,
@@ -358,7 +359,7 @@ import {
   SESSION_MESSAGE_JOB,
 } from "./session-controls";
 import { createFindingIssueRoute } from "./finding-issues";
-import { dashboardUrl } from "./dashboard-links";
+import { dashboardIssuePath, dashboardUrl } from "./dashboard-links";
 import { liftCheckHoldsSteps, liftStartupPausesSteps } from "./intake";
 import { createExecutionControls, EXECUTION_CONTROL_JOB } from "./execution-controls";
 import { sessionPageActs } from "./session-mirror";
@@ -922,6 +923,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       ),
       ...ownAgents.flatMap(({ definition }) => (runSettingsOf(definition) ? [{ definition }] : [])),
       ...(installedPlugins.extensions ?? []).map(({ definition }) => ({ definition })),
+      ...(installedPlugins.ownExtensions ?? []).flatMap(({ extension: { definition } }) =>
+        definition.settings ? [{ definition }] : [],
+      ),
       ...(installedPlugins.languages ?? []).map(({ definition }) => ({ definition })),
       ...(installedPlugins.networks ?? []).map(({ definition }) => ({ definition })),
       ...installedPlugins.vmProviders.map(({ definition }) => ({ definition })),
@@ -1863,7 +1867,19 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     repositoryTracker: issueTracker,
     linearWebhooks: true,
   });
-  const extensions = createExtensions(store, paths.secretsDir, installedPlugins.extensions ?? []);
+  const extensions = createExtensions(
+    store,
+    paths.secretsDir,
+    installedPlugins.extensions ?? [],
+    () => installedPlugins.ownExtensions ?? [],
+    createPluginIssues({
+      store,
+      provider: issueIntake.provider,
+      workUrl: (itemId) =>
+        runtime.publicUrl &&
+        `${runtime.publicUrl.replace(/\/+$/, "")}${dashboardIssuePath(itemId)}`,
+    }),
+  );
   periodic.push({ queue: "event-source.poll", everyMs: 60000, run: extensions.poll });
   const forWorkspace = (id: string, stopped: readonly PluginInstallation[] = []) =>
     pluginSettings(store, async () => id, {
@@ -1896,7 +1912,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                   }
                 : {}),
               checks: async (id, event) => {
-                if (!installedPlugins.extensions?.some((p) => "codeHostEvent" in p)) return;
                 const connection = (await hostContext.connections.list()).find((c) => c.id === id);
                 if (
                   connection &&
@@ -2219,11 +2234,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           return value;
         };
         const ownChecks = await doctorPluginRows(workspaceId, fresh, plugins, off, checkedAt);
-        const codeHostEvents = (installedPlugins.extensions ?? []).flatMap((plugin) =>
-          plugin.definition.kind === "event-source" && "codeHostEvent" in plugin
-            ? [`event-source:${plugin.definition.name}`]
-            : [],
-        );
+        const codeHostEvents = [
+          ...(installedPlugins.extensions ?? []).filter((plugin) => "codeHostEvent" in plugin),
+          ...(installedPlugins.ownExtensions ?? [])
+            .map(({ extension }) => extension)
+            .filter(({ on }) => on?.["branch.checked"]),
+        ].map(({ definition }) => pluginIdOf(definition));
         const grouped = (rows: readonly DoctorCheck[]) =>
           groupPluginChecks({ rows: [...rows, ...ownChecks], plugins, off, checkedAt });
         return realProbe(envSource, store, repositoryReader, codeHostHealth).then(
@@ -2421,6 +2437,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         db: store,
         reviews: (itemId) => itemReviews(store, itemId, paths.home, envSource),
       }),
+      pluginPages: createPluginPageRoute({
+        ...{ store, extensions: extensions.own, starts: () => installedPlugins.starts },
+      }),
       issueStarts,
       agentSettings: {
         pluginPackages: (request, context) =>
@@ -2455,7 +2474,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             return plugin ? "agent-tool:" + plugin.definition.name : undefined;
           },
           get inspectRepository() {
-            if (!installedPlugins.extensions?.length) return;
+            if (!installedPlugins.extensions?.length && !installedPlugins.ownExtensions?.length)
+              return;
             return async (workspaceId: string, repository: string) =>
               extensions.inspectRepository(
                 workspaceId,
@@ -2627,6 +2647,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           origin: runtime.publicUrl ?? "http://127.0.0.1:8787",
         }),
       );
+      created.outbox.setTargetHandler("extension", extensions.deliverEvent);
       created.outbox.setTargetHandler(
         "alert",
         alertDeliverer({
@@ -3159,6 +3180,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             remove: (key) => removeEvidenceFile(store, closeoutLogs, key),
           });
           if (logs) journal(`Closeout logs pruned: ${logs} outputs deleted`);
+          const expired = await extensions.own.prune(signal);
+          if (expired) journal(`plugin data pruned: ${expired} rows deleted`);
           for (const [label, prune] of [
             ["loop queues", pruneLoopQueues],
             ["runner tables", pruneRunnerTables],

@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -22,6 +23,7 @@ import {
   mainNarrowAfterLines,
   mainTestChecks,
   mergeResultPolicyError,
+  repositorySkillNames,
   run as runChecks,
 } from "./facade";
 
@@ -200,6 +202,27 @@ test("listBlobs and readBlob keep the event loop running while git reads the pol
   rmSync(join(root, "release"));
   const read = await withGatedGit(root, "cat-file", () => reader.readBlob(repo, object));
   expect(read.ok && new TextDecoder().decode(read.bytes)).toBe(policy);
+});
+
+test("repositorySkillNames finds the skills of every agent's folder, linked ones too", async () => {
+  const root = mkdtempSync(join(tmpdir(), "paws-skill-names-"));
+  temps.push(root);
+  const { repo } = originWithPolicy(root, "items: []\n");
+  const run = (...args: string[]) => execFileSync("git", ["-C", repo, ...args], { stdio: "pipe" });
+  for (const folder of [".agents/skills/review", ".opencode/skill/ship"]) {
+    mkdirSync(join(repo, folder), { recursive: true });
+    writeFileSync(join(repo, folder, "SKILL.md"), "Skill");
+  }
+  mkdirSync(join(repo, ".claude/skills"), { recursive: true });
+  symlinkSync("../../.agents/skills/review", join(repo, ".claude/skills/linked"));
+  run("add", ".");
+  run("-c", "user.name=A", "-c", "user.email=a@b.c", "commit", "-qm", "skills");
+  expect([...(await repositorySkillNames(repo, "HEAD"))].sort()).toEqual([
+    "linked",
+    "review",
+    "ship",
+  ]);
+  await expect(repositorySkillNames(repo, "0".repeat(40))).rejects.toThrow("could not read");
 });
 
 test("diskMirrorMain keeps the event loop running while it reads origin/main", async () => {

@@ -1,3 +1,4 @@
+import { pluginPackagesSteps, type Q } from "../db";
 import { journalCaught } from "../journal";
 import {
   createPluginRegistry,
@@ -21,7 +22,22 @@ export type ShownPlugin = Readonly<{
   definition: PluginDefinition;
   /* Why: Such a plugin stores its settings itself, so only its running code can show them. */
   ownSettings: boolean;
+  /* Security: The tools that change something. They work only after an admin allowed it. */
+  changingTools: readonly string[];
 }>;
+
+/* Security: What an extension may do, so an admin sees it before the install. */
+export function partsOf({ kind, check, events, agent, data, page }: PluginManifest) {
+  if (kind !== "extension") return;
+  return {
+    check: check !== undefined,
+    events: events ?? [],
+    tools: (agent?.tools ?? []).map(({ name, changes }) => ({ name, changes: changes === true })),
+    skills: (agent?.skills ?? []).map(({ name }) => name),
+    data: (data ?? []).map(({ name }) => name),
+    page: page?.title ?? null,
+  };
+}
 
 function definitionOf(manifest: PluginManifest, ownSettings: boolean): PluginDefinition {
   const { kind, id, apiVersion, version, needs, hosts } = manifest;
@@ -39,6 +55,16 @@ function definitionOf(manifest: PluginManifest, ownSettings: boolean): PluginDef
     journalCaught(error, "pluginPackages.shown", null);
     return definition;
   }
+}
+
+/* Invariant: The newest build of each installed extension, also while it is stopped or being updated. */
+export function* storedExtensionsSteps(q: Q) {
+  const rows = (yield* pluginPackagesSteps(q)).filter(({ kind }) => kind === "extension");
+  return [...new Map(rows.map((row) => [row.package, row])).values()].map((row) => {
+    const manifest = row.manifest as PluginManifest;
+    const definition = definitionOf(manifest, false);
+    return { package: row.package, build: row.sha256, definition, events: manifest.events ?? [] };
+  });
 }
 
 /* Invariant: Every installed package once, in its newest version. `removed` are the plugins that run until the next restart although their package is gone. */
@@ -62,6 +88,9 @@ export function shownPlugins(
       runningVersion: running?.version ?? null,
       definition: definitionOf(manifest, ownSettings),
       ownSettings,
+      changingTools: (partsOf(manifest)?.tools ?? [])
+        .filter(({ changes }) => changes)
+        .map(({ name: tool }) => tool),
     };
   });
   const shown = new Set(plugins.map(({ id }) => id));

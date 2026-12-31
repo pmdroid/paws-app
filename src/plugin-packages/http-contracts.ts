@@ -18,7 +18,10 @@ const defaultProvider = z.strictObject({
   agent: z.string().max(64),
   provider: z.string().max(64),
 });
-const remove = z.strictObject({ package: z.string().max(214) });
+const remove = z.strictObject({
+  package: z.string().max(214),
+  deleteData: z.literal(true).optional(),
+});
 
 const text = z.string(),
   flag = z.boolean(),
@@ -28,11 +31,17 @@ const providers = identity.extend({ installed: flag, source }).array().optional(
 const moved = identity
   .extend({ detection: text.optional(), kind: text, version: text.nullable(), source, providers })
   .array();
-const manifest = identity.extend({ kind: text, version: text, needs: text.array() });
+const manifest = identity.extend({
+  kind: text,
+  version: text,
+  needs: text.array(),
+  data: z.object({ name: text, version: z.number() }).array().optional(),
+});
 const plugin = manifest.extend({
   sha256: text,
   rebuildable: flag,
   installedAt: z.number(),
+  rows: z.number().optional(),
   detection: text.optional(),
   automatic: flag.optional(),
   source: z.enum(["npm", "file", "clone"]),
@@ -47,8 +56,16 @@ const listing = z.object({
   pluginsOff: flag,
   plugins: plugin.array(),
 });
+const parts = z.object({
+  check: flag,
+  events: text.array(),
+  tools: z.object({ name: text, changes: flag }).array(),
+  skills: text.array(),
+  data: text.array(),
+  page: text.nullable(),
+});
 const answer = z.union([
-  z.object({ preview: manifest.extend({ providers }) }),
+  z.object({ preview: manifest.extend({ providers, parts: parts.optional() }) }),
   z.object({
     installed: manifest.pick({ package: true, version: true }),
     unchanged: flag.optional(),

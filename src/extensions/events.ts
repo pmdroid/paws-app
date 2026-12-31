@@ -106,6 +106,26 @@ export async function acceptSignal(
     return start ? "started" : "proposed";
   });
 }
+/* Invariant: Null when the event is no longer about the newest commit of the default branch, or the code host can't say. */
+export async function branchFacts(
+  { repository, commit }: CodeHostEvent & { kind: "checks" },
+  host: CodeHost,
+  read: (name: string) => Promise<RepositoryConfig>,
+) {
+  const call = { signal: AbortSignal.timeout(20000) };
+  const head = await host.files.resolve(repository, null, call);
+  if (head.state !== "ready" || head.value.commit !== commit) return null;
+  const [checks, repos, file] = await Promise.all([
+    host.checks(repository, commit, call),
+    host.repositories(call),
+    read(repository),
+  ]);
+  if (!checks.known || repos.state !== "ready") return null;
+  const repo = repos.value.find((r) => r.id === repository);
+  return repo ? { branch: repo.defaultBranch, head: commit, checks: checks.value, file } : null;
+}
+export type BranchFacts = Awaited<ReturnType<typeof branchFacts>>;
+
 export function createEvents(
   store: Db,
   sources: EventSource[],
@@ -183,27 +203,16 @@ export function createEvents(
     },
     async codeHostEvent(
       w: string,
-      event: CodeHostEvent,
-      host: CodeHost,
-      read: (name: string) => Promise<RepositoryConfig>,
+      event: CodeHostEvent & { kind: "checks" },
+      readFacts: () => Promise<BranchFacts>,
     ) {
-      if (event.kind !== "checks") return;
       for (const p of sources) {
         if (!p.codeHostEvent) continue;
         const v = await settings(w, p);
         if (!v) continue;
-        const ctx = context(w, p, v);
-        const call = { signal: ctx.signal };
-        const head = await host.files.resolve(event.repository, null, call);
-        if (head.state !== "ready" || head.value.commit !== event.commit) continue;
-        const [checks, repos, file] = await Promise.all([
-          host.checks(event.repository, event.commit, call),
-          host.repositories(call),
-          read(event.repository),
-        ]);
-        if (!checks.known || repos.state !== "ready") continue;
-        const repo = repos.value.find((r) => r.id === event.repository);
-        if (!repo) continue;
+        const facts = await readFacts();
+        if (!facts) return;
+        const { file } = facts;
         const override =
           p.repositoryEvent && file.mainCommit === event.commit
             ? file.events?.[p.repositoryEvent]
@@ -224,9 +233,9 @@ export function createEvents(
           ...(override?.start === "propose" ? { start: "propose" } : {}),
         };
         const signals = await p.codeHostEvent(context(w, p, resolved), event, {
-          defaultBranch: repo.defaultBranch,
-          defaultBranchHead: head.value.commit,
-          checks: checks.value,
+          defaultBranch: facts.branch,
+          defaultBranchHead: facts.head,
+          checks: facts.checks,
         });
         await processSignals(
           w,

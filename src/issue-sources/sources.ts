@@ -516,11 +516,17 @@ export function createIssueSources(options: IssueSourcesOptions) {
       const install = await db.run((q) => issueSourceInstallSteps(q, workspaceId, name));
       const listing = await listingOf(sources.get(name)!, workspaceId, install);
       const account = listing.account && (listing.account.name ?? listing.account.id);
+      const served = install?.state === "connected" ? active.get(install.instance) : undefined;
+      const newIssues = await served?.provider.createProblem?.().catch((error: unknown) => {
+        journalCaught(error, "issueSources.createProblem", null);
+        return null;
+      });
       return {
         connected: listing.state === "connected",
         facts: [
           ...(account ? [{ name: "Account", text: account }] : []),
           ...(listing.problem ? [{ name: "Problem", text: listing.problem }] : []),
+          ...(newIssues ? [{ name: "New issues", text: newIssues }] : []),
         ],
       };
     },

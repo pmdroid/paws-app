@@ -35,7 +35,14 @@ import { jsonField } from "./json-text";
 import { journal } from "./journal";
 import type * as pgSchema from "./schema-pg";
 
-const OUTBOX_TARGETS = ["linear", "github", "webhook", "issue_source", "alert"] as const;
+const OUTBOX_TARGETS = [
+  "linear",
+  "github",
+  "webhook",
+  "issue_source",
+  "alert",
+  "extension",
+] as const;
 export type OutboxTarget = (typeof OUTBOX_TARGETS)[number];
 
 const OUTBOX_STATUSES = ["pending", "sent", "dead", "dropped"] as const;
@@ -60,6 +67,16 @@ export class OutboxFinalDisposition extends Error {
 
 /* Invariant: The message waits and keeps its tries, because nothing is there yet to take it. */
 export class OutboxWait extends Error {
+  constructor(
+    message: string,
+    readonly retryAfterMs: number,
+  ) {
+    super(message);
+  }
+}
+
+/* Invariant: This counts as a try. The next one waits as long as the receiver's own plan says. */
+export class OutboxRetry extends Error {
   constructor(
     message: string,
     readonly retryAfterMs: number,
@@ -624,11 +641,13 @@ export function* retryOutboxSteps(
     (row.payload as { webhookAcknowledgement?: boolean } | null)?.webhookAcknowledgement === true;
   let delay = rateLimited
     ? retryAfter
-    : retryBackoffMs(
-        row.attempts,
-        options.baseMs ?? DEFAULT_BACKOFF_BASE_MS,
-        options.capMs ?? DEFAULT_BACKOFF_CAP_MS,
-      );
+    : error instanceof OutboxRetry
+      ? error.retryAfterMs
+      : retryBackoffMs(
+          row.attempts,
+          options.baseMs ?? DEFAULT_BACKOFF_BASE_MS,
+          options.capMs ?? DEFAULT_BACKOFF_CAP_MS,
+        );
   if (acknowledgement && !rateLimited)
     delay = LINEAR_INTAKE_RETRY_MS[Math.min(row.attempts, LINEAR_INTAKE_RETRY_MS.length) - 1]!;
   const keepPending = rateLimited || acknowledgement;

@@ -379,6 +379,7 @@ import {
   trustedKnownMain,
   trustedChangedPaths,
   hasRulecheckRules,
+  repositorySkillNames,
   changedRepositoryConfigError,
   pullRequestDraftKey,
   usesPullRequestDraft,
@@ -4582,14 +4583,13 @@ export class Orchestrator {
           acceptedHead !== verdict.result.decision.head
         )
           throw new Error("The candidate changed after verification");
-        const reviewJob = this.options.extensions?.suggestions
-          ? await this.acceptedReviewJob(item, acceptedHead).catch((error: unknown) => {
-              journalCaught(error, "orchestrator.acceptedReviewJob", item.id);
-              return undefined;
-            })
-          : undefined;
+        const review = await this.acceptedReview(item, acceptedHead).catch((error: unknown) => {
+          journalCaught(error, "orchestrator.acceptedReview", item.id);
+          return undefined;
+        });
         const mergeJob = await acceptCloseout(this.store, {
-          reviewJob,
+          reviewJob: review?.job,
+          reviewEvents: review?.saveSteps,
           itemId: item.id,
           expected: verdict.owner,
           base,
@@ -4825,7 +4825,7 @@ export class Orchestrator {
     return true;
   }
 
-  private async acceptedReviewJob(item: WorkItemRecord, head: string) {
+  private async acceptedReview(item: WorkItemRecord, head: string) {
     const extensions = this.options.extensions;
     if (!extensions) return;
     const binding = await this.repositoryForItem(item);
@@ -4836,18 +4836,17 @@ export class Orchestrator {
         (yield* delegationWorkspaceIdSteps(q, item.delegationId))
       );
     });
-    if (!workspaceId) return;
+    if (!workspaceId || !(await extensions.wantsReviews(workspaceId))) return;
     const event = await acceptedReviewEvent(this.store, {
       itemId: item.id,
       head,
-      version: item.version,
       now: this.now(),
       repository: repositoryIdOf(binding),
       pawsRoot: this.options.pawsRoot,
     });
     if (!event) return;
     const file = await this.readRepositoryFile(item.id, binding);
-    return extensions.reviewJob(workspaceId, file, event);
+    return extensions.reviewed(workspaceId, file, event);
   }
 
   private async recordFindings(
@@ -12477,6 +12476,7 @@ export class Orchestrator {
       | "livePreview"
       | "runSecrets"
       | "extensionNotes"
+      | "pluginSkills"
       | "externalDetails"
       | "addRepositories"
       | "suggestedFindings"
@@ -12500,7 +12500,10 @@ export class Orchestrator {
       file: RepositoryConfig | undefined,
       existing?: RunAgentOptions["hostTools"],
     ): Promise<
-      Pick<RunAgentOptions, "hostTools" | "runSecrets" | "extensionNotes" | "externalDetails">
+      Pick<
+        RunAgentOptions,
+        "hostTools" | "runSecrets" | "extensionNotes" | "externalDetails" | "pluginSkills"
+      >
     > => {
       if (!this.options.extensions) return { hostTools: existing };
       const workspaceId = await this.store.run(function* (q) {
@@ -12515,7 +12518,8 @@ export class Orchestrator {
           ? await this.options.extensions.details(workspaceId, item.id)
           : null;
       const extra = externalDetails ? { externalDetails } : {};
-      if (!file || file.error || !file.mainCommit) return { hostTools: existing, ...extra };
+      const commit = file?.mainCommit;
+      if (!file || file.error || !commit) return { hostTools: existing, ...extra };
       return {
         ...extra,
         ...(await this.options.extensions.forRun({
@@ -12524,6 +12528,8 @@ export class Orchestrator {
           runId: input.runId,
           repository: repositoryIdOf(repository),
           file,
+          readFile: () => this.readRepositoryFile(item.id, repository),
+          skillNames: () => repositorySkillNames(repo, commit),
           existing,
           signal: input.signal,
           role: input.role === "reviewer" ? "reviewer" : "implementer",
@@ -12579,10 +12585,8 @@ export class Orchestrator {
         : undefined,
       working ? await this.labelTools(item, repository) : undefined,
     );
-    const { hostTools, runSecrets, extensionNotes, externalDetails } = await extensionInputs(
-      working || input.checksCommand ? file : undefined,
-      baseTools,
-    );
+    const { hostTools, runSecrets, extensionNotes, externalDetails, pluginSkills } =
+      await extensionInputs(working || input.checksCommand ? file : undefined, baseTools);
     const livePreview = working && file?.mainCommit ? livePreviewFor(file) : undefined;
     if (livePreview && file?.mainCommit)
       livePreview.checks = await mainPreviewChecks(repo, file.mainCommit);
@@ -12601,6 +12605,7 @@ export class Orchestrator {
         : {}),
       ...(extensionNotes?.length ? { extensionNotes } : {}),
       ...(externalDetails ? { externalDetails } : {}),
+      ...(pluginSkills ? { pluginSkills } : {}),
       ...(hostTools ? { hostTools } : {}),
       ...(livePreview ? { livePreview } : {}),
       ...(runSecrets ? { runSecrets } : {}),

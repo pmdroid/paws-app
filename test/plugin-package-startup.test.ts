@@ -515,13 +515,13 @@ test("an extension runs only as the version installed last, and a check has one 
     {
       name: "plugin:extension:handler",
       ok: false,
-      detail: "Version 1.0.0: An extension can only hold a check. Remove: onEvent.",
+      detail: "Version 1.0.0: The extension can't hold onEvent.",
     },
     {
       name: "plugin:extension:needy",
       ok: false,
       detail:
-        "Version 1.0.0: An extension can only need browser, evidence, compare, progress, and agentEvidence, each once. This one asks for shell.",
+        "Version 1.0.0: An extension can only need browser, evidence, compare, progress, agentEvidence, data, issues, tools.write, each once. This one asks for shell.",
     },
     {
       name: "plugin:stage:look",

@@ -73,6 +73,7 @@ import { scrollToSettingsMatch } from "./settings-search";
 import { createIssueStart } from "./issue-start";
 import { hasProjects, localWorkspace, standaloneWorkspace } from "./workspace-identity";
 import { createNewWork } from "./new-work";
+import { pluginPageTitle, subscribePluginPages } from "./plugin-page-links";
 import { NEW_WORK_PANEL } from "./work-panel";
 import { createApprovalCount, createNeedsInput } from "./needs-input";
 import { createRunnerPresence, type RunnerPresence } from "./runner-presence";
@@ -131,6 +132,7 @@ const issueRelations = createIssueRelations(reload);
 const costsPage = lazyPage(async () => (await import("./costs-page")).CostsPage);
 const onboardingPage = lazyPage(async () => (await import("./setup-checks")).Onboarding);
 const projectsPage = lazyPage(async () => import("./projects-page"));
+const pluginPage = lazyPage(async () => (await import("./plugin-data-page")).PluginDataPage);
 const repositoriesPage = lazyPage(
   async () => (await import("./repositories-page")).RepositoriesPage,
 );
@@ -259,6 +261,9 @@ document.addEventListener("keydown", (event) => {
   steerShortcut(event);
 });
 document.addEventListener("change", (event) => rememberLinkAskDraft(event.target));
+subscribePluginPages(() => {
+  if (currentRoute().view === "page") paint();
+});
 router.subscribe((state) => {
   if (state.location.pathname === shownPath) {
     if (state.location.search === shownSearch) return;
@@ -853,7 +858,9 @@ function paint(): void {
                 ? projectsPage
                 : route.view === "repositories"
                   ? repositoriesPage
-                  : null;
+                  : route.view === "page"
+                    ? pluginPage
+                    : null;
   lazy?.load();
   const board = showsBoard(route, router.state.location.search);
   const browserList =
@@ -868,6 +875,7 @@ function paint(): void {
     board ||
     route.view === "projects" ||
     route.view === "costs" ||
+    route.view === "page" ||
     route.view === "repositories";
   if (!ownPage) pageRenderer.load();
   const evidence = evidencePage.value;
@@ -902,6 +910,7 @@ function paint(): void {
   };
   const CostsPage = costsPage.value;
   const RepositoriesPage = repositoriesPage.value;
+  const PluginDataPage = pluginPage.value;
   const Onboarding = onboardingPage.value;
   const ProjectsPage = projectsPage.value?.ProjectsPage;
   const ProjectControls = projectsPage.value?.ProjectControls;
@@ -1057,17 +1066,33 @@ function paint(): void {
                       admin: settingsAreEditable(),
                     }),
                   }
-                : ((ownPage || browserList
-                    ? null
-                    : pageRenderer.value?.render({
+                : route.view === "page" && PluginDataPage
+                  ? {
+                      top: "",
+                      banner: "",
+                      title: `Paws status · ${pluginPageTitle(route.plugin)}`,
+                      content: createElement(PluginDataPage, {
+                        key: `${workspaceReader()} ${route.plugin}`,
+                        plugin: route.plugin,
+                        search: router.state.location.search,
+                        show: (search: string) =>
+                          void router.navigate(routePath(route) + search, { replace: true }),
+                      }),
+                    }
+                  : ((ownPage || browserList
+                      ? null
+                      : pageRenderer.value?.render({
+                          ...model,
+                          backlog: route.view === "issues" && !route.id ? listBacklog(newWork) : "",
+                        })) ?? {
+                      top: "",
+                      banner: renderBanner(model),
+                      title: "Paws status",
+                      content: renderPending({
                         ...model,
-                        backlog: route.view === "issues" && !route.id ? listBacklog(newWork) : "",
-                      })) ?? {
-                    top: "",
-                    banner: renderBanner(model),
-                    title: "Paws status",
-                    content: renderPending({ ...model, phase: chunkFailed ? "error" : "loading" }),
-                  });
+                        phase: chunkFailed ? "error" : "loading",
+                      }),
+                    });
   const data = pageData();
   const shown =
     route.view === "evidence" && page.evidence?.evidence.id === route.id

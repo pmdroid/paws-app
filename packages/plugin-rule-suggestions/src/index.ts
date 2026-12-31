@@ -16,7 +16,7 @@ const values = z.strictObject({
   }),
   default_for_repositories: z.boolean().default(false).meta({
     title: "Remember findings by default",
-    description: "When a repository lists tools explicitly it must include this plugin.",
+    description: "When a repository lists plugins, the list has to include this plugin.",
   }),
 });
 const definition = definePlugin({

@@ -15,7 +15,10 @@ import {
   listPluginAuditSteps,
   releaseNetworkIssueVmHoldsSteps,
   deleteVmProviderCheckSteps,
+  extensionFailureSteps,
+  PluginChanges,
   PluginSwitch,
+  setPluginChangesSteps,
   workspacePluginSwitchesSteps,
   setWorkspacePluginSwitchSteps,
   memberRepositoriesSteps,
@@ -323,6 +326,9 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
           id,
           label: list.labelOf(id) ?? label,
           enabled: !state.off.includes(id),
+          ...(list.changingTools(id).length
+            ? { changes: { allowed: state.changes.includes(id), tools: list.changingTools(id) } }
+            : {}),
         })),
       };
     });
@@ -420,6 +426,12 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
           return { revision: 0, values: {} };
         }
       };
+      const lastFailure = async (id: string) => {
+        const name = list.packageOf(id);
+        if (!name) return;
+        const owner = { workspaceId, package: name };
+        return (await store.run((q) => extensionFailureSteps(q, owner))) ?? undefined;
+      };
       const entries = await Promise.all(
         [...definitions]
           .filter(([id]) => !list.gone(id))
@@ -476,6 +488,7 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
                     defaultProvider: await store.run((q) => agentProviderChoicesSteps(q, d.name)),
                   }
                 : {}),
+              ...(d.kind === "extension" ? { lastFailure: await lastFailure(id) } : {}),
               ...(await readPluginParts(parts, id)),
             };
           }),
@@ -492,6 +505,15 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
         if (!switches.entries.some((entry) => entry.id === toggle.data.id)) return invalid();
         const result = await store.transaction((q) =>
           setWorkspacePluginSwitchSteps(q, principal, toggle.data, Date.now()),
+        );
+        return send(op, result.status, result);
+      }
+      const allow = PluginChanges.safeParse(body);
+      if (allow.success) {
+        // Security: The package has to declare such a tool first, so nobody allows what no admin saw at the install.
+        if (!list.changingTools(allow.data.id).length) return invalid();
+        const result = await store.transaction((q) =>
+          setPluginChangesSteps(q, principal, allow.data, Date.now()),
         );
         return send(op, result.status, result);
       }

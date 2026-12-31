@@ -79,12 +79,24 @@ test.each([
   expect(creates(text)).toBe(false),
 );
 
-test("Paws and its packages cannot create tracker issues or projects", () => {
+/* Invariant: These three make an issue when Paws asks for one through `create`, and Paws counts and stores each request first (src/extensions/issues.ts). Nothing else may, and nothing makes a project. */
+const CREATORS = [
+  "packages/plugin-github-issues/src/plugin.ts",
+  "packages/plugin-jira/src/new-issue.ts",
+  "packages/plugin-linear/src/linear/new-issue.ts",
+];
+test("only a tracker's own package creates issues, and nothing creates projects", () => {
   const offenders: string[] = [];
   const glob = new Bun.Glob("{src,packages}/**/*.{js,ts,tsx,jsx,mjs,cjs,mts,cts,graphql,gql}");
   for (const file of glob.scanSync({ cwd: process.cwd() })) {
     if (/\/(?:node_modules|dist)\//.test(file)) continue;
-    if (creates(readFileSync(file, "utf8"))) offenders.push(file);
+    // Why: An extension asks Paws this way, and never the tracker.
+    const text = readFileSync(file, "utf8").replaceAll("paws.issues.create(", "");
+    if (creates(text)) offenders.push(file);
   }
-  expect(offenders.sort()).toEqual([]);
+  expect(offenders.sort()).toEqual(CREATORS);
+  for (const file of CREATORS)
+    expect(readFileSync(file, "utf8")).not.toMatch(
+      /projectCreate|createProject|projects\.create|["'`][^"'`\n]*\/projects?["'`]/,
+    );
 });

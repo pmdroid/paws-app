@@ -210,7 +210,7 @@ function codeSpan(text: string): string {
   return `${fence}${pad}${text}${pad}${fence}`;
 }
 
-function sorted(findings: readonly OpenFinding[]): OpenFinding[] {
+export function sorted(findings: readonly OpenFinding[]): OpenFinding[] {
   return [...findings].sort(
     (left, right) =>
       SEVERITIES.indexOf(left.severity) - SEVERITIES.indexOf(right.severity) ||

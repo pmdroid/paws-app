@@ -10,6 +10,7 @@ import {
 import { workspaceGroups } from "./workspace-groups";
 import { shortcutFor } from "./shortcuts";
 import { paletteItems } from "./command-palette";
+import { loadPluginPages, pluginPageTitle } from "./plugin-page-links";
 import { NAVIGATION, PAGES, pageTitle, visiblePage } from "./navigation";
 import { matchRoute, parseRoute, routeHref, routeResource, routerBase, type Route } from "./route";
 import { render } from "./render";
@@ -26,7 +27,8 @@ const model = {
 test("sidebar exposes every page exactly once and all page links round-trip", () => {
   const views = NAVIGATION.flatMap((group) => [...group.views]);
   const linked = Object.keys(PAGES).filter(
-    (view) => !["settings", "workspace", "evidence", "question", "onboarding"].includes(view),
+    (view) =>
+      !["settings", "workspace", "evidence", "question", "onboarding", "page"].includes(view),
   );
   expect(views).not.toContain("questions");
   expect(new Set(views).size).toBe(linked.length);
@@ -159,6 +161,33 @@ test("path routes keep the engine base and only claim dashboard pages", () => {
   expect(matchRoute("/api/status")).toBeNull();
   expect(matchRoute("/assets/app.js")).toBeNull();
   expect(parseRoute("/unknown")).toEqual({ view: "overview" });
+});
+
+test("a plugin page has an address, a title and a palette entry only while the server lists it", async () => {
+  const route = { view: "page", plugin: "incidents" } as const;
+  expect(routeHref(route)).toBe("/pages/incidents");
+  expect(matchRoute("/pages/incidents")).toEqual(route);
+  expect(matchRoute("/pages")).toBeNull();
+  const found = () =>
+    paletteItems("Inci").flatMap(({ title, path, group }) =>
+      group === "Pages" ? [[title, path]] : [],
+    );
+  const realFetch = globalThis.fetch;
+  const { signal } = new AbortController();
+  let pages = [{ plugin: "incidents", title: "Incidents", icon: "bell" }];
+  globalThis.fetch = (async () => Response.json({ pages })) as unknown as typeof fetch;
+  try {
+    expect(found()).toEqual([]);
+    await loadPluginPages(true, signal);
+    expect(found()).toEqual([["Incidents", "/pages/incidents"]]);
+    expect(pluginPageTitle("incidents")).toBe("Incidents");
+    pages = [];
+    await loadPluginPages(true, signal);
+    expect(found()).toEqual([]);
+  } finally {
+    globalThis.fetch = realFetch;
+    await loadPluginPages(false, signal);
+  }
 });
 
 test("the Conversations page is gone", () => {

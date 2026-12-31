@@ -71,6 +71,43 @@ If someone else saved while you were editing, Paws doesn't overwrite their chang
 
 What you set only for yourself, such as your own account at a service, is under **Settings › Connections**. Everyone sees only their own part there. **Use workspace default** goes back to what an admin chose.
 
+### Choose the plugins of a repository
+
+List the plugins that a repository uses in `.agents/paws.yaml` on the default branch, by their plain names. An entry with a slash picks one part of a plugin, such as one MCP server.
+
+```yaml
+version: 1
+plugins: [findings, rule-suggestions, mcp/sentry]
+```
+
+An empty list turns plugins off for the repository. Without a list, Paws uses the plugins whose settings turn on `default_for_repositories`. What a repository sets for a plugin stands under `plugin_settings`:
+
+```yaml
+plugin_settings:
+  vm-provider:harbor:
+    region: eu
+```
+
+If a listed plugin has tools or skills for agents and none of them reach a turn, the work says why, for example "Skipped findings: not enabled."
+
+### Allow a plugin to change things
+
+Some plugins give the coding agent tools that change something outside the repository, for example a tool that files an issue. The install check marks these tools with "(changes things)". They stay off until an admin opens the plugin under **Workspace › Plugins** and turns on **Allow changes**.
+
+The agent gets such a tool only when all of this is true:
+
+- the plugin is on and an admin turned on **Allow changes**
+- the repository names the plugin itself in `plugins` in `.agents/paws.yaml`. Being used by default isn't enough
+- the agent builds the change. Reviewers never get these tools
+
+Paws checks this again on every call, so turning the switch off also stops work that is already running. If you remove the plugin and install it again, the switch is off.
+
+When the agent makes the same call twice in one piece of work, Paws runs it once and gives the first answer again. If a call broke off, the agent is told that the result is uncertain, and Paws doesn't repeat it. The log shows the plugin, the tool, the work and the result, never what the agent sent.
+
+### When a plugin misses an event
+
+A plugin can react when a review is accepted or when the checks on the default branch change. If that fails, Paws tries again after 30 seconds, 2 minutes, 10 minutes and 1 hour. The plugin's page shows the **Last failure** with its reason. An event that is a week old, or whose plugin was turned off or removed, is dropped. When Paws can't read `.agents/paws.yaml` at the moment of the event, it doesn't know which plugins the repository chose, so it sends the event to none.
+
 ## Install our plugins
 
 These plugins have their own packages:
@@ -102,6 +139,7 @@ These plugins have their own packages:
 | Go                        | `packages/plugin-language-go`         | `@pmdroid/paws-plugin-language-go`         |
 | Rust                      | `packages/plugin-language-rust`       | `@pmdroid/paws-plugin-language-rust`       |
 | Ruby                      | `packages/plugin-language-ruby`       | `@pmdroid/paws-plugin-language-ruby`       |
+| Findings                  | `packages/plugin-findings`            | `@pmdroid/paws-plugin-findings`            |
 | Rulecheck                 | `packages/plugin-rulecheck`           | `@pmdroid/paws-plugin-rulecheck`           |
 | Sentry                    | `packages/plugin-sentry`              | `@pmdroid/paws-plugin-sentry`              |
 | Hoot                      | `packages/plugin-hoot`                | `@pmdroid/paws-plugin-hoot`                |
@@ -195,6 +233,8 @@ Paws never updates a plugin by itself. Open **Update or remove** under **Workspa
 
 An update of an agent changes the program on VMs that Paws makes from then on. A VM that exists keeps the program it was made with, also for the next turns of its issue.
 
+If the new version keeps its data in another shape, the update says so. Paws converts the rows before the new version starts. If one can't be converted, the new version doesn't start, all rows stay as they were and the plugin's page shows the reason.
+
 ### Move Accessibility and Screenshots to their new kind
 
 Accessibility 0.2.0 and Screenshots 0.2.0 are [extensions](#write-a-check), a new kind of plugin. **Update** refuses them, because the move also changes the ID that the saved settings and switches use. Paws makes the move once for each, from the command line, while it is stopped. You need this only for one that is installed in an older version.
@@ -229,6 +269,10 @@ Raise the version of a check for each new build, because Closeout keeps a check'
 ## Remove a plugin
 
 Select **Remove** on the plugin's page, or under **Update or remove** on the Plugins page. If the page asks for it, [restart Paws](#restart-paws) then. Paws refuses while the plugin is in use: disconnect a tracker, remove an agent's accounts, or wait until a provider's VMs are deleted. A check stays while open work needs it, so finish or cancel that work first. An export can always be removed. Nothing is exported until one is installed again, and its settings stay stored. To turn the cost export off for good, do that on its page before you remove it. GitHub can be removed too: its connection stays stored, and work on your repositories waits until you install it again. A tracker or an agent that isn't running can be removed too. Its connection or accounts stay stored for when you install it again. To drop a tracker's connection as well, install the tracker, disconnect it and then remove it.
+
+A plugin's own rows stay in Paws when you remove it. Installing the same package again shows them. To delete them, tick **Also delete its data** when you remove the plugin. That can't be undone.
+
+Settings and secrets belong to the plugin's ID, not to its package. A plugin from another package with the same ID takes them over. If you don't want that, clear them on the plugin's page before you remove it.
 
 ## Restart Paws
 
@@ -398,6 +442,284 @@ return {
 - An approval counts for one commit and for exactly this request. Paws asks again after a new commit or rebase, a change of the policy, the check's options or its installed code, and when the check shows something else.
 - If Paws can't show the request, the check blocks and says why.
 
+### React to events
+
+```ts
+on: {
+  "review.completed": async (paws, event, meta) => {
+    for (const finding of event.findings) await remember(finding);
+  },
+  "branch.checked": async (paws, event) => {
+    if (event.checks.every((check) => check.state !== "failed"))
+      return { again: false, reason: "Nothing failed" };
+  },
+},
+```
+
+| Event              | When                                                                | What it holds                                                                                       |
+| ------------------ | ------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `review.completed` | Paws accepted a review                                              | the work, the repository, the commit and up to 200 findings that didn't stop it, most serious first |
+| `branch.checked`   | a check on the newest commit of the default branch started or ended | the repository, the branch, the commit and its checks                                               |
+
+- Only repositories that choose the plugin send events to it.
+- Return nothing when you are done. Throw to try again later. Return `{ again: false, reason }` when trying again can't help. Admins see the reason on the plugin's page.
+- One try may take 60 seconds, and Paws tries up to 5 times. Pass `paws.signal` on, so your work stops in time.
+- An event can arrive more than once, and in another order. `meta.id` is the same each time, so use it, or a finding's `key`, to do things once.
+- When `truncated` is set on a review, some findings are missing. Don't treat a missing finding as solved.
+
+### Give agents tools
+
+```ts
+needs: ["issues", "tools.write"],
+// …
+agent: {
+  tools: {
+    find_note: { description: "Read one note.", input: schema, call: readNote },
+    file_note: { description: "File an issue for a note.", input: schema, changes: true, call: fileNote },
+  },
+},
+```
+
+- The agent sees a tool as `<plugin>__<tool>`.
+- Set `changes: true` on every tool that changes something, and add `tools.write` to `needs`. An admin has to allow these tools, and a repository has to name your plugin. Without it, a tool can only read: `paws.data` refuses `add`, `change` and `remove`, and `paws.issues.create` refuses too.
+- `input` is a JSON Schema. Paws checks the arguments before it calls you.
+- Return text, or `{ text, isError: true }` when it didn't work. A call may take 20 seconds. An answer longer than 16 KB is cut, and says so.
+- A call holds a `key`. The same call in the same work always has the same key, so pass it on to services that accept one. After a call of a changing tool throws or takes too long, Paws reports it as uncertain and never runs it again for this work.
+- An answer with `isError: true` is an answer too. The same call gets it again.
+- Paws removes secrets that you read with `paws.secret` from the answer.
+- If you declare them, Paws reads three settings of your plugin: `default_for_repositories`, `roles` for tools that only read, and `data_may_leave_item`.
+
+### Bring skills
+
+```ts
+agent: {
+  skills: {
+    "keep-notes": skillText,
+    "file-findings": { "SKILL.md": text, "examples/good.md": example },
+  },
+},
+```
+
+The coding agent finds a skill as `<plugin>-<name>`, next to the skills of the repository. Give the text of `SKILL.md`, or every file of the skill by its path. Reviewers don't get skills.
+
+- A plugin may bring 20 skills with 1 MiB together. Every file is text, and none can be executed directly.
+- If the repository has a skill with the same name on its default branch, the agent uses that one, and the work says so.
+- All plugins together may bring 100 skills and 1 MiB of `SKILL.md` text to a turn. Together with the files attached to the work, everything has to stay under 20 MiB. If it is more, the turn starts without any plugin skills, and the work says so. Keep skills short, because the agent reads each `SKILL.md` on every turn.
+- Paws collects skills new for each turn. After a plugin is turned off or removed, they are gone at the next turn.
+
+### Create issues
+
+An extension that lists `issues` in `needs` can ask Paws for a new issue in the tracker of the work it is about:
+
+```ts
+const answer = await paws.issues.create({
+  key: finding.key,
+  itemId: event.itemId,
+  title: "The settings page has no title",
+  body: "Found in a review.",
+});
+if (answer.kind === "created" || answer.kind === "exists") {
+  // answer.key and answer.url name the issue
+}
+```
+
+It works with Linear, GitHub Issues and Jira. The new issue is in the place of the original one: its team in Linear, its repository on GitHub, its project in Jira with the same issue type. From a subtask in Jira you get the project's first type that isn't a subtask. The issue links back to the original one, and to the work when Paws has a public address. Paws assigns it to nobody, and it starts no work.
+
+- `key` is your own name for the request, with up to 200 characters. It counts for one repository. The same key with the same title and text gives the same issue again, so you can repeat a request safely. After a refusal you can send another text under the same key.
+- `itemId` is work in the same workspace and repository as the call.
+- Paws cuts a title after 200 characters and a text after 20,000. It removes the secrets that your plugin read. On GitHub and in Jira, an `@name` stays readable and notifies nobody.
+- A plugin can ask for 20 issues in 24 hours in each workspace. A repeat of an earlier request doesn't count, and neither does one that the tracker refused.
+
+The answer has one of these kinds:
+
+| `kind`      | What it means                                                                         |
+| ----------- | ------------------------------------------------------------------------------------- |
+| `created`   | The issue is new.                                                                     |
+| `exists`    | An earlier request with this key made it.                                             |
+| `refused`   | Paws made no issue. `reason` says why in words, and `why` is one of the values below. |
+| `uncertain` | The tracker's answer got lost, and Paws can't find the issue. Paws doesn't try again. |
+
+| `why`         | What to do                                                                                                                                         |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `no_tracker`  | The work came from no issue, or its tracker isn't connected.                                                                                       |
+| `unsupported` | The tracker can't create issues through Paws.                                                                                                      |
+| `daily_limit` | Ask again the next day.                                                                                                                            |
+| `unavailable` | Ask again later with the same key. The original issue is gone, the tracker refused or takes no more requests, or Paws is still creating the issue. |
+| `conflict`    | The key was used with another title or text. Choose a new one.                                                                                     |
+
+Show an `uncertain` answer on your plugin's page, so a person can look in the tracker. If the issue isn't there, ask again with a new key.
+
+A request can take more than a minute when the tracker's answer gets lost. Paws finishes it even if your plugin's time is over. Ask again with the same key to get the result.
+
+### Keep data
+
+An extension can keep rows of its own in Paws. Describe them as a collection and list `data` in `needs`:
+
+```ts
+import { collection, extension } from "@pmdroid/paws-plugin";
+import { z } from "zod";
+
+const findings = collection({
+  name: "findings",
+  version: 1,
+  value: z.strictObject({
+    title: z.string().max(200).meta({ title: "Title" }),
+    status: z
+      .union([
+        z.literal("open").meta({ title: "Open" }),
+        z.literal("dismissed").meta({ title: "Dismissed" }),
+      ])
+      .meta({ title: "Status" }),
+    seen: z.number().meta({ title: "Last seen", shows: "time" }).optional(),
+    reason: z.string().max(1000).meta({ title: "Reason" }).optional(),
+  }),
+  keepDays: 90,
+});
+
+export default () =>
+  extension({
+    definition: {
+      kind: "extension",
+      name: "findings",
+      apiVersion: 1,
+      implementationVersion: "1.0.0",
+      needs: ["data"],
+    },
+    data: [findings],
+  });
+```
+
+Where Paws calls your code, `paws.data` reads and writes these rows:
+
+```ts
+const saved = await paws.data.add(findings, "settings-title", { title, status: "open" }, itemId);
+const open = await paws.data.list(findings, { status: "open" });
+const row = await paws.data.get(findings, "settings-title");
+if (!row) return;
+await paws.data.change(findings, row.key, row.revision, { status: "dismissed" });
+await paws.data.remove(findings, row.key, row.revision);
+```
+
+- A row belongs to one workspace and one repository. Your plugin sees only the rows of the repository that the call is about, and no other plugin sees them.
+- `key` is your own name for the row, with up to 200 characters.
+- `itemId` links the row to a piece of work in the same workspace and repository. The link decides who sees the row on [your page](#show-a-page).
+- `list` compares for equality and gives at most 100 rows. Pass `next` as `after` to read on.
+- A row can hold 64 KiB, and a plugin 10,000 rows in each workspace.
+- `keepDays` deletes a row that many days after its last change. Without it, rows stay.
+
+A write answers with one of these kinds:
+
+| `kind`                 | What it means                                                                                                         |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `saved`                | The row is stored.                                                                                                    |
+| `exists`               | You added the same content under this key before. Nothing changed, except that a missing link was added.              |
+| `changed`              | Somebody else saved the row first. `row` is the newer one, and nothing was written.                                   |
+| `conflict`             | The key already has other content.                                                                                    |
+| `full`                 | The plugin has 10,000 rows in this workspace. Remove some first.                                                      |
+| `too_large`, `invalid` | The value is over 64 KiB or doesn't fit the collection. `invalid` also means that the work to link is somewhere else. |
+| `missing`              | The row to change is gone.                                                                                            |
+
+`remove` answers `removed` or `changed`.
+
+### Change the shape of your data
+
+Raise the collection's `version` when its rows get another shape, and say how an old row becomes a new one:
+
+```ts
+const findings = collection({
+  name: "findings",
+  version: 2,
+  value: nextShape,
+  convert: (value, fromVersion) => ({
+    ...(value as { title: string; status: "open" | "dismissed" }),
+    severity: "low",
+  }),
+});
+```
+
+Paws converts all rows before the new version of your plugin starts. Without `convert`, rows that already fit stay as they are. If `convert` throws, returns `null` or returns a row that doesn't fit, the new version doesn't start, the plugin's page says so and every row stays as it was.
+
+### Show a page
+
+An extension with data can show one of its collections as a page. It gets an entry in the menu and in **Jump to…**, at `/pages/<plugin>`. You describe the page, and Paws draws it. A plugin can't send HTML or code to the browser.
+
+```ts
+import { button, extension, page } from "@pmdroid/paws-plugin";
+
+const needs = ["data"] as const;
+
+export default () =>
+  extension({
+    definition: { /* … */ needs },
+    data: [findings],
+    page: page(needs, {
+      title: "Findings",
+      icon: "search",
+      shows: findings,
+      columns: ["title", "status", "seen"],
+      filters: ["status"],
+      sort: { by: "seen", order: "down" },
+      buttons: {
+        dismiss: button(needs, findings, {
+          label: "Dismiss",
+          form: z.strictObject({
+            reason: z.string().min(1).max(1000).meta({ title: "Reason" }),
+          }),
+          when: { status: "open" },
+          run: (paws, { form, change }) => change({ status: "dismissed", reason: form.reason }),
+        }),
+      },
+    }),
+  });
+```
+
+- `icon` is one of `bell`, `book`, `chart`, `check`, `clock`, `flag`, `inbox`, `list`, `note`, `search`, `shield` and `tag`.
+- A page has up to 8 columns, 5 filters and 5 buttons. A filter needs a choice or a yes or no.
+- Without `sort`, the row that changed last comes first. A person can sort by any column except linked work.
+- `adminOnly: true` on the page or on a button leaves it to admins.
+
+The schema of a value decides how it looks:
+
+| Value                             | On the page                                                           | In a form                                                                |
+| --------------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| `z.string()`                      | Text, as a block when it is long                                      | Text field, with several lines when it may hold more than 300 characters |
+| Choice of `z.literal()`           | The label from `title`                                                | Select                                                                   |
+| `z.boolean()`                     | Yes or No                                                             | Switch                                                                   |
+| `z.number()`                      | A number in the person's format                                       | Number field                                                             |
+| `z.number()` with `shows: "time"` | Date and time in the person's time zone. The value is in milliseconds | Date field                                                               |
+| `z.string()` with `shows: "link"` | A link with its host                                                  | Text field                                                               |
+| `z.string()` with `shows: "work"` | The key and title of the work with this ID                            | Not possible                                                             |
+
+A link opens only when it starts with `https://` and goes to one of the plugin's `hosts` or to the connected tracker. Any other address is shown as text.
+
+A row opens with all its values, the linked work and its history. The address holds the filters, the order and the open row, so you can send it to someone. They see the same if they may see the work.
+
+### Who sees a row
+
+- A person sees a row when they may see all the work that it is linked to. One hidden piece of work hides the row, for admins too.
+- Only admins see a row that is linked to no work.
+- For a row that someone may not see, Paws says the same as for a row that doesn't exist.
+
+### Answer a button
+
+`run` gets the row that the person saw, what they typed and `change`, which writes only this row. Return what `change` gives you, or one of these:
+
+| Return                        | What the person reads           |
+| ----------------------------- | ------------------------------- |
+| `{ kind: "done", message }`   | Your message, or "Done."        |
+| `{ kind: "refused", reason }` | Your reason. A form stays open. |
+
+- `question` asks before the button runs.
+- `when` shows the button only on rows with these values.
+- A field of the form starts with the row's value when both have the same name.
+- Before it calls `run`, Paws checks again that the person may see the row and use the button, that the row didn't change and that the form fits.
+- If someone else changed the row first, nothing is saved. The person gets the newer row, keeps what they typed and can save again.
+- `run` has 20 seconds. After that, `change` writes nothing more, and the person reads that nobody knows what the button did. Pass `paws.signal` to your own requests.
+- A press has an `id`. Paws calls `run` once for each. Use the ID in your own requests if the other side can recognize a repeat.
+- If `run` throws, the person reads that the plugin couldn't finish. Your error isn't shown. To say more, return `refused`. Paws shortens it to 400 characters and removes the secrets that your plugin read.
+
+The row's history shows who pressed what, and for 180 days. The audit history of the workspace has each press too.
+
 ### Add buttons, presets and links
 
 `pluginSettings()` also takes these parts of the page. Name each site that they open in the definition's `hosts`:
@@ -431,6 +753,18 @@ export const definition = definePlugin({
 - For a cost export, Paws answers the buttons `check` and `run` itself, and shows the latest runs. The plugin declares the setting `enabled`, which turns the daily export on. With the setting `days`, `run` exports that many days, up to yesterday.
 - `copy` shows an address of this Paws with a **Copy** button to admins. Its `id` is `webhook-url` or `callback-url`.
 - `hosts` has exact names, without `*`. A link needs `https`, and so does the page that a `connect` button opens.
+
+### Let your tracker create issues
+
+An issue provider can offer `create(request, options)`, so extensions can create issues in your tracker. Without it, they get the answer `unsupported`.
+
+- Put the new issue next to the one with the ID `request.sourceId`, and link to that one and to `request.workUrl` if it isn't `null`. Assign it to nobody, and leave out whatever makes Paws start work.
+- Store `request.id` on the issue. It is the same in every try.
+- Answer `{ kind: "created", key, url }`, or `{ kind: "refused", reason }` when you are sure that no issue was made. Throw an error when you can't tell.
+- `request.checkSince` means that an earlier try may have made the issue, at that time or later. Look for `request.id` first, and count only issues that Paws' own account made. Answer `{ kind: "missing" }` when you find none. Send the issue again only if your tracker can't make the same ID twice.
+- `createProblem()` may return a sentence for the tracker's page that says what an admin has to change. Read only what is saved, because the page waits for it.
+
+The contract check creates an issue and looks for it again.
 
 ### Read secrets or start work from a code host's events
 
@@ -507,11 +841,25 @@ secrets:
 
 The default target is `checks`. Each value the agent may read requires an explicit `agent` target. A [live preview](closeout-policy.md#review-a-live-preview) can restrict its list further with `preview.secrets`. On the plugin page, choose a repository to see names by target. A missing or unauthorized value stops the run. The service account token stays on the Paws host.
 
+## Decide what happens with findings
+
+A review can notice a problem that doesn't stop the work, because it was there before or isn't serious enough. Install **Findings** to keep these. It adds the page **Findings** to the menu, with the severity, the place in the code and the work of each one.
+
+Name `findings` in `plugins` in `.agents/paws.yaml`, or turn on **Use by default** under **Workspace › Plugins** for repositories without a list. On the page you can then:
+
+- **File issue** makes one in the tracker that the work came from. Pressing twice doesn't make a second one.
+- **Dismiss** asks for a reason. The finding stays dismissed when a later review sees it again. **Open again** undoes it.
+- **File again** shows up when the tracker's answer got lost and Paws can't find the issue. Look in the tracker first.
+
+You see the findings of all work that you may see. If a review sees a finding again, its row changes and also links to that work. Paws deletes a finding when it didn't change for 180 days.
+
+Under **File issues automatically**, an admin can choose severities for which Paws files an issue without asking. If an admin also turns on [Allow changes](#allow-a-plugin-to-change-things), the coding agent can file what it notices outside its task.
+
 ## Suggest Closeout rules
 
 Install **Rule suggestions** under **Workspace › Plugins**, turn on **Enable suggestions** and save. An admin with repository access can choose a repository or local folder on that page. **Collect** uses the [background helper](configuration.md#background-helpers) to look for repeatable checks in repository guidance, merged pull request discussions from the past 90 days and saved review examples. A local folder uses the main branch of the copy Paws keeps. Collection needs no runner. Choose **Refresh** to see the result, then expand **Sources** to inspect the evidence.
 
-To remember examples from accepted reviews, include `agent-tool:rule-suggestions` in `tools` in `.agents/paws.yaml`. **Remember findings by default** also covers repositories that omit `tools`. Paws keeps short excerpts and references from non-blocking findings, up to 100 findings and 32 work items per finding in each repository, with a total limit of 1 MiB. A warning means some examples may be missing. Recording an example spends no helper budget and starts no work.
+To remember examples from accepted reviews, include `rule-suggestions` in `plugins` in `.agents/paws.yaml`. **Remember findings by default** also covers repositories that omit `plugins`. Paws keeps short excerpts and references from non-blocking findings, up to 100 findings and 32 work items per finding in each repository, with a total limit of 1 MiB. A warning means some examples may be missing. Recording an example spends no helper budget and starts no work.
 
 Select the rules you want and choose **Keep selected rules**. Paws creates one coding task to write the checks, prove them at the collected commit and put the changes through Closeout. If the collection used the discussion of a pull request from work that came through `/mcp`, a person approves this task's exact commit before the merge ([Approve the merge](mcp.md#approve-the-merge)). After work from a connected app, a person merges it. Paws leaves out such a pull request when you can't see its work. You can read the last successful collection after a failed attempt. A new successful collection replaces it.
 
@@ -526,7 +874,7 @@ Select **Test and refresh tools**. Paws accepts tools marked read-only. For tool
 The following entry in `.agents/paws.yaml` selects only the server with ID `sentry`. An empty list turns external tools off. Without a list, only servers marked `default_for_repositories` are selected.
 
 ```yaml
-tools: [agent-tool:mcp/sentry]
+plugins: [mcp/sentry]
 ```
 
 The host sends up to six MCP definitions within 12 KiB per turn. Select a repository on the plugin page to check the names and skipped entries. Tool results are untrusted. Unless you choose `data_may_leave_item`, Paws instructs the agent to keep results out of public comments and pull requests. This instruction cannot guarantee confidentiality.

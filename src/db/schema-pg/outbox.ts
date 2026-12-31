@@ -52,7 +52,7 @@ export const outbox = pgTable(
       .where(sql`delivery_kind IN ('terminal', 'stop') AND status IN ('pending', 'sent')`),
     check(
       "outbox_check_1",
-      sql`target IN ('linear', 'slack', 'github', 'webhook', 'issue_source', 'alert')`,
+      sql`target IN ('linear', 'slack', 'github', 'webhook', 'issue_source', 'alert', 'extension')`,
     ),
     check("outbox_check_3", sql`status IN ('pending', 'sent', 'dead', 'dropped')`),
     check(

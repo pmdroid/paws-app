@@ -4,8 +4,9 @@ import { isAbsolute, join, relative, resolve } from "node:path";
 import { brotliCompressSync, constants } from "node:zlib";
 import type { BunPlugin } from "bun";
 import { z } from "zod";
-import { PLUGIN_API_VERSION, type PluginDefinition } from "../plugins";
+import { PLUGIN_API_VERSION, type Extension, type PluginDefinition } from "../plugins";
 import { readPluginArchive, writePluginArchive } from "./archive";
+import { partsOfExtension } from "./extension-parts";
 import { bundledLicenses, PLUGIN_LICENSES } from "./licenses";
 import { startPlugin } from "./load";
 import {
@@ -121,7 +122,8 @@ export async function buildPluginPackage(folder: string, output = join(folder, "
   try {
     const built = join(scratch, "plugin.js");
     await writeFile(built, code);
-    const { definition }: { definition: PluginDefinition } = await startPlugin(built);
+    const plugin = await startPlugin(built);
+    const definition: PluginDefinition = plugin.definition;
     refuseReserved(definition.kind, definition.name, source.name);
     if (definition.implementationVersion !== source.version)
       throw new PluginPackageError(
@@ -141,6 +143,7 @@ export async function buildPluginPackage(folder: string, output = join(folder, "
           ...(definition.kind === "extension" && definition.configSchema !== undefined
             ? { check: { configSchema: definition.configSchema } }
             : {}),
+          ...(definition.kind === "extension" ? partsOfExtension(plugin as Extension) : {}),
           ...(definition.tools ? { tools: definition.tools } : {}),
           ...(definition.settings ? { settings: definition.settings } : {}),
           ...(definition.hosts?.length ? { hosts: definition.hosts } : {}),

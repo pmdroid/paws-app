@@ -27,6 +27,7 @@ import { RepositoryValues, type RepositoryPart, type SavedValues } from "./plugi
 import { openPluginsWithNote, pluginSettingsRequest } from "./plugin-requests";
 import { PluginSecrets, typedSecrets, type SecretSlot } from "./plugin-secrets";
 import {
+  eventLabel,
   healthDetail,
   PluginHealthState,
   pluginState,
@@ -37,6 +38,7 @@ import {
   type WorkspaceSwitches,
 } from "./plugin-state";
 import { RestartPaws } from "./restart-paws";
+import { ago } from "./format";
 import { routeHref, pluginHref } from "./route";
 import { renderMarkup } from "./theme";
 import { SettingsRow, SettingsSection, SettingsFold, StatusGlyph } from "./ui/design";
@@ -53,6 +55,8 @@ export type Entry = PluginSummary &
     /* Why: The plugin stores its settings itself, so only its running code can show them. */
     ownSettings?: boolean;
     problem?: string;
+    /* Why: The newest event that an extension could not take. */
+    lastFailure?: { event: string; at: number; reason: string; again: boolean };
     secrets?: { id: string; label: string; help?: string }[];
     revision: number;
     workspace: Values;
@@ -259,6 +263,20 @@ function PluginConnections({
   );
 }
 
+function LastFailure({ failure }: { failure: Entry["lastFailure"] }) {
+  if (!failure) return null;
+  const { event, at, reason, again } = failure;
+  const when = ago(new Date(at).toISOString(), new Date().toISOString());
+  return (
+    <SettingsRow
+      label="Last failure"
+      hint={`${eventLabel(event)}, ${when}. ${again ? "Paws tries it again." : "Paws doesn’t try it again."}`}
+    >
+      <p>{reason}</p>
+    </SettingsRow>
+  );
+}
+
 function PluginStatus({
   engine,
   plugin,
@@ -278,6 +296,7 @@ function PluginStatus({
 }) {
   const { id } = plugin;
   const { glyph, label, reason, works } = pluginState(plugin, data.switches);
+  const changes = data.switches?.entries.find((entry) => entry.id === id)?.changes;
   return (
     <>
       <SettingsRow label={details ? "Workspace access" : "State"} hint={reason}>
@@ -286,6 +305,20 @@ function PluginStatus({
           <WorkspaceSwitch id={id} engine={engine} switches={data.switches} onChange={reload} />
         </div>
       </SettingsRow>
+      {details && changes && (
+        <SettingsRow
+          label="Allow changes"
+          hint={`Lets the coding agent use ${changes.tools.join(", ")} in repositories that name this plugin in paws.yaml.`}
+        >
+          <WorkspaceSwitch
+            changes
+            id={id}
+            engine={engine}
+            switches={data.switches}
+            onChange={reload}
+          />
+        </SettingsRow>
+      )}
       {(!details || plugin.canCheck || checked || health?.[id] || health === null) && (
         <SettingsRow
           label="Health"
@@ -302,6 +335,7 @@ function PluginStatus({
           )}
         </SettingsRow>
       )}
+      <LastFailure failure={plugin.lastFailure} />
       {details && plugin.defaultProvider && <SettingsSection>Models</SettingsSection>}
       {plugin.defaultProvider && (
         <AgentDefaultProvider

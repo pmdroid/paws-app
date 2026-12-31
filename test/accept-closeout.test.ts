@@ -4,7 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { count, eq, sql } from "drizzle-orm";
 import {
+  enqueueOutboxOnceSteps,
   getWorkItem,
+  listOutbox,
   getJob,
   recordConfirmedRemoteMerge,
   jobVersionCurrent,
@@ -16,6 +18,7 @@ import {
   postgresDb,
   setCurrentRun,
   type Db,
+  type Q,
 } from "../src/db";
 import { acceptCloseout } from "../src/loop";
 import { seed } from "./pglite-fixtures";
@@ -109,6 +112,31 @@ test("re-verification from the merge queue keeps its place and keys the job to t
   expect((await getWorkItem(db, "item"))?.checkpoint?.wipCommit).toBe(head);
   expect(await queueEntries(db)).toBe(1);
   expect((await listJobs(db)).map((job) => job.jobKey)).toEqual([`merge:item:${head}:reverify:7`]);
+});
+
+test("the events of a review are saved with the acceptance or not at all, once", async () => {
+  const save = (q: Q) =>
+    enqueueOutboxOnceSteps(q, {
+      ...{ target: "extension" as const, op: "review.completed", idempotencyKey: "e1" },
+    });
+  for (const delivery of ["merge", "local_branch"]) {
+    const db = await openStore();
+    const expected = await verifying(db);
+    await setItem(db, { delivery });
+    const broken = accept(db, expected, {
+      *reviewEvents(q: Q) {
+        yield* save(q);
+        throw new Error("The database stopped");
+      },
+    });
+    await expect(broken).rejects.toThrow("stopped");
+    expect(await listOutbox(db)).toEqual([]);
+    expect((await getWorkItem(db, "item"))?.state).toBe("verifying");
+    await accept(db, expected, { reviewEvents: save });
+    expect((await getWorkItem(db, "item"))?.state).not.toBe("verifying");
+    expect((await listOutbox(db)).map(({ op }) => op)).toEqual(["review.completed"]);
+    await accept(db, { ...expected, version: 99 }, { reviewEvents: () => expect.unreachable() });
+  }
 });
 
 test("replaying the same accepted candidate leaves one merge job", async () => {

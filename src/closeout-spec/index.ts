@@ -139,6 +139,7 @@ export {
   useGitReader,
   trustedChangedPaths,
   hasRulecheckRules,
+  repositorySkillNames,
   changedRepositoryConfigError,
   trustedOriginMain,
   trustedRootFilesAt,

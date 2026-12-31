@@ -6158,6 +6158,7 @@ div:has(> #content .costs-page) {
 @import "./personal-settings.css";
 @import "./work-pages.css";
 @import "./operations.css";
+@import "./plugin-page.css";
 @import "./repositories.css";
 @import "./workspace-settings.css";
 @import "./setup-checks.css";

@@ -1737,6 +1737,13 @@
       "when": 1798668777047,
       "tag": "0247_approvals_and_evidence_uploads",
       "breakpoints": true
+    },
+    {
+      "idx": 248,
+      "version": "7",
+      "when": 1798676575873,
+      "tag": "0248_plugin_building_blocks",
+      "breakpoints": true
     }
   ]
 }

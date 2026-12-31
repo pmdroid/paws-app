@@ -25,6 +25,7 @@ import {
   type JiraClient,
   type JiraFetch,
 } from "./client";
+import { jiraNewIssues } from "./new-issue";
 import { jiraSignedInAccount, jiraSignInUrl } from "./identify";
 
 const NAME = "jira";
@@ -584,6 +585,8 @@ export function createJiraIssueSource(options: JiraIssueSourceOptions = {}): Iss
       }
 
       return {
+        ...jiraNewIssues({ client, context, browse }),
+
         async webhook(request) {
           const refused = await verify(context, request.headers, request.body);
           if (refused) return refused;
