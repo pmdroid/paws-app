@@ -21,6 +21,10 @@ import { jsonField, jsonText } from "./json-text";
 import { RUNNER_SLOTS, runnerSlotOccupancySql } from "./runner-capacity";
 import { runnerLeaseCutoff } from "./runner-lease";
 
+const runnerReserved = (itemId: SQL, now: number) =>
+  sql`EXISTS(SELECT 1 FROM runner_reservation v JOIN run held ON held.id=v.run_id
+    WHERE held.item_id=${itemId} AND v.expires_at>${now})`;
+
 export type SchedulerItem = {
   id: string;
   delegationId: string;
@@ -239,7 +243,7 @@ export function* schedulerItemsSteps(q: Q, now: number) {
         placing: num(sql`EXISTS(SELECT 1 FROM job start WHERE ${startItem}=i.id
           AND start.status='running' AND (start.locked_until IS NULL OR start.locked_until>${now})
           AND start.queue IN (${sql.raw(`'${JOB_KIND.start}','${JOB_KIND.resume}','${JOB_KIND.reverify}'`)}))
-          AND NOT EXISTS(SELECT 1 FROM runner_reservation v WHERE v.run_id=i.current_run_id AND v.expires_at>${now})`),
+          AND NOT ${runnerReserved(sql`i.id`, now)}`),
         setupHeld: num(sql`EXISTS(SELECT 1 FROM runner_setup_hold h WHERE h.item_id=i.id)`),
         sessionId: i.sessionId,
         priority: c.priority,
@@ -347,9 +351,9 @@ export function* schedulerRunnerSlotsSteps(q: Q, now: number) {
             eq(job.status, "pending"),
             and(eq(job.status, "running"), or(isNull(job.lockedUntil), gt(job.lockedUntil, now))),
           ),
-          sql`(${item.state}='queued' OR NOT EXISTS(SELECT 1 FROM runner_work w LEFT JOIN work_execution own ON own.execution_id=w.execution_id
-            WHERE (w.run_id=${item.currentRunId} OR own.item_id=${item.id}) AND w.ended_at IS NULL AND w.lease_until>${runnerLeaseCutoff(now)}))`,
-          sql`NOT EXISTS(SELECT 1 FROM runner_reservation v WHERE v.run_id=${item.currentRunId} AND v.expires_at>${now})`,
+          sql`(${item.state}='queued' OR NOT EXISTS(SELECT 1 FROM runner_work w JOIN run mine ON mine.id=w.run_id
+            WHERE mine.item_id=${item.id} AND w.ended_at IS NULL AND w.lease_until>${runnerLeaseCutoff(now)}))`,
+          sql`NOT ${runnerReserved(sql`${item.id}`, now)}`,
         ),
       ),
   );

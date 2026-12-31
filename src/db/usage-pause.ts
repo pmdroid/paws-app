@@ -9,13 +9,14 @@ import {
   type WorkItemRecord,
 } from "./items";
 import { clearWaitSteps, recordWaitSteps } from "./wait-record";
+import { itemWorkRunSteps } from "./turn-executions";
 import { usagePause as usagePauseTable } from "./schema-pg";
 
 export type UsagePause = typeof usagePauseTable.$inferSelect;
 
 export function* clearUsageWaitSteps(q: Q, item: WorkItemRecord, now: number) {
   const [row] = yield* clearWaitSteps(q, item.id, "usage_pause", now);
-  if (row && row.detail.runId === item.currentRunId)
+  if (row && row.detail.runId === (yield* itemWorkRunSteps(q, item)))
     yield* excludeCloseoutWaitSteps(q, item, row.since, Math.min(now, row.deadlineAt ?? now));
 }
 
@@ -36,7 +37,8 @@ export function* startUsagePauseSteps(
   const {
     outcome: { item },
   } = yield* accrueAwakeSteps(q, pause.itemId, mono, pause.pausedAt);
-  if (item.currentRunId !== null && item.currentRunId !== pause.runId) return;
+  const works = yield* itemWorkRunSteps(q, item);
+  if (works !== null && works !== pause.runId) return;
   yield* q.exec(
     q.orm
       .insert(usagePauseTable)
@@ -61,7 +63,7 @@ export function* startUsagePauseSteps(
       }),
   );
   if (
-    item.currentRunId !== pause.runId ||
+    works !== pause.runId ||
     item.cancelRequested ||
     !["running", "recovering", "verifying", "merge_queue"].includes(item.state)
   )
@@ -127,7 +129,7 @@ export function* endUsagePauseSteps(
   const {
     outcome: { item },
   } = yield* accrueAwakeSteps(q, pause.itemId, mono, now);
-  if (item.currentRunId === runId) yield* clearUsageWaitSteps(q, item, now);
+  if ((yield* itemWorkRunSteps(q, item)) === runId) yield* clearUsageWaitSteps(q, item, now);
   yield* q.exec(q.orm.delete(q.t.usagePause).where(eq(q.t.usagePause.runId, runId)));
 }
 
@@ -136,7 +138,7 @@ export function* resumeUsagePauseNowSteps(q: Q, runId: string, now: number): Ste
   const pause = yield* usagePauseSteps(q, runId);
   if (!pause) return false;
   const item = yield* getWorkItemSteps(q, pause.itemId, true);
-  if (item?.currentRunId !== runId) return false;
+  if (!item || (yield* itemWorkRunSteps(q, item)) !== runId) return false;
   yield* clearUsageWaitSteps(q, item, now);
   yield* q.exec(q.orm.update(pauses).set({ resumeAt: now }).where(eq(pauses.runId, runId)));
   yield* q.exec(
