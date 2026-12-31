@@ -55,7 +55,7 @@ describe("queue settings API", () => {
 
   test("a save from a stale revision is refused and the newer settings are kept", async () => {
     const { options } = fixture();
-    useMemorySettings(options.home, '[findings]\ngrouping_time = "07:00"\n');
+    useMemorySettings(options.home, '[brief]\ntemplate = "Keep it short."\n');
     const loaded = (await (await handleQueueSettingsRequest(request(), options))!.json()) as {
       revision: string;
     };
@@ -65,7 +65,7 @@ describe("queue settings API", () => {
     );
     expect(first?.status).toBe(200);
     const saved = readConfigText(options.home);
-    expect(saved).toContain('grouping_time = "07:00"');
+    expect(saved).toContain('template = "Keep it short."');
     const { revision } = (await first!.json()) as { revision: string };
     expect(revision).not.toBe(loaded.revision);
     const stale = await handleQueueSettingsRequest(
@@ -247,7 +247,7 @@ describe("queue settings API", () => {
 
   test("a save with agents, presets, unknown or oversized input is refused and changes nothing", async () => {
     const { options } = fixture();
-    useMemorySettings(options.home, '[findings]\ngrouping_time = "07:00"\n');
+    useMemorySettings(options.home, '[brief]\ntemplate = "Keep it short."\n');
     const before = readConfigText(options.home);
     for (const body of [
       { ...settings, defaults: { implementer: { agent: "claude", model: null } } },

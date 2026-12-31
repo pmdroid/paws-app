@@ -40,7 +40,6 @@ export const PAGE_ROUTES: RouteEntry[] = [
   spa("/approvals/:id", "approvals", "canonical", "PAS-4914"),
   spa("/runners", "runners", "preserved", "src/runner-control"),
   spa("/runners/:id", "runners", "preserved", "src/runner-control"),
-  spa("/findings", "findings", "preserved", "src/dashboard"),
   spa("/pages/:plugin", "page", "canonical", "PAS-4906"),
   spa("/settings", "settings", "preserved", "src/settings"),
   ...USER_SETTINGS_PAGE_IDS.map((id) => settingsPage("settings", id, "preserved", "src/settings")),
