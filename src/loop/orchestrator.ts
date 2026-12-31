@@ -154,7 +154,6 @@ import {
   handOverCloseoutSteps,
   setCurrentRunSteps,
   claimRunSteps,
-  runOwnerSteps,
   workItemStatesSteps,
 } from "../db";
 import { dashboardIssuePath, dashboardUrl } from "../dashboard-links";
@@ -7027,11 +7026,6 @@ export class Orchestrator {
       runId === item.currentRunId &&
       (await this.store.run((q) => refreshVerificationJobVersionSteps(q, job, runId, this.now())))
     );
-  }
-
-  private *ownedHereSteps(q: Q, runId: string): Steps<boolean> {
-    const instanceId = this.options.instanceId;
-    return instanceId !== undefined && (yield* runOwnerSteps(q, runId)) === instanceId;
   }
 
   private async heldByPublication(item: WorkItemRecord): Promise<boolean> {

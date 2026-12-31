@@ -154,21 +154,6 @@ export function* markRunSteps(q: Q, id: string, status: RunStatus, now: number):
     yield* closeRunnerTurnWaitsForRunSteps(q, id, `Run ${status}`, now);
 }
 
-/* Invariant: Closeout goes on in the run it waited in. */
-export function* reopenRunSteps(
-  q: Q,
-  id: string,
-  ownerInstance: string | null,
-  now: number,
-): Steps<void> {
-  yield* q.exec(
-    q.orm
-      .update(q.t.run)
-      .set({ status: "active", ownerInstance, updatedAt: now })
-      .where(eq(q.t.run.id, id)),
-  );
-}
-
 export async function markRun(
   store: Db,
   id: string,
