@@ -17,7 +17,6 @@ import { lookOnIssueVmSteps } from "../src/issue-vm";
 import { setJournalSink } from "../src/journal";
 import { asks, contract, one, trigger, works, type Step } from "../src/plugins";
 import { workspaceId } from "../src/workspace";
-import { personRefusalSteps } from "../src/workflows/access";
 import { Definition } from "../src/workflows/definition";
 import { lookStepKind } from "../src/workflows/look-step";
 import {
@@ -171,14 +170,12 @@ async function world(
     await wake();
   };
   const press = async (
-    how: Parameters<typeof personSteps>[4],
+    how: Parameters<typeof personSteps>[3],
     by: string = mia,
   ): Promise<string> => {
     const { revision: seen } = await run();
     const who = { workspaceId: of, runId: id, by, seen };
-    const came = await db.transaction((q) =>
-      personSteps(q, context(), who, (tx, held) => personRefusalSteps(tx, held, by), how),
-    );
+    const came = await db.transaction((q) => personSteps(q, context(), who, how));
     return came.kind === "saved" ? "saved" : came.reason;
   };
   const executions = () =>

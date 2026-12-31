@@ -17,6 +17,7 @@ import {
 } from "../db";
 import { errorSummary, storable, storableJson } from "../core";
 import { Thing, type Event, type Step } from "../plugins";
+import { personRefusalSteps } from "./access";
 import { askStepSteps } from "./ask";
 import {
   askMergedSteps,
@@ -257,17 +258,13 @@ export type Pressing = Readonly<{ workspaceId: string; runId: string; by: string
 export type Pressed = Readonly<{ kind: "saved" } | { kind: "refused"; reason: string }>;
 const refused = (reason: string): Pressed => ({ kind: "refused", reason });
 
-/* Security: Every change by a person goes through here. `refusal` says whether this person may still change this run. */
-export function* personSteps(
-  q: Q,
-  context: With,
-  who: Pressing,
-  refusal: (q: Q, run: Run) => Steps<string | null>,
-  how: (q: Q, run: Run) => Steps<Run | string>,
-): Steps<Pressed> {
+/* Invariant: What the press does. A string is why Paws can't do it. */
+export type How = (q: Q, run: Run) => Steps<Run | string>;
+/* Security: Every change by a person goes through here, and asks first whether this person may still change this run. */
+export function* personSteps(q: Q, context: With, who: Pressing, how: How): Steps<Pressed> {
   const run = yield* lockWorkflowRunSteps<Definition>(q, who.runId);
   if (run?.workspaceId !== who.workspaceId) return refused("This run doesn't exist.");
-  const no = yield* refusal(q, run);
+  const no = yield* personRefusalSteps(q, run, who.by);
   if (no) return refused(no);
   if (run.endedAt !== null) return refused("This run is closed.");
   if (run.revision !== who.seen) return refused("The run went on. Look at it again.");
@@ -279,7 +276,6 @@ export function* personSteps(
   return { kind: "saved" };
 }
 
-type How = (q: Q, run: Run) => Steps<Run | string>;
 const plainly = (how: (run: Run) => Run | string): How =>
   function* (_q, run) {
     yield* [];

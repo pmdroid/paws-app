@@ -23,7 +23,6 @@ import type { InstalledExtension } from "../src/plugin-packages";
 import type { Extension } from "../src/plugins/api";
 import { bindingName } from "../src/settings";
 import { createWorkflows, type WorkflowOptions } from "../src/workflows";
-import { personRefusalSteps } from "../src/workflows/access";
 import type { Definition } from "../src/workflows/definition";
 import { decide, personSteps, type Run } from "../src/workflows/runner";
 import { mockHelperModel } from "./mock-helper-model";
@@ -156,7 +155,6 @@ export async function deskWorld(extension: Extension, ...files: string[]) {
     const came = await db.transaction((q) =>
       personSteps(
         ...([q, context, { workspaceId: "w", runId, by, seen: run.revision }] as const),
-        (tx, held) => personRefusalSteps(tx, held, by),
         decide(context, "decide", by, given),
       ),
     );
