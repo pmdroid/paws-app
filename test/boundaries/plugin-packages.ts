@@ -1,4 +1,5 @@
 export default [
+  "core",
   "http-contract",
   "assets",
   "db",

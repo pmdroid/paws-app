@@ -238,6 +238,8 @@ export {
 export { errorSummary, isTransientDatabaseError, withPostgresReason } from "./error-summary";
 export { startPhaseClock } from "./start-phases";
 export {
+  BUILT_IN_HIGH_RISK_GLOBS,
+  classifyRisk,
   HIGH_RISK_GLOBS_MAX,
   HIGH_RISK_PATHS_FILE,
   HIGH_RISK_PATHS_FILE_MAX_BYTES,
@@ -251,7 +253,12 @@ export {
   type RiskTier,
 } from "./risk";
 export { routeFits } from "./route";
-export { findingPlace, reviewFindingKey, type ReviewFindingStatus } from "./review-finding";
+export {
+  findingPlace,
+  reviewFindingKey,
+  VERIFY_STAGE_PREFIX,
+  type ReviewFindingStatus,
+} from "./review-finding";
 
 export {
   BRIEF_PLACEHOLDERS,

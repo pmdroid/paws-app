@@ -55,6 +55,7 @@ import {
   verifyPluginPackage,
   type PluginManifest,
 } from "./manifest";
+import { importFindings } from "./import-findings";
 import { convertRows } from "./rows";
 import { within } from "./within";
 
@@ -488,8 +489,11 @@ export async function startInstalledPlugins(options: {
       }
       const plugin = guard?.watch(loaded.plugin, build) ?? loaded.plugin;
       const next: StartedPlugin = { ...loaded, plugin };
-      if (plugin.definition.kind === "extension")
-        await convertRows(store, row, (plugin as Extension).data ?? [], timeoutMs);
+      if (plugin.definition.kind === "extension") {
+        const data = (plugin as Extension).data ?? [];
+        await convertRows(store, row, data, timeoutMs);
+        await importFindings(store, row, data);
+      }
       const before = running.get(name);
       before?.take();
       try {
