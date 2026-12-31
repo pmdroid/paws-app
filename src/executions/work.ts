@@ -1,0 +1,95 @@
+import type { Clock } from "../core";
+import { errorSummary } from "../core";
+import {
+  beginExecutionSteps,
+  emitJobReady,
+  enqueueJobOnceSteps,
+  EXECUTION_ENDED_QUEUE,
+  EXECUTION_QUEUE,
+  executionSteps,
+  repairExecutionsSteps,
+  saveExecutionSteps,
+  type Db,
+  type Execution,
+  type ExecutionOutcome,
+  type Job,
+  type JobLoop,
+} from "../db";
+import { journalCaught } from "../journal";
+
+/* Why: Nothing happened and another try is no use, such as a request that was refused. */
+export class Refused extends Error {}
+
+/* Invariant: The code that does one kind of execution. */
+export type ExecutionKind = {
+  run(execution: Execution, signal: AbortSignal): Promise<ExecutionOutcome>;
+  /* Invariant: Wakes the one who asked. It can come twice, so it reads the state and never counts. */
+  ended?(execution: Execution): Promise<void>;
+};
+
+export type ExecutionKinds = Readonly<Record<string, ExecutionKind>>;
+
+const REPAIR_JOB = "execution.repair";
+const REPAIR_EVERY_MS = 60_000;
+
+function executionId(job: Job): string {
+  const { execution } = job.payload as { execution?: unknown };
+  if (typeof execution !== "string") throw new Error("Execution job payload is invalid");
+  return execution;
+}
+
+/* Invariant: Settles its own job in the transaction that saves the outcome, so the job loop never closes a job whose
+ * execution is still open. Only a transaction that fails gets out of here, and the repair finds that one.
+ */
+export async function workOnExecution(
+  store: Db,
+  clock: Clock,
+  kinds: ExecutionKinds,
+  job: Job,
+  signal: AbortSignal,
+): Promise<void> {
+  const id = executionId(job);
+  const execution = await store.transaction((q) => beginExecutionSteps(q, job, id, clock.now()));
+  if (!execution) return emitJobReady(store);
+  const kind = kinds[execution.kind];
+  let came: Parameters<typeof saveExecutionSteps>[3];
+  try {
+    if (!kind) throw new Refused(`Nothing here can do ${execution.kind}.`);
+    const limit = AbortSignal.timeout(execution.limitMs);
+    came = await kind.run(execution, AbortSignal.any([signal, limit]));
+  } catch (error) {
+    if (!(error instanceof Refused)) journalCaught(error, "executions.run", null, id);
+    came = { failed: errorSummary(error), again: !(error instanceof Refused) };
+  }
+  await store.transaction((q) => saveExecutionSteps(q, job, id, came, clock.now()));
+  emitJobReady(store);
+}
+
+export async function registerExecutions(
+  store: Db,
+  jobs: Pick<JobLoop, "register">,
+  clock: Clock,
+  kinds: ExecutionKinds,
+  closing: AbortSignal,
+): Promise<void> {
+  jobs.register(EXECUTION_QUEUE, (job, context) =>
+    workOnExecution(store, clock, kinds, job, AbortSignal.any([context.signal, closing])),
+  );
+  jobs.register(EXECUTION_ENDED_QUEUE, async (job) => {
+    const execution = await store.run((q) => executionSteps(q, executionId(job)));
+    if (execution) await kinds[execution.kind]?.ended?.(execution);
+  });
+  const repair = async () => {
+    if ((await store.run((q) => repairExecutionsSteps(q, clock.now()))) > 0) emitJobReady(store);
+  };
+  jobs.register(REPAIR_JOB, repair);
+  await store.transaction((q) =>
+    enqueueJobOnceSteps(q, {
+      queue: REPAIR_JOB,
+      jobKey: REPAIR_JOB,
+      recurringEveryMs: REPAIR_EVERY_MS,
+      now: clock.now(),
+    }),
+  );
+  await repair();
+}

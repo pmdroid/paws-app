@@ -797,6 +797,28 @@ export function* parkLeasedJobSteps(
   );
 }
 
+/* Invariant: Closes the job of one execution that the caller has locked, whoever holds the job. It needs no lease,
+ * because the end of an execution and the end of its job are one transaction.
+ */
+export function* closeExecutionJobSteps(q: Q, executionId: string, now: number) {
+  const { job } = q.t;
+  yield* q.exec(
+    q.orm
+      .update(job)
+      .set({ status: "done", finishedAt: now, lockedBy: null, lockedUntil: null })
+      .where(
+        and(
+          eq(job.jobKey, executionJobKey(executionId)),
+          inArray(job.status, ["pending", "running"]),
+        ),
+      ),
+  );
+}
+
+export function executionJobKey(executionId: string): string {
+  return `execution:${executionId}`;
+}
+
 export async function parkLeasedJob(
   store: Db,
   job: Job,

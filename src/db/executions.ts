@@ -1,0 +1,410 @@
+import { and, desc, eq, gt, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
+import { ulid } from "../core";
+import type { Q, Steps } from "./db";
+import {
+  closeExecutionJobSteps,
+  enqueueJobOnceSteps,
+  executionJobKey,
+  isJobCurrentSteps,
+  parkLeasedJobSteps,
+  reenqueueJobSteps,
+  type Job,
+} from "./jobs";
+import { jsonFromText } from "./json-text";
+import type { execution } from "./schema-pg";
+
+type Row = typeof execution.$inferSelect;
+export type ExecutionState = Row["state"];
+export type ExecutionUsage = { questions: number; tokens: number };
+
+export type NewExecution = {
+  workspaceId: string;
+  team: string | null;
+  kind: string;
+  /* Invariant: The same key gives the same execution. Only a retry makes another one, with the next number. */
+  key: string;
+  /* Security: Small and without secrets, since everyone who may see the work can read it. */
+  input: unknown;
+  changes: boolean;
+  /* Why: The person who pressed, or null when a rule allowed it. */
+  allowedBy: string | null;
+  limitMs: number;
+};
+
+export type Execution = NewExecution & {
+  id: string;
+  number: number;
+  state: ExecutionState;
+  errors: number;
+  lost: number;
+  result: unknown;
+  reason: string | null;
+  usage: ExecutionUsage;
+  deadlineAt: number | null;
+  dispatchId: string | null;
+  createdAt: number;
+  endedAt: number | null;
+};
+
+export type ExecutionOutcome =
+  | { result: unknown; usage?: ExecutionUsage }
+  | { later: number; reason: string }
+  | "away";
+
+export type ExecutionAnswer = { result: unknown; usage?: ExecutionUsage } | { failed: string };
+
+export const EXECUTION_QUEUE = "execution";
+export const EXECUTION_ENDED_QUEUE = "execution.ended";
+
+const ERRORS = 3;
+const LOST = 5;
+const RETRY_MS = [10_000, 40_000];
+/* Why: A finished wake-up job is pruned after a week, so only a recent end can miss its own. */
+const WAKE_REPAIR_MS = 24 * 60 * 60_000;
+
+export function isOpenExecution(state: ExecutionState): state is "waiting" | "working" | "away" {
+  return state === "waiting" || state === "working" || state === "away";
+}
+
+function mapExecution(row: Row): Execution {
+  const { result, usage, ...rest } = row;
+  return {
+    ...rest,
+    result: (result as { value: unknown } | null)?.value ?? null,
+    usage: (usage as ExecutionUsage | null) ?? { questions: 0, tokens: 0 },
+  };
+}
+
+export function* executionSteps(q: Q, id: string): Steps<Execution | null> {
+  const { execution: e } = q.t;
+  const row = yield* q.one(q.orm.select().from(e).where(eq(e.id, id)));
+  return row ? mapExecution(row) : null;
+}
+
+export function* executionsSteps(q: Q, ids: readonly string[]): Steps<Execution[]> {
+  if (!ids.length) return [];
+  const { execution: e } = q.t;
+  return (yield* q.all(
+    q.orm
+      .select()
+      .from(e)
+      .where(inArray(e.id, [...ids])),
+  )).map(mapExecution);
+}
+
+/* Invariant: The lock order everywhere is the workflow run or the work item, then the execution, then its job. */
+export function* lockExecutionSteps(q: Q, id: string): Steps<Execution | null> {
+  const { execution: e } = q.t;
+  const row = yield* q.one(q.orm.select().from(e).where(eq(e.id, id)).for("update"));
+  return row ? mapExecution(row) : null;
+}
+
+export function* newestExecutionSteps(
+  q: Q,
+  workspaceId: string,
+  key: string,
+): Steps<Execution | null> {
+  const { execution: e } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select()
+      .from(e)
+      .where(and(eq(e.workspaceId, workspaceId), eq(e.key, key)))
+      .orderBy(desc(e.number))
+      .limit(1),
+  );
+  return row ? mapExecution(row) : null;
+}
+
+function* addExecutionSteps(q: Q, input: NewExecution, number: number, now: number): Steps<string> {
+  const id = ulid(now);
+  const made = yield* q.one(
+    q.orm
+      .insert(q.t.execution)
+      .values({ ...input, input: input.input ?? {}, id, number, state: "waiting", createdAt: now })
+      .onConflictDoNothing()
+      .returning({ id: q.t.execution.id }),
+  );
+  if (!made) {
+    const other = yield* newestExecutionSteps(q, input.workspaceId, input.key);
+    if (!other) throw new Error("The execution that has this key is not readable");
+    return other.id;
+  }
+  yield* enqueueJobOnceSteps(q, {
+    queue: EXECUTION_QUEUE,
+    jobKey: executionJobKey(id),
+    payload: { execution: id },
+    now,
+  });
+  return id;
+}
+
+function sameJson(a: unknown, b: unknown): boolean {
+  return Bun.deepEquals(JSON.parse(JSON.stringify(a ?? {})), JSON.parse(JSON.stringify(b ?? {})));
+}
+
+/* Invariant: A key that exists gives its newest execution, ended or not, and starts nothing. */
+export function* startExecutionSteps(q: Q, input: NewExecution, now: number): Steps<string> {
+  const last = yield* newestExecutionSteps(q, input.workspaceId, input.key);
+  if (!last) return yield* addExecutionSteps(q, input, 1, now);
+  if (last.kind !== input.kind || (last.number === 1 && !sameJson(last.input, input.input)))
+    throw new Error(`Execution key ${input.key} was already used for something else`);
+  return last.id;
+}
+
+/* Why: Names the execution that the person saw, so a second press can't start a third one. */
+export function* retryExecutionSteps(
+  q: Q,
+  seen: string,
+  by: string | null,
+  now: number,
+  input?: unknown,
+): Steps<string> {
+  const row = yield* lockExecutionSteps(q, seen);
+  if (!row) throw new Error("The execution to retry does not exist");
+  const newest = (yield* newestExecutionSteps(q, row.workspaceId, row.key))!;
+  if (newest.id !== row.id || isOpenExecution(row.state)) return newest.id;
+  const { workspaceId, team, kind, key, changes, limitMs } = row;
+  const next = { workspaceId, team, kind, key, changes, limitMs, allowedBy: by };
+  return yield* addExecutionSteps(
+    q,
+    { ...next, input: input === undefined ? row.input : input },
+    row.number + 1,
+    now,
+  );
+}
+
+type Ending = Exclude<ExecutionState, "waiting" | "working" | "away">;
+
+/* Invariant: The only place that ends an execution. The caller has locked it. The end, the closed job and the
+ * wake-up for the one who asked are one transaction.
+ */
+function* endExecutionSteps(
+  q: Q,
+  row: Execution,
+  state: Ending,
+  now: number,
+  more: Partial<Pick<Execution, "reason" | "errors" | "lost" | "usage">> & {
+    result?: unknown;
+  } = {},
+): Steps<void> {
+  const { execution: e } = q.t;
+  const { result, usage, ...rest } = more;
+  yield* q.exec(
+    q.orm
+      .update(e)
+      .set({
+        reason: null,
+        ...rest,
+        state,
+        endedAt: now,
+        ...(state === "done"
+          ? { result: jsonFromText(JSON.stringify({ value: result ?? null })) }
+          : {}),
+        ...(usage ? { usage } : {}),
+      })
+      .where(eq(e.id, row.id)),
+  );
+  yield* closeExecutionJobSteps(q, row.id, now);
+  yield* wakeForEndSteps(q, row.id, now);
+}
+
+function* wakeForEndSteps(q: Q, id: string, now: number) {
+  return yield* enqueueJobOnceSteps(q, {
+    queue: EXECUTION_ENDED_QUEUE,
+    jobKey: `ended:${id}`,
+    payload: { execution: id },
+    now,
+  });
+}
+
+/* Invariant: Called in the transaction that saves the command, so no answer can come before it. */
+export function* awayExecutionSteps(
+  q: Q,
+  id: string,
+  sent: { dispatchId: string; until: number },
+): Steps<boolean> {
+  const row = yield* lockExecutionSteps(q, id);
+  if (!row || row.state !== "working") return false;
+  const { execution: e } = q.t;
+  yield* q.exec(
+    q.orm
+      .update(e)
+      .set({ state: "away", dispatchId: sent.dispatchId, deadlineAt: sent.until, reason: null })
+      .where(eq(e.id, id)),
+  );
+  return true;
+}
+
+/* Security: An answer has to name the command that it is about, so an older command can't end a newer one. */
+export function* answerExecutionSteps(
+  q: Q,
+  id: string,
+  dispatchId: string,
+  came: ExecutionAnswer,
+  now: number,
+): Steps<"saved" | "duplicate" | "refused"> {
+  const row = yield* lockExecutionSteps(q, id);
+  if (!row || row.dispatchId !== dispatchId) return "refused";
+  if (row.state === "done" || row.state === "failed") return "duplicate";
+  if (row.state !== "away") return "refused";
+  if ("failed" in came) yield* endExecutionSteps(q, row, "failed", now, { reason: came.failed });
+  else yield* endExecutionSteps(q, row, "done", now, came);
+  return "saved";
+}
+
+/* Invariant: Stop can't take back a change that is being made outside, so that one ends as unclear. */
+export function* cancelExecutionSteps(
+  q: Q,
+  id: string,
+  reason: string,
+  now: number,
+): Steps<Ending | null> {
+  const row = yield* lockExecutionSteps(q, id);
+  if (!row || !isOpenExecution(row.state)) return null;
+  const state = row.changes && row.state === "working" ? "unclear" : "cancelled";
+  yield* endExecutionSteps(q, row, state, now, { reason });
+  return state;
+}
+
+/* Invariant: Gives the execution to the one control plane that holds its job, or ends or parks it and gives null. */
+export function* beginExecutionSteps(
+  q: Q,
+  job: Job,
+  id: string,
+  now: number,
+): Steps<Execution | null> {
+  const row = yield* lockExecutionSteps(q, id);
+  if (!(yield* isJobCurrentSteps(q, job, now))) return null;
+  if (!row || !isOpenExecution(row.state)) {
+    yield* closeExecutionJobSteps(q, id, now);
+    return null;
+  }
+  if (row.state === "away") {
+    if (row.deadlineAt! > now) yield* parkSteps(q, job, row.id, row.deadlineAt!, now);
+    else
+      yield* endExecutionSteps(q, row, row.changes ? "unclear" : "failed", now, {
+        reason: "It took too long.",
+      });
+    return null;
+  }
+  const lost = row.lost + Number(row.state === "working");
+  if (lost > row.lost && row.changes) {
+    yield* endExecutionSteps(q, row, "unclear", now, {
+      lost,
+      reason: "Paws stopped while this was running.",
+    });
+    return null;
+  }
+  if (lost >= LOST) {
+    yield* endExecutionSteps(q, row, "failed", now, { lost, reason: "It never came to an end." });
+    return null;
+  }
+  const begun = { state: "working" as const, lost, deadlineAt: now + row.limitMs };
+  const { execution: e } = q.t;
+  yield* q.exec(q.orm.update(e).set(begun).where(eq(e.id, id)));
+  return { ...row, ...begun };
+}
+
+function* parkSteps(q: Q, job: Job, id: string, runAt: number, now: number) {
+  return yield* parkLeasedJobSteps(q, job, { runAt, payload: { execution: id }, attempts: 0, now });
+}
+
+/* Invariant: False when somebody else has the job by now, or the execution was cancelled. That outcome is dropped. */
+export function* saveExecutionSteps(
+  q: Q,
+  job: Job,
+  id: string,
+  came: ExecutionOutcome | { failed: string; again: boolean },
+  now: number,
+): Steps<boolean> {
+  const row = yield* lockExecutionSteps(q, id);
+  if (!row || !isOpenExecution(row.state) || !(yield* isJobCurrentSteps(q, job))) return false;
+  if (row.state === "away") return yield* parkSteps(q, job, id, row.deadlineAt!, now);
+  if (came === "away") {
+    yield* endExecutionSteps(q, row, "failed", now, { reason: "It was sent to nobody." });
+    return true;
+  }
+  if ("result" in came) {
+    yield* endExecutionSteps(q, row, "done", now, came);
+    return true;
+  }
+  const { execution: e } = q.t;
+  if ("later" in came) {
+    if (!(yield* parkSteps(q, job, id, came.later, now))) return false;
+    yield* q.exec(
+      q.orm
+        .update(e)
+        .set({ state: "waiting", deadlineAt: null, reason: came.reason })
+        .where(eq(e.id, id)),
+    );
+    return true;
+  }
+  const reason = came.failed;
+  const errors = row.errors + 1;
+  if (!came.again) yield* endExecutionSteps(q, row, "failed", now, { reason });
+  else if (row.changes) yield* endExecutionSteps(q, row, "unclear", now, { errors, reason });
+  else if (errors >= ERRORS) yield* endExecutionSteps(q, row, "failed", now, { errors, reason });
+  else {
+    if (!(yield* parkSteps(q, job, id, now + RETRY_MS[errors - 1]!, now))) return false;
+    yield* q.exec(
+      q.orm
+        .update(e)
+        .set({ state: "waiting", deadlineAt: null, errors, reason })
+        .where(eq(e.id, id)),
+    );
+  }
+  return true;
+}
+
+/* Why: The queue gives a job up after too many failed transactions, and a person or an update can remove one.
+ * An open execution without a job would wait for ever.
+ */
+export function* repairExecutionsSteps(q: Q, now: number, limit = 200): Steps<number> {
+  const { execution: e, job: j } = q.t;
+  const jobOf = (prefix: string) => eq(j.jobKey, sql`${prefix}::text || ${e.id}`);
+  const stuck = yield* q.all(
+    q.orm
+      .select({ id: e.id })
+      .from(e)
+      .leftJoin(j, jobOf("execution:"))
+      .where(
+        and(isNull(e.endedAt), or(isNull(j.id), inArray(j.status, ["done", "cancelled", "dead"]))),
+      )
+      .limit(limit),
+  );
+  let repaired = 0;
+  for (const { id } of stuck) {
+    repaired += yield* q.transaction(function* (tx) {
+      const row = yield* lockExecutionSteps(tx, id);
+      if (!row || !isOpenExecution(row.state)) return 0;
+      const { armed } = yield* reenqueueJobSteps(tx, {
+        queue: EXECUTION_QUEUE,
+        jobKey: executionJobKey(id),
+        payload: { execution: id },
+        runAt: row.state === "away" ? row.deadlineAt! : now,
+        now,
+      });
+      return Number(armed);
+    });
+  }
+  const over = yield* q.all(
+    q.orm
+      .select({ id: e.id })
+      .from(e)
+      .innerJoin(j, jobOf("execution:"))
+      .where(and(isNotNull(e.endedAt), inArray(j.status, ["pending", "running"])))
+      .limit(limit),
+  );
+  for (const { id } of over) yield* closeExecutionJobSteps(q, id, now);
+  const silent = yield* q.all(
+    q.orm
+      .select({ id: e.id })
+      .from(e)
+      .leftJoin(j, jobOf("ended:"))
+      .where(and(gt(e.endedAt, now - WAKE_REPAIR_MS), lte(e.endedAt, now), isNull(j.id)))
+      .limit(limit),
+  );
+  for (const { id } of silent) yield* wakeForEndSteps(q, id, now);
+  return repaired + over.length + silent.length;
+}
