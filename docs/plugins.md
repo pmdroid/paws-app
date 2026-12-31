@@ -134,6 +134,7 @@ These plugins have their own packages:
 | Google AI plan            | `packages/plugin-google-ai-plan`      | `@pmdroid/paws-plugin-google-ai-plan`      |
 | 1Password                 | `packages/plugin-1password`           | `@pmdroid/paws-plugin-1password`           |
 | MCP servers               | `packages/plugin-mcp`                 | `@pmdroid/paws-plugin-mcp`                 |
+| MCP access                | `packages/plugin-mcp-access`          | `@pmdroid/paws-plugin-mcp-access`          |
 | Rule suggestions          | `packages/plugin-rule-suggestions`    | `@pmdroid/paws-plugin-rule-suggestions`    |
 | Default branch CI         | `packages/plugin-ci-main`             | `@pmdroid/paws-plugin-ci-main`             |
 | JavaScript and TypeScript | `packages/plugin-language-javascript` | `@pmdroid/paws-plugin-language-javascript` |
@@ -530,6 +531,25 @@ request: async (paws, { headers, body, receivedAtMs }) => {
 - When you throw, the sender gets 503, so most services send the message again. The same message can arrive twice at once, so use its id as the key of the row.
 - A message may be 1 MiB, and you have 20 seconds for it. It belongs to no repository, so rows that you add have no work.
 - What the message says can come from a stranger. Show it to a person before anything starts from it.
+
+### Answer requests from outside
+
+```ts
+definition: { …, needs: ["requests"] },
+requests: async ({ member }, request) => {
+  const { title, brief, key } = await request.json();
+  const added = await member.work.add({ title, brief, idempotencyKey: key });
+  return Response.json(added, { status: "refused" in added ? 400 : 200 });
+},
+```
+
+- A member's own program sends these requests to `/requests/<your plugin's name>`. Paws signs the member in, shows the consent page and gives the program its token, and checks all of it again at every request. Your plugin is called only after that, and never sees the token, a cookie or the caller's address.
+- A token works at one plugin's address only. Members see and revoke their connections under **Settings › Connections**, also when your plugin is gone.
+- `member` does what the member may do, in the repositories of the connection: read work, checks, capacity, questions and files, add work, ask for a start, set dependencies, add and remove files, and ask to pause, resume or stop work. Each call returns its result, or `{ refused, message }`.
+- Nothing in `member` approves a start or a merge, or answers a question. A person does that in Paws.
+- `member.may` says what the member allowed. When a request needs the permission to pause, resume or stop, return `{ needs: "control" }`, and Paws asks the program to sign in for it.
+- Paws keeps the status and a body of JSON or an event stream, up to 2 MB, and drops all other headers. A redirect, a web page, a 401 and an answer that holds one of your secrets become a 502.
+- When your plugin is off or its settings are missing, the address answers 404.
 
 ### Report a failure as work
 

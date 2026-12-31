@@ -19,6 +19,7 @@ import {
   revokeTokensInText,
 } from "../src/mcp-oauth";
 import { describePglite, type PgliteTestDb } from "./pglite-fixtures";
+import { MCP_ADDRESS } from "./signed-in-plugins";
 
 const opened: PgliteTestDb[] = [];
 const restores: (() => void)[] = [];
@@ -120,6 +121,7 @@ async function connection(db: Db, id: string, expiresAt = NOW + 90 * DAY) {
   const refresh = pawsToken("pawsrt_");
   await db.run(function* (q) {
     yield* createMcpGrantSteps(q, {
+      address: MCP_ADDRESS,
       id,
       workspaceId: W,
       userId: "U1",

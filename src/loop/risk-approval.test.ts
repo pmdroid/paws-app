@@ -1310,6 +1310,7 @@ async function throughMcp(db: Db, clientName = "Example agent", itemId = "ENG-10
       metadataFetchedAt: NOW - 30,
     });
     yield* createMcpGrantSteps(q, {
+      address: "/requests/mcp-access",
       id: "G1",
       workspaceId: TEST_WORKSPACE,
       userId: "user-agent",

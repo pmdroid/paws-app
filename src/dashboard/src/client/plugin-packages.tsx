@@ -38,6 +38,7 @@ type Parts = {
   page: string | null;
   helper: { reads: string; tools: boolean } | null;
   request: boolean;
+  requests: boolean;
   start: boolean;
   signals: boolean;
   servers: boolean;
@@ -111,6 +112,8 @@ function abilities(parts: Parts): string[] {
     helper !== null &&
       `The model of the background helpers reads its ${helper.reads}${helper.tools ? " and uses the tools of the MCP servers that helpers may use" : ""}.`,
     parts.request && "It takes signed messages from another service at its own address.",
+    parts.requests &&
+      "It answers requests from outside at its own address, as the member who connected.",
     parts.signals && "It proposes or starts work from what it hears.",
     parts.start && "Can start work when a person presses a button.",
   ].filter((line) => line !== false);

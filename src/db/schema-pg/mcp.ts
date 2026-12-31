@@ -47,6 +47,8 @@ export const mcpGrant = pgTable(
       .notNull()
       .references(() => workspaceUser.id),
     clientId: text("client_id").notNull(),
+    /* Security: The plugin address that this connection was made for, such as `/requests/mcp-access`. Its tokens are refused at every other one. */
+    address: text().notNull(),
     label: text().notNull(),
     scopes: jsonb().notNull(),
     repositories: jsonb(),

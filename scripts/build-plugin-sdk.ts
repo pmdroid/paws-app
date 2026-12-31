@@ -28,6 +28,7 @@ const TYPES = [
   "extensions",
   "extension",
   "extension-api",
+  "member",
   "extension-parts",
   "helper",
   "start",

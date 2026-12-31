@@ -27,6 +27,7 @@ import { saveAndStartWork } from "../src/work-start";
 import type { WorkspacePrincipal } from "../src/workspace";
 import { rows, tempStore } from "./pglite";
 import { seed } from "./pglite-fixtures";
+import { MCP_ADDRESS } from "./signed-in-plugins";
 
 const cleanups: (() => Promise<void> | void)[] = [];
 afterEach(async () => {
@@ -312,6 +313,7 @@ describe("text files with a Paws token", () => {
         metadataFetchedAt: 0,
       });
       yield* createMcpGrantSteps(q, {
+        address: MCP_ADDRESS,
         id: "G1",
         workspaceId: "workspace",
         userId: "ada",

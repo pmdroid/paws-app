@@ -13,13 +13,8 @@ export type {
   RuntimeReader,
   WorkFacts,
 } from "./reader";
-export {
-  createRuntimeMcpHandler,
-  createRuntimeMcpServer,
-  RUNTIME_SCOPE_KEY,
-  runtimeAuthInfo,
-} from "./server";
-export type { RuntimeServerOptions } from "./server";
+export { createMember } from "./member";
+export type { MemberOptions } from "./member";
 export { createLiveRuntimeReader } from "./live-reader";
 export type { LiveRuntimeReaderOptions } from "./live-reader";
 export { ATTACHMENT_DENIED_ACTION, createLiveAttachmentStore } from "./attachments";
@@ -32,8 +27,10 @@ export type {
 export { fakeWorkWriter } from "./writer";
 export type {
   AddWorkRequest,
+  AddWorkResult,
   FakeWorkWriter,
   StartWorkRequest,
+  StartWorkResult,
   WorkWriter,
   WriteRefusal,
 } from "./writer";

@@ -32,13 +32,7 @@ import {
   saveWorkSteps,
   startWorkSteps,
 } from "../work-start";
-import {
-  IDEMPOTENCY_KEY_PATTERN,
-  WORK_WRITE_LIMITS,
-  type AddWorkResult,
-  type RuntimeReadScope,
-  type StartWorkResult,
-} from "./contract";
+import { IDEMPOTENCY_KEY_PATTERN, WORK_WRITE_LIMITS, type RuntimeReadScope } from "./contract";
 import {
   auditStartSteps,
   checkGitHubRead,
@@ -46,7 +40,14 @@ import {
   unconfirmedRepositoryAccess,
   type ReadRepositoryAccess,
 } from "./start-check";
-import type { AddWorkRequest, StartWorkRequest, WorkWriter, WriteRefusal } from "./writer";
+import type {
+  AddWorkRequest,
+  AddWorkResult,
+  StartWorkRequest,
+  StartWorkResult,
+  WorkWriter,
+  WriteRefusal,
+} from "./writer";
 
 export interface LiveWorkWriterOptions {
   store: Db;

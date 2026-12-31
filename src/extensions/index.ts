@@ -30,6 +30,7 @@ import {
 } from "./own-events";
 import { createOwnHealth, healthOf } from "./own-health";
 import { createOwnRequests, requestPart } from "./own-requests";
+import { createSignedInRequests } from "./signed-in";
 import { createOwnTools, type OwnTools } from "./own-tools";
 import { createServers, failure, type AgentScope, type Used } from "./servers";
 
@@ -38,6 +39,7 @@ export { createHelperRunner } from "./helper-run";
 export { PLUGIN_HELPER_JOB, startHelperRun, type HelperStop } from "./helper-start";
 export { createPluginIssues } from "./issues";
 export type { CreateIssue, OwnExtensions, Owner, Place } from "./own";
+export type { RequestPlugin, SignedInRequests } from "./signed-in";
 export type { OwnEvent } from "./own-events";
 
 type Extension = AgentToolPlugin | SecretsProvider;
@@ -403,6 +405,7 @@ export function createExtensions(
     details: health.details,
     webhook: async (workspaceId: string, name: string, request: Request) =>
       (await takeRequest(workspaceId, name, request)) ?? new Response(null, { status: 401 }),
+    signedIn: createSignedInRequests(own, stop),
     takesRequests: (name: string) => requestPart(own, name) !== undefined,
     deliverEvent: events.deliver,
     async codeHostEvent(

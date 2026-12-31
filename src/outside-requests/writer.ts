@@ -1,31 +1,21 @@
 import type { SetWorkDependenciesResult } from "../intake";
-import type {
-  AddWorkResult,
-  RuntimeErrorCode,
-  RuntimeReadScope,
-  StartWorkResult,
-} from "./contract";
+import type { MemberAddedWork, MemberNewWork, MemberStart } from "../plugins";
+import type { RefusalCode, RuntimeReadScope } from "./contract";
 
-export type AddWorkRequest = {
-  title: string;
-  brief: string;
-  acceptanceCriteria?: string | undefined;
-  repository?: string | undefined;
-  project?: string | undefined;
-  labels?: string[] | undefined;
-  idempotencyKey: string;
-};
+export type AddWorkResult = MemberAddedWork;
+export type AddWorkRequest = MemberNewWork;
+export type StartWorkResult = MemberStart;
 
 export type StartWorkRequest = { id: string; idempotencyKey: string };
 
-/* Invariant: A write the start command refused, written for the person behind the client. `code` is the tool error code; absent means `refused`. The message is a fixed string: it never repeats the title, brief or any other text the client sent. */
-export type WriteRefusal = { refused: true; code?: RuntimeErrorCode; message: string };
+/* Invariant: A write the start command refused, written for the person behind the client. `code` is absent when it is plainly refused. The message is a fixed string: it never repeats the title, brief or any other text the client sent. */
+export type WriteRefusal = { refused: true; code?: RefusalCode; message: string };
 
-/* Invariant: Write access the MCP tools use. Every call takes the scope the request was authorized for; work outside it is not found. Writers go through the start command and never call a tracker. */
+/* Invariant: Write access of a request from outside. Every call takes the scope the request was authorized for; work outside it is not found. Writers go through the start command and never call a tracker. */
 export interface WorkWriter {
   addWork(scope: RuntimeReadScope, input: AddWorkRequest): Promise<AddWorkResult | WriteRefusal>;
   startWork(scope: RuntimeReadScope, input: StartWorkRequest): Promise<StartWorkResult>;
-  setDependencies?(
+  setDependencies(
     scope: RuntimeReadScope,
     input: { key: string; dependsOn: readonly string[] },
   ): Promise<SetWorkDependenciesResult>;
@@ -38,6 +28,7 @@ export interface FakeWorkWriter extends WorkWriter {
 export function fakeWorkWriter(answers: {
   addWork?: (scope: RuntimeReadScope, input: AddWorkRequest) => AddWorkResult | WriteRefusal;
   startWork?: (scope: RuntimeReadScope, input: StartWorkRequest) => StartWorkResult;
+  setDependencies?: WorkWriter["setDependencies"];
 }): FakeWorkWriter {
   const calls: FakeWorkWriter["calls"] = [];
   return {
@@ -59,5 +50,7 @@ export function fakeWorkWriter(answers: {
         };
       return answers.startWork(scope, input);
     },
+    setDependencies:
+      answers.setDependencies ?? (async () => ({ ok: false, reason: "not_found" as const })),
   };
 }

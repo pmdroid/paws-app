@@ -24,6 +24,7 @@ const DecideStartBody = z
 
 const connection = z.object({
   id: z.string(),
+  address: z.string(),
   label: z.string(),
   client: z.string().nullable(),
   scopes: z.array(z.string()),
@@ -35,6 +36,11 @@ const connection = z.object({
   lastUsedAt: z.string().nullable(),
   revokedAt: z.string().nullable(),
   state: z.enum(["active", "expired", "revoked"]),
+});
+const plugin = z.object({
+  address: z.string(),
+  label: z.string(),
+  state: z.enum(["running", "off", "settings_missing"]),
 });
 const file = z.object({
   id: z.string(),
@@ -66,7 +72,10 @@ export const connectionContracts = {
     method: "GET",
     path,
     summary: "List MCP connections",
-    responses: { 200: z.object({ connections: z.array(connection) }), ...read },
+    responses: {
+      200: z.object({ connections: z.array(connection), plugins: z.array(plugin) }),
+      ...read,
+    },
   }),
   revoke: route({
     method: "POST",

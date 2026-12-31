@@ -73,6 +73,7 @@ export function signInPage(signInPath: string, query: string): Response {
 
 export interface ConsentPageInput {
   clientName: string;
+  pluginLabel: string;
   clientHost: string;
   redirectUri: string;
   repositories: readonly string[];
@@ -123,7 +124,7 @@ ${startRepositories === "" ? "" : `<p class="muted">Approve starts in advance in
     : "";
   const body = `
 <h1>Let ${escapeHtml(input.clientName)} ${write ? "use" : "read"} your Paws work?</h1>
-<p>The app at <strong>${escapeHtml(input.clientHost)}</strong> wants to read the state of the work you can see in Paws: queued and running work, waits, attempts, checks and capacity. ${
+<p>The app at <strong>${escapeHtml(input.clientHost)}</strong> wants to connect through the <strong>${escapeHtml(input.pluginLabel)}</strong> plugin and read the state of the work you can see in Paws: queued and running work, waits, attempts, checks and capacity. ${
     write && control
       ? "It also asks to add work and to start it, and to pause, resume and stop work you started. It can't answer or change anything else."
       : write

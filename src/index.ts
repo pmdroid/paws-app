@@ -2026,6 +2026,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   let webhookServer: WebhookServer | null = null;
   try {
     server = startServer({
+      signedInRequests: extensions.signedIn,
       ...(linearPath ? { linearPath } : {}),
       issueSources,
       healthOnly: !components.web,

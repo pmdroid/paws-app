@@ -20,8 +20,8 @@ import {
   syncWorkspaceMember,
   type Db,
 } from "../src/db";
-import { repositoryOf, type RuntimeReadScope } from "../src/mcp";
-import { createLiveRuntimeReader } from "../src/mcp";
+import { repositoryOf, type RuntimeReadScope } from "../src/outside-requests";
+import { createLiveRuntimeReader } from "../src/outside-requests";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 

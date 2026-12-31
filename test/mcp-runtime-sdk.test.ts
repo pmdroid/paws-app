@@ -1,15 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
-import {
-  createRuntimeMcpHandler,
-  fakeRuntimeReader,
-  MCP_PATH,
-  repositoryOf,
-  RUNTIME_TOOL_NAMES,
-  runtimeAuthInfo,
-  type RuntimeReadScope,
-} from "../src/mcp";
+import { fakeRuntimeReader, repositoryOf, type RuntimeReadScope } from "../src/outside-requests";
 import { ALL_ITEMS, CHECK_DETAILS, NOW, REPO } from "./mcp-runtime-fixtures";
+import { LISTED_TOOLS, MCP_ADDRESS, READ_TOOLS, mcpToolsFor } from "./signed-in-plugins";
 
 const scope: RuntimeReadScope = {
   workspaceId: "ws-1",
@@ -32,7 +25,7 @@ const reader = fakeRuntimeReader({
     accounts: [{ agent: "claude", state: "limited", resetsAt: "2026-12-21T16:45:00.000Z" }],
   },
 });
-const handler = createRuntimeMcpHandler({ reader, now: () => NOW });
+const answer = mcpToolsFor(scope, { reader, now: () => NOW });
 
 let server: ReturnType<typeof Bun.serve>;
 let url: URL;
@@ -42,17 +35,14 @@ beforeAll(() => {
     hostname: "127.0.0.1",
     port: 0,
     fetch: (request) =>
-      new URL(request.url).pathname === MCP_PATH
-        ? handler.fetch(request, {
-            authInfo: runtimeAuthInfo(scope, new Date(NOW.getTime() + 3_600_000)),
-          })
+      new URL(request.url).pathname === MCP_ADDRESS
+        ? answer(request)
         : new Response("Not found", { status: 404 }),
   });
-  url = new URL(MCP_PATH, `http://127.0.0.1:${server.port}`);
+  url = new URL(MCP_ADDRESS, `http://127.0.0.1:${server.port}`);
 });
 
 afterAll(async () => {
-  await handler.close();
   await server.stop(true);
 });
 
@@ -76,8 +66,8 @@ for (const [label, options] of Object.entries(MODES)) {
       const client = await connect(options);
       try {
         const { tools } = await client.listTools();
-        expect(tools.map((tool) => tool.name).sort()).toEqual([...RUNTIME_TOOL_NAMES].sort());
-        for (const tool of tools) {
+        expect(tools.map((tool) => tool.name).sort()).toEqual(LISTED_TOOLS);
+        for (const tool of tools.filter(({ name }) => READ_TOOLS.includes(name))) {
           expect(tool.annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false });
           expect(tool.outputSchema).toBeDefined();
         }
@@ -199,37 +189,5 @@ describe("runtime tools over the SDK", () => {
     });
     expect((result.structuredContent as Structured).items).toEqual([]);
     expect(reader.calls.every((call) => call.scope.repositories.join() === REPO)).toBe(true);
-  });
-});
-
-describe("a request with no authorized scope", () => {
-  test("gets no tools", async () => {
-    const bare = createRuntimeMcpHandler({ reader });
-    const response = await bare.fetch(
-      new Request("http://127.0.0.1/mcp", {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          accept: "application/json, text/event-stream",
-          "mcp-protocol-version": "2026-07-28",
-          "mcp-method": "tools/list",
-        },
-        body: JSON.stringify({
-          jsonrpc: "2.0",
-          id: 1,
-          method: "tools/list",
-          params: {
-            _meta: {
-              "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-              "io.modelcontextprotocol/clientInfo": { name: "probe", version: "0" },
-              "io.modelcontextprotocol/clientCapabilities": {},
-            },
-          },
-        }),
-      }),
-    );
-    const text = await response.text();
-    expect(text).not.toContain("list_work");
-    await bare.close();
   });
 });

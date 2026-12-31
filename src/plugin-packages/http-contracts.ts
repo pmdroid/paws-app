@@ -67,6 +67,7 @@ const parts = z.object({
   page: text.nullable(),
   helper: z.object({ reads: text, tools: flag }).nullable(),
   request: flag,
+  requests: flag,
   start: flag,
   signals: flag,
   servers: flag,

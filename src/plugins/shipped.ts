@@ -21,6 +21,7 @@ export const SHIPPED_PLUGIN_IDS: Readonly<Record<PluginDefinition["kind"], reado
     "ci-main",
     "findings",
     "mcp",
+    "mcp-access",
     "page-speed",
     "screenshots",
     "security-scan",
@@ -183,6 +184,13 @@ export const MOVED_PLUGINS: readonly MovedPlugin[] = [
     id: "mcp",
     label: "MCP servers",
     package: "@pmdroid/paws-plugin-mcp",
+    release: null,
+  },
+  {
+    kind: "extension",
+    id: "mcp-access",
+    label: "MCP access",
+    package: "@pmdroid/paws-plugin-mcp-access",
     release: null,
   },
   {

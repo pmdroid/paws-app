@@ -16,14 +16,12 @@ import { saveFollowUpsSteps } from "../src/follow-ups";
 import { itemReadiness } from "../src/intake";
 import {
   createLiveWorkWriter,
-  createRuntimeMcpHandler,
   fakeRuntimeReader,
   repositoryOf,
   RUNTIME_READ_SCOPE,
-  runtimeAuthInfo,
   WORK_WRITE_SCOPE,
   type RuntimeReadScope,
-} from "../src/mcp";
+} from "../src/outside-requests";
 import {
   createWorkRelationsRoute,
   saveWork,
@@ -34,6 +32,7 @@ import {
 import { issueWorkspaceSession, type WorkspacePrincipal } from "../src/workspace";
 import { tempStore } from "./pglite";
 import { seed } from "./pglite-fixtures";
+import { MCP_ADDRESS, mcpToolsFor } from "./signed-in-plugins";
 
 const W = "workspace";
 const ADA: StartActor = { workspaceId: W, userId: "ada" };
@@ -110,20 +109,18 @@ async function connect(db: Db, scopes: readonly string[] = WRITE, userId = "ada"
     sessions: null,
     write: scopes.includes(WORK_WRITE_SCOPE),
   };
-  const handler = createRuntimeMcpHandler({
+  const answer = mcpToolsFor(scope, {
     reader: fakeRuntimeReader({ repositoryOf }),
     writer: createLiveWorkWriter({ store: db, origin: () => null }),
   });
-  const authInfo = runtimeAuthInfo(scope, new Date(Date.now() + 3_600_000), scopes);
   const client = new Client({ name: "paws-test", version: "0.0.1" });
   await client.connect(
     new StreamableHTTPClientTransport(new URL("http://paws.test/mcp"), {
-      fetch: (input, init) => handler.fetch(new Request(input.toString(), init), { authInfo }),
+      fetch: (input, init) => answer(new Request(input.toString(), init)),
     }),
   );
   cleanups.push(async () => {
     await client.close();
-    await handler.close();
   });
   const call = async (key: string, dependsOn: string[]) => {
     const result = await client.callTool({
@@ -456,6 +453,7 @@ test("retrying identical relationships leaves versions and pending starts unchan
   );
   await db.transaction((q) =>
     createMcpGrantSteps(q, {
+      address: MCP_ADDRESS,
       id: "grant-ada",
       workspaceId: W,
       userId: "ada",
