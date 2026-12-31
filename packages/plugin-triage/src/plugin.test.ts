@@ -3,7 +3,7 @@ import { createHmac } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { eq, like } from "drizzle-orm";
+import { like } from "drizzle-orm";
 import { sealSecret } from "../../../src/credentials";
 import { getWorkItemSteps, replaceSecretSteps } from "../../../src/db";
 import { createExtensions, createHelperRunner } from "../../../src/extensions";
