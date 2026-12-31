@@ -87,7 +87,7 @@ async function setup(files: readonly string[] = ["checkout"]) {
       helper: {
         host: { store: db, secretsDir: dir },
         tools: async () => ({ definitions: [], call: async () => ({ text: "" }) }),
-        openCode: () => ({ reader: {} as never, pathOf: () => "" }),
+        openReader: () => ({ reader: {} as never, pathOf: () => "" }),
       },
       machines: {} as never,
       readMerge: async () => null,

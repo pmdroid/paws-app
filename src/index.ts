@@ -1933,7 +1933,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     helper: {
       host: { store, secretsDir: paths.secretsDir },
       tools: extensions.forHelper,
-      openCode: () => ({ reader: repositoryReader, pathOf: repositoryPath }),
+      openReader: () => ({ reader: repositoryReader, pathOf: repositoryPath }),
     },
     readMerge: async (itemId) => (orchestrator ? orchestrator.readMerge(itemId) : null),
     machines: {

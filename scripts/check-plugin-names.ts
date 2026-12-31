@@ -16,6 +16,7 @@ const PLAIN_WORDS = new Set([
   "page-speed",
   "screenshots",
   "security-scan",
+  "workflows",
 ]);
 
 /* Invariant: `names` are what code calls a plugin ("opentelemetry"), `labels` what a person reads ("Honeycomb"). */

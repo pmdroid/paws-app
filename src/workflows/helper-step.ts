@@ -155,12 +155,12 @@ export function askKind(options: {
   kitOf(workspaceId: string): Promise<Offered>;
   tools: HelperTools;
   /* Why: A new one for each question, so what it read is gone with it. */
-  openCode(signal: AbortSignal): { reader: GitReader; pathOf(repository: string): string };
+  openReader(signal: AbortSignal): { reader: GitReader; pathOf(repository: string): string };
   ended(execution: Execution): Promise<void>;
   now(): number;
   limits?: Partial<typeof HELPER_LIMITS>;
 }): ExecutionKind {
-  const { host, store, kitOf, openCode, ended, now } = options;
+  const { host, store, kitOf, openReader, ended, now } = options;
   const limits = { ...HELPER_LIMITS, ...options.limits };
 
   async function offered(
@@ -173,7 +173,7 @@ export function askKind(options: {
     const { workspaceId, id: runId } = execution;
     const theirs = tools ? await options.tools(workspaceId, { plugin, runId, signal }) : null;
     if (!code || !repositories.length) return theirs;
-    const { reader, pathOf } = openCode(signal);
+    const { reader, pathOf } = openReader(signal);
     const read = codeTools(reader, repositories, pathOf);
     const names = new Set(CODE_TOOLS.map(({ name }) => name));
     return {

@@ -179,7 +179,7 @@ export async function workflowWorld(
       helper: {
         host: { ...host, store },
         tools: rest.tools ?? (async () => ({ definitions: [], call: async () => ({ text: "" }) })),
-        openCode: () => ({ reader: {} as never, pathOf: (one) => one }),
+        openReader: () => ({ reader: {} as never, pathOf: (one) => one }),
         ...(rest.limits ? { limits: rest.limits } : {}),
       },
       machines: {

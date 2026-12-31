@@ -102,15 +102,15 @@ describePglite((open) => {
           })
           .where(eq(q.t.workItem.id, "two")),
       );
-      const open = await ofItem("1", "one");
+      const shown = await ofItem("1", "one");
       const hidden = await ofItem("2", "two");
       const ids = async (userId: string) =>
         (await at.people.list(at.viewer(userId), {})).runs.map(({ id }) => id);
-      expect(await ids("admin")).toEqual([hidden, open]);
-      expect(await ids("member")).toEqual([open]);
+      expect(await ids("admin")).toEqual([hidden, shown]);
+      expect(await ids("member")).toEqual([shown]);
       expect(await at.people.waiting(at.viewer("admin"))).toBe(2);
       expect(await at.people.waiting(at.viewer("member"))).toBe(1);
-      expect(await at.page(open)).toMatchObject({ id: open });
+      expect(await at.page(shown)).toMatchObject({ id: shown });
       expect(await at.people.read(at.viewer("member"), hidden)).toBeNull();
       expect(await at.press(hidden, { do: "stop" })).toBeNull();
     });

@@ -35,7 +35,7 @@ export type WorkflowOptions = Readonly<{
   helper: Readonly<{
     host: HelperHost;
     tools: HelperTools;
-    openCode(signal: AbortSignal): { reader: GitReader; pathOf(repository: string): string };
+    openReader(signal: AbortSignal): { reader: GitReader; pathOf(repository: string): string };
     limits?: Partial<typeof HELPER_LIMITS>;
   }>;
   machines: LookMachines;

@@ -291,14 +291,16 @@ export function createIssueVmLifecycle(
       const result = await Promise.race([running, interrupted.promise]);
       if (result === TIMED_OUT || result === STOPPED) {
         const reason = result === STOPPED ? "reason=stale" : "reason=late";
-        void running
-          .then(
-            () => ignored(vm, op, reason),
-            (error: unknown) =>
-              ignored(vm, op, `${reason} error=${JSON.stringify(failureText(errorText(error)))}`),
-          )
-          // Why: Also after an error, because the reply of a provider that made the VM can be lost.
-          .then(() => (op === "create" ? deleteLate(vm) : undefined));
+        /* Why: Also after an error, because the reply of a provider that made the VM can be lost. */
+        const late = (why: string) => {
+          ignored(vm, op, why);
+          return op === "create" ? deleteLate(vm) : undefined;
+        };
+        void running.then(
+          () => late(reason),
+          (error: unknown) =>
+            late(`${reason} error=${JSON.stringify(failureText(errorText(error)))}`),
+        );
       }
       return result;
     } finally {

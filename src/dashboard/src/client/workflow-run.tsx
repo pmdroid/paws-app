@@ -491,7 +491,7 @@ export function WorkflowRun({ id }: { id: string }) {
                     disabled={busy}
                     onClick={() => void press({ do: "machine", step, go: false })}
                   >
-                    Go on without it
+                    Continue without it
                   </Button>
                 </div>
               </section>

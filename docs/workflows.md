@@ -117,7 +117,7 @@ If somebody else was faster, Paws saves nothing and shows you the newer state. A
 A step such as `workflows/try` starts a virtual machine, which costs money and runs commands. It is off for every team. An admin sets it under **Workflows › Settings**:
 
 - **Off**: the step fails, and with `optional: true` the run goes on without it.
-- **Ask first**: somebody of the team presses **Start the virtual machine** or **Go on without it**.
+- **Ask first**: somebody of the team presses **Start the virtual machine** or **Continue without it**.
 - **Automatic**: Paws starts it by itself, but only for a step with a `when` that names a choice, such as `look.unsure`. Every other one still asks.
 
 Such a machine works for up to 60 minutes. A workspace has at most two of them at once and ten a day. Paws deletes it afterwards and takes no change from it. Read [what this means for security](security-considerations.md#virtual-machines-for-workflows) first.

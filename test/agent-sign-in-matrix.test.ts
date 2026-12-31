@@ -120,6 +120,18 @@ const LAUNCH_PATHS: Record<string, (agent: Agent) => Record<string, unknown> & {
   "helper conversation": helper("conversation", {
     conversation: { itemId: "item", runId: "run", resumeSessionId: "session" },
   }),
+  "helper look": (agent) => ({
+    type: "helper",
+    purpose: "look",
+    profile: { agent, model: null },
+    prompt: "Look at this.",
+    look: {
+      repository: "acme/app",
+      commit: "a".repeat(40),
+      minutes: 20,
+      answer: { type: "object", properties: {} },
+    },
+  }),
   "helper consult": helper("consult", { repositories: ["acme/app"] }),
   "probe collection probe_distill": helper("probe_distill"),
   "probe collection probe_write": helper("probe_write", {
@@ -315,7 +327,7 @@ describePglite((connect) => {
         const named = runnerCommandAccount(command as unknown as RunnerCommand);
         expect(named, cell).toEqual({ account, agent });
         expect(verify(envelope), cell).toEqual({ ok: false, reason: "account_unavailable" });
-        if (!path.startsWith("probe collection")) {
+        if (!path.startsWith("probe collection") && path !== "helper look") {
           const [bare] = await host.attachCredentials("runner", [sign(unsigned)]);
           expect(bare?.credential, cell).toBeUndefined();
         }

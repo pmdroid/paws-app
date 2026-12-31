@@ -119,7 +119,11 @@ export async function issueWorld(files: Files | null, { connections = 1 } = {}) 
               ...{ repositoryOwner: "acme", repositoryName: "widgets", pullNumber: 7 },
               ...{ pullUrl: "https://example.test/7", mergeSha: merged },
             },
-      helper: { host: {}, tools: {}, openCode: () => ({}) } as unknown as WorkflowOptions["helper"],
+      helper: {
+        host: {},
+        tools: {},
+        openReader: () => ({}),
+      } as unknown as WorkflowOptions["helper"],
       machines: {} as WorkflowOptions["machines"],
     });
     const loop = new JobLoop(db, clock, { workerId: name });

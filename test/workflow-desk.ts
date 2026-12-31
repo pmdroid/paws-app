@@ -94,7 +94,7 @@ export async function deskWorld(extension: Extension, ...files: string[]) {
       helper: {
         host,
         tools: tools ?? (async () => ({ definitions: [], call: async () => ({ text: "" }) })),
-        openCode: () => ({ reader: {} as never, pathOf: () => "" }),
+        openReader: () => ({ reader: {} as never, pathOf: () => "" }),
         limits: { busyMs: 1, ...limits },
       },
       machines: {} as never,
