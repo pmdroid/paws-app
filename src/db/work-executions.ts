@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
+import { and, asc, eq, exists, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import type { Q, Steps } from "./db";
 import {
   cancelExecutionSteps,
@@ -82,22 +82,32 @@ export function* workAskedSteps(q: Q, itemId: string, key: string): Steps<Execut
   const scope = yield* itemOwnerScopeRowSteps(q, itemId);
   const last = scope?.workspaceId ? yield* newestExecutionSteps(q, scope.workspaceId, key) : null;
   if (!last || answers(last)) return last;
-  if (!isFailedAsk(last) || (yield* workExecutionSteps(q, last.id))?.dropped !== false) return null;
-  return (yield* checkedAgainSteps(q, itemId, last.endedAt!)) ? null : last;
+  if (!isFailedAsk(last)) return null;
+  return (yield* workExecutionSteps(q, last.id))?.dropped === false ? last : null;
 }
 
-function* checkedAgainSteps(q: Q, itemId: string, since: number): Steps<boolean> {
-  const { workItemEvent: event } = q.t;
-  const row = yield* q.one(
+/* Invariant: In the transaction that asks to check the work again. What failed until then is asked again, whichever clock
+ * wrote its end.
+ */
+export function* dropFailedAsksSteps(q: Q, itemId: string): Steps<void> {
+  const { execution: e, workExecution: w } = q.t;
+  const failed = q.orm
+    .select({ id: e.id })
+    .from(e)
+    .where(
+      and(
+        ...[eq(e.id, w.executionId), isNotNull(e.endedAt), ne(e.state, "cancelled")],
+        or(ne(e.state, "done"), isNotNull(e.reason)),
+      ),
+    );
+  yield* q.exec(
     q.orm
-      .select({ id: event.id })
-      .from(event)
+      .update(w)
+      .set({ dropped: true })
       .where(
-        and(eq(event.itemId, itemId), eq(event.event, "reverify_requested"), gt(event.at, since)),
-      )
-      .limit(1),
+        and(eq(w.itemId, itemId), eq(w.dropped, false), ne(w.purpose, "implement"), exists(failed)),
+      ),
   );
-  return row !== undefined;
 }
 
 export function* workExecutionSteps(q: Q, executionId: string): Steps<WorkExecution | null> {

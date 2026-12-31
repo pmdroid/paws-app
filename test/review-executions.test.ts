@@ -367,7 +367,7 @@ for (const [name, more] of Object.entries(useless))
     expect(came).toHaveProperty("failed");
     const after = plane(f, "two");
     expect(await after.look()).toEqual(came);
-    f.clock.advance(1);
+    // Why: The clock stands still, so the retry comes in the same millisecond as the last failure.
     await f.db.run((q) =>
       q.exec(
         q.orm
