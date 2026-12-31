@@ -45,7 +45,7 @@ test("a restart after any saved step still starts the agent, and only once", asy
         (await orStopped(w.start("pylon", "ticket", event, weak))) === "stopped" ||
         (await orStopped(weak.drain())) === "stopped";
     }
-    /* Pylon sends it again when it got no answer. */
+    /* Why: Pylon sends it again when it got no answer. */
     const [id] = await w.start("pylon", "ticket", event);
     const now = async () => (await w.run(id)).state;
     if (stopped) await w.drainTries(async () => (await now()) === "waiting");
