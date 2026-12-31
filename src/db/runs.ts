@@ -4,6 +4,7 @@ import { type Checkpoint, type GitCommitPolicy, type RunKind, type RunStatus } f
 import type { Q, Steps, Db } from "./db";
 import { stopExecutionSteps } from "./executions";
 import { jsonText } from "./json-text";
+import { publicationHoldsRunSteps } from "./runner-backend-reads";
 import { closeRunnerTurnWaitsForRunSteps } from "./runner-turn-waits";
 import { endTurnSteps, lockOpenTurnSteps } from "./turn-executions";
 
@@ -156,11 +157,14 @@ function* saveRunStatusSteps(q: Q, id: string, status: RunStatus, now: number): 
 
 export function* markRunSteps(q: Q, id: string, status: RunStatus, now: number): Steps<void> {
   if (status !== "ended" && status !== "lost") return yield* saveRunStatusSteps(q, id, status, now);
-  /* Invariant: The turn of a run that is over is over too, or saves its work until its own short limit. */
+  /* Invariant: The turn of a run that is over is over too, or saves its work until its own short limit. It stays open
+   * only while Paws still brings the commit of a gone runner to the host, since that becomes its answer.
+   */
   const turn = yield* lockOpenTurnSteps(q, id);
   yield* saveRunStatusSteps(q, id, status, now);
+  if (!turn || (yield* publicationHoldsRunSteps(q, id, now))) return;
   yield* closeRunnerTurnWaitsForRunSteps(q, id, `Run ${status}`, now);
-  if (turn) yield* stopExecutionSteps(q, turn.id, `Its run is ${status}.`, now);
+  yield* stopExecutionSteps(q, turn.id, `Its run is ${status}.`, now);
 }
 
 export async function markRun(
@@ -175,9 +179,6 @@ export async function markRun(
 export function* releaseRunCapacitySteps(q: Q, runId: string, now: number): Steps<void> {
   const { runnerWork, runnerWorkGrant } = q.t;
   const turn = yield* lockOpenTurnSteps(q, runId);
-  const stored = yield* getRunSteps(q, runId);
-  if (stored && (stored.status === "active" || stored.status === "provisioning"))
-    yield* markRunSteps(q, runId, "ended", now);
   yield* q.exec(
     q.orm
       .update(runnerWork)
@@ -187,6 +188,9 @@ export function* releaseRunCapacitySteps(q: Q, runId: string, now: number): Step
   yield* closeRunnerTurnWaitsForRunSteps(q, runId, "Run capacity released", now);
   yield* q.exec(q.orm.delete(runnerWorkGrant).where(eq(runnerWorkGrant.runId, runId)));
   yield* endTurnSteps(q, turn, { cancelled: "Paws released the runner." }, now);
+  const stored = yield* getRunSteps(q, runId);
+  if (stored && (stored.status === "active" || stored.status === "provisioning"))
+    yield* markRunSteps(q, runId, "ended", now);
 }
 
 export async function releaseRunCapacity(store: Db, runId: string, now: number): Promise<void> {
@@ -276,14 +280,13 @@ export async function getItemRunCommitPolicy(
 
 export function* loseActiveItemRunsSteps(q: Q, itemId: string, now: number) {
   const { run } = q.t;
-  const lost = yield* q.all(
+  const open = yield* q.all(
     q.orm
-      .update(run)
-      .set({ status: "lost", updatedAt: now })
-      .where(and(eq(run.itemId, itemId), inArray(run.status, ["active", "provisioning"])))
-      .returning({ id: run.id }),
+      .select({ id: run.id })
+      .from(run)
+      .where(and(eq(run.itemId, itemId), inArray(run.status, ["active", "provisioning"]))),
   );
-  for (const { id } of lost) yield* closeRunnerTurnWaitsForRunSteps(q, id, "Run lost", now);
+  for (const { id } of open) yield* markRunSteps(q, id, "lost", now);
 }
 
 export type AnsweredRunQuestion = {

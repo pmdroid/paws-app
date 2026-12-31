@@ -884,7 +884,6 @@ function* closeLeaseSteps(
   const current = working && ["running", "verifying", "merge_queue"].includes(item.state);
   if (current && !keepsVerification(item))
     yield* applyWorkItemEventSteps(q, item.id, "lease_expired");
-  yield* markRunSteps(q, runId, "lost", now);
   yield* q.exec(
     q.orm
       .update(runnerWork)
@@ -893,6 +892,7 @@ function* closeLeaseSteps(
   );
   yield* q.exec(q.orm.delete(runnerWorkGrant).where(eq(runnerWorkGrant.runId, runId)));
   yield* endTurnSteps(q, turn, { failed }, now);
+  yield* markRunSteps(q, runId, "lost", now);
   const armed = current && (yield* followExpiredLeaseSteps(q, item, row.generation, now));
   return { ids: [runId], armed };
 }

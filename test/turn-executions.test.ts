@@ -11,6 +11,8 @@ import {
   haltSteps,
   insertRunSteps,
   itemTurnSteps,
+  loseActiveItemRunsSteps,
+  markRunSteps,
   repairExecutionsSteps,
   runnerWorkAssignmentSteps,
   setCurrentRunSteps,
@@ -253,6 +255,28 @@ test("a turn whose runner is gone fails once its lease is over", async () => {
   expect(await closeExpiredRunnerLeases(db, clock.at)).toEqual([run.id]);
   expect(await turn()).toMatchObject({ state: "failed", reason: "The runner stopped answering." });
   expect((await work())?.endedAt).toBe(clock.at);
+});
+
+test("a run that ends or gets lost ends its turn, and the runner saves its work first", async () => {
+  for (const status of ["ended", "lost"] as const) {
+    const { turn, work, sent, saved, started, report, db, run, now } = await setup();
+    const { command } = await started();
+    await db.transaction((q) => markRunSteps(q, run.id, status, now()));
+    expect(await turn()).toMatchObject({ state: "stopping", reason: `Its run is ${status}.` });
+    await report(command, { type: "checkpoint", reason: "stop", sha });
+    expect(await turn()).toMatchObject({ state: "cancelled", reason: `Its run is ${status}.` });
+    expect(await saved()).toBe(sha);
+    expect(await sent()).toEqual(["run", "checkpoint", "cancel"]);
+    expect((await work())?.endedAt).not.toBeNull();
+  }
+});
+
+test("a run that ends without a runner ends its turn at once", async () => {
+  const { fixture, turn, work, db, item, now } = await setup();
+  await fixture.admit(1);
+  await db.transaction((q) => loseActiveItemRunsSteps(q, item.id, now()));
+  expect(await turn()).toMatchObject({ state: "cancelled", reason: "Its run is lost." });
+  expect((await work())?.endedAt).not.toBeNull();
 });
 
 test("while a turn is open it says who works on the item, whatever run the item links to", async () => {
