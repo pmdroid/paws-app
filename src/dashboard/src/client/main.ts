@@ -110,7 +110,7 @@ import {
   workspaceName,
   workspaceReader,
 } from "./workspace";
-import { questionTarget } from "./question-link";
+import { itemLinkTarget, questionTarget } from "./question-link";
 
 const RUNNER_PRESENCE_POLL_MS = 60_000;
 
@@ -400,6 +400,14 @@ async function refresh(): Promise<boolean> {
   );
   if (loaded === "stale" || loaded === "signed-out") return false;
   if (loaded === "applied") {
+    const key = itemLinkTarget(route, page.issue);
+    if (key !== null) {
+      const { search, hash } = router.state.location;
+      void router.navigate(routePath({ view: "issues", id: key }) + search + hash, {
+        replace: true,
+      });
+      return false;
+    }
     phase = "ready";
     error = null;
   } else {
