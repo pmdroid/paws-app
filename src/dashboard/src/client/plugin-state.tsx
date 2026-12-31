@@ -10,7 +10,7 @@ export type PluginSummary = {
   label: string;
   version?: string;
   package?: string;
-  state?: "running" | "waiting_for_restart" | "failed" | "off";
+  state?: "running" | "waiting_for_restart" | "failed" | "turned_off" | "off";
   reason?: string;
   runningVersion?: string | null;
   defaultProvider?: DefaultProvider;
@@ -37,6 +37,7 @@ const states = {
   running: ["completed", "Running"],
   waiting_for_restart: ["queued", "Starts after a restart"],
   failed: ["needs_human", "Failed to start"],
+  turned_off: ["needs_human", "Turned off by Paws"],
   off: ["stopped", "Off"],
 } as const;
 const healths = {
@@ -60,7 +61,7 @@ export function pluginState(plugin: PluginSummary, switches: WorkspaceSwitches |
   const kept = (until: string) =>
     runningVersion ? ` Version ${runningVersion} is running ${until}.` : "";
   const reason =
-    state === "failed"
+    state === "failed" || state === "turned_off"
       ? ((plugin.reason ?? "") + kept("instead")).trim()
       : state === "waiting_for_restart"
         ? kept("until then").trim()

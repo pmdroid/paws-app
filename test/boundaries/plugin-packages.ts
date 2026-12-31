@@ -4,6 +4,7 @@ export default [
   "db",
   "issue-vm",
   "journal",
+  "plugin-guard",
   "plugin-settings",
   "plugins",
   "runner-protocol",

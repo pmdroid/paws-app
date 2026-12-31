@@ -267,7 +267,7 @@ export type WorkLine = z.infer<typeof workLine>;
 const entry = identity.extend({
   version: text,
   package: text.optional(),
-  state: z.enum(["running", "waiting_for_restart", "failed", "off"]).optional(),
+  state: z.enum(["running", "waiting_for_restart", "failed", "turned_off", "off"]).optional(),
   reason: text.optional(),
   runningVersion: text.nullable().optional(),
   schemaVersion: number.optional(),

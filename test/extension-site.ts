@@ -22,7 +22,7 @@ type Parts = Partial<Pick<Extension, "on" | "agent" | "data">> & {
 };
 
 /* Why: One workspace with an admin, and extensions that run without a package build. */
-export async function extensionSite(cleanups: (() => unknown)[]) {
+export async function extensionSite(cleanups: (() => unknown)[], stop?: AbortSignal) {
   const { db, close } = await tempStore();
   const dir = mkdtempSync(join(tmpdir(), "paws-extensions-"));
   cleanups.push(close, () => rmSync(dir, { recursive: true, force: true }));
@@ -68,6 +68,6 @@ export async function extensionSite(cleanups: (() => unknown)[]) {
     running.push(made);
     return definition;
   };
-  const extensions = createExtensions(db, dir, [], () => running);
+  const extensions = createExtensions(db, dir, [], () => running, undefined, stop);
   return { db, dir, extensions, running, build, install };
 }

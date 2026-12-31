@@ -23,7 +23,7 @@ type Found = Pick<WorkLine, "state" | "text" | "add">;
 /* Why: What the page of a plugin already knows about another plugin. */
 export type OtherPlugin = Readonly<{
   label: string;
-  state: "running" | "waiting_for_restart" | "failed" | "off";
+  state: "running" | "waiting_for_restart" | "failed" | "turned_off" | "off";
   enabled: boolean;
   definition: PluginDefinition;
   values: Values;
@@ -135,6 +135,8 @@ async function stateOf(line: WorksWith, sources: WorkSources): Promise<Found> {
   if (!other) return { state: "install" };
   if (other.state === "waiting_for_restart") return { state: "restart" };
   if (other.state === "failed") return { state: "open", text: `${other.label} can’t start.` };
+  if (other.state === "turned_off")
+    return { state: "open", text: `Paws turned ${other.label} off, because it got stuck.` };
   if (other.state === "off")
     return { state: "open", text: "Plugins are off for the whole installation." };
   if (!other.enabled) return { state: "turn_on" };

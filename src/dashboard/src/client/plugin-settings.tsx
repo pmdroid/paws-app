@@ -24,7 +24,11 @@ import {
 import { Field, shownFields, valueText, type FormPart, type Values } from "./plugin-fields";
 import { pluginKindLabel } from "./plugin-groups";
 import { RepositoryValues, type RepositoryPart, type SavedValues } from "./plugin-own-values";
-import { openPluginsWithNote, pluginSettingsRequest } from "./plugin-requests";
+import {
+  openPluginsWithNote,
+  pluginPackagesRequest,
+  pluginSettingsRequest,
+} from "./plugin-requests";
 import { PluginSecrets, typedSecrets, type SecretSlot } from "./plugin-secrets";
 import {
   eventLabel,
@@ -280,6 +284,42 @@ function LastFailure({ failure }: { failure: Entry["lastFailure"] }) {
   );
 }
 
+function TurnOnAgain({
+  engine,
+  plugin,
+  reload,
+}: {
+  engine: string;
+  plugin: Entry;
+  reload: () => Promise<void>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const turnOn = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      await pluginPackagesRequest(engine, "PATCH", { package: plugin.package });
+      await reload();
+    } catch (caught) {
+      journalCaught(caught, "plugin-settings.turnOnAgain", null);
+      setError(caught instanceof Error ? caught.message : "Try again.");
+    }
+    setBusy(false);
+  };
+  return (
+    <SettingsRow
+      label="Try this version again"
+      hint="Paws turns the plugin off again if it still keeps Paws from working."
+    >
+      <Button variant="outline" disabled={busy} onClick={() => void turnOn()}>
+        Turn on again
+      </Button>
+      {error && <p role="alert">{error}</p>}
+    </SettingsRow>
+  );
+}
+
 function PluginStatus({
   engine,
   plugin,
@@ -308,6 +348,9 @@ function PluginStatus({
           <WorkspaceSwitch id={id} engine={engine} switches={data.switches} onChange={reload} />
         </div>
       </SettingsRow>
+      {plugin.state === "turned_off" && (
+        <TurnOnAgain engine={engine} plugin={plugin} reload={reload} />
+      )}
       {details && changes && (
         <SettingsRow
           label="Allow changes"

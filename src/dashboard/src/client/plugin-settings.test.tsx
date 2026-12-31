@@ -62,7 +62,7 @@ const harbor = {
   canCheck: false,
   problem: undefined as string | undefined,
 };
-type State = "running" | "waiting_for_restart" | "failed" | "off";
+type State = "running" | "waiting_for_restart" | "failed" | "turned_off" | "off";
 type Page = typeof harbor & {
   package?: string;
   state?: State;
@@ -827,3 +827,23 @@ for (const shared of [true, false]) {
     expect(puts()).toEqual([]);
   });
 }
+
+test("a plugin that Paws turned off says why, and an admin turns it on again", async () => {
+  const reason = "Paws turned this version off, because it kept Paws from working.";
+  entries = [{ ...harbor, package: "@acme/paws-harbor", state: "turned_off", reason }];
+  await open();
+  expect(status()).toContain("Turned off by Paws");
+  expect(status()).toContain(reason);
+  entries = [{ ...harbor, package: "@acme/paws-harbor", state: "running" }];
+  const turnOn = [...document.querySelectorAll<HTMLButtonElement>("#plugin-status button")].find(
+    ({ textContent }) => textContent === "Turn on again",
+  );
+  turnOn!.click();
+  await waitFor(() => status().includes("Running"), { what: "the plugin runs" });
+  expect(calls).toContainEqual({
+    method: "PATCH",
+    path: "/api/settings/plugin-packages",
+    body: { package: "@acme/paws-harbor" },
+  });
+  expect(status()).not.toContain("Turn on again");
+});

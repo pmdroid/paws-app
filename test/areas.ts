@@ -27,6 +27,7 @@ export const AREAS: Record<string, readonly string[]> = {
     "plugin-declared-parts",
     "code-host-missing-jobs",
     "github-missing",
+    "plugin-guard*",
     "plugin-github-package",
     "plugin-opentelemetry-package",
     "plugin-packages",

@@ -99,7 +99,13 @@ const SERVER_TOOLS = 6;
 const SERVER_BYTES = 12_288;
 const HELPER_ANSWER_BYTES = 8_192;
 const isReference = (key: string) => /^[a-z][a-z0-9+.-]*:\/\//.test(key);
-function extensionsOf(store: Db, dir: string, plugins: readonly Extension[], ownTools: OwnTools) {
+function extensionsOf(
+  store: Db,
+  dir: string,
+  plugins: readonly Extension[],
+  ownTools: OwnTools,
+  stop: AbortSignal,
+) {
   const registry = createPluginRegistry(plugins);
   const kinds = new Map(plugins.map((p) => [p.definition.name, p.definition.kind]));
   const byId = new Map(plugins.map((p) => [String(pluginIdOf(p.definition)), p]));
@@ -519,6 +525,7 @@ function extensionsOf(store: Db, dir: string, plugins: readonly Extension[], own
     plugins.filter((p): p is EventSource => p.definition.kind === "event-source"),
     settings,
     context,
+    stop,
   );
   async function inspectRepository(
     workspaceId: string,
@@ -597,11 +604,13 @@ export function createExtensions(
   plugins: readonly Extension[],
   installed: () => readonly InstalledExtension[] = () => [],
   createIssue?: CreateIssue,
+  /* Why: Aborts when Paws stops, so plugin work that hangs doesn't hold up the stop. */
+  stop: AbortSignal = new AbortController().signal,
 ) {
   const own = createOwnExtensions(store, dir, installed, createIssue);
-  const events = createOwnEvents(store, own);
+  const events = createOwnEvents(store, own, stop);
   const ownTools = createOwnTools(store, own);
-  let current = extensionsOf(store, dir, plugins, ownTools);
+  let current = extensionsOf(store, dir, plugins, ownTools, stop);
   const runHelper = createHelperRunner({
     host: { store, secretsDir: dir },
     own,
@@ -665,7 +674,7 @@ export function createExtensions(
       };
     },
     refresh() {
-      current = extensionsOf(store, dir, plugins, ownTools);
+      current = extensionsOf(store, dir, plugins, ownTools, stop);
     },
   };
 }

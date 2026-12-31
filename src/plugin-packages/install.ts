@@ -33,6 +33,7 @@ import {
   type Q,
 } from "../db";
 import { issueVmName } from "../issue-vm";
+import { forgetTurnedOffSteps, turnOnAgainSteps } from "../plugin-guard";
 import { MOVED_PLUGINS, SHIPPED_PLUGIN_IDS, type MovedPlugin } from "../plugins";
 import { readPluginArchive } from "./archive";
 import { createPluginClone, type PluginClone } from "./clone";
@@ -185,6 +186,7 @@ function* storePluginSteps(
     yield* moveIdentitySteps(q, move, now);
     yield* deletePluginPackageSteps(q, name);
   }
+  yield* forgetTurnedOffSteps(q, name);
   // Why: A developer builds one version many times, so a new build takes the place of the one before it.
   if (same) yield* deletePluginVersionSteps(q, name, version);
   yield* dropConvertedPluginRowsSteps(q, name);
@@ -639,6 +641,15 @@ export function createPluginPackages(options: {
       return { manifest, unchanged };
     },
 
+    /* Why: Paws turns a plugin off that keeps it from working. A person may try the same build again. */
+    async turnOnAgain(actor: PluginActor, name: string): Promise<boolean> {
+      return store.transaction(function* (q) {
+        yield* lockPluginPackagesSteps(q);
+        yield* requireInstallerSteps(q, actor);
+        return yield* turnOnAgainSteps(q, actor, name, now());
+      });
+    },
+
     /* Why: What the dialog says before a person deletes a plugin's data with it. */
     rowCounts: () => store.run(pluginRowCountsSteps),
 
@@ -697,6 +708,7 @@ export function createPluginPackages(options: {
           if (kind === "language" || kind === "model-catalog")
             yield* updateSettingSteps(q, removalKey(kind, pluginId), () => "removed", now());
         yield* deletePluginPackageSteps(q, name);
+        yield* forgetTurnedOffSteps(q, name);
         const gone = deleteData ? yield* deletePluginDataSteps(q, name) : null;
         yield* auditWorkspaceAccessSteps(q, {
           ...actor,

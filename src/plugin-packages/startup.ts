@@ -40,6 +40,7 @@ import {
   type NetworkPlugin,
   type VmProviderPlugin,
 } from "../plugins";
+import { turnedOffPluginsSteps, whyTurnedOff, type PluginGuard } from "../plugin-guard";
 import type { MovedPluginInUse } from "./install";
 import { loadPluginPackage, type LoadedPlugin } from "./load";
 import {
@@ -58,6 +59,8 @@ export type PluginStart = Readonly<{
   version: string;
   sha256: string;
   problem: string | null;
+  /* Why: Paws turned this build off, because it kept Paws from working. */
+  turnedOff?: boolean;
   kind: string;
   pluginId: string;
   label: string;
@@ -158,6 +161,8 @@ export async function startInstalledPlugins(options: {
   /* Why: A removed plugin stays loaded until the turns that use it have ended. */
   busy?: (plugin: { kind: string; pluginId: string }) => Promise<boolean>;
   timeoutMs?: number;
+  /* Why: Notices when a plugin keeps Paws from working. */
+  guard?: PluginGuard;
 }): Promise<InstalledPlugins> {
   const { store, folder, off, timeoutMs = LOAD_TIMEOUT_MS, busy = async () => false } = options;
   const issueSources: IssueSource[] = [];
@@ -440,16 +445,29 @@ export async function startInstalledPlugins(options: {
     const about = { kind: listed.kind, pluginId, label: labelOf(listed.manifest, name) };
     let { sha256 } = listed;
     const alone = onlyNewestRuns(listed);
-    const record = (problem: string | null) => {
+    const record = (problem: string | null, turnedOff = false) => {
       const kept = alone || (problem === null && started) ? [] : (starts.get(name) ?? []);
-      starts.set(name, [...kept, { version, sha256, problem, ...about }]);
+      starts.set(name, [
+        ...kept,
+        { version, sha256, problem, ...(turnedOff ? { turnedOff } : {}), ...about },
+      ]);
     };
     try {
       const row = await store.run((q) => pluginPackageSteps(q, name, version));
       if (!row) throw new PluginPackageError("The plugin was removed.");
       // Why: Another process may have stored a new build of this version since the list was read.
       sha256 = row.sha256;
-      const plugin = await load(row);
+      const stopped = (await store.run(turnedOffPluginsSteps)).get(name);
+      if (stopped?.sha256 === sha256) return record(whyTurnedOff(stopped), true);
+      const build = { package: name, sha256 };
+      const loaded = options.guard?.starting(build);
+      let plugin: LoadedPlugin;
+      try {
+        plugin = await load(row);
+      } finally {
+        loaded?.();
+      }
+      plugin = options.guard?.watch(plugin, build) ?? plugin;
       if (plugin.definition.kind === "extension")
         await convertRows(store, row, (plugin as Extension).data ?? []);
       const before = running.get(name);
@@ -501,8 +519,28 @@ export async function startInstalledPlugins(options: {
     const stored = new Map(
       (await store.run(pluginPackagesSteps)).map((row) => [row.package, row] as const),
     );
+    const turnedOff = await store.run(turnedOffPluginsSteps);
     let changed = false;
     let removed = false;
+    // Why: An admin turned it on again, here or in another process.
+    for (const [name, tried] of starts) {
+      const kept = tried.filter(
+        (entry) => !entry.turnedOff || turnedOff.get(name)?.sha256 === entry.sha256,
+      );
+      if (kept.length === tried.length) continue;
+      starts.set(name, kept);
+      changed = true;
+    }
+    // Why: Another process of this Paws got stuck in this build, so it doesn't go on here either.
+    for (const [name, entry] of running) {
+      const build = starts.get(name)?.find(({ problem }) => problem === null)?.sha256;
+      if (!startsLive(entry) || !build || turnedOff.get(name)?.sha256 !== build) continue;
+      untold = true;
+      entry.take();
+      running.delete(name);
+      starts.delete(name);
+      journal(`plugin stopped: ${name}`);
+    }
     if (retryFailed)
       for (const [name, tried] of starts)
         if (tried.every(startsLive))
@@ -603,7 +641,7 @@ export const costExporter = ({ exporters }: InstalledExporters) =>
 export const monitoringExporter = ({ exporters }: InstalledExporters) =>
   chosenExporter("monitoring", exporters);
 
-export type PluginState = "running" | "waiting_for_restart" | "failed" | "off";
+export type PluginState = "running" | "waiting_for_restart" | "failed" | "turned_off" | "off";
 
 export function pluginState(
   installed: InstalledPlugins,
@@ -616,7 +654,8 @@ export function pluginState(
     .get(name)
     ?.find((entry) => entry.version === version && entry.sha256 === sha256);
   if (!start) return { state: "waiting_for_restart", problem: null };
-  return { state: start.problem === null ? "running" : "failed", problem: start.problem };
+  const { problem, turnedOff } = start;
+  return { state: problem === null ? "running" : turnedOff ? "turned_off" : "failed", problem };
 }
 
 /* Why: Some kinds start and stop only when Paws restarts. */
@@ -663,6 +702,7 @@ export function missingStage(
   if (state === "off")
     return "which is turned off, because Paws was started with PAWS_PLUGINS=off.";
   if (state === "failed") return `which didn't start: ${problem}`;
+  if (state === "turned_off") return `which is off: ${problem}`;
   return "which is installed and starts in a moment.";
 }
 
