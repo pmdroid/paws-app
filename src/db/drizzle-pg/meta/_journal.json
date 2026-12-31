@@ -1821,6 +1821,13 @@
       "when": 1798704817824,
       "tag": "0259_closeout_receipts",
       "breakpoints": true
+    },
+    {
+      "idx": 260,
+      "version": "7",
+      "when": 1798713363592,
+      "tag": "0260_execution_stopping",
+      "breakpoints": true
     }
   ]
 }

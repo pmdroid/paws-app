@@ -76,6 +76,8 @@ import {
 } from "../core";
 import { cancelOpenJobsSteps, emitJobReady, enqueueJobOnceSteps, type Job } from "./jobs";
 import { cancelItemExecutionsSteps } from "./work-executions";
+import { cancelExecutionSteps, isOpenExecution } from "./executions";
+import { itemTurnSteps, turnRunId } from "./turn-executions";
 import { closeFixRecordsSteps, type FixOutcome } from "./fix-records";
 import { journal } from "./journal";
 import { enqueueOutboxOnceSteps } from "./outbox";
@@ -687,8 +689,12 @@ export function* markResumedSteps(q: Q, id: string, now: number) {
   yield* setItemSteps(q, id, { recoveryAttempts: 1, resumedAt: now });
 }
 
-export function* setCurrentRunSteps(q: Q, id: string, runId: string | null) {
+/* Security: Whatever another run still has on a machine ends here, so only the item's own run can act for it. */
+export function* setCurrentRunSteps(q: Q, id: string, runId: string | null, now = Date.now()) {
   yield* setItemSteps(q, id, { currentRunId: runId });
+  const turn = yield* itemTurnSteps(q, id);
+  if (turn && isOpenExecution(turn.state) && turnRunId(turn) !== runId)
+    yield* cancelExecutionSteps(q, turn.id, "Another run took the work over.", now);
 }
 
 export async function setCurrentRun(store: Db, id: string, runId: string | null): Promise<void> {

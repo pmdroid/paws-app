@@ -59,6 +59,7 @@ import {
 } from "./runner-lease";
 import { answerExecutionSteps, lockExecutionSteps } from "./executions";
 import { runExecutionSteps } from "./runner-executions";
+import { endTurnSteps, lockOpenTurnSteps } from "./turn-executions";
 import { mergeCallInFlightSteps } from "./remote-merges";
 import { publicationHoldsRunSteps } from "./runner-backend-reads";
 import { PUBLISH_BUNDLE_JOB } from "./run-bundles";
@@ -825,7 +826,8 @@ function expiredLeases(q: Q, now: number, runId?: string) {
     .from(sql`runner_work w JOIN run r ON r.id = w.run_id`)
     .where(
       sql`w.ended_at IS NULL AND w.lease_until <= ${cutoff}${runId === undefined ? sql`` : sql` AND w.run_id = ${runId}`}
-           AND (w.execution_id IS NOT NULL OR NOT EXISTS (
+           AND (EXISTS (SELECT 1 FROM work_execution own
+             WHERE own.execution_id=w.execution_id AND own.purpose <> 'implement') OR NOT EXISTS (
              SELECT 1 FROM job j WHERE ${jobPayloadText(q, "j", "itemId")}=r.item_id
              AND j.status='running' AND (j.locked_until IS NULL OR j.locked_until> ${now})))
            AND r.status IN ('active', 'provisioning')
@@ -871,8 +873,9 @@ function* closeLeaseSteps(
   const row = yield* q.one(expiredLeases(q, now, runId).for("update", { skipLocked: true }));
   if (!row || (generation !== undefined && row.generation !== generation)) return none;
   if (yield* publicationHoldsRunSteps(q, runId, now, row.generation)) return none;
-  if (executionId) {
-    const failed = "The runner stopped answering.";
+  const failed = "The runner stopped answering.";
+  const turn = yield* lockOpenTurnSteps(q, runId);
+  if (executionId && !turn) {
     const came = yield* answerExecutionSteps(q, executionId, row.commandId, { failed }, now);
     if (came === "saved") return { ids: [runId], armed: true };
   }
@@ -889,6 +892,7 @@ function* closeLeaseSteps(
       .where(and(eq(runnerWork.runId, runId), isNull(runnerWork.endedAt))),
   );
   yield* q.exec(q.orm.delete(runnerWorkGrant).where(eq(runnerWorkGrant.runId, runId)));
+  yield* endTurnSteps(q, turn, { failed }, now);
   const armed = current && (yield* followExpiredLeaseSteps(q, item, row.generation, now));
   return { ids: [runId], armed };
 }

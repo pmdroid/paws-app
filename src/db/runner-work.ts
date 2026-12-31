@@ -68,6 +68,19 @@ export function* itemRunnerCancelWorkSteps(q: Q, itemId: string) {
   );
 }
 
+/* Invariant: Also true once the runner has confirmed it, so nobody sends a second one. */
+export function* runnerCancelSentSteps(q: Q, runId: string, generation: number): Steps<boolean> {
+  const { runnerCommand: c } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select({ id: c.id })
+      .from(c)
+      .where(and(eq(c.runId, runId), eq(c.generation, generation), eq(c.kind, "cancel")))
+      .limit(1),
+  );
+  return row !== undefined;
+}
+
 type CancelLookup = { runId: string; runnerId: string; generation: number; now: number };
 
 export function* pendingRunnerCancelSteps(q: Q, input: CancelLookup) {
@@ -553,6 +566,7 @@ export function* assignRunnerWorkSteps(q: Q, work: NewAssignment): Steps<void> {
         target: w.runId,
         set: {
           ...assigned,
+          executionId: work.executionId ?? null,
           lastSequence: 0,
           consumedSequence: 0,
           endedAt: null,
@@ -786,6 +800,17 @@ export function* branchRunnerWorkSteps(q: Q, branchName: string) {
   );
 }
 
+/* Invariant: The work of a check or a review, which has a run of its own. A turn belongs to the item's run. */
+export function ownRunOfExecution(q: Q) {
+  const { runnerWork: w, workExecution: own } = q.t;
+  return exists(
+    q.orm
+      .select({ one: sql`1` })
+      .from(own)
+      .where(and(eq(own.executionId, w.executionId), ne(own.purpose, "implement"))),
+  );
+}
+
 export function* extendStalledRunnerWorkSteps(
   q: Q,
   startedAt: number,
@@ -793,8 +818,8 @@ export function* extendStalledRunnerWorkSteps(
   ownerInstance: string,
 ) {
   const { runnerWork: w, runnerWorkGrant: g, runnerCommand: c, run } = q.t;
-  // Why: No control plane owns the run of an execution, so whichever one stalled gives it the time back.
-  const stalled = or(eq(run.ownerInstance, ownerInstance), isNotNull(w.executionId));
+  // Why: No control plane owns the run of a check or a review, so whichever one stalled gives it the time back.
+  const stalled = or(eq(run.ownerInstance, ownerInstance), ownRunOfExecution(q));
   const rows = yield* q.all(
     q.orm
       .select({

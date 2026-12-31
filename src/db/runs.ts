@@ -4,6 +4,7 @@ import { type Checkpoint, type GitCommitPolicy, type RunKind, type RunStatus } f
 import type { Q, Steps, Db } from "./db";
 import { jsonText } from "./json-text";
 import { closeRunnerTurnWaitsForRunSteps } from "./runner-turn-waits";
+import { endTurnSteps, lockOpenTurnSteps } from "./turn-executions";
 
 export type StoredRun = {
   id: string;
@@ -180,6 +181,7 @@ export async function markRun(
 
 export function* releaseRunCapacitySteps(q: Q, runId: string, now: number): Steps<void> {
   const { runnerWork, runnerWorkGrant } = q.t;
+  const turn = yield* lockOpenTurnSteps(q, runId);
   const stored = yield* getRunSteps(q, runId);
   if (stored && (stored.status === "active" || stored.status === "provisioning"))
     yield* markRunSteps(q, runId, "ended", now);
@@ -191,6 +193,7 @@ export function* releaseRunCapacitySteps(q: Q, runId: string, now: number): Step
   );
   yield* closeRunnerTurnWaitsForRunSteps(q, runId, "Run capacity released", now);
   yield* q.exec(q.orm.delete(runnerWorkGrant).where(eq(runnerWorkGrant.runId, runId)));
+  yield* endTurnSteps(q, turn, { cancelled: "Paws released the runner." }, now);
 }
 
 export async function releaseRunCapacity(store: Db, runId: string, now: number): Promise<void> {

@@ -100,6 +100,11 @@ import {
   latestModelCatalogRowSteps,
   applyRunnerCloseoutStepSteps,
   lockRunExecutionSteps,
+  lockOpenTurnSteps,
+  endTurnSteps,
+  endStoppedTurnSteps,
+  recordTurnCheckpointSteps,
+  sendTurnSteps,
 } from "../db";
 import { agentCredentialAuth, readAgentCredentialSteps } from "../credentials";
 import { journal, journalCaught } from "../journal";
@@ -543,6 +548,9 @@ export function createRunnerWork(options: {
     )
       throw new Error("Run assignment generation conflicts.");
     const leaseUntil = Math.min(command.expiresAt, at + RUNNER_LEASE_MS);
+    const until = deadline ?? command.expiresAt - STOP_CHECKPOINT_WINDOW_MS;
+    const execution =
+      executionId ?? (command.type === "run" ? yield* sendTurnSteps(q, command, until, at) : null);
     const envelope = yield* queueSteps(q, command);
     yield* assignRunnerWorkSteps(q, {
       runId: command.runId,
@@ -551,16 +559,16 @@ export function createRunnerWork(options: {
       generation: command.generation,
       runnerFence: accepting.fence,
       commandId: command.id,
-      ...(executionId ? { executionId } : {}),
+      ...(execution ? { executionId: execution } : {}),
       leaseUntil,
     });
-    // Invariant: An execution's own job holds its deadline.
+    // Invariant: The item's own job takes the answer of a turn in, so that one also gets woken.
     if (!executionId)
       yield* parkRunnerTurnWaitSteps(q, {
         runId: command.runId,
         commandId: command.id,
         generation: command.generation,
-        deadline: deadline ?? command.expiresAt - STOP_CHECKPOINT_WINDOW_MS,
+        deadline: until,
         wakeAt: command.expiresAt,
         now: at,
       });
@@ -574,6 +582,7 @@ export function createRunnerWork(options: {
     const command = RunnerCommandSchema.parse(input);
     if (isLeasedRunnerCommand(command)) throw new Error("Use work assignment for run commands.");
     if (command.type === "helper") throw new Error("Use session assignment for helper commands.");
+    if (command.type === "checkpoint") throw new Error("Stop the turn to save its work.");
     if (command.type === "rebase")
       throw new Error("Use enqueueRepositoryCommand for repository commands.");
     return command;
@@ -587,13 +596,15 @@ export function createRunnerWork(options: {
     )
       throw new Error("Command scope or lifetime is invalid.");
     if (command.type === "cancel") {
+      const turn = yield* lockOpenTurnSteps(q, command.runId);
       const work = yield* runnerWorkAssignmentSteps(q, command.runId);
       if (!work || work.runnerId !== command.runnerId || work.generation !== command.generation)
         throw new Error("Cancellation assignment changed.");
       yield* endRunnerWorkSteps(q, work.runId, work.generation, now());
       yield* deleteRunnerWorkGrantsSteps(q, work.runId);
+      yield* endTurnSteps(q, turn, { cancelled: "Paws told the runner to stop." }, now());
     }
-    if (command.type === "handover" || command.type === "checkpoint") {
+    if (command.type === "handover") {
       const work = yield* runnerWorkAssignmentSteps(q, command.runId);
       if (
         !work ||
@@ -602,11 +613,7 @@ export function createRunnerWork(options: {
         work.endedAt !== null ||
         (yield* workCommandSteps(q, work)).type !== "run"
       )
-        throw new Error(
-          command.type === "handover"
-            ? "Handover assignment changed."
-            : "Checkpoint assignment changed.",
-        );
+        throw new Error("Handover assignment changed.");
     }
     return yield* queueSteps(q, command);
   }
@@ -1223,7 +1230,9 @@ export function createRunnerWork(options: {
           generation: input.generation,
           sequence: input.sequence,
         };
-        const executionId = step && (yield* lockRunExecutionSteps(q, input.runId));
+        const checkpoint = input.event.type === "checkpoint" ? input.event : null;
+        const executionId =
+          step || checkpoint ? yield* lockRunExecutionSteps(q, input.runId) : null;
         const saved = yield* storedRunnerEventSteps(q, key, key.sequence);
         const work = yield* authorizedSteps(q, input, saved !== null);
         const command = yield* workCommandSteps(q, work);
@@ -1238,6 +1247,8 @@ export function createRunnerWork(options: {
         // Why: Nobody reads along while Closeout waits for an execution, so its steps are saved as they come.
         if (step && executionId && step.type !== "report")
           yield* applyRunnerCloseoutStepSteps(q, command.itemId, step.head, step, at);
+        if (checkpoint && command.type === "run")
+          yield* recordTurnCheckpointSteps(q, command, checkpoint, at);
         const preview =
           input.event.type === "preview"
             ? input.event
@@ -1285,6 +1296,9 @@ export function createRunnerWork(options: {
             { runId: input.runId, generation: input.generation, commandId: command.id },
             at,
           );
+        // Invariant: A turn that Paws stops ends with the commit that it saved.
+        if (checkpoint?.reason === "stop" && (yield* endStoppedTurnSteps(q, input.runId, at)))
+          woke = true;
         return { duplicate: false };
       });
       if (woke) emitJobReady(store);
@@ -1300,8 +1314,10 @@ export function createRunnerWork(options: {
     authorizeSteps,
     async finish(runId: string, generation: number, db = store) {
       const reactivated = await db.transaction(function* (q) {
+        const turn = yield* lockOpenTurnSteps(q, runId);
         if ((yield* finishRunnerWorkSteps(q, runId, generation, now())) !== 1)
           throw new Error("Run assignment changed.");
+        yield* endTurnSteps(q, turn, { cancelled: "Paws released the runner." }, now());
         yield* deleteRunnerWorkGrantsSteps(q, runId);
         return yield* reactivateIdleSteps(
           q,

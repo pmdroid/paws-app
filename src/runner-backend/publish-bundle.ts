@@ -229,7 +229,7 @@ export function publishBundleHandler(
         yield* updateRunBundleSteps(q, receipt.id, { publication });
         if (candidate === null || !lost || (yield* recorded(q, candidate)) !== null) return true;
         const { runId, generation, commandId } = candidate;
-        yield* endLostRunnerWorkSteps(q, runId, generation, now(), false);
+        yield* endLostRunnerWorkSteps(q, runId, generation, now(), false, why);
         const executionId = yield* runExecutionSteps(q, runId);
         if (executionId)
           yield* answerExecutionSteps(q, executionId, commandId, { failed: why }, now());

@@ -1,4 +1,4 @@
-import { and, asc, eq, isNotNull, isNull, ne, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import type { Q, Steps } from "./db";
 import {
   cancelExecutionSteps,
@@ -9,6 +9,7 @@ import {
   rejectResultSteps,
   retryExecutionSteps,
   startExecutionSteps,
+  stopExecutionSteps,
   type Execution,
 } from "./executions";
 import { getItemCandidateSteps } from "./item-candidate";
@@ -97,17 +98,21 @@ function* workExecutionStandsSteps(
   if (work?.itemId !== item.id || item.cancelRequested || item.state === "cancelled") return false;
   const execution = yield* executionSteps(q, executionId);
   if (!execution || !isOpenExecution(execution.state)) return false;
-  return work.head === null || (yield* getItemCandidateSteps(q, item.id))?.sha === work.head;
+  return (yield* getItemCandidateSteps(q, item.id))?.sha === work.head;
 }
 
-/* Security: Work without an execution belongs to the item only while it is its current run. */
+/* Security: Work without an execution belongs to the item only while it is its current run. So does the turn of the
+ * item's agent, which ends as soon as another run takes the item.
+ */
 export function* runHoldsItemSteps(
   q: Q,
   item: WorkItemRecord,
   runId: string,
   executionId: string | null,
 ): Steps<boolean> {
-  if (executionId === null) return item.currentRunId === runId;
+  const turn =
+    executionId === null || (yield* workExecutionSteps(q, executionId))?.purpose === "implement";
+  if (turn) return item.currentRunId === runId;
   return yield* workExecutionStandsSteps(q, executionId, item);
 }
 
@@ -119,7 +124,7 @@ export function* itemHasCommandAwaySteps(q: Q, itemId: string): Steps<boolean> {
       .select({ id: e.id })
       .from(e)
       .innerJoin(w, eq(w.executionId, e.id))
-      .where(and(eq(w.itemId, itemId), eq(e.state, "away")))
+      .where(and(eq(w.itemId, itemId), inArray(e.state, ["away", "stopping"])))
       .limit(1),
   );
   return row !== undefined;
@@ -137,7 +142,7 @@ export function* lockRunExecutionSteps(q: Q, runId: string): Steps<string | null
 
 /* Invariant: Everywhere an item is stopped, cancelled or gets another commit, this ends what runs for it. It locks the
  * item first, so nothing can start in between. A runner that has the command gets a cancel, and its slot stays taken
- * until it confirms.
+ * until it confirms. The turn of an agent saves its work before that.
  */
 export function* cancelItemExecutionsSteps(
   q: Q,
@@ -163,7 +168,7 @@ export function* cancelItemExecutionsSteps(
   yield* getWorkItemSteps(q, itemId, true);
   const ended: string[] = [];
   for (const { id } of yield* q.all(open))
-    if (yield* cancelExecutionSteps(q, id, reason, now)) ended.push(id);
+    if ((yield* stopExecutionSteps(q, id, reason, now)) === null) ended.push(id);
   return ended;
 }
 

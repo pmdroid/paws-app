@@ -1,0 +1,255 @@
+import { afterEach, expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
+import {
+  beginExecutionSteps,
+  cancelItemExecutionsSteps,
+  claimNextJobSteps,
+  closeExpiredRunnerLeases,
+  EXECUTION_QUEUE,
+  getWorkItem,
+  haltSteps,
+  insertRunSteps,
+  itemTurnSteps,
+  repairExecutionsSteps,
+  runnerWorkAssignmentSteps,
+  setCurrentRunSteps,
+  TURN_TIME_LIMIT,
+  turnAtLimitSteps,
+} from "../src/db";
+import { createTurnStop } from "../src/runner-backend/stop";
+import type { RunnerEvent } from "../src/runner-protocol";
+import { seed } from "./pglite-fixtures";
+import { runnerWorkFixture } from "./runner-work-fixture";
+import { waitFor } from "./wait-for";
+
+const open: { close(): Promise<void> }[] = [];
+afterEach(async () => {
+  for (const fixture of open.splice(0)) await fixture.close();
+});
+
+const sha = "c".repeat(40);
+const TURN_MS = 180_000;
+const SAVE_MS = 120_000;
+
+async function setup() {
+  const fixture = await runnerWorkFixture();
+  open.push(fixture);
+  const { clock, runnerId, run, item } = fixture;
+  const now = () => clock.at;
+  const at = {
+    turn: () => fixture.db.run((q) => itemTurnSteps(q, item.id)),
+    work: () => fixture.db.run((q) => runnerWorkAssignmentSteps(q, run.id)),
+    saved: async () => (await getWorkItem(fixture.db, item.id))?.checkpoint?.wipCommit,
+    sent: () =>
+      fixture.db.run(function* (q) {
+        const { runnerCommand: c } = q.t;
+        const rows = yield* q.all(
+          q.orm.select({ kind: c.kind }).from(c).where(eq(c.runId, run.id)).orderBy(c.ordinal),
+        );
+        return rows.map(({ kind }) => kind);
+      }),
+  };
+  /* Why: Stands for any control plane that is still alive. It knows only what the database holds. */
+  const otherPlane = () =>
+    fixture.db.transaction(function* (q) {
+      const job = yield* claimNextJobSteps(q, {
+        ...{ now: now(), queues: [EXECUTION_QUEUE], leaseMs: 30_000, workerId: "other" },
+      });
+      if (!job) return false;
+      yield* beginExecutionSteps(q, job, (job.payload as { execution: string }).execution, now());
+      return true;
+    });
+  let sequence = 0;
+  async function started(generation = 1) {
+    const turn = await fixture.admit(generation);
+    sequence = 0;
+    await fixture.work.acknowledge(runnerId, turn.command.id);
+    await beat([generation]);
+    return turn;
+  }
+  const beat = (generations: number[]) => {
+    const running = generations.map((generation) => ({ runId: run.id, generation }));
+    return fixture.work.heartbeat(runnerId, {}, undefined, undefined, running);
+  };
+  /* Why: A runner renews its lease all the time, so a jump of the clock has to do the same. */
+  async function pass(ms: number, generation = 1) {
+    for (const end = clock.at + ms; clock.at < end;) {
+      clock.at = Math.min(end, clock.at + 20_000);
+      await beat([generation]);
+    }
+  }
+  async function report(command: { id: string; generation: number }, event: RunnerEvent) {
+    const { generation } = command;
+    const work = { runnerId, runId: run.id, generation };
+    const { token } = await fixture.work.issueGrant({ ...work, commandId: command.id });
+    await fixture.work.event({ ...work, token, sequence: ++sequence, event });
+  }
+  return { ...fixture, now, ...at, otherPlane, started, beat, pass, report, fixture };
+}
+
+test("a turn is an open execution of its item until the runner answers, and the item's job closes the machine", async () => {
+  const { fixture, turn, work, started, run, item, clock } = await setup();
+  const { command, submit } = await started();
+  expect(await turn()).toMatchObject({
+    ...{ kind: "runner", key: `turn:${item.id}`, number: 1, state: "away" },
+    ...{ dispatchId: command.id, deadlineAt: clock.at + TURN_MS, changes: false },
+    input: { runId: run.id, profile: { agent: "codex", model: "scripted" }, account: null },
+  });
+  await submit();
+  expect(await turn()).toMatchObject({
+    ...{ state: "done", reason: null },
+    result: { runId: run.id, generation: 1, commandId: command.id },
+  });
+  expect((await work())?.endedAt).toBeNull();
+  await fixture.work.finish(run.id, 1);
+  expect((await turn())?.number).toBe(1);
+});
+
+test("the next command of the run is the next number, which says why the one before ended", async () => {
+  const { fixture, turn, started, run, runnerId, workspaceId, now } = await setup();
+  await started();
+  const first = await turn();
+  await fixture.db.transaction((q) =>
+    fixture.work.enqueueSteps(q, {
+      ...{ id: crypto.randomUUID(), type: "cancel", runId: run.id, runnerId, workspaceId },
+      ...{ generation: 1, issuedAt: now(), expiresAt: now() + 60_000 },
+    }),
+  );
+  const ended = await turn();
+  expect(ended).toMatchObject({ id: first!.id, state: "cancelled" });
+  const [cancel] = (await fixture.work.commands(runnerId)).filter(
+    ({ payload }) => payload.type === "cancel",
+  );
+  const commandId = cancel!.payload.id;
+  const gone = [{ runId: run.id, generation: 1, commandId }];
+  await fixture.work.acknowledge(runnerId, commandId);
+  await fixture.work.heartbeat(runnerId, {}, undefined, undefined, [], gone);
+  await started(2);
+  expect(await turn()).toMatchObject({
+    ...{ number: 2, state: "away" },
+    input: { after: { execution: first!.id, reason: ended!.reason } },
+  });
+});
+
+test("a control plane that dies before the command is saved leaves no turn behind", async () => {
+  const { fixture, turn, work, sent, runCommand } = await setup();
+  const dies = fixture.db.transaction((q) =>
+    fixture.work.assignSteps(q, runCommand(1), false, () => {
+      throw new Error("The control plane died.");
+    }),
+  );
+  await expect(dies).rejects.toThrow("died");
+  expect([await turn(), await work(), await sent()]).toEqual([null, null, []]);
+  await fixture.admit(1);
+  expect(await turn()).toMatchObject({ number: 1, state: "away" });
+});
+
+test("the turn's own job stops it at its limit when its control plane is gone, and saves the last commit first", async () => {
+  const { turn, work, sent, saved, started, pass, report, otherPlane, db, item, run } =
+    await setup();
+  const { command } = await started();
+  await pass(TURN_MS - 1);
+  expect(await otherPlane()).toBe(false);
+  await pass(1);
+  expect(await otherPlane()).toBe(true);
+  expect(await turn()).toMatchObject({ state: "stopping", reason: TURN_TIME_LIMIT, endedAt: null });
+  expect((await work())?.endedAt).toBeNull();
+  expect(await sent()).toEqual(["run", "checkpoint"]);
+  await report(command, { type: "checkpoint", reason: "stop", sha });
+  expect(await turn()).toMatchObject({ state: "cancelled", reason: TURN_TIME_LIMIT });
+  expect(await saved()).toBe(sha);
+  expect(await sent()).toEqual(["run", "checkpoint", "cancel"]);
+  expect((await work())?.endedAt).not.toBeNull();
+  expect(await db.run((q) => turnAtLimitSteps(q, item.id, run.id))).toBe(command.id);
+});
+
+test("a control plane that dies while a turn stops leaves the end to the turn's own job", async () => {
+  const { fixture, turn, work, sent, started, pass, otherPlane, run, now, db } = await setup();
+  await started();
+  const dead = createTurnStop({
+    store: fixture.db,
+    now: () => now(),
+    pollIntervalMs: 60_000_000,
+  });
+  void dead(run.id, "stopped by a person");
+  await waitFor(async () => (await turn())?.state === "stopping");
+  await pass(SAVE_MS - 1);
+  expect(await otherPlane()).toBe(false);
+  await db.run((q) => q.exec(q.orm.delete(q.t.job).where(eq(q.t.job.queue, EXECUTION_QUEUE))));
+  await db.run((q) => repairExecutionsSteps(q, now()));
+  expect(await otherPlane()).toBe(false);
+  await pass(1);
+  expect(await otherPlane()).toBe(true);
+  expect(await turn()).toMatchObject({ state: "cancelled", reason: "stopped by a person" });
+  expect(await sent()).toEqual(["run", "checkpoint", "cancel"]);
+  expect((await work())?.endedAt).not.toBeNull();
+});
+
+test("a control plane that dies between the answer and the end leaves the answer to the next one", async () => {
+  const { fixture, turn, sent, started, run, pass, otherPlane } = await setup();
+  const { command, submit, result } = await started();
+  await submit();
+  await pass(TURN_MS + SAVE_MS + 60_000);
+  expect(await otherPlane()).toBe(false);
+  await fixture.reopen();
+  expect(await fixture.results.read(run.id, 1, command.id)).toMatchObject({
+    candidateSha: result.candidateSha!,
+  });
+  await fixture.work.finish(run.id, 1);
+  expect(await turn()).toMatchObject({ state: "done" });
+  expect(await sent()).toEqual(["run"]);
+});
+
+test("halting an item lets its turn save the last commit, and nothing after that", async () => {
+  const { turn, saved, sent, started, report, db, item, now } = await setup();
+  const { command } = await started();
+  await seed(db, (q) => q.orm.update(q.t.workItem).set({ cancelRequested: 1 }));
+  const current = await getWorkItem(db, item.id);
+  await db.transaction((q) => haltSteps(q, current!, now()));
+  expect(await turn()).toMatchObject({ state: "stopping", reason: "The work was stopped." });
+  await report(command, { type: "checkpoint", reason: "stop", sha });
+  expect(await saved()).toBe(sha);
+  expect(await turn()).toMatchObject({ state: "cancelled", reason: "The work was stopped." });
+  expect(await sent()).toEqual(["run", "checkpoint", "cancel"]);
+  await expect(
+    report(command, { type: "checkpoint", reason: "stop", sha: "d".repeat(40) }),
+  ).rejects.toThrow();
+});
+
+test("an answer that comes while a turn stops is kept, and the turn still ends as stopped", async () => {
+  const { fixture, turn, started, db, item, now, run } = await setup();
+  const { command, submit } = await started();
+  await db.transaction((q) => cancelItemExecutionsSteps(q, item.id, "paused", now()));
+  await submit();
+  expect(await turn()).toMatchObject({ state: "cancelled", reason: "paused" });
+  expect(await fixture.results.read(run.id, 1, command.id)).not.toBeNull();
+});
+
+test("a runner that never took the command is cancelled at once", async () => {
+  const { fixture, turn, sent, db, item, now } = await setup();
+  await fixture.admit(1);
+  await db.transaction((q) => cancelItemExecutionsSteps(q, item.id, "paused", now()));
+  expect(await turn()).toMatchObject({ state: "cancelled", reason: "paused" });
+  expect(await sent()).toEqual(["run", "cancel"]);
+});
+
+test("another run that takes the item ends the turn of the one before", async () => {
+  const { turn, work, started, report, db, item, now } = await setup();
+  const { command } = await started();
+  await db.transaction(function* (q) {
+    const next = yield* insertRunSteps(q, { itemId: item.id, now: now() });
+    yield* setCurrentRunSteps(q, item.id, next.id, now());
+  });
+  expect(await turn()).toMatchObject({ state: "cancelled" });
+  expect((await work())?.endedAt).not.toBeNull();
+  await expect(report(command, { type: "progress", text: "late" })).rejects.toThrow();
+});
+
+test("a turn whose runner is gone fails once its lease is over", async () => {
+  const { turn, work, started, db, clock, run } = await setup();
+  await started();
+  clock.at += 600_000;
+  expect(await closeExpiredRunnerLeases(db, clock.at)).toEqual([run.id]);
+  expect(await turn()).toMatchObject({ state: "failed", reason: "The runner stopped answering." });
+  expect((await work())?.endedAt).toBe(clock.at);
+});

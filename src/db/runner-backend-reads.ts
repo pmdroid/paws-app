@@ -6,6 +6,8 @@ import { lastRunCandidateSteps, PUBLISH_BUNDLE_JOB, publishBundleJobKey } from "
 import { runnerLeaseCutoff } from "./runner-lease";
 import { runnerResultForCommandSteps } from "./runner-results";
 import { closeRunnerTurnWaitSteps } from "./runner-turn-waits";
+import { runnerWorkAssignmentSteps } from "./runner-work";
+import { endTurnSteps, lockOpenTurnSteps } from "./turn-executions";
 import { workspaceMemberUsableWhere } from "./workspace";
 
 export function* runnerNameSteps(q: Q, runnerId: string): Steps<string | null> {
@@ -381,8 +383,10 @@ export function* endLostRunnerWorkSteps(
   generation: number,
   at: number,
   recover = true,
+  reason = "The runner lost the work.",
 ): Steps<boolean> {
   if (recover && (yield* awaitLostPublicationSteps(q, runId, generation, at))) return true;
+  const turn = yield* lockOpenTurnSteps(q, runId);
   const { runnerWork: work, runnerWorkGrant: grant } = q.t;
   yield* q.exec(
     q.orm
@@ -392,6 +396,8 @@ export function* endLostRunnerWorkSteps(
   );
   yield* closeRunnerTurnWaitSteps(q, runId, generation, "cancelled", "Runner work was lost", at);
   yield* q.exec(q.orm.delete(grant).where(eq(grant.runId, runId)));
+  if ((yield* runnerWorkAssignmentSteps(q, runId))?.generation === generation)
+    yield* endTurnSteps(q, turn, { failed: reason }, at);
   return false;
 }
 

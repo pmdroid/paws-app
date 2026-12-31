@@ -15,7 +15,7 @@ export function createRemoteCancellation(options: {
   work: RunnerWork;
   now?: () => number;
   pollIntervalMs?: number;
-  checkpoint?: (runId: string, store?: Db) => Promise<unknown> | null;
+  stopTurn?: (runId: string, reason: string, store?: Db) => Promise<void>;
 }) {
   const { store: defaultStore, work } = options;
   const now = options.now ?? Date.now;
@@ -24,10 +24,12 @@ export function createRemoteCancellation(options: {
     signal?: AbortSignal,
     store = defaultStore,
   ): Promise<void> {
-    if (options.checkpoint) {
+    const { stopTurn } = options;
+    if (stopTurn) {
       const running = await store.run((q) => itemOpenRunnerWorkRunsSteps(q, itemId));
-      const waiting = running.map((row) => options.checkpoint!(row.runId, store)).filter(Boolean);
-      if (waiting.length) await Promise.all(waiting);
+      await Promise.all(
+        running.map(({ runId }) => stopTurn(runId, "Paws stopped the work.", store)),
+      );
     }
     const requests = await store.transaction(function* (q) {
       const rows = yield* itemRunnerCancelWorkSteps(q, itemId);
