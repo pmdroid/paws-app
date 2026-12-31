@@ -24,7 +24,7 @@ export type Work = Readonly<{
   save(by: string, subject: string, plan: Plan): Promise<Did>;
   start(by: string, subject: string, plan: Plan): Promise<Did>;
 }>;
-const Handed = contract("work@1", z.strictObject({ work: z.string() }));
+const Handed = contract("work-item@1", z.strictObject({ work: z.string() }));
 const Nothing = contract("nothing@1", z.strictObject({}));
 const full = ["title", "problem", "accept", "repository"];
 const handed = (did: Did) => {

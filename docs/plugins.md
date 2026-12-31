@@ -858,15 +858,15 @@ export default () =>
 
 The schema of a value decides how it looks:
 
-| Value                                   | On the page                                                           | In a form                                                                |
-| --------------------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| `z.string()`                            | Text, as a block when it is long                                      | Text field, with several lines when it may hold more than 300 characters |
-| Choice of `z.literal()`                 | The label from `title`                                                | Select                                                                   |
-| `z.boolean()`                           | Yes or No                                                             | Switch                                                                   |
-| `z.number()`                            | A number in the person's format                                       | Number field                                                             |
-| `z.number()` with `shows: "time"`       | Date and time in the person's time zone. The value is in milliseconds | Date field                                                               |
-| `z.string()` with `shows: "link"`       | A link with its host                                                  | Text field                                                               |
-| `z.string()` with `shows: "work"`       | The key and title of the work with this ID                            | Not possible                                                             |
+| Value                             | On the page                                                           | In a form                                                                |
+| --------------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| `z.string()`                      | Text, as a block when it is long                                      | Text field, with several lines when it may hold more than 300 characters |
+| Choice of `z.literal()`           | The label from `title`                                                | Select                                                                   |
+| `z.boolean()`                     | Yes or No                                                             | Switch                                                                   |
+| `z.number()`                      | A number in the person's format                                       | Number field                                                             |
+| `z.number()` with `shows: "time"` | Date and time in the person's time zone. The value is in milliseconds | Date field                                                               |
+| `z.string()` with `shows: "link"` | A link with its host                                                  | Text field                                                               |
+| `z.string()` with `shows: "work"` | The key and title of the work with this ID                            | Not possible                                                             |
 
 A link opens only when it starts with `https://` and goes to one of the plugin's `hosts` or to the connected tracker. Any other address is shown as text.
 
