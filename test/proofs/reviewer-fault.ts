@@ -6,7 +6,8 @@ export default {
     "src/loop/orchestrator.ts",
     "test/loop.visual-review.test.ts",
   ],
-  summary: "A failed reviewer retries three times alongside visual review, then asks once.",
+  summary:
+    "A failed reviewer is asked again after an approval of the pictures, and the approval stays.",
   agent: () => [],
   async run(proof) {
     const child = Bun.spawn(
@@ -15,7 +16,7 @@ export default {
         "--no-env-file",
         "test",
         "-t",
-        "a failing reviewer retries",
+        "a failing reviewer is asked again",
         "test/loop.visual-review.test.ts",
       ],
       { stdout: "pipe", stderr: "pipe" },

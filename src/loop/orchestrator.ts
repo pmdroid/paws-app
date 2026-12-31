@@ -5197,7 +5197,14 @@ export class Orchestrator {
           ...asking,
           ready: () => ready(commit, stepId, () => need([...checks.fromCi, ...checks.carried])),
           ...(deps.signal ? { signal: deps.signal } : {}),
-          report: (body) => report(body),
+          report: (body) => {
+            if (decide && !loggedRunnerFallback)
+              (this.options.journal ?? journal)(
+                `${item.key}: no recorded Closeout results at ${commit}, running checks again`,
+              );
+            loggedRunnerFallback = true;
+            report(body);
+          },
           need,
           toolchain: () => this.toolchain(item),
           sessionPath,
@@ -5233,12 +5240,6 @@ export class Orchestrator {
       const key = `${commit}${later ? `:${stepId}` : ""}${deferred.length ? ` ${deferred.join(" ")}` : ""}`;
       let checks = runnerChecks.get(key);
       if (!checks) {
-        if (decide && !loggedRunnerFallback) {
-          (this.options.journal ?? journal)(
-            `${item.key}: no recorded Closeout results at ${commit}, running checks again`,
-          );
-          loggedRunnerFallback = true;
-        }
         const probes =
           commit === head && checkoutExclusions.length === 0
             ? (carriedProbes ??= this.rulesCommit(item.id).then((rules) =>
