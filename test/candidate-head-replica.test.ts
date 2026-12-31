@@ -183,7 +183,7 @@ function instance(input: {
       },
     })),
     launch,
-    remoteExecution: { agentForItem: () => runner, agentForSession: () => runAgent },
+    remoteExecution: { agentForItem: () => runner },
     ciRecheckWait: { pollMs: 10, maxWaitMs: 50 },
     ...(input.journal ? { journal: input.journal } : {}),
     ...(input.readRepositoryConfig ? { readRepositoryConfig: input.readRepositoryConfig } : {}),

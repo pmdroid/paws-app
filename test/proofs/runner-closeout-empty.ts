@@ -17,7 +17,6 @@ export default {
   },
   agent: (input) => (input.itemId.startsWith(ACME_B.identifier) ? candidateCi.agent(input) : []),
   remoteExecution: (db) => ({
-    agentForSession: () => runAgent,
     agentForItem: () =>
       cloneRunnerPg(
         { owner: "acme", repo: "widgets" },

@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { expect, test } from "bun:test";
-import { runAgent, type RunAgentResult } from "../src/acp";
+import type { RunAgentResult } from "../src/acp";
 import type { Clock } from "../src/core";
 import { JobLoop, OutboxDispatcher, listRuns, registerInstance, runOwner } from "../src/db";
 import { createFakeGitHub } from "../packages/plugin-github/src/github";
@@ -84,7 +84,7 @@ test("a run the orchestrator starts records the instance that started it", async
     })),
     launch: () => ({ command: "false", args: [], env: process.env }),
     journal: () => {},
-    remoteExecution: { agentForItem: () => runner, agentForSession: () => runAgent },
+    remoteExecution: { agentForItem: () => runner },
   });
   try {
     await orchestrator.startIssue();

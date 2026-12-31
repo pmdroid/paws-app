@@ -1046,13 +1046,6 @@ export type OrchestratorOptions = {
     dispatchOnAssignment?: boolean;
     cancelItem?(itemId: string): Promise<void>;
     slotFree?(): Promise<boolean>;
-    agentForSession?(
-      sessionId: string,
-      purpose: "classify" | "select_repository",
-      onLaneWait?: (waiting: boolean) => Promise<void>,
-      itemId?: string,
-      runnerId?: string,
-    ): typeof runAgent;
     agentForItem(
       itemId: string,
       onDispatch?: (q: Q, runId: string, runnerName: string) => Steps<void>,

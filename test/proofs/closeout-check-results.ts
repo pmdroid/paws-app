@@ -15,7 +15,6 @@ export default {
   files: { [configPath]: config("notify") },
   readRepositoryConfig: (mirror) => readMirrorRepositoryConfig(mirror),
   remoteExecution: (db) => ({
-    agentForSession: () => runAgent,
     agentForItem: () =>
       cloneRunnerPg(
         { owner: "acme", repo: "widgets" },

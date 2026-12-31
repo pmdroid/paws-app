@@ -20,7 +20,6 @@ export default {
     "The runner finds the item's branch at a tip Paws didn't push, without the saved work. Paws asks once with Continue from the branch tip or Stop instead of retrying until the start times out, and the answer restarts the item into an agent turn.",
   remoteExecution: (db) => ({
     dispatchOnAssignment: true,
-    agentForSession: () => runAgent,
     agentForItem: () =>
       cloneRunnerPg(
         { owner: "acme", repo: "widgets" },

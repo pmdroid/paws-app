@@ -268,9 +268,6 @@ async function holdFixture(starterRunner: StarterRunner) {
       return { command: "/forbidden-local-agent", args: [] };
     },
     remoteExecution: {
-      agentForSession() {
-        throw new Error("This fixture does not request a routing helper");
-      },
       agentForItem(itemId) {
         return (options) => backend.forItem(itemId)({ ...options, networkGit: git });
       },

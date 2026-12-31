@@ -161,9 +161,6 @@ export async function turnPlanes(names = ["first"]) {
       reviewRequirements: async () => ({ ok: true, items: [] }),
       launch: () => ({ command: "/forbidden-local-agent", args: [] }),
       remoteExecution: {
-        agentForSession() {
-          throw new Error("This fixture does not request a routing helper");
-        },
         agentForItem: (itemId) => (options) =>
           backend.forItem(itemId)({
             ...options,

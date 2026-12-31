@@ -135,7 +135,7 @@ test("a checks run whose rule breaks asks the rule question before the checks, a
       client: githubClient(bare, github),
     })),
     launch,
-    remoteExecution: { agentForItem: () => runner, agentForSession: () => runAgent },
+    remoteExecution: { agentForItem: () => runner },
   });
   const flush = async () => {
     for (let round = 0; round < 20; round++) {
@@ -386,7 +386,6 @@ test("idle checks ask once at the quiet limit and a twenty-minute command keeps 
     launch,
     remoteExecution: {
       agentForItem: () => runner,
-      agentForSession: () => runAgent,
     },
   });
   const flush = async () => {
@@ -614,7 +613,7 @@ async function runnerChecks(
       client: githubClient(bare, github),
     })),
     launch,
-    remoteExecution: { agentForItem: () => runner, agentForSession: () => runAgent },
+    remoteExecution: { agentForItem: () => runner },
   });
   try {
     await orchestrator.startIssue();

@@ -39,7 +39,6 @@ export default {
       })
       .map((step) => (step.type === "fs_write" ? { ...step, content: input.itemId + "\n" } : step)),
   remoteExecution: (db) => ({
-    agentForSession: () => runAgent,
     agentForItem: () => async (options) => {
       const item = (await listWorkItems(db)).find(({ key }) => options.itemId.startsWith(key))!;
       const { remoteUrl } = (await getWorkItemRepository(db, item.id))!;

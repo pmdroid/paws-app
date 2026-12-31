@@ -166,9 +166,6 @@ spyOn(loop, "attachOrchestrator").mockImplementation((options) => {
     })),
     remoteExecution: {
       agentForItem: backend.forItem,
-      agentForSession() {
-        throw new Error("Unexpected routing helper");
-      },
       cancelItem: (id) => backend.cancelItem(id),
     },
     launch() {

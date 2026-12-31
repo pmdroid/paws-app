@@ -172,7 +172,7 @@ async function verified(
             reviewer,
           }) + (mode === "enforce" ? "rulecheck: { mode: enforce }\n" : ""),
         ),
-      remoteExecution: { agentForSession: () => runAgent, agentForItem: () => runner },
+      remoteExecution: { agentForItem: () => runner },
       closeoutGate: verdicts.closeoutGate,
       ...(itemRunners
         ? {

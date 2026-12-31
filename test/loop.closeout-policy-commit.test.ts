@@ -78,7 +78,7 @@ test("a check main adds after the branch base passes on the runner's policy, in 
     issues: [issue],
     ...{ pawsRoot: layout.pawsRoot, home: layout.home, placementPollMs: 1, clock },
     repositories: [{ ...repository, remoteUrl: layout.bare }],
-    remoteExecution: { agentForSession: () => runAgent, agentForItem: () => runner },
+    remoteExecution: { agentForItem: () => runner },
     closeoutGate: verdicts.closeoutGate,
     launch(input) {
       const script = path.join(layout.root, `${crypto.randomUUID()}.json`);

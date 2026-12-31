@@ -327,9 +327,6 @@ export async function probeExecutionStopStates(root: string) {
           ? {
               remoteExecution: {
                 cancelItem: remote.cancelItem,
-                agentForSession() {
-                  throw new Error("Unexpected helper dispatch");
-                },
                 agentForItem() {
                   throw new Error("Unexpected item dispatch");
                 },

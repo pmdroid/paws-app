@@ -1089,9 +1089,7 @@ async function verifyingWithHeldGate(
         client: githubClient(layout.bare, github),
       })),
       launch,
-      ...(options.remote
-        ? { remoteExecution: { agentForItem: () => runAgent, agentForSession: () => runAgent } }
-        : {}),
+      ...(options.remote ? { remoteExecution: { agentForItem: () => runAgent } } : {}),
       closeoutGate: () => gate,
       ...(options.quietMinutes
         ? {

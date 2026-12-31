@@ -60,7 +60,6 @@ items:
       full_on: ["widgets.txt"]
 `,
   remoteExecution: (db) => ({
-    agentForSession: () => runAgent,
     agentForItem: () => cloneRunnerPg({ owner: "acme", repo: "widgets" }, runner, db),
   }),
   agent: ({ purpose, itemId }) => {
