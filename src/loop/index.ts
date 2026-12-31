@@ -46,8 +46,8 @@ export {
 } from "./merge-jobs";
 export { itemCiJob } from "./item-ci";
 export { repositoryCommentFilter, type PullCommentFilter } from "./pull-comments";
-export { restart, halt, askSteps } from "./operations";
-export { decideLinkAsk } from "./link-ask";
+export { restart, askSteps } from "./operations";
+
 export { runnerWaitQuestionSteps } from "./runner-wait";
 export {
   pendingVisualReviewSteps,
@@ -70,12 +70,7 @@ export {
   startSuggestionTurn,
   withDecisions,
 } from "./suggested-findings";
-export {
-  askRiskApproval,
-  riskApprovalFor,
-  riskGateOn,
-  RISK_GATE_NEEDS_PUBLIC_URL,
-} from "./risk-approval";
+export { riskApprovalFor, riskGateOn, RISK_GATE_NEEDS_PUBLIC_URL } from "./risk-approval";
 
 export { RiskDisplayReader } from "./risk-display";
 export { HOST_DISK_FULL_THOUGHT } from "./disk-full";

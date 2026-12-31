@@ -1,5 +1,5 @@
 import type { ReviewThread } from "../plugins";
-export type { ReviewThread, ReviewThreadComment } from "../plugins";
+export type { ReviewThread } from "../plugins";
 /* Invariant: A code host without review threads is "not_available", which never means that nothing is open. */
 export type OpenThreads = readonly ReviewThread[] | "not_available";
 

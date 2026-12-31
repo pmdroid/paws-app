@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test";
 import {
   parseAgentEvent,
   parseLinearAdministration,
-  parseLinearSessionInstallation,
   parseLinearUndelegation,
 } from "../packages/plugin-linear/src/linear";
 
@@ -125,30 +124,6 @@ describe("Linear administration event normalization", () => {
       parseLinearAdministration(event({ ...payload, type: "OAuthApp", action: "updated" })),
     ).toBeNull();
   });
-
-  test("session installation metadata comes from the verified event and rejects mismatched scope", () => {
-    const raw = {
-      ...payload,
-      type: "AgentSessionEvent",
-      action: "created",
-      agentSession: {
-        id: "session",
-        ...scope,
-        issue: { id: "issue", teamId: "team", team: { id: "team" } },
-      },
-    };
-    expect(parseLinearSessionInstallation(event(raw))).toEqual({
-      ...scope,
-      sessionId: "session",
-      teamId: "team",
-    });
-    raw.agentSession.organizationId = "other-organization";
-    expect(parseLinearSessionInstallation(event(raw))).toBeNull();
-    raw.agentSession.organizationId = scope.organizationId;
-    raw.agentSession.appUserId = "other-user";
-    expect(parseLinearSessionInstallation(event(raw))).toBeNull();
-    expect(parseLinearSessionInstallation({ ...event(raw), source: "poll" })).toBeNull();
-  });
 });
 
 describe("Linear issue undelegation", () => {
@@ -194,29 +169,4 @@ describe("Linear issue undelegation", () => {
       parseLinearUndelegation(issue({ delegateId: null }, { delegateId: "paws-app" }), null),
     ).toBeNull();
   });
-
-  test.each(["team", "issue", "event"])(
-    "contradictory %s ownership gives no session installation scope",
-    (contradiction) => {
-      const source = {
-        ...payload,
-        type: "AgentSessionEvent",
-        action: "created",
-        agentSession: {
-          id: "session",
-          ...scope,
-          issueId: "issue",
-          issue: { id: "issue", teamId: "team", team: { id: "team" } },
-        },
-      };
-      if (contradiction === "team") source.agentSession.issue.team.id = "other-team";
-      if (contradiction === "issue") source.agentSession.issue.id = "other-issue";
-      const created = parseAgentEvent(JSON.stringify(source), "session-delivery", at)!;
-      expect(
-        parseLinearSessionInstallation(
-          contradiction === "event" ? { ...created, issueId: "other-issue" } : created,
-        ),
-      ).toBeNull();
-    },
-  );
 });

@@ -7,7 +7,6 @@ import {
   exists,
   gte,
   inArray,
-  isNull,
   lt,
   notExists,
   notInArray,

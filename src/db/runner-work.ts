@@ -1,6 +1,5 @@
 import {
   and,
-  count,
   desc,
   eq,
   exists,
@@ -304,25 +303,6 @@ export function* nextRoutineHealthCommandSteps(q: Q, runnerId: string, now: numb
   );
   if (routine.some((row) => row.acknowledgedAt !== null)) return null;
   return routine[0]?.ordinal ?? null;
-}
-
-export function* runnerAgentOpenWorkCountSteps(q: Q, runnerId: string, agent: string, at: number) {
-  const { runnerWork: w, run } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({ count: count() })
-      .from(w)
-      .innerJoin(run, eq(run.id, w.runId))
-      .where(
-        and(
-          eq(w.runnerId, runnerId),
-          eq(run.agent, agent),
-          isNull(w.endedAt),
-          gt(w.leaseUntil, runnerLeaseCutoff(at)),
-        ),
-      ),
-  );
-  return row!.count;
 }
 
 export function* runnerHasOpenWorkSteps(q: Q, runnerId: string, at: number) {

@@ -45,9 +45,9 @@ const SUGGESTIONS_QUERY = `query IssueRepositorySuggestions(
 
 const LABELS = "labels(first: 50) { nodes { name parent { name } } }";
 
-const HINTS_QUERY = `query IssueRepositoryHints($id: String!, $fromWebhook: Boolean = false) {
+const HINTS_QUERY = `query IssueRepositoryHints($id: String!) {
   issue(id: $id) {
-    description @skip(if: $fromWebhook)
+    description
     ${LABELS}
     parent { ${LABELS} }
     project { ${LABELS} }
@@ -139,11 +139,7 @@ export function createLinearRepositoryMethods(client: LinearClient): LinearRepos
     },
     async issueRepositoryHints(issueId, options) {
       options?.signal?.throwIfAborted();
-      const data = await client.query(
-        HINTS_QUERY,
-        { id: issueId, fromWebhook: options?.webhookIssue?.description !== undefined },
-        options,
-      );
+      const data = await client.query(HINTS_QUERY, { id: issueId }, options);
       options?.signal?.throwIfAborted();
       const issue = isRecord(data) ? data["issue"] : null;
       if (!isRecord(issue)) throw new Error("Linear returned no issue for repository hints");
@@ -155,10 +151,7 @@ export function createLinearRepositoryMethods(client: LinearClient): LinearRepos
           at: typeof comment["createdAt"] === "string" ? comment["createdAt"] : "",
         }))
         .sort((left, right) => left.at.localeCompare(right.at));
-      const description =
-        options?.webhookIssue?.description === undefined
-          ? (readString(issue, "description") ?? "")
-          : (options.webhookIssue.description ?? "");
+      const description = readString(issue, "description") ?? "";
       return {
         mentions: [description, ...comments.map((comment) => comment.body)].flatMap(
           repositoryMentions,

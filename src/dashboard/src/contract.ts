@@ -1,4 +1,4 @@
-export { holdsExecution, isBlockerSatisfied } from "../../core";
+export { isBlockerSatisfied } from "../../core";
 
 import { journalCaught } from "./journal";
 import { readTimeCost, type StatusTimeCost } from "./time-cost-contract";
@@ -1684,15 +1684,6 @@ function readOverviewQuestion(input: unknown, path: string): OverviewQuestion {
 export const NEEDS_INPUT_API_PATH = "/api/needs-input";
 
 const NEEDS_INPUT_WAITS = ["question", "rounds", "closeout", "start", "risk"] as const;
-
-export interface NeedsInputEntry {
-  questionId: string | null;
-  itemId: string;
-  itemKey: string;
-  title: string;
-  wait: (typeof NEEDS_INPUT_WAITS)[number];
-  askedAt: number;
-}
 
 export type NeedsInputResponse = z.infer<(typeof needsInputContract.responses)[200]>;
 

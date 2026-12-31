@@ -1,8 +1,5 @@
 import { and, asc, desc, eq, inArray, lt, max } from "drizzle-orm";
 import { type Q, type Db, type Steps } from "./db";
-import type { githubDelivery } from "./schema-pg";
-
-export type IntegrationEvent = typeof githubDelivery.$inferSelect;
 
 type DeliveryReceipt = {
   deliveryId: string;

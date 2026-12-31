@@ -20,37 +20,3 @@ export interface WorkWriter {
     input: { key: string; dependsOn: readonly string[] },
   ): Promise<SetWorkDependenciesResult>;
 }
-
-export interface FakeWorkWriter extends WorkWriter {
-  calls: { tool: "add_work" | "start_work"; scope: RuntimeReadScope; input: unknown }[];
-}
-
-export function fakeWorkWriter(answers: {
-  addWork?: (scope: RuntimeReadScope, input: AddWorkRequest) => AddWorkResult | WriteRefusal;
-  startWork?: (scope: RuntimeReadScope, input: StartWorkRequest) => StartWorkResult;
-  setDependencies?: WorkWriter["setDependencies"];
-}): FakeWorkWriter {
-  const calls: FakeWorkWriter["calls"] = [];
-  return {
-    calls,
-    async addWork(scope, input) {
-      calls.push({ tool: "add_work", scope, input });
-      if (answers.addWork === undefined) return { refused: true, message: "No answer." };
-      return answers.addWork(scope, input);
-    },
-    async startWork(scope, input) {
-      calls.push({ tool: "start_work", scope, input });
-      if (answers.startWork === undefined)
-        return {
-          id: input.id,
-          status: "refused",
-          message: "No answer.",
-          approvalUrl: null,
-          state: null,
-        };
-      return answers.startWork(scope, input);
-    },
-    setDependencies:
-      answers.setDependencies ?? (async () => ({ ok: false, reason: "not_found" as const })),
-  };
-}

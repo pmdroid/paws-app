@@ -51,14 +51,14 @@ export const list = (ref: string | readonly string[]) =>
 export const FAILED = "failed";
 export const ways = (when: string | readonly string[] = []) =>
   list(when).map((one) => {
-    const [step = "", choice = ""] = one.split(".");
-    return { step, choice };
+    const [name = "", choice = ""] = one.split(".");
+    return { step: name, choice };
   });
 /* Invariant: The steps that have to end before this one can start. */
 export const before = (step: Definition["steps"][string]) => [
   ...new Set([
     ...Object.values(step.takes).flatMap(list),
-    ...ways(step.when).map(({ step }) => step),
+    ...ways(step.when).map((way) => way.step),
   ]),
 ];
 
@@ -127,16 +127,16 @@ export function problems(kit: Kit, definition: Definition): string[] {
   for (const [id, own] of Object.entries(steps)) {
     const say = (text: string) => found.push(`${id}: ${text}`);
     if (id === "trigger") say("this name is taken.");
-    const step = kit.steps.get(own.use);
-    if (!step) {
+    const part = kit.steps.get(own.use);
+    if (!part) {
       say(`No installed plugin has the step ${own.use}.`);
       continue;
     }
-    const checked = (step.settings ?? z.strictObject({})).safeParse(own.with);
+    const checked = (part.settings ?? z.strictObject({})).safeParse(own.with);
     if (!checked.success) say(words(checked.error));
     for (const name of Object.keys(own.takes))
-      if (!step.takes[name]) say(`${own.use} has no input ${name}.`);
-    for (const [name, port] of Object.entries(step.takes)) {
+      if (!part.takes[name]) say(`${own.use} has no input ${name}.`);
+    for (const [name, port] of Object.entries(part.takes)) {
       const refs = own.takes[name] === undefined ? [] : list(own.takes[name]);
       if (!refs.length && !port.many) say(`the input ${name} is empty.`);
       if (refs.length > 1 && !port.many) say(`the input ${name} takes only one.`);
@@ -157,9 +157,9 @@ export function problems(kit: Kit, definition: Definition): string[] {
       }
     }
     if (
-      step.outside &&
+      part.outside &&
       !OWN.test(own.use) &&
-      !Object.values(step.takes).some(({ contract }) => contract.approves)
+      !Object.values(part.takes).some(({ contract }) => contract.approves)
     )
       say(`${own.use} changes something outside of Paws, so it has to take something approved.`);
     for (const { step: from, choice } of ways(own.when)) {
@@ -175,9 +175,9 @@ export function problems(kit: Kit, definition: Definition): string[] {
   }
   /* Invariant: Before the merge, a fix can bring a new commit, and every step after it runs again. */
   const of = (name: string) =>
-    Object.keys(steps).filter((id) => givesOf(kit, definition, id) === name);
-  const final = new Set(of(Merged.name).flatMap((id) => after(definition, id)));
-  for (const id of new Set(of(Changed.name).flatMap((id) => after(definition, id)))) {
+    Object.keys(steps).filter((one) => givesOf(kit, definition, one) === name);
+  const final = new Set(of(Merged.name).flatMap((one) => after(definition, one)));
+  for (const id of new Set(of(Changed.name).flatMap((one) => after(definition, one)))) {
     const { use } = steps[id]!;
     if (kit.steps.get(use)?.outside && !OWN.test(use) && !final.has(id))
       found.push(`${id}: the commit can still change here. Put it after the merge.`);

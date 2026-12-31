@@ -1,4 +1,4 @@
-export { adapterFor, selectExecError, selectorCapabilities } from "./select";
+export { adapterFor, selectExecError } from "./select";
 export {
   failedTestsText,
   fittedTests,
@@ -7,14 +7,7 @@ export {
   storedTestSelection,
 } from "./format";
 export { parseJunit } from "./junit";
-export {
-  failedTestFiles,
-  missingDir,
-  planTestSelection,
-  runTestCheck,
-  type TestCheckResult,
-  type TestExecuted,
-} from "./run";
+export { failedTestFiles, missingDir, planTestSelection, runTestCheck } from "./run";
 export type {
   FailedTest,
   StoredFailedTests,

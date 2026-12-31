@@ -16,12 +16,12 @@ import {
   type WorkflowRunRow,
   type WorkflowStepRow,
 } from "../db";
-import type { Call, Event, Step } from "../plugins";
+import type { Event, Step } from "../plugins";
 import { FAILED, list, ways, type Definition, type Kit } from "./definition";
 import { settle, stateOf, type RunState } from "./next";
 
 export type Run = WorkflowRunRow<Definition>;
-export type AnyCall = Call<any, any>;
+export type AnyCall = Parameters<NonNullable<Step["run"]>>[1];
 export type With = Readonly<{ kit: Kit; now: number }>;
 export type StepInput = Readonly<{ run: string; step: string; hint?: string }>;
 
@@ -275,6 +275,7 @@ export function* personSteps(
 type How = (q: Q, run: Run) => Steps<Run | string>;
 const plainly = (how: (run: Run) => Run | string): How =>
   function* (_q, run) {
+    yield* [];
     return how(run);
   };
 

@@ -14,7 +14,6 @@ export type {
   CiCheck,
   WaitingCiCheck,
   FailedCheck,
-  PassedCheck,
   MainCi,
   PullReview,
   PullMergeable,

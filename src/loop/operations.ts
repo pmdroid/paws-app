@@ -17,7 +17,7 @@ import {
   type StoredQuestion,
 } from "../questions";
 
-export { halt, restartSteps, type RestartHandoff } from "../db";
+export { restartSteps, type RestartHandoff } from "../db";
 
 type Asker = QuestionAsker & { pending?: boolean; workspace?: boolean };
 type AskArgs =

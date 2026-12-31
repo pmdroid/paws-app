@@ -97,15 +97,11 @@ import { openRunnerRuntimeInventory } from "./runtimes";
 export {
   installedAgent,
   openRunnerAgents,
-  RUNNER_AGENT_REQUESTS,
-  RUNNER_AGENT_STATUS,
   RUNNER_AGENTS_BASE,
   type AgentHost,
   type RunnerAgents,
 } from "./agents";
 import type { RunnerAgents } from "./agents";
-
-export { openRunnerRuntimeInventory, RUNNER_RUNTIME_INVENTORY_LIMIT } from "./runtimes";
 
 class RemoteFailure extends Error {}
 class GitHubFailure extends RemoteFailure {

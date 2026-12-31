@@ -18,12 +18,6 @@ type DoctorCheck = {
 
 type DoctorPlugin = { id: string; label: string; version: string; checkedAt: number | null };
 
-let latest: readonly DoctorCheck[] = [];
-
-export function latestDoctorChecks(): readonly DoctorCheck[] {
-  return latest;
-}
-
 const NAMES: Record<string, string> = {
   home: "Paws home folder",
   network: "Network",
@@ -141,10 +135,6 @@ export function createDoctorChecks() {
         checks?: DoctorCheck[];
         error?: string;
       };
-      if (response.ok) {
-        latest = result.checks ?? [];
-        document.dispatchEvent(new Event("paws:doctor-checks"));
-      }
       html = response.ok
         ? renderDoctorChecks(result.checks ?? [])
         : renderDoctorChecks(null, result.error ?? `Request failed (${response.status}).`);

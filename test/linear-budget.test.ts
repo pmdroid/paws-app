@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
   createLinearClient,
-  createLinearIssueLifecycle,
   createLinearLedger,
   createLinearTracker,
   linearCaller,
@@ -265,17 +264,14 @@ describe("Linear plugin budget", () => {
       ledger,
     });
     const tracker = createLinearTracker(client);
-    const lifecycle = createLinearIssueLifecycle(client);
     const ignore = () => {};
     await tracker.loadEpic("issue").catch(ignore);
     await tracker.getIssueContext!("issue").catch(ignore);
     await tracker.projectOverview!("issue").catch(ignore);
-    await lifecycle.inspect("issue").catch(ignore);
     await linearCaller("intake", () => tracker.loadEpic("issue").catch(ignore));
     expect(Object.keys(ledger.usage().callers).sort()).toEqual([
       "intake",
       "issue-context",
-      "issue-inspect",
       "issue-snapshot",
       "project-overview",
     ]);

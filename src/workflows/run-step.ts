@@ -82,16 +82,17 @@ export function stepKind(options: {
         if (typeof ready === "string")
           throw new Refused(`The plugin of ${use} is off or misses its settings.`);
         const { workspaceId } = run;
-        const with_ = {
+        const given = {
           workspaceId,
           values: ready.values,
           signal,
           repositories,
           needs: step.needs,
         };
-        return own.stepHostOf(installed, with_, secrets);
+        return own.stepHostOf(installed, given, secrets);
       };
       const paws = await host();
+      let failure: string;
       try {
         const came = await whileJobSlotReleased(() =>
           bounded(signal, async () => step.run!(paws, call)),
@@ -99,8 +100,9 @@ export function stepKind(options: {
         return { result: withoutSecrets(checkedResult(step, call.settings, came), secrets) };
       } catch (error) {
         if (error instanceof Refused) throw error;
-        throw new Error(redactAgentText(errorSummary(error), secrets));
+        failure = redactAgentText(errorSummary(error), secrets);
       }
+      throw new Error(failure);
     },
   };
 }

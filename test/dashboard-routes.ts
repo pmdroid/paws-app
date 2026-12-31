@@ -13,14 +13,12 @@ import { MERGE_QUEUE_ROUTES } from "./dashboard-routes/merge-queue";
 import { APPROVAL_ROUTES } from "./dashboard-routes/approvals";
 import { EVIDENCE_ROUTES } from "./dashboard-routes/evidence";
 import { NOTEBOOKS_ROUTES } from "./dashboard-routes/notebooks";
-import { STATUS_ROUTES } from "./dashboard-routes/status";
 import { STUCK_WORK_ROUTES } from "./dashboard-routes/stuck-work";
 import { CLOSEOUT_ARTIFACT_ROUTES } from "./dashboard-routes/closeout-artifact";
 import { RUNS_ROUTES } from "./dashboard-routes/runs";
 import { LINEAR_ROUTES } from "./dashboard-routes/linear";
 import { LINK_ASKS_ROUTES } from "./dashboard-routes/link-asks";
 import { EXECUTION_CONTROLS_ROUTES } from "./dashboard-routes/execution-controls";
-import { FIX_RECORDS_ROUTES } from "./dashboard-routes/fix-records";
 import { PLUGIN_PAGES_ROUTES } from "./dashboard-routes/plugin-pages";
 import { REVIEW_FINDINGS_ROUTES } from "./dashboard-routes/review-findings";
 import { FOLLOW_UPS_ROUTES } from "./dashboard-routes/follow-ups";
@@ -55,14 +53,12 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
   ...EVIDENCE_ROUTES,
   ...APPROVAL_ROUTES,
   ...NOTEBOOKS_ROUTES,
-  ...STATUS_ROUTES,
   ...STUCK_WORK_ROUTES,
   ...CLOSEOUT_ARTIFACT_ROUTES,
   ...RUNS_ROUTES,
   ...LINEAR_ROUTES,
   ...LINK_ASKS_ROUTES,
   ...EXECUTION_CONTROLS_ROUTES,
-  ...FIX_RECORDS_ROUTES,
   ...PLUGIN_PAGES_ROUTES,
   ...REVIEW_FINDINGS_ROUTES,
   ...FOLLOW_UPS_ROUTES,

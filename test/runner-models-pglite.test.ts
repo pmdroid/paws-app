@@ -8,7 +8,6 @@ import {
   lastAgentModelProbeAtSteps,
   newestAgentModelsSteps,
   pendingAgentModelProbesSteps,
-  runnerAgentOpenWorkCountSteps,
   runnerHasOpenWorkSteps,
   runnerHealthCommandOutstandingSteps,
   runnerLeaseCutoff,
@@ -334,27 +333,6 @@ describeSharedPglite((store) => {
       },
     ]);
     expect(await db.run((q) => runnerNamedBindingsSteps(q, "box", "other"))).toEqual([]);
-  });
-
-  test("open work counts per agent within the lease grace", async () => {
-    const db = store();
-    const leased = runnerLeaseCutoff(NOW) + 1;
-    const count = (agent: string, at = NOW) =>
-      db.run((q) => runnerAgentOpenWorkCountSteps(q, "box", agent, at));
-    await seedRun(db, "live", "item-1");
-    await seedRun(db, "ended", "item-2");
-    await seedWork(db, "live", "box", {
-      commandId: "live",
-      leaseUntil: leased,
-    });
-    await seedWork(db, "ended", "box", {
-      commandId: "ended",
-      leaseUntil: leased,
-      endedAt: NOW,
-    });
-    expect(await count("codex")).toBe(1);
-    expect(await count("claude")).toBe(0);
-    expect(await count("codex", NOW + 1)).toBe(0);
   });
 
   test("a runner has open work while either its work or a helper is live", async () => {

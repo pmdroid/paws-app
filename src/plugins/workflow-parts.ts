@@ -117,7 +117,10 @@ export const one = <T>(
 /* Invariant: A join. It waits for all of them and gets those that weren't skipped. */
 export const many = <T>(of: Contract<T>): Port<T[]> => ({ contract: of, many: true, full: [] });
 
-type Ports = Readonly<Record<string, Port<any>>>;
+/* Why: Steps of many types stand in one list. Only the builders below make them, and there the types fit. */
+// oxlint-disable-next-line typescript/no-explicit-any
+type Any = any;
+type Ports = Readonly<Record<string, Port<Any>>>;
 type Takes<P extends Ports> = { [K in keyof P]: P[K] extends Port<infer T> ? T : never };
 
 export interface StepParts {
@@ -163,14 +166,14 @@ type About<P extends Ports, G, S> = Readonly<{
   choices?(settings: S): readonly string[];
 }>;
 
-export type Step = About<Ports, any, any> &
+export type Step = About<Ports, Any, Any> &
   Readonly<{
     needs: readonly Need[];
     /* Invariant: It changes something outside of Paws. Paws never repeats it by itself. */
     outside?: true;
-    run?(paws: any, call: Call<any, any>): Promise<Gave<any>>;
-    ask?: Ask<any, any, any, any>;
-    agent?: Agent<any, any, any, any>;
+    run?(paws: Any, call: Call<Any, Any>): Promise<Gave<Any>>;
+    ask?: Ask<Any, Any, Any, Any>;
+    agent?: Agent<Any, Any, Any, Any>;
   }>;
 
 export const step = <

@@ -115,13 +115,6 @@ export async function standaloneWorkspace(store: Db): Promise<WorkspaceRecord | 
   return store.run((q) => standaloneWorkspaceSteps(q));
 }
 
-export async function workspaceForOrganization(
-  store: Db,
-  organizationId: string,
-): Promise<WorkspaceRecord | null> {
-  return store.run((q) => workspaceForOrganizationSteps(q, organizationId));
-}
-
 type WorkspaceUserInput = { id: string; linearUserId: string; name: string; email: string };
 
 export function* putWorkspaceUserSteps(q: Q, input: WorkspaceUserInput) {
@@ -590,14 +583,6 @@ export function* oldestWorkspaceNameSteps(q: Q) {
     q.orm.select({ name: w.name }).from(w).orderBy(asc(w.createdAt)).limit(1),
   );
   return row?.name ?? null;
-}
-
-export function* workspaceOrganizationIdsSteps(q: Q, limit: number) {
-  const { workspace: w } = q.t;
-  const rows = yield* q.all(
-    q.orm.select({ id: w.linearOrganizationId }).from(w).orderBy(asc(w.id)).limit(limit),
-  );
-  return rows.flatMap((row) => (row.id === null ? [] : [row.id]));
 }
 
 export function* listWorkspaceIdsSteps(q: Q) {

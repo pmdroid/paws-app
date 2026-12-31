@@ -29,8 +29,10 @@ export function settle(definition: Definition, was: Now): Now {
     for (const [id, step] of Object.entries(definition.steps)) {
       if (now[id]!.state !== "open") continue;
       if (!before(step).every((one) => over(definition, now, one))) continue;
-      const went = ({ step, choice }: { step: string; choice: string }) =>
-        choice === FAILED ? now[step]!.state === "failed" : now[step]!.choice === choice;
+      const went = (way: { step: string; choice: string }) =>
+        way.choice === FAILED
+          ? now[way.step]!.state === "failed"
+          : now[way.step]!.choice === way.choice;
       const right = !step.when || ways(step.when).some(went);
       const ports = Object.values(step.takes);
       const single = ports.every((ref) => typeof ref !== "string" || gave(now, ref));

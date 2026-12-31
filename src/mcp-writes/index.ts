@@ -1,5 +1,5 @@
 export { createMcpWorkControl } from "./control";
-export type { McpDecision, McpRequestView, McpWorkControl, McpWorkControlOptions } from "./control";
+export type { McpRequestView, McpWorkControl } from "./control";
 export {
   handleMcpWritesRequest,
   isMcpWritesPath,

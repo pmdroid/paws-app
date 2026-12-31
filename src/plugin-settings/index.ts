@@ -9,7 +9,6 @@ export {
   vmPluginValuesSteps,
   type PluginValues,
   type StartupPluginSettings,
-  type StoredPluginSettings,
 } from "./rows";
 export {
   checkScopedPluginSettingsSteps,

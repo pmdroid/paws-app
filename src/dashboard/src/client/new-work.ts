@@ -267,25 +267,6 @@ export function renderTemplateList(
   return `<section data-templates aria-label="Task templates"><h3>Templates</h3>${rows}</section>`;
 }
 
-export function renderProposalList(
-  proposals: readonly ProposedWork[],
-  folders?: readonly LocalFolder[],
-): string {
-  const item = (proposal: ProposedWork) => {
-    const priority = priorityOf(proposal.proposedPriority);
-    const proposer =
-      typeof proposal.proposedByName === "string" && proposal.proposedByName.length > 0
-        ? `<p class="muted" data-proposal-proposer>Proposed by ${esc(proposal.proposedByName)}</p>`
-        : "";
-    return `<li class="row" data-proposal-item="${esc(proposal.itemId)}"><div class="flex min-w-0 flex-col gap-1"><div class="flex min-w-0 flex-wrap items-center gap-2"><strong>${esc(proposal.title)}</strong><span class="mono muted">${esc(proposal.key)}</span><span class="muted" data-proposal-priority>${esc(PRIORITY_LABELS[priority])}</span></div><p class="muted">${esc(repositoryLabel(proposal.repository, folders))}</p>${proposer}</div><div class="row wrap"><button type="button" class="btn sm primary" data-proposal-action="start">Start</button><button type="button" class="btn sm" data-proposal-action="edit">Edit</button><button type="button" class="btn sm" data-proposal-action="dismiss">Dismiss</button></div></li>`;
-  };
-  const ordered = [...proposals].sort(compareProposals);
-  const rows = ordered.length
-    ? `<ul role="list" class="flex min-w-0 flex-col gap-3">${ordered.map(item).join("")}</ul>`
-    : `<p class="muted" data-proposals-empty>No saved proposals yet. Save one for later to keep it here.</p>`;
-  return `<section data-proposals aria-label="Saved proposals"><h3>Saved proposals</h3>${rows}</section>`;
-}
-
 function renderSchedules(
   proposals: readonly ProposedWork[],
   schedules: readonly Schedule[],

@@ -11414,14 +11414,12 @@ export class Orchestrator {
     });
     const evidence = this.options.evidence;
     if (!evidence) return files;
-    return await createEvidenceArtifactPublisher({
+    return createEvidenceArtifactPublisher({
       store: this.store,
       evidence: evidence.store,
       publicUrl: evidence.publicUrl,
       itemId: item.id,
-      sessionId: item.sessionId,
       linear: files,
-      now: () => this.now(),
     });
   }
 

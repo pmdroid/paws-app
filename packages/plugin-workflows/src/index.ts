@@ -66,7 +66,7 @@ const tryIt = works({
   agent: {
     where: ({ repository, minutes }, all) => ({
       repository:
-        all.find((one) => one === repository || (!repository && all.length === 1)) ?? null,
+        all.find((name) => name === repository || (!repository && all.length === 1)) ?? null,
       minutes,
     }),
     answer: z.strictObject({
@@ -94,7 +94,7 @@ const plan = asks({
     answer: Proposal.schema as unknown as z.ZodObject & typeof Proposal.schema,
     question: ({ takes: { report, notes }, missing, settings }, repositories) => ({
       task: `Write a plan that a coding agent can work from. Choose one of these repositories, or none: ${repositories.join(", ")}. Customer details go only into notes. Say under "missing" what a person still has to find out. ${settings.instructions}`,
-      data: quote([asked(report), seen(notes), ...missing.map((one) => `No result: ${one}`)]),
+      data: quote([asked(report), seen(notes), ...missing.map((text) => `No result: ${text}`)]),
     }),
     settle: (answer, _, repositories) => ({
       gives: {

@@ -5,7 +5,6 @@ export type {
   TestChange,
   TestSelection,
   TestPlan,
-  TestReport,
   TestInvocation,
   Snapshot,
   TestContext,

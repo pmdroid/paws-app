@@ -6,6 +6,4 @@ export {
   requireSharedSettings,
   storageModeOf,
   verifySharedKey,
-  type SharedObjects,
-  type StorageMode,
 } from "./shared";

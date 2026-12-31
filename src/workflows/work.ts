@@ -3,7 +3,6 @@ import {
   emitJobReady,
   getWorkItemSteps,
   markPluginWorkSteps,
-  saveUnstartedWorkTextSteps,
   workStartForKeySteps,
   type Db,
   type Q,

@@ -8,7 +8,8 @@ function yaml(text: string): unknown {
   try {
     return parse(text);
   } catch (error) {
-    if (error instanceof YAMLParseError) throw new Error(error.message.split("\n")[0]);
+    if (error instanceof YAMLParseError)
+      throw new Error(error.message.split("\n")[0], { cause: error });
     throw error;
   }
 }

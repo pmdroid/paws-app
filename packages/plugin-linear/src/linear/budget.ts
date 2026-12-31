@@ -130,21 +130,6 @@ export function linearDefaultCallers<T extends object>(
   });
 }
 
-export function linearCallerFor<T extends object>(
-  target: T,
-  caller: string,
-  priority?: LinearPriority,
-): T {
-  return new Proxy(target, {
-    get(object, key) {
-      const value: unknown = Reflect.get(object, key);
-      if (typeof value !== "function") return value;
-      return (...args: unknown[]) =>
-        linearCaller(caller, () => value.apply(object, args), priority);
-    },
-  });
-}
-
 export function currentLinearCaller(): LinearCallerContext {
   const store = callers.getStore();
   return {
@@ -271,10 +256,6 @@ export function useLinearLedger(client: object, ledger: LinearLedger): void {
   ledgers.set(client, ledger);
 }
 
-export function linearLedger(client: object): LinearLedger | null {
-  return ledgers.get(client) ?? null;
-}
-
 export function linearBudget(client: object): LinearRateBudget | null {
   return ledgers.get(client)?.usage().budget ?? null;
 }
@@ -384,18 +365,6 @@ export function rateLimitFrom(
   const delayMs =
     ran?.waitMs ?? retryAfterHeaderMs(response.headers, now) ?? metaRetryMs(json, now) ?? 15_000;
   return new LinearRateLimitError(delayMs, budget, ran?.endpoint ?? null);
-}
-
-export function budgetHoldMs(budget: LinearRateBudget | null, now: number): number {
-  if (budget === null) return 0;
-  const requestsBlocked = budget.requestsRemaining === 0;
-  const complexityBlocked = budget.complexityRemaining === 0;
-  if (!requestsBlocked && !complexityBlocked) return 0;
-  const reset = requestsBlocked
-    ? (budget.requestsResetMs ?? budget.complexityResetMs)
-    : (budget.complexityResetMs ?? budget.requestsResetMs);
-  if (reset === null) return 15_000;
-  return Math.max(0, reset - now);
 }
 
 function bodyIsRateLimited(json: unknown): boolean {

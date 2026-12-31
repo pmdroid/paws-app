@@ -73,23 +73,3 @@ export function* delegationWorkspaceIdSteps(q: Q, delegationId: string): Steps<s
   );
   return started?.id;
 }
-
-export type PublicationIdentity = {
-  delegationId: string;
-  workspaceId: string;
-  checkpoint: string | null;
-  runId: string;
-  agent: string;
-  runKind: string;
-  runStatus: string;
-  specificationHash: string;
-  specificationRevision: number;
-  sessionId: string;
-  sessionGeneration: number;
-  organizationId: string;
-  teamId: string;
-  clientId: string;
-  appUserId: string;
-  creatorId: string | null;
-  actorId: string | null;
-};
