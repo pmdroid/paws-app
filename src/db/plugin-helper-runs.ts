@@ -20,7 +20,7 @@ export function* latestHelperRunsSteps(
       .from(h)
       .leftJoin(j, eq(j.id, h.jobId))
       .where(inArray(h.rowId, [...rowIds]))
-      .orderBy(h.rowId, desc(h.createdAt), desc(h.id)),
+      .orderBy(h.rowId, desc(h.createdAt), desc(h.revision), desc(h.id)),
   );
   return new Map(
     rows.map(({ job, ...run }) => [

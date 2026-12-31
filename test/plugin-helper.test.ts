@@ -85,7 +85,11 @@ async function site(change: Partial<Extension> = {}, limits: Limits = {}) {
       [],
     );
   const start = (key = "a") => (parts() as unknown as { helper: HelperPart }).helper.start({ key });
-  const runs = () => f.db.run((q) => q.all(q.orm.select().from(q.t.pluginHelperRun)));
+  const runs = () =>
+    f.db.run((q) => {
+      const { pluginHelperRun: h } = q.t;
+      return q.all(q.orm.select().from(h).orderBy(h.revision, h.createdAt));
+    });
   const work = async (signal = new AbortController().signal) => {
     for (const { id, jobId, state } of await runs())
       if (state === "queued") await run({ runId: id }, signal, jobId!);
