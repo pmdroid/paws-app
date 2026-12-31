@@ -256,14 +256,18 @@ export function closeoutStages(
           ...(entry.build ? { build: entry.build } : {}),
         },
         ...(needs.includes("readAgentEvidence") ? { readsEvidence: true } : {}),
-        async approved(head, asked) {
+        ...(needs.includes("readChanges") ? { readsChanges: true } : {}),
+        ...(needs.includes("readReviews") ? { readsReviews: true } : {}),
+        async approved(head, asked, changes) {
           await host.assertCurrent();
           if (head !== host.head) return false;
-          return host.store.run((q) => approvalGivenSteps(q, item.id, checkId, head, asked));
+          return host.store.run((q) =>
+            approvalGivenSteps(q, item.id, checkId, head, { digest: asked, changes }),
+          );
         },
         preview: () => host.store.run((q) => previewIdentitySteps(q, item.id)),
         describe: (refs) => itemsFor(host.store, refs),
-        async run(candidate, accepted) {
+        async run(candidate, accepted, facts) {
           if (candidate.base !== host.base || candidate.head !== host.head)
             throw new Error("Obsolete verifier candidate");
           // Security: Evidence belongs to the work item and active run, never to the policy check ID.
@@ -304,6 +308,13 @@ export function closeoutStages(
             assertCurrent: host.assertCurrent,
             reportProgress: host.reportProgress,
             agentEvidence: (id) => agentEvidence(host.store, item.id, candidate.head, accepted(id)),
+            // Security: The content of the files stays in Closeout. The plugin gets their names.
+            changes: async () =>
+              (await facts.changes()).map(({ path, change }) => ({ path, change })),
+            reviews: async () =>
+              facts
+                .reviews()
+                .map(({ severities, ...review }) => ({ ...review, findings: severities })),
           }).catch((error: unknown) => {
             if (error instanceof ApprovalRefused) throw error;
             if (error instanceof StageToolBlocked)

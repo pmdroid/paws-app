@@ -8,7 +8,6 @@ const settings: MergeSettingsView = {
   default: { order: "queue", mainMoved: "ci" },
   parallel: 3,
   riskGate: { on: true },
-  autoApproveHighRisk: false,
   ciFixAttempts: 3,
   overlapHold: true,
   conflictProneAfter: 2,

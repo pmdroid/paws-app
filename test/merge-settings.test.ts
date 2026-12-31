@@ -87,7 +87,6 @@ describe("Merging settings API", () => {
     expect(response?.status).toBe(200);
     expect(await response!.json()).toEqual({
       ciFixAttempts: 3,
-      autoApproveHighRisk: false,
       overlapHold: true,
       default: { order: "queue", mainMoved: "ci" },
       parallel: 1,
@@ -206,7 +205,6 @@ describe("Merging settings API", () => {
     expect(saved?.status).toBe(200);
     expect(await saved!.json()).toEqual({
       ciFixAttempts: 3,
-      autoApproveHighRisk: false,
       overlapHold: true,
       ...body,
       parallel: 1,
@@ -218,7 +216,6 @@ describe("Merging settings API", () => {
     const config = loadSettings(options.home);
     expect(readMergeSettings(config)).toEqual({
       default: { order: "queue", mainMoved: "ci" },
-      autoApproveHighRisk: false,
       overlapHold: true,
       ciFixAttempts: 3,
       parallel: 1,
@@ -272,56 +269,18 @@ describe("Merging settings API", () => {
   });
 });
 
-test("automatic high-risk approval defaults off, round-trips, and old clients preserve it", async () => {
-  const { options, audits } = fixture();
-  options.riskGate = { on: true };
-  expect(readMergeSettings(parseConfigToml("")).autoApproveHighRisk).toBe(false);
+test("a file saved while Paws still had the automatic high-risk approval loads and saves", async () => {
+  const { options } = fixture();
+  useMemorySettings(options.home, "[merge]\nauto_approve_high_risk = true\noverlap_hold = false\n");
+  expect(readMergeSettings(loadSettings(options.home))).toMatchObject({ overlapHold: false });
   const body = { default: { order: "queue", mainMoved: "ci" } };
-  for (const enabled of [true, false]) {
-    const response = await handleMergeSettingsRequest(
-      request("PUT", { ...body, autoApproveHighRisk: enabled }),
-      options,
-    );
-    expect(response?.status).toBe(200);
-    expect(((await response!.json()) as { autoApproveHighRisk: boolean }).autoApproveHighRisk).toBe(
-      enabled,
-    );
-    expect(readConfigText(options.home)).toContain(`auto_approve_high_risk = ${enabled}`);
-    expect(readMergeSettings(loadSettings(options.home)).autoApproveHighRisk).toBe(enabled);
-    await handleMergeSettingsRequest(request("PUT", body), options);
-    expect(
-      (
-        (await (await handleMergeSettingsRequest(request(), options))!.json()) as {
-          autoApproveHighRisk: boolean;
-        }
-      ).autoApproveHighRisk,
-    ).toBe(enabled);
-  }
-  options.riskGate = { on: false };
-  const put = (enabled: boolean) =>
-    handleMergeSettingsRequest(request("PUT", { ...body, autoApproveHighRisk: enabled }), options);
-  const saved = readConfigText(options.home);
-  const auditCount = audits.length;
-  expect((await put(true))?.status).toBe(400);
-  expect(readConfigText(options.home)).toBe(saved);
-  expect(audits).toHaveLength(auditCount);
-  useMemorySettings(options.home, "[merge]\nauto_approve_high_risk = true\n");
-  expect((await put(true))?.status).toBe(200);
-  expect((await put(false))?.status).toBe(200);
-  expect(readMergeSettings(loadSettings(options.home)).autoApproveHighRisk).toBe(false);
-  expect(audits.map(([, text]) => text)).toContain("Automatic high-risk approval: on");
-  expect(audits.map(([, text]) => text)).toContain("Automatic high-risk approval: off");
-  for (const invalid of ["true", 1, null]) {
-    expect(
-      (
-        await handleMergeSettingsRequest(
-          request("PUT", { ...body, autoApproveHighRisk: invalid }),
-          options,
-        )
-      )?.status,
-    ).toBe(400);
-  }
-  expect(() => parseConfigToml('[merge]\nauto_approve_high_risk = "true"\n')).toThrow();
+  expect((await handleMergeSettingsRequest(request("PUT", body), options))?.status).toBe(200);
+  expect(readMergeSettings(loadSettings(options.home))).toMatchObject({
+    ...body,
+    overlapHold: false,
+  });
+  const old = request("PUT", { ...body, autoApproveHighRisk: true });
+  expect((await handleMergeSettingsRequest(old, options))?.status).toBe(400);
 });
 
 test("the overlap hold defaults on, round-trips off, survives other saves and is admin only", async () => {
@@ -415,24 +374,6 @@ test("the conflict-prone rule round-trips, survives other saves, and drives the 
   }
   await put({ conflictProneAfter: 2, conflictProneDays: 7 });
   expect(readConfigText(options.home)).not.toContain("conflict_prone");
-});
-
-test("a failed display notification does not undo a settings write or its audit", async () => {
-  const { options, audits } = fixture();
-  options.changed = () => {
-    throw new Error("display unavailable");
-  };
-  options.riskGate = { on: true };
-  const response = await handleMergeSettingsRequest(
-    request("PUT", {
-      default: { order: "queue", mainMoved: "ci" },
-      autoApproveHighRisk: true,
-    }),
-    options,
-  );
-  expect(response?.status).toBe(200);
-  expect(readMergeSettings(loadSettings(options.home)).autoApproveHighRisk).toBe(true);
-  expect(audits).toContainEqual(["settings.merging", "Automatic high-risk approval: on"]);
 });
 
 test("member writes are refused", async () => {

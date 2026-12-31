@@ -20,6 +20,7 @@ export const SHIPPED_PLUGIN_IDS: Readonly<Record<PluginDefinition["kind"], reado
     "agent-pictures",
     "ci-main",
     "findings",
+    "high-risk",
     "mcp",
     "mcp-access",
     "page-speed",
@@ -142,6 +143,13 @@ export const MOVED_PLUGINS: readonly MovedPlugin[] = [
     id: "security-scan",
     label: "Security scan",
     package: "@pmdroid/paws-plugin-security-scan",
+    release: null,
+  },
+  {
+    kind: "extension",
+    id: "high-risk",
+    label: "High-risk files",
+    package: "@pmdroid/paws-plugin-high-risk",
     release: null,
   },
   {

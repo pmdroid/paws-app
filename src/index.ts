@@ -2325,7 +2325,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         handleProbeCollectionRequest(request, { ...context, collection: probeCollection }),
       server: options?.server,
       riskApproval: async (itemId) => orchestrator?.riskDisplay(itemId) ?? null,
-      riskSettingsChanged: () => orchestrator?.refreshRiskDisplaySettings(),
       hostname: env.host,
       executionControls: async (...args) =>
         executionControls?.handle(...args) ??

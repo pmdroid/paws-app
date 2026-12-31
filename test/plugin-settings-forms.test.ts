@@ -299,6 +299,18 @@ const INPUTS: Record<string, { accepted: object[]; refused: object[] }> = {
       { pages: ["/"], other: 1 },
     ],
   },
+  "extension:high-risk": {
+    accepted: [
+      {},
+      { approve_when_reviews_are_clean: true },
+      { approve_when_reviews_are_clean: false },
+    ],
+    refused: [
+      { approve_when_reviews_are_clean: "true" },
+      { approve_when_reviews_are_clean: null },
+      { other: 1 },
+    ],
+  },
   "extension:page-speed": {
     accepted: [
       { paths: ["/"] },

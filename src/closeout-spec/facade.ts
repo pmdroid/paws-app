@@ -1,4 +1,4 @@
-import { VERIFY_INPUTS_CHANGED, verifyItems, type VerifyStages } from "./verify";
+import { VERIFY_INPUTS_CHANGED, verifyItems, type ChangedFile, type VerifyStages } from "./verify";
 import { PolicyReadUnavailable, type PolicyReadError } from "./policy/git";
 import { journalCaught } from "../journal";
 import { parseRepositoryConfig, REPOSITORY_CONFIG_PATH } from "../repository-config";
@@ -43,7 +43,7 @@ import {
 } from "./policy/load";
 import type { GitBlob, GitReader } from "./policy/git";
 import { recheckDigest } from "./policy/canonical";
-import { anyPathMatches } from "./policy/paths";
+import { anyPathMatches, matchedPaths } from "./policy/paths";
 import { PUBLIC_POLICY_PATH, type TreePolicy } from "./policy/resolve";
 import { changesPolicyInput } from "./policy/inputs";
 import { isPreExisting, type ChangedLines } from "./review/changed";
@@ -417,6 +417,49 @@ export async function trustedChangedPaths(
   return read.ok
     ? read
     : { ok: false, message: `changed paths are unavailable: ${read.stderr.split("\n")[0]}` };
+}
+
+/* Invariant: The mode and object of each path at a commit, or "removed" where the commit has no such file. */
+export async function trustedContents(
+  repo: string,
+  commit: string,
+  paths: readonly string[],
+): Promise<Map<string, string>> {
+  const input = { repo, git: gitReader };
+  const listed = await filled(input, () => gitReader.listBlobs(repo, commit, ""));
+  if (!listed.ok)
+    throw new PolicyReadUnavailable(
+      `could not list the files of ${commit.slice(0, 7)}`,
+      listed.retryAfterMs,
+    );
+  const entries = new Map(listed.blobs.map((entry) => [entry.path, entry]));
+  return new Map(
+    paths.map((path) => {
+      const entry = entries.get(path);
+      return [path, entry ? `${entry.mode}:${entry.object}` : "removed"];
+    }),
+  );
+}
+
+async function changedFiles(
+  repo: string,
+  base: string,
+  head: string,
+  item: { paths?: readonly string[]; except?: readonly string[] },
+  env: NodeJS.ProcessEnv | undefined,
+): Promise<ChangedFile[]> {
+  const changed = await trustedChangedPaths(repo, base, head, env);
+  if (!changed.ok) throw new Error(changed.message);
+  const paths = matchedPaths(item, changed.paths);
+  const before = await trustedContents(repo, base, paths);
+  const after = await trustedContents(repo, head, paths);
+  return paths.map((path) => {
+    const [from, content] = [before.get(path)!, after.get(path)!];
+    // Security: Git says that this path changed. A file that neither commit shows is one Paws can't read, not one that is gone.
+    if (from === content) throw new Error(`${path} changed, but its content can't be read`);
+    const change = from === "removed" ? "added" : content === "removed" ? "removed" : "changed";
+    return { path, change, content };
+  });
 }
 
 export function checkoutPolicyFiles(repo: string, commit: string): Promise<PolicyFilesLoad> {
@@ -1582,7 +1625,10 @@ async function finish(
     input.trust,
   );
   if (result.items.some((item) => item.kind === "verify" && item.state === "unsupported")) {
-    await verifyItems(result, policy, input.verifyStages, input.evidenceDir, execute, published);
+    await verifyItems(result, policy, input.verifyStages, input.evidenceDir, execute, published, {
+      records: snapshot.records,
+      changes: (item) => changedFiles(input.repo, base, head, item, input.env),
+    });
   }
   if (chosen.note !== undefined)
     result.warnings.push({ code: PROFILE_KEPT_ALL_CODE, message: chosen.note });
@@ -1984,8 +2030,12 @@ function parseLsTree(bytes: Buffer, wholeTree = false): GitBlob[] | undefined {
     if (wholeTree && path === undefined) continue;
     if (meta === undefined || path === undefined || path.length === 0) return undefined;
     const [mode, kind, object] = meta.split(" ");
-    if (wholeTree && kind === "commit") continue;
-    if (kind !== "blob" || mode === undefined || object === undefined || !isBlobSha(object)) {
+    if (
+      (kind !== "blob" && !(wholeTree && kind === "commit")) ||
+      mode === undefined ||
+      object === undefined ||
+      !isBlobSha(object)
+    ) {
       return undefined;
     }
     blobs.push({ mode, object: object.toLowerCase(), path });

@@ -157,7 +157,6 @@ export * from "./restart-hold";
 export * from "./workspace-revocation";
 export * from "./workspace-assignments";
 export * from "./review-finding-issues";
-export * from "./risk-auto-context";
 export * from "./repository-commands";
 export * from "./agent-accounts";
 export * from "./work-payer";

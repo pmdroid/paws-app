@@ -24,6 +24,8 @@ const CHECK_NEEDS: Readonly<Record<CheckNeed, true>> = {
   compare: true,
   progress: true,
   agentEvidence: true,
+  changes: true,
+  reviews: true,
   programs: true,
 };
 const NEEDS: Readonly<Record<ExtensionNeed, true>> = {

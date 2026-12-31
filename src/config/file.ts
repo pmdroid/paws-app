@@ -33,7 +33,6 @@ export type PawsConfigFile = {
   mergeParallel?: number;
   conflictProneAfter?: number;
   conflictProneDays?: number;
-  autoApproveHighRisk?: boolean;
   overlapHold?: boolean;
   queueStartTimeoutHours?: number;
   queueMaxRunningPerOwner?: number;
@@ -96,8 +95,9 @@ function assignConfig(
 ): void {
   const at = `${section}.${key}`;
   if (section === "merge") {
-    if (key === "auto_approve_high_risk") config.autoApproveHighRisk = asBoolean(value, at);
-    else if (key === "overlap_hold") config.overlapHold = asBoolean(value, at);
+    // Why: Paws once saved this switch. It means nothing now, and refusing it would keep Paws from starting.
+    if (key === "auto_approve_high_risk") return;
+    if (key === "overlap_hold") config.overlapHold = asBoolean(value, at);
     else if (key === "parallel") config.mergeParallel = mergeParallel(value, at);
     else if (key === "conflict_prone_after")
       config.conflictProneAfter = mergeRange(

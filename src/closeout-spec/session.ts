@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { checkoutPatterns } from "../worktree-checkout";
 import { delimiter, join } from "node:path";
 import { afterOrder, earlyCommands, prerequisites, waitingMessage } from "./policy/after";
-import { anyPathMatches, pathsMatch } from "./policy/paths";
+import { anyPathMatches, matchedPaths } from "./policy/paths";
 import { loadMemoryPolicy, type TreePolicy } from "./policy/resolve";
 import type { PolicyFilesLoad } from "./policy/load";
 import { changesPolicyInput } from "./policy/inputs";
@@ -49,7 +49,6 @@ import { withSince } from "./since";
 import type {
   PublishedEvidence,
   ResolvedEvidence,
-  ResolvedItem,
   ResolvedRequirement,
   ResolvedRule,
   ResolvedSetup,
@@ -1929,20 +1928,6 @@ function describeItem(item: ResolvedSetup | ResolvedRequirement, paths: readonly
     ...(item.except !== undefined ? { except: item.except } : {}),
     matched,
   };
-}
-
-function matchedPaths(
-  item: Pick<ResolvedItem, "paths" | "except">,
-  paths: readonly string[],
-): string[] {
-  const patterns = item.paths;
-  const matched =
-    patterns === undefined || patterns.length === 0
-      ? paths
-      : paths.filter((path) => patterns.some((pattern) => pathsMatch(pattern, path)));
-  return [...matched]
-    .filter((path) => !item.except?.some((pattern) => pathsMatch(pattern, path)))
-    .sort();
 }
 
 async function changedPaths(

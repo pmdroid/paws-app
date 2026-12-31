@@ -27,7 +27,6 @@ import { localRequest, sameToken } from "./handler";
 export type MergeSettingsOptions = {
   trustedOrigin?: string;
   role?: string;
-  changed?: () => void;
   home: string;
   csrfToken: string;
   audit?: (action: string, subject: string) => Promise<void>;
@@ -89,7 +88,6 @@ export async function handleMergeSettingsRequest(
     return send(op, 200, {
       default: policy.default,
       ...ciFixSettingsView(policy.ciFixAttempts, env),
-      autoApproveHighRisk: policy.autoApproveHighRisk,
       overlapHold: policy.overlapHold,
       parallel: policy.parallel,
       conflictProneAfter: policy.conflictProneAfter,
@@ -125,7 +123,6 @@ export async function handleMergeSettingsRequest(
     }
   }
   let policy: MergePolicy;
-  let autoApproveHighRisk: boolean | undefined;
   let overlapHold: boolean | undefined;
   let parallel: number | undefined;
   const conflictProne: { conflictProneAfter?: number; conflictProneDays?: number } = {};
@@ -160,12 +157,6 @@ export async function handleMergeSettingsRequest(
       const { lanes: _lanes, noProject: _noProject, commentWait: _commentWait, ...rest } = body;
       body = rest;
     }
-    if (isRecord(body) && "autoApproveHighRisk" in body) {
-      const { autoApproveHighRisk: enabled, ...rest } = body;
-      if (typeof enabled !== "boolean") throw new Error("autoApproveHighRisk must be a boolean");
-      autoApproveHighRisk = enabled;
-      body = rest;
-    }
     if (isRecord(body) && "overlapHold" in body) {
       const { overlapHold: enabled, ...rest } = body;
       if (typeof enabled !== "boolean") throw new Error("overlapHold must be a boolean");
@@ -191,14 +182,9 @@ export async function handleMergeSettingsRequest(
   } catch (caughtError4) {
     journalCaught(caughtError4, "merging.handleMergeSettingsRequest.loadSettings", null);
   }
-  if (autoApproveHighRisk === true && !before?.autoApproveHighRisk && !options.riskGate?.on)
-    return send(op, 400, {
-      error: "Turn on the risk gate before enabling automatic high-risk approval.",
-    });
   try {
     await writeMergePolicy(options.home, policy, {
       ...current,
-      ...(autoApproveHighRisk === undefined ? {} : { autoApproveHighRisk }),
       ...(overlapHold === undefined ? {} : { overlapHold }),
       ...(parallel === undefined ? {} : { parallel }),
       ...conflictProne,
@@ -206,11 +192,6 @@ export async function handleMergeSettingsRequest(
   } catch (caughtError6) {
     journalCaught(caughtError6, "merging.handleMergeSettingsRequest.writeMergePolicy", null);
     return send(op, 503, { error: "Merging settings could not be saved" });
-  }
-  try {
-    options.changed?.();
-  } catch (error) {
-    journalCaught(error, "merging.handleMergeSettingsRequest.changed", null);
   }
   for (const change of mergeChanges(before, policy))
     await options.audit?.("settings.merging", change);
@@ -237,14 +218,6 @@ export async function handleMergeSettingsRequest(
       "settings.merging",
       `Days a conflict counts toward conflict-prone: ${daysBefore} → ${conflictProne.conflictProneDays}`,
     );
-  if (
-    autoApproveHighRisk !== undefined &&
-    autoApproveHighRisk !== (before?.autoApproveHighRisk ?? false)
-  )
-    await options.audit?.(
-      "settings.merging",
-      `Automatic high-risk approval: ${autoApproveHighRisk ? "on" : "off"}`,
-    );
   if (overlapHold !== undefined && overlapHold !== (before?.overlapHold ?? true))
     await options.audit?.(
       "settings.merging",
@@ -259,7 +232,6 @@ export async function handleMergeSettingsRequest(
   return send(op, 200, {
     default: policy.default,
     ...ciFixSettingsView(deployment.ciFixAttempts, deployment.env ?? {}),
-    autoApproveHighRisk: autoApproveHighRisk ?? before?.autoApproveHighRisk ?? false,
     overlapHold: after?.overlapHold ?? overlapHold ?? before?.overlapHold ?? true,
     parallel: after?.parallel ?? parallel,
     conflictProneAfter:

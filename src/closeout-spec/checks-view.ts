@@ -140,10 +140,7 @@ function checkOf(
 
 /* Invariant: Closeout's own code decides here, with no evidence. Nobody knows the line count yet, so it
    counts as fitting the route, and a review's `minChangedLines` isn't judged. */
-function previewOf(
-  policy: ResolvedPolicyPresent,
-  { paths, route }: PreviewChange,
-): ChecksPreview {
+function previewOf(policy: ResolvedPolicyPresent, { paths, route }: PreviewChange): ChecksPreview {
   const chosen = applyProfile(policy, route, { paths, lines: 0 });
   if (!chosen.ok) return { error: chosen.message, checks: [] };
   const judged = evaluate(chosen.policy, [], {

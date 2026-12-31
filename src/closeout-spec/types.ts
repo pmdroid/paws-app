@@ -1,6 +1,12 @@
 import type { RecordedApproval } from "../core";
 
-export type { Approval, ApprovalFile, ApprovalItem, RecordedApproval } from "../core";
+export type {
+  Approval,
+  ApprovalFile,
+  ApprovalItem,
+  ChangedContent,
+  RecordedApproval,
+} from "../core";
 
 export const SPEC_VERSION = "0.1" as const;
 
