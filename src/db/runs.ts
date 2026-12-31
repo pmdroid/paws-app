@@ -2,6 +2,7 @@ import { and, asc, desc, eq, inArray, isNotNull, isNull, notExists, sql } from "
 import { randomUUID } from "node:crypto";
 import { type Checkpoint, type GitCommitPolicy, type RunKind, type RunStatus } from "../core";
 import type { Q, Steps, Db } from "./db";
+import { stopExecutionSteps } from "./executions";
 import { jsonText } from "./json-text";
 import { closeRunnerTurnWaitsForRunSteps } from "./runner-turn-waits";
 import { endTurnSteps, lockOpenTurnSteps } from "./turn-executions";
@@ -149,10 +150,17 @@ export async function claimRun(store: Db, runId: string, ownerInstance: string):
   await store.run((q) => claimRunSteps(q, runId, ownerInstance));
 }
 
-export function* markRunSteps(q: Q, id: string, status: RunStatus, now: number): Steps<void> {
+function* saveRunStatusSteps(q: Q, id: string, status: RunStatus, now: number): Steps<void> {
   yield* q.exec(q.orm.update(q.t.run).set({ status, updatedAt: now }).where(eq(q.t.run.id, id)));
-  if (status === "ended" || status === "lost")
-    yield* closeRunnerTurnWaitsForRunSteps(q, id, `Run ${status}`, now);
+}
+
+export function* markRunSteps(q: Q, id: string, status: RunStatus, now: number): Steps<void> {
+  if (status !== "ended" && status !== "lost") return yield* saveRunStatusSteps(q, id, status, now);
+  /* Invariant: The turn of a run that is over is over too, or saves its work until its own short limit. */
+  const turn = yield* lockOpenTurnSteps(q, id);
+  yield* saveRunStatusSteps(q, id, status, now);
+  yield* closeRunnerTurnWaitsForRunSteps(q, id, `Run ${status}`, now);
+  if (turn) yield* stopExecutionSteps(q, turn.id, `Its run is ${status}.`, now);
 }
 
 export async function markRun(

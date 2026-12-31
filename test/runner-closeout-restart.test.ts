@@ -691,8 +691,8 @@ test("a candidate whose runner lease expired survives repeated rechecks", async 
       recoveryAttempts: 0,
     });
     const open = (await listJobs(f.db)).filter((job) => job.status === "pending");
-    expect(open.map((job) => job.queue)).toEqual(["run.reverify"]);
-    expect(open[0]!.payload).toMatchObject({ itemId: f.item.id, recheckHead: true });
+    expect(open.map((job) => job.queue)).toEqual(["execution.ended", "run.reverify"]);
+    expect(open[1]!.payload).toMatchObject({ itemId: f.item.id, recheckHead: true });
     await f.restart();
     expect(await recoverOnStartup(f.db, later + 1_000)).toEqual([
       { type: "reverify", resumed: true },
