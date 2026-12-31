@@ -381,6 +381,20 @@ export async function probeRunnerBackend(
       event: { type: "checkpoint", reason: "stop", dropped: "stopped" },
     });
   };
+  /* Why: A cancelled turn is over once its runner confirms the cancel. */
+  const letGo = async (turn: Promise<unknown>) => {
+    let over = false;
+    const ended = turn
+      .catch(() => undefined)
+      .finally(() => {
+        over = true;
+      });
+    while (!over) {
+      await drainCancels(runnerId);
+      await delay(1);
+    }
+    await ended;
+  };
   let sequence = 0;
   const finishRuns = async () => {
     for (const { id } of await db.run((q) =>
@@ -1011,7 +1025,7 @@ export async function probeRunnerBackend(
       while (command.type !== "run" || command.itemId !== record.id) command = await next();
       stop.abort();
       await answerStopCheckpoint(command);
-      await again.catch(() => undefined);
+      await letGo(again);
       continued[name] = command.resumeSessionId ?? null;
     }
     for (const profile of [
@@ -1033,7 +1047,7 @@ export async function probeRunnerBackend(
       assert.equal(command.repository.baseSha, head);
       stop.abort();
       await answerStopCheckpoint(command);
-      await again.catch(() => undefined);
+      await letGo(again);
     }
     while ((await work.commands(runnerId)).length) await next();
     await clearHostStatus(runnerId);
@@ -1074,7 +1088,7 @@ export async function probeRunnerBackend(
       let command = await next();
       while (command.type !== "run" || command.itemId !== record.id) command = await next();
       stop.abort();
-      await sent.catch(() => undefined);
+      await letGo(sent);
       runtimeCommand = command.runtimes ?? null;
     }
     while ((await work.commands(runnerId)).length) await next();
@@ -1680,7 +1694,7 @@ export async function probeRunnerBackend(
     for (const failure of ["unsealed", "mismatched", "cancelled"] as const) {
       await git(["-C", source, "reset", "--hard", base]);
       const rejected = await item();
-      const response = sealedBackend.forItem(rejected.id)(input(rejected));
+      const response = followTurn(sealedBackend, rejected.id)(input(rejected));
       const rejection = assert.rejects(
         response,
         failure === "unsealed"
@@ -2048,9 +2062,9 @@ export async function probeRunnerBackend(
     assert.equal(waiting.type, "run");
     abort.abort();
     await answerStopCheckpoint(waiting as Extract<RunnerCommand, { type: "run" }>);
-    await rejection;
     const cancel = await next();
     assert.equal(cancel.type, "cancel");
+    await rejection;
     assert.equal((await getWorkItem(db, cancelled.id))?.state, "running");
     observe("cancellation queues a fenced stop without approving the canonical run", true, {
       cancelType: cancel.type,
@@ -2185,7 +2199,10 @@ export async function probeRunnerBackend(
           })
         )[0]!.id;
         const step = async (host: string) => {
-          const affinityTurn = affinityBackend.forItem(record.id)(
+          const affinityTurn = followTurn(
+            affinityBackend,
+            record.id,
+          )(
             input(record, {
               onEvent(event) {
                 if (event.type === "progress") affinityNotices.push(event.text);
@@ -2818,6 +2835,7 @@ export async function probeRunnerBackend(
         void versionedRun.catch(() => undefined);
         const command = await firstDispatch();
         stopVersioned.abort();
+        await firstDispatch();
         await versionedRun.catch(() => undefined);
         await drain();
         return command;
