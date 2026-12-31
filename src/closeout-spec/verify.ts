@@ -1,4 +1,4 @@
-import { CloseoutWaiting } from "../core";
+import { CloseoutWaiting, storableJson } from "../core";
 import { journalCaught } from "../journal";
 import {
   APPROVAL_LIMITS,
@@ -133,7 +133,10 @@ function binding(
   });
 }
 
-function validate(verdict: StageVerdict): StageVerdict {
+/* Why: The result is kept in the database, and a plugin that cuts a text can leave half of an emoji. */
+const validate = (verdict: StageVerdict) => storableJson(checkedVerdict(verdict));
+
+function checkedVerdict(verdict: StageVerdict): StageVerdict {
   switch (verdict.kind) {
     case "blocked":
       if (verdict.reason.trim()) return { kind: "blocked", reason: verdict.reason };
