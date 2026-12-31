@@ -2,6 +2,7 @@ import type { ExtensionPage } from "../../plugins";
 
 export const PLUGIN_PAGES_PATH = "/api/plugin-pages";
 
+/* Why: "repository" comes from the form of a workflow, which offers only the repositories that its file names. */
 export const PLUGIN_FIELD_KINDS = [
   "text",
   "choice",
@@ -10,6 +11,7 @@ export const PLUGIN_FIELD_KINDS = [
   "time",
   "link",
   "work",
+  "repository",
 ] as const;
 export type PluginField = {
   name: string;

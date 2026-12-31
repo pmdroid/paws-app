@@ -59,6 +59,7 @@ See the verification skill for [pilot and proof scenarios](.agents/skills/verify
 | `src/closeout-spec`              | Closeout policy schema, sessions, retries and evidence approval       |
 | `src/code-host`                  | The one active code host and the parts that it may lack               |
 | `src/config`                     | Home paths, environment, saved settings, agent and merge settings     |
+| `src/configuration`              | Rules for files from the configuration repository, teams included     |
 | `src/core`                       | Domain types, states, pure transition() and execution policies        |
 | `src/costs`                      | Workspace cost totals and member visibility                           |
 | `src/credentials`                | Secret files and sealed secrets                                       |
@@ -70,6 +71,7 @@ See the verification skill for [pilot and proof scenarios](.agents/skills/verify
 | `src/doctor`                     | Prerequisite checks for the dashboard and external access probes      |
 | `src/evidence`                   | Evidence storage, media, review marks and HTTP routes                 |
 | `src/execution-controls`         | Pause, resume, stop and take-over controls                            |
+| `src/executions`                 | Durable units of work: claims, retries, ends and their kinds          |
 | `src/finding-issues`             | Linear issues filed from pre-existing review findings                 |
 | `src/follow-ups`                 | Follow-up work kept in Paws: plan steps and findings, start, dismiss  |
 | `src/git`                        | Git commands, credentials, temporary repositories and push transport  |
@@ -150,6 +152,7 @@ See the verification skill for [pilot and proof scenarios](.agents/skills/verify
 | `src/vm-hosts`                   | VM hosts: which issue VMs fit on a machine                            |
 | `src/vm-provider-checks`         | VM provider key checks: when they run and the latest result kept      |
 | `src/webhook-body`               | Bounded webhook request bodies and raw signature checks               |
+| `src/workflows`                  | Workflow files, runs, steps, decisions and their dashboard routes     |
 | `src/workspace`                  | Workspace membership, integrations, assignments and policies          |
 | `src/work-files`                 | Files of work with no issue: attached inputs, agent outputs, routes   |
 | `src/work-start`                 | Saving and starting work that needs no issue: approval and repository |

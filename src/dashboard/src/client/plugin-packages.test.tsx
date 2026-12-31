@@ -198,7 +198,18 @@ test("the check says what an extension does, and marks the tools that change thi
       page: "Findings",
       signals: true,
       servers: true,
+      triggers: ["A new ticket"],
+      steps: [
+        { title: "Look for the same", by: "code", outside: false },
+        { title: "Write a plan", by: "helper", outside: false },
+        { title: "Look into the code", by: "agent", outside: false },
+        { title: "Answer the ticket", by: "code", outside: true },
+      ],
     },
+  );
+  expect(text()).toContain("Workflows can start with: A new ticket.");
+  expect(text()).toContain(
+    "Steps for workflows: Look for the same, Write a plan (asks the background helpers), Look into the code (uses a coding agent on a virtual machine), Answer the ticket (changes something outside of Paws).",
   );
   expect(text()).toContain("It checks finished work.");
   expect(text()).toContain("It runs gitleaks 8.30.1, without internet access.");

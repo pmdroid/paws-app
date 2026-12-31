@@ -80,7 +80,7 @@ import {
 import { trustedMainFolder, trustedRootFilesAt, useGitReader } from "./closeout-spec";
 import { createRunnerKind, readRunnerCommand, Refused, registerExecutions } from "./executions";
 import { parseRuntimeFiles, RUNTIME_FILES } from "./runtimes";
-import { createWorkflows, WORKFLOWS_FOLDER } from "./workflows";
+import { createWorkflows, createWorkflowsRoute, WORKFLOWS_FOLDER } from "./workflows";
 import { useEvidenceRecordObjects } from "./closeout-spec";
 import {
   closeoutRecordObjects,
@@ -2519,6 +2519,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       }),
       pluginPages: createPluginPageRoute({
         ...{ store, extensions: extensions.own, starts: () => installedPlugins.starts },
+      }),
+      workflows: createWorkflowsRoute({
+        ...{ store, clock: systemClock, own: extensions.own },
+        ...{ contextOf: workflows.contextOf, readNow: readWorkflowsNow },
       }),
       issueStarts,
       agentSettings: {

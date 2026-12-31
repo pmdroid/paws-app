@@ -134,6 +134,10 @@ Once cloud VMs have cost $50 in a month, for one member or for everyone together
 2. **A change:** select **New work**, choose a repository and start a small code change. A VM appears in **Workspace › Virtual machines**, and Paws opens a pull request for the change.
 3. **The VMs:** after the work is finished, its VM goes to sleep and is deleted a few seconds later. Then it is gone from **Issue VMs in use** and from your provider's account.
 
+## Say what happens with new work
+
+A [workflow](workflows.md) is a file that says, step by step, what Paws does with a ticket or a report, and where a person decides. You can add one later.
+
 ## Add Linear later
 
 1. In **Workspace › Plugins**, select **Install** next to Linear, then **Restart Paws**.

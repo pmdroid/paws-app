@@ -364,25 +364,30 @@ export const again = ({ kit }: With, id: string, by: string, hint?: string): How
   });
 
 /* Why: When the helper is off, at its limit or failed, a person writes the text. A decision still comes after it. */
+export function mayWrite(kit: Kit, run: Run, id: string, held: Execution | undefined): boolean {
+  const { steps } = run.definition;
+  const step = steps[id] && kit.steps.get(steps[id].use);
+  const shown = Object.values(steps).some(
+    ({ use, takes }) => use === DECISION && takes.show === id,
+  );
+  const { state } = run.steps[id] ?? {};
+  const free =
+    state === "failed" ||
+    (state === "running" && held?.state === "waiting") ||
+    (state === "open" && !steps[id]!.when);
+  return !!step?.ask && !step.choices && shown && free;
+}
 export const write = ({ kit, now }: With, id: string, by: string, value: unknown): How =>
   function* (q, run) {
-    const { steps } = run.definition;
-    const step = steps[id] && kit.steps.get(steps[id].use);
-    const shown = Object.values(steps).some(
-      ({ use, takes }) => use === DECISION && takes.show === id,
-    );
-    const { execution, state } = run.steps[id] ?? {};
+    const { execution } = run.steps[id] ?? {};
     const [held] = execution ? yield* executionsSteps(q, [execution]) : [];
-    const waits = held?.state === "waiting";
-    const free =
-      state === "failed" ||
-      (state === "running" && waits) ||
-      (state === "open" && !steps[id]!.when);
-    if (!step?.ask || step.choices || !shown || !free)
-      return "This text can't be written by hand now.";
-    const text = step.gives.schema.safeParse(storableJson(value));
+    if (!mayWrite(kit, run, id, held)) return "This text can't be written by hand now.";
+    const text = kit.steps
+      .get(run.definition.steps[id]!.use)!
+      .gives.schema.safeParse(storableJson(value));
     if (!text.success) return "The text doesn't fit its form.";
-    if (waits) yield* cancelExecutionSteps(q, held.id, "A person wrote the text.", now);
+    if (held?.state === "waiting")
+      yield* cancelExecutionSteps(q, held.id, "A person wrote the text.", now);
     return put(run, id, {
       ...{ state: "done", by, gives: text.data },
       ...(execution ? { execution } : {}),

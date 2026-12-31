@@ -40,6 +40,18 @@ type Parts = {
   requests: boolean;
   signals: boolean;
   servers: boolean;
+  triggers: string[];
+  steps: { title: string; by: "code" | "helper" | "agent"; outside: boolean }[];
+};
+/* Why: An admin sees what a step may do before a workflow uses it. */
+const STEPS_BY = {
+  code: "",
+  helper: "asks the background helpers",
+  agent: "uses a coding agent on a virtual machine",
+};
+const stepText = ({ title, by, outside }: Parts["steps"][number]) => {
+  const does = [STEPS_BY[by], outside && "changes something outside of Paws"].filter(Boolean);
+  return title + (does.length ? ` (${does.join(", ")})` : "");
 };
 type Preview = Manifest & {
   parts?: Parts;
@@ -92,6 +104,7 @@ function detail(plugin: Installed): string {
 
 function abilities(parts: Parts): string[] {
   const { check, programs, events, tools, servers, skills, data, page } = parts;
+  const { triggers, steps } = parts;
   const changes = tools.some((tool) => tool.changes);
   const list = tools.map((tool) => tool.name + (tool.changes ? " (changes things)" : ""));
   return [
@@ -111,6 +124,8 @@ function abilities(parts: Parts): string[] {
     parts.requests &&
       "It answers requests from outside at its own address, as the member who connected.",
     parts.signals && "It proposes or starts work from what it hears.",
+    triggers.length > 0 && `Workflows can start with: ${triggers.join(", ")}.`,
+    steps.length > 0 && `Steps for workflows: ${steps.map(stepText).join(", ")}.`,
   ].filter((line) => line !== false);
 }
 
