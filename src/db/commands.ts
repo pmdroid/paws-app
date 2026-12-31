@@ -31,7 +31,8 @@ import {
   stoppedResponseSteps,
   withOpenFindingsSteps,
 } from "./stop-response";
-import { mergeCallInFlightSteps, getConfirmedRemoteMergeSteps } from "./remote-merges";
+import { mergeCallInFlightSteps } from "./delivery-executions";
+import { getConfirmedRemoteMergeSteps } from "./remote-merges";
 import { type Q, type Db, type Steps } from "./db";
 import { trackerLabel, trackerName } from "./tracker-label";
 

@@ -14,11 +14,11 @@ import {
   prepareShutdown,
   recoverOnStartup,
   applyWorkCommandSteps,
-  beginMergeCall,
 } from "../db";
 import { eq } from "drizzle-orm";
 import { mergeHarnessPg, pendingCi, type MergeHarnessPg } from "../../test/merge/advance-harness";
 import { tempStore } from "../../test/pglite";
+import { beginMergeCall } from "../../test/merge-calls";
 
 let harness: MergeHarnessPg | undefined;
 

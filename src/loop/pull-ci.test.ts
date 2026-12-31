@@ -194,6 +194,7 @@ async function setup(wait: PullFeedbackWait = { quietMs: 60_000, maxMs: 300_000 
       }),
     readPull: async () => null,
     dependencyHold: () => syncSteps(() => null),
+    hostOf: unused("hostOf"),
     mergeLane: async () => "",
     voice: {
       thought: () => syncSteps(() => {}),

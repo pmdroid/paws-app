@@ -179,55 +179,6 @@ export async function recordConfirmedRemoteMerge(
   return store.transaction((q) => recordConfirmedRemoteMergeSteps(q, input));
 }
 
-export function* beginMergeCallSteps(q: Q, itemId: string, head: string, now: number) {
-  const { mergeCall } = q.t;
-  yield* q.exec(
-    q.orm
-      .insert(mergeCall)
-      .values({ itemId, headSha: head, startedAt: now })
-      .onConflictDoUpdate({
-        target: mergeCall.itemId,
-        set: { headSha: sql`excluded.head_sha`, startedAt: sql`excluded.started_at` },
-      }),
-  );
-}
-
-/* Why: Marks the GitHub merge call for the item's head as in flight, just before the lane makes
- * it. A marker left when Paws stops means the call may have reached GitHub, so the next start
- * asks GitHub before the item merges or re-verifies.
- */
-export async function beginMergeCall(
-  store: Db,
-  itemId: string,
-  head: string,
-  now: number,
-): Promise<void> {
-  await store.run((q) => beginMergeCallSteps(q, itemId, head, now));
-}
-
-export function* endMergeCallSteps(q: Q, itemId: string) {
-  yield* q.exec(q.orm.delete(q.t.mergeCall).where(eq(q.t.mergeCall.itemId, itemId)));
-}
-
-export async function endMergeCall(store: Db, itemId: string): Promise<void> {
-  await store.run((q) => endMergeCallSteps(q, itemId));
-}
-
-export function* mergeCallInFlightSteps(q: Q, itemId: string) {
-  const { mergeCall } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({ one: sql`1` })
-      .from(mergeCall)
-      .where(eq(mergeCall.itemId, itemId)),
-  );
-  return row !== undefined;
-}
-
-export async function mergeCallInFlight(store: Db, itemId: string): Promise<boolean> {
-  return store.run((q) => mergeCallInFlightSteps(q, itemId));
-}
-
 export function* mergeStopRequestedSteps(q: Q, itemId: string) {
   const { job } = q.t;
   const row = yield* q.one(

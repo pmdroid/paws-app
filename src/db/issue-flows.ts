@@ -53,9 +53,9 @@ export function* wakeRunSteps(q: Q, run: string, because: string, now: number): 
   });
 }
 
-export function* wakeFlowSteps(q: Q, itemId: string, version: number, now: number): Steps<void> {
+export function* wakeFlowSteps(q: Q, itemId: string, because: string, now: number): Steps<void> {
   const run = yield* openIdSteps(q, itemId);
-  if (run !== null) yield* wakeRunSteps(q, run, String(version), now);
+  if (run !== null) yield* wakeRunSteps(q, run, because, now);
 }
 
 /* Why: A wake can get lost with its job. These are open runs that didn't take in how their work ended, or whose first look or
@@ -66,6 +66,7 @@ export function* overlookedFlowsSteps(
   limit = 200,
 ): Steps<{ id: string; workspaceId: string }[]> {
   const { workflowRun: r, workflowStep: s, workItem: w } = q.t;
+  const use = sql<string>`${r.definition}->'steps'->${s.name}->>'use'`;
   return yield* q.all(
     q.orm
       .select({ id: r.id, workspaceId: r.workspaceId })
@@ -75,12 +76,20 @@ export function* overlookedFlowsSteps(
       .where(
         and(
           isNull(r.endedAt),
-          sql`${r.definition}->'steps'->${s.name}->>'use' = 'paws/implement'`,
-          notInArray(s.state, ["done", "skipped"]),
           lt(r.updatedAt, before),
           or(
-            inArray(w.state, [...TERMINAL_WORK_ITEM_STATES]),
-            and(eq(w.state, "proposed"), or(eq(r.revision, 0), eq(s.state, "ready"))),
+            and(
+              eq(use, "paws/merge"),
+              inArray(w.state, [...TERMINAL_WORK_ITEM_STATES]),
+              inArray(s.state, ["open", "running"]),
+              isNull(s.executionId),
+            ),
+            and(
+              eq(use, "paws/implement"),
+              eq(w.state, "proposed"),
+              notInArray(s.state, ["done", "skipped"]),
+              or(eq(r.revision, 0), eq(s.state, "ready")),
+            ),
           ),
         ),
       )

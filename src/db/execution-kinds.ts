@@ -7,8 +7,12 @@ type ExecutionHooks = {
   over?(q: Q, row: Execution, now: number): Steps<void>;
   /* Invariant: Asked when a command that was sent reaches its deadline. Null means that it is really over. */
   due?(q: Q, row: Execution, now: number): Steps<{ later: number } | ExecutionAnswer | null>;
+  /* Invariant: Its kind only looks at what came of the change and never makes it again, so one that got lost begins again. */
+  looks?: true;
 };
 
 export const executionHooks: Readonly<Record<string, ExecutionHooks>> = {
   runner: { due: runnerExecutionDueSteps, over: runnerExecutionOverSteps },
+  merge: { looks: true },
+  "pull-request": { looks: true },
 };

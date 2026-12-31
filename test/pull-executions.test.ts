@@ -1,0 +1,201 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { DEFAULT_LEASE_MS, FakeClock } from "../src/core";
+import { insertQueuedItem, JobLoop, pullExecutionSteps, type Db } from "../src/db";
+import { registerExecutions } from "../src/executions";
+import { RepositoryUnavailableError } from "../src/git";
+import { deliveryKinds } from "../src/loop";
+import type { PublishChangeInput } from "../src/loop/publish-change";
+import { lastPullCall, publishOnce } from "../src/loop/pull-execution";
+import { createFakeCodeHost, type CodeHost } from "../src/plugins";
+import { joinFakeWorkspaceSteps } from "./fake-workspace";
+import { serverPostgres, tempStore } from "./pglite";
+import { dying } from "./stopping-store";
+import { waitFor } from "./wait-for";
+
+const BRANCH = "paws/ENG-1";
+const HEAD = "f".repeat(40);
+const NEXT = "e".repeat(40);
+const ITEM = "item";
+const ends: (() => Promise<void>)[] = [];
+
+afterEach(async () => {
+  for (const end of ends.splice(0)) await end();
+});
+
+type Write = "open" | "edit";
+type Around = (send: () => Promise<unknown>) => Promise<unknown>;
+
+async function world() {
+  const base = process.env.PAWS_TEST_DATABASE_URL;
+  const server = base ? await serverPostgres(base, 4) : null;
+  const opened = server ? { db: server.store, close: () => server.close() } : await tempStore();
+  ends.push(() => opened.close());
+  const { db } = opened;
+  const clock = new FakeClock(1_000_000);
+  await insertQueuedItem(db, { id: ITEM, now: clock.now(), sessionKey: "session" });
+  await db.transaction((q) => joinFakeWorkspaceSteps(q, ITEM, true));
+  const { plugin, context, connection, remote, repository } = createFakeCodeHost();
+  const real = plugin.host(context, connection);
+  const sent: string[] = [];
+  const state = { around: null as { write: Write; how: Around } | null };
+  const through = (write: Write) =>
+    ((...args: unknown[]) => {
+      const send = () => {
+        sent.push(write);
+        return (real.changes[write] as (...given: unknown[]) => Promise<unknown>)(...args);
+      };
+      return state.around?.write === write ? state.around.how(send) : send();
+    }) as never;
+  const host: CodeHost = {
+    ...real,
+    changes: { ...real.changes, open: through("open"), edit: through("edit") },
+  };
+  const hostOf = () => host;
+  const publish = (more: Partial<PublishChangeInput> = {}, store: Db = db) => {
+    const head = more.head ?? HEAD;
+    return publishOnce({ store, clock, hostOf }, BRANCH, {
+      ...{ host, repository, itemId: ITEM, issue: "ENG-1", title: "Add widgets" },
+      ...{ evidence: "Closeout: accepted", head, changed: null },
+      expected: remote.branches.get(BRANCH) ?? null,
+      push: async () => {
+        remote.branches.set(BRANCH, head);
+        return { branch: BRANCH, head };
+      },
+      ...more,
+    });
+  };
+  return {
+    ...{ db, clock, remote, sent, state, publish },
+    call: () => db.run((q) => pullExecutionSteps(q, ITEM)),
+    last: () => lastPullCall({ store: db, clock, hostOf }, ITEM),
+    async loop() {
+      const loop = new JobLoop(db, clock, { workerId: "other" });
+      const kinds = deliveryKinds({ store: db, hostOf, now: () => clock.now() });
+      await registerExecutions(db, loop, clock, kinds, new AbortController().signal);
+      while (await loop.tick());
+    },
+  };
+}
+type World = Awaited<ReturnType<typeof world>>;
+
+type Death =
+  | "before the request"
+  | "after the request, before the answer"
+  | "after the answer, before saving";
+const deaths: Death[] = [
+  "before the request",
+  "after the request, before the answer",
+  "after the answer, before saving",
+];
+
+async function died(w: World, write: Write, when: Death, more: Partial<PublishChangeInput> = {}) {
+  const plane = dying(w.db, Infinity);
+  const gone = Promise.withResolvers<"stopped">();
+  const forEver = () => {
+    gone.resolve("stopped");
+    return new Promise<never>(() => {});
+  };
+  const how: Around = async (send) => {
+    plane.stopNow();
+    if (when === "before the request") return forEver();
+    const answer = await send();
+    return when === "after the answer, before saving" ? answer : forEver();
+  };
+  w.state.around = { write, how };
+  const pass = plane.orStopped(w.publish(more, plane.db));
+  expect(await Promise.race([pass, gone.promise])).toBe("stopped");
+  expect(await w.call()).toMatchObject({ state: "working", starts: 1 });
+  w.state.around = null;
+  w.clock.advance(DEFAULT_LEASE_MS + 1);
+}
+
+describe("a control plane that dies around the pull request", () => {
+  test.each(deaths)("%s of the opening: there is one pull request in the end", async (when) => {
+    const w = await world();
+    await died(w, "open", when);
+    const opened = when !== "before the request";
+    expect(w.remote.changes).toHaveLength(Number(opened));
+    expect(await w.publish()).toMatchObject({ outcome: "published", pull: { number: 1 } });
+    expect(w.remote.changes).toHaveLength(1);
+    expect(w.remote.changes[0]).toMatchObject({ title: "Add widgets", state: "open" });
+    expect(await w.call()).toMatchObject({
+      ...{ state: "done", number: 2 },
+      result: { outcome: "published", number: 1 },
+    });
+  });
+
+  test.each(deaths)("%s of the opening: the job loop looks and opens nothing", async (when) => {
+    const w = await world();
+    await died(w, "open", when);
+    const before = [...w.sent];
+    await w.loop();
+    expect(w.sent).toEqual(before);
+    expect(await w.call()).toMatchObject({
+      ...{ state: "done", number: 1, starts: 2 },
+      result:
+        when === "before the request"
+          ? { outcome: "not_opened" }
+          : { outcome: "published", number: 1 },
+    });
+  });
+
+  test.each(deaths)(
+    "%s of an update: the text and the commit are right in the end",
+    async (when) => {
+      const w = await world();
+      await w.publish();
+      const more = { title: "Better title", head: NEXT, recordedPull: 1 };
+      await died(w, "edit", when, more);
+      expect(await w.publish(more)).toMatchObject({ outcome: "published", pull: { number: 1 } });
+      expect(w.remote.changes).toHaveLength(1);
+      expect(w.remote.changes[0]).toMatchObject({ title: "Better title" });
+      expect(w.remote.branches.get(BRANCH)).toBe(NEXT);
+      expect((await w.call())?.state).toBe("done");
+      expect(w.sent.filter((write) => write === "open")).toHaveLength(1);
+    },
+  );
+});
+
+describe("the pull request execution", () => {
+  test("two control planes at once open one, and the second one waits", async () => {
+    const w = await world();
+    const gate = Promise.withResolvers<void>();
+    const how: Around = async (send) => {
+      await gate.promise;
+      return send();
+    };
+    w.state.around = { write: "open", how };
+    const first = w.publish();
+    await waitFor(async () => (await w.call())?.state === "working");
+    await expect(w.publish()).rejects.toBeInstanceOf(RepositoryUnavailableError);
+    await w.loop();
+    expect(await w.call()).toMatchObject({ state: "working", starts: 1 });
+    gate.resolve();
+    expect(await first).toMatchObject({ outcome: "published" });
+    expect(w.sent).toEqual(["open"]);
+  });
+
+  test("a pass that changes nothing starts none", async () => {
+    const w = await world();
+    await w.publish();
+    await w.publish({ recordedPull: 1 });
+    expect(await w.call()).toMatchObject({ state: "done", number: 1 });
+  });
+
+  test("a lost answer stays open until the host shows the pull request", async () => {
+    const w = await world();
+    const how: Around = async (send) => {
+      await send();
+      throw new RepositoryUnavailableError("no answer");
+    };
+    w.state.around = { write: "open", how };
+    await expect(w.publish()).rejects.toThrow("no answer");
+    expect(await w.call()).toMatchObject({ state: "waiting", reason: "no answer" });
+    w.state.around = null;
+    expect(await w.last()).toMatchObject({
+      ...{ state: "done" },
+      result: { outcome: "published", number: 1 },
+    });
+    expect(w.sent).toEqual(["open"]);
+  });
+});

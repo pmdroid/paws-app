@@ -4,7 +4,6 @@ import {
   applyWorkItemEvent,
   recordWaitSteps,
   beginImplementRun,
-  beginMergeCall,
   claimNextJob,
   completeJob,
   bindWorkItemRepository,
@@ -18,6 +17,7 @@ import {
 } from "../../../db";
 import { createLiveStatusProvider } from "./provider";
 import { tempStore } from "../../../../test/pglite";
+import { beginMergeCall } from "../../../../test/merge-calls";
 
 const T0 = Date.parse("2026-11-01T10:00:00.000Z");
 
