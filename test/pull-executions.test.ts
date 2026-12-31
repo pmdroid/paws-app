@@ -1,6 +1,13 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { DEFAULT_LEASE_MS, FakeClock } from "../src/core";
-import { insertQueuedItem, JobLoop, pullExecutionSteps, type Db } from "../src/db";
+import {
+  insertQueuedItem,
+  JobLoop,
+  pullExecutionSteps,
+  recordItemCandidateSteps,
+  recordItemPullRequestSteps,
+  type Db,
+} from "../src/db";
 import { registerExecutions } from "../src/executions";
 import { RepositoryUnavailableError } from "../src/git";
 import { deliveryKinds } from "../src/loop";
@@ -8,9 +15,10 @@ import type { PublishChangeInput } from "../src/loop/publish-change";
 import { lastPullCall, openedByPaws, publishOnce } from "../src/loop/pull-execution";
 import { FlowHolds } from "../src/merge/flow-wait";
 import { createFakeCodeHost, type Change, type CodeHost } from "../src/plugins";
-import { WHOLE, withFlow } from "./flow-run";
+import { BEFORE_MERGE, WHOLE, withFlow } from "./flow-run";
 import { joinFakeWorkspaceSteps } from "./fake-workspace";
 import { serverPostgres, tempStore } from "./pglite";
+import { seed } from "./pglite-fixtures";
 import { dying } from "./stopping-store";
 import { waitFor } from "./wait-for";
 
@@ -279,6 +287,35 @@ describe("the pull request execution", () => {
     expect(w.remote.changes[0]).toMatchObject({ draft: true });
     await expect(w.publish()).rejects.toThrow(FlowHolds);
     expect(w.remote.changes[0]).toMatchObject({ draft: true });
+  });
+
+  test("a commit that the merge lane pushed is asked about, though nothing is left to publish", async () => {
+    const w = await world();
+    const accept = async (sha: string) => {
+      await seed(w.db, (q) =>
+        q.orm.update(q.t.workItem).set({ state: "merge_queue", acceptedHead: sha }),
+      );
+      const candidate = { itemId: ITEM, sha, branch: BRANCH, recordedAt: w.clock.now() };
+      await w.db.run((q) => recordItemCandidateSteps(q, candidate, { start: false }));
+      const recordedPull = (await w.call())?.result?.number;
+      const published = await w.publish({ head: sha, ...(recordedPull ? { recordedPull } : {}) });
+      if (published.outcome !== "published") throw new Error(published.outcome);
+      const { number: pullNumber, url: pullUrl } = published.pull;
+      await w.db.transaction((q) =>
+        recordItemPullRequestSteps(q, {
+          ...{ itemId: ITEM, pullNumber, pullUrl, openedAt: w.clock.now() },
+          published: { head: sha, line: "" },
+        }),
+      );
+    };
+    const flow = await withFlow(w, ITEM, BEFORE_MERGE);
+    await accept(HEAD);
+    expect(await flow.states()).toMatchObject({ pr: "done", land: "asking" });
+    await flow.answer("land", "go");
+    w.remote.branches.set(BRANCH, NEXT);
+    await accept(NEXT);
+    expect((await w.call())!.input.head).toBe(HEAD);
+    expect(await flow.states()).toMatchObject({ pr: "done", land: "asking", merge: "open" });
   });
 
   test("a lost answer stays open until the host shows the pull request", async () => {

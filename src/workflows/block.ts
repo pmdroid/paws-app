@@ -8,6 +8,7 @@ import {
   getConfirmedRemoteMergeSteps,
   getItemCandidateSteps,
   getItemPullRequestSteps,
+  getPublishedHeadSteps,
   getWorkItemRepositorySteps,
   getWorkItemSteps,
   listWorkGroupChildrenSteps,
@@ -133,7 +134,8 @@ function* commitSteps(q: Q, item: WorkItemRecord, place: number): Steps<Commit |
   return commit === null ? null : { repository, base: item.checkpoint?.baseSha ?? "", commit };
 }
 
-/* Invariant: What `paws/pull-request` gives, once the pull request has the commit that may merge. */
+/* Invariant: What `paws/pull-request` gives, once the pull request has the commit that may merge. The merge lane pushes a rebase
+ * itself, so there isn't always an execution for the commit. */
 function* openedSteps(
   q: Q,
   itemId: string,
@@ -141,7 +143,9 @@ function* openedSteps(
 ): Steps<(Commit & { link: string }) | null> {
   const pull = yield* pullExecutionSteps(q, itemId);
   const merge = yield* mergeExecutionSteps(q, itemId);
+  const published = yield* getPublishedHeadSteps(q, itemId);
   const heads = [
+    ...(published === null ? [] : [published]),
     ...(pull?.result?.outcome === "published" ? [pull.input.head] : []),
     ...(merge ? [merge.input.head] : []),
   ];

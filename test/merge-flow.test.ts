@@ -10,8 +10,9 @@ import {
   pendingPullCiFailures,
 } from "../src/db";
 import { flowStays, parkMerge } from "../src/merge";
-import { BEFORE_MERGE, BEFORE_PULL, withFlow } from "./flow-run";
+import { BEFORE_MERGE, BEFORE_PULL, WHOLE, withFlow } from "./flow-run";
 import { createFakeMergeQueue, failingTest, mergeHarnessPg } from "./merge/advance-harness";
+import { addedThroughMcp } from "./mcp-origin";
 import { serverPostgres, tempStore } from "./pglite";
 import { seed } from "./pglite-fixtures";
 
@@ -132,6 +133,58 @@ test("main that moves while a person thinks rebases nothing, and their yes cover
   expect(await flow.states()).toMatchObject({ pr: "done", land: "done", merge: "running" });
   expect(await h.pass("ENG-1")).toEqual({ kind: "merged" });
   expect(h.github.merged.map((merge) => merge.expectedHeadSha)).toEqual([rebased]);
+});
+
+const STORED = { settings: { mainMoved: "ci" }, mirror: true, storedCandidates: true } as const;
+
+describe("a rebase of work that came from outside asks for exactly the new commit, and then it merges", () => {
+  test.each([
+    ["before the pull request", BEFORE_PULL, ["ok"]],
+    ["before the merge", BEFORE_MERGE, ["land"]],
+    ["at both places", WHOLE, ["ok", "land"]],
+  ])("%s", async (_, text, asks) => {
+    const h = await open(STORED);
+    const item = await h.addItem("ENG-1");
+    await addedThroughMcp(h.db);
+    const flow = await withFlow(h, "ENG-1", text);
+    const yes = async (head: string) => {
+      await flow.settle();
+      await flow.publish(head);
+      for (const step of asks) {
+        expect(await flow.states()).toMatchObject({ [step]: "asking", merge: "open" });
+        expect(await h.pass("ENG-1")).toMatchObject({ kind: "wait", reason: "flow" });
+        await flow.answer(step, "go");
+      }
+    };
+    await yes(item.accepted);
+    await h.moveMain("side.txt", "side\n");
+    expect(await h.pass("ENG-1")).toMatchObject({ kind: "wait", reason: "ci" });
+    const rebased = await h.remoteHead("ENG-1");
+    expect(rebased).not.toBe(item.accepted);
+    expect(await h.pass("ENG-1")).toMatchObject({ kind: "wait", reason: "flow", head: rebased });
+    await yes(rebased);
+    expect(await h.pass("ENG-1")).toEqual({ kind: "merged" });
+    expect(h.github.merged.map((merge) => merge.expectedHeadSha)).toEqual([rebased]);
+  });
+});
+
+test("a rebase that a crash left without its record goes to Closeout, and doesn't wait for a yes for ever", async () => {
+  const h = await open(STORED);
+  const item = await h.addItem("ENG-1");
+  const flow = await withFlow(h, "ENG-1", BEFORE_MERGE);
+  await flow.publish(item.accepted);
+  await flow.settle();
+  await flow.answer("land", "go");
+  await h.moveMain("side.txt", "side\n");
+  expect(await h.pass("ENG-1")).toMatchObject({ kind: "wait", reason: "ci" });
+  await seed(h.db, (q) => q.orm.delete(q.t.mergeCarriedAccept));
+  expect(await h.pass("ENG-1")).toEqual({ kind: "returned" });
+  expect((await getWorkItem(h.db, "ENG-1"))!.state).toBe("verifying");
+  const rebased = await h.closeout("ENG-1");
+  await flow.settle();
+  await flow.publish(rebased);
+  expect(await flow.states()).toMatchObject({ pr: "done", land: "asking" });
+  expect(h.github.merged).toEqual([]);
 });
 
 test("GitHub's own queue gets the pull request only after the yes", async () => {

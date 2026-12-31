@@ -6,6 +6,7 @@ import {
   JobLoop,
   mergeCallInFlight,
   mergeExecutionSteps,
+  restart,
   type Db,
 } from "../src/db";
 import { registerExecutions } from "../src/executions";
@@ -282,6 +283,22 @@ describe("the call to GitHub's merge queue", () => {
     expect(queue.isQueued(item.pull)).toBe(true);
     while (await loop.tick());
     expect(queue.isQueued(item.pull)).toBe(false);
+  });
+
+  test.each([
+    ["stays with the same commit", undefined, true],
+    ["leaves with another commit", "fixed\n", false],
+  ])("work that is back in the merge lane before that ran %s", async (_, fix, stays) => {
+    const { h, queue, item } = await open();
+    expect(await h.pass(item.id)).toMatchObject(queued);
+    const work = (await getWorkItem(h.db, item.id))!;
+    const now = h.clock.now();
+    expect(await restart(h.db, work, { reason: "review", body: "Fix it", now })).not.toBeNull();
+    await h.requeue(item.id, fix);
+    const loop = new JobLoop(h.db, h.clock, { workerId: "other" });
+    loop.register(JOB_KIND.leaveMergeQueue, leaveQueueHandler(h.db, h.hostOf(item.id)));
+    while (await loop.tick());
+    expect(queue.isQueued(item.pull)).toBe(stays);
   });
 
   test("one that the queue merged a moment ago counts as merged", async () => {

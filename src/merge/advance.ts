@@ -83,6 +83,7 @@ import {
   refusedForMergeQueue,
   requireBaseQueue,
 } from "./base-queue";
+import { acceptedCommitSteps } from "./accepted";
 import { recordLaneMerge } from "./batch";
 import { LOOK_MS, mergeKind, PENDING_MERGE, pendingMergeOutcome } from "./call";
 import { cancelled, hostOutage, mergeOnHost, readLaneFacts } from "./host";
@@ -320,7 +321,7 @@ export async function advanceMerge(
   try {
     return await advance(store, input, caps);
   } catch (error) {
-    if (error instanceof FlowHolds) return heldByFlow(store, input.itemId, caps, error);
+    if (error instanceof FlowHolds) return heldByFlow(store, input, caps, error);
     if (!(error instanceof RiskRulesMoved)) throw error;
     return {
       kind: "wait",
@@ -334,13 +335,16 @@ export async function advanceMerge(
 
 async function heldByFlow(
   store: Db,
-  itemId: string,
+  { itemId, jobId }: { itemId: string; jobId: number },
   caps: MergeCapabilities,
   { gate, message }: FlowHolds,
 ): Promise<MergeStep> {
   const item = await store.run((q) => getWorkItemSteps(q, itemId));
   if (!item) return { kind: "obsolete" };
-  const wait = await flowWait({ store, item, caps }, gate);
+  const merge = { store, item, caps };
+  const unknown = gate.at === "pull" ? await backToCloseout(merge, gate.head, jobId) : null;
+  if (unknown) return unknown;
+  const wait = await flowWait(merge, gate);
   return { kind: "wait", ...(wait ?? { reason: "flow", queued: true, flow: gate, message }) };
 }
 
@@ -399,7 +403,7 @@ async function advance(
   if (held) return held;
   const waiting = await dependencyWait(store, item, caps, gates.feedback ? undefined : gates);
   if (waiting) return waiting;
-  const passed = item.acceptedHead;
+  const passed = await passedCommit(store, item);
   const hold = passed === null ? null : await flowWait(merge, { at: "pull", head: passed });
   if (hold) return { kind: "wait", ...hold };
   const early = reviewOnly ? null : await reviewBeforePublish(merge, caps, payload);
@@ -409,6 +413,8 @@ async function advance(
   // Invariant: Paws never rebases a pull request that is in GitHub's queue, also when it can't read the rules now.
   const entered = githubQueueWatch(payload)?.queued === true;
   const asks = entered ? null : await flowMergeWait(merge, published);
+  if (asks?.kind === "wait")
+    return (await backToCloseout(merge, published.head, input.jobId)) ?? asks;
   if (asks) return asks;
   const riskApproval = await caps.riskApproval(item, published);
   // Invariant: Work added through MCP, and work made from it, merges only at a head a person approved: a head the lane rebased, or any other head the pull request moved to, reads its own approval and never inherits this one.
@@ -884,13 +890,27 @@ async function advance(
   return { kind: "failed", reason: "merge", message };
 }
 
-/* Security: The code host's queue merges by itself, so only a commit that Closeout accepted may go there. */
-function acceptedCommit(store: Db, itemId: string, head: string): Promise<boolean> {
-  return store.run(function* (q) {
-    const accepted = (yield* getWorkItemSteps(q, itemId))?.acceptedHead ?? null;
-    if (accepted === null) return false;
-    return head === accepted || (yield* carriedAcceptForSteps(q, itemId, head)) === accepted;
-  });
+const acceptedCommit = (store: Db, itemId: string, head: string) =>
+  store.run((q) => acceptedCommitSteps(q, itemId, head));
+
+/* Invariant: The commit that Paws publishes next: the accepted one, or its own rebase of it. */
+async function passedCommit(store: Db, item: WorkItemRecord): Promise<string | null> {
+  const candidate = (await getItemCandidate(store, item.id))?.sha;
+  return candidate !== undefined && (await acceptedCommit(store, item.id, candidate))
+    ? candidate
+    : item.acceptedHead;
+}
+
+/* Why: A workflow asks only about a commit that Closeout accepted, so nobody would ever say yes to another one. */
+async function backToCloseout(
+  merge: MergeContext,
+  head: string,
+  jobId: number,
+): Promise<MergeStep | null> {
+  if (await acceptedCommit(merge.store, merge.item.id, head)) return null;
+  if (await merge.caps.stopped()) return { kind: "obsolete" };
+  await reverify(merge, { kind: "reverify", head, base: "", rebased: false }, jobId);
+  return { kind: "returned" };
 }
 
 async function githubQueuePolicy(

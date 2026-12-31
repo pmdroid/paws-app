@@ -1,14 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
 import { JOB_KIND } from "../core";
 import {
-  createMcpGrantSteps,
   getWorkItem,
-  insertMcpWorkOriginSteps,
   ITEM_DEPENDENCY,
   recordItemFiledIssueSteps,
   listJobs,
   mergeQueuePosition,
-  upsertMcpClientSteps,
 } from "../db";
 import {
   createFakeMergeQueue,
@@ -17,6 +14,7 @@ import {
   pendingCi,
   type MergeHarnessPg,
 } from "../../test/merge/advance-harness";
+import { addedThroughMcp } from "../../test/mcp-origin";
 import { tempStore } from "../../test/pglite";
 import { insertWorkItem, seed } from "../../test/pglite-fixtures";
 import { mergeable, type MergeFacts } from "./mergeable";
@@ -183,50 +181,6 @@ test("under ci, a high-risk head nobody approved is rebased and asked about once
   expect(h.github.merged).toEqual([]);
 });
 
-async function addedThroughMcp(h: MergeHarnessPg, itemId = "ENG-1") {
-  await seed(
-    h.db,
-    (q) =>
-      q.orm
-        .insert(q.t.workspace)
-        .values({ id: "ws-mcp", linearOrganizationId: "org-mcp", name: "Acme", createdAt: 1 }),
-    (q) =>
-      q.orm
-        .insert(q.t.workspaceUser)
-        .values({ id: "user-agent", linearUserId: "agent", name: "Al", email: "al@example.test" }),
-  );
-  await h.db.run(function* (q) {
-    yield* upsertMcpClientSteps(q, {
-      workspaceId: "ws-mcp",
-      clientId: "https://agent.example/metadata.json",
-      kind: "cimd",
-      name: "Example agent",
-      redirectUris: ["https://agent.example/callback"],
-      createdAt: 0,
-      metadataFetchedAt: 0,
-    });
-    yield* createMcpGrantSteps(q, {
-      address: "/requests/mcp-access",
-      id: "G1",
-      workspaceId: "ws-mcp",
-      userId: "user-agent",
-      clientId: "https://agent.example/metadata.json",
-      label: "Connection",
-      scopes: ["paws:work:write"],
-      repositories: null,
-      expiresAt: Number.MAX_SAFE_INTEGER,
-      now: 0,
-    });
-    yield* insertMcpWorkOriginSteps(q, {
-      itemId,
-      workspaceId: "ws-mcp",
-      grantId: "G1",
-      requestDigest: "digest",
-      createdAt: 0,
-    });
-  });
-}
-
 test.each(["ENG-1", "ENG-2"])(
   "under ci, work from MCP-added %s rebased onto main waits for a person to approve the new head",
   async (first) => {
@@ -235,7 +189,7 @@ test.each(["ENG-1", "ENG-2"])(
     }));
     const item = await h.addItem("ENG-1");
     if (first !== "ENG-1") await insertWorkItem(h.db, first);
-    await addedThroughMcp(h, first);
+    await addedThroughMcp(h.db, first);
     if (first !== "ENG-1")
       await h.db.run((q) =>
         recordItemFiledIssueSteps(q, {

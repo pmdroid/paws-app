@@ -728,8 +728,9 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
           state.gitCwds.push(gitOptions.cwd);
           return defaultGitExec()(args, gitOptions);
         };
+        const head = options.storedCandidates && (await getItemCandidate(store, id))?.sha;
         return mergePublication(
-          openPull(item, current),
+          { ...openPull(item, current), ...(head ? { head } : {}) },
           gitHubRepository({ ...binding, gitExec }, target),
           {
             worktree: mirror ?? item.worktree,
