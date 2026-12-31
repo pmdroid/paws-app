@@ -87,7 +87,7 @@ export default {
         },
       });
       proof.expect("the issue takes the flow of its label", handed.kind === "waits", handed);
-      const [{ id: itemId }] = (await listWorkItems(first.store)) as [{ id: string }];
+      const itemId = (await listWorkItems(first.store))[0]!.id;
       const itemOf = async (paws: OpenedWithGitHub) =>
         (await paws.store.run((q) => getWorkItemSteps(q, itemId)))!;
       const lookFirst = spaced(first.look);
