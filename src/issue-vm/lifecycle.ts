@@ -341,7 +341,7 @@ export function createIssueVmLifecycle(
       }
       if (hold?.gone) {
         yield* revokeIssueVmRunnerSteps(q, vm, at);
-        yield* markFailedIssueVmGoneSteps(q, { id: vm.id, now: at });
+        yield* markFailedIssueVmGoneSteps(q, { id: vm.id, generation: vm.generation + 1, now: at });
       }
       if (hold) {
         yield* holdIssueVmProviderSteps(q, {

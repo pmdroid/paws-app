@@ -317,7 +317,16 @@ test("an issue shows its session, pull request and statuses in order, once each"
   await merge();
   await flush();
   expect(calls).toEqual(["session", "started", "open", "in_review", "merged", "done"]);
-  expect(remote.sessionLinks[0]!.url).toBe(`https://paws.example.test/dashboard/issues/${itemId}`);
+  const { url } = remote.sessionLinks[0]!;
+  expect(url).toBe(`https://paws.example.test/dashboard/issues/${itemId}`);
+  const item = (await getWorkItem(store.db, itemId))!;
+  expect(item.key).not.toBe(itemId);
+  const page = createLiveStatusProvider(store.db);
+  expect((await page.issue(url.split("/").at(-1)!))?.issue).toMatchObject({
+    id: item.key,
+    workItemId: itemId,
+  });
+  expect(await page.issue("another-id")).toBeNull();
 });
 
 test("a source that refuses an update never holds the work or the updates after it", async () => {

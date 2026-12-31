@@ -281,6 +281,50 @@ describe("Stop", () => {
     await gone(at);
   });
 
+  test.each([
+    ["failed", false],
+    ["deleting", true],
+  ] as const)(
+    "a provider that makes the %s machine while its delete is on its way: it is deleted once more",
+    async (state, retireInsteadOfSleep) => {
+      const at = await world({ boots: false });
+      Object.assign(at.driver, { retireInsteadOfSleep });
+      const id = await at.start("a");
+      await at.pass();
+      const asked = Promise.withResolvers<void>();
+      const answers = Promise.withResolvers<void>();
+      at.provider.aroundNext("create", async (run) => {
+        asked.resolve();
+        await answers.promise;
+        return run();
+      });
+      const deletes = Promise.withResolvers<void>();
+      const deleted = Promise.withResolvers<void>();
+      at.provider.aroundNext("delete", async (run) => {
+        const came = await run();
+        deletes.resolve();
+        await deleted.promise;
+        return came;
+      });
+      const old = at.controlPlane();
+      void old();
+      await asked.promise;
+      await old.stop();
+      await at.stop(id);
+      const sweeping = at.sweep(4);
+      await deletes.promise;
+      const { generation } = (await at.vmOf(id))!;
+      expect((await at.vmOf(id))!.state).toBe(state);
+      answers.resolve();
+      await waitFor(async () => (await at.vmOf(id))!.generation > generation);
+      expect(at.provider.vms.size).toBe(1);
+      deleted.resolve();
+      await sweeping;
+      await at.sweep(2);
+      await gone(at);
+    },
+  );
+
   test("while the agent works: the runner is told to stop, its late answer is refused, and the machine goes", async () => {
     const at = await world();
     const id = await at.start("a");
@@ -300,6 +344,23 @@ describe("Stop", () => {
     await gone(at);
     await expect(at.answer(dispatchId)).rejects.toThrow();
     expect((await at.read(id)).state).toBe("cancelled");
+  });
+
+  test("the tokens of an agent that was stopped are recorded once, and nothing else of its answer", async () => {
+    const at = await world();
+    const id = await at.start("a");
+    const dispatchId = await at.sent(id);
+    await at.stop(id);
+    const usage = { tokens: { input: 900, output: 100, total: 1_000 } };
+    const spent = () => at.db.run((q) => q.all(q.orm.select().from(q.t.agentUsage)));
+    for (const tokens of [usage, usage, { tokens: { ...usage.tokens, total: 9_000 } }])
+      await expect(at.answer(dispatchId, { usage: tokens })).rejects.toBeInstanceOf(
+        HelperFencedError,
+      );
+    expect(await spent()).toMatchObject([
+      { commandId: dispatchId, workspaceId: at.workspaceId, inputTokens: 900, outputTokens: 100 },
+    ]);
+    expect(await at.read(id)).toMatchObject({ state: "cancelled", result: null });
   });
 
   test("Stop and the answer at once: only one of them counts", async () => {

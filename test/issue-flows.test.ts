@@ -194,6 +194,40 @@ describe("which flow an issue takes", () => {
     expect(await world.startOf("A-1")).toMatchObject({ startedBy: "bo" });
   });
 
+  test("a flow that names its repositories starts nothing for another one, and says why", async () => {
+    const only = (text: string) => `${text}\nrepositories: [Acme/API]\n`;
+    const files = { "default.yaml": only(DEFAULT), "ask-first.yaml": only(ASK) };
+    const world = await open(files);
+    for (const [key, more, flow] of [
+      ["A-1", {}, "default"],
+      ["A-2", ASKED, "ask-first"],
+    ] as const)
+      expect(await world.hand(key, more)).toEqual({
+        kind: "refused",
+        reason: `The workflow ${flow} is only for Acme/API, and this issue is in ${REPOSITORY}. Change the issue or the workflow and hand it over again.`,
+        url: "https://paws.test/workflows",
+      });
+    expect(await world.hand("A-3", { repository: undefined })).toMatchObject({
+      reason: expect.stringContaining("this issue has no repository"),
+    });
+    expect(await world.items()).toEqual([]);
+    expect(await world.runs()).toEqual([]);
+
+    expect(await world.hand("A-4", { repository: "acme/api" })).toEqual({ kind: "started" });
+    expect(await world.hand("A-5", { ...ASKED, repository: "acme/api" })).toMatchObject({
+      kind: "waits",
+    });
+    const { id } = await world.itemOf("A-5");
+    const moved = await reviseWork(world.db, {
+      ...{ actor: actor("bo"), itemId: id, repository: REPOSITORY, now: world.clock.now() },
+    });
+    expect(moved).toMatchObject({
+      ...{ ok: false, refusal: { reason: "flow" } },
+    });
+    expect(await world.startOf("A-5")).toMatchObject({ repository: "acme/api" });
+    expect(await world.runOf("A-5")).toMatchObject({ version: 1 });
+  });
+
   test("a default.yaml that never was right starts nothing and says so", async () => {
     const world = await open({ "default.yaml": DEFAULT.replace("paws/closeout", "paws/nothing") });
     const answer = await world.hand("A-1");

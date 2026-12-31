@@ -44,7 +44,12 @@ import {
   type WorkItemRecord,
   type WorkStartRecord,
 } from "../db";
-import { beginFlowSteps, flowFrontSteps, issueChangedSteps } from "../issue-flows";
+import {
+  beginFlowSteps,
+  flowElsewhereSteps,
+  flowFrontSteps,
+  issueChangedSteps,
+} from "../issue-flows";
 import { canStartWork } from "../workspace";
 
 export type StartRefusal = {
@@ -494,6 +499,8 @@ export function* reviseWorkSteps(q: Q, input: ReviseWorkInput): Steps<StartWorkR
     const checked = yield* repositoryCheckSteps(q, input.actor.workspaceId, next.repository);
     if (!checked.ok) return checked;
     repository = checked.binding ? repositoryIdOf(checked.binding) : null;
+    const no = input.byFlow ? null : yield* flowElsewhereSteps(q, input.itemId, repository);
+    if (no) return refuse("flow", no);
   }
   const now = input.now ?? Date.now();
   const expectedVersion = input.expectedVersion ?? saved.start.version;

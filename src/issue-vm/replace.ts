@@ -181,7 +181,7 @@ export function createIssueVmReplacer(
     const at = now();
     await store.transaction(function* (q) {
       yield* revokeIssueVmRunnerSteps(q, failed, at);
-      if (!keepRow) yield* markFailedIssueVmGoneSteps(q, { id: failed.id, now: at });
+      if (!keepRow) yield* markFailedIssueVmGoneSteps(q, { ...failed, now: at });
     });
   }
 

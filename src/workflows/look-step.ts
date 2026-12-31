@@ -91,10 +91,16 @@ export function lookStepKind(options: {
       if (allowed === "off" || !allowedBy) return { failed: NO_MACHINES };
       if (!by && !(allowed === "automatic" && startsItself(run, id)))
         return { failed: "A person has to start virtual machines for this team now." };
-      if (!canStartWork(yield* workspaceMemberSteps(q, workspaceId, allowedBy)).allowed)
+      const member = yield* workspaceMemberSteps(q, workspaceId, allowedBy);
+      if (!canStartWork(member).allowed)
         return {
           failed:
             "The admin who allowed virtual machines has no access any more. Another admin can allow them.",
+        };
+      if (!by && member?.role !== "admin")
+        return {
+          failed:
+            "Whoever allowed virtual machines is no admin any more. An admin can allow them again.",
         };
       return yield* machines.stepSteps(q, {
         ...{ workspaceId, executionId, memberUserId: allowedBy, profile, prompt, look },

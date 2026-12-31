@@ -78,6 +78,7 @@ export type LookDispatch = {
 /* Why: The first runner release that knows the job. */
 export const LOOK_RELEASE = [0, 1, 157] as const;
 const REASON_LENGTH = 500;
+const LATE = "The execution went on without this answer";
 
 function lookAnswer(result: RunnerHelperResult): ExecutionAnswer {
   const usage = { questions: 0, tokens: result.usage?.tokens?.total ?? result.tokens ?? 0 };
@@ -133,8 +134,9 @@ export function createRunnerHelpers(options: {
       throw new HelperFencedError("Linear helper session authority changed");
     return runner;
   }
-  function* currentSteps(q: Q, id: string, runnerId?: string) {
-    const { row, command, envelope } = assigned(yield* runnerHelperRowSteps(q, id), id, runnerId);
+  function* currentSteps(q: Q, id: string, runnerId?: string, over = false) {
+    const saved = yield* runnerHelperRowSteps(q, id);
+    const { row, command, envelope } = assigned(saved, id, runnerId, over);
 
     const runner =
       command.purpose === "conversation"
@@ -142,8 +144,12 @@ export function createRunnerHelpers(options: {
         : yield* identitySteps(q, row.runnerId);
     return { row: unchangedIdentity(runner, row), command, envelope };
   }
-  function assigned(row: RunnerHelperRow | null, id: string, runnerId?: string) {
-    if (!row || (runnerId !== undefined && row.runnerId !== runnerId) || row.endedAt !== null)
+  function assigned(row: RunnerHelperRow | null, id: string, runnerId?: string, over = false) {
+    if (
+      !row ||
+      (runnerId !== undefined && row.runnerId !== runnerId) ||
+      (row.endedAt !== null) !== over
+    )
       throw new HelperFencedError("Runner helper assignment is unavailable");
     const saved = savedRunnerCommand(row.envelope);
     const command = RunnerCommandSchema.parse(saved);
@@ -154,7 +160,7 @@ export function createRunnerHelpers(options: {
       command.runnerId !== row.runnerId ||
       command.workspaceId !== row.workspaceId ||
       command.issuedAt > now() ||
-      command.expiresAt <= now()
+      (command.expiresAt <= now() && !over)
     )
       throw new HelperFencedError("Runner helper command is obsolete");
     return { row, command, envelope: { payload: saved as RunnerCommand } };
@@ -249,30 +255,32 @@ export function createRunnerHelpers(options: {
       ...(parsed.usage ? { usage: parsed.usage } : {}),
     });
   }
-  /* Invariant: The answer, the end of the execution and the end of its VM are one transaction. Stop takes the same lock first, so only one of them counts. */
+  /* Invariant: The answer, the end of the execution and the end of its VM are one transaction. Stop takes the same lock first, so only one of them counts. An answer after the end is refused, but what it cost is recorded. */
   function* submitLookSteps(
     q: Q,
     runnerId: string,
     executionId: string,
     parsed: RunnerHelperResult,
   ) {
-    yield* lockExecutionSteps(q, executionId);
+    const execution = yield* lockExecutionSteps(q, executionId);
     const payload = JSON.stringify(parsed);
     const row = yield* runnerHelperRowSteps(q, parsed.commandId);
     if (
       row?.runnerId === runnerId &&
       (yield* runnerHelperResultMatchesSteps(q, parsed.commandId, payload))
     )
-      return { duplicate: true };
-    const { command } = yield* currentSteps(q, parsed.commandId, runnerId);
+      return execution?.state === "cancelled" ? { refused: LATE } : { duplicate: true };
+    const over = row !== null && row.endedAt !== null && row.result === null;
+    const { command } = yield* currentSteps(q, parsed.commandId, runnerId, over);
     if (!runnerAccountEchoed(command, parsed))
       throw new Error("Runner helper result account does not match its command");
     if (parsed.look && parsed.look.commit !== command.look?.commit)
       throw new Error("Runner helper result commit does not match its command");
     yield* storeRunnerHelperResultSteps(q, parsed.commandId, payload);
     yield* recordUsageSteps(q, command, parsed);
+    if (over) return { refused: LATE };
     const came = yield* answerExecutionSteps(q, executionId, command.id, lookAnswer(parsed), now());
-    if (came !== "saved") throw new HelperFencedError("The execution went on without this answer");
+    if (came !== "saved") throw new HelperFencedError(LATE);
     return { duplicate: false };
   }
   function* dispatchSteps(q: Q, input: HelperDispatch) {
@@ -351,6 +359,7 @@ export function createRunnerHelpers(options: {
         return { duplicate: false };
       });
       emitJobReady(store);
+      if ("refused" in received) throw new HelperFencedError(received.refused);
       return received;
     },
     async result(id: string): Promise<RunnerHelperResult | null> {

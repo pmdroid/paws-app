@@ -24,7 +24,7 @@ import {
   type WorkItemRecord,
   type WorkStartRecord,
 } from "../db";
-import { DEFAULT, pickFlow, type Picked } from "./pick";
+import { DEFAULT, elsewhere, pickFlow, type Picked } from "./pick";
 import { blockOf, ISSUE, SHIPPED, SHIPPED_FLOW, type FlowShape } from "./shape";
 
 export type IssueRun = WorkflowRunRow<FlowShape>;
@@ -130,6 +130,8 @@ function* chooseSteps(q: Q, { item, start }: Saved): Steps<Chosen | { refused: s
   const found = findFile("workflows", [taken], teams, row.workflow);
   if (found.kind === "none") return { refused: found.reason };
   const { id, team } = found.file;
+  const no = elsewhere(id, value!, repository);
+  if (no) return { refused: no };
   return { id, team, definition: value!, commit: row.commit, why: picked.why };
 }
 
@@ -215,6 +217,16 @@ export function* issueChangedSteps(q: Q, itemId: string, now: number): Steps<voi
   const flow = { id, team, definition, commit, why: run.why as Chosen["why"] };
   const userId = run.steps[blockOf(definition)!.implement]!.by!;
   yield* beginFlowSteps(q, { item, start }, flow, { userId, first: false }, now);
+}
+
+/* Security: Asked before somebody moves an issue that waits. Null when its flow may work there, or when it has none. */
+export function* flowElsewhereSteps(
+  q: Q,
+  itemId: string,
+  repository: string | null,
+): Steps<string | null> {
+  const run = yield* lockOpenFlowSteps<FlowShape>(q, itemId);
+  return run && elsewhere(run.workflow, run.definition, repository);
 }
 
 /* Why: An issue that becomes a sub-issue of another hand-over starts with it, so a question of its own is over. */

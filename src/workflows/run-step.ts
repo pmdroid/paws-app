@@ -89,7 +89,7 @@ export function stepKind(options: {
         const came = await whileJobSlotReleased(() =>
           bounded(signal, async () => step.run!(paws, call)),
         );
-        return { result: withoutSecrets(checkedResult(step, call.settings, came), secrets) };
+        return { result: checkedResult(step, call.settings, withoutSecrets(came, secrets)) };
       } catch (error) {
         if (error instanceof Refused) throw error;
         failure = redactAgentText(errorSummary(error), secrets);

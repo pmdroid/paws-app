@@ -38,6 +38,7 @@ beforeAll(async () => {
       ],
       two: [
         ["types", "command", "failed", 19],
+        ["build", "command", "exhausted", 19],
         ["e2e", "command", "failed", 9],
       ],
       web: [["types", "command", "failed", 12]],
@@ -90,7 +91,9 @@ const app = { workspaceId: "w", repositories: ["ACME/app"] };
 test("failed checks of the period, by team, only of this workspace and these repositories", async () => {
   const count = (of: object = {}) =>
     db.run((q) => failedCheckCountsSteps(q, { ...app, ...period, ...of }));
-  expect((await count()).toSorted((a, b) => (a.group! < b.group! ? -1 : 1))).toEqual([
+  const names = (one: { group: string | null; title: string }) => `${one.group} ${one.title}`;
+  expect((await count()).toSorted((a, b) => (names(a) < names(b) ? -1 : 1))).toEqual([
+    { title: "build", group: "Shop", count: 1 },
     { title: "types", group: "Shop", count: 1 },
     { title: "types", group: "Web", count: 1 },
   ]);

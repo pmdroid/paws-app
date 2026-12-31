@@ -84,7 +84,7 @@ import {
   requireBaseQueue,
 } from "./base-queue";
 import { recordLaneMerge } from "./batch";
-import { mergeKind } from "./call";
+import { LOOK_MS, mergeKind, PENDING_MERGE, pendingMergeOutcome } from "./call";
 import { cancelled, hostOutage, mergeOnHost, readLaneFacts } from "./host";
 import { mainMoved as checkQueueBehind } from "./queue-conflicts";
 import {
@@ -329,17 +329,20 @@ export async function advanceMerge(
   if (outside) return outside;
   const merge: MergeContext = { store, item, caps };
   const called = await afterMergeCall(merge, caps, input.jobId);
-  if (called) return called;
+  if (called && called !== "queued") return called;
+  const payload = called
+    ? { ...(input.payload as object), githubQueue: { queued: true } }
+    : input.payload;
   const gates = await store.run(function* (q) {
     const feedback = yield* feedbackPendingSteps(q, item.id);
     const blockers = feedback ? null : yield* caps.dependencyHold(q, item.id);
     return { feedback, blockers };
   });
-  const held = await feedbackHold(merge, input.payload, gates.feedback);
+  const held = await feedbackHold(merge, payload, gates.feedback);
   if (held) return held;
   const waiting = await dependencyWait(store, item, caps, gates.feedback ? undefined : gates);
   if (waiting) return waiting;
-  const early = reviewOnly ? null : await reviewBeforePublish(merge, caps, input.payload);
+  const early = reviewOnly ? null : await reviewBeforePublish(merge, caps, payload);
   if (early) return early;
   const published = await caps.publish(item);
   if ("kind" in published) return published;
@@ -351,14 +354,22 @@ export async function advanceMerge(
   const { voice } = caps;
   const mergeSettings = await caps.settings(item, published.signal);
   // Invariant: Paws never rebases a pull request that is in GitHub's queue, also when it can't read the rules now.
-  const entered = githubQueueWatch(input.payload)?.queued === true;
+  const entered = githubQueueWatch(payload)?.queued === true;
   if (!reviewOnly && (entered || (await baseHasMergeQueue(store, published, caps.now())))) {
     if (riskApproval === "missing") return holdForRisk(store, item, caps, published);
-    const refused = await githubQueuePolicy(merge, caps, published, input.payload);
+    const refused = await githubQueuePolicy(merge, caps, published, payload);
     if (refused) return refused;
+    if (!entered && !(await acceptedCommit(store, item.id, published.head))) {
+      await reverify(
+        merge,
+        { kind: "reverify", head: published.head, base: "", rebased: false },
+        input.jobId,
+      );
+      return { kind: "returned" };
+    }
     const handed = await mergeThroughGitHubQueue(
       merge,
-      input.payload,
+      payload,
       published,
       baseQueueCache(store, published, () => caps.now()),
     );
@@ -802,6 +813,15 @@ export async function advanceMerge(
   return { kind: "failed", reason: "merge", message };
 }
 
+/* Security: The code host's queue merges by itself, so only a commit that Closeout accepted may go there. */
+function acceptedCommit(store: Db, itemId: string, head: string): Promise<boolean> {
+  return store.run(function* (q) {
+    const accepted = (yield* getWorkItemSteps(q, itemId))?.acceptedHead ?? null;
+    if (accepted === null) return false;
+    return head === accepted || (yield* carriedAcceptForSteps(q, itemId, head)) === accepted;
+  });
+}
+
 async function githubQueuePolicy(
   merge: MergeContext,
   caps: MergeCapabilities,
@@ -1105,19 +1125,14 @@ async function completeMerged(
   if (completed) await caps.completed();
 }
 
-const LOOK_MS = 30_000;
-const PENDING_MERGE = "Waiting for GitHub to confirm the previous merge outcome.";
-
-function pendingMergeOutcome(): MergeStep {
-  return { kind: "wait", reason: "merge_outcome", message: PENDING_MERGE };
-}
-
-/* Invariant: While a merge call is open, this only looks at what came of it. Null means that the lane may go on. */
+/* Invariant: While a merge call is open, this only looks at what came of it. Null means that the lane may go on, and
+ * "queued" that the code host's merge queue has the pull request.
+ */
 async function afterMergeCall(
   merge: MergeContext,
   caps: MergeCapabilities,
   jobId: number,
-): Promise<MergeStep | null> {
+): Promise<MergeStep | "queued" | null> {
   const { store, item } = merge;
   const read = () => store.run((q) => mergeExecutionSteps(q, item.id));
   let call = await read();
@@ -1131,6 +1146,11 @@ async function afterMergeCall(
   if (call.state === "done") {
     if (call.result?.merged) return mergedOutsideLane(store, item, caps);
     if (!call.result?.looked) return null;
+    if (call.result.outcome === "queued") {
+      const { id, result, input } = call;
+      await store.run((q) => seeMergeSteps(q, { id, result }));
+      return input.head === item.acceptedHead ? "queued" : null;
+    }
     await reverifyAfterCall(merge, call, jobId);
     return { kind: "returned" };
   }

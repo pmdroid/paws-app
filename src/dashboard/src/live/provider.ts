@@ -1381,7 +1381,7 @@ async function readIssueScope(
       ? await listedRecords(store, visible, facts, now.getTime(), listChanged, {
           includeArchived: true,
         })
-      : visible.filter((record) => publicId(record) === only);
+      : visible.filter((record) => publicId(record) === only || record.id === only);
   if (records.length === 0)
     return {
       scope: emptyScope(now, options.project),

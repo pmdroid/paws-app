@@ -779,10 +779,13 @@ export function* parkLeasedJobSteps(
     runAt: number;
     payload: unknown;
     attempts: number;
-    now: number;
-    /* Why: The next claim can come before this handler has returned, and it must not look like the same one. */
-    renew?: true;
-  },
+  } & (
+    | { now: number }
+    /* Why: The next claim can come before this handler has returned, and it must not look like the same one.
+     * Invariant: The caller has locked what the job works on, so a lease that ran out is good until somebody takes it.
+     */
+    | { renew: true }
+  ),
 ) {
   const { runAt } = q.t.job;
   const earlier = drizzleSql`LEAST(${runAt}, ${input.runAt})`;
@@ -794,13 +797,13 @@ export function* parkLeasedJobSteps(
         status: "pending",
         runAt: drizzleSql`CASE WHEN ${runAt} > ${job.runAt} THEN ${earlier} ELSE ${input.runAt} END`,
         attempts: Math.max(0, input.attempts),
-        ...(input.renew ? { activationId: drizzleSql`nextval('job_activation_seq')` } : {}),
+        ...("renew" in input ? { activationId: drizzleSql`nextval('job_activation_seq')` } : {}),
         lockedBy: null,
         lockedUntil: null,
         payload: input.payload,
         itemVersion: itemVersionOf(drizzleSql`${q.t.job.payload}`),
       },
-      gt(q.t.job.lockedUntil, input.now),
+      "now" in input ? gt(q.t.job.lockedUntil, input.now) : undefined,
     )) > 0
   );
 }

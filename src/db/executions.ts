@@ -66,8 +66,8 @@ export const EXECUTION_ENDED_QUEUE = "execution.ended";
 const ERRORS = 3;
 const LOST = 5;
 const RETRY_MS = [10_000, 40_000];
-/* Why: A finished wake-up job is pruned after a week, so only a recent end can miss its own. */
-const WAKE_REPAIR_MS = 24 * 60 * 60_000;
+/* Why: A finished wake-up job is pruned after a week. Only before that does a missing one mean that it never came. */
+const WAKE_KEPT_MS = 6 * 24 * 60 * 60_000;
 
 type Open = "waiting" | "working" | "away" | "stopping";
 
@@ -480,7 +480,7 @@ export function* beginExecutionSteps(
     return null;
   }
   if (isSent(row.state)) {
-    if (row.deadlineAt! > now) yield* parkSteps(q, job, row.id, row.deadlineAt!, now);
+    if (row.deadlineAt! > now) yield* parkSteps(q, job, row.id, row.deadlineAt!);
     else if (row.state === "stopping") yield* endStoppedSteps(q, row, now);
     else yield* dueSteps(q, job, row, now);
     return null;
@@ -515,21 +515,21 @@ function* dueSteps(q: Q, job: Job, row: Execution, now: number): Steps<void> {
   }
   if ("stop" in came) {
     const until = yield* stopExecutionSteps(q, row.id, came.stop, now);
-    if (until !== null) yield* parkSteps(q, job, row.id, until, now);
+    if (until !== null) yield* parkSteps(q, job, row.id, until);
     return;
   }
   if (!("later" in came)) return yield* endByAnswerSteps(q, row, came, now);
   const { execution: e } = q.t;
   yield* q.exec(q.orm.update(e).set({ deadlineAt: came.later }).where(eq(e.id, row.id)));
-  yield* parkSteps(q, job, row.id, came.later, now);
+  yield* parkSteps(q, job, row.id, came.later);
 }
 
-function* parkSteps(q: Q, job: Job, id: string, runAt: number, now: number) {
+/* Why: The execution is locked, so a lease that ran out a moment ago is still this one's until somebody takes the job. */
+function* parkSteps(q: Q, job: Job, id: string, runAt: number) {
   return yield* parkLeasedJobSteps(q, job, {
     runAt,
     payload: { execution: id },
     attempts: 0,
-    now,
     renew: true,
   });
 }
@@ -544,7 +544,7 @@ export function* saveExecutionSteps(
   const { job, id } = claim;
   const row = yield* lockClaimedSteps(q, claim);
   if (!row) return false;
-  if (isSent(row.state)) return yield* parkSteps(q, job, id, row.deadlineAt!, now);
+  if (isSent(row.state)) return yield* parkSteps(q, job, id, row.deadlineAt!);
   if (came === "away") {
     yield* endExecutionSteps(q, row, "failed", now, { reason: "It was sent to nobody." });
     return true;
@@ -559,11 +559,18 @@ export function* saveExecutionSteps(
   }
   const { execution: e } = q.t;
   if ("later" in came) {
-    if (!(yield* parkSteps(q, job, id, came.later, now))) return false;
+    if (!(yield* parkSteps(q, job, id, came.later))) return false;
     yield* q.exec(
       q.orm
         .update(e)
-        .set({ state: "waiting", deadlineAt: null, reason: storable(came.reason) })
+        .set({
+          state: "waiting",
+          deadlineAt: null,
+          reason: storable(came.reason),
+          /* Why: Only trouble with nothing good in between is a loop. A long wait outlives many restarts. */
+          errors: 0,
+          lost: 0,
+        })
         .where(eq(e.id, id)),
     );
     return true;
@@ -575,7 +582,7 @@ export function* saveExecutionSteps(
     yield* endExecutionSteps(q, row, "unclear", now, { errors, reason });
   else if (errors >= ERRORS) yield* endExecutionSteps(q, row, "failed", now, { errors, reason });
   else {
-    if (!(yield* parkSteps(q, job, id, now + RETRY_MS[errors - 1]!, now))) return false;
+    if (!(yield* parkSteps(q, job, id, now + RETRY_MS[errors - 1]!))) return false;
     yield* q.exec(
       q.orm
         .update(e)
@@ -633,8 +640,11 @@ export function* repairExecutionsSteps(q: Q, now: number, limit = 200): Steps<nu
       .leftJoin(j, jobOf("ended:"))
       .where(
         and(
-          ...[gt(e.endedAt, now - WAKE_REPAIR_MS), lte(e.endedAt, now)],
-          or(isNull(j.id), inArray(j.status, ["cancelled", "dead"])),
+          lte(e.endedAt, now),
+          or(
+            and(isNull(j.id), gt(e.endedAt, now - WAKE_KEPT_MS)),
+            inArray(j.status, ["cancelled", "dead"]),
+          ),
         ),
       )
       .limit(limit),

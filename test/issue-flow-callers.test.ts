@@ -99,7 +99,8 @@ describe("the dashboard", () => {
     const parsed = parseIssueDetailResponse(JSON.parse(JSON.stringify(await provider.issue(key))));
     if (!parsed.ok) throw new Error(parsed.error);
     expect(parsed.response.issue?.workItemId).toBe(id);
-    expect(await provider.issue(id)).toBeNull();
+    // Why: A link with the work's id leads to the same page.
+    expect((await provider.issue(id))?.issue).toEqual((await provider.issue(key))!.issue);
     return {
       flow: parsed.response.issue?.flow,
       html: render({

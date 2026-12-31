@@ -10,6 +10,7 @@ export {
 export { BLOCK, blockOf, ISSUE, SHIPPED, SHIPPED_FLOW, type FlowShape } from "./shape";
 export {
   beginFlowSteps,
+  flowElsewhereSteps,
   flowFrontSteps,
   handedAgainSteps,
   issueChangedSteps,

@@ -360,6 +360,36 @@ describe("execution", () => {
     expect(await at.read(id)).toMatchObject({ state: "failed", lost: 5 });
   });
 
+  test("starts that came to an end between lost ones are not counted together", async () => {
+    const at = bench(await open());
+    const id = await at.start("a");
+    for (let n = 0; n < 7; n++) {
+      await at.begin(id);
+      at.clock.advance(LEASE + 1);
+      expect(await at.save(await at.begin(id), { later: at.clock.now(), reason: "Wait." })).toBe(
+        true,
+      );
+      expect(await at.read(id)).toMatchObject({ state: "waiting", lost: 0 });
+    }
+    await at.pass(async () => ({ result: 1 }));
+    expect(await at.read(id)).toMatchObject({ state: "done" });
+  });
+
+  test.each([
+    ["later", { later: 100_000, reason: "Wait." }],
+    ["a failure that is tried again", { failed: "No answer.", again: true }],
+  ])("%s that is saved right after its lease ran out is no lost start", async (_, came) => {
+    const at = bench(await open());
+    const id = await at.start("a");
+    const held = await at.begin(id);
+    at.clock.advance(LEASE + 1);
+    expect(await at.save(held, came)).toBe(true);
+    expect(await at.read(id)).toMatchObject({ state: "waiting", lost: 0 });
+    at.clock.advance(200_000);
+    await at.begin(id);
+    expect(await at.read(id)).toMatchObject({ state: "working", lost: 0, starts: 2 });
+  });
+
   test("an answer has to name the command, and the same one twice counts once", async () => {
     const at = bench(await open());
     const id = await at.start("a");
@@ -513,6 +543,39 @@ describe("execution", () => {
     expect(await repair()).toBe(0);
     expect(await at.jobs(`ended:${dead}`)).toMatchObject([{ status: "pending", attempts: 0 }]);
     expect(await at.jobs(`ended:${heard}`)).toMatchObject([{ status: "done" }]);
+  });
+
+  test.each([
+    ["given up", "dead", 60],
+    ["cancelled", "cancelled", 60],
+    ["removed", null, 5],
+  ] as const)(
+    "a wake-up that was %s comes again after Paws was off for days",
+    async (_, status, days) => {
+      const at = bench(await open());
+      const id = await at.start("a");
+      await at.stop(id);
+      await at.db.run((q) => {
+        const wake = eq(q.t.job.jobKey, `ended:${id}`);
+        return q.exec(
+          status
+            ? q.orm.update(q.t.job).set({ status }).where(wake)
+            : q.orm.delete(q.t.job).where(wake),
+        );
+      });
+      at.clock.advance(days * 24 * 60 * 60_000);
+      expect(await at.db.run((q) => repairExecutionsSteps(q, at.clock.now()))).toBe(1);
+      expect(await at.jobs(`ended:${id}`)).toMatchObject([{ status: "pending" }]);
+    },
+  );
+
+  test("a wake-up that came and was pruned doesn't come again", async () => {
+    const at = bench(await open());
+    const id = await at.start("a");
+    await at.stop(id);
+    at.clock.advance(7 * 24 * 60 * 60_000);
+    await at.db.run((q) => q.exec(q.orm.delete(q.t.job).where(eq(q.t.job.jobKey, `ended:${id}`))));
+    expect(await at.db.run((q) => repairExecutionsSteps(q, at.clock.now()))).toBe(0);
   });
 
   test("the job loop runs it to its end and wakes the one who asked", async () => {
