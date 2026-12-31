@@ -6,6 +6,7 @@ export const JOB_KIND = {
   merge: "github.merge",
   queueConflicts: "github.queue_conflicts",
   closeStoppedPull: "github.close_stopped",
+  leaveMergeQueue: "github.leave_merge_queue",
   /* Why: One per GitHub review id; the payload names the review, not the item, so a restart keeps
    * it.
    */

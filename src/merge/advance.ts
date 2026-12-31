@@ -86,6 +86,7 @@ import {
 import { recordLaneMerge } from "./batch";
 import { LOOK_MS, mergeKind, PENDING_MERGE, pendingMergeOutcome } from "./call";
 import { cancelled, hostOutage, mergeOnHost, readLaneFacts } from "./host";
+import { leaveHostQueue } from "./leave-queue";
 import { mainMoved as checkQueueBehind } from "./queue-conflicts";
 import {
   MergeCallError,
@@ -1193,8 +1194,11 @@ async function afterMergeCall(
     if (!call.result?.looked) return null;
     if (call.result.outcome === "queued") {
       const { id, result, input } = call;
+      const stays = input.head === item.acceptedHead;
+      // Security: The code host's queue would merge a commit that Closeout doesn't accept any more.
+      if (!stays) await leaveHostQueue(caps.hostOf, input, AbortSignal.timeout(LOOK_MS));
       await store.run((q) => seeMergeSteps(q, { id, result }));
-      return input.head === item.acceptedHead ? "queued" : null;
+      return stays ? "queued" : null;
     }
     await reverifyAfterCall(merge, call, jobId);
     return { kind: "returned" };

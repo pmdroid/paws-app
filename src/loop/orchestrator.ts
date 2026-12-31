@@ -795,6 +795,7 @@ import {
   type RunnerRebase,
   type PullCi,
   type PullMergeable,
+  leaveQueueHandler,
 } from "../merge";
 import { createAcpActivityReporter, LIVE_LINE_MS, publicToolText } from "./activity";
 import {
@@ -1169,6 +1170,7 @@ const CODE_HOST_WORK: ReadonlySet<string> = new Set([
   JOB_KIND.merge,
   JOB_KIND.queueConflicts,
   JOB_KIND.closeStoppedPull,
+  JOB_KIND.leaveMergeQueue,
   JOB_KIND.pullReview,
   JOB_KIND.pullComments,
 ]);
@@ -1697,6 +1699,10 @@ export class Orchestrator {
           now: this.now(),
         });
     });
+    jobs.register(
+      JOB_KIND.leaveMergeQueue,
+      leaveQueueHandler(this.store, (repository) => this.hostOf(repository)),
+    );
     jobs.register(JOB_KIND.pullReview, async (job, context) => {
       const reviewId = (job.payload as { reviewId?: unknown }).reviewId;
       if (typeof reviewId !== "number" || !(await context.isCurrent())) return;

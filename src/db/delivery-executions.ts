@@ -11,6 +11,7 @@ import {
   type Execution,
 } from "./executions";
 import { getWorkItemSteps } from "./items";
+import { enqueueJobSteps } from "./jobs";
 import { jsonField, jsonFromText } from "./json-text";
 import { itemOwnerScopeRowSteps } from "./runner-eligibility";
 
@@ -147,6 +148,20 @@ export function* endMergeExecutionSteps(
   const merge = yield* mergeExecutionSteps(q, itemId);
   const came: MergeCame = { merged: true, commit, looked: true };
   if (merge) yield* settleExecutionSteps(q, merge.id, came, now);
+}
+
+export type LeaveQueue = Readonly<{ work: string; repository: string; number: number }>;
+
+/* Why: The code host would still merge the pull request of work that was stopped or starts over.
+ * Invariant: The payload names no `itemId`, since nothing that ends the jobs of the work may end this one.
+ */
+export function* leaveHostQueueSteps(q: Q, itemId: string, now: number): Steps<void> {
+  const merge = yield* mergeExecutionSteps(q, itemId);
+  if (merge?.state !== "done" || !merge.result || merge.result.merged) return;
+  if (merge.result.outcome !== "queued") return;
+  const { repository, number } = merge.input;
+  const payload: LeaveQueue = { work: itemId, repository, number };
+  yield* enqueueJobSteps(q, { queue: JOB_KIND.leaveMergeQueue, payload, now });
 }
 
 /* Why: The merge job waits for the outcome of a lost call, and the job loop may see it first. */

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { DEFAULT_LEASE_MS } from "../src/core";
+import { DEFAULT_LEASE_MS, JOB_KIND } from "../src/core";
 import {
   applyWorkCommand,
   getWorkItem,
@@ -10,6 +10,7 @@ import {
 } from "../src/db";
 import { registerExecutions } from "../src/executions";
 import { deliveryKinds } from "../src/loop";
+import { leaveQueueHandler } from "../src/merge";
 import type { HostMergeQueue } from "../src/plugins";
 import {
   createFakeMergeQueue,
@@ -255,6 +256,32 @@ describe("the call to GitHub's merge queue", () => {
     expect(await h.pass(item.id, payload)).toEqual({ kind: "returned" });
     expect(queue.isQueued(item.pull)).toBe(false);
     expect((await getWorkItem(h.db, item.id))?.state).toBe("verifying");
+  });
+
+  test.each([null, "b".repeat(40)])(
+    "one whose sender died leaves the queue when Closeout accepts %p by now",
+    async (accepted) => {
+      const { h, queue, item } = await open();
+      await died(h, item, "after the answer, before saving");
+      await loopOf(h, item);
+      expect(queue.isQueued(item.pull)).toBe(true);
+      await h.db.run((q) => q.exec(q.orm.update(q.t.workItem).set({ acceptedHead: accepted })));
+      expect(await h.pass(item.id)).toEqual({ kind: "returned" });
+      expect(queue.isQueued(item.pull)).toBe(false);
+    },
+  );
+
+  test.each(["linear", "dashboard"])("a stop from %s takes it out of the queue", async (source) => {
+    const { h, queue, item } = await open();
+    expect(await h.pass(item.id)).toMatchObject(queued);
+    const loop = new JobLoop(h.db, h.clock, { workerId: "other" });
+    loop.register(JOB_KIND.leaveMergeQueue, leaveQueueHandler(h.db, h.hostOf(item.id)));
+    const requestedAt = h.clock.now();
+    const stop = { type: "stop", source, itemId: item.id, requestedAt } as const;
+    expect(await applyWorkCommand(h.db, stop, requestedAt)).toMatchObject({ applied: true });
+    expect(queue.isQueued(item.pull)).toBe(true);
+    while (await loop.tick());
+    expect(queue.isQueued(item.pull)).toBe(false);
   });
 
   test("one that the queue merged a moment ago counts as merged", async () => {
