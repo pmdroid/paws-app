@@ -5,7 +5,6 @@ import {
   issueVmsInUseSteps,
   moveIssueVmSteps,
   recordRunnerSignInsSteps,
-  releaseIssueVmSteps,
   setIssueVmRunnerSteps,
   type Db,
   type IssueVm,
@@ -25,6 +24,7 @@ import { setJournalSink } from "../src/journal";
 import {
   describePglite,
   insertWorkItem,
+  seed,
   withoutForeignKeys,
   type PgliteTestDb,
 } from "./pglite-fixtures";
@@ -519,7 +519,12 @@ describePglite((connect) => {
       q.all(q.orm.select().from(q.t.issueVm).orderBy(q.t.issueVm.createdAt, q.t.issueVm.id)),
     )) as IssueVm[];
   const release = (w: World, id: string) =>
-    w.db.transaction((q) => releaseIssueVmSteps(q, { id, now: w.clock.t }));
+    seed(w.db, (q) =>
+      q.orm
+        .update(q.t.issueVm)
+        .set({ want: "asleep", wantAt: w.clock.t, releasedAt: w.clock.t })
+        .where(eq(q.t.issueVm.id, id)),
+    );
   const sweepAll = (w: World) => {
     w.clock.t += 1;
     return createIssueVmSweep(w.db, { drivers: { host: w.driver }, now: () => w.clock.t })();
@@ -556,7 +561,7 @@ describePglite((connect) => {
     const w = await world(connect);
     await insertWorkItem(w.db, "item-1", NOW);
     const { vm } = (await awake(w)) as { vm: IssueVm };
-    expect(await release(w, vm.id)).toBe(true);
+    await release(w, vm.id);
     await sweepAll(w);
     await sweepAll(w);
     expect(ops(w)).toEqual([]);
@@ -588,7 +593,7 @@ describePglite((connect) => {
     });
     const sweeping = sweepAll(w);
     await started.promise;
-    expect(await release(w, vm.id)).toBe(true);
+    await release(w, vm.id);
     finish.resolve();
     await sweeping;
     await sweepAll(w);
@@ -620,7 +625,7 @@ describePglite((connect) => {
     });
     const sweeping = sweep(w, { create: 50 });
     await started.promise;
-    expect(await release(w, vm.id)).toBe(true);
+    await release(w, vm.id);
     released.resolve();
     await sweeping;
     expect(await row(w.db)).toMatchObject({

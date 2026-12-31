@@ -169,7 +169,6 @@ async function worker(name: string, origin: string, url: string) {
           throw new Error("Remote execution must not launch a local agent");
         },
         remoteExecution: {
-          slotFree: async () => true,
           agentForItem: () => (options) => turn(options, "Done.", true),
         },
       });

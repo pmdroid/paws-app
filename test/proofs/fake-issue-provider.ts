@@ -95,7 +95,6 @@ export default {
         questionId: open.id,
         answer,
         answeredBy: "paws:" + ADMIN,
-        answeredByName: "Ada",
       });
       proof.expect("Paws accepts the member's answer", result === "answered", result);
       await proof.waitFor(

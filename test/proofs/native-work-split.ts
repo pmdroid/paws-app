@@ -106,7 +106,6 @@ export default {
       questionId: question.id,
       answer: "Split into 2 sub-issues",
       answeredBy: `paws:${ADMIN}`,
-      answeredByName: "Ada",
     });
     proof.expect("the approver accepts the split on the Paws session", answered === "answered", {
       answered,

@@ -11,12 +11,11 @@ import {
   ITEM_DEPENDENCY,
   nativeItemVisibilityKey,
   postgresDb,
-  restoreLinearInstallation,
-  revokeLinearInstallation,
   workspaceSessionCandidatesSteps,
   workspaceSessionIds,
   type Db,
 } from "../src/db";
+import { revokeLinearApp } from "./linear-access";
 import { insertWorkItemSteps, insertWorkStartSteps, seed } from "./pglite-fixtures";
 import { pgliteDb, tempStore } from "./pglite";
 
@@ -162,18 +161,9 @@ test("the visible session list follows membership, team, repository, identity an
       .where(eq(q.t.linearTeamAccess.teamId, "team-b")),
   );
   await check({ ...expected, admin: ["a", "granted"] });
-  const installation = { organizationId: "org", oauthClientId: "client" };
-  await revokeLinearInstallation(db, { ...installation, eventKey: "revoke", createdAtMs: 10 });
+  await revokeLinearApp(db, { organizationId: "org", oauthClientId: "client" });
   await check({ admin: [], member: [], gone: [] });
-  expect(
-    await restoreLinearInstallation(db, {
-      ...installation,
-      appUserId: "app",
-      generation: 1,
-      grantStartedAtMs: 20,
-      credentialFingerprint: "fingerprint",
-    }),
-  ).toBe(true);
+  await seed(db, (q) => q.orm.update(q.t.linearAppRevocation).set({ restoredAfter: 20 }));
   await check({ ...expected, admin: ["a", "granted"] });
 });
 

@@ -85,7 +85,7 @@ function PrepareHost({ local, refresh }: { local: Local; refresh: () => void }) 
       )
         throw new Error("Enrollment is unavailable");
       show({
-        command: hostEnrollmentCommand({ ...created, config: created.config }, false, version),
+        command: hostEnrollmentCommand({ ...created, config: created.config }, version),
         expiresAt: created.expiresAt,
       });
     } catch (error) {

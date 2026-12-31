@@ -350,7 +350,6 @@ export function askHelp(
   body: string,
   reason = "merge_help",
   options?: readonly string[],
-  keepState = false,
 ): Promise<boolean> {
   return store.transaction((q) =>
     askMergeHelpSteps(q, {
@@ -358,7 +357,6 @@ export function askHelp(
       body,
       reason,
       ...(options ? { options } : {}),
-      ...(keepState ? { keepState } : {}),
       now: caps.now(),
       session: caps.session,
       ask: caps.ask,

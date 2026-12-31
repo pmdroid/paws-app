@@ -68,19 +68,11 @@ function timeTag(iso: string, label: string): string {
   return `<time datetime="${esc(iso)}" title="${esc(phaseFullTime(iso))}">${esc(label)}</time>`;
 }
 
-export function phaseTimeHtml(
-  phase: StatusCurrentPhase,
-  generatedAt: string,
-  layout: "line" | "row",
-): string {
+export function phaseTimeHtml(phase: StatusCurrentPhase, generatedAt: string): string {
   const { start, elapsed, lastUpdate } = phaseTiming(phase, generatedAt);
   const startHtml = phase.since === null ? esc(start) : timeTag(phase.since, start);
   const parts = [
-    elapsed
-      ? layout === "row"
-        ? `${startHtml} · ${esc(elapsed)}`
-        : `${startHtml} (${esc(elapsed)})`
-      : startHtml,
+    elapsed ? `${startHtml} (${esc(elapsed)})` : startHtml,
     lastUpdate && phase.lastSignalAt ? timeTag(phase.lastSignalAt, lastUpdate) : "",
   ];
   return parts.filter(Boolean).join(" · ");
@@ -96,5 +88,5 @@ export function issuePhaseTimeHtml(phase: StatusCurrentPhase, generatedAt: strin
 }
 
 export function phaseActivityHtml(phase: StatusCurrentPhase, generatedAt: string): string {
-  return `<p class="journey-activity" data-current-phase="${esc(phase.kind)}"><b id="journey-now">${esc(phase.text)}</b> <span class="phase-time">${phaseTimeHtml(phase, generatedAt, "line")}</span></p>`;
+  return `<p class="journey-activity" data-current-phase="${esc(phase.kind)}"><b id="journey-now">${esc(phase.text)}</b> <span class="phase-time">${phaseTimeHtml(phase, generatedAt)}</span></p>`;
 }

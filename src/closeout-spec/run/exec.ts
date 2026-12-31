@@ -26,7 +26,6 @@ const GIT_TIMEOUT_SECONDS = 30;
 export type CommandRunnerOptions = {
   env?: NodeJS.ProcessEnv;
   expectedHead?: string;
-  logDir?: string;
   home?: string;
 };
 
@@ -65,7 +64,7 @@ type GitResult = {
 export function createCommandRunner(options: CommandRunnerOptions = {}): PawsCommandRunner {
   return {
     run(request) {
-      const dir = options.logDir ?? join(pawsHome(options.home), "closeout", "tmp", "logs");
+      const dir = join(pawsHome(options.home), "closeout", "tmp", "logs");
       const file = join(
         dir,
         `cmd-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}.log`,

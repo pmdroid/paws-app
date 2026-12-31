@@ -192,14 +192,8 @@ export function* shiftRunnerLeasesForDowntimeSteps(
   }
 }
 
-export function* runnerHoldsRunWorkSteps(
-  q: Q,
-  runId: string,
-  now: number,
-  cancelled = false,
-  eventSince?: number,
-) {
-  const { runnerWork, runnerEvent } = q.t;
+export function* runnerHoldsRunWorkSteps(q: Q, runId: string, now: number, cancelled = false) {
+  const { runnerWork } = q.t;
   const row = yield* q.one(
     q.orm
       .select({ one: sql`1` })
@@ -208,20 +202,6 @@ export function* runnerHoldsRunWorkSteps(
         and(
           eq(runnerWork.runId, runId),
           isNull(runnerWork.endedAt),
-          eventSince === undefined
-            ? undefined
-            : exists(
-                q.orm
-                  .select({ one: sql`1` })
-                  .from(runnerEvent)
-                  .where(
-                    and(
-                      eq(runnerEvent.runId, runnerWork.runId),
-                      eq(runnerEvent.generation, runnerWork.generation),
-                      gt(runnerEvent.receivedAt, eventSince),
-                    ),
-                  ),
-              ),
           or(
             gt(runnerWork.leaseUntil, runnerLeaseCutoff(now)),
             cancelled ? undefined : exists(currentResult(q)),

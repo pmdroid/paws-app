@@ -704,10 +704,6 @@ export async function setCurrentRun(
   await store.run((q) => setCurrentRunSteps(q, id, runId, now));
 }
 
-export function* syncClockSteps(q: Q, id: string, mono: number) {
-  yield* setItemSteps(q, id, { lastMonoMs: mono });
-}
-
 export type CapOutcome = {
   capped: boolean;
   asked?: boolean;

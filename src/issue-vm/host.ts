@@ -13,20 +13,17 @@ import type { IssueVmDriver, IssueVmFound } from "./lifecycle";
 export type HostIssueVmDriverOptions = {
   store: Db;
   now?: () => number;
-  pollMs?: number;
-  staleMs?: number;
-  deleteMs?: number;
   wait?: (ms: number, signal: AbortSignal) => Promise<void>;
 };
 
+const POLL_MS = 2_000;
+const STALE_MS = 120_000;
+const DELETE_MS = 120_000;
 const GONE = ["deleting", "deleted", "failed"];
 
 export function createHostIssueVmDriver(options: HostIssueVmDriverOptions): IssueVmDriver {
   const { store } = options;
   const now = options.now ?? Date.now;
-  const pollMs = options.pollMs ?? 2_000;
-  const staleMs = options.staleMs ?? 120_000;
-  const deleteMs = options.deleteMs ?? 120_000;
   const wait = options.wait ?? ((ms, signal) => delay(ms, undefined, { signal }));
 
   async function unit(id: string): Promise<HostIssueVmUnit & { hostRunnerId: string }> {
@@ -59,7 +56,7 @@ export function createHostIssueVmDriver(options: HostIssueVmDriverOptions): Issu
         (!diskGone || (report !== null && report.reportedAt >= since && !report.disks.includes(id)))
       )
         return;
-      await wait(pollMs, signal);
+      await wait(POLL_MS, signal);
     }
   }
 
@@ -80,7 +77,7 @@ export function createHostIssueVmDriver(options: HostIssueVmDriverOptions): Issu
         yield* closeIssueVmAwakeSteps(q, { issueVmId: id, now: at });
       });
       if (await hostGone(hostRunnerId)) return;
-      const timeout = AbortSignal.timeout(deleteMs);
+      const timeout = AbortSignal.timeout(DELETE_MS);
       try {
         await until(id, AbortSignal.any([call.signal, timeout]), false, { diskGone: true });
       } catch (error) {
@@ -95,7 +92,7 @@ export function createHostIssueVmDriver(options: HostIssueVmDriverOptions): Issu
       const row = await store.run((q) => hostIssueVmUnitSteps(q, id));
       if (row === null || row.hostRunnerId === null) return "missing";
       if (await hostGone(row.hostRunnerId)) return "missing";
-      if (row.unitSeenAt === null || now() - row.unitSeenAt > staleMs)
+      if (row.unitSeenAt === null || now() - row.unitSeenAt > STALE_MS)
         throw new Error(`The VM host has not reported issue VM ${id} recently`);
       if (row.unitRunning) return "awake";
       return GONE.includes(row.state) ? "missing" : "asleep";

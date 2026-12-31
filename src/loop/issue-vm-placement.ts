@@ -55,7 +55,6 @@ export type IssueVmPlacementState = {
   readonly noteRunnerSetup: (
     itemIds: readonly string[],
     missingAccounts: ReadonlyMap<string, AgentSignInNeed>,
-    handoff?: string,
   ) => Promise<void>;
 };
 
@@ -87,10 +86,9 @@ async function noteMissingAccount(
   state: IssueVmPlacementState,
   itemId: string,
   missing: AgentSignInNeed,
-  handoff?: string,
 ) {
   await settleItemAwake(state, itemId);
-  await state.noteRunnerSetup([itemId], new Map([[itemId, missing]]), handoff);
+  await state.noteRunnerSetup([itemId], new Map([[itemId, missing]]));
 }
 
 export function* placeAndReportIssueVmSteps(

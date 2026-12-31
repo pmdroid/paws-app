@@ -2,7 +2,6 @@ import { askSteps, restartSteps } from "./operations";
 import { JOB_KIND } from "../core";
 import {
   setQuestionHandoffVersionSteps,
-  applyLinearTurnsSteps,
   applyWorkItemEventSteps,
   approveCloseoutBypassChecksSteps,
   auditWorkspaceAccessSteps,
@@ -173,7 +172,6 @@ export async function decideLinkAsk(
     note: string | null;
     bypasses?: readonly LinkAskBypass[];
     answeredBy: string;
-    eventKey?: string;
     actor: { workspaceId: string; userId: string; name: string };
     workspaceAdmin?: boolean;
     marks?: readonly VisualReviewMark[];
@@ -192,15 +190,10 @@ export async function decideLinkAsk(
       return "rejected";
     const item = yield* getWorkItemSteps(q, linkAsk.itemId);
     if (item === null || item.cancelRequested || ENDED.has(item.state)) return "rejected";
-    if (input.eventKey && (item.sessionId !== question.sessionId || item.state === "paused"))
-      return "rejected";
-    const trackerStop = input.eventKey !== undefined && input.decision === "stop";
-    const outside =
-      linkAsk.kind === "risk" && !trackerStop ? yield* outsideOriginSteps(q, item.id) : null;
+    const outside = linkAsk.kind === "risk" ? yield* outsideOriginSteps(q, item.id) : null;
     const boundNativeReview = input.binding !== undefined && item.issue === null;
-    // Security: Only a decision in Paws counts for outside work, never a reply in a tracker.
     const allowed = outside
-      ? input.eventKey === undefined && (yield* mayDecideMcpRiskSteps(q, item.id, input.actor))
+      ? yield* mayDecideMcpRiskSteps(q, item.id, input.actor)
       : boundNativeReview
         ? yield* sourcelessItemDeciderSteps(q, {
             itemId: item.id,
@@ -210,7 +203,6 @@ export async function decideLinkAsk(
         : linkAskAnswerAllowed(linkAsk, input.answeredBy) ||
           input.workspaceAdmin === true ||
           (item.issue === null &&
-            input.eventKey === undefined &&
             (yield* sourcelessItemDeciderSteps(q, {
               itemId: item.id,
               workspaceId: input.actor.workspaceId,
@@ -233,13 +225,12 @@ export async function decideLinkAsk(
       )
         return "rejected";
     }
-    if (!trackerStop && !LINK_ASK_DECISIONS[linkAsk.kind].includes(input.decision))
-      return "rejected";
+    if (!LINK_ASK_DECISIONS[linkAsk.kind].includes(input.decision)) return "rejected";
     if (LINK_ASK_NOTE_REQUIRED.has(input.decision) && !input.note) return "rejected";
     if (input.decision === "split" && !(linkAsk.rounds?.split || linkAsk.spend?.split))
       return "rejected";
     if (input.decision === "stop" && linkAsk.kind === "risk")
-      return yield* stopRiskAskSteps(q, store, linkAsk, item, input, notifications);
+      return yield* stopRiskAskSteps(q, linkAsk, item, input, notifications);
     const bypassing = linkAsk.kind === "bypass" && input.decision === "approve";
     const approvingRule = linkAsk.kind === "rule" && input.decision === "approve";
     if (approvingRule && !input.note?.trim()) return "rejected";
@@ -261,12 +252,10 @@ export async function decideLinkAsk(
     const answered = yield* answerQuestionSteps(q, question.id, {
       answer: note ? `${input.decision}: ${note}` : input.decision,
       answeredBy: input.answeredBy,
-      eventKey: input.eventKey ?? `dashboard:${crypto.randomUUID()}`,
+      eventKey: `dashboard:${crypto.randomUUID()}`,
       now,
     });
     if (answered === null) return "rejected";
-    if (input.eventKey)
-      yield* applyLinearTurnsSteps(q, question.sessionId, [input.eventKey], item.id);
     yield* recordLinkAskDecisionSteps(q, linkAsk.questionId, {
       decision: input.decision,
       note,
@@ -398,14 +387,12 @@ function* ruleFindingsSteps(q: Q, linkAsk: LinkAsk): Steps<{ findings?: string }
 
 function* stopRiskAskSteps(
   q: Q,
-  store: Db,
   linkAsk: LinkAsk,
   item: WorkItemRecord,
   input: {
     questionId: string;
     note: string | null;
     answeredBy: string;
-    eventKey?: string;
     actor: { workspaceId: string; userId: string; name: string };
     now: number;
   },
@@ -415,12 +402,10 @@ function* stopRiskAskSteps(
   const answered = yield* answerQuestionSteps(q, linkAsk.questionId, {
     answer: input.note ? `stop: ${input.note}` : "stop",
     answeredBy: input.answeredBy,
-    eventKey: input.eventKey ?? `dashboard:${crypto.randomUUID()}`,
+    eventKey: `dashboard:${crypto.randomUUID()}`,
     now,
   });
   if (answered === null) return "rejected";
-  if (input.eventKey)
-    yield* applyLinearTurnsSteps(q, answered.sessionId, [input.eventKey], item.id);
   yield* closeLinkAskSteps(q, linkAsk.questionId, {
     reason: "cancelled",
     ...(input.note ? { note: input.note } : {}),

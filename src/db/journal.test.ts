@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import { JOB_KIND } from "../core";
+import { FakeClock, JOB_KIND } from "../core";
 import {
   accrueAwake,
   applyWorkItemEvent,
@@ -8,7 +8,6 @@ import {
   cancelOpenJobs,
   claimNextJob,
   completeJob,
-  dispatchOutbox,
   enqueueJob,
   enqueueOutbox,
   enterMergeQueue,
@@ -16,6 +15,7 @@ import {
   failWorkItem,
   getWorkItem,
   insertQueuedItem,
+  OutboxDispatcher,
   setJournalSink,
   type Db,
 } from "./index";
@@ -133,14 +133,14 @@ describe("journal", () => {
       maxAttempts: 1,
       now: 0,
     });
-    await dispatchOutbox(db, {
-      now: 1_000,
-      deliver() {
-        throw new Error("Failed query: select $1\nparams: ciphertext-from-test", {
-          cause: new Error("connection closed"),
-        });
-      },
+    const dispatcher = new OutboxDispatcher(db, new FakeClock(1_000));
+    dispatcher.setHandler(() => {
+      throw new Error("Failed query: select $1\nparams: ciphertext-from-test", {
+        cause: new Error("connection closed"),
+      });
     });
+    await dispatcher.tick();
+    await dispatcher.idle();
     expect(lines.filter((line) => line.startsWith("outbox "))).toEqual([
       "outbox 1 linear.activity dead item=- attempts=1/1 error=Error: connection closed (query: select $1)",
     ]);

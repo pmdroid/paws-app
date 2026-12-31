@@ -54,7 +54,6 @@ export default {
     const response = await proof.store.transaction((q) =>
       answerSteps(q, {
         sessionId: item.sessionId,
-        expectedQuestionId: question.id,
         deliveryId: "reply",
         body: "continue",
         answeredBy: "test",

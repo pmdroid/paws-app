@@ -43,7 +43,6 @@ import {
   workspaceUserIdForLinearUserSteps,
   type AccountObservation,
   type Db,
-  type PlacementRefusalCode,
   type Q,
   type RunnerVerdictsMissing,
   type Steps,
@@ -541,8 +540,8 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
       extra: boolean;
     }[] = [];
     for (const runner of rows) {
-      const reject = (detail: string, code: PlacementRefusalCode = "other") =>
-        input.onRejected?.({ runnerId: runner.id, code, detail });
+      const reject = (detail: string) =>
+        input.onRejected?.({ runnerId: runner.id, code: "other", detail });
       if (runner.id === input.handedOverFrom) {
         reject("handed the session over");
         continue;

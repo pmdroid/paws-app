@@ -2,7 +2,6 @@ import {
   and,
   desc,
   eq,
-  exists,
   gt,
   gte,
   inArray,
@@ -768,17 +767,6 @@ export function* branchRunnerWorkSteps(q: Q, branchName: string) {
       .innerJoin(run, eq(run.id, runnerWork.runId))
       .innerJoin(workItem, eq(workItem.id, run.itemId))
       .where(eq(workItem.branchName, branchName)),
-  );
-}
-
-/* Invariant: The work of a check or a review, which has a run of its own. A turn belongs to the item's run. */
-export function ownRunOfExecution(q: Q) {
-  const { runnerWork: w, workExecution: own } = q.t;
-  return exists(
-    q.orm
-      .select({ one: sql`1` })
-      .from(own)
-      .where(and(eq(own.executionId, w.executionId), ne(own.purpose, "implement"))),
   );
 }
 

@@ -136,7 +136,6 @@ export function questionEffects(
     now: number;
     maxAwakeMs?: number | undefined;
     timeLimits?: (() => StageLimits) | undefined;
-    redirect?: boolean;
   },
 ): AnswerEffects {
   function* restartWithAnswers(

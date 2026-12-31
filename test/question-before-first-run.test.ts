@@ -177,7 +177,6 @@ for (const answer of ["Stop", "Retry"]) {
           questionId: question.id,
           answer,
           answeredBy: "me",
-          answeredByName: "me",
         }),
       ).toBe("answered");
       expect((await getWorkItem(db, item.id))?.state).toBe(

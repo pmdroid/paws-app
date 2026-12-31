@@ -45,9 +45,6 @@
 .extra-page .good {
   color: var(--ok-text);
 }
-.extra-page .colored {
-  color: var(--accent);
-}
 .extra-heading {
   justify-content: space-between;
   margin: 26px 0 18px;
@@ -66,13 +63,6 @@
   margin-top: 4px;
   text-wrap: pretty;
   font-size: var(--t-body);
-}
-/* Two pages share the name "Agent accounts", so the line above the title says whose they are. */
-.settings-page .page-owner {
-  margin: 0;
-  color: var(--g7);
-  font-size: var(--t-meta);
-  line-height: 18px;
 }
 .extra-buttons {
   flex-wrap: wrap;
@@ -208,7 +198,6 @@ html.light .workspace-trail select {
   padding-inline: 0;
   max-width: none;
 }
-.workspace-directory,
 .personal-settings {
   padding-inline: var(--workspace-pad);
 }
@@ -251,40 +240,12 @@ html.light .workspace-trail select {
   [data-work-view]:not([data-page="overview"], [data-page="issues"]) {
     --workspace-pad: 16px;
   }
-  [data-work-view]:not([data-page="overview"], [data-page="issues"]) .workspace-badge {
-    display: none;
-  }
   .extra-heading p {
     font-size: var(--t-meta);
   }
 }
-.adm-columns {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(305px, 24vw, 460px);
-  gap: clamp(26px, 3vw, 68px);
-}
-.adm-columns > aside {
-  border-left: var(--hair);
-  padding-left: clamp(20px, 2vw, 46px);
-}
-.adm-columns section {
-  padding: 21px 0 5px;
-}
-.adm-columns aside section + section {
-  border-top: var(--hair);
-  margin-top: 10px;
-}
-.adm-columns section h2 {
-  margin-bottom: 9px;
-  gap: 10px;
-}
-.adm-columns p {
-  color: var(--g7);
-  padding: 10px 0;
-}
 .adm-row,
-.adm-person,
-.adm-event {
+.adm-person {
   width: 100%;
   gap: 14px;
   padding: 13px 0;
@@ -297,8 +258,7 @@ html.light .workspace-trail select {
   color: var(--g9);
 }
 .adm-row + .adm-row,
-.adm-person + .adm-person,
-.adm-event + .adm-event {
+.adm-person + .adm-person {
   border-top: var(--hair);
 }
 a.adm-row {
@@ -310,8 +270,7 @@ a.adm-row:hover {
     8px 0 var(--g1),
     -8px 0 var(--g1);
 }
-.adm-row > svg,
-.adm-event > svg {
+.adm-row > svg {
   color: var(--g7);
 }
 .adm-row > svg:first-child {
@@ -333,20 +292,9 @@ a.adm-row:hover {
   font-weight: 400;
   line-height: 1.45;
 }
-.adm-summary {
-  font-size: var(--t-meta);
-  text-align: right;
-}
-.settings-page aside .adm-row,
-.adm-event {
+.settings-page aside .adm-row {
   padding: 11px 0;
   gap: 10px;
-}
-.adm-event {
-  align-items: flex-start;
-}
-.adm-event > svg {
-  margin-top: 2px;
 }
 .adm-link {
   font-weight: 500;
@@ -364,31 +312,6 @@ a.adm-row:hover {
   background: var(--accent-bg);
   color: var(--accent-fg);
   font-weight: 600;
-}
-.adm-switch {
-  position: relative;
-  background: var(--g5);
-  border-radius: 20px;
-  height: 19px;
-  width: 33px;
-  flex: none;
-}
-.adm-switch i {
-  position: absolute;
-  width: 15px;
-  height: 15px;
-  background: white;
-  top: 2px;
-  left: 2px;
-  box-shadow: 0 1px 3px #0002;
-  border-radius: 50%;
-  transition: transform 0.14s;
-}
-.adm-switch[aria-checked="true"] {
-  background: var(--accent);
-}
-.adm-switch[aria-checked="true"] i {
-  transform: translateX(14px);
 }
 .adm-themes {
   display: grid;
@@ -482,7 +405,6 @@ a.adm-row:hover {
 .adm-header .ov-tabs a,
 .adm-row,
 .adm-person,
-.adm-event,
 .adm-link,
 .adm-themes .line {
   display: flex;
@@ -504,35 +426,13 @@ a.adm-row:hover {
 .adm-header .ws-search {
   width: 220px;
 }
-.adm-columns h2,
 .personal-settings h2 {
   font-size: var(--t-head);
   letter-spacing: -0.016em;
   line-height: 28px;
 }
-.adm-columns .settings-overview-row {
-  display: block;
-  border: 0;
-  padding: 0;
-  line-height: 20px;
-}
-.adm-columns .settings-overview-row[hidden] {
-  display: none;
-}
-.adm-columns .settings-overview-row + .settings-overview-row {
-  border-top: var(--hair);
-}
-.adm-columns .settings-overview-row:before,
-.adm-columns .settings-overview-row a:after {
-  display: none;
-}
-.adm-columns .settings-overview-row a {
-  font-weight: 400;
-}
 .adm-copy p,
-.adm-columns .adm-copy p,
-.adm-copy small,
-.adm-columns small {
+.adm-copy small {
   padding: 0;
   color: var(--g7);
   font-size: var(--t-meta);
@@ -546,44 +446,18 @@ a.adm-row:hover {
 }
 .adm-themes svg,
 .adm-appearance svg,
-#account-settings .ds-setting:has(#issue-view-mode) svg,
-.adm-profile svg {
+#account-settings .ds-setting:has(#issue-view-mode) svg {
   width: 16px;
   height: 16px;
   stroke-width: 1.7;
 }
-.adm-profile {
-  border-left: var(--hair);
-  padding-left: clamp(20px, 2vw, 46px);
-  grid-area: 1/2/50/3;
-}
-.adm-profile section,
 .adm-appearance {
   padding: 21px 0 5px;
 }
-.adm-profile section + section {
-  border-top: var(--hair);
-  margin-top: 10px;
-}
-.adm-profile h2,
 .adm-appearance h2 {
   margin-bottom: 9px;
 }
 @media (max-width: 950px) {
-  .adm-columns {
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
-    gap: 0;
-  }
-  .adm-columns > aside {
-    order: 5;
-    width: auto;
-    position: static;
-    padding: 0;
-    border-left: 0;
-    border-top: var(--hair);
-  }
   .adm-header .ov-top {
     flex-wrap: wrap;
     padding-bottom: 8px;

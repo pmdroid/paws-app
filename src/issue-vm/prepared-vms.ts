@@ -43,11 +43,6 @@ type PreparedIssueVmOptions = {
   rememberedId?: (name: string) => Promise<string | null>;
   remember: (name: string, id: string) => void | Promise<void>;
   clock?: BootstrapClock;
-  pollMs?: number;
-  readyMs?: number;
-  sleepMs?: number;
-  wakeMs?: number;
-  installMs?: number;
 };
 
 export type PreparedIssueVmCreate = {
@@ -84,6 +79,10 @@ export type PreparedIssueVms = {
 };
 
 const AGENTS_MS = 10 * 60_000;
+const POLL_MS = 1_000;
+const SLEEP_MS = 60_000;
+const WAKE_MS = 120_000;
+const INSTALL_MS = 900_000;
 
 const SYSTEM_CLOCK: BootstrapClock = {
   now: () => Date.now(),
@@ -100,7 +99,6 @@ type RemoteVmOptions = Omit<PreparedIssueVmOptions, "adapter"> & {
 export function createRemoteVmLifecycle(options: RemoteVmOptions) {
   const { adapter, bootstrap, queue } = options;
   const clock = options.clock ?? SYSTEM_CLOCK;
-  const pollMs = options.pollMs ?? 1_000;
 
   async function queueKey(): Promise<string> {
     const token = (await options.readToken())?.trim() ?? "";
@@ -136,7 +134,7 @@ export function createRemoteVmLifecycle(options: RemoteVmOptions) {
           "timeout",
           `${name} did not finish ${action} within ${Math.round(ms / 1000)} s.`,
         );
-      await clock.sleep(pollMs);
+      await clock.sleep(POLL_MS);
     }
   }
 
@@ -174,7 +172,7 @@ export function createRemoteVmLifecycle(options: RemoteVmOptions) {
     await input.owned?.();
     await verifyVmNetwork(adapter, input.name);
     await input.reporter?.report({ stage: "booting" });
-    await resume(input.name, options.readyMs ?? 120_000, budget);
+    await resume(input.name, WAKE_MS, budget);
     budget.check("preparing the VM");
     await input.owned?.();
     budget.check("preparing the VM");
@@ -215,7 +213,7 @@ export function createRemoteVmLifecycle(options: RemoteVmOptions) {
     if (!options.sleep) return;
     try {
       budget.check("stopping");
-      await stop(name, options.sleepMs ?? 60_000, budget);
+      await stop(name, SLEEP_MS, budget);
     } catch (error) {
       const { deletedOnStop } = options;
       if (deletedOnStop && error instanceof IssueVmLifecycleError && error.code === "lost")
@@ -225,7 +223,7 @@ export function createRemoteVmLifecycle(options: RemoteVmOptions) {
         );
       throw error;
     }
-    await resume(name, options.wakeMs ?? 120_000, budget);
+    await resume(name, WAKE_MS, budget);
   }
 
   async function install(
@@ -237,7 +235,7 @@ export function createRemoteVmLifecycle(options: RemoteVmOptions) {
     const context = {
       name: input.name,
       reporter: input.reporter,
-      deadlineAt: budget.until(options.installMs ?? 900_000),
+      deadlineAt: budget.until(INSTALL_MS),
       now: () => clock.now(),
       wait: (ms: number) => clock.sleep(ms),
       async assertCurrent() {
@@ -387,15 +385,15 @@ export function createPreparedIssueVms(options: PreparedIssueVmOptions): Prepare
       await reporter?.report({ stage: "sleeping" });
       const seen = await state(name);
       if (seen === "stopped") return;
-      if (seen === "stopping") return reach(name, "stopped", options.sleepMs ?? 60_000, "stopping");
+      if (seen === "stopping") return reach(name, "stopped", SLEEP_MS, "stopping");
       if (seen !== "running")
         throw new IssueVmLifecycleError("failed", `${name} can't sleep while it is ${seen}.`);
-      await stop(name, options.sleepMs ?? 60_000);
+      await stop(name, SLEEP_MS);
     },
 
     async wake(name, reporter) {
       await reporter?.report({ stage: "waking" });
-      await resume(name, options.wakeMs ?? 120_000);
+      await resume(name, WAKE_MS);
       // Invariant: A retry can find the VM already running after a failed readback.
       await reporter?.report({ stage: "securing_network" });
       let check = "failed its network check";

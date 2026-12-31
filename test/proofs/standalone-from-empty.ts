@@ -166,7 +166,6 @@ export default {
         questionId: open.id,
         answer: "No",
         answeredBy: "paws:" + userId,
-        answeredByName: "first-admin",
       }),
       "answered",
     );

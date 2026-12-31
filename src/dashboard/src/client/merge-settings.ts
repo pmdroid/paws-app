@@ -376,9 +376,8 @@ export async function mergeSettingsRequest(
   method: "GET" | "PUT",
   body?: MergeSettings,
   csrf = "",
-  fetchImpl: typeof fetch = fetch,
 ): Promise<MergeSettingsView> {
-  const response = await fetchImpl(new URL("/api/settings/merging", engine), {
+  const response = await fetch(new URL("/api/settings/merging", engine), {
     method,
     cache: "no-store",
     headers: {
@@ -399,12 +398,9 @@ export async function mergeSettingsRequest(
   return data as MergeSettingsView;
 }
 
-export async function mergeQueueItems(
-  engine: string,
-  fetchImpl: typeof fetch = fetch,
-): Promise<LaneItem[] | null> {
+export async function mergeQueueItems(engine: string): Promise<LaneItem[] | null> {
   try {
-    const response = await fetchImpl(new URL(MERGE_QUEUE_API_PATH, engine), {
+    const response = await fetch(new URL(MERGE_QUEUE_API_PATH, engine), {
       cache: "no-store",
       headers: { Accept: "application/json" },
     });

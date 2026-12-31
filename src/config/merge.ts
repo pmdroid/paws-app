@@ -9,8 +9,6 @@ export const MAX_CONFLICT_PRONE_AFTER = 20;
 export const DEFAULT_CONFLICT_PRONE_DAYS = 7;
 export const MAX_CONFLICT_PRONE_DAYS = 30;
 
-export const REVIEW_WAIT_MAX_SECONDS = 900;
-
 export const MERGE_ORDERS = ["queue", "ci-green"] as const;
 export const MAIN_MOVED = ["overlap", "green", "ci", "closeout"] as const;
 export type MergeOrder = (typeof MERGE_ORDERS)[number];

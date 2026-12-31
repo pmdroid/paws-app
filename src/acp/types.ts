@@ -270,7 +270,6 @@ export interface ExecuteItemOptions extends Omit<RunAgentOptions, "worktreePath"
   startRef?: string;
   workspace?: string;
   storedCandidate?: boolean;
-  mirrors?: boolean;
   promptRunner?: (options: RunAgentOptions) => Promise<RunAgentResult>;
 }
 

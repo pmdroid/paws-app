@@ -7,11 +7,11 @@ import { LINK_ASK_ACTIONS, LINK_ASK_ANCHORS } from "./link-ask";
 import { renderPushOutages } from "./push-outage";
 import { ArrowRight, BookMarked, ChevronDown, Plus, Search } from "lucide-react";
 import { NEW_WORK_PANEL } from "./work-panel";
-import { OverviewRail, workContext, type OverviewTools } from "./overview-rail";
+import { OverviewRail, workContext } from "./overview-rail";
 import { routeHref } from "./route";
 import { renderSetupChecklist } from "./setup-checklist";
 import { compactDuration, itemAgeLine, mergedTimesSection } from "./state-times";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { FilterTab, GridRow, StatusGlyph, Toolbar } from "./ui/design";
 
 type NeedsYou = {
@@ -160,8 +160,6 @@ export function viewOverview(
   setup: SetupResponse | null | undefined,
   markup: (html: string) => ReactNode,
   selection?: string,
-  tools?: OverviewTools,
-  guide?: ReactNode,
 ) {
   const warnings = `${renderSetupChecklist(setup)}${renderPushOutages(overview)}${renderIntakeAlerts(overview)}`;
   return (
@@ -170,7 +168,6 @@ export function viewOverview(
         title="Overview"
         filters={
           <>
-            {guide}
             <a className="overview-all" href={routeHref({ view: "issues", id: null })}>
               All issues
               <ArrowRight size={14} />
@@ -190,55 +187,18 @@ export function viewOverview(
         }
       />
       {warnings && <div className="overview-warnings">{markup(warnings)}</div>}
-      <OverviewWork overview={overview} selection={selection} tools={tools} />
+      <OverviewWork overview={overview} selection={selection} />
       {markup(mergedTimesSection(overview.mergedTimes ?? undefined))}
     </div>
   );
 }
 
-function OverviewWork({
-  overview,
-  selection,
-  tools,
-}: {
-  overview: OverviewResponse;
-  selection?: string;
-  tools?: OverviewTools;
-}) {
-  const [pending, setPending] = useState("");
-  const [notice, notify] = useState("");
+function OverviewWork({ overview, selection }: { overview: OverviewResponse; selection?: string }) {
   const [focused, focus] = useState("");
-  async function control(item: OverviewIssue) {
-    if (!tools?.control || !item.workItemId || item.version === undefined || pending) return;
-    setPending(item.id);
-    notify("");
-    try {
-      const retry = item.workState === "failed";
-      const queued = await tools.control(
-        retry ? "restart_failed" : "resume",
-        item.workItemId,
-        item.version,
-      );
-      notify(
-        queued
-          ? `${retry ? "Retry" : "Resume"} requested for ${item.id}.`
-          : retry
-            ? `${item.id} queued for retry.`
-            : `${item.id} resumed.`,
-      );
-    } catch (error) {
-      notify(error instanceof Error ? error.message : "Could not restart the item. Try again.");
-    } finally {
-      setPending("");
-    }
-  }
   const [filter, setFilter] = useState("all");
   const [query, search] = useState("");
   const [repo, scope] = useState("");
   const [closed, fold] = useState<string[]>([]);
-  const input = useRef<HTMLInputElement>(null);
-  const focusSearch = tools?.focusSearch;
-  useEffect(() => focusSearch?.(input.current), [focusSearch]);
   const needs = needsYou(overview);
   const items = new Map(overview.issues.map((item) => [item.id, item]));
   const open = overview.issues.filter((item) => !needs.has(item.id));
@@ -335,7 +295,6 @@ function OverviewWork({
               placeholder="Search work…"
               aria-label="Search work"
               value={query}
-              ref={input}
               onChange={(event) => {
                 if ("value" in event.target) search(String(event.target.value));
                 fold([]);
@@ -361,14 +320,6 @@ function OverviewWork({
           </label>
         </div>
       </div>
-      {notice && (
-        <div className="overview-notice" role="status">
-          {notice}
-          <button type="button" onClick={() => notify("")}>
-            Dismiss
-          </button>
-        </div>
-      )}
       <div className="overview-layout">
         <div className="overview-work">
           {empty ? (
@@ -424,15 +375,15 @@ function OverviewWork({
                       key === selected,
                       overview.generatedAt,
                       focus,
-                      tools?.control ? control : undefined,
-                      pending,
+                      undefined,
+                      "",
                     ),
                   )}
               </section>
             );
           })}
         </div>
-        <OverviewRail overview={overview} tools={tools} />
+        <OverviewRail overview={overview} />
       </div>
     </>
   );

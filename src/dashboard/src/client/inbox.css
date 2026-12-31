@@ -451,7 +451,6 @@ a.inbox-icon:hover {
   .issue-layout
   :is(
     .issue-intro,
-    .issue-summary,
     .issue-steps,
     .issue-simple,
     #issue-details,

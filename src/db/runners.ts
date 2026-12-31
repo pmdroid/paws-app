@@ -76,22 +76,13 @@ export function* getRunnerSteps(q: Q, id: string): Steps<RunnerRecord | null> {
   return row ?? null;
 }
 
-export function* listRunnersSteps(
-  q: Q,
-  workspaceId: string,
-  createdSince?: number,
-): Steps<RunnerRecord[]> {
+export function* listRunnersSteps(q: Q, workspaceId: string): Steps<RunnerRecord[]> {
   const { runner } = q.t;
   return yield* q.all(
     q.orm
       .select(runnerColumns(q))
       .from(runner)
-      .where(
-        and(
-          eq(runner.workspaceId, workspaceId),
-          createdSince === undefined ? undefined : gte(runner.createdAt, createdSince),
-        ),
-      )
+      .where(eq(runner.workspaceId, workspaceId))
       .orderBy(runner.createdAt, runner.id),
   );
 }
@@ -1405,15 +1396,5 @@ export function* recordRunnerSignInsSteps(
       .update(r)
       .set({ signInsLeft: [...left], signInsAt: at })
       .where(eq(r.id, runnerId)),
-  );
-}
-
-export function* enabledRunnerIdsSteps(q: Q) {
-  const { runner: r } = q.t;
-  return yield* q.all(
-    q.orm
-      .select({ id: r.id })
-      .from(r)
-      .where(and(eq(r.status, "active"), isNull(r.revokedAt))),
   );
 }

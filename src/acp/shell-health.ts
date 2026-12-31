@@ -50,7 +50,7 @@ export function classifyExecuteResult(update: ToolUpdate): "broken" | "ran" | nu
   return exitCode === -1 && !output ? "broken" : "ran";
 }
 
-export function createShellBreakDetector(limit = SHELL_BREAK_LIMIT) {
+export function createShellBreakDetector() {
   const kinds = new Map<string, string>();
   const decided = new Set<string>();
   let streak = 0;
@@ -68,7 +68,7 @@ export function createShellBreakDetector(limit = SHELL_BREAK_LIMIT) {
       if (outcome === null) return false;
       decided.add(update.toolCallId);
       streak = outcome === "broken" ? streak + 1 : 0;
-      return streak >= limit;
+      return streak >= SHELL_BREAK_LIMIT;
     },
   };
 }

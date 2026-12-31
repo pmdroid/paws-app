@@ -7,7 +7,7 @@ export {
   storedTestSelection,
 } from "./format";
 export { parseJunit } from "./junit";
-export { failedTestFiles, missingDir, planTestSelection, runTestCheck } from "./run";
+export { failedTestFiles, missingDir, runTestCheck } from "./run";
 export type {
   FailedTest,
   StoredFailedTests,

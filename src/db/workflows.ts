@@ -35,7 +35,6 @@ export type WorkflowStepRow = {
   by?: string;
 };
 
-export type WorkflowRunState = RunRow["state"];
 export type WorkflowRunHead = Omit<RunRow, "definition" | "input" | "content">;
 export type WorkflowRunRow<D = unknown> = WorkflowRunHead & {
   definition: D;

@@ -207,7 +207,6 @@ export {
   personMergeRequiredSteps,
 } from "./person-merge";
 export {
-  hootItemState,
   hootWorkSteps,
   markHootWorkSteps,
   reserveHootWrite,

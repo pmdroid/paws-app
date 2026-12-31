@@ -34,7 +34,6 @@ import {
   saveCheckpoint,
   saveRunResult,
   submitCommand,
-  syncClockSteps,
   TransitionRejectedError,
   type Db,
   mergeExecutionSteps,
@@ -718,11 +717,11 @@ describe("hard caps", () => {
     await accrueAwake(db, item.id, clock.mono(), clock.now(), undefined, true);
     await applyWorkItemEvent(db, item.id, "blocking_question");
     clock.advance(10_000);
-    await db.run((q) => syncClockSteps(q, item.id, clock.mono()));
+    const answeredAt = clock.mono();
     await applyWorkItemEvent(db, item.id, "answer_received");
     clock.advance(100);
     expect(
-      (await accrueAwake(db, item.id, clock.mono(), clock.now(), undefined, true)).item.awakeMs,
+      (await accrueAwake(db, item.id, clock.mono(), clock.now(), answeredAt, true)).item.awakeMs,
     ).toBe(100);
   });
 

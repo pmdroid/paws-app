@@ -109,7 +109,6 @@ export async function openRunnerHealthRuntime(options: {
   conversations?: () => number;
   broker?: RunnerBrokerClient;
   now?: () => number;
-  monotonic?: () => number;
   onError?: (error: Error) => void;
   onHealth?: (failure: string | null) => void;
   networkGit?: typeof runGitHubGit;
@@ -142,7 +141,7 @@ export async function openRunnerHealthRuntime(options: {
       prepareCredentials: async (id) => options.daemon.prepareCredentials?.(id),
     });
   const now = options.now ?? Date.now;
-  const monotonic = options.monotonic ?? (() => performance.now());
+  const monotonic = () => performance.now();
   function publishFailure(entry: Entry, reason: string) {
     const { command } = entry;
     entry.result = RunnerHelperResultSchema.parse({

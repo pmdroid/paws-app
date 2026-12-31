@@ -195,8 +195,8 @@ function confirmation(account: CentralAccount, view: AccountsView, busy: string)
 function accountPanel(account: CentralAccount, view: AccountsView, busy: string): string {
   if (view.confirm === account.id || view.removing === account.id)
     return `<div class="acct-panel">${confirmation(account, view, busy)}</div>`;
-  const button = (action: string, text: string, kind = "", disabled = busy) =>
-    `<button class="btn compact${kind}" type="button" data-account-action="${action}"${disabled}>${text}</button>`;
+  const button = (action: string, text: string, kind = "") =>
+    `<button class="btn compact${kind}" type="button" data-account-action="${action}"${busy}>${text}</button>`;
   const buttons = (...html: string[]) => `<div class="acct-buttons">${html.join("")}</div>`;
   const status = account.credential
     ? `<p class="ds-hint" data-account-status>${esc(accountStatus(account))}</p>`

@@ -239,7 +239,6 @@ export function createRunnerWork(options: {
     item: WorkItemRecord;
     sessionId: string | null;
     startedIn: string | null;
-    startedBy: string | null;
   }> {
     const run = yield* getRunSteps(q, runId);
     const item = run ? yield* getWorkItemSteps(q, run.itemId) : null;
@@ -280,7 +279,7 @@ export function createRunnerWork(options: {
         throw new Error("Run has no matching open question.");
       }
     }
-    return { item, sessionId, startedIn, startedBy: start?.startedBy ?? null };
+    return { item, sessionId, startedIn };
   }
   function* taskSteps(
     q: Q,

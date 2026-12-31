@@ -77,7 +77,7 @@ import { createNewWork } from "./new-work";
 import { pluginPageTitle, subscribePluginPages } from "./plugin-page-links";
 import { NEW_WORK_PANEL } from "./work-panel";
 import { createApprovalCount, createNeedsInput, createWorkflowCount } from "./needs-input";
-import { createRunnerPresence, type RunnerPresence } from "./runner-presence";
+import { createRunnerPresence } from "./runner-presence";
 import { createExecutionControls, sendExecutionControl } from "./execution-controls";
 import { createMcpStartRequest } from "./mcp-start-request";
 import { linkAskAnchor } from "./link-ask";
@@ -164,9 +164,7 @@ const workflowCount = createWorkflowCount((workflows) => shell.setCounts({ workf
 livePoll(() => {
   if (workspaceReady) void workflowCount.refresh(currentEngine());
 }, PAGE_POLL_MS);
-let overviewRunners: RunnerPresence | null = null;
 const runnerPresence = createRunnerPresence((presence) => {
-  overviewRunners = presence;
   shell.setRunners(presence);
   refreshOverview();
 });
@@ -933,7 +931,6 @@ function paint(): void {
         title: "Paws status · Issues",
         content: model.overview
           ? viewBoard(model.overview, model.setup, themedMarkup, model.overviewSelection, {
-              runners: overviewRunners,
               control: drawsLocally()
                 ? async (action, workItemId, version) => {
                     const queued = await sendExecutionControl(workItemId, action, {

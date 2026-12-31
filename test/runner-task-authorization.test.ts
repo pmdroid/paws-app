@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   bindWorkItemRepository,
-  changeLinearTeamAccess,
   consumeWorkspaceBootstrap,
   insertQueuedItem,
   insertRun,
@@ -24,6 +23,7 @@ import {
   WORKSPACE_COOKIE,
   type WorkspaceAccess,
 } from "../src/workspace";
+import { setLinearTeamAccess } from "./linear-access";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 
@@ -207,16 +207,8 @@ test("GET /api/runners lists only tasks in the caller's authorized sessions", as
     await mapping(false);
     expect((await list("member")).status).toBe(403);
     expect(identifiers((await list("administrator")).body)).toEqual(["PRIVATE-42"]);
-    await changeLinearTeamAccess(db, {
-      eventKey: "fixture-team-b-removal",
-      organizationId: "org",
-      oauthClientId: "client",
-      appUserId: "app",
-      createdAtMs: now + 1,
-      canAccessAllPublicTeams: true,
-      addedTeamIds: [],
-      removedTeamIds: ["team-b"],
-    });
+    const app = { organizationId: "org", oauthClientId: "client", appUserId: "app" };
+    await setLinearTeamAccess(db, { ...app, teamId: "team-b" }, 0);
     expect(identifiers((await list("administrator")).body)).toEqual([]);
 
     expect((await fetch(`${origin}/api/runners`)).status).toBe(401);

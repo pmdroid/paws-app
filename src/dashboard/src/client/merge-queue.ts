@@ -338,7 +338,7 @@ function openRow(
   const about = [
     ...(phase
       ? [
-          `<span data-current-phase="${esc(phase.kind)}" title="${esc(phaseLine(phase, queue.generatedAt))}"><span>${esc(phase.text)}</span> <span class="phase-time">${phaseTimeHtml(phase, queue.generatedAt, "line")}</span></span>`,
+          `<span data-current-phase="${esc(phase.kind)}" title="${esc(phaseLine(phase, queue.generatedAt))}"><span>${esc(phase.text)}</span> <span class="phase-time">${phaseTimeHtml(phase, queue.generatedAt)}</span></span>`,
         ]
       : []),
     ...(entry.waiting ? [`<span>${ciWaitLine(entry.waiting)}</span>`] : []),

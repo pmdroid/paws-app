@@ -16,7 +16,6 @@ import {
   removeAgentAccountSteps,
   removeAgentBindingSteps,
   runnerAccountUnsupportedSteps,
-  setAgentAccountConcurrencySteps,
   setAgentAccountEnabledSteps,
   writeAgentAuthSteps,
   type Db,
@@ -152,16 +151,6 @@ describePglite((connect) => {
         }),
       ),
     ).toMatchObject({ enabled: false, updatedAt: NOW + 3 });
-    expect(
-      await db.transaction((q) =>
-        setAgentAccountConcurrencySteps(q, {
-          workspaceId: "acme",
-          accountId: a.id,
-          concurrency: 3,
-          now: NOW,
-        }),
-      ),
-    ).toBe(3);
     expect(await code(db.run((q) => getAgentAccountSteps(q, "other", a.id)))).toBe(
       "foreign_workspace",
     );

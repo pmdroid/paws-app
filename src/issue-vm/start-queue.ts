@@ -3,7 +3,6 @@ import { isProvisioningError, ProvisioningError, type BootstrapClock } from "../
 export type StartQueueOptions = {
   startsPerMinute: number;
   maxWaitMs?: number;
-  fallbackRetryMs?: number;
   clock?: BootstrapClock;
 };
 
@@ -14,6 +13,7 @@ export type StartQueue = {
 type Lane = { tail: Promise<unknown>; starts: number[]; until: number };
 
 const MINUTE = 60_000;
+const FALLBACK_RETRY_MS = 5_000;
 
 const SYSTEM_CLOCK: BootstrapClock = {
   now: () => Date.now(),
@@ -30,7 +30,6 @@ function retryable(error: unknown): error is ProvisioningError {
 export function createStartQueue(options: StartQueueOptions): StartQueue {
   const clock = options.clock ?? SYSTEM_CLOCK;
   const maxWaitMs = options.maxWaitMs ?? 600_000;
-  const fallbackRetryMs = options.fallbackRetryMs ?? 5_000;
   const lanes = new Map<string, Lane>();
 
   function lane(key: string): Lane {
@@ -77,7 +76,7 @@ export function createStartQueue(options: StartQueueOptions): StartQueue {
         if (!retryable(error)) throw error;
         const index = current.starts.indexOf(at);
         if (index >= 0) current.starts.splice(index, 1);
-        const delay = Math.max(1_000, error.retryAfterMs ?? fallbackRetryMs);
+        const delay = Math.max(1_000, error.retryAfterMs ?? FALLBACK_RETRY_MS);
         current.until = Math.max(current.until, clock.now() + delay);
         cause.last = error;
       }

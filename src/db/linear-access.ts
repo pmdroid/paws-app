@@ -1,6 +1,5 @@
 import {
   and,
-  asc,
   eq,
   exists,
   inArray,
@@ -9,13 +8,11 @@ import {
   lt,
   ne,
   not,
-  or,
   sql,
   type SQL,
 } from "drizzle-orm";
 import { type Q, type Steps, type Db } from "./db";
-import { jsonField } from "./json-text";
-import { ensureLinearSessionSteps, getLinearSessionSteps } from "./linear-sessions";
+import { ensureLinearSessionSteps } from "./linear-sessions";
 
 export type LinearInstallationScope = {
   organizationId: string;
@@ -24,60 +21,6 @@ export type LinearInstallationScope = {
 };
 
 export type LinearSessionAccess = "allowed" | "revoked" | "team_removed" | "unknown";
-
-const ACCESS_REVOKED = "Linear installation access was revoked.";
-
-function* dropLinearSessionDeliveriesSteps(
-  q: Q,
-  sessionId: string,
-  restoring = false,
-): Steps<void> {
-  const { outbox } = q.t;
-  const session = restoring ? yield* getLinearSessionSteps(q, sessionId) : null;
-  const resumeIntake = session !== null && session.stoppedAt === null;
-  const deliveries = and(eq(outbox.target, "linear"), eq(outbox.orderingKey, sessionId));
-  const acknowledgement = jsonField(outbox.payload, "webhookAcknowledgement");
-  if (resumeIntake)
-    yield* q.exec(
-      q.orm
-        .update(outbox)
-        .set({
-          status: "pending",
-          attempts: 0,
-          notBefore: 0,
-          lockedBy: null,
-          lockedUntil: null,
-          error: null,
-        })
-        .where(
-          and(
-            deliveries,
-            eq(outbox.op, "activity"),
-            eq(acknowledgement, "true"),
-            eq(outbox.deliveryGeneration, session.generation),
-            or(isNull(outbox.lockedUntil), lt(outbox.lockedUntil, Date.now())),
-            or(
-              inArray(outbox.status, ["pending", "dead"]),
-              and(eq(outbox.status, "dropped"), eq(outbox.error, ACCESS_REVOKED)),
-            ),
-          ),
-        ),
-    );
-  yield* q.exec(
-    q.orm
-      .update(outbox)
-      .set({ status: "dropped", error: ACCESS_REVOKED })
-      .where(
-        and(
-          deliveries,
-          inArray(outbox.status, ["pending", "dead"]),
-          resumeIntake
-            ? and(eq(outbox.op, "activity"), eq(outbox.deliveryKind, "progress"))
-            : undefined,
-        ),
-      ),
-  );
-}
 
 type LinearInstallationObservation = LinearInstallationScope & {
   sessionId: string;
@@ -129,178 +72,6 @@ export async function recordLinearInstallation(
   input: LinearInstallationObservation,
 ): Promise<void> {
   await store.transaction((q) => recordLinearInstallationSteps(q, input));
-}
-
-type LinearRevocationEvent = {
-  eventKey: string;
-  organizationId: string;
-  oauthClientId: string;
-  createdAtMs: number;
-};
-
-function* revokeLinearInstallationSteps(q: Q, input: LinearRevocationEvent): Steps<string[]> {
-  validate(input.eventKey, input.organizationId, input.oauthClientId);
-  validateTime(input.createdAtMs);
-  const { linearAppRevocation, linearSession } = q.t;
-  if (!(yield* recordEventSteps(q, input.eventKey, input.createdAtMs))) return [];
-  const later = sql`GREATEST`;
-  const changed = yield* q.all(
-    q.orm
-      .insert(linearAppRevocation)
-      .values({
-        organizationId: input.organizationId,
-        oauthClientId: input.oauthClientId,
-        revokedAt: input.createdAtMs,
-      })
-      .onConflictDoUpdate({
-        target: [linearAppRevocation.organizationId, linearAppRevocation.oauthClientId],
-        set: {
-          revokedAt: sql`${later}(${linearAppRevocation.revokedAt}, excluded.revoked_at)`,
-          generation: sql`${linearAppRevocation.generation} + 1`,
-          restoredAfter: null,
-          restoredCredentialFingerprint: null,
-        },
-        setWhere: sql`${linearAppRevocation.restoredAfter} IS NULL
-          OR excluded.revoked_at >= ${linearAppRevocation.restoredAfter}`,
-      })
-      .returning({ organizationId: linearAppRevocation.organizationId }),
-  );
-  if (changed.length === 0) return [];
-  return yield* sessionsSteps(
-    q,
-    and(
-      eq(linearSession.organizationId, input.organizationId),
-      eq(linearSession.oauthClientId, input.oauthClientId),
-    ),
-  );
-}
-
-export async function revokeLinearInstallation(
-  store: Db,
-  input: LinearRevocationEvent,
-): Promise<string[]> {
-  return store.transaction((q) => revokeLinearInstallationSteps(q, input));
-}
-
-type LinearTeamAccessChange = LinearInstallationScope & {
-  eventKey: string;
-  createdAtMs: number;
-  canAccessAllPublicTeams: boolean;
-  addedTeamIds: readonly string[];
-  removedTeamIds: readonly string[];
-};
-
-function* changeLinearTeamAccessSteps(q: Q, input: LinearTeamAccessChange): Steps<string[]> {
-  validate(input.eventKey, input.organizationId, input.oauthClientId, input.appUserId);
-  validateTime(input.createdAtMs);
-  validate(...input.addedTeamIds, ...input.removedTeamIds);
-  if (input.addedTeamIds.some((team) => input.removedTeamIds.includes(team)))
-    throw new Error("Linear team access change contradicts itself");
-  const { linearInstallationPermission: permission, linearSession, linearTeamAccess } = q.t;
-  if (!(yield* recordEventSteps(q, input.eventKey, input.createdAtMs))) return [];
-  const previous = yield* getLinearInstallationPermissionsSteps(q, input);
-  const updated = yield* q.all(
-    q.orm
-      .insert(permission)
-      .values({
-        organizationId: input.organizationId,
-        oauthClientId: input.oauthClientId,
-        appUserId: input.appUserId,
-        allPublicTeams: input.canAccessAllPublicTeams ? 1 : 0,
-        observedAt: input.createdAtMs,
-      })
-      .onConflictDoUpdate({
-        target: [permission.organizationId, permission.oauthClientId, permission.appUserId],
-        set: {
-          allPublicTeams: sql`excluded.all_public_teams`,
-          observedAt: sql`excluded.observed_at`,
-        },
-        setWhere: sql`${permission.observedAt} < excluded.observed_at
-          OR (${permission.observedAt} = excluded.observed_at AND excluded.all_public_teams = 0)`,
-      })
-      .returning({ appUserId: permission.appUserId }),
-  );
-  const installation = and(
-    eq(linearSession.organizationId, input.organizationId),
-    eq(linearSession.oauthClientId, input.oauthClientId),
-    eq(linearSession.appUserId, input.appUserId),
-  );
-  const affected = new Set<string>();
-  if (
-    updated.length > 0 &&
-    !input.canAccessAllPublicTeams &&
-    previous?.canAccessAllPublicTeams !== false
-  )
-    for (const session of yield* sessionsSteps(q, installation)) affected.add(session);
-  for (const [teams, allowed] of [
-    [input.addedTeamIds, 1],
-    [input.removedTeamIds, 0],
-  ] as const) {
-    for (const teamId of new Set(teams)) {
-      const changed = yield* q.all(
-        q.orm
-          .insert(linearTeamAccess)
-          .values({
-            organizationId: input.organizationId,
-            oauthClientId: input.oauthClientId,
-            appUserId: input.appUserId,
-            teamId,
-            allowed,
-            observedAt: input.createdAtMs,
-          })
-          .onConflictDoUpdate({
-            target: [
-              linearTeamAccess.organizationId,
-              linearTeamAccess.oauthClientId,
-              linearTeamAccess.appUserId,
-              linearTeamAccess.teamId,
-            ],
-            set: { allowed: sql`excluded.allowed`, observedAt: sql`excluded.observed_at` },
-            setWhere: sql`${linearTeamAccess.observedAt} < excluded.observed_at
-              OR (${linearTeamAccess.observedAt} = excluded.observed_at AND excluded.allowed = 0)`,
-          })
-          .returning({ teamId: linearTeamAccess.teamId }),
-      );
-      if (allowed === 0 && changed.length > 0)
-        for (const session of yield* sessionsSteps(
-          q,
-          and(installation, eq(linearSession.teamId, teamId)),
-        ))
-          affected.add(session);
-    }
-  }
-  return [...affected].sort();
-}
-
-export async function changeLinearTeamAccess(
-  store: Db,
-  input: LinearTeamAccessChange,
-): Promise<string[]> {
-  return store.transaction((q) => changeLinearTeamAccessSteps(q, input));
-}
-
-type LinearInstallationPermissions = { canAccessAllPublicTeams: boolean; observedAtMs: number };
-
-function* getLinearInstallationPermissionsSteps(
-  q: Q,
-  scope: LinearInstallationScope,
-): Steps<LinearInstallationPermissions | null> {
-  const permission = q.t.linearInstallationPermission;
-  const row = yield* q.one(
-    q.orm
-      .select({ allPublicTeams: permission.allPublicTeams, observedAt: permission.observedAt })
-      .from(permission)
-      .where(
-        and(
-          eq(permission.organizationId, scope.organizationId),
-          eq(permission.oauthClientId, scope.oauthClientId),
-          eq(permission.appUserId, scope.appUserId),
-        ),
-      ),
-  );
-  return row
-    ? { canAccessAllPublicTeams: row.allPublicTeams === 1, observedAtMs: row.observedAt }
-    : null;
 }
 
 function linearSessionAccessParts(q: Q) {
@@ -372,83 +143,6 @@ export async function getLinearSessionAccess(
   sessionId: string,
 ): Promise<LinearSessionAccess> {
   return store.run((q) => getLinearSessionAccessSteps(q, sessionId));
-}
-
-type LinearInstallationRestore = LinearInstallationScope & {
-  generation: number;
-  grantStartedAtMs: number;
-  credentialFingerprint: string;
-};
-
-export function* restoreLinearInstallationSteps(
-  q: Q,
-  input: LinearInstallationRestore,
-): Steps<boolean> {
-  validate(input.organizationId, input.oauthClientId, input.appUserId, input.credentialFingerprint);
-  validateTime(input.grantStartedAtMs);
-  if (!Number.isSafeInteger(input.generation) || input.generation < 1)
-    throw new Error("Linear revocation generation is invalid");
-  const { linearAppRevocation, linearSession } = q.t;
-  const rows = yield* q.all(
-    q.orm
-      .update(linearAppRevocation)
-      .set({
-        restoredAfter: input.grantStartedAtMs,
-        restoredCredentialFingerprint: input.credentialFingerprint,
-      })
-      .where(
-        and(
-          eq(linearAppRevocation.organizationId, input.organizationId),
-          eq(linearAppRevocation.oauthClientId, input.oauthClientId),
-          eq(linearAppRevocation.generation, input.generation),
-          isNull(linearAppRevocation.restoredAfter),
-          lt(linearAppRevocation.revokedAt, input.grantStartedAtMs),
-        ),
-      )
-      .returning({ organizationId: linearAppRevocation.organizationId }),
-  );
-  const restored = rows.length === 1;
-  if (restored)
-    for (const sessionId of yield* sessionsSteps(
-      q,
-      and(
-        eq(linearSession.organizationId, input.organizationId),
-        eq(linearSession.oauthClientId, input.oauthClientId),
-      ),
-    ))
-      yield* dropLinearSessionDeliveriesSteps(q, sessionId, true);
-  return restored;
-}
-
-export async function restoreLinearInstallation(
-  store: Db,
-  input: LinearInstallationRestore,
-): Promise<boolean> {
-  return store.transaction((q) => restoreLinearInstallationSteps(q, input));
-}
-
-function* recordEventSteps(q: Q, eventKey: string, createdAtMs: number): Steps<boolean> {
-  const { linearAccessEvent } = q.t;
-  const rows = yield* q.all(
-    q.orm
-      .insert(linearAccessEvent)
-      .values({ eventKey, createdAt: createdAtMs })
-      .onConflictDoNothing()
-      .returning({ eventKey: linearAccessEvent.eventKey }),
-  );
-  return rows.length === 1;
-}
-
-function* sessionsSteps(q: Q, predicate: SQL | undefined): Steps<string[]> {
-  const { linearSession } = q.t;
-  const rows = yield* q.all(
-    q.orm
-      .select({ sessionId: linearSession.sessionId })
-      .from(linearSession)
-      .where(predicate)
-      .orderBy(asc(linearSession.sessionId)),
-  );
-  return rows.map((row) => row.sessionId);
 }
 
 function validate(...values: string[]): void {

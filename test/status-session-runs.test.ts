@@ -1,12 +1,11 @@
 import { expect, test } from "bun:test";
 import {
-  applyLinearTurns,
   beginImplementRun,
   enqueueOutbox,
+  ensureLinearSession,
   insertQueuedItem,
   insertRun,
   markRun,
-  recordLinearTurn,
   setCurrentRun,
   type Db,
 } from "../src/db";
@@ -144,17 +143,20 @@ test("a reply in the Linear session shows in the run's timeline with its author,
         payload: { sessionId: "ses_8", kind: "thought", body },
         now: at,
       });
-    await recordLinearTurn(db, {
-      eventKey: "reply-1",
-      activityId: null,
-      sessionId: "ses_8",
-      actorId: "linear-user",
-      body: "retry",
-      payload: JSON.stringify({ agentActivity: { user: { name: "Pascal" } } }),
-      createdAtMs: NOW + 1_500,
-      now: NOW + 1_500,
-    });
-    await applyLinearTurns(db, "ses_8", ["reply-1"], item.id);
+    await ensureLinearSession(db, { sessionId: "ses_8" });
+    await seed(db, (q) =>
+      q.orm.insert(q.t.linearTurn).values({
+        eventKey: "reply-1",
+        sessionId: "ses_8",
+        actorId: "linear-user",
+        body: "retry",
+        payload: { agentActivity: { user: { name: "Pascal" } } },
+        createdAtMs: NOW + 1_500,
+        receivedAt: NOW + 1_500,
+        itemId: item.id,
+        state: "applied",
+      }),
+    );
 
     const response = await handleStatusRequest(new Request("http://127.0.0.1/api/issues/ENG-8"), {
       store: db,

@@ -827,7 +827,6 @@ export default {
         questionId: asked.id,
         answer: "Retry",
         answeredBy: "member",
-        answeredByName: "Member",
       });
       await jobs.tick([JOB_KIND.resume]);
       proof.expect(

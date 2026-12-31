@@ -10,13 +10,11 @@ import {
   applyWorkItemEvent,
   bindLinearSessionTask,
   bindWorkItemRepository,
-  changeLinearTeamAccess,
   consumeWorkspaceBootstrap,
   getWorkItem,
   insertQueuedItem,
   putWorkspaceUser,
   recordLinearInstallation,
-  revokeLinearInstallation,
   type Db,
 } from "../../src/db";
 import { createRunnerControl } from "../../src/runner-control";
@@ -36,6 +34,7 @@ import { createRunnerResults } from "../../src/runner-results";
 import { answerQuestionSteps } from "../../src/questions";
 import { openQuestionPg } from "../questions";
 import { runnerFixtureInstance } from "../runner-instance-fixture";
+import { revokeLinearApp, setLinearTeamAccess } from "../linear-access";
 import { seed } from "../pglite-fixtures";
 import { pgliteServer } from "../pglite";
 import {
@@ -336,28 +335,14 @@ export async function probeRunnerWork(
         .set({ repo: "repository", remoteUrl: "https://github.com/fixture/repository.git" })
         .where(eq(q.t.workItemRepository.itemId, item.id)),
     );
-    let linearAt = now;
-    const linearChange = () => ({
-      organizationId: "fixture-work",
-      oauthClientId: "fixture-app",
-      eventKey: workspaceId(),
-      createdAtMs: ++linearAt,
-    });
-    const teamChange = (addedTeamIds: string[], removedTeamIds: string[]) =>
-      changeLinearTeamAccess(db, {
-        ...linearChange(),
-        appUserId: "fixture-app-user",
-        canAccessAllPublicTeams: false,
-        addedTeamIds,
-        removedTeamIds,
-      });
+    const app = { organizationId: "fixture-work", oauthClientId: "fixture-app" };
+    const team = { ...app, appUserId: "fixture-app-user", teamId: "fixture-team" };
     const losses: [() => Promise<unknown>, () => Promise<unknown>][] = [
       [
-        () => revokeLinearInstallation(db, linearChange()),
-        () =>
-          seed(db, (q) => q.orm.update(q.t.linearAppRevocation).set({ restoredAfter: ++linearAt })),
+        () => revokeLinearApp(db, app),
+        () => seed(db, (q) => q.orm.update(q.t.linearAppRevocation).set({ restoredAfter: now })),
       ],
-      [() => teamChange([], ["fixture-team"]), () => teamChange(["fixture-team"], [])],
+      [() => setLinearTeamAccess(db, team, 0), () => setLinearTeamAccess(db, team, 1)],
     ];
     for (const [lose, restore] of losses) {
       await lose();
