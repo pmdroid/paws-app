@@ -133,7 +133,7 @@ async function setup({ tracked = ["one", "two"] } = {}) {
       ...{ role: "implementer", checks: false, file: repositoryFile(["findings"]) },
       skillNames: async () => new Set<string>(),
     });
-  return { tracker, clock, reviewed, deliver, rows, press, settings, allow, turn };
+  return { db, tracker, clock, reviewed, deliver, rows, press, settings, allow, turn };
 }
 
 test("a finding that comes up again stays one row, linked to each work that has it", async () => {
@@ -262,6 +262,26 @@ test("Paws files issues itself only for the severities that the admin chose, onc
   expect(await byKey()).toEqual({ P0: "unclear", P1: "open", P2: "filed" });
   await reviewed([found(), ...two], { itemId: "two", at: START + 2 });
   expect(tracker.createdIssues.size).toBe(1);
+});
+
+test("a finding from before the plugin that was gone is open again when a review finds it", async () => {
+  const { db, reviewed, rows } = await setup();
+  await reviewed([found(), found({ key: "k2", severity: "P0" })]);
+  const old = async (severity: string, more: object) => {
+    const { id, values } = (await rows()).find((row: Row) => row.values.severity === severity);
+    const value = { ...values, status: "gone", ...more };
+    await seed(db, (q) =>
+      q.orm.update(q.t.pluginRow).set({ value }).where(eq(q.t.pluginRow.id, id)),
+    );
+  };
+  await old("P2", {});
+  await old("P0", { issue: "APP-1" });
+  await reviewed([found()], { itemId: "two" });
+  expect((await rows()).map(({ values }: Row) => values.status)).toEqual(["gone", "gone"]);
+  expect((await rows())[0].buttons).toEqual([]);
+  await reviewed([found(), found({ key: "k2", severity: "P0" })], { at: START + 1 });
+  const now = (await rows()).map(({ values }: Row) => [values.severity, values.status]);
+  expect(Object.fromEntries(now)).toEqual({ P2: "open", P0: "filed" });
 });
 
 test("the building agent files what it notices only after the admin allows changes", async () => {

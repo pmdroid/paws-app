@@ -2,6 +2,7 @@ import { itemKeySql } from "./item-key";
 import { and, desc, eq, inArray, lt, lte, notInArray, sql, type SQL } from "drizzle-orm";
 import { findingPlace, reviewFindingKey, type ReviewFindingStatus } from "../core";
 import { type Q, type Steps, type Db } from "./db";
+import { oldFindingsClosedSteps } from "./findings-import";
 
 export type ReviewFindingSeverity = "P0" | "P1" | "P2" | "P3";
 /* Why: In code the change did not touch, or reported only because it is below the review's
@@ -74,6 +75,7 @@ export function* recordReviewFindingsSteps(
   q: Q,
   input: RecordReviewFindings,
 ): Steps<{ recorded: number; gone: number }> {
+  if (yield* oldFindingsClosedSteps(q)) return { recorded: 0, gone: 0 };
   const { reviewFinding } = q.t;
   const keys = new Set<string>();
   for (const finding of input.findings) {

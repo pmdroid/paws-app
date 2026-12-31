@@ -99,9 +99,11 @@ export function* listPluginRowsSteps(
   return yield* withItemsSteps(q, rows);
 }
 
+/* Why: Imported history takes no room from what the plugin adds itself. */
 export function* countPluginRowsSteps(q: Q, owner: PluginRowOwner): Steps<number> {
   const { pluginRow: r } = q.t;
-  const row = yield* q.one(q.orm.select({ rows: count() }).from(r).where(ownedBy(q.t, owner)));
+  const added = and(ownedBy(q.t, owner), eq(r.imported, 0));
+  const row = yield* q.one(q.orm.select({ rows: count() }).from(r).where(added));
   return row?.rows ?? 0;
 }
 
