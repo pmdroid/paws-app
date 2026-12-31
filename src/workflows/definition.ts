@@ -2,6 +2,8 @@ import { z } from "zod";
 import { BLOCK, ISSUE } from "../issue-flows";
 import { Changed, handed, Merged, type Contract, type Step, type Trigger } from "../plugins";
 
+export const DECISION = "paws/decision";
+
 /* Invariant: One file in the configuration repository. */
 const ID = /^[a-z][a-z0-9-]{0,29}$/;
 const Plain = z.union([z.string(), z.number(), z.boolean(), z.array(z.string())]);

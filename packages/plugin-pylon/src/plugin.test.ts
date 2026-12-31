@@ -90,6 +90,7 @@ async function setup(files: readonly string[] = ["checkout"]) {
         openCode: () => ({ reader: {} as never, pathOf: () => "" }),
       },
       machines: {} as never,
+      readMerge: async () => null,
     });
     type Sent = { to?: Workspace; key?: string; time?: number; headers?: Record<string, string> };
     const send = async (message: unknown, { to = "w", key, time = NOW, headers }: Sent = {}) => {

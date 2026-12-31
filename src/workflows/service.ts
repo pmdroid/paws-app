@@ -2,6 +2,8 @@ import type { GitReader, MainFolder } from "../closeout-spec";
 import type { Clock } from "../core";
 import {
   emitJobReady,
+  overlookedFlowsSteps,
+  workflowRunSteps,
   workflowSourcesSteps,
   workspacesWithWorkflowsSteps,
   type Db,
@@ -12,13 +14,17 @@ import type { OwnExtensions, StartWorkflows } from "../extensions";
 import type { HelperHost } from "../helper-models";
 import { journalCaught } from "../journal";
 import { askKind, type HELPER_LIMITS, type HelperTools } from "./helper-step";
+import { MERGED } from "./block";
 import { offeredKit } from "./kit";
 import { lookStepKind, type LookMachines } from "./look-step";
+import { mergedKind, type ReadMerge } from "./merged-step";
 import { checkFilesAgain, readWorkflowFiles } from "./reading";
 import { stepKind } from "./run-step";
 import { advanceSteps, ASK, LOOK, STEP, type StepInput, type With } from "./runner";
 import { startFromPlugin, startScheduled } from "./starting";
 import { workFor } from "./work";
+
+const OVERLOOKED_MS = 60_000;
 
 export type WorkflowOptions = Readonly<{
   store: Db;
@@ -33,10 +39,11 @@ export type WorkflowOptions = Readonly<{
     limits?: Partial<typeof HELPER_LIMITS>;
   }>;
   machines: LookMachines;
+  readMerge: ReadMerge;
 }>;
 
 export function createWorkflows(options: WorkflowOptions) {
-  const { store, clock, own, readFolder, helper, machines } = options;
+  const { store, clock, own, readFolder, helper, machines, readMerge } = options;
   const now = () => clock.now();
   const kitOf = (workspaceId: string) =>
     offeredKit(own, workspaceId, workFor(store, workspaceId, now));
@@ -45,11 +52,13 @@ export function createWorkflows(options: WorkflowOptions) {
     now: now(),
   });
 
-  async function ended({ workspaceId, input }: Execution): Promise<void> {
+  async function advance(workspaceId: string, run: string): Promise<void> {
     const context = await contextOf(workspaceId);
-    await store.transaction((q) => advanceSteps(q, context, (input as StepInput).run));
+    await store.transaction((q) => advanceSteps(q, context, run));
     emitJobReady(store);
   }
+  const ended = ({ workspaceId, input }: Execution) =>
+    advance(workspaceId, (input as StepInput).run);
 
   /* Why: One workspace or repository that breaks must not hold up the others. */
   async function each(
@@ -71,6 +80,7 @@ export function createWorkflows(options: WorkflowOptions) {
     [STEP]: stepKind({ store, own, kitOf, ended }),
     [ASK]: askKind({ store, kitOf, ended, now, ...helper }),
     [LOOK]: lookStepKind({ store, kitOf, ended, machines }),
+    [MERGED]: mergedKind({ store, readMerge, ended, now }),
   };
   const start: StartWorkflows = async ({ workspaceId, plugin }, trigger, event) =>
     startFromPlugin(
@@ -99,6 +109,17 @@ export function createWorkflows(options: WorkflowOptions) {
     async tick(): Promise<void> {
       const ids = await store.run(workspacesWithWorkflowsSteps);
       await each("schedule", ids, async (id) => startScheduled(store, await contextOf(id), id));
+    },
+    /* Invariant: Takes in what happened to the work of an issue. It can come twice. */
+    async follow(runId: string): Promise<void> {
+      const run = await store.run((q) => workflowRunSteps(q, runId));
+      if (run && run.endedAt === null) await advance(run.workspaceId, run.id);
+    },
+    async repair(): Promise<void> {
+      const before = now() - OVERLOOKED_MS;
+      const runs = await store.run((q) => overlookedFlowsSteps(q, before));
+      const workspaces = new Map(runs.map(({ id, workspaceId }) => [id, workspaceId]));
+      await each("repair", [...workspaces.keys()], (id) => advance(workspaces.get(id)!, id));
     },
     /* Invariant: Runs stay as they are. A step of a plugin that is gone fails with the reason, and Retry works once it is back. */
     async pluginsChanged(): Promise<void> {

@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNull, lt, or } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, lt, notInArray, or, sql } from "drizzle-orm";
 import { TERMINAL_WORK_ITEM_STATES } from "../core";
 import type { Q, Steps } from "./db";
 import { enqueueJobOnceSteps } from "./jobs";
@@ -58,36 +58,35 @@ export function* wakeFlowSteps(q: Q, itemId: string, version: number, now: numbe
   if (run !== null) yield* wakeRunSteps(q, run, String(version), now);
 }
 
-/* Why: A wake can get lost with its job. These are open runs whose item has ended, or that nobody looked at since they began. */
-export function* overlookedFlowsSteps<D>(
+/* Why: A wake can get lost with its job. These are open runs that didn't take in how their work ended, or whose first look or
+ * whose hand-over nobody took up. `before` leaves those alone that began just now. */
+export function* overlookedFlowsSteps(
   q: Q,
   before: number,
   limit = 200,
-): Steps<WorkflowRunRow<D>[]> {
-  const { workflowRun: r, workItem: w } = q.t;
-  const rows = yield* q.all(
+): Steps<{ id: string; workspaceId: string }[]> {
+  const { workflowRun: r, workflowStep: s, workItem: w } = q.t;
+  return yield* q.all(
     q.orm
-      .select({ id: r.id })
+      .select({ id: r.id, workspaceId: r.workspaceId })
       .from(r)
       .innerJoin(w, eq(w.id, r.itemId))
+      .innerJoin(s, eq(s.runId, r.id))
       .where(
         and(
           isNull(r.endedAt),
+          sql`${r.definition}->'steps'->${s.name}->>'use' = 'paws/implement'`,
+          notInArray(s.state, ["done", "skipped"]),
+          lt(r.updatedAt, before),
           or(
             inArray(w.state, [...TERMINAL_WORK_ITEM_STATES]),
-            and(eq(w.state, "proposed"), eq(r.revision, 0), lt(r.createdAt, before)),
+            and(eq(w.state, "proposed"), or(eq(r.revision, 0), eq(s.state, "ready"))),
           ),
         ),
       )
       .orderBy(asc(r.id))
       .limit(limit),
   );
-  const found: WorkflowRunRow<D>[] = [];
-  for (const { id } of rows) {
-    const run = yield* workflowRunSteps<D>(q, id);
-    if (run) found.push(run);
-  }
-  return found;
 }
 
 export type IssueScope = { team: string | null; project: string | null; labels: string[] };

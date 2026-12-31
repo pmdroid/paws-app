@@ -18,9 +18,19 @@ import {
   type WorkflowStepRow,
 } from "../db";
 import type { Event, Step } from "../plugins";
-import { FAILED, list, ways, type Definition, type Kit } from "./definition";
+import {
+  askMergedSteps,
+  dropWorkSteps,
+  followItemSteps,
+  IMPLEMENT,
+  MERGE,
+  startBlockSteps,
+  stopRefusal,
+} from "./block";
+import { DECISION, FAILED, list, ways, type Definition, type Kit } from "./definition";
 import { settle, stateOf, type RunState } from "./next";
 
+export { DECISION };
 export type Run = WorkflowRunRow<Definition>;
 export type AnyCall = Parameters<NonNullable<Step["run"]>>[1];
 export type With = Readonly<{ kit: Kit; now: number }>;
@@ -29,7 +39,6 @@ export type StepInput = Readonly<{ run: string; step: string; hint?: string }>;
 export const STEP = "step";
 export const ASK = "ask";
 export const LOOK = "look";
-export const DECISION = "paws/decision";
 const LIMIT_MS = 5 * 60_000;
 export const NO_MACHINES = "This team may not use virtual machines for workflows.";
 
@@ -127,6 +136,8 @@ function* startStep(q: Q, { kit, now }: With, run: Run, id: string): Steps<Run> 
   const step = kit.steps.get(use);
   const row = run.steps[id]!;
   if (use === DECISION) return put(run, id, { ...row, state: "asking" });
+  if (use === IMPLEMENT) return yield* startBlockSteps(q, run, now);
+  if (use === MERGE) return yield* askMergedSteps(q, run, id, now);
   if (!step)
     return put(run, id, {
       ...row,
@@ -167,7 +178,11 @@ function* moveSteps(q: Q, context: With, was: Run, changed: Run): Steps<Run> {
     state === "running" && execution ? [execution] : [],
   );
   const came = new Map((yield* executionsSteps(q, waiting)).map((one) => [one.id, one]));
-  let run = changed;
+  let run = yield* followItemSteps(q, changed, context.now);
+  if (run.closed) {
+    yield* endWorkflowRunSteps(q, was, run.closed, "The work was cancelled.", context.now);
+    return run;
+  }
   for (const [id, { state, execution }] of Object.entries(changed.steps))
     if (state === "running" && execution)
       run = put(run, id, ending(context.kit, run, id, came.get(execution)));
@@ -181,6 +196,7 @@ function* moveSteps(q: Q, context: With, was: Run, changed: Run): Steps<Run> {
   }
   const state = runState(run);
   yield* saveWorkflowRunSteps(q, was, { ...run, state }, context.now);
+  yield* dropWorkSteps(q, run, context.now);
   return { ...run, state };
 }
 
@@ -194,8 +210,7 @@ export function* advanceSteps(q: Q, context: With, runId: string): Steps<Run | n
 const openSteps = (definition: Definition) =>
   Object.fromEntries(Object.keys(definition.steps).map((id) => [id, { state: "open" as const }]));
 
-export type Place = Pick<Run, "workspaceId" | "workflow" | "team" | "definition" | "commit"> &
-  Partial<Pick<Run, "itemId" | "why">>;
+export type Place = Pick<Run, "workspaceId" | "workflow" | "team" | "definition" | "commit">;
 
 const TRIES = 5;
 /* Invariant: The same event again gives the run that it already started. Other content replaces a run that nobody decided yet. */
@@ -222,8 +237,7 @@ export function* beginSteps(
       q,
       {
         ...at,
-        itemId: at.itemId ?? null,
-        why: at.why ?? null,
+        ...{ itemId: null, why: null },
         ...{ subject, trigger, content, input: event.gives, version: (last?.version ?? 0) + 1 },
       },
       openSteps(at.definition),
@@ -363,7 +377,9 @@ export const retry = ({ kit }: With, id: string, by: string, worked?: { gives: u
     const row = run.steps[id];
     if (row?.state !== "failed" && row?.state !== "unclear") return "This step didn't fail.";
     const { choice: _choice, reason: _reason, ...rest } = row;
-    if (!worked) return put(run, id, { ...rest, state: "ready", by });
+    /* Invariant: An issue's work stays on the account of whoever handed it over. */
+    const pays = run.definition.steps[id]!.use === IMPLEMENT ? row.by! : by;
+    if (!worked) return put(run, id, { ...rest, state: "ready", by: pays });
     if (row.state !== "unclear") return "Paws knows that this step didn't work.";
     const gives = kit.steps
       .get(run.definition.steps[id]!.use)
@@ -372,4 +388,4 @@ export const retry = ({ kit }: With, id: string, by: string, worked?: { gives: u
     return put(run, id, { ...rest, state: "done", by, gives: gives.data });
   });
 
-export const close: How = plainly((run) => ({ ...run, closed: "stopped" }));
+export const close: How = plainly((run) => stopRefusal(run) ?? { ...run, closed: "stopped" });

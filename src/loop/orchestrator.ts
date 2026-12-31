@@ -9293,6 +9293,14 @@ export class Orchestrator {
     return (await probesError(file)) ?? null;
   }
 
+  async readMerge(
+    itemId: string,
+  ): Promise<Omit<ConfirmedRemoteMerge, "itemId" | "confirmedAt"> | null> {
+    const item = await this.store.run((q) => getWorkItemSteps(q, itemId));
+    const read = item && (await this.mergedOutsideLane(item));
+    return read === "unknown" ? null : read;
+  }
+
   async sweepHandMerges(): Promise<string[]> {
     return sweepHandMerges({
       store: this.store,

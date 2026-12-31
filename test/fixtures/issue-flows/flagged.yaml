@@ -1,0 +1,20 @@
+title: Feature with a flag
+trigger:
+  - use: paws/issue
+    with: { label: flagged } # this label wins over default.yaml
+steps:
+  triage:
+    use: test/plan # also fixes the flag's name
+    takes: { issue: trigger }
+  go:
+    use: paws/decision
+    takes: { show: triage }
+    with: { choices: { go: Start work, nothing: Not now } }
+  implement: { use: paws/implement, when: go.go, takes: { plan: go } }
+  closeout: { use: paws/closeout, takes: { change: implement } }
+  pr: { use: paws/pull-request, takes: { passed: closeout } }
+  merge: { use: paws/merge, takes: { pull: pr } }
+  after:
+    use: test/after
+    when: go.go
+    takes: { merged: merge }

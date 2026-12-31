@@ -12,4 +12,5 @@ export default [
   "plugins",
   "runner-protocol",
   "work-start",
+  "workspace",
 ];
