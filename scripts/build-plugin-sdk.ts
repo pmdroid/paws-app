@@ -29,6 +29,8 @@ const TYPES = [
   "extension",
   "extension-api",
   "extension-parts",
+  "helper",
+  "start",
   "page",
   "store",
   "connected-app",

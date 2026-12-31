@@ -242,6 +242,7 @@ test("a local Paws offers what it can use, installs it with one request and runs
     "Security scan",
     "Agent pictures",
     "Findings",
+    "Triage",
     "Tailscale",
     "1Password",
     "MCP servers",

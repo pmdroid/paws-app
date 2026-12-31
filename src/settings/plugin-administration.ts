@@ -41,6 +41,7 @@ import {
   settingsPart,
   VM_KEY_SLOT,
   vmSettingValues,
+  workLineKey,
   type NetworkPlugin,
   type PluginSecretSlot,
   type InferenceProvider,
@@ -58,7 +59,7 @@ import {
 import { journalCaught } from "../journal";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
 import { readBody, send, ContractResponseError, type RouteContract } from "../http-contract";
-import { pluginContracts as routes, save, bind, check } from "./http-contracts";
+import { pluginContracts as routes, save, bind, check, skip } from "./http-contracts";
 import { localRequest, sameToken } from "./handler";
 import { pluginHealth, pluginList, type InstalledPackages, type PluginCheck } from "./plugin-list";
 import {
@@ -73,6 +74,7 @@ import {
   type PluginParts,
 } from "./plugin-parts";
 import { vmPluginForm, type VmFormPlugin } from "./vm-plugin-settings";
+import { readSkips, saveSkip, workLines, type EntryTools } from "./works-with";
 
 export const PROJECT_SETTINGS_PATH = routes.projects.path;
 export const PLUGINS_SETTINGS_PATH = "/api/settings/plugins";
@@ -117,6 +119,9 @@ export type PluginAdministration = PluginButtons & {
   // Why: A new or removed VM key makes the saved check result old, so Paws checks again at once.
   vmKeyChanged?: (provider: string) => Promise<unknown>;
   checks?: ReadonlyMap<string, PluginCheckRun>;
+  // Why: What the checklist of a plugin asks about the others.
+  helpersReady?: (workspaceId: string) => Promise<boolean>;
+  entryTools?: (workspaceId: string, id: string, entry: string) => Promise<EntryTools>;
 };
 type RequestOptions = {
   home: string;
@@ -432,7 +437,36 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
         const owner = { workspaceId, package: name };
         return (await store.run((q) => extensionFailureSteps(q, owner))) ?? undefined;
       };
-      const entries = await Promise.all(
+      const skips = await readSkips(store, workspaceId);
+      const checklist = (id: string, running: PluginDefinition) => {
+        const lines = list.worksWith(id, running);
+        if (!lines) return;
+        return workLines(lines, skips[id] ?? [], {
+          helpersReady: async () => (await plugins.helpersReady?.(workspaceId)) === true,
+          entryTools: async (other, entry) =>
+            (await plugins.entryTools?.(workspaceId, other, entry)) ?? "untested",
+          plugin(other) {
+            const definition = definitions.get(other);
+            if (!definition || list.gone(other)) return;
+            return {
+              definition,
+              label: list.labelOf(other) ?? definition.vm?.label ?? definition.name,
+              state: list.stateOf(other),
+              enabled: !parts.off.includes(other),
+              values: saved[other]?.values ?? {},
+              problem: problems.get(other),
+              async keySaved(entry) {
+                for (const slot of slotsOf(other).filter((one) => one.entry === entry)) {
+                  const name = secretName(other, slot);
+                  if (!(await store.run((q) => readSecretSteps(q, name)))?.value) return false;
+                }
+                return true;
+              },
+            };
+          },
+        });
+      };
+      const shown = await Promise.all(
         [...definitions]
           .filter(([id]) => !list.gone(id))
           .map(async ([id, d]) => {
@@ -493,6 +527,13 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
             };
           }),
       );
+      // Why: Reading a VM provider's form can find a problem, and another plugin's checklist names it.
+      const entries = await Promise.all(
+        shown.map(async (entry) => ({
+          ...entry,
+          worksWith: await checklist(entry.id, definitions.get(entry.id)!),
+        })),
+      );
       const repositories = plugins.inspectRepository
         ? await store.run((q) => memberRepositoriesSteps(q, workspaceId, userId))
         : undefined;
@@ -507,6 +548,15 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
           setWorkspacePluginSwitchSteps(q, principal, toggle.data, Date.now()),
         );
         return send(op, result.status, result);
+      }
+      const chosen = skip.safeParse(body);
+      if (chosen.success) {
+        const { id, line } = chosen.data;
+        const running = definitions.get(id);
+        const lines = running && !list.gone(id) ? list.worksWith(id, running) : undefined;
+        if (!lines?.some((one) => workLineKey(one) === line)) return invalid();
+        await saveSkip(store, workspaceId, chosen.data);
+        return send(op, 200, { saved: true });
       }
       const allow = PluginChanges.safeParse(body);
       if (allow.success) {

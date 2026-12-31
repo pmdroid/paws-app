@@ -36,6 +36,10 @@ export function pluginList(
     labelOf: (id: string) => packages.get(id)?.label,
     packageOf: (id: string) => packages.get(id)?.package ?? null,
     changingTools: (id: string) => packages.get(id)?.changingTools ?? [],
+    /* Why: The newest package says what it works with, also while it waits for a restart. */
+    worksWith: (id: string, running: PluginDefinition) =>
+      (packages.get(id)?.definition ?? running).worksWith,
+    stateOf: (id: string) => packages.get(id)?.state ?? "running",
     ownSettings: (id: string) => packages.get(id)?.ownSettings === true && !known.has(id),
     about(id: string) {
       const plugin = packages.get(id);

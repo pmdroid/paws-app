@@ -16,7 +16,7 @@ export const repositoryFile = (plugins?: string[]): RepositoryConfig => ({
   mainCommit: "abcd",
   ...(plugins ? { plugins } : {}),
 });
-type Parts = Partial<Pick<Extension, "on" | "agent" | "data">> & {
+type Parts = Partial<Pick<Extension, "on" | "agent" | "data" | "request">> & {
   settings?: PluginSettingsDeclaration;
   needs?: Extension["definition"]["needs"];
 };

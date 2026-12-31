@@ -8,6 +8,9 @@ export const PLUGIN_PAGES_ROUTES: RouteEntry[] = [
   api("GET", "/api/plugin-pages/:plugin/rows/:row", "canonical", "src/plugin-pages", {
     ...{ via: "/api/plugin-pages", sample: "/api/plugin-pages/findings/rows/1" },
   }),
+  api("POST", "/api/plugin-pages/:plugin/rows/:row/helper", "canonical", "src/plugin-pages", {
+    ...{ via: "/api/plugin-pages", sample: "/api/plugin-pages/findings/rows/1/helper" },
+  }),
   api("POST", "/api/plugin-pages/:plugin/press", "canonical", "src/plugin-pages", {
     ...{ via: "/api/plugin-pages", sample: "/api/plugin-pages/findings/press" },
   }),

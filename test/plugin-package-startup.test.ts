@@ -513,7 +513,7 @@ test("an extension runs only as the version installed last, and one name belongs
       name: "plugin:extension:needy",
       ok: false,
       detail:
-        "Version 1.0.0: An extension can only need browser, evidence, compare, progress, agentEvidence, programs, data, issues, tools.write, each once. This one asks for shell.",
+        "Version 1.0.0: An extension can only need browser, evidence, compare, progress, agentEvidence, programs, data, issues, helper, start, tools.write, each once. This one asks for shell.",
     },
     {
       name: "plugin:extension:look",

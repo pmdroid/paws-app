@@ -42,6 +42,7 @@ let health: Record<string, object>;
 let switches:
   | { revision: number; entries: { id: string; label: string; enabled: boolean }[] }
   | undefined;
+let opened: string[] = [];
 let calls: { method: string; body: unknown }[];
 let answers: (() => Response | Promise<Response>)[];
 
@@ -64,6 +65,7 @@ beforeEach(() => {
   health = {};
   switches = undefined;
   calls = [];
+  opened = [];
   answers = [];
   globalThis.fetch = (async (url: URL, init: RequestInit) => {
     if (url.search === "?health=1") return Response.json({ health });
@@ -111,7 +113,7 @@ const type = (id: string, value: string) => {
   input.dispatchEvent(new window.KeyboardEvent("keyup", { bubbles: true }) as never);
 };
 async function open() {
-  mountPluginPackages(root, "https://paws.example.test");
+  mountPluginPackages(root, "https://paws.example.test", (path) => opened.push(path));
   await waitFor(
     () => !!text() && text() !== "Manage packages" && !text().includes("Loading plugins…"),
     { what: "the page" },
@@ -194,6 +196,8 @@ test("the check says what an extension does, and marks the tools that change thi
       skills: ["triage"],
       data: ["notes"],
       page: "Findings",
+      helper: { reads: "notes", tools: true },
+      start: true,
     },
   );
   expect(text()).toContain("It checks finished work.");
@@ -204,6 +208,10 @@ test("the check says what an extension does, and marks the tools that change thi
   expect(text()).toContain("Skills for the coding agent: triage.");
   expect(text()).toContain("It keeps data in Paws: notes.");
   expect(text()).toContain("It adds the page “Findings”.");
+  expect(text()).toContain(
+    "The model of the background helpers reads its notes and uses the tools",
+  );
+  expect(text()).toContain("Can start work when a person presses a button.");
 });
 
 test("an admin installs a file, and the page says that it came from one", async () => {
@@ -357,6 +365,22 @@ test("an admin installs the package of a plugin in use with one button", async (
   expect(text()).not.toContain("Needs its own package");
 });
 
+test("a plugin that names others opens its page once it is installed, and an update doesn't", async () => {
+  listing.available = [{ ...orbit, id: "orbit" }];
+  await open();
+  const line = { key: "agent-tool:tools", state: "install" };
+  const answer = () => {
+    listing.available = [];
+    listing.plugins = [{ ...tracker, ...orbit, state: "waiting_for_restart" }];
+    pages = [{ ...asPage({ ...tracker, ...orbit }), worksWith: [line] }];
+    return Response.json({ installed: { package: orbit.package, version: orbit.version } });
+  };
+  answers.push(answer);
+  button("Install Orbit").click();
+  await waitFor(() => opened.length > 0, { what: "the plugin's page" });
+  expect(opened).toEqual([`/workspace/plugins/${orbit.kind}/${orbit.id}`]);
+});
+
 test("one button installs the packages of all agents in use, also after one of them failed", async () => {
   const agent = (id: string, label: string) => ({
     ...orbit,
@@ -476,7 +500,7 @@ test("a plugin that isn't on npm yet asks for its file", async () => {
 test("a plugin that Paws builds from its own source installs, and updates, with one button", async () => {
   const quill = { ...orbit, package: "@acme/paws-quill", id: "quill", label: "Quill" };
   listing.available = [{ ...quill, source: "clone" }];
-  mountPluginPackages(root, "https://paws.example.test");
+  mountPluginPackages(root, "https://paws.example.test", (path) => opened.push(path));
   await shows("@acme/paws-quill · version 1.0.0 · built from this Paws’ source");
   const answer = (version: string, unchanged: boolean) => () => {
     const state = version === "1.0.0" ? "running" : "waiting_for_restart";

@@ -11,6 +11,7 @@ import {
   type PluginRowResponse,
 } from "../plugin-pages";
 import { RowButtons } from "./plugin-page-buttons";
+import { RowHelper } from "./plugin-page-helper";
 import { pluginPageRequest, type Answer, type Problem } from "./plugin-page-requests";
 import { FieldValue, fieldLabel, isLong, optionsOf, Time, WorkLink } from "./plugin-page-values";
 import { routeHref } from "./route";
@@ -302,6 +303,13 @@ function OpenRow({
     if (press) changed(Number(id), press.row);
     reload();
   };
+  /* Why: A helper changes the row on its own, so the list takes over what the details found. */
+  const found = answer && "value" in answer ? answer.value.row : null;
+  const tell = useRef(changed);
+  tell.current = changed;
+  useEffect(() => {
+    if (found) tell.current(found.id, found);
+  }, [found]);
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     heading.current?.focus();
@@ -332,6 +340,7 @@ function OpenRow({
               </Button>
             </p>
           )}
+          <RowHelper {...{ plugin, reload }} row={answer.value.row} />
           <RowButtons
             {...{ plugin, changed: pressed }}
             buttons={answer.value.page.buttons}
@@ -384,7 +393,11 @@ function useRows(plugin: string, query: string) {
   return {
     ...{ ...first, latest },
     changed: (id: number, row: PluginPageRow | null) =>
-      setLatest((before) => new Map(before).set(id, row)),
+      setLatest((before) => {
+        const last = before.get(id);
+        const older = row && last && last.revision > row.revision;
+        return older ? before : new Map(before).set(id, row);
+      }),
     rows: [...(start?.rows ?? []), ...(added?.rows ?? [])].flatMap(
       (row) => newest(latest, row) ?? [],
     ),

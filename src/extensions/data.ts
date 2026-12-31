@@ -16,6 +16,7 @@ import {
 } from "../db";
 import { checkRow, rowHash, type PluginManifest } from "../plugin-packages";
 import type { Collection, DataPart, Removed, Row, Saved } from "../plugins";
+import { retryRacedWrite } from "../work-start";
 import type { Owner, Place } from "./own";
 
 const MAX_ROWS = 10_000;
@@ -36,12 +37,16 @@ const shown = (row: StoredPluginRow): Row => ({
 const isRepeat = ({ addedHash, revision, value }: StoredPluginRow, hash: string) =>
   addedHash ? addedHash === hash : revision > 1 || rowHash(value) === hash;
 
-export function dataPart(
+type Refused = Readonly<{ kind: "invalid"; reason: string }>;
+/* Invariant: Runs in the transaction that changes the row, so the work that it starts and the change are saved together or not at all. */
+type LinkSteps = (q: Q, row: StoredPluginRow) => Steps<string | undefined | Refused>;
+
+export function pluginRows(
   store: Db,
   owner: Owner,
   place: Place,
   collections: readonly Collection[],
-): DataPart {
+) {
   const scope = place.repository ?? "";
   const declared = ({ name }: Collection) => {
     const own = collections.find((entry) => entry.name === name);
@@ -60,7 +65,8 @@ export function dataPart(
     return row;
   };
   const write = <T>(of: Collection, body: (q: Q) => Steps<T>) =>
-    store.transaction(function* (q) {
+    // Why: Two people can start the same work at once. The second try then finds the work of the first.
+    retryRacedWrite(store, function* (q) {
       yield* lockPluginRowsSteps(q, owner.package);
       const newest = (yield* newestPluginPackageSteps(q, owner.package))?.manifest;
       const { data = [] } = (newest ?? {}) as Partial<PluginManifest>;
@@ -82,6 +88,28 @@ export function dataPart(
     kind: "invalid",
     reason: "The work to link isn't in this workspace and repository.",
   } as const;
+
+  async function changeAnd(
+    from: Collection,
+    key: string,
+    revision: number,
+    patch: object,
+    link: LinkSteps,
+  ): Promise<Saved> {
+    const of = declared(from);
+    return write(of, function* (q): Steps<Saved> {
+      const held = current(of, yield* pluginRowSteps(q, owner, at(of, key)));
+      if (!held) return { kind: "missing", reason: "There is no such row any more." };
+      if (held.revision !== revision) return { kind: "changed", row: shown(held) };
+      const checked = checkRow(of, { ...(held.value as object), ...patch });
+      if ("kind" in checked) return checked;
+      const linked = yield* link(q, held);
+      if (typeof linked === "object") return linked;
+      yield* updatePluginRowSteps(q, held.id, checked.value, Date.now());
+      if (linked !== undefined) yield* linkPluginRowSteps(q, held.id, linked);
+      return { kind: "saved", row: yield* reread(q, of, key) };
+    });
+  }
 
   const part = {
     async get(from: Collection, key: string): Promise<Row | null> {
@@ -148,26 +176,16 @@ export function dataPart(
       });
     },
 
-    async change(
+    change: (
       from: Collection,
       key: string,
       revision: number,
       patch: object,
       itemId?: string,
-    ): Promise<Saved> {
-      const of = declared(from);
-      return write(of, function* (q): Steps<Saved> {
-        const held = current(of, yield* pluginRowSteps(q, owner, at(of, key)));
-        if (!held) return { kind: "missing", reason: "There is no such row any more." };
-        if (held.revision !== revision) return { kind: "changed", row: shown(held) };
-        const checked = checkRow(of, { ...(held.value as object), ...patch });
-        if ("kind" in checked) return checked;
-        if (!(yield* mayLink(q, itemId))) return NOT_LINKED;
-        yield* updatePluginRowSteps(q, held.id, checked.value, Date.now());
-        if (itemId !== undefined) yield* linkPluginRowSteps(q, held.id, itemId);
-        return { kind: "saved", row: yield* reread(q, of, key) };
-      });
-    },
+    ): Promise<Saved> =>
+      changeAnd(from, key, revision, patch, function* (q) {
+        return (yield* mayLink(q, itemId)) ? itemId : NOT_LINKED;
+      }),
 
     async remove(from: Collection, key: string, revision: number): Promise<Removed> {
       const of = declared(from);
@@ -180,5 +198,5 @@ export function dataPart(
     },
   };
   // Why: Rows are checked against their schema and not against a type, so the types end here.
-  return part as DataPart;
+  return { part: part as DataPart, changeAnd };
 }

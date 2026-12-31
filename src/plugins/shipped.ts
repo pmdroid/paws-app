@@ -23,6 +23,7 @@ export const SHIPPED_PLUGIN_IDS: Readonly<Record<PluginDefinition["kind"], reado
     "page-speed",
     "screenshots",
     "security-scan",
+    "triage",
   ],
 };
 
@@ -152,6 +153,13 @@ export const MOVED_PLUGINS: readonly MovedPlugin[] = [
     id: "findings",
     label: "Findings",
     package: "@pmdroid/paws-plugin-findings",
+    release: null,
+  },
+  {
+    kind: "extension",
+    id: "triage",
+    label: "Triage",
+    package: "@pmdroid/paws-plugin-triage",
     release: null,
   },
   {
