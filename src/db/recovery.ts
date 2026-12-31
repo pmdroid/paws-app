@@ -17,6 +17,7 @@ import {
   isNotNull,
   isNull,
   like,
+  ne,
   or,
   sql,
   type SQL,
@@ -78,6 +79,14 @@ const STARTUP_STATES = [
   "recovering",
   "merge_queue",
 ] as const satisfies readonly WorkItemState[];
+
+const WORKING_STATES: ReadonlySet<WorkItemState> = new Set([
+  "queued",
+  "running",
+  "verifying",
+  "recovering",
+  "merge_queue",
+]);
 
 const ITEM_JOBS = [JOB_KIND.start, JOB_KIND.resume, JOB_KIND.reverify, JOB_KIND.merge];
 
@@ -368,6 +377,20 @@ function* jobDrivesSteps(q: Q, item: WorkItemRecord) {
     inArray(job.queue, ITEM_JOBS),
     payloadIs(q, "itemId", item.id),
   );
+}
+
+/* Invariant: Whether work goes on with this job alone, so nothing would continue it once the job is over. */
+export function* onlyJobOfWorkSteps(q: Q, itemId: string, jobId: number): Steps<boolean> {
+  const { job } = q.t;
+  const item = yield* getWorkItemSteps(q, itemId);
+  if (!item || item.cancelRequested || !WORKING_STATES.has(item.state)) return false;
+  return !(yield* jobExistsSteps(
+    q,
+    inArray(job.status, ["pending", "running"]),
+    inArray(job.queue, ITEM_JOBS),
+    payloadIs(q, "itemId", itemId),
+    ne(job.id, jobId),
+  ));
 }
 
 export function* prepareShutdownSteps(q: Q, now: number, instanceId: string | undefined) {

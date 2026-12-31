@@ -30,6 +30,7 @@ import {
   boundPlacementAccounts,
   boundResultSubmissions,
 } from "./bound-runner-account";
+import { fixtureRepositoryConfig } from "./fixture-agents";
 import { forGitHub } from "./github-repository";
 import { writeFixturePolicy } from "./helpers";
 import { tempStore } from "./pglite";
@@ -135,7 +136,8 @@ export async function turnPlanes(names = ["first"]) {
   const issues: TestIssue[] = [
     { id: "issue", identifier: "ENG-1", title: "Write output", description: null },
   ];
-  async function plane(turnOver?: () => Promise<void>) {
+  /* Invariant: `readsConfig` runs each time before the plane reads paws.yaml: for a start, and again for its run. */
+  async function plane(turnOver?: () => Promise<void>, readsConfig?: () => Promise<void>) {
     const instanceId = await runnerFixtureInstance(db);
     const jobs = new JobLoop(db, systemClock);
     const backend = createRemoteAgentRunner({
@@ -154,6 +156,10 @@ export async function turnPlanes(names = ["first"]) {
       ...{ pawsRoot: join(root, crypto.randomUUID()), home: root, issues, instanceId },
       repositories: [REPOSITORY],
       scheduling: async () => ({}),
+      readRepositoryConfig: async (mirror, commit) => {
+        await readsConfig?.();
+        return await fixtureRepositoryConfig(mirror, commit);
+      },
       githubMirrors: false,
       githubForRepository: forGitHub(() => binding),
       codeHostForRepository: () =>

@@ -83,3 +83,49 @@ test(
   },
   TIMEOUT,
 );
+
+test(
+  "a control plane that lost its lease doesn't start the work that another one starts now",
+  async () => {
+    const f = await turnPlanes();
+    onTestFinished(() => f.close());
+    await f.start();
+    const [claimed, over] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    const slow = await f.plane(undefined, async () => {
+      const lost = { lockedBy: "slow", lockedUntil: 1 };
+      await seed(f.db, (q) =>
+        q.orm.update(q.t.job).set(lost).where(eq(q.t.job.queue, JOB_KIND.start)),
+      );
+      void next.look();
+      await claimed.promise;
+    });
+    const next = await f.plane(undefined, async () => {
+      claimed.resolve();
+      await over.promise;
+    });
+    await slow.look();
+    over.resolve();
+    await f.turn(next);
+    expect(await f.turns()).toMatchObject([{ number: 1, state: "away" }]);
+  },
+  TIMEOUT,
+);
+
+test(
+  "work that a control plane was starting when it shut down goes on at another one",
+  async () => {
+    const f = await turnPlanes();
+    onTestFinished(() => f.close());
+    await f.start();
+    let stopping: Promise<void> | undefined;
+    const old = await f.plane(undefined, async () => {
+      if ((await f.item()).state === "running") stopping ??= old.orchestrator.shutdown();
+    });
+    await old.look();
+    await stopping;
+    expect(stopping).toBeDefined();
+    await f.turn(await f.plane());
+    expect(await f.turns()).toMatchObject([{ number: 1, state: "away" }]);
+  },
+  TIMEOUT,
+);

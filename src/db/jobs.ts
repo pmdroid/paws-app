@@ -177,9 +177,8 @@ export function claimWhere(
   const raw = drizzleSql.raw;
   const itemId = `COALESCE(${jsonTextSql("candidate.payload", "itemId")}, '')`;
   const heldItemId = `COALESCE(${jsonTextSql("held.payload", "itemId")},'')`;
-  const needsReservation = `((candidate.queue = ${sqlLiteral(JOB_KIND.start)}
-  AND ((candidate.status <> 'running' AND COALESCE(${jsonTextSql("candidate.payload", "capacityWait")}, ${jsonTextSql("candidate.payload", "follows")}) IS NULL) OR EXISTS
-    (SELECT 1 FROM work_item mine WHERE mine.id=${itemId} AND mine.state='queued'))) OR
+  const needsReservation = `((candidate.queue = ${sqlLiteral(JOB_KIND.start)} AND NOT EXISTS
+    (SELECT 1 FROM work_item mine WHERE mine.id=${itemId} AND mine.state<>'queued')) OR
   (candidate.queue = ${sqlLiteral(JOB_KIND.resume)} AND EXISTS
     (SELECT 1 FROM work_item mine WHERE mine.id=${itemId} AND mine.state='queued')))`;
   const reservation = `EXISTS (SELECT 1 FROM scheduler_admission a JOIN work_item mine ON mine.id=a.item_id
