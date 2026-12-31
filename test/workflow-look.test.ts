@@ -70,7 +70,7 @@ const STEPS: [string, Step][] = [
       agent: {
         where,
         answer: Why,
-        question: ({ takes }) => ({ task: "Find out why.", data: takes.report.text }),
+        question: ({ takes }) => ({ task: "Find out why.", data: takes.report.text.slice(0, 100) }),
         settle: ({ why }) => ({ gives: { text: why } }),
       },
     }),
@@ -92,10 +92,11 @@ const flow = (look: object = { when: "triage.unsure" }) =>
     },
   });
 
+const REPORT = "It is slow. Mail me: ada@example.com";
 type Helper = "sure" | "unsure" | "broken";
 async function world(
   machines: WorkflowMachines | "no team",
-  { helper = "unsure" as Helper, definition = flow() } = {},
+  { helper = "unsure" as Helper, definition = flow(), text = REPORT } = {},
 ) {
   const at = await lookWorld();
   closers.push(
@@ -158,7 +159,7 @@ async function world(
       context(),
       { workspaceId: of, workflow: "reports", team, definition, commit: COMMIT },
       "test/came",
-      { key: "one", gives: { text: "It is slow. Mail me: ada@example.com" } },
+      { key: "one", gives: { text } },
     ),
   );
   const run = async () => (await db.run((q) => workflowRunSteps<Definition>(q, id))) as Run;
@@ -212,6 +213,14 @@ test("a step looks into something on its own machine, and the run goes on with t
   expect((await at.run()).state).toBe("done");
   const [execution] = await at.executions();
   expect(execution!.result).toMatchObject({ value: { commands: ["bun test"], commit: COMMIT } });
+});
+
+test("a plugin's question that is cut inside an emoji still reaches the machine", async () => {
+  const text = `${"a".repeat(99)}\u{1F408} and more`;
+  const at = await world("automatic", { text });
+  await at.work();
+  const { command } = await at.commandOf(await at.sentLook());
+  expect(command.prompt).toContain(`${"a".repeat(99)}\uFFFD\n`);
 });
 
 describe("the team's setting", () => {
