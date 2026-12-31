@@ -10,8 +10,10 @@ import {
   itemTurnSteps,
   listJobs,
   parkTurnSteps,
+  restart,
 } from "../src/db";
 import { followedTurn } from "../src/loop/followed-turn";
+import { dispatch } from "../src/scheduler";
 import { seed } from "./pglite-fixtures";
 import { runnerWorkFixture } from "./runner-work-fixture";
 import { follower, turnPlanes } from "./turn-planes";
@@ -213,6 +215,26 @@ test(
   TIMEOUT,
 );
 
+test(
+  "a message that starts the work over waits for the old turn, and its answer is not taken for the new one",
+  () =>
+    planes(async (f) => {
+      const turn = await f.turn(f.first);
+      const second = await f.plane();
+      const message = { reason: "follow_up", body: "Write parquet", now: Date.now() } as const;
+      await restart(f.db, await f.item(), message);
+      await dispatch(f.db, { now: Date.now() });
+      await second.look();
+      expect(f.sent).toHaveLength(1);
+      await f.answer(turn, { candidateSha: f.candidate });
+      await dispatch(f.db, { now: Date.now() });
+      const next = await f.turn(second);
+      expect(next.command.prompt).toContain("Write parquet");
+      expect(await f.turns()).toMatchObject([{ state: "away" }, { state: "cancelled" }]);
+    }),
+  TIMEOUT,
+);
+
 test("what a turn says or answers while its job just goes to sleep is not missed", async () => {
   const f = await runnerWorkFixture();
   try {
@@ -256,3 +278,32 @@ test("what a turn says or answers while its job just goes to sleep is not missed
     await f.close();
   }
 });
+
+for (const [ended, result] of [
+  ["with a commit", { candidate: true }],
+  ["as stopped", { cancelled: true, stopReason: "cancelled" }],
+] as const)
+  test(
+    `a person who answers before the turn that asked has ended gets a new turn, also when that one ends ${ended}`,
+    () =>
+      planes(async (f) => {
+        const turn = await f.turn(f.first);
+        await f.say(turn, 1, { type: "question", text: "Which format?", options: [] });
+        await f.until(async () => {
+          await f.first.look();
+          return (await f.item()).state === "awaiting_input";
+        }, "the question");
+        const second = await f.plane();
+        expect(await second.orchestrator.answerQuestion("parquet")).toBe("answered");
+        await second.look();
+        expect(f.sent).toHaveLength(1);
+        await f.answer(turn, "candidate" in result ? { candidateSha: f.candidate } : result);
+        const next = await f.turn(second);
+        expect(next.command.prompt).toContain("parquet");
+        expect(await f.turns()).toMatchObject([
+          { number: 2, state: "away" },
+          { number: 1, state: "cancelled" },
+        ]);
+      }),
+    TIMEOUT,
+  );
