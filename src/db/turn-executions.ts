@@ -1,4 +1,4 @@
-import { and, desc, eq, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, isNull, sql, type SQL } from "drizzle-orm";
 import { OUTBOX_ACTIVITY, ulid } from "../core";
 import {
   RUNNER_CHECKPOINT_LIMIT_MS,
@@ -79,17 +79,20 @@ export const itemTurnOpen = (itemId: SQL) => sql`EXISTS (SELECT 1 FROM work_exec
   JOIN execution turn ON turn.id = own.execution_id
   WHERE own.item_id = ${itemId} AND own.purpose = 'implement' AND turn.ended_at IS NULL)`;
 
-/* Invariant: The open turn that this run has on a machine. Its row is locked before the machine's. */
+/* Invariant: The open turn that this run has on a machine. Locks the item, then the turn, and the caller the machine. */
 export function* lockOpenTurnSteps(q: Q, runId: string): Steps<Execution | null> {
-  const { runnerWork: r, workExecution: w } = q.t;
+  const { execution: e, runnerWork: r, workExecution: w } = q.t;
   const row = yield* q.one(
     q.orm
-      .select({ id: w.executionId })
+      .select({ id: e.id, itemId: w.itemId })
       .from(r)
       .innerJoin(w, eq(w.executionId, r.executionId))
-      .where(and(eq(r.runId, runId), eq(w.purpose, "implement"))),
+      .innerJoin(e, eq(e.id, w.executionId))
+      .where(and(eq(r.runId, runId), eq(w.purpose, "implement"), isNull(e.endedAt))),
   );
-  const turn = row ? yield* lockExecutionSteps(q, row.id) : null;
+  if (!row) return null;
+  yield* getWorkItemSteps(q, row.itemId, true);
+  const turn = yield* lockExecutionSteps(q, row.id);
   return turn && isOpenExecution(turn.state) ? turn : null;
 }
 
