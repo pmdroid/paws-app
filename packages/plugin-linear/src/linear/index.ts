@@ -112,9 +112,6 @@ export type {
 } from "./project-scope";
 export type { LinearSessionTarget, StartedLinearSession } from "./start-session";
 
-export { webhookIssue, parseLinearSessionContext, renderLinearSessionContext } from "./context";
-export type { LinearSessionContext } from "./context";
-
 export type {
   LinearSessionSnapshot,
   LinearActivitySnapshot,
@@ -133,13 +130,6 @@ export type {
   LinearIssueClosedState,
   LinearIssueProjectChange,
 } from "./administration";
-export { createLinearIssueLifecycle } from "./issue-lifecycle";
-export type {
-  LinearIssueLifecycle,
-  LinearIssueOwnership,
-  StartLinearCodeIssue,
-  StartLinearCodeIssueOptions,
-} from "./issue-lifecycle";
 export { createLinearAccessReads, LinearForeignInstallationError } from "./access";
 export type { LinearAccessReads, LinearSessionInstallation } from "./access";
 
@@ -160,7 +150,6 @@ export {
 } from "./source";
 export { promptMetadata } from "./events";
 export type { EnvSource } from "./oauth";
-export type { IssueStartReads } from "./issue-start";
 export { createLinearIssueDelegation } from "./issue-delegation";
 export { LinearReconnectError } from "./oauth";
 export type { Installation } from "./source";
