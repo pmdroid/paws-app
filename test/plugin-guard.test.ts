@@ -63,7 +63,9 @@ test("each function of a plugin says when it runs, also in objects inside and in
   const plugin = Object.freeze({
     definition: { name: "a" },
     webhook: note(),
-    on: Object.freeze({ "review.completed": async () => (note()(), Bun.sleep(1)) }),
+    on: Object.freeze({
+      "review.completed": async () => (note()(), Bun.file(import.meta.path).exists()),
+    }),
     tools: [{ name: "find", run: note() }],
     open: () => ({ session: { send: note() } }),
     fail: async () => {

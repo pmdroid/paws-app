@@ -34,10 +34,16 @@ export const SETTINGS_ROUTES: RouteEntry[] = [
     sample: "/api/settings/plugins/values",
     member: 403,
   }),
-  api("GET POST PUT DELETE", "/api/settings/plugin-packages", "canonical", "src/plugin-packages", {
-    sample: "/api/settings/plugin-packages",
-    member: 403,
-  }),
+  api(
+    "GET POST PUT PATCH DELETE",
+    "/api/settings/plugin-packages",
+    "canonical",
+    "src/plugin-packages",
+    {
+      sample: "/api/settings/plugin-packages",
+      member: 403,
+    },
+  ),
   api("GET POST", "/api/settings/restart", "canonical", "src/restart", {
     sample: "/api/settings/restart",
     member: 403,

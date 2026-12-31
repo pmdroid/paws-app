@@ -147,8 +147,12 @@ export function createPluginGuard(options: {
           Atomics.store(cells, CELL.inside, before);
           Atomics.add(cells, CELL.turn, 1);
         },
-        began: () => void Atomics.add(cells, cell, 1),
-        ended: () => void Atomics.sub(cells, cell, 1),
+        began() {
+          Atomics.add(cells, cell, 1);
+        },
+        ended() {
+          Atomics.sub(cells, cell, 1);
+        },
       });
     },
   };

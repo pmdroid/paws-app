@@ -35,11 +35,12 @@ async function site(atStart = "") {
   damage();
   const code = new TextEncoder().encode(`
     import { appendFileSync, existsSync } from "node:fs";
+    import { stat } from "node:fs/promises";
     const loop = () => { while (existsSync(${JSON.stringify(broken)})); };
     ${atStart}
     const work = {
       sync: loop,
-      late: async () => { await Bun.sleep(20); loop(); },
+      late: async () => { await stat(${JSON.stringify(broken)}); loop(); },
       hang: () => new Promise(() => {}),
       atStop: (paws) => new Promise(() => paws.signal.addEventListener("abort", loop)),
     };
@@ -129,9 +130,10 @@ test("a plugin that loops is turned off, Paws goes on, and an admin turns it on 
   const { db, start, send, repair, begun, said } = await site();
   const paws = await start();
   expect((await paws.listed()).state).toBe("running");
-  // Why: A computer that sleeps or a paused program stands still too, and that is no plugin's fault.
+  // Why: A computer that sleeps or a paused program stands still too, and that is no plugin's fault. The pause is longer than all limits of the guard, and nothing but the clock tells that.
+  const paused = Date.now();
   paws.proc.kill("SIGSTOP");
-  await Bun.sleep(10_000);
+  await waitFor(() => Date.now() - paused > 10_000, { timeoutMs: 15_000 });
   paws.proc.kill("SIGCONT");
   await paws.listed();
   expect(paws.starts()).toBe(1);

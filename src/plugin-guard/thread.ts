@@ -44,11 +44,12 @@ export async function guardThread(): Promise<void> {
   const plugins = new Map<number, GuardPlugin>();
   const calls = new Map<number, { of: number; name: string }>();
   const text = new TextEncoder();
+  /* Invariant: Says 0 for a closed output instead of throwing, so it can't keep Paws stuck. */
   const say = (line: string) => {
     try {
-      writeSync(2, `${line}\n`);
+      return writeSync(2, `${line}\n`);
     } catch {
-      // Why: A closed output must not keep Paws stuck.
+      return 0;
     }
   };
 
