@@ -25,7 +25,8 @@ export function sniffMedia(head: Uint8Array): EvidenceMediaType | null {
   return null;
 }
 
-export function mediaKind(type: EvidenceMediaType): "video" | "image" {
+export function mediaKind(type: EvidenceMediaType): "video" | "image" | "report" {
+  if (type === "application/json") return "report";
   return type.startsWith("video/") ? "video" : "image";
 }
 

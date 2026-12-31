@@ -68,7 +68,7 @@ import {
   stageToolCommandsEnabled,
   stageToolResult,
 } from "./stage-tool";
-import { pathsIn, stageBrowserEnabled, stageBrowserPages } from "./stage-browser";
+import { pathsIn, stageBrowserPages } from "./stage-browser";
 import { drainPendingSessionMessages } from "../session-controls";
 import { queueWaitingFor } from "./queue-waiting-for";
 import { routeChoiceSteps } from "./route-selection";
@@ -5466,7 +5466,7 @@ export class Orchestrator {
     };
     const reportDir = `${this.options.pawsRoot}/runs/${itemPathId(item)}`;
     const browserConfig =
-      stageBrowserEnabled() && deps.agentRunner && mirror
+      deps.agentRunner && mirror
         ? await this.options.readRepositoryConfig(mirror.path, base)
         : undefined;
     const preview =
@@ -5521,9 +5521,8 @@ export class Orchestrator {
           : {}),
         ...(!preview
           ? {
-              pageBlocked: stageBrowserEnabled()
-                ? "which needs browser_check.command and browser_check.port in .agents/paws.yaml on the trusted base."
-                : "which needs a published runner with isolated browser checks.",
+              pageBlocked:
+                "which needs browser_check.command and browser_check.port in .agents/paws.yaml on the trusted base.",
             }
           : {}),
         ...(preview && deps.agentRunner
@@ -5544,6 +5543,7 @@ export class Orchestrator {
                       runId,
                       prompt: "",
                       checksCommand: command,
+                      runtimes: () => this.runtimeList(item, mirror!.path, "mirror"),
                       checkToolHead: head,
                       ...(pinnedRunner ? { checkRunnerId: pinnedRunner } : {}),
                       mainSha: base,

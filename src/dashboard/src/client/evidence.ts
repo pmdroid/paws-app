@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, Check, Download, Image, Play } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, Download, FileText, Image, Play } from "lucide-react";
 import { actionStyle, heading, icon } from "./work-pages";
 import type {
   EvidenceKind,
@@ -28,13 +28,23 @@ export interface MediaInfo {
   height?: number;
 }
 
-export type EvidenceFilter = "all" | "video" | "image";
+export type EvidenceFilter = "all" | EvidenceKind;
 
 export const EVIDENCE_FILTERS: readonly { id: EvidenceFilter; label: string }[] = [
   { id: "all", label: "All" },
   { id: "video", label: "Videos" },
   { id: "image", label: "Images" },
+  { id: "report", label: "Reports" },
 ];
+
+export const evidenceFilterOf = (id: string | null | undefined): EvidenceFilter | null =>
+  EVIDENCE_FILTERS.find((filter) => filter.id === id)?.id ?? null;
+
+const KINDS: Record<EvidenceKind, { label: string; image: typeof Image }> = {
+  video: { label: "Video", image: Play },
+  image: { label: "Image", image: Image },
+  report: { label: "Report", image: FileText },
+};
 
 export function runEvidence(data: RunEvidenceSource, runId: string): StatusEvidence[] {
   const attempts = data.runs.find((run) => run.id === runId)?.attempts ?? [runId];
@@ -105,7 +115,7 @@ export function measureLabel(kind: EvidenceKind, info: MediaInfo | undefined): s
 }
 
 export function kindLabel(kind: EvidenceKind): string {
-  return kind === "video" ? "Video" : "Image";
+  return KINDS[kind].label;
 }
 
 /* Invariant: "Video 0:42", or just "Video" until the browser has read the file. */
@@ -119,6 +129,7 @@ export function thumbnailMedia(evidence: StatusEvidence, engineUrl: string | nul
   const fit = "block h-full w-full object-cover";
   if (evidence.kind === "image")
     return `<img src="${src}" alt="${esc(evidence.displayName)}" loading="lazy" decoding="async" class="${fit}" data-evidence-media="${esc(evidence.id)}" />`;
+  if (evidence.kind === "report") return `${icon(FileText)}Report`;
   return `<video src="${src}#t=0.1" preload="metadata" muted playsinline tabindex="-1" aria-hidden="true" class="${fit}" data-evidence-media="${esc(evidence.id)}"></video>`;
 }
 
@@ -254,7 +265,7 @@ export function renderEvidenceGallery(list: EvidenceListResponse): string {
   const table = entries.length
     ? `<div class="evidence-table" role="table" aria-label="Evidence">${gridRow({ className: "evidence-row", columnHead: true, role: "row" }, columns)}${entries.map((entry) => evidenceRow(entry, list.generatedAt)).join("")}</div>`
     : "";
-  return `<div data-design-primitive><div class="proof-list">${heading("Evidence", "Screenshots and videos published by Closeout.", "")}</div></div><div class="evidence-list"><div data-design-primitive><div class="ov-top"><div class="line ov-tabs"><div class="ds-markup-slot">${tabs}</div></div><div class="ds-markup-slot">${search}</div></div></div>${table}<p class="evidence-note" data-evidence-empty${entries.length ? " hidden" : ""}>${entries.length ? "No evidence matches this filter." : "No evidence yet. Screenshots and videos appear here when Closeout publishes them."}</p></div>`;
+  return `<div data-design-primitive><div class="proof-list">${heading("Evidence", "Screenshots, videos and reports published by Closeout.", "")}</div></div><div class="evidence-list"><div data-design-primitive><div class="ov-top"><div class="line ov-tabs"><div class="ds-markup-slot">${tabs}</div></div><div class="ds-markup-slot">${search}</div></div></div>${table}<p class="evidence-note" data-evidence-empty${entries.length ? " hidden" : ""}>${entries.length ? "No evidence matches this filter." : "No evidence yet. Screenshots, videos and reports appear here when Closeout publishes them."}</p></div>`;
 }
 
 export function renderEvidencePage(
@@ -266,19 +277,17 @@ export function renderEvidencePage(
   const evidence = page.evidence;
   const files = page.related.toReversed();
   if (!files.some((entry) => entry.id === evidence.id)) files.unshift(evidence);
-  const tabs = (["all", "image", "video"] as const)
-    .map((filter) => {
-      const count = filterEvidence(files, filter).length;
-      return `<button type="button" data-proof-filter="${filter}" aria-pressed="${filter === "all"}"${count ? "" : " disabled"}>${filter === "all" ? "All" : filter === "image" ? "Images" : "Videos"}<span>${count}</span></button>`;
-    })
-    .join("");
+  const tabs = EVIDENCE_FILTERS.map(({ id, label }) => {
+    const count = filterEvidence(files, id).length;
+    return `<button type="button" data-proof-filter="${id}" aria-pressed="${id === "all"}"${count ? "" : " disabled"}>${label}<span>${count}</span></button>`;
+  }).join("");
   const issue = esc(routeHref({ view: "issues", id: evidence.itemId }));
   const title = (file: StatusEvidence) => esc(file.displayName.replace(/\.\w+$/, ""));
   const related = files
     .map((file) => {
       const current = file.id === evidence.id;
       const tag = current ? "div" : "a";
-      return `<${tag} class="line proof-thumb" data-proof-file="${esc(file.id)}" data-kind="${file.kind}" ${current ? 'aria-current="page"' : `data-issue-link href="${esc(evidencePageHref(file.id))}"`}>${icon(file.kind === "image" ? Image : Play)}<span>${title(file)}<small>${esc(file.displayName)}</small></span><span class="ml-auto good" hidden data-mark>${icon(Check)}</span></${tag}>`;
+      return `<${tag} class="line proof-thumb" data-proof-file="${esc(file.id)}" data-kind="${file.kind}" ${current ? 'aria-current="page"' : `data-issue-link href="${esc(evidencePageHref(file.id))}"`}>${icon(KINDS[file.kind].image)}<span>${title(file)}<small>${esc(file.displayName)}</small></span><span class="ml-auto good" hidden data-mark>${icon(Check)}</span></${tag}>`;
     })
     .join("");
   const facts = [

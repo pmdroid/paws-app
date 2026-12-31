@@ -12,6 +12,7 @@ import {
   getWorkItemSteps,
   listJobs,
   listVisualReviewMarks,
+  listEvidence,
   saveEvidence,
   type Db,
 } from "../db";
@@ -533,4 +534,16 @@ test("the start leaves a request in today's form alone, and paused work paused",
   expect((await getQuestion(paused.db, paused.question.id))?.status).toBe("cancelled");
   expect((await getWorkItem(paused.db, paused.itemId))?.state).toBe("paused");
   expect((await listJobs(paused.db)).filter((job) => job.queue === JOB_KIND.reverify)).toEqual([]);
+});
+
+test("a JSON report never counts as the picture a person has to look at", async () => {
+  const { db, itemId } = await reviewing();
+  const row = (await listEvidence(db, itemId))[0]!;
+  const requirement = { ...REQUIREMENT, id: "report-only" };
+  const due = () => db.run((q) => dueVisualReviewSteps(q, itemId, [requirement], []));
+  const file = { ...row, checkId: requirement.id, sha256: "c".repeat(64) };
+  await saveEvidence(db, { ...file, id: "report", mediaType: "application/json" });
+  expect(await due()).toBeNull();
+  await saveEvidence(db, { ...file, id: "picture", displayName: "Settings.png" });
+  expect((await due())?.evidenceIds).toEqual(["picture"]);
 });

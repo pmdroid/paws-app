@@ -38,6 +38,7 @@ function fixture(read: (side: Side, path: string) => [number, JsonValue]) {
             status,
             result,
             screenshot: new Blob(["fixture-image"], { type: "image/png" }),
+            browser: "Google Chrome 156.0.8078.4",
           };
         });
       },
@@ -75,6 +76,7 @@ test("all sizes and themes, new serious findings, existing and nonblocking findi
   const report = await f.files.at(-1)!.source.text();
   expect(report).toContain("#minor");
   expect(report).toContain("existing");
+  expect(JSON.parse(report)).toMatchObject({ browser: "Google Chrome 156.0.8078.4" });
 });
 
 test("a minor problem does not send work back", async () => {

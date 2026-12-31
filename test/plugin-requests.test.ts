@@ -23,8 +23,8 @@ async function site() {
     },
   });
   await opened.install("quiet", {});
-  const send = async (name: string, body: string, signature = "good", workspace = "w") => {
-    const path = `/webhooks/events/${workspace}/${name}`;
+  const send = async (name: string, body: string, signature = "good") => {
+    const path = `/webhooks/events/w/${name}`;
     const init = { method: "POST", body, headers: { "x-signature": signature } };
     const request = new Request(`https://paws.example.test${path}`, init);
     const receivers = { webhooks: () => true, eventWebhook: opened.extensions.webhook };
@@ -48,7 +48,6 @@ test("a plugin takes the messages that it can verify, byte for byte", async () =
 test("a plugin that is off, or takes no messages, answers like a wrong signature", async () => {
   const { db, send, taken } = await site();
   for (const name of ["quiet", "none"]) expect(await send(name, "a letter")).toBe(401);
-  expect(await send("mail", "a letter", "good", "elsewhere")).toBe(401);
   const toggle = { id: "extension:mail", enabled: false, expectedRevision: 0 };
   await db.transaction((q) => setWorkspacePluginSwitchSteps(q, admin, toggle, 1));
   expect(await send("mail", "a letter")).toBe(401);

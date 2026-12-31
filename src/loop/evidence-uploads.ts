@@ -29,6 +29,7 @@ const START = "<!-- paws:evidence -->";
 const END = "<!-- /paws:evidence -->";
 
 const EXTENSIONS: Record<StoredEvidence["mediaType"], string> = {
+  "application/json": "json",
   "image/png": "png",
   "image/jpeg": "jpg",
   "image/webp": "webp",

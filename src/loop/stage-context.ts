@@ -265,6 +265,7 @@ export function installStage<N extends StageNeed>(
           attempt: input.round,
           headCommit: input.head,
           displayName,
+          ...(source.type.startsWith("application/json") ? { json: true } : {}),
           source,
         });
         saved.add(id + ":" + sha256);

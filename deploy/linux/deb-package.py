@@ -141,6 +141,10 @@ def stage_runner(package, artifact, manifest, launcher):
     (helpers / "dockerd-rootless.sh").chmod(0o755)
 
 
+# Why: What a browser needs to start a page check, whether the VM brings it or the runner downloads it.
+BROWSER_PACKAGES = "libnspr4, libnss3, libatk1.0-0t64 | libatk1.0-0, libatk-bridge2.0-0t64 | libatk-bridge2.0-0, libx11-6, libxext6, libxcb1, libxcomposite1, libxdamage1, libxfixes3, libxrandr2, libgbm1, libxkbcommon0, libasound2t64 | libasound2, libcups2t64 | libcups2, libpango-1.0-0, libcairo2, libatspi2.0-0t64 | libatspi2.0-0, fonts-liberation, fontconfig"
+
+
 def build(arguments):
     launcher = verified_launcher()
     output = pathlib.Path(arguments.output).resolve()
@@ -153,7 +157,7 @@ def build(arguments):
         stage_runner(package, artifact, manifest, launcher)
         stage_keyring(package)
         size = sum(path.stat().st_size for path in package.rglob("*") if path.is_file())
-        write(package / "DEBIAN/control", f"Package: paws-runner\nVersion: {manifest['version']}\nArchitecture: {architecture}\nMaintainer: pmdroid <pmdroid@users.noreply.github.com>\nSection: devel\nPriority: optional\nDepends: git, openssl (>= 3), python3, util-linux, coreutils (>= 8.28), systemd, bubblewrap, tar\nInstalled-Size: {(size + 1023) // 1024}\nHomepage: https://github.com/pmdroid/paws-app\nDescription: Paws remote Linux runner\n Runs paired coding agents and isolated verification for Paws.\n")
+        write(package / "DEBIAN/control", f"Package: paws-runner\nVersion: {manifest['version']}\nArchitecture: {architecture}\nMaintainer: pmdroid <pmdroid@users.noreply.github.com>\nSection: devel\nPriority: optional\nDepends: git, openssl (>= 3), python3, util-linux, coreutils (>= 8.28), systemd, bubblewrap, tar, {BROWSER_PACKAGES}\nInstalled-Size: {(size + 1023) // 1024}\nHomepage: https://github.com/pmdroid/paws-app\nDescription: Paws remote Linux runner\n Runs paired coding agents and isolated verification for Paws.\n")
         write(package / "DEBIAN/postinst", postinst(), 0o755)
         write(package / "DEBIAN/prerm", prerm(), 0o755)
         write(package / "DEBIAN/postrm", postrm(), 0o755)

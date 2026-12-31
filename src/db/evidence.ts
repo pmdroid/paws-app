@@ -9,7 +9,8 @@ export type EvidenceMediaType =
   | "video/mp4"
   | "image/png"
   | "image/jpeg"
-  | "image/webp";
+  | "image/webp"
+  | "application/json";
 
 export type StoredEvidence = {
   id: string;

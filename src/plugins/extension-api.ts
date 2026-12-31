@@ -64,6 +64,8 @@ export type Observation = Readonly<{
   status: number;
   result: JsonValue;
   screenshot: Blob;
+  /* Why: Name and version, so a report says what measured the page. */
+  browser: string;
 }>;
 
 export type PictureComparison = Readonly<{
