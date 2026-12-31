@@ -22,6 +22,7 @@ const TRANSIENT_ERROR_NAMES = new Set([
   "RemoteStartUnverified",
   "HostDiskFullError",
   "CheckpointLookupFailed",
+  "CloseoutWaiting",
 ]);
 
 const TRANSIENT_CODES = new Set([
@@ -197,6 +198,14 @@ export class RunnerCapacityWait extends Error {
           : `Waiting for a runner that can take this run (${rejections.join("; ")})`,
     );
     this.runnerIds = runnerIds;
+  }
+}
+
+/* Invariant: Nothing failed. Closeout asked for these executions and goes on when they ended, on any control plane. */
+export class CloseoutWaiting extends Error {
+  override readonly name = "CloseoutWaiting";
+  constructor(readonly executions: readonly string[]) {
+    super("Closeout waits for its checks.");
   }
 }
 

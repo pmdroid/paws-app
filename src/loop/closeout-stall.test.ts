@@ -48,10 +48,9 @@ test("runner events and a live lease protect quiet Closeout checks", async () =>
       }),
     );
     const cancel = mock(async (_id: string) => {});
-    const recover = (withChecks = true) =>
+    const recover = () =>
       checkCloseout(db, {
         now: clock.now(),
-        checksActivity: () => (withChecks ? { since: startedAt, running: false } : undefined),
         cancel,
         journal: () => {},
       });
@@ -77,7 +76,6 @@ test("runner events and a live lease protect quiet Closeout checks", async () =>
     );
     clock.advance(30 * 60_000);
     await recover();
-    await recover(false);
     expect(cancel).not.toHaveBeenCalled();
     await seed(db, (q) => q.orm.update(q.t.runnerWork).set({ endedAt: clock.now() }));
     await ensureCloseoutProgress(

@@ -1814,6 +1814,13 @@
       "when": 1798703834996,
       "tag": "0258_execution_machines",
       "breakpoints": true
+    },
+    {
+      "idx": 259,
+      "version": "7",
+      "when": 1798704817824,
+      "tag": "0259_closeout_receipts",
+      "breakpoints": true
     }
   ]
 }

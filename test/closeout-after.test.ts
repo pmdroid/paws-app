@@ -16,6 +16,7 @@ import type {
   Finding,
   VerifyStages,
 } from "../src/closeout-spec";
+import { memoryReceipts } from "./verify-receipts";
 
 const exec = promisify(execFile);
 const TASK = "PAS-4707";
@@ -99,6 +100,7 @@ async function scenario(items: string[], options: Scenario = {}) {
     },
   };
   const verifyStages: VerifyStages = {
+    receipts: memoryReceipts(),
     async resolve(_stage, _config, checkId) {
       return {
         displayName: "Flow",

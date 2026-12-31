@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { check, index, pgTable, text } from "drizzle-orm/pg-core";
+import { boolean, check, index, pgTable, text } from "drizzle-orm/pg-core";
 import { execution } from "./executions";
 import { workItem } from "./items";
 
@@ -17,6 +17,8 @@ export const workExecution = pgTable(
     base: text().notNull(),
     head: text(),
     policyDigest: text("policy_digest"),
+    /* Invariant: Whoever asked is done with this outcome and it was no use, so the next ask runs again. */
+    dropped: boolean().notNull().default(false),
   },
   (table) => [
     index("work_execution_item").on(table.itemId),

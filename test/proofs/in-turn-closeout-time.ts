@@ -2,6 +2,7 @@ import { runAgent } from "../../src/acp";
 import { accrueAwake, configureWorkItem } from "../../src/db";
 import { cloneRunnerPg } from "../e2e-harness";
 import type { Proof } from "./harness";
+import { checksOf } from "../closeout-runner";
 
 const minute = 60_000;
 const wallTime = Date.now();
@@ -25,7 +26,7 @@ export default {
       cloneRunnerPg(
         { owner: "acme", repo: "widgets" },
         async (options) => {
-          if (options.prepareOnly || !options.closeoutProgress || options.checksCommand)
+          if (options.prepareOnly || !options.closeoutProgress || checksOf(options))
             return runAgent(options);
           await configureWorkItem(db, itemId, { limits: { implementation: 180 * minute } });
           mono += 10 * minute;

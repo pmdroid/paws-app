@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { ZodError } from "zod";
 import {
+  CloseoutWaiting,
   isTransient,
   isTransientGitError,
   RunnerCommandRejectedError,
@@ -165,6 +166,8 @@ export async function evaluateCandidate(input: EvaluateInput): Promise<Evaluatio
         : { ...input, progress: observe(input.progress, running) },
     );
   } catch (error) {
+    // Why: The checks go on without this evaluation, so their steps and the progress stay open.
+    if (error instanceof CloseoutWaiting) throw error;
     const retrying = isTransient(error);
     await stopRunning(input.progress, running, error, retrying);
     await seal(input.progress, retrying ? "running" : "blocked");

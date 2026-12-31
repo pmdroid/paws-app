@@ -1,6 +1,4 @@
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { join } from "node:path";
-import { randomUUID } from "node:crypto";
+import { CloseoutWaiting } from "../core";
 import { journalCaught } from "../journal";
 import {
   APPROVAL_LIMITS,
@@ -91,7 +89,14 @@ type Stage = {
   ): Promise<StageVerdict>;
 };
 
+/* Invariant: `key` is everything the verdict rests on, so a receipt counts only for exactly that. */
+export type VerifyReceipt = { key: string; verdict: unknown };
+
 export interface VerifyStages {
+  receipts: {
+    read(binding: string): Promise<VerifyReceipt | null>;
+    keep(binding: string, receipt: VerifyReceipt): Promise<void>;
+  };
   /* Invariant: `hold` says why the stage can't run. The check then blocks, and is never skipped. */
   resolve(
     stageId: string,
@@ -152,17 +157,6 @@ function validate(verdict: StageVerdict): StageVerdict {
     }
   }
   throw new Error("Invalid verifier result");
-}
-
-async function readReceipt(file: string, key: string): Promise<StageVerdict | undefined> {
-  try {
-    const record = JSON.parse(await readFile(file, "utf8"));
-    if (record.key !== key) return;
-    return validate(record.verdict);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
-    throw error;
-  }
 }
 
 /* Security: A check reads only evidence that it runs after, so a result never rests on files that arrive later. */
@@ -249,12 +243,11 @@ export async function verifyItems(
   decision: DecisionDocument,
   policy: ResolvedPolicy,
   registry: VerifyStages | undefined,
-  root: string | undefined,
   execute?: string,
   published: readonly PublishedEvidence[] = [],
   sources?: VerifySources,
 ): Promise<void> {
-  if (!registry || !root || policy.source === "none" || !decision.candidate.task) return;
+  if (!registry || policy.source === "none" || !decision.candidate.task) return;
   const task = decision.candidate.task;
   // Invariant: Re-read the binding after the verifier finishes, and again with the final decision. A scenario can change while a check runs.
   const checks: (() => Promise<void>)[] = [];
@@ -283,10 +276,9 @@ export async function verifyItems(
         reviews: () => reviewResults(decision, policy, item.after ?? [], sources?.records ?? []),
       };
       const key = binding(identity, item, stage, accepted, facts);
-      const folder = join(root, "verify");
       const bound = sha256Text(key);
-      const file = join(folder, bound + ".json");
-      const saved = await readReceipt(file, key);
+      const receipt = await registry.receipts.read(bound);
+      const saved = receipt?.key === key ? validate(receipt.verdict as StageVerdict) : undefined;
       const result =
         saved ??
         (execute !== undefined
@@ -328,15 +320,7 @@ export async function verifyItems(
             row.message = VERIFY_INPUTS_CHANGED;
             return;
           }
-          if (!saved) {
-            await mkdir(folder, { recursive: true, mode: 0o700 });
-            const tmp = file + "." + randomUUID();
-            await writeFile(tmp, JSON.stringify({ key, verdict: result }), {
-              mode: 0o600,
-              flag: "wx",
-            });
-            await rename(tmp, file);
-          }
+          if (!saved) await registry.receipts.keep(bound, { key, verdict: result });
           const approval =
             result.kind === "needs_approval"
               ? { question: result.question, show: result.show, draw: result.draw }
@@ -406,6 +390,7 @@ export async function verifyItems(
         }
       });
     } catch (error) {
+      if (error instanceof CloseoutWaiting) throw error;
       unavailable(row, error, task);
     }
   }

@@ -19,6 +19,7 @@ import { workspaceAdmission } from "./fake-workspace";
 import { runnerCheckout } from "./helpers";
 import { tempStore } from "./pglite";
 import { forGitHub } from "./github-repository";
+import { checksOf } from "./closeout-runner";
 
 const exec = promisify(execFile);
 const fakeAgent = new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
@@ -82,7 +83,7 @@ async function runScenario(commandFailure?: "lost" | "empty") {
     repository,
     async (options: RunAgentOptions): Promise<RunAgentResult> => {
       if (options.checkpoint !== false) return runAgent(options);
-      checks.push(Boolean(options.checksCommand));
+      checks.push(Boolean(checksOf(options)));
       if (commandFailure === "lost") throw new Error("Runner work is fenced.");
       if (commandFailure === "empty")
         return {

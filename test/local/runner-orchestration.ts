@@ -56,6 +56,7 @@ import {
   TEST_WORKSPACE,
   testIssue,
 } from "../start-work";
+import { checksOf } from "../closeout-runner";
 
 export const RUNNER_ORCHESTRATION_SCENARIOS = [
   "success",
@@ -142,6 +143,9 @@ async function createRunnerRepository(root: string) {
   await git(["clone", "--bare", source, origin]);
   return { source, origin, git };
 }
+
+/* Why: The first Closeout ends its job while its checks run, and goes on in a run of its own. */
+const FIRST_CLOSEOUT = 1;
 
 export async function probeRunnerOrchestration(
   root: string,
@@ -528,10 +532,10 @@ export async function probeRunnerOrchestration(
               }
               if (reverifying) laterDispatches++;
               const item = (await getWorkItem(db, itemId))!;
-              assert.equal((await getRun(db, item.currentRunId!))?.status, "active");
+              const checks = checksOf(options) !== undefined;
+              if (!checks) assert.equal((await getRun(db, item.currentRunId!))?.status, "active");
               assert.notEqual(options.closeoutChecks, "policy");
               assert.notEqual(options.closeoutChecks, "rulecheck");
-              const checks = options.checksCommand !== undefined;
               calls.push({
                 role: options.role,
                 prepare: !!options.prepareOnly,
@@ -545,7 +549,6 @@ export async function probeRunnerOrchestration(
               if (checks) {
                 assert.equal(options.role, "implementer");
                 if (runnerWait) assert(runnerResumed, "checks wait until the runner resumes");
-                assert(options.closeoutPolicy);
                 if (scenario === "rebase-unreachable" && reverifying)
                   throw new Error("fixture runner is offline");
                 const head = await git(["-C", options.worktreePath, "rev-parse", "HEAD"]);
@@ -1098,10 +1101,14 @@ export async function probeRunnerOrchestration(
           assert.equal(laterDispatches, 0);
           assert.equal((await listJobs(db)).find((job) => job.id === reverifyId)?.status, "done");
           assert.equal(
-            (await listJobs(db)).filter((job) => job.queue === JOB_KIND.reverify).length,
+            (await listJobs(db)).filter(
+              (job) =>
+                job.queue === JOB_KIND.reverify &&
+                (job.status === "pending" || job.status === "running"),
+            ).length,
             0,
           );
-          assert.equal((await listRuns(db, item.id)).length, 1);
+          assert.equal((await listRuns(db, item.id)).length, 1 + FIRST_CLOSEOUT);
           if (mergeDependencyYield) {
             observe(
               "The original merge completes a verified local squash merge once its blocker is done",
@@ -1149,7 +1156,10 @@ export async function probeRunnerOrchestration(
           assert.equal((await getRun(db, reviewRunId))?.status, "ended");
           assert.equal((await getRun(db, reviewRunId))?.kind, "recheck");
           assert.deepEqual(await storedProfile(reviewRunId), originalProfile);
-          assert.equal((await listRuns(db, item.id)).length, scenario === "crashed-review" ? 3 : 2);
+          assert.equal(
+            (await listRuns(db, item.id)).length,
+            (scenario === "crashed-review" ? 3 : 2) + FIRST_CLOSEOUT,
+          );
           assert.equal((await listJobs(db)).find((job) => job.id === reverifyId)?.status, "done");
           observe(
             "orphaned active lifetime is closed and reverified after startup recovery: " + scenario,
@@ -1183,7 +1193,10 @@ export async function probeRunnerOrchestration(
               assert.equal((await getRun(db, verified.currentRunId!))?.status, "active");
             }
           }
-          assert.equal((await listRuns(db, item.id)).length, scenario === "reassigned" ? 3 : 2);
+          assert.equal(
+            (await listRuns(db, item.id)).length,
+            (scenario === "reassigned" ? 3 : 2) + FIRST_CLOSEOUT,
+          );
           observe(
             `later remote reverify preserves candidate and owns only its lifetime: ${scenario}`,
             true,

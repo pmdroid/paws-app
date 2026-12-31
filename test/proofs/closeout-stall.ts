@@ -72,20 +72,15 @@ export default {
       });
       await claimNextJob(db, { now: clock.now(), leaseMs: 120 * 60_000 });
       const lines: string[] = [];
-      let since = clock.now();
-      let running = true;
       const recover = () =>
         checkCloseout(db, {
           now: clock.now(),
-          checksActivity: () => ({ since, running }),
           cancel: async () => {},
           journal: (line) => lines.push(line),
         });
       clock.advance(20 * 60_000);
       await recover();
       proof.expect("a twenty-minute command continues", lines.length === 0);
-      running = false;
-      since = clock.now();
       clock.advance(70 * 60_000 - 1);
       await recover();
       proof.expect(

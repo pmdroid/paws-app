@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { ZodError } from "zod";
+import { memoryReceipts } from "../../test/verify-receipts";
 import { RunnerCommandRejectedError } from "../core";
 import { createCloseoutGate } from "./gate";
 import {
@@ -1274,6 +1275,7 @@ test("verify receipts bind the candidate, stage version and current scenario, ev
     let version = "1";
     let edit = false;
     const registry: import("../closeout-spec").VerifyStages = {
+      receipts: memoryReceipts(),
       async resolve(id, config) {
         expect(id).toBe("flow");
         expect(config).toEqual({ browser: "web" });
@@ -1340,6 +1342,7 @@ test("a passing verify stage cannot override a failing required command", async 
       pawsHome: repo.pawsHome,
       reviewer: throwingReviewer(),
       verifyStages: {
+        receipts: memoryReceipts(),
         async resolve() {
           return {
             displayName: "Flow",

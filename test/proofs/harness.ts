@@ -78,6 +78,7 @@ import { findOpenQuestion, handleLinkAskAnswer, LINK_ASK_ANSWER_PATH } from "../
 import { SESSION_MESSAGE_PATH, handleSessionMessage } from "../../src/session-controls";
 import { saveAndStartWork } from "../../src/work-start";
 import { forGitHub } from "../github-repository";
+import { withCloseoutRunner } from "../closeout-runner";
 
 export type LaunchInput = Parameters<AgentLaunch>[0];
 type GitHubRequest = Parameters<GitHubClient["request"]>[0];
@@ -788,69 +789,77 @@ export async function runProof(name: string, proof: Proof, dir: string) {
     });
     const outbox = new OutboxDispatcher(db, clock);
     outbox.setTargetHandler(ISSUE_SOURCE_TARGET, deliverIssueUpdate);
-    const orchestrator = attachOrchestrator({
-      ...(proof.reviewer || proof.closeoutGate
-        ? {
-            closeoutGate: (options) => {
-              const reviewed = proof.reviewer ? { ...options, reviewer: proof.reviewer } : options;
-              return (proof.closeoutGate ?? createCloseoutGate)(reviewed);
-            },
-          }
-        : {}),
-      store: db,
-      clock,
-      verifyStages: proof.verifyStages,
-      missingStage: proof.missingStage,
-      ciReadDebounceMs: proof.ciReadDebounceMs,
-      retryBaseMs: proof.retryBaseMs,
-      modelCatalogs: proof.modelCatalogs,
-      remoteExecution: proof.remoteExecution?.(db),
-      ...(proof.remoteFollowUp ? { remoteFollowUp: proof.remoteFollowUp } : {}),
-      readRepositoryConfig: proof.readRepositoryConfig ?? fixtureRepositoryConfig,
-      repositoryProfile: proof.repositoryProfile,
-      itemRunners: proof.itemRunners,
-      ownerHasRunner: proof.ownerHasRunner,
-      ...proof.runnerSetup?.(db),
-      admission: proof.admission?.(db) ?? workspaceAdmission(db),
-      jobs,
-      outbox,
-      pawsRoot,
-      home: process.env.HOME,
-      ...(proof.storeEvidence && proof.publicUrl
-        ? {
-            evidence: {
-              publicUrl: proof.publicUrl,
-              root: join(pawsRoot, "evidence"),
-              store: createEvidenceStore({ store: db, root: join(pawsRoot, "evidence") }),
-            },
-          }
-        : {}),
-      workFiles: { root: join(pawsRoot, "work-files"), secrets: async () => false },
-      repositories,
-      githubForRepository: forGitHub(() => binding),
-      codeHostLabel: "GitHub",
-      codeHostForRepository: () =>
-        boundGitHubHost(binding, {
-          gitAccess: (...input) => remote.gitAccess(...input),
-          bot: (...input) => remote.bot(...input),
-        }),
-      launch,
-      publicationGitExec: async (args, { signal: _signal, ...options }) => {
-        github.git.calls.push(args);
-        if (github.git.failRemote && REMOTE_GIT.some((command) => args.includes(command)))
-          throw new Error("fetch failed: Git process cleanup could not be verified");
-        const fault = proof.gitFault?.(args, (await items())[0]?.state ?? null) ?? null;
-        if (fault !== null) throw new Error(fault);
-        return defaultGitExec()(args, options);
-      },
-      publicUrl: proof.publicUrl,
-      githubMirrors: mirrorsOff ? false : undefined,
-      ...(proof.restoreCandidateCommits ? { repositoryToken: async () => "proof-fake-token" } : {}),
-      intakeHelper: proof.intakeHelper ?? (async () => null),
-      ...(proof.member ? { pullRequestMember: async () => proof.member! } : {}),
-      ...(proof.runnerSignIn ? { runnerSignIn: async () => proof.runnerSignIn! } : {}),
-      ...(proof.commitPolicyForItem ? { commitPolicyForItem: proof.commitPolicyForItem(db) } : {}),
-    });
+    const orchestrator = attachOrchestrator(
+      withCloseoutRunner({
+        ...(proof.reviewer || proof.closeoutGate
+          ? {
+              closeoutGate: (options) => {
+                const reviewed = proof.reviewer
+                  ? { ...options, reviewer: proof.reviewer }
+                  : options;
+                return (proof.closeoutGate ?? createCloseoutGate)(reviewed);
+              },
+            }
+          : {}),
+        store: db,
+        clock,
+        verifyStages: proof.verifyStages,
+        missingStage: proof.missingStage,
+        ciReadDebounceMs: proof.ciReadDebounceMs,
+        retryBaseMs: proof.retryBaseMs,
+        modelCatalogs: proof.modelCatalogs,
+        remoteExecution: proof.remoteExecution?.(db),
+        ...(proof.remoteFollowUp ? { remoteFollowUp: proof.remoteFollowUp } : {}),
+        readRepositoryConfig: proof.readRepositoryConfig ?? fixtureRepositoryConfig,
+        repositoryProfile: proof.repositoryProfile,
+        itemRunners: proof.itemRunners,
+        ownerHasRunner: proof.ownerHasRunner,
+        ...proof.runnerSetup?.(db),
+        admission: proof.admission?.(db) ?? workspaceAdmission(db),
+        jobs,
+        outbox,
+        pawsRoot,
+        home: process.env.HOME,
+        ...(proof.storeEvidence && proof.publicUrl
+          ? {
+              evidence: {
+                publicUrl: proof.publicUrl,
+                root: join(pawsRoot, "evidence"),
+                store: createEvidenceStore({ store: db, root: join(pawsRoot, "evidence") }),
+              },
+            }
+          : {}),
+        workFiles: { root: join(pawsRoot, "work-files"), secrets: async () => false },
+        repositories,
+        githubForRepository: forGitHub(() => binding),
+        codeHostLabel: "GitHub",
+        codeHostForRepository: () =>
+          boundGitHubHost(binding, {
+            gitAccess: (...input) => remote.gitAccess(...input),
+            bot: (...input) => remote.bot(...input),
+          }),
+        launch,
+        publicationGitExec: async (args, { signal: _signal, ...options }) => {
+          github.git.calls.push(args);
+          if (github.git.failRemote && REMOTE_GIT.some((command) => args.includes(command)))
+            throw new Error("fetch failed: Git process cleanup could not be verified");
+          const fault = proof.gitFault?.(args, (await items())[0]?.state ?? null) ?? null;
+          if (fault !== null) throw new Error(fault);
+          return defaultGitExec()(args, options);
+        },
+        publicUrl: proof.publicUrl,
+        githubMirrors: mirrorsOff ? false : undefined,
+        ...(proof.restoreCandidateCommits
+          ? { repositoryToken: async () => "proof-fake-token" }
+          : {}),
+        intakeHelper: proof.intakeHelper ?? (async () => null),
+        ...(proof.member ? { pullRequestMember: async () => proof.member! } : {}),
+        ...(proof.runnerSignIn ? { runnerSignIn: async () => proof.runnerSignIn! } : {}),
+        ...(proof.commitPolicyForItem
+          ? { commitPolicyForItem: proof.commitPolicyForItem(db) }
+          : {}),
+      }),
+    );
     return { jobs, outbox, orchestrator };
   };
   let { jobs, outbox, orchestrator } = attach();

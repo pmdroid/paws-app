@@ -44,13 +44,8 @@ export async function rerunItemCi(options: {
       return true;
     },
   };
-  const result = await options.rerun(claims).catch(async (error: unknown) => {
-    if (claimed.head)
-      await store.transaction((q) =>
-        finishCiRerunSteps(q, { itemId, head: claimed.head, source }, []),
-      );
-    throw error;
-  });
+  // Invariant: A call that broke off may have started CI, so its claim stays. Paws reads CI again and never repeats it.
+  const result = await options.rerun(claims);
   if (claimed.head)
     await store.transaction((q) =>
       finishCiRerunSteps(q, { itemId, head: claimed.head, source }, result.rerun?.runIds ?? []),

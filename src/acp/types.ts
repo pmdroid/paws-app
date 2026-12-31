@@ -116,12 +116,6 @@ export interface RunAgentOptions {
   resolveProfile?: () => Promise<TurnProfile | undefined>;
   readOnly?: boolean;
   sandbox?: { writable?: string };
-  checkToolHead?: string;
-  checkRunnerId?: string;
-  checksCommand?: Pick<
-    Extract<RunnerCommand, { type: "checks" }>,
-    "rulecheckMode" | "testRetries" | "browser"
-  >;
   closeoutChecks?: Extract<RunnerCommand, { type: "run" }>["closeoutChecks"];
   closeoutStopLimits?: Extract<RunnerCommand, { type: "run" }>["closeoutStopLimits"];
   closeoutCheckResults?: Extract<RunnerCommand, { type: "run" }>["closeoutCheckResults"];
@@ -129,7 +123,6 @@ export interface RunAgentOptions {
   closeoutRulesFirst?: boolean;
   fromCi?: readonly string[];
   carried?: readonly string[];
-  testNeed?: () => Promise<{ checks: readonly string[]; cpus: number; memoryGb: number } | null>;
   closeoutFocus?: CloseoutFocus;
   closeoutRoute?: CloseoutRoute;
   pullRequestDraft?: PullRequestDraft;

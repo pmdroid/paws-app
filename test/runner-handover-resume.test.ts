@@ -1,3 +1,4 @@
+import { checksSender, type SentChecks } from "./checks-sender";
 import { runnerAgentRules } from "../src/plugins";
 import { boundHeartbeat, boundAccountSteps } from "./bound-runner-account";
 import { answeredCandidate } from "./published-candidate";
@@ -984,47 +985,24 @@ test("a checks command after a handover waits for a busy runner's slot and recor
     q.exec(q.orm.update(q.t.run).set({ status: "active" }).where(eq(q.t.run.id, record.runId))),
   );
   await setWorkItem(db, record.id, { state: "verifying" });
-  const checksRunId = `checks-command-${record.id}-1`;
-  const checks = (signal: AbortSignal) =>
-    context.backend
-      .forItem(record.id)({
-        profile: { agent: "claude", model: null },
-        role: "implementer",
-        itemId: `display-${record.id}`,
-        runId: checksRunId,
-        prompt: "",
-        checksCommand: { rulecheckMode: "shadow" },
-        checkpoint: false,
-        mainSha: context.base,
-        worktreePath: join(context.root, "workspace"),
-        pawsRoot: context.root,
-        networkGit: async () => "",
-        signal,
-      })
-      .catch((error: unknown) => error);
-  expect(await checks(new AbortController().signal)).toBeInstanceOf(RunnerCapacityWait);
+  const ask = await checksSender({ store: db, work: () => context.work, now: () => context.now });
+  const checks = await ask(record.id, { base: context.base, head: context.base });
+  const waiting = { state: "waiting", reason: "Waiting for a free slot on runner A" };
+  expect(await checks.try()).toMatchObject(waiting);
 
   await setRunner(db, runners.a, { status: "paused" });
-  expect(await checks(new AbortController().signal)).toBeInstanceOf(RunnerCapacityWait);
+  expect(await checks.try()).toMatchObject({ state: "waiting" });
   await setRunner(db, runners.a, { status: "active" });
   await context.submit(onA, runners.a, { candidateSha: context.base });
   expect(await busy.running).toMatchObject({ stopReason: "end_turn" });
   await endRun(db, other.runId);
-  const placed = checks(new AbortController().signal);
-  let command = await context.next(runners.a);
-  while (command?.type !== "checks") command = await context.next(runners.a);
-  expect(command).toMatchObject({ type: "checks", runId: record.runId });
-
-  await context.submit(command as unknown as RunCommand, runners.a, {});
-  expect(await placed).toMatchObject({ stopReason: "end_turn" });
+  await checksOn(runners.a, checks);
+  expect((await getWorkItem(db, record.id))?.currentRunId).toBe(record.runId);
 });
 
 async function sizedChecks(
   sizes: { a: number; b: number },
-  body: (
-    record: Awaited<ReturnType<typeof context.item>>,
-    checks: () => Promise<unknown>,
-  ) => Promise<void>,
+  body: (record: Awaited<ReturnType<typeof context.item>>, checks: SentChecks) => Promise<void>,
 ) {
   const { db, runners } = context;
   const setHost = (runnerId: string, cpuCount: number | null) =>
@@ -1041,24 +1019,9 @@ async function sizedChecks(
   await setHost(runners.a, sizes.a);
   await setHost(runners.b, sizes.b);
   await setWorkItem(db, record.id, { state: "verifying" });
-  const checks = () =>
-    context.backend
-      .forItem(record.id)({
-        profile: { agent: "claude", model: null },
-        role: "implementer",
-        itemId: `display-${record.id}`,
-        runId: `checks-command-${record.id}-sized`,
-        prompt: "",
-        checksCommand: { rulecheckMode: "shadow" },
-        testNeed: async () => ({ checks: ["test"], cpus: 4, memoryGb: 8 }),
-        checkpoint: false,
-        mainSha: context.base,
-        worktreePath: join(context.root, "workspace"),
-        pawsRoot: context.root,
-        networkGit: async () => "",
-        signal: new AbortController().signal,
-      })
-      .catch((error: unknown) => error);
+  const ask = await checksSender({ store: db, work: () => context.work, now: () => context.now });
+  const need = { checks: ["test"], cpus: 4, memoryGb: 8 };
+  const checks = await ask(record.id, { base: context.base, head: context.base }, { need });
   try {
     await body(record, checks);
   } finally {
@@ -1073,12 +1036,12 @@ async function nextChecks(runnerId: string) {
   return command as unknown as RunCommand;
 }
 
-async function checksOn(runnerId: string, runId: string, placed: Promise<unknown>) {
-  const command = await Promise.race([nextChecks(runnerId), placed]);
-  expect(command).toMatchObject({ type: "checks", runId });
-  await context.submit(command as RunCommand, runnerId, {});
-  expect(await placed).toMatchObject({ stopReason: "end_turn" });
-  return command as RunCommand;
+async function checksOn(runnerId: string, checks: SentChecks) {
+  expect(await checks.try()).toMatchObject({ state: "away" });
+  const command = await nextChecks(runnerId);
+  await context.submit(command, runnerId, {});
+  expect(await checks.read()).toMatchObject({ state: "done" });
+  return command;
 }
 
 test("a checks command on a runner too small for the test check waits for and runs on one that fits", async () => {
@@ -1093,16 +1056,14 @@ test("a checks command on a runner too small for the test check waits for and ru
     await db.run((q) =>
       q.exec(q.orm.update(q.t.run).set({ status: "active" }).where(eq(q.t.run.id, record.runId))),
     );
-    const waited = await checks();
-    expect(waited).toBeInstanceOf(RunnerCapacityWait);
-    expect((waited as RunnerCapacityWait).runnerIds).toEqual(
-      expect.arrayContaining([runners.a, runners.b]),
-    );
+    const { state, reason } = await checks.try();
+    expect(state).toBe("waiting");
+    expect(reason).toBe("Waiting for a free slot on runner B");
     expect(await context.next(runners.a, 1)).toBeNull();
     await context.submit(onB, runners.b, { candidateSha: context.base });
     expect(await busy.running).toMatchObject({ stopReason: "end_turn" });
     await endRun(db, other.runId);
-    await checksOn(runners.b, record.runId, checks());
+    await checksOn(runners.b, checks);
   });
 });
 
@@ -1124,7 +1085,7 @@ test("a checks command moved for test capacity leaves the scheduler slot and the
           }),
         ),
       );
-      const { id } = await checksOn(runners.b, record.runId, checks());
+      const { id } = await checksOn(runners.b, checks);
       const row = await db.run((q) =>
         q.one(q.orm.select().from(q.t.job).where(eq(q.t.job.id, jobId))),
       );
@@ -1164,8 +1125,8 @@ test.each([
   const lines: string[] = [];
   const restore = setJournalSink((line) => lines.push(line));
   try {
-    await sizedChecks({ a: b === 16 ? 16 : 4, b }, async (record, checks) => {
-      await checksOn(context.runners.a, record.runId, checks());
+    await sizedChecks({ a: b === 16 ? 16 : 4, b }, async (_record, checks) => {
+      await checksOn(context.runners.a, checks);
     });
     expect(lines.filter((line) => line.includes("Closeout check test needs"))).toEqual(
       largest

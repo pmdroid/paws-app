@@ -18,6 +18,7 @@ export type StoredRun = {
 };
 
 type RunInput = {
+  id?: string;
   itemId: string;
   now: number;
   kind?: RunKind;
@@ -29,7 +30,7 @@ type RunInput = {
 };
 
 export function* insertRunSteps(q: Q, input: RunInput): Steps<StoredRun> {
-  const id = randomUUID();
+  const id = input.id ?? randomUUID();
   const checkpoint = input.checkpoint ?? null;
   yield* q.exec(
     q.orm.insert(q.t.run).values({
@@ -151,6 +152,21 @@ export function* markRunSteps(q: Q, id: string, status: RunStatus, now: number):
   yield* q.exec(q.orm.update(q.t.run).set({ status, updatedAt: now }).where(eq(q.t.run.id, id)));
   if (status === "ended" || status === "lost")
     yield* closeRunnerTurnWaitsForRunSteps(q, id, `Run ${status}`, now);
+}
+
+/* Invariant: Closeout goes on in the run it waited in. */
+export function* reopenRunSteps(
+  q: Q,
+  id: string,
+  ownerInstance: string | null,
+  now: number,
+): Steps<void> {
+  yield* q.exec(
+    q.orm
+      .update(q.t.run)
+      .set({ status: "active", ownerInstance, updatedAt: now })
+      .where(eq(q.t.run.id, id)),
+  );
 }
 
 export async function markRun(
