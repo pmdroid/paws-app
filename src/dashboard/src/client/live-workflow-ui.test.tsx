@@ -167,6 +167,23 @@ test("a press on an old page saves nothing, and an own text isn't lost by a newe
   expect((await at.run(id)).state).toBe("done");
 });
 
+test("a reload that breaks keeps what a person typed, and a lost access doesn't", async () => {
+  const at = await fixture();
+  const id = await asked(at);
+  const ui = await show(at, `/workflows/runs/${id}`);
+  await ui.shows("Save for later");
+  await ui.enter("Title", "My own title");
+  const answer = (status: number, error: string) => {
+    ui.net.answered = async () => Response.json({ error }, { status });
+    ui.window.document.dispatchEvent(new ui.window.Event("visibilitychange"));
+  };
+  answer(500, "Paws has a problem.");
+  await ui.shows("Paws has a problem. What you see can be old.");
+  expect(ui.labelled("Title").value).toBe("My own title");
+  answer(404, "This run is gone.");
+  await ui.shows("This isn't here");
+});
+
 test("the helper plans again with a hint, and a person writes the plan when it can't", async () => {
   const at = await fixture();
   const id = await asked(at);

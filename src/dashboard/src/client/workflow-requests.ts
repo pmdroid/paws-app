@@ -31,6 +31,9 @@ export const sendWorkflow = <T>(method: "POST" | "PUT" | "DELETE", path: string,
 export const readWorkflow = <T>(path: string, signal = AbortSignal.timeout(WAIT_MS)) =>
   request<T>(path, { signal });
 
+/* Why: What a person typed must not vanish because one reload broke. A lost access takes the page away. */
+const passes = ({ status }: Failure) => status === 0 || status >= 500;
+
 /* Invariant: Reads again every few seconds. The last answer stays on screen until a newer one came. */
 export function useLive<T>(path: string) {
   type Held = { path: string; came: Came<T>; stale?: string };
@@ -49,7 +52,7 @@ export function useLive<T>(path: string) {
         /* Why: An answer that is older than a press would show the old state again. */
         if (abort.signal.aborted || mine !== turn.current) return;
         setHeld((before) =>
-          before?.path === path && "value" in before.came && "error" in came && !came.status
+          before?.path === path && "value" in before.came && "error" in came && passes(came)
             ? { ...before, stale: came.error }
             : { path, came },
         );
