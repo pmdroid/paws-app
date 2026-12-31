@@ -40,7 +40,13 @@ export function retriesCloseout(question: Pick<StoredQuestion, "options" | "answ
 export async function recoveryOptions(
   store: Db,
   itemId: string,
-): Promise<{ retryBaseline: readonly string[]; bypasses: CloseoutBypass[] }> {
+): Promise<{
+  retryBaseline: readonly string[];
+  bypasses: CloseoutBypass[];
+  /* Invariant: The commits at which a person let a broken rule pass. */
+  rulesAllowedAt: readonly string[];
+}> {
+  const rulesAllowedAt = new Set<string>();
   const retryBaseline = new Set<string>(await store.run((q) => humanRetryBaselineSteps(q, itemId)));
   const bypasses: CloseoutBypass[] = [];
   // Security: Only a person authorizes fresh check attempts or a bypass. Rebases retain failures.
@@ -68,7 +74,9 @@ export async function recoveryOptions(
     for (const check of await store.run((q) =>
       listCloseoutBypassChecksSteps(q, recovery.questionId),
     ))
-      if (check.approvedBy !== null && check.reason !== null)
+      if (check.approvedBy !== null && check.reason !== null) {
+        // Why: A check that was saved without its kind can be a rule.
+        if (check.kind === "rule" || check.kind === "") rulesAllowedAt.add(recovery.head);
         bypasses.push({
           questionId: recovery.questionId,
           taskId: recovery.taskId,
@@ -80,8 +88,13 @@ export async function recoveryOptions(
           ...(check.approvedByName ? { actorName: check.approvedByName } : {}),
           reason: check.reason,
         });
+      }
   }
-  return { retryBaseline: [...retryBaseline], bypasses };
+  return {
+    retryBaseline: [...retryBaseline],
+    bypasses,
+    rulesAllowedAt: [...rulesAllowedAt],
+  };
 }
 
 export const PREPARATION_FAILED = "Agent preparation failed";

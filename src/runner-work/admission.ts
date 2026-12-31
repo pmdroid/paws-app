@@ -24,7 +24,7 @@ export function* runnerAccountRouteSteps(q: Q, accountId: string, command?: Runn
   if (!account?.route) return keyNeedsRoute(q, signIn) ? null : signIn;
   const { accountId: signedFor, agent, revision, ...route } = account.route;
   if (
-    !isAgentWork(command!) ||
+    !(isAgentWork(command!) || ("look" in command! && command.look)) ||
     signedFor !== accountId ||
     account.accountId !== accountId ||
     signIn.agent !== agent ||

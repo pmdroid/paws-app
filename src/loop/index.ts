@@ -1,3 +1,4 @@
+export { deliveryKinds } from "./delivery-kinds";
 export { languageRepositoryReader } from "./language-repositories";
 export {
   KEEPALIVE_MS,
@@ -48,7 +49,7 @@ export { itemCiJob } from "./item-ci";
 export { repositoryCommentFilter, type PullCommentFilter } from "./pull-comments";
 export { restart, askSteps } from "./operations";
 
-export { runnerWaitQuestionSteps } from "./runner-wait";
+export { closeoutRunnerWaitSteps, runnerWaitQuestionSteps } from "./closeout-runner-wait";
 export {
   pendingVisualReviewSteps,
   cancelVisualReviewQuestionSteps,
@@ -84,4 +85,9 @@ export { closeoutRouteFor } from "./closeout-route";
 
 export { pluginSettings } from "./plugin-inputs";
 export { installStage, type StageHost } from "./stage-context";
-export { BUILTIN_VERIFY_STAGES, verifyRegistrations, verifyStageInfo } from "./verify-stages";
+export {
+  BUILTIN_VERIFY_STAGES,
+  STAGE_OFF,
+  verifyRegistrations,
+  verifyStageInfo,
+} from "./verify-stages";

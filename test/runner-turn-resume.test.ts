@@ -1,43 +1,41 @@
 import { expect, test } from "bun:test";
-import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { JOB_KIND } from "../src/core";
 import {
   claimNextJob,
-  claimRun,
-  createRunWaker,
   enqueueJob,
+  EXECUTION_ENDED_QUEUE,
   finishRunnerWorkSteps,
   getWorkItem,
-  holdRunnerTurnWaitSteps,
   insertRunnerResultSteps,
-  INSTANCE_DEAD_MS,
+  itemTurnSteps,
   JobLoop,
   listJobs,
   PUBLISH_BUNDLE_JOB,
   publicationHeldWorkSteps,
-  registerInstance,
+  recoverOnStartup,
   reopenPublishedRunnerWorkSteps,
   whileJobSlotReleased,
-  runOwner,
-  runnerTurnWaitClaimedSteps,
-  runnerTurnWaitKey,
-  runnerTurnWaitSteps,
-  takeOverGoneRuns,
-  wakeRunnerTurnWaitSteps,
+  runnerResultForCommandSteps,
   type Db,
 } from "../src/db";
 import { RUNNER_LEASE_GRACE_MS } from "../src/runner-protocol";
-import { RUNNER_TURN_WAIT_RECHECK_MS, runnerTurnWaitHandler } from "../src/runner-work";
+import { createRunnerKind, registerExecutions } from "../src/executions";
+import { holdItemJob, jobHolder } from "./held-job";
 import { seed } from "./pglite-fixtures";
 import { runnerWorkFixture } from "./runner-work-fixture";
 import { waitFor } from "./wait-for";
 
-const turnWait = async (db: Db, runId: string, generation = 1) =>
-  (await listJobs(db)).find((job) => job.jobKey === runnerTurnWaitKey(runId, generation));
-
 const resumes = async (db: Db) =>
   (await listJobs(db)).filter((job) => job.queue === JOB_KIND.resume);
+
+async function turnEnds(f: Awaited<ReturnType<typeof runnerWorkFixture>>, self: string) {
+  const clock = { now: () => f.clock.at, mono: () => f.clock.at };
+  const jobs = new JobLoop(f.db, clock, { workerId: self, instanceId: self });
+  const runner = createRunnerKind({ store: f.db, work: async () => null, now: clock.now });
+  await registerExecutions(f.db, jobs, clock, { runner }, new AbortController().signal);
+  return jobs;
+}
 
 test("with one worker slot a second job runs while the first waits, and the first resumes after", async () => {
   const f = await runnerWorkFixture();
@@ -172,153 +170,35 @@ test("without a released slot the second job waits for the first", async () => {
   }
 }, 30_000);
 
-test("an accepted result makes the wait due in its transaction and a duplicate does not wake it again", async () => {
+test("after a dropped notification and a killed control plane, another one claims the same job once", async () => {
   const f = await runnerWorkFixture();
   try {
     const { command, submit } = await f.admit(1);
-    expect((await turnWait(f.db, f.run.id))?.runAt).toBe(command.expiresAt);
-    f.clock.at += 1_000;
-    const resultAt = f.clock.at;
-    expect(await submit()).toEqual({ duplicate: false });
-    expect(await turnWait(f.db, f.run.id)).toMatchObject({ status: "pending", runAt: resultAt });
-    expect(await f.db.run((q) => runnerTurnWaitSteps(q, f.run.id))).toMatchObject({
-      resultReady: true,
-    });
-
-    const claimed = await claimNextJob(f.db, { workerId: "worker", now: f.clock.at });
-    expect(claimed?.queue).toBe(JOB_KIND.runnerTurn);
-    await f.db.run((q) =>
-      holdRunnerTurnWaitSteps(q, claimed!, f.clock.at, RUNNER_TURN_WAIT_RECHECK_MS),
-    );
-    f.clock.at += 1_000;
-    expect(await submit()).toEqual({ duplicate: true });
-    expect((await turnWait(f.db, f.run.id))?.runAt).toBe(resultAt + RUNNER_TURN_WAIT_RECHECK_MS);
-  } finally {
-    await f.close();
-  }
-}, 30_000);
-
-test("a question event makes the wait due and a progress event does not", async () => {
-  const f = await runnerWorkFixture();
-  try {
-    const { command } = await f.admit(1);
-    const { token } = await f.work.issueGrant({
-      runnerId: f.runnerId,
-      runId: f.run.id,
-      commandId: command.id,
-      generation: 1,
-    });
-    const event = (sequence: number, body: Parameters<typeof f.work.event>[0]["event"]) =>
-      f.work.event({
-        runnerId: f.runnerId,
-        runId: f.run.id,
-        generation: 1,
-        sequence,
-        token,
-        event: body,
-      });
-    f.clock.at += 1_000;
-    await event(1, { type: "progress", text: "Working" });
-    expect((await turnWait(f.db, f.run.id))?.runAt).toBe(command.expiresAt);
-    f.clock.at += 1_000;
-    await event(2, { type: "question", text: "Which way?", options: ["Left", "Right"] });
-    expect((await turnWait(f.db, f.run.id))?.runAt).toBe(f.clock.at);
-    const asked = f.clock.at;
-    f.clock.at += 1_000;
-    await event(3, { type: "checkpoint", reason: "interval", sha: "c".repeat(40) });
-    expect((await turnWait(f.db, f.run.id))?.runAt).toBe(asked);
-  } finally {
-    await f.close();
-  }
-}, 30_000);
-
-test("a result that lands while the deadline holds the wait keeps it due", async () => {
-  const f = await runnerWorkFixture();
-  try {
-    const { command, submit } = await f.admit(1);
-    const deadline = command.expiresAt;
-    const claimed = await claimNextJob(f.db, { workerId: "worker", now: deadline });
-    expect(claimed?.queue).toBe(JOB_KIND.runnerTurn);
-    expect(await submit()).toEqual({ duplicate: false });
-    expect(
-      await f.db.run((q) =>
-        holdRunnerTurnWaitSteps(q, claimed!, deadline, RUNNER_TURN_WAIT_RECHECK_MS),
-      ),
-    ).toBe(true);
-    const wait = await turnWait(f.db, f.run.id);
-    expect(wait?.status).toBe("pending");
-    expect(wait!.runAt).toBe(deadline + 1);
-  } finally {
-    await f.close();
-  }
-}, 30_000);
-
-test("after a dropped notification and a killed owner, another worker takes the run over once", async () => {
-  const f = await runnerWorkFixture();
-  try {
-    const dead = await registerInstance(f.db, {
-      role: "worker",
-      host: "gone-host",
-      version: null,
-      now: f.clock.at - 2 * INSTANCE_DEAD_MS,
-    });
-    await claimRun(f.db, f.run.id, dead.id);
-    const { submit } = await f.admit(1);
+    const until = f.clock.at + 30_000;
+    const held = { by: "gone", now: f.clock.at, until, queue: JOB_KIND.resume };
+    const job = await holdItemJob(f.db, f.item.id, held);
+    const at = { runId: f.run.id, generation: 1 };
     expect(await submit()).toEqual({ duplicate: false });
 
     await f.reopen();
-    const live = await registerInstance(f.db, {
-      role: "worker",
-      host: "live-host",
-      version: null,
-      now: f.clock.at,
-    });
-    const clock = { now: () => f.clock.at, mono: () => f.clock.at };
-    const jobs = new JobLoop(f.db, clock, { workerId: live.id, instanceId: live.id });
-    let takeovers = 0;
-    jobs.register(
-      JOB_KIND.runnerTurn,
-      runnerTurnWaitHandler(f.db, {
-        now: clock.now,
-        instanceId: live.id,
-        takeOver: async (only) => {
-          takeovers += 1;
-          await takeOverGoneRuns(f.db, live.id, f.clock.at, { only });
-        },
-      }),
-    );
-    expect((await jobs.tick([JOB_KIND.runnerTurn]))?.queue).toBe(JOB_KIND.runnerTurn);
-    expect(takeovers).toBe(1);
-    expect(await runOwner(f.db, f.run.id)).toBe(live.id);
-    const resumed = await resumes(f.db);
-    expect(resumed).toHaveLength(1);
-    expect(await turnWait(f.db, f.run.id)).toMatchObject({
-      status: "pending",
-      runAt: f.clock.at + RUNNER_TURN_WAIT_RECHECK_MS,
-    });
-    expect(await f.db.run((q) => runnerTurnWaitSteps(q, f.run.id))).toMatchObject({
-      resultReady: true,
-    });
+    const jobs = await turnEnds(f, "live");
+    expect((await jobs.tick([EXECUTION_ENDED_QUEUE]))?.queue).toBe(EXECUTION_ENDED_QUEUE);
+    expect(await jobHolder(f.db, job)).toBe("gone");
+    expect(await f.db.run((q) => runnerResultForCommandSteps(q, at, command.id))).not.toBeNull();
 
-    f.clock.at += RUNNER_TURN_WAIT_RECHECK_MS;
-    expect((await jobs.tick([JOB_KIND.runnerTurn]))?.queue).toBe(JOB_KIND.runnerTurn);
-    expect(takeovers).toBe(1);
+    f.clock.at = until;
+    const next = { workerId: "live", now: f.clock.at, queues: [JOB_KIND.resume] };
+    expect((await claimNextJob(f.db, next))?.id).toBe(job);
+    expect(await claimNextJob(f.db, next)).toBeNull();
     expect(await resumes(f.db)).toHaveLength(1);
   } finally {
     await f.close();
   }
 }, 30_000);
 
-test("a takeover of lost work with a sealed candidate re-attaches and schedules its publication", async () => {
+test("recovery of lost work with a sealed candidate re-attaches and schedules its publication", async () => {
   const f = await runnerWorkFixture();
   try {
-    const dead = await registerInstance(f.db, {
-      role: "worker",
-      host: "gone-host",
-      version: null,
-      now: f.clock.at - 2 * INSTANCE_DEAD_MS,
-    });
-    await claimRun(f.db, f.run.id, dead.id);
     const { command } = await f.admit(1);
     await seed(f.db, (q) =>
       q.orm.insert(q.t.runBundle).values({
@@ -329,15 +209,8 @@ test("a takeover of lost work with a sealed candidate re-attaches and schedules 
       }),
     );
     f.clock.at = command.expiresAt + RUNNER_LEASE_GRACE_MS + 1;
-    const live = await registerInstance(f.db, {
-      role: "worker",
-      host: "live-host",
-      version: null,
-      now: f.clock.at,
-    });
-    const decisions = await takeOverGoneRuns(f.db, live.id, f.clock.at);
+    const decisions = await recoverOnStartup(f.db, f.clock.at);
     expect(decisions).toEqual([expect.objectContaining({ type: "resume", reattach: true })]);
-    expect(await runOwner(f.db, f.run.id)).toBe(live.id);
     expect(await getWorkItem(f.db, f.item.id)).toMatchObject({
       state: "running",
       recoveryAttempts: 0,
@@ -403,135 +276,25 @@ test("the publication hold is read-only, spares a runner within its lease, and r
   }
 }, 30_000);
 
-test("a takeover runs only while its wait claim is current and unexpired", async () => {
+test("the end of a turn wakes the job of the item that follows it", async () => {
   const f = await runnerWorkFixture();
   try {
-    const dead = await registerInstance(f.db, {
-      role: "worker",
-      host: "gone-host",
-      version: null,
-      now: f.clock.at - 2 * INSTANCE_DEAD_MS,
-    });
-    await claimRun(f.db, f.run.id, dead.id);
     const { submit } = await f.admit(1);
-    expect(await submit()).toEqual({ duplicate: false });
-    const live = await registerInstance(f.db, {
-      role: "worker",
-      host: "live-host",
-      version: null,
-      now: f.clock.at,
+    const turn = (await f.db.run((q) => itemTurnSteps(q, f.item.id)))!;
+    const follower = await enqueueJob(f.db, {
+      queue: JOB_KIND.resume,
+      jobKey: "follower",
+      payload: {
+        ...{ itemId: f.item.id, waitsFor: [turn.id] },
+        follows: { execution: turn.id, kept: {} },
+      },
+      runAt: f.clock.at + 3_600_000,
     });
-    const stale = await claimNextJob(f.db, { workerId: "a", leaseMs: 1_000, now: f.clock.at });
-    expect(stale?.queue).toBe(JOB_KIND.runnerTurn);
-    f.clock.at += 1_001;
-    const guard = (job: NonNullable<typeof stale>) => ({
-      runId: f.run.id,
-      guard: (q: Parameters<typeof runnerTurnWaitClaimedSteps>[0]) =>
-        runnerTurnWaitClaimedSteps(q, job, f.clock.at),
-    });
-    await takeOverGoneRuns(f.db, live.id, f.clock.at, { only: guard(stale!) });
-    expect(await runOwner(f.db, f.run.id)).toBe(dead.id);
-    expect(await resumes(f.db)).toHaveLength(0);
-
-    const current = await claimNextJob(f.db, { workerId: "b", now: f.clock.at });
-    expect(current?.id).toBe(stale!.id);
-    await takeOverGoneRuns(f.db, live.id, f.clock.at, { only: guard(stale!) });
-    expect(await runOwner(f.db, f.run.id)).toBe(dead.id);
-    await takeOverGoneRuns(f.db, live.id, f.clock.at, { only: guard(current!) });
-    expect(await runOwner(f.db, f.run.id)).toBe(live.id);
-    expect(await resumes(f.db)).toHaveLength(1);
-  } finally {
-    await f.close();
-  }
-}, 30_000);
-
-test("a due wait wakes the turn watching it in this process instead of taking it over", async () => {
-  const f = await runnerWorkFixture();
-  try {
-    const self = await registerInstance(f.db, {
-      role: "worker",
-      host: "live-host",
-      version: null,
-      now: f.clock.at,
-    });
-    await claimRun(f.db, f.run.id, self.id);
-    const { submit } = await f.admit(1);
-    using watch = createRunWaker(f.db, 60_000).watch(f.run.id);
-    const controller = new AbortController();
-    const woken = watch.wait(60_000, controller.signal);
     await submit();
-    let takeovers = 0;
-    const clock = { now: () => f.clock.at, mono: () => f.clock.at };
-    const jobs = new JobLoop(f.db, clock, { workerId: self.id });
-    jobs.register(
-      JOB_KIND.runnerTurn,
-      runnerTurnWaitHandler(f.db, {
-        now: clock.now,
-        instanceId: self.id,
-        takeOver: async () => {
-          takeovers += 1;
-        },
-      }),
-    );
-    expect((await jobs.tick())?.queue).toBe(JOB_KIND.runnerTurn);
-    await woken;
-    expect(takeovers).toBe(0);
-  } finally {
-    await f.close();
-  }
-}, 30_000);
-
-test("a late result, a cancelled wait and a lapsed lease cannot advance the current attempt", async () => {
-  const f = await runnerWorkFixture();
-  try {
-    const first = await f.admit(1);
-    f.clock.at += 60_001 + RUNNER_LEASE_GRACE_MS;
-    const second = await f.admit(2);
-    const before = await turnWait(f.db, f.run.id, 2);
-    await expect(first.submit()).rejects.toThrow();
-    expect((await turnWait(f.db, f.run.id, 2))?.runAt).toBe(before!.runAt);
-    expect(
-      await f.db.run((q) =>
-        wakeRunnerTurnWaitSteps(
-          q,
-          { runId: f.run.id, generation: 1, commandId: first.command.id },
-          f.clock.at,
-        ),
-      ),
-    ).toBe(false);
-    expect((await turnWait(f.db, f.run.id, 1))?.status).toBe("cancelled");
-
-    f.clock.at = second.command.expiresAt;
-    const stale = await claimNextJob(f.db, { workerId: "a", leaseMs: 1_000, now: f.clock.at });
-    expect(stale?.jobKey).toBe(runnerTurnWaitKey(f.run.id, 2));
-    f.clock.at += 1_001;
-    const current = await claimNextJob(f.db, { workerId: "b", now: f.clock.at });
-    expect(current?.id).toBe(stale!.id);
-    expect(
-      await f.db.run((q) =>
-        holdRunnerTurnWaitSteps(q, stale!, f.clock.at, RUNNER_TURN_WAIT_RECHECK_MS),
-      ),
-    ).toBe(false);
-    expect((await turnWait(f.db, f.run.id, 2))?.status).toBe("running");
-
-    await f.work.enqueue({
-      id: randomUUID(),
-      runnerId: f.runnerId,
-      workspaceId: f.workspaceId,
-      issuedAt: f.clock.at,
-      expiresAt: f.clock.at + 60_000,
-      type: "cancel",
-      runId: f.run.id,
-      generation: 2,
-    });
-    expect((await turnWait(f.db, f.run.id, 2))?.status).toBe("cancelled");
-    await expect(second.submit()).rejects.toThrow();
-    expect(
-      await f.db.run((q) =>
-        holdRunnerTurnWaitSteps(q, current!, f.clock.at, RUNNER_TURN_WAIT_RECHECK_MS),
-      ),
-    ).toBe(false);
-    expect((await turnWait(f.db, f.run.id, 2))?.status).toBe("cancelled");
+    const jobs = await turnEnds(f, "live");
+    expect((await jobs.tick([EXECUTION_ENDED_QUEUE]))?.queue).toBe(EXECUTION_ENDED_QUEUE);
+    const woken = (await listJobs(f.db)).find((job) => job.id === follower)!;
+    expect(woken.runAt).toBeLessThanOrEqual(f.clock.at);
   } finally {
     await f.close();
   }

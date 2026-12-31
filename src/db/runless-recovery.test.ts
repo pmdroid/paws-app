@@ -1,3 +1,4 @@
+import { holdItemJob } from "../../test/held-job";
 import { pickUpWork } from "../../test/pickup";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
@@ -5,14 +6,13 @@ import { FakeClock, JOB_KIND } from "../core";
 import {
   applyWorkItemEvent,
   beginImplementRun,
-  claimRun,
-  registerInstance,
-  takeOverGoneRuns,
   enqueueJob,
   getWorkItem,
   insertQueuedItem,
   listJobs,
   markRun,
+  recoverOnStartup,
+  registerInstance,
   type Db,
 } from "./index";
 import { seed } from "../../test/pglite-fixtures";
@@ -123,47 +123,22 @@ for (const current of [true, false]) {
   });
 }
 
-for (const kind of ["gone", "live", "expired start", "expired reverify"]) {
+for (const kind of ["live", "expired start", "expired reverify"]) {
   test(`recovery counts work that can still run (${kind})`, async () => {
-    const { db, clock, id, run } = await checking();
-    const worker = await registerInstance(db, {
-      role: "worker",
-      host: "other",
-      version: null,
-      now: clock.now(),
-    });
-    const owner = kind === "live" ? worker.id : "gone";
-    await claimRun(db, run.id, owner);
-    const job = await enqueueJob(db, {
+    const { db, clock, id } = await checking();
+    const job = await holdItemJob(db, id, {
       queue: kind === "expired reverify" ? JOB_KIND.reverify : JOB_KIND.start,
-      payload: { itemId: id },
+      by: "gone",
       now: clock.now(),
+      until: clock.now() + (kind === "live" ? 10 * MINUTE : 1),
     });
-    await seed(db, (q) =>
-      q.orm
-        .update(q.t.job)
-        .set({
-          status: "running",
-          lockedBy: owner,
-          lockedUntil: clock.now() + (kind.startsWith("expired") ? 1 : 10 * MINUTE),
-        })
-        .where(eq(q.t.job.id, job)),
-    );
-    if (kind === "gone" || kind === "live") {
-      await takeOverGoneRuns(db, "new", clock.now());
-      const jobs = await listJobs(db);
-      expect(jobs.find((j) => j.id === job)?.status).toBe(
-        kind === "live" ? "running" : "cancelled",
-      );
-      if (kind === "gone") {
-        const pending = jobs.filter((j) => j.status === "pending");
-        expect(pending).toHaveLength(1);
-        await finishJob(db, pending[0]!.id, clock.now());
-      }
-    }
+    const plane = { role: "worker", version: null, now: clock.now() } as const;
+    await registerInstance(db, { ...plane, host: "other" });
+    const { id: instanceId } = await registerInstance(db, { ...plane, host: "starting" });
+    await recoverOnStartup(db, clock.now(), { instanceId });
     clock.advance(6 * MINUTE);
-    const picked = await pickUpWork(db, clock.now());
-    expect(picked).toEqual(kind === "gone" || kind === "expired start" ? [id] : []);
+    expect(await pickUpWork(db, clock.now())).toEqual([]);
+    expect((await listJobs(db)).filter((j) => j.status !== "done")).toMatchObject([{ id: job }]);
   });
 }
 

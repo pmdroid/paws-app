@@ -4,6 +4,8 @@ export {
   type MergePublication,
   type RunnerRebase,
 } from "./advance";
+export { mergeKind, type HostOf } from "./call";
+export { leaveHostQueue, leaveQueueHandler } from "./leave-queue";
 export { mergeable, type RiskApproval } from "./mergeable";
 export { REBASE_CONFLICT_INSTRUCTION, type MergePull, type OrderCapabilities } from "./orders";
 export { mainMovedSteps, queueConflictSweep, returnQueuedConflicts } from "./queue-conflicts";
@@ -33,3 +35,4 @@ export { rerunItemCi } from "./ci-rerun";
 export { PULL_RUN_MISSING } from "./readiness";
 export type { PullCi, PullMergeable } from "./readiness";
 export { HostReadError, MergeCallError } from "./result";
+export { mayGoOn } from "./flow-wait";

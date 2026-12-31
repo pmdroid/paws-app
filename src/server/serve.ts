@@ -314,6 +314,7 @@ export type ServerOptions = {
     request: Request,
     access: { principal: WorkspacePrincipal; sessionIds: readonly string[] },
   ) => Promise<Response | null>;
+  workflows?: ServerOptions["pluginPages"];
   hostname?: string;
   port?: number;
   linearWebhookReady?: () => Promise<boolean>;
@@ -594,6 +595,7 @@ export function startServer(options: ServerOptions = {}): TlsServer {
           ...(options.needsInput ? { needsInput: options.needsInput } : {}),
           ...(options.findingIssues ? { findingIssues: options.findingIssues } : {}),
           ...(options.pluginPages ? { pluginPages: options.pluginPages } : {}),
+          ...(options.workflows ? { workflows: options.workflows } : {}),
           ...(options.issueStarts ? { issueStarts: options.issueStarts } : {}),
           ...(options.agentSettings
             ? { agentSettings: { ...options.agentSettings, csrfToken } }
@@ -725,6 +727,7 @@ type Secrets = {
   needsInput?: ServerOptions["needsInput"];
   findingIssues?: ServerOptions["findingIssues"];
   pluginPages?: ServerOptions["pluginPages"];
+  workflows?: ServerOptions["workflows"];
   codeHost?: ServerCodeHost;
   issueIntake?: Pick<IssueIntake, "handleWebhook">;
   issueSources?: ServerOptions["issueSources"];
@@ -1140,10 +1143,10 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         });
         if (response !== null) return response;
       }
-      const page = await secrets.pluginPages?.(request, {
-        principal: access.principal,
-        sessionIds,
-      });
+      const viewer = { principal: access.principal, sessionIds };
+      const page =
+        (await secrets.pluginPages?.(request, viewer)) ??
+        (await secrets.workflows?.(request, viewer));
       if (page) return page;
     }
   }

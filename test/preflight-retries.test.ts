@@ -437,9 +437,6 @@ async function runPreflight(fault: {
     ...(fault.preparation || fault.startup || mirror
       ? {
           remoteExecution: {
-            agentForSession() {
-              throw new Error("This fixture does not request a routing helper");
-            },
             agentForItem() {
               return async (options: RunAgentOptions) => {
                 if (fault.preparation && options.prepareOnly && remaining > 0) {

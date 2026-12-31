@@ -64,7 +64,9 @@ export type {
 } from "./run/progress";
 export { scrubText } from "./run/scrub";
 export {
-  addReview,
+  prepareReview,
+  type PrepareReviewInput,
+  type AddReviewResult,
   approvalRules,
   ciMappings,
   decision,
@@ -100,6 +102,8 @@ export {
   checkoutPolicyFiles,
   createGitReader,
   COMMIT_LOOKUP_UNREACHABLE,
+  neededStages,
+  type NeededStage,
   readMainPolicy,
   useGitReader,
   trustedChangedPaths,
@@ -113,6 +117,8 @@ export {
   trustedKnownMain,
   trustedFirstFileAt,
   trustedMainFile,
+  trustedMainFolder,
+  type MainFolder,
   validate,
   workspacePolicyFiles,
 } from "./facade";
@@ -185,7 +191,8 @@ export { ciPattern } from "./ci-pattern";
 export { createFakeGitReader, type GitReader } from "./policy/git";
 
 export { PolicyReadUnavailable, type PolicyReadError } from "./policy/git";
-export type { AcceptedEvidence, VerifyStages } from "./verify";
+export { checkedVerdict } from "./verify";
+export type { AcceptedEvidence, VerifyReceipt, VerifyStages } from "./verify";
 export { approvalFiles, ApprovalRefused, parseApproval, titleLine } from "./approval";
 export type { PolicyCheck } from "./checks-view";
 export { loadMemoryPolicy } from "./policy/resolve";

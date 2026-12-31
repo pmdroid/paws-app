@@ -1,5 +1,5 @@
 import { itemKeySql } from "./item-key";
-import { and, eq, gt, inArray, isNull, like, ne, or, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNull, like, ne, or, sql } from "drizzle-orm";
 import { CLOSEOUT_WAITS, type WaitReason, type WorkItemState } from "../core";
 import { schedulerWaitFilter } from "./wait-record";
 import { type Q, type Steps } from "./db";
@@ -66,7 +66,7 @@ export function* itemPhaseSourcesSteps(
   now: number,
 ): Steps<ItemPhaseSources> {
   const { workItem: i, linearSession: s, workspace: w } = q.t;
-  const { agentWait, runnerCommand } = q.t;
+  const { agentWait, runnerCommand, workExecution } = q.t;
   const { job, runnerWork, runner, runnerSetupHold, waitRecord, itemHoldInterval, queuePosition } =
     q.t;
   const ids = [...itemIds];
@@ -118,14 +118,16 @@ export function* itemPhaseSourcesSteps(
         waitSince: agentWait.startedAt,
       })
       .from(runnerWork)
-      .innerJoin(i, eq(i.currentRunId, runnerWork.runId))
+      .leftJoin(workExecution, eq(workExecution.executionId, runnerWork.executionId))
+      .innerJoin(i, or(eq(i.currentRunId, runnerWork.runId), eq(i.id, workExecution.itemId)))
       .innerJoin(runner, eq(runner.id, runnerWork.runnerId))
       .leftJoin(runnerCommand, eq(runnerCommand.id, runnerWork.commandId))
       .leftJoin(
         agentWait,
         and(eq(agentWait.runId, runnerWork.runId), eq(agentWait.generation, runnerWork.generation)),
       )
-      .where(and(inArray(i.id, ids), isNull(runnerWork.endedAt))),
+      .where(and(inArray(i.id, ids), isNull(runnerWork.endedAt)))
+      .orderBy(asc(runnerWork.executionId)),
   );
   const leases = work.filter((row) => row.leaseUntil > runnerLeaseCutoff(now));
   const pauses = yield* usagePausesSteps(

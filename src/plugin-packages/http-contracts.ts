@@ -65,11 +65,11 @@ const parts = z.object({
   skills: text.array(),
   data: text.array(),
   page: text.nullable(),
-  helper: z.object({ reads: text, tools: flag }).nullable(),
   request: flag,
   requests: flag,
-  start: flag,
   signals: flag,
+  triggers: text.array(),
+  steps: z.object({ title: text, by: z.enum(["code", "helper", "agent"]), outside: flag }).array(),
   servers: flag,
 });
 const answer = z.union([

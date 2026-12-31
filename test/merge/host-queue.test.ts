@@ -77,7 +77,7 @@ function onGitHub(
       repository,
     ).host,
   );
-  const pass = (queued: boolean, beforeEnqueue = async () => {}) =>
+  const pass = (queued: boolean, beforeEnqueue = async () => new AbortController().signal) =>
     mergeThroughHostQueue(lane, HEAD, { queued, beforeEnqueue });
   return { queue, pass };
 }
@@ -125,6 +125,7 @@ describe("the merge queue on GitHub", () => {
       const result = await pass(false, async () => {
         expect(queue.enqueued).toHaveLength(0);
         ready++;
+        return new AbortController().signal;
       });
       expect(ready).toBe(result.outcome === "queued" ? 1 : 0);
     }
@@ -188,7 +189,7 @@ function onAnyHost(
   const pass = () =>
     mergeThroughHostQueue(laneOn(host), HEAD, {
       queued: false,
-      beforeEnqueue: async () => void ready++,
+      beforeEnqueue: async () => (ready++, new AbortController().signal),
     });
   return { entered, pass, readied: () => ready };
 }

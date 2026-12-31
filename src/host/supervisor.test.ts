@@ -12,7 +12,6 @@ import {
 import {
   applyWorkItemEvent as applyEvent,
   beginImplementRun as beginRun,
-  beginMergeCall,
   claimNextJob,
   completeJob,
   enqueueJob,
@@ -27,12 +26,14 @@ import {
   prepareShutdown,
   type Db,
   type WorkItemEventRecord,
+  mergeExecutionSteps,
 } from "../db";
 import { setJournalSink } from "../journal";
 import { startHost } from "./index";
 import { HostSupervisor } from "./supervisor";
 import { WakeDetector } from "./wake";
 import { tempStore } from "../../test/pglite";
+import { beginMergeCall } from "../../test/merge-calls";
 
 const open: (() => Promise<void>)[] = [];
 
@@ -370,9 +371,7 @@ describe("host suspension and clock gaps", () => {
       },
       run: (await getRun(db, runId))?.status,
       jobs: await storedJobs(db),
-      mergeCall: await db.run((q) =>
-        q.one(q.orm.select().from(q.t.mergeCall).where(eq(q.t.mergeCall.itemId, "eng-9"))),
-      ),
+      mergeCall: await db.run((q) => mergeExecutionSteps(q, "eng-9")),
     };
   }
 

@@ -59,6 +59,7 @@ See the verification skill for [pilot and proof scenarios](.agents/skills/verify
 | `src/closeout-spec`              | Closeout policy schema, sessions, retries and evidence approval       |
 | `src/code-host`                  | The one active code host and the parts that it may lack               |
 | `src/config`                     | Home paths, environment, saved settings, agent and merge settings     |
+| `src/configuration`              | Rules for files from the configuration repository, teams included     |
 | `src/core`                       | Domain types, states, pure transition() and execution policies        |
 | `src/costs`                      | Workspace cost totals and member visibility                           |
 | `src/credentials`                | Secret files and sealed secrets                                       |
@@ -70,6 +71,7 @@ See the verification skill for [pilot and proof scenarios](.agents/skills/verify
 | `src/doctor`                     | Prerequisite checks for the dashboard and external access probes      |
 | `src/evidence`                   | Evidence storage, media, review marks and HTTP routes                 |
 | `src/execution-controls`         | Pause, resume, stop and take-over controls                            |
+| `src/executions`                 | Durable units of work: claims, retries, ends and their kinds          |
 | `src/finding-issues`             | Linear issues filed from pre-existing review findings                 |
 | `src/follow-ups`                 | Follow-up work kept in Paws: plan steps and findings, start, dismiss  |
 | `src/git`                        | Git commands, credentials, temporary repositories and push transport  |
@@ -84,6 +86,7 @@ See the verification skill for [pilot and proof scenarios](.agents/skills/verify
 | `src/install`                    | Agent adapter installation, login and usage probes                    |
 | `src/installer`                  | `paws install secrets`: env file reading and the secrets step         |
 | `src/intake`                     | Delegation intake, dependencies, ordering and repository readiness    |
+| `src/issue-flows`                | Which flow takes an issue, and starting, changing and leaving it      |
 | `src/issue-intake`               | Issue provider intake: verified events, dedup, order and authorising  |
 | `src/issue-sources`              | Source plugin installs: connect flow, settings, state, identities     |
 | `src/item-phase`                 | Current item phase: selection, timing, redaction and text             |
@@ -109,7 +112,7 @@ See the verification skill for [pilot and proof scenarios](.agents/skills/verify
 | `src/repository-config`          | Repository configuration, including VM resources and packages         |
 | `src/runner-answers`             | Runner answer storage and delivery                                    |
 | `src/runner-artifacts`           | Runner artifact storage                                               |
-| `src/runner-backend`             | Remote execution backend, helper turns and failover                   |
+| `src/runner-backend`             | Remote execution backend: agent turns and failover                    |
 | `src/runner-bundles`             | Encrypted bundles of a runner's commits, their checks and publication |
 | `src/runner-cli`                 | Runner command line entry point and daemon startup                    |
 | `src/runner-control`             | Runner HTTP routes, enrollment and runner tokens                      |
@@ -150,6 +153,7 @@ See the verification skill for [pilot and proof scenarios](.agents/skills/verify
 | `src/vm-hosts`                   | VM hosts: which issue VMs fit on a machine                            |
 | `src/vm-provider-checks`         | VM provider key checks: when they run and the latest result kept      |
 | `src/webhook-body`               | Bounded webhook request bodies and raw signature checks               |
+| `src/workflows`                  | Workflow files, runs, steps, decisions and their dashboard routes     |
 | `src/workspace`                  | Workspace membership, integrations, assignments and policies          |
 | `src/work-files`                 | Files of work with no issue: attached inputs, agent outputs, routes   |
 | `src/work-start`                 | Saving and starting work that needs no issue: approval and repository |
@@ -209,9 +213,47 @@ Use `transition()` for work-item state changes and `canReportProgress` for activ
 
 Send an item back to the agent only with `restart()` and ask a person only with `ask()`, both from `src/loop`. Do not apply `blocking_question` or open a question from anywhere else. Deterministic Closeout steps never run through a model turn. The merge lane squashes only when `mergeable(S)` holds, with expected head S. `[merge] main_moved` decides what a rebased head needs: `"ci"` (default) carries Closeout's acceptance to it and waits for green CI, `"overlap"` merges without a rebase when main touched none of the pull request's files, and `"closeout"` sends it back through Closeout.
 
+The workflow of an issue can hold accepted work back, but it never approves anything. `mayGoOn` in `src/merge` asks it for the exact commit in the transaction that starts the push, the pull request or the merge. A new act on accepted work begins with it too. What a person decided in the workflow lives there only, bound to the commit in the `gives` of its step.
+
 A lifecycle transition records the operation that happened, one event per logical step. An operation that runs no agent turn does not pass through `running`: reusing accepted work applies `closeout_accepted` from the state it waits in, an answered split or a request with nothing to publish applies `answer_completed` from `awaiting_input`, an approval or access answer that continues verification applies `reverify_requested` from `awaiting_input`, an answered Stop applies `answer_stopped`, and a failure in the merge queue applies `work_failed`. No edge enters `planning`; the state stays for stored rows and the dashboard contract.
 
 Repository documentation is for people installing, configuring and using Paws. Read source and tests for implementation details; do not add architecture notes, API contracts, design specs or technical reports. Keep verification procedures in the verification skill. Update an existing user guide first. For a new user guide, add its exact path to the exclusions in `.rulecheck/rules/docs/user-facing-only.rule.ts` and link it from another user guide. Never exempt a directory to bypass the check.
+
+## Executions
+
+An execution is one piece of work that takes time or can fail, such as an agent's turn, a check, a review, a question to the helper, a pull request or a merge. New work of this kind becomes an execution instead of a job or a table of its own.
+
+- **One row.** `execution` in Postgres holds what to do (`kind`, `input`), who allowed it, its limit, its state and its result. The same `key` gives the same execution. Only a retry on purpose makes another one, with the next `number`. A key stands for what its first number asked for (`kind`, `team`, `changes`, `input`). A start that asks something else throws, also when two come at once and also after a retry with other input.
+- **One lease.** The job `execution:<id>` is the only lease that a control plane has on it. `starts` goes up with each start, and only the newest start may send, finish or put it off. Save nothing for an execution without `hold` or `send`, which check that in your transaction. They also refuse once the lease or the time ran out. An outcome that is already there still counts after the lease ran out, until somebody else takes the job.
+- **One time limit.** `deadlineAt` is fixed when an attempt starts, and a control plane that takes over keeps it. A result that comes later ends as `failed`, or as `unclear` with `changes`. An attempt whose limit passed while Paws was away is one error, and the next attempt goes on by itself unless it has `changes`. A new attempt after an error or a `later` gets new time. What a look finds and what a runner answers count whenever they come, as long as the execution is open.
+- **One result.** Only `endExecutionSteps` in `src/db/executions.ts` ends an execution. The state, the result, the closed job, the freed VM and the wake-up for whoever asked (`execution.ended`) are one transaction. That wake-up can come twice, so `ended` reads the state and never counts.
+
+| State       | Meaning                                                                                     |
+| ----------- | ------------------------------------------------------------------------------------------- |
+| `waiting`   | Waits for its first start, a slot or the next try                                           |
+| `working`   | A control plane works on it                                                                 |
+| `away`      | A runner has the command. No control plane is needed until it answers or its deadline comes |
+| `stopping`  | The runner was asked to save its work and end                                               |
+| `done`      | It has a result                                                                             |
+| `failed`    | It ended without one                                                                        |
+| `cancelled` | Somebody or something stopped it                                                            |
+| `unclear`   | It may have changed something outside, and Paws can't tell. A person decides                |
+
+`changes: true` marks an execution that changes something outside of Paws. When its control plane dies, or it fails with an error that isn't `Refused`, it ends as `unclear` instead of running again. So does one that is stopped, fails or runs out of time while its command is out, unless its answer has a result. `merge` and `pull-request` only look at the code host after that, so they start again. A look may not say that the change didn't happen before `deadlineAt`, since the lost request can still land until then. Every execution ends at its third error or its fifth lost control plane. A pull request that Paws put into the code host's own merge queue, or saw in there, is out only when the host says so (`src/merge/leave-queue.ts`). Until then the merge lane waits and asks again before it asks a person, pushes or gives the work back. When something else takes the work out of the merge lane, such as a stop, the same transaction saves a job that asks until the pull request is out. Each call that opens a pull request, marks it ready or merges it first asks `mayGoOn` in `src/merge/flow-wait.ts` whether Closeout and the workflow still let exactly this commit go on. An opening and a merge ask in the transaction that starts the call.
+
+| Kind                    | What it does                                                                 | Code                           |
+| ----------------------- | ---------------------------------------------------------------------------- | ------------------------------ |
+| `runner`                | A turn, a review or checks on a runner. `work_execution` names the work item | `src/executions/runner.ts`     |
+| `merge`, `pull-request` | The two changes at the code host                                             | `src/loop/delivery-kinds.ts`   |
+| `step`, `ask`, `look`   | A step of a workflow, a question to the helper, a look on a VM of its own    | `src/workflows/service.ts`     |
+| `merged`                | Reads what was merged, for the steps after the merge                         | `src/workflows/merged-step.ts` |
+
+To add a kind:
+
+1. Write an `ExecutionKind`. `run` returns a result, `later` with a reason, `unclear` or `"away"` after `send`. It throws `Refused` when another try is no use. `ended` wakes whoever asked.
+2. Add it to `kinds` in `src/index.ts`. A kind that keeps a command or a VM beyond `run`, or that only looks after a loss, also needs its hooks in `src/db/execution-kinds.ts`.
+3. Start it with `startExecutionSteps` in the transaction that decides on it, with a key that names what it is for.
+4. Test a crash before and after the change outside, two control planes at once, a late answer and Stop.
 
 ## Code comments
 

@@ -14,7 +14,6 @@ export default {
     "Failed work that a person retries restarts on the same run and opens its agent's question after dispatch.",
   remoteExecution: (db) => ({
     dispatchOnAssignment: true,
-    agentForSession: () => runAgent,
     agentForItem: () =>
       cloneRunnerPg(
         { owner: "acme", repo: "widgets" },

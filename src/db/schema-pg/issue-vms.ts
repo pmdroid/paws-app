@@ -15,6 +15,7 @@ import { jsonb as providerJson } from "./types";
 import type { VmProviderState } from "../vm-provider";
 import { sql } from "drizzle-orm";
 import { workspace, workspaceUser } from "./workspace";
+import { execution } from "./executions";
 import { workItem } from "./items";
 import { runner } from "./runners";
 
@@ -52,9 +53,9 @@ export const issueVm = pgTable(
     workspaceId: text("workspace_id")
       .notNull()
       .references(() => workspace.id),
-    itemId: text("item_id")
-      .notNull()
-      .references(() => workItem.id),
+    /* Invariant: A VM belongs to a work item or to an execution, never to both. */
+    itemId: text("item_id").references(() => workItem.id),
+    executionId: text("execution_id").references(() => execution.id),
     memberUserId: text("member_user_id")
       .notNull()
       .references(() => workspaceUser.id),
@@ -97,7 +98,10 @@ export const issueVm = pgTable(
     uniqueIndex("issue_vm_item_live")
       .on(table.itemId)
       .where(sql`state NOT IN ('deleted','failed') AND released_at IS NULL`),
+    // Invariant: Deleted VMs count too, so an execution never gets a second one.
+    uniqueIndex("issue_vm_execution").on(table.executionId),
     index("issue_vm_workspace_member").on(table.workspaceId, table.memberUserId),
+    check("issue_vm_owner", sql`num_nonnulls(item_id, execution_id) = 1`),
     check(
       "issue_vm_state",
       sql`state IN ('creating','awake','asleep','unknown','deleting','deleted','failed')`,

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { RunnerEventSchema } from "../src/runner-protocol";
-import { commandRepositories, commandTools, remoteTools } from "../src/runner-worker";
+import { runRepositories, commandTools, remoteTools } from "../src/runner-worker";
 
 const definitions = [{ name: "linear_issue", description: "Read an issue.", inputSchema: {} }];
 
@@ -141,7 +141,7 @@ test("a run with addRepositories copies read-only repositories beside its checko
       prompt: "Implement the issue",
       addRepositories: true,
     };
-    const tool = commandRepositories(
+    const add = runRepositories(
       command,
       (event) => emitted.push(event),
       async (requestId) => {
@@ -152,9 +152,7 @@ test("a run with addRepositories copies read-only repositories beside its checko
       undefined,
       runRoot,
       () => published,
-    );
-    tool.preload();
-    const add = tool.addRepository!;
+    )!;
     for (const name of names.slice(0, 5))
       expect(await add(name)).toEqual({
         text: `Added at ${join(runRoot, "repositories", name)} (commit ${commit}).`,
@@ -168,14 +166,14 @@ test("a run with addRepositories copies read-only repositories beside its checko
     expect(git("status", "--porcelain")).toBe(before);
     const { addRepositories: _addRepositories, ...plain } = command;
     expect(
-      commandRepositories(
+      runRepositories(
         plain,
         () => {},
         async () => ({ answer: "{}" }),
         undefined,
         runRoot,
         () => published,
-      ).addRepository,
+      ),
     ).toBeUndefined();
   } finally {
     execFileSync("chmod", ["-R", "u+w", root]);

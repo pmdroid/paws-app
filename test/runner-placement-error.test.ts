@@ -1,3 +1,4 @@
+import { followTurn } from "./followed-turn";
 import { runnerFixtureInstance } from "./runner-instance-fixture";
 import { expect, test } from "bun:test";
 import { beginImplementRun, insertQueuedItem, runnerNameSteps } from "../src/db";
@@ -30,7 +31,10 @@ test("unavailable placement names the saved agent and why no runner can take it"
       },
     });
     await expect(
-      backend.forItem(item.id)({
+      followTurn(
+        backend,
+        item.id,
+      )({
         itemId: item.id,
         runId: run.id,
         role: "implementer",

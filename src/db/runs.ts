@@ -1,9 +1,12 @@
-import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, notExists, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import { type Checkpoint, type GitCommitPolicy, type RunKind, type RunStatus } from "../core";
 import type { Q, Steps, Db } from "./db";
+import { stopExecutionSteps } from "./executions";
 import { jsonText } from "./json-text";
-import { closeRunnerTurnWaitsForRunSteps } from "./runner-turn-waits";
+import { publicationHoldsRunSteps } from "./runner-backend-reads";
+import { endTurnSteps, lockOpenTurnSteps } from "./turn-executions";
+import { dropUsagePauseSteps } from "./usage-pause";
 
 export type StoredRun = {
   id: string;
@@ -18,6 +21,7 @@ export type StoredRun = {
 };
 
 type RunInput = {
+  id?: string;
   itemId: string;
   now: number;
   kind?: RunKind;
@@ -25,11 +29,10 @@ type RunInput = {
   status?: RunStatus;
   checkpoint?: Checkpoint | null;
   freshSession?: boolean;
-  ownerInstance?: string | null;
 };
 
 export function* insertRunSteps(q: Q, input: RunInput): Steps<StoredRun> {
-  const id = randomUUID();
+  const id = input.id ?? randomUUID();
   const checkpoint = input.checkpoint ?? null;
   yield* q.exec(
     q.orm.insert(q.t.run).values({
@@ -42,7 +45,6 @@ export function* insertRunSteps(q: Q, input: RunInput): Steps<StoredRun> {
       freshSession: input.freshSession === true ? 1 : 0,
       createdAt: input.now,
       updatedAt: input.now,
-      ownerInstance: input.ownerInstance ?? null,
     }),
   );
   const stored = yield* getRunSteps(q, id);
@@ -75,14 +77,28 @@ export function* listRunsSteps(q: Q, itemId?: string): Steps<StoredRun[]> {
   return rows.map((row) => mapRun(q, row));
 }
 
+/* Why: The commands of a check or a review are part of the item's Closeout, not attempts at the work. */
 export function* listRunsForItemsSteps(q: Q, itemIds: readonly string[]): Steps<StoredRun[]> {
   if (itemIds.length === 0) return [];
-  const { run: runTable } = q.t;
+  const { run: runTable, runnerWork, workExecution } = q.t;
   const rows = yield* q.all(
     q.orm
       .select()
       .from(runTable)
-      .where(inArray(runTable.itemId, [...itemIds]))
+      .where(
+        and(
+          inArray(runTable.itemId, [...itemIds]),
+          notExists(
+            q.orm
+              .select({ id: workExecution.executionId })
+              .from(runnerWork)
+              .innerJoin(workExecution, eq(workExecution.executionId, runnerWork.executionId))
+              .where(
+                and(eq(runnerWork.runId, runTable.id), ne(workExecution.purpose, "implement")),
+              ),
+          ),
+        ),
+      )
       .orderBy(asc(runTable.createdAt), asc(runTable.id)),
   );
   return rows.map((row) => mapRun(q, row));
@@ -92,53 +108,20 @@ export async function listRuns(store: Db, itemId?: string): Promise<StoredRun[]>
   return store.run((q) => listRunsSteps(q, itemId));
 }
 
-export function* runOwnerSteps(q: Q, runId: string): Steps<string | null> {
-  const { run: runTable } = q.t;
-  const row = yield* q.one(
-    q.orm.select({ owner: runTable.ownerInstance }).from(runTable).where(eq(runTable.id, runId)),
-  );
-  return row?.owner ?? null;
-}
-
-export async function runOwner(store: Db, runId: string): Promise<string | null> {
-  return store.run((q) => runOwnerSteps(q, runId));
-}
-
-export function* claimRunSteps(q: Q, runId: string, ownerInstance: string): Steps<void> {
-  const { run: runTable } = q.t;
-  yield* q.exec(q.orm.update(runTable).set({ ownerInstance }).where(eq(runTable.id, runId)));
-}
-
-export function* claimRunFromSteps(
-  q: Q,
-  runId: string,
-  observed: string | null,
-  ownerInstance: string,
-): Steps<boolean> {
-  const { run: runTable } = q.t;
-  const rows = yield* q.all(
-    q.orm
-      .update(runTable)
-      .set({ ownerInstance })
-      .where(
-        and(
-          eq(runTable.id, runId),
-          observed === null ? isNull(runTable.ownerInstance) : eq(runTable.ownerInstance, observed),
-        ),
-      )
-      .returning({ id: runTable.id }),
-  );
-  return rows.length > 0;
-}
-
-export async function claimRun(store: Db, runId: string, ownerInstance: string): Promise<void> {
-  await store.run((q) => claimRunSteps(q, runId, ownerInstance));
+function* saveRunStatusSteps(q: Q, id: string, status: RunStatus, now: number): Steps<void> {
+  yield* q.exec(q.orm.update(q.t.run).set({ status, updatedAt: now }).where(eq(q.t.run.id, id)));
 }
 
 export function* markRunSteps(q: Q, id: string, status: RunStatus, now: number): Steps<void> {
-  yield* q.exec(q.orm.update(q.t.run).set({ status, updatedAt: now }).where(eq(q.t.run.id, id)));
-  if (status === "ended" || status === "lost")
-    yield* closeRunnerTurnWaitsForRunSteps(q, id, `Run ${status}`, now);
+  if (status !== "ended" && status !== "lost") return yield* saveRunStatusSteps(q, id, status, now);
+  /* Invariant: The turn of a run that is over is over too, or saves its work until its own short limit. It stays open
+   * only while Paws still brings the commit of a gone runner to the host, since that becomes its answer.
+   */
+  const turn = yield* lockOpenTurnSteps(q, id);
+  yield* dropUsagePauseSteps(q, id, now);
+  yield* saveRunStatusSteps(q, id, status, now);
+  if (!turn || (yield* publicationHoldsRunSteps(q, id, now))) return;
+  yield* stopExecutionSteps(q, turn.id, `Its run is ${status}.`, now);
 }
 
 export async function markRun(
@@ -152,17 +135,18 @@ export async function markRun(
 
 export function* releaseRunCapacitySteps(q: Q, runId: string, now: number): Steps<void> {
   const { runnerWork, runnerWorkGrant } = q.t;
-  const stored = yield* getRunSteps(q, runId);
-  if (stored && (stored.status === "active" || stored.status === "provisioning"))
-    yield* markRunSteps(q, runId, "ended", now);
+  const turn = yield* lockOpenTurnSteps(q, runId);
   yield* q.exec(
     q.orm
       .update(runnerWork)
       .set({ endedAt: now })
       .where(and(eq(runnerWork.runId, runId), isNull(runnerWork.endedAt))),
   );
-  yield* closeRunnerTurnWaitsForRunSteps(q, runId, "Run capacity released", now);
   yield* q.exec(q.orm.delete(runnerWorkGrant).where(eq(runnerWorkGrant.runId, runId)));
+  yield* endTurnSteps(q, turn, { cancelled: "Paws released the runner." }, now);
+  const stored = yield* getRunSteps(q, runId);
+  if (stored && (stored.status === "active" || stored.status === "provisioning"))
+    yield* markRunSteps(q, runId, "ended", now);
 }
 
 export async function releaseRunCapacity(store: Db, runId: string, now: number): Promise<void> {
@@ -252,14 +236,13 @@ export async function getItemRunCommitPolicy(
 
 export function* loseActiveItemRunsSteps(q: Q, itemId: string, now: number) {
   const { run } = q.t;
-  const lost = yield* q.all(
+  const open = yield* q.all(
     q.orm
-      .update(run)
-      .set({ status: "lost", updatedAt: now })
-      .where(and(eq(run.itemId, itemId), inArray(run.status, ["active", "provisioning"])))
-      .returning({ id: run.id }),
+      .select({ id: run.id })
+      .from(run)
+      .where(and(eq(run.itemId, itemId), inArray(run.status, ["active", "provisioning"]))),
   );
-  for (const { id } of lost) yield* closeRunnerTurnWaitsForRunSteps(q, id, "Run lost", now);
+  for (const { id } of open) yield* markRunSteps(q, id, "lost", now);
 }
 
 export type AnsweredRunQuestion = {

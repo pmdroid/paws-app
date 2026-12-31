@@ -405,6 +405,13 @@ const relations = z.object({
   canEdit: flag,
   reason: nullable,
 });
+const flow = z.object({
+  run: text,
+  title: text,
+  file: nullable,
+  why: z.enum(view.FLOW_WHYS),
+  waits: z.object({ step: text, reason: nullable }).array().nullable(),
+});
 const detailItem = issue
   .omit({ repository: true, workState: true, pullNumber: true, finishedAt: true })
   .extend({
@@ -440,6 +447,7 @@ const detailItem = issue
       ])
       .optional(),
     relations: relations.optional(),
+    flow: flow.optional(),
   });
 const runRoute = z.union([
   z.object({ none: text }),
@@ -506,6 +514,7 @@ const closeoutCheck = z.object({
   lastActivityAt: text.nullish(),
   waiting: checkWait.nullish(),
   lastAction: text.nullish(),
+  runId: text.optional(),
   id: text,
   kind: z.enum(view.CHECK_KINDS),
   state: checkState,

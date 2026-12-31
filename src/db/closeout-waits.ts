@@ -22,22 +22,14 @@ export function* closeoutWaitSteps(
   const item = yield* getWorkItemSteps(q, itemId, true);
   if (!item || item.cancelRequested || !["verifying", "merge_queue"].includes(item.state)) return;
   const records = yield* listWaitsSteps(q, [itemId]);
-  if (
-    wait?.reason === "verification_owner" &&
-    records.some((row) => row.reason === "task_runner" || row.reason === "check_hold")
-  )
-    return;
   for (const row of records) {
     if (
       !Object.hasOwn(CLOSEOUT_WAITS, row.reason) ||
       row.reason === wait?.reason ||
       (stage === "check" && row.reason !== "check_hold") ||
-      (stage === "task" && row.reason !== "task_runner") ||
+      (stage === "task" && row.reason !== "task_runner" && row.reason !== "quota_cooldown") ||
       ((stage === "owned" || stage === "finished") && row.reason === "check_hold") ||
-      (stage === "owned" &&
-        !row.detail.reviewer &&
-        row.reason !== "verification_owner" &&
-        row.reason !== "github_missing")
+      (stage === "owned" && !row.detail.reviewer && row.reason !== "github_missing")
     )
       continue;
     yield* clearWaitSteps(q, itemId, row.reason, now);

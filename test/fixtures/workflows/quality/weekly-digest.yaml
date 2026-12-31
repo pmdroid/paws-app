@@ -1,0 +1,21 @@
+title: Weekly quality report
+trigger:
+  - use: paws/schedule
+    with: { every: week, day: monday, at: "08:00", zone: America/Los_Angeles }
+steps:
+  checks:
+    use: workflows/failed-checks
+    takes: { period: trigger }
+  findings:
+    use: workflows/review-findings
+    takes: { period: trigger }
+  text:
+    use: workflows/summary
+    takes: { notes: [checks, findings] }
+    with: { title: Quality last week }
+  publish:
+    use: paws/report
+    takes: { message: text }
+repositories:
+  - acme/commerce
+  - acme/billing

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { getWorkItem, insertQueuedItem } from "../src/db";
+import { getWorkItem, insertQueuedItem, openPawsStore, openPostgres } from "../src/db";
 import { saveSecret, useDatabaseSecrets } from "../src/credentials";
 import { startPaws } from "../src/index";
 import { tempHome } from "./helpers";
@@ -78,3 +78,26 @@ test("with [database] url the runtime reads secrets kept only in the database", 
     await server.close();
   }
 });
+
+const base = process.env.PAWS_TEST_DATABASE_URL;
+
+test.skipIf(!base)(
+  "control planes that start at once on an empty database all come up",
+  async () => {
+    const admin = openPostgres(base!);
+    const name = `paws_test_together_${process.pid}`;
+    await admin.$client.unsafe(`CREATE DATABASE "${name}"`);
+    const url = new URL(base!);
+    url.pathname = `/${name}`;
+    try {
+      const opened = await Promise.allSettled(
+        Array.from({ length: 4 }, () => openPawsStore({ url: `${url}?max=1`, pgliteDir: "" })),
+      );
+      for (const one of opened) if (one.status === "fulfilled") await one.value.close();
+      expect(opened.map(({ status }) => status)).toEqual(Array(4).fill("fulfilled"));
+    } finally {
+      await admin.$client.unsafe(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
+      await admin.$client.close();
+    }
+  },
+);

@@ -7,7 +7,6 @@ import {
 } from "../core";
 import {
   applyWorkCommandSteps,
-  commandInstance,
   completeMergedItemSteps,
   emitJobReady,
   getConfirmedRemoteMergeSteps,
@@ -23,7 +22,7 @@ import {
 import { keepLeftForLaterSteps } from "./left-for-later";
 import { worktreeBranch } from "./sources";
 
-type CommandContext = { self: string | undefined; notifications: { ready: boolean } };
+type CommandContext = { notifications: { ready: boolean } };
 
 export function issueClosedResponse(outcome: IssueClosedOutcome, sourceName: string): string {
   if (outcome === "withdrawn") return `Stopped: Paws was removed from the issue in ${sourceName}.`;
@@ -47,7 +46,6 @@ export async function closeClosedIssueTasks(
   },
 ): Promise<ClosedIssueTask[]> {
   const context: CommandContext = {
-    self: commandInstance(store),
     notifications: { ready: false },
   };
   const now = options.now?.() ?? Date.now();
@@ -87,15 +85,7 @@ export async function closeClosedIssueTasks(
       const result =
         closed.outcome === "cancelled"
           ? yield* cancelWithPullSteps(q, command, now, context, sourceName)
-          : yield* applyWorkCommandSteps(
-              q,
-              command,
-              now,
-              response,
-              {},
-              context.self,
-              context.notifications,
-            );
+          : yield* applyWorkCommandSteps(q, command, now, response, {}, context.notifications);
       if (result.deferred) continue;
       if (!result.applied) throw new Error(`Could not close ${sourceName} task ${row.id}`);
       journal(`${label} cancelled: ${why} outside this task`);
@@ -128,7 +118,6 @@ function* cancelWithPullSteps(
         now,
         issueClosedResponse("cancelled", sourceName),
         { closePullRequest: { comment } },
-        context.self,
         context.notifications,
       )
     : yield* applyWorkCommandSteps(
@@ -137,7 +126,6 @@ function* cancelWithPullSteps(
         now,
         `Canceled in ${sourceName}. PR #${pull.pullNumber} was closed; the branch is kept.`,
         { closePullRequest: { comment }, responseOnly: true },
-        context.self,
         context.notifications,
       );
 }

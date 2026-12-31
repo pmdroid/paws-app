@@ -2,6 +2,7 @@ import type { ExtensionPage } from "../../plugins";
 
 export const PLUGIN_PAGES_PATH = "/api/plugin-pages";
 
+/* Why: "repository" comes from the form of a workflow, which offers only the repositories that its file names. */
 export const PLUGIN_FIELD_KINDS = [
   "text",
   "choice",
@@ -41,8 +42,6 @@ export type PluginPage = PluginPageLink & {
 };
 
 export type PluginWork = { key: string; title: string };
-/* Why: What the row's page says about the helper that read the row last. A person can start a stopped one again. */
-export type PluginPageHelper = { state: "running" | "stopped"; message: string };
 export type PluginPageRow = {
   id: number;
   revision: number;
@@ -55,7 +54,6 @@ export type PluginPageRow = {
   /* Security: The work that a value names, by field. Null says that this person may not see it. */
   work: Record<string, PluginWork | null>;
   items: PluginWork[];
-  helper: PluginPageHelper | null;
   /* Why: The IDs of the buttons that fit the row as it is now. */
   buttons: string[];
 };

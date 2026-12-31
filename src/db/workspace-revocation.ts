@@ -2,7 +2,6 @@ import { and, asc, count, eq, isNull, max, notInArray, or, sql } from "drizzle-o
 import { alias } from "drizzle-orm/pg-core";
 import { TERMINAL_WORK_ITEM_STATES } from "../core";
 import { applyWorkCommandSteps } from "./commands";
-import { commandInstance } from "./command-delivery";
 import { emitJobReady } from "./jobs";
 import type { Q, Steps, Db } from "./db";
 import { delegatedLinearUserIdSql } from "./linear-sessions";
@@ -27,7 +26,6 @@ type RevocationChange = {
 export function* changeWorkspaceRevocationSteps(
   q: Q,
   input: RevocationChange,
-  self: string | undefined,
   notifications: { ready: boolean },
 ) {
   yield* holdMembershipAdminSteps(q, input.workspaceId, input.actorId);
@@ -55,7 +53,6 @@ export function* changeWorkspaceRevocationSteps(
         input.now,
         WORKSPACE_REVOKED_RESPONSE,
         { responseOnly: true, keepPullRequest: true },
-        self,
         notifications,
       );
       if (result.deferred) continue;
@@ -79,7 +76,7 @@ export async function changeWorkspaceRevocation(
 ): Promise<string[]> {
   const notifications = { ready: false };
   const stopped = await store.transaction((q) =>
-    changeWorkspaceRevocationSteps(q, input, commandInstance(store), notifications),
+    changeWorkspaceRevocationSteps(q, input, notifications),
   );
   if (notifications.ready) emitJobReady(store);
   return stopped;

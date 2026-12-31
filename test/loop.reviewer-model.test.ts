@@ -123,7 +123,7 @@ for (const [name, setup] of cases)
       },
       ...{ pawsRoot: layout.pawsRoot, home: layout.home, placementPollMs: 1 },
       repositories: [{ ...repository, remoteUrl: layout.bare }],
-      remoteExecution: { agentForSession: () => runAgent, agentForItem: () => runner },
+      remoteExecution: { agentForItem: () => runner },
       launch(input) {
         const script = path.join(layout.root, `${crypto.randomUUID()}.json`);
         const work = [h.writeOk(runnerCheckout(layout.pawsRoot, input.itemId)), { type: "end" }];

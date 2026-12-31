@@ -1,3 +1,4 @@
+import { followTurn } from "./followed-turn";
 import {
   boundPlacementAccounts,
   boundHeartbeat,
@@ -941,48 +942,49 @@ async function startScenario(input: {
         if (input.localAfterCancel) await adopt();
       }
       error = undefined;
-      await backend
-        .forItem(item.id)({
-          ...(input.failFirstDispatch && !retried
-            ? {
-                async prepareInputFiles() {
-                  retried = true;
-                  throw new Error("Paws stopped before dispatch");
+      await followTurn(
+        backend,
+        item.id,
+      )({
+        ...(input.failFirstDispatch && !retried
+          ? {
+              async prepareInputFiles() {
+                retried = true;
+                throw new Error("Paws stopped before dispatch");
+              },
+            }
+          : {}),
+        role: "implementer",
+        itemId: item.id,
+        runId: run.id,
+        prompt: "Write output",
+        ...(input.closeoutFocus ? { closeoutFocus: input.closeoutFocus } : {}),
+        ...(input.closeoutRoute ? { closeoutRoute: input.closeoutRoute } : {}),
+        ...input.skips,
+        ...(input.pluginSkills
+          ? {
+              pluginSkills: input.pluginSkills,
+              inputFiles: [
+                {
+                  path: join(root, "workspace", "notes.txt"),
+                  mimeType: "text/plain",
+                  bytes: Buffer.from("Notes"),
                 },
-              }
-            : {}),
-          role: "implementer",
-          itemId: item.id,
-          runId: run.id,
-          prompt: "Write output",
-          ...(input.closeoutFocus ? { closeoutFocus: input.closeoutFocus } : {}),
-          ...(input.closeoutRoute ? { closeoutRoute: input.closeoutRoute } : {}),
-          ...input.skips,
-          ...(input.pluginSkills
-            ? {
-                pluginSkills: input.pluginSkills,
-                inputFiles: [
-                  {
-                    path: join(root, "workspace", "notes.txt"),
-                    mimeType: "text/plain",
-                    bytes: Buffer.from("Notes"),
-                  },
-                ],
-              }
-            : {}),
-          worktreePath: join(root, "workspace"),
-          pawsRoot: root,
-          profile: { agent: "claude", model: null },
-          networkGit,
-          signal: new AbortController().signal,
-          onEvent(event: AcpEvent) {
-            if (event.type === "progress" && /GitHub|saved work|Skipped/.test(event.text))
-              thoughts.push(event.text);
-          },
-        })
-        .catch((caught: unknown) => {
-          error = caught;
-        });
+              ],
+            }
+          : {}),
+        worktreePath: join(root, "workspace"),
+        pawsRoot: root,
+        profile: { agent: "claude", model: null },
+        networkGit,
+        signal: new AbortController().signal,
+        onEvent(event: AcpEvent) {
+          if (event.type === "progress" && /GitHub|saved work|Skipped/.test(event.text))
+            thoughts.push(event.text);
+        },
+      }).catch((caught: unknown) => {
+        error = caught;
+      });
     }
     const stored = await getWorkItem(db, item.id);
     return {

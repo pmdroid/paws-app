@@ -122,14 +122,16 @@ async function setup(
         tokenProvider,
       }),
     pullHead: async () => null,
-    leaveMergeQueue: (_, pullNumber) =>
-      leaveGitHubMergeQueue({
+    leaveMergeQueue: async (_, pullNumber) => {
+      const left = await leaveGitHubMergeQueue({
         client,
         owner: "acme",
         repo: "one",
         prNumber: pullNumber,
         tokenProvider,
-      }),
+      });
+      return left === "left" ? "removed" : left;
+    },
     fixRoundLimit: () => syncSteps(() => limit),
     closeoutFindings: async () => findings,
     session: (item) => item.sessionKey,
@@ -475,6 +477,16 @@ describe("changes-requested reviews", () => {
     setBusy(false);
     expect(await handlePullReview(db, 501, caps)).toBe("restarted");
     expect(queue.calls).toEqual(["entry", "dequeue", "entry"]);
+  });
+
+  test("wait while GitHub's merge queue still has the pull request", async () => {
+    const { db, caps, deliver } = await setup();
+    await deliver({ id: 501, state: "changes_requested" });
+    const still = { ...caps, leaveMergeQueue: async () => "queued" as const };
+    expect(await handlePullReview(db, 501, still)).toBe("wait");
+    expect(await resumeJobs(db)).toHaveLength(0);
+    expect((await getWorkItem(db, "eng-1"))?.state).toBe("merge_queue");
+    expect(await handlePullReview(db, 501, caps)).toBe("restarted");
   });
 
   test("a pull request GitHub already merged drops the review", async () => {

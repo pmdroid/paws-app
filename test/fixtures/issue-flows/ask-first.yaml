@@ -1,0 +1,13 @@
+title: Ask before the agent starts
+trigger:
+  - use: paws/issue
+    with: { label: ask first }
+steps:
+  go:
+    use: paws/decision
+    takes: { show: trigger }
+    with: { choices: { go: Start work, nothing: Not now } }
+  implement: { use: paws/implement, when: go.go, takes: { plan: go } }
+  closeout: { use: paws/closeout, takes: { change: implement } }
+  pr: { use: paws/pull-request, takes: { passed: closeout } }
+  merge: { use: paws/merge, takes: { pull: pr } }

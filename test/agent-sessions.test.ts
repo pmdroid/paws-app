@@ -34,10 +34,7 @@ import {
   recordLinearInstallation,
   type Db,
 } from "../src/db";
-import {
-  planSessionRestoreSteps,
-  type SessionRestoreInput,
-} from "../src/runner-backend/session-restore";
+import { planSessionRestoreSteps, type SessionRestoreInput } from "../src/executions";
 import { createRunnerControl } from "../src/runner-control";
 import type { RunnerCommand } from "../src/runner-protocol";
 import { createRunnerWork, RunnerWorkFencedError, type RunnerWork } from "../src/runner-work";

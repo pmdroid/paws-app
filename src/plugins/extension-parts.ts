@@ -1,7 +1,6 @@
 import type { HostCheck, JsonValue } from "./api";
-import type { HelperPart } from "./helper";
-import type { StartPart } from "./start";
 import type { DataPart } from "./store";
+import type { WorkflowsPart } from "./workflow-parts";
 
 /* Invariant: What every part of an extension gets, besides the needs that it declares. */
 export type ExtensionHost = Readonly<{
@@ -47,9 +46,8 @@ export interface SignalsPart {
 export interface WorkParts {
   data: DataPart;
   issues: IssuesPart;
-  helper: HelperPart;
-  start: StartPart;
   signals: SignalsPart;
+  workflows: WorkflowsPart;
 }
 
 export type EventMeta = Readonly<{ id: string; at: number; attempt: number }>;

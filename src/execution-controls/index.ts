@@ -2,12 +2,10 @@ import {
   workspaceMemberUsable,
   CLEANUP_BLOCKED_NOTICE,
   auditWorkspaceAccessSteps,
-  commandInstance,
   deadDeliveryItemIdSteps,
   emitJobReady,
   cancelUnhandledJobSteps,
   enqueueCommandJob,
-  forwardCommandSteps,
   getConversationSteps,
   getWorkItemSteps,
   isNativeWorkItem,
@@ -24,6 +22,7 @@ import {
   type Db,
   type Job,
   submitCommandSteps,
+  itemWorkRunSteps,
   usagePauseSteps,
   workStartSteps,
   workspaceMemberSteps,
@@ -36,7 +35,7 @@ import { ContractBodyError, readBody, send } from "../http-contract";
 import { executionContracts as contracts } from "./http-contracts";
 export { executionContracts, HTTP_CONTRACTS } from "./http-contracts";
 import { journalCaught } from "../journal";
-import { CommandBus, TERMINAL_WORK_ITEM_STATES, type WorkCommand } from "../core";
+import { CommandBus, TERMINAL_WORK_ITEM_STATES } from "../core";
 import { actorRefusalSteps } from "../work-start";
 import type { WorkspacePrincipal } from "../workspace";
 
@@ -83,6 +82,8 @@ const TIMELINE_LINES: Record<string, (name: string) => string> = {
 
 export type ControlTarget = {
   item: WorkItemRecord;
+  /* Invariant: Who works on it, so a press never stops or continues somebody else's work. */
+  runId: string | null;
   actions: string[];
 };
 
@@ -91,7 +92,7 @@ export type ControlRequest = {
   action: string;
   principal: Principal;
   sessionIds: readonly string[];
-  expected: { version: number; currentRunId?: string | null };
+  expected: { version: number; runId?: string | null };
 };
 
 export type ControlOutcome =
@@ -113,7 +114,7 @@ type QueuedControl = {
   action: string;
   workItemId: string;
   version: number;
-  currentRunId: string | null;
+  runId: string | null;
   workspaceId: string;
   userId: string;
 };
@@ -127,7 +128,7 @@ function parseQueuedControl(payload: unknown): QueuedControl | null {
     text("workspaceId") &&
     text("userId") &&
     Number.isSafeInteger(value["version"]) &&
-    (value["currentRunId"] === null || text("currentRunId"))
+    (value["runId"] === null || text("runId"))
     ? (value as QueuedControl)
     : null;
 }
@@ -210,10 +211,13 @@ export function createExecutionControls(input: {
     );
   }
   async function actionsFor(item: WorkItemRecord, principal: Principal) {
-    const blocked = (await store.run((q) => getConversationSteps(q, item.id))).blocked;
-    const pause = item.currentRunId
-      ? await store.run((q) => usagePauseSteps(q, item.currentRunId!))
-      : null;
+    const { blocked, runId, pause } = await store.run(function* (q) {
+      const works = yield* itemWorkRunSteps(q, item);
+      return {
+        ...{ runId: works, blocked: (yield* getConversationSteps(q, item.id)).blocked },
+        pause: works ? yield* usagePauseSteps(q, works) : null,
+      };
+    });
     const actions = [
       ...((TERMINAL_WORK_ITEM_STATES as readonly string[]).includes(item.state)
         ? []
@@ -235,10 +239,11 @@ export function createExecutionControls(input: {
         ? ["clear_stuck_agent"]
         : []),
     ];
-    return { actions, blocked };
+    return { actions, blocked, runId };
   }
   async function applyAction(
     item: WorkItemRecord,
+    runId: string | null,
     action: string,
     principal: Principal,
     sessionIds: readonly string[] | null,
@@ -249,7 +254,7 @@ export function createExecutionControls(input: {
       return (
         current !== null &&
         current.version === item.version &&
-        current.currentRunId === item.currentRunId &&
+        (yield* itemWorkRunSteps(q, current)) === runId &&
         (action !== "restart_failed" || (yield* mayRetrySteps(q, current, principal)))
       );
     };
@@ -273,7 +278,6 @@ export function createExecutionControls(input: {
           now: at,
         });
     };
-    const self = commandInstance(input.db);
     let ready = false;
     if (action === "stop") {
       const applied = await store.transaction(function* (q) {
@@ -284,7 +288,6 @@ export function createExecutionControls(input: {
           { type: "stop", source: "dashboard", itemId: item.id, requestedAt: now() },
           (command) => input.bus.emit(command),
           () => (ready = true),
-          self,
         );
         if (!result.applied) throw new Error("Item changed before Stop committed");
         return true;
@@ -301,20 +304,20 @@ export function createExecutionControls(input: {
         },
         onCommitted,
       );
-    if (action === "resume_now")
-      return await store.transaction(function* (q) {
+    if (action === "resume_now") {
+      const resumed = await store.transaction(function* (q) {
         if (!(yield* canAct(q))) return false;
-        if (!(yield* resumeUsagePauseNowSteps(q, item.currentRunId!, now()))) return false;
+        if (!(yield* resumeUsagePauseNowSteps(q, runId!, now()))) return false;
         yield* onCommitted(q);
         return true;
       });
+      if (resumed) emitJobReady(input.db);
+      return resumed;
+    }
     if (action === "pause") {
       const paused = await port.pauseItem(item.id, canAct, function* (q) {
         yield* onCommitted(q);
-        if (self === undefined) return;
-        const at = now();
-        const command = { type: "stop", source: "dashboard", itemId: item.id, requestedAt: at };
-        ready = (yield* forwardCommandSteps(q, self, command as WorkCommand, at)).inserted;
+        ready = true;
       });
       if (ready) emitJobReady(input.db);
       return paused;
@@ -361,26 +364,30 @@ export function createExecutionControls(input: {
      * version does not supersede it. A retry targets a specific failure, even on the same run.
      * A replay of an applied control shares its finished job key.
      */
+    const { actions, runId } = await actionsFor(item, principal);
     if (
-      item.currentRunId !== control.currentRunId ||
+      runId !== control.runId ||
       (control.action === "restart_failed" && item.version !== control.version) ||
-      !(await actionsFor(item, principal)).actions.includes(control.action)
+      !actions.includes(control.action)
     )
       return await refuse("stale");
-    const applied = await applyAction(item, control.action, principal, sessionIds, port);
+    const applied = await applyAction(item, runId, control.action, principal, sessionIds, port);
     return applied ? "applied" : await refuse("stale");
   }
   async function stopAs(
     itemId: string,
     principal: Principal,
   ): Promise<"applied" | "denied" | "stale"> {
-    const item = await store.run((q) => getWorkItemSteps(q, itemId));
+    const { item, runId } = await store.run(function* (q) {
+      const found = yield* getWorkItemSteps(q, itemId);
+      return { item: found, runId: found ? yield* itemWorkRunSteps(q, found) : null };
+    });
     if (item === null) return "denied";
     const control: QueuedControl = {
       action: "stop",
       workItemId: item.id,
       version: item.version,
-      currentRunId: item.currentRunId,
+      runId,
       workspaceId: principal.workspaceId,
       userId: principal.userId,
     };
@@ -421,7 +428,6 @@ export function createExecutionControls(input: {
         command,
         (applied) => input.bus.emit(applied),
         () => (ready = true),
-        commandInstance(input.db),
         { keepPullRequest: true },
       );
       if (!result.applied) {
@@ -444,7 +450,7 @@ export function createExecutionControls(input: {
     return outcome;
   }
   async function perform(
-    item: WorkItemRecord,
+    { item, runId }: Pick<ControlTarget, "item" | "runId">,
     action: string,
     principal: Principal,
     sessionIds: readonly string[],
@@ -457,7 +463,7 @@ export function createExecutionControls(input: {
         action,
         workItemId: item.id,
         version: item.version,
-        currentRunId: item.currentRunId,
+        runId,
         workspaceId: principal.workspaceId,
         userId: principal.userId,
       };
@@ -471,7 +477,9 @@ export function createExecutionControls(input: {
       return "queued";
     }
     try {
-      return (await applyAction(item, action, principal, sessionIds, port)) ? "applied" : "changed";
+      return (await applyAction(item, runId, action, principal, sessionIds, port))
+        ? "applied"
+        : "changed";
     } catch (caughtError2) {
       journalCaught(caughtError2, "execution-controls.handle.immediate", item.id);
       return "failed";
@@ -486,23 +494,20 @@ export function createExecutionControls(input: {
       const direct = yield* getWorkItemSteps(q, workItemId);
       const item = direct ? yield* permittedSteps(q, direct, principal, sessionIds) : null;
       if (!item) return null;
-      return { item, actions: [] };
+      return { item, runId: null, actions: [] };
     });
     if (!found) return null;
-    return { ...found, actions: (await actionsFor(found.item, principal)).actions };
+    const { actions, runId } = await actionsFor(found.item, principal);
+    return { ...found, runId, actions };
   }
   async function controlItem(request: ControlRequest): Promise<ControlOutcome> {
     const target = await inspect(request.workItemId, request.principal, request.sessionIds);
     if (!target) return "not_found";
-    const { item, actions } = target;
+    const { item, runId, actions } = target;
     if (item.version !== request.expected.version) return "version_conflict";
-    if (
-      request.expected.currentRunId !== undefined &&
-      item.currentRunId !== request.expected.currentRunId
-    )
-      return "changed";
+    if (request.expected.runId !== undefined && runId !== request.expected.runId) return "changed";
     if (!actions.includes(request.action)) return "not_available";
-    return await perform(item, request.action, request.principal, request.sessionIds);
+    return await perform(target, request.action, request.principal, request.sessionIds);
   }
   return {
     stopTask,
@@ -602,7 +607,7 @@ export function createExecutionControls(input: {
         return send(contract, 200, { applied: true, itemId: item.id, action: "retry" });
       }
       const port = input.getPort(principal.workspaceId);
-      const { actions, blocked } = await actionsFor(item, principal);
+      const { actions, blocked, runId } = await actionsFor(item, principal);
       if (request.method === "GET")
         return send(contract, 200, {
           available: port !== null,
@@ -627,7 +632,7 @@ export function createExecutionControls(input: {
         return send(contract, 409, {
           error: "This action is no longer available. Refresh the run.",
         });
-      const performed = await perform(item, action, principal, sessionIds);
+      const performed = await perform({ item, runId }, action, principal, sessionIds);
       if (performed === "queued")
         return send(contract, 202, { applied: false, queued: true, itemId: item.id, action });
       if (performed === "unavailable")

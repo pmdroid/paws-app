@@ -2,9 +2,8 @@ import { openSecret } from "../credentials";
 import { readSecretSteps, readSettingSteps, type Db } from "../db";
 import { networkSchema, addressesOf, chooseNetwork, registerNetwork } from "../network";
 import type { NetworkSettings } from "../network";
-import { readPluginSettingsSteps } from "../plugin-settings";
+import { readPluginSettingsSteps, bindingName } from "../plugin-settings";
 import { runSettingsOf, type NetworkPlugin, type NetworkPluginHost } from "../plugins";
-import { bindingName } from "./plugin-administration";
 
 export function createNetworkHost(store: Db, paths: { home: string; secretsDir: string }) {
   let installed: readonly NetworkPlugin[] = [];

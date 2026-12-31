@@ -8,6 +8,7 @@ import {
   commandsBehind,
   earlyCommands,
   freeChecks,
+  oneSet,
   markWaiting,
   openAfter,
 } from "./policy/after";
@@ -99,8 +100,8 @@ import {
   type RerunPolicy,
   type RetryPolicy,
   type ReviewRecord,
+  type ReviewRequest,
   type ReviewResult,
-  type Reviewer,
   type Severity,
   type TestResources,
   type TestSelect,
@@ -192,9 +193,7 @@ export type RunRequest = {
   onWithheld?: (id: string) => void;
 };
 
-export type ReviewIntake = Reviewer;
-
-export type AddReviewInput = {
+export type PrepareReviewInput = {
   checkoutExclusions?: readonly string[];
   repo: string;
   base: string;
@@ -203,7 +202,6 @@ export type AddReviewInput = {
   task?: string;
   itemId: string;
   candidate: CandidateIdentity;
-  reviewer: ReviewIntake;
   evidenceDir?: string;
   retryBaseline?: readonly string[];
   trust?: EvaluateTrust;
@@ -212,6 +210,13 @@ export type AddReviewInput = {
 };
 
 export type AddReviewResult = { ok: true; record: ReviewRecord } | { ok: false; message: string };
+
+/* Invariant: The reviewer works between the two, also for hours and on another control plane. `record` judges again
+ * whether the review still counts.
+ */
+export type PreparedReview =
+  | { ok: true; request: ReviewRequest; record(reviewed: ReviewResult): Promise<AddReviewResult> }
+  | { ok: false; message: string };
 
 export function createGitReader(
   options: { env?: NodeJS.ProcessEnv; fetchTimeoutMs?: number; remoteTimeoutMs?: number } = {},
@@ -604,6 +609,47 @@ export async function trustedMainFile(
   if (!main.ok) return main;
   const file = await filled(input, () => loadFileAt(input, main.commit, path));
   return file.ok ? { ...file, commit: main.commit } : file;
+}
+
+export type MainFolder =
+  | {
+      ok: true;
+      commit: string;
+      files: readonly Readonly<{ path: string; object: string; text: string }>[];
+    }
+  | ({ ok: false; message: string } & PolicyReadError);
+const MOST_FILES = 200;
+const MOST_BYTES = 32 * 1024;
+
+/* Invariant: Every file of one folder at the commit that origin/main has now. */
+export async function trustedMainFolder(
+  repo: string,
+  folder: string,
+  remote?: GitReader,
+): Promise<MainFolder> {
+  const reader = remote ?? gitReader;
+  if (reader === mirrorReader && !statSync(repo, { throwIfNoEntry: false })?.isDirectory())
+    return { ok: false, message: `${repo} is not cloned` };
+  const input = { repo, git: readerAt(reader, undefined) };
+  const main = await confirmedOriginMain(input);
+  if (!main.ok) return main;
+  const unreadable = { ok: false, message: `could not read ${folder} on origin/main` } as const;
+  const listed = await filled(input, () => input.git.listBlobs(repo, main.commit, folder));
+  if (!listed.ok) return unreadable;
+  const blobs = listed.blobs.filter(
+    ({ mode, path }) => mode.startsWith("100") && path.endsWith(".yaml"),
+  );
+  if (blobs.length > MOST_FILES)
+    return { ok: false, message: `${folder} has more than ${MOST_FILES} files.` };
+  const files = [];
+  for (const { object, path } of blobs) {
+    const read = await filled(input, () => input.git.readBlob(repo, object));
+    if (!read.ok) return unreadable;
+    if (read.bytes.byteLength > MOST_BYTES)
+      return { ok: false, message: `${path} is larger than ${MOST_BYTES / 1024} KB.` };
+    files.push({ path, object, text: Buffer.from(read.bytes).toString("utf8") });
+  }
+  return { ok: true, commit: main.commit, files };
 }
 
 export function workspacePolicyFiles(root: string): PolicyFilesLoad {
@@ -1120,6 +1166,35 @@ export async function readMainPolicy(
   };
 }
 
+export type NeededStage = { check: string; stage: string };
+
+/* Invariant: Only the plugin checks that every change needs. One that a path, a profile or a person decides isn't here. */
+export async function neededStages(
+  repo: string,
+  main: string,
+  reader: GitReader = mirrorReader,
+): Promise<NeededStage[]> {
+  const input = { repo, git: reader };
+  const loaded = await filled(input, () => loadCommitPolicy(input, main));
+  if (!loaded.ok) {
+    if (loaded.kind === "unavailable")
+      throw new PolicyReadUnavailable(loaded.message, loaded.retryAfterMs, PUBLIC_POLICY_PATH);
+    return [];
+  }
+  const { items = [], profiles = {} } = loaded.policy ?? {};
+  const skipped = new Set(Object.values(profiles).flatMap(({ skip }) => skip ?? []));
+  return items.flatMap((item) =>
+    item.kind !== "verify" ||
+    "supported" in item ||
+    item.paths ||
+    item.except ||
+    item.optional ||
+    skipped.has(item.id)
+      ? []
+      : [{ check: item.id, stage: item.stageId }],
+  );
+}
+
 async function lastPolicyChange(repo: string, main: string): Promise<string | null> {
   const logged = await git(
     repo,
@@ -1274,7 +1349,7 @@ export async function preExistingFindings<T extends Finding>(
   return findings.filter((finding) => isPreExisting(finding, changed));
 }
 
-export async function addReview(input: AddReviewInput): Promise<AddReviewResult> {
+export async function prepareReview(input: PrepareReviewInput): Promise<PreparedReview> {
   const loaded = await loadOrigin(
     input.repo,
     input.checkoutExclusions,
@@ -1318,7 +1393,9 @@ export async function addReview(input: AddReviewInput): Promise<AddReviewResult>
     },
     env,
   );
-  const reviewed = await input.reviewer.review({
+  const slot = { policyDigest: policy.digest, head: resolved.head, itemId: input.itemId };
+  const round = await createEvidenceStore({ root: evidenceDir }).nextAttempt(slot);
+  const request: ReviewRequest = {
     checkoutExclusions: input.checkoutExclusions,
     item,
     candidate,
@@ -1327,9 +1404,10 @@ export async function addReview(input: AddReviewInput): Promise<AddReviewResult>
     policyDigest: policy.digest,
     skillFiles: policy.skillFiles,
     worktree: input.repo,
+    round,
     ...(earlier.length > 0 ? { earlier } : {}),
-  });
-  return withRetryLock(evidenceDir, policy.retry !== undefined, async () => {
+  };
+  const save = async (reviewed: ReviewResult): Promise<AddReviewResult> => {
     const current = await finish(
       input,
       policy,
@@ -1343,24 +1421,20 @@ export async function addReview(input: AddReviewInput): Promise<AddReviewResult>
       return { ok: false, message: row?.message ?? current.message ?? "review is blocked" };
     }
     const evidence = createEvidenceStore({ root: evidenceDir });
-    const attempt = await evidence.nextAttempt({
-      policyDigest: policy.digest,
-      head: resolved.head,
-      itemId: input.itemId,
-    });
+    const attempt = await evidence.nextAttempt(slot);
     const record = toReviewRecord(
       input,
       item.id,
       resolved.base,
       resolved.head,
-      policy.digest,
+      slot.policyDigest,
       attempt,
       reviewed,
     );
     try {
       await evidence.add(record);
     } catch (error) {
-      journalCaught(error, "facade.addReview.add", input.itemId);
+      journalCaught(error, "facade.prepareReview.save", input.itemId);
       const message = error instanceof Error ? error.message : String(error);
       return { ok: false, message };
     }
@@ -1379,7 +1453,13 @@ export async function addReview(input: AddReviewInput): Promise<AddReviewResult>
       };
     }
     return { ok: true, record: written };
-  });
+  };
+  return {
+    ok: true,
+    request,
+    record: (reviewed) =>
+      withRetryLock(evidenceDir, policy.retry !== undefined, () => save(reviewed)),
+  };
 }
 
 async function earlierRounds(
@@ -1436,7 +1516,7 @@ export function checksToRunNow(
   document: DecisionDocument,
   bypassed: readonly BypassedChecks[],
 ): string[] {
-  return freeChecks(checks, due, afterView({ bypassed }, document));
+  return oneSet(checks, freeChecks(checks, due, afterView({ bypassed }, document)));
 }
 
 /* Invariant: Plugin checks and commands share one order: `after` first, then the order in the file.
@@ -1618,7 +1698,7 @@ async function finish(
     input.trust,
   );
   if (result.items.some((item) => item.kind === "verify" && item.state === "unsupported")) {
-    await verifyItems(result, policy, input.verifyStages, input.evidenceDir, execute, published, {
+    await verifyItems(result, policy, input.verifyStages, execute, published, {
       records: snapshot.records,
       changes: (item) => changedFiles(input.repo, base, head, item, input.env),
     });
@@ -1947,7 +2027,7 @@ async function loadOrigin(
 }
 
 function toReviewRecord(
-  input: AddReviewInput,
+  input: PrepareReviewInput,
   itemId: string,
   base: string,
   head: string,

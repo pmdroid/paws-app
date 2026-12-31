@@ -35,7 +35,6 @@ export {
 } from "./lifecycle";
 export {
   ASK_TEAM_REASON,
-  findAskedQuestionSteps,
   findOpenQuestion,
   findOpenQuestionSteps,
   getQuestion,

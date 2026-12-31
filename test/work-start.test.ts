@@ -1,7 +1,7 @@
+import { bindingName } from "../src/plugin-settings";
 import { DAY, reminders, subscribeToReminders, sweepLiveness } from "./input-reminders";
 import { rmSync } from "node:fs";
 import { scratchDirectory } from "./local/scratch";
-import { bindingName } from "../src/settings";
 import { sealSecret } from "../src/credentials";
 import { createProvider } from "../packages/plugin-1password/src/plugin";
 import { createExtensions } from "../src/extensions";
@@ -35,6 +35,7 @@ import {
   reviseWork,
   runWorkScheduleOccurrence,
   saveAndStartWork,
+  retryRacedWrite,
   saveWork,
   startWork,
   updateWorkSchedule,
@@ -754,4 +755,18 @@ test("a cancelled proposal does not start", async () => {
   await db.transaction((q) => applyWorkItemEventSteps(q, saved.item.id, "cancel"));
   const start = await startWork(db, { actor: ADA, itemId: saved.item.id });
   expect(!start.ok && start.refusal.reason).toBe("not_proposed");
+});
+
+test("a write that lost a race for a unique row is tried once more", async () => {
+  const db = await openStore();
+  let tries = 0;
+  const again = retryRacedWrite(db, function* (q) {
+    tries++;
+    if (tries === 1)
+      yield* q.exec(
+        q.orm.insert(q.t.workspace).values({ id: "workspace", name: "", createdAt: 1 }),
+      );
+    return tries;
+  });
+  expect(await again).toBe(2);
 });

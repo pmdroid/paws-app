@@ -40,6 +40,10 @@ export type PublishChangeInput = Readonly<{
   expected: string | null;
   /* Why: Null means that Paws couldn't tell. */
   changed: readonly string[] | null;
+  /* Invariant: Called right before each request that changes something on the host, which has to end with this signal. A
+   * repeated text changes nothing.
+   */
+  begin(): Promise<AbortSignal>;
   push(): Promise<{ branch: string; head: string }>;
   linkedPull?: number;
   /* Why: The host's list can lag behind the pull request that Paws recorded for this work. */
@@ -66,6 +70,11 @@ export type PublishChangeResult =
   | Readonly<{ outcome: "foreign"; number: number; url: string }>
   | Readonly<{ outcome: "nothing_to_open" }>;
 
+const push = async (input: PublishChangeInput) => {
+  if (input.expected !== input.head) await input.begin();
+  return input.push();
+};
+
 /* Invariant: Only early CI publication may precede Closeout acceptance. */
 export async function publishChange(input: PublishChangeInput): Promise<PublishChangeResult> {
   return input.linkedPull === undefined
@@ -76,7 +85,7 @@ export async function publishChange(input: PublishChangeInput): Promise<PublishC
 async function publishOwnChange(input: PublishChangeInput): Promise<PublishChangeResult> {
   const { host, repository, title } = input;
   const { changes } = host;
-  const pushed = await input.push();
+  const pushed = await push(input);
   const { branch, head } = pushed;
   const login = input.member?.login;
   const approval = input.member ? await mustApprove(input, input.member, head) : false;
@@ -92,8 +101,11 @@ async function publishOwnChange(input: PublishChangeInput): Promise<PublishChang
         ? `Opened by @${login}, who delegated it.`
         : null,
   );
-  const updated = async (ref: ChangeRef, body: string) =>
-    readyValue(await changes.edit(ref, { title, body }));
+  const updated = async (change: Change, body: string) => {
+    const same = change.title === title && change.body === body;
+    const call = same ? {} : { signal: await input.begin() };
+    return readyValue(await changes.edit(change.ref, { title, body }, call));
+  };
   const published = (change: Change, evidence: string): PublishedChange => ({
     outcome: "published",
     ...pushed,
@@ -105,21 +117,22 @@ async function publishOwnChange(input: PublishChangeInput): Promise<PublishChang
     const recorded = await recordedChange(input, input.recordedPull, branch);
     if (recorded && "outcome" in recorded) return recorded;
     if (recorded)
-      return published(
-        input.early ? recorded : await updated(recorded.ref, text.body),
-        text.evidence,
-      );
+      return published(input.early ? recorded : await updated(recorded, text.body), text.evidence);
   }
-  const opened = await changes.open({
-    draft: true,
-    repository,
-    branch,
-    expectedHead: head,
-    base: BASE,
-    title,
-    body: text.body,
-    ...(member ? { member } : {}),
-  });
+  const signal = await input.begin();
+  const opened = await changes.open(
+    {
+      draft: true,
+      repository,
+      branch,
+      expectedHead: head,
+      base: BASE,
+      title,
+      body: text.body,
+      ...(member ? { member } : {}),
+    },
+    { signal },
+  );
   switch (opened.outcome) {
     case "nothing_to_open":
       return { outcome: "nothing_to_open" };
@@ -147,15 +160,16 @@ async function publishOwnChange(input: PublishChangeInput): Promise<PublishChang
     if (input.ownPulls && !input.ownPulls.includes(ref.number))
       return { outcome: "foreign", number: ref.number, url: change.url };
     const { body, evidence } = refusedText ?? text;
-    return published(input.early ? change : await updated(ref, body), evidence);
+    return published(input.early ? change : await updated(change, body), evidence);
   }
   // Why: The pull request exists now. A failure here must not lose it, because the next try would take it for someone else's.
   const author = member && memberRefused === undefined ? member.login : null;
   if (input.reviewer && input.reviewer.toLowerCase() !== author?.toLowerCase())
     await host.requestReviewers?.(ref, [input.reviewer]).catch(() => null);
   if (!refusedText || memberRefused === undefined) return published(change, text.evidence);
-  const corrected = await changes
-    .edit(ref, { body: refusedText.body })
+  const corrected = await input
+    .begin()
+    .then((call) => changes.edit(ref, { body: refusedText.body }, { signal: call }))
     .then(readyValue)
     .catch((error: unknown) => {
       journalCaught(error, "publishChange.memberRefused", input.itemId, "keeping its first text");
@@ -222,7 +236,7 @@ async function publishLinkedChange(
   };
   const before = await read();
   if ("outcome" in before) return before;
-  const pushed = await input.push();
+  const pushed = await push(input);
   const change = await read();
   if ("outcome" in change) return change;
   if (input.early)
@@ -234,10 +248,11 @@ async function publishLinkedChange(
     };
   const marker = publishedMarker(pushed.head);
   const comments = readyValue(await changes.comments(ref));
-  if (!comments.some(({ body }) => body.includes(marker)))
-    readyValue(
-      await changes.comment(ref, `${publishedPullRequestBody(input).trim()}\n\n${marker}`),
-    );
+  if (!comments.some(({ body }) => body.includes(marker))) {
+    const text = `${publishedPullRequestBody(input).trim()}\n\n${marker}`;
+    const signal = await input.begin();
+    readyValue(await changes.comment(ref, text, { signal }));
+  }
   return {
     outcome: "published",
     ...pushed,

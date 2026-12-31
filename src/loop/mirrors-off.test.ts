@@ -123,9 +123,6 @@ async function mirrorsOff() {
       githubForRepository: forGitHub(() => binding),
       codeHostForRepository: () => boundGitHubHost(binding, github.access),
       remoteExecution: {
-        agentForSession() {
-          throw new Error("This fixture runs no agent");
-        },
         agentForItem() {
           throw new Error("This fixture runs no agent");
         },

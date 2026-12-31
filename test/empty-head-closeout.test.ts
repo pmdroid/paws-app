@@ -159,7 +159,7 @@ async function scenario(commits: boolean, routed?: object) {
       client: githubClient(bare, github, [], repository),
     })),
     launch,
-    remoteExecution: { agentForItem: () => runner, agentForSession: () => runAgent },
+    remoteExecution: { agentForItem: () => runner },
     closeoutGate: (options) => {
       const gate = createCloseoutGate(options);
       const record = (request: { headSha: string; route?: unknown }) => {

@@ -119,7 +119,7 @@ export function squashPull(
   summary: string,
 ) {
   const { lane, commit } = open(input, expected.head, summary);
-  const { beforeMergeCall = async () => {}, beforeSquash } = input;
+  const { beforeMergeCall = async () => new AbortController().signal, beforeSquash } = input;
   return mergeOnHost(lane, expected, commit, {
     beforeMergeCall,
     ...(beforeSquash ? { beforeSquash } : {}),

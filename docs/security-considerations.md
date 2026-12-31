@@ -20,6 +20,12 @@ Review runner access when a member leaves or a host is retired. Use the Runners 
 
 When the workspace pays with its own API keys, every agent turn can read the key it runs with. Use keys made only for Paws, set a spending limit at the provider, and replace a key there if it may have leaked.
 
+## Virtual machines for workflows
+
+A [workflow](workflows.md) step can let a coding agent look into something on a virtual machine of its own, before anybody starts work on an issue. This is off for every team until an admin allows it, either after a person presses a button or by itself. The text that started the workflow can come from people outside, and it reaches an agent that runs commands, so allow it only for teams whose repositories and sources you would also hand to an agent.
+
+The agent gets a checkout of one commit without a remote, the workspace's API key for its model provider, and no way to push. Paws takes only its answer and the list of commands that it ran, and then deletes the machine. The workspace pays, for at most 2 of these machines at once and 10 a day.
+
 ## Verify a downloaded package
 
 ```sh

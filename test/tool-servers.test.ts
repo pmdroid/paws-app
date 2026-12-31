@@ -1,3 +1,4 @@
+import { bindingName } from "../src/plugin-settings";
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { z } from "zod";
 import mcp from "../packages/plugin-mcp/src/plugin";
@@ -5,7 +6,6 @@ import { sealSecret } from "../src/credentials";
 import { replaceSecretSteps } from "../src/db";
 import type { ExtensionServers, ToolServer } from "../src/plugins";
 import { pluginSettings } from "../src/plugins/api";
-import { bindingName } from "../src/settings";
 import { extensionSite, repositoryFile } from "./extension-site";
 import { savePluginValues } from "./plugin-values";
 

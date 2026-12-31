@@ -1,7 +1,11 @@
 import { readSecretSteps, replaceSecretSteps, type Q, type Steps } from "../db";
-import { pluginIdOf, readPluginSettingsSteps, type PluginValues } from "../plugin-settings";
+import {
+  pluginIdOf,
+  readPluginSettingsSteps,
+  type PluginValues,
+  bindingName,
+} from "../plugin-settings";
 import { vmSettingValues, type JsonValue, type PluginDefinition } from "../plugins";
-import { bindingName } from "../settings";
 import type { IssueSourceSecrets } from "./state";
 
 function secretNames(definition: PluginDefinition, workspaceId: string) {

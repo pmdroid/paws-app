@@ -927,7 +927,18 @@ export async function runRunnerAvailability(
 }
 
 export function* runRunnerAvailabilitySteps(q: Q, runId: string): Steps<RunnerAvailability | null> {
-  const { runner, runnerWork } = q.t;
+  const { runnerWork } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select({ runnerId: runnerWork.runnerId })
+      .from(runnerWork)
+      .where(eq(runnerWork.runId, runId)),
+  );
+  return row ? yield* runnerAvailabilitySteps(q, row.runnerId) : null;
+}
+
+export function* runnerAvailabilitySteps(q: Q, runnerId: string): Steps<RunnerAvailability | null> {
+  const { runner } = q.t;
   const row = yield* q.one(
     q.orm
       .select({
@@ -937,9 +948,8 @@ export function* runRunnerAvailabilitySteps(q: Q, runId: string): Steps<RunnerAv
         revokedAt: runner.revokedAt,
         lastSeenAt: runner.lastSeenAt,
       })
-      .from(runnerWork)
-      .innerJoin(runner, eq(runner.id, runnerWork.runnerId))
-      .where(eq(runnerWork.runId, runId)),
+      .from(runner)
+      .where(eq(runner.id, runnerId)),
   );
   if (!row) return null;
   const { revokedAt, ...availability } = row;

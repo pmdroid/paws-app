@@ -288,7 +288,7 @@ function hostLine(host: VmHost, runner: Runner | undefined, view: RunnerListView
   const owner = runner?.ownerName;
   const os = [runner?.os?.id, runner?.os?.version].filter(Boolean).join(" ");
   const facts = (line?.facts ?? []).filter((fact) => fact !== os && fact !== owner);
-  const vms = hostedIssues(host, view.issueVms).map((vm) => vm.identifier);
+  const vms = hostedIssues(host, view.issueVms).map((vm) => vm.identifier ?? vm.title);
   return {
     id: host.id,
     name: host.name,
@@ -1053,7 +1053,7 @@ export function runnerDetailMarkup(
                 hosted
                   .map((vm) => {
                     const [glyph, status] = issueVmStatus(vm);
-                    return `<li class="slot-row">${detailGlyph(glyph)}${issueLink(vm.identifier, vm.title)}<span class="slot-facts">${esc(status)}</span></li>`;
+                    return `<li class="slot-row">${detailGlyph(glyph)}${vm.identifier === null ? esc(vm.title) : issueLink(vm.identifier, vm.title)}<span class="slot-facts">${esc(status)}</span></li>`;
                   })
                   .join("") +
                 "</ul>"

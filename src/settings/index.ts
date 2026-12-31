@@ -5,7 +5,6 @@ export {
   PROJECT_SETTINGS_PATH,
   PLUGIN_PACKAGES_PATH,
   handlePluginSettings,
-  bindingName,
   type PluginAdministration,
   type PluginCheckRun,
 } from "./plugin-administration";

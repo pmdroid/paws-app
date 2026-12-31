@@ -388,7 +388,7 @@ const carriesBundle = (command: RunnerJob["command"]) =>
   command.type === "run" ||
   command.type === "review" ||
   command.type === "checks" ||
-  (command.type === "helper" && command.purpose === "probe_write");
+  (command.type === "helper" && command.purpose === "look");
 
 function validateBundle(file: number, spool: RunnerSpool): void {
   const info = fstatSync(file);
@@ -437,11 +437,8 @@ function openOptional(path: string): number | undefined {
 function helperRepositoryJob(spool: RunnerSpool, executionId: string, repository?: string) {
   const job = readRunnerJob(spool, executionId);
   if (
-    (job.command.type === "run"
-      ? !job.command.addRepositories
-      : job.command.type !== "helper" ||
-        job.command.purpose !== "consult" ||
-        !job.command.repositories) ||
+    job.command.type !== "run" ||
+    !job.command.addRepositories ||
     (repository !== undefined && !RunnerRepositoryNameSchema.safeParse(repository).success)
   )
     throw new Error("Job takes no helper repositories");

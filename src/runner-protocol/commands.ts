@@ -6,7 +6,6 @@ import { RUN_SECRET_MIME, RunnerInputFilesSchema, RunnerPromptContextSchema } fr
 import { HostToolDefinitionsSchema } from "./host-tools";
 import { RunnerLivePreviewSchema } from "./preview";
 import { RunnerBrowserSchema } from "./browser";
-import { RunnerProbePathSchema } from "./probes";
 import { RunnerStorageCleanupFields } from "./storage";
 
 export const RUNNER_LEASE_MS = 60_000;
@@ -146,6 +145,20 @@ export const RunnerInstalledRuntimeSchema = z.object({
 });
 
 export const RunnerInstalledRuntimesSchema = z.array(RunnerInstalledRuntimeSchema).max(64);
+
+export const LOOK_MINUTES = { least: 5, most: 60 };
+const LOOK_MARGIN_MS = 300_000;
+
+const RunnerLookSchema = z.strictObject({
+  repository: ownerRepository,
+  commit: sha,
+  minutes: z.number().int().min(LOOK_MINUTES.least).max(LOOK_MINUTES.most),
+  /* Why: The JSON Schema of the answer's form. */
+  answer: HostToolDefinitionsSchema.element.shape.inputSchema.refine(
+    (schema) => Buffer.byteLength(JSON.stringify(schema)) <= 16_384,
+  ),
+  runtimes: RunnerRuntimesSchema.optional(),
+});
 
 const common = {
   id,
@@ -393,7 +406,7 @@ export const RunnerCommandSchema = z
       tool: RunnerToolSchema.optional(),
       browser: RunnerBrowserSchema.optional(),
       ...closeoutFields,
-      closeoutRulesFirst: z.literal(true),
+      closeoutRulesFirst: z.literal(true).optional(),
       rulecheckMode: z.enum(["shadow", "enforce"]),
       testRetries: z
         .array(
@@ -447,28 +460,14 @@ export const RunnerCommandSchema = z
     z.strictObject({
       ...common,
       type: z.literal("helper"),
-      sessionId: id,
-      sessionGeneration: generation,
-      purpose: z.enum([
-        "classify",
-        "select_repository",
-        "conversation",
-        "probe_distill",
-        "probe_write",
-        "consult",
-      ]),
+      sessionId: id.optional(),
+      sessionGeneration: generation.optional(),
+      purpose: z.enum(["classify", "select_repository", "conversation", "probe_distill", "look"]),
       profile: RunnerProfileSchema,
       prompt: z.string().min(1).max(393_216),
       account: agentWork.account,
       conversation: z.strictObject({ itemId: id, runId: id, resumeSessionId: id }).optional(),
-      probe: z
-        .strictObject({ repository: ownerRepository, path: RunnerProbePathSchema })
-        .optional(),
-      repositories: z
-        .array(ownerRepository)
-        .max(RUNNER_HELPER_REPOSITORIES)
-        .refine((names) => new Set(names).size === names.length)
-        .optional(),
+      look: RunnerLookSchema.optional(),
     }),
     z.strictObject({
       ...common,
@@ -508,7 +507,9 @@ export const RunnerCommandSchema = z
   .refine((command) => {
     if (!("account" in command) || !command.account?.route) return true;
     const route = command.account.route;
-    if (command.type !== "run" && command.type !== "review") return false;
+    if (command.type !== "run" && command.type !== "review" && command.type !== "helper")
+      return false;
+    if (command.type === "helper" && !isLook(command)) return false;
     if (
       command.profile.agent !== route.agent ||
       command.profile.model !== route.model ||
@@ -596,7 +597,7 @@ export const RunnerCommandSchema = z
   .refine(
     (command) =>
       command.type !== "helper" ||
-      (command.purpose === "consult" || probeHelper(command.purpose)
+      (isLook(command) || command.purpose === "probe_distill"
         ? Buffer.byteLength(command.prompt) <= RUNNER_LONG_HELPER_PROMPT_BYTES
         : command.prompt.length <= 65_536),
     { path: ["prompt"], message: "prompt is too long" },
@@ -608,41 +609,39 @@ export const RunnerCommandSchema = z
   )
   .refine(
     (command) =>
-      command.type !== "helper" || !probeHelper(command.purpose) || command.account !== undefined,
-    { path: ["account"], message: "probe helpers run under an agent account" },
+      command.type !== "helper" ||
+      !(isLook(command) || command.purpose === "probe_distill") ||
+      command.account !== undefined,
+    { path: ["account"], message: "probe and look helpers run under an agent account" },
+  )
+  .refine(
+    (command) => command.type !== "helper" || isLook(command) === (command.look !== undefined),
+    { path: ["look"], message: "only look carries look" },
   )
   .refine(
     (command) =>
       command.type !== "helper" ||
-      (command.purpose === "probe_write") === (command.probe !== undefined),
-    { path: ["probe"], message: "only probe_write carries probe" },
-  )
-  .refine(
-    (command) =>
-      command.type !== "helper" ||
-      command.purpose === "consult" ||
-      command.repositories === undefined,
-    { path: ["repositories"], message: "only consult carries repositories" },
+      [command.sessionId, command.sessionGeneration].every(
+        (value) => (value === undefined) === isLook(command),
+      ),
+    { path: ["sessionId"], message: "every helper but look belongs to a session" },
   );
 
-type HelperPurpose =
-  | "classify"
-  | "select_repository"
-  | "conversation"
-  | "probe_distill"
-  | "probe_write"
-  | "consult";
+type HelperPurpose = "classify" | "select_repository" | "conversation" | "probe_distill" | "look";
 
-const probeHelper = (purpose: HelperPurpose) =>
-  purpose === "probe_distill" || purpose === "probe_write";
+const isLook = (command: { type: string; purpose?: string }) =>
+  command.type === "helper" && command.purpose === "look";
 
 export function runnerHelperLifetime(purpose: HelperPurpose): number {
   if (purpose === "conversation") return RUNNER_CONVERSATION_MS;
-  if (probeHelper(purpose) || purpose === "consult") return 900_000;
+  if (purpose === "look") return runnerLookLifetime(LOOK_MINUTES.most);
+  if (purpose === "probe_distill") return 900_000;
   return 60_000;
 }
 
 export const RUNNER_CONVERSATION_MS = 900_000;
+/* Why: The minutes are the agent's own. The checkout before and the answer after it need some more. */
+export const runnerLookLifetime = (minutes: number) => minutes * 60_000 + LOOK_MARGIN_MS;
 export const RUNNER_LONG_HELPER_PROMPT_BYTES = 393_216;
 
 export type RunnerCommand = z.infer<typeof RunnerCommandSchema>;
@@ -652,6 +651,7 @@ export function isLeasedRunnerCommand(
 ): command is Extract<RunnerCommand, { type: "run" | "review" | "checks" }> {
   return ["run", "review", "checks"].includes(command.type);
 }
+export type RunnerLook = z.infer<typeof RunnerLookSchema>;
 export type RunnerProfile = z.infer<typeof RunnerProfileSchema>;
 
 export type RunnerInstalledRuntime = z.infer<typeof RunnerInstalledRuntimeSchema>;

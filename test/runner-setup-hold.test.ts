@@ -13,7 +13,7 @@ import { CURRENT_RUNNER_RELEASE } from "./pglite-fixtures";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { sql, type SQL } from "drizzle-orm";
 import { JOB_KIND, systemClock, type WorkCommand } from "../src/core";
 import {
@@ -45,6 +45,7 @@ import { createRunnerWork } from "../src/runner-work";
 import { dispatch } from "../src/scheduler";
 import { workspaceId } from "../src/workspace";
 import { seed, seedCredential, shareIssueVmRunners } from "./pglite-fixtures";
+import { localGitRemotes } from "./local-git-remote";
 import { tempStore } from "./pglite";
 import { waitFor } from "./wait-for";
 
@@ -52,16 +53,7 @@ const GITHUB_URL = "https://github.com/acme/fixture.git";
 const REPOSITORY = { owner: "acme", repo: "fixture", remoteUrl: GITHUB_URL };
 const OWNER = "owner";
 const DAY_MS = 24 * 60 * 60_000;
-const gitConfig = ["GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"] as const;
-const previousGitConfig = gitConfig.map((key) => process.env[key]);
-
-afterAll(() => {
-  gitConfig.forEach((key, index) => {
-    const value = previousGitConfig[index];
-    if (value === undefined) delete process.env[key];
-    else process.env[key] = value;
-  });
-});
+const readLocally = localGitRemotes();
 
 type Rows = Record<string, unknown>[];
 const rows = async (db: Db, query: SQL): Promise<Rows> => {
@@ -101,11 +93,7 @@ async function holdFixture(starterRunner: StarterRunner) {
   await git(["-C", source, "add", "."]);
   await git(["-C", source, "commit", "-m", "Fixture"]);
   await git(["clone", "--bare", source, origin]);
-  Object.assign(process.env, {
-    GIT_CONFIG_COUNT: "1",
-    GIT_CONFIG_KEY_0: `url.${origin}.insteadOf`,
-    GIT_CONFIG_VALUE_0: GITHUB_URL,
-  });
+  readLocally(GITHUB_URL, origin);
 
   const { db, close } = await tempStore();
   const exec = (query: SQL) => rows(db, query);
@@ -268,11 +256,12 @@ async function holdFixture(starterRunner: StarterRunner) {
       return { command: "/forbidden-local-agent", args: [] };
     },
     remoteExecution: {
-      agentForSession() {
-        throw new Error("This fixture does not request a routing helper");
-      },
       agentForItem(itemId) {
-        return (options) => backend.forItem(itemId)({ ...options, networkGit: git });
+        return (options) =>
+          backend.forItem(itemId)({
+            ...options,
+            networkGit: (args) => git(args.map((arg) => (arg === GITHUB_URL ? origin : arg))),
+          });
       },
     },
   });

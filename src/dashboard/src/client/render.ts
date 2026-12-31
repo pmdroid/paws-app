@@ -1,6 +1,7 @@
 import { localWorkspace } from "./workspace-identity";
 import { historyButton, issueTimestamp, originalRequest } from "./issue-details";
 import { issueProgress, hasConversation, progressHeader } from "./issue-tracker";
+import { runTranscript } from "./run-transcript";
 import { RULECHECK_RESULT_ID, RULECHECK_RESULT_LABEL } from "../rulecheck-report";
 import {
   ISSUE_GROUPS,
@@ -58,7 +59,7 @@ import {
   utcClock,
 } from "./format";
 import { routeHref, type Route } from "./route";
-import { itemLabel, parseEngineUrl, plainTask } from "./format";
+import { itemLabel, plainTask } from "./format";
 import { codeHostLabel } from "./running-code-host";
 import { issueVmProperty } from "./issue-vms";
 import {
@@ -75,6 +76,7 @@ import {
   renderCloseoutChecks,
   sectionOpen,
   sectionToggle,
+  transcriptHref,
   type CloseoutView,
 } from "./closeout";
 import { renderRuleResults } from "./rules";
@@ -115,6 +117,7 @@ import {
 import { issueTimeCost, timeCostToggleKey } from "./issue-time-cost";
 import { deadDeliveriesSection } from "./dead-deliveries";
 import { visualReviewSection } from "./visual-review";
+import { flowLine } from "./issue-flow";
 import { originLine, originMark } from "./work-origin";
 import { NEW_WORK_PANEL, ISSUE_START_PANEL, workPanelButton } from "./work-panel";
 import { renderApprovals } from "./approvals";
@@ -141,7 +144,6 @@ import {
   subIssueBackLink,
   subIssueSections,
 } from "./issue-split-progress";
-import { dashboardPath } from "../../../dashboard-links";
 
 import {
   filterChip,
@@ -548,15 +550,8 @@ function issuePage(
     run,
     generatedAt: snapshot.generatedAt,
   });
-  const engine = engineUrl === null ? null : parseEngineUrl(engineUrl);
-  const transcriptPath =
-    run === undefined ? null : dashboardPath(`/runs/${encodeURIComponent(run.id)}/transcript`);
-  const transcriptHref =
-    transcriptPath === null || snapshot.source !== "live"
-      ? null
-      : engine === null
-        ? transcriptPath
-        : new URL(transcriptPath, engine).href;
+  const transcriptUrl =
+    run === undefined || snapshot.source !== "live" ? null : transcriptHref(run.id, engineUrl);
   const now = journey(item, run, verdict);
   const ciWait =
     item.mergePhase === "ci"
@@ -770,11 +765,13 @@ function issuePage(
     const requestKey =
       "issue-request:" + item.id + (waiting ? ":waiting" : ":run:" + (run?.id ?? item.attempts));
     const requestOpen = sectionOpen(closeout, requestKey, waiting);
+    const runEntries = run ? runTranscript(run.id) : [];
     const transcript =
-      !full && !asks && !hasConversation(snapshot, run)
+      !full && !asks && !hasConversation(snapshot, run, runEntries)
         ? ""
         : transcriptPreview({
             run,
+            transcript: runEntries,
             filters: transcriptFilters(),
             questions: asks,
             working: false,
@@ -835,7 +832,7 @@ function issuePage(
                         : line("No action needed.", now.reason);
     const next = `${!settled && run?.usagePause ? usagePauseSection(item, run, run.usagePause) : ""}${panel}`;
     const costsOpen = sectionOpen(closeout, timeCostToggleKey(item.id, mode), false);
-    const summary = `${originLine(item, snapshot.generatedAt)}${
+    const summary = `${originLine(item, snapshot.generatedAt)}${flowLine(item)}${
       issueTimeCost(snapshot.timeCost, {
         view: mode,
         itemId: item.id,
@@ -943,7 +940,7 @@ function issuePage(
     <nav class="crumbs" aria-label="Breadcrumb" hidden><a href="${routeHref({ view: "issues", id: null })}">Issues</a></nav>
     <header class="issue-heading">
       <div class="issue-id-row"><span class="lin-id">${esc(item.id)}</span>${status}${delegated ? `<span>${esc(ago(delegated, snapshot.generatedAt).replace(/ ago$/, ""))} since delegated</span>` : ""}${issueActions(item, visibilityControl(snapshot))}</div>
-      <h1 class="issue-title">${esc(item.title)}</h1>${originLine(item, snapshot.generatedAt)}
+      <h1 class="issue-title">${esc(item.title)}</h1>${originLine(item, snapshot.generatedAt)}${flowLine(item)}
       ${previewLink}
       <p id="issue-costs" class="mt-2 text-xs tabular-nums text-muted-foreground" hidden></p>
     </header>
@@ -983,7 +980,7 @@ function issuePage(
     ${localChangeSlot(snapshot, item)}
     ${workFilesSlot(snapshot)}
     ${renderIssueRelations(item.id, item.relations)}
-    ${historySection(snapshot, item, run, closeout, transcriptHref)}
+    ${historySection(snapshot, item, run, closeout, transcriptUrl)}
     ${filedFromLine(snapshot)}
     ${run?.usagePause ? usagePauseSection(item, run, run.usagePause) : executionControls(item)}
     </div>
@@ -1466,7 +1463,7 @@ function historySection(
   item: StatusItem,
   run: StatusRun | undefined,
   view: CloseoutView,
-  transcriptHref: string | null,
+  transcriptLink: string | null,
 ): string {
   const rounds = fixRounds(snapshot, item, run);
   const extra = runDetails(item);
@@ -1475,9 +1472,9 @@ function historySection(
   const key = `history:${item.id}`;
   const open = sectionOpen(view, key, false);
   const transcript =
-    transcriptHref === null
+    transcriptLink === null
       ? ""
-      : `<a class="history-transcript text-sm" href="${esc(transcriptHref)}" target="_blank" rel="noopener" aria-label="Open full agent transcript">Transcript</a>`;
+      : `<a class="history-transcript text-sm" href="${esc(transcriptLink)}" target="_blank" rel="noopener" aria-label="Open full agent transcript">Transcript</a>`;
   const list = events.length
     ? `<div class="issue-lines history-list" role="list">${events
         .map(([at, label]) =>
@@ -1609,11 +1606,11 @@ function queueNotice(item: StatusItem): string {
   return `<section class="closeout-result queue-notice" aria-labelledby="queue-${esc(item.id)}"><span class="result-icon" aria-hidden="true">${item.queue.position}</span><div><h3 id="queue-${esc(item.id)}">${esc(queueHeading(item.queue))}</h3>${detail}</div></section>`;
 }
 
-function activityActions(transcriptHref: string | null, links: StatusLink[]): string {
+function activityActions(transcriptLink: string | null, links: StatusLink[]): string {
   const transcript =
-    transcriptHref === null
+    transcriptLink === null
       ? ""
-      : `<a class="btn" href="${esc(transcriptHref)}" target="_blank" rel="noopener">Open full agent transcript</a>`;
+      : `<a class="btn" href="${esc(transcriptLink)}" target="_blank" rel="noopener">Open full agent transcript</a>`;
   const buttons = transcript + linkButtons(links);
   return buttons ? `<div class="row wrap">${buttons}</div>` : "";
 }

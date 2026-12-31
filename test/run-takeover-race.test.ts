@@ -3,7 +3,7 @@ import { sql } from "drizzle-orm";
 import { JOB_KIND, type Checkpoint, type StartupDecision } from "../src/core";
 import {
   beginImplementRun,
-  claimRun,
+  claimNextJob,
   closeExpiredRunnerLeases,
   finishRunnerWorkSteps,
   getRun,
@@ -15,12 +15,9 @@ import {
   prepareShutdown,
   recoverOnStartup,
   registerInstance,
-  runOwner,
-  takeOverGoneRuns,
   type Db,
-  type InstanceRole,
 } from "../src/db";
-import { recoverRunnerWorkStall } from "../src/runner-work";
+import { holdItemJob } from "./held-job";
 import { pgliteServer, sqlRows } from "./pglite";
 import { factsOf, HOUR, progressJobs, seedFixture, violations } from "./workflow-world";
 
@@ -42,14 +39,9 @@ async function twoStores(): Promise<[Db, Db]> {
   return [server.store, postgresDb(pool)];
 }
 
-function instance(db: Db, role: InstanceRole, host: string, now: number) {
-  return registerInstance(db, { role, host, version: null, now });
-}
-
-async function abandonedRun(db: Db, itemId: string, owner: string): Promise<string> {
+async function abandonedRun(db: Db, itemId: string): Promise<string> {
   await insertQueuedItem(db, { id: itemId, sessionKey: `${itemId}-session`, now: DEAD_AT });
   const { run } = await beginImplementRun(db, itemId, DEAD_AT, checkpoint);
-  await claimRun(db, run.id, owner);
   return run.id;
 }
 
@@ -117,19 +109,15 @@ function barrier(parties: number) {
   };
 }
 
-describe("run takeover", () => {
-  test("a web process leaves a dead worker's run, attempts, jobs and leases alone", async () => {
+describe("recovery beside other control planes", () => {
+  test("a web process leaves lost work, its attempts, jobs and leases alone", async () => {
     const [db] = await twoStores();
-    const worker = await instance(db, "worker", "acme-worker", DEAD_AT);
-    const runId = await abandonedRun(db, "acme-1", worker.id);
+    const runId = await abandonedRun(db, "acme-1");
     await liveRunnerWork(db, runId);
     const before = await authority(db);
-    const web = await instance(db, "web", "acme-web", NOW);
 
-    expect(await recoverOnStartup(db, NOW, undefined, web.id, { role: "web" })).toEqual([]);
-    expect(await takeOverGoneRuns(db, web.id, NOW, { role: "web" })).toEqual([]);
+    expect(await recoverOnStartup(db, NOW, { role: "web" })).toEqual([]);
 
-    expect(await runOwner(db, runId)).toBe(worker.id);
     expect(await getWorkItem(db, "acme-1")).toMatchObject({
       state: "running",
       recoveryAttempts: 0,
@@ -137,22 +125,6 @@ describe("run takeover", () => {
     expect(await resumes(db, "acme-1")).toEqual([]);
     expect(await authority(db)).toEqual(before);
   });
-
-  const contenders: {
-    name: string;
-    second: (db: Db, id: string, beforeClaim: () => Promise<void>) => Promise<StartupDecision[]>;
-  }[] = [
-    {
-      name: "another worker's startup recovery",
-      second: (db, id, beforeClaim) =>
-        recoverOnStartup(db, NOW, undefined, id, { role: "worker", beforeClaim }),
-    },
-    {
-      name: "the run.takeover job on another worker",
-      second: (db, id, beforeClaim) =>
-        takeOverGoneRuns(db, id, NOW, { role: "worker", beforeClaim }),
-    },
-  ];
 
   const runners: {
     runner: string;
@@ -171,62 +143,67 @@ describe("run takeover", () => {
     },
   ];
 
-  for (const contender of contenders)
-    for (const scenario of runners)
-      test(`a worker's startup recovery races ${contender.name} with ${scenario.runner}: one claims the run and decides once`, async () => {
-        const [first, second] = await twoStores();
-        const dead = await instance(first, "worker", "acme-dead", DEAD_AT);
-        const runId = await abandonedRun(first, "acme-1", dead.id);
-        if (scenario.runner === "a live runner") await liveRunnerWork(first, runId);
-        const a = await instance(first, "worker", "acme-a", NOW);
-        const b = await instance(second, "worker", "acme-b", NOW);
-        const bothObserved = barrier(2);
+  for (const scenario of runners)
+    test(`two workers that start at once with ${scenario.runner} decide once`, async () => {
+      const [first, second] = await twoStores();
+      const runId = await abandonedRun(first, "acme-1");
+      if (scenario.runner === "a live runner") await liveRunnerWork(first, runId);
+      const bothObserved = barrier(2);
+      const starts = async (db: Db, host: string) => {
+        const { id } = await registerInstance(db, {
+          role: "worker",
+          host,
+          version: null,
+          now: NOW,
+        });
+        return { role: "worker", instanceId: id, beforeClaim: bothObserved } as const;
+      };
+      const [a, b] = [await starts(first, "acme-a"), await starts(second, "acme-b")];
 
-        const decisions = await Promise.all([
-          recoverOnStartup(first, NOW, undefined, a.id, {
-            role: "worker",
-            beforeClaim: bothObserved,
-          }),
-          contender.second(second, b.id, bothObserved),
+      const decisions = await Promise.all([
+        recoverOnStartup(first, NOW, a),
+        recoverOnStartup(second, NOW, b),
+      ]);
+
+      expect(decisions.flat()).toEqual([scenario.decision]);
+      expect(await getWorkItem(first, "acme-1")).toMatchObject(scenario.item);
+      expect(await resumes(first, "acme-1")).toHaveLength(1);
+      if (scenario.runner === "a live runner") {
+        expect((await getRun(first, runId))?.status).toBe("active");
+        expect(await authority(first)).toEqual([
+          expect.objectContaining({ run_id: runId, generation: 1, ended_at: null }),
         ]);
+      }
+    });
 
-        expect(decisions.flat()).toEqual([scenario.decision]);
-        const winner = decisions[0]!.length === 1 ? a.id : b.id;
-        expect(await runOwner(first, runId)).toBe(winner);
-        expect(await getWorkItem(first, "acme-1")).toMatchObject(scenario.item);
-        expect(await resumes(first, "acme-1")).toHaveLength(1);
-        if (scenario.runner === "a live runner") {
-          expect((await getRun(first, runId))?.status).toBe("active");
-          expect(await authority(first)).toEqual([
-            expect.objectContaining({ run_id: runId, generation: 1, ended_at: null }),
-          ]);
-        }
-      });
+  test("two workers claim the job of a dead one once, and only after its lease", async () => {
+    const [first, second] = await twoStores();
+    await abandonedRun(first, "acme-1");
+    const until = NOW + 30_000;
+    const id = await holdItemJob(first, "acme-1", { by: "acme-dead", now: DEAD_AT, until });
+    const claims = (now: number) =>
+      Promise.all([
+        claimNextJob(first, { workerId: "acme-a", queues: [JOB_KIND.start], now }),
+        claimNextJob(second, { workerId: "acme-b", queues: [JOB_KIND.start], now }),
+      ]).then((jobs) => jobs.filter((job) => job !== null));
+    expect(await claims(until - 1)).toEqual([]);
+    expect(await claims(until)).toMatchObject([{ id, attempts: 2 }]);
+    expect(await getWorkItem(first, "acme-1")).toMatchObject({
+      state: "running",
+      recoveryAttempts: 0,
+    });
+  });
 
-  test("a returning old owner cannot finish, stop or extend the new attempt", async () => {
+  test("a returning old worker cannot finish or stop the new attempt", async () => {
     const [db] = await twoStores();
-    const old = await instance(db, "worker", "acme-old", DEAD_AT);
-    const runId = await abandonedRun(db, "acme-1", old.id);
-    await liveRunnerWork(db, runId);
-    const unrelated = await abandonedRun(db, "acme-2", old.id);
-    const current = await instance(db, "worker", "acme-new", NOW);
-    const web = await instance(db, "web", "acme-web", NOW);
-    await takeOverGoneRuns(db, current.id, NOW, { role: "worker" });
-    expect(await runOwner(db, runId)).toBe(current.id);
-    await db.run((q) =>
-      q.exec(q.orm.delete(q.t.runnerWorkGrant).where(sql`${q.t.runnerWorkGrant.runId} = ${runId}`)),
-    );
-    await db.run((q) =>
-      q.exec(q.orm.delete(q.t.runnerWork).where(sql`${q.t.runnerWork.runId} = ${runId}`)),
-    );
+    const runId = await abandonedRun(db, "acme-1");
+    await holdItemJob(db, "acme-1", { by: "acme-new", now: DEAD_AT, until: NOW + 30_000 });
     await liveRunnerWork(db, runId, 2);
     const attempt = await authority(db);
     const item = await getWorkItem(db, "acme-1");
 
     expect(await db.transaction((q) => finishRunnerWorkSteps(q, runId, 1, NOW))).toBe(0);
-    await prepareShutdown(db, NOW, undefined, old.id);
-    await recoverRunnerWorkStall(db, NOW - 1, 120_000, old.id);
-    await recoverRunnerWorkStall(db, NOW - 1, 120_000, web.id);
+    await prepareShutdown(db, NOW, undefined, "acme-old");
 
     expect(await authority(db)).toEqual(attempt);
     expect((await getRun(db, runId))?.status).toBe("active");
@@ -234,7 +211,6 @@ describe("run takeover", () => {
       state: item!.state,
       version: item!.version,
     });
-    expect(await runOwner(db, unrelated)).toBe(current.id);
   });
 });
 

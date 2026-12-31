@@ -6,13 +6,14 @@ import { latestCandidateRisk, listWorkItemsByStates } from "../../src/db";
 import { cloneRunnerPg } from "../e2e-harness";
 import { runnerCheckout } from "../helpers";
 import type { Proof } from "./harness";
+import { checksOf } from "../closeout-runner";
 
 let commands = 0;
 const BASELINE = ".rulecheck/baseline.json";
 const allowance = '{"rules":{"format":{"paths":{"widgets.txt":1}}}}';
 
 async function runner(options: RunAgentOptions): Promise<RunAgentResult> {
-  if (!options.checksCommand) return runAgent(options);
+  if (!checksOf(options)) return runAgent(options);
   commands++;
   const bin = join(options.pawsRoot, "proof-bin");
   mkdirSync(bin, { recursive: true });
@@ -41,7 +42,7 @@ exit 1
     agentExited: true,
     cancelled: false,
     timedOut: false,
-    closeoutReport: await session.runRemaining(options.checksCommand.rulecheckMode),
+    closeoutReport: await session.runRemaining(checksOf(options)!.rulecheckMode),
   };
 }
 
@@ -59,7 +60,6 @@ export default {
     ".rulecheck/rules/format.rule.ts": "export {};\n",
   },
   remoteExecution: (db) => ({
-    agentForSession: () => runAgent,
     agentForItem: () => cloneRunnerPg({ owner: "acme", repo: "widgets" }, runner, db),
   }),
   agent({ purpose, itemId }) {

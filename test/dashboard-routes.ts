@@ -19,6 +19,7 @@ import { RUNS_ROUTES } from "./dashboard-routes/runs";
 import { LINEAR_ROUTES } from "./dashboard-routes/linear";
 import { LINK_ASKS_ROUTES } from "./dashboard-routes/link-asks";
 import { EXECUTION_CONTROLS_ROUTES } from "./dashboard-routes/execution-controls";
+import { WORKFLOWS_ROUTES } from "./dashboard-routes/workflows";
 import { PLUGIN_PAGES_ROUTES } from "./dashboard-routes/plugin-pages";
 import { REVIEW_FINDINGS_ROUTES } from "./dashboard-routes/review-findings";
 import { FOLLOW_UPS_ROUTES } from "./dashboard-routes/follow-ups";
@@ -60,6 +61,7 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
   ...LINK_ASKS_ROUTES,
   ...EXECUTION_CONTROLS_ROUTES,
   ...PLUGIN_PAGES_ROUTES,
+  ...WORKFLOWS_ROUTES,
   ...REVIEW_FINDINGS_ROUTES,
   ...FOLLOW_UPS_ROUTES,
   ...VISUAL_REVIEW_CHANGES_ROUTES,

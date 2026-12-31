@@ -1,8 +1,6 @@
 import { expect, test } from "bun:test";
 import { JOB_KIND } from "../src/core";
 import {
-  beginMergeCallSteps,
-  endMergeCallSteps,
   enqueueJobSteps,
   getConfirmedRemoteMergeSteps,
   mergeCallInFlightSteps,
@@ -11,6 +9,7 @@ import {
   type ConfirmedRemoteMerge,
 } from "../src/db";
 import { describePglite, insertWorkItem } from "./pglite-fixtures";
+import { beginMergeCallSteps, endMergeCallSteps } from "./merge-calls";
 
 const merge: ConfirmedRemoteMerge = {
   itemId: "item",

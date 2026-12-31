@@ -133,7 +133,7 @@ After setup, consecutive command checks with `parallel: true` run together, up t
 
 ### Choose the order
 
-Commands and plugin checks run in the order of the file. Reviews follow them, except a review with `parallel: true`, which starts at once. Add `after` to a check that needs others to pass first:
+Commands and plugin checks run in the order of the file. Reviews follow them. A review with `parallel: true` doesn't wait for their results. It lines up together with them and also runs when one of them fails. Add `after` to a check that needs others to pass first:
 
 ```yaml
 items:
@@ -156,6 +156,15 @@ items:
 - A named check that is skipped because no changed file matches its `paths`, or whose failure someone bypassed, holds nothing back.
 - Checks with `parallel: true` still wait for the ones they name.
 - A command behind a plugin check, a review or evidence can't run during the agent's turn, so Closeout runs it afterwards. With `review_first`, a `fast` command behind one that isn't `fast` doesn't hold the turn either.
+
+### How checks and reviews run
+
+A runner gets one command of a work item at a time, because its checks and reviews share one checkout. The command checks of the repository are one command together, and each review is one of its own. The next command starts when the runner is done with the one before it, so two reviews of the same work run one after the other. While it waits for a runner, Closeout takes no slot from other work, and it goes on after Paws restarts.
+
+A review that breaks off, for example because its agent crashed, runs up to three times: again after 10 seconds, and once more after another 40 seconds. After that the review has failed, Closeout shows the reason, and the next Closeout asks for it again. Findings are a result, so they never start another try.
+
+- When an agent account reaches its usage limit, the review goes on with another account that may do it, or waits until the limit ends. That doesn't count as a try.
+- When an agent account is signed out, the next try uses another account. If the workspace pays with a key that was refused, the review waits for an admin to renew it, and that doesn't count as a try.
 
 ### Choose checks for each kind of work
 

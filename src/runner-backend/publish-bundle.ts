@@ -1,6 +1,10 @@
 import { checkpointRef, isLocalRepository } from "../core";
 import {
+  answerExecutionSteps,
   emitJobReady,
+  lockRunExecutionSteps,
+  runExecutionSteps,
+  runHoldsItemSteps,
   endLostRunnerWorkSteps,
   getRunSteps,
   getWorkItemSteps,
@@ -12,7 +16,6 @@ import {
   runnerWorkAssignmentSteps,
   savesFinalCheckpointSteps,
   updateRunBundleSteps,
-  wakeRunWatches,
   type Db,
   type Job,
   type JobContext,
@@ -38,7 +41,7 @@ import {
   savedRunnerCommand,
 } from "../runner-protocol";
 import { currentRepositoryCommandSteps } from "../runner-repository-commands";
-import { recordRunnerResultSteps } from "../runner-results";
+import { recordRunnerResultSteps, type SettleTurnSteps } from "../runner-results";
 
 export type RunScope = (q: Q, runId: string, workspaceId: string) => Steps<unknown>;
 export type PublishReceipt = (
@@ -64,7 +67,7 @@ function* currentRunSteps(q: Q, receipt: RunReceipt, scope: RunScope, at: number
   const work = yield* runnerWorkAssignmentSteps(q, receipt.runId);
   if (
     !item?.branchName ||
-    item.currentRunId !== receipt.runId ||
+    !(yield* runHoldsItemSteps(q, item, receipt.runId, work?.executionId ?? null)) ||
     work?.generation !== receipt.generation ||
     work.commandId !== receipt.commandId ||
     work.workspaceId !== receipt.workspaceId
@@ -193,6 +196,7 @@ export function publishBundleHandler(
   publish: PublishReceipt,
   scope: RunScope,
   now: () => number = Date.now,
+  settleTurnSteps?: SettleTurnSteps,
 ) {
   return async (job: Job, context: JobContext): Promise<void> => {
     const { receiptId } = (job.payload ?? {}) as Partial<PublishBundlePayload>;
@@ -213,6 +217,7 @@ export function publishBundleHandler(
 
     // Invariant: Holds the work's row, so a loss is marked before this answer or sees it.
     const lostSteps = function* (q: Q) {
+      if (candidate) yield* lockRunExecutionSteps(q, candidate.runId);
       const work = candidate && (yield* runnerWorkAssignmentSteps(q, candidate.runId, true));
       return work?.generation === candidate?.generation && work?.lostAt != null;
     };
@@ -222,11 +227,14 @@ export function publishBundleHandler(
         if (!(yield* context.isCurrentSteps(q))) return false;
         yield* updateRunBundleSteps(q, receipt.id, { publication });
         if (candidate === null || !lost || (yield* recorded(q, candidate)) !== null) return true;
-        const { runId, generation } = candidate;
-        yield* endLostRunnerWorkSteps(q, runId, generation, now(), false);
+        const { runId, generation, commandId } = candidate;
+        yield* endLostRunnerWorkSteps(q, runId, generation, now(), false, why);
+        const executionId = yield* runExecutionSteps(q, runId);
+        if (executionId)
+          yield* answerExecutionSteps(q, executionId, commandId, { failed: why }, now());
         return true;
       });
-      if (candidate) wakeRunWatches(store, candidate.runId);
+      if (saved && candidate) emitJobReady(store);
       journal(`${label} ${why}${saved ? "" : "; the job claim changed"}`);
     };
     const succeed = async (published: string, ref: string) => {
@@ -243,7 +251,8 @@ export function publishBundleHandler(
         const outcome = candidate.outcome as object;
         const result = RunnerResultSchema.parse({ ...outcome, candidateSha: published });
         const { runId, generation } = candidate;
-        const input = { runId, generation, runnerId: still.runnerId, command: still.command };
+        const { runnerId, command } = still;
+        const input = { runId, generation, runnerId, command, settleTurnSteps };
         const payload = JSON.stringify(result);
         return {
           ...(yield* recordRunnerResultSteps(q, { ...input, result, payload, at: now() })),
@@ -251,7 +260,6 @@ export function publishBundleHandler(
         };
       });
       if (saved?.woke) emitJobReady(store);
-      if (candidate) wakeRunWatches(store, candidate.runId);
       journal(`${label} published ${published} to ${ref}${saved?.note ?? "; the claim changed"}`);
     };
 

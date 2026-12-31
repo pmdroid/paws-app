@@ -89,7 +89,6 @@ export interface RepositoryHost {
     input: OnPull,
   ): Promise<{ merged: false } | { merged: true; sha: string | null; url: string | null }>;
   pullMergeable(input: OnPull & { reads?: number }): Promise<PullMergeable | null>;
-  leaveMergeQueue(input: OnPull): Promise<"left" | "not_queued" | "merged" | "closed">;
   reviewThreads(number: number): Promise<ReviewThread[]>;
   recentFeedback(input: OnPull): Promise<FeedbackBatch[]>;
   react(input: { commentId: number; on: "review" | "conversation" }): Promise<void>;

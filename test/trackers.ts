@@ -2,10 +2,9 @@ import type { Db } from "../src/db";
 import { readSecretSteps, replaceSecretSteps } from "../src/db";
 import { trackerButtons, type IssueSources } from "../src/issue-sources";
 import { pluginSettings } from "../src/loop";
-import { pluginIdOf } from "../src/plugin-settings";
+import { pluginIdOf, bindingName } from "../src/plugin-settings";
 import { PluginConfigError } from "../src/plugins";
 import {
-  bindingName,
   handlePluginSettings,
   pluginButtonsOf,
   PLUGINS_SETTINGS_PATH,

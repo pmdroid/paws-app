@@ -76,6 +76,7 @@ export {
   itemIssueVmRepositorySteps,
 } from "./dispatch";
 export type { IssueVmDrivers } from "./dispatch";
+export { lookOnIssueVmSteps, type IssueVmLook } from "./look";
 export { ISSUE_VM_DELETE_RETRY_MS, ISSUE_VM_DELETE_SLOW_RETRY_MS } from "./delete";
 export {
   buildIssueVmProviders,

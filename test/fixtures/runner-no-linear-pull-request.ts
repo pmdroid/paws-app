@@ -14,7 +14,6 @@ import * as closeoutSpec from "../../src/closeout-spec";
 import * as loop from "../../src/loop";
 import { startPaws } from "../../src/index";
 import {
-  commandInstance,
   getWorkItem,
   listOutbox,
   listWorkItems,
@@ -130,7 +129,7 @@ spyOn(loop, "attachOrchestrator").mockImplementation((options) => {
   services = { work, results, health };
   const backend = createRemoteAgentRunner({
     store,
-    instanceId: commandInstance(store)!,
+    instanceId: jobs.options.instanceId!,
     work,
     results,
     health,
@@ -166,11 +165,7 @@ spyOn(loop, "attachOrchestrator").mockImplementation((options) => {
     })),
     remoteExecution: {
       agentForItem: backend.forItem,
-      agentForSession() {
-        throw new Error("Unexpected routing helper");
-      },
       cancelItem: (id) => backend.cancelItem(id),
-      runInProgress: async (id) => backend.runInProgress(id),
     },
     launch() {
       return { command: "/forbidden-local-agent", args: [] };

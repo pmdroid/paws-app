@@ -9,7 +9,6 @@ import {
 import {
   applyWorkItemEvent,
   beginImplementRun,
-  beginMergeCall,
   bindWorkItemRepositorySteps,
   closeExpiredRunnerLeasesSteps,
   closeoutPolicyDigests,
@@ -37,6 +36,7 @@ import {
 import { askSteps } from "../src/loop";
 import { RUNNER_LEASE_GRACE_MS } from "../src/runner-protocol";
 import { tempStore } from "./pglite";
+import { beginMergeCall } from "./merge-calls";
 
 export const T0 = 1_000_000_000;
 export const MINUTE = 60_000;
@@ -365,9 +365,7 @@ export class World {
   async start(): Promise<void> {
     this.trace.push(`start@${this.now - T0}`);
     const wake = { armed: false };
-    await this.db.transaction((q) =>
-      recoverOnStartupSteps(q, this.now, undefined, undefined, wake),
-    );
+    await this.db.transaction((q) => recoverOnStartupSteps(q, this.now, undefined, wake));
   }
 
   async sweep(): Promise<void> {

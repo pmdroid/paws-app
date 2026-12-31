@@ -5,7 +5,6 @@ import {
   beginImplementRun,
   claimNextJob,
   startUsagePause,
-  clearUsagePausesSteps,
   enqueueJob,
   recoverOnStartup,
   closeoutWaitSteps,
@@ -21,6 +20,7 @@ import { currentPhasesForItemsSteps } from "../item-phase";
 import { waitForMergeTurn, waitForRunnerSlot, questionEffects } from "../loop";
 import { answerPg, askPg } from "../../test/questions";
 import { tempStore } from "../../test/pglite";
+import { seed } from "../../test/pglite-fixtures";
 import { sweepLiveness } from "./sweep";
 
 const minute = 60_000;
@@ -195,7 +195,7 @@ test.each(["capacity", "usage"])(
         },
         clock.mono(),
       );
-      await db.run(clearUsagePausesSteps);
+      await seed(db, (q) => q.orm.delete(q.t.usagePause));
       clock.advance(100 * minute - 1);
       await sweep();
       expect(await question()).toBeNull();
@@ -215,19 +215,6 @@ test.each(["capacity", "usage"])(
     expect((await question())?.reason).toBe("closeout_quiet");
   },
 );
-
-test("a sibling waiting for ownership cannot replace the task runner's deadline", async () => {
-  const { db, clock, id, wait, sweep, question } = await setup();
-  const runner = await wait({ reason: "task_runner" });
-  clock.advance(29 * minute);
-  await wait({ reason: "verification_owner" });
-  expect(await db.run((q) => listWaitsSteps(q, [id]))).toEqual([runner!]);
-  await sweep();
-  expect(await question()).toBeNull();
-  clock.advance(minute);
-  await sweep();
-  expect(await question()).toMatchObject({ kind: "runner-wait" });
-});
 
 test("a GitHub wait can ask even when reading repository limits would fail", async () => {
   const { db, clock, wait, question } = await setup();

@@ -18,7 +18,6 @@ import {
   failedRunJobs,
   fetchUpstreamMain,
   hasOpenPullOnPrefix,
-  leaveGitHubMergeQueue,
   mergeCheckoutDirty,
   mergedPullHeads,
   mintInstallationToken,
@@ -155,8 +154,6 @@ function repositoryCalls(
     pullMerge: (input: Input<typeof readPullMerge>) => readPullMerge({ ...at, ...input }),
     pullMergeable: ({ number, ...input }: Numbered<Input<typeof readPullMergeable>>) =>
       readPullMergeable({ ...at, ...input, prNumber: number }),
-    leaveMergeQueue: ({ number, ...input }: Numbered<Input<typeof leaveGitHubMergeQueue>>) =>
-      leaveGitHubMergeQueue({ ...at, ...input, prNumber: number }),
     reviewThreads: (number: number) => readReviewThreads({ ...at, prNumber: number }),
     recentFeedback: async (input: Input<typeof readRecentPullFeedback>) =>
       (await readRecentPullFeedback({ ...at, ...input })).map(({ source, entries }) => ({

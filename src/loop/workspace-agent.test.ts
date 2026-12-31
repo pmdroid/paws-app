@@ -235,7 +235,8 @@ const REFUSED_PROVIDERS: readonly (readonly [
 
 test.each(REFUSED_PROVIDERS)(
   "work stops and says what to change when a provider %s",
-  async (_, profile, end, change) => {
+  // Why: Bun waits for a done callback when a row has fewer values than the test has parameters.
+  async (...[, profile, end, change]) => {
     await using paws = await installed("claude", "codex", "opencode");
     const { store, workspaceId } = paws;
     await seed(

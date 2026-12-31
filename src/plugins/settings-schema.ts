@@ -45,7 +45,6 @@ const SHOWS: Readonly<Record<string, string>> = {
   time: "number",
   link: "string",
   work: "string",
-  repository: "string",
 };
 const UNTITLED: readonly Place[] = ["form", "part", "row", "value"];
 const CHILD: Partial<Record<Place, Place>> = { form: "setting", row: "value" };

@@ -1,3 +1,4 @@
+import { bindingName } from "../src/plugin-settings";
 import { createHmac } from "node:crypto";
 import { rmSync } from "node:fs";
 import { afterEach, expect, test } from "bun:test";
@@ -18,7 +19,6 @@ import {
 import { createExtensions } from "../src/extensions";
 import { riskApprovalFor } from "../src/loop";
 import type { CodeHost } from "../src/plugins";
-import { bindingName } from "../src/settings";
 import { issueWorkspaceSession, type WorkspacePrincipal } from "../src/workspace";
 import {
   approveWork,

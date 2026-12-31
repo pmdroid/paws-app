@@ -1,6 +1,7 @@
 export { wakeMergesBehind } from "../db";
 import { MERGE_WAITS, type MergeReason } from "../core";
 import {
+  emitJobReady,
   getWorkItemSteps,
   recordSessionActivitySteps,
   recordMergeWaitMarkSteps,
@@ -17,6 +18,7 @@ import {
   type Job,
 } from "../db";
 
+import { flowHoldSteps, type HeldStep } from "../issue-flows";
 import type { WaitingCiCheck } from "./readiness";
 
 const MISSING_CI_NOTE_MS = 30 * 60_000;
@@ -25,6 +27,10 @@ const MERGE_OUTCOME_MAX_POLL_MS = 5 * 60_000;
 export const MERGE_BACKSTOP_POLL_MS = 15 * 60_000;
 export const MERGE_CI_ASK_AFTER_MS = MERGE_WAITS.ci.deadlineAfter!;
 export const GITHUB_QUEUE_WAIT_MS = MERGE_WAITS.github_queue.deadlineAfter!;
+
+/* Why: Soon at first, and then rarely, while the code host doesn't show what became of something. */
+export const retryDelay = (tries: number) =>
+  Math.min(MERGE_RETRY_POLL_MS * 2 ** Math.min(tries, 5), MERGE_OUTCOME_MAX_POLL_MS);
 
 export const UNREADABLE_REVIEW = "Could not read the pull request's reviews.";
 export type GitHubQueueWatch = {
@@ -46,7 +52,11 @@ export type MergeWaitReason =
   | "branch_update"
   | "dependencies"
   | "merge_outcome"
-  | "policy";
+  | "leaving_queue"
+  | "policy"
+  | "flow";
+/* Invariant: What the workflow of the issue was asked: may this step run for exactly this commit. */
+export type FlowGate = Readonly<{ at: HeldStep; head: string }>;
 export type MergeWait = {
   message: string;
   base?: string;
@@ -63,6 +73,7 @@ export type MergeWait = {
   ask?: true;
   recheckAt?: number;
   debounceUntil?: number;
+  flow?: FlowGate;
   manualReview?: { pullNumber: number; url: string | null; head: string };
 };
 
@@ -114,15 +125,16 @@ export async function parkMerge(
         completedAt,
       }));
   let delay = wait.reread ? MERGE_RETRY_POLL_MS : MERGE_BACKSTOP_POLL_MS;
-  if (requested === "merge_outcome") {
+  if (requested === "merge_outcome" || requested === "leaving_queue") {
     const retries =
       typeof payload.mergeOutcomeRetries === "number"
-        ? Math.max(0, Math.min(5, payload.mergeOutcomeRetries))
+        ? Math.max(0, payload.mergeOutcomeRetries)
         : 0;
-    delay = Math.min(MERGE_RETRY_POLL_MS * 2 ** retries, MERGE_OUTCOME_MAX_POLL_MS);
+    delay = retryDelay(retries);
     payload.mergeOutcomeRetries = retries + 1;
   } else delete payload.mergeOutcomeRetries;
-  return store.transaction(function* (q) {
+  let letGo = false;
+  const parked = await store.transaction(function* (q) {
     const item = yield* getWorkItemSteps(q, itemId, true);
     if (!item || item.cancelRequested || !(yield* isJobCurrentSteps(q, job, now))) return "lost";
     const dependencies =
@@ -133,21 +145,25 @@ export async function parkMerge(
     if (reason === "github_queue" && now >= since + GITHUB_QUEUE_WAIT_MS) return "expired";
     const duration = MERGE_WAITS[reason].deadlineAfter;
     const missing = reason === "ci" && wait.missingChecks?.length ? wait.missingChecks : null;
+    /* Why: The answer may have come after the last look and before this job waits, and then nobody else wakes it. */
+    const { flow } = wait;
+    const hold = flow ? yield* flowHoldSteps(q, itemId, flow.at, flow.head) : null;
+    letGo = flow !== undefined && hold === null;
     const runAt = Math.min(
+      letGo ? now : Infinity,
       missing && since + MISSING_CI_NOTE_MS > now ? since + MISSING_CI_NOTE_MS : Infinity,
       now + delay,
       wait.recheckAt ?? Infinity,
       duration !== null && since + duration > now ? since + duration : Infinity,
     );
     payload.ciWaitNextReadAt = runAt;
-    const parked = yield* parkLeasedJobSteps(q, job, { runAt, payload, attempts: 0, now });
-    if (!parked) return "lost";
+    if (!(yield* parkLeasedJobSteps(q, job, { runAt, payload, attempts: 0, now }))) return "lost";
     const review = wait.manualReview;
     const record = yield* saveMergeWaitSteps(
       q,
       itemId,
       reason,
-      dependencies?.line ?? wait.message ?? MERGE_WAITS[reason].line,
+      dependencies?.line ?? hold?.message ?? wait.message ?? MERGE_WAITS[reason].line,
       now,
       runAt,
       {
@@ -188,6 +204,8 @@ export async function parkMerge(
       });
     return "parked";
   });
+  if (letGo) emitJobReady(store);
+  return parked;
 }
 
 export function ciWaitVerification(payload: unknown): CiWaitVerification | undefined {

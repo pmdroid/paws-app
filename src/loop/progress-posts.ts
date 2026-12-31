@@ -126,11 +126,39 @@ export function flushPosts(state: ProgressPostState): Promise<void> {
   return state.posting.get() ?? Promise.resolve();
 }
 
+type SessionProgress = LinearSessionProgress | null;
+
+/* Invariant: The sign of life for a turn that no control plane sits beside. True when one was due. */
+export async function postDueKeepalive(
+  state: ProgressPostState,
+  item: WorkItemRecord,
+  live: KeepaliveOperation,
+  sessionProgress: SessionProgress,
+  key: string,
+  keptAt: number,
+): Promise<boolean> {
+  const now = state.now();
+  const check = await state.store.run((q) => runningCloseoutSteps(q, item.id));
+  const since = Math.max(keptAt, check?.startedAt ?? 0);
+  if (now - since < (check ? CLOSEOUT_KEEPALIVE_MS : KEEPALIVE_MS)) return false;
+  const prefix = check ? `${CLOSEOUT_KEEPALIVE_PREFIX}${key}` : `${key}:keep`;
+  const allowed = await postKeepalive(state, item, `${prefix}:${now}`, function* (q) {
+    if (check) return [closeoutKeepaliveLine(check, now)];
+    return [
+      sessionProgress ? yield* sessionProgress.steps.keepalive(q, live.progress) : live.progress,
+      sessionProgress ? yield* sessionProgress.steps.keepalive(q, null) : undefined,
+      `Working on ${item.key}.`,
+    ];
+  });
+  if (allowed) await state.flush();
+  return true;
+}
+
 export function startKeepalive(
   state: ProgressPostState,
   item: WorkItemRecord,
   live: KeepaliveOperation,
-  sessionProgress: LinearSessionProgress | null,
+  sessionProgress: SessionProgress,
   key: string,
 ): () => void {
   let timer: ReturnType<typeof setInterval>;

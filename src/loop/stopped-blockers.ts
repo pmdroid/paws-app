@@ -79,12 +79,7 @@ export async function reconcileStoppedBlockers(store: Db, now: number) {
     });
 }
 
-export function* answerStoppedBlockersSteps(
-  q: Q,
-  question: StoredQuestion,
-  now: number,
-  self: string | undefined,
-) {
+export function* answerStoppedBlockersSteps(q: Q, question: StoredQuestion, now: number) {
   if (!question.reason.startsWith(PREFIX)) return false;
   const item = yield* getWorkItemSteps(q, question.itemId, true);
   if (!item || item.state !== "awaiting_input" || item.cancelRequested) return true;
@@ -99,9 +94,6 @@ export function* answerStoppedBlockersSteps(
         requestedAt: now,
       },
       now,
-      undefined,
-      {},
-      self,
     );
     return true;
   }

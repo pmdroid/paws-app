@@ -1,6 +1,7 @@
 import { ChevronRight, Clock3, Play } from "lucide-react";
-import type { OverviewIssue, OverviewResponse } from "../contract";
+import type { OverviewIssue, OverviewResponse, StatusItemFlow } from "../contract";
 import { ago } from "./format";
+import { flowHref, waitText } from "./issue-flow";
 import { NEW_WORK_PANEL } from "./work-panel";
 import { routeHref } from "./route";
 import { stateName } from "./state-times";
@@ -30,6 +31,7 @@ export type OverviewTools = {
           key: string;
           title: string;
           repository: string | null;
+          flow?: StatusItemFlow;
         }[]
       | null;
     openProposal: (itemId: string, action: "start" | "edit") => void;
@@ -152,15 +154,19 @@ export function OverviewRail({
                 {p.title || p.key}
                 <small>{workContext(p)}</small>
               </button>
-              <button
-                type="button"
-                className="btn sm"
-                aria-label={`Start ${p.key}`}
-                onClick={() => work.openProposal(p.itemId, "start")}
-              >
-                <Play size={12} />
-                Start
-              </button>
+              {p.flow ? (
+                <a href={flowHref(p.flow)}>{waitText(p.flow)}</a>
+              ) : (
+                <button
+                  type="button"
+                  className="btn sm"
+                  aria-label={`Start ${p.key}`}
+                  onClick={() => work.openProposal(p.itemId, "start")}
+                >
+                  <Play size={12} />
+                  Start
+                </button>
+              )}
             </div>
           ))}
           {work.saved.length > 5 && (

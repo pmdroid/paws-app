@@ -15,9 +15,8 @@ import {
   type Q,
 } from "../db";
 import { openSecret, sealSecret } from "../credentials";
-import { pluginSettingsKey, pluginSettingsOwner } from "../plugin-settings";
+import { pluginSettingsKey, pluginSettingsOwner, bindingName } from "../plugin-settings";
 import { secretSlots, type PluginId, type PluginSettingsDeclaration } from "../plugins";
-import { bindingName } from "../settings";
 import { PluginPackageError, type PluginManifest } from "./manifest";
 
 type IdentityMove = Readonly<{ package: string; from: `${string}:${string}`; to: PluginId }>;

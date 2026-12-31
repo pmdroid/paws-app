@@ -663,6 +663,7 @@ describe("GitHub as a code host", () => {
         head,
         expected: head,
         changed: null,
+        begin: async () => new AbortController().signal,
         push: async () => ({ branch: "paws/contract", head }),
         ...more,
       });

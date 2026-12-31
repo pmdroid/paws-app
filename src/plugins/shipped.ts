@@ -24,10 +24,11 @@ export const SHIPPED_PLUGIN_IDS: Readonly<Record<PluginDefinition["kind"], reado
     "mcp",
     "mcp-access",
     "page-speed",
+    "pylon",
     "screenshots",
     "security-scan",
     "sentry",
-    "triage",
+    "workflows",
   ],
 };
 
@@ -168,9 +169,16 @@ export const MOVED_PLUGINS: readonly MovedPlugin[] = [
   },
   {
     kind: "extension",
-    id: "triage",
-    label: "Triage",
-    package: "@pmdroid/paws-plugin-triage",
+    id: "workflows",
+    label: "Workflows",
+    package: "@pmdroid/paws-plugin-workflows",
+    release: null,
+  },
+  {
+    kind: "extension",
+    id: "pylon",
+    label: "Pylon",
+    package: "@pmdroid/paws-plugin-pylon",
     release: null,
   },
   {

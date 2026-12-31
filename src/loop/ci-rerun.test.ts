@@ -144,3 +144,19 @@ test("Paws and the agent can each re-run the same head once", async () => {
     { head, source: "automatic" },
   ]);
 });
+
+test("a re-run whose answer got lost is never sent again by itself", async () => {
+  const db = await database();
+  await insertQueuedItem(db, { id: "item" });
+  const github = fakeGitHub();
+  const lost: GitHubClient = {
+    async request(request) {
+      const answer = await github.client.request(request);
+      if (request.method === "POST") throw new Error("socket closed");
+      return answer;
+    },
+  };
+  await expect(rerun(db, lost, [], "flaky shard", null)).rejects.toThrow();
+  expect(await rerun(db, github.client, [], "again", null)).toBe(CI_ALREADY_RERUN);
+  expect(github.posts).toHaveLength(1);
+});

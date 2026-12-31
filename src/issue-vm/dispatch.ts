@@ -62,6 +62,7 @@ import {
   createIssueVmLifecycle,
   requestIssueVmAsleepSteps,
   requestIssueVmAwakeSteps,
+  tellIssueVmPhaseSteps,
   type IssueVmDriver,
   type IssueVmPhaseObserver,
 } from "./lifecycle";
@@ -81,7 +82,7 @@ const MAX_SIZED_CANDIDATES = 8;
 
 type IssueVmPlacement = { runnerId: string } | { wait: string } | { prepare: true };
 
-type RepositoryVmSource = Readonly<{
+export type RepositoryVmSource = Readonly<{
   name: string;
   read: () => RepositoryVm | undefined;
   testNeed?: () => { cpus: number; memoryGb: number } | undefined;
@@ -128,18 +129,22 @@ function largestSpec(specs: IssueVmSpec[]): IssueVmSpec {
   };
 }
 
-type IssueVmDispatchInput = {
-  probeAgent?: string;
-  probeProfiles?: ProbeProfile[];
+/* Invariant: What picks the provider and the size, for a VM of an item and of an execution alike. */
+export type IssueVmChoiceInput = {
   workspaceId: string;
-  itemId: string;
-  memberUserId: string;
   providers: readonly IssueVmProvider[];
   // Why: The one server type of a provider that keeps its own settings.
   ownSizes?: Readonly<Record<string, NonNullable<IssueVm["provisionedSize"]>>>;
   now: number;
-  repository: IssueVmRepository;
   create?: boolean;
+};
+
+type IssueVmDispatchInput = IssueVmChoiceInput & {
+  probeAgent?: string;
+  probeProfiles?: ProbeProfile[];
+  itemId: string;
+  memberUserId: string;
+  repository: IssueVmRepository;
 };
 
 function* freeVmHostSteps(
@@ -154,13 +159,13 @@ function* freeVmHostSteps(
   return null;
 }
 
-function refusalLine(refusal: Exclude<IssueVmAdmission, { ok: true }>): string {
+export function refusalLine(refusal: Exclude<IssueVmAdmission, { ok: true }>): string {
   if ("message" in refusal) return `Waiting for an issue VM: ${refusal.message}`;
   const whose = refusal.reason === "member_limit" ? "its owner" : "the workspace";
   return `Waiting for an issue VM: ${whose} already has ${refusal.inUse} of ${refusal.limit}`;
 }
 
-function* availableProvidersSteps(
+export function* availableProvidersSteps(
   q: Q,
   workspaceId: string,
   providers: readonly IssueVmProvider[],
@@ -177,7 +182,7 @@ function* availableProvidersSteps(
 
 function* configuredProvidersSteps(
   q: Q,
-  { workspaceId, providers }: Pick<IssueVmDispatchInput, "workspaceId" | "providers">,
+  { workspaceId, providers }: Pick<IssueVmChoiceInput, "workspaceId" | "providers">,
 ) {
   const configuredHosts = providers.includes("host")
     ? yield* workspaceVmHostsSteps(q, workspaceId)
@@ -193,7 +198,7 @@ function* configuredProvidersSteps(
 }
 
 /* Why: Work never falls back to another kind of machine, so an item with no VM to run in always says what it waits for. */
-function* noIssueVmSteps(q: Q, given: IssueVmDispatchInput): Steps<{ wait: string }> {
+export function* noIssueVmSteps(q: Q, given: IssueVmChoiceInput): Steps<{ wait: string }> {
   const { configuredHosts, cloudProviders } = yield* configuredProvidersSteps(q, given);
   if (configuredHosts.length === 0 && cloudProviders.length === 0)
     return {
@@ -231,7 +236,7 @@ export function* canCreateIssueVmSteps(
 
 function cloudChoices(
   providers: readonly VmProviderCatalogue[],
-  input: IssueVmDispatchInput,
+  input: IssueVmChoiceInput,
   spec: IssueVmSpec,
 ) {
   return providers.flatMap(({ id, catalogue, firstBoot, allocationLedger, onlyAdminServers }) => {
@@ -261,9 +266,9 @@ function cloudChoices(
   });
 }
 
-function* chosenProviderSteps(
+export function* chosenProviderSteps(
   q: Q,
-  input: IssueVmDispatchInput & { held?: boolean },
+  input: IssueVmChoiceInput & { held?: boolean },
   spec: IssueVmSpec,
   latest: IssueVm | null,
   repository?: string | null,
@@ -326,9 +331,9 @@ function* chosenProviderSteps(
     : { wait: hostWait, ...(fittingHosts.length > 0 ? { provider: "host" as const } : {}) };
 }
 
-function* testSizedSteps(
+export function* testSizedSteps(
   q: Q,
-  input: IssueVmDispatchInput,
+  input: IssueVmChoiceInput,
   sources: readonly RepositoryVmSource[],
   files: RepositoryVm[],
 ) {
@@ -349,7 +354,7 @@ function* testSizedSteps(
   return limitTestGrowth(base, desired, sizes);
 }
 
-function* creatingWaitSteps(q: Q, vm: IssueVm) {
+export function* creatingWaitSteps(q: Q, vm: IssueVm) {
   const agent = vm.runnerId === null ? null : yield* issueVmAgentSteps(q, vm);
   if (!agent || agent.ready) return "Waiting for its issue VM to be created";
   return `Waiting for its issue VM: ${agent.line}`;
@@ -483,16 +488,19 @@ export function* issueVmPlacementSteps(q: Q, given: IssueVmDispatchInput): Steps
             ? "Waiting for its old issue VM to be deleted"
             : "Waiting for its issue VM to wake",
     };
-  const standing = yield* runnerStandingSteps(q, vm.runnerId);
-  if (standing !== null) {
-    if (standing.revokedAt !== null || standing.status === "revoked")
-      return { wait: "Waiting for its issue VM to be replaced" };
-    if (standing.status !== "active")
-      return { wait: "Waiting for its issue VM runner to activate" };
-    if (standing.lastSeenAt === null || standing.lastSeenAt <= input.now - RUNNER_ONLINE_MS)
-      return { wait: "Waiting for its issue VM runner to come online" };
-  }
-  return { runnerId: vm.runnerId };
+  const wait = yield* issueVmRunnerWaitSteps(q, vm.runnerId, input.now);
+  return wait === null ? { runnerId: vm.runnerId } : { wait };
+}
+
+export function* issueVmRunnerWaitSteps(q: Q, runnerId: string, now: number) {
+  const standing = yield* runnerStandingSteps(q, runnerId);
+  if (standing === null) return null;
+  if (standing.revokedAt !== null || standing.status === "revoked")
+    return "Waiting for its issue VM to be replaced";
+  if (standing.status !== "active") return "Waiting for its issue VM runner to activate";
+  if (standing.lastSeenAt === null || standing.lastSeenAt <= now - RUNNER_ONLINE_MS)
+    return "Waiting for its issue VM runner to come online";
+  return null;
 }
 
 function* followIssueVmItemsSteps(
@@ -587,7 +595,8 @@ export function createIssueVmSweep(
     const { onPhase } = options;
     if (onPhase) {
       const failed = await store.run(undeletedFailedIssueVmsSteps);
-      for (const vm of failed) await store.transaction((q) => onPhase(q, vm.itemId, now()));
+      for (const vm of failed)
+        await store.transaction((q) => tellIssueVmPhaseSteps(q, onPhase, vm, now()));
     }
     await replacer.sweep().catch((error: unknown) => {
       journal(`issue_vm_replace_sweep_failed error=${JSON.stringify(errorText(error))}`);

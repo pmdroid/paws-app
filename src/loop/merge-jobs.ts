@@ -33,6 +33,7 @@ import {
   type Steps,
   type RunnerCapacityWaitState,
   markCloseoutAcceptedSteps,
+  wakeFlowSteps,
   wakeCiWaitSteps,
   type Db,
   itemWorkspaceGitHubMembersSteps,
@@ -483,6 +484,8 @@ export async function acceptCloseout(
   const accepted = await store.transaction(function* (q) {
     if (!(yield* applyCloseoutAcceptanceSteps(q, input))) return null;
     yield* markCloseoutAcceptedSteps(q, input.itemId, input.head);
+    // Why: A rebased commit can pass while the work stays in the merge queue, so no change of its state tells the flow.
+    yield* wakeFlowSteps(q, input.itemId, `accepted:${input.head}`, input.now);
     const item = yield* getWorkItemSteps(q, input.itemId);
     yield* saveCheckpointSteps(q, input.itemId, {
       ...item?.checkpoint,

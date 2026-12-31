@@ -1,3 +1,4 @@
+import { bindingName } from "../src/plugin-settings";
 import { afterEach, expect, test } from "bun:test";
 import { createHmac } from "node:crypto";
 import ci from "../packages/plugin-ci-main/src/plugin";
@@ -17,7 +18,6 @@ import { setJournalSink } from "../src/journal";
 import type { CodeHost, Extension, HostCheck, Signal, SignalAnswer } from "../src/plugins";
 import type { PluginValues } from "../src/plugin-settings";
 import { readMirrorRepositoryConfig, type RepositoryConfig } from "../src/repository-config";
-import { bindingName } from "../src/settings";
 import { admin, eventDelivery, extensionSite, repositoryFile } from "./extension-site";
 import { seed } from "./pglite-fixtures";
 import { savePluginValues, workspaceSettings } from "./plugin-values";

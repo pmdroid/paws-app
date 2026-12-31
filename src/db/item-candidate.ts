@@ -1,6 +1,7 @@
 import { linkCommitSteps } from "./work-commit";
 import { eq } from "drizzle-orm";
 import { type Q, type Db } from "./db";
+import { cancelItemExecutionsSteps } from "./work-executions";
 
 export type ItemCandidate = {
   itemId: string;
@@ -15,8 +16,9 @@ export function* recordItemCandidateSteps(
   { start }: { start: boolean },
 ) {
   const { itemCandidate } = q.t;
-  const { sha, branch, recordedAt } = candidate;
-  const previous = start ? null : yield* getItemCandidateSteps(q, candidate.itemId);
+  const { itemId, sha, branch, recordedAt } = candidate;
+  yield* cancelItemExecutionsSteps(q, itemId, "The work has a newer commit.", recordedAt, sha);
+  const previous = start ? null : yield* getItemCandidateSteps(q, itemId);
   yield* q.exec(
     q.orm
       .insert(itemCandidate)
@@ -24,7 +26,7 @@ export function* recordItemCandidateSteps(
       .onConflictDoUpdate({ target: itemCandidate.itemId, set: { sha, branch, recordedAt } }),
   );
   if (!start && previous?.sha !== sha)
-    yield* linkCommitSteps(q, candidate.itemId, sha, "candidate", recordedAt);
+    yield* linkCommitSteps(q, itemId, sha, "candidate", recordedAt);
 }
 
 export async function recordItemCandidate(store: Db, candidate: ItemCandidate): Promise<void> {

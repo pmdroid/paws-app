@@ -1,8 +1,7 @@
 import { openSecret } from "../credentials";
 import { readSecretSteps, type Db } from "../db";
-import { pluginIdOf, readPluginSettingsSteps } from "../plugin-settings";
+import { pluginIdOf, readPluginSettingsSteps, bindingName } from "../plugin-settings";
 import { vmSettingValues, type JsonValue, type PluginDefinition } from "../plugins";
-import { bindingName } from "./plugin-administration";
 
 /* Invariant: What a plugin whose settings count for the whole installation gets: the saved values with its defaults, and its saved secrets. */
 export function readInstallationPlugin(

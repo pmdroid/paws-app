@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { expect, test } from "bun:test";
-import type { RunAgentOptions, RunAgentResult } from "../acp";
+import type { RunAgentResult } from "../acp";
 import { parseRepositoryConfig } from "../repository-config";
-import { pathsIn, stageBrowserPages } from "./stage-browser";
+import { pathsIn, stageBrowserPages, type PageChecks } from "./stage-browser";
 import { StageToolBlocked } from "./stage-tool";
 
 const png =
@@ -49,7 +49,7 @@ function report(
 }
 
 test("browser host pins the trusted commit, start command and runner for alternating visits", async () => {
-  const commands: [RunAgentOptions["checksCommand"], string | undefined][] = [];
+  const commands: [PageChecks, string | undefined][] = [];
   const pages = stageBrowserPages(preview, ["/"], commits, async (command, runner) => {
     commands.push([command, runner]);
     return report("same-vm");
@@ -95,7 +95,7 @@ test("unexpected paths, screenshots and runner movement refuse the observation",
 });
 
 test("the install command goes to the runner beside the start command", async () => {
-  let sent: RunAgentOptions["checksCommand"];
+  let sent: PageChecks | undefined;
   const app = { ...preview, install: "bun install --frozen-lockfile" };
   const pages = stageBrowserPages(app, ["/"], commits, async (command) => {
     sent = command;

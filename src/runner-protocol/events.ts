@@ -200,15 +200,6 @@ export const RUNNER_QUESTION_EVENT_TYPES: readonly string[] = [
   "tool",
 ];
 
-const RUNNER_WAKE_EVENT_TYPES: readonly string[] = [...RUNNER_QUESTION_EVENT_TYPES, "checkpoint"];
-
-export function wakesRunnerTurn(event: RunnerEvent): boolean {
-  return (
-    RUNNER_WAKE_EVENT_TYPES.includes(event.type) ||
-    (event.type === "progress" && event.preparation !== undefined)
-  );
-}
-
 const RunnerPreparationSchema = z.enum(["started", "retrying", "finished"]);
 export type RunnerPreparation = z.infer<typeof RunnerPreparationSchema>;
 

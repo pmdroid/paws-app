@@ -349,7 +349,6 @@ export function* stopForRiskSteps(
   item: WorkItemRecord,
   by: string,
   now: number,
-  self: string | undefined,
   notifications: { ready: boolean },
 ): Steps<boolean> {
   return (yield* applyWorkCommandSteps(
@@ -358,7 +357,6 @@ export function* stopForRiskSteps(
     now,
     `${by} stopped this in Paws instead of approving the high-risk changes in ${shortCommit(linkAsk.headCommit)}. The pull request stays open.`,
     { keepPullRequest: true },
-    self,
     notifications,
   )).applied;
 }

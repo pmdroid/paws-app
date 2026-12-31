@@ -6,6 +6,7 @@ export const JOB_KIND = {
   merge: "github.merge",
   queueConflicts: "github.queue_conflicts",
   closeStoppedPull: "github.close_stopped",
+  leaveMergeQueue: "github.leave_merge_queue",
   /* Why: One per GitHub review id; the payload names the review, not the item, so a restart keeps
    * it.
    */
@@ -18,7 +19,6 @@ export const JOB_KIND = {
   workLiveness: "work.liveness",
   runnerSetupCheck: "runner_setup.check",
   schedulerTick: "scheduler.tick",
-  runnerTurn: "runner.turn",
   // Invariant: The job is stored under the name of the first provider that had snapshots.
   vmSnapshots: "issue-vm.boat-snapshot",
 } as const;

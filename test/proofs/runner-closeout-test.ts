@@ -14,6 +14,7 @@ import { seed } from "../pglite-fixtures";
 import { RUNNER_LEASE_MS, RunnerResultSchema } from "../../src/runner-protocol";
 import candidateCi, { checks } from "./candidate-ci-shards";
 import { ACME, type Proof } from "./harness";
+import { checksOf } from "../closeout-runner";
 
 let pendingAtTurnEnd = false;
 let checksElapsed = 0;
@@ -42,9 +43,11 @@ export default {
       agentForItem() {
         const run = remote.agentForItem();
         return async (options) => {
-          if (options.checksCommand) {
+          if (checksOf(options)) {
             const [item] = await listWorkItems(db);
             const runId = item!.currentRunId!;
+            const setRun = (status: "active" | "ended") =>
+              seed(db, (q) => q.orm.update(q.t.run).set({ status }).where(eq(q.t.run.id, runId)));
             const repo = (await getWorkItemRepository(db, item!.id))!;
             const setRemote = (remoteUrl: string) =>
               seed(db, (q) =>
@@ -74,6 +77,7 @@ export default {
               expiresAt: start + 10 * RUNNER_LEASE_MS,
             };
             await setRemote(remoteUrl);
+            await setRun("active");
             try {
               await work.assign({
                 ...identity,
@@ -90,7 +94,7 @@ export default {
                 id: "checks",
                 generation: 2,
                 closeoutRulesFirst: true,
-                rulecheckMode: options.checksCommand.rulecheckMode,
+                rulecheckMode: checksOf(options)!.rulecheckMode,
               });
               await work.acknowledge(paired.runnerId, "checks");
               await assert.rejects(work.currentAsync(runId, 1), /fenced/);
@@ -117,6 +121,7 @@ export default {
               checksElapsed = now - start;
               return result;
             } finally {
+              await setRun("ended");
               await setRemote(repo.remoteUrl);
             }
           }

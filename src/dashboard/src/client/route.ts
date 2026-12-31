@@ -8,6 +8,9 @@ import {
 } from "./settings-pages";
 import { DASHBOARD_PATH, isDashboardPath } from "../../../dashboard-links";
 
+const WORKFLOWS_TABS = ["files", "settings"] as const;
+export type WorkflowsTab = (typeof WORKFLOWS_TABS)[number];
+
 export type Route =
   | { view: "overview" }
   | { view: "onboarding" }
@@ -19,6 +22,8 @@ export type Route =
   | { view: "projects"; id: string | null }
   | { view: "repositories"; id: string | null }
   | { view: "page"; plugin: string }
+  | { view: "workflows"; tab?: WorkflowsTab }
+  | { view: "workflowRun"; id: string }
   | { view: "evidence"; id: string | null }
   | { view: "approvals"; id: string | null }
   | { view: "notebooks" }
@@ -63,6 +68,11 @@ export function matchRoute(path: string): Route | null {
       return parts.length === 3 ? { view: "repositories", id: `${parts[1]}/${parts[2]}` } : null;
     case "pages":
       return id !== null && parts.length === 2 ? { view: "page", plugin: id } : null;
+    case "workflows": {
+      if (id === "runs" && parts.length === 3) return { view: "workflowRun", id: parts[2]! };
+      const tab = WORKFLOWS_TABS.find((one) => one === id);
+      return tab ? { view: "workflows", tab } : { view: "workflows" };
+    }
     case "evidence":
       return { view: "evidence", id };
     case "approvals":
@@ -97,6 +107,8 @@ export function routePath(route: Route): string {
   if (route.view === "repositories" && route.id !== null)
     return `/repositories/${route.id.split("/").map(encodeURIComponent).join("/")}`;
   if (route.view === "page") return `/pages/${encodeURIComponent(route.plugin)}`;
+  if (route.view === "workflows") return route.tab ? `/workflows/${route.tab}` : "/workflows";
+  if (route.view === "workflowRun") return `/workflows/runs/${encodeURIComponent(route.id)}`;
   if (route.view === "notebooks") return "/notebooks";
   if (route.view === "question") return `/questions/${encodeURIComponent(route.id)}`;
   return route.id ? `/${route.view}/${encodeURIComponent(route.id)}` : `/${route.view}`;

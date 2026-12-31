@@ -14,10 +14,10 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
-import { and, count, eq, gt, isNotNull, isNull } from "drizzle-orm";
+import { and, count, eq, gt, isNotNull, isNull, sql } from "drizzle-orm";
 import { mirrorPath, providerFor, type RunAgentOptions, type RunAgentResult } from "../src/acp";
 import { useGitReader } from "../src/closeout-spec";
-import { FakeClock, JOB_KIND, systemClock } from "../src/core";
+import { FakeClock, JOB_KIND, systemClock, TurnAway } from "../src/core";
 import {
   JobLoop,
   OutboxDispatcher,
@@ -30,11 +30,9 @@ import {
   releaseRunnerReservationSteps,
   reserveRunnerSlot,
   resumeUsagePauseNow,
-  runnerReservationHolder,
   saveRunProfileSteps,
-  runnerTurnWaitSteps,
-  takeOverGoneRuns,
-  wakeRunnerTurnWaitSteps,
+  enqueueJob,
+  recoverOnStartup,
   type Q,
 } from "../src/db";
 import { boundGitHubHost } from "../packages/plugin-github/src/host";
@@ -56,12 +54,12 @@ import {
   type RunnerPreparation,
 } from "../src/runner-protocol";
 import { createRunnerResults } from "../src/runner-results";
-import { createRunnerWork, RUNNER_LIVE_GRACE_MS, runnerTurnWaitHandler } from "../src/runner-work";
+import { createRunnerWork, RUNNER_LIVE_GRACE_MS } from "../src/runner-work";
 import { CHECKPOINT_COMMIT_MESSAGE } from "../src/runner-worker";
 import { restoredCheckpointNote } from "../src/runner-backend";
 import { workspaceId } from "../src/workspace";
+import { localGitRemotes } from "./local-git-remote";
 import { tempStore } from "./pglite";
-import { unownedGitExec } from "./e2e-harness";
 import { advanceRunnerFixtureInstance, runnerFixtureInstance } from "./runner-instance-fixture";
 import { offerFixtureModels } from "./pglite-fixtures";
 import { waitFor } from "./wait-for";
@@ -103,6 +101,7 @@ const HUNG_RUN_MS = 900;
 const RUN_HUNG = "The agent sent nothing for ";
 const GITHUB_URL = "https://github.com/acme/fixture.git";
 const REPOSITORY = { owner: "acme", repo: "fixture", remoteUrl: GITHUB_URL };
+const readLocally = localGitRemotes();
 test.each([
   ["no runner", "unpaired", "No available runner can access this task's repository", 1],
 ] as const)(
@@ -356,6 +355,7 @@ async function runRemoteFault(fault: Fault, probe?: HandoffProbe) {
   await git(["-C", source, "push", origin, "HEAD:refs/heads/candidate"]);
   await git(["clone", "--bare", origin, mirror]);
   await git(["--git-dir", mirror, "update-ref", "refs/remotes/origin/main", main]);
+  const localGitExec = readLocally(GITHUB_URL, origin);
   const gitRef = (name: string) =>
     git(["--git-dir", origin, "rev-parse", "--verify", "--quiet", name]).catch(() => null);
   const github: GitHubClient = {
@@ -382,6 +382,7 @@ async function runRemoteFault(fault: Fault, probe?: HandoffProbe) {
     privateKeyPem: "unused",
     client: github,
     tokenProvider: { mode: "app" as const, tokenFor: async () => "ghs_fixture" },
+    gitExec: localGitExec,
   };
 
   const { db, close } = await tempStore();
@@ -501,7 +502,8 @@ async function runRemoteFault(fault: Fault, probe?: HandoffProbe) {
     runner.pushes++;
     if (fault === "sealed-outage" && runner.pushes <= 2)
       throw new Error("GitHub git push failed with status 502");
-    const tip = await gitRef(`refs/heads/${ref}`);
+    const full = ref.startsWith("refs/") ? ref : `refs/heads/${ref}`;
+    const tip = await gitRef(full);
     if (tip === stored.candidateSha) return;
     if (tip === null ? !allowed.absent : !allowed.heads.includes(tip))
       throw new BranchMovedError(ref, tip);
@@ -512,7 +514,7 @@ async function runRemoteFault(fault: Fault, probe?: HandoffProbe) {
       ...{ directory: source, tip, main: () => gitRef("refs/heads/main") },
     });
     helper = "push";
-    await git(["--git-dir", origin, "update-ref", `refs/heads/${ref}`, stored.candidateSha!]);
+    await git(["--git-dir", origin, "update-ref", full, stored.candidateSha!]);
     last = "pushed";
     runner.branchUpdates++;
     if (fault === "sealed-ack-lost" && runner.branchUpdates === 1)
@@ -664,7 +666,7 @@ async function runRemoteFault(fault: Fault, probe?: HandoffProbe) {
       home: root,
       issues,
       repositories: [REPOSITORY],
-      publicationGitExec: unownedGitExec,
+      publicationGitExec: localGitExec,
       githubMirrors: sealed,
       githubForRepository: forGitHub(() => binding),
       codeHostForRepository: () => boundGitHubHost(binding, remote),
@@ -674,22 +676,25 @@ async function runRemoteFault(fault: Fault, probe?: HandoffProbe) {
         return { command: "/forbidden-local-agent", args: [] };
       },
       remoteExecution: {
-        agentForSession() {
-          throw new Error("This fixture does not request a routing helper");
-        },
         agentForItem(itemId) {
           return async (options: RunAgentOptions): Promise<RunAgentResult> => {
             if (options.role === "implementer")
-              return backend.forItem(itemId)({
-                ...options,
-                async networkGit() {
-                  throw new Error("Runner faults use the fixture GitHub API");
-                },
-                ...((fault === "deadline" || fault === "sealed-deadline") &&
-                runner.faultedAttempts === 0
-                  ? { timeoutMs: 1_500 }
-                  : {}),
-              });
+              return backend
+                .forItem(itemId)({
+                  ...options,
+                  async networkGit() {
+                    throw new Error("Runner faults use the fixture GitHub API");
+                  },
+                  ...((fault === "deadline" || fault === "sealed-deadline") &&
+                  runner.faultedAttempts === 0
+                    ? { timeoutMs: 1_500 }
+                    : {}),
+                })
+                .catch((error: unknown) => {
+                  if (offlineIssueVm && runner.takeOvers > 0 && error instanceof TurnAway)
+                    restart.attached = true;
+                  throw error;
+                });
             const sessionId = `review-${++reviews}`;
             if (!options.prepareOnly)
               await options.onEvent?.({
@@ -851,7 +856,7 @@ async function runRemoteFault(fault: Fault, probe?: HandoffProbe) {
     });
   }
   let holdRecoveryUntil = 0;
-  const restart = { stopped: false, recovering: false };
+  const restart = { stopped: false, attached: false, recovering: false };
   async function stopFirstWorker() {
     if (restart.stopped) return;
     const lost = await db.run((q) =>
@@ -871,19 +876,23 @@ async function runRemoteFault(fault: Fault, probe?: HandoffProbe) {
     helper = "restart";
     await heartbeatInstance(db, worker.instanceId, Date.now() - 2 * INSTANCE_DEAD_MS);
     const next = startWorker(await runnerFixtureInstance(db, clockNow()), true);
-    next.jobs.register(
-      JOB_KIND.runnerTurn,
-      runnerTurnWaitHandler(db, {
-        instanceId: next.instanceId,
-        takeOver: async (only) => {
-          runner.takeOvers++;
-          foreground = "takeover";
-          await takeOverGoneRuns(db, next.instanceId, Date.now(), { role: "worker", only });
-          last = "taken-over";
-          foreground = "tick";
-        },
-      }),
-    );
+    next.jobs.register("fixture.start", async () => {
+      runner.takeOvers++;
+      foreground = "takeover";
+      await recoverOnStartup(db, Date.now(), { role: "worker" });
+      last = "taken-over";
+      await db.run((q) =>
+        q.exec(
+          q.orm
+            .update(q.t.job)
+            .set({ runAt: 0 })
+            .where(
+              sql`${q.t.job.status} = 'pending' AND ${q.t.job.payload}->'follows' IS NOT NULL`,
+            ),
+        ),
+      );
+      foreground = "tick";
+    });
     worker = next;
     const runId = (await listRuns(db))[0]!.id;
     await expireLease(runId, 120_000, 1 + RUNNER_LEASE_GRACE_MS);
@@ -894,14 +903,11 @@ async function runRemoteFault(fault: Fault, probe?: HandoffProbe) {
       };
       yield* saveRunProfileSteps(q, runId, snapshot, Date.now());
     });
-    const wait = (await db.run((q) => runnerTurnWaitSteps(q, runId)))!;
-    await db.transaction((q) => wakeRunnerTurnWaitSteps(q, wait, Date.now()));
+    await enqueueJob(db, { queue: "fixture.start", jobKey: "fixture.start" });
     helper = "await-attachment";
   }
   async function recoverAfterAttach() {
-    const runId = (await listRuns(db))[0]?.id;
-    if (restart.recovering || !runId) return;
-    if ((await runnerReservationHolder(db, runId, Date.now())) !== worker.instanceId) return;
+    if (restart.recovering || !restart.attached) return;
     restart.recovering = true;
     last = "attached";
     helper = "publication-tick";
@@ -1122,7 +1128,10 @@ async function runRemoteFault(fault: Fault, probe?: HandoffProbe) {
           await waitFor(
             async () =>
               (await getWorkItem(db, command.itemId))?.checkpoint?.wipCommit ===
-              runner.checkpointSha,
+                runner.checkpointSha &&
+              (await listJobs(db)).some(
+                ({ queue, status }) => queue === PUBLISH_BUNDLE_JOB && status === "done",
+              ),
           );
           const { branchName } = (await getWorkItem(db, command.itemId))!;
           await git([
@@ -1304,7 +1313,6 @@ async function runRemoteFault(fault: Fault, probe?: HandoffProbe) {
     ) {
       foreground = "tick";
       const ran = await worker.jobs.tick();
-      foreground = "poll";
       await recover();
       if (ran === null) {
         await outbox.tick();

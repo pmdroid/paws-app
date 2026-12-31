@@ -200,6 +200,12 @@ test("GitHub Issues passes the provider contract without a conversation mirror",
   expect(comments).toHaveLength(1);
   expect(row).toMatchObject({ state: "closed", state_reason: "completed" });
 });
+test("GitHub Issues shows the text of a link as plain text", async () => {
+  const { provider, comments } = fake();
+  const link = { url: "https://paws.example.test/workflows#a", title: "Take [one] off, @bo." };
+  await provider.postSessionLink(externalId, link);
+  expect(comments[0]?.body).toStartWith(`Paws: [Take \\[one\\] off, @\u200bbo.](${link.url})\n\n`);
+});
 async function pluginIssues() {
   const { db, close } = await tempStore();
   const github = fake();

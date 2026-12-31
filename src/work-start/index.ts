@@ -14,6 +14,7 @@ export {
   dismissWork,
   retryRacedWrite,
   reviseWork,
+  reviseWorkSteps,
   saveAndStartWork,
   saveAndStartWorkSteps,
   saveWork,

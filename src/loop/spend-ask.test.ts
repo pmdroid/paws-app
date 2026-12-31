@@ -3,8 +3,6 @@ import { JOB_KIND } from "../core";
 import {
   applyWorkItemEvent,
   beginImplementRun,
-  beginMergeCall,
-  endMergeCall,
   fixRecordSteps,
   fixRounds,
   getLinkAsk,
@@ -18,6 +16,7 @@ import { askWithLinkSteps, decideLinkAsk } from "./link-ask";
 import { tempStore } from "../../test/pglite";
 import { insertSavedWork } from "../../test/saved-work-item";
 import { postedTexts, TEST_STARTER, TEST_WORKSPACE } from "../../test/start-work";
+import { beginMergeCall, endMergeCall } from "../../test/merge-calls";
 
 const NOW = 1_700_000_000_000;
 const held = {

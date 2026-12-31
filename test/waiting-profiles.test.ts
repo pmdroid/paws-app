@@ -105,7 +105,7 @@ async function fixture(agents?: readonly string[]) {
     jobs: new JobLoop(db, clock),
     outbox: new OutboxDispatcher(db, clock),
     clock,
-    remoteExecution: { agentForItem: () => runner, agentForSession: () => runner },
+    remoteExecution: { agentForItem: () => runner },
   });
   let n = 0;
   const seed = async (state: string, snapshot = true) => {

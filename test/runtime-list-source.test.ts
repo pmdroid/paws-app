@@ -74,9 +74,7 @@ async function runtimesFor(
     pawsRoot: fixture.pawsRoot,
     repositories: [fixture.repository],
     readRepositoryConfig: async () => parseRepositoryConfig(agentsYaml()),
-    ...(options.remote
-      ? { remoteExecution: { agentForItem: () => runAgent, agentForSession: () => runAgent } }
-      : {}),
+    ...(options.remote ? { remoteExecution: { agentForItem: () => runAgent } } : {}),
   });
   try {
     await insertQueuedItem(db, { id: "task", sessionKey: "session", now: 1_000 });

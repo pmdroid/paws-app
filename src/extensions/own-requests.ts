@@ -34,8 +34,13 @@ export function createOwnRequests(own: OwnExtensions, stop: AbortSignal) {
       receivedAtMs: Date.now(),
     };
     try {
-      const { verified } = await bounded(signal, () => part.request(paws, message));
-      return verified === true ? Response.json({ ok: true }) : refused();
+      const { verified, refused: reason } = await bounded(signal, () =>
+        part.request(paws, message),
+      );
+      if (verified !== true) return refused();
+      return reason
+        ? Response.json({ error: String(reason).slice(0, 500) }, { status: 422 })
+        : Response.json({ ok: true });
     } catch {
       // Security: The plugin's own words can quote the message, so only its name is written down.
       journal(`extension_request plugin=${name} result=failed`);

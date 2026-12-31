@@ -1,3 +1,4 @@
+import { bindingName } from "../src/plugin-settings";
 import { afterEach, expect, test } from "bun:test";
 import { readdirSync, readFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -11,7 +12,6 @@ import { replaceSecretSteps, type Db } from "../src/db";
 import { createExtensions } from "../src/extensions";
 import { startPaws } from "../src/index";
 import { definePlugin, PLUGIN_API_VERSION, type SecretsProvider } from "../src/plugins";
-import { bindingName } from "../src/settings";
 import { asInstalled } from "./extension-site";
 import { migratedHome, withHomeStore } from "./helpers";
 import { localEnv, openLocalPaws } from "./local-paws";

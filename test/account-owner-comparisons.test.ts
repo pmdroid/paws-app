@@ -58,6 +58,10 @@ const NOT_BILLING: Record<string, { count: number; why: string }> = {
     count: 4,
     why: "permission: what a removed member leaves behind",
   },
+  "db/workspace-work.ts": {
+    count: 1,
+    why: "credit: work that already covers a report belongs to a member of this workspace",
+  },
   "runner-control/control.ts": { count: 1, why: "permission: a member manages their own runners" },
   "vm-hosts/http.ts": { count: 1, why: "permission: who may change a machine" },
 };

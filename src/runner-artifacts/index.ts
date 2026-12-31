@@ -306,11 +306,19 @@ export function createRunnerArtifactStore(options: {
       generation: number,
       descriptor: RunnerArtifact,
     ): Promise<ArtifactSnapshot> {
-      const artifact = RunnerArtifactSchema.parse(descriptor);
       const { command } = await options.work.currentAsync(runId, generation);
+      return api.read(runId, command.id, descriptor);
+    },
+    /* Security: The caller took the command and the descriptor from a result that Paws saved. */
+    async read(
+      runId: string,
+      commandId: string,
+      descriptor: RunnerArtifact,
+    ): Promise<ArtifactSnapshot> {
+      const artifact = RunnerArtifactSchema.parse(descriptor);
       const chunks =
-        (options.remote && (await remoteSnapshot(options.remote, runId, command.id, artifact))) ??
-        localChunks(command.id, artifact);
+        (options.remote && (await remoteSnapshot(options.remote, runId, commandId, artifact))) ??
+        localChunks(commandId, artifact);
       const bytes = Buffer.concat(chunks);
       if (hash(bytes) !== artifact.sha256) throw new Error("Runner artifact content changed");
       return {

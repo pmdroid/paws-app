@@ -35,6 +35,7 @@ import { routes as stuckWorkRoutes } from "./request-routes/stuck-work";
 import { routes as visualReviewChangesRoutes } from "./request-routes/visual-review-changes";
 import { routes as vmHostsRoutes } from "./request-routes/vm-hosts";
 import { routes as workRoutes } from "./request-routes/work";
+import { routes as workflowsRoutes } from "./request-routes/workflows";
 import { routes as workspacesRoutes } from "./request-routes/workspaces";
 
 const ROUTES = [
@@ -73,6 +74,7 @@ const ROUTES = [
   ...visualReviewChangesRoutes,
   ...vmHostsRoutes,
   ...workRoutes,
+  ...workflowsRoutes,
   ...workspacesRoutes,
 ].map((pattern) => ({ pattern, parts: pattern.split("/") }));
 

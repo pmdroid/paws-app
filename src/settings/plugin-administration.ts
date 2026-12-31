@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { basename } from "node:path";
 import { z } from "zod";
 import { pawsPaths, vmProviderTokenPath } from "../config";
@@ -55,6 +54,7 @@ import {
   sessionOf,
   pluginIdOf,
   type PluginValues,
+  bindingName,
 } from "../plugin-settings";
 import { journalCaught } from "../journal";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
@@ -141,14 +141,6 @@ const UNREADABLE = "Paws can’t read the saved settings of this plugin. Reload 
 
 const isVmProvider = (definition: PluginDefinition): definition is VmFormPlugin["definition"] =>
   definition.kind === "vm-provider" && definition.settings !== undefined;
-
-/* Invariant: Null for a plugin whose settings count for the whole installation. Its secrets do too. */
-export function bindingName(workspace: string | null, id: string, slot: string, kind: string) {
-  const hash = createHash("sha256")
-    .update(JSON.stringify([id.startsWith("network:") ? null : workspace, id, slot, kind]))
-    .digest("hex");
-  return "plugin-binding-" + hash;
-}
 
 export async function handlePluginSettings(request: Request, options: RequestOptions) {
   const { store, home, principal, plugins } = options;

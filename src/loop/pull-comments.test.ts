@@ -171,14 +171,16 @@ async function setup(threads = THREADS, start?: "dashboard" | "linear") {
         tokenProvider,
       }),
     pullHead: async () => null,
-    leaveMergeQueue: (_, pullNumber) =>
-      leaveGitHubMergeQueue({
+    leaveMergeQueue: async (_, pullNumber) => {
+      const left = await leaveGitHubMergeQueue({
         client,
         owner: "acme",
         repo: "one",
         prNumber: pullNumber,
         tokenProvider,
-      }),
+      });
+      return left === "left" ? "removed" : left;
+    },
     fixRoundLimit: () => syncSteps(() => limit),
     closeoutFindings: async () => findings,
     session: (item) => item.sessionKey,
@@ -306,6 +308,9 @@ describe("pull request comments restart the item", () => {
       const { db, caps, conversation } = await setup([], start);
       await conversation({ id: 1, author: "visitor", body: "Outsider message" });
       await conversation({ id: 2, author: "rev", body: "Keep the original order." });
+      const still = { ...caps, leaveMergeQueue: async () => "queued" as const };
+      expect(await handlePullComments(db, "eng-1", still)).toBe("wait");
+      expect((await getWorkItem(db, "eng-1"))?.state).toBe("merge_queue");
       expect(await handlePullComments(db, "eng-1", caps)).toBe("restarted");
       const text = (await handoff(db))?.handoff;
       expect(text).toContain("Keep the original order.");

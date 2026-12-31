@@ -101,7 +101,7 @@ export { WORK_ITEM_EDGES, transition } from "./transition";
 export type { Checkpoint, RunKind, RunStatus } from "./types";
 export { FakeClock, systemClock, type Clock } from "./clock";
 export { sleep, untilAborted } from "./sleep";
-export { storable } from "./storable";
+export { mapText, storable, storableJson } from "./storable";
 export {
   DEFAULT_BACKOFF_BASE_MS,
   DEFAULT_BACKOFF_CAP_MS,
@@ -195,6 +195,10 @@ export {
   MAX_TRANSIENT_RETRIES,
   RUNNER_CAPACITY_WAIT_MS,
   RunnerCapacityWait,
+  CloseoutWaiting,
+  TurnAway,
+  type FollowedTurn,
+  type PausedTurn,
   RunnerModelUnavailable,
   type RunnerAccountLimit,
   ReviewerModelConflict,
@@ -241,6 +245,7 @@ export {
   classifyRisk,
   HIGH_RISK_GLOBS_MAX,
   RULE_FILE_CHOICE_CHANGED,
+  WORKFLOW_FILES,
   classifyRuleFiles,
   highRiskGlobError,
   riskCarryOverReason,
@@ -316,3 +321,4 @@ export * from "./waits";
 export * from "./hold-line";
 export * from "./approval";
 export { inertMarkdown } from "./inert-markdown";
+export * from "./occurrence";

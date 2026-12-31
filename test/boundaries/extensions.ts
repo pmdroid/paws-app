@@ -3,7 +3,6 @@ export default [
   "core",
   "credentials",
   "acp",
-  "helper-models",
   "journal",
   "plugin-packages",
   "plugin-settings",

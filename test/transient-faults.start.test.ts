@@ -10,7 +10,7 @@ import {
 } from "../src/core";
 
 import { HOST_DISK_FULL_THOUGHT } from "../src/loop";
-import { UsageLimitPause } from "../src/runner-backend";
+import { UsageLimitPause } from "../src/executions";
 
 import { timeout, rateLimit, mirrorFetch, runWithFault } from "./transient-faults-support";
 

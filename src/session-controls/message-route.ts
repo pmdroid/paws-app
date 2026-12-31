@@ -260,7 +260,7 @@ function* freshWorkSteps(
       return { outcome: "conflict", error: START_FRESH_ISSUE_BUSY };
     const { brief } = issue;
     const text = brief.description?.trim() || brief.title.trim() || brief.key;
-    const itemId = yield* startIssueWorkSteps(
+    const { itemId } = yield* startIssueWorkSteps(
       q,
       {
         ...issue,
@@ -273,7 +273,8 @@ function* freshWorkSteps(
       message.requestedAt,
     );
     const item = (yield* getWorkItemSteps(q, itemId))!;
-    started = { ok: true, started: true, item, start: (yield* workStartSteps(q, itemId))! };
+    const saved = (yield* workStartSteps(q, itemId))!;
+    started = { ok: true, started: saved.startedAt !== null, item, start: saved };
   } else {
     const original = current.brief?.issue;
     const title = (current.title.trim() || current.key).slice(0, 200);
@@ -325,7 +326,7 @@ function* freshWorkSteps(
     identifier: fresh.key,
     title: fresh.title,
     url: null,
-    started: true,
+    started: started.start.startedAt !== null,
     runId: null,
     filedAt: message.requestedAt,
   });

@@ -4,7 +4,6 @@ import { tempStore } from "../../test/pglite";
 import { FakeClock, JOB_KIND } from "../core";
 import {
   beginImplementRun,
-  claimRunSteps,
   enqueueJob,
   getJob,
   getWorkItem,
@@ -12,9 +11,7 @@ import {
   JobLoop,
   listJobs,
   recoverOnStartup,
-  runOwnerSteps,
   sessionActivitySteps,
-  takeOverGoneRuns,
 } from "./index";
 
 async function interrupted() {
@@ -23,13 +20,12 @@ async function interrupted() {
   const clock = new FakeClock(20_000);
   for (const id of ["a", "b", "c"]) {
     await insertQueuedItem(db, { id, now: clock.now() });
-    const { run } = await beginImplementRun(db, id, clock.now(), {
+    await beginImplementRun(db, id, clock.now(), {
       phase: "running",
       wipCommit: "wip",
       turn: 2,
       baseSha: "base",
     });
-    await db.run((q) => claimRunSteps(q, run.id, "gone"));
   }
   await db.orm.execute(sql`SET session_replication_role = origin`);
   await db.orm.execute(sql`CREATE FUNCTION refuse_resume() RETURNS trigger AS $$
@@ -43,13 +39,12 @@ async function interrupted() {
   return { db, clock, refuse };
 }
 
-test("startup skips one rejected recovery and takeover retries it without duplicate notices", async () => {
+test("startup skips one rejected recovery and the next start retries it without duplicate notices", async () => {
   const { db, clock, refuse } = await interrupted();
   const before = await getWorkItem(db, "b");
   await refuse("P0001");
-  expect(await recoverOnStartup(db, clock.now(), undefined, "live")).toHaveLength(2);
+  expect(await recoverOnStartup(db, clock.now())).toHaveLength(2);
   expect(await getWorkItem(db, "b")).toEqual(before);
-  expect(await db.run((q) => runOwnerSteps(q, before!.currentRunId!))).toBe("gone");
   const resumed = async () =>
     (await listJobs(db))
       .filter((j) => j.queue === JOB_KIND.resume)
@@ -57,14 +52,15 @@ test("startup skips one rejected recovery and takeover retries it without duplic
       .sort();
   expect(await resumed()).toEqual(["a", "c"]);
   clock.advance(30_000);
-  expect(await takeOverGoneRuns(db, "live", clock.now())).toEqual([]);
+  await recoverOnStartup(db, clock.now());
+  expect(await getWorkItem(db, "b")).toEqual(before);
   const notes = await db.run((q) => sessionActivitySteps(q, { itemId: "b", sessionIds: [] }));
   expect(notes).toMatchObject([
     { kind: "error", body: expect.stringContaining("resume rejected") },
   ]);
   await db.orm.execute(sql`DROP TRIGGER refuse_resume ON job`);
   clock.advance(30_000);
-  expect(await takeOverGoneRuns(db, "live", clock.now())).toHaveLength(1);
+  await recoverOnStartup(db, clock.now());
   expect(await resumed()).toEqual(["a", "b", "c"]);
 });
 
@@ -74,7 +70,7 @@ test("failure to write the recovery notice leaves the other items recoverable", 
   await db.orm.execute(
     sql`CREATE TRIGGER refuse_note BEFORE INSERT ON session_activity FOR EACH ROW EXECUTE FUNCTION refuse_resume('P0001')`,
   );
-  expect(await recoverOnStartup(db, clock.now(), undefined, "live")).toHaveLength(2);
+  expect(await recoverOnStartup(db, clock.now())).toHaveLength(2);
   expect((await getWorkItem(db, "b"))?.state).toBe("running");
   expect((await getWorkItem(db, "c"))?.state).toBe("recovering");
 });
@@ -82,7 +78,7 @@ test("failure to write the recovery notice leaves the other items recoverable", 
 test("a lost database connection aborts startup", async () => {
   const { db, clock, refuse } = await interrupted();
   await refuse("08006");
-  await expect(recoverOnStartup(db, clock.now(), undefined, "live")).rejects.toMatchObject({
+  await expect(recoverOnStartup(db, clock.now())).rejects.toMatchObject({
     cause: { message: "resume rejected" },
   });
 });
