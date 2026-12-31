@@ -20,8 +20,8 @@ export type FlowShape = Readonly<{
 /* Invariant: The trigger of Paws for an issue from any tracker. Only this one picks one flow for each issue. */
 export const ISSUE = "paws/issue";
 
-/* Why: Until the refactor has moved the agent, the pull request and the merge, Paws runs these four as one block, the way it
- * does today. The file already names all four, so it stays the same when they stand alone. */
+/* Why: Each of the four has a state of its own, but one piece of work goes through all of them and back, so no step of
+ * another kind may stand between them. */
 export const BLOCK = [
   "paws/implement",
   "paws/closeout",

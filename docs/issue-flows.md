@@ -57,7 +57,7 @@ steps:
 | `paws/pull-request` | Opens the pull request and follows CI and comments                                           |
 | `paws/merge`        | Merges exactly the commit that passed, by your [rules for merging](configuration.md#merging) |
 
-A flow for issues has all four, once each and in this order, with nothing between them. Other steps can stand before `paws/implement` or after `paws/merge`. A step after the merge runs only when something was merged. Which agent works on an issue, and who reviews it, stays in [`paws.yaml`](configuration.md#choose-the-agents-in-pawsyaml).
+A flow for issues has all four, once each and in this order, with nothing between them. The run shows which of them the issue is at. A commit that goes back to the agent or to Closeout opens the steps behind it again. Other steps can stand before `paws/implement` or after `paws/merge`. A step after the merge runs only when something was merged. Which agent works on an issue, and who reviews it, stays in [`paws.yaml`](configuration.md#choose-the-agents-in-pawsyaml).
 
 ## Ask a person first
 
