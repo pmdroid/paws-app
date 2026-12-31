@@ -3,12 +3,15 @@ import path from "node:path";
 import { afterEach, describe, expect, test } from "bun:test";
 import { DEFAULT_LEASE_MS, JOB_KIND } from "../src/core";
 import {
+  applyWorkCommand,
   applyWorkItemEventSteps,
   getConfirmedRemoteMerge,
   getWorkItem,
   getWorkItemSteps,
   JobLoop,
   listJobs,
+  listOutbox,
+  listWorkItemEventRows,
   mergeCallInFlightSteps,
   mergeExecutionSteps,
   type Db,
@@ -99,10 +102,14 @@ async function died(
   return sent;
 }
 
-async function loopOf(h: MergeHarnessPg, item: HarnessItem) {
+async function loopOf(
+  h: MergeHarnessPg,
+  item: HarnessItem,
+  hostOf: Parameters<typeof deliveryKinds>[0]["hostOf"] = h.hostOf(item.id),
+) {
   const loop = new JobLoop(h.db, h.clock, { workerId: "other" });
   const now = () => h.clock.now();
-  const kinds = deliveryKinds({ store: h.db, hostOf: h.hostOf(item.id), now });
+  const kinds = deliveryKinds({ store: h.db, hostOf, now });
   await registerExecutions(h.db, loop, h.clock, kinds, new AbortController().signal);
   return async () => {
     while (await loop.tick());
@@ -185,6 +192,40 @@ describe("a merge call that may still land", () => {
     expect(await getConfirmedRemoteMerge(h.db, item.id)).toMatchObject({ mergeSha: "landed-late" });
     expect(h.github.merged).toEqual([]);
   });
+
+  test.each(["dashboard", "linear"] as const)(
+    "a person can stop the work while nobody can read the code host (%s)",
+    async (source) => {
+      const h = await open();
+      const item = await h.addItem("ENG-1");
+      await died(h, item, "after the request, before the answer");
+      const look = await loopOf(h, item, () => null);
+      const stop = () =>
+        applyWorkCommand(h.db, {
+          ...{ type: "stop", source, itemId: item.id },
+          requestedAt: h.clock.now(),
+        });
+      expect((await stop()).deferred).toBe(true);
+      await look();
+      expect((await stop()).deferred).toBe(true);
+      h.clock.advance(60_000);
+      await look();
+      expect(await stop()).toMatchObject({ applied: true });
+      const reason = `Paws can't see whether pull request #${item.pull} merged. Look at it on the code host.`;
+      expect(await mergeOf(h.db, item.id)).toMatchObject({ state: "unclear", reason });
+      expect((await getWorkItem(h.db, item.id))?.state).toBe(
+        source === "dashboard" ? "cancelled" : "paused",
+      );
+      expect(await listWorkItemEventRows(h.db, item.id)).toContainEqual(
+        expect.objectContaining({ event: source === "dashboard" ? "cancel" : "pause", reason }),
+      );
+      expect(JSON.stringify(await listOutbox(h.db))).toContain(reason);
+      h.clock.advance(60_000);
+      await look();
+      expect(h.github.merged).toHaveLength(1);
+      expect(await mergeOf(h.db, item.id)).toMatchObject({ state: "unclear", number: 1 });
+    },
+  );
 
   test("the first one sends nothing more after another one took over", async () => {
     const h = await open();

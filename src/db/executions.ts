@@ -402,7 +402,7 @@ export function* rejectResultSteps(q: Q, id: string, reason: string): Steps<void
   );
 }
 
-/* Invariant: Stop can't take back a change that is being made outside, so that one ends as unclear. */
+/* Invariant: Stop can't take back a change that was sent outside, so that one ends as unclear. */
 export function* cancelExecutionSteps(
   q: Q,
   id: string,
@@ -411,7 +411,8 @@ export function* cancelExecutionSteps(
 ): Steps<Ending | null> {
   const row = yield* lockExecutionSteps(q, id);
   if (!row || !isOpenExecution(row.state)) return null;
-  const state = row.changes && row.state === "working" ? "unclear" : "cancelled";
+  const sent = row.state === "working" || (executionHooks[row.kind]?.looks && row.starts > 0);
+  const state = row.changes && sent ? "unclear" : "cancelled";
   yield* endExecutionSteps(q, row, state, now, { reason });
   return state;
 }
@@ -612,8 +613,7 @@ export function* saveExecutionSteps(
 }
 
 /* Invariant: The deadline of a kind that looks belongs to the change outside, so it outlives each look. */
-const looksAt = ({ kind }: Execution) =>
-  executionHooks[kind]?.looks ? {} : { deadlineAt: null };
+const looksAt = ({ kind }: Execution) => (executionHooks[kind]?.looks ? {} : { deadlineAt: null });
 
 /* Why: The queue gives a job up after too many failures, and a person or an update can remove one. An open execution
  * without a job would wait for ever, and so would whoever asked for one that ended without a wake-up.

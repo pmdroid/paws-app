@@ -2,6 +2,7 @@ import { and, eq, gt } from "drizzle-orm";
 import { JOB_KIND, isTerminalWorkItemState } from "../core";
 import type { Db, Q, Steps } from "./db";
 import {
+  cancelExecutionSteps,
   isOpenExecution,
   newestExecutionSteps,
   retryExecutionSteps,
@@ -18,6 +19,8 @@ export const PULL_EXECUTION = "pull-request";
 type Kind = typeof MERGE_EXECUTION | typeof PULL_EXECUTION;
 /* Invariant: After this time, a request that Paws sent can't change anything at the code host any more. */
 const LIMIT_MS = 90_000;
+/* Why: So that a code host that answers is looked at before a person's stop ends the look. */
+const LOOKS_MS = 60_000;
 
 export type MergeInput = Readonly<{
   itemId: string;
@@ -108,6 +111,18 @@ export function* mergeCallInFlightSteps(q: Q, itemId: string): Steps<boolean> {
 
 export async function mergeCallInFlight(store: Db, itemId: string): Promise<boolean> {
   return store.run((q) => mergeCallInFlightSteps(q, itemId));
+}
+
+/* Why: A code host that Paws can't read any more would keep the work from being stopped for ever. The merge call is long
+ * over by then, so a person can stop the work and look there. Null while the stop has to wait.
+ */
+export function* giveMergeUpSteps(q: Q, itemId: string, now: number): Steps<string | null> {
+  const merge = yield* mergeExecutionSteps(q, itemId);
+  if (merge?.state !== "waiting" || merge.starts < 2) return null;
+  if (merge.deadlineAt === null || merge.deadlineAt + LOOKS_MS > now) return null;
+  const reason = `Paws can't see whether pull request #${merge.input.number} merged. Look at it on the code host.`;
+  yield* getWorkItemSteps(q, itemId, true);
+  return (yield* cancelExecutionSteps(q, merge.id, reason, now)) && reason;
 }
 
 /* Why: How a lost merge call ended is dealt with once: Closeout checks the commit again, or a person is asked. */
