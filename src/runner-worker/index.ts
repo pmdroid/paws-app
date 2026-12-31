@@ -3053,7 +3053,7 @@ async function executeParsedCommand(
     if (looked)
       result.look = JSON.parse(
         JSON.stringify(looked, (_key, value: unknown) =>
-          typeof value === "string" ? redaction.text(value) : value,
+          typeof value === "string" ? redactAgentText(redaction.text(value)) : value,
         ),
       ) as RunnerLookResult;
     if (probeWrite && !run.errorMessage)

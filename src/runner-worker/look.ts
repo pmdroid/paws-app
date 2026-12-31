@@ -3,11 +3,9 @@ import type { AcpEvent, HostTools } from "../acp";
 import {
   HostToolArgumentsSchema,
   LOOK_COMMANDS,
-  type RunnerCommand,
+  type RunnerLook,
   type RunnerLookResult,
 } from "../runner-protocol";
-
-export type Look = NonNullable<Extract<RunnerCommand, { type: "helper" }>["look"]>;
 
 const TOOL = "answer";
 const SHELL = /^(?:.*\/)?(?:ba|z|da)?sh$/;
@@ -24,7 +22,7 @@ function commandOf(rawInput: unknown): string | undefined {
 }
 
 /* Invariant: Holds the one answer of the agent, and what the runner itself saw it run. */
-export function lookTurn(look: Look, answered: () => void) {
+export function lookTurn(look: RunnerLook, answered: () => void) {
   const form = z.fromJSONSchema(look.answer as Parameters<typeof z.fromJSONSchema>[0]);
   const executing = new Set<string>();
   const commands = new Map<string, string>();

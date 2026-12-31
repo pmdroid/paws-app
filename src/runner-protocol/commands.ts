@@ -147,10 +147,10 @@ export const RunnerInstalledRuntimeSchema = z.object({
 
 export const RunnerInstalledRuntimesSchema = z.array(RunnerInstalledRuntimeSchema).max(64);
 
-export const LOOK_MINUTES = { least: 5, usual: 20, most: 60 };
-export const RUNNER_LOOK_MARGIN_MS = 300_000;
+export const LOOK_MINUTES = { least: 5, most: 60 };
+const LOOK_MARGIN_MS = 300_000;
 
-export const RunnerLookSchema = z.strictObject({
+const RunnerLookSchema = z.strictObject({
   repository: ownerRepository,
   commit: sha,
   minutes: z.number().int().min(LOOK_MINUTES.least).max(LOOK_MINUTES.most),
@@ -681,7 +681,7 @@ export function runnerHelperLifetime(purpose: HelperPurpose): number {
 
 export const RUNNER_CONVERSATION_MS = 900_000;
 /* Why: The minutes are the agent's own. The checkout before and the answer after it need some more. */
-export const runnerLookLifetime = (minutes: number) => minutes * 60_000 + RUNNER_LOOK_MARGIN_MS;
+export const runnerLookLifetime = (minutes: number) => minutes * 60_000 + LOOK_MARGIN_MS;
 export const RUNNER_LONG_HELPER_PROMPT_BYTES = 393_216;
 
 export type RunnerCommand = z.infer<typeof RunnerCommandSchema>;
@@ -691,6 +691,7 @@ export function isLeasedRunnerCommand(
 ): command is Extract<RunnerCommand, { type: "run" | "review" | "checks" }> {
   return ["run", "review", "checks"].includes(command.type);
 }
+export type RunnerLook = z.infer<typeof RunnerLookSchema>;
 export type RunnerProfile = z.infer<typeof RunnerProfileSchema>;
 export type RunnerRuntime = z.infer<typeof RunnerRuntimeSchema>;
 export type RunnerInstalledRuntime = z.infer<typeof RunnerInstalledRuntimeSchema>;

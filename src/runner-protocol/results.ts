@@ -132,7 +132,7 @@ export function withSignedOutAuth<T extends { authRequired: boolean; errorMessag
 
 export const LOOK_COMMANDS = { most: 100, length: 500 };
 
-export const RunnerLookResultSchema = z.strictObject({
+const RunnerLookResultSchema = z.strictObject({
   answer: HostToolArgumentsSchema,
   /* Invariant: The runner writes these two. The agent can't say that it ran something else, or somewhere else. */
   commands: z.array(z.string().min(1).max(LOOK_COMMANDS.length)).max(LOOK_COMMANDS.most),
