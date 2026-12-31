@@ -6,6 +6,7 @@ import {
   connectedRepositorySteps,
   getWorkItemSteps,
   insertMcpWorkOriginSteps,
+  lockWorkItemStateSteps,
   lockWorkRelationsSteps,
   mcpWorkOriginSteps,
   mcpStartRequestSteps,
@@ -185,6 +186,16 @@ function started(item: WorkItemRecord, already: boolean): StartWorkResult {
   };
 }
 
+function waiting(item: WorkItemRecord, origin: string | null): StartWorkResult {
+  return {
+    id: item.key,
+    status: "requested",
+    message: "The issue waits for a yes in Paws before the agent starts.",
+    approvalUrl: itemUrl(origin, item),
+    state: item.state,
+  };
+}
+
 function refused(id: string, message: string, state: string | null = null): StartWorkResult {
   return { id, status: "refused", message, approvalUrl: null, state };
 }
@@ -203,6 +214,7 @@ function* startSteps(
   const found = yield* workStartForItemSteps(q, scope.workspaceId, input.id);
   if (found === null || !(yield* followUpAccessibleSteps(q, found.itemId, scope)))
     return refused(input.id, NOT_FOUND);
+  yield* lockWorkItemStateSteps(q, found.itemId);
   const start = yield* workStartSteps(q, found.itemId, true);
   if (start === null || start.workspaceId !== scope.workspaceId)
     return refused(input.id, NOT_FOUND);
@@ -281,7 +293,7 @@ function* startSteps(
       reason: null,
       now,
     });
-  return started(result.item, !result.started);
+  return result.waits ? waiting(result.item, origin) : started(result.item, !result.started);
 }
 
 /* Why: The item and repository of a start that would go ahead on the member's advance approval, read now; null when this call would not start work on an advance approval. */

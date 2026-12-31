@@ -6,6 +6,7 @@ export default [
   "executions",
   "extensions",
   "helper-models",
+  "issue-flows",
   "journal",
   "plugin-packages",
   "plugins",

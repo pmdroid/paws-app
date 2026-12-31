@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { BLOCK, ISSUE } from "../issue-flows";
 import { Changed, handed, Merged, type Contract, type Step, type Trigger } from "../plugins";
 
 /* Invariant: One file in the configuration repository. */
@@ -61,9 +62,6 @@ export const before = (step: Definition["steps"][string]) => [
     ...ways(step.when).map((way) => way.step),
   ]),
 ];
-
-/* Invariant: The trigger of Paws for an issue from any tracker. Only this one picks one flow for each issue. */
-export const ISSUE = "paws/issue";
 
 const OWN = /^paws\//;
 
@@ -184,16 +182,18 @@ export function problems(kit: Kit, definition: Definition): string[] {
   }
   return found;
 }
-/* Why: Until the refactor has moved the agent, the pull request and the merge, Paws runs these four as one block, the way it
- * does today. The file already names all four, so it stays the same when they stand alone. */
-const BLOCK = ["paws/implement", "paws/closeout", "paws/pull-request", "paws/merge"] as const;
-export function outOfBlock({ steps }: Definition): string[] {
+/* Invariant: The four steps of an issue stand in a flow for issues, once each and in this order, and nowhere else. */
+export function outOfBlock({ steps, trigger }: Definition): string[] {
   const ids = BLOCK.map((use) => Object.keys(steps).filter((id) => steps[id]!.use === use));
-  if (ids.every((one) => !one.length)) return [];
+  if (ids.every((one) => !one.length) && !trigger.some(({ use }) => use === ISSUE)) return [];
   if (ids.some((one) => one.length !== 1))
     return [`For now a flow needs each of these once: ${BLOCK.join(", ")}.`];
   const line = ids.flat();
-  const found: string[] = [];
+  const found = line
+    .filter((id) => steps[id]!.optional)
+    .map((id) => `${id}: a flow for issues can't go on without it, so it can't be optional.`);
+  if (trigger.some(({ use }) => use !== ISSUE))
+    found.push(`${line[0]}: it works on an issue, so the trigger has to be ${ISSUE}.`);
   for (const [id, step] of Object.entries(steps)) {
     const place = line.indexOf(id);
     for (const need of before(step).filter((one) => line.slice(0, 3).includes(one)))

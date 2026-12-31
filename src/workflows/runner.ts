@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import {
   addWorkflowRunSteps,
   cancelExecutionSteps,
+  endWorkflowRunSteps,
   executionsSteps,
   isOpenExecution,
   lockNewestWorkflowRunSteps,
@@ -189,21 +190,9 @@ export function* advanceSteps(q: Q, context: With, runId: string): Steps<Run | n
   return yield* moveSteps(q, context, run, run);
 }
 
-function* cancelAllSteps(q: Q, { steps }: Run, reason: string, now: number): Steps<void> {
-  for (const { execution, state } of Object.values(steps))
-    if (execution && state === "running") yield* cancelExecutionSteps(q, execution, reason, now);
-}
-
-export function* endRunSteps(
-  q: Q,
-  run: Run,
-  closed: "stopped" | "replaced",
-  reason: string,
-  now: number,
-): Steps<void> {
-  yield* cancelAllSteps(q, run, reason, now);
-  yield* saveWorkflowRunSteps(q, run, { ...run, closed, state: closed }, now);
-}
+/* Invariant: Every step begins open, and nothing of it is known. */
+const openSteps = (definition: Definition) =>
+  Object.fromEntries(Object.keys(definition.steps).map((id) => [id, { state: "open" as const }]));
 
 export type Place = Pick<Run, "workspaceId" | "workflow" | "team" | "definition" | "commit"> &
   Partial<Pick<Run, "itemId" | "why">>;
@@ -228,7 +217,7 @@ export function* beginSteps(
     });
     if (last && (last.content === content || decided(last))) return last.id;
     if (last && last.endedAt === null)
-      yield* endRunSteps(q, last, "replaced", "A newer version came.", context.now);
+      yield* endWorkflowRunSteps(q, last, "replaced", "A newer version came.", context.now);
     const run = yield* addWorkflowRunSteps<Definition>(
       q,
       {
@@ -237,7 +226,7 @@ export function* beginSteps(
         why: at.why ?? null,
         ...{ subject, trigger, content, input: event.gives, version: (last?.version ?? 0) + 1 },
       },
-      Object.keys(at.definition.steps),
+      openSteps(at.definition),
       context.now,
     );
     if (run) return (yield* moveSteps(q, context, run, run)).id;
@@ -267,7 +256,7 @@ export function* personSteps(
   const next = yield* how(q, run);
   if (typeof next === "string") return refused(next);
   if (next.closed)
-    yield* endRunSteps(q, run, next.closed, "Somebody stopped the run.", context.now);
+    yield* endWorkflowRunSteps(q, run, next.closed, "Somebody stopped the run.", context.now);
   else yield* moveSteps(q, context, run, next);
   return { kind: "saved" };
 }

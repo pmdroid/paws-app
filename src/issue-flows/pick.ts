@@ -1,8 +1,9 @@
-import { ISSUE, type Definition } from "./definition";
+import { ISSUE, SHIPPED, type FlowShape } from "./shape";
 
 /* Invariant: Which one flow an issue takes. It has no clock and no database. A support ticket is different: every workflow that fits starts. */
+type Doors = Pick<FlowShape, "trigger">;
 export type Issue = Readonly<{
-  repository: string;
+  repository: string | null;
   team?: string | undefined;
   project?: string | undefined;
   labels: readonly string[];
@@ -13,22 +14,20 @@ export type Flow = Readonly<{
   team: string | null;
   /* Invariant: The repositories of the team. Null means every repository of the workspace. */
   repositories: readonly string[] | null;
-  definition: Definition;
+  definition: Doors;
 }>;
 export type Picked =
   | { kind: "flow"; id: string; why: "label" | "team default" | "default" | "shipped" }
   | { kind: "refused"; reason: string };
-/* Why: Part of Paws and not a file, so an issue always has a way. */
-export const SHIPPED = "paws/issue-to-merge";
 export const DEFAULT = "default";
 
 const same = (a: unknown, b: unknown) =>
   String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
-const doors = ({ trigger }: Definition) => trigger.filter(({ use }) => use === ISSUE);
+const doors = ({ trigger }: Doors) => trigger.filter(({ use }) => use === ISSUE);
 const nameOf = (id: string) => id.slice(id.lastIndexOf("/") + 1);
 
 /* Invariant: Run when a file is read, together with `problems`. */
-export function issueProblems(id: string, definition: Definition): string[] {
+export function issueProblems(id: string, definition: Doors): string[] {
   const open = doors(definition);
   if (nameOf(id) === DEFAULT && !open.length)
     return [`default.yaml is the flow for issues, so its trigger has to be ${ISSUE}.`];
@@ -54,7 +53,8 @@ export function issueProblems(id: string, definition: Definition): string[] {
 
 export function pickFlow(flows: readonly Flow[], issue: Issue): Picked {
   const fitting = flows.flatMap((flow) => {
-    if (flow.repositories && !flow.repositories.includes(issue.repository)) return [];
+    if (flow.repositories && !flow.repositories.some((one) => same(one, issue.repository)))
+      return [];
     const open = doors(flow.definition).filter(
       ({ with: { label, from } }) =>
         (label === undefined || issue.labels.some((one) => same(one, label))) &&

@@ -94,7 +94,11 @@ export function issueBlockers(dependencies: readonly IssueDependency[]): IssueBl
   });
 }
 
-export type IssueStartOutcome = { kind: "started" } | { kind: "refused"; reason: string };
+export type IssueStartOutcome =
+  | { kind: "started" }
+  /* Invariant: The work waits for a yes in Paws, and `url` is where to give it. */
+  | { kind: "waits"; url: string | null }
+  | { kind: "refused"; reason: string };
 
 export type IssueInstall = { workspaceId: string; label: string };
 
@@ -522,6 +526,13 @@ export function createIssueIntake(options: IssueIntakeOptions) {
       actor,
     });
     if (started.kind === "refused") return { outcome: "refused", reason: started.reason };
+    if (started.kind === "waits" && started.url)
+      await provider
+        .postSessionLink(record.externalId, {
+          url: started.url,
+          title: "This waits for a yes in Paws.",
+        })
+        .catch((error) => journalCaught(error, "issueIntake.waits", null));
     return { outcome: "handled" };
   }
 

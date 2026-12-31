@@ -1,6 +1,6 @@
 import { parse, YAMLParseError } from "yaml";
+import { issueProblems } from "../issue-flows";
 import { Definition, outOfBlock, problems, words, type Kit } from "./definition";
-import { issueProblems } from "./pick";
 
 export const FOLDER = "workflows";
 

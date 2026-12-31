@@ -15,7 +15,8 @@ import {
 } from "drizzle-orm";
 import { ulid } from "../core";
 import type { Q, Steps } from "./db";
-import { cancelTeamExecutionsSteps } from "./executions";
+import { cancelExecutionSteps, cancelTeamExecutionsSteps } from "./executions";
+import { lockWorkItemStateSteps } from "./remote-merges";
 import type {
   workflowFile,
   workflowRun,
@@ -108,9 +109,13 @@ export function* workflowRunSteps<D>(q: Q, id: string): Steps<WorkflowRunRow<D> 
   return row ? yield* mapRunSteps<D>(q, row) : null;
 }
 
-/* Invariant: The first lock of everything that changes a run. */
+/* Invariant: The first lock of everything that changes a run. A run of an issue follows its item and also starts it, so the
+ * order everywhere is the work item, then its run, then the executions of the run.
+ */
 export function* lockWorkflowRunSteps<D>(q: Q, id: string): Steps<WorkflowRunRow<D> | null> {
   const { workflowRun: r } = q.t;
+  const of = yield* q.one(q.orm.select({ itemId: r.itemId }).from(r).where(eq(r.id, id)));
+  if (of?.itemId) yield* lockWorkItemStateSteps(q, of.itemId);
   const row = yield* q.one(q.orm.select().from(r).where(eq(r.id, id)).for("update"));
   return row ? yield* mapRunSteps<D>(q, row) : null;
 }
@@ -158,7 +163,7 @@ export type NewWorkflowRun = Pick<
 export function* addWorkflowRunSteps<D>(
   q: Q,
   input: NewWorkflowRun,
-  names: readonly string[],
+  steps: Readonly<Record<string, Pick<WorkflowStepRow, "state" | "by">>>,
   now: number,
 ): Steps<WorkflowRunRow<D> | null> {
   const { workflowRun: r, workflowStep: s } = q.t;
@@ -178,11 +183,10 @@ export function* addWorkflowRunSteps<D>(
       .returning(),
   );
   if (!row) return null;
+  const names = Object.entries(steps);
   if (names.length)
     yield* q.exec(
-      q.orm
-        .insert(s)
-        .values(names.map((name) => ({ runId: row.id, name, state: "open" as const }))),
+      q.orm.insert(s).values(names.map(([name, step]) => ({ runId: row.id, name, ...step }))),
     );
   return yield* mapRunSteps<D>(q, row);
 }
@@ -229,6 +233,19 @@ export function* saveWorkflowRunSteps(
       .where(eq(r.id, before.id)),
   );
   return true;
+}
+
+/* Invariant: Called with the lock of the run. Nothing of it goes on. */
+export function* endWorkflowRunSteps(
+  q: Q,
+  run: WorkflowRunRow,
+  closed: "stopped" | "replaced",
+  reason: string,
+  now: number,
+): Steps<void> {
+  for (const { execution, state } of Object.values(run.steps))
+    if (execution && state === "running") yield* cancelExecutionSteps(q, execution, reason, now);
+  yield* saveWorkflowRunSteps(q, run, { ...run, closed, state: closed }, now);
 }
 
 export type WorkflowRunFilter = {
