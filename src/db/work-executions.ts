@@ -1,0 +1,188 @@
+import { and, asc, eq, isNotNull, isNull, ne, sql } from "drizzle-orm";
+import type { Q, Steps } from "./db";
+import {
+  cancelExecutionSteps,
+  executionSteps,
+  isOpenExecution,
+  lockExecutionSteps,
+  newestExecutionSteps,
+  rejectResultSteps,
+  retryExecutionSteps,
+  startExecutionSteps,
+  type Execution,
+} from "./executions";
+import { getItemCandidateSteps } from "./item-candidate";
+import { getWorkItemSteps, type WorkItemRecord } from "./items";
+import { itemOwnerScopeRowSteps } from "./runner-eligibility";
+import { RUNNER_EXECUTION, runExecutionSteps } from "./runner-executions";
+import type { workExecution } from "./schema-pg";
+
+export type WorkExecution = typeof workExecution.$inferSelect;
+
+export type WorkAsk = Omit<WorkExecution, "executionId"> & {
+  /* Invariant: Names who asks, for which commit and what, such as `check:<item>:<check>:<hash>:<position>`. */
+  key: string;
+  input: unknown;
+  allowedBy: string | null;
+  limitMs: number;
+};
+
+/* Why: A script that runs again must ask the same as before, or its saved results belong to other questions. */
+export class WorkAskChanged extends Error {
+  constructor(key: string) {
+    super(`The check asked for another command than before at ${key.split(":").at(-1)}.`);
+  }
+}
+
+/* Invariant: The same question gives the execution that runs or that has a usable result. One that failed or was
+ * stopped, or whose result was rejected, is asked again with the next number. It locks the item, so two that ask at once
+ * get the same.
+ */
+export function* askWorkSteps(q: Q, ask: WorkAsk, now: number): Steps<string> {
+  const { key, input, allowedBy, limitMs, ...work } = ask;
+  yield* getWorkItemSteps(q, work.itemId, true);
+  const scope = yield* itemOwnerScopeRowSteps(q, work.itemId);
+  if (!scope?.workspaceId) throw new Error("This work belongs to no workspace.");
+  const last = yield* newestExecutionSteps(q, scope.workspaceId, key);
+  if (last && answers(last)) {
+    if (!Bun.deepEquals(last.input, JSON.parse(JSON.stringify(input))))
+      throw new WorkAskChanged(key);
+    return last.id;
+  }
+  const id = last
+    ? yield* retryExecutionSteps(q, last.id, allowedBy, now, input)
+    : yield* startExecutionSteps(
+        q,
+        {
+          workspaceId: scope.workspaceId,
+          team: scope.teamId,
+          kind: RUNNER_EXECUTION,
+          ...{ key, input, allowedBy, limitMs },
+          changes: false,
+        },
+        now,
+      );
+  yield* q.exec(q.orm.insert(q.t.workExecution).values({ ...work, executionId: id }));
+  return id;
+}
+
+const answers = ({ state, reason }: Pick<Execution, "state" | "reason">) =>
+  isOpenExecution(state) || (state === "done" && reason === null);
+
+/* Why: Tells whether an ask gives something that is there already, or needs a runner now. */
+export function* workAnsweredSteps(q: Q, itemId: string, key: string): Steps<boolean> {
+  const scope = yield* itemOwnerScopeRowSteps(q, itemId);
+  const last = scope?.workspaceId ? yield* newestExecutionSteps(q, scope.workspaceId, key) : null;
+  return last !== null && answers(last);
+}
+
+export function* workExecutionSteps(q: Q, executionId: string): Steps<WorkExecution | null> {
+  const { workExecution: w } = q.t;
+  return (yield* q.one(q.orm.select().from(w).where(eq(w.executionId, executionId)))) ?? null;
+}
+
+/* Security: What an execution may do ends with it, with the item, and as soon as its commit is no longer the item's
+ * candidate. The workspace, repository, runner and lease are checked by the one who asks.
+ */
+function* workExecutionStandsSteps(
+  q: Q,
+  executionId: string,
+  item: Pick<WorkItemRecord, "id" | "cancelRequested" | "state">,
+): Steps<boolean> {
+  const work = yield* workExecutionSteps(q, executionId);
+  if (work?.itemId !== item.id || item.cancelRequested || item.state === "cancelled") return false;
+  const execution = yield* executionSteps(q, executionId);
+  if (!execution || !isOpenExecution(execution.state)) return false;
+  return work.head === null || (yield* getItemCandidateSteps(q, item.id))?.sha === work.head;
+}
+
+/* Security: Work without an execution belongs to the item only while it is its current run. */
+export function* runHoldsItemSteps(
+  q: Q,
+  item: WorkItemRecord,
+  runId: string,
+  executionId: string | null,
+): Steps<boolean> {
+  if (executionId === null) return item.currentRunId === runId;
+  return yield* workExecutionStandsSteps(q, executionId, item);
+}
+
+/* Why: Two commands of one work share a checkout, so they never run at the same time. */
+export function* itemHasCommandAwaySteps(q: Q, itemId: string): Steps<boolean> {
+  const { execution: e, workExecution: w } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select({ id: e.id })
+      .from(e)
+      .innerJoin(w, eq(w.executionId, e.id))
+      .where(and(eq(w.itemId, itemId), eq(e.state, "away")))
+      .limit(1),
+  );
+  return row !== undefined;
+}
+
+/* Invariant: Whoever changes the runner's row of an execution takes these locks first, the item before the execution. */
+export function* lockRunExecutionSteps(q: Q, runId: string): Steps<string | null> {
+  const executionId = yield* runExecutionSteps(q, runId);
+  if (executionId === null) return null;
+  const work = yield* workExecutionSteps(q, executionId);
+  if (work) yield* getWorkItemSteps(q, work.itemId, true);
+  yield* lockExecutionSteps(q, executionId);
+  return executionId;
+}
+
+/* Invariant: Everywhere an item is stopped, cancelled or gets another commit, this ends what runs for it. It locks the
+ * item first, so nothing can start in between. A runner that has the command gets a cancel, and its slot stays taken
+ * until it confirms.
+ */
+export function* cancelItemExecutionsSteps(
+  q: Q,
+  itemId: string,
+  reason: string,
+  now: number,
+  exceptHead?: string,
+): Steps<string[]> {
+  const { execution: e, workExecution: w } = q.t;
+  const open = q.orm
+    .select({ id: e.id })
+    .from(e)
+    .innerJoin(w, eq(w.executionId, e.id))
+    .where(
+      and(
+        eq(w.itemId, itemId),
+        isNull(e.endedAt),
+        exceptHead === undefined ? undefined : and(isNotNull(w.head), ne(w.head, exceptHead)),
+      ),
+    )
+    .orderBy(asc(e.id));
+  if ((yield* q.all(open)).length === 0) return [];
+  yield* getWorkItemSteps(q, itemId, true);
+  const ended: string[] = [];
+  for (const { id } of yield* q.all(open))
+    if (yield* cancelExecutionSteps(q, id, reason, now)) ended.push(id);
+  return ended;
+}
+
+/* Why: A check that got its answers and still couldn't finish has to ask again, not read the same answers. */
+export function* dropWorkResultsSteps(
+  q: Q,
+  itemId: string,
+  keyPrefix: string,
+  reason: string,
+  now: number,
+): Steps<void> {
+  yield* getWorkItemSteps(q, itemId, true);
+  const { execution: e, workExecution: w } = q.t;
+  const asked = yield* q.all(
+    q.orm
+      .select({ id: e.id, state: e.state })
+      .from(e)
+      .innerJoin(w, eq(w.executionId, e.id))
+      .where(and(eq(w.itemId, itemId), sql`starts_with(${e.key}, ${keyPrefix})`))
+      .orderBy(asc(e.id)),
+  );
+  for (const { id, state } of asked) {
+    if (isOpenExecution(state)) yield* cancelExecutionSteps(q, id, reason, now);
+    else if (state === "done") yield* rejectResultSteps(q, id, reason);
+  }
+}

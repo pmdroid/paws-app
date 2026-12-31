@@ -79,7 +79,13 @@ type Stage = {
   preview?(): Promise<string | null>;
   describe?(evidence: readonly Ref[]): Promise<ApprovalItem[]>;
   run(
-    candidate: { base: string; head: string; policyDigest: string; itemId: string },
+    candidate: {
+      base: string;
+      head: string;
+      policyDigest: string;
+      itemId: string;
+      binding: string;
+    },
     accepted: (checkId: string) => AcceptedEvidence,
     facts: CommitFacts,
   ): Promise<StageVerdict>;
@@ -278,14 +284,15 @@ export async function verifyItems(
       };
       const key = binding(identity, item, stage, accepted, facts);
       const folder = join(root, "verify");
-      const file = join(folder, sha256Text(key) + ".json");
+      const bound = sha256Text(key);
+      const file = join(folder, bound + ".json");
       const saved = await readReceipt(file, key);
       const result =
         saved ??
         (execute !== undefined
           ? validate(
               await stage.run(
-                { base, head, itemId: item.id, policyDigest: policy.digest },
+                { base, head, itemId: item.id, policyDigest: policy.digest, binding: bound },
                 accepted,
                 facts,
               ),

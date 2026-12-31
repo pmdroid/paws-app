@@ -25,6 +25,8 @@ export * from "./link-asks";
 export * from "./items";
 export * from "./jobs";
 export * from "./executions";
+export * from "./runner-executions";
+export * from "./work-executions";
 export * from "./health";
 export * from "./loop";
 export * from "./instances";

@@ -55,4 +55,5 @@ export * from "./work-item-origin";
 export * from "./plugin-packages";
 export * from "./session-search";
 export * from "./executions";
+export * from "./work-executions";
 export * from "./workflows";

@@ -188,7 +188,7 @@ async function closeout(
       signal: signal.signal,
       async assertCurrent() {},
       async reportProgress() {},
-      ...(tools ? { tools } : {}),
+      ...(tools ? { tools: () => ({ ...tools, async drop() {} }) } : {}),
       missing: async (id) => missingStage(installed, await db.run(pluginPackagesSteps), id),
       off: async () =>
         (await db.run((q) => workspacePluginSwitchesSteps(q, workspace.id))).off.includes(off)

@@ -77,7 +77,7 @@ import {
   type RepositoryConfigReader,
 } from "./repository-config";
 import { trustedMainFolder, useGitReader } from "./closeout-spec";
-import { registerExecutions } from "./executions";
+import { createRunnerKind, readRunnerCommand, registerExecutions } from "./executions";
 import { createWorkflows, WORKFLOWS_FOLDER } from "./workflows";
 import { useEvidenceRecordObjects } from "./closeout-spec";
 import {
@@ -1718,6 +1718,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     ? runnerReady.then((coordinator) => {
         if (!coordinator?.transcripts) throw new Error("Remote transcript storage is unavailable.");
         return {
+          coordinator,
           agents: createRemoteAgentRunner({
             local,
             store,
@@ -1749,6 +1750,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         },
         commandsGone: (q, itemId, since) => remoteCommandsGoneSteps(q, itemId, since),
         runInProgress: async (runId) => (await remote).agents.runInProgress(runId),
+        readCommand: async (at) => readRunnerCommand(store, (await remote).coordinator, at),
         slotFree: () =>
           store.run(function* (q) {
             const now = Date.now();
@@ -3265,7 +3267,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           job.id,
         );
       });
-      await registerExecutions(store, created.jobs, systemClock, workflows.kinds, abort.signal);
+      const runnerKind = createRunnerKind({
+        store,
+        work: async () => (await runnerReady)?.work,
+      });
+      const kinds = { ...workflows.kinds, runner: runnerKind };
+      await registerExecutions(store, created.jobs, systemClock, kinds, abort.signal);
       created.jobs.register(PLUGIN_HELPER_JOB, async (job, context) => {
         const signal = AbortSignal.any([context.signal, abort.signal]);
         await extensions.runHelper(job.payload, signal, job.id);

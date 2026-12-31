@@ -62,6 +62,8 @@ import {
   type PluginInputs,
 } from "../plugins";
 import { closeoutStages, type VerifyRegistration } from "./verify-stages";
+import { checkCommands } from "./check-commands";
+import type { RunnerCommandResult } from "../executions";
 import { StageToolBlocked, stageToolCommand, stageToolResult } from "./stage-tool";
 import { pathsIn, stageBrowserPages } from "./stage-browser";
 import { drainPendingSessionMessages } from "../session-controls";
@@ -136,6 +138,7 @@ import {
 } from "../db";
 import {
   applyWorkItemEventSteps,
+  cancelItemExecutionsSteps,
   cancelOpenJobsSteps,
   loseActiveItemRunsSteps,
   getRunSteps,
@@ -556,6 +559,7 @@ import {
   hasLiveIssueVm,
   latestItemIssueVmSteps,
   DEDICATED_CHECK_RUNNER_REQUIRED,
+  type RunnerExecutionResult,
   workspaceKeyWaitLine,
   workspaceMemberSteps,
   lockWorkRelationsSteps,
@@ -1061,6 +1065,7 @@ export type OrchestratorOptions = {
       onDispatch?: (q: Q, runId: string, runnerName: string) => Steps<void>,
     ): (options: RunAgentOptions) => Promise<RunAgentResult>;
     commandsGone?(q: Q, itemId: string, since: number): Steps<boolean>;
+    readCommand?(at: RunnerExecutionResult): Promise<RunnerCommandResult>;
   };
   runnerWait?: { pollMs: number; askAfterMs: number; sleep?: (ms: number) => Promise<void> };
   admission?: ItemAdmission;
@@ -5399,6 +5404,7 @@ export class Orchestrator {
       browserConfig?.mainCommit === base && !browserConfig.error
         ? browserConfig.browser_check
         : undefined;
+    const readCommand = this.options.remoteExecution?.readCommand;
     const gate = (this.options.closeoutGate ?? createCloseoutGate)({
       verifyStages: closeoutStages(this.options.verifyStages ?? [], {
         missing: this.options.missingStage,
@@ -5414,34 +5420,50 @@ export class Orchestrator {
         assertCurrent,
         signal: deps.signal,
         repository: repository ? repositoryIdOf(repository) : undefined,
-        ...(deps.agentRunner
+        ...(readCommand && mirror
           ? {
-              tools: {
-                run: async (tool, request) => {
-                  await assertCurrent();
-                  await this.waitForTaskRunner(item, head, undefined, deps.signal, assertCurrent);
-                  const runId = `stage-tool-${itemPathId(item)}-${crypto.randomUUID()}`;
-                  const result = await deps.agentRunner!({
-                    repository: deps.repository,
-                    role: "implementer",
-                    itemId: itemPathId(item),
-                    runId,
-                    prompt: "",
-                    checksCommand: stageToolCommand(tool, request),
-                    checkToolHead: head,
-                    mainSha: base,
-                    worktreePath: runnerWorkspace(this.runnerWaitState(), runId),
-                    pawsRoot: this.options.pawsRoot,
-                    checkpoint: false,
-                    ...(deps.signal ? { signal: deps.signal } : {}),
-                  }).catch((error: unknown) => {
-                    if (error instanceof Error && error.message === DEDICATED_CHECK_RUNNER_REQUIRED)
-                      throw new StageToolBlocked(DEDICATED_CHECK_RUNNER_REQUIRED);
-                    throw error;
-                  });
-                  await assertCurrent();
-                  return stageToolResult(tool.name, result);
-                },
+              tools: (check) => {
+                const asked = checkCommands(
+                  {
+                    store: this.store,
+                    now: () => this.now(),
+                    signal: deps.signal,
+                    assertCurrent,
+                    ready: async () => {
+                      const tip = this.storedCandidates()
+                        ? (await this.store.run((q) => getItemCandidateSteps(q, item.id)))?.sha
+                        : (await git(["-C", mirror.path, "rev-parse", mirror.ref])).trim();
+                      if (tip !== head)
+                        throw new Error("The check tool candidate moved before dispatch.");
+                      await this.waitForTaskRunner(
+                        item,
+                        head,
+                        undefined,
+                        deps.signal,
+                        assertCurrent,
+                      );
+                    },
+                    read: readCommand,
+                  },
+                  {
+                    itemId: item.id,
+                    branch: item.branchName ?? worktreeBranch(item),
+                    checkId: check.id,
+                    binding: check.binding,
+                    base,
+                    head,
+                    policyDigest: check.policyDigest,
+                    checkoutExclusions,
+                  },
+                );
+                return {
+                  run: async (tool, request) =>
+                    await stageToolResult(
+                      tool.name,
+                      await asked.run(stageToolCommand(tool, request)),
+                    ),
+                  drop: (reason) => asked.drop(reason),
+                };
               },
             }
           : {}),
@@ -9071,6 +9093,7 @@ export class Orchestrator {
       if ((canAct && !(yield* canAct(q))) || item?.state !== "running" || item.cancelRequested)
         return false;
       yield* applyWorkItemEventSteps(q, itemId, "pause");
+      yield* cancelItemExecutionsSteps(q, itemId, "Paused by a workspace member", now());
       yield* cancelOpenJobsSteps(q, { itemId, reason: "Paused by a workspace member", now: now() });
       yield* loseActiveItemRunsSteps(q, itemId, now());
       if (onCommitted) yield* onCommitted(q);

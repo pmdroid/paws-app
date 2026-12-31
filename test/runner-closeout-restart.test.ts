@@ -4,6 +4,7 @@ import { boundHeartbeat } from "./bound-runner-account";
 import { boundPlacementAccounts } from "./bound-runner-account";
 import { NO_HOST_READ_PROMPT } from "../src/acp";
 import { createHash, randomUUID } from "node:crypto";
+import { gzipSync } from "node:zlib";
 import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -38,7 +39,6 @@ import {
 } from "../src/db";
 import { createRemoteAgentRunner } from "../src/runner-backend";
 import { createRunnerArtifactStore } from "../src/runner-artifacts";
-import { stageToolCommand, stageToolResult } from "../src/loop/stage-tool";
 import { createRunnerControl } from "../src/runner-control";
 import { createRunnerHealth } from "../src/runner-health";
 import { createRunnerPlacement } from "../src/runner-placement";
@@ -1108,14 +1108,20 @@ test("a branch stage gets a run command without the tools and checkpoints it doe
   }
 }, 30_000);
 
-test("a signed check tool returns its private output without the issue publication hook", async () => {
+test("a page check returns its private output without the issue publication hook", async () => {
   const f = await fixture();
   try {
-    const download = { url: "https://example.com/check", sha256: "a".repeat(64) };
-    const checksCommand = stageToolCommand(
-      { name: "scan", version: "1.0.0", downloads: { x64: download, arm64: download } },
-      { tool: "scan", on: "base", args: ["--json"] },
-    );
+    const checksCommand = {
+      rulecheckMode: "shadow" as const,
+      browser: {
+        on: "base" as const,
+        head: f.base,
+        paths: ["/"],
+        scriptGzip: gzipSync("1").toString("base64"),
+        viewport: { width: 1440, height: 900 },
+        preview: { command: "bun start", port: 3000 },
+      },
+    };
     const request = {
       ...f.checks(new AbortController().signal),
       profile: undefined,
@@ -1132,12 +1138,12 @@ test("a signed check tool returns its private output without the issue publicati
     const command = f.placed[0]!;
     if (command.type !== "checks") throw new Error("Expected a checks command");
     expect(command.repository).toMatchObject({ baseSha: f.head, mainSha: f.base });
-    expect(command.tool).toEqual(checksCommand.tool);
+    expect(command.browser).toMatchObject(checksCommand.browser);
     const bytes = Buffer.from("{}");
     const artifact = {
       id: randomUUID(),
-      path: "scan.out",
-      displayName: "scan.out",
+      path: "browser.out",
+      displayName: "browser.out",
       mimeType: "application/octet-stream",
       sizeBytes: bytes.length,
       sha256: createHash("sha256").update(bytes).digest("hex"),
@@ -1158,13 +1164,17 @@ test("a signed check tool returns its private output without the issue publicati
       event: { type: "artifact", artifact },
     });
     await f.finish(command, {
-      toolReport: { name: "scan", exitCode: 0, durationMs: 10, output: artifact, stderrTail: "" },
+      toolReport: {
+        name: "browser",
+        exitCode: 0,
+        durationMs: 10,
+        output: artifact,
+        stderrTail: "",
+      },
     });
-    expect(await stageToolResult("scan", await completed)).toMatchObject({
-      stdout: "{}",
-      stderr: "",
-      exitCode: 0,
-    });
+    const result = await completed;
+    expect(await result.checkToolOutput?.text()).toBe("{}");
+    expect(result.checkRunnerId).toBe(f.runnerId);
     expect(f.placed).toHaveLength(1);
     expect(f.events.filter((event) => event.type === "prompt_complete")).toHaveLength(1);
   } finally {

@@ -24,6 +24,7 @@ import {
   reenqueueJobSteps,
   type Job,
 } from "./jobs";
+import { executionHooks } from "./execution-kinds";
 import { jsonFromText } from "./json-text";
 import type { execution } from "./schema-pg";
 
@@ -244,6 +245,8 @@ function* endExecutionSteps(
       })
       .where(eq(e.id, row.id)),
   );
+  const over = executionHooks[row.kind]?.over;
+  if (over) yield* over(q, row, now);
   yield* closeExecutionJobSteps(q, row.id, now);
   yield* wakeForEndSteps(q, row.id, now);
 }
@@ -302,9 +305,26 @@ export function* answerExecutionSteps(
   if (!row || row.dispatchId !== dispatchId) return "refused";
   if (row.state === "done" || row.state === "failed") return "duplicate";
   if (row.state !== "away") return "refused";
+  yield* endByAnswerSteps(q, row, came, now);
+  return "saved";
+}
+
+function* endByAnswerSteps(q: Q, row: Execution, came: ExecutionAnswer, now: number) {
   if ("failed" in came) yield* endExecutionSteps(q, row, "failed", now, { reason: came.failed });
   else yield* endExecutionSteps(q, row, "done", now, came);
-  return "saved";
+}
+
+/* Invariant: Whoever asked can't use this result, so the next ask with its key runs again. A result that counts has no
+ * reason.
+ */
+export function* rejectResultSteps(q: Q, id: string, reason: string): Steps<void> {
+  const { execution: e } = q.t;
+  yield* q.exec(
+    q.orm
+      .update(e)
+      .set({ reason })
+      .where(and(eq(e.id, id), eq(e.state, "done"))),
+  );
 }
 
 /* Invariant: Stop can't take back a change that is being made outside, so that one ends as unclear. */
@@ -336,10 +356,7 @@ export function* beginExecutionSteps(
   }
   if (row.state === "away") {
     if (row.deadlineAt! > now) yield* parkSteps(q, job, row.id, row.deadlineAt!, now);
-    else
-      yield* endExecutionSteps(q, row, row.changes ? "unclear" : "failed", now, {
-        reason: "It took too long.",
-      });
+    else yield* dueSteps(q, job, row, now);
     return null;
   }
   const lost = row.lost + Number(row.state === "working");
@@ -359,6 +376,19 @@ export function* beginExecutionSteps(
   const { execution: e } = q.t;
   yield* q.exec(q.orm.update(e).set(begun).where(eq(e.id, id)));
   return { ...row, ...begun };
+}
+
+function* dueSteps(q: Q, job: Job, row: Execution, now: number): Steps<void> {
+  const due = executionHooks[row.kind]?.due;
+  const came = due ? yield* due(q, row, now) : null;
+  if (!came) {
+    const state = row.changes ? "unclear" : "failed";
+    return yield* endExecutionSteps(q, row, state, now, { reason: "It took too long." });
+  }
+  if (!("later" in came)) return yield* endByAnswerSteps(q, row, came, now);
+  const { execution: e } = q.t;
+  yield* q.exec(q.orm.update(e).set({ deadlineAt: came.later }).where(eq(e.id, row.id)));
+  yield* parkSteps(q, job, row.id, came.later, now);
 }
 
 function* parkSteps(q: Q, job: Job, id: string, runAt: number, now: number) {

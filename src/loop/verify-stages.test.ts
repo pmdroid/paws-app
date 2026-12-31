@@ -60,6 +60,7 @@ test("verify registration pins trusted inputs and refuses invalid configuration,
       head: attempt.head,
       policyDigest: attempt.policyDigest,
       itemId: "widget-check",
+      binding: "e".repeat(64),
     };
     const none = () => ({ state: "skipped" as const });
     const facts = { changes: async () => [], reviews: () => [] };
@@ -195,7 +196,7 @@ test("a check reads only the agent's files of its own work item and commit, in t
       const { base, head, policyDigest } = attempt;
       const check = await usable(stages, plugin.definition.name);
       await check.run(
-        { base, head, policyDigest, itemId: "look" },
+        { base, head, policyDigest, itemId: "look", binding: "e".repeat(64) },
         (id) => {
           expect(id).toBe("visual-proof");
           return accepted;
