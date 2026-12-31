@@ -27,14 +27,25 @@ const VERDICTS: ReadonlySet<unknown> = new Set(["pass", "needs_approval", "send_
 
 /* Why: One plugin type for everything a check may use, so its limits hold for every check in the same place. */
 function partsOf(needs: readonly CheckNeed[], context: VerifyContext, signal: AbortSignal) {
+  // Why: The plugin holds only the name of an open copy, because it can't get the copy itself.
+  const sites = new Map<string, ObservationHandle>();
+  const handleOf = (site: Site) => {
+    const handle = sites.get((site as unknown as { id: string }).id);
+    if (!handle) throw new Error("The check visited a copy that it didn't open.");
+    return handle;
+  };
   const parts: { [K in CheckNeed]: () => CheckParts[K] } = {
     browser: () => ({
-      open: async (side) => (await context.launchTrustedCandidate(side)) as unknown as Site,
-      visit: (site, request) => {
+      async open(side) {
+        const id = crypto.randomUUID();
+        sites.set(id, await context.launchTrustedCandidate(side));
+        return Object.freeze({ id }) as unknown as Site;
+      },
+      async visit(site, request) {
         const { paths, script, viewport, colorScheme } = request;
         const { fixedTime, disableAnimations, ignoreSelectors } = request;
         return context.visitPages({
-          handle: site as unknown as ObservationHandle,
+          handle: handleOf(site),
           paths,
           script,
           viewport,

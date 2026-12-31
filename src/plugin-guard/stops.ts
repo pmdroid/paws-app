@@ -29,7 +29,7 @@ const report = z.object({
   working: plugin.array(),
 });
 const stops = report.array();
-const turnedOff = z.object({
+const stuck = z.object({
   sha256: z.string(),
   at: z.number(),
   seconds: z.number(),
@@ -37,6 +37,13 @@ const turnedOff = z.object({
   /* Why: No single stop showed the cause, but this plugin was the only one at work in each of them. */
   repeated: z.boolean(),
 });
+/* Why: A plugin with its own process never blocks Paws, but its process can end again and again. */
+const ended = z.object({
+  sha256: z.string(),
+  at: z.number(),
+  ended: z.object({ times: z.number(), minutes: z.number(), reason: z.string() }),
+});
+const turnedOff = z.union([ended, stuck]);
 export type TurnedOff = z.infer<typeof turnedOff>;
 
 function parsed<T>(schema: z.ZodType<T>, text: string | null | undefined): T | null {
@@ -101,6 +108,22 @@ async function record(store: Db, found: StuckReport, now: number) {
   );
 }
 
+/* Invariant: Only the stored build that ended is turned off, never a newer one. */
+export function* turnOffEndedPluginSteps(
+  q: Q,
+  build: z.infer<typeof plugin>,
+  why: Omit<z.infer<typeof ended>, "sha256">,
+) {
+  yield* lockPluginPackagesSteps(q);
+  const row = (yield* pluginPackagesSteps(q)).findLast(
+    (stored) => stored.package === build.package && stored.sha256 === build.sha256,
+  );
+  if (!row) return;
+  const entry: TurnedOff = { sha256: build.sha256, ...why };
+  yield* updateSettingSteps(q, OFF_PREFIX + build.package, () => JSON.stringify(entry), why.at);
+  journal(`plugin turned off: ${build.package}, because its process kept ending`);
+}
+
 /* Invariant: Runs before the plugins load, so one that has to stay off never starts. */
 export async function beginPluginGuard(store: Db, guard: PluginGuard, now = Date.now()) {
   try {
@@ -144,12 +167,20 @@ export function* turnOnAgainSteps(
   return true;
 }
 
-export function whyTurnedOff({ at, seconds, call, repeated }: TurnedOff): string {
-  const when = new Date(at).toISOString().slice(0, 16).replace("T", " at ");
-  const why = repeated
+export function whyTurnedOff(entry: TurnedOff): string {
+  const when = new Date(entry.at).toISOString().slice(0, 16).replace("T", " at ");
+  return `Paws turned this version off on ${when} UTC, because ${causeText(entry)}. Install a fixed version, or turn this one on again.`;
+}
+
+function causeText(entry: TurnedOff) {
+  if ("ended" in entry) {
+    const { times, minutes, reason } = entry.ended;
+    return `its process ended ${times} times within ${minutes} minutes, the last time with: "${reason}"`;
+  }
+  const { seconds, call, repeated } = entry;
+  return repeated
     ? `Paws got stuck ${REPEATED} times within a day, and this was the only plugin at work each time`
     : `it kept Paws from working for ${seconds} seconds ${call ? `in "${call}"` : "while it started"}`;
-  return `Paws turned this version off on ${when} UTC, because ${why}. Install a fixed version, or turn this one on again.`;
 }
 
 /* Why: When no plugin was turned off, a person has to find the cause. */
