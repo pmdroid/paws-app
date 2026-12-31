@@ -19,7 +19,7 @@ import type { workExecution } from "./schema-pg";
 
 export type WorkExecution = typeof workExecution.$inferSelect;
 
-export type WorkAsk = Omit<WorkExecution, "executionId"> & {
+export type WorkAsk = Omit<WorkExecution, "executionId" | "dropped"> & {
   /* Invariant: Names who asks, for which commit and what, such as `check:<item>:<check>:<hash>:<position>`. */
   key: string;
   input: unknown;
@@ -69,11 +69,15 @@ export function* askWorkSteps(q: Q, ask: WorkAsk, now: number): Steps<string> {
 const answers = ({ state, reason }: Pick<Execution, "state" | "reason">) =>
   isOpenExecution(state) || (state === "done" && reason === null);
 
-/* Why: Tells whether an ask gives something that is there already, or needs a runner now. */
-export function* workAnsweredSteps(q: Q, itemId: string, key: string): Steps<boolean> {
+/* Invariant: The answer that is there or on its way, or null. A failure is one too, until whoever asked drops it, so a
+ * check that starts over sees the failure and doesn't ask for ever.
+ */
+export function* workAskedSteps(q: Q, itemId: string, key: string): Steps<Execution | null> {
   const scope = yield* itemOwnerScopeRowSteps(q, itemId);
   const last = scope?.workspaceId ? yield* newestExecutionSteps(q, scope.workspaceId, key) : null;
-  return last !== null && answers(last);
+  if (!last || answers(last)) return last;
+  const failed = last.state === "failed" || last.state === "unclear";
+  return failed && (yield* workExecutionSteps(q, last.id))?.dropped === false ? last : null;
 }
 
 export function* workExecutionSteps(q: Q, executionId: string): Steps<WorkExecution | null> {
@@ -184,5 +188,6 @@ export function* dropWorkResultsSteps(
   for (const { id, state } of asked) {
     if (isOpenExecution(state)) yield* cancelExecutionSteps(q, id, reason, now);
     else if (state === "done") yield* rejectResultSteps(q, id, reason);
+    yield* q.exec(q.orm.update(w).set({ dropped: true }).where(eq(w.executionId, id)));
   }
 }

@@ -279,6 +279,7 @@ function* decideRecoverySteps(
 ): Steps<StartupDecision | null> {
   const { now } = pass;
   if (yield* waitingForRetrySteps(q, item, now)) return null;
+  if (yield* closeoutWaitsForExecutionsSteps(q, item)) return null;
   const holds = yield* runnerHoldsWorkSteps(q, item, now);
   if (item.state === "verifying" && !holds)
     yield* stopRunningCloseoutSteps(q, item.id, now, "Paws recovered an interrupted Closeout.");
@@ -325,6 +326,19 @@ function* finishRecoverySteps(q: Q, taken: readonly RecoveryCandidate[], now: nu
     if (takenIds.has(item.id) && item.currentRunId !== null)
       yield* releaseRunCapacitySteps(q, item.currentRunId, now);
   }
+}
+
+/* Invariant: The executions have their own recovery, and their end wakes this Closeout. */
+function* closeoutWaitsForExecutionsSteps(q: Q, item: WorkItemRecord) {
+  if (item.cancelRequested || item.state !== "verifying") return false;
+  const { job } = q.t;
+  return yield* jobExistsSteps(
+    q,
+    eq(job.status, "pending"),
+    eq(job.queue, JOB_KIND.reverify),
+    payloadIs(q, "itemId", item.id),
+    isNotNull(jsonField(job.payload, "waitsFor")),
+  );
 }
 
 function* hasParkedWorkSteps(q: Q, item: WorkItemRecord) {

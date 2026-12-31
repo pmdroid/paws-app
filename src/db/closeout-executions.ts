@@ -1,0 +1,90 @@
+import { and, eq, gt, sql } from "drizzle-orm";
+import { JOB_KIND } from "../core";
+import { parkVerificationSteps } from "./closeout-waits";
+import type { Q, Steps } from "./db";
+import { isOpenExecution, lockExecutionSteps } from "./executions";
+import { getWorkItemSteps, type WorkItemRecord } from "./items";
+import { enqueueJobSteps, type Job } from "./jobs";
+import { jsonField } from "./json-text";
+import { workExecutionSteps } from "./work-executions";
+
+/* Why: The end of an execution wakes Closeout. This is only for one that never gets a runner, so that Closeout looks at
+ * the machine again.
+ */
+const LOOK_AGAIN_MS = 5 * 60_000;
+
+type Waiting = { itemId: string; executions: readonly string[] };
+
+/* Invariant: Locks what Closeout waits for until its job is saved. An end that came before is seen here, and one that
+ * comes after finds the job.
+ */
+function* nextLookSteps(q: Q, { itemId, executions }: Waiting, now: number): Steps<number> {
+  yield* getWorkItemSteps(q, itemId, true);
+  for (const id of executions.toSorted()) {
+    const row = yield* lockExecutionSteps(q, id);
+    if (!row || !isOpenExecution(row.state)) return now;
+  }
+  return now + LOOK_AGAIN_MS;
+}
+
+/* Invariant: Ends the turn of Closeout's own job. The job says which executions wake it. */
+export function* parkCloseoutSteps(
+  q: Q,
+  job: Job,
+  waiting: Waiting & { runId: string | null },
+  now: number,
+): Steps<boolean> {
+  const runAt = yield* nextLookSteps(q, waiting, now);
+  return yield* parkVerificationSteps(q, job, now, runAt, null, {
+    ...(job.payload as Record<string, unknown>),
+    verificationWaitRunId: waiting.runId,
+    waitsFor: waiting.executions,
+  });
+}
+
+/* Invariant: A Closeout that began in the job of the agent's turn goes on in a job of its own. */
+export function* handOverCloseoutSteps(
+  q: Q,
+  item: Pick<WorkItemRecord, "id">,
+  waiting: { executions: readonly string[]; payload: Record<string, unknown> },
+  now: number,
+): Steps<boolean> {
+  const runAt = yield* nextLookSteps(q, { itemId: item.id, ...waiting }, now);
+  const current = yield* getWorkItemSteps(q, item.id);
+  if (!current || current.cancelRequested || current.state !== "verifying") return false;
+  yield* enqueueJobSteps(q, {
+    queue: JOB_KIND.reverify,
+    payload: {
+      ...waiting.payload,
+      itemId: item.id,
+      verificationWaitRunId: current.currentRunId,
+      waitsFor: waiting.executions,
+    },
+    runAt,
+    now,
+  });
+  return true;
+}
+
+/* Invariant: Can come twice and changes nothing then. A Closeout that isn't parked looks by itself before it parks. */
+export function* wakeCloseoutSteps(q: Q, executionId: string, now: number): Steps<boolean> {
+  const { job: j } = q.t;
+  const itemId = (yield* workExecutionSteps(q, executionId))?.itemId;
+  if (itemId === undefined) return false;
+  const woken = yield* q.all(
+    q.orm
+      .update(j)
+      .set({ runAt: now })
+      .where(
+        and(
+          eq(j.queue, JOB_KIND.reverify),
+          eq(j.status, "pending"),
+          gt(j.runAt, now),
+          eq(jsonField(j.payload, "itemId"), itemId),
+          sql`${j.payload}->'waitsFor' @> ${JSON.stringify([executionId])}::text::jsonb`,
+        ),
+      )
+      .returning({ id: j.id }),
+  );
+  return woken.length > 0;
+}

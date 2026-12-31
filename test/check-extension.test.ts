@@ -1,18 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import {
-  cpSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import type { RunAgentOptions, RunAgentResult } from "../src/acp";
-import { evidencePath, runCloseoutGate, type Reviewer } from "../src/closeout";
+import type { RunAgentResult } from "../src/acp";
+import { runCloseoutGate, type Reviewer } from "../src/closeout";
 import {
   beginImplementRun,
   deletePluginPackageSteps,
@@ -28,7 +20,7 @@ import { ULID_PATTERN } from "../src/core";
 import { createEvidenceStore } from "../src/evidence";
 import { publishedEvidence } from "../src/loop/artifacts";
 import type { StageHost } from "../src/loop/stage-context";
-import { stageBrowserPages, pathsIn } from "../src/loop/stage-browser";
+import { stageBrowserPages, pathsIn, type PageChecks } from "../src/loop/stage-browser";
 import { closeoutStages } from "../src/loop/verify-stages";
 import type { ApprovalItem, CheckExtension, FileRef } from "../src/plugins/api";
 import { missingStage, runPluginCli, startInstalledPlugins } from "../src/plugin-packages";
@@ -162,7 +154,7 @@ async function closeout(
   let head = next();
   const row = await insertQueuedItem(db, { id: "item", branchName: "paws/look" });
   const { item } = await beginImplementRun(db, row.id, 1);
-  const visits: NonNullable<NonNullable<RunAgentOptions["checksCommand"]>["browser"]>[] = [];
+  const visits: NonNullable<PageChecks["browser"]>[] = [];
   const saved: { displayName: string; source: Blob }[] = [];
   const reports = createEvidenceStore({ store: db, root: join(at, "evidence") });
   const signal = new AbortController();
@@ -254,12 +246,12 @@ async function closeout(
     if (!result.decision?.items.length) throw new Error(JSON.stringify(result).slice(0, 1500));
     return { outcome: result.outcome, ...named(result.decision.items) };
   }
-  const receipts = () => {
-    const dir = join(evidencePath("ENG-1", pawsHome), "verify");
-    return readdirSync(dir).map(
-      (name) => JSON.parse(JSON.parse(readFileSync(join(dir, name), "utf8")).key).inputDigests,
-    );
-  };
+  const receipts = async () =>
+    (
+      await db.run((q) =>
+        q.all(q.orm.select({ key: q.t.verifyReceipt.key }).from(q.t.verifyReceipt)),
+      )
+    ).map(({ key }) => JSON.parse(key).inputDigests);
   async function turn(enabled: boolean) {
     const { revision } = await db.run((q) => workspacePluginSwitchesSteps(q, workspace.id));
     const change = { id: `extension:${kind}`, enabled, expectedRevision: revision };
@@ -419,7 +411,7 @@ test("an author outside this repository writes a check with the package alone, a
   expect(work.visits).toMatchObject([{ on: "head", paths: ["/", "/about"] }]);
   // Why: The other process finds the receipt of the same build, so it doesn't look again.
   expect((await check(second, () => [200, ""])).outcome).toBe("accepted");
-  expect(work.receipts()).toMatchObject([{ build: stored!.sha256 }]);
+  expect(await work.receipts()).toMatchObject([{ build: stored!.sha256 }]);
 
   // Why: An author may rebuild one version. What an older build found says nothing about the new one.
   writeFileSync(join(author, "index.ts"), TITLES.replace("no title", "no title at all"));

@@ -55,7 +55,7 @@ const TOOL_FAILURES: readonly (readonly [RegExp, string])[] = [
   ],
 ];
 
-type ToolRun = Pick<
+export type ToolRun = Pick<
   RunAgentResult,
   | "stopReason"
   | "agentExited"

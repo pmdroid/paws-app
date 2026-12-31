@@ -1,14 +1,19 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import type { RunAgentOptions, RunAgentResult } from "../acp";
+import type { RunAgentResult } from "../acp";
 import type { CandidateSide, JsonValue, ObservationHandle, PageObservation } from "../plugins";
+import type { RunnerCommand } from "../runner-protocol";
 import type { StageHost } from "./stage-context";
-import { StageToolBlocked } from "./stage-tool";
+import { StageToolBlocked, type ToolRun } from "./stage-tool";
 
-type Checks = NonNullable<RunAgentOptions["checksCommand"]>;
-type Browser = NonNullable<Checks["browser"]>;
+export type PageChecks = Pick<
+  Extract<RunnerCommand, { type: "checks" }>,
+  "rulecheckMode" | "browser"
+>;
+type Browser = NonNullable<PageChecks["browser"]>;
 type App = Browser["preview"] & Pick<Browser, "install">;
-type BrowserPort = (command: Checks, requiredRunner?: string) => Promise<RunAgentResult>;
+type BrowserRun = ToolRun & Pick<RunAgentResult, "checkRunnerId">;
+type BrowserPort = (command: PageChecks, requiredRunner?: string) => Promise<BrowserRun>;
 
 const row = z.strictObject({
   path: z.string().max(2048),
@@ -21,7 +26,7 @@ const rowsSchema = z.array(row).max(20);
 const PNG = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 
 async function browserResult(
-  result: RunAgentResult,
+  result: BrowserRun,
   paths: readonly string[],
 ): Promise<readonly PageObservation[]> {
   if (result.errorMessage) throw new StageToolBlocked(result.errorMessage);

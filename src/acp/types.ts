@@ -116,12 +116,7 @@ export interface RunAgentOptions {
   resolveProfile?: () => Promise<TurnProfile | undefined>;
   readOnly?: boolean;
   sandbox?: { writable?: string };
-  checkToolHead?: string;
-  checkRunnerId?: string;
-  checksCommand?: Pick<
-    Extract<RunnerCommand, { type: "checks" }>,
-    "rulecheckMode" | "testRetries" | "browser"
-  >;
+  checksCommand?: Pick<Extract<RunnerCommand, { type: "checks" }>, "rulecheckMode" | "testRetries">;
   closeoutChecks?: Extract<RunnerCommand, { type: "run" }>["closeoutChecks"];
   closeoutStopLimits?: Extract<RunnerCommand, { type: "run" }>["closeoutStopLimits"];
   closeoutCheckResults?: Extract<RunnerCommand, { type: "run" }>["closeoutCheckResults"];

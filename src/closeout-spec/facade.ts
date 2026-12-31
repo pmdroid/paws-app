@@ -1659,7 +1659,7 @@ async function finish(
     input.trust,
   );
   if (result.items.some((item) => item.kind === "verify" && item.state === "unsupported")) {
-    await verifyItems(result, policy, input.verifyStages, input.evidenceDir, execute, published, {
+    await verifyItems(result, policy, input.verifyStages, execute, published, {
       records: snapshot.records,
       changes: (item) => changedFiles(input.repo, base, head, item, input.env),
     });

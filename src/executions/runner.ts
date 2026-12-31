@@ -2,6 +2,7 @@ import { ulid, RunnerCapacityWait, repositoryIdOf } from "../core";
 import {
   availableRunnerIdentitySteps,
   dedicatedCheckRunnerSteps,
+  emitJobReady,
   DEDICATED_CHECK_RUNNER_REQUIRED,
   getRunSteps,
   getWorkItemRepositorySteps,
@@ -13,6 +14,7 @@ import {
   lockWorkRelationsSteps,
   runHoldsItemSteps,
   runnerCommandExpiry,
+  wakeCloseoutSteps,
   workExecutionSteps,
   type Db,
   type RunnerExecutionResult,
@@ -56,6 +58,10 @@ export function createRunnerKind(options: {
 }): ExecutionKind {
   const now = options.now ?? Date.now;
   return {
+    async ended(execution) {
+      if (await options.store.run((q) => wakeCloseoutSteps(q, execution.id, now())))
+        emitJobReady(options.store);
+    },
     /* Invariant: The command, its row and `away` are one transaction. A crash before it sends nothing, and after it the
      * answer finds the execution without this control plane.
      */

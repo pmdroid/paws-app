@@ -3,8 +3,6 @@ import { boundResultSubmissions } from "./bound-runner-account";
 import { boundHeartbeat } from "./bound-runner-account";
 import { boundPlacementAccounts } from "./bound-runner-account";
 import { NO_HOST_READ_PROMPT } from "../src/acp";
-import { createHash, randomUUID } from "node:crypto";
-import { gzipSync } from "node:zlib";
 import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -339,28 +337,6 @@ async function fixture(
     head,
     runnerId,
     workspaceId: workspace.id,
-    async dedicateRunner() {
-      await seed(
-        db,
-        (q) =>
-          q.orm
-            .update(q.t.runner)
-            .set({ isolation: "issue_vm" })
-            .where(eq(q.t.runner.id, runnerId)),
-        (q) =>
-          q.orm.insert(q.t.issueVm).values({
-            id: "fixture-vm",
-            workspaceId: workspace.id,
-            itemId: item.id,
-            memberUserId: userId,
-            provider: "fixture",
-            runnerId,
-            state: "awake",
-            createdAt: now,
-            stateAt: now,
-          }),
-      );
-    },
     addItem,
     grant,
     root,
@@ -1107,77 +1083,3 @@ test("a branch stage gets a run command without the tools and checkpoints it doe
     await setup.close();
   }
 }, 30_000);
-
-test("a page check returns its private output without the issue publication hook", async () => {
-  const f = await fixture();
-  try {
-    const checksCommand = {
-      rulecheckMode: "shadow" as const,
-      browser: {
-        on: "base" as const,
-        head: f.base,
-        paths: ["/"],
-        scriptGzip: gzipSync("1").toString("base64"),
-        viewport: { width: 1440, height: 900 },
-        preview: { command: "bun start", port: 3000 },
-      },
-    };
-    const request = {
-      ...f.checks(new AbortController().signal),
-      profile: undefined,
-      checksCommand,
-      checkToolHead: f.head,
-    };
-    await expect(f.services.backend.forItem(f.item.id)(request)).rejects.toThrow(
-      "Check plugins require this work's awake VM.",
-    );
-    expect(f.placed).toHaveLength(0);
-    await f.dedicateRunner();
-    const completed = f.services.backend.forItem(f.item.id)(request);
-    await f.until(() => f.placed.length === 1);
-    const command = f.placed[0]!;
-    if (command.type !== "checks") throw new Error("Expected a checks command");
-    expect(command.repository).toMatchObject({ baseSha: f.head, mainSha: f.base });
-    expect(command.browser).toMatchObject(checksCommand.browser);
-    const bytes = Buffer.from("{}");
-    const artifact = {
-      id: randomUUID(),
-      path: "browser.out",
-      displayName: "browser.out",
-      mimeType: "application/octet-stream",
-      sizeBytes: bytes.length,
-      sha256: createHash("sha256").update(bytes).digest("hex"),
-      attachToIssue: false,
-    };
-    await f.services.artifacts.upload({
-      runnerId: f.runnerId,
-      runId: command.runId,
-      token: await f.grant(command),
-      chunk: { generation: command.generation, artifact, index: 0, data: bytes.toString("base64") },
-    });
-    await f.services.work.event({
-      runnerId: f.runnerId,
-      runId: command.runId,
-      generation: command.generation,
-      token: await f.grant(command),
-      sequence: 1,
-      event: { type: "artifact", artifact },
-    });
-    await f.finish(command, {
-      toolReport: {
-        name: "browser",
-        exitCode: 0,
-        durationMs: 10,
-        output: artifact,
-        stderrTail: "",
-      },
-    });
-    const result = await completed;
-    expect(await result.checkToolOutput?.text()).toBe("{}");
-    expect(result.checkRunnerId).toBe(f.runnerId);
-    expect(f.placed).toHaveLength(1);
-    expect(f.events.filter((event) => event.type === "prompt_complete")).toHaveLength(1);
-  } finally {
-    await f.close();
-  }
-}, 60_000);

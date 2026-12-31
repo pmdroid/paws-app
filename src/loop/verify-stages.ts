@@ -11,18 +11,23 @@ import {
   fixRounds,
   getEvidence,
   getWorkItem,
+  keepVerifyReceiptSteps,
   keptEvidence,
+  listEvidence,
   previewIdentitySteps,
+  verifyReceiptSteps,
   type Db,
+  type StoredEvidence,
   type WorkItemRecord,
 } from "../db";
-import type { ApprovalItem } from "../core";
+import { CloseoutWaiting, systemClock, type ApprovalItem } from "../core";
 import { mediaKind } from "../evidence";
 import { journalCaught } from "../journal";
 import {
   type AgentEvidence,
   checksStage,
   type CheckExtension,
+  type EvidenceDraft,
   type JsonValue,
   missingStageNeeds,
   reviewStage,
@@ -76,14 +81,14 @@ export type StageReasons = {
   off?(stageId: string): Promise<string | null | undefined>;
 };
 
+export type CheckIdentity = { id: string; binding: string; policyDigest: string };
+
 type Verification = Partial<StageReasons> &
   Pick<StageHost, "assertCurrent" | "reportProgress"> & {
-    tools?(check: { id: string; binding: string; policyDigest: string }): NonNullable<
-      StageHost["tools"]
-    > & {
+    tools?(check: CheckIdentity): NonNullable<StageHost["tools"]> & {
       drop(reason: string): Promise<void>;
     };
-    pages?(config: JsonValue): StageHost["pages"];
+    pages?(config: JsonValue, check: CheckIdentity): NonNullable<StageHost["pages"]>;
     pageBlocked?: string;
     signal?: AbortSignal;
     store: Db;
@@ -186,12 +191,41 @@ async function checkMedia(store: Db, show: readonly ApprovalItem[]) {
   }
 }
 
+/* Why: A check that waited for a command starts over and saves its files again. */
+async function savedBefore(
+  { store, item }: Pick<Verification, "store" | "item">,
+  { itemId: checkId, head }: Pick<Attempt, "head"> & { itemId: string },
+  { displayName, source }: EvidenceDraft,
+): Promise<StoredEvidence | undefined> {
+  const same = (await listEvidence(store, item.id)).filter(
+    (row) =>
+      row.checkId === checkId &&
+      row.headCommit === head &&
+      row.displayName === displayName &&
+      row.sizeBytes === source.size,
+  );
+  if (!same.length) return;
+  const sha256 = createHash("sha256")
+    .update(Buffer.from(await source.arrayBuffer()))
+    .digest("hex");
+  return same.findLast((row) => row.sha256 === sha256);
+}
+
 export function closeoutStages(
   registrations: readonly VerifyRegistration[],
   host: Verification,
 ): VerifyStages {
   const signal = host.signal ?? new AbortController().signal;
   return {
+    receipts: {
+      read: (binding) => host.store.run((q) => verifyReceiptSteps(q, host.item.id, binding)),
+      async keep(binding, receipt) {
+        await host.assertCurrent();
+        await host.store.run((q) =>
+          keepVerifyReceiptSteps(q, host.item.id, binding, receipt, systemClock.now()),
+        );
+      },
+    },
     async resolve(stageId, config, checkId) {
       const hold = (reason: string) => ({ hold: holdText(checkId, stageId, reason) });
       const entry = registrations.find(({ plugin }) => plugin.definition.name === stageId);
@@ -287,15 +321,29 @@ export function closeoutStages(
             scenarioDigest,
             round: 1 + (await fixRounds(host.store, item.id)),
           };
-          const tools = host.tools?.({
+          const identity: CheckIdentity = {
             id: candidate.itemId,
             binding: candidate.binding,
             policyDigest: candidate.policyDigest,
-          });
+          };
+          const tools = host.tools?.(identity);
+          const pages = needs.includes("visitPages") ? host.pages?.(config, identity) : undefined;
+          let waiting: CloseoutWaiting | undefined;
+          const noted = async <T>(ask: () => Promise<T>): Promise<T> => {
+            if (waiting) throw waiting;
+            try {
+              return await ask();
+            } catch (error) {
+              if (error instanceof CloseoutWaiting) waiting = error;
+              throw error;
+            }
+          };
           const sink = host.evidence;
           const verdict = await invoke(input, {
             evidence: sink && {
               async save(draft) {
+                const before = await savedBefore(host, candidate, draft);
+                if (before) return before;
                 const { id } = await sink.save({ ...draft, checkId: candidate.itemId });
                 const saved = await getEvidence(host.store, id);
                 if (
@@ -309,8 +357,12 @@ export function closeoutStages(
                 return saved;
               },
             },
-            ...(tools ? { tools } : {}),
-            ...(host.pages && needs.includes("visitPages") ? { pages: host.pages(config) } : {}),
+            ...(tools
+              ? { tools: { run: (tool, request) => noted(() => tools.run(tool, request)) } }
+              : {}),
+            ...(pages
+              ? { pages: { ...pages, visit: (visit) => noted(() => pages.visit(visit)) } }
+              : {}),
             ...entry.capabilities?.(input, candidate.itemId),
             signal,
             checkId: candidate.itemId,
@@ -325,6 +377,7 @@ export function closeoutStages(
                 .reviews()
                 .map(({ severities, ...review }) => ({ ...review, findings: severities })),
           }).catch((error: unknown) => {
+            if (waiting) throw waiting;
             if (error instanceof ApprovalRefused) throw error;
             if (error instanceof StageToolBlocked)
               return { kind: "blocked" as const, reason: error.message };
@@ -334,6 +387,8 @@ export function closeoutStages(
               : "failed before it finished";
             return { kind: "blocked" as const, reason: `${candidate.itemId} ${how}.` };
           });
+          // Invariant: Whatever the plugin made of it, a check that waits for a command has no result yet.
+          if (waiting) throw waiting;
           // Why: The answers were no use, so the next try has to ask again. A stop leaves them for whoever goes on.
           if (tools && ["blocked", "needs_input"].includes(verdict.kind) && !signal.aborted)
             await host.assertCurrent().then(
