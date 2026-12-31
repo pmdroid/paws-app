@@ -317,13 +317,18 @@ describe("persisted Stop fences", () => {
   test("a claimed row cannot start a call after Stop and exactly one acknowledgement survives", async () => {
     const { db, clock, dispatcher, enqueue } = await setup();
     const gate = deferred();
+    const started = deferred();
     const calls: string[] = [];
     await enqueue("progress");
     dispatcher.setHandler(async (row, context) => {
-      if (row.idempotencyKey === "progress") await gate.promise;
+      if (row.idempotencyKey === "progress") {
+        started.resolve();
+        await gate.promise;
+      }
       if (await context.isCurrent()) calls.push(row.idempotencyKey);
     });
     await dispatcher.tick();
+    await started.promise;
     await enqueue("critical", { delivery: "critical" });
     const generation = await stopOutboxSession(db, "linear", "A", clock.now());
     expect(await stopOutboxSession(db, "linear", "A", clock.now() + 1)).toBe(generation);
