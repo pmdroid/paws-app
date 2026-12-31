@@ -1,5 +1,11 @@
 import { projectTargetSteps } from "./project-routes";
-import { workItemSourceLabels, workItemSourceRef, type BlockerHold, type IssueRef } from "../core";
+import {
+  storable,
+  workItemSourceLabels,
+  workItemSourceRef,
+  type BlockerHold,
+  type IssueRef,
+} from "../core";
 import {
   getWorkItemSteps,
   openSourceIssueWorkSteps,
@@ -99,7 +105,7 @@ function issuesBlocking({
 
 function issueText(brief: IssueStart["brief"]) {
   return {
-    title: (brief.title.trim() || brief.key).slice(0, 200),
+    title: storable(brief.title.trim() || brief.key, 200),
     brief: brief.description?.trim() || brief.title.trim() || brief.key,
     acceptanceCriteria: brief.acceptanceCriteria ?? null,
   };

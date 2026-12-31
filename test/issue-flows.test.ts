@@ -429,6 +429,14 @@ test("a plan that only adds a flag leaves a long text and its criteria whole", a
   expect(saved.acceptanceCriteria).toBe("It is sorted.");
 });
 
+test("a long title whose cut falls inside an emoji still starts", async () => {
+  const world = await open(null);
+  const title = `${"a".repeat(199)}\u{1F408} and more`;
+  const brief = { key: "A-1", title, description: "Sort it.", labels: [] };
+  expect(await world.hand("A-1", { brief })).toEqual({ kind: "started" });
+  expect((await world.itemOf("A-1")).title).toBe(`${"a".repeat(199)}\uFFFD`);
+});
+
 test.each([true, false])("the page says that a text goes on (%p)", async (long) => {
   const world = await open({ "ask-first.yaml": ASK });
   const description = long ? LONG : "Short.";
