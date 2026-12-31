@@ -173,8 +173,10 @@ test(
           looks.push(dying.look());
           return noted;
         }, "the failed turn");
-        const failures = await f.db.run((q) => q.all(q.orm.select().from(q.t.runFallbackAttempt)));
-        expect(failures).toMatchObject([{ ordinal: 1, outcome: "usage_limit" }]);
+        const attempts = await f.db.run((q) => q.all(q.orm.select().from(q.t.execution)));
+        expect(attempts).toMatchObject([
+          { number: 1, result: { stop: { outcome: "usage_limit" } } },
+        ]);
         const job = (await listJobs(f.db)).find(({ queue }) => queue === JOB_KIND.start)!;
         expect(job.payload).not.toHaveProperty("follows");
         expect(f.sent).toHaveLength(1);

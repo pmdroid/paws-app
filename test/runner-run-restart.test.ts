@@ -593,9 +593,9 @@ const refusals = (f: Awaited<ReturnType<typeof fixture>>) =>
   f.db.run((q) =>
     q.all(
       q.orm
-        .select({ failure: q.t.runFallbackAttempt.failure })
-        .from(q.t.runFallbackAttempt)
-        .where(eq(q.t.runFallbackAttempt.runId, f.run.id)),
+        .select({ state: q.t.execution.state, reason: q.t.execution.reason })
+        .from(q.t.execution)
+        .where(eq(q.t.execution.key, `turn:${f.item.id}`)),
     ),
   );
 
@@ -609,9 +609,7 @@ test("an implement turn on a runner whose slot filled before assignment is still
     expect(error).toBeInstanceOf(RunnerCapacityWait);
     expect(f.placed).toEqual([]);
     expect(await refusals(f)).toEqual([
-      {
-        failure: expect.objectContaining({ reason: "Runner became busy before assignment" }),
-      },
+      { state: "failed", reason: "Runner became busy before assignment" },
     ]);
   } finally {
     await f.close();

@@ -14,6 +14,7 @@ import {
   failExecutionSteps,
   isOpenExecution,
   lockExecutionSteps,
+  newestExecutionSteps,
   sendExecutionSteps,
   type Execution,
 } from "./executions";
@@ -34,7 +35,7 @@ import { workStartSteps } from "./work-start";
 
 type TurnCommand = Extract<RunnerCommand, { type: "run" }>;
 
-/* Invariant: What an agent's turn started with. It names the turn before it in the same run and how that one ended. */
+/* Invariant: What an agent's turn started with. It names the attempt before it in the same run and how that one ended. */
 export type TurnInput = {
   runId: string;
   runnerId: string;
@@ -49,7 +50,7 @@ export const TURN_TAKEN_OVER = "Another run took the work over.";
 const DELIVERY_GRACE_MS = 30_000;
 
 /* Invariant: One key for all turns of an item, so two of them are never open at the same time. */
-const turnKey = (itemId: string) => `turn:${itemId}`;
+export const turnKey = (itemId: string) => `turn:${itemId}`;
 
 /* Invariant: The newest turn of the item's agent, open or over. */
 export function* itemTurnSteps(q: Q, itemId: string): Steps<Execution | null> {
@@ -177,7 +178,8 @@ export function* sendTurnSteps(
     if (turnRunId(last) === runId) yield* endRunnerWorkSteps(q, runId, command.generation - 1, now);
     yield* cancelExecutionSteps(q, last.id, "Paws started the turn again.", now);
   }
-  const before = last && turnRunId(last) === runId ? yield* executionSteps(q, last.id) : null;
+  const newest = yield* newestExecutionSteps(q, command.workspaceId, turnKey(itemId));
+  const before = newest && turnRunId(newest) === runId ? newest : null;
   const start = yield* workStartSteps(q, itemId);
   const input: TurnInput = {
     ...{ runId, runnerId, account: command.account?.accountId ?? null },

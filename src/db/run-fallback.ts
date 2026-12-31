@@ -1,9 +1,14 @@
-import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
-import { type Q, type Steps } from "./db";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { ulid } from "../core";
+import type { Q, Steps } from "./db";
+import { newestExecutionSteps } from "./executions";
+import { getWorkItemSteps } from "./items";
+import { jsonField, jsonFromText } from "./json-text";
+import { itemOwnerScopeRowSteps } from "./runner-eligibility";
+import { getRunSteps } from "./runs";
+import { turnKey } from "./turn-executions";
 
 export type FallbackOutcome = "failed" | "handed_over" | "usage_limit";
-
-const MAX_FALLBACK_ATTEMPTS = 256;
 
 export type FallbackHistory = {
   excluded: string[];
@@ -12,7 +17,7 @@ export type FallbackHistory = {
   stops?: { where: string; reason: string; category: string | null }[];
 };
 
-type FallbackAttempt = {
+type Stop = {
   runId: string;
   callId: string;
   policyKey: string;
@@ -20,20 +25,48 @@ type FallbackAttempt = {
   runnerId: string;
   excludedKey: string;
   failure?: { where: string; reason: string; category: string | null };
-  now: number;
 };
 
-export function* recordFallbackAttemptSteps(q: Q, input: FallbackAttempt): Steps<boolean> {
-  const { run, runFallbackAttempt, runnerCommand, runnerCommandAccount, runnerWork } = q.t;
-  if (
-    !(yield* q.one(
-      q.orm
-        .select({ one: sql`1` })
-        .from(run)
-        .where(eq(run.id, input.runId)),
-    ))
-  )
-    return false;
+/* Invariant: Saved beside the result of the number that failed. `over` once the work it belongs to went on well. */
+type SavedStop = Stop & { generation: number; place: string; over?: true };
+
+function* stopsSteps(q: Q, workspaceId: string, itemId: string, runId: string, callId: string) {
+  const { execution: e } = q.t;
+  return yield* q.all(
+    q.orm
+      .select({ id: e.id, stop: sql<SavedStop>`${e.result}->'stop'` })
+      .from(e)
+      .where(
+        and(
+          ...[eq(e.workspaceId, workspaceId), eq(e.key, turnKey(itemId))],
+          eq(jsonField(e.result, "stop", "runId"), runId),
+          eq(jsonField(e.result, "stop", "callId"), callId),
+          sql`${jsonField(e.result, "stop", "over")} IS NULL`,
+        ),
+      )
+      .orderBy(asc(e.number)),
+  );
+}
+
+function* runItemSteps(q: Q, runId: string) {
+  const itemId = (yield* getRunSteps(q, runId))?.itemId;
+  const scope = itemId ? yield* itemOwnerScopeRowSteps(q, itemId) : null;
+  if (!itemId || !scope?.workspaceId) return null;
+  return { itemId, workspaceId: scope.workspaceId, team: scope.teamId };
+}
+
+/* Invariant: A turn that failed keeps the stop itself. A failure before any command was sent gets its own number, which
+ * ended at once and which the next turn names as the one before it.
+ */
+export function* recordFallbackAttemptSteps(
+  q: Q,
+  { now, turn, ...input }: Stop & { now: number; turn?: string },
+): Steps<boolean> {
+  const { execution: e, runnerCommand, runnerCommandAccount, runnerWork } = q.t;
+  const owner = yield* runItemSteps(q, input.runId);
+  if (!owner) return false;
+  const { itemId, workspaceId, team } = owner;
+  yield* getWorkItemSteps(q, itemId, true);
   const work = yield* q.one(
     q.orm
       .select({ generation: runnerWork.generation })
@@ -43,10 +76,7 @@ export function* recordFallbackAttemptSteps(q: Q, input: FallbackAttempt): Steps
   const generation = work?.generation ?? 0;
   const account = yield* q.one(
     q.orm
-      .select({
-        accountId: runnerCommandAccount.accountId,
-        bindingId: runnerCommandAccount.bindingId,
-      })
+      .select({ accountId: runnerCommandAccount.accountId })
       .from(runnerCommand)
       .innerJoin(runnerCommandAccount, eq(runnerCommandAccount.commandId, runnerCommand.id))
       .where(
@@ -60,39 +90,46 @@ export function* recordFallbackAttemptSteps(q: Q, input: FallbackAttempt): Steps
       .orderBy(desc(runnerCommand.ordinal))
       .limit(1),
   );
-  const last = yield* q.one(
-    q.orm
-      .select({
-        ordinal: sql<number>`COALESCE(MAX(${runFallbackAttempt.ordinal}),0)`.mapWith(Number),
-      })
-      .from(runFallbackAttempt)
-      .where(
-        and(eq(runFallbackAttempt.runId, input.runId), eq(runFallbackAttempt.callId, input.callId)),
-      ),
+  const before = yield* stopsSteps(q, workspaceId, itemId, input.runId, input.callId);
+  if (
+    before.some(
+      ({ stop }) =>
+        stop.runnerId === input.runnerId &&
+        stop.generation === generation &&
+        stop.excludedKey === input.excludedKey &&
+        stop.outcome === input.outcome,
+    )
+  )
+    return false;
+  const stop: SavedStop = { ...input, generation, place: account?.accountId ?? input.runnerId };
+  const saved = jsonFromText(JSON.stringify({ stop }));
+  if (turn) {
+    const kept = yield* q.all(
+      q.orm
+        .update(e)
+        .set({ result: sql`COALESCE(${e.result}, '{}'::jsonb) || ${saved}` })
+        .where(and(eq(e.id, turn), eq(e.key, turnKey(itemId))))
+        .returning({ id: e.id }),
+    );
+    if (kept.length) return true;
+  }
+  const last = yield* newestExecutionSteps(q, workspaceId, turnKey(itemId));
+  const { runId, runnerId } = input;
+  const ofRun = (last?.input as { runId?: string } | undefined)?.runId === runId;
+  yield* q.exec(
+    q.orm.insert(e).values({
+      ...{ id: ulid(now), workspaceId, team, kind: "runner", key: turnKey(itemId) },
+      number: (last?.number ?? 0) + 1,
+      input: {
+        ...{ runId, runnerId },
+        ...(last && ofRun ? { after: { execution: last.id, reason: last.reason } } : {}),
+      },
+      ...{ changes: false, limitMs: 1, state: "failed", result: saved },
+      reason: input.failure?.reason ?? input.outcome,
+      ...{ createdAt: now, endedAt: now },
+    }),
   );
-  const ordinal = last!.ordinal + 1;
-  if (ordinal > MAX_FALLBACK_ATTEMPTS) return false;
-  const inserted = yield* q.all(
-    q.orm
-      .insert(runFallbackAttempt)
-      .values({
-        runId: input.runId,
-        callId: input.callId,
-        ordinal,
-        policyKey: input.policyKey,
-        outcome: input.outcome,
-        runnerId: input.runnerId,
-        generation,
-        excludedKey: input.excludedKey,
-        accountId: account?.accountId ?? null,
-        bindingId: account?.bindingId ?? null,
-        failure: input.failure ?? null,
-        recordedAt: input.now,
-      })
-      .onConflictDoNothing()
-      .returning({ ordinal: runFallbackAttempt.ordinal }),
-  );
-  return inserted.length > 0;
+  return true;
 }
 
 export function* fallbackHistorySteps(
@@ -101,27 +138,10 @@ export function* fallbackHistorySteps(
   callId: string,
   policyKey: string,
 ): Steps<FallbackHistory> {
-  const { runFallbackAttempt } = q.t;
-  const rows = yield* q.all(
-    q.orm
-      .select({
-        outcome: runFallbackAttempt.outcome,
-        policyKey: runFallbackAttempt.policyKey,
-        runnerId: runFallbackAttempt.runnerId,
-        failure: runFallbackAttempt.failure,
-        excludedKey: runFallbackAttempt.excludedKey,
-        place: sql<string>`COALESCE(${runFallbackAttempt.accountId}, ${runFallbackAttempt.runnerId})`,
-      })
-      .from(runFallbackAttempt)
-      .where(
-        and(
-          eq(runFallbackAttempt.runId, runId),
-          eq(runFallbackAttempt.callId, callId),
-          isNull(runFallbackAttempt.closedAt),
-        ),
-      )
-      .orderBy(asc(runFallbackAttempt.ordinal)),
-  );
+  const owner = yield* runItemSteps(q, runId);
+  const rows = owner
+    ? (yield* stopsSteps(q, owner.workspaceId, owner.itemId, runId, callId)).map(({ stop }) => stop)
+    : [];
   const excluded: string[] = [];
   for (const row of rows)
     if (row.policyKey === policyKey && row.excludedKey && !excluded.includes(row.excludedKey))
@@ -147,22 +167,20 @@ export function* fallbackHistorySteps(
   };
 }
 
-export function* closeFallbackAttemptsSteps(
-  q: Q,
-  runId: string,
-  callId: string | null,
-  now: number,
-): Steps<void> {
-  const { runFallbackAttempt } = q.t;
+export function* closeFallbackAttemptsSteps(q: Q, runId: string, callId: string): Steps<void> {
+  const { execution: e } = q.t;
+  const owner = yield* runItemSteps(q, runId);
+  if (!owner) return;
+  const rows = yield* stopsSteps(q, owner.workspaceId, owner.itemId, runId, callId);
+  if (!rows.length) return;
   yield* q.exec(
     q.orm
-      .update(runFallbackAttempt)
-      .set({ closedAt: now })
+      .update(e)
+      .set({ result: sql`jsonb_set(${e.result}, '{stop,over}', 'true')` })
       .where(
-        and(
-          eq(runFallbackAttempt.runId, runId),
-          callId === null ? undefined : eq(runFallbackAttempt.callId, callId),
-          isNull(runFallbackAttempt.closedAt),
+        inArray(
+          e.id,
+          rows.map(({ id }) => id),
         ),
       ),
   );

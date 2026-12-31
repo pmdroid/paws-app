@@ -3034,12 +3034,15 @@ export function createRemoteAgentRunner(options: {
                   const left = failed;
                   failed = undefined;
                   await store.transaction(function* (q) {
-                    yield* recordFallbackAttemptSteps(q, { ...entry, runId, callId, now: now() });
+                    yield* recordFallbackAttemptSteps(q, {
+                      ...{ ...entry, runId, callId, now: now() },
+                      ...(left ? { turn: left } : {}),
+                    });
                     if (left) yield* leaveFailedTurnSteps(q, itemId, left);
                   });
                   if (left) await input.turnOver?.();
                 },
-                finish: () => store.run((q) => closeFallbackAttemptsSteps(q, runId, callId, now())),
+                finish: () => store.run((q) => closeFallbackAttemptsSteps(q, runId, callId)),
               }
             : undefined;
           return await runWithFailover(
