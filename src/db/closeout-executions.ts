@@ -4,8 +4,9 @@ import { parkVerificationSteps } from "./closeout-waits";
 import type { Q, Steps } from "./db";
 import { isOpenExecution, lockExecutionSteps } from "./executions";
 import { getWorkItemSteps, type WorkItemRecord } from "./items";
-import { enqueueJobSteps, isJobCurrentSteps, type Job } from "./jobs";
+import { enqueueJobSteps, hasOpenItemJobSteps, isJobCurrentSteps, type Job } from "./jobs";
 import { jsonField } from "./json-text";
+import { getRunSteps, markRunSteps } from "./runs";
 import { workExecutionSteps } from "./work-executions";
 
 /* Why: The end of an execution wakes Closeout. This is only for one that never gets a runner, so that Closeout looks at
@@ -67,6 +68,25 @@ export function* handOverCloseoutSteps(
     runAt,
     now,
   });
+  return true;
+}
+
+/* Why: A turn's job that starts on an item in Closeout comes from a control plane that died in there. */
+export function* takeOverCloseoutSteps(
+  q: Q,
+  job: Job,
+  itemId: string,
+  now: number,
+): Steps<boolean> {
+  const item = yield* getWorkItemSteps(q, itemId, true);
+  if (item?.state !== "verifying" || item.currentRunId === null) return false;
+  if (yield* hasOpenItemJobSteps(q, JOB_KIND.reverify, item.id, job.id)) return false;
+  const runId = item.currentRunId;
+  if (!(yield* isJobCurrentSteps(q, job))) return false;
+  const payload = { itemId, turn: { runId }, verificationWaitRunId: runId };
+  yield* enqueueJobSteps(q, { queue: JOB_KIND.reverify, payload, now });
+  if ((yield* getRunSteps(q, runId))?.status === "active")
+    yield* markRunSteps(q, runId, "ended", now);
   return true;
 }
 

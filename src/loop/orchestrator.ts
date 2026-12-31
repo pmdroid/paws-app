@@ -155,6 +155,7 @@ import {
   insertRunSteps,
   parkCloseoutSteps,
   handOverCloseoutSteps,
+  takeOverCloseoutSteps,
   setCurrentRunSteps,
   workItemStatesSteps,
 } from "../db";
@@ -3126,6 +3127,10 @@ export class Orchestrator {
     if (this.shuttingDown) throw new Error("Paws is shutting down");
     const itemId = readString(payload, "itemId");
     if (itemId === null) return;
+    if (await this.store.transaction((q) => takeOverCloseoutSteps(q, job, itemId, this.now()))) {
+      emitJobReady(this.store);
+      return;
+    }
     const follows = followedTurn(payload);
     if (follows) {
       const item = await this.store.transaction((q) =>
