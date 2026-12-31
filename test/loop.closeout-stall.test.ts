@@ -28,6 +28,8 @@ import {
   getLinkAsk,
   getRun,
   getWorkItem,
+  insertRunSteps,
+  setCurrentRunSteps,
   listCloseoutRecoveries,
   listLastWorkItemEventTimesSteps,
   listJobs,
@@ -282,6 +284,35 @@ test("a commit that comes while the checks of the one before run is not accepted
     await f.close();
   }
 }, 90_000);
+
+for (const change of ["another run has the work", "another agent wrote it"])
+  test(`the checks don't count any more once ${change}`, async () => {
+    const f = await verifyingWithHeldGate({ remote: true });
+    try {
+      const item = (await listWorkItems(f.db))[0]!;
+      await f.db.transaction(function* (q) {
+        const { runProfile: p } = q.t;
+        const at = eq(p.runId, item.currentRunId!);
+        if (change.startsWith("another agent")) {
+          const { snapshot } = (yield* q.one(q.orm.select().from(p).where(at)))!;
+          const candidate = { ...(snapshot as { candidate: object }).candidate, model: "other" };
+          const other = { ...(snapshot as object), candidate };
+          return yield* q.exec(q.orm.update(p).set({ snapshot: other }).where(at));
+        }
+        const next = yield* insertRunSteps(q, { itemId: item.id, status: "active", now: 1 });
+        return yield* setCurrentRunSteps(q, item.id, next.id, 1);
+      });
+      f.release();
+      await f.turn;
+      expect(await getWorkItem(f.db, item.id)).toMatchObject({
+        ...{ state: change.startsWith("another run") ? "verifying" : "failed", acceptedHead: null },
+      });
+    } finally {
+      f.release();
+      await f.turn;
+      await f.close();
+    }
+  }, 90_000);
 
 test("a reverify waits beside the turn's own Closeout and survives its state change", async () => {
   const f = await verifyingWithHeldGate({ remote: true });

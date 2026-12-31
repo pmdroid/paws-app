@@ -4259,7 +4259,7 @@ export class Orchestrator {
         !(error instanceof RemoteRunTimedOut) &&
         !this.askedRuns.has(run.id) &&
         !controller.signal.aborted &&
-        current &&
+        current?.currentRunId === run.id &&
         current.state !== "cancelled" &&
         current.state !== "awaiting_input" &&
         !current.cancelRequested
