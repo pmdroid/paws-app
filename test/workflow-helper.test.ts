@@ -14,6 +14,7 @@ import {
   trigger,
   type Extension,
 } from "../src/plugins/api";
+import { seed } from "./pglite-fixtures";
 import { deskWorld, SECRET } from "./workflow-desk";
 
 const cleanups: (() => unknown)[] = [];
@@ -248,6 +249,28 @@ test("a question ends at its tokens and at its time", async () => {
   expect(await slow.pass()).toBe(true);
   const [, late] = await f.executions();
   expect(late).toMatchObject({ state: "waiting", errors: 1, reason: "Plugin call interrupted." });
+});
+
+test("a question that finds no free place at the helper waits, and that is no try", async () => {
+  const f = await site(true, "plain");
+  const { start, pass } = f.plane({ limits: { ms: 300 } });
+  const busy = [1, 2, 3, 4].map((n) => ({
+    ...{ id: `busy-${n}`, workspaceId: "w", purpose: "workflow", provider: "p", model: "m" },
+    ...{ tokens: 0, startedAt: Date.now(), activeUntil: Date.now() + 600_000 },
+  }));
+  await seed(f.db, (q) => q.orm.insert(q.t.helperUsage).values(busy));
+  const [id] = await start("a", ticket());
+  for (let times = 0; times < 4; times += 1) {
+    expect(await pass()).toBe(true);
+    expect(await f.executions()).toMatchObject([
+      { state: "waiting", errors: 0, reason: "Other questions keep the helper busy." },
+    ]);
+    f.clock.advance(60_000);
+  }
+  await f.db.run((q) => q.exec(q.orm.delete(q.t.helperUsage)));
+  f.model.answers.push(good);
+  await f.plane().work();
+  expect((await f.only(id!)).state).toBe("done");
 });
 
 test("the questions of a day count for every control plane together", async () => {

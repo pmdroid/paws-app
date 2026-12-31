@@ -32,6 +32,7 @@ export const HELPER_LIMITS = {
   tokens: 150_000,
   /* Why: At most four helper calls of a workspace run at once, so a question waits for its turn. */
   busyMs: 2_000,
+  turnMs: 60_000,
 };
 const TOOL_ANSWER_BYTES = 8_192;
 const CALL_TEXT = 2_000;
@@ -81,7 +82,7 @@ async function answerOf(
   limits: typeof HELPER_LIMITS,
   { workspaceId, task, data, hint, answer, tools }: Question,
   deadline: AbortSignal,
-  spending: { tokens: number },
+  spending: { tokens: number; waits: boolean },
 ): Promise<unknown> {
   const { told, quoted } = toldOf({ task, data, hint });
 
@@ -93,6 +94,7 @@ async function answerOf(
       const came = await callHelper(host, {
         ...{ workspaceId, purpose: "workflow", prompt, schema, signal: deadline, spent },
       });
+      spending.waits = "reason" in came && came.reason === "busy";
       if ("answer" in came || came.reason === "invalid-answer") return came;
       if (OFF.has(came.reason)) throw new Refused("The background helper is off.");
       if (came.reason === "limit") throw new Stopped("The background helper is at its limit.");
@@ -201,7 +203,7 @@ export function askKind(options: {
         };
       const { repositories, steps } = run.definition;
       const deadline = AbortSignal.any([signal, AbortSignal.timeout(limits.ms)]);
-      const spending = { tokens: 0 };
+      const spending = { tokens: 0, waits: false };
       try {
         const said = await whileJobSlotReleased(() =>
           bounded(deadline, async () => {
@@ -222,6 +224,9 @@ export function askKind(options: {
         return { result: checkedResult(step, call.settings, came), usage };
       } catch (error) {
         if (error instanceof Stopped) return { later: tomorrow(at), reason: error.message };
+        /* Why: Many tickets can come at once, and a question that never had its turn has not failed. */
+        if (spending.waits && spending.tokens === 0)
+          return { later: now() + limits.turnMs, reason: "Other questions keep the helper busy." };
         throw error;
       }
     },
