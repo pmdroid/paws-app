@@ -38,8 +38,31 @@ export type {
   PluginPageHelper,
   PluginPageProblem,
   PluginPageRow,
+  PluginWork,
   PluginPressEntry,
   PluginPressRequest,
   PluginPressResponse,
   PluginPressResult,
 } from "./src/plugin-pages";
+export {
+  WORKFLOW_MACHINES,
+  WORKFLOW_RUN_STATES,
+  WORKFLOW_STEP_STATES,
+  WORKFLOWS_API_PATH,
+} from "./src/workflows";
+export type {
+  WorkflowAsk,
+  WorkflowFile,
+  WorkflowForm,
+  WorkflowMachineAsk,
+  WorkflowPress,
+  WorkflowPressResponse,
+  WorkflowRunLine,
+  WorkflowRunPage,
+  WorkflowRunsResponse,
+  WorkflowRunStep,
+  WorkflowSettingsResponse,
+  WorkflowShown,
+  WorkflowsResponse,
+  WorkflowTeamRequest,
+} from "./src/workflows";

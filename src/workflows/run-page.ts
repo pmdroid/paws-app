@@ -1,0 +1,270 @@
+import { hostAddress } from "../core";
+import type {
+  WorkflowAsk,
+  WorkflowMachineAsk,
+  WorkflowRunLine,
+  WorkflowRunPage,
+  WorkflowRunStep,
+} from "../dashboard";
+import {
+  executionsSteps,
+  nextWorkflowRunSteps,
+  trackerHostsSteps,
+  visibleWorkSteps,
+  workflowFilesSteps,
+  workflowRunHeadsSteps,
+  workflowRunSteps,
+  workflowSourceSteps,
+  workflowTeamsSteps,
+  workspaceMemberNamesSteps,
+  workStartForKeySteps,
+  type Db,
+  type Execution,
+  type Q,
+  type Steps,
+  type WorkflowRunLine as StoredLine,
+} from "../db";
+import type { OwnExtensions } from "../extensions";
+import { Evidence, type Contract, type Thing } from "../plugins";
+import { LOOK_MINUTES } from "../runner-protocol";
+import { personRefusalSteps, teamsOfSteps } from "./access";
+import { after, before, ways, type Definition, type Kit } from "./definition";
+import { SHIPPED } from "./pick";
+import { PLACE } from "./reading";
+import { callOf, DECISION, mayWrite, type Run, type With } from "./runner";
+import { changesOf, formOf, shownOf, workIn, type Sight } from "./shown";
+import { workKeyOf } from "./work";
+
+/* Security: `keys` are the sessions through which this person may see work, as on every other page. */
+export type Viewer = Readonly<{ workspaceId: string; userId: string; keys: readonly string[] }>;
+export type PeopleOptions = Readonly<{
+  store: Db;
+  own: Pick<OwnExtensions, "list">;
+  contextOf(workspaceId: string): Promise<With>;
+}>;
+export const lineOf = (line: StoredLine, mayPress: boolean): WorkflowRunLine => ({
+  ...{ id: line.id, team: line.team, workflow: line.workflow },
+  ...{ workflowTitle: line.workflowTitle, title: line.title },
+  ...{ state: line.now, since: line.createdAt, waitsForMe: line.waits && mayPress },
+});
+
+export const contractOf = (kit: Kit, run: Run, id: string): Contract | undefined => {
+  if (id === "trigger") return kit.triggers.get(run.trigger)?.gives;
+  const own = run.definition.steps[id];
+  if (own?.use === DECISION) return contractOf(kit, run, own.takes.show as string);
+  return kit.steps.get(own?.use ?? "")?.gives;
+};
+
+/* Why: The database sorts the steps by name, so what each one waits for says their order. */
+function inOrder({ steps }: Definition): string[] {
+  const depth = (id: string): number =>
+    Math.max(0, ...before(steps[id]!).map((one) => (one === "trigger" ? 1 : depth(one) + 1)));
+  return Object.keys(steps)
+    .map((id) => ({ id, at: depth(id) }))
+    .toSorted((a, b) => a.at - b.at)
+    .map(({ id }) => id);
+}
+
+const STARTS_WORK = new Set(["paws/start-work", "paws/implement"]);
+/* Why: The database sorts the choices too. The one that starts work comes first, and one that ends the run comes last. */
+function buttonsOf({ definition: { steps } }: Run, id: string): WorkflowAsk["buttons"] {
+  const { choices = {} } = steps[id]!.with as { choices?: Readonly<Record<string, string>> };
+  const rank = (choice: string) => {
+    const next = Object.values(steps).filter(({ when }) =>
+      ways(when).some((way) => way.step === id && way.choice === choice),
+    );
+    return next.some(({ use }) => STARTS_WORK.has(use)) ? 0 : next.length ? 1 : 2;
+  };
+  return Object.entries(choices)
+    .map(([choice, label]) => ({ choice, label }))
+    .toSorted((a, b) => rank(a.choice) - rank(b.choice));
+}
+
+/* Security: A person may send work only where the file or its team allows it. */
+export function* repositoriesSteps(q: Q, run: Run): Steps<readonly string[]> {
+  const { repositories } = run.definition;
+  if (repositories.length || run.team === null) return repositories;
+  const team = (yield* workflowTeamsSteps(q, run.workspaceId)).find(
+    ({ name }) => name === run.team,
+  );
+  return team?.repositories ?? [];
+}
+
+export const askedOf = (kit: Kit, run: Run, id: string, repositories: readonly string[]) => {
+  const { takes, missing } = callOf(kit, run, id);
+  const from = run.definition.steps[id]!.takes.show as string;
+  const contract = contractOf(kit, run, from);
+  const only = changesOf(contract);
+  return {
+    ...{ from, contract, missing, show: takes.show as unknown },
+    notes: (takes.notes ?? []) as readonly { things: readonly Thing[] }[],
+    form: contract && only ? formOf(contract, takes.show, repositories, only) : null,
+  };
+};
+
+const without = (value: unknown, names: readonly string[]) =>
+  Object.fromEntries(
+    Object.entries(value as Record<string, unknown>).filter(([name]) => !names.includes(name)),
+  );
+
+export function* sightSteps(q: Q, own: PeopleOptions["own"], run: Run, keys: readonly string[]) {
+  const given = [run.input, ...Object.values(run.steps).map(({ gives }) => gives)];
+  const known = yield* workStartForKeySteps(q, run.workspaceId, workKeyOf(run.subject));
+  const its = [run.itemId, known?.itemId ?? null].filter((one) => one !== null);
+  const work = yield* visibleWorkSteps(q, [...new Set([...its, ...workIn(given)])], keys);
+  const plugins = new Set(
+    [run.trigger, ...Object.values(run.definition.steps).map(({ use }) => use)].map(
+      (use) => use.split("/")[0],
+    ),
+  );
+  const theirs = own
+    .list()
+    .flatMap(({ extension: { definition } }) =>
+      plugins.has(definition.name) ? (definition.hosts ?? []) : [],
+    );
+  const host = hostAddress("repository", { repository: "a/b" });
+  const links = JSON.stringify(given).match(/https:\/\/[^/"\\?#\s]+/g) ?? [];
+  const trackers = [...new Set(links.map((link) => link.slice("https://".length)))];
+  const hosts = [
+    ...theirs,
+    ...(host ? [new URL(host).host] : []),
+    ...(yield* trackerHostsSteps(q, trackers, keys)),
+  ];
+  const sight: Sight = { work, hosts };
+  return { sight, work: its.flatMap((id) => work.get(id) ?? [])[0] ?? null };
+}
+
+function lookedOf(execution: Execution | undefined): WorkflowRunStep["looked"] {
+  if (execution?.kind !== "look" || !execution.result) return null;
+  const { commands = [], commit = null } = execution.result as {
+    commands?: string[];
+    commit?: string | null;
+  };
+  return { commands, commit };
+}
+
+function* fileSteps(q: Q, run: Run): Steps<WorkflowRunPage["file"]> {
+  if (run.workflow === SHIPPED) return null;
+  const { workspaceId, workflow, commit } = run;
+  const source = yield* workflowSourceSteps(q, workspaceId);
+  const held = (yield* workflowFilesSteps(q, workspaceId)).some((one) => one.workflow === workflow);
+  const path = `${PLACE}/${workflow}.yaml`;
+  const link =
+    source && held && commit
+      ? hostAddress("file", { repository: source.repository, commit, path })
+      : null;
+  return { path, commit, link };
+}
+
+export function* pageSteps(
+  q: Q,
+  { own }: PeopleOptions,
+  { kit }: With,
+  viewer: Viewer,
+  runId: string,
+): Steps<WorkflowRunPage | null> {
+  const run = yield* workflowRunSteps<Definition>(q, runId);
+  if (run?.workspaceId !== viewer.workspaceId) return null;
+  const { workspaceId, definition } = run;
+  const teams = yield* teamsOfSteps(q, workspaceId, viewer.userId);
+  const [line] = yield* workflowRunHeadsSteps(q, { workspaceId, teams, id: runId, limit: 1 });
+  if (!line) return null;
+
+  const open = run.endedAt === null;
+  const blocked = open ? yield* personRefusalSteps(q, run, viewer.userId) : null;
+  const { sight, work } = yield* sightSteps(q, own, run, viewer.keys);
+  const repositories = yield* repositoriesSteps(q, run);
+  const names = new Map(
+    (yield* workspaceMemberNamesSteps(q, null)).map(({ id, name }) => [id, name]),
+  );
+  const nameOf = (id: string | undefined) => (id ? (names.get(id) ?? "Somebody who left") : null);
+  const executions = new Map(
+    (yield* executionsSteps(
+      q,
+      Object.values(run.steps).flatMap(({ execution }) => execution ?? []),
+    )).map((one) => [one.id, one]),
+  );
+  const titleOf = (id: string) => kit.steps.get(definition.steps[id]!.use)?.title ?? id;
+  const order = inOrder(definition);
+
+  const steps = order.map((id): WorkflowRunStep => {
+    const own_ = definition.steps[id]!;
+    const row = run.steps[id]!;
+    const execution = row.execution ? executions.get(row.execution) : undefined;
+    const contract = contractOf(kit, run, id);
+    const decided = own_.use === DECISION && row.state === "done";
+    const value = decided ? (row.gives as { value: unknown }).value : row.gives;
+    const { choices = {} } = own_.with as { choices?: Readonly<Record<string, string>> };
+    const failed = row.state === "failed" || row.state === "unclear";
+    const usable =
+      !own_.optional ||
+      after(definition, id).some((one) => ["open", "asking"].includes(run.steps[one]!.state));
+    const free = open && !blocked;
+    return {
+      ...{ name: id, title: titleOf(id), after: before(own_), state: row.state },
+      ...{ optional: own_.optional, tries: execution?.number ?? 0 },
+      result: value === undefined ? null : shownOf(contract, value, sight, id),
+      looked: lookedOf(execution),
+      choice: row.choice ? (choices[row.choice] ?? row.choice) : null,
+      reason: row.reason ?? (execution?.state === "waiting" ? execution.reason : null) ?? null,
+      hint: row.hint ?? null,
+      by: nameOf(row.by),
+      mayRetry: free && failed && usable,
+      write:
+        free && contract && mayWrite(kit, run, id, execution)
+          ? formOf(contract, row.gives, repositories)
+          : null,
+      worked:
+        free && contract && row.state === "unclear" ? formOf(contract, {}, repositories) : null,
+    };
+  });
+
+  const asking = order.filter((id) => open && run.steps[id]!.state === "asking");
+  const asks = asking
+    .filter((id) => definition.steps[id]!.use === DECISION)
+    .map((id): WorkflowAsk => {
+      const { from, contract, missing, show, notes, form } = askedOf(kit, run, id, repositories);
+      const rest = form
+        ? without(
+            show,
+            form.fields.map(({ name }) => name),
+          )
+        : show;
+      const source = definition.steps[from];
+      return {
+        ...{ step: id, title: titleOf(id), form, missing: [...missing] },
+        show: shownOf(contract, rest, sight, "show"),
+        notes: notes.map((note, index) => shownOf(Evidence, note, sight, String(index))),
+        buttons: buttonsOf(run, id),
+        mayAskAgain: !!source && !!kit.steps.get(source.use)?.ask,
+      };
+    });
+  const machines = asking
+    .filter((id) => definition.steps[id]!.use !== DECISION)
+    .flatMap((id): WorkflowMachineAsk[] => {
+      const agent = kit.steps.get(definition.steps[id]!.use)?.agent;
+      if (!agent) return [];
+      const { repository, minutes } = agent.where(
+        callOf(kit, run, id).settings,
+        definition.repositories,
+      );
+      return [
+        {
+          ...{ step: id, title: titleOf(id), repository },
+          minutes: Math.min(LOOK_MINUTES.most, Math.max(LOOK_MINUTES.least, Math.round(minutes))),
+        },
+      ];
+    });
+
+  return {
+    ...lineOf(line, !blocked),
+    ...{ revision: run.revision, open, blocked, work, why: run.why },
+    file: yield* fileSteps(q, run),
+    replacedBy: run.closed === "replaced" ? yield* nextWorkflowRunSteps(q, run) : null,
+    trigger: {
+      title: kit.triggers.get(run.trigger)?.title ?? run.trigger,
+      shown: shownOf(contractOf(kit, run, "trigger"), run.input, sight, "trigger"),
+    },
+    ...{ steps, asks, machines },
+  };
+}

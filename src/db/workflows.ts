@@ -7,6 +7,7 @@ import {
   exists,
   gte,
   inArray,
+  isNull,
   lt,
   notExists,
   notInArray,
@@ -235,29 +236,107 @@ export type WorkflowRunFilter = {
   workspaceId: string;
   /* Security: The teams that the person may see, or null for an admin. */
   teams: readonly string[] | null;
+  id?: string;
+  team?: string;
   workflow?: string;
-  before?: string;
+  state?: WorkflowRunLine["now"];
+  after?: Pick<WorkflowRunLine, "id" | "waits">;
   limit: number;
 };
-export function* workflowRunHeadsSteps(q: Q, filter: WorkflowRunFilter): Steps<WorkflowRunHead[]> {
+export type WorkflowRunLine = WorkflowRunHead & {
+  /* Invariant: What the run is about, or the title of the workflow when what came has no title. */
+  title: string;
+  workflowTitle: string;
+  now: "running" | "waiting" | "stuck" | "stopped" | "replaced" | "done";
+  /* Invariant: A person has to decide, allow a virtual machine or look at a failure. */
+  waits: boolean;
+};
+
+function shownRuns(q: Q, filter: Omit<WorkflowRunFilter, "after" | "limit">) {
+  const { workflowRun: r, workflowStep: s } = q.t;
+  const optional = sql`coalesce(${r.definition}->'steps'->${s.name}->>'optional', 'false') = 'true'`;
+  const step = q.orm
+    .select({ one: s.name })
+    .from(s)
+    .where(
+      and(
+        eq(s.runId, r.id),
+        or(
+          inArray(s.state, ["asking", "unclear"]),
+          and(eq(s.state, "failed"), sql`not (${optional})`),
+        ),
+      ),
+    );
+  const waits = sql<boolean>`(${isNull(r.endedAt)} and ${exists(step)})`;
+  const now = sql<WorkflowRunLine["now"]>`case
+    when ${r.state} = 'stopped' and ${r.closed} is null then 'stuck' else ${r.state} end`;
+  const { workspaceId, teams, id, team, workflow, state } = filter;
+  const where = and(
+    eq(r.workspaceId, workspaceId),
+    teams ? inArray(r.team, [...teams]) : undefined,
+    id ? eq(r.id, id) : undefined,
+    team ? eq(r.team, team) : undefined,
+    workflow ? eq(r.workflow, workflow) : undefined,
+    state ? sql`${now} = ${state}` : undefined,
+  );
+  return { waits, now, where };
+}
+
+/* Invariant: What waits for a person comes first, and then the newest. */
+export function* workflowRunHeadsSteps(
+  q: Q,
+  { after, limit, ...filter }: WorkflowRunFilter,
+): Steps<WorkflowRunLine[]> {
   const { workflowRun: r } = q.t;
   if (filter.teams && !filter.teams.length) return [];
-  const { definition: _d, input: _i, content: _c, ...head } = columnsOf(q);
+  const { definition, input, content: _c, ...head } = columnsOf(q);
+  const { waits, now, where } = shownRuns(q, filter);
+  const workflowTitle = sql<string>`coalesce(${definition}->>'title', ${r.workflow})`;
+  const title = sql<string>`coalesce(${input}->'value'->>'title', ${workflowTitle})`;
+  const further =
+    after &&
+    (after.waits
+      ? sql`(not ${waits} or ${lt(r.id, after.id)})`
+      : sql`(not ${waits} and ${lt(r.id, after.id)})`);
   return yield* q.all(
     q.orm
-      .select(head)
+      .select({ ...head, title, workflowTitle, waits, now })
+      .from(r)
+      .where(and(where, further))
+      .orderBy(desc(waits), desc(r.id))
+      .limit(limit),
+  );
+}
+export function* waitingWorkflowRunsSteps(
+  q: Q,
+  filter: Pick<WorkflowRunFilter, "workspaceId" | "teams">,
+): Steps<number> {
+  if (filter.teams && !filter.teams.length) return 0;
+  const { waits, where } = shownRuns(q, filter);
+  const row = yield* q.one(
+    q.orm.select({ count: count() }).from(q.t.workflowRun).where(and(where, waits)),
+  );
+  return row?.count ?? 0;
+}
+export function* nextWorkflowRunSteps(
+  q: Q,
+  run: Pick<WorkflowRunHead, "workspaceId" | "workflow" | "subject" | "version">,
+): Steps<string | null> {
+  const { workflowRun: r } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select({ id: r.id })
       .from(r)
       .where(
         and(
-          eq(r.workspaceId, filter.workspaceId),
-          filter.teams ? inArray(r.team, [...filter.teams]) : undefined,
-          filter.workflow ? eq(r.workflow, filter.workflow) : undefined,
-          filter.before ? lt(r.id, filter.before) : undefined,
+          eq(r.workspaceId, run.workspaceId),
+          eq(r.workflow, run.workflow),
+          eq(r.subject, run.subject),
+          eq(r.version, run.version + 1),
         ),
-      )
-      .orderBy(desc(r.id))
-      .limit(filter.limit),
+      ),
   );
+  return row?.id ?? null;
 }
 function columnsOf(q: Q) {
   const { workflowRun: r } = q.t;
