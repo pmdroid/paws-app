@@ -24,6 +24,7 @@ export * from "./issue-splits";
 export * from "./link-asks";
 export * from "./items";
 export * from "./jobs";
+export * from "./execution-events";
 export * from "./executions";
 export * from "./runner-executions";
 export * from "./work-executions";

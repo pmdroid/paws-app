@@ -63,6 +63,7 @@ export async function askRunner(
   options: AskOptions,
   { itemId, base, head, branch, policyDigest }: CheckedCommit,
   asks: {
+    purpose?: "check" | "review";
     /* Invariant: `check` names what is checked and `binding` everything the answer rests on, such as the commit and the
      * policy. Another binding stops what an older one still runs.
      */
@@ -71,17 +72,23 @@ export async function askRunner(
     position: number | string;
     limitMs?: number;
     input(before: RunnerAsk | null): Promise<RunnerAsk>;
+    /* Invariant: What to ask after a failure, or null when that was the last try. The answer is the same each time. */
+    again?(failed: Execution, ask: RunnerAsk): Promise<RunnerAsk | null>;
   },
-): Promise<{ result: RunnerCommandResult; ask: RunnerAsk } | { failed: Execution }> {
+): Promise<
+  { result: RunnerCommandResult; ask: RunnerAsk; execution: Execution } | { failed: Execution }
+> {
   const { store, now } = options;
-  const { limitMs = LIMIT_MS } = asks;
+  const { limitMs = LIMIT_MS, purpose = "check" } = asks;
   const keep = `${asks.check}:${asks.binding}:`;
   const key = `${keep}${asks.position}`;
   await options.assertCurrent();
   const asked = await store.run((q) => workAskedSteps(q, itemId, key));
-  if (asked?.state === "failed" || asked?.state === "unclear") return { failed: asked };
-  if (!asked || asked.state === "waiting") await options.ready();
-  const ask = await asks.input(asked ? (asked.input as RunnerAsk) : null);
+  const failure = asked?.state === "failed" || asked?.state === "unclear" ? asked : null;
+  const next = failure ? await asks.again?.(failure, failure.input as RunnerAsk) : null;
+  if (failure && !next) return { failed: failure };
+  if (!asked || next || asked.state === "waiting") await options.ready();
+  const ask = next ?? (await asks.input(asked ? (asked.input as RunnerAsk) : null));
   const id = await store.transaction(function* (q) {
     const item = yield* getWorkItemSteps(q, itemId, true);
     if (!item || item.cancelRequested) throw new Error("Obsolete verification run");
@@ -90,13 +97,15 @@ export async function askRunner(
       yield* dropWorkResultsSteps(q, itemId, `${asks.check}:`, "This check changed.", at, keep);
     const candidate = { itemId, sha: head, branch, recordedAt: at };
     yield* recordItemCandidateSteps(q, candidate, { start: true });
-    const work = { itemId, purpose: "check" as const, base, head, policyDigest };
+    const work = { itemId, purpose, base, head, policyDigest };
     return yield* askWorkSteps(q, { ...work, key, input: ask, allowedBy: null, limitMs }, at);
   });
   emitJobReady(store);
   const execution = (await store.run((q) => executionSteps(q, id)))!;
-  if (execution.state === "done")
-    return { ask, result: await options.read(execution.result as RunnerExecutionResult) };
+  if (execution.state === "done") {
+    const result = await options.read(execution.result as RunnerExecutionResult);
+    return { ask, result, execution };
+  }
   if (isOpenExecution(execution.state)) throw new CloseoutWaiting([id]);
   return { failed: execution };
 }

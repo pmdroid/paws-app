@@ -25,7 +25,6 @@ import {
   pendingRestartHandoffSteps,
   type CloseoutWait,
   parkVerificationSteps,
-  listWaitsSteps,
   closeoutWaitSteps,
   spendSplitGrantedSteps,
   getCandidatePathsSteps,
@@ -64,7 +63,10 @@ import {
 } from "../plugins";
 import { closeoutStages, type CheckIdentity, type VerifyRegistration } from "./verify-stages";
 import { checkCommands, type CheckCommands } from "./check-commands";
-import type { RunnerCommandResult } from "../executions";
+import type { HostToolDefinitions } from "../runner-protocol";
+import { reviewTurns } from "./review-commands";
+import { turnInputs } from "./turn-inputs";
+import type { RunnerCommandResult, RunnerEventHandlers } from "../executions";
 import { stageToolCommand, stageToolResult } from "./stage-tool";
 import { pathsIn, stageBrowserPages } from "./stage-browser";
 import { drainPendingSessionMessages } from "../session-controls";
@@ -139,6 +141,8 @@ import {
 import {
   applyWorkItemEventSteps,
   cancelItemExecutionsSteps,
+  executionSteps,
+  type Execution,
   cancelOpenJobsSteps,
   loseActiveItemRunsSteps,
   getRunSteps,
@@ -146,12 +150,10 @@ import {
   runnerSetupKeepsRunSteps,
   takeRunnerSetupResumeSteps,
   insertRunSteps,
-  reopenRunSteps,
   parkCloseoutSteps,
   handOverCloseoutSteps,
   setCurrentRunSteps,
   claimRunSteps,
-  runOwnerSteps,
   workItemStatesSteps,
 } from "../db";
 import { dashboardIssuePath, dashboardUrl } from "../dashboard-links";
@@ -599,13 +601,7 @@ import {
   newerReverifyPayloadsSteps,
   type PlacementRefusalCode,
 } from "../db";
-import {
-  incrementCounter,
-  recordDuration,
-  countReadinessRead,
-  trackReadinessReads,
-  githubCaller,
-} from "../metrics";
+import { countReadinessRead, trackReadinessReads, githubCaller } from "../metrics";
 import {
   BranchMovedError,
   createRepositoryReader,
@@ -1050,7 +1046,6 @@ export type OrchestratorOptions = {
     dispatchOnAssignment?: boolean;
     cancelItem?(itemId: string): Promise<void>;
     slotFree?(): Promise<boolean>;
-    runInProgress?(runId: string): Promise<boolean>;
     agentForSession?(
       sessionId: string,
       purpose: "classify" | "select_repository",
@@ -1064,6 +1059,7 @@ export type OrchestratorOptions = {
     ): (options: RunAgentOptions) => Promise<RunAgentResult>;
     commandsGone?(q: Q, itemId: string, since: number): Steps<boolean>;
     readCommand?(at: RunnerExecutionResult): Promise<RunnerCommandResult>;
+    refusedTool?(execution: Execution): Promise<{ tool: string; reason: string } | null>;
     publishCommit?(input: {
       itemId: string;
       head: string;
@@ -1210,7 +1206,6 @@ export class Orchestrator {
     string,
     { message: string; since: number; base: string; head: string }
   >();
-  private readonly reviewerStarts = new Map<string, number>();
   private readonly authRetries = new Map<string, number[]>();
   private readonly runtimeLists = createRuntimeLists(
     {
@@ -1449,6 +1444,7 @@ export class Orchestrator {
       const item =
         itemId === null ? null : await this.store.run((q) => getWorkItemSteps(q, itemId));
       if (!item || !this.reverifyEligible(item) || !(await context.isCurrent())) return;
+      if (await this.waitingForItemOwner(job, context, withVerificationWait(job, item))) return;
       if (!(await this.reverifyJobCurrent(job, item))) {
         await this.replaceStaleReverify(job, context, item.id);
         return;
@@ -1466,15 +1462,9 @@ export class Orchestrator {
       }
       job = kept;
       await this.failOnLastAttempt(job, context, "reverify", async () => {
-        if (await this.reverifyHeld(item)) {
-          await this.waitForVerification(job, context, item);
-          return;
-        }
-        /* Why: A Closeout that goes on after its checks asks for a reviewer only if it comes to a review. */
-        const goesOn = "waitsFor" in (job.payload as Record<string, unknown>);
-        const blocked = goesOn ? null : await this.reviewerBlocked(item);
+        const blocked = (await this.answerDue(job)) ? null : await this.reviewerBlocked(item);
         if (blocked !== null && blocked !== "asked")
-          await this.waitForVerification(job, context, item, blocked);
+          await this.waitForReviewer(job, context, item, blocked);
         if (blocked !== null) return;
         const clearWait = async () => {
           const payload = job.payload as Record<string, unknown>;
@@ -1519,12 +1509,6 @@ export class Orchestrator {
         } catch (error) {
           if (error instanceof CloseoutWaiting && (await context.isCurrent())) {
             await this.parkCloseout(job, item.id, error.executions);
-            return;
-          }
-          if (error instanceof VerificationHeld && (await context.isCurrent())) {
-            const held =
-              itemId === null ? null : await this.store.run((q) => getWorkItemSteps(q, itemId));
-            if (held) await this.waitForVerification(job, context, held);
             return;
           }
           if (isGitHubWorkspaceFault(error) && (await context.isCurrent())) {
@@ -4457,30 +4441,22 @@ export class Orchestrator {
       conflict?: ConflictChecks;
       ci?: CiChecks;
       heldCheck?: string;
-      resumedRunId?: string;
     } = {},
   ): Promise<void> {
     const startRound =
       options.reverifyJobId !== undefined &&
       (item.state === "merge_queue" || item.checkpoint?.phase === "merge_queue");
-    await this.withVerificationRun(
+    const { owned, assertCurrent, assertOwned } = await this.ownCandidate(
       item,
       candidate,
       options.reverifyJobId !== undefined,
-      async (owned, assertCurrent, assertOwned) => {
-        await options.onOwned?.();
-        return this.evaluateOwnedHead(
-          owned,
-          worktree,
-          base,
-          head,
-          candidate,
-          { ...options, startRound },
-          assertCurrent,
-          assertOwned,
-        );
-      },
-      options.resumedRunId,
+    );
+    await options.onOwned?.();
+    await this.evaluateOwnedHead(
+      ...([owned, worktree, base, head, candidate] as const),
+      { ...options, startRound },
+      assertCurrent,
+      assertOwned,
     );
   }
 
@@ -4848,156 +4824,56 @@ export class Orchestrator {
     return extensions.reviewed(workspaceId, file, event);
   }
 
-  private async withVerificationRun(
-    item: WorkItemRecord,
-    candidate: CandidateIdentity,
-    recheck: boolean,
-    operation: (
-      owned: WorkItemRecord,
-      assertCurrent: () => Promise<void>,
-      assertOwned: () => Promise<void>,
-    ) => Promise<void>,
-    resumedRunId?: string,
-  ): Promise<void> {
+  /* Invariant: The job is Closeout's only lease, and one job of a work item runs at a time. So an evaluation only has to
+   * belong to the item's last turn and its candidate.
+   */
+  private async ownCandidate(item: WorkItemRecord, candidate: CandidateIdentity, recheck: boolean) {
     if (!this.options.remoteExecution) {
       const assertCurrent = () => this.assertJobCurrent(item.id);
       await assertCurrent();
-      await operation(item, assertCurrent, assertCurrent);
-      return;
+      return { owned: item, assertCurrent, assertOwned: assertCurrent };
     }
-    const priorRunId = item.currentRunId;
-    if (priorRunId && (await this.options.remoteExecution.runInProgress?.(priorRunId)))
-      throw new VerificationHeld();
-    let ownedRunId: string | null = null;
-    let waiting = false;
-    let reopened = false;
-    const started = this.now();
-    try {
-      const now = () => this.now();
-      const snapshotOf = (q: Q, runId: string) => this.profileSnapshotSteps(q, runId);
-      const holder = (q: Q, current: WorkItemRecord) =>
-        this.verificationHolderSteps(q, current, false);
-      const ownerInstance = this.options.instanceId ?? null;
-      const journalLine = this.options.journal ?? journal;
-      const reattachable = (q: Q, current: WorkItemRecord) => this.reattachableSteps(q, current);
-      item = await this.store.transaction(function* (q) {
-        const current = yield* getWorkItemSteps(q, item.id);
-        if (
-          !current ||
-          current.currentRunId !== item.currentRunId ||
-          current.cancelRequested ||
-          !["verifying", "merge_queue"].includes(current.state)
-        )
-          throw new Error("Verification belongs to an obsolete task");
-        const prior = current.currentRunId ? yield* getRunSteps(q, current.currentRunId) : null;
-        if (!prior || prior.itemId !== current.id) throw new Error("Verification run is missing");
-        const snapshot = yield* snapshotOf(q, prior.id);
-        if (!snapshot?.candidate || !Bun.deepEquals(snapshot.candidate, candidate))
-          throw new Error("Verification candidate identity changed");
-        if (prior.status === "active") {
-          if ((yield* holder(q, current)) === "process") {
-            if (recheck || current.state !== "verifying") throw new VerificationHeld();
-            return current;
-          }
-          const reattach = yield* reattachable(q, current);
-          if (reattach) journalLine(`run ${prior.id} reattached item=${current.id}`);
-          if (reattach || (yield* runnerWorkHasResultSteps(q, prior.id))) {
-            // Why: Keep the original run so the backend can import its delivered result.
-            if (current.state === "merge_queue")
-              yield* applyWorkItemEventSteps(q, current.id, "reverify_requested");
-            ownedRunId = prior.id;
-            return (yield* getWorkItemSteps(q, current.id))!;
-          }
-          if ((yield* holder(q, current)) === "runner") throw new VerificationHeld();
-          yield* closeActiveRunSteps(q, prior.id, now(), "lost");
-          yield* releaseRunCapacitySteps(q, prior.id, now());
-        } else if (prior.status !== "ended" && prior.status !== "lost")
-          throw new Error("Prior verification run is still provisioning");
-        if (current.state === "merge_queue")
-          yield* applyWorkItemEventSteps(q, current.id, "reverify_requested");
-        if (prior.id === resumedRunId && prior.kind === "recheck") {
-          yield* reopenRunSteps(q, prior.id, ownerInstance, now());
-          ownedRunId = prior.id;
-          reopened = true;
-          return current;
-        }
-        const run = yield* insertRunSteps(q, {
-          itemId: current.id,
-          kind: "recheck",
-          agent: prior.agent,
-          status: "active",
-          freshSession: true,
-          now: now(),
-          ownerInstance,
-        });
-        ownedRunId = run.id;
-        yield* saveRunProfileSteps(q, run.id, snapshot, now());
-        yield* setCurrentRunSteps(q, current.id, run.id);
-        return (yield* getWorkItemSteps(q, current.id))!;
-      });
-      const operationLive = this.live.get(`operation:${item.id}`);
-      if (ownedRunId && operationLive) this.live.set(ownedRunId, operationLive);
-      const runId = item.currentRunId!;
-      const assertOwned = async () => {
-        const owned = await this.store.run(function* (q) {
-          const current = yield* getWorkItemSteps(q, item.id);
-          return (
-            current !== null &&
-            current.currentRunId === runId &&
-            !current.cancelRequested &&
-            (["verifying", "running"].includes(current.state) ||
-              (current.state === "awaiting_input" &&
-                (yield* findOpenQuestionSteps(q, current.sessionId))?.kind === "runner-wait")) &&
-            (yield* getRunSteps(q, runId))?.status === "active"
-          );
-        });
-        const identity = (await this.readProfileSnapshot(runId))?.candidate;
-        if (!owned || !Bun.deepEquals(identity, candidate))
-          throw new Error("Verification belongs to an obsolete candidate or run");
-      };
-      const assertCurrent = async () => {
-        (await this.signalForItem(item.id))?.throwIfAborted();
-        await assertOwned();
-      };
-      await assertCurrent();
-      await operation(item, assertCurrent, assertOwned);
-    } catch (error) {
-      waiting = error instanceof CloseoutWaiting;
-      throw error;
-    } finally {
-      const empty =
-        !waiting &&
-        (this.reviewerStarts.get(item.id) ?? -1) < started &&
-        this.now() - started < 6e4;
-      this.reviewerStarts.delete(item.id);
-      if (recheck && ownedRunId && ownedRunId !== priorRunId && empty)
-        incrementCounter("verification.recheck_empty", {});
-      if (ownedRunId) {
-        const owned = ownedRunId;
-        const live = this.live.get(owned);
-        if (live === this.live.get(`operation:${item.id}`)) this.live.delete(owned);
-        const current = await this.store.run((q) => getWorkItemSteps(q, item.id));
-        if (
-          !current ||
-          current.currentRunId !== owned ||
-          current.cancelRequested ||
-          ["failed", "cancelled", "completed", "merged"].includes(current.state)
-        ) {
-          await this.store.run((q) => releaseRunCapacitySteps(q, owned, this.now()));
-        } else if (
-          !(
-            this.shuttingDown &&
-            current.state === "verifying" &&
-            (await this.store.run((q) => runnerHoldsRunWorkSteps(q, owned, this.now())))
-          ) &&
-          (owned !== priorRunId ||
-            reopened ||
-            !(await this.store.run((q) => runnerWorkHasResultSteps(q, owned))))
-        ) {
-          await this.store.run((q) => releaseRunCapacitySteps(q, owned, this.now()));
-        }
+    const { id, currentRunId: runId } = item;
+    if (!runId) throw new Error("Verification run is missing");
+    const snapshotOf = (q: Q) => this.profileSnapshotSteps(q, runId);
+    const currentSteps = function* (
+      q: Q,
+      states: readonly WorkItemRecord["state"][],
+      lock = false,
+    ) {
+      const current = yield* getWorkItemSteps(q, id, lock);
+      if (current?.currentRunId !== runId || current.cancelRequested) return null;
+      if (!states.includes(current.state)) {
+        const question =
+          !lock && current.state === "awaiting_input"
+            ? yield* findOpenQuestionSteps(q, current.sessionId)
+            : null;
+        if (question?.kind !== "runner-wait") return null;
       }
-    }
+      return Bun.deepEquals((yield* snapshotOf(q))?.candidate, candidate) ? current : null;
+    };
+    const now = this.now();
+    const owned = await this.store.transaction(function* (q) {
+      const current = yield* currentSteps(q, ["verifying", "merge_queue"], true);
+      if (!current) throw new Error("Verification belongs to an obsolete candidate or run");
+      if (recheck) {
+        yield* closeActiveRunSteps(q, runId, now, "lost");
+        yield* releaseRunCapacitySteps(q, runId, now);
+      }
+      if (current.state === "merge_queue")
+        yield* applyWorkItemEventSteps(q, id, "reverify_requested");
+      return (yield* getWorkItemSteps(q, id))!;
+    });
+    const assertOwned = async () => {
+      if (!(await this.store.run((q) => currentSteps(q, ["verifying", "running"]))))
+        throw new Error("Verification belongs to an obsolete candidate or run");
+    };
+    const assertCurrent = async () => {
+      (await this.signalForItem(id))?.throwIfAborted();
+      await assertOwned();
+    };
+    await assertCurrent();
+    return { owned, assertCurrent, assertOwned };
   }
 
   private refreshMain(item: WorkItemRecord, operation: string): Promise<string | null> {
@@ -5233,22 +5109,11 @@ export class Orchestrator {
       repository && deps.signal
         ? await this.repositoryGit(item, repository, deps.signal, "write")
         : undefined;
-    let agentTurns = 0;
     const runner = deps.agentRunner;
     if (runner)
       deps.agentRunner = async (options) => {
-        await assertCurrent();
-        if (!options.prepareOnly) agentTurns += 1;
-        const result = await runner({
-          ...options,
-          ...(options.role === "reviewer" ? await this.trustedRunInputs(item, options) : {}),
-          checkoutExclusions,
-          ...(networkGit && options.role === "implementer" ? { networkGit } : {}),
-        });
-        if (options.role === "reviewer" && (result.identity || result.sessionId))
-          this.reviewerStarts.set(item.id, this.now());
-        await assertCurrent();
-        return result;
+        const inputs = await this.trustedRunInputs(item, options);
+        return runner({ ...options, ...inputs, checkoutExclusions });
       };
     const sessionPath = sessionCloseoutPath(this.options.pawsRoot, itemPathId(item));
     const savedReport = async (commit: string, argv: readonly string[] = []) => {
@@ -5298,9 +5163,12 @@ export class Orchestrator {
       stepId?: string,
       testNeed?: () => Promise<TestNeed | null>,
     ) => {
+      await this.waitForTaskRunner(item, commit, stepId, deps.signal, assertCurrent, testNeed);
+      await publish(commit);
+    };
+    const publish = async (commit: string) => {
       if ((await this.candidateAt(item)) !== commit)
         throw new Error("The candidate moved before its checks were sent.");
-      await this.waitForTaskRunner(item, commit, stepId, deps.signal, assertCurrent, testNeed);
       if (networkGit && deps.signal)
         await this.options.remoteExecution?.publishCommit?.({
           ...{ itemId: item.id, head: commit, mirror: mirror!, networkGit, signal: deps.signal },
@@ -5465,16 +5333,35 @@ export class Orchestrator {
       await onCandidate?.(identity);
     };
 
+    const reviews =
+      asking &&
+      reviewTurns(
+        {
+          ...asking,
+          ready: () => publish(head),
+          equipment: async () => {
+            const tools = (
+              await this.reviewerTools(item, item.currentRunId ?? item.id, deps.signal)
+            )?.definitions;
+            return {
+              ...(await this.toolchain(item)),
+              ...(tools?.length ? { tools: [...tools] as HostToolDefinitions } : {}),
+            };
+          },
+          refusedTool: this.options.remoteExecution?.refusedTool,
+        },
+        {
+          ...{ itemId: item.id, base, head, checkoutExclusions },
+          branch: item.branchName ?? worktreeBranch(item),
+        },
+      );
+    if (reviews) deps.reviewTurns = reviews;
     const reviewerAgent = (await deps.profiles?.())?.reviewer?.agent;
     const review = reviewerAgent ? agentFacts(this.store, reviewerAgent) : undefined;
     const reviewer =
       review?.review === "session"
-        ? createAcpReviewer({
-            ...deps,
-            reviewCommand: review.reviewCommand,
-            postUpdate: this.updateHook(item),
-          })
-        : createReviewCommandReviewer({ ...deps, postUpdate: this.updateHook(item) });
+        ? createAcpReviewer({ ...deps, reviewCommand: review.reviewCommand })
+        : createReviewCommandReviewer(deps);
     const recorded = createDbCloseoutProgress(
       this.store,
       item.id,
@@ -5707,10 +5594,10 @@ export class Orchestrator {
         evaluate,
       });
       if (asking) await dropRepositoryChecks(asking, item.id, "Closeout has a verdict.");
+      await reviews?.dropFailed("Closeout has a verdict.");
       return verdict;
     } finally {
       stopKeepalive?.();
-      recordDuration("closeout.agent_turns", {}, agentTurns);
       if (live) live.progress = null;
       await publishing?.settled();
       await this.pushCloseoutEvidence(item);
@@ -5757,6 +5644,47 @@ export class Orchestrator {
     });
     return runSecrets ?? null;
   }
+
+  private async reviewerTools(item: WorkItemRecord, runId: string, signal?: AbortSignal) {
+    const { hostTools } = await this.trustedRunInputs(item, {
+      ...{ role: "reviewer", runId, worktreePath: this.options.pawsRoot },
+      signal,
+    });
+    return hostTools;
+  }
+
+  async turnInputs(
+    { itemId, prompt }: { itemId: string; prompt: string },
+    runId: string,
+    signal: AbortSignal,
+  ): ReturnType<typeof turnInputs> {
+    const item = await this.store.run((q) => getWorkItemSteps(q, itemId));
+    return turnInputs(item ? this.prepareInputFiles(item, runId) : undefined, prompt, signal);
+  }
+
+  /* Invariant: What a reviewer asks for while it works. No control plane reads along, so any of them answers. */
+  readonly reviewerEvents: RunnerEventHandlers = {
+    tool: async ({ itemId, purpose, runId }, call, signal) => {
+      const item = await this.store.run((q) => getWorkItemSteps(q, itemId));
+      const tools =
+        item && purpose === "review" ? await this.reviewerTools(item, runId, signal) : undefined;
+      const unavailable = { text: "That tool is not available.", isError: true };
+      if (!tools) return unavailable;
+      return tools.call(call.name, call.arguments).catch((error: unknown) => {
+        journalCaught(error, "orchestrator.reviewerEvents.tool", itemId);
+        return unavailable;
+      });
+    },
+    progress: async ({ itemId, ...origin }, text) => {
+      const item = await this.store.run((q) => getWorkItemSteps(q, itemId));
+      if (!item || /^Installed runtimes /.test(text)) return;
+      await this.updateHook(item)
+        .post(text, origin)
+        .catch((error: unknown) =>
+          journalCaught(error, "orchestrator.reviewerEvents.progress", itemId),
+        );
+    },
+  };
 
   private itemWorkspace(item: WorkItemRecord): Promise<string | null | undefined> {
     return this.store.run(function* (q) {
@@ -7017,11 +6945,21 @@ export class Orchestrator {
     );
   }
 
-  private async waitForVerification(
+  /* Why: What Closeout waits for already runs or has ended, so nothing keeps it from reading the answer. */
+  private async answerDue({ payload }: Job): Promise<boolean> {
+    const { waitsFor = [] } = payload as { waitsFor?: string[] };
+    return this.store.run(function* (q) {
+      for (const id of waitsFor)
+        if ((yield* executionSteps(q, id))?.state !== "waiting") return true;
+      return false;
+    });
+  }
+
+  private async waitForReviewer(
     job: Job,
     context: JobContext,
     item: WorkItemRecord,
-    reviewer?: CloseoutWait,
+    reviewer: CloseoutWait,
   ): Promise<void> {
     const current = await this.store.run((q) => getWorkItemSteps(q, item.id));
     if (
@@ -7032,62 +6970,11 @@ export class Orchestrator {
       !this.reverifyEligible(current)
     )
       return;
-    const wait: CloseoutWait = reviewer
-      ? { ...reviewer, detail: { reviewer: true } }
-      : { reason: "verification_owner" };
-    if (!reviewer && (await this.verificationHolder(current)) === "runner") {
-      const owner = (await this.store.run((q) => listWaitsSteps(q, [item.id]))).find(
-        (row) => row.reason === "verification_owner",
-      );
-      if (
-        owner?.deadlineAt &&
-        owner.deadlineAt <= this.now() &&
-        !owner.questionId &&
-        !(
-          current.currentRunId &&
-          (await this.options.remoteExecution?.runInProgress?.(current.currentRunId))
-        )
-      ) {
-        try {
-          await this.askCloseoutHelp(
-            current,
-            undefined,
-            owner.line + ". Check the runner and retry once it is ready.",
-          );
-        } catch (error) {
-          const after = await this.store.run((q) => getWorkItemSteps(q, item.id));
-          if (
-            !(await context.isCurrent()) ||
-            !(await this.store.run((q) => jobVersionCurrentSteps(q, job))) ||
-            !after ||
-            !this.reverifyEligible(after)
-          )
-            return;
-          if (job.attempts < job.maxAttempts) throw error;
-          await this.fail(
-            after,
-            "closeout_help_failed",
-            `Could not request verification help: ${error instanceof Error ? error.message : String(error)}`,
-            error,
-          );
-        }
-        return;
-      }
-    }
-    const payload = job.payload as Record<string, unknown>;
+    const { payload } = withVerificationWait(job, current);
     const now = this.now();
-    const runAt =
-      reviewer?.deadlineAt ?? now + (reviewer ? REVIEWER_WAIT_POLL_MS : VERIFICATION_OWNER_POLL_MS);
-    await this.store.transaction((q) =>
-      parkVerificationSteps(q, job, now, runAt, wait, {
-        ...payload,
-        verificationWaitRunId: current.currentRunId,
-        verificationWaitAccepted:
-          "verificationWaitAccepted" in payload
-            ? payload.verificationWaitAccepted
-            : current.acceptedHead,
-      }),
-    );
+    const runAt = reviewer.deadlineAt ?? now + REVIEWER_WAIT_POLL_MS;
+    const wait = { ...reviewer, detail: { reviewer: true } };
+    await this.store.transaction((q) => parkVerificationSteps(q, job, now, runAt, wait, payload));
   }
 
   private acceptedWhileWaiting(payload: unknown, item: WorkItemRecord, head: string): boolean {
@@ -7141,58 +7028,11 @@ export class Orchestrator {
     );
   }
 
-  private *verificationHolderSteps(
-    q: Q,
-    item: WorkItemRecord,
-    includeContext = true,
-  ): Steps<"process" | "runner" | null> {
-    if (
-      (includeContext && this.jobContexts.has(item.id)) ||
-      (item.currentRunId !== null && this.live.get(item.currentRunId)?.itemId === item.id)
-    )
-      return "process";
-    if (
-      item.currentRunId !== null &&
-      (yield* getRunSteps(q, item.currentRunId))?.status === "active" &&
-      (yield* runnerHoldsRunWorkSteps(
-        q,
-        item.currentRunId,
-        this.now(),
-        item.cancelRequested,
-        this.now() - 2 * 60_000,
-      )) &&
-      !(yield* runnerWorkHasResultSteps(q, item.currentRunId)) &&
-      !(yield* this.ownedHereSteps(q, item.currentRunId))
-    )
-      return "runner";
-    return null;
-  }
-
-  private *ownedHereSteps(q: Q, runId: string): Steps<boolean> {
-    const instanceId = this.options.instanceId;
-    return instanceId !== undefined && (yield* runOwnerSteps(q, runId)) === instanceId;
-  }
-
   private async heldByPublication(item: WorkItemRecord): Promise<boolean> {
     const runId = item.currentRunId;
     if (!this.options.remoteExecution || item.state !== "running" || runId === null) return false;
     const now = this.now();
     return (await this.store.run((q) => publicationHeldWorkSteps(q, runId, now))) !== null;
-  }
-
-  private *reattachableSteps(q: Q, item: WorkItemRecord): Steps<boolean> {
-    const runId = item.currentRunId;
-    return (
-      runId !== null &&
-      (yield* this.ownedHereSteps(q, runId)) &&
-      (yield* runnerHoldsRunWorkSteps(
-        q,
-        runId,
-        this.now(),
-        item.cancelRequested,
-        this.now() - 2 * 60_000,
-      ))
-    );
   }
 
   private async issueVmOnTheWay(item: WorkItemRecord): Promise<boolean> {
@@ -7201,14 +7041,6 @@ export class Orchestrator {
     if (!(await prepareIssueVm(this.issueVmPlacementState(), item, issueVm))) return false;
     const vm = await this.store.run((q) => latestItemIssueVmSteps(q, item.id));
     return hasLiveIssueVm(vm) && vm?.want === "awake";
-  }
-
-  private verificationHolder(item: WorkItemRecord): Promise<"process" | "runner" | null> {
-    return this.store.run((q) => this.verificationHolderSteps(q, item));
-  }
-
-  private async reverifyHeld(item: WorkItemRecord): Promise<boolean> {
-    return (await this.verificationHolder(item)) !== null;
   }
 
   private async reverify(
@@ -7273,8 +7105,7 @@ export class Orchestrator {
     if (!candidate) return;
     const decide = readBoolean(payload, "decide") === true;
     const heldCheck = readString(payload, "heldCheck") ?? undefined;
-    const resumed = payload as { waitsFor?: string[]; verificationWaitRunId?: string; turn?: Turn };
-    const { turn } = resumed;
+    const { turn } = payload as { turn?: Turn };
     await this.evaluateHead(item, worktree, base, head, candidate, {
       decide,
       reverifyJobId: jobId,
@@ -7285,7 +7116,6 @@ export class Orchestrator {
             ci: turn.ci,
           }
         : {}),
-      ...(resumed.waitsFor ? { resumedRunId: resumed.verificationWaitRunId } : {}),
       ...(heldCheck === undefined ? {} : { heldCheck }),
       onOwned,
     });
@@ -10726,11 +10556,15 @@ export class Orchestrator {
     return item?.state === "queued" && !item.cancelRequested;
   }
 
-  private async waitingForItemOwner(job: Job, context: JobContext): Promise<boolean> {
+  private async waitingForItemOwner(
+    job: Job,
+    context: JobContext,
+    waiting: Job = job,
+  ): Promise<boolean> {
     const itemId = readString(job.payload, "itemId");
     if (itemId === null || !this.jobContexts.has(itemId) || !(await context.isCurrent()))
       return false;
-    if ((await waitForMergeTurn(this.store, job, this.now())) !== "parked") return false;
+    if ((await waitForMergeTurn(this.store, waiting, this.now())) !== "parked") return false;
     this.options.journal?.(
       `resume job ${job.id} for item ${itemId} waits for the job that still owns the item`,
     );
@@ -12077,7 +11911,8 @@ export class Orchestrator {
 
   private async trustedRunInputs(
     item: WorkItemRecord,
-    input: RunAgentOptions,
+    input: Pick<RunAgentOptions, "role" | "runId" | "worktreePath" | "signal"> &
+      Partial<Pick<RunAgentOptions, "prepareOnly" | "readOnly" | "closeoutChecks">>,
   ): Promise<
     Pick<
       RunAgentOptions,
@@ -13452,13 +13287,14 @@ function sameRunnerWait(
 /* Why: A Closeout that began in the job of the agent's turn still needs these in its own job. */
 type Turn = { runId: string; conflict?: ConflictChecks; ci?: CiChecks };
 
-class VerificationHeld extends Error {
-  constructor() {
-    super("Verification is held by another operation or runner lease");
-  }
+/* Why: The work can move on while its job waits, and only this says that the job still belongs to it. */
+function withVerificationWait(job: Job, { currentRunId, acceptedHead }: WorkItemRecord) {
+  const before = job.payload as Record<string, unknown>;
+  const { verificationWaitAccepted = acceptedHead } = before;
+  const wait = { verificationWaitRunId: currentRunId, verificationWaitAccepted };
+  return { ...job, payload: { ...before, ...wait } };
 }
 
-const VERIFICATION_OWNER_POLL_MS = 5_000;
 const REVIEWER_WAIT_POLL_MS = 5 * 60_000;
 const REVIEWER_WAITS =
   "no_free_capacity account_concurrency_limit offline paused quota_cooldown model_not_offered runner_fault installing".split(

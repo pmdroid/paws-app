@@ -4,7 +4,6 @@ import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { expect, test } from "bun:test";
 import type { FakeScript } from "../src/acp/testing/script";
-import { createCloseoutGate } from "../src/closeout";
 import { systemClock } from "../src/core";
 import { JobLoop, OutboxDispatcher, listJobs, listWorkItems, type Db } from "../src/db";
 import { createFakeGitHub } from "../packages/plugin-github/src/github";
@@ -54,7 +53,6 @@ for (const review of invalidReviews) {
       jobs,
       outbox,
       pawsRoot: layout.pawsRoot,
-      closeoutGate: (options) => createCloseoutGate({ ...options, reviewRetryDelaysMs: [0, 0, 0] }),
       home: layout.home,
       repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
       githubForRepository: forGitHub(() => ({

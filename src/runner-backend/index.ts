@@ -21,7 +21,6 @@ import {
   setRunnerWorkConsumedSequenceSteps,
   askedQuestionRowSteps,
   questionRowByIdSteps,
-  anyActiveRunnerSteps,
   endLostRunnerWorkSteps,
   awaitLostPublicationSteps,
   getRunSteps,
@@ -30,52 +29,34 @@ import {
   finishRunnerWorkSteps,
   deleteRunnerWorkGrantsSteps,
   recordRunHangSteps,
-  itemStartedRunnerWorkSteps,
   attachableRunnerWorkCommandSteps,
   reopenPublishedRunnerWorkSteps,
   runnerTurnWaitSteps,
-  onlineMemberRunnersSteps,
   runnerLastSeenSteps,
   repositoryNameSteps,
   runnerNameSteps,
-  runnerOnlineSteps,
   runnerWorkGenerationSteps,
   runnerWorkLivenessSteps,
   runnerWorkAssignmentSteps,
   runnerWorkUnreachableSteps,
   runWaitsOnQuestionSteps,
   setRunnerWorkCursorSteps,
-  usageLimitResetSteps,
   closeFallbackAttemptsSteps,
   fallbackHistorySteps,
   getPublishedHeadSteps,
   getWorkItemSteps,
-  missingModelOptions,
-  runnerRejectionsLine,
   reachTimeLimit,
   refundLostTurnAsync,
   startAgentWait,
   endAgentWait,
-  prioritySlotsReservedSteps,
   releasePrioritySlotSteps,
   clearCiWaitSteps,
   recordFallbackAttemptSteps,
   runnerCommandAcknowledgedBySteps,
   runnerHasCapacitySteps,
   runnerLaneHelperWaitingSteps,
-  runnerOccupancySteps,
-  runnerSlotsHeldBetweenCommandsSteps,
-  latestItemIssueVmSteps,
-  workspaceKeyWaitLine,
-  followWorkspacePayerSteps,
-  itemOwnerScopeRowSteps,
-  workPayerSteps,
-  ranTurnOnSteps,
-  type AgentUse,
   providerLabel,
   providerModelNote,
-  agentFacts,
-  agentLabel,
   startsNewSession,
   saveCheckpoint,
   saveCheckpointSteps,
@@ -90,11 +71,9 @@ import {
   lockRunnerReservationSteps,
   RUNNER_RESERVATION_MS,
   runnerReservationHolder,
-  unassignedRunnerReservationsSteps,
   type Db,
   type Q,
   type Steps,
-  RUNNER_FULL,
   createRunWaker,
   unpublishedCandidateSteps,
   whileJobSlotReleased,
@@ -128,17 +107,10 @@ import type { RunnerResults } from "../runner-results";
 import type { RunnerHealth } from "../runner-health";
 import type { RunnerArtifactStore } from "../runner-artifacts";
 import {
-  HOST_TOOL_LIMITS,
-  REVIEW_BRIEF_LIMIT,
-  REVIEW_EXPLANATION_LIMIT,
-  REVIEW_LOCATION_LIMIT,
   RUNNER_LEASE_GRACE_MS,
-  withSignedOutAuth,
-  InferenceRouteSchema,
   type HostToolDefinitions,
   type RunnerCommand,
   type RunnerEvent,
-  type RunnerProfile,
   type RunnerResult,
   RunnerCommandSchema,
   savedRunnerCommand,
@@ -150,7 +122,7 @@ import { CandidateMismatch, fastForwardToBranchTip, restartCandidateFrom } from 
 import { agentName, usageLimitWait } from "./usage-limit-wait";
 import { createRemoteCancellation } from "./cancel";
 import { ZodError } from "zod";
-import { commandRejected, HELPER_LANE_BUSY, noRunnerError } from "./helpers";
+import { commandRejected, HELPER_LANE_BUSY } from "./helpers";
 import { createRemoteCheckpoint, recordRunnerCheckpoint } from "./checkpoint";
 import {
   CheckpointLookupFailed,
@@ -161,30 +133,28 @@ import {
   RemoteStartUnverified,
   type GitHubCommits,
 } from "./start-commit";
+import { runnerGoneReason, sessionMoveNotice } from "./session-restore";
 import {
-  planSessionRestoreSteps,
-  runnerGoneReason,
-  sessionMoveNotice,
-  type SessionRestorePlan,
-} from "./session-restore";
+  commandAccount,
+  commandProfile,
+  createAgentPlaces,
+  EXCLUDED_AFTER_FAILURE,
+  heardNothing,
+  restoreForRun,
+  sessionOnRunnerSteps,
+  toolAnswerText,
+  UsageLimitPause,
+  type HeardRunners,
+  type UsageLimit,
+} from "../executions";
 import {
   RetryableRunnerError,
   RunnerTurnTimedOut,
   failoverCallId,
   runWithFailover,
-  USAGE_LIMIT_RESUME_SLACK_MS,
-  UsageLimitPause,
   type FailoverAttempt,
   type FailoverLedger,
-  type UsageLimit,
 } from "./failover";
-import {
-  accountLimits,
-  busyRunners,
-  EXCLUDED_AFTER_FAILURE,
-  modelMissWait,
-  waitsOutRefusals,
-} from "./model-wait";
 import {
   AgentHungError,
   RemoteRunTimedOut,
@@ -193,14 +163,9 @@ import {
   checkpointStart,
   isLocalRepository,
   PawsShutdown,
-  type AgentSignInNeed,
-  type RunnerSetupNeed,
   RunnerCapacityWait,
-  RunnerModelUnavailable,
   StaleQuestionOwner,
   assertQuestionOwner,
-  RunnerSetupRequired,
-  RunnerUnavailableError,
   RunnerSlotsBusyError,
   repositoryIdOf,
   SavedWorkNotOnBranch,
@@ -209,16 +174,11 @@ import {
   ulid,
 } from "../core";
 import {
-  isInRunnerScope,
-  itemSignInNeedSteps,
   sessionHolderSteps,
-  sessionPreferenceSteps,
   handedOverFromSteps,
   runRunnerSteps,
   PlacementRaceError,
-  quotaOnlyRefusal,
   RUNNER_ONLINE_MS,
-  SESSION_GRACE_MS,
   type PlacementAccount,
   type PlacementDisposition,
   type PlacementRefusal,
@@ -259,69 +219,8 @@ const RUN_LOST_MESSAGE = "The runner no longer runs this command.";
 export const restoredCheckpointNote = (sha: string) =>
   `This checkout holds the work saved at the last checkpoint (${sha.slice(0, 8)}) of the turn before this one, as uncommitted changes. Read git status and git diff, keep that work, and continue from it.`;
 
-async function earlierSession(
-  store: Db,
-  itemId: string,
-  runnerId: string,
-  agent: string,
-  bindingId: string | undefined,
-): Promise<string | undefined> {
-  const holder = await store.run((q) => sessionHolderSteps(q, itemId));
-  return holder?.runnerId === runnerId &&
-    holder.agent === agent &&
-    (bindingId === undefined || holder.bindingId === bindingId)
-    ? holder.sessionId
-    : undefined;
-}
-
-function reviewContext(
-  review: NonNullable<RunAgentOptions["reviewCommand"]>,
-): NonNullable<Extract<RunnerCommand, { type: "review" }>["reviewCommand"]> {
-  const brief = review.brief?.trim().slice(0, REVIEW_BRIEF_LIMIT);
-  const earlier = (review.earlier ?? [])
-    .filter((entry) => /^[a-f0-9]{7,64}$/.test(entry.head) && entry.location.trim())
-    .slice(0, 50)
-    .map((entry) => ({
-      ...entry,
-      location: entry.location.slice(0, REVIEW_LOCATION_LIMIT),
-      explanation: entry.explanation.slice(0, REVIEW_EXPLANATION_LIMIT),
-    }));
-  return {
-    base: review.base,
-    ...(review.acceptance
-      ? {
-          acceptance: { hash: review.acceptance.hash, scenarios: [...review.acceptance.scenarios] },
-        }
-      : {}),
-    ...(brief ? { brief } : {}),
-    ...(earlier.length > 0 ? { earlier } : {}),
-  };
-}
-
-export function restoreForRun(runId: string, agent: string) {
-  return function* (q: Q, targetRunnerId: string, targetAccount?: PlacementAccount) {
-    const plan = yield* planSessionRestoreSteps(q, { runId, agent, targetRunnerId, targetAccount });
-    return plan.eligible
-      ? { sameVersion: plan.restoreSession.agentVersion === plan.targetVersion }
-      : null;
-  };
-}
-
 type WorkPlacement = Parameters<RunnerPlacement["candidates"]>[0];
-type WorkCommand = Extract<RunnerCommand, { type: "run" | "review" }>;
-
-function commandAccount(account: PlacementAccount | undefined, profile: RunnerProfile) {
-  if (!account?.named) return {};
-  const { accountId, bindingId, route } = account;
-  if (!route) return { account: { accountId, bindingId } };
-  const signed = InferenceRouteSchema.parse({ ...route, accountId, agent: profile.agent });
-  return { account: { accountId, bindingId, route: signed } };
-}
-
-/* Why: The signed route names the provider, so a command's profile stays as every runner reads it. */
-function commandProfile({ agent, model, effort }: RunnerProfile): RunnerProfile {
-  return { agent, model: model ?? null, ...(effort !== undefined ? { effort } : {}) };
-}
+type WorkCommand = Extract<RunnerCommand, { type: "run" }>;
 
 function failedBinding(
   account: PlacementAccount | undefined,
@@ -380,156 +279,17 @@ export function createRemoteAgentRunner(options: {
   const { instanceId } = options;
   const reserved = async (runId: string) =>
     (await runnerReservationHolder(store, runId, now(), instanceId)) !== null;
+  const places = createAgentPlaces({ store, placement: options.placement, now, placing: reserved });
+  const { offered, fullSteps, refused, modelMissing, signInWait, runnerName } = places;
+  const { unassigned, unassignedSteps } = places;
   const readers = new Set<string>();
   // Why: Items told that their runner lost a run, so a run lost again on a retry says it once.
   const toldLost = new Set<string>();
-  function usageLimitReset(agent: string, sessionId: string | null) {
-    return store.run((q) => usageLimitResetSteps(q, agent, sessionId, now()));
-  }
-  async function runnerName(runnerId: string) {
-    return (await store.run((q) => runnerNameSteps(q, runnerId))) ?? "the runner";
-  }
-  async function select(
-    itemId: string,
-    placement: WorkPlacement,
-    limit?: UsageLimit,
-    rejected: PlacementRefusal[] = [],
-  ) {
-    const offered: string[] = [];
-    const untils: number[] = [];
-    const selected = await place(itemId, placement, rejected, offered, untils);
-    if (selected) {
-      return { ...selected, offered };
-    }
-    const details: string[] = [];
-    const names = new Map<string, string>();
-    for (const runnerId of new Set(rejected.map((refusal) => refusal.runnerId))) {
-      const reasons = rejected.filter((refusal) => refusal.runnerId === runnerId);
-      const name = await store.run((q) => runnerNameSteps(q, runnerId));
-      if (!name) continue;
-      names.set(runnerId, name);
-      const line = `${name}: ${reasons.map(({ detail }) => detail).join(", ")}`;
-      details.push(line);
-    }
-    if (!details.length) details.push("no runners in the task workspace");
-    console.warn("Runner placement failed", {
-      itemId,
-      role: placement.role,
-      purpose: placement.purpose,
-      rejected: rejected.map(({ runnerId, detail }) => ({ runnerId, detail })),
-    });
-    const busy = [...new Set([...busyRunners(rejected)])];
-    const busyRunnersForWait = { ids: busy, names: busy.flatMap((id) => names.get(id) ?? []) };
-    const agent = placement.profile?.agent;
-    const model = placement.profile?.model;
-    const alternatives = offered.length ? null : missingModelOptions(rejected);
-    if (agent && model && alternatives)
-      throw new RunnerModelUnavailable(placement.role, agent, model, alternatives, details);
-    const placementReasons = [runnerRejectionsLine(details)];
-    const need =
-      offered.length === 0 ? ((await options.placement?.setupNeed?.(placement)) ?? null) : null;
-    const unpaid = await payerNeed(itemId, need);
-    if (unpaid) throw await signInWait(itemId, unpaid, placement.role);
-    if (agent && !offered.length && rejected.some(({ code }) => code === "not_signed_in")) {
-      const vm = await store.run((q) => latestItemIssueVmSteps(q, itemId));
-      if (
-        vm?.runnerId &&
-        vm.state === "awake" &&
-        rejected.some(({ runnerId, code }) => runnerId === vm.runnerId && code === "not_signed_in")
-      )
-        throw noRunnerError(agent, [`${await runnerName(vm.runnerId)}: agent not signed in`]);
-    }
-    if (!busy.length && offered.length && !limit && waitsOutRefusals(rejected))
-      throw new RunnerCapacityWait([], undefined, placementReasons);
-    if (!busy.length && !offered.length && rejected.some(({ code }) => code === "runner_fault"))
-      throw new RunnerCapacityWait([], undefined, placementReasons, false, [], undefined, true);
-    if (need && !(await startedWork(itemId))) {
-      // Why: Setup is complete when Paws can make a VM. A setup hold would wait for a runner that nobody starts.
-      if (need.reason === "no-runner" && (await options.placement?.canCreateIssueVm?.(placement)))
-        throw noRunnerError(agent ?? "the agent", details);
-      throw new RunnerSetupRequired(need);
-    }
-    const accountCheck = untils.filter((until) => until > now()).sort((a, b) => a - b)[0];
-    const resetsAt = agent
-      ? (accountCheck ??
-        (await usageLimitReset(
-          agent,
-          (await store.run((q) => getWorkItemSteps(q, itemId)))?.sessionKey ?? null,
-        )))
-      : null;
-    const heldForSession =
-      (placement.previousRunnerId ?? placement.session?.runnerId) !== undefined &&
-      offered.length === 1 &&
-      offered[0] === (placement.previousRunnerId ?? placement.session?.runnerId);
-    const modelProbeRunners = rejected
-      .filter(({ code }) => code === "model_not_offered")
-      .map(({ runnerId }) => runnerId);
-    const modelWait = Boolean(busy.length === 0 && agent && model && modelProbeRunners.length);
-    if (
-      (resetsAt === null || heldForSession || busy.length > 0) &&
-      (busy.length > 0 ||
-        (offered.length === 0 && (await store.run((q) => anyActiveRunnerSteps(q)))))
-    )
-      throw new RunnerCapacityWait(
-        busyRunnersForWait,
-        resetsAt === null
-          ? heldForSession
-            ? SESSION_GRACE_MS
-            : undefined
-          : Math.min(heldForSession ? SESSION_GRACE_MS : Infinity, Math.max(0, resetsAt - now())),
-        placementReasons,
-        modelWait,
-        accountLimits(rejected),
-        agent && modelProbeRunners.length ? { agent, runnerIds: modelProbeRunners } : undefined,
-      );
-    const readyRunners = options.placement
-      ? async () => {
-          const runId = (await store.run((q) => getWorkItemSteps(q, itemId)))?.currentRunId;
-          const candidates = await options.placement!.candidates({
-            ...placement,
-            reserved: await unassigned(runId ?? undefined),
-          });
-          if (!runId || (await reserved(runId))) return [];
-          const pending = await unassigned(runId);
-          const ready: string[] = [];
-          for (const runner of candidates) {
-            const free = await store.run(function* (q) {
-              const held =
-                (yield* runnerSlotsHeldBetweenCommandsSteps(q, runner.id, now(), runId)) +
-                (yield* prioritySlotsReservedSteps(q, runner.id, itemId, now()));
-              return yield* runnerHasCapacitySteps(
-                q,
-                runner.id,
-                now(),
-                runId,
-                (pending.get(runner.id) ?? 0) + held,
-              );
-            });
-            if (free) ready.push(runner.id);
-          }
-          return ready;
-        }
-      : undefined;
-    if (agent && limit && limit.resumeAt > now())
-      throw new UsageLimitPause(
-        agent,
-        limit.resumeAt,
-        limit.resetsAt,
-        limit.runnerId,
-        readyRunners,
-      );
-    if (!agent || resetsAt === null)
-      throw new RunnerUnavailableError(
-        `No available runner can access this task's repository${agent ? ` with agent ${agent}` : ""} (${details.join("; ")})`,
-      );
-    throw new UsageLimitPause(
-      agent,
-      resetsAt + USAGE_LIMIT_RESUME_SLACK_MS,
-      resetsAt,
-      null,
-      readyRunners,
-      quotaOnlyRefusal(rejected.map(({ code }) => code)),
-    );
+  async function select(itemId: string, placement: WorkPlacement, limit?: UsageLimit) {
+    const heard = heardNothing();
+    const selected = await place(itemId, placement, heard);
+    if (selected) return { ...selected, offered: heard.offered };
+    return await refused(itemId, placement, heard, limit);
   }
   async function selectAfterHandover(
     itemId: string,
@@ -559,130 +319,14 @@ export function createRemoteAgentRunner(options: {
     recordPlacementRace(store, itemId, runnerId, error.message);
     return new RunnerCapacityWait([], undefined, [`${name}: ${error.message}`]);
   }
-  async function modelMissing(
-    itemId: string,
-    runnerId: string,
-    model: string,
-    placement: Parameters<RunnerPlacement["candidates"]>[0],
-  ) {
-    const name = await runnerName(runnerId);
-    journal(`item ${itemId} runner ${runnerId} no longer offers model ${model}; placing again`);
-    const rejected: PlacementRefusal[] = [];
-    const offered = options.placement
-      ? await options.placement.candidates({
-          ...placement,
-          onRejected: (refusal) => {
-            if (isInRunnerScope(refusal.eligibilityReason)) rejected.push(refusal);
-          },
-        })
-      : [];
-    const alternatives = offered.length ? null : missingModelOptions(rejected);
-    const agent = placement.profile?.agent;
-    if (agent && placement.profile?.model && alternatives)
-      return new RunnerModelUnavailable(
-        placement.role,
-        agent,
-        placement.profile.model,
-        alternatives,
-        [`${name}: ${agent} doesn't offer ${model}`],
-      );
-    return modelMissWait(
-      rejected,
-      offered.map((runner) => runner.id),
-      `${name}: the agent no longer offers ${model}`,
-    );
-  }
-  /* Why: Work whose payer changed starts again on accounts that nobody checked for it, so it waits for those like new work does. */
-  async function payerNeed(
-    itemId: string,
-    need: RunnerSetupNeed | null,
-  ): Promise<AgentSignInNeed | null> {
-    if (need?.reason !== "no-agent-account" && need?.reason !== "sign-in-expired") return null;
-    const workspacePays = need.reason === "no-agent-account" ? need.workspace : need.workspaceKey;
-    return workspacePays || (await store.run((q) => ranTurnOnSteps(q, itemId, "workspace")))
-      ? need
-      : null;
-  }
-  /* Why: Only a person can end this wait, so it spends no recovery and rules out no VM. Closeout and the merge queue keep their state, so there it is a runner wait instead of a hold. */
-  async function signInWait(
-    itemId: string,
-    { agent, provider }: AgentUse,
-    role: WorkPlacement["role"],
-  ): Promise<Error> {
-    const use = { agent, ...(provider ? { provider } : {}) };
-    return store.transaction(function* (q) {
-      yield* followWorkspacePayerSteps(q, itemId, now());
-      const name = provider ? providerLabel(q, provider) : agentLabel(q, agent);
-      const workspaceId = (yield* itemOwnerScopeRowSteps(q, itemId))?.workspaceId ?? "";
-      const workspacePays = (yield* workPayerSteps(q, workspaceId, itemId)) === "workspace";
-      const found = yield* itemSignInNeedSteps(q, itemId, use);
-      const need: AgentSignInNeed | null =
-        found?.reason === "no-agent-account" && role === "reviewer"
-          ? { ...found, forReviews: true }
-          : (found ??
-            (workspacePays
-              ? { reason: "sign-in-expired", ...use, key: true, workspaceKey: true }
-              : null));
-      const wait = (line: string, signIn?: AgentSignInNeed) =>
-        new RunnerCapacityWait([], undefined, [line], false, [], undefined, true, signIn);
-      // Why: The member is signed in already, so the work only has to be placed again.
-      if (!need) return wait(`${name}: now on the requester's own account`);
-      const state = (yield* getWorkItemSteps(q, itemId))?.state;
-      if (state !== "verifying" && state !== "merge_queue") return new RunnerSetupRequired(need);
-      return workspacePays
-        ? wait(workspaceKeyWaitLine(name))
-        : wait(`${name}: waiting for the requester's sign-in`, need);
-    });
-  }
-  function startedWork(itemId: string) {
-    return store.run((q) => itemStartedRunnerWorkSteps(q, itemId));
-  }
-  function unassigned(excludeRunId = "") {
-    return store.run((q) => unassignedSteps(q, excludeRunId));
-  }
-  function unassignedSteps(q: Q, excludeRunId = "") {
-    return unassignedRunnerReservationsSteps(q, now(), null, excludeRunId);
-  }
-  async function place(
-    itemId: string,
-    placement: WorkPlacement,
-    rejected: PlacementRefusal[],
-    offered: string[] = [],
-    untils: number[] = [],
-  ) {
+  async function place(itemId: string, placement: WorkPlacement, heard: HeardRunners) {
     const item = await store.run((q) => getWorkItemSteps(q, itemId));
-    if (!item?.currentRunId) throw new Error("Remote task has no current run");
-    let candidates: readonly { id: string; workspaceId: string; account?: PlacementAccount }[] =
-      options.placement
-        ? await options.placement.candidates({
-            ...placement,
-            reserved: await unassigned(item.currentRunId),
-            onRejected: (refusal) => {
-              if (!isInRunnerScope(refusal.eligibilityReason)) return;
-              rejected.push(refusal);
-              if (refusal.until !== undefined) untils.push(refusal.until);
-            },
-          })
-        : await store.run((q) => onlineMemberRunnersSteps(q, now() - 60_000));
-    if (!options.placement) {
-      const { priority, waiting } = await store.run(function* (q) {
-        return yield* sessionPreferenceSteps(
-          q,
-          store,
-          { ...placement, reserved: yield* unassignedSteps(q, item.currentRunId!) },
-          candidates,
-          now(),
-          item.currentRunId!,
-        );
-      });
-      candidates = [...candidates].sort((a, b) => priority(a.id) - priority(b.id));
-      if (waiting) candidates = candidates.slice(0, 1);
-    }
-    placement.signal?.throwIfAborted();
-    offered.push(...new Set(candidates.map((runner) => runner.id)));
+    const runId = item?.currentRunId;
+    if (!runId) throw new Error("Remote task has no current run");
+    const candidates = await offered(runId, placement, heard);
     for (const runner of candidates) {
       const refuse = (refusal: Omit<PlacementRefusal, "runnerId">) =>
-        rejected.push({ runnerId: runner.id, ...refusal });
+        heard.rejected.push({ runnerId: runner.id, ...refusal });
       if (runner.id === placement.handedOverFrom) {
         refuse({ code: "other", detail: "handed the session over" });
         continue;
@@ -695,25 +339,11 @@ export function createRemoteAgentRunner(options: {
         refuse({ code: "other", detail: EXCLUDED_AFTER_FAILURE });
         continue;
       }
-      if (await reserved(item.currentRunId)) {
+      if (await reserved(runId)) {
         refuse(ALREADY_PLACING);
         continue;
       }
-      function* full(q: Q): Steps<Omit<PlacementRefusal, "runnerId"> | null> {
-        const runId = item!.currentRunId!;
-        const { capacity, occupied } = yield* runnerOccupancySteps(q, runner.id, now(), runId);
-        const pending = (yield* unassignedSteps(q, runId)).get(runner.id) ?? 0;
-        const between = yield* runnerSlotsHeldBetweenCommandsSteps(q, runner.id, now(), runId);
-        const holders = yield* runnerSlotsHeldBetweenCommandsSteps(q, runner.id, now());
-        const reservedSlots = yield* prioritySlotsReservedSteps(q, runner.id, itemId, now());
-        const holdsOwnSlot = holders > between && occupied + pending < capacity;
-        return holdsOwnSlot || occupied + pending + between + reservedSlots < capacity
-          ? null
-          : {
-              code: "no_free_capacity",
-              detail: `${RUNNER_FULL} (work ${occupied}, unassigned ${pending}, between commands ${between}, reserved ${reservedSlots} of ${capacity})`,
-            };
-      }
+      const full = (q: Q) => fullSteps(q, itemId, runId, runner.id);
       const filled = await store.run(full);
       if (filled) {
         refuse(filled);
@@ -727,7 +357,7 @@ export function createRemoteAgentRunner(options: {
           if (
             !(yield* q.transaction((inner) =>
               reserveRunnerSlotSteps(inner, {
-                runId: item.currentRunId!,
+                runId,
                 runnerId: runner.id,
                 instanceId,
                 now: now(),
@@ -735,7 +365,7 @@ export function createRemoteAgentRunner(options: {
             ))
           )
             return ALREADY_PLACING;
-          yield* work.scopeSteps(q, item.currentRunId!, runner.workspaceId, true);
+          yield* work.scopeSteps(q, runId, runner.workspaceId, true);
           yield* releasePrioritySlotSteps(q, itemId);
           yield* clearCiWaitSteps(q, itemId, mono(), now());
           return null;
@@ -744,7 +374,7 @@ export function createRemoteAgentRunner(options: {
           refuse(taken);
           continue;
         }
-        return { ...runner, runId: item.currentRunId };
+        return { ...runner, runId };
       } catch (error) {
         journalCaught(error, "runner-backend.place.scope", itemId);
         refuse({
@@ -759,25 +389,19 @@ export function createRemoteAgentRunner(options: {
    * prompt, which names the heads it covers: it attaches only to the same command, and cancels
    * other open work no attempt here is reading so it can be placed again.
    */
-  async function attachedWork(
-    itemId: string,
-    type: WorkCommand["type"],
-    closeoutPrompt?: string,
-    readPrompt?: string,
-  ) {
+  async function attachedWork(itemId: string, closeoutPrompt?: string, readPrompt?: string) {
     const runId = (await store.run((q) => getWorkItemSteps(q, itemId)))?.currentRunId;
     if (!runId) return undefined;
     const row = await store.run((q) => attachableRunnerWorkCommandSteps(q, runId, now()));
     if (!row) return undefined;
-    const command = RunnerCommandSchema.parse(savedRunnerCommand(row.envelope)) as WorkCommand;
+    const command = RunnerCommandSchema.parse(savedRunnerCommand(row.envelope));
+    if (command.type !== "run") return undefined;
     const sameCloseout =
       command.prompt === closeoutPrompt ||
-      (command.type === "run" &&
-        command.githubRead === true &&
+      (command.githubRead === true &&
         readPrompt !== undefined &&
         command.prompt === `${closeoutPrompt}\n\n${readPrompt}`);
-    const stale = closeoutPrompt !== undefined && (command.type !== type || !sameCloseout);
-    if (!stale && command.type !== type) return undefined;
+    const stale = closeoutPrompt !== undefined && !sameCloseout;
     const acquired = await store.transaction(function* (q) {
       const issuedAt = now();
       if (
@@ -834,7 +458,6 @@ export function createRemoteAgentRunner(options: {
   return {
     store,
     cancelItem,
-    runInProgress: (runId: string) => readers.has(runId),
     forItem(itemId: string, onDispatch?: (q: Q, runId: string, runnerName: string) => Steps<void>) {
       const startPhase = (input: RunAgentOptions, runId: string) =>
         itemPhaseOperation(store, {
@@ -858,8 +481,9 @@ export function createRemoteAgentRunner(options: {
         input.signal?.throwIfAborted();
         if (!input.profile) throw new Error("Remote agent profile is required");
         const runId = (await store.run((q) => getWorkItemSteps(q, itemId)))?.currentRunId;
-        const closeoutWork =
-          turnNeeds(input).workspace === "read-only" || input.checkpoint === false;
+        if (!input.prepareOnly && (turnNeeds(input).workspace === "read-only" || input.readOnly))
+          throw new Error("A read-only turn is an execution of its own.");
+        const closeoutWork = input.checkpoint === false;
         const sessionMoveRunId =
           !closeoutWork &&
           !input.prepareOnly &&
@@ -889,20 +513,6 @@ export function createRemoteAgentRunner(options: {
             await git(["--git-dir", mirror, "rev-parse", "--verify", `${ref}^{commit}`])
           ).trim();
         };
-        if (!input.prepareOnly && input.readOnly && turnNeeds(input).workspace === "branch")
-          throw new Error("Read-only remote work requires the reviewer role");
-        if (
-          input.reviewCommand &&
-          (input.prepareOnly || turnNeeds(input).workspace === "branch" || !input.readOnly)
-        )
-          throw new Error("A review command runs only as read-only reviewer work");
-        if (
-          input.reviewCommand &&
-          (!input.profile?.model || agentFacts(store, input.profile.agent)?.review !== "command")
-        )
-          throw new Error(
-            "A review command needs a reviewer with a model and a review command of its own",
-          );
         const suppliedInputs = snapshotAgentInputs(input.worktreePath, input.inputFiles);
         const profile = input.profile
           ? { ...input.profile, model: input.profile.model ?? null }
@@ -955,7 +565,6 @@ export function createRemoteAgentRunner(options: {
           ? undefined
           : await attachedWork(
               itemId,
-              turnNeeds(input).workspace === "read-only" ? "review" : "run",
               closeoutWork ? input.prompt : undefined,
               input.githubRead?.prompt,
             );
@@ -1509,14 +1118,12 @@ export function createRemoteAgentRunner(options: {
               /* Invariant: A runner's saved WIP comes first; then the head it gives must be on
                * GitHub.
                */
-              let restoreCheckpoint =
-                turnNeeds(input).workspace === "branch" && input.networkGit
-                  ? await importCheckpoint(input.networkGit)
-                  : undefined;
-              const lostNote =
-                turnNeeds(input).workspace === "branch" && input.networkGit
-                  ? await remoteStart(scoped, input.networkGit)
-                  : undefined;
+              let restoreCheckpoint = input.networkGit
+                ? await importCheckpoint(input.networkGit)
+                : undefined;
+              const lostNote = input.networkGit
+                ? await remoteStart(scoped, input.networkGit)
+                : undefined;
               if (scoped.item.branchName) {
                 const candidate = {
                   itemId,
@@ -1528,25 +1135,17 @@ export function createRemoteAgentRunner(options: {
               }
               phase("start_commit");
 
-              const temporarySession =
-                continuesSession &&
-                profile &&
-                agentFacts(store, profile.agent)?.turnDatabase === true &&
-                (await store.run((q) => isIssueVmTargetSteps(q, selected.id)));
-              let restorePlan: SessionRestorePlan | undefined =
-                profile &&
-                continuesSession &&
-                previousRunnerId &&
-                (temporarySession || previousRunnerId !== selected.id)
+              const goingOn =
+                profile && continuesSession
                   ? await store.run((q) =>
-                      planSessionRestoreSteps(q, {
-                        runId: selected.runId,
-                        agent: profile.agent,
-                        targetRunnerId: selected.id,
-                        ...(selected.account ? { targetAccount: selected.account } : {}),
+                      sessionOnRunnerSteps(q, {
+                        ...{ itemId, runId: selected.runId, agent: profile.agent },
+                        ...{ runner: selected, previousRunnerId, excluded },
                       }),
                     )
                   : undefined;
+              const temporarySession = goingOn?.replacedEachTurn === true;
+              let restorePlan = goingOn?.restore;
               const mirror = itemCandidate(scoped.repository).mirror;
               const head = await candidateHead(scoped.repository);
               const github = storedCandidates ? storedCandidates(scoped.repository) : undefined;
@@ -1566,7 +1165,7 @@ export function createRemoteAgentRunner(options: {
               if (restorePlan?.eligible && head && !(await descends(restorePlan.commitSha, head)))
                 restorePlan = { eligible: false, failure: "no_snapshot" };
               const baseSha = head;
-              if (!scoped.item.checkpoint && turnNeeds(input).workspace === "branch")
+              if (!scoped.item.checkpoint)
                 await owned((q) =>
                   saveCheckpointSteps(q, itemId, { phase: "running", baseSha, wipCommit: baseSha }),
                 );
@@ -1659,26 +1258,12 @@ export function createRemoteAgentRunner(options: {
                 }
               }
               // Why: A runner command does not carry the caller's session, so a resume replays.
-              const localSessionId =
-                !temporarySession &&
-                profile &&
-                !excluded.includes(selected.id) &&
-                (!previousRunnerId || previousRunnerId === selected.id) &&
-                continuesSession
-                  ? await earlierSession(
-                      store,
-                      itemId,
-                      selected.id,
-                      profile.agent,
-                      selected.account?.bindingId,
-                    )
-                  : undefined;
+              const localSessionId = goingOn?.here;
               const resumeSessionId =
                 localSessionId ??
                 (restorePlan?.eligible ? restorePlan.restoreSession.sessionId : undefined);
               const commandId = Bun.randomUUIDv7();
-              const wantsHostRead =
-                turnNeeds(input).tools && input.readOnly !== true && input.githubRead !== undefined;
+              const wantsHostRead = turnNeeds(input).tools && input.githubRead !== undefined;
               // Why: A local folder has nothing on the code host that the agent could read.
               const githubRead =
                 wantsHostRead &&
@@ -1865,15 +1450,7 @@ export function createRemoteAgentRunner(options: {
                 promptContext,
                 ...(runtimes ? { runtimes } : {}),
                 ...(input.languages ? { languages: input.languages } : {}),
-                type:
-                  turnNeeds(input).workspace === "read-only"
-                    ? ("review" as const)
-                    : ("run" as const),
-                ...(turnNeeds(input).workspace === "read-only" && input.reviewCommand
-                  ? {
-                      reviewCommand: reviewContext(input.reviewCommand),
-                    }
-                  : {}),
+                type: "run" as const,
                 ...(secrets ? { secrets } : {}),
                 ...(promptInputs.skillsInputId === undefined
                   ? {}
@@ -1892,8 +1469,7 @@ export function createRemoteAgentRunner(options: {
                   checkoutExclusions,
                   ...(mainSha ? { mainSha } : {}),
                 },
-                ...(turnNeeds(input).workspace === "branch" &&
-                (input.checkpoint === false || !turnNeeds(input).checkpoint)
+                ...(input.checkpoint === false || !turnNeeds(input).checkpoint
                   ? { checkpoint: false as const }
                   : {}),
                 ...(turnNeeds(input).tools && input.fromCi?.length
@@ -1908,9 +1484,7 @@ export function createRemoteAgentRunner(options: {
                 ...(turnNeeds(input).tools && input.closeoutStopLimits
                   ? { closeoutStopLimits: input.closeoutStopLimits }
                   : {}),
-                ...(turnNeeds(input).tools &&
-                !input.readOnly &&
-                input.closeoutCheckResults === "notify"
+                ...(turnNeeds(input).tools && input.closeoutCheckResults === "notify"
                   ? { closeoutCheckResults: "notify" as const }
                   : {}),
                 ...(turnNeeds(input).tools && input.closeoutFocus
@@ -1949,25 +1523,18 @@ export function createRemoteAgentRunner(options: {
                     }
                   : {}),
                 ...(githubRead ? { githubRead: true as const } : {}),
-                ...(turnNeeds(input).tools && input.ciRerun && input.readOnly !== true
-                  ? { ciRerun: true as const }
-                  : {}),
-                ...(turnNeeds(input).tools && input.remember && input.readOnly !== true
-                  ? { remember: true as const }
-                  : {}),
-                ...(turnNeeds(input).tools && input.recall && input.readOnly !== true
-                  ? { recall: true as const }
-                  : {}),
-                ...((turnNeeds(input).tools || input.role === "reviewer") &&
-                input.hostTools?.definitions.length
+                ...(turnNeeds(input).tools && input.ciRerun ? { ciRerun: true as const } : {}),
+                ...(turnNeeds(input).tools && input.remember ? { remember: true as const } : {}),
+                ...(turnNeeds(input).tools && input.recall ? { recall: true as const } : {}),
+                ...(turnNeeds(input).tools && input.hostTools?.definitions.length
                   ? {
                       tools: [...input.hostTools.definitions] as HostToolDefinitions,
                     }
                   : {}),
-                ...(turnNeeds(input).tools && input.addRepositories && input.readOnly !== true
+                ...(turnNeeds(input).tools && input.addRepositories
                   ? { addRepositories: true }
                   : {}),
-                ...(turnNeeds(input).tools && input.askTeam && input.readOnly !== true
+                ...(turnNeeds(input).tools && input.askTeam
                   ? { questionEndsTurn: true as const }
                   : {}),
                 ...(resumeSessionId ? { resumeSessionId } : {}),
@@ -2002,7 +1569,7 @@ export function createRemoteAgentRunner(options: {
                   yield* work.assignSteps(
                     q,
                     assigned,
-                    turnNeeds(input).workspace === "branch",
+                    true,
                     function* (tx) {
                       if (options.placement)
                         yield* options.placement.startedSteps(tx, {
@@ -2019,7 +1586,7 @@ export function createRemoteAgentRunner(options: {
                     },
                     deadline,
                   );
-                  if (onDispatch && turnNeeds(input).workspace === "branch")
+                  if (onDispatch)
                     yield* onDispatch(
                       q,
                       selected.runId,
@@ -2031,7 +1598,7 @@ export function createRemoteAgentRunner(options: {
                   throw await placementRace(itemId, selected.id, error);
                 if (error instanceof RunnerTeardownPending)
                   throw new RunnerCapacityWait(error.runnerIds);
-                if (error instanceof ZodError) throw commandRejected(assigned.type, error);
+                if (error instanceof ZodError) throw commandRejected("run", error);
                 throw error;
               }
               command = assigned;
@@ -2057,16 +1624,6 @@ export function createRemoteAgentRunner(options: {
                       agent: profile.agent,
                     }
                   : undefined;
-              const noticeFrom =
-                previousRunnerId ??
-                (turnNeeds(input).workspace === "read-only" &&
-                preferRunnerId &&
-                preferRunnerId !== selected.id &&
-                !(await store.run((q) =>
-                  runnerOnlineSteps(q, preferRunnerId, now() - RUNNER_ONLINE_MS),
-                ))
-                  ? preferRunnerId
-                  : undefined);
               if (restoreNotice) {
                 if (restorePlan && !restorePlan.eligible) {
                   journal(
@@ -2082,10 +1639,10 @@ export function createRemoteAgentRunner(options: {
                     }),
                   });
                 }
-              } else if (noticeFrom && noticeFrom !== selected.id)
+              } else if (previousRunnerId && previousRunnerId !== selected.id)
                 await emit({
                   type: "progress",
-                  text: `Starting a new session on ${where}; ${await runnerName(noticeFrom)} is unavailable.\n`,
+                  text: `Starting a new session on ${where}; ${await runnerName(previousRunnerId)} is unavailable.\n`,
                 });
               else if (resumes && freshSession && preferRunnerId && profile?.provider)
                 await emit({
@@ -2109,8 +1666,7 @@ export function createRemoteAgentRunner(options: {
                         ? `Starting a new session on ${where}; this runner version can't resume the earlier session.\n`
                         : `Starting a new session on ${where}; ${await runnerName(session.runnerId)} is ${sessionBusy ? "busy" : "unavailable"}.\n`,
                 });
-              else if (turnNeeds(input).workspace === "branch")
-                await emit({ type: "progress", text: `Starting on ${where}.\n` });
+              else await emit({ type: "progress", text: `Starting on ${where}.\n` });
               const modelNote = profile && !resumeSessionId && providerModelNote(store, profile);
               if (modelNote) await emit({ type: "progress", text: `${modelNote}\n` });
               return {
@@ -2164,19 +1720,17 @@ export function createRemoteAgentRunner(options: {
             journal(
               `item ${itemId} run ${assigned.runId} generation ${assigned.generation} lost on runner ${selected.id}: ${how}`,
             );
-            if (assigned.type === "run") {
-              const refunded = await refundLostTurnAsync(
-                ownedStore,
-                itemId,
-                mono(),
-                now(),
-                now() - savedAt,
+            const refunded = await refundLostTurnAsync(
+              ownedStore,
+              itemId,
+              mono(),
+              now(),
+              now() - savedAt,
+            );
+            if (refunded > 0)
+              journal(
+                `item ${itemId} does not count the ${Math.round(refunded / 60_000)} minutes run ${assigned.runId} spent after its last checkpoint`,
               );
-              if (refunded > 0)
-                journal(
-                  `item ${itemId} does not count the ${Math.round(refunded / 60_000)} minutes run ${assigned.runId} spent after its last checkpoint`,
-                );
-            }
             if (!toldLost.has(itemId)) {
               toldLost.add(itemId);
               await emit({ type: "progress", text: `${thought}\n` });
@@ -2318,12 +1872,7 @@ export function createRemoteAgentRunner(options: {
               results.read(assigned.runId, assigned.generation, assigned.id),
             );
             if (read === FENCED) continue;
-            complete =
-              read &&
-              read.failureReason !== "preparation_failed" &&
-              turnNeeds(input).workspace === "read-only"
-                ? withSignedOutAuth(read)
-                : read;
+            complete = read;
             if (complete && !disposition)
               disposition = await owned(function* (q) {
                 return (
@@ -2346,26 +1895,6 @@ export function createRemoteAgentRunner(options: {
                 placementRequest,
               );
             }
-            if (
-              complete &&
-              !complete.cancelled &&
-              disposition?.workspaceKeyFailed &&
-              turnNeeds(input).workspace === "read-only"
-            )
-              throw await keyWait();
-            if (complete && disposition?.retryable && turnNeeds(input).workspace === "read-only")
-              throw new RetryableRunnerError(
-                selected.id,
-                disposition.usageLimit
-                  ? "The reviewer agent reached its usage limit."
-                  : "The reviewer runner requires a fresh eligible agent.",
-                transcript,
-                publishedEffects,
-                disposition.usageLimit,
-                false,
-                false,
-                failedBinding(selected.account, complete),
-              );
             const pendingEvents = await unlessFenced(() =>
               results.events(assigned.runId, assigned.generation, cursor),
             );
@@ -2386,10 +1915,7 @@ export function createRemoteAgentRunner(options: {
                       sessionId: assigned.id,
                       update: {
                         ...event.update,
-                        sessionUpdate:
-                          turnNeeds(input).workspace === "read-only"
-                            ? "agent_thought_chunk"
-                            : "agent_message_chunk",
+                        sessionUpdate: "agent_message_chunk",
                       },
                     },
                     origin,
@@ -2444,7 +1970,7 @@ export function createRemoteAgentRunner(options: {
                 await endAgentWait(ownedStore, waitRun, mono(), now(), event.waitedMs);
               if (event.type === "checkpoint" && event.sha && event.dropped === undefined)
                 savedAt = now();
-              if (event.type === "checkpoint" && assigned.type === "run")
+              if (event.type === "checkpoint")
                 await recordRunnerCheckpoint(ownedStore, {
                   itemId,
                   runId: assigned.runId,
@@ -2503,7 +2029,6 @@ export function createRemoteAgentRunner(options: {
                 event.type === "preview" &&
                 event.state === "ready" &&
                 event.url &&
-                assigned.type === "run" &&
                 assigned.livePreview
               ) {
                 const text = "Live preview: " + event.url;
@@ -2893,7 +2418,7 @@ export function createRemoteAgentRunner(options: {
                   return {
                     waits: false,
                     hangs:
-                      preparingSince === null && !unconfirmed && assigned.type === "run"
+                      preparingSince === null && !unconfirmed
                         ? yield* recordRunHangSteps(q, assigned.runId, selected.id, at)
                         : null,
                     recovered:
@@ -2972,7 +2497,7 @@ export function createRemoteAgentRunner(options: {
           }
           if (!complete) {
             timedOut = true;
-            if (assigned.type === "run" && assigned.checkpoint !== false)
+            if (assigned.checkpoint !== false)
               throw new RunnerTurnTimedOut(selected.id, transcript, publishedEffects);
             throw new RemoteRunTimedOut();
           }
@@ -3008,12 +2533,11 @@ export function createRemoteAgentRunner(options: {
             }
           }
           await check();
-          const unpublished =
-            assigned.type === "run" && !complete.candidateSha
-              ? await store.run((q) =>
-                  unpublishedCandidateSteps(q, assigned.runId, assigned.generation),
-                )
-              : null;
+          const unpublished = !complete.candidateSha
+            ? await store.run((q) =>
+                unpublishedCandidateSteps(q, assigned.runId, assigned.generation),
+              )
+            : null;
           if (unpublished && input.askTeam) {
             const branch = await store.run(function* (q) {
               return (yield* getWorkItemSteps(q, itemId))?.branchName ?? "the branch";
@@ -3054,17 +2578,7 @@ export function createRemoteAgentRunner(options: {
               false,
               failedBinding(selected.account, complete),
             );
-          if (complete.reviewText)
-            await emit({
-              type: "session_update",
-              sessionId: complete.sessionId ?? assigned.id,
-              update: {
-                sessionUpdate: "agent_message_chunk",
-                content: { type: "text", text: complete.reviewText },
-              },
-            });
           if (
-            assigned.type === "run" &&
             complete.stopReason === "end_turn" &&
             !complete.cancelled &&
             !complete.timedOut &&
@@ -3075,7 +2589,7 @@ export function createRemoteAgentRunner(options: {
           )
             throw new Error("Remote implementation has no candidate commit");
           if (complete.candidateSha) {
-            if (assigned.type !== "run" || !input.networkGit)
+            if (!input.networkGit)
               throw new Error("Runner candidate requires an authorized implementation import.");
             if (storedCandidates) {
               const head = await candidateHead(scoped.repository);
@@ -3168,11 +2682,7 @@ export function createRemoteAgentRunner(options: {
             command = undefined;
             throw new RunnerWorkFencedError("The runner worker stalled after the agent exited.");
           }
-          if (
-            complete.handedOver &&
-            assigned.type === "run" &&
-            !(asked && (await waitsOnQuestion(store, selected.runId)))
-          ) {
+          if (complete.handedOver && !(asked && (await waitsOnQuestion(store, selected.runId)))) {
             await work.finish(assigned.runId, assigned.generation, ownedStore);
             command = undefined;
             move.from = selected.id;
@@ -3213,7 +2723,6 @@ export function createRemoteAgentRunner(options: {
               (await store.run((q) => getWorkItemSteps(q, itemId)))?.checkpoint?.wipCommit ===
                 stopCheckpoint.sha);
           if (
-            assigned.type === "run" &&
             complete.interrupted &&
             interruptionSaved &&
             complete.stopReason === "cancelled" &&
@@ -3246,7 +2755,6 @@ export function createRemoteAgentRunner(options: {
            */
           const delivered = (await store.run((q) => getWorkItemSteps(q, itemId)))?.checkpoint;
           if (
-            assigned.type === "run" &&
             delivered?.lostCommits &&
             assigned.prompt?.includes(delivered.lostCommits) &&
             complete.stopReason === "end_turn" &&
@@ -3323,7 +2831,7 @@ export function createRemoteAgentRunner(options: {
                 command !== undefined &&
                 (closeoutWork
                   ? state === "verifying"
-                  : command.type === "run" && command.checkpoint !== false && state === "running"));
+                  : command.checkpoint !== false && state === "running"));
             if (!detached)
               await phaseStep(async () => {
                 await restoring.end();
@@ -3462,7 +2970,7 @@ export {
   type GitHubCommits,
 } from "./start-commit";
 
-export { createCheckPlacement, publishCheckedCommit, stageCheckSecrets } from "./checks";
+export { createCheckPlacement, publishCheckedCommit, stageCheckSecrets, stageTurn } from "./checks";
 export { remoteCommandsGoneSteps } from "./released";
 
 const HANDOVER_FAILURE_STEP = {
@@ -3482,8 +2990,6 @@ function journalStaleQuestion(error: StaleQuestionOwner, runId: string) {
 function waitsOnQuestion(store: Db, runId: string): Promise<boolean> {
   return store.run((q) => runWaitsOnQuestionSteps(q, runId));
 }
-
-export { UsageLimitPause } from "./failover";
 
 async function hiddenCheckpoint(
   mirror: string,
@@ -3532,20 +3038,6 @@ async function hiddenCheckpoint(
   }
 }
 
-const TOOL_ANSWER_SERIALIZED_LIMIT = 65_000;
-
-function toolAnswerText(text: string): string {
-  let bytes = 0;
-  let serialized = 0;
-  let end = 0;
-  for (const character of text) {
-    bytes += Buffer.byteLength(character);
-    serialized += JSON.stringify(character).length - 2;
-    if (bytes > HOST_TOOL_LIMITS.answerBytes || serialized > TOOL_ANSWER_SERIALIZED_LIMIT) break;
-    end += character.length;
-  }
-  return end === text.length ? text : text.slice(0, end);
-}
 export { publishBundleHandler, type PublishReceipt } from "./publish-bundle";
 
 function routeFields(

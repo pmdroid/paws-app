@@ -10,6 +10,7 @@ import {
   setIssueVmRunnerSteps,
   latestItemIssueVmSteps,
   beginImplementRun,
+  dropWorkResultsSteps,
   OutboxDispatcher,
   getRun,
   enqueueJob,
@@ -64,15 +65,12 @@ export const RUNNER_ORCHESTRATION_SCENARIOS = [
   "cancelled",
   "runner-wait",
   "runner-replacement",
-  "reassigned",
-  "stale",
   "merge",
   "unavailable",
   "crashed-implementation",
   "crashed-review",
   "start-lease",
   "resume-lease",
-  "reverify-lease",
   "rebase",
   "rebase-failing",
   "rebase-unreachable",
@@ -144,9 +142,6 @@ async function createRunnerRepository(root: string) {
   return { source, origin, git };
 }
 
-/* Why: The first Closeout ends its job while its checks run, and goes on in a run of its own. */
-const FIRST_CLOSEOUT = 1;
-
 export async function probeRunnerOrchestration(
   root: string,
   observe: (name: string, passed: boolean, value: unknown) => void,
@@ -168,7 +163,9 @@ export async function probeRunnerOrchestration(
     const replaceVm = scenario === "runner-replacement";
     const runnerWait = scenario === "runner-wait" || replaceVm;
     const clock =
-      leaseScenario || mergeDependencyYield || runnerWait ? new FakeClock(Date.now()) : systemClock;
+      leaseScenario || mergeDependencyYield || runnerWait || scenario === "error"
+        ? new FakeClock(Date.now())
+        : systemClock;
     const jobs = new JobLoop(db, clock, leaseScenario ? { leaseMs: 300 } : {});
     const outbox = new OutboxDispatcher(db, systemClock);
     const calls: {
@@ -188,7 +185,7 @@ export async function probeRunnerOrchestration(
     let originalRunId = "";
     let originalProfile: unknown = null;
     const storedProfile = (runId: string) => db.run((q) => getRunProfileSteps(q, runId));
-    let reviewRunId = "";
+    let reviewedRunId = "";
     let replacementRunId = "";
     let reclaimedJobId = 0;
     let replacementTick: Promise<unknown> | undefined;
@@ -405,7 +402,6 @@ export async function probeRunnerOrchestration(
         question: question.body,
       });
     }
-    let changed = false;
     let laterDispatches = 0;
     let pull = { title: "", body: "", head: "", base: "main" };
     const tipOf = (branch: string) =>
@@ -533,7 +529,8 @@ export async function probeRunnerOrchestration(
               if (reverifying) laterDispatches++;
               const item = (await getWorkItem(db, itemId))!;
               const checks = checksOf(options) !== undefined;
-              if (!checks) assert.equal((await getRun(db, item.currentRunId!))?.status, "active");
+              if (!checks && !reviewing)
+                assert.equal((await getRun(db, item.currentRunId!))?.status, "active");
               assert.notEqual(options.closeoutChecks, "policy");
               assert.notEqual(options.closeoutChecks, "rulecheck");
               calls.push({
@@ -664,39 +661,12 @@ export async function probeRunnerOrchestration(
               }
               if (reverifying && reviewing) {
                 assert.equal(item.state, "verifying");
-                assert.notEqual(item.currentRunId, originalRunId);
-                assert.equal((await getRun(db, item.currentRunId!))?.kind, "recheck");
-                reviewRunId = item.currentRunId!;
+                reviewedRunId = item.currentRunId!;
                 if (implementationCount === 2)
-                  assert.deepEqual(await storedProfile(reviewRunId), originalProfile);
-                if (scenario === "reverify-lease") await reclaim(options.signal);
+                  assert.deepEqual(await storedProfile(reviewedRunId), originalProfile);
                 if (scenario === "error")
                   throw new Error("fixture remote verification unavailable");
-                if (!changed) {
-                  changed = true;
-                  if (scenario === "cancelled") await applyWorkItemEvent(db, item.id, "cancel");
-                  if (scenario === "reassigned") {
-                    const replacement = await insertRun(db, {
-                      itemId: item.id,
-                      kind: "review",
-                      status: "active",
-                      now: clock.now(),
-                    });
-                    await setCurrentRun(db, item.id, replacement.id);
-                  }
-                  if (scenario === "stale") {
-                    const snapshot = (await storedProfile(reviewRunId)) as {
-                      candidate: { model: string };
-                    };
-                    snapshot.candidate.model = "unexpected-candidate";
-                    await seed(db, (q) =>
-                      q.orm
-                        .update(q.t.runProfile)
-                        .set({ snapshot })
-                        .where(eq(q.t.runProfile.runId, reviewRunId)),
-                    );
-                  }
-                }
+                if (scenario === "cancelled") await applyWorkItemEvent(db, item.id, "cancel");
               }
               writeFileSync(
                 script,
@@ -853,7 +823,7 @@ export async function probeRunnerOrchestration(
           q.orm
             .update(q.t.runnerWork)
             .set({ endedAt: clock.now(), teardownConfirmedAt: clock.now() })
-            .where(isNull(q.t.runnerWork.endedAt)),
+            .where(isNull(q.t.runnerWork.teardownConfirmedAt)),
         );
       if (!initialLease && (await listWorkItems(db))[0]?.state === "queued") {
         await orchestrator.reconcileExecution();
@@ -1005,6 +975,15 @@ export async function probeRunnerOrchestration(
           recursive: true,
           force: true,
         });
+        await db.transaction((q) =>
+          dropWorkResultsSteps(
+            q,
+            item.id,
+            `review:${item.id}:`,
+            "The fixture asks again",
+            clock.now(),
+          ),
+        );
         reverifying = true;
         const accepted = item.checkpoint?.wipCommit;
         let movedMain = "";
@@ -1026,6 +1005,13 @@ export async function probeRunnerOrchestration(
               now: clock.now(),
             });
         assert.equal((await tickWithRestartsPg(jobs, orchestrator, db))?.id, reverifyId);
+        /* Why: A review that failed is asked again a little later. */
+        if (scenario === "error")
+          for (let tries = 0; tries < 3; tries++) {
+            assert(clock instanceof FakeClock);
+            clock.advance(40_000);
+            await jobs.tick();
+          }
         if (rebase) {
           assert.equal((await getWorkItem(db, item.id))?.state, "verifying");
           assert.equal(
@@ -1053,7 +1039,7 @@ export async function probeRunnerOrchestration(
           if (scenario === "rebase-unreachable" || scenario === "rebase-empty-report") {
             assert.equal(verified.state, "awaiting_input");
             assert.equal(reverifyChecks.length, 1);
-            assert.equal(reviewRunId, "");
+            assert.equal(reviewedRunId, "");
             assert(question);
             assert(question.body.includes("The Closeout checks could not run on the runner"));
             assert(
@@ -1078,7 +1064,7 @@ export async function probeRunnerOrchestration(
             await git(["-C", source, "merge-base", "--is-ancestor", movedMain, rebased]);
             assert.equal(reverifyChecks.length, 1);
             assert.equal(reverifyChecks.at(-1)!.mainSha, movedMain);
-            assert.notEqual(reviewRunId, "");
+            assert.notEqual(reviewedRunId, "");
             if (scenario === "rebase-failing") {
               const fixes = calls.filter(
                 (call) =>
@@ -1097,7 +1083,7 @@ export async function probeRunnerOrchestration(
           });
         } else if (scenario === "merge") {
           assert.equal(verified.state, "merged");
-          assert.equal(reviewRunId, "");
+          assert.equal(reviewedRunId, "");
           assert.equal(laterDispatches, 0);
           assert.equal((await listJobs(db)).find((job) => job.id === reverifyId)?.status, "done");
           assert.equal(
@@ -1108,7 +1094,7 @@ export async function probeRunnerOrchestration(
             ).length,
             0,
           );
-          assert.equal((await listRuns(db, item.id)).length, 1 + FIRST_CLOSEOUT);
+          assert.equal((await listRuns(db, item.id)).length, 1);
           if (mergeDependencyYield) {
             observe(
               "The original merge completes a verified local squash merge once its blocker is done",
@@ -1128,38 +1114,14 @@ export async function probeRunnerOrchestration(
               jobStatus: (await listJobs(db)).find((job) => job.id === reverifyId)?.status,
             },
           );
-        } else if (scenario === "reverify-lease") {
-          assert(leaseAborted);
-          assert.equal(verified.currentRunId, replacementRunId);
-          assert.equal(verified.state, "verifying");
-          assert.equal((await getRun(db, replacementRunId))?.status, "active");
-          assert.equal((await getRun(db, reviewRunId))?.status, "ended");
-          assert.equal((await getJob(db, reclaimedJobId))?.status, "running");
-          observe(
-            "selected verification transport aborts on job reclaim without accepting stale result: " +
-              scenario,
-            true,
-            {
-              state: verified.state,
-              replacementRunId,
-              reviewRunId,
-              job: await getJob(db, reclaimedJobId),
-              leaseAborted,
-            },
-          );
         } else if (crashed) {
           assert(laterDispatches > 0);
-          assert.notEqual(reviewRunId, "");
-          assert.equal(verified.currentRunId, reviewRunId);
+          assert.notEqual(reviewedRunId, "");
+          assert.equal(reviewedRunId, foreignRunId);
+          assert.equal(verified.currentRunId, foreignRunId);
           assert.equal(verified.state, "merge_queue");
           assert.equal((await getRun(db, foreignRunId))?.status, "lost");
-          assert.equal((await getRun(db, reviewRunId))?.status, "ended");
-          assert.equal((await getRun(db, reviewRunId))?.kind, "recheck");
-          assert.deepEqual(await storedProfile(reviewRunId), originalProfile);
-          assert.equal(
-            (await listRuns(db, item.id)).length,
-            (scenario === "crashed-review" ? 3 : 2) + FIRST_CLOSEOUT,
-          );
+          assert.equal((await listRuns(db, item.id)).length, scenario === "crashed-review" ? 2 : 1);
           assert.equal((await listJobs(db)).find((job) => job.id === reverifyId)?.status, "done");
           observe(
             "orphaned active lifetime is closed and reverified after startup recovery: " + scenario,
@@ -1172,8 +1134,8 @@ export async function probeRunnerOrchestration(
             },
           );
         } else {
-          assert.notEqual(reviewRunId, "");
-          assert.equal((await getRun(db, reviewRunId))?.status, "ended");
+          assert.notEqual(reviewedRunId, "");
+          assert.equal(reviewedRunId, originalRunId);
           assert.equal((await getRun(db, originalRunId))?.status, "ended");
           if (scenario === "success") {
             assert.equal(
@@ -1183,26 +1145,15 @@ export async function probeRunnerOrchestration(
             );
             assert.equal(verified.state, "merge_queue");
             assert(laterDispatches > 0);
-            assert.deepEqual(await storedProfile(reviewRunId), originalProfile);
           } else if (scenario === "error") assert.equal(verified.state, "awaiting_input");
-          else if (scenario === "cancelled") assert.equal(verified.state, "cancelled");
-          else {
-            assert.equal(verified.state, "verifying");
-            if (scenario === "reassigned") {
-              assert.notEqual(verified.currentRunId, reviewRunId);
-              assert.equal((await getRun(db, verified.currentRunId!))?.status, "active");
-            }
-          }
-          assert.equal(
-            (await listRuns(db, item.id)).length,
-            (scenario === "reassigned" ? 3 : 2) + FIRST_CLOSEOUT,
-          );
+          else assert.equal(verified.state, "cancelled");
+          assert.equal((await listRuns(db, item.id)).length, 1);
           observe(
             `later remote reverify preserves candidate and owns only its lifetime: ${scenario}`,
             true,
             {
               originalRunId,
-              reviewRunId,
+              reviewedRunId,
               currentRunId: verified.currentRunId,
               state: verified.state,
               jobStatus: (await listJobs(db)).find((job) => job.id === reverifyId)?.status,

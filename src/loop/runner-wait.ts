@@ -4,6 +4,7 @@ import type { AgentProfiles } from "../config";
 import {
   answeredItemQuestionSteps,
   getWorkItemSteps,
+  hasLiveIssueVm,
   latestItemIssueVmSteps,
   runRunnerAvailabilitySteps,
   runnerTestCapacitySteps,
@@ -66,7 +67,9 @@ export function* closeoutRunnerSteps(q: Q, itemId: string, runId: string) {
   const runner = yield* runRunnerAvailabilitySteps(q, runId);
   if (!runner) return null;
   const vm = yield* latestItemIssueVmSteps(q, itemId);
-  return { ...runner, issueVm: vm?.runnerId === runner.id && vm.deletedAt === null };
+  // Why: The work gets another machine, so nothing waits for the one that ran it.
+  if (vm && (!hasLiveIssueVm(vm) || vm.runnerId !== runner.id)) return null;
+  return { ...runner, issueVm: vm !== null };
 }
 
 export function* runnerWaitQuestionSteps(q: Q, itemId: string, runId: string, minutes: number) {

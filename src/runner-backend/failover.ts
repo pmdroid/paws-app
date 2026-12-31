@@ -1,14 +1,9 @@
-import { createHash } from "node:crypto";
 import type { FallbackHistory, FallbackOutcome } from "../db";
 import { RecoveryBudgetExhausted, USAGE_LIMIT_RETRY_MS, type RecoveryStop } from "../core";
+import { USAGE_LIMIT_RESUME_SLACK_MS, UsageLimitPause, type UsageLimit } from "../executions";
 import { redactAgentText } from "../runner-protocol";
 import { journalCaught } from "../journal";
-import {
-  DEFAULT_RUN_TIMEOUT_MS,
-  turnNeeds,
-  type RunAgentOptions,
-  type RunAgentResult,
-} from "../acp";
+import { DEFAULT_RUN_TIMEOUT_MS, type RunAgentOptions, type RunAgentResult } from "../acp";
 
 export class RetryableRunnerError extends Error {
   override readonly name = "RetryableRunnerError";
@@ -31,26 +26,6 @@ export class RunnerTurnTimedOut extends RetryableRunnerError {
     super(runnerId, "Remote run timed out", transcriptPath, publishedEffects, undefined, true);
   }
 }
-
-export const USAGE_LIMIT_RESUME_SLACK_MS = 60_000;
-
-export class UsageLimitPause extends Error {
-  override readonly name = "UsageLimitPause";
-  constructor(
-    readonly agent: string,
-    readonly resumeAt: number,
-    readonly resetsAt: number | null,
-    readonly runnerId: string | null,
-    readonly readyRunners?: () => Promise<readonly string[]>,
-    readonly quotaOnly = false,
-  ) {
-    super(
-      `${agent} reached its usage limit${resetsAt === null ? "" : ` until ${new Date(resetsAt).toISOString()}`}`,
-    );
-  }
-}
-
-export type UsageLimit = { runnerId: string; resetsAt: number | null; resumeAt: number };
 
 export type FailoverAttempt = (
   input: RunAgentOptions,
@@ -85,20 +60,7 @@ export function failureCategory(error: Error): string {
 
 export function failoverCallId(input: RunAgentOptions): string {
   const purpose = input.prepareOnly ? "prepare" : "work";
-  if (turnNeeds(input).workspace === "branch")
-    return `${input.stage?.name ?? input.role}:${purpose}:${input.runId}`;
-  const review = createHash("sha256")
-    .update(
-      JSON.stringify([
-        input.prompt,
-        input.reviewCommand ?? null,
-        input.mainSha ?? null,
-        input.resume?.replayPrompt ?? null,
-      ]),
-    )
-    .digest("hex")
-    .slice(0, 40);
-  return `${input.stage?.name ?? "reviewer"}:${purpose}:${review}`;
+  return `${input.stage?.name ?? input.role}:${purpose}:${input.runId}`;
 }
 
 export async function runWithFailover(

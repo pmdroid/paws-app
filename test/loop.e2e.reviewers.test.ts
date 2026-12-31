@@ -105,6 +105,8 @@ test("an ACP reviewer refused a terminal tool with only allow options finishes i
       itemId: "independent-review",
       base: head,
       head,
+      policyDigest: "policy",
+      round: 1,
       candidate: { session: "implementer", model: "claude", provider: "anthropic" },
     });
     expect(result.findings).toEqual([]);
@@ -165,6 +167,8 @@ test("a 1M reviewer profile without its entry reviews on the standard model with
       itemId: "independent-review",
       base: head,
       head,
+      policyDigest: "policy",
+      round: 1,
       candidate: { session: "implementer", model: "codex", provider: "openai" },
     });
     expect(result.findings).toEqual([]);

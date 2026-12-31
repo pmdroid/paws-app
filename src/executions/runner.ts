@@ -1,8 +1,15 @@
-import { ulid, RunnerCapacityWait, repositoryIdOf } from "../core";
+import {
+  repositoryIdOf,
+  RunnerCapacityWait,
+  RunnerModelUnavailable,
+  RunnerSetupRequired,
+  ulid,
+} from "../core";
 import {
   availableRunnerIdentitySteps,
   closeoutWaitSteps,
   dedicatedCheckRunnerSteps,
+  executionRunnerWorkSteps,
   emitJobReady,
   DEDICATED_CHECK_RUNNER_REQUIRED,
   getRunSteps,
@@ -14,6 +21,7 @@ import {
   latestItemIssueVmSteps,
   lockWorkRelationsSteps,
   runHoldsItemSteps,
+  runnerEventPageSteps,
   runnerCommandExpiry,
   wakeCloseoutSteps,
   workExecutionSteps,
@@ -24,14 +32,24 @@ import {
   type RunnerExecutionResult,
   type Steps,
   type TestNeed,
+  type WorkExecution,
 } from "../db";
 import type { RunnerArtifactStore } from "../runner-artifacts";
+import {
+  PlacementRaceError,
+  type PlacementAccount,
+  type RunnerPlacement,
+} from "../runner-placement";
 import type { RunnerCommand, RunnerResult } from "../runner-protocol";
 import type { RunnerResults } from "../runner-results";
 import { RunnerTeardownPending, type RunnerWork } from "../runner-work";
+import { commandAccount, commandProfile } from "./agent-command";
+import { createAgentPlaces } from "./agent-places";
+import { UsageLimitPause } from "./usage-limit";
 import { Refused, type ExecutionKind, type SendExecution } from "./work";
 
 type WorkCommand = Extract<RunnerCommand, { type: "run" | "checks" | "review" }>;
+type AgentCommand = Exclude<WorkCommand, { type: "checks" }>;
 type SetBySending =
   | "id"
   | "runnerId"
@@ -55,9 +73,21 @@ export type RunnerAsk = {
    * needs a machine of its own.
    */
   room?: { need: TestNeed | null };
+  /* Invariant: Only for a command with a profile. Where the turn may not go again, and the earlier number and why. */
+  turn?: {
+    provider?: string;
+    /* Why: Runners and account bindings on which an earlier number failed. */
+    exclude?: string[];
+    /* Invariant: The turn starts at `startAt`, and `tries` counts the errors before it. A usage limit is no error. */
+    after?: { execution: string; reason: string; tries?: number; startAt?: number };
+  };
+  /* Why: What the asker needs to read the answer, as it was when it asked. */
+  kept?: unknown;
 };
 
 type CheckInputs = Pick<Extract<RunnerCommand, { type: "checks" }>, "inputFiles" | "secrets">;
+
+export type TurnInputs = Partial<Pick<AgentCommand, "prompt" | "inputFiles" | "promptContext">>;
 
 type Sending = {
   execution: Execution;
@@ -65,8 +95,9 @@ type Sending = {
   sender: Pick<RunnerWork, "assignSteps">;
   send: SendExecution;
   to: { commandId: string; runId: string };
-  inputs?: CheckInputs;
+  inputs?: CheckInputs & TurnInputs;
   chosen?: string;
+  account?: PlacementAccount;
 };
 
 const full = (error: unknown) =>
@@ -74,12 +105,16 @@ const full = (error: unknown) =>
 
 const OTHER_COMMAND = "Another command of this work runs.";
 const BUSY_MS = 10_000;
+const roleOf = (purpose: WorkExecution["purpose"]) =>
+  purpose === "review" ? ("reviewer" as const) : ("implementer" as const);
 const RUN_KINDS = { check: "recheck", review: "review", implement: "implement" } as const;
 
 export function createRunnerKind(options: {
   store: Db;
   /* Why: The runner services can still be starting when the first execution is due. */
   work(): Promise<Pick<RunnerWork, "assignSteps"> | null | undefined>;
+  /* Why: Chooses the runner and the account of an agent's turn, and admits its model in the transaction that sends it. */
+  placement?: RunnerPlacement;
   /* Why: The machine and the secrets for the checks of a repository are only known when they are sent. */
   repositoryChecks?: {
     place(itemId: string, need: TestNeed | null, signal: AbortSignal): Promise<string[]>;
@@ -90,9 +125,16 @@ export function createRunnerKind(options: {
       signal: AbortSignal,
     ): Promise<CheckInputs>;
   };
+  /* Why: Files and a long prompt travel beside the command, under its id. */
+  turnInputs?(
+    turn: { itemId: string; purpose: WorkExecution["purpose"]; prompt: string },
+    to: { commandId: string; runId: string },
+    signal: AbortSignal,
+  ): Promise<TurnInputs>;
   now?: () => number;
 }): ExecutionKind {
   const now = options.now ?? Date.now;
+  const places = createAgentPlaces({ store: options.store, placement: options.placement, now });
   const later = (reason: string) => ({ later: now() + BUSY_MS, reason });
   return {
     async ended(execution) {
@@ -104,12 +146,15 @@ export function createRunnerKind(options: {
      */
     async run(execution, signal, send) {
       const ask = execution.input as RunnerAsk;
+      const { startAt = 0, reason = "" } = ask.turn?.after ?? {};
+      if (startAt > now()) return { later: startAt, reason };
       const sender = await options.work();
       if (!sender) return later("This control plane has no runners.");
       const to = { commandId: ulid(now()), runId: crypto.randomUUID() };
       const sending = { execution, ask, sender, send, to };
       try {
         if (ask.room) return await sendRoomy(sending, ask.room.need, signal);
+        if ("profile" in ask.command) return await sendTurn(sending, ask.command, signal);
         return await options.store.transaction((q) => sendSteps(q, sending));
       } catch (error) {
         if (error instanceof RunnerTeardownPending)
@@ -148,9 +193,57 @@ export function createRunnerKind(options: {
     return later(line);
   }
 
+  async function sendTurn(
+    sending: Sending,
+    { profile, prompt }: Pick<AgentCommand, "profile" | "prompt">,
+    signal: AbortSignal,
+  ): Promise<ExecutionOutcome> {
+    const { store } = options;
+    const work = await store.run((q) => workExecutionSteps(q, sending.execution.id));
+    if (!work) throw new Refused("This execution belongs to no work.");
+    const { itemId } = work;
+    if (await store.run((q) => itemHasCommandAwaySteps(q, itemId))) return later(OTHER_COMMAND);
+    const { provider, exclude = [] } = sending.ask.turn ?? {};
+    let wait: { later: number; reason: string } | undefined;
+    try {
+      const offers = await places.withRoom({
+        ...{ itemId, role: roleOf(work.purpose), purpose: "work", signal },
+        profile: { ...profile, ...(provider ? { provider } : {}) },
+        excludeRunnerIds: exclude,
+        ...(sending.ask.runnerId ? { preferRunnerId: sending.ask.runnerId } : {}),
+      });
+      const turn = { itemId, purpose: work.purpose, prompt };
+      const inputs = await options.turnInputs?.(turn, sending.to, signal);
+      for (const { id, account } of offers)
+        try {
+          return await store.transaction((q) =>
+            sendSteps(q, { ...sending, inputs, chosen: id, account }),
+          );
+        } catch (error) {
+          if (!full(error) && !(error instanceof PlacementRaceError)) throw error;
+          wait = later((full(error) ? new RunnerCapacityWait([id]) : (error as Error)).message);
+        }
+    } catch (error) {
+      if (error instanceof UsageLimitPause) wait = { later: error.resumeAt, reason: error.message };
+      else if (error instanceof RunnerModelUnavailable || error instanceof RunnerSetupRequired)
+        throw new Refused(error.message, { cause: error });
+      else if (error instanceof RunnerCapacityWait)
+        wait = {
+          later: now() + Math.max(BUSY_MS, error.holdMs ?? BUSY_MS),
+          reason: error.message,
+        };
+      else throw error;
+    }
+    const line = wait!.reason;
+    await store.transaction((q) =>
+      closeoutWaitSteps(q, itemId, { reason: "task_runner", line }, now(), "task"),
+    );
+    return wait!;
+  }
+
   function* sendSteps(
     q: Q,
-    { execution, ask, sender, send, to, inputs = {}, chosen = ask.runnerId }: Sending,
+    { execution, ask, sender, send, to, inputs = {}, account, chosen = ask.runnerId }: Sending,
   ): Steps<ExecutionOutcome> {
     const at = now();
     const work = yield* workExecutionSteps(q, execution.id);
@@ -164,24 +257,25 @@ export function createRunnerKind(options: {
     if (!repository) throw new Refused("The work has no repository.");
     const runnerId = chosen ?? (yield* latestItemIssueVmSteps(q, itemId))?.runnerId ?? null;
     const own = runnerId !== null && (yield* dedicatedCheckRunnerSteps(q, itemId, runnerId));
-    if (runnerId === null || (!own && !ask.room))
+    const profile = "profile" in ask.command ? ask.command.profile : null;
+    if (runnerId === null || (!own && !ask.room && !profile))
       throw new Refused(DEDICATED_CHECK_RUNNER_REQUIRED);
     if (!own && inputs.secrets) throw new Refused("Run secrets require an isolated issue VM.");
     if (yield* itemHasCommandAwaySteps(q, itemId)) return later(OTHER_COMMAND);
     const until = at + execution.limitMs;
     yield* send(q, { dispatchId: to.commandId, until });
     const asking = item.currentRunId ? yield* getRunSteps(q, item.currentRunId) : null;
-    const agent = "profile" in ask.command ? ask.command.profile : null;
     const run = yield* insertRunSteps(q, {
       id: to.runId,
       itemId,
       kind: RUN_KINDS[work.purpose],
-      agent: agent?.agent ?? asking?.agent,
+      agent: profile?.agent ?? asking?.agent,
       now: at,
     });
     const command = {
       ...ask.command,
       ...inputs,
+      ...(profile ? { profile: commandProfile(profile), ...commandAccount(account, profile) } : {}),
       repository: { ...ask.command.repository, id: repositoryIdOf(repository) },
       id: to.commandId,
       runnerId,
@@ -192,20 +286,39 @@ export function createRunnerKind(options: {
       itemId,
       generation: 1,
     } as WorkCommand;
-    yield* sender.assignSteps(q, command, false, undefined, until, execution.id);
-    yield* insertRunnerExecutionUsageSteps(q, {
-      commandId: to.commandId,
-      runnerId,
-      ownerUserId: (yield* availableRunnerIdentitySteps(q, runnerId))!.userId,
-      itemId,
-      runId: run.id,
-      agent: agent?.agent ?? null,
-      model: agent?.model ?? null,
-      role: work.purpose === "review" ? "reviewer" : "implementer",
-      purpose: "work",
-      startedAt: at,
-      placementReason: null,
-    });
+    const admitted = profile && options.placement;
+    yield* sender.assignSteps(
+      q,
+      command,
+      false,
+      admitted
+        ? function* (tx) {
+            const { provider } = ask.turn ?? {};
+            yield* admitted.startedSteps(tx, {
+              ...{ commandId: to.commandId, runnerId, itemId, runId: run.id, startedAt: at },
+              ...{ role: roleOf(work.purpose), purpose: "work" },
+              profile: { ...profile, ...(provider ? { provider } : {}) },
+              ...(account ? { account } : {}),
+            });
+          }
+        : undefined,
+      until,
+      execution.id,
+    );
+    if (!admitted)
+      yield* insertRunnerExecutionUsageSteps(q, {
+        commandId: to.commandId,
+        runnerId,
+        ownerUserId: (yield* availableRunnerIdentitySteps(q, runnerId))!.userId,
+        itemId,
+        runId: run.id,
+        agent: profile?.agent ?? null,
+        model: profile?.model ?? null,
+        role: roleOf(work.purpose),
+        purpose: "work",
+        startedAt: at,
+        placementReason: null,
+      });
     yield* closeoutWaitSteps(q, itemId, null, at, "task");
     return "away" as const;
   }
@@ -230,4 +343,28 @@ export async function readRunnerCommand(
   const file = output && (await services.artifacts?.read(at.runId, at.commandId, output));
   if (output && !file) throw new Error("The check tool output artifact is missing.");
   return { ...result, checkRunnerId: runnerId, ...(file ? { checkToolOutput: file.bytes } : {}) };
+}
+
+/* Why: An agent that was refused a tool can stop without an answer. Then this is what a person has to know. */
+export async function readRefusedTool(
+  store: Db,
+  work: Pick<RunnerWork, "openEventSteps">,
+  execution: Pick<Execution, "id">,
+): Promise<{ tool: string; reason: string } | null> {
+  return store.run(function* (q) {
+    const at = yield* executionRunnerWorkSteps(q, execution.id);
+    if (!at) return null;
+    let refused: { tool: string; reason: string } | null = null;
+    for (let after = 0; ;) {
+      const page = yield* runnerEventPageSteps(q, at, after);
+      for (const row of page) {
+        after = row.sequence;
+        const event = yield* work.openEventSteps(q, row);
+        if (event.type !== "permission" || event.permission.decision !== "deny") continue;
+        const { name, title, kind, reason } = event.permission;
+        refused = { tool: name || title || kind || "a tool", reason };
+      }
+      if (page.length === 0) return refused;
+    }
+  });
 }

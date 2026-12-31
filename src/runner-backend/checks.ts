@@ -22,7 +22,7 @@ import {
   type RunnerPlacement,
 } from "../runner-placement";
 import { journal } from "../journal";
-import type { RunnerInputStore } from "../runner-inputs";
+import type { RunnerInputSource, RunnerInputStore } from "../runner-inputs";
 import { RUN_SECRET_MIME } from "../runner-protocol";
 import { ensureStartOnRemote, ensureStoredStartOnGitHub, type GitHubCommits } from "./start-commit";
 
@@ -162,6 +162,22 @@ export async function publishCheckedCommit(
       ...{ ...start, networkGit, mirror: mirror.path, ref: mirror.ref },
       remoteUrl: repository.remoteUrl,
     });
+}
+
+/* Why: A command holds 65,536 characters. A longer prompt and the files of a turn travel beside it. */
+export async function stageTurn(
+  inputs: Pick<RunnerInputStore, "stage" | "stagePrompt"> | undefined,
+  { prompt, files }: { prompt: string; files: RunnerInputSource[] },
+  { commandId, runId }: { commandId: string; runId: string },
+) {
+  const long = prompt.length > 65_536;
+  if ((long || files.length > 0) && !inputs)
+    throw new Error("Remote agent input transfer is unavailable");
+  return {
+    prompt: long ? "Use the complete supplied conversation context." : prompt,
+    ...(long ? { promptContext: await inputs!.stagePrompt(commandId, prompt, runId) } : {}),
+    ...(files.length ? { inputFiles: await inputs!.stage(commandId, files, runId) } : {}),
+  };
 }
 
 /* Security: The values travel sealed beside the command. The command only names the file. */

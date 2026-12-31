@@ -12,6 +12,8 @@ const request = {
   itemId: "independent-review",
   base,
   head,
+  policyDigest: `sha256:${"c".repeat(64)}`,
+  round: 1,
   candidate: { session: "implementer", model: "implementer-model", provider: "anthropic" },
 };
 const finding = {

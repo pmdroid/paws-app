@@ -216,19 +216,6 @@ test.each(["capacity", "usage"])(
   },
 );
 
-test("a sibling waiting for ownership cannot replace the task runner's deadline", async () => {
-  const { db, clock, id, wait, sweep, question } = await setup();
-  const runner = await wait({ reason: "task_runner" });
-  clock.advance(29 * minute);
-  await wait({ reason: "verification_owner" });
-  expect(await db.run((q) => listWaitsSteps(q, [id]))).toEqual([runner!]);
-  await sweep();
-  expect(await question()).toBeNull();
-  clock.advance(minute);
-  await sweep();
-  expect(await question()).toMatchObject({ kind: "runner-wait" });
-});
-
 test("a GitHub wait can ask even when reading repository limits would fail", async () => {
   const { db, clock, wait, question } = await setup();
   const saved = await wait({ reason: "github_unavailable" });

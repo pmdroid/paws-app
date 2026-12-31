@@ -1294,6 +1294,8 @@ test("ACP review timeout rejects a partial clean array", async () => {
         itemId: "adversarial-review",
         base: head,
         head,
+        policyDigest: "policy",
+        round: 1,
         candidate: { session: "implementer", model: "claude", provider: "anthropic" },
       }),
     ).rejects.toThrow("timeout");

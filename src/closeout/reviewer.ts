@@ -7,6 +7,8 @@ export type ReviewRequest = {
   itemId: string;
   base: string;
   head: string;
+  policyDigest: string;
+  round: number;
   candidate: CandidateIdentity;
   prompt?: string;
   issueMatch?: IssueMatchMode;
@@ -17,6 +19,7 @@ export type ReviewResult = ReviewProducer & {
   findings: Finding[];
   issueMatch?: IssueMatch;
   tokens?: number;
+  durationMs?: number;
 };
 
 export interface Reviewer {

@@ -32,7 +32,8 @@ import {
 } from "./types";
 import { isSha, readHead, readRef } from "./worktree";
 import {
-  addReview,
+  prepareReview,
+  type AddReviewResult,
   createEvidenceStore,
   credentialSecrets,
   policyUnread,
@@ -87,7 +88,6 @@ export type EvaluateInput = {
   commandRunner?: CloseoutCommandPort;
   retryBaseline?: readonly string[];
   bypasses?: readonly CloseoutBypass[];
-  reviewRetryDelaysMs?: readonly number[];
   published?: () => Promise<readonly PublishedEvidence[]>;
   acceptanceJudgement?: () => Promise<import("../core").AcceptanceJudgement>;
   approvals?: () => readonly PreviewApproval[] | Promise<readonly PreviewApproval[]>;
@@ -135,7 +135,6 @@ export type GateInput = {
   commandRunner?: CloseoutCommandPort;
   retryBaseline?: readonly string[];
   bypasses?: readonly CloseoutBypass[];
-  reviewRetryDelaysMs?: readonly number[];
   published?: () => Promise<readonly PublishedEvidence[]>;
   acceptanceJudgement?: () => Promise<import("../core").AcceptanceJudgement>;
   approvals?: () => readonly PreviewApproval[] | Promise<readonly PreviewApproval[]>;
@@ -347,10 +346,16 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
       });
     else ran = await runChecks();
   } catch (error) {
-    await early?.done.catch((caughtError1) => {
-      journalCaught(caughtError1, "run.evaluateUnsealed", input.taskId);
-      return null;
-    });
+    const reviews: readonly string[] = await (early?.done ?? Promise.resolve(null)).then(
+      () => [],
+      (caughtError1: unknown) => {
+        if (caughtError1 instanceof CloseoutWaiting) return caughtError1.executions;
+        journalCaught(caughtError1, "run.evaluateUnsealed", input.taskId);
+        return [];
+      },
+    );
+    if (error instanceof CloseoutWaiting)
+      throw new CloseoutWaiting([...error.executions, ...reviews]);
     return runFailed(error);
   }
   const filledEarly = await early?.done;
@@ -998,6 +1003,7 @@ async function startParallelReviews(
     progressIdentity(input.taskId, before),
   );
   done.catch((caughtError4) => {
+    if (caughtError4 instanceof CloseoutWaiting) return null;
     journalCaught(caughtError4, "run.startParallelReviews", input.taskId);
     return null;
   });
@@ -1043,24 +1049,9 @@ export class PolicyFetchError extends Error {
   override name = "PolicyFetchError";
 }
 
-const REVIEW_RETRY_DELAYS_MS = [30_000, 120_000, 300_000];
-const TRANSIENT_REVIEW_ERROR =
-  /rate.?limit|too many requests|\b429\b|\b5\d\d\b|overloaded|temporarily unavailable|invalid review findings|review output unreadable/i;
-
-async function reviewWithRetries<T>(input: EvaluateInput, review: () => Promise<T>): Promise<T> {
-  const delays = input.reviewRetryDelaysMs ?? REVIEW_RETRY_DELAYS_MS;
-  for (let attempt = 0; ; attempt++) {
-    try {
-      return await review();
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      if (attempt >= delays.length || !TRANSIENT_REVIEW_ERROR.test(message)) throw error;
-      journalCaught(error, "run.reviewWithRetries.review", input.taskId);
-      await new Promise((resume) => setTimeout(resume, delays[attempt]));
-    }
-  }
-}
-
+/* Invariant: Every reviewer is asked before Closeout stops for one of them. What a reviewer said is recorded together
+ * with the others, so none of it is lost when Closeout starts over.
+ */
 async function addReviewEvidence(
   input: EvaluateInput,
   items: CloseoutItem[],
@@ -1070,14 +1061,15 @@ async function addReviewEvidence(
   evidenceDir: string,
   identity: CloseoutProgressIdentity,
 ): Promise<Evaluation | null> {
+  const answers: { item: CloseoutItem; record(): Promise<AddReviewResult> }[] = [];
+  const waiting: string[] = [];
+  let failed: Evaluation | null = null;
   for (const item of items) {
     await noteReview(input, identity, item.id, "running", item.message, null, item.attempt ?? null);
     const started = Date.now();
-    let tokens: number | null = null;
-    let reviewerThrew = false;
-    let added;
+    let asked = false;
     try {
-      added = await addReview({
+      const prepared = await prepareReview({
         checkoutExclusions: input.checkoutExclusions,
         repo: input.worktree,
         base: input.base,
@@ -1089,70 +1081,74 @@ async function addReviewEvidence(
         candidate: input.candidate,
         evidenceDir,
         ...(input.retryBaseline !== undefined ? { retryBaseline: input.retryBaseline } : {}),
-        reviewer: {
-          async review(request) {
-            const result = await reviewWithRetries(input, async () =>
-              input.reviewer.review({
-                worktree: request.worktree,
-                taskId: input.taskId,
-                itemId: request.item.id,
-                issueMatch: request.item.issueMatch,
-                base: request.base,
-                head: request.head,
-                candidate: {
-                  session: request.candidate.session,
-                  model: request.candidate.model,
-                  provider: request.candidate.provider,
-                },
-                ...(request.earlier?.length ? { earlier: request.earlier } : {}),
-              }),
-            ).catch((error: unknown) => {
-              reviewerThrew = true;
-              throw error;
-            });
-            tokens = result.tokens ?? null;
-            return {
-              producer: {
-                session: result.session,
-                model: result.model,
-                provider: result.provider,
-                ...(result.requestedThrough ? { requestedThrough: result.requestedThrough } : {}),
-              },
-              findings: result.findings,
-              ...(request.item.issueMatch !== "off" && result.issueMatch
-                ? { issueMatch: result.issueMatch }
-                : {}),
-              artifacts: [],
-            };
-          },
+      });
+      if (!prepared.ok) {
+        answers.push({ item, record: async () => prepared });
+        continue;
+      }
+      const { request, record } = prepared;
+      asked = true;
+      const result = await input.reviewer.review({
+        worktree: request.worktree,
+        taskId: input.taskId,
+        itemId: request.item.id,
+        issueMatch: request.item.issueMatch,
+        base: request.base,
+        head: request.head,
+        policyDigest: request.policyDigest,
+        round: request.round,
+        candidate: {
+          session: request.candidate.session,
+          model: request.candidate.model,
+          provider: request.candidate.provider,
         },
+        ...(request.earlier?.length ? { earlier: request.earlier } : {}),
+      });
+      metrics.set(item.id, {
+        durationMs: result.durationMs ?? Date.now() - started,
+        tokens: result.tokens ?? null,
+      });
+      answers.push({
+        item,
+        record: () =>
+          record({
+            producer: {
+              session: result.session,
+              model: result.model,
+              provider: result.provider,
+              ...(result.requestedThrough ? { requestedThrough: result.requestedThrough } : {}),
+            },
+            findings: result.findings,
+            ...(request.item.issueMatch !== "off" && result.issueMatch
+              ? { issueMatch: result.issueMatch }
+              : {}),
+            artifacts: [],
+          }),
       });
     } catch (error) {
+      if (error instanceof CloseoutWaiting) {
+        waiting.push(...error.executions);
+        continue;
+      }
       if (isTransient(error)) throw error;
-      journalCaught(error, "run.addReviewEvidence.addReview", input.taskId);
-      const message = error instanceof Error ? error.message : String(error);
-      const detail = scrub(
-        `reviewer failed for ${item.id}: ${/invalid review findings/i.test(message) ? "review output unreadable: " : ""}${message}`,
-      );
-      await noteReview(
-        input,
-        identity,
-        item.id,
-        "blocked",
-        detail,
-        null,
-        item.attempt ?? null,
-        null,
-        {
-          durationMs: Date.now() - started,
-          tokens,
-        },
-      );
-      const blocked = failure("blocked", null, detail, input.head);
       const refused = error instanceof RunnerCommandRejectedError || error instanceof ZodError;
-      return reviewerThrew && !refused ? { ...blocked, reviewerFault: detail } : blocked;
+      const measured = { durationMs: Date.now() - started, tokens: null };
+      const blocked = await reviewFailed(input, identity, item, error, measured);
+      failed ??= asked && !refused ? { ...blocked, reviewerFault: blocked.error } : blocked;
     }
-    metrics.set(item.id, { durationMs: Date.now() - started, tokens });
+  }
+  if (waiting.length > 0) {
+    if (failed) return failed;
+    throw new CloseoutWaiting(waiting);
+  }
+  for (const { item, record } of answers) {
+    let added;
+    try {
+      added = await record();
+    } catch (error) {
+      if (isTransient(error)) throw error;
+      return await reviewFailed(input, identity, item, error, metrics.get(item.id));
+    }
     if (!added.ok) {
       const detail = scrub(`${item.id}: ${added.message}`);
       const refreshed = withoutEmptyChangeReviews(
@@ -1204,7 +1200,24 @@ async function addReviewEvidence(
     });
     reviewAttempts.set(item.id, added.record.attempt);
   }
-  return null;
+  return failed;
+}
+
+async function reviewFailed(
+  input: EvaluateInput,
+  identity: CloseoutProgressIdentity,
+  item: CloseoutItem,
+  error: unknown,
+  measured?: { durationMs: number; tokens: number | null },
+): Promise<Evaluation & { error: string }> {
+  journalCaught(error, "run.addReviewEvidence", input.taskId);
+  const message = error instanceof Error ? error.message : String(error);
+  const detail = scrub(
+    `reviewer failed for ${item.id}: ${/invalid review findings/i.test(message) ? "review output unreadable: " : ""}${message}`,
+  );
+  const attempt = item.attempt ?? null;
+  await noteReview(input, identity, item.id, "blocked", detail, null, attempt, null, measured);
+  return { ...failure("blocked", null, detail, input.head), error: detail };
 }
 
 function progressIdentity(

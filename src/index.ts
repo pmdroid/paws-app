@@ -78,7 +78,15 @@ import {
   type RepositoryConfigReader,
 } from "./repository-config";
 import { trustedMainFolder, trustedRootFilesAt, useGitReader } from "./closeout-spec";
-import { createRunnerKind, readRunnerCommand, Refused, registerExecutions } from "./executions";
+import {
+  createRunnerKind,
+  readRefusedTool,
+  readRunnerCommand,
+  Refused,
+  registerExecutionEvents,
+  registerExecutions,
+  restoreForRun,
+} from "./executions";
 import { parseRuntimeFiles, RUNTIME_FILES } from "./runtimes";
 import { createWorkflows, createWorkflowsRoute, WORKFLOWS_FOLDER } from "./workflows";
 import { useEvidenceRecordObjects } from "./closeout-spec";
@@ -533,8 +541,8 @@ import {
   type PublishReceipt,
   remoteCommandsGoneSteps,
   type StoredCheckpoint,
-  restoreForRun,
   stageCheckSecrets,
+  stageTurn,
 } from "./runner-backend";
 
 export type PawsProcess = {
@@ -1407,6 +1415,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   });
   const runnerServiceOptions = (root: string): RunnerServiceOptions => ({
     renewSignIn: (id: string) => agentAuth.renew(id),
+    settleTurnSteps: (q, ended) => placement.finishedSteps(q, ended),
     providerPilot: {
       ...agentPrograms,
       credentials: { refresh: (id: string) => agentAuth.refresh(id) },
@@ -1758,8 +1767,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           await backend.agents.cancelItem(itemId);
         },
         commandsGone: (q, itemId, since) => remoteCommandsGoneSteps(q, itemId, since),
-        runInProgress: async (runId) => (await remote).agents.runInProgress(runId),
         readCommand: async (at) => readRunnerCommand(store, (await remote).coordinator, at),
+        refusedTool: async (review) =>
+          readRefusedTool(store, (await remote).coordinator.work, review),
         publishCommit: (input) => publishCheckedCommit({ store, commits: itemCommits }, input),
         slotFree: () =>
           store.run(function* (q) {
@@ -2774,8 +2784,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             if (!receipt) throw new RunBundleCorruptError("The stored bundle is unavailable.");
             await publishBundle(receipt, { bundles, ...target });
           };
-          await publishBundleHandler(store, publish, (q, runId, workspaceId) =>
-            authority.work.scopeSteps(q, runId, workspaceId),
+          await publishBundleHandler(
+            store,
+            publish,
+            (q, runId, workspaceId) => authority.work.scopeSteps(q, runId, workspaceId),
+            Date.now,
+            (q, ended) => placement.finishedSteps(q, ended),
           )(job, context);
         },
         60 * 60_000,
@@ -3312,6 +3326,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       const runnerKind = createRunnerKind({
         store,
         work: async () => (await runnerReady)?.work,
+        placement,
         repositoryChecks: {
           place: createCheckPlacement({ store, placement }),
           inputs: async (itemId, to, signal) => {
@@ -3320,9 +3335,17 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             return stageCheckSecrets((await runnerReady)?.inputs, secrets, to);
           },
         },
+        turnInputs: async (turn, to, signal) => {
+          const inputs = await orchestrator!.turnInputs(turn, to.runId, signal);
+          return stageTurn((await runnerReady)?.inputs, inputs, to);
+        },
       });
       const kinds = { ...workflows.kinds, runner: runnerKind };
       await registerExecutions(store, created.jobs, systemClock, kinds, abort.signal);
+      registerExecutionEvents(store, created.jobs, async () => {
+        const { work, results } = (await runnerReady)!;
+        return { work, results, handlers: orchestrator!.reviewerEvents };
+      });
       created.jobs.register(FLOW_QUEUE, (job) =>
         workflows.follow((job.payload as { run: string }).run),
       );

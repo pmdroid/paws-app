@@ -91,7 +91,6 @@ export const CLOSEOUT_WAITS = {
   quota_cooldown: closeout("Waiting for the reviewer’s quota to reset", 5, "retry"),
   task_runner: closeout("The task’s runner is unavailable", 30),
   no_runner: closeout("No runner is available for this item's Closeout", 20),
-  verification_owner: closeout("Waiting for the previous runner to release verification", 20),
   check_hold: closeout("A Closeout check is failing on several items", 120),
   model_not_offered: closeout("The requested model is unavailable", 60),
   verification_runner_fault: closeout("A runner fault is preventing verification", 60),
