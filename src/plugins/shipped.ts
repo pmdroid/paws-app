@@ -16,7 +16,14 @@ export const SHIPPED_PLUGIN_IDS: Readonly<Record<PluginDefinition["kind"], reado
   stage: ["checks", "implement", "review", "rulecheck"],
   "vm-provider": ["boat", "exe-dev", "hetzner", "host"],
   network: ["auto", "direct", "tailscale"],
-  extension: ["accessibility", "agent-pictures", "findings", "screenshots"],
+  extension: [
+    "accessibility",
+    "agent-pictures",
+    "findings",
+    "page-speed",
+    "screenshots",
+    "security-scan",
+  ],
 };
 
 export type MovedPlugin = Readonly<{
@@ -106,13 +113,6 @@ export const MOVED_PLUGINS: readonly MovedPlugin[] = [
     release: null,
   },
   {
-    kind: "stage",
-    id: "rulecheck",
-    label: "Rulecheck",
-    package: "@pmdroid/paws-plugin-rulecheck",
-    release: null,
-  },
-  {
     kind: "extension",
     id: "accessibility",
     label: "Accessibility",
@@ -124,6 +124,20 @@ export const MOVED_PLUGINS: readonly MovedPlugin[] = [
     id: "screenshots",
     label: "Screenshot comparison",
     package: "@pmdroid/paws-plugin-screenshots",
+    release: null,
+  },
+  {
+    kind: "extension",
+    id: "page-speed",
+    label: "Page speed",
+    package: "@pmdroid/paws-plugin-page-speed",
+    release: null,
+  },
+  {
+    kind: "extension",
+    id: "security-scan",
+    label: "Security scan",
+    package: "@pmdroid/paws-plugin-security-scan",
     release: null,
   },
   {

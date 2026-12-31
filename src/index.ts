@@ -343,8 +343,6 @@ import {
   repositoryCommentFilter,
   BUILTIN_VERIFY_STAGES,
   verifyStageInfo,
-  installedRulecheck,
-  RULECHECK_INSTALL,
   verifyRegistrations,
 } from "./loop";
 import { registerLiveness } from "./liveness";
@@ -1968,7 +1966,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   ];
   // Invariant: Whoever holds these lists sees the plugins that run now.
   const verifyStages = stagesNow();
-  const requireRulecheckAdapter = envSource.PAWS_RULECHECK_ADAPTER === "required";
   const runPluginsNow = () => {
     const allowed = new Set(
       agents
@@ -2047,10 +2044,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       costs: createCostsHandler(store),
       repositoryChecks: createRepositoryChecksHandler({
         store,
-        rulecheckProblem: () =>
-          requireRulecheckAdapter && !installedRulecheck(verifyStages)
-            ? RULECHECK_INSTALL
-            : undefined,
         mirror: (name) => {
           const [owner, repo = ""] = name.split("/", 2);
           return mirrorPath(paths.home, owner ?? "", repo);
@@ -2059,11 +2052,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         plugin: async (check, workspaceId) => {
           const start = [...installedPlugins.starts.values()]
             .flat()
-            .find(
-              (entry) =>
-                (entry.kind === "stage" || entry.kind === "extension") &&
-                entry.pluginId === check.stage.id,
-            );
+            .find((entry) => entry.kind === "extension" && entry.pluginId === check.stage.id);
           return {
             ...(await verifyStageInfo(verifyStages, check, {
               missing: whyStageMissing,
@@ -2755,7 +2744,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       });
       const attached = attachOrchestrator({
         verifyStages,
-        requireRulecheckAdapter,
         missingStage: whyStageMissing,
         stageOff: whyStageOff,
         extensions,

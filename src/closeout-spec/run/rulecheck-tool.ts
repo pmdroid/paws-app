@@ -1,4 +1,21 @@
-import type { RulecheckFinding, RulecheckResult } from "../../../src/plugins/api";
+type RulecheckFinding = {
+  path: string;
+  line: number;
+  column: number;
+  ruleId: string;
+  remediation: string;
+  severity?: "P0" | "P1" | "P2" | "P3";
+};
+
+export type RulecheckResult = {
+  outcome: "clean" | "findings" | "unjudged";
+  findings: RulecheckFinding[];
+  findingsOmitted?: number;
+  baselineAllowed?: true;
+  version: string | null;
+  stderrTail: string;
+  reason?: string;
+};
 
 const MISSING =
   "Rulecheck isn't installed on this runner; update the runner or pin it in mise.toml";
@@ -73,14 +90,6 @@ function unjudged(reason: string, version: string | null, stderr: string): Rulec
   };
 }
 
-export const remediation = ({
-  path,
-  line,
-  column,
-  ruleId,
-  remediation: advice,
-}: RulecheckFinding) => `${path}:${line}:${column} [${ruleId}] ${advice}`;
-
 export const rulecheckRunner = {
   versionArgs: () => ["rulecheck", "--version"],
   args: (root: string, baseline?: string) => [
@@ -124,7 +133,8 @@ export const rulecheckRunner = {
     };
   },
   unjudged,
-  remediation,
+  remediation: ({ path, line, column, ruleId, remediation }: RulecheckFinding) =>
+    `${path}:${line}:${column} [${ruleId}] ${remediation}`,
   output(result: RulecheckResult) {
     return [
       result.outcome === "unjudged"

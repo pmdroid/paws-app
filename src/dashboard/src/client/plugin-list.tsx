@@ -119,11 +119,7 @@ export function PluginList({
             const { id, label, version, package: from } = plugin;
             const kind = id.split(":")[0]!;
             const icon = MOVED_PLUGINS.find((p) => p.kind + ":" + p.id === id)?.catalogIcon;
-            const Icon = icon
-              ? catalogIcons[icon]
-              : kind === "stage" || kind === "extension"
-                ? ShieldCheck
-                : Box;
+            const Icon = icon ? catalogIcons[icon] : kind === "extension" ? ShieldCheck : Box;
             const { glyph, label: state, reason, works } = pluginState(plugin, switches);
             const about = [pluginKindLabel(kind), version && `v${version}`, relationship(plugin)];
             return (

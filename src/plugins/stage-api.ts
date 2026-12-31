@@ -1,7 +1,7 @@
 import type { CloseoutFocus, Finding } from "../closeout-spec";
 import type { IssueBrief } from "../core";
 import type { JsonValue, PluginActions, PluginDefinition } from "./api";
-import type { AgentEvidence, ApprovalItem } from "./extension-api";
+import type { AgentEvidence, ApprovalItem, ToolRequest, ToolResult } from "./extension-api";
 
 export type EvidenceRef = Readonly<{ id: string; sha256: string }>;
 export type EvidenceDraft = Readonly<{ displayName: string; source: Blob }>;
@@ -44,7 +44,6 @@ export type CheckResults = Readonly<{
   base: string;
   head: string;
   blocked?: string;
-  rulecheck?: import("./rulecheck-api").RulecheckReceipt;
   items: readonly Readonly<{ id: string; kind: string; state: string; message: string }>[];
 }>;
 
@@ -69,29 +68,6 @@ export type ImplementerTurn =
   | Readonly<{ ended: "stopped"; code: string }>;
 
 export type CandidateSide = "head" | "base";
-export type StageToolDownload = Readonly<{ url: string; sha256: string; archiveMember?: string }>;
-export type StageTool = Readonly<{
-  name: string;
-  version: string;
-  downloads: Readonly<{ x64: StageToolDownload; arm64: StageToolDownload }>;
-  trustedFiles?: readonly Readonly<{ path: string; content: string }>[];
-  discardStderr?: boolean;
-  outputJsonFields?: readonly Readonly<{ name: string; type: "string" | "integer" }>[];
-  httpsHosts?: readonly string[];
-  requiresFullHistory?: boolean;
-  refuseCandidateFiles?: readonly string[];
-}>;
-export type ToolRequest = Readonly<{
-  tool: string;
-  args: readonly string[];
-  on: CandidateSide;
-}>;
-export type ToolResult = Readonly<{
-  exitCode: number;
-  stdout: string;
-  stderr: string;
-  files: readonly Readonly<{ path: string; source: Blob }>[];
-}>;
 export type VisitPagesRequest = Readonly<{
   handle: ObservationHandle;
   paths: readonly string[];

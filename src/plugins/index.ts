@@ -373,12 +373,10 @@ export {
 } from "./shipped";
 export type { MovedPlugin } from "./shipped";
 export type * from "./stage-api";
-export type * from "./rulecheck-api";
 export type * from "./extension-api";
 export type * from "./extension-parts";
 export { PAGE_ICONS, type ExtensionPage, type PageButton, type Press, type Pressed } from "./page";
 export type { Collection, DataPart, Removed, Row, Saved } from "./store";
-export { rulecheckRunner } from "../../packages/plugin-rulecheck/src/runner";
 export { KNOWN_VMS, knownVm } from "./known-vms";
 export { missingStageNeeds } from "./stage-needs";
 export type { SetupVmPlugin, VmProviderPlugin, VmSnapshots } from "./vm-api";

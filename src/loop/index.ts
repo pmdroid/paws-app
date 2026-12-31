@@ -91,4 +91,3 @@ export { closeoutRouteFor } from "./closeout-route";
 export { pluginSettings } from "./plugin-inputs";
 export { installStage, type StageHost } from "./stage-context";
 export { BUILTIN_VERIFY_STAGES, verifyRegistrations, verifyStageInfo } from "./verify-stages";
-export { installedRulecheck, RULECHECK_INSTALL } from "./rulecheck-adapter";

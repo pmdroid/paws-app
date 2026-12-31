@@ -138,7 +138,7 @@ export type PluginDefinition = Readonly<{
   // Security: The only sites that the plugin's links and its "connect" buttons may open, as "example.com" or "example.com:8443". A subdomain needs its own entry.
   hosts?: readonly string[];
   settings?: PluginSettingsDeclaration;
-  tools?: readonly import("./stage-api").StageTool[];
+  tools?: readonly import("./extension-api").StageTool[];
   vm?: import("./vm-api").VmLifecyclePolicy &
     Readonly<{
       label: string;
@@ -889,7 +889,6 @@ export { credentialJson, usageHttpError, usageTokenExpired } from "./usage-respo
 export type * from "./vm-api";
 
 export type * from "./stage-api";
-export type * from "./rulecheck-api";
 export type * from "./extension-api";
 export type * from "./extension-parts";
 export { extension } from "./extension";

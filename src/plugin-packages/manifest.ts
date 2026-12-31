@@ -4,13 +4,9 @@ import { lstat, open } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import {
-  checksStage,
-  implementStage,
-  reviewStage,
   PLUGIN_API_VERSION,
   PLUGIN_KINDS,
   MOVED_PLUGINS,
-  missingStageNeeds,
   validSettings,
   SHIPPED_PLUGIN_IDS,
   isPluginHost,
@@ -131,19 +127,12 @@ export function isOwnPackage(kind: PluginDefinition["kind"], id: string, name: s
   );
 }
 
-const BUILTIN_CHECKS: ReadonlySet<string> = new Set(
-  [checksStage, implementStage, reviewStage].map(({ definition }) => definition.name),
-);
-
 export function refuseReserved(kind: PluginDefinition["kind"], id: string, name: string) {
   const reserved = new PluginPackageError(`The ID "${id}" belongs to one of Paws' own plugins.`);
-  // Invariant: A Closeout file names a check by its ID alone, so all kinds that check share one set of names.
-  if ((kind === "stage" || kind === "extension") && BUILTIN_CHECKS.has(id)) throw reserved;
   if (isOwnPackage(kind, id, name)) return;
-  // Invariant: An extension shares its name with every kind, so it can't take the name of any plugin of ours.
+  // Invariant: An extension shares its name with every kind, so it can't take the name of any plugin or built-in check of ours.
   if (kind === "extension" && Object.values(SHIPPED_PLUGIN_IDS).some((ids) => ids.includes(id)))
     throw reserved;
-  if (kind === "stage" && SHIPPED_PLUGIN_IDS.extension.includes(id)) throw reserved;
   if (SHIPPED_PLUGIN_IDS[kind].includes(id)) throw reserved;
 }
 
@@ -168,8 +157,10 @@ export function parsePluginManifest(bytes: Uint8Array): PluginManifest {
   const parsed = Manifest.safeParse(raw);
   if (!parsed.success)
     throw new PluginPackageError(`${PLUGIN_MANIFEST} is invalid: ${problems(parsed.error)}.`);
-  if (parsed.data.tools && parsed.data.kind !== "stage")
-    throw new PluginPackageError("Only check stages can declare tools.");
+  if (parsed.data.kind === "stage")
+    throw new PluginPackageError(
+      'A check is part of a general plugin. Give the plugin the kind "extension" and export the check as "check".',
+    );
   requireExtensionParts(parsed.data);
   refuseReserved(parsed.data.kind, parsed.data.id, parsed.data.package);
   return parsed.data;
@@ -177,28 +168,18 @@ export function parsePluginManifest(bytes: Uint8Array): PluginManifest {
 
 /* Security: An admin approves what this manifest says, so it can't be silent about a part that Paws doesn't know. */
 function requireExtensionParts(manifest: PluginManifest) {
-  const { kind, id, needs, check, events, agent, data, page } = manifest;
+  const { kind, id, needs, check, tools, events, agent, data, page } = manifest;
   if (kind !== "extension") {
-    if (check || events || agent || data || page)
-      throw new PluginPackageError("Only an extension can declare a check, events or other parts.");
+    if (check || tools || events || agent || data || page)
+      throw new PluginPackageError(
+        "Only an extension can declare a check, programs, events or other parts.",
+      );
     return;
   }
-  const problem = extensionPartsProblem(id, needs, check !== undefined, {
+  const problem = extensionPartsProblem(id, needs, check !== undefined, tools?.length ?? 0, {
     ...{ events, agent, data, page },
   });
   if (problem) throw new PluginPackageError(problem);
-}
-
-/* Why: Without this the check would block every Closeout that needs it. */
-export function requireStageNeeds(needs: readonly string[], id: string): void {
-  // Security: Only the reserved adapter receives one scoped receipt from the built-in checks stage.
-  if (id === "rulecheck" && needs.length === 1 && needs[0] === "readCheckResults") return;
-  const planned = new Set(["runTool", "launchTrustedCandidate", "visitPages"]);
-  const lacking = missingStageNeeds(needs).filter((need) => !planned.has(need));
-  if (lacking.length)
-    throw new PluginPackageError(
-      `This plugin needs ${lacking.join(" and ")}. Paws can't give a check that yet.`,
-    );
 }
 
 /* Security: Check everything about a package without running any of its code. */

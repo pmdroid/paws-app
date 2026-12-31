@@ -299,7 +299,7 @@ const INPUTS: Record<string, { accepted: object[]; refused: object[] }> = {
       { pages: ["/"], other: 1 },
     ],
   },
-  "stage:page-speed": {
+  "extension:page-speed": {
     accepted: [
       { paths: ["/"] },
       { paths: paths(16), scriptGrowthPercent: 0.5, scriptGrowthBytes: 0 },
@@ -319,7 +319,7 @@ const INPUTS: Record<string, { accepted: object[]; refused: object[] }> = {
       { paths: ["/"], other: 1 },
     ],
   },
-  "stage:screenshots": {
+  "extension:screenshots": {
     accepted: [
       { paths: ["/", "/a?b"] },
       { paths: paths(20), ignoreSelectors: [".ad", ".ad"], approval: "human" },
@@ -338,7 +338,7 @@ const INPUTS: Record<string, { accepted: object[]; refused: object[] }> = {
       { paths: ["/"], other: 1 },
     ],
   },
-  "stage:security-scan": {
+  "extension:security-scan": {
     accepted: [
       {},
       { osv: true, minimumSeverity: "low", acceptedFindings: [] },

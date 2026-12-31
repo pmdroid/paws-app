@@ -62,12 +62,7 @@ import {
   type PluginInputs,
 } from "../plugins";
 import { closeoutStages, type VerifyRegistration } from "./verify-stages";
-import {
-  StageToolBlocked,
-  stageToolCommand,
-  stageToolCommandsEnabled,
-  stageToolResult,
-} from "./stage-tool";
+import { StageToolBlocked, stageToolCommand, stageToolResult } from "./stage-tool";
 import { pathsIn, stageBrowserPages } from "./stage-browser";
 import { drainPendingSessionMessages } from "../session-controls";
 import { queueWaitingFor } from "./queue-waiting-for";
@@ -370,7 +365,6 @@ import {
   trustedPolicyFiles,
   trustedProbePassIds,
   trustedRulecheckPass,
-  trustedRulecheckDigest,
   RULECHECK_REUSED,
   rulecheckPasses,
   type RulecheckResult,
@@ -748,7 +742,6 @@ import { sweepHandMerges, type HandMergeSweep } from "./hand-merges";
 import { ciFailureDetails } from "./item-ci";
 import { turnPasses } from "./turn-passes";
 import { runChecksStage } from "./checks-stage";
-import { installedRulecheck } from "./rulecheck-adapter";
 import { runImplementStage } from "./implement-stage";
 import { isIndependentOfImplementer, runReviewStage } from "./review-stage";
 import { closeoutFocus } from "./closeout-focus";
@@ -978,7 +971,6 @@ export type OrchestratorOptions = {
   extensions?: RunExtensions;
   pluginHost?: PluginHost;
   verifyStages?: readonly VerifyRegistration[];
-  requireRulecheckAdapter?: boolean;
   /* Why: Says why a stage that a check names isn't registered. */
   missingStage?: (stageId: string) => Promise<string>;
   /* Why: Says that a workspace has turned a check's plugin off. */
@@ -5488,7 +5480,7 @@ export class Orchestrator {
         assertCurrent,
         signal: deps.signal,
         repository: repository ? repositoryIdOf(repository) : undefined,
-        ...(stageToolCommandsEnabled() && deps.agentRunner
+        ...(deps.agentRunner
           ? {
               tools: {
                 run: async (tool, request) => {
@@ -5665,33 +5657,18 @@ export class Orchestrator {
       runnerChecks.clear();
       return await gate.run(evaluated);
     };
-    const installed = () => installedRulecheck(this.options.verifyStages ?? []);
-    const useAdapter = rulecheckScheduled && (this.options.requireRulecheckAdapter || installed());
     try {
-      const rulesDigest =
-        useAdapter && mirror ? await trustedRulecheckDigest(mirror.path, base) : undefined;
       return await runChecksStage(request, {
-        adapter: useAdapter
-          ? {
-              required: this.options.requireRulecheckAdapter === true,
-              installed,
-              warn: (reason) => (this.options.journal ?? journal)(`${item.key}: ${reason}`),
-              attempt: (body) => {
-                const saved = readTaskSessionCloseout(this.options.pawsRoot, itemPathId(item));
-                const origin = saved?.execution;
-                if (
-                  !rulesDigest ||
-                  !origin ||
-                  origin.itemId !== item.id ||
-                  origin.base !== base ||
-                  saved?.head !== head ||
-                  saved.report !== body
-                )
-                  return undefined;
-                return { ...origin, head, rulesDigest };
-              },
-            }
-          : undefined,
+        ownReport: (body) => {
+          const saved = readTaskSessionCloseout(this.options.pawsRoot, itemPathId(item));
+          const origin = saved?.execution;
+          return (
+            origin?.itemId === item.id &&
+            origin.base === base &&
+            saved?.head === head &&
+            saved.report === body
+          );
+        },
         remote: !!this.options.remoteExecution,
         decide,
         reportDir,

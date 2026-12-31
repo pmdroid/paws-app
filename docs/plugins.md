@@ -140,7 +140,6 @@ These plugins have their own packages:
 | Rust                      | `packages/plugin-language-rust`       | `@pmdroid/paws-plugin-language-rust`       |
 | Ruby                      | `packages/plugin-language-ruby`       | `@pmdroid/paws-plugin-language-ruby`       |
 | Findings                  | `packages/plugin-findings`            | `@pmdroid/paws-plugin-findings`            |
-| Rulecheck                 | `packages/plugin-rulecheck`           | `@pmdroid/paws-plugin-rulecheck`           |
 | Sentry                    | `packages/plugin-sentry`              | `@pmdroid/paws-plugin-sentry`              |
 | Hoot                      | `packages/plugin-hoot`                | `@pmdroid/paws-plugin-hoot`                |
 | Budget alerts for chat    | `packages/plugin-alert-chat`          | `@pmdroid/paws-plugin-alert-chat`          |
@@ -235,17 +234,17 @@ An update of an agent changes the program on VMs that Paws makes from then on. A
 
 If the new version keeps its data in another shape, the update says so. Paws converts the rows before the new version starts. If one can't be converted, the new version doesn't start, all rows stay as they were and the plugin's page shows the reason.
 
-### Move Accessibility and Screenshots to their new kind
+### Move older checks to their new kind
 
-Accessibility 0.2.0 and Screenshots 0.2.0 are [extensions](#write-a-check), a new kind of plugin. **Update** refuses them, because the move also changes the ID that the saved settings and switches use. Paws makes the move once for each, from the command line, while it is stopped. You need this only for one that is installed in an older version.
+Accessibility, Screenshots, Page speed and Security scan are [extensions](#write-a-check) from version 0.2.0 on, a new kind of plugin. **Update** refuses that version, because the move also changes the ID that the saved settings and switches use. Paws makes the move once for each, from the command line, while it is stopped. You need this only for one that is installed in an older version.
 
 1. Back up the database. With the database that Paws keeps itself, stop Paws and copy `~/.paws/pglite`. With your own Postgres, use `pg_dump`.
 2. Stop Paws. With your own Postgres, stop every Paws process that uses the database.
 3. Install the new Paws version, but don't start it.
-4. Run `bun run paws plugin install packages/plugin-accessibility` in the clone of Paws, or `paws plugin install <file>` with the plugin's `.tgz` file. For Screenshots, the folder is `packages/plugin-screenshots`. Run the command as the user that Paws runs as, with the same `PAWS_HOME` or `PAWS_DATABASE_URL`.
+4. Run `bun run paws plugin install packages/plugin-accessibility` in the clone of Paws, or `paws plugin install <file>` with the plugin's `.tgz` file. The other folders are `packages/plugin-screenshots`, `packages/plugin-page-speed` and `packages/plugin-security-scan`. Run the command as the user that Paws runs as, with the same `PAWS_HOME` or `PAWS_DATABASE_URL`.
 5. Start Paws and open **Workspace › Plugins**. The new version is in the list and shows no problem.
 
-The move keeps everything saved for the plugin, also where it is turned off. A Closeout rule keeps using `accessibility` or `screenshots`, so your `.agents/closeout.yaml` stays the same. Open work keeps its rule and runs the check again with the new version.
+The move keeps everything saved for the plugin, also where it is turned off. A Closeout rule keeps using the check's name, such as `accessibility`, so your `.agents/closeout.yaml` stays the same. Open work keeps its rule and runs the check again with the new version.
 
 The move happens completely or not at all. If the command says that the old version stays installed, nothing in the plugin's data was changed. The command also prepares the database for the new Paws version, even when it refuses the move, so an older Paws can't start with it afterwards. If you run it again after it worked, it changes nothing. The command refuses while a Paws process still uses the database. After a crash, wait a minute and run it again.
 
@@ -422,11 +421,43 @@ export default function titles(): CheckExtension<["browser"]> {
 
 A repository names the check with `kind: titles` in its [Closeout policy](closeout-policy.md#use-a-check-from-a-plugin) and puts the options under `config`.
 
-- `needs` lists what the check uses, and an admin sees the list before installing it. `browser` opens the app at the commit before the work (`base`) and after it (`head`). `evidence` saves files with `paws.evidence.store()`: a PNG, JPEG or WebP picture, a WebM or MP4 video, or a JSON report of up to 2 MB with the type `application/json`. `compare` compares two pictures with `paws.compare.pictures()`. `progress` shows a note on the work while the check runs. `agentEvidence` reads the files that the agent recorded for an evidence check of the same work, which the policy must list under `after`. An option named `evidence` always names such a check, so don't use that name for anything else. Anything that isn't in the list is missing from `paws`.
+- `needs` lists what the check uses, and an admin sees the list before installing it. `browser` opens the app at the commit before the work (`base`) and after it (`head`). `evidence` saves files with `paws.evidence.store()`: a PNG, JPEG or WebP picture, a WebM or MP4 video, or a JSON report of up to 2 MB with the type `application/json`. `compare` compares two pictures with `paws.compare.pictures()`. `progress` shows a note on the work while the check runs. `agentEvidence` reads the files that the agent recorded for an evidence check of the same work, which the policy must list under `after`. An option named `evidence` always names such a check, so don't use that name for anything else. `programs` runs [programs that the check brings](#bring-a-program). Anything that isn't in the list is missing from `paws`.
 - One run can open the browser twice, visit 20 pages at a time and 160 in total, and use a script of up to 1 MiB. It can only visit pages that its options in the repository's policy name: every text in them that starts with `/` counts.
 - The check answers `pass`, `needs_approval` to [ask a person](#ask-a-person), `send_back` with at least one finding, or `blocked` with a reason. When it fails or answers something else, the work waits.
 - `paws.signal` ends when the work is cancelled.
 - The name has to be free among the installed plugins, because the policy names a check by it alone.
+
+### Bring a program
+
+A check can run a program that isn't on the runner, such as a scanner. It lists the program under `tools` in its definition and `programs` under `needs`. One without the other can't be packed or installed.
+
+```ts
+needs: ["programs"],
+tools: [
+  {
+    name: "gitleaks",
+    version: "8.30.1",
+    downloads: {
+      x64: { url: "https://…/gitleaks_8.30.1_linux_x64.tar.gz", sha256: "…", archiveMember: "gitleaks" },
+      arm64: { url: "https://…/gitleaks_8.30.1_linux_arm64.tar.gz", sha256: "…", archiveMember: "gitleaks" },
+    },
+  },
+],
+```
+
+```ts
+const { exitCode, stdout } = await paws.programs.run({
+  tool: "gitleaks",
+  args: ["dir", "."],
+  on: "head",
+});
+```
+
+- The page before an install names each program, its version and the sites that it may reach.
+- The runner downloads the program, compares its checksum and runs it in a sandbox on a copy of the repository at the commit before the work (`base`) or after it (`head`). A program with another checksum, or one that isn't in the list, doesn't run.
+- The program has no network, apart from the sites under `httpsHosts`.
+- `trustedFiles` holds small files of your own, such as a configuration. An argument reaches them as `${toolDir}/<path>`.
+- A program that can't run throws, and the work waits. Answer `blocked` for a report that you can't read, never `pass`.
 
 ### Ask a person
 
@@ -910,13 +941,4 @@ An admin configures each source under **Workspace › Plugins**. Set `start_as` 
 
 ## Security scan check
 
-Build and check the bundled package separately before installing it:
-
-```sh
-bun test packages/plugin-security-scan/src
-bun run paws plugin build packages/plugin-security-scan
-bun run paws plugin check packages/plugin-security-scan
-bun run paws plugin pack packages/plugin-security-scan
-```
-
-Use the local plugin archive installation steps above, then configure the `security-scan` check in your trusted Closeout policy. It requires a compatible runner on a dedicated issue VM. Gitleaks 8.30.1 (MIT) scans the base and head snapshots and every new commit using checksum-pinned official releases; incomplete history blocks the check. Candidate-local ignore files cannot suppress findings, and secret values are excluded from reports. OSV-Scanner 2.8.1 (Apache-2.0) runs only if `osv: true` is configured; it sends dependency names and versions to api.osv.dev. Set `minimumSeverity` to critical, high (default), medium, or low, and `acceptedFindings` to approved SHA-256 fingerprints in the trusted policy. Only new findings are considered; an existing advisory for the same package and lockfile remains a baseline finding even if the package version changes. Unavailable or incomplete tools block rather than pass.
+Install Security scan under **Workspace › Plugins**, then configure the `security-scan` check in your trusted Closeout policy. It requires a compatible runner on a dedicated issue VM. Gitleaks 8.30.1 (MIT) scans the base and head snapshots and every new commit using checksum-pinned official releases; incomplete history blocks the check. Candidate-local ignore files cannot suppress findings, and secret values are excluded from reports. OSV-Scanner 2.8.1 (Apache-2.0) runs only if `osv: true` is configured; it sends dependency names and versions to api.osv.dev. Set `minimumSeverity` to critical, high (default), medium, or low, and `acceptedFindings` to approved SHA-256 fingerprints in the trusted policy. Only new findings are considered; an existing advisory for the same package and lockfile remains a baseline finding even if the package version changes. Unavailable or incomplete tools block rather than pass.

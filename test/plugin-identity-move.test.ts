@@ -22,10 +22,10 @@ const moved = (id: string) => ({
   ...{ from: `stage:${id}`, to: `extension:${id}` },
 });
 const ACCESSIBILITY = moved("accessibility");
-const MOVED = [ACCESSIBILITY, moved("screenshots")];
+const MOVED = [ACCESSIBILITY, moved("screenshots"), moved("page-speed"), moved("security-scan")];
 const { name: NAME, from: OLD, to: NEW } = ACCESSIBILITY;
 const PARTS: Record<string, string> = {
-  stage: `phase: "verify", async run() { return { kind: "pass", evidence: [] }; },`,
+  stage: `phase: "verify", async run() {},`,
   extension: `check: { async run() { return { kind: "pass", evidence: [] }; } },`,
   "issue-provider": `label: "Acme", start() {}, callback() {}, disconnect() {}, provider() {},`,
 };
@@ -182,7 +182,7 @@ test.each(MOVED)(
     // Why: The way back is the backup, so the old kind is gone, also for our own package.
     expect(await pack(from, "0.3.0", name)).toMatchObject({
       code: 1,
-      errors: [expect.stringContaining(`The ID "${id}" belongs to one of Paws' own plugins.`)],
+      errors: [expect.stringContaining("A check is part of a general plugin.")],
     });
   },
 );
@@ -264,7 +264,7 @@ test("only the command line moves a plugin, and only one that is on the list", a
   await expect(packages.installFile({ workspaceId, userId }, next.bytes)).rejects.toThrow(
     `Shown 0.2.0 is a new kind of plugin, so Paws can't install it while it runs. Back up the database, stop Paws and run "paws plugin install <file>"`,
   );
-  const unlisted = await packed("stage:acme-tracker", "2.0.0", TRACKER);
+  const unlisted = await packed("extension:acme-tracker", "2.0.0", TRACKER);
   const tried = await install(db, unlisted.path);
   expect(tried).toMatchObject({ code: 1 });
   expect(tried.text).toContain("Every version must provide the same plugin ID and kind.");

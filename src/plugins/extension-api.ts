@@ -15,6 +15,30 @@ import type { Collection } from "./store";
 
 export type Side = "base" | "head";
 
+export type StageToolDownload = Readonly<{ url: string; sha256: string; archiveMember?: string }>;
+export type StageTool = Readonly<{
+  name: string;
+  version: string;
+  downloads: Readonly<{ x64: StageToolDownload; arm64: StageToolDownload }>;
+  trustedFiles?: readonly Readonly<{ path: string; content: string }>[];
+  discardStderr?: boolean;
+  outputJsonFields?: readonly Readonly<{ name: string; type: "string" | "integer" }>[];
+  httpsHosts?: readonly string[];
+  requiresFullHistory?: boolean;
+  refuseCandidateFiles?: readonly string[];
+}>;
+export type ToolRequest = Readonly<{
+  tool: string;
+  args: readonly string[];
+  on: Side;
+}>;
+export type ToolResult = Readonly<{
+  exitCode: number;
+  stdout: string;
+  stderr: string;
+  files: readonly Readonly<{ path: string; source: Blob }>[];
+}>;
+
 declare const site: unique symbol;
 // Security: Paws knows a site by object identity, so a check can't make one up or keep one from another run.
 export type Site = Readonly<{ [site]: true }>;
@@ -88,6 +112,8 @@ export interface CheckParts {
   compare: { pictures(before: Blob, after: Blob): Promise<PictureComparison | null> };
   progress: { report(note: string): Promise<void> };
   agentEvidence: { read(checkId: string): Promise<AgentEvidence> };
+  /* Security: Runs only a program that the definition pins under `tools`, in a sandbox on the work's own VM. */
+  programs: { run(request: ToolRequest): Promise<ToolResult> };
 }
 
 export type CheckNeed = keyof CheckParts;
@@ -133,6 +159,8 @@ type Definition<N extends readonly ExtensionNeed[]> = Readonly<{
   settings?: PluginSettingsDeclaration;
   /* Security: The only sites that a link on the plugin's page may open. */
   hosts?: readonly string[];
+  /* Security: The programs of a check that needs `programs`, each with its version, checksums and the sites it may reach. */
+  tools?: readonly StageTool[];
 }>;
 
 type CheckPart<N extends readonly ExtensionNeed[]> = Readonly<{

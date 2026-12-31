@@ -208,7 +208,7 @@ export function* pluginInUseSteps(q: Q, kind: string, pluginId: string): Steps<b
           .limit(1),
       )) !== undefined
     );
-  if (kind === "stage" || kind === "extension") {
+  if (kind === "extension") {
     const { workItem: w, workItemRepository: b, closeoutPolicySummary: c } = q.t;
     return (
       (yield* q.one(

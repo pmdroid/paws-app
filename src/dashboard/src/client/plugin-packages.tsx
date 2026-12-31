@@ -30,6 +30,7 @@ type Manifest = {
 };
 type Parts = {
   check: boolean;
+  programs: { name: string; version: string; hosts: string[] }[];
   events: string[];
   tools: { name: string; changes: boolean }[];
   skills: string[];
@@ -85,11 +86,15 @@ function detail(plugin: Installed): string {
   return [`${parts.join(" · ")}.`, plugin.detection].filter(Boolean).join(" ");
 }
 
-function abilities({ check, events, tools, skills, data, page }: Parts): string[] {
+function abilities({ check, programs, events, tools, skills, data, page }: Parts): string[] {
   const changes = tools.some((tool) => tool.changes);
   const list = tools.map((tool) => tool.name + (tool.changes ? " (changes things)" : ""));
   return [
     check && "It checks finished work.",
+    ...programs.map(
+      ({ name, version, hosts }) =>
+        `It runs ${name} ${version}, ${hosts.length ? `which may reach ${new Intl.ListFormat("en").format(hosts)}` : "without internet access"}.`,
+    ),
     events.length > 0 && `Paws tells it about: ${events.map(eventLabel).join(", ")}.`,
     tools.length > 0 && `Tools for agents: ${list.join(", ")}.`,
     changes && "Tools that change things stay off until an admin allows changes on its page.",

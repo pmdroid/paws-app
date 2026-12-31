@@ -43,7 +43,6 @@ import {
   MAX_PLUGIN_BYTES,
   packageName,
   PluginPackageError,
-  requireStageNeeds,
   type PluginManifest,
   type PluginPackage,
 } from "./manifest";
@@ -122,7 +121,6 @@ function installable(archive: Uint8Array): PluginPackage {
   // Why: Paws delivers code only through GitHub so far, and only our own package may use that ID.
   if (kind === "code-host" && !SHIPPED_PLUGIN_IDS[kind].includes(id))
     throw new PluginPackageError("Paws can only use its own GitHub plugin as a code host.");
-  if (kind === "stage") requireStageNeeds(plugin.manifest.needs, id);
   return plugin;
 }
 
@@ -694,7 +692,7 @@ export function createPluginPackages(options: {
                 ? "This plugin is still in use. Disconnect it or turn it off on its page first."
                 : kind === "vm-provider"
                   ? "This plugin still has VMs. Wait until Paws has deleted them."
-                  : kind === "stage" || kind === "extension"
+                  : kind === "extension"
                     ? "Open work still needs this check. Finish or cancel that work first."
                     : "This plugin still has accounts. Remove them first.",
             );

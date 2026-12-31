@@ -182,6 +182,10 @@ test("the check says what an extension does, and marks the tools that change thi
     {},
     {
       check: true,
+      programs: [
+        { name: "gitleaks", version: "8.30.1", hosts: [] },
+        { name: "osv-scanner", version: "2.8.1", hosts: ["api.osv.dev"] },
+      ],
       events: ["review.completed"],
       tools: [
         { name: "find", changes: false },
@@ -193,6 +197,8 @@ test("the check says what an extension does, and marks the tools that change thi
     },
   );
   expect(text()).toContain("It checks finished work.");
+  expect(text()).toContain("It runs gitleaks 8.30.1, without internet access.");
+  expect(text()).toContain("It runs osv-scanner 2.8.1, which may reach api.osv.dev.");
   expect(text()).toContain("Tools for agents: find, file_issue (changes things).");
   expect(text()).toContain("stay off until an admin allows changes");
   expect(text()).toContain("Skills for the coding agent: triage.");

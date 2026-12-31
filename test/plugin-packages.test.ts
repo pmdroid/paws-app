@@ -250,10 +250,9 @@ export default () => ({ costs: { extension: "csv", export() {} }, definition: { 
     );
 
     // Why: A Closeout file says only "accessibility", so another plugin must not take that name under any kind.
-    const stage = ["stage", "", 'phase: "verify", run() {}'];
     const extension = ["extension", ", configSchema: true", "check: { run() {} }"];
     for (const [name, [kind, options, parts]] of [
-      ["accessibility", stage],
+      ["accessibility", extension],
       ["rulecheck", extension],
       ["linear", extension],
       ["claude", extension],
@@ -267,6 +266,13 @@ export default () => ({ costs: { extension: "csv", export() {} }, definition: { 
         `The ID "${name}" belongs to one of Paws' own plugins.`,
       );
     }
+
+    // Why: Only Paws' own steps have this kind now.
+    const old = sample();
+    write(old, "shelf", ', phase: "verify", run() {}', "stage");
+    expect((await paws("build", old)).text).toContain(
+      'A check is part of a general plugin. Give the plugin the kind "extension" and export the check as "check".',
+    );
 
     const incomplete = sample();
     write(incomplete, "half", ', label: "Half", start() {}');

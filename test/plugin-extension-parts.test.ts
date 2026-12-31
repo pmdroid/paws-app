@@ -48,6 +48,7 @@ test("the manifest names every part, and only then does the extension start", as
   await installNotes(db);
   expect(partsOf(parsePluginManifest(new TextEncoder().encode(JSON.stringify(manifest))))).toEqual({
     check: false,
+    programs: [],
     events: ["branch.checked", "review.completed"],
     tools: [
       { name: "find_note", changes: false },
@@ -107,8 +108,12 @@ test("an extension gets the parts that it declared and nothing else", async () =
 });
 
 const parts = () => partsOfExtension(plugin());
-const problem = (change: object, needs = ["data", "issues", "tools.write"], check = false) =>
-  extensionPartsProblem("notes", needs, check, { ...parts(), ...change });
+const problem = (
+  change: object,
+  needs = ["data", "issues", "tools.write"],
+  check = false,
+  programs = 0,
+) => extensionPartsProblem("notes", needs, check, programs, { ...parts(), ...change });
 
 test("parts that don't fit together are refused at the install", () => {
   const { page, agent, data } = parts();
@@ -137,7 +142,16 @@ test("parts that don't fit together are refused at the install", () => {
   ] as const)
     expect(problem(change, needs && [...needs])).toContain(says);
   const none = { events: undefined, agent: undefined, data: undefined, page: undefined };
-  expect(extensionPartsProblem("notes", [], false, none)).toContain("at least one part");
+  expect(extensionPartsProblem("notes", [], false, 0, none)).toContain("at least one part");
+});
+
+test("a check lists its programs exactly when it needs programs", () => {
+  const needs = ["data", "issues", "tools.write"];
+  const both = "needs programs and lists them under tools, both or neither";
+  expect(problem({}, [...needs, "programs"], true, 1)).toBeNull();
+  expect(problem({}, [...needs, "programs"], true, 0)).toContain(both);
+  expect(problem({}, needs, true, 1)).toContain(both);
+  expect(problem({}, [...needs, "programs"], false, 1)).toContain("Only a check can use");
 });
 
 test("a manifest with a broken part is refused", async () => {

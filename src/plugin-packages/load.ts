@@ -26,8 +26,6 @@ import {
   type IssueSource,
   type PluginDefinition,
   type RepositoryTracker,
-  type StagePlugin,
-  type StageNeed,
   type PluginHost,
   type VmPluginHost,
   type NetworkPluginHost,
@@ -57,7 +55,6 @@ export type LoadedPlugin =
   | ConnectedApp
   | LanguagePlugin
   | CodeHostPlugin
-  | StagePlugin<StageNeed>
   | Extension
   | Exporter;
 
@@ -76,7 +73,7 @@ const METHODS: Readonly<Record<PluginDefinition["kind"], readonly string[]>> = {
   "connected-app": ["handle"],
   language: [],
   "code-host": ["connect", "disconnect", "host"],
-  stage: ["run"],
+  stage: [],
   "agent-tool": ["tools", "call"],
   "secrets-provider": ["resolve"],
   "inference-provider": [],
@@ -93,7 +90,7 @@ const FIELDS: Readonly<Record<PluginDefinition["kind"], readonly string[]>> = {
   "connected-app": [],
   language: ["language"],
   "code-host": ["label", "addresses", "texts"],
-  stage: ["phase"],
+  stage: [],
   "agent-tool": [],
   "secrets-provider": [],
   "inference-provider": ["label"],
@@ -278,14 +275,6 @@ export async function startPlugin(
       missing.push('the setting "enabled"');
     if (monitoring && typeof monitoring.open !== "function") missing.push("monitoring.open");
   }
-  if (
-    definition.kind === "stage" &&
-    definition.name === "rulecheck" &&
-    (members.rulecheckReceiptVersion !== 1 ||
-      definition.needs.length !== 1 ||
-      definition.needs[0] !== "readCheckResults")
-  )
-    missing.push("Rulecheck receipt v1 with readCheckResults");
   if (definition.kind === "extension") {
     const problem = extensionShapeProblem(members);
     if (problem) throw new PluginPackageError(problem);

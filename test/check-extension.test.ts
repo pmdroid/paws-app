@@ -27,6 +27,7 @@ import {
 import { ULID_PATTERN } from "../src/core";
 import { createEvidenceStore } from "../src/evidence";
 import { publishedEvidence } from "../src/loop/artifacts";
+import type { StageHost } from "../src/loop/stage-context";
 import { stageBrowserPages, pathsIn } from "../src/loop/stage-browser";
 import { closeoutStages } from "../src/loop/verify-stages";
 import type { ApprovalItem, CheckExtension, FileRef } from "../src/plugins/api";
@@ -154,6 +155,7 @@ async function closeout(kind: string, config: object, evidence?: string) {
       width: number,
       scheme?: string,
     ) => Page | Promise<Page>,
+    tools?: StageHost["tools"],
   ) {
     const off = `extension:${kind}`;
     const stages = closeoutStages(installed.stages, {
@@ -165,6 +167,7 @@ async function closeout(kind: string, config: object, evidence?: string) {
       signal: signal.signal,
       async assertCurrent() {},
       async reportProgress() {},
+      ...(tools ? { tools } : {}),
       missing: async (id) => missingStage(installed, await db.run(pluginPackagesSteps), id),
       off: async () =>
         (await db.run((q) => workspacePluginSwitchesSteps(q, workspace.id))).off.includes(off)
@@ -377,8 +380,8 @@ test("an author outside this repository writes a check with the package alone, a
   const rival = folder("extension-rival");
   write(rival, {
     "index.ts": `export default () => ({
-      phase: "verify", run: async () => ({ kind: "pass", evidence: [] }),
-      definition: { kind: "stage", name: "titles", apiVersion: 1, implementationVersion: "0.1.0", needs: [] },
+      check: { run: async () => ({ kind: "pass", evidence: [] }) },
+      definition: { kind: "extension", name: "titles", apiVersion: 1, implementationVersion: "0.1.0", needs: [], configSchema: true },
     });`,
     "package.json": describe("0.1.0").replace("acme-titles", "acme-rival"),
   });
@@ -778,4 +781,41 @@ test("the packed Agent pictures check asks about the files the agent recorded fo
   function titles(result: Awaited<ReturnType<typeof work.check>>) {
     return result.look?.stage?.approval?.show.map(({ kind, title }) => `${kind} ${title}`);
   }
+}, 60_000);
+
+test("the packed Security scan runs only its own programs in a Closeout, sends a new secret back and blocks when one fails", async () => {
+  const work = await closeout("security-scan", {});
+  const file = await packed(work.db, join(root, "packages/plugin-security-scan"));
+  expect(await plugins(work.db, "install", file)).toMatchObject({ code: 0 });
+  const paws = await start(work.db);
+  const ran: string[] = [];
+  const secret = JSON.stringify([
+    { File: "src/config.ts", RuleID: "generic-api-key", StartLine: 4, Commit: "" },
+  ]);
+  const scan = (found: "base" | "head" | "both" | "neither", failed?: Error) =>
+    work.check(
+      paws,
+      () => {
+        throw new Error("The check opened a page");
+      },
+      {
+        async run(tool, { on, args }) {
+          if (failed) throw failed;
+          ran.push(`${tool.name} ${tool.version} ${on}`);
+          const hit = args[0] === "dir" && (found === "both" || found === on);
+          return { exitCode: hit ? 1 : 0, stdout: hit ? secret : "[]", stderr: "", files: [] };
+        },
+      },
+    );
+
+  expect((await scan("head")).look).toMatchObject({
+    state: "failed",
+    stage: { findings: [{ location: "src/config.ts:4" }] },
+  });
+  expect([...new Set(ran)]).toEqual(["gitleaks 8.30.1 base", "gitleaks 8.30.1 head"]);
+  work.next();
+  expect((await scan("both")).outcome).toBe("accepted");
+  work.next();
+  const reason = "The check tool checksum did not match.";
+  expect((await scan("neither", new Error(reason))).outcome).toBe("blocked");
 }, 60_000);

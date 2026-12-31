@@ -18,7 +18,7 @@ spec.loader.exec_module(release)
 SAFE_NAME = re.compile(r"[A-Za-z0-9@._+-]+")
 CONTROL_PLANE_ONLY = frozenset({"src/dashboard", "src/db/drizzle-pg"})
 # Why: `check_imports` fails the build when the runner needs a plugin or an npm package that is missing here.
-RUNNER_PLUGINS = ("claude", "codex", "opencode", "rulecheck", "tailscale", "language-javascript", "language-python", "language-go", "language-rust", "language-ruby")
+RUNNER_PLUGINS = ("claude", "codex", "opencode", "tailscale", "language-javascript", "language-python", "language-go", "language-rust", "language-ruby")
 RUNNER_DEPENDENCIES = (
     "@agentclientprotocol/sdk",
     "@electric-sql/pglite",

@@ -23,6 +23,7 @@ const CHECK_NEEDS: Readonly<Record<CheckNeed, true>> = {
   compare: true,
   progress: true,
   agentEvidence: true,
+  programs: true,
 };
 const NEEDS: Readonly<Record<ExtensionNeed, true>> = {
   ...CHECK_NEEDS,
@@ -205,6 +206,7 @@ export function extensionPartsProblem(
   id: string,
   needs: readonly string[],
   hasCheck: boolean,
+  programs: number,
   { events, agent, data, page }: ExtensionManifestParts,
 ): string | null {
   const unknown = needs.filter((need) => !Object.hasOwn(NEEDS, need));
@@ -215,6 +217,8 @@ export function extensionPartsProblem(
     return "An extension needs at least one part, such as a check, a tool or a page.";
   if (!hasCheck && needs.some((need) => Object.hasOwn(CHECK_NEEDS, need)))
     return `Only a check can use ${new Intl.ListFormat("en").format(Object.keys(CHECK_NEEDS))}.`;
+  if (needs.includes("programs") !== programs > 0)
+    return "A check that runs programs needs programs and lists them under tools, both or neither.";
   if (needs.includes("data") !== (data !== undefined))
     return "An extension that keeps data needs data and lists its collections, both or neither.";
   const changes = tools.some((tool) => tool.changes);
@@ -240,7 +244,7 @@ const HOLDS: Readonly<Record<string, readonly string[]>> = {
   "The extension": ["definition", "check", "on", "agent", "data", "page"],
   "Its definition": [
     ...["kind", "name", "apiVersion", "implementationVersion", "needs"],
-    ...["configSchema", "settings", "hosts"],
+    ...["configSchema", "settings", "hosts", "tools"],
   ],
   "Its check": ["run"],
   "Its agent part": ["tools", "skills"],

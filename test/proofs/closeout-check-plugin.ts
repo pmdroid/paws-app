@@ -18,15 +18,17 @@ const NAME = "@acme/paws-shelf-check";
 const VERSION = "1.0.0";
 const runs: unknown[] = [];
 Object.assign(globalThis, { shelfCheckRuns: runs });
+const CONFIG = { type: "object", properties: { count: { type: "number" } } };
 const CODE = `export default () => ({
-  phase: "verify",
-  async run({ round, config }) {
-    globalThis.shelfCheckRuns.push({ round, config });
-    return { kind: "pass", evidence: [] };
+  check: {
+    async run(_paws, { round, config }) {
+      globalThis.shelfCheckRuns.push({ round, config });
+      return { kind: "pass", evidence: [] };
+    },
   },
   definition: {
-    kind: "stage", name: "shelf-check", apiVersion: 1, implementationVersion: "${VERSION}",
-    needs: [], configSchema: { type: "object", properties: { count: { type: "number" } } },
+    kind: "extension", name: "shelf-check", apiVersion: 1, implementationVersion: "${VERSION}",
+    needs: [], configSchema: ${JSON.stringify(CONFIG)},
   },
 });`;
 
@@ -49,10 +51,11 @@ async function install() {
     package: NAME,
     version: VERSION,
     id: "shelf-check",
-    kind: "stage",
+    kind: "extension",
     label: "Shelf check",
     apiVersion: 1,
     needs: [],
+    check: { configSchema: CONFIG },
     entry: "plugin.js",
     sha256: createHash("sha256").update(CODE).digest("hex"),
   };
