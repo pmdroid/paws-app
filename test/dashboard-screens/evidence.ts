@@ -112,6 +112,10 @@ const file: EvidenceMetadataResponse = {
   evidence: SHOWN[0]!,
   related: SHOWN.toReversed(),
 };
+const gone: StatusEvidence = {
+  ...EVIDENCE.find((entry) => entry.upload?.state === "confirmed")!,
+  copyDeletedAt: SCREEN_NOW,
+};
 const report = EVIDENCE.find((entry) => entry.kind === "report")!;
 const pictures = Object.fromEntries(
   EVIDENCE.filter((entry) => entry.kind === "image").map((entry, index) => [
@@ -212,6 +216,14 @@ export default [
     api: {
       ...api,
       [`/api/evidence/${report.id}/metadata`]: { ...file, evidence: report, related: [report] },
+    },
+  },
+  {
+    name: "evidence-deleted-copy",
+    path: `/evidence/${gone.id}`,
+    api: {
+      ...api,
+      [`/api/evidence/${gone.id}/metadata`]: { ...file, evidence: gone, related: [gone] },
     },
   },
   { name: "evidence-no-access", path: "/evidence/01JBEVIDENCE00000000000999", api },

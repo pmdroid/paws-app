@@ -1,8 +1,4 @@
 import { journalCaught } from "../journal";
-import type { StatusEvidence, StatusItem } from "../contract";
-
-type ReviewShotSource = { items: readonly StatusItem[]; evidence?: readonly StatusEvidence[] };
-import { evidenceFileUrl } from "./evidence";
 import { esc } from "./format";
 import { readCsrfToken } from "./csrf";
 import { renderMarkup } from "./theme";
@@ -33,22 +29,6 @@ export function drawStrokes(
   }
 }
 
-export function reviewShots(
-  data: ReviewShotSource,
-  questionId: string,
-  engineUrl: string | null,
-): ReviewShot[] {
-  const review = data.items
-    .flatMap((item) => item.visualReviews ?? [])
-    .find((entry) => entry.questionId === questionId);
-  const carried = new Set((review?.carried ?? []).map((entry) => entry.evidenceId));
-  return (review?.evidenceIds ?? []).flatMap((id) => {
-    if (carried.has(id)) return [];
-    const entry = data.evidence?.find((row) => row.id === id && row.kind === "image");
-    return entry ? [{ id, name: entry.displayName, src: evidenceFileUrl(id, engineUrl) }] : [];
-  });
-}
-
 export async function sendReviewChanges(
   questionId: string,
   shots: readonly ReviewShot[],
@@ -76,40 +56,30 @@ export async function sendReviewChanges(
   forgetDrawnMarks(questionId);
 }
 
-export function reviewDrawMarkup(
-  shots: readonly ReviewShot[],
-  options: { collect?: boolean; start?: number } = {},
-): string {
-  const start = options.start ?? 0;
+export function reviewDrawMarkup(shots: readonly ReviewShot[], start = 0): string {
   const list = shots
     .map(
       (shot, index) =>
         `<li><button type="button" class="review-draw-shot" data-draw-shot="${index}" aria-pressed="${index === start}"><img src="${esc(shot.src)}" alt="" /><span data-draw-count>${esc(shot.name)}</span></button></li>`,
     )
     .join("");
-  const footer = options.collect
-    ? `<p>Your marks stay on the card. Send them with Request changes.</p><div class="row"><button class="btn primary" type="button" data-draw-close>Done</button></div>`
-    : `<label class="field"><span>Note for the agent</span><textarea id="review-draw-note" data-draw-note rows="3" maxlength="10000" placeholder="Move this button left"></textarea></label><p class="muted" data-draw-message role="status"></p><div class="row"><button class="btn primary" type="button" data-draw-submit>Request changes</button></div>`;
-  return `<dialog class="review-draw" aria-labelledby="review-draw-heading"><div class="dialog-body review-draw-body"><div class="evidence-head"><h2 id="review-draw-heading">${options.collect ? "Draw on screenshots" : "Request changes"}</h2><button class="btn" type="button" data-draw-close>Close</button></div><p>Draw on the screenshots to mark what needs work. The agent gets each marked screenshot with your note.</p>${shots.length > 1 ? `<ul class="review-draw-shots">${list}</ul>` : ""}<div class="review-draw-stage"><img data-draw-image src="${esc(shots[start]?.src ?? "")}" alt="${esc(shots[start]?.name ?? "")}" /><canvas data-draw-canvas aria-label="Draw on the screenshot"></canvas></div><div class="row"><button class="btn sm" type="button" data-draw-undo>Undo</button><button class="btn sm" type="button" data-draw-clear>Clear</button></div>${footer}</div></dialog>`;
+  return `<dialog class="review-draw" aria-labelledby="review-draw-heading"><div class="dialog-body review-draw-body"><div class="evidence-head"><h2 id="review-draw-heading">Draw on screenshots</h2><button class="btn" type="button" data-draw-close>Close</button></div><p>Draw on the screenshots to mark what needs work. The agent gets each marked screenshot with your note.</p>${shots.length > 1 ? `<ul class="review-draw-shots">${list}</ul>` : ""}<div class="review-draw-stage"><img data-draw-image src="${esc(shots[start]?.src ?? "")}" alt="${esc(shots[start]?.name ?? "")}" /><canvas data-draw-canvas aria-label="Draw on the screenshot"></canvas></div><div class="row"><button class="btn sm" type="button" data-draw-undo>Undo</button><button class="btn sm" type="button" data-draw-clear>Clear</button></div><p>Your marks stay on the card. Send them with Request changes.</p><div class="row"><button class="btn primary" type="button" data-draw-close>Done</button></div></div></dialog>`;
 }
 
 export function openReviewDraw(
   questionId: string,
   shots: readonly ReviewShot[],
   done: () => Promise<void> | void,
-  options: { collect?: boolean; start?: number } = {},
+  start: number,
 ): void {
   const host = document.createElement("div");
   document.body.append(host);
-  renderMarkup(host, reviewDrawMarkup(shots, options));
+  renderMarkup(host, reviewDrawMarkup(shots, start));
   const dialog = host.querySelector<HTMLDialogElement>("dialog")!;
   const image = dialog.querySelector<HTMLImageElement>("[data-draw-image]")!;
   const canvas = dialog.querySelector<HTMLCanvasElement>("[data-draw-canvas]")!;
-  const note = dialog.querySelector<HTMLTextAreaElement>("[data-draw-note]");
-  const message = dialog.querySelector<HTMLElement>("[data-draw-message]");
-  const submit = dialog.querySelector<HTMLButtonElement>("[data-draw-submit]");
   const strokes = strokesOf(questionId, shots);
-  let selected = Math.min(options.start ?? 0, Math.max(0, shots.length - 1));
+  let selected = Math.min(start, Math.max(0, shots.length - 1));
   let active: Stroke | null = null;
   const current = () => strokes.get(shots[selected]!.id)!;
 
@@ -187,23 +157,8 @@ export function openReviewDraw(
     close.addEventListener("click", () => dialog.close());
   dialog.addEventListener("close", () => {
     host.remove();
-    if (options.collect) void done();
+    void done();
   });
-  const send = async () => {
-    submit!.disabled = true;
-    message!.textContent = "Sending…";
-    try {
-      await sendReviewChanges(questionId, shots, note!.value);
-      dialog.close();
-      await done();
-    } catch (error) {
-      journalCaught(error, "review-draw.openReviewDraw.send", null);
-      message!.textContent =
-        error instanceof Error ? error.message : "The changes could not be sent. Try again.";
-      submit!.disabled = false;
-    }
-  };
-  submit?.addEventListener("click", () => void send());
   dialog.showModal();
   counts();
 }
@@ -224,29 +179,4 @@ async function composite(shot: ReviewShot, strokes: readonly Stroke[]): Promise<
       "image/png",
     ),
   );
-}
-
-export function createReviewDraw(reload: () => Promise<void>) {
-  return {
-    mount(
-      element: HTMLElement,
-      data: ReviewShotSource | null,
-      engineUrl: string | null,
-      source: string | undefined,
-    ) {
-      const local =
-        engineUrl !== null && new URL(engineUrl).origin === location.origin && source === "live";
-      const questionId = element.dataset["question"] ?? "";
-      const shots = data && local ? reviewShots(data, questionId, engineUrl) : [];
-      element.hidden = shots.length === 0;
-      if (element.hidden || element.querySelector("button")) return;
-      renderMarkup(
-        element,
-        `<div class="row"><button class="btn primary" type="button">Draw on screenshots</button></div>`,
-      );
-      element
-        .querySelector("button")!
-        .addEventListener("click", () => openReviewDraw(questionId, shots, reload));
-    },
-  };
 }

@@ -121,7 +121,6 @@ export function* previewApprovalsSteps(q: Q, itemId: string, task: string) {
       url: row.url!,
       approvedAt: new Date(row.approvedAt!).toISOString(),
       approvedBy: row.approvedBy!,
-      evidenceIds: [] as string[],
     })) ?? []
   );
 }

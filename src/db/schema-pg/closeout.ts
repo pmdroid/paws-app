@@ -134,6 +134,7 @@ export const evidence = pgTable(
     createdAt: bigint("created_at", { mode: "number" }).notNull(),
     assetUrl: text("asset_url"),
     baseline: boolean().default(false).notNull(),
+    copyDeletedAt: bigint("copy_deleted_at", { mode: "number" }),
   },
   (table) => [
     index("evidence_item").on(table.itemId, table.createdAt),

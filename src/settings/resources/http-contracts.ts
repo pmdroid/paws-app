@@ -31,6 +31,7 @@ const storage = z.object({
   hasSessionToken: flag,
   sources: z.record(text, settingSource),
   closeoutLogRetentionDays: n.optional(),
+  deleteUploadedEvidence: flag.optional(),
   restartRequired: flag.optional(),
 });
 const storageInput = z.looseObject({
@@ -42,6 +43,7 @@ const storageInput = z.looseObject({
   secretAccessKey: z.unknown().optional(),
   sessionToken: z.unknown().optional(),
   closeoutLogRetentionDays: z.unknown().optional(),
+  deleteUploadedEvidence: z.unknown().optional(),
 });
 const files = z
   .object({

@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNotNull, isNull, sql, type SQL } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql, type SQL } from "drizzle-orm";
 import type { RecordedApproval } from "../core";
 import { type Q, type Steps } from "./db";
 import { jsonText } from "./json-text";
@@ -15,7 +15,6 @@ export type VisualReviewRow = {
   answered_at: number | null;
   feedback: string | null;
   head_commit: string | null;
-  carried: string | null;
   approval: string | null;
 };
 
@@ -27,11 +26,7 @@ export type NewVisualReviewRow = {
   createdAt: number;
   kind?: string;
   headCommit?: string | null;
-  carried?: unknown;
   approval?: RecordedApproval;
-  outcome?: string;
-  answeredBy?: string;
-  answeredAt?: number;
 };
 
 function rowColumns(q: Q) {
@@ -48,7 +43,6 @@ function rowColumns(q: Q) {
     answered_at: v.answeredAt,
     feedback: v.feedback,
     head_commit: v.headCommit,
-    carried: jsonText(v.carried) as SQL<string | null>,
     approval: jsonText(v.approval) as SQL<string | null>,
   };
 }
@@ -73,11 +67,7 @@ export function* insertVisualReviewRowSteps(q: Q, row: NewVisualReviewRow) {
       createdAt: row.createdAt,
       ...(row.kind === undefined ? {} : { kind: row.kind }),
       headCommit: row.headCommit ?? null,
-      carried: row.carried === undefined ? null : row.carried,
       approval: row.approval ?? null,
-      ...(row.outcome === undefined
-        ? {}
-        : { outcome: row.outcome, answeredBy: row.answeredBy, answeredAt: row.answeredAt }),
     }),
   );
 }
@@ -90,31 +80,6 @@ export function* visualReviewRowSteps(
   return (yield* q.one(q.orm.select(rowColumns(q)).from(v).where(eq(v.questionId, questionId)))) as
     | VisualReviewRow
     | undefined;
-}
-
-export function* approvedVisualReviewRowsSteps(
-  q: Q,
-  itemId: string,
-  checkId: string,
-): Steps<VisualReviewRow[]> {
-  const v = q.t.visualReview;
-  return (yield* q.all(
-    q.orm
-      .select(rowColumns(q))
-      .from(v)
-      .where(
-        and(
-          eq(v.itemId, itemId),
-          eq(v.checkId, checkId),
-          eq(v.kind, "review"),
-          inArray(v.outcome, ["accepted", "stale"]),
-          isNotNull(v.answeredBy),
-          // Invariant: An answer to a check's own question covers that one commit and is never carried over.
-          isNull(v.approval),
-        ),
-      )
-      .orderBy(...answeredFirst(q, "ASC")),
-  )) as VisualReviewRow[];
 }
 
 export function* recordVisualReviewAnswerRowSteps(
@@ -140,16 +105,6 @@ export function* recordVisualReviewAnswerRowSteps(
         headCommit: answer.headCommit ?? null,
       })
       .where(eq(v.questionId, questionId)),
-  );
-}
-
-export function* markVisualReviewRowStaleSteps(q: Q, questionId: string) {
-  const v = q.t.visualReview;
-  yield* q.exec(
-    q.orm
-      .update(v)
-      .set({ outcome: "stale" })
-      .where(and(eq(v.questionId, questionId), eq(v.outcome, "accepted"))),
   );
 }
 

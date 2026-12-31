@@ -26,7 +26,7 @@ import {
 import { PAWS_CLOSEOUT_NAME, PAWS_CLOSEOUT_VERSION, type EvaluateTrust } from "./evaluate/trust";
 import { createEvidenceStore } from "./evidence/store";
 import { evidenceAttemptKey } from "./retry";
-import { approvalsAtHead, publishedAtHead } from "./published";
+import { publishedAtHead } from "./published";
 import {
   loadCommitPolicy,
   confirmedOriginMain,
@@ -90,7 +90,7 @@ import {
   type Finding,
   type Gate,
   type Independence,
-  type EvidenceApproval,
+  type PreviewApproval,
   type PublishedEvidence,
   type ResolvedPolicy,
   type ResolvedCommand,
@@ -150,7 +150,7 @@ export type DecisionInput = {
   env?: NodeJS.ProcessEnv;
   published?: readonly PublishedEvidence[];
   acceptanceJudgement?: import("../core").AcceptanceJudgement;
-  approvals?: readonly EvidenceApproval[];
+  approvals?: readonly PreviewApproval[];
   bypassed?: readonly BypassedChecks[];
   policyCommit?: string;
   route?: CloseoutRoute;
@@ -175,7 +175,7 @@ export type RunRequest = {
   commandRunner?: CloseoutCommandPort;
   published?: readonly PublishedEvidence[];
   acceptanceJudgement?: import("../core").AcceptanceJudgement;
-  approvals?: readonly EvidenceApproval[];
+  approvals?: readonly PreviewApproval[];
   bypassed?: readonly BypassedChecks[];
   fromCi?: readonly CiSource[];
   fromTurn?: readonly TurnPass[];
@@ -1569,17 +1569,6 @@ async function finish(
           base,
           gitReader.compare,
         );
-  const approvals =
-    input.approvals === undefined
-      ? undefined
-      : await approvalsAtHead(
-          input.repo,
-          head,
-          input.approvals,
-          policy.items,
-          scrubCommandEnv(input.env),
-          base,
-        );
   const result = evaluate(
     policy,
     snapshot.records,
@@ -1590,7 +1579,7 @@ async function finish(
       ...(lines !== undefined ? { changedLines: lines } : {}),
       ...(lineRanges !== undefined ? { changedLineRanges: lineRanges } : {}),
       ...(published !== undefined ? { published } : {}),
-      ...(approvals !== undefined ? { approvals } : {}),
+      ...(input.approvals !== undefined ? { approvals: input.approvals } : {}),
       ...(policyError !== undefined ? { candidatePolicyError: policyError } : {}),
     }),
     input.trust,
