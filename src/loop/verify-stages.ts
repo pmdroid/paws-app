@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import {
   approvalFiles,
   ApprovalRefused,
+  checkedVerdict,
   titleLine,
   type AcceptedEvidence,
   type VerifyStages,
@@ -339,7 +340,7 @@ export function closeoutStages(
             }
           };
           const sink = host.evidence;
-          const verdict = await invoke(input, {
+          const ran = invoke(input, {
             evidence: sink && {
               async save(draft) {
                 const before = await savedBefore(host, candidate, draft);
@@ -387,20 +388,31 @@ export function closeoutStages(
               : "failed before it finished";
             return { kind: "blocked" as const, reason: `${candidate.itemId} ${how}.` };
           });
-          // Invariant: Whatever the plugin made of it, a check that waits for a command has no result yet.
-          if (waiting) throw waiting;
+          const finished = async () => {
+            const verdict = await ran;
+            // Invariant: Whatever the plugin made of it, a check that waits for a command has no result yet.
+            if (waiting) throw waiting;
+            if (verdict.kind === "needs_input")
+              return { kind: "blocked" as const, reason: "Verifier needs input" };
+            if (verdict.kind !== "needs_approval") return checkedVerdict(verdict);
+            const show = [...verdict.show];
+            await checkMedia(host.store, show);
+            return checkedVerdict({ ...verdict, show });
+          };
           // Why: The answers were no use, so the next try has to ask again. A stop leaves them for whoever goes on.
-          if (tools && ["blocked", "needs_input"].includes(verdict.kind) && !signal.aborted)
+          const askAgain = async () => {
+            if (!tools || signal.aborted) return;
             await host.assertCurrent().then(
               () => tools.drop("The check could not use this result."),
               (error: unknown) => journalCaught(error, "closeoutStages.drop", item.id),
             );
-          if (verdict.kind === "needs_input")
-            return { kind: "blocked", reason: "Verifier needs input" };
-          if (verdict.kind !== "needs_approval") return verdict;
-          const show = [...verdict.show];
-          await checkMedia(host.store, show);
-          return { ...verdict, show };
+          };
+          const result = await finished().catch(async (error: unknown) => {
+            if (!waiting) await askAgain();
+            throw error;
+          });
+          if (result.kind === "blocked") await askAgain();
+          return result;
         },
       };
     },

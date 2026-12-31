@@ -134,9 +134,9 @@ function binding(
 }
 
 /* Why: The result is kept in the database, and a plugin that cuts a text can leave half of an emoji. */
-const validate = (verdict: StageVerdict) => storableJson(checkedVerdict(verdict));
+export const checkedVerdict = (verdict: StageVerdict) => storableJson(knownVerdict(verdict));
 
-function checkedVerdict(verdict: StageVerdict): StageVerdict {
+function knownVerdict(verdict: StageVerdict): StageVerdict {
   switch (verdict.kind) {
     case "blocked":
       if (verdict.reason.trim()) return { kind: "blocked", reason: verdict.reason };
@@ -281,11 +281,12 @@ export async function verifyItems(
       const key = binding(identity, item, stage, accepted, facts);
       const bound = sha256Text(key);
       const receipt = await registry.receipts.read(bound);
-      const saved = receipt?.key === key ? validate(receipt.verdict as StageVerdict) : undefined;
+      const saved =
+        receipt?.key === key ? checkedVerdict(receipt.verdict as StageVerdict) : undefined;
       const result =
         saved ??
         (execute !== undefined
-          ? validate(
+          ? checkedVerdict(
               await stage.run(
                 { base, head, itemId: item.id, policyDigest: policy.digest, binding: bound },
                 accepted,

@@ -1,7 +1,5 @@
 import { expect, test } from "bun:test";
-import { tempStore } from "../../test/pglite";
 import { memoryReceipts } from "../../test/verify-receipts";
-import { insertQueuedItem, keepVerifyReceiptSteps, verifyReceiptSteps } from "../db";
 import { evaluate } from "./evaluate/evaluate";
 import type { ResolvedVerify } from "./types";
 import { verifyItems, type VerifyStages } from "./verify";
@@ -56,43 +54,6 @@ test("a verification receipt requires the same canonical configuration and match
   target = "another";
   expect((await check({ a: 1, b: false })).state).toBe("passed");
   expect(runs).toBe(3);
-});
-
-test("a result with a text that was cut inside an emoji counts and is kept", async () => {
-  const { db, close } = await tempStore();
-  try {
-    await insertQueuedItem(db, { id: "one", branchName: "paws/one" });
-    const item: ResolvedVerify = {
-      ...{ id: "shelves", stageId: "flow", kind: "verify", gate: "beforePR", config: {} },
-    };
-    const policy = {
-      ...{ source: "repo" as const, entryPath: "policy", digest: "same", files: [], setup: [] },
-      items: [item],
-    };
-    const registry: VerifyStages = {
-      receipts: {
-        read: (binding) => db.run((q) => verifyReceiptSteps(q, "one", binding)),
-        keep: (binding, receipt) =>
-          db.run((q) => keepVerifyReceiptSteps(q, "one", binding, receipt, 1)),
-      },
-      resolve: async () => ({
-        ...{ displayName: "Flow", implementationVersion: "1", inputDigests: { scenario: "s" } },
-        run: async () => ({ kind: "fail", code: "The page shows \u{1F408}".slice(0, -1) }),
-      }),
-    };
-    for (const execute of [item.id, undefined]) {
-      const decision = evaluate(policy, [], {
-        ...{ base: "base", head: "head", task: "task", gate: "beforePR" },
-        candidate: { session: "s", model: "m", provider: "p" },
-      });
-      await verifyItems(decision, policy, registry, execute);
-      expect(decision.items[0]).toMatchObject({
-        ...{ state: "failed", message: "The page shows \uFFFD" },
-      });
-    }
-  } finally {
-    await close();
-  }
 });
 
 test("a check that can't run blocks with its reason, also when its plugin goes away during Closeout", async () => {

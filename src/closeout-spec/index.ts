@@ -187,6 +187,7 @@ export { ciPattern } from "./ci-pattern";
 export { createFakeGitReader, type GitReader } from "./policy/git";
 
 export { PolicyReadUnavailable, type PolicyReadError } from "./policy/git";
+export { checkedVerdict } from "./verify";
 export type { AcceptedEvidence, VerifyReceipt, VerifyStages } from "./verify";
 export { approvalFiles, ApprovalRefused, parseApproval, titleLine } from "./approval";
 export type { PolicyCheck } from "./checks-view";

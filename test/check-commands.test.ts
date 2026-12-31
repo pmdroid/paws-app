@@ -211,6 +211,31 @@ test("a check that was held back asks the runner again, and so does another comm
   expect(await commandCount(f)).toBe(6);
 });
 
+test.each([
+  ["a question that Paws can't show", { kind: "needs_approval", question: "\n", show: [] }],
+  ["a result without its reason", { kind: "fail", code: " " }],
+] as const)("%s has the check ask the runner again", async (_name, came) => {
+  const f = await fixture();
+  const odd: StagePlugin<StageNeed> = {
+    ...plugin,
+    async run(input, context) {
+      const verdict = await plugin.run(input, context);
+      return verdict.kind === "blocked" ? (came as unknown as typeof verdict) : verdict;
+    },
+  };
+  const refused = closeout(f, undefined, odd).then(
+    () => false,
+    () => true,
+  );
+  await answer(f, []);
+  await answer(f, ["secret"]);
+  expect(await refused).toBe(true);
+  const again = closeout(f, undefined, odd);
+  await answer(f, []);
+  await answer(f, []);
+  expect(await again).toMatchObject({ kind: "pass" });
+});
+
 test("a new commit ends the command of the old one, and its late result counts for nothing", async () => {
   const f = await fixture();
   await expect(evaluate(f)).rejects.toThrow(CloseoutWaiting);
