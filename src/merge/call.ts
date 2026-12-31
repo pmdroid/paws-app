@@ -1,5 +1,5 @@
 import type { Execution, MergeCame, MergeInput } from "../db";
-import type { ExecutionKind } from "../executions";
+import { canLand, type ExecutionKind } from "../executions";
 import type { CodeHost } from "../plugins";
 import type { MergeStep } from "./step";
 
@@ -24,7 +24,7 @@ export function mergeKind(options: {
   const { hostOf, now, ended } = options;
   return {
     ...(ended ? { ended } : {}),
-    async run({ input }, signal) {
+    async run({ input, deadlineAt }, signal) {
       const { repository, number, head, queue } = input as MergeInput;
       const host = hostOf(repository);
       const read = await host?.changes.read({ repository, number }, { signal });
@@ -41,8 +41,8 @@ export function mergeKind(options: {
         if (entry?.known === false) return unread;
         if (entry?.value.state === "merged")
           return saw({ merged: true, commit: entry.value.commit });
-        const queued = entry?.value.state === "queued";
-        return saw({ merged: false, outcome: queued ? "queued" : "not_merged" });
+        if (entry?.value.state === "queued") return saw({ merged: false, outcome: "queued" });
+        return canLand(deadlineAt, now()) ?? saw({ merged: false, outcome: "not_merged" });
       }
       const how = change?.state === "open" ? "has another commit now" : "is closed";
       return {

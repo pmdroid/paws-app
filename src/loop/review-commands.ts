@@ -8,6 +8,7 @@ import {
   dropWorkResultsSteps,
   emitJobReady,
   executionRunnerWorkSteps,
+  failWorkResultsSteps,
   isWorkspaceKeySteps,
   runnerExecutionReceiptSteps,
   type Execution,
@@ -56,8 +57,17 @@ export function reviewTurns(
     return { policyDigest, binding, position: `${request.itemId}:${request.round}:` };
   };
 
+  async function unusable(request: ReviewRequest, reason: string) {
+    const { binding, position } = place(request);
+    const prefix = `${check}:${binding}:${position}`;
+    failed.add(prefix);
+    await store.transaction((q) => failWorkResultsSteps(q, itemId, prefix, reason));
+  }
+
   async function again(last: Execution, ask: RunnerAsk): Promise<RunnerAsk | null> {
     // Why: The errors before a runner had the command are counted by the execution itself.
+    // Why: An answer that nobody could read is the last one, so that a person hears of it.
+    if (last.state === "done") return null;
     if (last.dispatchId === null || last.number >= MOST_NUMBERS) return null;
     const receipt = await store.run(function* (q) {
       const at = yield* executionRunnerWorkSteps(q, last.id);
@@ -114,8 +124,9 @@ export function reviewTurns(
       const { result, execution } = answer;
       const { identity, reviewText = "", tokens } = result;
       if (!identity) {
-        failed.add(`${check}:${binding}:${position}`);
-        throw new Error("Reviewer did not report a concrete session model");
+        const reason = "Reviewer did not report a concrete session model";
+        await unusable(request, reason);
+        throw new Error(reason);
       }
       return {
         ...{ identity, text: reviewText, question: questionOf(answer.ask) },
@@ -124,10 +135,7 @@ export function reviewTurns(
         ...(tokens === undefined ? {} : { tokens }),
       };
     },
-    unusable(request) {
-      const { binding, position } = place(request);
-      failed.add(`${check}:${binding}:${position}`);
-    },
+    unusable,
     async dropFailed(reason) {
       if (failed.size === 0) return;
       await store.transaction(function* (q) {

@@ -67,7 +67,7 @@ function fixture(parts: Partial<CodeHost> = {}, changes: Partial<CodeHost["chang
       head: HEAD,
       expected: null,
       changed: ["widgets.txt"],
-      begin: async () => {},
+      begin: async () => new AbortController().signal,
       async push() {
         calls.push("push");
         remote.branches.set(BRANCH, HEAD);

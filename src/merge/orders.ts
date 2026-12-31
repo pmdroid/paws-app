@@ -43,7 +43,7 @@ import {
   type Steps,
   type WorkItemRecord,
 } from "../db";
-import { actHere } from "../executions";
+import { actHere, ExecutionTaken } from "../executions";
 import type { ChangeRef, CodeHost } from "../plugins";
 import { LOOK_MS, PENDING_MERGE, pendingMergeOutcome, type HostOf } from "./call";
 import { readReview } from "./host";
@@ -598,6 +598,8 @@ export async function mergeThroughGitHubQueue(
   merge: MergeContext,
   payload: unknown,
   published: MergePull,
+  /* Security: Throws in the transaction that starts the call when the pull request may not go in any more. */
+  mayEnter: (q: Q) => Steps<void>,
   cache?: QueueCache,
 ): Promise<MergeStep | "no_queue"> {
   const { store, item, caps } = merge;
@@ -640,22 +642,25 @@ export async function mergeThroughGitHubQueue(
     queued: watch.queued,
     ...(cache ? { cache } : {}),
     beforeEnqueue: async () => {
-      await act.begin((q) =>
-        enqueueWorkspaceWebhookSteps(q, {
+      sent = true;
+      return act.begin(function* (q) {
+        yield* mayEnter(q);
+        yield* enqueueWorkspaceWebhookSteps(q, {
           type: "pull_request.ready",
           itemId: item.id,
           url: pullUrl(repository, pull),
           pullNumber: pull.number,
           head,
           now: caps.now(),
-        }),
-      );
-      sent = true;
+        });
+      });
     },
   }).catch(async (error: unknown) => {
     await unknown(errorSummary(error));
+    if (error instanceof ExecutionTaken) return null;
     throw error;
   });
+  if (!result) return pendingMergeOutcome();
   const lost = sent && result.outcome === "unreadable";
   if (lost) await unknown(PENDING_MERGE);
   else {

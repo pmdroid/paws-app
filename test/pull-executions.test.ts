@@ -6,7 +6,7 @@ import { RepositoryUnavailableError } from "../src/git";
 import { deliveryKinds } from "../src/loop";
 import type { PublishChangeInput } from "../src/loop/publish-change";
 import { lastPullCall, openedByPaws, publishOnce } from "../src/loop/pull-execution";
-import { createFakeCodeHost, type CodeHost } from "../src/plugins";
+import { createFakeCodeHost, type Change, type CodeHost } from "../src/plugins";
 import { joinFakeWorkspaceSteps } from "./fake-workspace";
 import { serverPostgres, tempStore } from "./pglite";
 import { dying } from "./stopping-store";
@@ -37,7 +37,10 @@ async function world() {
   const { plugin, context, connection, remote, repository } = createFakeCodeHost();
   const real = plugin.host(context, connection);
   const sent: string[] = [];
-  const state = { around: null as { write: Write; how: Around } | null };
+  const state = {
+    around: null as { write: Write; how: Around } | null,
+    bot: null as CodeHost["bot"] | null,
+  };
   const through = (write: Write) =>
     ((...args: unknown[]) => {
       const send = () => {
@@ -48,6 +51,7 @@ async function world() {
     }) as never;
   const host: CodeHost = {
     ...real,
+    bot: (...args) => (state.bot ?? real.bot)(...args),
     changes: { ...real.changes, open: through("open"), edit: through("edit") },
   };
   const hostOf = () => host;
@@ -69,6 +73,18 @@ async function world() {
     call: () => db.run((q) => pullExecutionSteps(q, ITEM)),
     last: () => lastPullCall({ store: db, clock, hostOf }, ITEM),
     opened: (number: number) => openedByPaws({ store: db, clock, hostOf }, ITEM, BRANCH, number),
+    async openAs(change: Partial<Change>) {
+      const head = remote.branches.get(BRANCH)!;
+      const text = { title: "", body: "" };
+      await real.changes.open({
+        repository,
+        branch: BRANCH,
+        base: "main",
+        expectedHead: head,
+        ...text,
+      });
+      Object.assign(remote.changes[0]!, change);
+    },
     async loop() {
       const loop = new JobLoop(db, clock, { workerId: "other" });
       const kinds = deliveryKinds({ store: db, hostOf, now: () => clock.now() });
@@ -78,6 +94,9 @@ async function world() {
   };
 }
 type World = Awaited<ReturnType<typeof world>>;
+
+/* Why: After this time a request that got lost can't change anything any more. */
+const OVER_MS = 90_000;
 
 type Death =
   | "before the request"
@@ -89,7 +108,13 @@ const deaths: Death[] = [
   "after the answer, before saving",
 ];
 
-async function died(w: World, write: Write, when: Death, more: Partial<PublishChangeInput> = {}) {
+async function died(
+  w: World,
+  write: Write,
+  when: Death,
+  more: Partial<PublishChangeInput> = {},
+  since = OVER_MS,
+) {
   const plane = dying(w.db, Infinity);
   const gone = Promise.withResolvers<"stopped">();
   const forEver = () => {
@@ -107,7 +132,7 @@ async function died(w: World, write: Write, when: Death, more: Partial<PublishCh
   expect(await Promise.race([pass, gone.promise])).toBe("stopped");
   expect(await w.call()).toMatchObject({ state: "working", starts: 1 });
   w.state.around = null;
-  w.clock.advance(DEFAULT_LEASE_MS + 1);
+  w.clock.advance(since);
 }
 
 describe("a control plane that dies around the pull request", () => {
@@ -155,6 +180,64 @@ describe("a control plane that dies around the pull request", () => {
       expect(w.sent.filter((write) => write === "open")).toHaveLength(1);
     },
   );
+});
+
+describe("a pull request call that may still land", () => {
+  test.each<Write>(["open", "edit"])("nobody goes on before the lost %s is over", async (write) => {
+    const w = await world();
+    const more = write === "edit" ? { title: "Better title", recordedPull: 1 } : {};
+    if (write === "edit") {
+      await w.publish();
+      Object.assign(w.remote.changes[0]!, { createdAt: 1 });
+    }
+    await died(w, write, "before the request", more, DEFAULT_LEASE_MS + 1);
+    const before = [...w.sent];
+    await expect(w.publish(more)).rejects.toBeInstanceOf(RepositoryUnavailableError);
+    await w.loop();
+    expect(w.sent).toEqual(before);
+    expect((await w.call())?.state).toBe("waiting");
+    w.clock.advance(OVER_MS);
+    expect(await w.publish(more)).toMatchObject({ outcome: "published", pull: { number: 1 } });
+    expect(w.remote.changes).toHaveLength(1);
+  });
+
+  test("one that Paws opened is known at once", async () => {
+    const w = await world();
+    await died(w, "open", "after the request, before the answer", {}, DEFAULT_LEASE_MS + 1);
+    expect(await w.last()).toMatchObject({ state: "done", result: { number: 1 } });
+  });
+});
+
+describe("a pull request of somebody else after a crash", () => {
+  const theirs = { author: { login: "sam", bot: false }, title: "Theirs" };
+  test.each(["at another commit", "at the same commit"])(
+    "one that they opened later %s isn't Paws' own",
+    async (at) => {
+      const w = await world();
+      await died(w, "open", "before the request");
+      if (at === "at another commit") w.remote.branches.set(BRANCH, NEXT);
+      await w.openAs(theirs);
+      expect(w.remote.changes[0]!.createdAt).toBeGreaterThan(w.clock.now());
+      expect(await w.last()).toMatchObject({ state: "done", result: { outcome: "not_opened" } });
+      expect(await w.opened(1)).toBe(false);
+    },
+  );
+
+  test("one that Paws opened as the person who linked an account is its own", async () => {
+    const w = await world();
+    const member = { login: "Sam", token: "token" };
+    await died(w, "open", "after the request, before the answer", { member });
+    expect(w.remote.changes[0]!.author).toMatchObject({ login: "Sam" });
+    expect(await w.opened(1)).toBe(true);
+  });
+
+  test("nobody guesses while the host doesn't say who Paws is", async () => {
+    const w = await world();
+    await died(w, "open", "after the request, before the answer");
+    w.state.bot = async () => ({ state: "unavailable", message: "down" });
+    await expect(w.last()).rejects.toBeInstanceOf(RepositoryUnavailableError);
+    expect((await w.call())?.state).toBe("waiting");
+  });
 });
 
 describe("the pull request execution", () => {

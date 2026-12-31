@@ -55,6 +55,9 @@ function around(h: MergeHarnessPg, step: (send: () => Enter) => Enter) {
 
 const mergeOf = (db: Db, id: string) => db.run((q) => mergeExecutionSteps(q, id));
 
+/* Why: After this time a request that got lost can't change anything any more. */
+const OVER_MS = 90_000;
+
 type Death =
   | "before the request"
   | "after the request, before the answer"
@@ -65,7 +68,7 @@ const deaths: Death[] = [
   "after the answer, before saving",
 ];
 
-async function died(h: MergeHarnessPg, item: HarnessItem, when: Death) {
+async function died(h: MergeHarnessPg, item: HarnessItem, when: Death, since = OVER_MS) {
   const plane = dying(h.db, Infinity);
   const gone = Promise.withResolvers<"stopped">();
   const forEver = () => {
@@ -84,7 +87,7 @@ async function died(h: MergeHarnessPg, item: HarnessItem, when: Death) {
     ...{ state: "working", starts: 1 },
     input: { head: item.accepted, number: item.pull, repository: "acme/app", queue: true },
   });
-  h.clock.advance(DEFAULT_LEASE_MS + 1);
+  h.clock.advance(since);
   h.state.wrapHost = (host) => host;
 }
 
@@ -130,6 +133,17 @@ describe("a control plane that dies around the call to GitHub's merge queue", ()
     });
     expect(await h.pass(item.id)).toMatchObject(entered ? queued : { kind: "returned" });
     expect(queue.enqueued).toHaveLength(Number(entered));
+  });
+
+  test("nobody says that it isn't in there before the call is over", async () => {
+    const { h, queue, item } = await open();
+    await died(h, item, "before the request", DEFAULT_LEASE_MS + 1);
+    await loopOf(h, item);
+    expect(await h.pass(item.id)).toMatchObject({ kind: "wait", reason: "merge_outcome" });
+    expect(await mergeOf(h.db, item.id)).toMatchObject({ state: "waiting", number: 1 });
+    h.clock.advance(OVER_MS);
+    expect(await h.pass(item.id)).toEqual({ kind: "returned" });
+    expect(queue.enqueued).toEqual([]);
   });
 
   test("the queue merged it meanwhile", async () => {
@@ -213,6 +227,44 @@ describe("the call to GitHub's merge queue", () => {
       ...{ state: "done" },
       result: { merged: false, outcome: "blocked" },
     });
+  });
+
+  test("rules that change between the risk and the call keep it out", async () => {
+    const { h, queue, item } = await open();
+    h.state.sameRiskRules = () => false;
+    expect(await h.pass(item.id)).toMatchObject({ kind: "wait", reason: "policy", reread: true });
+    expect(await mergeOf(h.db, item.id)).toBeNull();
+    expect(queue.enqueued).toEqual([]);
+  });
+
+  test("it leaves the queue when a person has to approve the commit now", async () => {
+    const { h, queue, item } = await open();
+    expect(await h.pass(item.id)).toMatchObject(queued);
+    h.state.risk = () => "missing";
+    const payload = { itemId: item.id, githubQueue: { queued: true, position: 1 } };
+    expect(await h.pass(item.id, payload)).toEqual({ kind: "asked" });
+    expect(queue.isQueued(item.pull)).toBe(false);
+    expect(h.state.riskAsked).toEqual([item.accepted]);
+  });
+
+  test("it leaves the queue when Closeout doesn't accept the commit any more", async () => {
+    const { h, queue, item } = await open();
+    expect(await h.pass(item.id)).toMatchObject(queued);
+    await h.db.run((q) => q.exec(q.orm.update(q.t.workItem).set({ acceptedHead: null })));
+    const payload = { itemId: item.id, githubQueue: { queued: true, position: 1 } };
+    expect(await h.pass(item.id, payload)).toEqual({ kind: "returned" });
+    expect(queue.isQueued(item.pull)).toBe(false);
+    expect((await getWorkItem(h.db, item.id))?.state).toBe("verifying");
+  });
+
+  test("one that the queue merged a moment ago counts as merged", async () => {
+    const { h, queue, item } = await open();
+    expect(await h.pass(item.id)).toMatchObject(queued);
+    queue.merge(item.pull, "queue-merge-sha");
+    h.state.risk = () => "missing";
+    const payload = { itemId: item.id, githubQueue: { queued: true, position: 1 } };
+    expect(await h.pass(item.id, payload)).toEqual({ kind: "merged" });
+    expect(h.state.riskAsked).toEqual([]);
   });
 
   test("a commit that Closeout didn't accept never goes in", async () => {

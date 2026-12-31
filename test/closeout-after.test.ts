@@ -49,6 +49,7 @@ type Scenario = {
   laterCi?: string[];
   // Why: A set of commands is an execution. Closeout stops for it the first time, and starts over when it ended.
   waits?: boolean;
+  reviews?(id: string): void;
 };
 
 async function scenario(items: string[], options: Scenario = {}) {
@@ -124,8 +125,9 @@ async function scenario(items: string[], options: Scenario = {}) {
     },
   };
   const reviewer: Reviewer = {
-    async review() {
+    async review(request) {
       events.push("review");
+      options.reviews?.(request.itemId);
       return {
         session: "review-session",
         model: "codex",
@@ -282,6 +284,45 @@ describe("after", () => {
     expect(result.outcome).toBe("accepted");
   }, 30_000);
 
+  test.each([
+    {
+      name: "one behind a plugin check, one behind a review",
+      behind: [command("smoke", ", after: [flow]"), command("publish", ", after: [review]")],
+    },
+    { name: "one behind both", behind: [command("publish", ", after: [flow, review]")] },
+    {
+      name: "one behind a command and a review",
+      behind: [
+        command("site", ", after: [flow, review]"),
+        command("publish", ", after: [smoke, review]"),
+        command("smoke", ", after: [flow]"),
+      ],
+    },
+    {
+      name: "one behind a plugin check that waits for a review",
+      behind: [plugin("page", ", after: [review]"), command("publish", ", after: [page]")],
+    },
+  ])(
+    "on a remote runner, no command runs twice when Closeout starts over: $name",
+    async ({ behind }) => {
+      const own = ["test", "lint", "smoke", "site", "publish"];
+      for (const top of ["", "review_first: {}"])
+        for (const extra of ["", ", parallel: true"]) {
+          const { result, events } = await scenario(
+            [
+              ...[command("test"), command("lint", ", fast: true")],
+              ...[plugin("flow", ", after: [test]"), review("review", extra), ...behind],
+            ],
+            { remote: true, waits: true, ...(top ? { top } : {}) },
+          );
+          const ran = events.filter((one) => own.includes(one)).toSorted();
+          expect(ran).toEqual([...new Set(ran)]);
+          expect(result.outcome).toBe("accepted");
+        }
+    },
+    60_000,
+  );
+
   test("on a remote runner, an approved bypass frees the checks behind the failed one", async () => {
     const { result, events, rows } = await scenario(
       [command("test"), command("smoke", ", after: [test]")],
@@ -344,6 +385,21 @@ describe("after", () => {
     );
     expect(events).toEqual(["test", "smoke"]);
     expect(rows.smoke?.[0]).toBe("passed");
+    expect(result.outcome).toBe("accepted");
+  }, 30_000);
+
+  test("a failed review doesn't lose the answer of another one while a third still runs", async () => {
+    const calls: string[] = [];
+    const { result } = await scenario([review("good"), review("broken"), review("slow")], {
+      retry: [],
+      reviews(id) {
+        calls.push(id);
+        if (calls.length > 3) return;
+        if (id === "broken") throw new Error("It crashed");
+        if (id === "slow") throw new CloseoutWaiting(["slow"]);
+      },
+    });
+    expect(calls).toEqual(["good", "broken", "slow", "broken", "slow"]);
     expect(result.outcome).toBe("accepted");
   }, 30_000);
 

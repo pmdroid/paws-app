@@ -30,7 +30,7 @@ import {
   stoppedResponseSteps,
   withOpenFindingsSteps,
 } from "./stop-response";
-import { mergeCallInFlightSteps } from "./delivery-executions";
+import { giveMergeUpSteps, mergeCallInFlightSteps } from "./delivery-executions";
 import { getConfirmedRemoteMergeSteps } from "./remote-merges";
 import { type Q, type Db, type Steps } from "./db";
 import { trackerLabel, trackerName } from "./tracker-label";
@@ -102,7 +102,10 @@ export function* applyCommandRowsSteps(
     const { workItem, question, job: jobTable } = tx0.t;
     const item = yield* getWorkItemSteps(tx0, command.itemId);
     if (item === null) return { applied: false };
-    if (!isTerminalWorkItemState(item.state) && (yield* mergeCallInFlightSteps(tx0, item.id))) {
+    const calling =
+      !isTerminalWorkItemState(item.state) && (yield* mergeCallInFlightSteps(tx0, item.id));
+    const lost = calling ? yield* giveMergeUpSteps(tx0, item.id, now) : null;
+    if (calling && lost === null) {
       /* Invariant: The command row is the durable request. Do not fence the lane before it
        * records GitHub's fact.
        */
@@ -143,14 +146,14 @@ export function* applyCommandRowsSteps(
       options.keepPullRequest !== false &&
       (item.state === "paused" || transition(item.state, "pause").ok)
     )
-      return yield* pauseFromTrackerSteps(tx0, item, now);
+      return yield* pauseFromTrackerSteps(tx0, item, now, lost);
     if (!transition(item.state, "cancel").ok) return { applied: false };
     try {
       yield* tx0.transaction(function* (tx1) {
         if (!(yield* haltSteps(tx1, item, now))) throw new Error("Stop owner changed");
         yield* applyWorkItemEventSteps(tx1, item.id, "cancel", {
           now,
-          reason: options.cancelReason,
+          reason: said(options.cancelReason, lost) || undefined,
         });
       });
     } catch (caughtError1) {
@@ -224,7 +227,7 @@ export function* applyCommandRowsSteps(
         : command.source === "dashboard"
           ? "Stopped from Paws."
           : "Stopped.");
-    const text =
+    const text = said(
       options.responseOnly && response !== undefined
         ? response
         : yield* withOpenFindingsSteps(
@@ -234,7 +237,9 @@ export function* applyCommandRowsSteps(
               reason: response !== undefined,
               pullClosing: closing,
             }),
-          );
+          ),
+      lost,
+    );
     yield* enqueueOutboxOnceSteps(tx0, {
       target: OUTBOX_ACTIVITY.target,
       op: OUTBOX_ACTIVITY.op,
@@ -265,18 +270,21 @@ type CommandOptions = {
   closePullRequest?: { comment: string };
 };
 
+const said = (...parts: readonly (string | null | undefined)[]) => parts.filter(Boolean).join(" ");
+
 const PAUSED_RESPONSE = "Paused. Reply here or re-delegate to continue.";
 
 export function* pauseFromTrackerSteps(
   q: Q,
   item: WorkItemRecord,
   now: number,
+  lost: string | null = null,
 ): Steps<{ applied: boolean }> {
   if (item.state !== "paused") {
     try {
       yield* q.transaction(function* (tx2) {
         if (!(yield* haltSteps(tx2, item, now))) throw new Error("Stop owner changed");
-        yield* applyWorkItemEventSteps(tx2, item.id, "pause", { now });
+        yield* applyWorkItemEventSteps(tx2, item.id, "pause", { now, reason: lost ?? undefined });
       });
     } catch (caughtError) {
       journalCaught(caughtError, "commands.pauseFromTracker.applyWorkItemEvent", item.id);
@@ -292,7 +300,12 @@ export function* pauseFromTrackerSteps(
     delivery: "stop",
     generation,
     idempotencyKey: `command:stop:${sessionId}:${generation}`,
-    payload: { sessionId, kind: "response", body: PAUSED_RESPONSE, id: crypto.randomUUID() },
+    payload: {
+      sessionId,
+      kind: "response",
+      body: said(PAUSED_RESPONSE, lost),
+      id: crypto.randomUUID(),
+    },
     now,
   });
   return { applied: true };

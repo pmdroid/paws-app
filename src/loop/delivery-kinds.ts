@@ -9,12 +9,12 @@ import {
 } from "../db";
 import type { ExecutionKinds } from "../executions";
 import { mergeKind, type HostOf } from "../merge";
-import { pullKind } from "./pull-execution";
+import { pullKind, type PullHostOf } from "./pull-execution";
 
 /* Invariant: What the job loop does with a pull request call or a merge call that nobody finished. Both only look. */
 export function deliveryKinds(options: {
   store: Db;
-  hostOf: HostOf;
+  hostOf(repository: string): (ReturnType<HostOf> & ReturnType<PullHostOf>) | null;
   now(): number;
 }): ExecutionKinds {
   const { store, hostOf, now } = options;

@@ -235,7 +235,7 @@ An execution is one piece of work that takes time or can fail, such as an agent'
 | `cancelled` | Somebody or something stopped it                                                            |
 | `unclear`   | It may have changed something outside, and Paws can't tell. A person decides                |
 
-`changes: true` marks an execution that changes something outside of Paws. When its control plane dies, or it fails with an error that isn't `Refused`, it ends as `unclear` instead of running again. `merge` and `pull-request` only look at the code host after that, so they start again. Every execution ends at its third error or its fifth lost control plane.
+`changes: true` marks an execution that changes something outside of Paws. When its control plane dies, or it fails with an error that isn't `Refused`, it ends as `unclear` instead of running again. `merge` and `pull-request` only look at the code host after that, so they start again. A look may not say that the change didn't happen before `deadlineAt`, since the lost request can still land until then. Every execution ends at its third error or its fifth lost control plane.
 
 | Kind                    | What it does                                                                 | Code                           |
 | ----------------------- | ---------------------------------------------------------------------------- | ------------------------------ |

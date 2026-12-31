@@ -41,7 +41,7 @@ import {
   recordItemCandidateSteps,
   wakeMergesBehindSteps,
 } from "../db";
-import { actHere, lookHere } from "../executions";
+import { actHere, ExecutionTaken, lookHere } from "../executions";
 import { journal, journalCaught } from "../journal";
 import type { UpdateBranchResult } from "../plugins";
 import { rerunItemCi } from "./ci-rerun";
@@ -171,6 +171,10 @@ export type MergeCapabilities = OrderCapabilities & {
   assertReady(item: WorkItemRecord): Promise<void>;
   riskApproval(item: WorkItemRecord, published: MergePublication): Promise<RiskApproval>;
   askRiskApproval(item: WorkItemRecord, published: MergePublication): Promise<MergeStep>;
+  /* Security: Whether the files that need a person are still the ones that `publish` told the risk with. It runs in the
+   * transaction that starts the merge, so nobody can change them in between.
+   */
+  sameRiskRules?(published: MergePublication): Promise<(q: Q) => Steps<boolean>>;
   mergedOutsideLane(
     item: WorkItemRecord,
   ): Promise<Omit<ConfirmedRemoteMerge, "itemId" | "confirmedAt"> | null | "unknown">;
@@ -301,7 +305,39 @@ async function rerunInfrastructureFailure(
   return { kind: "wait", reason: "ci", message, base, head };
 }
 
+class RiskRulesMoved extends Error {}
+
+const RISK_RULES_MOVED =
+  "The files that need a person changed meanwhile. Paws looks at this pull request again.";
+
 export async function advanceMerge(
+  store: Db,
+  input: { itemId: string; payload: unknown; jobId: number },
+  caps: MergeCapabilities,
+): Promise<MergeStep> {
+  try {
+    return await advance(store, input, caps);
+  } catch (error) {
+    if (!(error instanceof RiskRulesMoved)) throw error;
+    return {
+      kind: "wait",
+      reason: "policy",
+      reread: true,
+      queued: true,
+      message: RISK_RULES_MOVED,
+    };
+  }
+}
+
+/* Security: Runs right before a merge call, in the transaction that starts its execution. */
+async function riskRulesStay(caps: MergeCapabilities, published: MergePublication) {
+  const same = await caps.sameRiskRules?.(published);
+  return function* (q: Q): Steps<void> {
+    if (same && !(yield* same(q))) throw new RiskRulesMoved();
+  };
+}
+
+async function advance(
   store: Db,
   input: { itemId: string; payload: unknown; jobId: number },
   caps: MergeCapabilities,
@@ -356,10 +392,14 @@ export async function advanceMerge(
   // Invariant: Paws never rebases a pull request that is in GitHub's queue, also when it can't read the rules now.
   const entered = githubQueueWatch(payload)?.queued === true;
   if (!reviewOnly && (entered || (await baseHasMergeQueue(store, published, caps.now())))) {
-    if (riskApproval === "missing") return holdForRisk(store, item, caps, published);
+    const accepted = await acceptedCommit(store, item.id, published.head);
+    const mayMerge = riskApproval !== "missing" && accepted;
+    const left = entered && !mayMerge ? await leaveGitHubQueue(published, caps.now) : null;
+    if (riskApproval === "missing" && left !== "merged")
+      return holdForRisk(store, item, caps, published);
     const refused = await githubQueuePolicy(merge, caps, published, payload);
     if (refused) return refused;
-    if (!entered && !(await acceptedCommit(store, item.id, published.head))) {
+    if (!accepted && left !== "merged") {
       await reverify(
         merge,
         { kind: "reverify", head: published.head, base: "", rebased: false },
@@ -371,6 +411,7 @@ export async function advanceMerge(
       merge,
       payload,
       published,
+      await riskRulesStay(caps, published),
       baseQueueCache(store, published, () => caps.now()),
     );
     if (handed !== "no_queue") {
@@ -502,6 +543,7 @@ export async function advanceMerge(
         if (!(await mergeHeld(merge))) manualReady = { base: facts.base, head };
         return { merged: false, outcome: "blocked", branch: facts.branch, base: facts.base, head };
       }
+      const rulesStay = await riskRulesStay(caps, published);
       const act = actHere(store, caps, (q) =>
         askDeliverySteps(
           q,
@@ -523,6 +565,7 @@ export async function advanceMerge(
             : {}),
           beforeMergeCall: (expectedHead) =>
             act.begin(function* (q) {
+              yield* rulesStay(q);
               yield* voice.status(
                 q,
                 item,
@@ -546,6 +589,8 @@ export async function advanceMerge(
             ? { result: { merged: false, outcome: "refused" } satisfies MergeCame }
             : { later: caps.now() + LOOK_MS, reason: errorSummary(error) },
         );
+        if (error instanceof ExecutionTaken)
+          return { merged: false, outcome: "unknown", branch: facts.branch, head } as const;
         throw error;
       });
       if (squashed.outcome === "unknown")

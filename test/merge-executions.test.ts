@@ -3,12 +3,15 @@ import path from "node:path";
 import { afterEach, describe, expect, test } from "bun:test";
 import { DEFAULT_LEASE_MS, JOB_KIND } from "../src/core";
 import {
+  applyWorkCommand,
   applyWorkItemEventSteps,
   getConfirmedRemoteMerge,
   getWorkItem,
   getWorkItemSteps,
   JobLoop,
   listJobs,
+  listOutbox,
+  listWorkItemEventRows,
   mergeCallInFlightSteps,
   mergeExecutionSteps,
   type Db,
@@ -56,6 +59,9 @@ function watch(h: MergeHarnessPg, around: (send: () => Promise<unknown>) => Prom
   return sent;
 }
 
+/* Why: After this time a request that got lost can't change anything any more. */
+const OVER_MS = 90_000;
+
 type Death =
   | "before the request"
   | "after the request, before the answer"
@@ -66,7 +72,12 @@ const deaths: Death[] = [
   "after the answer, before saving",
 ];
 
-async function died(h: MergeHarnessPg, item: HarnessItem, when: Death): Promise<string[]> {
+async function died(
+  h: MergeHarnessPg,
+  item: HarnessItem,
+  when: Death,
+  since = OVER_MS,
+): Promise<string[]> {
   const plane = dying(h.db, Infinity);
   const gone = Promise.withResolvers<"stopped">();
   const forEver = () => {
@@ -85,16 +96,20 @@ async function died(h: MergeHarnessPg, item: HarnessItem, when: Death): Promise<
     ...{ state: "working", starts: 1 },
     input: { head: item.accepted, number: item.pull, repository: "acme/app" },
   });
-  h.clock.advance(DEFAULT_LEASE_MS + 1);
+  h.clock.advance(since);
   h.state.wrapHost = (host) => host;
   if (sent.length) h.state.handMerged.set(item.pull, `fake-merge-${item.accepted}`);
   return sent;
 }
 
-async function loopOf(h: MergeHarnessPg, item: HarnessItem) {
+async function loopOf(
+  h: MergeHarnessPg,
+  item: HarnessItem,
+  hostOf: Parameters<typeof deliveryKinds>[0]["hostOf"] = h.hostOf(item.id),
+) {
   const loop = new JobLoop(h.db, h.clock, { workerId: "other" });
   const now = () => h.clock.now();
-  const kinds = deliveryKinds({ store: h.db, hostOf: h.hostOf(item.id), now });
+  const kinds = deliveryKinds({ store: h.db, hostOf, now });
   await registerExecutions(h.db, loop, h.clock, kinds, new AbortController().signal);
   return async () => {
     while (await loop.tick());
@@ -159,6 +174,95 @@ describe("a control plane that dies around the merge call", () => {
       expect(h.github.merged).toHaveLength(Number(merged));
     },
   );
+});
+
+describe("a merge call that may still land", () => {
+  test("nobody says that it didn't merge before the call is over", async () => {
+    const h = await open();
+    const item = await h.addItem("ENG-1");
+    await died(h, item, "before the request", DEFAULT_LEASE_MS + 1);
+    expect(await h.pass(item.id)).toMatchObject({ kind: "wait", reason: "merge_outcome" });
+    await (
+      await loopOf(h, item)
+    )();
+    expect(await mergeOf(h.db, item.id)).toMatchObject({ state: "waiting", number: 1 });
+    expect(await h.db.run((q) => mergeCallInFlightSteps(q, item.id))).toBe(true);
+    h.state.handMerged.set(item.pull, "landed-late");
+    expect(await h.pass(item.id)).toEqual({ kind: "merged" });
+    expect(await getConfirmedRemoteMerge(h.db, item.id)).toMatchObject({ mergeSha: "landed-late" });
+    expect(h.github.merged).toEqual([]);
+  });
+
+  test.each(["dashboard", "linear"] as const)(
+    "a person can stop the work while nobody can read the code host (%s)",
+    async (source) => {
+      const h = await open();
+      const item = await h.addItem("ENG-1");
+      await died(h, item, "after the request, before the answer");
+      const look = await loopOf(h, item, () => null);
+      const stop = () =>
+        applyWorkCommand(h.db, {
+          ...{ type: "stop", source, itemId: item.id },
+          requestedAt: h.clock.now(),
+        });
+      expect((await stop()).deferred).toBe(true);
+      await look();
+      expect((await stop()).deferred).toBe(true);
+      h.clock.advance(60_000);
+      await look();
+      expect(await stop()).toMatchObject({ applied: true });
+      const reason = `Paws can't see whether pull request #${item.pull} merged. Look at it on the code host.`;
+      expect(await mergeOf(h.db, item.id)).toMatchObject({ state: "unclear", reason });
+      expect((await getWorkItem(h.db, item.id))?.state).toBe(
+        source === "dashboard" ? "cancelled" : "paused",
+      );
+      expect(await listWorkItemEventRows(h.db, item.id)).toContainEqual(
+        expect.objectContaining({ event: source === "dashboard" ? "cancel" : "pause", reason }),
+      );
+      expect(JSON.stringify(await listOutbox(h.db))).toContain(reason);
+      h.clock.advance(60_000);
+      await look();
+      expect(h.github.merged).toHaveLength(1);
+      expect(await mergeOf(h.db, item.id)).toMatchObject({ state: "unclear", number: 1 });
+    },
+  );
+
+  test("the first one sends nothing more after another one took over", async () => {
+    const h = await open();
+    const item = await h.addItem("ENG-1");
+    let calls = 0;
+    h.state.wrapHost = (host) => ({
+      ...host,
+      merge: async () => {
+        calls += 1;
+        h.clock.advance(OVER_MS);
+        await (
+          await loopOf(h, item)
+        )();
+        return { outcome: "unknown", message: "no answer" };
+      },
+    });
+    expect(await h.pass(item.id)).toMatchObject({ kind: "wait", reason: "merge_outcome" });
+    expect(calls).toBe(1);
+    expect(await mergeOf(h.db, item.id)).toMatchObject({
+      result: { merged: false, outcome: "not_merged", looked: true },
+    });
+  });
+
+  test("each call ends with the signal that it got", async () => {
+    const h = await open();
+    const item = await h.addItem("ENG-1");
+    const signals: AbortSignal[] = [];
+    h.state.wrapHost = (host) => ({
+      ...host,
+      merge: async (input, call) => {
+        signals.push(call!.signal!);
+        return host.merge(input, call);
+      },
+    });
+    expect(await h.pass(item.id)).toEqual({ kind: "merged" });
+    expect(signals.map(({ aborted }) => aborted)).toEqual([false]);
+  });
 });
 
 describe("the merge execution", () => {
@@ -294,6 +398,21 @@ describe("the merge execution", () => {
     expect(await h.pass(item.id)).toEqual({ kind: "merged" });
     expect(sent).toEqual([newer]);
     expect(await mergeOf(h.db, item.id)).toMatchObject({ input: { head: newer } });
+  });
+
+  test("rules that change between the risk and the merge call stop the merge", async () => {
+    const h = await open();
+    const item = await h.addItem("ENG-1");
+    const sent = watch(h, (send) => send());
+    h.state.sameRiskRules = () => {
+      h.state.risk = () => "missing";
+      return false;
+    };
+    expect(await h.pass(item.id)).toMatchObject({ kind: "wait", reason: "policy", reread: true });
+    expect(await mergeOf(h.db, item.id)).toBeNull();
+    expect(await h.pass(item.id)).toEqual({ kind: "asked" });
+    expect(h.state.riskAsked).toEqual([item.accepted]);
+    expect(sent).toEqual([]);
   });
 
   test("a closed pull request isn't merged, and a reopened one only with the accepted commit", async () => {

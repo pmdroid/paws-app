@@ -8,6 +8,7 @@ import {
   commandsBehind,
   earlyCommands,
   freeChecks,
+  oneSet,
   markWaiting,
   openAfter,
 } from "./policy/after";
@@ -1486,7 +1487,7 @@ export function checksToRunNow(
   document: DecisionDocument,
   bypassed: readonly BypassedChecks[],
 ): string[] {
-  return freeChecks(checks, due, afterView({ bypassed }, document));
+  return oneSet(checks, freeChecks(checks, due, afterView({ bypassed }, document)));
 }
 
 /* Invariant: Plugin checks and commands share one order: `after` first, then the order in the file.

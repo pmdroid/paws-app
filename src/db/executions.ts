@@ -1,10 +1,11 @@
 import { and, desc, eq, gt, gte, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
-import { storable, ulid } from "../core";
+import { DEFAULT_LEASE_MS, storable, ulid } from "../core";
 import type { Q, Steps } from "./db";
 import {
   closeExecutionJobSteps,
   enqueueJobOnceSteps,
   executionJobKey,
+  extendJobLeaseSteps,
   isJobCurrentSteps,
   moveExecutionJobSteps,
   parkLeasedJobSteps,
@@ -320,6 +321,22 @@ export function* holdExecutionSteps(q: Q, claim: ExecutionClaim, now: number): S
   return (yield* lockClaimedSteps(q, claim, now))?.state === "working";
 }
 
+/* Invariant: Before one more change outside. A kind that looks has to wait until this deadline before it may say that the
+ * change didn't happen.
+ */
+export function* renewExecutionSteps(q: Q, claim: ExecutionClaim, now: number): Steps<boolean> {
+  const row = yield* lockClaimedSteps(q, claim);
+  if (row?.state !== "working") return false;
+  const { execution: e } = q.t;
+  yield* q.exec(
+    q.orm
+      .update(e)
+      .set({ deadlineAt: now + row.limitMs })
+      .where(eq(e.id, row.id)),
+  );
+  return yield* extendJobLeaseSteps(q, claim.job, now, DEFAULT_LEASE_MS);
+}
+
 /* Invariant: Called in the transaction that saves the command, so no answer can come before it. False means that this
  * control plane may not send, and the caller has to roll the command back.
  */
@@ -385,7 +402,7 @@ export function* rejectResultSteps(q: Q, id: string, reason: string): Steps<void
   );
 }
 
-/* Invariant: Stop can't take back a change that is being made outside, so that one ends as unclear. */
+/* Invariant: Stop can't take back a change that was sent outside, so that one ends as unclear. */
 export function* cancelExecutionSteps(
   q: Q,
   id: string,
@@ -394,7 +411,8 @@ export function* cancelExecutionSteps(
 ): Steps<Ending | null> {
   const row = yield* lockExecutionSteps(q, id);
   if (!row || !isOpenExecution(row.state)) return null;
-  const state = row.changes && row.state === "working" ? "unclear" : "cancelled";
+  const sent = row.state === "working" || (executionHooks[row.kind]?.looks && row.starts > 0);
+  const state = row.changes && sent ? "unclear" : "cancelled";
   yield* endExecutionSteps(q, row, state, now, { reason });
   return state;
 }
@@ -500,7 +518,8 @@ export function* beginExecutionSteps(
     return null;
   }
   const starts = row.starts + 1;
-  const begun = { state: "working" as const, lost, starts, deadlineAt: now + row.limitMs };
+  const deadlineAt = (looks && row.deadlineAt) || now + row.limitMs;
+  const begun = { state: "working" as const, lost, starts, deadlineAt };
   const { execution: e } = q.t;
   yield* q.exec(q.orm.update(e).set(begun).where(eq(e.id, id)));
   return { ...row, ...begun };
@@ -565,7 +584,7 @@ export function* saveExecutionSteps(
         .update(e)
         .set({
           state: "waiting",
-          deadlineAt: null,
+          ...looksAt(row),
           reason: storable(came.reason),
           /* Why: Only trouble with nothing good in between is a loop. A long wait outlives many restarts. */
           errors: 0,
@@ -586,12 +605,15 @@ export function* saveExecutionSteps(
     yield* q.exec(
       q.orm
         .update(e)
-        .set({ state: "waiting", deadlineAt: null, errors, reason: storable(reason) })
+        .set({ state: "waiting", ...looksAt(row), errors, reason: storable(reason) })
         .where(eq(e.id, id)),
     );
   }
   return true;
 }
+
+/* Invariant: The deadline of a kind that looks belongs to the change outside, so it outlives each look. */
+const looksAt = ({ kind }: Execution) => (executionHooks[kind]?.looks ? {} : { deadlineAt: null });
 
 /* Why: The queue gives a job up after too many failures, and a person or an update can remove one. An open execution
  * without a job would wait for ever, and so would whoever asked for one that ended without a wake-up.

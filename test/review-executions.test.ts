@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { asc, eq } from "drizzle-orm";
 import { CloseoutWaiting, JOB_KIND } from "../src/core";
 import {
+  applyWorkItemEvent,
   bindAgentAccount,
   bindingAccountHealthSteps,
   claimNextJobSteps,
@@ -330,6 +331,56 @@ test("the failures of a reviewer that was replaced don't count for the new one",
   await at.answer(command);
   expect(await at.look({ effort: "high" })).toEqual({ found: [] });
 });
+
+test("a second question that waits goes to the reviewer that is named now, as a whole review", async () => {
+  const f = await fixture();
+  const at = plane(f, "one");
+  await at.look();
+  await at.answer(await at.sent(), { reviewText: "I found nothing." });
+  f.clock.advance(1);
+  expect(await at.look()).toMatchObject({ waits: [expect.any(String)] });
+  expect(await at.look({ effort: "high" })).toMatchObject({ waits: [expect.any(String)] });
+  expect((await reviews(f)).map(({ state }) => state)).toEqual(["done", "cancelled", "waiting"]);
+  const command = await at.sent();
+  expect(command.profile).toMatchObject({ effort: "high" });
+  expect(command.prompt).toContain("Review the change.");
+  expect(command.prompt).not.toContain("I found nothing.");
+  await at.answer(command, FINDINGS);
+  expect(await at.look({ effort: "high" })).toEqual({ found: ["It leaks."] });
+});
+
+const useless = {
+  "a review that failed": { stopReason: "error", errorMessage: "It crashed" },
+  "an answer that nobody can read": { reviewText: "I found nothing." },
+};
+for (const [name, more] of Object.entries(useless))
+  test(`${name} is asked again by a retry, though Paws stopped before its verdict`, async () => {
+    const f = await fixture();
+    const at = plane(f, "one");
+    let came = await at.look();
+    for (const wait of [0, 10_000, 40_000]) {
+      if (!("waits" in came)) break;
+      f.clock.advance(wait);
+      await at.answer(await at.sent(), more);
+      came = await at.look();
+    }
+    expect(came).toHaveProperty("failed");
+    const after = plane(f, "two");
+    expect(await after.look()).toEqual(came);
+    f.clock.advance(1);
+    await f.db.run((q) =>
+      q.exec(
+        q.orm
+          .update(q.t.workItem)
+          .set({ state: "verifying" })
+          .where(eq(q.t.workItem.id, f.item.id)),
+      ),
+    );
+    await applyWorkItemEvent(f.db, f.item.id, "reverify_requested", { now: f.clock.now() });
+    expect(await after.look()).toMatchObject({ waits: [expect.any(String)] });
+    await after.answer(await after.sent(), FINDINGS);
+    expect(await after.look()).toEqual({ found: ["It leaks."] });
+  });
 
 test("a new round of the same review asks again", async () => {
   const f = await fixture();
