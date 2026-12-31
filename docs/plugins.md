@@ -1116,7 +1116,7 @@ Name `findings` in `plugins` in `.agents/paws.yaml`, or turn on **Use by default
 
 You see the findings of all work that you may see. If a review sees a finding again, its row changes and also links to that work. Paws deletes a finding when it didn't change for 180 days.
 
-When the plugin starts for the first time, the findings that Paws kept so far move to its page, with their work, what people decided and the issues they filed. This files no issue. The old Findings page goes then. A finding that a later review didn't see any more says **No longer found**, and opens again when a review finds it. Findings that moved don't go after 180 days. If one can't move, none does. The old page stays, and the plugin's page lists the reason.
+When the plugin starts for the first time, the findings that Paws kept so far move to its page, with their work, what people decided and the issues they filed. This files no issue. A finding that a later review didn't see any more says **No longer found**, and opens again when a review finds it. Findings that moved don't go after 180 days. If one can't move, none does, and the plugin's page under **Workspace › Plugins** lists the reason. Paws keeps them until they have moved.
 
 Under **File issues automatically**, an admin can choose severities for which Paws files an issue without asking. If an admin also turns on [Allow changes](#allow-a-plugin-to-change-things), the coding agent can file what it notices outside its task.
 

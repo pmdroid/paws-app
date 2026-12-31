@@ -24,7 +24,6 @@ import {
   Info,
   CircleAlert,
   CircleCheck,
-  Lightbulb,
   CircleCheckBig,
   Server,
   Menu,
@@ -92,7 +91,6 @@ const ICONS = {
   issues: CircleCheckBig,
   approvals: Stamp,
   mergeQueue: GitMerge,
-  findings: Lightbulb,
   runners: Server,
   notebooks: Book,
   costs: CircleDollarSign,
@@ -940,7 +938,6 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
                 (issueList && showsBacklog(routeSearch)) ||
                 overview ||
                 route.view === "settings" ||
-                route.view === "findings" ||
                 route.view === "runners" ||
                 route.view === "repositories" ||
                 route.view === "projects" ||

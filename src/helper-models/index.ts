@@ -187,7 +187,7 @@ export async function manageHelpers(request: Request, principal: WorkspacePrinci
   }
 }
 
-type Purpose = "classify" | "select_repository" | "finding_groups" | "probe_distill" | "plugin";
+type Purpose = "classify" | "select_repository" | "probe_distill" | "plugin";
 type Input = {
   workspaceId: string;
   purpose: Purpose;

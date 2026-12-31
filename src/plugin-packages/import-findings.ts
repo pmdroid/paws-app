@@ -45,14 +45,14 @@ function decisionOf(old: OldFinding, workspaceId: string) {
 /* Invariant: The same key and texts as in the event of a review, so a finding that comes up again meets its row. */
 const rowOf = (old: OldFinding, workspaceId: string) => ({
   ...{ workspaceId, scope: old.repository },
-  key: `${old.review}:${Bun.SHA256.hash(old.key, "hex")}`,
+  key: `${old.review}:${Bun.SHA256.hash(old.dedupeKey, "hex")}`,
   value: {
     explanation: storable(old.text, 1000),
     severity: old.severity,
     location: storable(old.lines ? `${old.path}:${old.lines}` : old.path, 500),
     review: storable(old.review, 200),
     reason: old.why,
-    seen: old.last.at,
+    seen: old.lastSeenAt,
     ...decisionOf(old, workspaceId),
   },
 });
@@ -99,13 +99,13 @@ export async function importFindings(
           continue;
         }
         if (own) {
-          if (!keep) yield* updatePluginRowSteps(q, own.id, checked.value, finding.last.at);
+          if (!keep) yield* updatePluginRowSteps(q, own.id, checked.value, finding.lastSeenAt);
           for (const itemId of itemIds) yield* linkPluginRowSteps(q, own.id, itemId);
           continue;
         }
         added.push({
           ...{ ...next, version: of.version, value: checked.value, addedHash: checked.hash },
-          ...{ seen: finding.last.at, itemIds },
+          ...{ seen: finding.lastSeenAt, itemIds },
         });
       }
     yield* importFindingRowsSteps(q, added);

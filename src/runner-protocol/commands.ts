@@ -452,7 +452,6 @@ export const RunnerCommandSchema = z
       purpose: z.enum([
         "classify",
         "select_repository",
-        "finding_groups",
         "conversation",
         "probe_distill",
         "probe_write",
@@ -629,7 +628,6 @@ export const RunnerCommandSchema = z
 type HelperPurpose =
   | "classify"
   | "select_repository"
-  | "finding_groups"
   | "conversation"
   | "probe_distill"
   | "probe_write"
@@ -641,7 +639,7 @@ const probeHelper = (purpose: HelperPurpose) =>
 export function runnerHelperLifetime(purpose: HelperPurpose): number {
   if (purpose === "conversation") return RUNNER_CONVERSATION_MS;
   if (probeHelper(purpose) || purpose === "consult") return 900_000;
-  return purpose === "finding_groups" ? 600_000 : 60_000;
+  return 60_000;
 }
 
 export const RUNNER_CONVERSATION_MS = 900_000;

@@ -7,13 +7,6 @@ import {
   claimReviewFindingIssueSteps,
   getWorkItem,
   saveReviewFindingIssue,
-  recordReviewFindings,
-  listReviewFindings,
-  markReviewFindingFiled,
-  insertFindingGroupRunSteps,
-  insertFindingGroupSteps,
-  listFindingGroups,
-  listWorkItemsSteps,
   reviewFindingKey,
   workspaceSessionIds,
   insertQueuedItem,
@@ -21,8 +14,6 @@ import {
   syncWorkspaceMember,
   type WorkspaceRole,
 } from "../db";
-import { saveFindingGroupSteps } from "../follow-ups";
-import { handleFindingGroupsRequest } from "../dashboard";
 import type { StatusReview, StatusReviewFinding } from "../dashboard";
 import { issueWorkspaceSession } from "../workspace";
 import { createFindingIssueRoute } from "./route";
@@ -348,93 +339,6 @@ test("signed out is 401, and other paths are not this route's", async () => {
   ).toBe(401);
   expect(await handle(new Request(`${ORIGIN}/api/other`), undefined)).toBeNull();
 });
-
-async function bothRoutes() {
-  const f = await setup("admin");
-  const { db, access } = f;
-  const id = crypto.randomUUID();
-  const runId = crypto.randomUUID();
-  await recordReviewFindings(db, {
-    itemId: "PAS-633",
-    repository: finding.repository,
-    head: "b".repeat(40),
-    seenAt: NOW,
-    reviewed: [],
-    findings: [
-      {
-        review: "independent",
-        severity: "P2",
-        location: finding.location,
-        text: finding.text,
-        bugClass: "null",
-        why: "pre-existing",
-      },
-    ],
-  });
-  const [row] = await listReviewFindings(db);
-  await db.transaction(function* (q) {
-    yield* insertFindingGroupRunSteps(q, {
-      id: runId,
-      workspaceId: "ws",
-      day: "2026-12-26",
-      startedAt: NOW,
-      status: "running",
-      fingerprint: "a",
-    });
-    yield* insertFindingGroupSteps(q, {
-      id,
-      runId,
-      workspaceId: "ws",
-      repository: finding.repository,
-      teamId: "PAS-633",
-      title: "Guard the reader",
-      summary: "Handle missing values",
-      scope: "retention",
-      suggestedIssue: null,
-      memberIds: [row!.id],
-      createdAt: NOW,
-    });
-  });
-  const group = () =>
-    handleFindingGroupsRequest(
-      new Request(ORIGIN + "/api/finding-groups", {
-        method: "POST",
-        body: JSON.stringify({ action: "file", id }),
-      }),
-      {
-        store: db,
-        principal: access.principal,
-        sessionIds: access.sessionIds,
-        saveGroup: saveFindingGroupSteps,
-      },
-    );
-  const proposals = async () =>
-    (await db.run(listWorkItemsSteps)).filter((item) => item.state === "proposed");
-  return { ...f, group, proposals, row: row! };
-}
-
-test("an existing group filing cannot be duplicated from a review", async () => {
-  const { db, row, post, proposals } = await bothRoutes();
-  await markReviewFindingFiled(db, { key: row.key, issue: "PAS-77", by: "Sam", now: NOW });
-  const blocked = await post(fileOld());
-  expect(blocked?.status).toBe(409);
-  expect(await blocked?.text()).not.toContain("PAS-77");
-  expect(await proposals()).toHaveLength(0);
-});
-
-test.each(["group", "review"])(
-  "a %s click racing the other route saves one proposal",
-  async (first) => {
-    const { db, group, post, proposals, stored } = await bothRoutes();
-    const reviewClick = () => post(fileOld());
-    const calls = first === "group" ? [group, reviewClick] : [reviewClick, group];
-    const responses = await Promise.all(calls.map((call) => call()));
-    expect(responses.map((r) => r?.status).sort()).toEqual([200, 409]);
-    expect(await proposals()).toHaveLength(1);
-    const saved = (await listFindingGroups(db, "ws")).filter((g) => g.status === "filed");
-    expect(saved.length + (await stored()).length).toBe(1);
-  },
-);
 
 test("acceptance decisions follow text, reject a stale answer and require a visible item and active member", async () => {
   const { db, access } = await setup();

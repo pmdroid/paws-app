@@ -22,19 +22,15 @@ const queue = {
   queue: { startTimeoutHours: 6, maxRunningPerOwner: 1 },
   revision: "rev",
 };
-const findings = { grouping: true, groupingTime: "06:00" };
 const experimental = { prLabelTool: true, pullRequestArtifacts: true };
 const samples = {
   brief,
   saveBrief: brief,
   preview: { identifier: "A-1", text: "ok", total: 2, sections: [] },
-  groupFindings: findings,
   merging,
   saveMerging: merging,
   queue,
   saveQueue: queue,
-  findings,
-  saveFindings: findings,
   experimental,
   saveExperimental: experimental,
 };

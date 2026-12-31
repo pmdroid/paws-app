@@ -579,10 +579,6 @@ export function* firstWorkspaceIdSteps(q: Q) {
   return row?.id ?? null;
 }
 
-export async function firstWorkspaceId(store: Db): Promise<string | null> {
-  return store.run((q) => firstWorkspaceIdSteps(q));
-}
-
 export function* workspaceNameSteps(q: Q, id: string) {
   const { workspace: w } = q.t;
   return (yield* q.one(q.orm.select({ name: w.name }).from(w).where(eq(w.id, id))))?.name ?? null;

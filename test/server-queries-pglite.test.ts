@@ -1,26 +1,16 @@
 import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
-  claimFindingGroupActionSteps,
-  closeFindingGroupSteps,
   distinctWorkspaceRepositoriesSteps,
   enabledRunnerIdsSteps,
-  findingHasGroupActionSteps,
   firstWorkspaceIdSteps,
   listWorkspaceIdsSteps,
   oldestWorkspaceNameSteps,
   recordWakeSteps,
-  releaseFindingGroupActionSteps,
   type Db,
   type Q,
 } from "../src/db";
-import {
-  describePglite,
-  insertWorkItemSteps,
-  json,
-  seed,
-  withoutForeignKeys,
-} from "./pglite-fixtures";
+import { describePglite, insertWorkItemSteps, seed, withoutForeignKeys } from "./pglite-fixtures";
 
 function workspaces(db: Db) {
   return seed(
@@ -151,64 +141,6 @@ describePglite((open) => {
       );
       const enabled = await db.run((q) => enabledRunnerIdsSteps(q));
       expect(enabled.map((row) => row.id).sort()).toEqual(["r1", "r2", "r3"]);
-    } finally {
-      await close();
-    }
-  });
-
-  test("a finding group action is claimed, released and closed", async () => {
-    const { db, close } = await open();
-    try {
-      await withoutForeignKeys(db);
-      await seed(db, (q) =>
-        q.orm.insert(q.t.findingGroup).values({
-          id: "g",
-          workspaceId: "w1",
-          repository: "acme/a",
-          teamId: "t",
-          title: "Group",
-          summary: "s",
-          scope: "x",
-          memberIds: json(db, [1]),
-          createdAt: 0,
-          runId: "run",
-        }),
-      );
-      expect(await db.run((q) => findingHasGroupActionSteps(q, "w1", 2))).toBe(false);
-      expect(await db.run((q) => claimFindingGroupActionSteps(q, "g", "file", [2, 3]))).toBe(1);
-      expect(await db.run((q) => findingHasGroupActionSteps(q, "w1", 2))).toBe(true);
-      expect(await db.run((q) => findingHasGroupActionSteps(q, "w1", 1))).toBe(false);
-      expect(await db.run((q) => findingHasGroupActionSteps(q, "w2", 2))).toBe(false);
-      expect(await db.run((q) => claimFindingGroupActionSteps(q, "g", "dismiss", [2]))).toBe(0);
-      expect(await db.run((q) => claimFindingGroupActionSteps(q, "g", "file", [2]))).toBe(1);
-      await db.run((q) => releaseFindingGroupActionSteps(q, "g", "dismiss"));
-      expect(await db.run((q) => findingHasGroupActionSteps(q, "w1", 2))).toBe(true);
-      await db.run((q) => releaseFindingGroupActionSteps(q, "g", "file"));
-      expect(await db.run((q) => findingHasGroupActionSteps(q, "w1", 2))).toBe(false);
-      await db.run((q) =>
-        closeFindingGroupSteps(q, {
-          id: "g",
-          status: "filed",
-          reason: null,
-          by: "Ada",
-          now: 7,
-          filedIssue: "PAS-1",
-        }),
-      );
-      const row = await db.run((q) =>
-        q.one(
-          q.orm
-            .select({
-              status: q.t.findingGroup.status,
-              by: q.t.findingGroup.statusBy,
-              at: q.t.findingGroup.statusAt,
-              issue: q.t.findingGroup.filedIssue,
-            })
-            .from(q.t.findingGroup),
-        ),
-      );
-      expect(row).toEqual({ status: "filed", by: "Ada", at: 7, issue: "PAS-1" });
-      expect(await db.run((q) => claimFindingGroupActionSteps(q, "g", "file", [2]))).toBe(0);
     } finally {
       await close();
     }
