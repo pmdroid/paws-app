@@ -165,6 +165,36 @@ export function inHostQueue(
   return merge.result.outcome === "queued" && !merge.result.left;
 }
 
+const mayBeInHostQueue = (merge: MergeExecution): boolean =>
+  inHostQueue(merge) || (merge.state === "cancelled" && merge.input.queue === true);
+
+/* Security: Something said that the pull request went into the code host's merge queue, and the host didn't say yet that it is
+ * out.
+ */
+export function* maybeInHostQueueSteps(q: Q, itemId: string, number: number): Steps<boolean> {
+  const merge = yield* mergeExecutionSteps(q, itemId);
+  return merge !== null && merge.input.number === number && mayBeInHostQueue(merge);
+}
+
+/* Why: A person can put the pull request in as well. Without this record, nobody would take it out after a stop.
+ * Invariant: Work that left the merge lane during the look gets its pull request taken out all the same.
+ */
+export function* sawInHostQueueSteps(
+  q: Q,
+  input: MergeInput & { queue: true },
+  now: number,
+): Steps<void> {
+  const item = yield* getWorkItemSteps(q, input.itemId, true);
+  const merge = yield* mergeExecutionSteps(q, input.itemId);
+  if (!item || (merge && isOpenExecution(merge.state))) return;
+  if (!inHostQueue(merge) || merge.input.number !== input.number) {
+    const id = yield* askDeliverySteps(q, MERGE_EXECUTION, input, now);
+    const came: MergeCame = { merged: false, outcome: "queued", looked: true };
+    yield* settleExecutionSteps(q, id, came, now);
+  }
+  if (item.state !== "merge_queue") yield* leaveHostQueueSteps(q, input.itemId, now);
+}
+
 export const leftHostQueueSteps = (q: Q, { id, result }: Pick<MergeExecution, "id" | "result">) =>
   saveResultSteps(q, id, { ...result, left: true });
 
@@ -173,8 +203,7 @@ export const leftHostQueueSteps = (q: Q, { id, result }: Pick<MergeExecution, "i
  */
 export function* leaveHostQueueSteps(q: Q, itemId: string, now: number): Steps<void> {
   const merge = yield* mergeExecutionSteps(q, itemId);
-  const lost = merge?.state === "cancelled" && merge.input.queue === true;
-  if (!merge || !(lost || inHostQueue(merge))) return;
+  if (!merge || !mayBeInHostQueue(merge)) return;
   const { repository, number } = merge.input;
   const payload: LeaveQueue = { work: itemId, repository, number };
   yield* enqueueJobSteps(q, { queue: JOB_KIND.leaveMergeQueue, payload, now });

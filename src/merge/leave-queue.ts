@@ -4,6 +4,7 @@ import {
   getWorkItemSteps,
   inHostQueue,
   leftHostQueueSteps,
+  maybeInHostQueueSteps,
   mergeExecutionSteps,
   parkLeasedJob,
   type Db,
@@ -30,7 +31,9 @@ export type LeftQueue =
   | Exclude<QueueEntry, { state: "queued" }>
   | { state: "queued"; message: string };
 
+/* Security: A code host without a merge queue says nothing about a pull request that was seen in one. */
 async function askQueue(
+  store: Db,
   what: "read" | "leave",
   hostOf: HostOf,
   { work, repository, number }: LeaveQueue,
@@ -39,7 +42,10 @@ async function askQueue(
   const limit = AbortSignal.timeout(LOOK_MS);
   try {
     const host = hostOf(repository);
-    if (host && !host.mergeQueue) return { state: "not_queued" };
+    if (host && !host.mergeQueue)
+      return (await store.run((q) => maybeInHostQueueSteps(q, work, number)))
+        ? { state: "queued", message: NO_ANSWER }
+        : { state: "not_queued" };
     const call = { signal: signal ? AbortSignal.any([signal, limit]) : limit };
     const answer = await host?.mergeQueue?.[what]({ repository, number }, call);
     if (answer?.known)
@@ -63,7 +69,7 @@ export async function leaveHostQueue(
   signal?: AbortSignal,
 ): Promise<LeftQueue> {
   const call = await store.run((q) => mergeExecutionSteps(q, work));
-  const left = await askQueue("leave", hostOf, { work, repository, number }, signal);
+  const left = await askQueue(store, "leave", hostOf, { work, repository, number }, signal);
   if (left.state !== "queued" && inHostQueue(call) && call.input.number === number)
     await store.run((q) => leftHostQueueSteps(q, call));
   return left;
@@ -75,7 +81,7 @@ export type MergedPull = PullPlace & { commit: string };
 export type HostPlace = {
   /* Invariant: Whether the code host may merge the pull request by itself now. */
   readonly entered: boolean;
-  /* Invariant: The commit that Paws put in. Null when a person did. */
+  /* Invariant: The commit that went in. Null when Paws doesn't know of any. */
   readonly head: string | null;
   readonly payload: Record<string, unknown>;
   /* Invariant: Null once the pull request is surely out. Until then nothing may say or do anything that needs it out.
@@ -108,7 +114,9 @@ export async function hostPlace(
   const unsure = watch?.queued ? call?.result && "left" in call.result : sent;
   if (unsure && at) {
     const { repository, number } = at;
-    const found = await askQueue("read", caps.hostOf, { work: item.id, repository, number });
+    const found = await askQueue(store, "read", caps.hostOf, {
+      ...{ work: item.id, repository, number },
+    });
     if (found.state !== "queued" && sent) await store.run((q) => leftHostQueueSteps(q, sent));
     if (found.state === "merged") return merged({ ...at, commit: found.commit });
     /* Why: Nobody has heard yet why the queue threw it out when the answer to the call got lost. */

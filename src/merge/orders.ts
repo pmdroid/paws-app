@@ -29,6 +29,7 @@ import {
   recordPullCiFailureSteps,
   recordRebaseReturnSteps,
   resetOtherLaneCiFailuresSteps,
+  sawInHostQueueSteps,
   settlePullCiFailuresSteps,
   syncSteps,
   wakeMergesBehindSteps,
@@ -629,19 +630,11 @@ export async function mergeThroughGitHubQueue(
     signal,
   };
   let sent = false;
-  const act = actHere(store, caps, (q) =>
-    askDeliverySteps(
-      q,
-      MERGE_EXECUTION,
-      {
-        ...{ itemId: item.id, repository: name, number: pull.number },
-        url: pull.url,
-        head,
-        queue: true,
-      },
-      caps.now(),
-    ),
-  );
+  const entry = {
+    ...{ itemId: item.id, repository: name, number: pull.number, url: pull.url, head },
+    queue: true as const,
+  };
+  const act = actHere(store, caps, (q) => askDeliverySteps(q, MERGE_EXECUTION, entry, caps.now()));
   const unknown = (reason: string) => act.end({ later: caps.now() + LOOK_MS, reason });
   const result = await mergeThroughHostQueue(lane, head, {
     queued: watch.queued,
@@ -673,6 +666,8 @@ export async function mergeThroughGitHubQueue(
     const merged = outcome === "merged";
     const came: MergeCame = merged ? { merged, commit: result.sha } : { merged, outcome };
     await act.end({ result: came });
+    if (outcome === "queued" && !sent)
+      await store.transaction((q) => sawInHostQueueSteps(q, entry, caps.now()));
   }
   if (await caps.stopped()) return { kind: "obsolete" };
   if (lost) return pendingMergeOutcome();

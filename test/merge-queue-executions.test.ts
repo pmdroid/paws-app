@@ -19,7 +19,7 @@ import {
 } from "../src/db";
 import { registerExecutions } from "../src/executions";
 import { deliveryKinds, mergeWaitActions } from "../src/loop";
-import { leaveQueueHandler, parkMerge } from "../src/merge";
+import { leaveHostQueue, leaveQueueHandler, parkMerge } from "../src/merge";
 import type { HostMergeQueue } from "../src/plugins";
 import { findOpenQuestion } from "../src/questions";
 import {
@@ -533,7 +533,7 @@ describe("a pull request that GitHub's merge queue doesn't let go of", () => {
     const { h, queue, item } = await open();
     queue.move(item.pull, 1);
     expect(await h.pass(item.id)).toMatchObject(queued);
-    expect(await mergeOf(h.db, item.id)).toBeNull();
+    expect(queue.enqueued).toEqual([]);
     const host = holding(h, queue);
     h.state.risk = () => "missing";
     expect(await h.pass(item.id)).toMatchObject({ kind: "wait", reason: "leaving_queue" });
@@ -632,35 +632,49 @@ describe("a pull request that GitHub's merge queue doesn't let go of", () => {
       (h, { id }) => applyWorkItemEvent(h.db, id, "blocking_question", { now: h.clock.now() }),
     ],
   ];
-  test.each(leavers)("behind %s, Paws asks until it is out", async (_, leave) => {
-    const { h, queue, item } = await open();
-    expect(await h.pass(item.id)).toMatchObject(queued);
-    const host = holding(h, queue);
-    await leave(h, item);
-    const jobs = async () =>
-      (await listJobs(h.db)).filter((job) => job.queue === JOB_KIND.leaveMergeQueue);
-    expect(await jobs()).toHaveLength(1);
-    const modes: Mode[] = ["still in", "no answer", "an error"];
-    for (let round = 0; round < 25; round++) {
-      host.mode = modes[round % modes.length]!;
-      /* Why: Each round is another control plane. */
-      const loop = new JobLoop(h.db, h.clock, { workerId: `plane-${round}` });
-      const now = () => h.clock.now();
-      loop.register(JOB_KIND.leaveMergeQueue, leaveQueueHandler(h.db, h.hostOf(item.id), now));
-      if (round === 24) host.mode = "gone";
-      expect(await loop.tick()).not.toBeNull();
-      expect(host.asked).toBe(round + 1);
-      const [job] = await jobs();
-      expect(job?.status).toBe(round === 24 ? "done" : "pending");
-      if (round === 24) break;
-      const pause = job!.runAt - now();
-      expect(pause).toBe(Math.min(10_000 * 2 ** round, 5 * 60_000));
-      expect(await loop.tick()).toBeNull();
-      h.clock.advance(pause);
-    }
-    expect(queue.isQueued(item.pull)).toBe(false);
-    expect((await mergeOf(h.db, item.id))?.result).toMatchObject({ left: true });
-  });
+  const left = leavers.flatMap(([why, leave]) => [
+    { why, leave, who: "Paws" },
+    { why, leave, who: "a person" },
+  ]);
+  test.each(left)(
+    "behind $why, Paws asks until what $who put in is out",
+    async ({ leave, who }) => {
+      const { h, queue, item } = await open();
+      if (who === "a person") queue.move(item.pull, 1);
+      expect(await h.pass(item.id)).toMatchObject(queued);
+      expect(await h.pass(item.id)).toMatchObject(queued);
+      expect(queue.enqueued).toHaveLength(who === "Paws" ? 1 : 0);
+      expect(await mergeOf(h.db, item.id)).toMatchObject({
+        ...{ state: "done", number: 1 },
+        input: { head: item.accepted, number: item.pull, repository: "acme/app", queue: true },
+      });
+      const host = holding(h, queue);
+      await leave(h, item);
+      const jobs = async () =>
+        (await listJobs(h.db)).filter((job) => job.queue === JOB_KIND.leaveMergeQueue);
+      expect(await jobs()).toHaveLength(1);
+      const modes: Mode[] = ["still in", "no answer", "an error"];
+      for (let round = 0; round < 25; round++) {
+        host.mode = modes[round % modes.length]!;
+        /* Why: Each round is another control plane. */
+        const loop = new JobLoop(h.db, h.clock, { workerId: `plane-${round}` });
+        const now = () => h.clock.now();
+        loop.register(JOB_KIND.leaveMergeQueue, leaveQueueHandler(h.db, h.hostOf(item.id), now));
+        if (round === 24) host.mode = "gone";
+        expect(await loop.tick()).not.toBeNull();
+        expect(host.asked).toBe(round + 1);
+        const [job] = await jobs();
+        expect(job?.status).toBe(round === 24 ? "done" : "pending");
+        if (round === 24) break;
+        const pause = job!.runAt - now();
+        expect(pause).toBe(Math.min(10_000 * 2 ** round, 5 * 60_000));
+        expect(await loop.tick()).toBeNull();
+        h.clock.advance(pause);
+      }
+      expect(queue.isQueued(item.pull)).toBe(false);
+      expect((await mergeOf(h.db, item.id))?.result).toMatchObject({ left: true });
+    },
+  );
 
   test("a merge behind a stop ends the job", async () => {
     const { h, queue, item } = await open();
@@ -673,5 +687,86 @@ describe("a pull request that GitHub's merge queue doesn't let go of", () => {
     expect(await loop.tick()).not.toBeNull();
     h.clock.advance(24 * 60 * 60_000);
     expect(await loop.tick()).toBeNull();
+  });
+
+  const drain = async (h: MergeHarnessPg, item: HarnessItem) => {
+    const loop = new JobLoop(h.db, h.clock, { workerId: "other" });
+    const now = () => h.clock.now();
+    loop.register(JOB_KIND.leaveMergeQueue, leaveQueueHandler(h.db, h.hostOf(item.id), now));
+    while (await loop.tick());
+  };
+
+  test("a stop during the look that finds it there takes it out", async () => {
+    const { h, queue, item } = await open();
+    queue.move(item.pull, 1);
+    h.state.wrapHost = (host) => ({
+      ...host,
+      mergeQueue: {
+        ...host.mergeQueue!,
+        read: async (change, call) => {
+          const answer = await host.mergeQueue!.read(change, call);
+          if ((await getWorkItem(h.db, item.id))?.state === "merge_queue")
+            await leavers[0]![1](h, item);
+          return answer;
+        },
+      },
+    });
+    await h.pass(item.id);
+    expect((await getWorkItem(h.db, item.id))?.state).not.toBe("merge_queue");
+    h.state.wrapHost = (host) => host;
+    await drain(h, item);
+    expect(queue.isQueued(item.pull)).toBe(false);
+  });
+
+  test("a stop leaves other pull requests in there", async () => {
+    const { h, queue, item } = await open();
+    const other = await h.addItem("ENG-2");
+    queue.move(other.pull, 1);
+    queue.move(item.pull, 2);
+    expect(await h.pass(item.id)).toMatchObject({ kind: "wait", githubQueue: { queued: true } });
+    await leavers[0]![1](h, item);
+    await drain(h, item);
+    expect(queue.isQueued(item.pull)).toBe(false);
+    expect(queue.isQueued(other.pull)).toBe(true);
+  });
+
+  const noQueue = (h: MergeHarnessPg) => {
+    h.state.wrapHost = ({ mergeQueue: _, ...host }) => host;
+  };
+
+  test.each(["Paws", "a person"])(
+    "a code host that has no merge queue any more doesn't say that what %s put in is out",
+    async (who) => {
+      const { h, queue, item } = await open();
+      if (who === "a person") queue.move(item.pull, 1);
+      expect(await h.pass(item.id)).toMatchObject(queued);
+      noQueue(h);
+      h.state.risk = () => "missing";
+      expect(await h.pass(item.id)).toMatchObject({ kind: "wait", reason: "leaving_queue" });
+      expect(h.state.riskAsked).toEqual([]);
+      await leavers[0]![1](h, item);
+      const leaving = async () =>
+        (await listJobs(h.db)).find((job) => job.queue === JOB_KIND.leaveMergeQueue)!;
+      for (let round = 0; round < 3; round++) {
+        await drain(h, item);
+        expect(await leaving()).toMatchObject({ status: "pending" });
+        expect((await mergeOf(h.db, item.id))?.result).not.toHaveProperty("left");
+        h.clock.advance((await leaving()).runAt - h.clock.now());
+      }
+      h.state.wrapHost = (host) => host;
+      await drain(h, item);
+      expect(queue.isQueued(item.pull)).toBe(false);
+      expect(await leaving()).toMatchObject({ status: "done" });
+    },
+  );
+
+  test("a code host that never had a merge queue holds nothing up", async () => {
+    const { h, item } = await open();
+    noQueue(h);
+    const change = { work: item.id, repository: "acme/app", number: item.pull };
+    expect(await leaveHostQueue(h.db, h.hostOf(item.id), change)).toEqual({ state: "not_queued" });
+    await leavers[0]![1](h, item);
+    const jobs = await listJobs(h.db);
+    expect(jobs.filter((job) => job.queue === JOB_KIND.leaveMergeQueue)).toEqual([]);
   });
 });
