@@ -103,6 +103,8 @@ export async function workflowWorld(
   const quiet = setJournalSink((line) => void journal.push(line));
   const journal: string[] = [];
   const clock = new FakeClock(now);
+  const closing = new AbortController();
+  const drains: Promise<void>[] = [];
   await seedWork(db);
   const repositories = ["acme/commerce", "acme/billing"];
   const connect = (workspaceId: string) =>
@@ -194,12 +196,16 @@ export async function workflowWorld(
       },
     });
     const loop = new JobLoop(store, clock, { workerId: name });
-    await registerExecutions(store, loop, clock, service.kinds, new AbortController().signal);
+    await registerExecutions(store, loop, clock, service.kinds, closing.signal);
     return {
       ...{ service, own },
       work: () => loop.tick(),
-      async drain() {
-        while (await loop.tick());
+      drain() {
+        const drained = (async () => {
+          while (!closing.signal.aborted && (await loop.tick()));
+        })();
+        drains.push(drained);
+        return drained;
       },
     };
   }
@@ -320,7 +326,10 @@ export async function workflowWorld(
           ),
         )
         .then((all) => all.filter(({ key }) => key.startsWith("workflow:"))),
+    /* Why: The next test gets the same database, and a control plane still at work would take its jobs. */
     async close() {
+      closing.abort(new Error("The test is over."));
+      await Promise.allSettled(drains);
       quiet();
       rmSync(dir, { recursive: true, force: true });
       await shut();
