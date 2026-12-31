@@ -199,24 +199,13 @@ export async function probeRunnerOrchestration(
       assert(clock instanceof FakeClock);
       clock.advance(30001);
       replacementTick = other.tick();
-      if (owned.queue === JOB_KIND.start) {
-        assert.equal(await replacementTick, null);
-        await seed(db, (q) =>
-          q.orm
-            .update(q.t.job)
-            .set({ lockedBy: "replacement:claim" })
-            .where(eq(q.t.job.id, owned.id)),
-        );
-        replacementRunId = (await listWorkItems(db))[0]!.currentRunId!;
-      } else {
-        await Promise.race([
-          started,
-          Bun.sleep(10_000).then(() => {
-            throw new Error("Replacement could not claim job");
-          }),
-        ]);
-        assert.notEqual((await getJob(db, owned.id))?.lockedBy, owned.lockedBy);
-      }
+      await Promise.race([
+        started,
+        Bun.sleep(10_000).then(() => {
+          throw new Error("Replacement could not claim job");
+        }),
+      ]);
+      assert.notEqual((await getJob(db, owned.id))?.lockedBy, owned.lockedBy);
       reclaimedJobId = owned.id;
       await Promise.race([
         new Promise<void>((resolve) => {
