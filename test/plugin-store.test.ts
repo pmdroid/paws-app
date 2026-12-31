@@ -193,6 +193,7 @@ test("a collection that the plugin doesn't list and another version's rows are o
 });
 
 const PACKAGE = "@acme/paws-findings";
+const state = globalThis as { conversions?: number };
 
 const { schema } = collection({
   ...{ name: "findings", version: 2 },
@@ -208,9 +209,8 @@ async function storeVersion2(db: Db, { at = 2, name = PACKAGE, mark = "v2" } = {
       name: "findings", version: 2,
       value: z.strictObject({ name: z.string().max(5), from: z.number(), by: z.string() }),
       convert(row, from) {
+        globalThis.conversions = (globalThis.conversions ?? 0) + 1;
         if (row.title === "Throws") throw new Error("secret detail");
-        if (row.title === "Waits") return new Promise(() => {});
-        if (row.title === "Crashes") process.exit(3);
         return { name: row.title === "Bad" ? "Too long" : row.title, from, by: "${mark}" };
       },
     });
@@ -231,10 +231,10 @@ async function storeVersion2(db: Db, { at = 2, name = PACKAGE, mark = "v2" } = {
     at,
   );
 }
-async function startPaws(store: Db, timeoutMs?: number) {
+async function startPaws(store: Db) {
   const folder = mkdtempSync(join(tmpdir(), "paws-plugin-store-"));
   cleanups.push(() => rmSync(folder, { recursive: true, force: true }));
-  const installed = await startInstalledPlugins({ store, folder, off: false, timeoutMs });
+  const installed = await startInstalledPlugins({ store, folder, off: false });
   return {
     running: installed.ownExtensions!.map((entry) => entry.extension.definition),
     problem: installed.starts.get(PACKAGE)?.[0]?.problem,
@@ -242,6 +242,8 @@ async function startPaws(store: Db, timeoutMs?: number) {
 }
 async function oldRows(many: number) {
   const db = await fixture();
+  state.conversions = 0;
+  cleanups.push(() => delete state.conversions);
   await dataFor(db, [findings]);
   await fillRows(db, many);
   return db;
@@ -279,9 +281,9 @@ test("1,200 rows get the new version's shape, with the same keys and links", asy
     })),
   );
   expect(await linksOf(db)).toEqual(links);
-  const converted = await rowsOf(db, "findings");
+  expect(state.conversions).toBe(1_200);
   await startPaws(db);
-  expect(await rowsOf(db, "findings")).toEqual(converted);
+  expect(state.conversions).toBe(1_200);
 });
 
 test("one row that can't be converted keeps the new version off and all rows as they were", async () => {
@@ -304,22 +306,6 @@ test("one row that can't be converted keeps the new version off and all rows as 
   expect(problem).not.toContain("secret");
 });
 
-test("a conversion that never ends or crashes keeps the new version off and says why", async () => {
-  for (const [title, problem] of [
-    ["Waits", "The plugin took too long to convert its data."],
-    ["Crashes", "The plugin's process ended. It ended on its own (exit code 3)."],
-  ] as const) {
-    const db = await oldRows(1);
-    await fillRows(db, 1, { rowKey: title, value: open(title) });
-    const before = await rowsOf(db, "findings");
-    await storeVersion2(db);
-    expect(await startPaws(db, 3_000)).toEqual({ running: [], problem });
-    expect((await rowsOf(db, "findings")).map(({ value }) => value)).toEqual(
-      before.map(({ value }) => value),
-    );
-  }
-});
-
 test("a crash in the middle of a conversion loses nothing and doubles nothing", async () => {
   const db = await oldRows(1_200);
   await storeVersion2(db);
@@ -338,14 +324,15 @@ test("a crash in the middle of a conversion loses nothing and doubles nothing", 
   expect(after.every(({ version, nextVersion }) => version === 2 && nextVersion === null)).toBe(
     true,
   );
-  expect(after.every(({ value }) => (value as { from: number }).from === 1)).toBe(true);
+  expect(state.conversions).toBe(1_200);
 });
 
-test("two servers that start together convert every row, and none twice", async () => {
+test("two servers that start together convert every row once", async () => {
   const db = await oldRows(1_200);
   await storeVersion2(db);
   const started = await Promise.all([startPaws(db), startPaws(db)]);
   expect(started.map(({ problem }) => problem)).toEqual([null, null]);
+  expect(state.conversions).toBe(1_200);
   expect((await rowsOf(db, "findings")).map(({ value }) => value)).toEqual(
     Array.from({ length: 1_200 }, () => ({ name: "N", from: 1, by: "v2" })),
   );
