@@ -33,6 +33,7 @@ import { jsonField } from "./json-text";
 import { wakeMergesBehindSteps } from "./merge-queue";
 import { enqueueIssueStateUpdateSteps, finishSourceSplitSteps } from "./issue-source-updates";
 import { emitSessionMirrorTransitionSteps } from "./session-mirror";
+import { dropFailedAsksSteps } from "./work-executions";
 import { enqueueWorkspaceWebhookSteps } from "./workspace-webhooks";
 import {
   awakeCategory,
@@ -347,6 +348,7 @@ export function* applyWorkItemEventSteps(
     yield* q.exec(
       q.orm.delete(itemReconciliationRequest).where(eq(itemReconciliationRequest.itemId, id)),
     );
+  if (event === "reverify_requested") yield* dropFailedAsksSteps(q, id);
   const next = yield* requireWorkItemSteps(q, id);
   if (current.state !== next.state)
     yield* wakeFlowSteps(q, id, String(next.version), record.now ?? Date.now());

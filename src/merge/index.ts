@@ -5,6 +5,7 @@ export {
   type RunnerRebase,
 } from "./advance";
 export { mergeKind, type HostOf } from "./call";
+export { leaveQueueHandler } from "./leave-queue";
 export { mergeable, type RiskApproval } from "./mergeable";
 export { REBASE_CONFLICT_INSTRUCTION, type MergePull, type OrderCapabilities } from "./orders";
 export { mainMovedSteps, queueConflictSweep, returnQueuedConflicts } from "./queue-conflicts";

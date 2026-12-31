@@ -795,6 +795,7 @@ import {
   type RunnerRebase,
   type PullCi,
   type PullMergeable,
+  leaveQueueHandler,
 } from "../merge";
 import { createAcpActivityReporter, LIVE_LINE_MS, publicToolText } from "./activity";
 import {
@@ -1169,6 +1170,7 @@ const CODE_HOST_WORK: ReadonlySet<string> = new Set([
   JOB_KIND.merge,
   JOB_KIND.queueConflicts,
   JOB_KIND.closeStoppedPull,
+  JOB_KIND.leaveMergeQueue,
   JOB_KIND.pullReview,
   JOB_KIND.pullComments,
 ]);
@@ -1697,6 +1699,10 @@ export class Orchestrator {
           now: this.now(),
         });
     });
+    jobs.register(
+      JOB_KIND.leaveMergeQueue,
+      leaveQueueHandler(this.store, (repository) => this.hostOf(repository)),
+    );
     jobs.register(JOB_KIND.pullReview, async (job, context) => {
       const reviewId = (job.payload as { reviewId?: unknown }).reviewId;
       if (typeof reviewId !== "number" || !(await context.isCurrent())) return;
@@ -3360,12 +3366,12 @@ export class Orchestrator {
     return this.store.transaction(function* (q) {
       const start = yield* workStartSteps(q, item.id);
       if (start) yield* lockWorkRelationsSteps(q, start.workspaceId);
-      const current = yield* getWorkItemSteps(q, item.id);
+      const current = yield* getWorkItemSteps(q, item.id, true);
       if (!current || current.version !== item.version || current.cancelRequested) return null;
       if (current.state === "queued") {
         if ((yield* blockingIssuesSteps(q, current.id)).length > 0) return null;
-        // Why: The control plane that has the job by now would find its item changed, and drop the job.
-        if (context && !(yield* context.isCurrentSteps(q))) throw context.signal.reason;
+        // Why: A control plane that gets the job meanwhile would find its item changed, and drop the job.
+        if (context && !(yield* context.isCurrentSteps(q, true))) throw context.signal.reason;
         return yield* applyWorkItemEventSteps(q, current.id, "dispatched");
       }
       return current.state === "running" ? current : null;

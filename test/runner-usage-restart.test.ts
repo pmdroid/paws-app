@@ -8,7 +8,7 @@ import {
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { and, eq, sql, type SQL } from "drizzle-orm";
 import { PawsShutdown, usageLimitNotice, type RunnerSetupRequired } from "../src/core";
 import {
@@ -36,20 +36,12 @@ import { createRunnerResults } from "../src/runner-results";
 import { createRunnerWork } from "../src/runner-work";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
 import { seedCandidate } from "./helpers";
+import { localGitRemotes } from "./local-git-remote";
 import { tempStore } from "./pglite";
 
 const GITHUB_URL = "https://github.com/acme/fixture.git";
 const LIMIT = "You've hit your session limit. Retry-After: 120";
-const gitConfig = ["GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"] as const;
-const previousGitConfig = gitConfig.map((key) => process.env[key]);
-
-afterAll(() => {
-  gitConfig.forEach((key, index) => {
-    const value = previousGitConfig[index];
-    if (value === undefined) delete process.env[key];
-    else process.env[key] = value;
-  });
-});
+const readLocally = localGitRemotes();
 
 test("an uninterrupted usage-limit result with a candidate pauses until a resume", async () => {
   const result = await usageLimitScenario(false);
@@ -214,11 +206,7 @@ async function usageLimitScenario(
   await git(["-C", source, "push", origin, "HEAD:refs/heads/candidate"]);
   await git(["clone", origin, worktree]);
   const seeded = seedCandidate(root, "item", worktree, { owner: "acme", repo: "fixture" });
-  Object.assign(process.env, {
-    GIT_CONFIG_COUNT: "1",
-    GIT_CONFIG_KEY_0: `url.${origin}.insteadOf`,
-    GIT_CONFIG_VALUE_0: GITHUB_URL,
-  });
+  readLocally(GITHUB_URL, origin);
 
   const { db, close } = await tempStore();
   type Rows = Record<string, unknown>[];

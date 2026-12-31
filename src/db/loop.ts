@@ -54,7 +54,8 @@ export type QueueObserver = (
 export type JobContext = {
   signal: AbortSignal;
   isCurrent(): Promise<boolean>;
-  isCurrentSteps(q: Q): Steps<boolean>;
+  /* Invariant: With `lock` nobody else claims the job before this transaction is over. Lock the item first. */
+  isCurrentSteps(q: Q, lock?: boolean): Steps<boolean>;
   extendLease: (leaseMs?: number) => Promise<boolean>;
 };
 
@@ -429,12 +430,12 @@ export class JobLoop {
   private async execute(job: Job, handler: JobHandler, maxMs?: number): Promise<void> {
     await this.settleAwake(job, "claimed");
     const controller = new AbortController();
-    function* currentSteps(q: Q) {
-      if (!controller.signal.aborted && !(yield* isJobCurrentSteps(q, job)))
+    function* currentSteps(q: Q, lock = false) {
+      if (!controller.signal.aborted && !(yield* isJobCurrentSteps(q, job, undefined, lock)))
         controller.abort(new Error("Job claim is no longer current"));
       return !controller.signal.aborted;
     }
-    const stillCurrent = () => this.store.run(currentSteps);
+    const stillCurrent = () => this.store.run((q) => currentSteps(q));
     const leaseMs = this.options.leaseMs ?? DEFAULT_LEASE_MS;
     const context: JobContext = {
       signal: controller.signal,
