@@ -9,11 +9,13 @@ import {
   type Db,
 } from "../src/db";
 import { registerExecutions } from "../src/executions";
+import type { MergePublication } from "../src/merge/advance";
 import { RepositoryUnavailableError } from "../src/git";
 import { deliveryKinds } from "../src/loop";
 import type { PublishChangeInput } from "../src/loop/publish-change";
 import { lastPullCall, openedByPaws, publishOnce } from "../src/loop/pull-execution";
-import { FlowHolds } from "../src/merge/flow-wait";
+import { waitForReady } from "../src/loop/pull-request-ready";
+import { CommitMoved, FlowHolds } from "../src/merge/flow-wait";
 import { createFakeCodeHost, type Change, type CodeHost } from "../src/plugins";
 import { BEFORE_MERGE, WHOLE, withFlow } from "./flow-run";
 import { joinFakeWorkspaceSteps } from "./fake-workspace";
@@ -65,8 +67,12 @@ async function world() {
     changes: { ...real.changes, open: through("open"), edit: through("edit") },
   };
   const hostOf = () => host;
-  const publish = (more: Partial<PublishChangeInput> = {}, store: Db = db) => {
+  const accepts = (acceptedHead: string | null) =>
+    seed(db, (q) => q.orm.update(q.t.workItem).set({ state: "merge_queue", acceptedHead }));
+  /* Invariant: Closeout let the commit pass before, unless it is an early draft for its CI. */
+  const publish = async (more: Partial<PublishChangeInput> = {}, store: Db = db) => {
     const head = more.head ?? HEAD;
+    if (!more.early) await accepts(head);
     return publishOnce({ store, clock, hostOf }, BRANCH, {
       ...{ host, repository, itemId: ITEM, issue: "ENG-1", title: "Add widgets" },
       ...{ evidence: "Closeout: accepted", head, changed: null },
@@ -79,7 +85,7 @@ async function world() {
     });
   };
   return {
-    ...{ db, clock, remote, sent, state, publish },
+    ...{ db, clock, host, repository, remote, sent, state, publish, accepts },
     call: () => db.run((q) => pullExecutionSteps(q, ITEM)),
     last: () => lastPullCall({ store: db, clock, hostOf }, ITEM),
     opened: (number: number) => openedByPaws({ store: db, clock, hostOf }, ITEM, BRANCH, number),
@@ -289,12 +295,58 @@ describe("the pull request execution", () => {
     expect(w.remote.changes[0]).toMatchObject({ draft: true });
   });
 
+  test.each([
+    ["accepted another commit", NEXT],
+    ["took its yes back", null],
+  ])("a commit is pushed but gets no pull request once Closeout %s", async (_, accepted) => {
+    const w = await world();
+    const push = async () => {
+      w.remote.branches.set(BRANCH, HEAD);
+      await w.accepts(accepted);
+      return { branch: BRANCH, head: HEAD };
+    };
+    await expect(w.publish({ push })).rejects.toThrow(CommitMoved);
+    expect(w.sent).toEqual([]);
+    expect(w.remote.changes).toEqual([]);
+  });
+
+  test("a draft gets ready only with the commit that Closeout accepts and its workflow lets go on", async () => {
+    const w = await world();
+    const ready = () =>
+      waitForReady(
+        w.db,
+        ITEM,
+        { ...{ host: w.host, change: { repository: w.repository, number: 1 } }, ...lane },
+        w.clock.now(),
+        null,
+        async () => ({ readyForReview: { mode: "checks_passed" } }) as never,
+        async () => false,
+      );
+    const lane = { head: HEAD, signal: new AbortController().signal } as MergePublication;
+    await w.publish();
+    await w.db.transaction((q) =>
+      recordItemPullRequestSteps(q, {
+        ...{ itemId: ITEM, pullNumber: 1, pullUrl: "", draft: 1, openedAt: w.clock.now() },
+        published: { head: HEAD, line: "" },
+      }),
+    );
+    const draft = () => w.remote.changes[0]!.draft;
+    await w.accepts(NEXT);
+    await expect(ready()).rejects.toThrow(CommitMoved);
+    await w.accepts(HEAD);
+    const flow = await withFlow(w, ITEM, WHOLE);
+    await flow.settle();
+    await expect(ready()).rejects.toThrow(FlowHolds);
+    expect(draft()).toBe(true);
+    await flow.answer("ok", "go");
+    expect(await ready()).toBeNull();
+    expect(draft()).toBe(false);
+  });
+
   test("a commit that the merge lane pushed is asked about, though nothing is left to publish", async () => {
     const w = await world();
     const accept = async (sha: string) => {
-      await seed(w.db, (q) =>
-        q.orm.update(q.t.workItem).set({ state: "merge_queue", acceptedHead: sha }),
-      );
+      await w.accepts(sha);
       const candidate = { itemId: ITEM, sha, branch: BRANCH, recordedAt: w.clock.now() };
       await w.db.run((q) => recordItemCandidateSteps(q, candidate, { start: false }));
       const recordedPull = (await w.call())?.result?.number;

@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { FakeClock } from "../src/core";
 import {
+  answerExecutionSteps,
   applyWorkItemEvent,
   applyWorkItemEventSteps,
   askDeliverySteps,
@@ -16,6 +17,8 @@ import {
   PULL_EXECUTION,
   recordItemCandidateSteps,
   recordItemPullRequestSteps,
+  saveWorkflowTeamSteps,
+  setWorkflowTeamMachinesSteps,
   settleExecutionSteps,
   wakeFlowSteps,
   workStartSteps,
@@ -25,11 +28,21 @@ import {
 import { Refused, registerExecutions } from "../src/executions";
 import type { WorkflowRunPage } from "../src/dashboard";
 import { flowHoldSteps } from "../src/issue-flows";
-import { contract, Merged, one, Passed, step, Work, type WorkflowKit } from "../src/plugins";
+import {
+  contract,
+  Merged,
+  one,
+  Passed,
+  Pull,
+  step,
+  Work,
+  works,
+  type WorkflowKit,
+} from "../src/plugins";
 import { createWorkflows, type WorkflowOptions } from "../src/workflows";
 import type { Definition } from "../src/workflows/definition";
 import { createPeople } from "../src/workflows/people";
-import { close, decide, personSteps, retry, type Run } from "../src/workflows/runner";
+import { close, decide, machine, personSteps, retry, type Run } from "../src/workflows/runner";
 import { startWorkFromIssue } from "../src/work-start";
 import type { IssueStart } from "../src/work-start/from-issue";
 import { serverPostgres, tempStore } from "./pglite";
@@ -77,6 +90,7 @@ export async function issueStore(connections = 1): Promise<{ db: Db; close(): Pr
   return { db, close: () => opened.close() };
 }
 
+type Change = z.output<typeof Passed.schema>;
 const Looked = contract("looked@1", z.strictObject({ commit: z.string() }));
 const Told = contract("told@1", z.strictObject({ merged: z.string() }));
 
@@ -92,6 +106,34 @@ export async function issueWorld(files: Files | null, { connections = 1 } = {}) 
   let whileLooking: (() => Promise<unknown>) | null = null;
   let folder: Files = files ?? {};
   let merged: string | null = null;
+  const lookAt = (of: typeof Passed | typeof Pull) =>
+    step([], {
+      title: "Look at the change",
+      takes: { change: one<Change>(of) },
+      gives: Looked,
+      choices: () => ["go"],
+      run: async (_, { takes: { change } }) => {
+        if (lookFails) throw new Refused("The look failed.");
+        looked.push(change.commit);
+        const meanwhile = whileLooking;
+        whileLooking = null;
+        await meanwhile?.();
+        return { gives: { commit: change.commit }, choice: "go" };
+      },
+    });
+  const agentAt = (of: typeof Passed | typeof Pull) =>
+    works({
+      title: "An agent looks at the change",
+      takes: { change: one<Change>(of) },
+      gives: Looked,
+      choices: () => ["go"],
+      agent: {
+        where: (_, [repository]) => ({ repository: repository ?? null, minutes: 10 }),
+        answer: z.strictObject({ commit: z.string() }),
+        question: () => ({ task: "Is it right?", data: "" }),
+        settle: ({ commit }) => ({ gives: { commit }, choice: "go" }),
+      },
+    });
   const parts = {
     steps: {
       after: step([], {
@@ -103,20 +145,10 @@ export async function issueWorld(files: Files | null, { connections = 1 } = {}) 
           return { gives: { merged: takes.merged.merged } };
         },
       }),
-      look: step([], {
-        title: "Look at the change",
-        takes: { change: one(Passed) },
-        gives: Looked,
-        choices: () => ["go"],
-        run: async (_, { takes: { change } }) => {
-          if (lookFails) throw new Refused("The look failed.");
-          looked.push(change.commit);
-          const meanwhile = whileLooking;
-          whileLooking = null;
-          await meanwhile?.();
-          return { gives: { commit: change.commit }, choice: "go" };
-        },
-      }),
+      look: lookAt(Passed),
+      "look-pull": lookAt(Pull),
+      agent: agentAt(Passed),
+      "agent-pull": agentAt(Pull),
       plan: step([], {
         title: "Plan it",
         takes: { issue: one(Work) },
@@ -161,7 +193,16 @@ export async function issueWorld(files: Files | null, { connections = 1 } = {}) 
         tools: {},
         openReader: () => ({}),
       } as unknown as WorkflowOptions["helper"],
-      machines: {} as WorkflowOptions["machines"],
+      /* Why: The machine of an agent gets the command, and the test gives the answer. */
+      machines: {
+        repository: async () => ({
+          ...{ profile: { agent: "claude", model: "opus" }, commit: "c".repeat(40) },
+        }),
+        *stepSteps(_, { executionId }) {
+          yield* [];
+          return { dispatchId: `sent-${executionId}`, until: clock.now() + 600_000 };
+        },
+      },
     });
     const loop = new JobLoop(db, clock, { workerId: name });
     await registerExecutions(db, loop, clock, workflows.kinds, new AbortController().signal);
@@ -188,6 +229,14 @@ export async function issueWorld(files: Files | null, { connections = 1 } = {}) 
     await write(files);
   }
 
+  /* Invariant: A team whose files lie in a folder with its name, and whose people may start machines. */
+  const team = (name: string) =>
+    db.transaction(function* (q) {
+      const people = ["ada", "bo", "cy"];
+      yield* saveWorkflowTeamSteps(q, "workspace", { name, people, repositories: [REPOSITORY] });
+      const ask = { machines: "ask", by: "ada", now: clock.now() } as const;
+      yield* setWorkflowTeamMachinesSteps(q, { ...ask, workspaceId: "workspace", name });
+    });
   const runs = () =>
     db.run((q) => q.all(q.orm.select().from(q.t.workflowRun).orderBy(q.t.workflowRun.version)));
   const items = () => listWorkItems(db);
@@ -228,7 +277,7 @@ export async function issueWorld(files: Files | null, { connections = 1 } = {}) 
     lookFails(fails: boolean) {
       lookFails = fails;
     },
-    ...{ db, clock, end, told, looked, plane, write, runs, items, itemOf, runOf },
+    ...{ db, clock, end, told, looked, plane, team, write, runs, items, itemOf, runOf },
     workflows: main.workflows,
     settle: () => main.settle(),
     mergedAt(sha: string | null) {
@@ -273,6 +322,18 @@ export async function issueWorld(files: Files | null, { connections = 1 } = {}) 
       ),
     retry: (key: string, step_: string, by = "ada") =>
       press(key, by, (_, context) => retry(context, step_, by)),
+    startMachine: (key: string, step_: string, by = "ada") =>
+      press(key, by, () => machine(step_, by, true)),
+    agentSays: (execution: string, commit: string) =>
+      db.transaction((q) =>
+        answerExecutionSteps(
+          q,
+          execution,
+          `sent-${execution}`,
+          { result: { answer: { commit } } },
+          clock.now(),
+        ),
+      ),
     stop: (key: string, by = "ada") => press(key, by, () => close),
   };
 }

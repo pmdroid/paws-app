@@ -11,7 +11,7 @@ import {
 } from "../db";
 import { actHere, canLand, ExecutionTaken, lookHere, type ExecutionKind } from "../executions";
 import { RepositoryUnavailableError } from "../git";
-import { flowStays } from "../merge";
+import { mayGoOn } from "../merge";
 import type { Change, CodeHost } from "../plugins";
 import { publishChange, type PublishChangeInput, type PublishChangeResult } from "./publish-change";
 
@@ -106,7 +106,7 @@ export async function publishOnce(
   const act = actHere(store, clock, (q) => askDeliverySteps(q, PULL_EXECUTION, ask, clock.now()));
   let signal: AbortSignal | undefined;
   /* Why: An early draft lets CI check the commit for Closeout, so it comes before anything that a workflow asks after it. */
-  const mayOpen = input.early ? undefined : flowStays(itemId, { at: "pull", head });
+  const mayOpen = input.early ? undefined : mayGoOn(itemId, { at: "pull", head });
   const begin = async () => (signal = await act.begin(mayOpen));
   try {
     const result = await publishChange({ ...input, begin });

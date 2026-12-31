@@ -9,7 +9,7 @@ import {
   mergeWaitsSteps,
   pendingPullCiFailures,
 } from "../src/db";
-import { flowStays, parkMerge } from "../src/merge";
+import { mayGoOn, parkMerge } from "../src/merge";
 import { BEFORE_MERGE, BEFORE_PULL, WHOLE, withFlow } from "./flow-run";
 import {
   CLOSEOUT_DIGEST,
@@ -284,7 +284,7 @@ test("two control planes: a yes and a new commit at once never open or merge the
   const next = "e".repeat(40);
   const begin = (head: string) =>
     h.db
-      .transaction((q) => flowStays("ENG-1", { at: "pull", head })(q))
+      .transaction((q) => mayGoOn("ENG-1", { at: "pull", head })(q))
       .then(
         () => "goes",
         () => "holds",
