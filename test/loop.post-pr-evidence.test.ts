@@ -19,15 +19,12 @@ async function setup() {
   const publisher = createEvidenceArtifactPublisher({
     store: db,
     itemId: item.id,
-    sessionId: item.sessionId!,
     evidence: store,
     publicUrl: "https://paws.example",
   });
   const publish = async (index: number, headCommit: string) => {
     const bytes = new Uint8Array([...PNG, index]);
-    await (
-      await publisher
-    ).publish(
+    await publisher.publish(
       {
         path: `shot-${index}.png`,
         displayName: `shot-${index}.png`,

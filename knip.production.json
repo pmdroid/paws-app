@@ -16,10 +16,5 @@
   "src/dashboard/src/client/react-roots.ts": "React test cleanup",
   "src/dashboard/src/client/settle-react.ts": "PAS-2826",
   "src/dashboard/test/fixtures.ts": "Dashboard fixtures and UI verification",
-  "src/dashboard/test/issue-records.ts": "Dashboard fixtures and UI verification",
-  "src/rulecheck-shadow/closeout.ts": "Used by scripts/rulecheck-shadow.ts",
-  "src/rulecheck-shadow/compare.ts": "Used by scripts/rulecheck-shadow.ts",
-  "src/rulecheck-shadow/index.ts": "Used by scripts/rulecheck-shadow.ts",
-  "src/rulecheck-shadow/receipt.ts": "Used by scripts/rulecheck-shadow.ts",
-  "src/rulecheck-shadow/report.ts": "Used by scripts/rulecheck-shadow.ts"
+  "src/dashboard/test/issue-records.ts": "Dashboard fixtures and UI verification"
 }

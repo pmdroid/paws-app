@@ -1,14 +1,5 @@
 import { type PublishArtifactHook, type PublishedArtifact } from "../acp";
-import {
-  linearSessionGenerationSteps,
-  enqueueOutboxOnceSteps,
-  getEvidenceSteps,
-  latestEvidence,
-  listEvidenceSteps,
-  type Db,
-  type Q,
-  type Steps,
-} from "../db";
+import { latestEvidence, listEvidenceSteps, type Db, type Q, type Steps } from "../db";
 import type { StoredEvidence, WorkItemRecord } from "../db";
 import type { PublishedEvidence } from "../closeout-spec";
 import { mediaKind } from "../evidence";
@@ -47,7 +38,7 @@ export type EvidenceSink = {
 
 const MB = 1024 * 1024;
 
-export const EVIDENCE_INLINE_LIMITS = { image: 10 * MB, video: 50 * MB };
+export const EVIDENCE_INLINE_LIMITS = { image: 10 * MB };
 
 /* Invariant: Pictures and videos only. A check's JSON report stays in Paws. */
 export function* evidenceFilesSteps(q: Q, itemId: string): Steps<StoredEvidence[]> {
@@ -96,44 +87,18 @@ export async function evidenceThoughts(
   });
 }
 
-function* enqueueEvidenceUploadSteps(
-  q: Q,
-  sessionId: string,
-  generation: number,
-  evidenceId: string,
-  now: number,
-) {
-  yield* enqueueOutboxOnceSteps(q, {
-    target: "linear",
-    op: "linear.evidence",
-    delivery: "ordered",
-    priority: 0,
-    orderingKey: sessionId,
-    idempotencyKey: `evidence:${sessionId}:${generation}:${evidenceId}`,
-    generation,
-    now,
-    payload: { evidenceId },
-  });
-}
-
 export function evidenceFileUrl(publicUrl: string, id: string): string {
   return `${publicUrl.replace(/\/+$/, "")}/evidence/${encodeURIComponent(id)}`;
 }
 
-export async function createEvidenceArtifactPublisher(options: {
+export function createEvidenceArtifactPublisher(options: {
   store: Db;
   evidence: EvidenceSink;
   publicUrl: string;
   itemId: string;
-  sessionId: string;
-  uploads?: boolean;
-  reviewed?: (checkId: string) => Promise<boolean>;
   linear?: PublishArtifactHook;
-  now?: () => number;
-}): Promise<PublishArtifactHook> {
-  const now = options.now ?? Date.now;
+}): PublishArtifactHook {
   const store = options.store;
-  const generation = await store.run((q) => linearSessionGenerationSteps(q, options.sessionId));
   const inflight = new Map<string, Promise<PublishedArtifact>>();
   return {
     async begin(request, context) {
@@ -182,13 +147,6 @@ export async function createEvidenceArtifactPublisher(options: {
             source: artifact.bytes,
           }));
         const url = evidenceFileUrl(options.publicUrl, stored.id);
-        const row = await store.run((q) => getEvidenceSteps(q, stored.id));
-        const kind = row?.mediaType.startsWith("video/") ? "video" : "image";
-        const inline = row !== null && row.sizeBytes <= EVIDENCE_INLINE_LIMITS[kind];
-        if (inline && options.uploads && ((await options.reviewed?.(evidence.checkId)) ?? false))
-          await store.transaction((q) =>
-            enqueueEvidenceUploadSteps(q, options.sessionId, generation, stored.id, now()),
-          );
         return { url, displayName: artifact.displayName };
       })().finally(() => inflight.delete(key));
       inflight.set(key, pending);

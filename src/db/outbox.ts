@@ -1323,10 +1323,6 @@ export function* linearOutboxKeyedSteps(q: Q, prefix: string) {
   return row !== undefined;
 }
 
-export function* linearSessionGenerationSteps(q: Q, sessionId: string) {
-  return (yield* getFenceSteps(q, "linear", sessionId)).generation;
-}
-
 export function* outboxKeyExistsSteps(q: Q, idempotencyKey: string) {
   const { outbox } = q.t;
   const row = yield* q.one(
