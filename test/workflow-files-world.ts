@@ -11,6 +11,7 @@ import {
   JobLoop,
   saveWorkflowSourceSteps,
   saveWorkflowTeamSteps,
+  syncWorkspaceMember,
   workflowRunHeadsSteps,
   workflowRunSteps,
   type Db,
@@ -103,14 +104,14 @@ export async function workflowWorld(
   const journal: string[] = [];
   const clock = new FakeClock(now);
   await seedWork(db);
-  await seed(db, (q) =>
-    q.orm.insert(q.t.workspaceRepository).values(
-      ["acme/commerce", "acme/billing"].map((repository) => ({
-        ...{ workspaceId: "w", repository, teamId: "" },
-      })),
-    ),
-  );
   const repositories = ["acme/commerce", "acme/billing"];
+  const connect = (workspaceId: string) =>
+    seed(db, (q) =>
+      q.orm
+        .insert(q.t.workspaceRepository)
+        .values(repositories.map((repository) => ({ workspaceId, repository, teamId: "" }))),
+    );
+  await connect("w");
   const team = (name: string, people = ["member"], allowed = repositories, workspaceId = "w") =>
     db.transaction((q) =>
       saveWorkflowTeamSteps(q, workspaceId, { name, people, repositories: allowed }),
@@ -197,6 +198,18 @@ export async function workflowWorld(
   const first = await plane("one");
   await first.service.read();
 
+  /* Why: The second workspace of the same Paws, with the same files, person and team, but without a helper. */
+  async function other() {
+    await connect("other");
+    await syncWorkspaceMember(db, {
+      ...{ workspaceId: "other", userId: "member", role: "member", active: true },
+      ...{ teamIds: [], now: 1 },
+    });
+    await team("support", ["member"], repositories, "other");
+    await db.transaction((q) => saveWorkflowSourceSteps(q, "other", "acme/config"));
+    await first.service.read();
+  }
+
   const start = (plugin: string, trigger: string, event: Event, by = first, workspaceId = "w") =>
     by.service.start({ workspaceId, package: "", plugin }, trigger, event);
   const runs = async (workspaceId = "w") => {
@@ -240,15 +253,18 @@ export async function workflowWorld(
 
   return {
     ...{ db, clock, dir, journal, repository, plugins, looks, asked, calls, model, plane, first },
-    ...{ team, start, runs, run, look, press },
+    ...{ team, other, start, runs, run, look, press },
     drain: async (id?: string) => {
       await first.drain();
       return look(id);
     },
+    /* Why: The helper's places come free by the real time, so a test that stops control planes frees them. */
+    freeHelper: () => db.run((q) => q.exec(q.orm.update(q.t.helperUsage).set({ activeUntil: 0 }))),
     /* Why: Past every pause between two tries, but not past the day. */
-    async drainTries() {
+    async drainTries(over: () => Promise<boolean> = async () => false) {
       for (let turn = 0; turn < 6; turn++) {
         await first.drain();
+        if (await over()) return;
         clock.advance(60_000);
       }
     },
@@ -288,6 +304,7 @@ export async function workflowWorld(
                 ...{ id: q.t.workItem.id, title: q.t.workItem.title, state: q.t.workItem.state },
                 ...{ key: q.t.workStart.idempotencyKey, startedAt: q.t.workStart.startedAt },
                 ...{ startedBy: q.t.workStart.startedBy, workspaceId: q.t.workStart.workspaceId },
+                version: q.t.workStart.version,
               })
               .from(q.t.workStart)
               .innerJoin(q.t.workItem, eq(q.t.workItem.id, q.t.workStart.itemId))

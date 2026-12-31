@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { dying } from "./stopping-store";
 import { example, report, workflowWorld, type WorkflowWorld } from "./workflow-files-world";
 import { sealSecret } from "../src/credentials";
 import { bindingName } from "../src/settings";
@@ -112,4 +113,23 @@ test("a secret that a plugin read never stands in a result or a reason", async (
   const saved = async () => JSON.stringify([await w.run(), await w.executions(), w.journal]);
   expect((await w.look()).rows.post!.reason).toContain("was refused");
   expect(await saved()).not.toContain(KEY);
+});
+
+test("a restart while posting ends as unclear, and nobody posts it again", async () => {
+  await incident();
+  await w.drain();
+  await w.decide("check", "post", update);
+  const { db, stopNow, orStopped } = dying(w.db, 1_000);
+  answer = () => {
+    stopNow();
+    return new Response("{}");
+  };
+  const weak = await w.plane("weak", db);
+  expect(await orStopped(weak.drain())).toBe("stopped");
+  expect((await w.look()).steps.post).toBe("running");
+  await w.drainTries();
+  expect(await w.look()).toMatchObject({
+    rows: { post: { state: "unclear", reason: "Paws stopped while this was running." } },
+  });
+  expect(posts).toHaveLength(1);
 });
