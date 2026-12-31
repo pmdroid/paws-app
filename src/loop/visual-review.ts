@@ -305,7 +305,9 @@ export function* decideVisualReviewSteps(
 
 export function* visualReviewHandoffSteps(q: Q, questionId: string): Steps<string | null> {
   const review = yield* getVisualReviewSteps(q, questionId);
-  if (review?.outcome === "accepted") return approvalGivenHandoff(review.checkId);
+  if (review?.outcome === "accepted") {
+    return approvalGivenHandoff(review.checkId, review.approval);
+  }
   if (review?.outcome === "changes_requested")
     return yield* approvalChangesSteps(q, review, review.feedback ?? "");
   if (review?.outcome !== "continued") return null;
@@ -356,7 +358,7 @@ export async function visualReviewPullRequestNote(
   const reviews = (await store.run((q) => listVisualReviewsSteps(q, item.id))).filter(
     (review) => review.approval,
   );
-  // Invariant: An approval counts for one commit, so only the last answer to each check's question still says anything.
+  // Invariant: An approval counts for one commit, or for the content of the files it was about, so only the last answer to each check's question still says anything.
   const accepted = reviews.filter(
     (review, index) =>
       review.outcome === "accepted" &&

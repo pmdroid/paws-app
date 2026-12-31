@@ -8,7 +8,6 @@ const files = { repository: "a/b", path: "a", conflicts: 2, items: ["a"], held: 
 const merging = {
   ...ci,
   default: { order: "queue", mainMoved: "green" },
-  autoApproveHighRisk: false,
   overlapHold: true,
   parallel: 1,
   conflictProneAfter: 2,

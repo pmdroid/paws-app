@@ -27,7 +27,6 @@ export default {
     "src/loop/agents.ts",
     "src/loop/conflict-checks.ts",
     "src/loop/closeout-focus.ts",
-    "src/loop/automatic-risk-approval.ts",
     "src/closeout-spec/run/run.ts",
   ],
   summary:

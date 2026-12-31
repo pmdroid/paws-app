@@ -280,7 +280,8 @@ export interface StatusVisualReview {
   feedback: string | null;
   marks?: { id: string; evidenceId: string }[];
   carried?: StatusVisualReviewCarry[];
-  approval?: { question: string; items: StatusApprovalItem[]; draw: boolean };
+  /* Invariant: The approval also holds for later commits in which each of `files` keeps its content. */
+  approval?: { question: string; items: StatusApprovalItem[]; draw: boolean; files?: string[] };
 }
 
 export const APPROVAL_ITEM_KINDS = ["image", "video", "compare", "text", "preview"] as const;
@@ -750,7 +751,7 @@ export interface StatusProject {
 export const GENERATED_AT_HEADER = "Paws-Generated-At";
 
 export const RISK_TIERS = ["high", "normal"] as const;
-export const RISK_LISTS = ["settings", "file", "built-in"] as const;
+export const RISK_LISTS = ["settings", "file", "built-in", "rule-files"] as const;
 export type RiskTier = (typeof RISK_TIERS)[number];
 export type RiskList = (typeof RISK_LISTS)[number];
 
@@ -760,7 +761,7 @@ export interface StatusRiskPath {
 }
 
 export interface StatusItemRisk {
-  automaticApproval?: string;
+  approval?: string;
   tier: RiskTier | null;
   head: string | null;
   base: string | null;
@@ -2021,9 +2022,7 @@ function readItemRisk(input: unknown): StatusItemRisk | null {
       };
     }),
     securityReview,
-    ...(typeof body.automaticApproval === "string"
-      ? { automaticApproval: body.automaticApproval }
-      : {}),
+    ...(typeof body.approval === "string" ? { approval: body.approval } : {}),
   };
 }
 
@@ -2793,6 +2792,7 @@ function readApproval(input: unknown, path: string): NonNullable<StatusVisualRev
   return {
     question: text(body, "question", path),
     draw: boolean(body, "draw", path),
+    ...(body.files === undefined ? {} : { files: stringArray(body, "files", path) }),
     items: array(body, "items", path).map((entry, at): StatusApprovalItem => {
       const where = `${path}.items[${at}]`;
       const item = object(entry, where);

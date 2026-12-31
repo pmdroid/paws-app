@@ -302,9 +302,9 @@ test("Request changes with a note that says approve never approves", async () =>
     outcome: "changes_requested",
     feedback: "approve",
   });
-  expect(await db.run((q) => approvalGivenSteps(q, itemId, "visual-proof", HEAD, DIGEST))).toBe(
-    false,
-  );
+  expect(
+    await db.run((q) => approvalGivenSteps(q, itemId, "visual-proof", HEAD, { digest: DIGEST })),
+  ).toBe(false);
   expect((await getWorkItem(db, itemId))?.state).toBe("queued");
   const [resume] = (await listJobs(db)).filter((job) => job.queue === JOB_KIND.resume);
   expect((resume!.payload as { handoff: string }).handoff).toContain(
@@ -324,7 +324,7 @@ test("a new head closes the open ask", async () => {
 test("an approved request counts for its own check, commit and list only", async () => {
   const { db, itemId, question } = await reviewing();
   const approved = (head = HEAD, digest = DIGEST, check = "visual-proof") =>
-    db.run((q) => approvalGivenSteps(q, itemId, check, head, digest));
+    db.run((q) => approvalGivenSteps(q, itemId, check, head, { digest }));
   expect(await approved()).toBe(false);
   expect(await getVisualReview(db, question.id)).toMatchObject({
     evidenceIds: ["ev-1", "ev-2"],
@@ -393,7 +393,9 @@ test("a new commit is asked about again, even with the same pictures", async () 
   expect(await findOpenQuestion(db, item.sessionId)).toBeNull();
   expect(await ask("new-head")).toBe(true);
   expect(
-    await db.run((q) => approvalGivenSteps(q, itemId, "visual-proof", "new-head", DIGEST)),
+    await db.run((q) =>
+      approvalGivenSteps(q, itemId, "visual-proof", "new-head", { digest: DIGEST }),
+    ),
   ).toBe(false);
   const pending = (await findOpenQuestion(db, item.sessionId))!;
   expect(await getVisualReview(db, pending.id)).toMatchObject({

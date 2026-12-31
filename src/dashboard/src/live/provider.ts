@@ -834,7 +834,7 @@ async function readItemDetail(
       classifiedAt: null,
       paths: [],
       securityReview: null,
-      automaticApproval: "Manual approval required",
+      approval: "Manual approval required",
     };
   }
   const env = options.env ?? process.env;
@@ -1067,9 +1067,9 @@ async function itemRisk(
     paths: (stored?.paths ?? []).map((path) => ({ path, lists: lists.get(path) ?? [] })),
     securityReview,
     ...(display
-      ? { automaticApproval: display.detail }
+      ? { approval: display.detail }
       : stored?.tier === "high"
-        ? { automaticApproval: "Manual approval required" }
+        ? { approval: "Manual approval required" }
         : {}),
   };
 }
@@ -2276,6 +2276,9 @@ function visualReviewsOf(
             approval: {
               question: review.approval.question,
               draw: review.approval.draw === true,
+              ...(review.approval.changes
+                ? { files: review.approval.changes.files.map((file) => file.path) }
+                : {}),
               items: approvalItems(
                 review.approval.show,
                 review.outcome === null ? reads.previews.get(record.id) : undefined,

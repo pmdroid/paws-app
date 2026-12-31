@@ -4,9 +4,9 @@ export type RiskClassification = {
   paths: string[];
 };
 
-export const HIGH_RISK_PATHS_FILE = ".paws/high-risk-paths";
+/* Invariant: The folders with Paws' own rules. Routing, a skipped check and the short check after a conflict fix never apply to them, whoever has to approve them. */
 export const BUILT_IN_HIGH_RISK_GLOBS = [".agents/**", ".paws/**", ".rulecheck/**"] as const;
-export const HIGH_RISK_PATHS_FILE_MAX_BYTES = 65_536;
+export type RuleFileGlob = (typeof BUILT_IN_HIGH_RISK_GLOBS)[number];
 export const HIGH_RISK_GLOB_MAX = 300;
 export const HIGH_RISK_GLOBS_MAX = 200;
 
@@ -27,17 +27,6 @@ export function highRiskGlobError(glob: string): string | null {
   return null;
 }
 
-export function parseHighRiskPathsFile(text: string): string[] {
-  const globs: string[] = [];
-  for (const line of text.split(/\r?\n/)) {
-    const glob = line.trim();
-    if (glob === "" || glob.startsWith("#")) continue;
-    if (highRiskGlobError(glob) !== null) continue;
-    if (!globs.includes(glob)) globs.push(glob);
-  }
-  return globs;
-}
-
 export function classifyRisk(
   changed: readonly string[],
   globs: readonly string[],
@@ -51,33 +40,34 @@ export function classifyRisk(
   return { tier: paths.length > 0 ? "high" : "normal", paths };
 }
 
-export type RiskList = "settings" | "file" | "built-in";
+/* Why: An older Paws also saved "settings" and "file" for paths that no longer need a person before the merge. */
+export type RiskList = "settings" | "file" | "built-in" | "rule-files";
 export type RiskMatch = { path: string; lists: RiskList[] };
 
-export function classifyRiskByList(
+/* Security: Which of the changed files need a person before the merge: the rule folders that main
+ * asks a person about, and the file with that choice when the change edits the choice itself. */
+export function classifyRuleFiles(
   changed: readonly string[],
-  globs: { settings: readonly string[]; file: readonly string[] },
+  person: readonly RuleFileGlob[],
+  choiceChangedIn: string | null,
 ): RiskClassification & { matches: RiskMatch[] } {
-  const risk = classifyRisk(changed, [
-    ...BUILT_IN_HIGH_RISK_GLOBS,
-    ...globs.settings,
-    ...globs.file,
-  ]);
-  const builtIn = classifyRisk(risk.paths, BUILT_IN_HIGH_RISK_GLOBS).paths;
-  const settings = classifyRisk(risk.paths, globs.settings).paths;
-  const file = classifyRisk(risk.paths, globs.file).paths;
+  const asked = classifyRisk(changed, person).paths;
+  const paths = [...new Set([...asked, ...(choiceChangedIn === null ? [] : [choiceChangedIn])])];
+  paths.sort();
   return {
-    ...risk,
-    matches: risk.paths.map((path) => ({
+    tier: paths.length > 0 ? "high" : "normal",
+    paths,
+    matches: paths.map((path) => ({
       path,
       lists: [
-        ...(builtIn.includes(path) ? (["built-in"] as const) : []),
-        ...(settings.includes(path) ? (["settings"] as const) : []),
-        ...(file.includes(path) ? (["file"] as const) : []),
+        ...(asked.includes(path) ? (["built-in"] as const) : []),
+        ...(path === choiceChangedIn ? (["rule-files"] as const) : []),
       ],
     })),
   };
 }
+
+export const RULE_FILE_CHOICE_CHANGED = "changes who approves Paws' rule files";
 
 const LISTED_PATHS = 20;
 

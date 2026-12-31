@@ -325,7 +325,6 @@ export type ServerOptions = {
   issueIntake?: Pick<IssueIntake, "handleWebhook">;
   issueSources?: Pick<IssueSources, "list" | "callback" | "identity" | "identities">;
   riskApproval?: (itemId: string) => Promise<{ head: string; detail: string } | null>;
-  riskSettingsChanged?: () => void;
   webhooks?: boolean | (() => boolean);
   db?: Db;
   store?: Db;
@@ -562,7 +561,6 @@ export function startServer(options: ServerOptions = {}): TlsServer {
           pluginSetup: options.pluginSetup,
           ...(options.dashboardNow ? { dashboardNow: options.dashboardNow } : {}),
           riskApproval: options.riskApproval,
-          riskSettingsChanged: options.riskSettingsChanged,
           webhooks,
           csrfToken,
           ip,
@@ -736,7 +734,6 @@ type Secrets = {
   networkSetup?: ServerOptions["networkSetup"];
   pluginSetup?: ServerOptions["pluginSetup"];
   riskApproval?: ServerOptions["riskApproval"];
-  riskSettingsChanged?: ServerOptions["riskSettingsChanged"];
   webhooks: () => boolean;
   eventWebhook?: (workspace: string, name: string, request: Request) => Promise<Response>;
   signedInRequests?: ServerOptions["signedInRequests"];
@@ -1514,7 +1511,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       (await handleMergeSettingsRequest(request, {
         ...shared,
         ...(principal === undefined ? {} : { role: principal.role }),
-        ...(secrets.riskSettingsChanged ? { changed: secrets.riskSettingsChanged } : {}),
         ...(secrets.store
           ? {
               hotFiles: (rule) => secrets.store!.run((q) => hotFilesSteps(q, Date.now(), rule)),

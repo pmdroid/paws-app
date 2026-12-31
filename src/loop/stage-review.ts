@@ -22,19 +22,20 @@ function* shownFilesStandSteps(q: Q, itemId: string, refs: readonly EvidenceRef[
   return true;
 }
 
+/* Security: An approval counts for its own commit and exact request. When the check read its changed files, it also counts for a commit where those have the same content. */
 export function* approvalGivenSteps(
   q: Q,
   itemId: string,
   checkId: string,
   head: string,
-  digest: string,
+  asked: { digest: string; changes?: string },
 ): Steps<boolean> {
   return (yield* acceptedVisualReviewsSteps(q, itemId)).some(
     (review) =>
       review.checkId === checkId &&
-      review.headCommit === head &&
       review.answeredBy !== null &&
-      review.approval?.digest === digest,
+      ((review.headCommit === head && review.approval?.digest === asked.digest) ||
+        (asked.changes !== undefined && review.approval?.changes?.digest === asked.changes)),
   );
 }
 
@@ -73,7 +74,11 @@ export async function openStageReview(
       const current = yield* getWorkItemSteps(q, item.id);
       if (!approvable(current) || current.currentRunId !== item.currentRunId) return false;
       if (!(yield* shownFilesStandSteps(q, item.id, refs))) return false;
-      if (yield* approvalGivenSteps(q, item.id, check.id, head, approval.digest)) return false;
+      const { digest, changes } = approval;
+      if (
+        yield* approvalGivenSteps(q, item.id, check.id, head, { digest, changes: changes?.digest })
+      )
+        return false;
       return yield* askForVisualReviewSteps(q, {
         item: current,
         runId: current.currentRunId,

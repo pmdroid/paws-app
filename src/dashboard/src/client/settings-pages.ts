@@ -78,7 +78,7 @@ export const WORKSPACE_PAGES = [
       "Merges at once in a lane",
       "When main moved before the merge",
       "CI fix attempts",
-      "High-risk approval",
+      "Changes to rule files",
       "Conflict-prone files",
       "Pull request checks",
       "Issues without a project",

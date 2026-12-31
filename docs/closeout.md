@@ -16,7 +16,7 @@ Open each evidence file and compare it with the requested change. A visual revie
 
 The Approvals page lists every open request of a check that you can see, oldest first, and its menu entry counts the ones you may answer. You can answer there or on the page of the work.
 
-An approval counts for one commit and for exactly what the request showed. A new commit asks again.
+An approval counts for one commit and for exactly what the request showed. A new commit asks again. A check about certain files, such as [High-risk files](closeout-policy.md#high-risk-files), keeps the approval while those files stay the same.
 
 ### Approve the pictures the agent made
 

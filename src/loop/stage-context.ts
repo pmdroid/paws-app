@@ -18,6 +18,8 @@ import {
   type JsonValue,
   type CandidateSide,
   type AgentEvidence,
+  type FileChange,
+  type ReviewOutcome,
   type StageTool,
   type ToolRequest,
   type ToolResult,
@@ -67,6 +69,8 @@ export type StageHost = {
   evidence?: Pick<EvidenceStore, "save">;
   reportProgress?(note: string): Promise<void>;
   agentEvidence?(checkId: string): Promise<AgentEvidence>;
+  changes?(): Promise<readonly FileChange[]>;
+  reviews?(): Promise<readonly ReviewOutcome[]>;
 };
 
 // Security: Spreading a work item could leak private fields into the plugin.
@@ -282,6 +286,8 @@ export function installStage<N extends StageNeed>(
           for (const { id, sha256 } of found.files) saved.add(id + ":" + sha256);
         return structuredClone(found);
       },
+      readChanges: async () => structuredClone(await host.changes!()),
+      readReviews: async () => structuredClone(await host.reviews!()),
     };
     if (!host.candidate && !host.pages) delete capabilities.launchTrustedCandidate;
     if (!host.tools) delete capabilities.runTool;
@@ -291,6 +297,8 @@ export function installStage<N extends StageNeed>(
     if (!host.evidence) delete capabilities.storeEvidence;
     if (!host.reportProgress) delete capabilities.reportProgress;
     if (!host.agentEvidence) delete capabilities.readAgentEvidence;
+    if (!host.changes) delete capabilities.readChanges;
+    if (!host.reviews) delete capabilities.readReviews;
     try {
       const turn = { signal: host.signal, checkId: host.checkId ?? definition.name };
       return await withStageContext<StageNeed>(

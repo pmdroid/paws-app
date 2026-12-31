@@ -365,6 +365,7 @@ const visualReview = review.extend({
     .object({
       question: text,
       draw: flag,
+      files: z.array(text).optional(),
       items: z.array(
         z.discriminatedUnion("kind", [
           z.object({ kind: z.enum(["image", "video"]), title: text, evidenceId: text }),
@@ -598,7 +599,7 @@ const verdict = z.object({
   reviews: z.array(z.object({ id: text, rounds: round.array() })).optional(),
 });
 const risk = z.object({
-  automaticApproval: optional,
+  approval: optional,
   tier: z.enum(view.RISK_TIERS).nullable(),
   head: nullable,
   base: nullable,

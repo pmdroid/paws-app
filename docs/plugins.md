@@ -425,7 +425,7 @@ export default function titles(): CheckExtension<["browser"]> {
 
 A repository names the check with `kind: titles` in its [Closeout policy](closeout-policy.md#use-a-check-from-a-plugin) and puts the options under `config`.
 
-- `needs` lists what the check uses, and an admin sees the list before installing it. `browser` opens the app at the commit before the work (`base`) and after it (`head`). `evidence` saves files with `paws.evidence.store()`: a PNG, JPEG or WebP picture, a WebM or MP4 video, or a JSON report of up to 2 MB with the type `application/json`. `compare` compares two pictures with `paws.compare.pictures()`. `progress` shows a note on the work while the check runs. `agentEvidence` reads the files that the agent recorded for an evidence check of the same work, which the policy must list under `after`. An option named `evidence` always names such a check, so don't use that name for anything else. `programs` runs [programs that the check brings](#bring-a-program). Anything that isn't in the list is missing from `paws`.
+- `needs` lists what the check uses, and an admin sees the list before installing it. `browser` opens the app at the commit before the work (`base`) and after it (`head`). `evidence` saves files with `paws.evidence.store()`: a PNG, JPEG or WebP picture, a WebM or MP4 video, or a JSON report of up to 2 MB with the type `application/json`. `compare` compares two pictures with `paws.compare.pictures()`. `progress` shows a note on the work while the check runs. `agentEvidence` reads the files that the agent recorded for an evidence check of the same work, which the policy must list under `after`. An option named `evidence` always names such a check, so don't use that name for anything else. `changes` lists the changed files that match the check's `paths` in the policy with `paws.changes.matched()`, and `reviews` reads how the reviews under its `after` ended with `paws.reviews.results()`. `programs` runs [programs that the check brings](#bring-a-program). Anything that isn't in the list is missing from `paws`.
 - One run can open the browser twice, visit 20 pages at a time and 160 in total, and use a script of up to 1 MiB. It can only visit pages that its options in the repository's policy name: every text in them that starts with `/` counts.
 - The check answers `pass`, `needs_approval` to [ask a person](#ask-a-person), `send_back` with at least one finding, or `blocked` with a reason. When it fails or answers something else, the work waits.
 - `paws.signal` ends when the work is cancelled.
@@ -483,9 +483,10 @@ return {
 
 - `show` lists 1 to 41 things in the order that the person sees them: `image` and `video` with a `file`, `compare` with `before`, `after` and optionally `difference`, `text`, and `preview` for the live preview of the work. Each file may appear once.
 - A file must come from `paws.evidence.store()` or `paws.agentEvidence.read()` in the same run.
-- Questions, titles and texts are shown as plain text.
+- Questions, titles and texts are shown as plain text. Add `once: true` to a text that only explains this commit, such as how a review ended.
 - `draw: true` lets the person draw on the pictures. The note and the drawings go to the agent when they ask for changes.
 - An approval counts for one commit and for exactly this request. Paws asks again after a new commit or rebase, a change of the policy, the check's options or its installed code, and when the check shows something else.
+- A check that needs `changes` keeps its approval for later commits while the files that match its `paths` stay the same and it asks and shows the same. A text with `once: true` doesn't count for that, and a request with a `preview` never carries over.
 - If Paws can't show the request, the check blocks and says why.
 
 ### React to events

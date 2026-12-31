@@ -1,5 +1,4 @@
 export { languageRepositoryReader } from "./language-repositories";
-export { highRiskPathsFileAt } from "./candidate-risk";
 export {
   KEEPALIVE_MS,
   LINEAR_STALE_MS,

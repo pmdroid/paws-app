@@ -110,6 +110,18 @@ export type AgentEvidence =
   | Readonly<{ state: "unavailable"; reason: string }>
   | Readonly<{ state: "ready"; files: readonly AgentFile[] }>;
 
+/* Invariant: `path` matches the check's own `paths` in the Closeout file. A renamed file is one removed and one added path. */
+export type FileChange = Readonly<{ path: string; change: "added" | "changed" | "removed" }>;
+
+/* Invariant: How one review that the check runs after ended for this commit. `findings` holds the severity of everything on its list. Null means that there is no list, which never means that nothing was found. */
+export type ReviewOutcome = Readonly<{
+  id: string;
+  state: "passed" | "skipped" | "not_passed";
+  /* Why: The review read an earlier commit, not this one. */
+  carried: boolean;
+  findings: readonly ("P0" | "P1" | "P2" | "P3")[] | null;
+}>;
+
 export interface CheckParts {
   browser: {
     open(side: Side): Promise<Site>;
@@ -120,6 +132,10 @@ export interface CheckParts {
   compare: { pictures(before: Blob, after: Blob): Promise<PictureComparison | null> };
   progress: { report(note: string): Promise<void> };
   agentEvidence: { read(checkId: string): Promise<AgentEvidence> };
+  /* Invariant: With this need, an approval also counts for later commits, as long as the matched files are the same and have the same content. */
+  changes: { matched(): Promise<readonly FileChange[]> };
+  /* Security: Only the reviews listed under the check's `after`. */
+  reviews: { results(): Promise<readonly ReviewOutcome[]> };
   /* Security: Runs only a program that the definition pins under `tools`, in a sandbox on the work's own VM. */
   programs: { run(request: ToolRequest): Promise<ToolResult> };
 }
@@ -130,7 +146,8 @@ export type CheckNeed = keyof CheckParts;
 export type ApprovalItem =
   | { kind: "image" | "video"; title: string; file: FileRef }
   | { kind: "compare"; title: string; before: FileRef; after: FileRef; difference?: FileRef }
-  | { kind: "text"; title: string; text: string }
+  /* Why: `once` marks a text that only explains this commit, such as how a review ended. An approval that counts for later commits holds without it. */
+  | { kind: "text"; title: string; text: string; once?: true }
   /* Security: Paws fills in the address of the work's own preview. A check never names one. */
   | { kind: "preview"; title: string };
 

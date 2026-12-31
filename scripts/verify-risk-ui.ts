@@ -19,8 +19,11 @@ const RISKS: Record<string, StatusItemRisk> = {
     base: "b".repeat(40),
     classifiedAt: "2026-10-27T01:00:00.000Z",
     paths: [
-      { path: "src/auth/session.ts", lists: ["settings", "file"] },
-      { path: "infra/terraform/modules/session-token-rotation/main.tf", lists: ["file"] },
+      { path: ".agents/paws.yaml", lists: ["built-in", "rule-files"] },
+      {
+        path: ".rulecheck/rules/session-token-rotation/no-secret-in-a-log.yaml",
+        lists: ["built-in"],
+      },
     ],
     securityReview: { state: "passed", detail: null, head: HEAD },
   },
@@ -78,7 +81,9 @@ try {
       await expect(card.getByRole("heading", { name: "Risk" })).toBeVisible();
       await expect(card).toContainText("High");
       await expect(card).toContainText("changes 2 high-risk paths");
-      await expect(card).toContainText("Matched by Workspace › Merging and .paws/high-risk-paths");
+      await expect(card).toContainText(
+        "Matched by Paws built-in globs and the choice of who approves Paws' rule files",
+      );
       await expect(card).toContainText("Security review ran: passed.");
       await fits(page);
       await card.scrollIntoViewIfNeeded();

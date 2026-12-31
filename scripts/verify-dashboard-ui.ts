@@ -87,7 +87,6 @@ const mergingFixture = {
   default: { order: "queue", mainMoved: "overlap" },
   parallel: 1,
   riskGate: { on: true },
-  autoApproveHighRisk: false,
 };
 
 async function open(width: number, cookie = f.cookie, timezoneId?: string) {

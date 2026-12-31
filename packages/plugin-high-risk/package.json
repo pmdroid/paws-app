@@ -1,0 +1,11 @@
+{
+  "name": "@pmdroid/paws-plugin-high-risk",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Ask a person about changes to the files that a repository names, before the pull request opens",
+  "type": "module",
+  "paws": {
+    "label": "High-risk files",
+    "entry": "src/index.ts"
+  }
+}

@@ -1,15 +1,15 @@
 import { agentsYaml } from "../fixture-agents";
 import { join } from "node:path";
-import { latestCandidateRisk, listWorkItemsByStates } from "../../src/db";
+import { latestCandidateRisk, listWorkItems } from "../../src/db";
 import { parseRepositoryConfig } from "../../src/repository-config";
 import type { Proof } from "./harness";
 
 const GUIDE = "docs/guide.md";
 
 export default {
-  covers: ["src/loop/orchestrator.ts", "src/repository-config/resolve.ts"],
+  covers: ["src/loop/candidate-risk.ts", "src/repository-config/resolve.ts"],
   summary:
-    "A change matching the repository's paws.yaml merge.high_risk_paths records high risk and waits for approval.",
+    "A change matching the repository's paws.yaml merge.high_risk_paths merges without asking anyone, because the list only decides about routing and checks.",
   publicUrl: "https://paws.example.test",
   readRepositoryConfig: async () =>
     parseRepositoryConfig(`${agentsYaml()}merge:\n  high_risk_paths: [docs/**]\n`),
@@ -28,21 +28,20 @@ export default {
       : [],
   async run(proof) {
     await proof.start();
-    const waiting = await proof.waitFor(
-      "the published candidate waits for approval",
-      async () =>
-        (await proof.itemState()) === "awaiting_input" && proof.github.opened.length === 1,
+    await proof.waitFor("the change merges or waits", async () =>
+      ["merged", "failed", "awaiting_input"].includes((await proof.itemState()) ?? ""),
     );
-    const [item] = await listWorkItemsByStates(proof.store, ["awaiting_input"]);
+    const [item] = await listWorkItems(proof.store);
     const risk = item && (await latestCandidateRisk(proof.store, item.id));
     proof.expect(
-      "The paws.yaml glob makes the guide high-risk",
-      risk?.tier === "high" && Bun.deepEquals(risk.paths, [GUIDE]),
+      "The paws.yaml glob gives nobody a file to approve",
+      risk?.tier === "normal" && risk.paths.length === 0,
       risk,
     );
-    const mergeRequested = proof.github.calls.some(
-      (call) => call.method === "PUT" && call.path.endsWith("/merge"),
+    proof.expect(
+      "The change merges without a question",
+      (await proof.itemState()) === "merged" && (await proof.openQuestion()) === null,
+      await proof.itemState(),
     );
-    proof.expect("Approval blocks the merge request", waiting && !mergeRequested);
   },
 } satisfies Proof;

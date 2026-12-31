@@ -7,9 +7,9 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { carriedMessage, fixChangedPaths, samePatch } from "../closeout-spec";
+import { fixChangedPaths, samePatch, trustedContents } from "../closeout-spec";
 import { DAY, reminders, subscribeToReminders, sweepLiveness } from "../../test/input-reminders";
-import { FakeClock, JOB_KIND, riskCarryOverReason } from "../core";
+import { FakeClock, JOB_KIND, type RuleFileGlob, riskCarryOverReason } from "../core";
 import {
   applyWorkItemEvent,
   mcpWorkOriginSteps,
@@ -27,7 +27,6 @@ import {
   listWorkItemEventRows,
   listOutbox,
   saveCandidateRiskSteps,
-  getCandidateRisk,
   getCandidatePathsSteps,
   getCloseoutProgress,
   listCloseoutProgress,
@@ -42,10 +41,10 @@ import {
   askRiskApproval,
   outsideRiskAskDetail,
   riskApprovalFor,
-  riskApprovalsSteps,
+  riskAskDetail,
+  type HumanApproval,
 } from "./risk-approval";
 
-import { automaticRiskApprovalSteps } from "./automatic-risk-approval";
 import { createDbCloseoutProgress } from "./closeout-progress";
 import { saveChangedPaths } from "../../test/pglite-fixtures";
 import { tempStore } from "../../test/pglite";
@@ -154,29 +153,9 @@ async function held(head = heads.s, base = heads.base) {
 
 const exec = (db: Db, statement: ReturnType<typeof sql>) => db.orm.execute(statement);
 
-function rowsOf<T>(result: unknown): T[] {
-  return (Array.isArray(result) ? result : (result as { rows: T[] }).rows) as T[];
-}
-
-async function contents(db: Db): Promise<string> {
-  const [row] = rowsOf<{ digest: string }>(
-    await exec(
-      db,
-      sql`SELECT string_agg(table_name || ':' || md5(query_to_xml(format('SELECT * FROM %I', table_name), false, false, '')::text), ',' ORDER BY table_name) AS digest FROM information_schema.tables WHERE table_schema = current_schema() AND table_type = 'BASE TABLE'`,
-    ),
-  );
-  return row!.digest;
-}
-
 function updateStep(db: Db, stepId: string, set: Record<string, unknown>) {
   return db.run((q) =>
     q.exec(q.orm.update(q.t.closeoutStep).set(set).where(eq(q.t.closeoutStep.stepId, stepId))),
-  );
-}
-
-function deleteStep(db: Db, stepId: string) {
-  return db.run((q) =>
-    q.exec(q.orm.delete(q.t.closeoutStep).where(eq(q.t.closeoutStep.stepId, stepId))),
   );
 }
 
@@ -229,8 +208,9 @@ function approvalWithFixes(db: Db, head: string, globs: readonly string[] = HIGH
       const risk = await classifyPathsRisk({
         git: async (args) => git(...args),
         base,
+        head,
         changed,
-        settingsGlobs: globs,
+        person: globs as RuleFileGlob[],
       });
       return { changed, paths: risk.paths };
     },
@@ -291,6 +271,26 @@ test("the risk ask says when the head's .agents/paws.yaml doesn't parse", async 
   const { db, question } = await asked(heads.s, async (base) => (base === heads.base ? error : ""));
   expect((await getLinkAsk(db, question.id))?.detail).toBe(
     `High-risk paths changed: \`session.ts\`.\n\nThis file doesn't parse: ${error}`,
+  );
+});
+
+test("the risk ask names a change to who approves rule files", () => {
+  const config = ".agents/paws.yaml";
+  const risk = {
+    itemId: "ENG-106",
+    head: heads.s,
+    base: heads.base,
+    tier: "high" as const,
+    paths: [config],
+    classifiedAt: NOW,
+  };
+  expect(
+    riskAskDetail({ ...risk, matches: [{ path: config, lists: ["built-in", "rule-files"] }] }),
+  ).toBe(
+    `High-risk paths changed: \`${config}\`.\n\n${config} changes who approves Paws' rule files.`,
+  );
+  expect(riskAskDetail({ ...risk, matches: [{ path: config, lists: ["built-in"] }] })).toBe(
+    `High-risk paths changed: \`${config}\`.`,
   );
 });
 
@@ -609,7 +609,7 @@ test("a rebase that changed the patch asks again, even when the change is only a
   expect(await db.run((q) => getRiskFixSteps(q, itemId, heads.absorbed))).toBeNull();
 });
 
-async function cleanRiskFixture() {
+async function reviewedFixture() {
   const fixture = await held();
   const { db, itemId } = fixture;
   await saveChangedPaths(db, {
@@ -656,215 +656,11 @@ async function cleanRiskFixture() {
   await step("security-review");
   await step("independent-review");
   await progress.finish(identity, "accepted");
-  const read = (overrides: Partial<Parameters<typeof riskApprovalFor>[1]> = {}) =>
-    riskApprovalFor(db, {
-      itemId,
-      head: heads.s,
-      publicUrl: PUBLIC_URL,
-      autoApproveHighRisk: true,
-      policyDigest: "policy",
-      policyPaths: [".agents/closeout.yaml", "tools/rules.ts"],
-      samePatch: async () => {
-        throw new Error("automatic approval must not compare patches");
-      },
-      fixRisk: async () => {
-        throw new Error("automatic approval must not compare fixes");
-      },
-      ...overrides,
-    });
-  return { ...fixture, identity, progress, step, read };
+  return { ...fixture, identity, progress, step };
 }
-
-async function automaticMerge(f: Awaited<ReturnType<typeof cleanRiskFixture>>) {
-  const riskApproval = await f.read();
-  const verdict = mergeable({
-    head: heads.s,
-    headMoved: false,
-    accept: { head: heads.s, policyDigest: "policy" },
-    policyDigest: "policy",
-    containsMain: true,
-    ci: "green",
-    unresolvedThreads: 0,
-    protection: "satisfied",
-    riskApproval,
-  });
-  if (!verdict.ok && verdict.block === "risk_approval") {
-    expect(
-      await askRiskApproval(f.db, {
-        item: (await getWorkItem(f.db, f.itemId))!,
-        head: heads.s,
-        publicUrl: PUBLIC_URL,
-        now: NOW,
-      }),
-    ).toBe("asked");
-    expect(await findOpenQuestion(f.db, f.sessionId)).not.toBeNull();
-  }
-  return verdict;
-}
-
-test("opt-in clean reviews at S pass mergeable without a question, writes or approval", async () => {
-  const f = await cleanRiskFixture();
-  const before = await contents(f.db);
-  expect(await automaticMerge(f)).toEqual({ ok: true });
-  expect(await contents(f.db)).toBe(before);
-  expect(await f.db.run((q) => riskApprovalsSteps(q, f.itemId))).toEqual([]);
-  expect(await findOpenQuestion(f.db, f.sessionId)).toBeNull();
-  await f.close();
-});
-
-for (const review of ["security-review", "independent-review"]) {
-  test(`a P2 finding in ${review} asks even when Closeout passed it`, async () => {
-    const f = await cleanRiskFixture();
-    await f.step(review, "Display text is not a severity source", ["P2"]);
-    expect(await automaticMerge(f)).toEqual({ ok: false, block: "risk_approval" });
-    await f.close();
-  });
-  test(`missing ${review} asks`, async () => {
-    const f = await cleanRiskFixture();
-    await deleteStep(f.db, review);
-    expect(await automaticMerge(f)).toEqual({ ok: false, block: "risk_approval" });
-    await f.close();
-  });
-}
-
-test("a command check carried from an earlier commit asks for approval", async () => {
-  const f = await cleanRiskFixture();
-  await f.progress.step(f.identity, {
-    id: "proof",
-    kind: "command",
-    state: "passed",
-    command: "bun run verify:proof",
-    detail: carriedMessage(heads.base),
-    attempt: 0,
-    timeoutSeconds: null,
-    startedAt: null,
-    finishedAt: null,
-    exitCode: null,
-    timedOut: false,
-    timeoutReason: null,
-    truncated: false,
-    logPath: null,
-    evidencePath: null,
-    findings: null,
-    ordinal: 1,
-  });
-  expect(await automaticMerge(f)).toEqual({ ok: false, block: "risk_approval" });
-  const risk = (await getCandidateRisk(f.db, f.itemId, heads.s))!;
-  expect(
-    await f.db.run((q) =>
-      automaticRiskApprovalSteps(q, risk, {
-        autoApproveHighRisk: true,
-        policyDigest: "policy",
-        policyPaths: [".agents/closeout.yaml"],
-      }),
-    ),
-  ).toEqual({
-    eligible: false,
-    detail: "Manual approval required: a Closeout check was carried from an earlier commit",
-  });
-  await f.close();
-});
-
-for (const policyPath of [
-  ".paws/high-risk-paths",
-  ".paws/other.yaml",
-  ".rulecheck/rules/money.ts",
-  ".agents/closeout.yaml",
-  ".agents/skills/review/SKILL.md",
-  "AGENTS.md",
-  "src/auth/AGENTS.md",
-  "CLAUDE.md",
-  "src/auth/CLAUDE.md",
-  ".claude/rules/auth.md",
-  "agents.md",
-  "Agents.md",
-  "CLAUDE.local.md",
-  "GEMINI.md",
-  ".codex/config.toml",
-  ".cursor/rules/auth.mdc",
-  ".github/copilot-instructions.md",
-  "tools/rules.ts",
-]) {
-  test(`changing ${policyPath} always asks`, async () => {
-    const f = await cleanRiskFixture();
-    /* Why: The policy file deliberately matches no high-risk glob. Only session.ts is in
-     * risk.paths.
-     */
-    await saveChangedPaths(f.db, {
-      itemId: f.itemId,
-      head: heads.s,
-      paths: ["session.ts", policyPath],
-      recordedAt: NOW,
-    });
-    expect(await automaticMerge(f)).toEqual({ ok: false, block: "risk_approval" });
-    await f.close();
-  });
-}
-
-test("a new head, policy, base or unfinished run loses automatic eligibility", async () => {
-  const f = await cleanRiskFixture();
-  expect(await f.read()).toBe("approved");
-  await classify(f.db, heads.changed, heads.base);
-  expect(await f.read({ head: heads.changed })).toBe("missing");
-  expect(await f.read({ policyDigest: "new-policy" })).toBe("missing");
-  expect(await f.read({ policyDigest: null })).toBe("missing");
-  expect(await f.read({ policyPaths: null })).toBe("missing");
-  await f.db.run((q) =>
-    saveCandidateRiskSteps(q, {
-      itemId: f.itemId,
-      head: heads.s,
-      base: heads.newMain,
-      tier: "high",
-      paths: ["session.ts"],
-      classifiedAt: NOW,
-    }),
-  );
-  expect(await f.read()).toBe("missing");
-  await classify(f.db, heads.s, heads.base);
-  await f.progress.begin(f.identity);
-  expect(await f.read()).toBe("missing");
-  await f.close();
-});
-
-test("a failed rule probe asks even if the run was accepted", async () => {
-  const f = await cleanRiskFixture();
-  await f.step("rule-probe");
-  await updateStep(f.db, "rule-probe", { kind: "command", state: "failed" });
-  expect(await automaticMerge(f)).toEqual({ ok: false, block: "risk_approval" });
-  await f.close();
-});
-
-test("P3 snapshots pass, regardless of display text", async () => {
-  const f = await cleanRiskFixture();
-  await f.step(
-    "security-review",
-    "P3 session.ts:12: Notes\nP1 and P10 are terms in the explanation",
-    ["P3"],
-  );
-  expect(await f.read()).toBe("approved");
-  await f.step("security-review", "A completely different display format", ["P3"]);
-  expect(await f.read()).toBe("approved");
-  await f.close();
-});
-
-test("legacy, malformed and wrong-attempt review snapshots fail closed", async () => {
-  const f = await cleanRiskFixture();
-  for (const findings of [
-    null,
-    "P3 legacy text",
-    "{bad",
-    JSON.stringify({ reviewSnapshot: 1, attempt: 2, text: null, severities: [] }),
-  ]) {
-    await updateStep(f.db, "security-review", { findings });
-    expect(await f.read()).toBe("missing");
-  }
-  await exec(f.db, sql`DROP TABLE closeout_step CASCADE`);
-  expect(await automaticMerge(f)).toEqual({ ok: false, block: "risk_approval" });
-  await f.close();
-});
 
 test("review snapshots use the row's resolved attempt and hide invalid envelopes", async () => {
-  const f = await cleanRiskFixture();
+  const f = await reviewedFixture();
   const step = (await getCloseoutProgress(f.db, f.itemId, heads.s))!.steps.find(
     (s) => s.id === "security-review",
   )!;
@@ -890,27 +686,24 @@ test("review snapshots use the row's resolved attempt and hide invalid envelopes
         (s) => s.id === "security-review",
       )!.findings,
     ).toBeNull();
-    expect(await f.read()).toBe("missing");
   }
   await f.close();
 });
 
 test("a later clean attempt clears prior findings even without a running update", async () => {
-  const f = await cleanRiskFixture();
+  const f = await reviewedFixture();
   await f.step("security-review", "Old P2", ["P2"]);
-  expect(await f.read()).toBe("missing");
   await f.step("security-review", null, [], 2);
   expect(
     (await getCloseoutProgress(f.db, f.itemId, heads.s))?.steps.find(
       (s) => s.id === "security-review",
     ),
   ).toMatchObject({ attempt: 2, findings: null, findingSeverities: [] });
-  expect(await f.read()).toBe("approved");
   await f.close();
 });
 
 test("a cached review keeps only the snapshot of its unchanged attempt", async () => {
-  const f = await cleanRiskFixture();
+  const f = await reviewedFixture();
   await f.step("security-review", "P3 notes", ["P3"]);
   const cached = (await getCloseoutProgress(f.db, f.itemId, heads.s))!.steps.find(
     (s) => s.id === "security-review",
@@ -922,7 +715,6 @@ test("a cached review keeps only the snapshot of its unchanged attempt", async (
       (s) => s.id === "security-review",
     )!.findings,
   ).toBeNull();
-  expect(await f.read()).toBe("missing");
   await f.step("security-review", "P3 notes", ["P3"]);
   await f.progress.begin(f.identity);
   await f.progress.step(f.identity, {
@@ -932,103 +724,19 @@ test("a cached review keeps only the snapshot of its unchanged attempt", async (
     findings: null,
     findingSeverities: undefined,
   });
-  expect(await f.read()).toBe("missing");
   await f.progress.step(f.identity, { ...cached, findings: null, findingSeverities: undefined });
   await f.progress.finish(f.identity, "accepted");
-  expect(await f.read()).toBe("approved");
   await f.progress.step(f.identity, {
     ...cached,
     attempt: 2,
     findings: null,
     findingSeverities: undefined,
   });
-  expect(await f.read()).toBe("missing");
   await f.close();
 });
-
-test("only this head's own review decides, without the old list of findings", async () => {
-  const f = await cleanRiskFixture();
-  await exec(f.db, sql`DROP TABLE review_finding CASCADE`);
-  expect(await f.read()).toBe("approved");
-  await f.step("security-review", "Notes", ["P2"]);
-  expect(await f.read()).toBe("missing");
-  await f.close();
-});
-
-const reasonNow = async (f: Awaited<ReturnType<typeof cleanRiskFixture>>) => {
-  const risk = (await getCandidateRisk(f.db, f.itemId, heads.s))!;
-  return f.db.run((q) =>
-    automaticRiskApprovalSteps(q, risk, {
-      autoApproveHighRisk: true,
-      policyDigest: "policy",
-      policyPaths: [],
-    }),
-  );
-};
-
-test("every other configured review has to be clean too, and a problem names it", async () => {
-  const f = await cleanRiskFixture();
-  const asks = async (why: string) =>
-    expect(await reasonNow(f)).toEqual({
-      eligible: false,
-      detail: `Manual approval required: reviews/database ${why}`,
-    });
-  await f.step("reviews/database", "Notes", ["P3"]);
-  expect(await f.read()).toBe("approved");
-  await f.step("reviews/database", "Notes", ["P3", "P2"]);
-  await asks("has a P2 finding");
-  await f.step("reviews/database", null, null);
-  await asks("has no clean evidence for this head");
-  await f.step("reviews/database");
-  await updateStep(f.db, "reviews/database", { findings: "{bad" });
-  await asks("has no clean evidence for this head");
-  await f.step("reviews/database");
-  await updateStep(f.db, "reviews/database", { evidencePath: null });
-  await asks("has no clean evidence for this head");
-  await f.step("reviews/database");
-  await updateStep(f.db, "reviews/database", { detail: carriedMessage(heads.base) });
-  expect((await reasonNow(f)).detail).toContain("carried from an earlier commit");
-  await updateStep(f.db, "reviews/database", {
-    state: "skipped",
-    detail: "no changed path matches",
-    evidencePath: null,
-    findings: null,
-  });
-  expect(await f.read()).toBe("approved");
-  await updateStep(f.db, "security-review", {
-    state: "skipped",
-    detail: "no changed path matches",
-  });
-  expect(await f.read()).toBe("missing");
-  await f.close();
-});
-
-test("a plugin's check needs its list, and has no evidence file", async () => {
-  const f = await cleanRiskFixture();
-  await f.step("accessibility");
-  await updateStep(f.db, "accessibility", {
-    command: "Verify stage · Accessibility",
-    evidencePath: null,
-  });
-  expect(await f.read()).toBe("approved");
-  await updateStep(f.db, "accessibility", { findings: null });
-  expect((await reasonNow(f)).detail).toBe(
-    "Manual approval required: accessibility has no clean evidence for this head",
-  );
-  await f.close();
-});
-
-for (const severity of ["P0", "P1", "P2"] as const) {
-  test(`structured ${severity} in a passed review blocks regardless of display format`, async () => {
-    const f = await cleanRiskFixture();
-    await f.step("independent-review", "P3 misleading display text", [severity]);
-    expect(await f.read()).toBe("missing");
-    await f.close();
-  });
-}
 
 test("unknown or malformed candidate paths never reuse another head's path list", async () => {
-  const f = await cleanRiskFixture();
+  const f = await reviewedFixture();
   await f.db.run((q) => q.exec(q.orm.update(q.t.candidateRisk).set({ changedPaths: null })));
   await saveChangedPaths(f.db, {
     itemId: f.itemId,
@@ -1037,7 +745,6 @@ test("unknown or malformed candidate paths never reuse another head's path list"
     recordedAt: NOW + 1,
   });
   expect(await f.db.run((q) => getCandidatePathsSteps(q, f.itemId, heads.s))).toBeNull();
-  expect(await f.read()).toBe("missing");
   await saveChangedPaths(f.db, {
     itemId: f.itemId,
     head: heads.s,
@@ -1052,48 +759,14 @@ test("unknown or malformed candidate paths never reuse another head's path list"
         .where(eq(q.t.candidateRisk.headSha, heads.s)),
     ),
   );
-  const lines: string[] = [];
-  expect(await f.read({ journal: (line) => lines.push(line) })).toBe("missing");
-  expect(lines.some((line) => line.includes("Invalid stored candidate paths"))).toBe(true);
-  await f.close();
-});
-
-test("a carried acceptance after rebase does not substitute for exact-head reviews", async () => {
-  const f = await cleanRiskFixture();
-  await classify(f.db, heads.rebased, heads.newMain);
-  await saveChangedPaths(f.db, {
-    itemId: f.itemId,
-    head: heads.rebased,
-    paths: ["session.ts"],
-    recordedAt: NOW,
-  });
-  const riskApproval = await f.read({ head: heads.rebased, samePatch: async () => true });
-  expect(riskApproval).toBe("missing");
-  expect(
-    mergeable({
-      head: heads.rebased,
-      headMoved: false,
-      accept: { head: heads.rebased, policyDigest: "policy" },
-      policyDigest: "policy",
-      containsMain: true,
-      ci: "green",
-      unresolvedThreads: 0,
-      protection: "satisfied",
-      riskApproval,
-    }),
-  ).toEqual({ ok: false, block: "risk_approval" });
-  await f.close();
-});
-
-test("differently named reviews do not substitute for the two required reviews", async () => {
-  const f = await cleanRiskFixture();
-  await updateStep(f.db, "security-review", { stepId: "review" });
-  expect(await f.read()).toBe("missing");
+  await expect(f.db.run((q) => getCandidatePathsSteps(q, f.itemId, heads.s))).rejects.toThrow(
+    "Invalid stored candidate paths",
+  );
   await f.close();
 });
 
 test("the exact-head progress reader selects the latest run and preserves the unfiltered reader", async () => {
-  const f = await cleanRiskFixture();
+  const f = await reviewedFixture();
   expect(await getCloseoutProgress(f.db, f.itemId, heads.s)).toEqual(
     (await listCloseoutProgress(f.db))[0]!,
   );
@@ -1112,118 +785,134 @@ test("the exact-head progress reader selects the latest run and preserves the un
   await f.close();
 });
 
-for (const enabled of [undefined, false]) {
-  test(`automatic approval ${enabled === undefined ? "defaults to off" : "off"} asks with clean evidence`, async () => {
-    const f = await cleanRiskFixture();
-    expect(await f.read({ autoApproveHighRisk: enabled })).toBe("missing");
-    expect(
-      await askRiskApproval(f.db, {
-        item: (await getWorkItem(f.db, f.itemId))!,
-        head: heads.s,
-        publicUrl: PUBLIC_URL,
-        now: NOW,
+type InCheck = { paths: string[]; at?: string; answeredBy?: string | null };
+
+async function approvedInCheck(
+  db: Db,
+  id: string,
+  { paths, at = heads.s, answeredBy = ada }: InCheck,
+) {
+  const files = [...(await trustedContents(repo, at, paths))].map(([file, content]) => ({
+    path: file,
+    content,
+  }));
+  await db.run((q) =>
+    q.exec(
+      q.orm.insert(q.t.visualReview).values({
+        questionId: id,
+        itemId: "ENG-106",
+        checkId: "high-risk",
+        evidenceIds: [],
+        createdAt: NOW,
+        outcome: "accepted",
+        answeredBy,
+        answeredAt: NOW,
+        headCommit: at,
+        approval: { question: "Right?", show: [], digest: "d", changes: { digest: "c", files } },
       }),
-    ).toBe("asked");
-    await f.close();
-  });
+    ),
+  );
 }
 
-for (const scenario of ["clean", "P2", "missing security", "rules change", "off"] as const) {
-  test(`the pull request response uses the shared risk explanation for ${scenario}`, async () => {
-    const f = await cleanRiskFixture();
-    const display = new RiskDisplayReader({
-      store: f.db,
-      readSettings: () => ({ autoApproveHighRisk: scenario !== "off", repositories: {} }),
-      publicUrl: PUBLIC_URL,
-    });
-    try {
-      await display.remember(f.itemId, heads.s, {
-        ...display.inputs(),
-        policyDigest: "policy",
-        policyPaths: ["tools/rules.ts"],
-      });
-      if (scenario === "P2") await f.step("security-review", "Unsafe access", ["P2"]);
-      if (scenario === "missing security") await deleteStep(f.db, "security-review");
-      if (scenario === "rules change")
-        await saveChangedPaths(f.db, {
-          itemId: f.itemId,
-          head: heads.s,
-          paths: ["tools/rules.ts"],
-          recordedAt: NOW,
-        });
-      const expected = {
-        clean: "Passes automatically: both reviews clean",
-        P2: "Manual approval required: security review has a P2 finding",
-        "missing security": "Manual approval required: security review is missing",
-        "rules change": "Manual approval required: changes the risk rules",
-        off: "Manual approval required: automatic approval is off",
-      }[scenario];
-      expect((await display.read(f.itemId))?.detail).toBe(expected);
-      const body = await pullRequestReadyResponse({
-        itemId: f.itemId,
-        head: heads.s,
-        pull: { number: 1 },
-        riskApproval: async () => (await display.read(f.itemId, heads.s))!.detail,
-        risk: await getCandidateRisk(f.db, f.itemId, heads.s),
-        openLine: "",
-        filed: [],
-      });
-      expect(body).toContain(expected);
-      expect(await f.read({ autoApproveHighRisk: scenario !== "off" })).toBe(
-        scenario === "clean" ? "approved" : "missing",
-      );
-    } finally {
-      display.close();
-      await f.close();
-    }
-  });
-}
-
-test("an unreadable risk row cannot prevent the pull request response", async () => {
-  const f = await cleanRiskFixture();
-  const display = new RiskDisplayReader({
-    store: f.db,
+async function gate(db: Db, head: string) {
+  const seen: HumanApproval[] = [];
+  const result = await riskApprovalFor(db, {
+    itemId: "ENG-106",
+    head,
     publicUrl: PUBLIC_URL,
-    readSettings: () => ({ autoApproveHighRisk: true, repositories: {} }),
+    samePatch: async () => false,
+    contents: (paths) => trustedContents(repo, head, paths),
+    onHumanApproval: (given) => seen.push(given),
   });
-  let renamed = false;
-  try {
-    await display.remember(f.itemId, heads.s, {
-      ...display.inputs(),
-      policyDigest: "policy",
-      policyPaths: [],
-    });
-    await exec(f.db, sql`ALTER TABLE candidate_risk RENAME COLUMN paths TO unreadable_paths`);
-    renamed = true;
-    const body = await pullRequestReadyResponse({
-      itemId: f.itemId,
+  return { result, by: seen[0] ?? null };
+}
+
+const classified = (db: Db, head: string, paths: string[]) =>
+  db.run((q) =>
+    saveCandidateRiskSteps(q, {
+      itemId: "ENG-106",
+      head,
+      base: heads.base,
+      tier: "high",
+      paths,
+      classifiedAt: NOW,
+    }),
+  );
+
+test("rule files that a person approved in a check don't ask again before the merge", async () => {
+  const { db } = await held();
+  expect((await gate(db, heads.s)).result).toBe("missing");
+  await approvedInCheck(db, "q-check", { paths: ["session.ts", "README.md"] });
+  expect(await gate(db, heads.s)).toEqual({
+    result: "approved",
+    by: { head: heads.s, kind: "check" },
+  });
+  await classified(db, heads.ciFix, ["session.ts"]);
+  expect((await gate(db, heads.ciFix)).result).toBe("approved");
+});
+
+test("an approval in a check doesn't cover other content, another file or outside work", async () => {
+  const { db } = await held();
+  await approvedInCheck(db, "q-check", { paths: ["session.ts"] });
+  await classified(db, heads.changed, ["session.ts"]);
+  expect((await gate(db, heads.changed)).result).toBe("missing");
+  await classified(db, heads.authFix, ["session.ts", "src/auth/session.ts"]);
+  expect((await gate(db, heads.authFix)).result).toBe("missing");
+  // Why: Two approvals that each show one file never showed the two together.
+  await approvedInCheck(db, "q-other", { paths: ["src/auth/session.ts"], at: heads.authFix });
+  expect((await gate(db, heads.authFix)).result).toBe("missing");
+  await throughMcp(db);
+  expect((await gate(db, heads.s)).result).toBe("missing");
+});
+
+test("a check that no person answered, or files that can't be read, ask before the merge", async () => {
+  const { db } = await held();
+  await approvedInCheck(db, "q-check", { paths: ["session.ts"], answeredBy: null });
+  expect((await gate(db, heads.s)).result).toBe("missing");
+  await approvedInCheck(db, "q-person", { paths: ["session.ts"] });
+  const lines: string[] = [];
+  expect(
+    await riskApprovalFor(db, {
+      itemId: "ENG-106",
+      head: heads.s,
+      publicUrl: PUBLIC_URL,
+      samePatch: async () => false,
+      contents: async () => {
+        throw new Error("no repository");
+      },
+      journal: (line) => lines.push(line),
+    }),
+  ).toBe("missing");
+  expect(lines.join("\n")).toContain("no repository");
+});
+
+test("the pull request response says what the merge still needs, also when that can't be read", async () => {
+  const { db, itemId } = await held();
+  const display = new RiskDisplayReader({ store: db, publicUrl: PUBLIC_URL, journal: () => {} });
+  const answer = (riskApproval: () => Promise<string>) =>
+    pullRequestReadyResponse({
+      itemId,
       head: heads.s,
       pull: { number: 1 },
       risk: { tier: "high", paths: ["session.ts"] },
       openLine: "",
       filed: [],
-      riskApproval: async () => (await display.read(f.itemId, heads.s))!.detail,
+      riskApproval,
     });
-    expect(body).toStartWith("Opened pull request #1.");
-    expect(body).toContain("Manual approval required");
-    expect(
-      await pullRequestReadyResponse({
-        itemId: f.itemId,
-        head: heads.s,
-        pull: { number: 1 },
-        risk: { tier: "high", paths: [] },
-        openLine: "",
-        filed: [],
-        riskApproval: async () => {
-          throw new Error("unreadable display");
-        },
-      }),
-    ).toContain("Manual approval required");
-  } finally {
-    display.close();
-    if (renamed) await exec(f.db, sql`ALTER TABLE candidate_risk RENAME unreadable_paths TO paths`);
-    await f.close();
-  }
+  const shown = async () => (await display.read(itemId, heads.s))!.detail;
+  expect(await answer(shown)).toContain("Manual approval required");
+  display.remember(itemId, heads.s, { head: heads.s, kind: "check" });
+  expect(await answer(shown)).toContain("Approved: a person approved these files in a check");
+  await exec(db, sql`ALTER TABLE candidate_risk RENAME COLUMN paths TO unreadable_paths`);
+  const body = await answer(shown);
+  await exec(db, sql`ALTER TABLE candidate_risk RENAME unreadable_paths TO paths`);
+  expect(body).toStartWith("Opened pull request #1.");
+  expect(body).toContain("Manual approval required");
+  expect(
+    await answer(async () => {
+      throw new Error("unreadable display");
+    }),
+  ).toContain("Manual approval required");
 });
 
 test("local mirrors-off compares unpublished commits without GitHub", async () => {
@@ -1410,13 +1099,6 @@ test("MCP-added work: the approval of S approves S and nothing after it, a fix o
   expect(await later(heads.s, { samePatch: false, fix: false })).toBe("approved");
 });
 
-test("MCP-added work with clean reviews and automatic approval on is still missing", async () => {
-  const f = await cleanRiskFixture();
-  expect(await f.read()).toBe("approved");
-  await throughMcp(f.db);
-  expect(await f.read()).toBe("missing");
-});
-
 test("MCP-added work on a Paws with the risk gate off is missing, asks and can be approved", async () => {
   const { db, sessionId } = await held();
   await throughMcp(db);
@@ -1592,7 +1274,6 @@ test("the item page says that a piece of outside work needs a person's approval"
   await throughMcp(db, "Example agent", "FIRST");
   const display = new RiskDisplayReader({
     store: db,
-    readSettings: () => ({ autoApproveHighRisk: true }),
     publicUrl: null,
     journal: () => {},
   });
@@ -1600,7 +1281,6 @@ test("the item page says that a piece of outside work needs a person's approval"
     head: heads.s,
     detail: "Manual approval required: this work comes from work an external agent added",
   });
-  display.close();
 });
 
 test("only an admin or who started this piece decides, not who started the work it comes from", async () => {
