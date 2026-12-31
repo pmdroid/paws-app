@@ -48,8 +48,9 @@ export async function checkPluginPackage(folder: string) {
   const scratch = await mkdtemp(join(tmpdir(), "paws-plugin-check-"));
   try {
     const loaded = await loadPluginPackage(plugin, scratch);
+    loaded.retire();
     let contract: IssueProviderContractCheck[] | null = null;
-    if (source.contract) contract = await runContract(source.contract, loaded);
+    if (source.contract) contract = await runContract(source.contract, loaded.plugin);
     return { manifest: plugin.manifest, contract };
   } finally {
     await rm(scratch, { recursive: true, force: true });
