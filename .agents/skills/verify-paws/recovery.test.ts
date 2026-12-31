@@ -387,7 +387,7 @@ test.each([
             });
             expect(driver.vms.get(op)).toBe(power);
           } else {
-            const expected = op === "sleep" ? [check, check, check] : [check, check];
+            const expected: typeof calls = op === "sleep" ? [check, check, check] : [check, check];
             expect(calls).toEqual(retry ? [...expected, retry] : expected);
             expect(vm).toMatchObject({ state: result, operation: null });
             if (result === "deleted" || result === "failed") expect(vm?.deletedAt).toBe(restored);

@@ -1,7 +1,15 @@
 import { providerCycles, providerFailure } from "./provider-events";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { setTimeout as wait } from "node:timers/promises";
@@ -29,6 +37,7 @@ import {
   requestIssueVmAsleepSteps,
   requestIssueVmAwakeSteps,
 } from "../../../src/issue-vm";
+import { DEFAULT_ISSUE_VM } from "../../../src/issue-vm/resources";
 import { eligibleRunnersSteps } from "../../../src/runner-placement";
 import { ulid } from "../../../src/core";
 
@@ -38,8 +47,7 @@ assert(
 );
 const image = resolve(process.env.PAWS_TEST_VM_IMAGE);
 assert(/^[A-Za-z0-9_.-]+\.raw$/.test(basename(image)) && !image.includes(","));
-const memoryGb = Number(process.env.PAWS_TEST_VM_MEMORY_GB ?? 8);
-assert(memoryGb === 4 || memoryGb === 8, "Choose a 4 or 8 GiB guest");
+const { memoryGb } = DEFAULT_ISSUE_VM;
 const lib = "/var/lib/paws-issue-vm/host";
 const entry = import.meta.dir;
 const evidence =
@@ -56,6 +64,20 @@ function record(phase: string) {
   writeFileSync(join(evidence, "provider.json"), JSON.stringify(receipt, null, 2));
 }
 
+/* Why: The sealed image has no qemu-img and the disposable host has no network to install it from,
+ * so this machine's copy goes along with the libraries and the loader it was built for.
+ */
+function copyProgram(program: string, folder: string) {
+  mkdirSync(folder);
+  const linked = execFileSync("ldd", [program], { encoding: "utf8" });
+  const libraries = [...linked.matchAll(/(?:=> |^\s*)(\/\S+) \(0x/gm)].map(([, path]) => path!);
+  const loader = libraries.find((path) => /^ld-linux/.test(basename(path)));
+  assert(loader, "No loader found for " + program);
+  for (const path of [program, ...libraries]) copyFileSync(path, join(folder, basename(path)));
+  chmodSync(join(folder, basename(loader)), 0o755);
+  writeFileSync(join(folder, "loader"), basename(loader));
+}
+
 async function drive(root: string) {
   const seed = join(root, "seed");
   mkdirSync(seed);
@@ -68,7 +90,6 @@ async function drive(root: string) {
   for (const file of new Bun.Glob("paws-issue-vm*").scanSync("deploy/issue-vm"))
     copyFileSync(join("deploy/issue-vm", file), join(seed, file));
   for (const path of [
-    "deploy/issue-vm/disk.sh",
     "deploy/issue-vm/vm.sh",
     join(entry, "provider-host.sh"),
     lib + "/cloud-hypervisor",
@@ -77,6 +98,7 @@ async function drive(root: string) {
   ])
     copyFileSync(path, join(seed, basename(path)));
   copyFileSync(process.execPath, join(seed, "bun"));
+  copyProgram("/usr/bin/qemu-img", join(seed, "qemu-img"));
   const built = await Bun.build({ entrypoints: [join(entry, "provider-host.ts")], target: "bun" });
   assert(built.success, String(built.logs));
   await Bun.write(join(seed, "host.js"), built.outputs[0]!);
@@ -115,7 +137,7 @@ async function drive(root: string) {
         "Disposable VM host exited early",
       );
       const events = readFileSync(join(root, "events"), "utf8");
-      for (const match of events.matchAll(/PAWS (pool|host|enrolled)\b/g)) {
+      for (const match of events.matchAll(/PAWS (disk|host|enrolled)\b/g)) {
         if (!phases.includes(match[1]!)) record(match[1]!);
       }
       const failure = providerFailure(events, readFileSync(join(root, "boot"), "utf8"));
@@ -131,11 +153,7 @@ async function drive(root: string) {
   };
   try {
     const name = "Disposable VM host";
-    const offer = await app.send("/api/runners/enrollments", {
-      name,
-      kind: "vm_host",
-      vmHost: { vmVcpus: 2, vmMemoryGb: memoryGb, vmDiskGb: 30 },
-    });
+    const offer = await app.send("/api/runners/enrollments", { name, kind: "vm_host" });
     write("config.json", JSON.stringify(offer.config));
     write("enrollment", offer.token);
     exec("genisoimage", "-quiet", "-o", "seed.iso", "-V", "cidata", "-J", "-r", "seed");
@@ -201,8 +219,9 @@ async function drive(root: string) {
     receipt.item = item.id;
     const row = () => store.run((q) => issueVmByIdSteps(q, id));
     async function advance(state: "awake" | "asleep") {
-      await lifecycle.start(id);
       return until(state, async () => {
+        // Invariant: Paws puts a VM to sleep only once its runner reports that no sign-in is left.
+        await lifecycle.start(id);
         const vm = await row();
         assert(vm && vm.state !== "failed");
         return vm.state === state ? vm : undefined;
@@ -244,7 +263,11 @@ async function drive(root: string) {
     const initial = await eligibility();
     receipt.beforeSleep = initial;
     const sleep = async () => {
-      assert(await store.transaction((q) => requestIssueVmAsleepSteps(q, { itemId: item.id })));
+      assert(
+        await store.transaction((q) =>
+          requestIssueVmAsleepSteps(q, { itemId: item.id, now: Date.now() }),
+        ),
+      );
       const asleep = await advance("asleep");
       assert((await store.run((q) => vmHostDisksSteps(q, machine.id)))?.disks.includes(id));
       return asleep;
@@ -280,7 +303,7 @@ async function drive(root: string) {
     assert.equal(intervals.length, 2);
     assert(intervals.every((i) => i.provider === "host" && i.endedAt && i.endedAt >= i.startedAt));
     receipt.intervals = intervals.length;
-    receipt.cycles = providerCycles(readFileSync(join(root, "events"), "utf8"), id, memoryGb);
+    receipt.cycles = providerCycles(readFileSync(join(root, "events"), "utf8"), id);
     receipt.revoked = true;
     receipt.diskRemoved = true;
     record("runner compatibility");
@@ -337,7 +360,7 @@ if (process.argv[2] === "--drive") {
         evidence,
       ],
       {
-        env: { ...env, PAWS_TEST_VM_IMAGE: image, PAWS_TEST_VM_MEMORY_GB: String(memoryGb) },
+        env: { ...env, PAWS_TEST_VM_IMAGE: image },
         stdout: "inherit",
         stderr: "inherit",
       },
