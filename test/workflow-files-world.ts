@@ -120,16 +120,23 @@ export async function workflowWorld(
   await seed(db, (q) => q.orm.update(q.t.workflowTeam).set({ machines, machinesBy: "admin" }));
   await db.transaction((q) => saveWorkflowSourceSteps(q, "w", "acme/config"));
 
-  const repository = { files: { ...files }, commit: "c1", problem: null as string | null };
-  const readFolder = async (): Promise<MainFolder> =>
-    repository.problem === null
-      ? {
-          ...{ ok: true, commit: repository.commit },
-          files: Object.entries(repository.files).map(([id, text]) => ({
-            ...{ path: `${WORKFLOWS_FOLDER}/${id}.yaml`, object: `${Bun.hash(text)}`, text },
-          })),
-        }
-      : ({ ok: false, message: repository.problem } as MainFolder);
+  const repository = {
+    ...{ files: { ...files }, commit: "c1", problem: null as string | null },
+    /* Why: Lets a test hold a read that has the files already. */
+    held: null as Promise<void> | null,
+    reads: 0,
+  };
+  const readFolder = async (): Promise<MainFolder> => {
+    const { commit, problem, held } = repository;
+    const found = Object.entries(repository.files).map(([id, text]) => ({
+      ...{ path: `${WORKFLOWS_FOLDER}/${id}.yaml`, object: `${Bun.hash(text)}`, text },
+    }));
+    repository.reads++;
+    await held;
+    return problem === null
+      ? { ok: true, commit, files: found }
+      : ({ ok: false, message: problem } as MainFolder);
+  };
 
   const model = mockHelperModel(db, "w");
   if (!helperOff) await model.enable();

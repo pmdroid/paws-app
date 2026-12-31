@@ -135,7 +135,7 @@ export function problems(kit: Kit, definition: Definition): string[] {
     const checked = (part.settings ?? z.strictObject({})).safeParse(own.with);
     if (!checked.success) say(words(checked.error));
     for (const name of Object.keys(own.takes))
-      if (!part.takes[name]) say(`${own.use} has no input ${name}.`);
+      if (!Object.hasOwn(part.takes, name)) say(`${own.use} has no input ${name}.`);
     for (const [name, port] of Object.entries(part.takes)) {
       const refs = own.takes[name] === undefined ? [] : list(own.takes[name]);
       if (!refs.length && !port.many) say(`the input ${name} is empty.`);
@@ -143,7 +143,10 @@ export function problems(kit: Kit, definition: Definition): string[] {
         say(`the input ${name} takes only one, without a list.`);
       for (const ref of refs) {
         const from = givesOf(kit, definition, ref);
-        if (!from) say(`there is no step ${ref}.`);
+        /* Why: Without its plugin a step gives nothing, and the lines above already say so. */
+        const known = ref === "trigger" || Object.hasOwn(steps, ref);
+        if (!known) say(`there is no step ${ref}.`);
+        else if (!from) continue;
         else if (from.startsWith("handed ") && port.contract.approves) {
           if (own.use !== "paws/implement" || from !== `handed ${port.contract.approves}`)
             say(`${name} needs a person's yes. Handing over an issue only starts the work.`);
