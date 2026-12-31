@@ -35,7 +35,6 @@ import {
   runnerLastSeenSteps,
   repositoryNameSteps,
   runnerNameSteps,
-  runnerOnlineSteps,
   runnerWorkGenerationSteps,
   runnerWorkLivenessSteps,
   runnerWorkAssignmentSteps,
@@ -58,7 +57,6 @@ import {
   runnerLaneHelperWaitingSteps,
   providerLabel,
   providerModelNote,
-  agentFacts,
   startsNewSession,
   saveCheckpoint,
   saveCheckpointSteps,
@@ -109,11 +107,7 @@ import type { RunnerResults } from "../runner-results";
 import type { RunnerHealth } from "../runner-health";
 import type { RunnerArtifactStore } from "../runner-artifacts";
 import {
-  REVIEW_BRIEF_LIMIT,
-  REVIEW_EXPLANATION_LIMIT,
-  REVIEW_LOCATION_LIMIT,
   RUNNER_LEASE_GRACE_MS,
-  withSignedOutAuth,
   type HostToolDefinitions,
   type RunnerCommand,
   type RunnerEvent,
@@ -225,32 +219,8 @@ const RUN_LOST_MESSAGE = "The runner no longer runs this command.";
 export const restoredCheckpointNote = (sha: string) =>
   `This checkout holds the work saved at the last checkpoint (${sha.slice(0, 8)}) of the turn before this one, as uncommitted changes. Read git status and git diff, keep that work, and continue from it.`;
 
-function reviewContext(
-  review: NonNullable<RunAgentOptions["reviewCommand"]>,
-): NonNullable<Extract<RunnerCommand, { type: "review" }>["reviewCommand"]> {
-  const brief = review.brief?.trim().slice(0, REVIEW_BRIEF_LIMIT);
-  const earlier = (review.earlier ?? [])
-    .filter((entry) => /^[a-f0-9]{7,64}$/.test(entry.head) && entry.location.trim())
-    .slice(0, 50)
-    .map((entry) => ({
-      ...entry,
-      location: entry.location.slice(0, REVIEW_LOCATION_LIMIT),
-      explanation: entry.explanation.slice(0, REVIEW_EXPLANATION_LIMIT),
-    }));
-  return {
-    base: review.base,
-    ...(review.acceptance
-      ? {
-          acceptance: { hash: review.acceptance.hash, scenarios: [...review.acceptance.scenarios] },
-        }
-      : {}),
-    ...(brief ? { brief } : {}),
-    ...(earlier.length > 0 ? { earlier } : {}),
-  };
-}
-
 type WorkPlacement = Parameters<RunnerPlacement["candidates"]>[0];
-type WorkCommand = Extract<RunnerCommand, { type: "run" | "review" }>;
+type WorkCommand = Extract<RunnerCommand, { type: "run" }>;
 
 function failedBinding(
   account: PlacementAccount | undefined,
@@ -419,25 +389,19 @@ export function createRemoteAgentRunner(options: {
    * prompt, which names the heads it covers: it attaches only to the same command, and cancels
    * other open work no attempt here is reading so it can be placed again.
    */
-  async function attachedWork(
-    itemId: string,
-    type: WorkCommand["type"],
-    closeoutPrompt?: string,
-    readPrompt?: string,
-  ) {
+  async function attachedWork(itemId: string, closeoutPrompt?: string, readPrompt?: string) {
     const runId = (await store.run((q) => getWorkItemSteps(q, itemId)))?.currentRunId;
     if (!runId) return undefined;
     const row = await store.run((q) => attachableRunnerWorkCommandSteps(q, runId, now()));
     if (!row) return undefined;
-    const command = RunnerCommandSchema.parse(savedRunnerCommand(row.envelope)) as WorkCommand;
+    const command = RunnerCommandSchema.parse(savedRunnerCommand(row.envelope));
+    if (command.type !== "run") return undefined;
     const sameCloseout =
       command.prompt === closeoutPrompt ||
-      (command.type === "run" &&
-        command.githubRead === true &&
+      (command.githubRead === true &&
         readPrompt !== undefined &&
         command.prompt === `${closeoutPrompt}\n\n${readPrompt}`);
-    const stale = closeoutPrompt !== undefined && (command.type !== type || !sameCloseout);
-    if (!stale && command.type !== type) return undefined;
+    const stale = closeoutPrompt !== undefined && !sameCloseout;
     const acquired = await store.transaction(function* (q) {
       const issuedAt = now();
       if (
@@ -494,7 +458,6 @@ export function createRemoteAgentRunner(options: {
   return {
     store,
     cancelItem,
-    runInProgress: (runId: string) => readers.has(runId),
     forItem(itemId: string, onDispatch?: (q: Q, runId: string, runnerName: string) => Steps<void>) {
       const startPhase = (input: RunAgentOptions, runId: string) =>
         itemPhaseOperation(store, {
@@ -518,8 +481,9 @@ export function createRemoteAgentRunner(options: {
         input.signal?.throwIfAborted();
         if (!input.profile) throw new Error("Remote agent profile is required");
         const runId = (await store.run((q) => getWorkItemSteps(q, itemId)))?.currentRunId;
-        const closeoutWork =
-          turnNeeds(input).workspace === "read-only" || input.checkpoint === false;
+        if (!input.prepareOnly && (turnNeeds(input).workspace === "read-only" || input.readOnly))
+          throw new Error("A read-only turn is an execution of its own.");
+        const closeoutWork = input.checkpoint === false;
         const sessionMoveRunId =
           !closeoutWork &&
           !input.prepareOnly &&
@@ -549,20 +513,6 @@ export function createRemoteAgentRunner(options: {
             await git(["--git-dir", mirror, "rev-parse", "--verify", `${ref}^{commit}`])
           ).trim();
         };
-        if (!input.prepareOnly && input.readOnly && turnNeeds(input).workspace === "branch")
-          throw new Error("Read-only remote work requires the reviewer role");
-        if (
-          input.reviewCommand &&
-          (input.prepareOnly || turnNeeds(input).workspace === "branch" || !input.readOnly)
-        )
-          throw new Error("A review command runs only as read-only reviewer work");
-        if (
-          input.reviewCommand &&
-          (!input.profile?.model || agentFacts(store, input.profile.agent)?.review !== "command")
-        )
-          throw new Error(
-            "A review command needs a reviewer with a model and a review command of its own",
-          );
         const suppliedInputs = snapshotAgentInputs(input.worktreePath, input.inputFiles);
         const profile = input.profile
           ? { ...input.profile, model: input.profile.model ?? null }
@@ -615,7 +565,6 @@ export function createRemoteAgentRunner(options: {
           ? undefined
           : await attachedWork(
               itemId,
-              turnNeeds(input).workspace === "read-only" ? "review" : "run",
               closeoutWork ? input.prompt : undefined,
               input.githubRead?.prompt,
             );
@@ -1169,14 +1118,12 @@ export function createRemoteAgentRunner(options: {
               /* Invariant: A runner's saved WIP comes first; then the head it gives must be on
                * GitHub.
                */
-              let restoreCheckpoint =
-                turnNeeds(input).workspace === "branch" && input.networkGit
-                  ? await importCheckpoint(input.networkGit)
-                  : undefined;
-              const lostNote =
-                turnNeeds(input).workspace === "branch" && input.networkGit
-                  ? await remoteStart(scoped, input.networkGit)
-                  : undefined;
+              let restoreCheckpoint = input.networkGit
+                ? await importCheckpoint(input.networkGit)
+                : undefined;
+              const lostNote = input.networkGit
+                ? await remoteStart(scoped, input.networkGit)
+                : undefined;
               if (scoped.item.branchName) {
                 const candidate = {
                   itemId,
@@ -1218,7 +1165,7 @@ export function createRemoteAgentRunner(options: {
               if (restorePlan?.eligible && head && !(await descends(restorePlan.commitSha, head)))
                 restorePlan = { eligible: false, failure: "no_snapshot" };
               const baseSha = head;
-              if (!scoped.item.checkpoint && turnNeeds(input).workspace === "branch")
+              if (!scoped.item.checkpoint)
                 await owned((q) =>
                   saveCheckpointSteps(q, itemId, { phase: "running", baseSha, wipCommit: baseSha }),
                 );
@@ -1316,8 +1263,7 @@ export function createRemoteAgentRunner(options: {
                 localSessionId ??
                 (restorePlan?.eligible ? restorePlan.restoreSession.sessionId : undefined);
               const commandId = Bun.randomUUIDv7();
-              const wantsHostRead =
-                turnNeeds(input).tools && input.readOnly !== true && input.githubRead !== undefined;
+              const wantsHostRead = turnNeeds(input).tools && input.githubRead !== undefined;
               // Why: A local folder has nothing on the code host that the agent could read.
               const githubRead =
                 wantsHostRead &&
@@ -1504,15 +1450,7 @@ export function createRemoteAgentRunner(options: {
                 promptContext,
                 ...(runtimes ? { runtimes } : {}),
                 ...(input.languages ? { languages: input.languages } : {}),
-                type:
-                  turnNeeds(input).workspace === "read-only"
-                    ? ("review" as const)
-                    : ("run" as const),
-                ...(turnNeeds(input).workspace === "read-only" && input.reviewCommand
-                  ? {
-                      reviewCommand: reviewContext(input.reviewCommand),
-                    }
-                  : {}),
+                type: "run" as const,
                 ...(secrets ? { secrets } : {}),
                 ...(promptInputs.skillsInputId === undefined
                   ? {}
@@ -1531,8 +1469,7 @@ export function createRemoteAgentRunner(options: {
                   checkoutExclusions,
                   ...(mainSha ? { mainSha } : {}),
                 },
-                ...(turnNeeds(input).workspace === "branch" &&
-                (input.checkpoint === false || !turnNeeds(input).checkpoint)
+                ...(input.checkpoint === false || !turnNeeds(input).checkpoint
                   ? { checkpoint: false as const }
                   : {}),
                 ...(turnNeeds(input).tools && input.fromCi?.length
@@ -1547,9 +1484,7 @@ export function createRemoteAgentRunner(options: {
                 ...(turnNeeds(input).tools && input.closeoutStopLimits
                   ? { closeoutStopLimits: input.closeoutStopLimits }
                   : {}),
-                ...(turnNeeds(input).tools &&
-                !input.readOnly &&
-                input.closeoutCheckResults === "notify"
+                ...(turnNeeds(input).tools && input.closeoutCheckResults === "notify"
                   ? { closeoutCheckResults: "notify" as const }
                   : {}),
                 ...(turnNeeds(input).tools && input.closeoutFocus
@@ -1588,25 +1523,18 @@ export function createRemoteAgentRunner(options: {
                     }
                   : {}),
                 ...(githubRead ? { githubRead: true as const } : {}),
-                ...(turnNeeds(input).tools && input.ciRerun && input.readOnly !== true
-                  ? { ciRerun: true as const }
-                  : {}),
-                ...(turnNeeds(input).tools && input.remember && input.readOnly !== true
-                  ? { remember: true as const }
-                  : {}),
-                ...(turnNeeds(input).tools && input.recall && input.readOnly !== true
-                  ? { recall: true as const }
-                  : {}),
-                ...((turnNeeds(input).tools || input.role === "reviewer") &&
-                input.hostTools?.definitions.length
+                ...(turnNeeds(input).tools && input.ciRerun ? { ciRerun: true as const } : {}),
+                ...(turnNeeds(input).tools && input.remember ? { remember: true as const } : {}),
+                ...(turnNeeds(input).tools && input.recall ? { recall: true as const } : {}),
+                ...(turnNeeds(input).tools && input.hostTools?.definitions.length
                   ? {
                       tools: [...input.hostTools.definitions] as HostToolDefinitions,
                     }
                   : {}),
-                ...(turnNeeds(input).tools && input.addRepositories && input.readOnly !== true
+                ...(turnNeeds(input).tools && input.addRepositories
                   ? { addRepositories: true }
                   : {}),
-                ...(turnNeeds(input).tools && input.askTeam && input.readOnly !== true
+                ...(turnNeeds(input).tools && input.askTeam
                   ? { questionEndsTurn: true as const }
                   : {}),
                 ...(resumeSessionId ? { resumeSessionId } : {}),
@@ -1641,7 +1569,7 @@ export function createRemoteAgentRunner(options: {
                   yield* work.assignSteps(
                     q,
                     assigned,
-                    turnNeeds(input).workspace === "branch",
+                    true,
                     function* (tx) {
                       if (options.placement)
                         yield* options.placement.startedSteps(tx, {
@@ -1658,7 +1586,7 @@ export function createRemoteAgentRunner(options: {
                     },
                     deadline,
                   );
-                  if (onDispatch && turnNeeds(input).workspace === "branch")
+                  if (onDispatch)
                     yield* onDispatch(
                       q,
                       selected.runId,
@@ -1670,7 +1598,7 @@ export function createRemoteAgentRunner(options: {
                   throw await placementRace(itemId, selected.id, error);
                 if (error instanceof RunnerTeardownPending)
                   throw new RunnerCapacityWait(error.runnerIds);
-                if (error instanceof ZodError) throw commandRejected(assigned.type, error);
+                if (error instanceof ZodError) throw commandRejected("run", error);
                 throw error;
               }
               command = assigned;
@@ -1696,16 +1624,6 @@ export function createRemoteAgentRunner(options: {
                       agent: profile.agent,
                     }
                   : undefined;
-              const noticeFrom =
-                previousRunnerId ??
-                (turnNeeds(input).workspace === "read-only" &&
-                preferRunnerId &&
-                preferRunnerId !== selected.id &&
-                !(await store.run((q) =>
-                  runnerOnlineSteps(q, preferRunnerId, now() - RUNNER_ONLINE_MS),
-                ))
-                  ? preferRunnerId
-                  : undefined);
               if (restoreNotice) {
                 if (restorePlan && !restorePlan.eligible) {
                   journal(
@@ -1721,10 +1639,10 @@ export function createRemoteAgentRunner(options: {
                     }),
                   });
                 }
-              } else if (noticeFrom && noticeFrom !== selected.id)
+              } else if (previousRunnerId && previousRunnerId !== selected.id)
                 await emit({
                   type: "progress",
-                  text: `Starting a new session on ${where}; ${await runnerName(noticeFrom)} is unavailable.\n`,
+                  text: `Starting a new session on ${where}; ${await runnerName(previousRunnerId)} is unavailable.\n`,
                 });
               else if (resumes && freshSession && preferRunnerId && profile?.provider)
                 await emit({
@@ -1748,8 +1666,7 @@ export function createRemoteAgentRunner(options: {
                         ? `Starting a new session on ${where}; this runner version can't resume the earlier session.\n`
                         : `Starting a new session on ${where}; ${await runnerName(session.runnerId)} is ${sessionBusy ? "busy" : "unavailable"}.\n`,
                 });
-              else if (turnNeeds(input).workspace === "branch")
-                await emit({ type: "progress", text: `Starting on ${where}.\n` });
+              else await emit({ type: "progress", text: `Starting on ${where}.\n` });
               const modelNote = profile && !resumeSessionId && providerModelNote(store, profile);
               if (modelNote) await emit({ type: "progress", text: `${modelNote}\n` });
               return {
@@ -1803,19 +1720,17 @@ export function createRemoteAgentRunner(options: {
             journal(
               `item ${itemId} run ${assigned.runId} generation ${assigned.generation} lost on runner ${selected.id}: ${how}`,
             );
-            if (assigned.type === "run") {
-              const refunded = await refundLostTurnAsync(
-                ownedStore,
-                itemId,
-                mono(),
-                now(),
-                now() - savedAt,
+            const refunded = await refundLostTurnAsync(
+              ownedStore,
+              itemId,
+              mono(),
+              now(),
+              now() - savedAt,
+            );
+            if (refunded > 0)
+              journal(
+                `item ${itemId} does not count the ${Math.round(refunded / 60_000)} minutes run ${assigned.runId} spent after its last checkpoint`,
               );
-              if (refunded > 0)
-                journal(
-                  `item ${itemId} does not count the ${Math.round(refunded / 60_000)} minutes run ${assigned.runId} spent after its last checkpoint`,
-                );
-            }
             if (!toldLost.has(itemId)) {
               toldLost.add(itemId);
               await emit({ type: "progress", text: `${thought}\n` });
@@ -1957,12 +1872,7 @@ export function createRemoteAgentRunner(options: {
               results.read(assigned.runId, assigned.generation, assigned.id),
             );
             if (read === FENCED) continue;
-            complete =
-              read &&
-              read.failureReason !== "preparation_failed" &&
-              turnNeeds(input).workspace === "read-only"
-                ? withSignedOutAuth(read)
-                : read;
+            complete = read;
             if (complete && !disposition)
               disposition = await owned(function* (q) {
                 return (
@@ -1985,26 +1895,6 @@ export function createRemoteAgentRunner(options: {
                 placementRequest,
               );
             }
-            if (
-              complete &&
-              !complete.cancelled &&
-              disposition?.workspaceKeyFailed &&
-              turnNeeds(input).workspace === "read-only"
-            )
-              throw await keyWait();
-            if (complete && disposition?.retryable && turnNeeds(input).workspace === "read-only")
-              throw new RetryableRunnerError(
-                selected.id,
-                disposition.usageLimit
-                  ? "The reviewer agent reached its usage limit."
-                  : "The reviewer runner requires a fresh eligible agent.",
-                transcript,
-                publishedEffects,
-                disposition.usageLimit,
-                false,
-                false,
-                failedBinding(selected.account, complete),
-              );
             const pendingEvents = await unlessFenced(() =>
               results.events(assigned.runId, assigned.generation, cursor),
             );
@@ -2025,10 +1915,7 @@ export function createRemoteAgentRunner(options: {
                       sessionId: assigned.id,
                       update: {
                         ...event.update,
-                        sessionUpdate:
-                          turnNeeds(input).workspace === "read-only"
-                            ? "agent_thought_chunk"
-                            : "agent_message_chunk",
+                        sessionUpdate: "agent_message_chunk",
                       },
                     },
                     origin,
@@ -2083,7 +1970,7 @@ export function createRemoteAgentRunner(options: {
                 await endAgentWait(ownedStore, waitRun, mono(), now(), event.waitedMs);
               if (event.type === "checkpoint" && event.sha && event.dropped === undefined)
                 savedAt = now();
-              if (event.type === "checkpoint" && assigned.type === "run")
+              if (event.type === "checkpoint")
                 await recordRunnerCheckpoint(ownedStore, {
                   itemId,
                   runId: assigned.runId,
@@ -2142,7 +2029,6 @@ export function createRemoteAgentRunner(options: {
                 event.type === "preview" &&
                 event.state === "ready" &&
                 event.url &&
-                assigned.type === "run" &&
                 assigned.livePreview
               ) {
                 const text = "Live preview: " + event.url;
@@ -2532,7 +2418,7 @@ export function createRemoteAgentRunner(options: {
                   return {
                     waits: false,
                     hangs:
-                      preparingSince === null && !unconfirmed && assigned.type === "run"
+                      preparingSince === null && !unconfirmed
                         ? yield* recordRunHangSteps(q, assigned.runId, selected.id, at)
                         : null,
                     recovered:
@@ -2611,7 +2497,7 @@ export function createRemoteAgentRunner(options: {
           }
           if (!complete) {
             timedOut = true;
-            if (assigned.type === "run" && assigned.checkpoint !== false)
+            if (assigned.checkpoint !== false)
               throw new RunnerTurnTimedOut(selected.id, transcript, publishedEffects);
             throw new RemoteRunTimedOut();
           }
@@ -2647,12 +2533,11 @@ export function createRemoteAgentRunner(options: {
             }
           }
           await check();
-          const unpublished =
-            assigned.type === "run" && !complete.candidateSha
-              ? await store.run((q) =>
-                  unpublishedCandidateSteps(q, assigned.runId, assigned.generation),
-                )
-              : null;
+          const unpublished = !complete.candidateSha
+            ? await store.run((q) =>
+                unpublishedCandidateSteps(q, assigned.runId, assigned.generation),
+              )
+            : null;
           if (unpublished && input.askTeam) {
             const branch = await store.run(function* (q) {
               return (yield* getWorkItemSteps(q, itemId))?.branchName ?? "the branch";
@@ -2693,17 +2578,7 @@ export function createRemoteAgentRunner(options: {
               false,
               failedBinding(selected.account, complete),
             );
-          if (complete.reviewText)
-            await emit({
-              type: "session_update",
-              sessionId: complete.sessionId ?? assigned.id,
-              update: {
-                sessionUpdate: "agent_message_chunk",
-                content: { type: "text", text: complete.reviewText },
-              },
-            });
           if (
-            assigned.type === "run" &&
             complete.stopReason === "end_turn" &&
             !complete.cancelled &&
             !complete.timedOut &&
@@ -2714,7 +2589,7 @@ export function createRemoteAgentRunner(options: {
           )
             throw new Error("Remote implementation has no candidate commit");
           if (complete.candidateSha) {
-            if (assigned.type !== "run" || !input.networkGit)
+            if (!input.networkGit)
               throw new Error("Runner candidate requires an authorized implementation import.");
             if (storedCandidates) {
               const head = await candidateHead(scoped.repository);
@@ -2807,11 +2682,7 @@ export function createRemoteAgentRunner(options: {
             command = undefined;
             throw new RunnerWorkFencedError("The runner worker stalled after the agent exited.");
           }
-          if (
-            complete.handedOver &&
-            assigned.type === "run" &&
-            !(asked && (await waitsOnQuestion(store, selected.runId)))
-          ) {
+          if (complete.handedOver && !(asked && (await waitsOnQuestion(store, selected.runId)))) {
             await work.finish(assigned.runId, assigned.generation, ownedStore);
             command = undefined;
             move.from = selected.id;
@@ -2852,7 +2723,6 @@ export function createRemoteAgentRunner(options: {
               (await store.run((q) => getWorkItemSteps(q, itemId)))?.checkpoint?.wipCommit ===
                 stopCheckpoint.sha);
           if (
-            assigned.type === "run" &&
             complete.interrupted &&
             interruptionSaved &&
             complete.stopReason === "cancelled" &&
@@ -2885,7 +2755,6 @@ export function createRemoteAgentRunner(options: {
            */
           const delivered = (await store.run((q) => getWorkItemSteps(q, itemId)))?.checkpoint;
           if (
-            assigned.type === "run" &&
             delivered?.lostCommits &&
             assigned.prompt?.includes(delivered.lostCommits) &&
             complete.stopReason === "end_turn" &&
@@ -2962,7 +2831,7 @@ export function createRemoteAgentRunner(options: {
                 command !== undefined &&
                 (closeoutWork
                   ? state === "verifying"
-                  : command.type === "run" && command.checkpoint !== false && state === "running"));
+                  : command.checkpoint !== false && state === "running"));
             if (!detached)
               await phaseStep(async () => {
                 await restoring.end();

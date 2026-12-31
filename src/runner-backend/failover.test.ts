@@ -661,11 +661,7 @@ test("switching to saved settings keeps that configuration's spent failures and 
   ]);
 });
 
-test("a reviewer call keeps its fallback identity across a restart that renumbers its run id", () => {
-  const review = (runId: string, prompt = "Review base..head") =>
-    failoverCallId({ ...input(), role: "reviewer", readOnly: true, runId, prompt });
-  expect(review("rev-task-1")).toBe(review("rev-task-7"));
-  expect(review("rev-task-1")).not.toBe(review("rev-task-1", "Review another head"));
+test("the turns of a run keep their fallback identity across a restart", () => {
   expect(failoverCallId({ ...input(), runId: "run-1" })).toBe("implementer:work:run-1");
   expect(failoverCallId({ ...input(), runId: "run-1", prepareOnly: true })).toBe(
     "implementer:prepare:run-1",

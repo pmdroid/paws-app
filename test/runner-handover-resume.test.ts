@@ -24,9 +24,7 @@ import { setJournalSink } from "../src/journal";
 import { createAgentSessions, createFakeAgentSessionObjects } from "../src/agent-sessions";
 import {
   bindAgentAccount,
-  bindingAccountHealthSteps,
   createAgentAccount,
-  removeAgentAccount,
   beginImplementRun,
   bindLinearSessionTask,
   bindWorkItemRepository,
@@ -725,42 +723,6 @@ test("a handed-over session continues on the second runner from its WIP commit, 
     `Moved from A to B. Continuing the agent's session from turn ${onA.generation}.\n`,
   ]);
   expect(notices.some((notice) => notice.startsWith("Waiting"))).toBe(false);
-});
-
-test("a reviewer after a moved session never carries the implementer's native session", async () => {
-  const { runners } = context;
-  const { record, wip, running } = await context.handOverTurn();
-  const onB = (await context.next(runners.b)) as RunCommand;
-  expect(onB.restoreSession).toBeDefined();
-  await context.events(onB, runners.b, [{ type: "session_restore", restored: true }]);
-  await context.submit(onB, runners.b, { candidateSha: wip });
-  await running;
-  const stop = new AbortController();
-  const reviewing = context.backend
-    .forItem(record.id)({
-      profile: { agent: "claude", model: "other" },
-      role: "reviewer",
-      readOnly: true,
-      itemId: `display-${record.id}`,
-      runId: `rev-${record.id}-1`,
-      prompt: "Review fixture",
-      worktreePath: join(context.root, "workspace"),
-      pawsRoot: context.root,
-      signal: stop.signal,
-    })
-    .catch((error: unknown) => {
-      console.error(error);
-      return error;
-    });
-  let review: RunnerCommand | null = null;
-  for (let index = 0; index < 50 && !review; index++)
-    review = (await context.next(runners.a, 20)) ?? (await context.next(runners.b, 20)) ?? null;
-  stop.abort();
-  await reviewing;
-  for (const runner of [runners.a, runners.b]) while (await context.next(runner, 20));
-  expect(review?.type).toBe("review");
-  expect(review).not.toHaveProperty("restoreSession");
-  expect(review).not.toHaveProperty("resumeSessionId");
 });
 
 test("with no eligible runner the session waits quietly and moves when one fits", async () => {
@@ -1536,38 +1498,12 @@ test("a replay fails as stale when the open question belongs to an earlier sessi
   expect(await questionAnswers(db, record.runId)).toEqual([]);
 });
 
-function startReview(record: { id: string }, attempt: number) {
-  const stop = new AbortController();
-  const running = context.backend
-    .forItem(record.id)({
-      profile: { agent: "claude", model: "other" },
-      role: "reviewer",
-      readOnly: true,
-      itemId: `display-${record.id}`,
-      runId: `rev-${record.id}-${attempt}`,
-      prompt: "Review fixture",
-      worktreePath: join(context.root, "workspace"),
-      pawsRoot: context.root,
-      signal: stop.signal,
-    })
-    .catch((error: unknown) => error);
-  return { stop, running };
-}
-
 async function liveBinding(runnerId: string) {
   const binding = (await listAgentBindings(context.db, context.workspaceId)).find(
     (row) => row.runnerId === runnerId && row.removedAt === null,
   )!;
   context.accountBindings.add(binding.id);
   return { accountId: binding.accountId, bindingId: binding.id };
-}
-
-async function nextReview(runnerId: string) {
-  for (let index = 0; index < 50; index++) {
-    const command = await context.next(runnerId, 20);
-    if (command?.type === "review") return command;
-  }
-  return undefined;
 }
 
 function toolchainQuestionResult(command: RunCommand, candidateSha: string) {
@@ -1647,84 +1583,6 @@ test("a candidate without the agent is refused when the turn did not end on a qu
   await expect(
     context.results.submit({ ...access, result: { ...result, sessionId: "claude-session" } }),
   ).rejects.toThrow("Runner result command binding is invalid.");
-});
-
-test("a review after the session's account was removed starts fresh on the remaining account", async () => {
-  const { db, runners } = context;
-  const record = await context.item();
-  await setRunner(db, runners.b, { status: "paused" });
-  const implementing = context.turn(record, []);
-  const onA = (await context.next(runners.a)) as RunCommand;
-  await context.submit(onA, runners.a, { candidateSha: context.base });
-  await implementing.running;
-  await setRunner(db, runners.b, { status: "active" });
-  const removed = await liveBinding(runners.a);
-  await removeAgentAccount(db, {
-    workspaceId: context.workspaceId,
-    accountId: removed.accountId,
-    now: context.now,
-  });
-  await bindFixtureAccounts(db, runners.b, "claude");
-  const remaining = await liveBinding(runners.b);
-  await context.work.heartbeat(runners.b);
-  const { stop, running } = startReview(record, 1);
-  const onB = await nextReview(runners.b);
-  stop.abort();
-  await running;
-  expect(onB).toBeDefined();
-  expect(onB?.account?.bindingId).toBe(remaining.bindingId);
-  expect(onB).not.toHaveProperty("resumeSessionId");
-  expect(onB).not.toHaveProperty("restoreSession");
-});
-
-test("a review that reports Not logged in marks its binding auth-required and moves to the other runner", async () => {
-  const { db, runners } = context;
-  const record = await context.item();
-  const signedOut = await liveBinding(runners.a);
-  await liveBinding(runners.b);
-  await setRunner(db, runners.b, { status: "paused" });
-  const { stop, running } = startReview(record, 1);
-  const onA = await nextReview(runners.a);
-  expect(onA).toBeDefined();
-  await setRunner(db, runners.b, { status: "active" });
-  await context.results.submit({
-    runnerId: runners.a,
-    runId: onA!.runId,
-    generation: onA!.generation,
-    token: (
-      await context.work.issueGrant({
-        runnerId: runners.a,
-        runId: onA!.runId,
-        commandId: onA!.id,
-        generation: onA!.generation,
-      })
-    ).token,
-    result: {
-      executionId: workspaceId(),
-      commandId: onA!.id,
-      account: onA!.account,
-      role: "reviewer",
-      stopReason: "error",
-      errorMessage:
-        "/opt/paws-runner/bin/claude -p --resume exited 1: Not logged in · Please run /login",
-      timedOut: false,
-      cancelled: false,
-      authRequired: false,
-      agentExited: true,
-    },
-  });
-  const onB = await nextReview(runners.b);
-  stop.abort();
-  await running;
-  expect(onB).toBeDefined();
-  expect(onB?.account?.bindingId).not.toBe(signedOut.bindingId);
-  const health = await db.run((q) => bindingAccountHealthSteps(q, signedOut.bindingId));
-  expect(health.map((row) => row.state)).toContain("auth_required");
-  await removeAgentAccount(db, {
-    workspaceId: context.workspaceId,
-    accountId: signedOut.accountId,
-    now: context.now,
-  });
 });
 
 // Why: A signed-in plan pays before a key, so every Claude account of the owner changes with it.
