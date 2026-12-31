@@ -288,6 +288,9 @@ export function* startIssueWorkSteps(
   const install = yield* issueSourceInstallSteps(q, owner.workspaceId, request.issue.provider);
   if (install && (install.instance !== request.instance || install.state !== "connected"))
     throw new IssueStartRefused("The issue source changed before the work started.");
+  // Security: The work may be there already, so no start would ask who hands the issue over.
+  const refusal = yield* actorRefusalSteps(q, owner);
+  if (refusal) throw new IssueStartRefused(refusal.message);
   const { itemId, ready } = yield* saveOne(q, request, now);
   const added =
     children.length > 0 && !(yield* listWorkGroupChildrenSteps(q, itemId)).length

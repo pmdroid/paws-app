@@ -198,6 +198,7 @@ describe("an issue that waits for a yes", () => {
         ok: false,
         refusal: { reason: "flow", message: "This work waits for its flow." },
       });
+    expect(await world.hand("A-1", ASKED, "nobody")).toMatchObject({ kind: "refused" });
     expect(await world.hand("A-1", ASKED, "cy")).toMatchObject({ kind: "waits" });
     await world.settle();
     expect((await world.itemOf("A-1")).state).toBe("proposed");
