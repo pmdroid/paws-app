@@ -6,6 +6,7 @@ export {
   handedAgainSteps,
   issueChangedSteps,
   issueWork,
+  leaveFlowSteps,
   MOST_TEXT,
   waitsForFlow,
   type IssueRun,

@@ -150,17 +150,17 @@ export function* flowFrontSteps(
 ): Steps<Front> {
   const { item } = saved;
   if (!item.issue) return { kind: "none" };
-  const parent = yield* workItemParentSteps(q, item.id);
-  if (parent)
-    return parent.state === "proposed" && (yield* openFlowSteps(q, parent.id))
-      ? refused("This belongs to an issue that waits for its flow.")
-      : { kind: "none" };
   const open = yield* lockOpenFlowSteps<FlowShape>(q, item.id);
   if (flow)
     return open?.id === flow.run && issueWork(saved).content === flow.content
       ? { kind: "none" }
       : refused("The issue changed after this step. Its flow has to begin again.");
   if (open) return refused("This work waits for its flow.");
+  const parent = yield* workItemParentSteps(q, item.id);
+  if (parent)
+    return parent.state === "proposed" && (yield* openFlowSteps(q, parent.id))
+      ? refused("This belongs to an issue that waits for its flow.")
+      : { kind: "none" };
   const chosen = yield* chooseSteps(q, saved);
   if ("refused" in chosen) return refused(chosen.refused);
   const { when, takes } = chosen.definition.steps[blockOf(chosen.definition)!.implement]!;
@@ -214,6 +214,13 @@ export function* issueChangedSteps(q: Q, itemId: string, now: number): Steps<voi
   const flow = { id, team, definition, commit, why: run.why as Chosen["why"] };
   const userId = run.steps[blockOf(definition)!.implement]!.by!;
   yield* beginFlowSteps(q, { item, start }, flow, { userId, first: false }, now);
+}
+
+/* Why: An issue that becomes a sub-issue of another hand-over starts with it, so a question of its own is over. */
+export function* leaveFlowSteps(q: Q, itemId: string, now: number): Steps<void> {
+  const run = yield* lockOpenFlowSteps<FlowShape>(q, itemId);
+  if (run && waitsForFlow(run))
+    yield* endWorkflowRunSteps(q, run, "replaced", "It now starts with its parent.", now);
 }
 
 /* Why: Handing the issue over again is the way on when the agent could not start, also for somebody else when the first person

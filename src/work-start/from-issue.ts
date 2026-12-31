@@ -21,7 +21,7 @@ import {
   type SourceIssueWork,
   type Steps,
 } from "../db";
-import { handedAgainSteps, issueChangedSteps } from "../issue-flows";
+import { handedAgainSteps, issueChangedSteps, leaveFlowSteps } from "../issue-flows";
 import {
   actorRefusalSteps,
   retryRacedWrite,
@@ -205,7 +205,6 @@ export class IssueStartRefused extends Error {}
 function* saveOne(
   q: Q,
   request: IssueStart,
-  grouped: boolean,
   now: number,
 ): Steps<{ itemId: string; ready: boolean }> {
   const { brief } = request;
@@ -245,12 +244,7 @@ function* saveOne(
       yield* takeIssueContentSteps(q, work, request, request.instance, now);
       return { itemId: work.itemId, ready: true };
     }
-    if (
-      grouped ||
-      (yield* workItemParentSteps(q, work.itemId)) ||
-      (yield* listWorkGroupChildrenSteps(q, work.itemId)).length
-    )
-      return { itemId: work.itemId, ready: false };
+    return { itemId: work.itemId, ready: false };
   }
   const input: SaveWorkInput = {
     actor: request.owner,
@@ -294,7 +288,7 @@ export function* startIssueWorkSteps(
   const install = yield* issueSourceInstallSteps(q, owner.workspaceId, request.issue.provider);
   if (install && (install.instance !== request.instance || install.state !== "connected"))
     throw new IssueStartRefused("The issue source changed before the work started.");
-  const { itemId, ready } = yield* saveOne(q, request, children.length > 0, now);
+  const { itemId, ready } = yield* saveOne(q, request, now);
   const added =
     children.length > 0 && !(yield* listWorkGroupChildrenSteps(q, itemId)).length
       ? yield* saveChildrenSteps(q, request, itemId, children, now)
@@ -324,12 +318,12 @@ function* saveChildrenSteps(
         instance,
         eventKey: "child:" + parent + ":" + index,
       },
-      true,
       now,
     );
     if (yield* workItemParentSteps(q, itemId))
       throw new IssueStartRefused("A sub-issue already belongs to another group.");
     yield* setWorkGroupParentSteps(q, itemId, parent, index);
+    yield* leaveFlowSteps(q, itemId, now);
     dependencies.push({ kind: ITEM_DEPENDENCY, ref: itemId });
     if (ready) open.push(itemId);
   }

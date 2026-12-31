@@ -386,6 +386,16 @@ describe("sub-issues", () => {
     expect(await world.runs()).toHaveLength(1);
   });
 
+  test("a sub-issue that waited for its own yes starts with its new parent", async () => {
+    const world = await open({ "default.yaml": DEFAULT, "ask-first.yaml": ASK });
+    await world.hand("B-1", labelled("B-1", "ask first"));
+    await world.settle();
+    expect(await world.hand("A-1", { children })).toEqual({ kind: "started" });
+    await world.settle();
+    expect((await world.items()).map(({ state }) => state)).toEqual(Array(4).fill("queued"));
+    expect(await world.runOf("B-1")).toMatchObject({ closed: "replaced" });
+  });
+
   test("Not now closes them too", async () => {
     const world = await open({ "default.yaml": ALWAYS_ASK });
     await world.hand("A-1", { children });

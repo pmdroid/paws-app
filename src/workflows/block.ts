@@ -6,6 +6,7 @@ import {
   getConfirmedRemoteMergeSteps,
   getWorkItemSteps,
   listWorkGroupChildrenSteps,
+  openFlowSteps,
   retryExecutionSteps,
   startExecutionSteps,
   workStartSteps,
@@ -176,14 +177,16 @@ function* startWorkOfSteps(q: Q, run: Run, implement: string, now: number): Step
     must(yield* startWorkSteps(q, { actor, itemId: id, now }));
 }
 
-/* Invariant: The sub-issues that wait together with this issue. One that was closed meanwhile isn't among them. */
+/* Invariant: The sub-issues that wait together with this issue. One that was closed meanwhile isn't among them, and neither is
+ * one that waits for a flow of its own. */
 function* waitingChildrenSteps(q: Q, itemId: string): Steps<string[]> {
   const waiting: string[] = [];
   for (const { id, state } of yield* listWorkGroupChildrenSteps(q, itemId)) {
     if (state !== "proposed") continue;
     const item = yield* getWorkItemSteps(q, id);
     const start = yield* workStartSteps(q, id);
-    if (item?.issue && start && !start.needsApproval) waiting.push(id);
+    if (!item?.issue || !start || start.needsApproval || (yield* openFlowSteps(q, id))) continue;
+    waiting.push(id);
   }
   return waiting;
 }

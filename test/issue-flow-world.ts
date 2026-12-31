@@ -147,7 +147,7 @@ export async function issueWorld(files: Files | null, { connections = 1 } = {}) 
   }
 
   const runs = () =>
-    db.run((q) => q.all(q.orm.select().from(q.t.workflowRun).orderBy(q.t.workflowRun.id)));
+    db.run((q) => q.all(q.orm.select().from(q.t.workflowRun).orderBy(q.t.workflowRun.version)));
   const items = () => listWorkItems(db);
   const itemOf = async (key: string) => {
     const [item] = (await items()).filter(({ issue }) => issue?.key === key).slice(-1);
