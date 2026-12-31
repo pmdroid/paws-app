@@ -16,6 +16,7 @@ import {
 } from "drizzle-orm";
 import { ulid } from "../core";
 import type { Q, Steps } from "./db";
+import { cancelTeamExecutionsSteps } from "./executions";
 import type {
   workflowFile,
   workflowRun,
@@ -23,12 +24,17 @@ import type {
   workflowStep,
   workflowTeam,
 } from "./schema-pg";
+import { auditWorkspaceAccessSteps } from "./workspace";
 
 type RunRow = typeof workflowRun.$inferSelect;
 type StepRowOf = typeof workflowStep.$inferSelect;
 export type WorkflowSource = typeof workflowSource.$inferSelect;
 export type WorkflowFileRow = typeof workflowFile.$inferSelect;
-export type WorkflowTeam = Omit<typeof workflowTeam.$inferSelect, "workspaceId">;
+type TeamRow = typeof workflowTeam.$inferSelect;
+export type WorkflowMachines = TeamRow["machines"];
+export type WorkflowTeam = Pick<TeamRow, "name" | "people" | "repositories">;
+/* Invariant: What an admin allowed for the team, and which admin. */
+export type WorkflowTeamMachines = Pick<TeamRow, "machines" | "machinesBy">;
 
 export type WorkflowStepRow = {
   state: StepRowOf["state"];
@@ -371,11 +377,20 @@ export function* workflowFilesSteps(q: Q, workspaceId: string): Steps<WorkflowFi
   );
 }
 
-export function* workflowTeamsSteps(q: Q, workspaceId: string): Steps<WorkflowTeam[]> {
+export function* workflowTeamsSteps(
+  q: Q,
+  workspaceId: string,
+): Steps<(WorkflowTeam & WorkflowTeamMachines)[]> {
   const { workflowTeam: t } = q.t;
   return yield* q.all(
     q.orm
-      .select({ name: t.name, people: t.people, repositories: t.repositories })
+      .select({
+        name: t.name,
+        people: t.people,
+        repositories: t.repositories,
+        machines: t.machines,
+        machinesBy: t.machinesBy,
+      })
       .from(t)
       .where(eq(t.workspaceId, workspaceId))
       .orderBy(asc(t.name)),
@@ -390,10 +405,70 @@ export function* saveWorkflowTeamSteps(q: Q, workspaceId: string, team: Workflow
       .onConflictDoUpdate({ target: [t.workspaceId, t.name], set: team }),
   );
 }
-export function* removeWorkflowTeamSteps(q: Q, workspaceId: string, name: string): Steps<void> {
+/* Security: The caller checks that this person is an admin. False when the team doesn't exist. */
+export function* setWorkflowTeamMachinesSteps(
+  q: Q,
+  input: { workspaceId: string; name: string; machines: WorkflowMachines; by: string; now: number },
+): Steps<boolean> {
+  const { workflowTeam: t } = q.t;
+  const { workspaceId, name, machines, by, now } = input;
+  const saved = yield* q.one(
+    q.orm
+      .update(t)
+      .set({ machines, machinesBy: by })
+      .where(and(eq(t.workspaceId, workspaceId), eq(t.name, name)))
+      .returning({ name: t.name }),
+  );
+  if (!saved) return false;
+  if (machines === "off") yield* stopLooksSteps(q, workspaceId, name, now);
+  yield* auditWorkspaceAccessSteps(q, {
+    workspaceId,
+    userId: by,
+    action: "settings.workflow-machines",
+    subject: `${name}: ${machines}`,
+    now,
+  });
+  return true;
+}
+/* Security: A run without a team, or whose team is gone, may use no machine. */
+export function* workflowTeamMachinesSteps(
+  q: Q,
+  workspaceId: string,
+  team: string | null,
+): Steps<WorkflowTeamMachines & Pick<WorkflowTeam, "repositories">> {
+  const { workflowTeam: t } = q.t;
+  const row =
+    team !== null &&
+    (yield* q.one(
+      q.orm
+        .select({
+          machines: t.machines,
+          machinesBy: t.machinesBy,
+          repositories: t.repositories,
+        })
+        .from(t)
+        .where(and(eq(t.workspaceId, workspaceId), eq(t.name, team))),
+    ));
+  return row || { machines: "off", machinesBy: null, repositories: [] };
+}
+export function* removeWorkflowTeamSteps(
+  q: Q,
+  workspaceId: string,
+  name: string,
+  now: number,
+): Steps<void> {
   const { workflowTeam: t } = q.t;
   yield* q.exec(q.orm.delete(t).where(and(eq(t.workspaceId, workspaceId), eq(t.name, name))));
+  yield* stopLooksSteps(q, workspaceId, name, now);
 }
+/* Invariant: No machine goes on for a team that may use none. */
+const stopLooksSteps = (q: Q, workspaceId: string, team: string, now: number) =>
+  cancelTeamExecutionsSteps(
+    q,
+    { workspaceId, team, kind: "look" },
+    "An admin switched virtual machines off for this team.",
+    now,
+  );
 
 const fullName = (q: Q) => {
   const { workItemRepository: p } = q.t;

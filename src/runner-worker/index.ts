@@ -180,6 +180,7 @@ import {
   parseRememberOperations,
   RunnerHelperResultSchema,
   RUNNER_PROBE_DIRECTORY,
+  type RunnerLookResult,
   type RunnerProbeResult,
   AGENT_SIGNED_OUT,
   agentNotReadyMessage,
@@ -198,6 +199,7 @@ import {
   type RunnerRecallRequest,
   type RunnerRememberOperation,
 } from "../runner-protocol";
+import { lookTurn } from "./look";
 import { checkoutProbeWorktree, probeOutcome } from "./probe-checkout";
 
 import { AGENT_SESSION_MAX_BYTES } from "../agent-sessions";
@@ -284,7 +286,7 @@ export const CONVERSATION_RESULT_MARGIN_MS = 30_000;
 const CONVERSATION_PREAMBLE =
   "A person wrote about this item. This turn is read-only: read the checkout and answer with the reply tool. Edits, commits and pushes are refused. Call start_work only when the person asked for a change or agreed to one; it ends this turn, and a work turn resumes this session with edits allowed. Its plan holds at most 4,000 characters: summarize what you will change and point at the person's messages instead of quoting them. Never claim to have changed code in this turn.";
 
-const START_WORK_GRACE_MS = 500;
+const TURN_END_GRACE_MS = 500;
 
 export const HANDOVER_COMMIT_MESSAGE =
   "Save work in progress to hand the session to another runner";
@@ -702,6 +704,7 @@ export interface RunnerWorkerResult {
   replies?: string[];
   startWork?: string;
   probe?: RunnerProbeResult;
+  look?: RunnerLookResult;
   login?: {
     agent: string;
     authenticated: boolean;
@@ -1136,6 +1139,7 @@ function refuseSignIn(
   };
   if (command.type === "login_check")
     result.login = { agent, authenticated: false, method: "none" };
+  if (command.type === "helper" && command.look) result.text = "";
   closeSync(options.resume ? appendJournal(options.outputDirectory) : createJournal(options));
   replaceOutputFile(options, "result.json", JSON.stringify(result));
   return result;
@@ -1173,6 +1177,7 @@ async function executeParsedCommand(
   const repository = command.type === "run" || command.type === "review" || checks;
   const talk = command.type === "helper" ? command.conversation : undefined;
   const probeWrite = command.type === "helper" ? command.probe : undefined;
+  const look = command.type === "helper" ? command.look : undefined;
   let probeMain: string | undefined;
   const phase =
     repository && options.resume !== true
@@ -1194,7 +1199,7 @@ async function executeParsedCommand(
   };
   if (
     ![options.outputDirectory, options.workRoot, options.home].every(isAbsolute) ||
-    (repository || probeWrite !== undefined) !== (options.repositoryBundle !== undefined) ||
+    (repository || !!probeWrite || !!look) !== (options.repositoryBundle !== undefined) ||
     (options.repositoryBlobs !== undefined && !repository)
   )
     throw new Error("Invalid runner worker configuration");
@@ -1313,7 +1318,13 @@ async function executeParsedCommand(
   const replies = new Map<string, number>();
   const sentReplies: string[] = [];
   let startWorkPlan: string | undefined;
-  const workStart = new AbortController();
+  const turnOver = new AbortController();
+  const endTurnSoon = (item: string, source: string) =>
+    void delay(TURN_END_GRACE_MS).then(() => {
+      writeJournal(`item ${item} run ${job.executionId} interrupt source=${source} followUp=none`);
+      turnOver.abort(FOLLOW_UP_INTERRUPTION);
+    });
+  const looking = look && lookTurn(look, () => endTurnSoon(job.executionId, "answer"));
   let githubRead: GitHubReadConfig | undefined;
   let runTemp: string | undefined;
   const redaction = new AccountRedaction();
@@ -1570,6 +1581,9 @@ async function executeParsedCommand(
           await invokeGit(["-C", worktree, "update-ref", "-d", ref]);
     } else if (probeWrite) {
       probeMain = await checkoutProbeWorktree(options.repositoryBundle!, worktree, invokeGit);
+    } else if (look) {
+      const { repositoryBundle } = options;
+      await checkoutProbeWorktree(repositoryBundle!, worktree, invokeGit, look.commit);
     } else if (talk) {
       let info;
       try {
@@ -2122,7 +2136,18 @@ async function executeParsedCommand(
               ...(databaseTurn ? { model: databaseTurn.model(command.profile.model) } : {}),
             },
       role: command.type === "review" ? "reviewer" : "implementer",
-      readOnly: command.type !== "run" && !probeWrite,
+      readOnly: command.type !== "run" && !probeWrite && !look,
+      ...(look
+        ? {
+            timeoutMs: Math.max(
+              1,
+              Math.min(
+                look.minutes * 60_000,
+                command.expiresAt - Date.now() - CONVERSATION_RESULT_MARGIN_MS,
+              ),
+            ),
+          }
+        : {}),
       checkpoint: command.type === "run" && command.checkpoint !== false,
       closeoutStopLimits: command.type === "run" ? command.closeoutStopLimits : undefined,
       ...(command.type === "run" && command.closeoutCheckResults
@@ -2173,8 +2198,9 @@ async function executeParsedCommand(
           }
         : {}),
       ...commandTools(command, emit, options.answer, options.signal),
+      ...(looking ? { hostTools: looking.tools } : {}),
       ...(repositories.addRepository ? { addRepository: repositories.addRepository } : {}),
-      captureReply: command.type === "review" || command.type === "helper",
+      captureReply: command.type === "review" || (command.type === "helper" && !look),
       prepareOnly: !repository && command.type !== "helper",
       itemId: repository ? command.itemId : (talk?.itemId ?? job.executionId),
       runId: job.executionId,
@@ -2237,7 +2263,7 @@ async function executeParsedCommand(
           if (talk && event.type === "session_update" && event.update.sessionUpdate === "tool_call")
             reviewText = "";
           if (
-            (command.type === "review" || command.type === "helper") &&
+            (command.type === "review" || (command.type === "helper" && !look)) &&
             event.type === "session_update" &&
             event.update.sessionUpdate === "agent_message_chunk" &&
             event.update.content.type === "text"
@@ -2255,6 +2281,7 @@ async function executeParsedCommand(
             // Why: An agent only knows its own maker's prices, not what this provider charges.
             if (cost != null && !route) sessionCost = cost;
           }
+          looking?.see(event);
           emit({ type: "acp", event: compactAcpEvent(event) });
           waits.observe(event);
           if (event.type === "progress") {
@@ -2389,12 +2416,7 @@ async function executeParsedCommand(
         ? {
             async start(plan) {
               startWorkPlan ??= plan;
-              void delay(START_WORK_GRACE_MS).then(() => {
-                writeJournal(
-                  `item ${agent.itemId} run ${agent.runId} interrupt source=start_work followUp=none`,
-                );
-                workStart.abort(FOLLOW_UP_INTERRUPTION);
-              });
+              endTurnSoon(agent.itemId, "start_work");
             },
           }
         : undefined,
@@ -2795,11 +2817,12 @@ async function executeParsedCommand(
       }
     };
     const current: RunAgentOptions =
-      handover || checkpoints || questionEndsTurn || talk
+      handover || checkpoints || questionEndsTurn || talk || look
         ? {
             ...agent,
             signal: AbortSignal.any([
-              ...(talk ? [lifetime.signal, workStart.signal] : []),
+              ...(talk ? [lifetime.signal] : []),
+              ...(talk || look ? [turnOver.signal] : []),
               ...(handover ? [interrupt.signal] : []),
               ...(checkpoints ? [halt.signal] : []),
               ...(questionEndsTurn ? [questionEnd.signal] : []),
@@ -2912,8 +2935,15 @@ async function executeParsedCommand(
     clearTimeout(lifetimeTimer);
     if (lifetime.signal.aborted && !options.signal?.aborted)
       run = { ...run, stopReason: "timeout", timedOut: true, cancelled: false, interrupted: false };
-    else if (workStart.signal.aborted && !options.signal?.aborted)
+    else if (turnOver.signal.aborted && !options.signal?.aborted)
       run = { ...run, stopReason: "end_turn", cancelled: false, interrupted: false };
+    const looked = options.signal?.aborted ? undefined : looking?.result();
+    /* Invariant: An answer that Paws took counts, however the turn ended after it. */
+    if (looked) {
+      const { errorMessage: _error, timeLimitMs: _limit, ...clean } = run;
+      const over = { stopReason: "end_turn" as const, timedOut: false, authRequired: false };
+      run = { ...clean, ...over, cancelled: false, interrupted: false };
+    }
     watch.abort();
     const interrupted = (await handover) === true;
     // Invariant: A checkpoint in progress finishes before the turn's own commit and result.
@@ -3020,6 +3050,12 @@ async function executeParsedCommand(
       run: reportedRun,
     };
     if (command.type === "helper") result.text = reviewText;
+    if (looked)
+      result.look = JSON.parse(
+        JSON.stringify(looked, (_key, value: unknown) =>
+          typeof value === "string" ? redactAgentText(redaction.text(value)) : value,
+        ),
+      ) as RunnerLookResult;
     if (probeWrite && !run.errorMessage)
       try {
         probeMain ??= (
@@ -3282,6 +3318,7 @@ async function executeParsedCommand(
               replies: true,
               startWork: true,
               probe: true,
+              look: true,
             })
               .strip()
               .parse(reportedRun),
@@ -3312,12 +3349,14 @@ async function executeParsedCommand(
       !checks &&
       !full &&
       !shownAsIs &&
+      !look &&
       (!repository || failurePhase === "checkout" || failurePhase === "mise")
     )
       throw error;
     const result: RunnerWorkerResult = {
       executionId: job.executionId,
       commandId: command.id,
+      ...(look ? { text: "" } : {}),
       run: {
         role: command.type === "review" ? "reviewer" : "implementer",
         stopReason: "error",
@@ -3368,7 +3407,9 @@ async function installCommandRuntimes(
   const runtimes =
     command.type === "run" || command.type === "review" || command.type === "checks"
       ? (command.runtimes ?? [])
-      : [];
+      : command.type === "helper"
+        ? (command.look?.runtimes ?? [])
+        : [];
   if (!runtimes.length) return { binPaths: [] };
   const result = await installRuntimes({
     runtimes,
@@ -3539,7 +3580,7 @@ export async function runRunnerWorker(options: {
         }
       : job.command.type === "helper" && job.command.repositories
         ? { helperRepositories: () => runnerHelperRepositories(spool, options.executionId) }
-        : job.command.type === "helper" && job.command.purpose === "probe_write"
+        : job.command.type === "helper" && (job.command.probe || job.command.look)
           ? { repositoryBundle: runnerRepositoryBundlePath(spool, options.executionId) }
           : {}),
     outputDirectory,

@@ -8,6 +8,7 @@ import {
   EXECUTION_ENDED_QUEUE,
   EXECUTION_QUEUE,
   executionSteps,
+  holdExecutionSteps,
   repairExecutionsSteps,
   saveExecutionSteps,
   type Db,
@@ -28,15 +29,26 @@ export class Refused extends Error {}
  */
 export type SendExecution = (q: Q, sent: { dispatchId: string; until: number }) => Steps<void>;
 
+/* Invariant: Locks the execution for the rest of the transaction. It throws when this control plane may not act for it
+ * any more, so nothing that belongs to the execution is saved after its end.
+ */
+export type HoldExecution = (q: Q) => Steps<void>;
+
 /* Invariant: The code that does one kind of execution. */
 export type ExecutionKind = {
-  run(execution: Execution, signal: AbortSignal, send: SendExecution): Promise<ExecutionOutcome>;
+  run(
+    execution: Execution,
+    signal: AbortSignal,
+    send: SendExecution,
+    hold: HoldExecution,
+  ): Promise<ExecutionOutcome>;
   /* Invariant: Wakes the one who asked. It can come twice, so it reads the state and never counts. */
   ended?(execution: Execution): Promise<void>;
 };
 
 export type ExecutionKinds = Readonly<Record<string, ExecutionKind>>;
 
+const TAKEN = "Another control plane has this execution now.";
 const REPAIR_JOB = "execution.repair";
 const REPAIR_EVERY_MS = 60_000;
 
@@ -61,15 +73,17 @@ export async function workOnExecution(
   if (!execution) return emitJobReady(store);
   const claim = { job, id, starts: execution.starts };
   const send: SendExecution = function* (q, sent) {
-    if (!(yield* awayExecutionSteps(q, claim, sent, clock.now())))
-      throw new Error("Another control plane has this execution now.");
+    if (!(yield* awayExecutionSteps(q, claim, sent, clock.now()))) throw new Error(TAKEN);
+  };
+  const hold: HoldExecution = function* (q) {
+    if (!(yield* holdExecutionSteps(q, claim, clock.now()))) throw new Error(TAKEN);
   };
   const kind = kinds[execution.kind];
   let came: Parameters<typeof saveExecutionSteps>[2];
   try {
     if (!kind) throw new Refused(`Nothing here can do ${execution.kind}.`);
     const limit = AbortSignal.timeout(execution.limitMs);
-    came = await kind.run(execution, AbortSignal.any([signal, limit]), send);
+    came = await kind.run(execution, AbortSignal.any([signal, limit]), send, hold);
   } catch (error) {
     if (!(error instanceof Refused)) journalCaught(error, "executions.run", null, id);
     came = { failed: errorSummary(error), again: !(error instanceof Refused) };

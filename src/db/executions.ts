@@ -25,7 +25,9 @@ import {
   type Job,
 } from "./jobs";
 import { executionHooks } from "./execution-kinds";
+import { releaseExecutionIssueVmSteps } from "./issue-vms";
 import { jsonFromText } from "./json-text";
+import { endExecutionHelperSteps } from "./runner-helpers";
 import type { execution } from "./schema-pg";
 
 type Row = typeof execution.$inferSelect;
@@ -65,6 +67,8 @@ export type Execution = NewExecution & {
 export type ExecutionOutcome =
   | { result: unknown; usage?: ExecutionUsage }
   | { later: number; reason: string }
+  /* Invariant: Nobody can say what happened, so only a person decides whether it runs again. */
+  | { unclear: string }
   | "away";
 
 export type ExecutionAnswer = { result: unknown; usage?: ExecutionUsage } | { failed: string };
@@ -247,6 +251,9 @@ function* endExecutionSteps(
   );
   const over = executionHooks[row.kind]?.over;
   if (over) yield* over(q, row, now);
+  /* Invariant: Whatever ends the execution also stops its job on the runner and gives its VM up. */
+  yield* endExecutionHelperSteps(q, row.id, now);
+  yield* releaseExecutionIssueVmSteps(q, row.id, now);
   yield* closeExecutionJobSteps(q, row.id, now);
   yield* wakeForEndSteps(q, row.id, now);
 }
@@ -272,6 +279,11 @@ function* lockClaimedSteps(q: Q, claim: ExecutionClaim, now?: number): Steps<Exe
   return (yield* isJobCurrentSteps(q, claim.job, now)) ? row : null;
 }
 
+/* Invariant: False when this control plane may not act for the execution any more. True keeps it locked, so nobody can end it before the caller's transaction does. */
+export function* holdExecutionSteps(q: Q, claim: ExecutionClaim, now: number): Steps<boolean> {
+  return (yield* lockClaimedSteps(q, claim, now))?.state === "working";
+}
+
 /* Invariant: Called in the transaction that saves the command, so no answer can come before it. False means that this
  * control plane may not send, and the caller has to roll the command back.
  */
@@ -281,14 +293,13 @@ export function* awayExecutionSteps(
   sent: { dispatchId: string; until: number },
   now: number,
 ): Steps<boolean> {
-  const row = yield* lockClaimedSteps(q, claim, now);
-  if (row?.state !== "working") return false;
+  if (!(yield* holdExecutionSteps(q, claim, now))) return false;
   const { execution: e } = q.t;
   yield* q.exec(
     q.orm
       .update(e)
       .set({ state: "away", dispatchId: sent.dispatchId, deadlineAt: sent.until, reason: null })
-      .where(eq(e.id, row.id)),
+      .where(eq(e.id, claim.id)),
   );
   return true;
 }
@@ -339,6 +350,29 @@ export function* cancelExecutionSteps(
   const state = row.changes && row.state === "working" ? "unclear" : "cancelled";
   yield* endExecutionSteps(q, row, state, now, { reason });
   return state;
+}
+
+/* Invariant: For what a team may not do any more. It takes the locks in one order, so two of these can't block each other. */
+export function* cancelTeamExecutionsSteps(
+  q: Q,
+  of: Readonly<{ workspaceId: string; team: string; kind: string }>,
+  reason: string,
+  now: number,
+): Steps<void> {
+  const { execution: e } = q.t;
+  const open = yield* q.all(
+    q.orm
+      .select({ id: e.id })
+      .from(e)
+      .where(
+        and(
+          ...[eq(e.workspaceId, of.workspaceId), eq(e.team, of.team), eq(e.kind, of.kind)],
+          isNull(e.endedAt),
+        ),
+      )
+      .orderBy(e.id),
+  );
+  for (const { id } of open) yield* cancelExecutionSteps(q, id, reason, now);
 }
 
 /* Invariant: Gives the execution to the one control plane that holds its job, or ends or parks it and gives null. */
@@ -418,6 +452,10 @@ export function* saveExecutionSteps(
   }
   if ("result" in came) {
     yield* endExecutionSteps(q, row, "done", now, came);
+    return true;
+  }
+  if ("unclear" in came) {
+    yield* endExecutionSteps(q, row, "unclear", now, { reason: came.unclear });
     return true;
   }
   const { execution: e } = q.t;

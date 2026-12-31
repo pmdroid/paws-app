@@ -89,6 +89,7 @@ async function setup(files: readonly string[] = ["checkout"]) {
         tools: async () => ({ definitions: [], call: async () => ({ text: "" }) }),
         openCode: () => ({ reader: {} as never, pathOf: () => "" }),
       },
+      machines: {} as never,
     });
     type Sent = { to?: Workspace; key?: string; time?: number; headers?: Record<string, string> };
     const send = async (message: unknown, { to = "w", key, time = NOW, headers }: Sent = {}) => {

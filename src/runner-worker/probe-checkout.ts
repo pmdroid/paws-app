@@ -13,6 +13,7 @@ export async function checkoutProbeWorktree(
   bundle: string,
   worktree: string,
   git: Git,
+  wanted = "refs/remotes/origin/main",
 ): Promise<string> {
   await git([
     "-c",
@@ -25,7 +26,7 @@ export async function checkoutProbeWorktree(
     worktree,
   ]);
   const fetched = (
-    await git(["-C", worktree, "rev-parse", "--verify", "refs/remotes/origin/main^{commit}"])
+    await git(["-C", worktree, "rev-parse", "--verify", `${wanted}^{commit}`])
   ).trim();
   await git(["-C", worktree, "config", "core.hooksPath", "/dev/null"]);
   await git(["-C", worktree, "checkout", "-q", "--detach", fetched]);

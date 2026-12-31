@@ -9,6 +9,7 @@ import {
   retryExecutionSteps,
   saveWorkflowRunSteps,
   startExecutionSteps,
+  workflowTeamMachinesSteps,
   type Execution,
   type Q,
   type Steps,
@@ -16,14 +17,12 @@ import {
   type WorkflowStepRow,
 } from "../db";
 import type { Call, Event, Step } from "../plugins";
-import { list, ways, type Definition, type Kit } from "./definition";
+import { FAILED, list, ways, type Definition, type Kit } from "./definition";
 import { settle, stateOf, type RunState } from "./next";
 
 export type Run = WorkflowRunRow<Definition>;
 export type AnyCall = Call<any, any>;
-/* Invariant: What an admin set for the team. It is asked before each machine. */
-export type Machines = "off" | "ask" | "automatic";
-export type With = Readonly<{ kit: Kit; machines: Machines; now: number }>;
+export type With = Readonly<{ kit: Kit; now: number }>;
 export type StepInput = Readonly<{ run: string; step: string; hint?: string }>;
 
 export const STEP = "step";
@@ -31,7 +30,7 @@ export const ASK = "ask";
 export const LOOK = "look";
 export const DECISION = "paws/decision";
 const LIMIT_MS = 5 * 60_000;
-const NO_MACHINES = "This team may not use virtual machines for workflows.";
+export const NO_MACHINES = "This team may not use virtual machines for workflows.";
 
 export const fits = (settings: Readonly<Record<string, unknown>>, { about }: Event) =>
   Object.entries(settings).every(([name, value]) =>
@@ -104,7 +103,7 @@ function ending(kit: Kit, run: Run, id: string, execution: Execution | undefined
   const step = kit.steps.get(run.definition.steps[id]!.use);
   let came = result;
   if (step?.agent) {
-    const answer = step.agent.answer.safeParse(result);
+    const answer = step.agent.answer.safeParse((result as { answer: unknown }).answer);
     if (!answer.success)
       return { ...row, state: "failed", reason: "The agent's answer doesn't fit its form." };
     came = step.agent.settle(answer.data, callOf(kit, run, id), run.definition.repositories);
@@ -114,7 +113,15 @@ function ending(kit: Kit, run: Run, id: string, execution: Execution | undefined
   return { ...rest, state: "done", gives, ...(choice ? { choice } : {}) };
 }
 
-function* startStep(q: Q, { kit, machines, now }: With, run: Run, id: string): Steps<Run> {
+/* Security: A machine costs money before anybody pressed Start work. By itself one starts only where a step chose this way,
+ * and never because a step failed.
+ */
+export const startsItself = ({ definition, steps }: Run, id: string) =>
+  ways(definition.steps[id]!.when).some(
+    ({ step, choice }) => choice !== FAILED && steps[step]!.choice === choice,
+  );
+
+function* startStep(q: Q, { kit, now }: With, run: Run, id: string): Steps<Run> {
   const { use } = run.definition.steps[id]!;
   const step = kit.steps.get(use);
   const row = run.steps[id]!;
@@ -125,16 +132,15 @@ function* startStep(q: Q, { kit, machines, now }: With, run: Run, id: string): S
       state: "failed",
       reason: `No installed plugin has the step ${use}.`,
     });
-  let limitMs = LIMIT_MS;
+  let by = row.by ?? null;
   if (step.agent) {
+    const { machines, machinesBy } = yield* workflowTeamMachinesSteps(q, run.workspaceId, run.team);
     if (machines === "off") return put(run, id, { ...row, state: "failed", reason: NO_MACHINES });
-    /* Security: A machine costs money before anybody pressed Start work, so at first a person starts each one. */
-    if (machines === "ask" && !row.by) return put(run, id, { ...row, state: "asking" });
-    const { settings } = callOf(kit, run, id);
-    limitMs = step.agent.where(settings, run.definition.repositories).minutes * 60_000;
+    if (!by && !(machines === "automatic" && startsItself(run, id)))
+      return put(run, id, { ...row, state: "asking" });
+    by ??= machinesBy;
   }
   const input: StepInput = { run: run.id, step: id, ...(row.hint ? { hint: row.hint } : {}) };
-  const by = row.by ?? null;
   const execution = row.execution
     ? yield* retryExecutionSteps(q, row.execution, by, now, input)
     : yield* startExecutionSteps(
@@ -147,7 +153,7 @@ function* startStep(q: Q, { kit, machines, now }: With, run: Run, id: string): S
           input,
           changes: !!step.outside,
           allowedBy: by,
-          limitMs,
+          limitMs: LIMIT_MS,
         },
         now,
       );

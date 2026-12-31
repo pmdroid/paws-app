@@ -2,7 +2,7 @@ import { journalCaught, journalRejection } from "../journal";
 import { chmodSync, mkdirSync, statSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
-import { ulid } from "../core";
+import { errorSummary, ulid } from "../core";
 import { z } from "zod";
 import { openDatabase, readRunnerToolRequests } from "../runner-journal";
 import { publishRunnerAnswer } from "../runner-answers";
@@ -61,6 +61,12 @@ const HELPER_REPOSITORY_MS = 120_000;
 const WRITE_ERROR = /^(ENOSPC|EDQUOT)$/;
 const conversation = (command: Pick<RunnerCommand, "type"> & { purpose?: string }) =>
   command.type === "helper" && command.purpose === "conversation";
+const looks = (command: Pick<RunnerCommand, "type"> & { purpose?: string }) =>
+  command.type === "helper" && command.purpose === "look";
+/* Why: Its answer still counts after Paws was away for a while. */
+const outlives = (command: Command) => conversation(command) || looks(command);
+const REFUSED = [401, 403, 409, 410];
+const RESTARTED = "The runner restarted while the agent worked.";
 const worker = z.object({
   executionId: z.string(),
   commandId: z.string(),
@@ -78,11 +84,13 @@ const helperWorker = z.object({
     replies: true,
     startWork: true,
     probe: true,
+    look: true,
   }).strip(),
   text: RunnerHelperResultSchema.shape.text,
   replies: RunnerHelperResultSchema.shape.replies,
   startWork: RunnerHelperResultSchema.shape.startWork,
   probe: RunnerHelperResultSchema.shape.probe,
+  look: RunnerHelperResultSchema.shape.look,
 });
 
 export async function openRunnerHealthRuntime(options: {
@@ -148,6 +156,16 @@ export async function openRunnerHealthRuntime(options: {
     });
   const now = options.now ?? Date.now;
   const monotonic = options.monotonic ?? (() => performance.now());
+  function publishFailure(entry: Entry, reason: string) {
+    const { command } = entry;
+    entry.result = RunnerHelperResultSchema.parse({
+      ...{ executionId: entry.id, commandId: command.id, role: "implementer", text: "" },
+      ...{ stopReason: "error", errorMessage: reason.slice(0, 4_096) },
+      ...{ cancelled: false, timedOut: false, authRequired: false, agentExited: true },
+      ...("account" in command && command.account ? { account: command.account } : {}),
+    });
+    markPublishing(entry.id, JSON.stringify(entry.result));
+  }
   let active: Entry | undefined;
   const talks = new Map<string, Entry>();
   try {
@@ -188,6 +206,16 @@ export async function openRunnerHealthRuntime(options: {
         };
         if (conversation(command)) talks.set(row.id, entry);
         else active = entry;
+      } else if (
+        command.type === "helper" &&
+        looks(command) &&
+        !active &&
+        command.expiresAt > now()
+      ) {
+        const deadline = monotonic() + command.expiresAt - now();
+        const entry: Entry = { id: row.id, command, deadline };
+        publishFailure(entry, RESTARTED);
+        active = entry;
       } else setPhase(row.id, "interrupted");
     }
     await broker.sweep?.();
@@ -256,6 +284,20 @@ export async function openRunnerHealthRuntime(options: {
       posting = undefined;
     });
   }
+  /* Invariant: An execution waits for this job, so the runner says that it failed. False when Paws doesn't want to hear it any more. */
+  async function reportLookFailure(entry: Entry, error: unknown): Promise<boolean> {
+    const refused = error instanceof RunnerRequestError && REFUSED.includes(error.status);
+    if (!looks(entry.command) || entry.result || entry.interrupted || refused || closed)
+      return false;
+    if (entry.command.expiresAt <= now() || options.daemon.status().phase !== "paired")
+      return false;
+    await broker.stop(entry.id);
+    options.daemon.releaseCredentials?.(entry.command.id);
+    if (entry.interrupted || closed) return false;
+    const silent = (error as NodeJS.ErrnoException).code === "ENOENT";
+    publishFailure(entry, silent ? "The agent stopped without a result." : errorSummary(error));
+    return true;
+  }
   async function openRelay({ command }: Entry, repository: string) {
     if (!options.daemon.gitRelay) throw new Error("Runner helper repositories are unavailable");
     return options.daemon.gitRelay.open({ kind: "helper", commandId: command.id, repository });
@@ -311,12 +353,10 @@ export async function openRunnerHealthRuntime(options: {
       await relay.close();
     }
   }
-  async function probeBundle(entry: Entry) {
+  async function mainBundle(entry: Entry) {
     const { command } = entry;
-    const repository =
-      command.type === "helper" && command.purpose === "probe_write"
-        ? command.probe?.repository
-        : undefined;
+    const wanted = command.type === "helper" ? (command.probe ?? command.look) : undefined;
+    const repository = wanted?.repository;
     if (!repository) throw new Error("Runner helper takes no repository.");
     const signal = AbortSignal.timeout(HELPER_REPOSITORY_MS);
     const directory = join(options.root, "repositories", entry.id);
@@ -346,6 +386,13 @@ export async function openRunnerHealthRuntime(options: {
     } finally {
       await relay.close();
     }
+    if ("commit" in wanted)
+      await git(
+        ["--git-dir", mirror, "merge-base", "--is-ancestor", wanted.commit, "refs/heads/main"],
+        { env, signal },
+      ).catch(() => {
+        throw new Error(`The commit ${wanted.commit.slice(0, 7)} isn't on main any more.`);
+      });
     await git(["--git-dir", mirror, "bundle", "create", "-q", bundle, "refs/heads/main"], {
       env,
       signal,
@@ -432,7 +479,8 @@ export async function openRunnerHealthRuntime(options: {
     entry.stopped ??= (async () => {
       await broker.stop(entry.id);
       options.daemon.releaseCredentials?.(entry.command.id);
-      setPhase(entry.id, "interrupted");
+      // Why: The next start of the runner finds it and tells Paws.
+      if (!(closed && looks(entry.command))) setPhase(entry.id, "interrupted");
     })().catch((error) => {
       entry.stopped = undefined;
       throw error;
@@ -443,9 +491,7 @@ export async function openRunnerHealthRuntime(options: {
     if (
       closed ||
       entry.interrupted ||
-      (entry.unreachable &&
-      entry.command.type === "helper" &&
-      entry.command.purpose === "conversation"
+      (entry.unreachable && outlives(entry.command)
         ? now() >= (entry.renewedUntil ?? entry.command.expiresAt) + 300_000
         : now() >= (entry.renewedUntil ?? entry.command.expiresAt) ||
           monotonic() >= entry.deadline) ||
@@ -484,8 +530,7 @@ export async function openRunnerHealthRuntime(options: {
         try {
           await pulse(entry);
         } catch (error) {
-          if (error instanceof RunnerRequestError && [401, 403, 409, 410].includes(error.status))
-            throw error;
+          if (error instanceof RunnerRequestError && REFUSED.includes(error.status)) throw error;
           entry.unreachable = true;
           check(entry);
           if (entry.result || broker.alive?.(entry.id) !== false) return "held";
@@ -535,6 +580,7 @@ export async function openRunnerHealthRuntime(options: {
             ...(result.probe && entry.command.purpose === "probe_write"
               ? { probe: result.probe }
               : {}),
+            ...(result.look && looks(entry.command) ? { look: result.look } : {}),
           });
           markPublishing(entry.id, JSON.stringify(entry.result));
         } else {
@@ -580,7 +626,7 @@ export async function openRunnerHealthRuntime(options: {
     } catch (caughtError4) {
       journalCaught(caughtError4, "runner-health-runtime.step.check", null);
       reportWriteFailure(entry, caughtError4);
-      await interrupt(entry);
+      if (!(await reportLookFailure(entry, caughtError4))) await interrupt(entry);
       report();
     }
     return "held";
@@ -656,8 +702,8 @@ export async function openRunnerHealthRuntime(options: {
           }
         }
         const bundle =
-          command.type === "helper" && command.purpose === "probe_write"
-            ? await probeBundle(entry)
+          command.type === "helper" && (command.probe ?? command.look)
+            ? await mainBundle(entry)
             : undefined;
         if (bundle) {
           await pulse(entry);
@@ -707,7 +753,7 @@ export async function openRunnerHealthRuntime(options: {
         );
         await rm(join(options.root, "repositories", id), { recursive: true, force: true });
         reportWriteFailure(entry, caughtError5);
-        await interrupt(entry);
+        if (!(await reportLookFailure(entry, caughtError5))) await interrupt(entry);
         report();
       }
       return;
@@ -724,12 +770,8 @@ export async function openRunnerHealthRuntime(options: {
         .catch(async (caughtError6) => {
           journalCaught(caughtError6, "runner-health-runtime.openRunnerHealthRuntime.pulse", null);
           if (
-            entry.command.type === "helper" &&
-            entry.command.purpose === "conversation" &&
-            !(
-              caughtError6 instanceof RunnerRequestError &&
-              [401, 403, 409, 410].includes(caughtError6.status)
-            )
+            outlives(entry.command) &&
+            !(caughtError6 instanceof RunnerRequestError && REFUSED.includes(caughtError6.status))
           ) {
             entry.unreachable = true;
             return;

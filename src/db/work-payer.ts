@@ -36,15 +36,17 @@ export function* fixWorkPayerSteps(q: Q, workspaceId: string, itemId: string) {
   return paidBy;
 }
 
+/* Invariant: Nobody pressed Start work for the VM of an execution, so the workspace pays for it. */
 export function* runnerPayerSteps(q: Q, runnerId: string): Steps<WorkPayer> {
   const { issueVm: v, workItem: w } = q.t;
   const row = yield* q.one(
     q.orm
-      .select({ paidBy: w.paidBy })
+      .select({ paidBy: w.paidBy, executionId: v.executionId })
       .from(v)
-      .innerJoin(w, eq(w.id, v.itemId))
+      .leftJoin(w, eq(w.id, v.itemId))
       .where(eq(v.runnerId, runnerId)),
   );
+  if (row?.executionId) return "workspace";
   return row?.paidBy ?? "member";
 }
 

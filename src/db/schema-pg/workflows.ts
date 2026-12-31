@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import {
   bigint,
+  check,
   foreignKey,
   index,
   integer,
@@ -12,7 +13,7 @@ import {
 import { execution } from "./executions";
 import { workItem } from "./items";
 import { jsonb } from "./types";
-import { workspace } from "./workspace";
+import { workspace, workspaceUser } from "./workspace";
 
 /* Security: Only an admin picks the repository that holds the workflow files. */
 export const workflowSource = pgTable("workflow_source", {
@@ -35,8 +36,16 @@ export const workflowTeam = pgTable(
     name: text().notNull(),
     people: jsonb().$type<string[]>().notNull(),
     repositories: jsonb().$type<string[]>().notNull(),
+    /* Security: A machine costs money and runs commands, so it is off until an admin allows it. */
+    machines: text().$type<"off" | "ask" | "automatic">().notNull().default("off"),
+    /* Invariant: The admin who set `machines`. A machine that starts by itself is theirs. */
+    machinesBy: text("machines_by").references(() => workspaceUser.id),
   },
-  (table) => [primaryKey({ columns: [table.workspaceId, table.name] })],
+  (table) => [
+    primaryKey({ columns: [table.workspaceId, table.name] }),
+    check("workflow_team_machines", sql`machines IN ('off','ask','automatic')`),
+    check("workflow_team_machines_by", sql`machines = 'off' OR machines_by IS NOT NULL`),
+  ],
 );
 
 export const workflowFile = pgTable(
