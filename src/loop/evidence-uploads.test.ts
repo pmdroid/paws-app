@@ -320,7 +320,7 @@ test("a file that is too large and a host without attachments are not supported"
   expect(plain.body()).toBe("## Screenshots");
 });
 
-test("every current file is uploaded, more than 20 of them, without rejected and replaced ones", async () => {
+test("every current file is uploaded, more than 20 of them, without rejected and replaced ones and reports", async () => {
   const f = await setup();
   const rejected = await f.add("Rejected");
   await seed(f.db, (q) =>
@@ -335,6 +335,7 @@ test("every current file is uploaded, more than 20 of them, without rejected and
     }),
   );
   const replaced = await f.add("Screen 0");
+  const report = await f.add("Report", "application/json");
   const files = [];
   for (let index = 0; index < 25; index++) files.push(await f.add(`Screen ${index}`));
   await f.publish(await f.section());
@@ -342,7 +343,7 @@ test("every current file is uploaded, more than 20 of them, without rejected and
   expect((await f.uploads()).map(({ state }) => state)).toEqual(files.map(() => "confirmed"));
   expect(f.calls.toSorted()).toEqual(files.map(({ name }) => name).toSorted());
   for (const { name } of files) expect(f.body()).toContain(linkOf(name));
-  expect(f.calls).not.toContain(replaced.name);
+  for (const { name } of [replaced, report]) expect(f.calls).not.toContain(name);
 });
 
 test("the last answer about a file decides whether it is uploaded", async () => {

@@ -4,6 +4,7 @@ import type { StatusEvidence } from "../contract";
 import {
   EVIDENCE_FILTERS,
   evidenceFileUrl,
+  evidenceFilterOf,
   evidenceVersions,
   evidencePageHref,
   filterEvidence,
@@ -140,13 +141,16 @@ export function createEvidenceMedia(changed: () => void): EvidenceMedia {
       const filter = target
         ?.closest("[data-evidence-filter]")
         ?.getAttribute("data-evidence-filter");
-      if (filter === "all" || filter === "video" || filter === "image") {
-        built.filter = filter;
+      const kind = evidenceFilterOf(filter);
+      if (kind) {
+        built.filter = kind;
         applyFilter(built);
       }
       const open = target?.closest("[data-evidence-open]")?.getAttribute("data-evidence-open");
       if (open) {
-        const shown = filterEvidence(built.list, built.filter);
+        const shown = filterEvidence(built.list, built.filter).filter(
+          (entry) => entry.kind !== "report",
+        );
         lightbox.open(
           shown,
           shown.findIndex((entry) => entry.id === open),
@@ -180,13 +184,21 @@ export function galleryHtml(
     .map(
       ({ latest: entry, earlier }) =>
         `<li data-evidence-tile="${esc(entry.id)}" data-evidence-kind="${entry.kind}">
-          <button type="button" class="evidence-thumb" data-evidence-open="${esc(entry.id)}" aria-label="${esc(`Open ${kindLabel(entry.kind).toLowerCase()} ${entry.displayName}`)}">${thumbnailMedia(entry, engineUrl)}</button>
+          ${thumbnail(entry, engineUrl)}
           <span class="evidence-caption" title="${esc(entry.displayName)}">${esc(entry.displayName)}</span>
           <span class="evidence-meta"><span data-evidence-measure="${esc(entry.id)}" data-evidence-kind="${entry.kind}">${esc(mediaSummary(entry.kind, info.get(entry.id)))}</span><span>${esc(entry.checkId)}</span><span>Attempt ${entry.attempt}</span><button type="button" class="evidence-copy" data-evidence-copy="${esc(entry.id)}">Copy link</button>${uploadStatus(entry)}</span>${uploadProblem(entry)}${earlierVersions(earlier)}
         </li>`,
     )
     .join("");
-  return `<div class="evidence-gallery-head"><h2>Evidence</h2><div class="ds-tabs" role="group" aria-label="Filter evidence">${filters}</div></div><p class="evidence-note">Videos and screenshots the agent published with Closeout. Visible to signed-in members with repository access.</p><ul class="evidence-more">${tiles}</ul>`;
+  return `<div class="evidence-gallery-head"><h2>Evidence</h2><div class="ds-tabs" role="group" aria-label="Filter evidence">${filters}</div></div><p class="evidence-note">Videos, screenshots and reports published with Closeout. Visible to signed-in members with repository access.</p><ul class="evidence-more">${tiles}</ul>`;
+}
+
+function thumbnail(entry: StatusEvidence, engineUrl: string | null): string {
+  const label = esc(`Open ${kindLabel(entry.kind).toLowerCase()} ${entry.displayName}`);
+  const media = thumbnailMedia(entry, engineUrl);
+  return entry.kind === "report"
+    ? `<a class="evidence-thumb evidence-report" href="${esc(evidenceFileUrl(entry.id, engineUrl))}" target="_blank" rel="noopener" aria-label="${label}">${media}</a>`
+    : `<button type="button" class="evidence-thumb" data-evidence-open="${esc(entry.id)}" aria-label="${label}">${media}</button>`;
 }
 
 function earlierVersions(earlier: readonly StatusEvidence[]): string {
@@ -236,9 +248,10 @@ export function createEvidenceList(): { apply(): void } {
   });
   document.addEventListener("click", (event) => {
     const target = event.target instanceof Element ? event.target : null;
-    const next = target?.closest<HTMLElement>("[data-evidence-list-filter]")?.dataset
-      .evidenceListFilter;
-    if (next !== "all" && next !== "video" && next !== "image") return;
+    const next = evidenceFilterOf(
+      target?.closest<HTMLElement>("[data-evidence-list-filter]")?.dataset.evidenceListFilter,
+    );
+    if (!next) return;
     kind = next;
     apply();
   });
@@ -279,6 +292,16 @@ function showMedia(evidence: StatusEvidence, engineUrl: string | null): Shown {
   root.className = "evidence-media";
   root.dataset.evidenceMedia = evidence.id;
   const src = evidenceFileUrl(evidence.id, engineUrl);
+  if (evidence.kind === "report") {
+    const link = document.createElement("a");
+    link.className = BUTTON;
+    link.href = src;
+    link.target = "_blank";
+    link.rel = "noopener";
+    link.textContent = "Open report";
+    root.append(link);
+    return { id: evidence.id, root, dispose: () => root.remove() };
+  }
   if (evidence.kind === "image") {
     const image = document.createElement("img");
     image.src = src;

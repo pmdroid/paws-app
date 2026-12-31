@@ -140,7 +140,7 @@ export const evidence = pgTable(
     check("evidence_check_1", sql`attempt>=1`),
     check(
       "evidence_check_2",
-      sql`media_type IN ('video/webm','video/mp4','image/png','image/jpeg','image/webp')`,
+      sql`media_type IN ('video/webm','video/mp4','image/png','image/jpeg','image/webp','application/json')`,
     ),
     check("evidence_check_3", sql`size_bytes>0`),
     check("evidence_check_4", sql`length(sha256)=64`),
