@@ -16,7 +16,7 @@ import {
 } from "../../test/merge/advance-harness";
 import { addedThroughMcp } from "../../test/mcp-origin";
 import { tempStore } from "../../test/pglite";
-import { insertWorkItem, seed } from "../../test/pglite-fixtures";
+import { insertWorkItem } from "../../test/pglite-fixtures";
 import { mergeable, type MergeFacts } from "./mergeable";
 
 let harness: MergeHarnessPg | undefined;

@@ -177,12 +177,13 @@ function* atPlaceSteps(
   const found = place > 0 ? yield* commitSteps(q, item, place) : null;
   const given = (id: string) =>
     found === null || commitOf(run, id) === found.commit ? {} : { gives: found };
-  const moved =
-    found === null
-      ? null
-      : ([implement, ...(place > 1 ? [closeout] : [])].find(
-          (id) => commitOf(run, id) !== found.commit,
-        ) ?? null);
+  let moved: string | null = null;
+  for (const id of place > 1 ? [implement, closeout] : [implement]) {
+    const was = commitOf(run, id);
+    const same =
+      found === null || (was !== null && (yield* sameWorkSteps(q, item.id, was, found.commit)));
+    if (!same) moved ??= id;
+  }
   const held = (id: string) =>
     place > 1 && moved === null && ["running", "done"].includes(run.steps[id]!.state)
       ? run.steps[id]!.state

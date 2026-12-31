@@ -11,7 +11,13 @@ import {
 } from "../src/db";
 import { flowStays, parkMerge } from "../src/merge";
 import { BEFORE_MERGE, BEFORE_PULL, WHOLE, withFlow } from "./flow-run";
-import { createFakeMergeQueue, failingTest, mergeHarnessPg } from "./merge/advance-harness";
+import {
+  CLOSEOUT_DIGEST,
+  CLOSEOUT_RECHECK_DIGEST,
+  createFakeMergeQueue,
+  failingTest,
+  mergeHarnessPg,
+} from "./merge/advance-harness";
 import { addedThroughMcp } from "./mcp-origin";
 import { serverPostgres, tempStore } from "./pglite";
 import { seed } from "./pglite-fixtures";
@@ -185,6 +191,28 @@ test("a rebase that a crash left without its record goes to Closeout, and doesn'
   await flow.publish(rebased);
   expect(await flow.states()).toMatchObject({ pr: "done", land: "asking" });
   expect(h.github.merged).toEqual([]);
+});
+
+test("a yes stays when Closeout looks again at Paws' own rebase of the same change", async () => {
+  const h = await open(STORED);
+  const item = await h.addItem("ENG-1");
+  const flow = await withFlow(h, "ENG-1", WHOLE);
+  await flow.publish(item.accepted);
+  await flow.settle();
+  await flow.answer("ok", "go");
+  await flow.answer("land", "go");
+  await h.moveMain("side.txt", "side\n");
+  expect(await h.pass("ENG-1")).toMatchObject({ kind: "wait", reason: "ci" });
+  h.state.recheckDigest = h.state.policyDigest = "sha256:stricter";
+  expect(await h.pass("ENG-1")).toEqual({ kind: "returned" });
+  expect(await flow.states()).toMatchObject({ closeout: "running", ok: "done", merge: "open" });
+  const rebased = await h.closeout("ENG-1");
+  h.state.policyDigest = CLOSEOUT_DIGEST;
+  h.state.recheckDigest = CLOSEOUT_RECHECK_DIGEST;
+  await flow.publish(rebased);
+  expect(await flow.states()).toMatchObject({ ok: "done", land: "done", merge: "running" });
+  expect(await h.pass("ENG-1")).toEqual({ kind: "merged" });
+  expect(h.github.merged.map((merge) => merge.expectedHeadSha)).toEqual([rebased]);
 });
 
 test("GitHub's own queue gets the pull request only after the yes", async () => {
