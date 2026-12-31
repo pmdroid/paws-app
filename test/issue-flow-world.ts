@@ -36,7 +36,8 @@ const catalog = (name: string) => {
 
 export async function issueStore(connections = 1): Promise<{ db: Db; close(): Promise<void> }> {
   const base = process.env.PAWS_TEST_DATABASE_URL;
-  const opened = base ? await serverPostgres(base, connections) : await tempStore();
+  const opened =
+    base && connections > 1 ? await serverPostgres(base, connections) : await tempStore();
   const db = "store" in opened ? opened.store : opened.db;
   const people = ["ada", "bo", "cy"];
   await seed(
