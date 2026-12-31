@@ -2654,7 +2654,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               kind === "extension" &&
               extensions.takesRequests(name!) &&
               webhookOrigin &&
-              webhookReceivers.webhooks()
+              (webhookAddress !== null || webhookReceivers.webhooks())
               ? {
                   "webhook-url": new URL(`/webhooks/events/${workspaceId}/${name}`, webhookOrigin)
                     .href,
