@@ -5,6 +5,7 @@ import { rmSync } from "node:fs";
 import { createFakeGitReader, neededStages, type NeededStage } from "../src/closeout-spec";
 import { FakeClock } from "../src/core";
 import {
+  getPolicyOutageSteps,
   getWorkItem,
   insertIssueVmSteps,
   JobLoop,
@@ -27,10 +28,12 @@ import {
   type PluginDefinition,
   type SecretsProvider,
 } from "../src/plugins";
+import { getQuestion } from "../src/questions";
 import { readMirrorRepositoryConfig } from "../src/repository-config";
 import { agentsYaml } from "./fixture-agents";
 import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
+import { signInFixtureRunner } from "./pglite-fixtures";
 import { savePluginValues } from "./plugin-values";
 import { NOW, workspaceWithRunners } from "./runner-slot-fixture";
 
@@ -57,6 +60,12 @@ const common = {
 } as const;
 const agent = definePlugin({ ...common, kind: "agent-provider", name: "claude" });
 const sentry = definePlugin({ ...common, kind: "extension", name: "sentry" });
+const other = definePlugin({
+  ...common,
+  kind: "extension",
+  name: "other",
+  settings: { ...settings, repoOverrideKeys: ["team"] },
+});
 const vault = definePlugin({ ...common, kind: "secrets-provider", name: "vault" });
 const provider: SecretsProvider = {
   definition: vault,
@@ -89,7 +98,7 @@ async function fixture(
     await close();
     rmSync(root, { recursive: true, force: true });
   });
-  const { workspace, userId, queue } = await workspaceWithRunners(db);
+  const { workspace, userId, queue, pair } = await workspaceWithRunners(db);
   await queue("work");
   const file = await readMirrorRepositoryConfig(
     "sample",
@@ -107,7 +116,8 @@ async function fixture(
     pluginHost: { installations: (options.plugins ?? []).map((definition) => ({ definition })) },
     extensions: createExtensions(db, root, options.providers ?? []),
     ...(options.stages ? { verifyStages: options.stages } : {}),
-    issueVm: function* (q, itemId, now) {
+    issueVm: function* (q, itemId, now, opts) {
+      if (opts?.create === false) return { wait: "Waiting for its issue VM" };
       yield* insertIssueVmSteps(q, {
         workspaceId: workspace.id,
         memberUserId: userId,
@@ -124,6 +134,8 @@ async function fixture(
     neededStages: Map<string, { commit: string; stages: NeededStage[] }>;
     ensureRun(item: WorkItemRecord): Promise<{ id: string }>;
     checkRunProfiles(item: WorkItemRecord, runId: string): Promise<boolean>;
+    dispatch(): Promise<void>;
+    repositoryPasses: Set<Promise<void>>;
   };
   const item = async () => (await getWorkItem(db, "work"))!;
   const vm = () => db.run((q) => latestItemIssueVmSteps(q, "work"));
@@ -148,6 +160,17 @@ async function fixture(
         ),
       );
       expect(saved).toMatchObject({ status: 200 });
+    },
+    /* Why: The scheduler's own look at the queue. The first one reads the repository's file, and the next one places. */
+    async schedule() {
+      const runner = await pair("mac");
+      await signInFixtureRunner(db, runner, "codex");
+      await internal.dispatch();
+      await Promise.all(internal.repositoryPasses);
+      await internal.dispatch();
+      const outage = await db.run((q) => getPolicyOutageSteps(q, "pmdroid/paws-app"));
+      const question = outage?.questionId ? await getQuestion(db, outage.questionId) : null;
+      return { error: outage?.error, question: question?.body, placed: (await vm()) !== null };
     },
     /* Why: What the queue does with waiting work. It answers why nothing starts, and a machine exists only when nothing does. */
     async place() {
@@ -200,6 +223,25 @@ test("an extension that nothing depends on never holds work, whatever is missing
   const off = await fixture({ plugins: [sentry] });
   await off.turn("extension:sentry", false);
   expect(await off.place()).toBeNull();
+});
+
+test.each([
+  ["area", 'extension:other forbidden repository override "area"'],
+  ["typo", 'extension:other unknown setting "typo"'],
+])("a repository's bad plugin key %s holds work, set up or not", async (key, reason) => {
+  const yaml = (name: string) => `plugin_settings:\n  extension:other:\n    ${name}: red\n`;
+  for (const ready of [false, true]) {
+    const bad = await fixture({ plugins: [other], yaml: yaml(key) });
+    if (ready) await bad.save(other, both);
+    const held = await bad.schedule();
+    expect(held).toMatchObject({ error: reason, placed: false });
+    expect(held.question).toContain(`(${reason})`);
+    const good = await fixture({ plugins: [other], yaml: yaml("team") });
+    if (ready) await good.save(other, both);
+    expect(await good.schedule()).toMatchObject({ error: undefined, placed: true });
+    const run = await good.internal.ensureRun(await good.item());
+    expect(await good.internal.checkRunProfiles(await good.item(), run.id)).toBe(true);
+  }
 });
 
 test("work waits without a machine until the plugin with its repository's secrets is ready", async () => {

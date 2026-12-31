@@ -5,6 +5,7 @@ import {
   createPluginRegistry,
   definePlugin,
   PLUGIN_API_VERSION,
+  PluginNotSetUp,
   resolvePluginInputs,
   runSettingsOf,
   settingNames,
@@ -209,6 +210,34 @@ test("an extension's form opens, and work starts, before its first required valu
   expect(() => read({ "extension:sample": {} })).toThrow('Check "Team"');
   expect(read({}, "run")).toEqual([]);
   expect(() => read({ "extension:sample": {} }, "run")).toThrow("invalid workspace configuration");
+});
+
+test("a repository's keys are checked without the workspace's values and never fill them in", () => {
+  const required = { ...schema, required: ["model", "effort"] };
+  const definition = definePlugin({
+    ...base,
+    kind: "extension",
+    settings: { ...settings, defaults: undefined, schema: required },
+  });
+  const read = (workspace: Record<string, unknown>, values: Record<string, unknown>) =>
+    resolvePluginInputs(
+      createPluginRegistry([{ definition }]),
+      { "extension:sample": workspace },
+      { source: "trusted-main", commit: "abc", values: { "extension:sample": values } },
+    );
+  for (const workspace of [{}, { model: "large" }, { model: "large", effort: "low" }]) {
+    expect(() => read(workspace, { model: "x" })).toThrow('forbidden repository override "model"');
+    expect(() => read(workspace, { typo: "x" })).toThrow('unknown setting "typo"');
+    for (const key of ["ghp_marker", "sk-marker", "a [marker](x)", "x".repeat(65)])
+      expect(() => read(workspace, { [key]: "x" })).toThrow(
+        new Error("extension:sample unknown setting"),
+      );
+  }
+  expect(() => read({ model: "large" }, { effort: "high" })).toThrow(PluginNotSetUp);
+  expect(read({ model: "large", effort: "low" }, { effort: "high" })[0]?.values).toEqual({
+    model: "large",
+    effort: "high",
+  });
 });
 
 test("work leaves out an extension nobody saved, even one that needs no values", () => {
