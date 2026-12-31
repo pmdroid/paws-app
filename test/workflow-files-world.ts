@@ -204,7 +204,8 @@ export async function workflowWorld(
         const drained = (async () => {
           while (!closing.signal.aborted && (await loop.tick()));
         })();
-        drains.push(drained);
+        /* Why: A control plane on a store that stopped never ends, and takes no jobs either. */
+        if (store === db) drains.push(drained);
         return drained;
       },
     };
