@@ -223,7 +223,8 @@ test("each add_work call leaves one audit record with ids and a fixed code only"
           action: q.t.workspaceAccessAudit.action,
           subject: q.t.workspaceAccessAudit.subject,
         })
-        .from(q.t.workspaceAccessAudit),
+        .from(q.t.workspaceAccessAudit)
+        .orderBy(q.t.workspaceAccessAudit.id),
     ),
   );
   const writes = rows

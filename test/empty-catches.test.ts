@@ -101,7 +101,6 @@ const SLEEPING_TESTS = new Set([
   "provisioning-bootstrap.test.ts",
   "remote-closeout-output.test.ts",
   "rewritten-branch.test.ts",
-  "risk-display.test.ts",
   "roles.test.ts",
   "runner-capacity-wait.test.ts",
   "runner-checkout-cleanup.test.ts",

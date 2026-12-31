@@ -145,7 +145,8 @@ function audits(db: Db, pattern: string) {
             eq(q.t.workspaceAccessAudit.workspaceId, "workspace"),
             like(q.t.workspaceAccessAudit.action, pattern),
           ),
-        ),
+        )
+        .orderBy(q.t.workspaceAccessAudit.id),
     ),
   );
 }
