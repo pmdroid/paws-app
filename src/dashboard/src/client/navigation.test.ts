@@ -190,6 +190,25 @@ test("a plugin page has an address, a title and a palette entry only while the s
   }
 });
 
+test("the Findings page of Paws goes from the menu when the plugin has one", async () => {
+  const realFetch = globalThis.fetch;
+  const { signal } = new AbortController();
+  const pages = [{ plugin: "findings", title: "Findings", icon: "search" }];
+  globalThis.fetch = (async () => Response.json({ pages })) as unknown as typeof fetch;
+  const paths = () => paletteItems("Findings").map(({ path }) => path);
+  try {
+    expect(paths()).toContain("/findings");
+    await loadPluginPages(true, signal);
+    expect(visiblePage("findings")).toBe(false);
+    expect(paths()).toContain("/pages/findings");
+    expect(paths()).not.toContain("/findings");
+  } finally {
+    globalThis.fetch = realFetch;
+    await loadPluginPages(false, signal);
+  }
+  expect(visiblePage("findings")).toBe(true);
+});
+
 test("the Conversations page is gone", () => {
   expect(Object.keys(PAGES)).not.toContain("sessions");
   expect(NAVIGATION.flatMap((group) => [...group.views])).not.toContain("sessions");

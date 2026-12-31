@@ -4,7 +4,12 @@ import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { ZodError } from "zod";
-import { isTransient, isTransientGitError, RunnerCommandRejectedError } from "../core";
+import {
+  isTransient,
+  isTransientGitError,
+  RunnerCommandRejectedError,
+  VERIFY_STAGE_PREFIX,
+} from "../core";
 import { applyBypasses, bypassSummary, type CloseoutBypass } from "./bypass";
 import { appendDecisionHistory, writeVerdictReport, type VerdictRecorder } from "./report";
 import type { Reviewer } from "./reviewer";
@@ -1283,8 +1288,9 @@ async function publishReviews(
         null,
         undefined,
         {
-          command: `Verify stage · ${stage?.displayName ?? item.id}`,
-          findingSeverities: findings.map((f) => f.severity),
+          command: `${VERIFY_STAGE_PREFIX}${stage?.displayName ?? item.id}`,
+          // Why: A check without a result has no list, which is not the same as an empty one.
+          findingSeverities: stage ? findings.map((f) => f.severity) : null,
         },
       );
       continue;

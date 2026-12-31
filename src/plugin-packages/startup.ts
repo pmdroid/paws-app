@@ -47,6 +47,7 @@ import {
   verifyPluginPackage,
   type PluginManifest,
 } from "./manifest";
+import { importFindings } from "./import-findings";
 import { convertRows } from "./rows";
 
 const LOAD_TIMEOUT_MS = 10_000;
@@ -456,8 +457,11 @@ export async function startInstalledPlugins(options: {
         loaded?.();
       }
       plugin = options.guard?.watch(plugin, build) ?? plugin;
-      if (plugin.definition.kind === "extension")
-        await convertRows(store, row, (plugin as Extension).data ?? []);
+      if (plugin.definition.kind === "extension") {
+        const data = (plugin as Extension).data ?? [];
+        await convertRows(store, row, data);
+        await importFindings(store, row, data);
+      }
       const before = running.get(name);
       before?.take();
       try {
