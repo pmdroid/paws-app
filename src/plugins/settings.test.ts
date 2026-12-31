@@ -211,6 +211,14 @@ test("an extension's form opens, and work starts, before its first required valu
   expect(() => read({ "extension:sample": {} }, "run")).toThrow("invalid workspace configuration");
 });
 
+test("work leaves out an extension nobody saved, even one that needs no values", () => {
+  const extension = definePlugin({ ...base, kind: "extension", settings });
+  const registry = createPluginRegistry([{ definition: extension }]);
+  expect(resolvePluginInputs(registry, {})).toEqual([]);
+  expect(resolvePluginInputs(registry, {}, undefined, "settings")).toHaveLength(1);
+  expect(resolvePluginInputs(registry, { "extension:sample": {} })).toHaveLength(1);
+});
+
 test("a check with settings still has its own rules for what the Closeout policy passes to it", () => {
   const input = {
     type: "object",

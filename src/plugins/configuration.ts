@@ -92,6 +92,9 @@ export function resolvePluginInputs(
     const allowed = spec.repoOverrideKeys ?? [];
     const slots = new Set(spec.secrets?.map((s) => s.id));
     const values: Record<string, JsonValue> = {};
+    const unsaved =
+      !Object.hasOwn(workspace, pluginId) && !Object.hasOwn(repository?.values ?? {}, pluginId);
+    if (mode === "run" && kind === "extension" && unsaved) continue;
     const provenanceByKey: Record<string, Source> = {};
     function merge(source: Source, input: unknown) {
       if (input === undefined) return;
@@ -111,7 +114,7 @@ export function resolvePluginInputs(
     if (!registry.validateConfig(pluginId, values)) {
       // Why: An admin needs the settings form before supplying the first required value.
       if (
-        (mode === "settings" || kind === "extension") &&
+        mode === "settings" &&
         [
           "agent-provider",
           "agent-tool",
@@ -120,8 +123,7 @@ export function resolvePluginInputs(
           "inference-provider",
           "issue-provider",
         ].includes(kind) &&
-        !Object.hasOwn(workspace, pluginId) &&
-        !Object.hasOwn(repository?.values ?? {}, pluginId)
+        unsaved
       )
         continue;
       const wrong = mode === "settings" ? wrongSetting(spec, values) : null;
