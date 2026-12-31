@@ -40,6 +40,7 @@ import {
   redactAgentText,
   runnerHelperLifetime,
   runnerLookLifetime,
+  type RunnerLook,
   runnerReleaseAtLeast,
   runnerAccountEchoed,
   runnerCommandEnvelope,
@@ -70,7 +71,7 @@ export type LookDispatch = {
   profile: RunnerProfile;
   prompt: string;
   account: RunnerAccount;
-  look: NonNullable<HelperCommand["look"]>;
+  look: RunnerLook;
 };
 
 /* Why: The first runner release that knows the job. */

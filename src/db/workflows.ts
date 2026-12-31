@@ -16,6 +16,7 @@ import {
 } from "drizzle-orm";
 import { ulid } from "../core";
 import type { Q, Steps } from "./db";
+import { cancelTeamExecutionsSteps } from "./executions";
 import type {
   workflowFile,
   workflowRun,
@@ -419,6 +420,7 @@ export function* setWorkflowTeamMachinesSteps(
       .returning({ name: t.name }),
   );
   if (!saved) return false;
+  if (machines === "off") yield* stopLooksSteps(q, workspaceId, name, now);
   yield* auditWorkspaceAccessSteps(q, {
     workspaceId,
     userId: by,
@@ -449,10 +451,24 @@ export function* workflowTeamMachinesSteps(
     ));
   return row || { machines: "off", machinesBy: null, repositories: [] };
 }
-export function* removeWorkflowTeamSteps(q: Q, workspaceId: string, name: string): Steps<void> {
+export function* removeWorkflowTeamSteps(
+  q: Q,
+  workspaceId: string,
+  name: string,
+  now: number,
+): Steps<void> {
   const { workflowTeam: t } = q.t;
   yield* q.exec(q.orm.delete(t).where(and(eq(t.workspaceId, workspaceId), eq(t.name, name))));
+  yield* stopLooksSteps(q, workspaceId, name, now);
 }
+/* Invariant: No machine goes on for a team that may use none. */
+const stopLooksSteps = (q: Q, workspaceId: string, team: string, now: number) =>
+  cancelTeamExecutionsSteps(
+    q,
+    { workspaceId, team, kind: "look" },
+    "An admin switched virtual machines off for this team.",
+    now,
+  );
 
 const fullName = (q: Q) => {
   const { workItemRepository: p } = q.t;

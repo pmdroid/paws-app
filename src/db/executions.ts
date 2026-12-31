@@ -332,6 +332,29 @@ export function* cancelExecutionSteps(
   return state;
 }
 
+/* Invariant: For what a team may not do any more. It takes the locks in one order, so two of these can't block each other. */
+export function* cancelTeamExecutionsSteps(
+  q: Q,
+  of: Readonly<{ workspaceId: string; team: string; kind: string }>,
+  reason: string,
+  now: number,
+): Steps<void> {
+  const { execution: e } = q.t;
+  const open = yield* q.all(
+    q.orm
+      .select({ id: e.id })
+      .from(e)
+      .where(
+        and(
+          ...[eq(e.workspaceId, of.workspaceId), eq(e.team, of.team), eq(e.kind, of.kind)],
+          isNull(e.endedAt),
+        ),
+      )
+      .orderBy(e.id),
+  );
+  for (const { id } of open) yield* cancelExecutionSteps(q, id, reason, now);
+}
+
 /* Invariant: Gives the execution to the one control plane that holds its job, or ends or parks it and gives null. */
 export function* beginExecutionSteps(
   q: Q,

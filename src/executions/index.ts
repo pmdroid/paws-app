@@ -1,3 +1,4 @@
+export { lookKind, type LookStep } from "./look";
 export {
   Refused,
   registerExecutions,

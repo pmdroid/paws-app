@@ -73,11 +73,13 @@ import { createRunnerModelCatalog, repositoryProfileSteps } from "./runner-model
 import {
   createRepositoryVmReader,
   readMirrorRepositoryConfig,
+  REPOSITORY_CONFIG_PATH,
   resolveRepositoryMergeSettings,
   type RepositoryConfigReader,
 } from "./repository-config";
-import { trustedMainFolder, useGitReader } from "./closeout-spec";
-import { registerExecutions } from "./executions";
+import { trustedMainFolder, trustedRootFilesAt, useGitReader } from "./closeout-spec";
+import { Refused, registerExecutions } from "./executions";
+import { parseRuntimeFiles, RUNTIME_FILES } from "./runtimes";
 import { createWorkflows, WORKFLOWS_FOLDER } from "./workflows";
 import { useEvidenceRecordObjects } from "./closeout-spec";
 import {
@@ -384,6 +386,7 @@ import {
   ISSUE_VM_SWEEP_JOB,
   issueVmAdvanceJobVm,
   issueVmPlacementSteps,
+  lookOnIssueVmSteps,
   itemIssueVmRepositorySteps,
   buildIssueVmProviders,
   vmAllocationChecks,
@@ -1901,6 +1904,17 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     const [owner, repo] = name.split("/");
     return mirrorPath(paths.home, owner ?? "", repo ?? "");
   };
+  const vmSourceOf = (name: string) => ({
+    name,
+    read: () => issueVmRepositoryFile(repositoryPath(name)),
+    testNeed: () => issueVmRepositoryFile.testNeed(repositoryPath(name)),
+  });
+  const ownVmSizes = () =>
+    Object.fromEntries(
+      setupVms.flatMap(({ definition, setup }) =>
+        setup.size ? [[definition.name, setup.size]] : [],
+      ),
+    );
   const workflows = createWorkflows({
     store,
     clock: systemClock,
@@ -1911,6 +1925,31 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       host: { store, secretsDir: paths.secretsDir },
       tools: extensions.forHelper,
       openCode: () => ({ reader: repositoryReader, pathOf: repositoryPath }),
+    },
+    machines: {
+      async repository(name) {
+        if (!(await runnerReady)) throw new Refused("This Paws can't reach any runner.");
+        const { agents: named, error, mainCommit } = await readRepositoryConfig(name);
+        if (!mainCommit) throw new Error(error ?? `Paws couldn't read ${name}.`);
+        const profile = named?.implementer;
+        if (!profile)
+          throw new Refused(error ?? `${REPOSITORY_CONFIG_PATH} of ${name} names no implementer.`);
+        const files = await trustedRootFilesAt(repositoryPath(name), mainCommit, RUNTIME_FILES);
+        if (!files.ok) throw new Error(files.message);
+        return { profile, commit: mainCommit, runtimes: parseRuntimeFiles(files.files).runtimes };
+      },
+      stepSteps: (q, job) =>
+        lookOnIssueVmSteps(
+          q,
+          {
+            ...job,
+            repository: vmSourceOf(job.look.repository),
+            providers: issueVmProviders(),
+            ownSizes: ownVmSizes(),
+            now: systemClock.now(),
+          },
+          runner!.helpers,
+        ),
     },
   });
   const forWorkspace = (id: string, stopped: readonly PluginInstallation[] = []) =>
@@ -2859,22 +2898,13 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                     itemId,
                     admitted: opts?.repository,
                     configured: repositories,
-                    source: ({ owner, repo }) => ({
-                      name: repositoryIdOf({ owner, repo }),
-                      read: () => issueVmRepositoryFile(mirrorPath(paths.home, owner, repo)),
-                      testNeed: () =>
-                        issueVmRepositoryFile.testNeed(mirrorPath(paths.home, owner, repo)),
-                    }),
+                    source: (repository) => vmSourceOf(repositoryIdOf(repository)),
                   }),
                   workspaceId: scope.workspaceId,
                   memberUserId: scope.ownerUserId,
                   itemId,
                   providers: issueVmProviders(),
-                  ownSizes: Object.fromEntries(
-                    setupVms.flatMap(({ definition, setup }) =>
-                      setup.size ? [[definition.name, setup.size]] : [],
-                    ),
-                  ),
+                  ownSizes: ownVmSizes(),
                   now,
                   probeAgent: opts?.probeAgent,
                   probeProfiles: opts?.probeProfiles,

@@ -13,9 +13,10 @@ import type { HelperHost } from "../helper-models";
 import { journalCaught } from "../journal";
 import { askKind, type HELPER_LIMITS, type HelperTools } from "./helper-step";
 import { offeredKit } from "./kit";
+import { lookStepKind, type LookMachines } from "./look-step";
 import { checkFilesAgain, readWorkflowFiles } from "./reading";
 import { stepKind } from "./run-step";
-import { advanceSteps, ASK, STEP, type StepInput, type With } from "./runner";
+import { advanceSteps, ASK, LOOK, STEP, type StepInput, type With } from "./runner";
 import { startFromPlugin, startScheduled } from "./starting";
 import { workFor } from "./work";
 
@@ -31,15 +32,16 @@ export type WorkflowOptions = Readonly<{
     openCode(signal: AbortSignal): { reader: GitReader; pathOf(repository: string): string };
     limits?: Partial<typeof HELPER_LIMITS>;
   }>;
+  machines: LookMachines;
 }>;
 
-export function createWorkflows({ store, clock, own, readFolder, helper }: WorkflowOptions) {
+export function createWorkflows(options: WorkflowOptions) {
+  const { store, clock, own, readFolder, helper, machines } = options;
   const now = () => clock.now();
   const kitOf = (workspaceId: string) =>
     offeredKit(own, workspaceId, workFor(store, workspaceId, now));
   const contextOf = async (workspaceId: string): Promise<With> => ({
     kit: await kitOf(workspaceId),
-    machines: "off",
     now: now(),
   });
 
@@ -68,6 +70,7 @@ export function createWorkflows({ store, clock, own, readFolder, helper }: Workf
   const kinds: ExecutionKinds = {
     [STEP]: stepKind({ store, own, kitOf, ended }),
     [ASK]: askKind({ store, kitOf, ended, now, ...helper }),
+    [LOOK]: lookStepKind({ store, kitOf, ended, machines }),
   };
   const start: StartWorkflows = async ({ workspaceId, plugin }, trigger, event) =>
     startFromPlugin(
