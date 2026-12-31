@@ -8,8 +8,6 @@ const PACKAGES = new URL("../packages/", import.meta.url).pathname;
 const TEST_HELPERS = new URL("./", import.meta.url).pathname;
 const BOUNDARIES = new URL("./boundaries/", import.meta.url).pathname;
 
-const UNCHECKED = ["account-management"];
-
 type ModuleName = string;
 
 const ALLOWED: Record<ModuleName, readonly ModuleName[]> = {};
@@ -55,7 +53,6 @@ describe("module boundaries", () => {
   test("every src directory has a boundary file and every boundary file names a src directory", () => {
     const directories = readdirSync(SRC)
       .filter((entry) => statSync(join(SRC, entry)).isDirectory())
-      .filter((entry) => !UNCHECKED.includes(entry))
       .sort();
     expect(directories.filter((name) => !MODULES.includes(name))).toEqual([]);
     expect(MODULES.filter((name) => !directories.includes(name))).toEqual([]);

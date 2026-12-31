@@ -12,7 +12,7 @@
   "src/dashboard/build.ts": "Dashboard build script",
   "src/dashboard/src/client/plugin-page-ui.tsx": "Simulated browser in src/dashboard/src/client/live-plugin-page-ui.test.tsx",
   "src/dashboard/src/client/react-roots.ts": "React test cleanup",
-  "src/dashboard/src/client/settle-react.ts": "PAS-2826",
+  "src/dashboard/src/client/settle-react.ts": "Waits for React updates in dashboard client tests",
   "src/dashboard/test/fixtures.ts": "Dashboard fixtures and UI verification",
   "src/dashboard/test/issue-records.ts": "Dashboard fixtures and UI verification"
 }
