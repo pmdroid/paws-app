@@ -21,6 +21,7 @@ import {
   lastFindingGroupRun,
   listFindingGroups,
   markReviewFindingFiledSteps,
+  oldFindingsClosedSteps,
   releaseFindingGroupAction,
   releaseFindingGroupActionSteps,
   reviewFindingItemsSteps,
@@ -228,6 +229,7 @@ export async function handleFindingGroupsRequest(
   let identifier: string | null = null;
   try {
     await store.transaction(function* (q) {
+      if (yield* oldFindingsClosedSteps(q)) throw conflict();
       const live = yield* workspaceMemberSteps(q, principal.workspaceId, principal.userId);
       if (!workspaceMemberUsable(live) || live.role !== "admin") throw conflict();
       let sessions = options.sessionIds;

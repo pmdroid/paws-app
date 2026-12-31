@@ -42,7 +42,7 @@ const scenarios = ["clean", "P2", "missing security", "rules change", "off", "un
 async function fixture(
   scenario: (typeof scenarios)[number] = "clean",
   publicUrl: string | null = "https://paws.example",
-  more: Record<string, string[]> = {},
+  more: Record<string, ("P0" | "P1" | "P2" | "P3")[]> = {},
 ) {
   const { db, close: closeDb } = await tempStore();
   const now = 1_700_000_000_000;
@@ -112,7 +112,8 @@ async function fixture(
         logPath: null,
         evidencePath: `${id}.json`,
         findings: null,
-        findingSeverities: scenario === "P2" && id === "security-review" ? ["P2"] : (more[id] ?? []),
+        findingSeverities:
+          scenario === "P2" && id === "security-review" ? ["P2"] : (more[id] ?? []),
         ordinal: 0,
       },
       now,

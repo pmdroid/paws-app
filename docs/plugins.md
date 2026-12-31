@@ -616,7 +616,7 @@ await paws.data.remove(findings, row.key, row.revision);
 - `key` is your own name for the row, with up to 200 characters.
 - `itemId` links the row to a piece of work in the same workspace and repository. The link decides who sees the row on [your page](#show-a-page).
 - `list` compares for equality and gives at most 100 rows. Pass `next` as `after` to read on.
-- A row can hold 64 KiB, and a plugin 10,000 rows in each workspace.
+- A row can hold 64 KiB, and a plugin can add 10,000 rows in each workspace.
 - `keepDays` deletes a row that many days after its last change. Without it, rows stay.
 
 A write answers with one of these kinds:
@@ -627,7 +627,7 @@ A write answers with one of these kinds:
 | `exists`               | You added the same content under this key before. Nothing changed, except that a missing link was added.              |
 | `changed`              | Somebody else saved the row first. `row` is the newer one, and nothing was written.                                   |
 | `conflict`             | The key already has other content.                                                                                    |
-| `full`                 | The plugin has 10,000 rows in this workspace. Remove some first.                                                      |
+| `full`                 | The plugin added 10,000 rows in this workspace. Remove some first.                                                    |
 | `too_large`, `invalid` | The value is over 64 KiB or doesn't fit the collection. `invalid` also means that the work to link is somewhere else. |
 | `missing`              | The row to change is gone.                                                                                            |
 
@@ -864,6 +864,8 @@ Name `findings` in `plugins` in `.agents/paws.yaml`, or turn on **Use by default
 - **File again** shows up when the tracker's answer got lost and Paws can't find the issue. Look in the tracker first.
 
 You see the findings of all work that you may see. If a review sees a finding again, its row changes and also links to that work. Paws deletes a finding when it didn't change for 180 days.
+
+When the plugin starts for the first time, the findings that Paws kept so far move to its page, with their work, what people decided and the issues they filed. This files no issue. The old Findings page goes then. A finding that a later review didn't see any more says **No longer found**, and opens again when a review finds it. Findings that moved don't go after 180 days. If one can't move, none does. The old page stays, and the plugin's page lists the reason.
 
 Under **File issues automatically**, an admin can choose severities for which Paws files an issue without asking. If an admin also turns on [Allow changes](#allow-a-plugin-to-change-things), the coding agent can file what it notices outside its task.
 

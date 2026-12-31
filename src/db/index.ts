@@ -37,6 +37,7 @@ export * from "./repository-catalog";
 export * from "./pull-request-drafts";
 export * from "./candidate-risk";
 export * from "./review-findings";
+export * from "./findings-import";
 export * from "./risk-fix";
 export * from "./push-outage";
 export * from "./checkpoint-ref-cleanup";

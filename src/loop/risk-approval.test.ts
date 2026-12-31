@@ -795,6 +795,8 @@ test("a command check carried from an earlier commit asks for approval", async (
 
 for (const policyPath of [
   ".paws/high-risk-paths",
+  ".paws/other.yaml",
+  ".rulecheck/rules/money.ts",
   ".agents/closeout.yaml",
   ".agents/skills/review/SKILL.md",
   "AGENTS.md",

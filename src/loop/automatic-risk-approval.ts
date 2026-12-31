@@ -1,5 +1,5 @@
 import { CARRIED_PREFIX } from "../closeout-spec";
-import { HIGH_RISK_PATHS_FILE, VERIFY_STAGE_PREFIX } from "../core";
+import { BUILT_IN_HIGH_RISK_GLOBS, classifyRisk, VERIFY_STAGE_PREFIX } from "../core";
 import {
   getCloseoutProgressSteps,
   getCandidatePathsSteps,
@@ -58,16 +58,15 @@ export function* automaticRiskApprovalSteps(
   const paths = yield* getCandidatePathsSteps(q, risk.itemId, risk.head);
   if (
     paths === null ||
+    classifyRisk(paths, BUILT_IN_HIGH_RISK_GLOBS).tier === "high" ||
     paths.some(
       (path) =>
-        path === HIGH_RISK_PATHS_FILE ||
         policyPaths.includes(path) ||
         path
           .toLowerCase()
           .split("/")
           .some((part) =>
             [
-              ".agents",
               ".claude",
               ".codex",
               ".cursor",

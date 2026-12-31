@@ -16,7 +16,7 @@ import { sameToken } from "../settings";
 import { readBody, send } from "../http-contract";
 import { collectContract } from "../probe-collector";
 import { statusContracts as contracts } from "../server-status";
-import { approvePreview, workspacePluginSwitchesSteps } from "../db";
+import { approvePreview, findingsMovedSteps, workspacePluginSwitchesSteps } from "../db";
 import { ISSUE_VM_DEBUG_PATH, type IssueVmDebug } from "./issue-vm-debug";
 import { routeApp } from "./connected-app";
 import {
@@ -1187,6 +1187,9 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       sessionIds,
     });
   }
+  const oldFindings = path === FINDING_GROUPS_API_PATH || path === FINDINGS_API_PATH;
+  if (oldFindings && (await secrets.store?.run(findingsMovedSteps)))
+    return Response.json({ error: "Not found." }, { status: 404 });
   if (path === FINDING_GROUPS_API_PATH) {
     if (!secrets.store) return Response.json({ error: "Not found." }, { status: 404 });
     return (await handleFindingGroupsRequest(request, {

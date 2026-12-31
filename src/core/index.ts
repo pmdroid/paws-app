@@ -238,6 +238,8 @@ export {
 export { errorSummary, isTransientDatabaseError, withPostgresReason } from "./error-summary";
 export { startPhaseClock } from "./start-phases";
 export {
+  BUILT_IN_HIGH_RISK_GLOBS,
+  classifyRisk,
   HIGH_RISK_GLOBS_MAX,
   HIGH_RISK_PATHS_FILE,
   HIGH_RISK_PATHS_FILE_MAX_BYTES,
