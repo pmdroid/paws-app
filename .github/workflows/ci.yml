@@ -407,6 +407,17 @@ jobs:
           sudo install -m 0755 "$(command -v bun)" /opt/paws-page-check/bun
           sudo chown -R root:root /opt/paws-page-check
           sudo chmod -R go-w /opt/paws-page-check
+      - name: Show the kernel's sandbox rules
+        run: |
+          cat /etc/os-release | head -3; uname -r; bwrap --version
+          sysctl kernel.apparmor_restrict_unprivileged_userns kernel.apparmor_restrict_unprivileged_unconfined user.max_user_namespaces || true
+          ls /etc/apparmor.d | grep -i -E 'bwrap|unpriv' || true
+          dpkg -S /etc/apparmor.d/bwrap-userns-restrict || true
+          sudo aa-status | grep -i -E 'bwrap|unpriv' || true
+          cat /etc/apparmor.d/bwrap-userns-restrict || true
+          bwrap --unshare-user --unshare-pid --ro-bind / / --proc /proc --dev /dev cat /proc/self/attr/current || true
+          bwrap --unshare-user --unshare-pid --ro-bind / / --proc /proc --dev /dev bwrap --unshare-user --unshare-pid --ro-bind / / --proc /proc --dev /dev id || true
+          sudo dmesg | grep -i apparmor | tail -20 || true
       - name: Check a page in the machine's own Chrome
         working-directory: /opt/paws-page-check
         env: &page-check-sandbox
