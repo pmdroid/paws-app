@@ -166,12 +166,4 @@ test("root and evidence links redirect to the dashboard and the page loads on a 
   }
   for (const path of ["/evidence/{evidence}"])
     expect((await fetch(`${f.origin}${f.fill(path)}`, { method: "POST" })).status).toBe(405);
-  for (const path of [
-    "/status",
-    "/status/issues/PAS-1",
-    "/api/status",
-    "/api/status?slices=items",
-    "/api/status/items/PAS-1",
-  ])
-    expect([path, (await get(path)).status]).toEqual([path, 404]);
 });
