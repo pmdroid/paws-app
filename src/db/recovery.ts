@@ -110,7 +110,7 @@ export function* recoverOnStartupSteps(
 }
 
 /* Invariant: While another control plane works, only work that no job has. The job of one that died comes back through
- * its own lease.
+ * its own lease. Asked again for each item, because another one can start meanwhile and claim jobs.
  */
 export async function recoverOnStartup(
   store: Db,
@@ -123,9 +123,12 @@ export async function recoverOnStartup(
     shiftRunnerLeasesForDowntimeSteps(q, now, options.offlineBudgetMs),
   );
   const { instanceId } = options;
-  const others =
-    instanceId !== undefined && (await store.run((q) => otherPlaneWorksSteps(q, instanceId, now)));
-  const candidates = await store.transaction((q) => recoveryCandidatesSteps(q, others));
+  const othersSteps = function* (q: Q) {
+    return instanceId !== undefined && (yield* otherPlaneWorksSteps(q, instanceId, now));
+  };
+  const candidates = await store.transaction(function* (q) {
+    return yield* recoveryCandidatesSteps(q, yield* othersSteps(q));
+  });
   await options.beforeClaim?.();
   const pass = recoveryPass(now);
   const decisions: StartupDecision[] = [];
@@ -135,7 +138,7 @@ export async function recoverOnStartup(
       const recovered = await store.transaction(function* (q) {
         const item = yield* getWorkItemSteps(q, candidate.id, true);
         if (item?.version !== candidate.version) return null;
-        if (others && (yield* jobDrivesSteps(q, item))) return null;
+        if ((yield* othersSteps(q)) && (yield* jobDrivesSteps(q, item))) return null;
         return { decision: yield* decideRecoverySteps(q, item, pass, wake) };
       });
       if (recovered === null) continue;

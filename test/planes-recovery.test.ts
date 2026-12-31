@@ -3,8 +3,12 @@ import { eq } from "drizzle-orm";
 import { JOB_KIND } from "../src/core";
 import {
   applyWorkItemEventSteps,
+  claimNextJob,
   getJob,
+  heartbeatInstance,
+  INSTANCE_DEAD_MS,
   listJobs,
+  recoverOnStartup,
   saveCheckpointSteps,
   sessionActivitySteps,
 } from "../src/db";
@@ -47,6 +51,35 @@ test(
     expect(closeouts[0]!.runAt).toBeLessThanOrEqual(Date.now());
     const notes = await f.db.run((q) => sessionActivitySteps(q, { itemId: id, sessionIds: [] }));
     expect(notes.map(({ body }) => body).join("\n")).not.toContain("without a result");
+  },
+  TIMEOUT,
+);
+
+test(
+  "a control plane that starts leaves the job alone that another one claimed meanwhile",
+  async () => {
+    const { f, job } = await started();
+    await heartbeatInstance(f.db, f.first.instanceId, Date.now() - 2 * INSTANCE_DEAD_MS);
+    const second = await f.plane();
+    await seed(f.db, (q) => q.orm.update(q.t.job).set({ runAt: 0 }).where(eq(q.t.job.id, job.id)));
+    const { id } = await f.item();
+    await recoverOnStartup(f.db, Date.now(), {
+      instanceId: second.instanceId,
+      beforeClaim: async () => {
+        await f.plane();
+        const claim = { workerId: "third", queues: [JOB_KIND.start], now: Date.now() };
+        expect((await claimNextJob(f.db, claim))?.id).toBe(job.id);
+      },
+    });
+    expect(await getJob(f.db, job.id)).toMatchObject({
+      status: "running",
+      lockedBy: expect.stringContaining("third:"),
+    });
+    const open = (await listJobs(f.db)).filter(
+      ({ status, payload }) =>
+        ["pending", "running"].includes(status) && (payload as { itemId?: string }).itemId === id,
+    );
+    expect(open.map((row) => row.id)).toEqual([job.id]);
   },
   TIMEOUT,
 );
