@@ -368,7 +368,6 @@ export function createAgentPlaces(options: {
   };
 }
 
-
 function noRunnerError(agent: string, details: readonly string[]): UserFacingError {
   const named = details.length ? `: ${details.join("; ")}.` : ".";
   const message = `No runner can run ${agent} for this issue right now${named} Check runner availability and usage limits, then retry.`;

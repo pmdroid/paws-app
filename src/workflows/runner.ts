@@ -7,9 +7,7 @@ import {
   isOpenExecution,
   lockNewestWorkflowRunSteps,
   lockWorkflowRunSteps,
-  retryExecutionSteps,
   saveWorkflowRunSteps,
-  startExecutionSteps,
   workflowTeamMachinesSteps,
   type Execution,
   type Q,
@@ -19,6 +17,7 @@ import {
 } from "../db";
 import { errorSummary, storable, storableJson } from "../core";
 import { Thing, type Event, type Step } from "../plugins";
+import { askStepSteps } from "./ask";
 import {
   askMergedSteps,
   dropWorkSteps,
@@ -167,22 +166,9 @@ function* startStep(q: Q, { kit, now }: With, run: Run, id: string): Steps<Run> 
     by ??= machinesBy;
   }
   const input: StepInput = { run: run.id, step: id, ...(row.hint ? { hint: row.hint } : {}) };
-  const execution = row.execution
-    ? yield* retryExecutionSteps(q, row.execution, by, now, input)
-    : yield* startExecutionSteps(
-        q,
-        {
-          workspaceId: run.workspaceId,
-          team: run.team,
-          kind: step.agent ? LOOK : step.ask ? ASK : STEP,
-          key: `workflow:${run.id}:${id}`,
-          input,
-          changes: !!step.outside,
-          allowedBy: by,
-          limitMs: LIMIT_MS,
-        },
-        now,
-      );
+  const kind = step.agent ? LOOK : step.ask ? ASK : STEP;
+  const ask = { kind, input, changes: !!step.outside, allowedBy: by, limitMs: LIMIT_MS };
+  const execution = yield* askStepSteps(q, run, id, ask, now);
   return put(run, id, { ...row, state: "running", execution });
 }
 
