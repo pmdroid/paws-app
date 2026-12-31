@@ -19,8 +19,6 @@ export default defineRule({
       paths: [
         "src/**/http-contracts.ts",
         "src/dashboard/src/contract.ts",
-        "src/dashboard/src/findings.ts",
-        "src/dashboard/src/finding-groups.ts",
         "src/dashboard/src/issue-starts.ts",
         "src/work-files/publisher.ts",
         "test/http-contract-exceptions.ts",
