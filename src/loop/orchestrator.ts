@@ -4948,7 +4948,7 @@ export class Orchestrator {
         yield* releaseRunCapacitySteps(q, runId, now);
       }
       if (current.state === "merge_queue")
-        yield* applyWorkItemEventSteps(q, id, "reverify_requested");
+        yield* applyWorkItemEventSteps(q, id, "reverify_requested", { now });
       return (yield* getWorkItemSteps(q, id))!;
     });
     const assertOwned = async () => {

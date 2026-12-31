@@ -91,6 +91,7 @@ export async function probeExecutionChanges(
     const resumed = await orchestrator.resumeItem(id);
     const pendingJobs = (await listJobs(db))
       .filter((job) => job.status === "pending")
+      .filter((job) => (job.payload as { itemId?: string }).itemId === id)
       .map(({ queue, payload }) => ({ queue, payload }));
     observe(
       "resume preserves branch checkpoint and supplies its context to fresh dispatch",
