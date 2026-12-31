@@ -100,8 +100,8 @@ export type StartWorkResult =
   | ({ ok: true; started: boolean } & SavedWork)
   | { ok: false; refusal: StartRefusal };
 
-/* Security: The kinds of saved work that a member's Start in the dashboard approves: a person's proposal, a scheduled run and an event source's report. Any other kind, such as work added through MCP, needs its own approval first. */
-const START_APPROVES = ["proposal:", "schedule:", "event-source:"];
+/* Security: The kinds of saved work that a member's Start in the dashboard approves: a person's proposal, a scheduled run and a plugin's report of a failure. Any other kind, such as work added through MCP, needs its own approval first. */
+const START_APPROVES = ["proposal:", "schedule:", "signal:"];
 
 const MAX_TITLE = 200;
 const MAX_KEY = 200;

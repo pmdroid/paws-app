@@ -1,4 +1,3 @@
-import { rulecheckRunner } from "../plugins";
 import { incrementCounter } from "../metrics";
 import { journalCaught } from "../journal";
 import { readFile } from "node:fs/promises";
@@ -59,6 +58,7 @@ import {
   type PublishedEvidence,
   DraftCiTimeout,
   DraftConflict,
+  rulecheckRunner,
   type CiSource,
   type CiProvenance,
   type EvidenceRecord,

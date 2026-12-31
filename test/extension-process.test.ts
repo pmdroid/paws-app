@@ -76,6 +76,18 @@ describe("a plugin's own process", () => {
     });
   });
 
+  test("an error of Paws comes back as the same one, and the plugin's own as a copy", async () => {
+    const { plugin } = await start(
+      `check: { async run(paws, own) { if (own) throw new TypeError("Mine."); await paws.programs.run(); } }`,
+    );
+    const blocked = new (class Blocked extends Error {})("The program timed out.");
+    const programs = { run: () => Promise.reject(blocked) };
+    expect(await failure(plugin.check.run({ programs }, false))).toBe(blocked);
+    expect(await failure(plugin.check.run({ programs }, true))).toMatchObject({
+      ...{ name: "TypeError", message: "Mine." },
+    });
+  });
+
   test("a collection goes by its name, and a function can't be sent", async () => {
     const { plugin } = await start(
       `...(() => { const notes = { name: "notes", version: 2, schema: {}, convert: (value, from) => ({ ...value, from }) };

@@ -338,12 +338,11 @@ describe("plugin import boundary", () => {
   test("Paws ships none of its plugins", () => {
     const file = join(SRC, "plugins/index.ts");
     let source = readFileSync(file, "utf8");
-    // Why: Runners need their own agent launchers and the pinned Rulecheck CLI protocol.
+    // Why: Runners need their own agent launchers and languages.
     for (const part of [
       "claude/src/runner",
       "codex/src/runner",
       "opencode/src/runner",
-      "rulecheck/src/runner",
       "language-javascript/src/runner",
       "language-python/src/runner",
       "language-go/src/runner",

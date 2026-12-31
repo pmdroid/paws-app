@@ -2,6 +2,7 @@ import { expect } from "bun:test";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import type { PluginSettingsDeclaration } from "../src/plugins";
 import { tempHome } from "./helpers";
 import { localEnv, openLocalPaws } from "./local-paws";
 import { storePlugin } from "./packaged-plugin";
@@ -22,7 +23,7 @@ async function freePort(): Promise<number> {
 export async function pluginProgram(
   cleanups: Cleanups,
   code: (folder: string) => string,
-  about: { kind: string; events?: readonly string[] },
+  about: { kind: string; events?: readonly string[]; settings?: PluginSettingsDeclaration },
 ) {
   const database = await pgliteServer();
   cleanups.push(() => database.close());

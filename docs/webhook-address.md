@@ -32,7 +32,7 @@ Every delivery is a signed `POST`, and Paws refuses one without a valid signatur
 | `/webhooks/github`                       | The GitHub App                                                                                                                                                                  |
 | `/webhooks/issues/<instance>`            | Linear, Jira and GitHub Issues. The plugin's page shows the whole address.                                                                                                      |
 | `/webhooks/linear`                       | The shared Linear app of a Paws with sign-in ([agent sessions](linear-agent-sessions.md)), on the dashboard's port only. On `PAWS_WEBHOOK_PORT`, use `/webhooks/issues/linear`. |
-| `/webhooks/events/<workspace-id>/<name>` | Event sources, such as Sentry                                                                                                                                                   |
+| `/webhooks/events/<workspace-id>/<name>` | Plugins that take signed messages, such as Sentry                                                                                                                               |
 
 ## Let only the webhooks in
 

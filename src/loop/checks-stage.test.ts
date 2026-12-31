@@ -1,5 +1,11 @@
 import { expect, test } from "bun:test";
-import { createFakeCloseoutGate, type CloseoutRunInput, type CloseoutVerdict } from "../closeout";
+import {
+  createFakeCloseoutGate,
+  type CloseoutRunInput,
+  type CloseoutVerdict,
+  type RulecheckEvaluation,
+} from "../closeout";
+import { rulecheckPasses, type RulecheckResult } from "../closeout-spec";
 import { checksStage, type CheckResults } from "../plugins";
 import { runChecksStage } from "./checks-stage";
 
@@ -73,6 +79,7 @@ function fixture() {
       decide: true,
       reportDir: "unused",
       rulecheckMode: "enforce" as const,
+      ownReport: () => true,
       async savedReport(commit: string) {
         expect(commit).toBe(head);
         return report;
@@ -164,4 +171,76 @@ test("the stage preserves the Closeout handoff and the original host error", asy
     }),
   ).rejects.toBe(error);
   expect(commands).toEqual(["checks"]);
+});
+
+test("one scan decides again after a restart, and only a report of this work counts", async () => {
+  const clean: RulecheckResult = {
+    ...{ outcome: "clean", findings: [], version: "0.4.0", stderrTail: "" },
+  };
+  const finding = {
+    path: "src/a.ts",
+    ruleId: "R",
+    line: 3,
+    column: 1,
+    remediation: "Use waitFor.",
+  };
+  const failed: RulecheckResult = {
+    ...{ ...clean, outcome: "findings", findingsOmitted: 2 },
+    findings: [{ ...finding, severity: "P2" }],
+  };
+  let commands = 0;
+  let saved: string | undefined;
+  let own = true;
+  let result = clean;
+  let observed: RulecheckEvaluation | undefined;
+  const check = async (rulecheckMode: RulecheckEvaluation["mode"] = "enforce") =>
+    (
+      await runChecksStage(request, {
+        ...{ remote: true, decide: true, reportDir: "unused", rulecheckMode },
+        ownReport: () => own,
+        async savedReport() {
+          return saved;
+        },
+        async runRulecheck() {
+          commands++;
+          saved = JSON.stringify({ rulecheck: result });
+          return undefined;
+        },
+        async evaluate(input: CloseoutRunInput): Promise<CloseoutVerdict> {
+          observed = input.rulecheck;
+          const passes = observed && rulecheckPasses(observed, observed.mode);
+          return {
+            decision: passes ? "accepted" : "blocked",
+            exhausted: false,
+            summary: observed?.outcome ?? "missing",
+          };
+        },
+      })
+    ).decision;
+  expect(await check()).toBe("accepted");
+  expect(await check()).toBe("accepted");
+  expect(commands).toBe(1);
+
+  // Security: A clean report of other work is not read. The new run's own report decides, or nothing does.
+  own = false;
+  expect(await check()).toBe("blocked");
+  expect(commands).toBe(2);
+  expect(observed).toMatchObject({
+    outcome: "unjudged",
+    reason: expect.stringContaining("Update the runner"),
+  });
+  expect(await check("shadow")).toBe("accepted");
+
+  own = true;
+  saved = undefined;
+  result = failed;
+  expect(await check()).toBe("blocked");
+  expect(observed).toMatchObject(failed);
+  expect(await check("shadow")).toBe("accepted");
+  expect(observed).toMatchObject(failed);
+
+  saved = undefined;
+  result = { ...failed, baselineAllowed: true };
+  expect(await check()).toBe("accepted");
+  expect(observed).toMatchObject(result);
 });

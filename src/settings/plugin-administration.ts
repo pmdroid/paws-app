@@ -92,6 +92,8 @@ export type PluginCheckRun = (
 type Values = Record<string, unknown>;
 export type PluginAdministration = PluginButtons & {
   probeProvider?: string;
+  /* Why: The plugins whose tools come from the MCP servers in their own settings. */
+  servers?: ReadonlySet<string>;
   inspectRepository?: (workspaceId: string, repository: string) => Promise<unknown>;
   availableSources?: () => readonly { id: string; label: string }[];
   installations: readonly PluginInstallation[];
@@ -308,9 +310,7 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
       const state = yield* workspacePluginSwitchesSteps(q, workspaceId);
       const choices = [
         ...plugins.installations.flatMap(({ definition: d }) =>
-          ["language", "model-catalog", "agent-tool", "event-source", "secrets-provider"].includes(
-            d.kind,
-          )
+          ["language", "model-catalog", "agent-tool", "secrets-provider"].includes(d.kind)
             ? [{ id: pluginIdOf(d), label: d.name }]
             : [],
         ),
@@ -510,6 +510,8 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
               defaults: spec?.defaults ?? {},
               bindings,
               canCheck: plugins.checks?.has(id) === true && id !== plugins.probeProvider,
+              ...(d.kind === "extension" && d.configSchema !== undefined ? { check: true } : {}),
+              ...(plugins.servers?.has(id) ? { servers: true } : {}),
               ...(id === plugins.probeProvider && values.enabled === true && !problems.has(id)
                 ? {
                     probeFolders: (

@@ -288,6 +288,8 @@ const entry = identity.extend({
   defaults: values,
   bindings: binding.array(),
   canCheck: flag,
+  check: flag.optional(),
+  servers: flag.optional(),
   probeFolders: identity.array().optional(),
   defaultProvider: z.object({ current: text.nullable(), choices: identity.array() }).optional(),
   status,

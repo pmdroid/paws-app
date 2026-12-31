@@ -66,8 +66,9 @@ export async function installPackage(home: string, name: string) {
   const said: string[] = [];
   const say = (text: string) => void said.push(text);
   const source = join(import.meta.dir, `../packages/plugin-${name}`);
-  const code = await runPluginCli(["install", source], say, say, () =>
-    openPawsStore({ url: null, pgliteDir: join(home, "pglite") }),
-  );
+  const code = await runPluginCli(["install", source], say, say, async () => ({
+    ...(await openPawsStore({ url: null, pgliteDir: join(home, "pglite") })),
+    secretsDir: join(home, "secrets"),
+  }));
   expect({ code, said: said.join("\n") }).toMatchObject({ code: 0 });
 }

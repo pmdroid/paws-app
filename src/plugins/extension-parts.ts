@@ -27,11 +27,29 @@ export interface IssuesPart {
   create(issue: NewIssue): Promise<IssueAnswer>;
 }
 
+export type Signal = Readonly<{
+  repository: string;
+  /* Invariant: Names the failure, so the same one never opens a second item while the first is open. */
+  key: string;
+  title: string;
+  /* Security: Text from outside. The agent gets it as quoted data. */
+  text: string;
+  /* Security: Only https addresses reach the work item. */
+  links?: readonly Readonly<{ label: string; url: string }>[];
+}>;
+/* Why: `repeat` has an open item or came within the hour, `cooldown` had one that closed within a day, and `cap` is the daily limit. */
+export type SignalAnswer = "started" | "proposed" | "repeat" | "cooldown" | "cap" | "refused";
+export interface SignalsPart {
+  /* Security: Paws alone decides what becomes of a report, with the settings `start`, `start_as` and `max_per_day` that an admin saved. */
+  report(signal: Signal): Promise<SignalAnswer>;
+}
+
 export interface WorkParts {
   data: DataPart;
   issues: IssuesPart;
   helper: HelperPart;
   start: StartPart;
+  signals: SignalsPart;
 }
 
 export type EventMeta = Readonly<{ id: string; at: number; attempt: number }>;

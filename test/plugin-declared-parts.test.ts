@@ -2,25 +2,17 @@ import { afterEach, expect, test } from "bun:test";
 import { readdirSync, readFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { createProvider } from "../packages/plugin-1password/src/plugin";
-import ci from "../packages/plugin-ci-main/src/plugin";
 import { parquetExporter } from "../packages/plugin-cost-export/src/plugin";
 import mcp from "../packages/plugin-mcp/src/plugin";
-import { createFakeGitReader } from "../src/closeout-spec";
 import { pawsPaths } from "../src/config";
 import { costExportEnabled } from "../src/cost-export";
 import { sealSecret } from "../src/credentials";
 import { replaceSecretSteps, type Db } from "../src/db";
 import { createExtensions } from "../src/extensions";
 import { startPaws } from "../src/index";
-import {
-  definePlugin,
-  PLUGIN_API_VERSION,
-  type CodeHost,
-  type EventSource,
-  type SecretsProvider,
-} from "../src/plugins";
-import { readMirrorRepositoryConfig } from "../src/repository-config";
+import { definePlugin, PLUGIN_API_VERSION, type SecretsProvider } from "../src/plugins";
 import { bindingName } from "../src/settings";
+import { asInstalled } from "./extension-site";
 import { migratedHome, withHomeStore } from "./helpers";
 import { localEnv, openLocalPaws } from "./local-paws";
 import { scratchDirectory } from "./local/scratch";
@@ -35,7 +27,7 @@ afterEach(async () => {
 });
 
 const PLUGINS = "/api/settings/plugins";
-const MCP = "agent-tool:mcp";
+const MCP = "extension:mcp";
 const server = {
   id: "docs",
   url: "https://docs.acme.example/mcp",
@@ -43,7 +35,7 @@ const server = {
   roles: ["implementer"],
 };
 
-/* Why: Answers as an MCP server at every address but this machine's, and keeps the key that each request had. */
+/* Why: Answers as an MCP server at every address of acme.example, and keeps the key that each request had. An installed plugin runs in its own process, so `first` sends its requests here. */
 function fakeMcpServers() {
   const keys: { host: string; key: string | null }[] = [];
   const real = globalThis.fetch;
@@ -64,17 +56,35 @@ function fakeMcpServers() {
       ],
     },
   };
+  const answer = async (host: string, request: Request) => {
+    if (!host.endsWith(".acme.example")) return new Response(null, { status: 503 });
+    keys.push({ host, key: request.headers.get("authorization") });
+    if (request.method !== "POST") return new Response(null, { status: 405 });
+    const { method, id } = (await request.json()) as { method: string; id: number };
+    if (!answers[method]) return new Response(null, { status: 202 });
+    return Response.json({ jsonrpc: "2.0", id, result: answers[method] });
+  };
   globalThis.fetch = (async (input, init) => {
     const { hostname } = new URL(input instanceof Request ? input.url : input);
     if (hostname === "127.0.0.1") return real(input, init);
-    if (!hostname.endsWith(".acme.example")) return new Response(null, { status: 503 });
-    keys.push({ host: hostname, key: new Headers(init?.headers).get("authorization") });
-    if (init?.method !== "POST") return new Response(null, { status: 405 });
-    const { method, id } = JSON.parse(String(init.body));
-    if (!answers[method]) return new Response(null, { status: 202 });
-    return Response.json({ jsonrpc: "2.0", id, result: answers[method] });
+    return answer(hostname, new Request(input as Request, init));
   }) as typeof fetch;
-  return keys;
+  const listener = Bun.serve({
+    ...{ hostname: "127.0.0.1", port: 0 },
+    fetch: (request) => answer(request.headers.get("x-asked-host") ?? "", request),
+  });
+  cleanups.push(() => listener.stop(true));
+  const first = `{
+    const send = globalThis.fetch;
+    globalThis.fetch = async (input, init) => {
+      const { url, method, headers, body, signal } = new Request(input, init);
+      headers.set("x-asked-host", new URL(url).hostname);
+      const text = body ? await new Response(body).text() : undefined;
+      return send("${listener.url.href}", { method, headers, body: text, signal });
+    };
+  }
+`;
+  return { keys, first };
 }
 
 type Listed = {
@@ -87,11 +97,12 @@ type Listed = {
 };
 
 /* Why: A home with these packages. Each `visit` starts Paws, as after a restart. */
-async function installed(...packages: string[]) {
+async function installed(first: string, ...packages: string[]) {
   const home = await migratedHome();
   cleanups.push(() => rmSync(home, { recursive: true, force: true }));
   await withHomeStore(home, async (db) => {
-    for (const name of packages) await installPackagedPlugin(db, name);
+    for (const name of packages)
+      await installPackagedPlugin(db, name, 0, name === "mcp" ? first : "");
   });
   async function visit<T>(work: (page: Awaited<ReturnType<typeof pageOf>>) => Promise<T>) {
     const paws = await startPaws(localEnv(home));
@@ -137,8 +148,8 @@ async function pageOf(paws: { port?: number }) {
 }
 
 test("an MCP key, the 1Password token and the export setting work after a restart", async () => {
-  const keys = fakeMcpServers();
-  const { home, visit } = await installed("mcp", "1password", "cost-export");
+  const { keys, first } = fakeMcpServers();
+  const { home, visit } = await installed(first, "mcp", "1password", "cost-export");
   const vaults = [{ name: "team", repositories: ["acme/web"] }];
   const saved = await visit(async ({ workspaceId, save, bind }) => {
     const wiki = { ...server, id: "wiki", url: "https://wiki.acme.example/mcp" };
@@ -201,20 +212,22 @@ test("an MCP key, the 1Password token and the export setting work after a restar
     },
   };
   await withHomeStore(home, async (db) => {
-    const host = createExtensions(db, pawsPaths(home).secretsDir, [mcp(), onePassword]);
+    const host = createExtensions(db, pawsPaths(home).secretsDir, [onePassword], () => [
+      asInstalled(mcp()),
+    ]);
     const check = await host.checks.get(MCP)!(saved, new AbortController().signal, new Map());
     expect(check.state).toBe("working");
     expect(await costExportEnabled(db, parquetExporter)).toBe(true);
   });
-  expect(keys.at(-1)).toEqual({
-    host: "wiki.acme.example",
-    key: "Bearer team-token, op://team/wiki/key",
-  });
+  const wiki = "Bearer team-token, op://team/wiki/key";
+  expect(new Set(keys.map(({ host, key }) => `${host} ${key}`))).toEqual(
+    new Set(["docs.acme.example Bearer docs-key", `wiki.acme.example ${wiki}`]),
+  );
 }, 60_000);
 
 test("a server with a saved key keeps its address and its place, and a new ID needs its own key", async () => {
-  const keys = fakeMcpServers();
-  const { visit } = await installed("mcp");
+  const { keys, first } = fakeMcpServers();
+  const { visit } = await installed(first, "mcp");
   await visit(async ({ read, save, bind }) => {
     const notes = { ...server, id: "notes", url: "https://notes.acme.example/mcp" };
     expect((await save(MCP, { servers: [server, notes] })).status).toBe(200);
@@ -278,93 +291,34 @@ async function workspace() {
 }
 
 async function saveKey(db: Db, dir: string, key: string) {
-  const plugin = mcp();
-  await savePluginValues(db, plugin.definition, "workspace", { servers: [server] });
+  const plugin = asInstalled(mcp());
+  await savePluginValues(db, plugin.extension.definition, "workspace", { servers: [server] });
   const name = bindingName("workspace", MCP, "server-docs", "mcp-api-key");
   await db.run((q) => replaceSecretSteps(q, name, sealSecret(dir, name, key), 0));
   return plugin;
 }
 
 test("any secrets plugin reads the addresses it declares, and an unread address never leaves Paws", async () => {
-  const keys = fakeMcpServers();
+  const { keys } = fakeMcpServers();
   const { db, dir } = await workspace();
   const plugin = await saveKey(db, dir, "vault://team/docs");
   const reader = vault({ "vault://team/docs": "docs-key" });
-  const check = async (plugins: Parameters<typeof createExtensions>[2]) =>
+  const check = async (...readers: SecretsProvider[]) =>
     (
-      await createExtensions(db, dir, plugins).checks.get(MCP)!(
+      await createExtensions(db, dir, readers, () => [plugin]).checks.get(MCP)!(
         "workspace",
         new AbortController().signal,
         new Map(),
       )
     ).state;
-  expect(await check([plugin])).toBe("limited");
+  expect(await check()).toBe("limited");
   // Why: Its settings were never saved, so the workspace doesn't use this plugin yet.
-  expect(await check([plugin, reader])).toBe("limited");
+  expect(await check(reader)).toBe("limited");
   await savePluginValues(db, reader.definition, "workspace", { on: true });
-  expect(await check([plugin, vault({})])).toBe("limited");
+  expect(await check(vault({}))).toBe("limited");
   expect(keys).toEqual([]);
-  expect(await check([plugin, reader])).toBe("working");
+  expect(await check(reader)).toBe("working");
   expect(new Set(keys.map(({ key }) => key))).toEqual(new Set(["Bearer docs-key"]));
-});
-
-test("a repository narrows the workspace's start and checks and never widens them", async () => {
-  const { db, dir } = await workspace();
-  const event = {
-    kind: "checks" as const,
-    repository: "acme/widgets",
-    commit: createFakeGitReader({}).commit,
-  };
-  const ready = <T>(value: T) => ({ state: "ready" as const, value });
-  const host = {
-    files: { resolve: async () => ready({ commit: event.commit }) },
-    checks: async () => ({ known: true, value: [] }),
-    repositories: async () => ready([{ id: event.repository, defaultBranch: "main" }]),
-  } as unknown as CodeHost;
-  const outcome = async (
-    values: { start: string; checks: string[] },
-    events: string,
-    change: Partial<EventSource> = {},
-    commit = event.commit,
-  ) => {
-    const seen: unknown[] = [];
-    const plugin: EventSource = {
-      ...ci(),
-      async codeHostEvent(context) {
-        const { start, checks } = (await context.settings()) as typeof values;
-        seen.push({ start, checks });
-        return [];
-      },
-      ...change,
-    };
-    await savePluginValues(db, plugin.definition, "workspace", { start_as: "admin", ...values });
-    const reader = createFakeGitReader({ ".agents/paws.yaml": `version: 1\nevents: ${events}` });
-    const file = await readMirrorRepositoryConfig("mirror", reader);
-    expect(file.error).toBeUndefined();
-    await createExtensions(db, dir, [plugin]).codeHostEvent(
-      "workspace",
-      event as never,
-      host,
-      async () => ({ ...file, mainCommit: commit }),
-    );
-    return seen;
-  };
-  const propose = { start: "propose", checks: ["build", "test"] };
-  expect(await outcome(propose, "{ ci_main_failed: { start: start } }")).toEqual([propose]);
-  expect(
-    await outcome(propose, "{ ci_main_failed: { start: start, checks: [test, deploy] } }"),
-  ).toEqual([{ start: "propose", checks: ["test"] }]);
-  expect(await outcome(propose, "{ ci_main_failed: { checks: [deploy] } }")).toEqual([]);
-
-  const start = { ...propose, start: "start" };
-  const narrower = "{ ci_main_failed: { start: propose, checks: [build] } }";
-  expect(await outcome(start, "{ ci_main_failed: {} }")).toEqual([start]);
-  expect(await outcome(start, narrower)).toEqual([{ start: "propose", checks: ["build"] }]);
-  // Why: Only the part that the plugin names counts, and only from the commit on the default branch.
-  expect(await outcome(start, narrower, { repositoryEvent: "nightly_failed" })).toEqual([start]);
-  expect(await outcome(start, narrower, { repositoryEvent: undefined })).toEqual([start]);
-  expect(await outcome(start, narrower, {}, "b".repeat(40))).toEqual([start]);
-  expect(await outcome(start, "{ nightly_failed: { start: propose } }")).toEqual([start]);
 });
 
 test("core names none of these plugins outside its list of shipped plugins", () => {
@@ -375,7 +329,9 @@ test("core names none of these plugins outside its list of shipped plugins", () 
       !file.startsWith(join("dashboard", "dist")) &&
       !/\.test\.tsx?$/.test(file) &&
       file !== join("plugins", "shipped.ts") &&
-      /agent-tool:mcp|secrets-provider:1password|ci-main/.test(
+      // Why: It names the kinds that these plugins had, to keep what a workspace saved for them.
+      file !== join("plugin-packages", "identity-moves.ts") &&
+      /(?:agent-tool|extension):mcp|secrets-provider:1password|ci-main/.test(
         readFileSync(join(root, file), "utf8"),
       ),
   );

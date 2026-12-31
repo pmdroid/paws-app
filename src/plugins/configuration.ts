@@ -115,7 +115,7 @@ export function resolvePluginInputs(
         [
           "agent-provider",
           "agent-tool",
-          "event-source",
+          "extension",
           "secrets-provider",
           "inference-provider",
           "issue-provider",

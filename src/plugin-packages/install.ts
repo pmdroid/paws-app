@@ -43,7 +43,6 @@ import {
   MAX_PLUGIN_BYTES,
   packageName,
   PluginPackageError,
-  requireStageNeeds,
   type PluginManifest,
   type PluginPackage,
 } from "./manifest";
@@ -122,7 +121,6 @@ function installable(archive: Uint8Array): PluginPackage {
   // Why: Paws delivers code only through GitHub so far, and only our own package may use that ID.
   if (kind === "code-host" && !SHIPPED_PLUGIN_IDS[kind].includes(id))
     throw new PluginPackageError("Paws can only use its own GitHub plugin as a code host.");
-  if (kind === "stage") requireStageNeeds(plugin.manifest.needs, id);
   return plugin;
 }
 
@@ -153,8 +151,8 @@ function* storePluginSteps(
   plugin: PluginPackage & { integrity: string; source: PluginSource },
   actor: PluginActor | null,
   now: number,
-  /* Invariant: Only the command line may move a plugin to a new ID, because a running Paws still reads the rows under the old one. */
-  { automatic = false, mayMove = false } = {},
+  /* Invariant: Only the command line gives the folder of the key that opens saved secrets, and only it may move a plugin to a new ID, because a running Paws still reads the rows under the old one. */
+  { automatic = false, secretsDir = null as string | null } = {},
 ) {
   const { manifest, code, integrity, source } = plugin;
   const { package: name, version, kind, id } = manifest;
@@ -169,7 +167,7 @@ function* storePluginSteps(
   // Invariant: Startup retains one version per package. Changing identity would silently remove a connected plugin.
   const changed = prior.some((row) => row.kind !== kind || row.pluginId !== id);
   const move = changed ? identityMoveOf(manifest, prior) : null;
-  if (changed && !(move && mayMove))
+  if (changed && !(move && secretsDir !== null))
     throw new PluginPackageError(
       move
         ? `${manifest.label} ${version} is a new kind of plugin, so Paws can't install it while it runs. Back up the database, stop Paws and run "paws plugin install <file>" with this version's file.`
@@ -177,13 +175,13 @@ function* storePluginSteps(
     );
   const other = yield* pluginProvidedByOtherSteps(q, { package: name, kind, pluginId: id });
   if (other) throw new PluginPackageError(`The package ${other} already provides "${id}".`);
-  if (move) {
+  if (move && old && secretsDir !== null) {
     // Invariant: An older Paws that still runs keeps the old kind in memory and would go on judging work with it.
     if ((yield* liveInstancesSteps(q, now)).length)
       throw new PluginPackageError(
         "Paws is still running, so the old version stays installed. Stop every Paws process that uses this database and try again. After a crash, wait a minute first.",
       );
-    yield* moveIdentitySteps(q, move, now);
+    yield* moveIdentitySteps(q, move, old.manifest as PluginManifest, secretsDir, now);
     yield* deletePluginPackageSteps(q, name);
   }
   yield* forgetTurnedOffSteps(q, name);
@@ -267,9 +265,14 @@ function* saveDefaultProviderSteps(
 }
 
 /* Security: For the command line only. Whoever can open this Paws' database already stands above its admins. */
-export function installPluginFile(store: Db, file: Uint8Array, now = Date.now()) {
+export function installPluginFile(
+  store: Db,
+  secretsDir: string,
+  file: Uint8Array,
+  now = Date.now(),
+) {
   const plugin = readPluginFile(file);
-  return store.transaction((q) => storePluginSteps(q, plugin, null, now, { mayMove: true }));
+  return store.transaction((q) => storePluginSteps(q, plugin, null, now, { secretsDir }));
 }
 
 async function download(request: RegistryFetch, url: string, signal: AbortSignal) {
@@ -694,7 +697,7 @@ export function createPluginPackages(options: {
                 ? "This plugin is still in use. Disconnect it or turn it off on its page first."
                 : kind === "vm-provider"
                   ? "This plugin still has VMs. Wait until Paws has deleted them."
-                  : kind === "stage" || kind === "extension"
+                  : kind === "extension"
                     ? "Open work still needs this check. Finish or cancel that work first."
                     : "This plugin still has accounts. Remove them first.",
             );

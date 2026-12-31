@@ -130,7 +130,6 @@ export {
   trustedPolicyFiles,
   trustedProbePassIds,
   trustedRulecheckPass,
-  trustedRulecheckDigest,
   checkoutPolicyFiles,
   createGitReader,
   COMMIT_LOOKUP_UNREACHABLE,
@@ -242,7 +241,8 @@ export {
   type TestAdapter,
   type TestPlan,
 } from "./tests";
-export { RULECHECK_REUSED, rulecheckPasses, type RulecheckResult } from "./run/rulecheck";
+export { RULECHECK_REUSED, rulecheckPasses } from "./run/rulecheck";
+export { rulecheckRunner, type RulecheckResult } from "./run/rulecheck-tool";
 export { parseJunit } from "./tests";
 
 export { ciPattern } from "./ci-pattern";

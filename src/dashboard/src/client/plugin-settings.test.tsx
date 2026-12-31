@@ -71,6 +71,7 @@ type Page = typeof harbor & {
   probeFolders?: { id: string; label: string }[];
   defaultProvider?: { current: string; choices: { id: string; label: string }[] };
   ownSettings?: boolean;
+  servers?: boolean;
   repository?: object;
   worksWith?: object[];
 };
@@ -322,7 +323,7 @@ test("a VM provider's page connects, replaces and removes its key", async () => 
   expect(calls.some(({ path }) => path === "/api/settings/vm-providers")).toBe(false);
 });
 
-const LOGS = "agent-tool:logs";
+const LOGS = "extension:logs";
 const line = (state: string, more: object = {}) => ({
   ...{ key: `${LOGS}#eu`, with: LOGS, label: "Logs", for: "Reads the logs." },
   ...{ optional: true, skipped: false, state, ...more },
@@ -335,7 +336,7 @@ const steps = () =>
   ]);
 
 test("the checklist offers one step per line, and a skipped line can come back", async () => {
-  const page = `/workspace/plugins/agent-tool/logs`;
+  const page = `/workspace/plugins/extension/logs`;
   const cases: [object, (string | null)[][], string][] = [
     [line("ready"), [], "Ready"],
     [line("key", { text: "Save the key." }), [["Add the key", page]], "Save the key."],
@@ -362,7 +363,7 @@ test("the checklist offers one step per line, and a skipped line can come back",
 });
 
 test("the checklist installs, turns on and tests the other plugin only on a press", async () => {
-  const logs = { ...{ id: "logs", kind: "agent-tool", label: "Logs" }, package: "@acme/paws-logs" };
+  const logs = { ...{ id: "logs", kind: "extension", label: "Logs" }, package: "@acme/paws-logs" };
   packages = { moved: [], available: [{ ...logs, version: "1.0.0", source: "clone" }] };
   switches = { revision: 7, entries: [{ id: LOGS, label: "Logs", enabled: false }] };
   entries = [{ ...harbor, worksWith: [line("install")] }];
@@ -418,7 +419,7 @@ test("Add fills in the entry once, keeps the others, and only Save settings save
   await open();
   const [label, href] = steps()[0] as [string, string];
   expect(label).toBe("Add");
-  expect(href).toStartWith("/workspace/plugins/agent-tool/logs#add=");
+  expect(href).toStartWith("/workspace/plugins/extension/logs#add=");
   expect(href).not.toContain("eu.logs.example");
   await unmountReactRoots();
 
@@ -464,15 +465,16 @@ test.each(states)(
 );
 
 test("the parts of a plugin's page keep their order", async () => {
-  health = { "agent-tool:sample": { state: "attention", checkedAt: null, text: "Two tools." } };
+  health = { "extension:sample": { state: "attention", checkedAt: null, text: "Two tools." } };
   entries = [
     {
       ...harbor,
-      id: "agent-tool:sample",
+      id: "extension:sample",
       label: "Sample tools",
       package: "@acme/paws-sample",
       state: "running",
       canCheck: true,
+      servers: true,
       bindings: [{ id: "key", label: "Sample key", version: 0 }],
     },
   ];
@@ -482,11 +484,11 @@ test("the parts of a plugin's page keep their order", async () => {
       actorId: "admin",
       actorName: "Mara",
       action: "settings.plugins",
-      subject: "Updated settings of agent-tool:sample",
+      subject: "Updated settings of extension:sample",
       createdAt: 1,
     },
   ];
-  await open("agent-tool:sample");
+  await open("extension:sample");
   await shows("Remove Sample tools");
   await shows("Updated settings");
   const place = (part: string) => {
@@ -548,14 +550,14 @@ test("a plugin that keeps its own settings says why they don't show", async () =
 test("an admin turns a plugin on from its page", async () => {
   switches = {
     revision: 2,
-    entries: [{ id: "agent-tool:sample", label: "Sample tools", enabled: false }],
+    entries: [{ id: "extension:sample", label: "Sample tools", enabled: false }],
   };
-  entries = [{ ...harbor, id: "agent-tool:sample" }];
-  await open("agent-tool:sample");
+  entries = [{ ...harbor, id: "extension:sample" }];
+  await open("extension:sample");
   expect(status()).toContain("Off for this workspace.");
   document.querySelector<HTMLInputElement>("#plugin-status [role=switch]")!.click();
   await waitFor(() => puts().length === 1, { what: "the switch" });
-  expect(puts()).toEqual([{ id: "agent-tool:sample", enabled: true, expectedRevision: 2 }]);
+  expect(puts()).toEqual([{ id: "extension:sample", enabled: true, expectedRevision: 2 }]);
 });
 
 test("an admin allows a plugin's tools to change things", async () => {

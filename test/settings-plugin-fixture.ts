@@ -11,7 +11,7 @@ import { pluginButtonsOf } from "../src/settings";
 import { issueWorkspaceSession, WORKSPACE_COOKIE } from "../src/workspace";
 import { startDashboardFixture } from "./dashboard-fixture";
 
-export const id = "event-source:sample";
+export const id = "extension:sample";
 export const workspaceId = "workspace";
 export type Who = "admin" | "member" | "other";
 type Named = { id: string; [part: string]: unknown };
@@ -73,6 +73,22 @@ export async function settingsPluginFixture(actionTimeoutMs?: number) {
       actions: pluginButtonsOf([fake]),
       addresses: async (workspace) => ({
         "webhook-url": `https://paws.example/webhooks/events/${workspace}/sample`,
+      }),
+      packages: async () => ({
+        plugins: [
+          {
+            id,
+            package: "@acme/paws-plugin-sample",
+            label: fake.definition.name,
+            version: "1.0.0",
+            state: "running",
+            problem: null,
+            runningVersion: "1.0.0",
+            definition: fake.definition,
+            ownSettings: true,
+          },
+        ],
+        removed: [],
       }),
       actionTimeoutMs,
     }),

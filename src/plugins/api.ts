@@ -10,7 +10,6 @@ export const PLUGIN_KINDS = [
   "language",
   "exporter",
   "agent-tool",
-  "event-source",
   "secrets-provider",
   "inference-provider",
   "model-catalog",
@@ -139,6 +138,8 @@ export type PluginDefinition = Readonly<{
   hosts?: readonly string[];
   settings?: PluginSettingsDeclaration;
   // Why: The other plugins and settings that this one is useful with. Admins see them as a checklist on its page.
+  /* Security: Its part under `events` in a repository's paws.yaml. A repository only narrows there what the workspace allows. */
+  repositoryEvent?: string;
   worksWith?: readonly Readonly<{
     // Why: Another plugin is "kind:name".
     with: "background-helpers" | `${string}:${string}`;
@@ -153,7 +154,7 @@ export type PluginDefinition = Readonly<{
       must?: Readonly<Record<string, JsonValue>>;
     }>;
   }>[];
-  tools?: readonly import("./stage-api").StageTool[];
+  tools?: readonly import("./extension-api").StageTool[];
   vm?: import("./vm-api").VmLifecyclePolicy &
     Readonly<{
       label: string;
@@ -904,7 +905,6 @@ export { credentialJson, usageHttpError, usageTokenExpired } from "./usage-respo
 export type * from "./vm-api";
 
 export type * from "./stage-api";
-export type * from "./rulecheck-api";
 export type * from "./extension-api";
 export type * from "./extension-parts";
 export { extension } from "./extension";

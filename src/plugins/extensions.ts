@@ -1,14 +1,4 @@
-import type {
-  PluginActions,
-  PluginDefinition,
-  JsonValue,
-  IssueWebhookRequest,
-  IssueWebhookResult,
-  CodeHostEvent,
-  HostCheck,
-  ChangeComment,
-  HostThread,
-} from "./api";
+import type { PluginActions, PluginDefinition, JsonValue, ChangeComment, HostThread } from "./api";
 
 export type ExtensionContext = Readonly<{
   settings(): Promise<JsonValue>;
@@ -54,53 +44,11 @@ export type AgentToolCaller =
   | Readonly<{ role: "helper"; runId: string; plugin: string }>;
 export type AgentToolCall = AgentToolCaller &
   Readonly<{ tool: string; args: Readonly<Record<string, JsonValue>> }>;
+/* Why: Only for rule suggestions, which read and write through Paws' own code. Tools for agents come from a general plugin. */
 export interface AgentToolPlugin extends Partial<PluginActions> {
   readonly definition: PluginDefinition & { kind: "agent-tool" };
-  tools(
-    context: ExtensionContext,
-    scope: Readonly<{ role: "implementer" | "reviewer"; repository: string } | { role: "helper" }>,
-  ): Promise<readonly AgentToolDefinition[]>;
-  call(
-    context: ExtensionContext,
-    call: AgentToolCall,
-  ): Promise<{ text: string; isError?: boolean }>;
-  readonly events?: readonly ReviewCompletedEvent["name"][];
-  readonly ruleSuggestions?: RuleSuggestions;
-  catalog?(context: ExtensionContext): Promise<readonly AgentToolDefinition[]>;
-}
-export type WorkSignal = Readonly<{
-  source: string;
-  fingerprint: string;
-  occurredAtMs: number;
-  title: string;
-  brief: string;
-  repository?: string;
-  severity?: "low" | "medium" | "high";
-  links: readonly { label: string; url: string }[];
-}>;
-export type EventWebhookResult =
-  | Extract<IssueWebhookResult, { verified: false }>
-  | { verified: true; deliveryId: string | null; signals: readonly WorkSignal[] };
-export interface EventSource extends Partial<PluginActions> {
-  readonly definition: PluginDefinition & { kind: "event-source" };
-  // Security: Its part under `events` in a repository's paws.yaml. A repository only narrows there what the workspace allows.
-  readonly repositoryEvent?: string;
-  webhook?(context: ExtensionContext, request: IssueWebhookRequest): Promise<EventWebhookResult>;
-  poll?(
-    context: ExtensionContext,
-    cursor: string | null,
-  ): Promise<{ cursor: string | null; signals: readonly WorkSignal[] }>;
-  details?(context: ExtensionContext, fingerprint: string): Promise<string | null>;
-  check?(context: ExtensionContext): Promise<readonly ExtensionCheck[]>;
-  codeHostEvent?(
-    context: ExtensionContext,
-    event: CodeHostEvent,
-    facts: {
-      defaultBranch: string;
-      defaultBranchHead: string | null;
-      checks?: readonly HostCheck[];
-    },
-  ): Promise<readonly WorkSignal[]>;
+  readonly events: readonly ReviewCompletedEvent["name"][];
+  readonly ruleSuggestions: RuleSuggestions;
 }
 
 export type ReviewCompletedEvent = Readonly<{

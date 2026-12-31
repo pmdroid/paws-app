@@ -16,7 +16,7 @@ import {
   type Db,
 } from "../src/db";
 import { createExtensions } from "../src/extensions";
-import { pluginSettings, riskApprovalFor } from "../src/loop";
+import { riskApprovalFor } from "../src/loop";
 import type { CodeHost } from "../src/plugins";
 import { bindingName } from "../src/settings";
 import { issueWorkspaceSession, type WorkspacePrincipal } from "../src/workspace";
@@ -30,9 +30,11 @@ import {
   WORK_PROPOSALS_PATH,
   WORK_SCHEDULES_PATH,
 } from "../src/work-start";
+import { eventDelivery, installExtension } from "./extension-site";
 import { scratchDirectory } from "./local/scratch";
 import { tempStore } from "./pglite";
 import { seed } from "./pglite-fixtures";
+import { savePluginValues } from "./plugin-values";
 
 const openStores: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -279,18 +281,13 @@ test("proposals refuse outsiders and bad CSRF, and recheck repository and approv
 });
 
 async function sentryProposal(store: Db, dir: string) {
-  const source = sentry();
-  const id = "event-source:sentry";
-  await pluginSettings(store, async () => "workspace", { installations: [source] }).update(
-    "admin",
-    id,
-    0,
-    {
-      organization: "acme",
-      start_as: "bea",
-      projects: { web: { repository: "acme/widgets", min_events: 1 } },
-    },
-  );
+  const plugin = await installExtension(store, sentry());
+  const id = "extension:sentry";
+  await savePluginValues(store, plugin.extension.definition, "workspace", {
+    organization: "acme",
+    start_as: "bea",
+    projects: { web: { repository: "acme/widgets", min_events: 1 } },
+  });
   const name = bindingName("workspace", id, "client-secret", "sentry-client-secret");
   const key = "synthetic-test-string";
   await store.run((q) => replaceSecretSteps(q, name, sealSecret(dir, name, key), 0));
@@ -301,7 +298,7 @@ async function sentryProposal(store: Db, dir: string) {
     },
   });
   const signature = createHmac("sha256", key).update(body).digest("hex");
-  const delivered = await createExtensions(store, dir, [source]).webhook(
+  const delivered = await createExtensions(store, dir, [], () => [plugin]).webhook(
     "workspace",
     "sentry",
     new Request("https://paws.test", {
@@ -314,13 +311,8 @@ async function sentryProposal(store: Db, dir: string) {
 }
 
 async function ciProposal(store: Db, dir: string) {
-  const source = ciMain();
-  await pluginSettings(store, async () => "workspace", { installations: [source] }).update(
-    "admin",
-    "event-source:ci-main",
-    0,
-    { start_as: "bea" },
-  );
+  const plugin = await installExtension(store, ciMain());
+  await savePluginValues(store, plugin.extension.definition, "workspace", { start_as: "bea" });
   const commit = "a".repeat(40);
   const repository = "acme/widgets";
   const ready = <T>(value: T) => ({ state: "ready" as const, value });
@@ -329,12 +321,14 @@ async function ciProposal(store: Db, dir: string) {
     checks: async () => ({ known: true, value: [{ name: "test", state: "failed", url: null }] }),
     repositories: async () => ready([{ id: repository, defaultBranch: "main" }]),
   } as unknown as CodeHost;
-  await createExtensions(store, dir, [source]).codeHostEvent(
+  const extensions = createExtensions(store, dir, [], () => [plugin]);
+  await extensions.codeHostEvent(
     "workspace",
     { kind: "checks", repository, commit } as never,
     host,
     async () => ({ vm: { packages: [] } }),
   );
+  await eventDelivery(store, extensions)();
 }
 
 test.each([

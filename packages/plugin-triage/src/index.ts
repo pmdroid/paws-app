@@ -33,7 +33,7 @@ export default () =>
           for: "They write the plans. The text of each ticket goes to the provider that you choose there.",
         },
         {
-          with: "agent-tool:mcp",
+          with: "extension:mcp",
           label: "Datadog",
           for: "Lets a plan look at logs and traces. Use a service access token that may only read (mcp_read). Change the address if your Datadog isn't on datadoghq.com.",
           optional: true,
@@ -50,7 +50,7 @@ export default () =>
           },
         },
         {
-          with: "agent-tool:mcp",
+          with: "extension:mcp",
           label: "Sentry",
           for: "Lets a plan look at errors. As the key, save the word Sentry-Bearer, a space and a Sentry token that may only read. The Sentry plugin itself only turns alerts into proposals, and Triage doesn't read through it.",
           optional: true,

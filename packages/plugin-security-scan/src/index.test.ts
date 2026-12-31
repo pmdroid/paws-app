@@ -1,6 +1,9 @@
 import { expect, test } from "bun:test";
 import plugin from "./index";
-import type { ToolRequest, ToolResult, VerifyContext, VerifyInput } from "../../../src/plugins/api";
+import { tools } from "./tools";
+import type { CheckInput, CheckParts, ToolRequest, ToolResult } from "../../../src/plugins/api";
+
+const { check } = plugin();
 
 const empty = JSON.stringify([]);
 const secretRows = JSON.stringify([
@@ -19,26 +22,36 @@ const result = (stdout: string, exitCode = 0): ToolResult => ({
   files: [],
 });
 
-function run(config: VerifyInput["config"], respond: (request: ToolRequest) => ToolResult) {
+function run(config: CheckInput["config"], respond: (request: ToolRequest) => ToolResult) {
   const requests: ToolRequest[] = [];
   const stored: Blob[] = [];
-  const context = {
-    runTool: async (request: ToolRequest) => {
-      requests.push(request);
-      return respond(request);
+  const paws: Pick<CheckParts, "programs" | "evidence" | "progress"> & { signal: AbortSignal } = {
+    signal: new AbortController().signal,
+    programs: {
+      async run(request) {
+        requests.push(request);
+        return respond(request);
+      },
     },
-    reportProgress: async () => {},
-    storeEvidence: async ({ source }: Parameters<VerifyContext["storeEvidence"]>[0]) => {
-      stored.push(source);
-      return { id: "fixture", sha256: "fixture" };
+    progress: { async report() {} },
+    evidence: {
+      async store(_name, source) {
+        stored.push(source);
+        return { id: "fixture", sha256: "fixture" };
+      },
     },
   };
-  const input = {
+  const input: CheckInput = {
+    itemId: "item",
+    checkId: "security",
+    attemptId: "attempt",
+    round: 1,
+    repository: "test/repo",
     base: "a".repeat(40),
     head: "b".repeat(40),
     config,
-  } as VerifyInput;
-  return { verdict: plugin().run(input, context), requests, stored };
+  };
+  return { verdict: check.run(paws, input), requests, stored };
 }
 test("new secret sends back; existing secret does not; OSV is opt-in", async () => {
   const changed = run({}, ({ on, args }) =>
@@ -74,7 +87,7 @@ test("unavailable tools, disabled network and malformed reports block without le
 });
 
 test("scanner definitions pin safe arguments, archive and report fields", () => {
-  const [secrets, dependencies] = plugin().definition.tools;
+  const [secrets, dependencies] = tools;
   expect(secrets.downloads.x64.archiveMember).toBe("gitleaks");
   expect(secrets.discardStderr).toBe(true);
   expect(secrets.refuseCandidateFiles).toContain(".gitleaksignore");
@@ -116,9 +129,11 @@ test("new high vulnerability blocks, low is recorded, known advisory stays basel
 });
 
 test("a secret deleted before the final candidate is still found in signed base-to-head history", async () => {
-  const check = run({}, ({ args }) => (args[0] === "git" ? result(secretRows, 1) : result(empty)));
-  expect((await check.verdict).kind).toBe("send_back");
-  expect(check.requests.find(({ args }) => args[0] === "git")?.args).toContain(
+  const scanned = run({}, ({ args }) =>
+    args[0] === "git" ? result(secretRows, 1) : result(empty),
+  );
+  expect((await scanned.verdict).kind).toBe("send_back");
+  expect(scanned.requests.find(({ args }) => args[0] === "git")?.args).toContain(
     "a".repeat(40) + ".." + "b".repeat(40),
   );
 });

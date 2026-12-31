@@ -1,4 +1,4 @@
-import type { AgentToolPlugin, EventSource, InferenceProvider, SecretsProvider } from "../plugins";
+import type { AgentToolPlugin, InferenceProvider, SecretsProvider } from "../plugins";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import {
@@ -33,8 +33,6 @@ import {
   type ModelCatalog,
   type RepositoryTracker,
   type SetupVmPlugin,
-  type StageNeed,
-  type StagePlugin,
   type VmPluginHost,
   type NetworkPluginHost,
   type NetworkPlugin,
@@ -51,7 +49,6 @@ import { loadPluginPackage, type StartedPlugin } from "./load";
 import {
   isOwnPackage,
   PluginPackageError,
-  requireStageNeeds,
   verifyPluginPackage,
   type PluginManifest,
 } from "./manifest";
@@ -73,7 +70,7 @@ export type PluginStart = Readonly<{
   label: string;
 }>;
 type InstalledStage = Readonly<{
-  plugin: StagePlugin<StageNeed> | CheckExtension;
+  plugin: CheckExtension;
   displayName: string;
   build?: string;
 }>;
@@ -116,7 +113,7 @@ export type InstalledPlugins = Readonly<{
 
 const referencesOf = (plugin: HostedPlugin) => ("references" in plugin && plugin.references) || [];
 
-type HostedPlugin = AgentToolPlugin | EventSource | SecretsProvider;
+type HostedPlugin = AgentToolPlugin | SecretsProvider;
 const MAX_ENDS = 3;
 const ENDS_MS = 10 * 60_000;
 type StoredRow = Omit<StoredPluginPackage, "code">;
@@ -127,10 +124,8 @@ const LIVE_KINDS: ReadonlySet<string> = new Set([
   "inference-provider",
   "model-catalog",
   "agent-tool",
-  "event-source",
   "secrets-provider",
   "exporter",
-  "stage",
   "extension",
   "connected-app",
   "language",
@@ -410,7 +405,7 @@ export async function startInstalledPlugins(options: {
         remove();
       };
     }
-    if (kind === "agent-tool" || kind === "event-source" || kind === "secrets-provider") {
+    if (kind === "agent-tool" || kind === "secrets-provider") {
       const extension = plugin as HostedPlugin;
       for (const address of referencesOf(extension)) {
         const reader = extensions.find((other) => referencesOf(other).includes(address));
@@ -423,13 +418,6 @@ export async function startInstalledPlugins(options: {
     }
     if (kind === "inference-provider") return add(inferenceProviders, plugin as InferenceProvider);
     if (kind === "model-catalog") return add(modelCatalogs, plugin as ModelCatalog);
-    if (kind === "stage") {
-      const stage = plugin as StagePlugin<StageNeed>;
-      if (stage.phase !== "verify")
-        throw new PluginPackageError("Paws only runs plugins that check finished work.");
-      requireStageNeeds(stage.definition.needs, pluginId);
-      return addCheck({ plugin: stage, displayName: (manifest as PluginManifest).label });
-    }
     if (kind === "extension") {
       const extension = plugin as Extension;
       const { label } = manifest as PluginManifest;
@@ -704,8 +692,6 @@ export function pluginsNeedRestart(
   );
 }
 
-const CHECK_KINDS: ReadonlySet<string> = new Set(["stage", "extension"]);
-
 /* Why: Tells the work that waits for a check why the check's plugin doesn't run. */
 export function missingStage(
   installed: InstalledPlugins,
@@ -720,7 +706,7 @@ export function missingStage(
   stageId: string,
 ): string {
   const [newest] = stored
-    .filter(({ kind, pluginId }) => CHECK_KINDS.has(kind) && pluginId === stageId)
+    .filter(({ kind, pluginId }) => kind === "extension" && pluginId === stageId)
     .toSorted((a, b) => b.installedAt - a.installedAt);
   if (!newest) return "which isn't installed. An admin can install it under Workspace › Plugins.";
   const { state, problem } = pluginState(installed, newest.package, newest.version, newest.sha256);

@@ -94,7 +94,7 @@ const INPUTS: Record<string, { accepted: object[]; refused: object[] }> = {
       { other: true },
     ],
   },
-  "event-source:ci-main": {
+  "extension:ci-main": {
     accepted: [
       event,
       { ...event, start: "start", checks: [], max_per_day: 1 },
@@ -196,7 +196,7 @@ const INPUTS: Record<string, { accepted: object[]; refused: object[] }> = {
       { ...hetzner, token: "x" },
     ],
   },
-  "agent-tool:mcp": {
+  "extension:mcp": {
     accepted: [
       {},
       servers(),
@@ -242,7 +242,7 @@ const INPUTS: Record<string, { accepted: object[]; refused: object[] }> = {
     accepted: [{}, { googleAiPlan: false }],
     refused: [{ googleAiPlan: "no" }, { googleAiPlan: null }, { model: "x" }],
   },
-  "event-source:sentry": {
+  "extension:sentry": {
     accepted: [
       sentry,
       { ...sentry, projects: {}, start: "start", max_per_day: 50 },
@@ -299,7 +299,7 @@ const INPUTS: Record<string, { accepted: object[]; refused: object[] }> = {
       { pages: ["/"], other: 1 },
     ],
   },
-  "stage:page-speed": {
+  "extension:page-speed": {
     accepted: [
       { paths: ["/"] },
       { paths: paths(16), scriptGrowthPercent: 0.5, scriptGrowthBytes: 0 },
@@ -319,7 +319,7 @@ const INPUTS: Record<string, { accepted: object[]; refused: object[] }> = {
       { paths: ["/"], other: 1 },
     ],
   },
-  "stage:screenshots": {
+  "extension:screenshots": {
     accepted: [
       { paths: ["/", "/a?b"] },
       { paths: paths(20), ignoreSelectors: [".ad", ".ad"], approval: "human" },
@@ -338,7 +338,7 @@ const INPUTS: Record<string, { accepted: object[]; refused: object[] }> = {
       { paths: ["/"], other: 1 },
     ],
   },
-  "stage:security-scan": {
+  "extension:security-scan": {
     accepted: [
       {},
       { osv: true, minimumSeverity: "low", acceptedFindings: [] },

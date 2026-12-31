@@ -14,17 +14,17 @@ afterEach(async () => {
 });
 
 const definition: PluginDefinition = {
-  ...{ kind: "event-source", name: "stuck", apiVersion: 1, implementationVersion: "1.0.0" },
+  ...{ kind: "secrets-provider", name: "stuck", apiVersion: 1, implementationVersion: "1.0.0" },
   needs: [],
-  settings: workspaceSettings({ on: { type: "string" } }),
+  settings: workspaceSettings({ note: { type: "string" } }),
 };
 
-/* Why: Paws runs this kind itself. The plugin does what a request says. The file `broken` is its bug, so a test can fix it. */
+/* Why: Paws runs this kind itself. The plugin does what the file `what` says when an admin checks it. The file `broken` is its bug, so a test can fix it. */
 async function site(atStart = "") {
   const program = await pluginProgram(
     cleanups,
     (home) => `
-    import { appendFileSync, existsSync } from "node:fs";
+    import { appendFileSync, existsSync, readFileSync } from "node:fs";
     import { stat } from "node:fs/promises";
     const broken = ${JSON.stringify(join(home, "broken"))};
     const loop = () => { while (existsSync(broken)); };
@@ -36,14 +36,15 @@ async function site(atStart = "") {
     };
     export default () => ({
       definition: ${JSON.stringify(definition)},
-      async webhook(context, { body }) {
-        const what = new TextDecoder().decode(body);
+      resolve: async () => ({ values: {}, missing: [] }),
+      async check() {
+        const what = readFileSync(${JSON.stringify(join(home, "what"))}, "utf8");
         appendFileSync(${JSON.stringify(join(home, "done"))}, what + " begins\\n");
         await work[what]();
-        return { verified: true, signals: [] };
+        return [];
       },
     });`,
-    { kind: "event-source" },
+    { kind: "secrets-provider", settings: definition.settings },
   );
   const broken = join(program.home, "broken");
   const damage = () => writeFileSync(broken, "");
@@ -51,22 +52,27 @@ async function site(atStart = "") {
   return { ...program, damage, repair: () => rmSync(broken) };
 }
 
-async function sender({ db }: { db: Db }, paws: { open: () => ReturnType<typeof openLocalPaws> }) {
-  const { session } = await paws.open();
-  await savePluginValues(db, definition, session.workspaceId, { on: "yes" });
+function sender(
+  { db, home }: { db: Db; home: string },
+  paws: { open: () => ReturnType<typeof openLocalPaws> },
+) {
   return async (what: string) => {
-    const { request } = await paws.open();
+    const { request, session } = await paws.open();
+    await savePluginValues(db, definition, session.workspaceId, { note: "yes" });
+    writeFileSync(join(home, "what"), what);
     // Why: A loop never answers.
-    request(`/webhooks/events/${session.workspaceId}/stuck`, { method: "POST", body: what }).catch(
-      () => undefined,
-    );
+    request("/api/settings/plugins", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ id: "secrets-provider:stuck" }),
+    }).catch(() => undefined);
   };
 }
 
 test("a plugin that loops is turned off, Paws goes on, and an admin turns it on again", async () => {
   const program = await site();
   const paws = await program.start();
-  const send = await sender(program, paws);
+  const send = sender(program, paws);
   expect((await paws.listed()).state).toBe("running");
   // Why: A computer that sleeps or a paused program stands still too, and that is no plugin's fault. The pause is longer than all limits of the guard, and nothing but the clock tells that.
   const paused = Date.now();
@@ -80,8 +86,8 @@ test("a plugin that loops is turned off, Paws goes on, and an admin turns it on 
   await paws.started(2);
   const { state, problem } = await paws.listed();
   expect(state).toBe("turned_off");
-  expect(problem).toContain('in "webhook"');
-  expect(paws.said()).toContain(`in the plugin ${PACKAGE} (webhook)`);
+  expect(problem).toContain('in "check"');
+  expect(paws.said()).toContain(`in the plugin ${PACKAGE} (check)`);
 
   program.repair();
   expect((await paws.turnOn()).status).toBe(200);
@@ -93,7 +99,7 @@ test("a plugin that loops while it loads is turned off, and other loops end with
   const program = await site("loop();");
   const { damage, repair, begun } = program;
   const paws = await program.start();
-  const send = await sender(program, paws);
+  const send = sender(program, paws);
   const { state, problem } = await paws.listed();
   expect(state).toBe("turned_off");
   expect(problem).toContain("while it started");

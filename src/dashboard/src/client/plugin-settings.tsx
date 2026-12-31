@@ -67,6 +67,7 @@ export type Entry = PluginSummary &
     workspace: Values;
     bindings: SecretSlot[];
     canCheck: boolean;
+    servers?: boolean;
     probeFolders?: { id: string; label: string }[];
     status?: PluginConnection;
     actions?: PluginAction[];
@@ -832,7 +833,7 @@ export function PluginPage({
               <dl className="ws-facts">
                 <div>
                   <dt>Type</dt>
-                  <dd>{pluginKindLabel(plugin.id.split(":")[0]!)}</dd>
+                  <dd>{pluginKindLabel(plugin.id.split(":")[0]!, plugin.check)}</dd>
                 </div>
                 <div>
                   <dt>Version</dt>
@@ -905,7 +906,7 @@ export function PluginPage({
                   disabled={busy || dirty}
                   onClick={() => void run(async () => setChecked(await request("POST", { id })))}
                 >
-                  {id.startsWith("agent-tool:") ? "Test and refresh tools" : "Check now"}
+                  {plugin.servers ? "Test and refresh tools" : "Check now"}
                 </Button>
               )}
             </PluginActionBar>
@@ -952,7 +953,7 @@ export function PluginPage({
             typed={secrets}
             type={type}
             save={(slot, version, secret) => void bind(slot, version, secret)}
-            removeLabel={kind === "agent-tool" ? "Remove key" : "Remove"}
+            removeLabel={plugin.servers ? "Remove key" : "Remove"}
           />
           <PluginSettings
             engine={engine}
@@ -999,15 +1000,13 @@ export function PluginPage({
               ]}
             />
           )}
-          {head &&
-            !plugin.probeFolders &&
-            (kind === "agent-tool" || kind === "secrets-provider") && (
-              <RepositoryAccess
-                key={plugin.revision}
-                engine={engine}
-                repositories={data.repositories ?? []}
-              />
-            )}
+          {head && !plugin.probeFolders && (plugin.servers || kind === "secrets-provider") && (
+            <RepositoryAccess
+              key={plugin.revision}
+              engine={engine}
+              repositories={data.repositories ?? []}
+            />
+          )}
           {head && <PluginLog engine={engine} id={id} revision={data} />}
           {head && plugin.package && <PluginRemoval engine={engine} plugin={plugin} open={open} />}
         </div>

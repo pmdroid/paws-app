@@ -8,6 +8,7 @@ import {
   failureOf,
   pack,
   unpack,
+  type Failure,
   type FromPlugin,
   type ToPlugin,
 } from "./extension-messages";
@@ -29,6 +30,8 @@ type Call = {
   resolve: (value: unknown) => void;
   reject: (error: Error) => void;
   functions: Map<string, Readonly<{ fn: Fn; owner: object }>>;
+  /* Why: The errors of Paws' own parts. The plugin gets a copy of each, and Paws knows its own ones by their class. */
+  refused: Error[];
 };
 type Running = Readonly<{
   send(message: ToPlugin): void;
@@ -73,6 +76,10 @@ function memoryOf(pid: number): number | null {
     return null;
   }
 }
+
+/* Invariant: A plugin that lets an error of Paws through brings back that very error. */
+const thrown = (failure: Failure, refused: readonly Error[]) =>
+  refused.find((error) => Bun.deepEquals(failureOf(error), failure)) ?? errorOf(failure);
 
 function loadProblem({ why, error }: Extract<FromPlugin, { kind: "failed" }>) {
   const text = {
@@ -137,15 +144,17 @@ export async function startPluginProcess(options: {
     };
     const asked = async (of: Extract<FromPlugin, { kind: "ask" }>) => {
       const { ask, target, args } = of;
+      const asking = calls.get(of.call);
       try {
         // Security: After its end, a call can't read or write anything any more.
-        const functions = calls.get(of.call)?.functions;
+        const functions = asking?.functions;
         const fn = functions?.get(target)?.fn;
         if (!functions || !fn) throw new Error("This call is over.");
         const given = (by: string) => functions.get(by)?.owner;
         const value = await pack(await fn(...(unpack(args, { given }) as unknown[])));
         send({ kind: "answer", ask, value });
       } catch (error) {
+        if (error instanceof Error) asking?.refused.push(error);
         send({ kind: "refusal", ask, error: failureOf(error) });
       }
     };
@@ -177,7 +186,7 @@ export async function startPluginProcess(options: {
           );
         else {
           const waiting = calls.get(message.call);
-          if (message.kind === "threw") waiting?.reject(errorOf(message.error));
+          if (message.kind === "threw") waiting?.reject(thrown(message.error, waiting.refused));
           else waiting?.resolve(unpack(message.value));
         }
       },
@@ -228,7 +237,7 @@ export async function startPluginProcess(options: {
       own.send({ kind: "abort", call: id });
       reject(new Error("Plugin call interrupted."));
     };
-    own.calls.set(id, { resolve, reject, functions });
+    own.calls.set(id, { resolve, reject, functions, refused: [] });
     try {
       const packed = await pack(args, {
         function: (at, fn, owner) => functions.set(at, { fn, owner }),

@@ -5,14 +5,9 @@ import {
   type GateResult,
   type RulecheckEvaluation,
 } from "../closeout";
+import { rulecheckRunner } from "../closeout-spec";
 import { checksStage, createPluginRegistry, type CheckResults } from "../plugins";
 import { readRulecheckResult } from "./incomplete-report";
-import {
-  inspectRulecheck,
-  RULECHECK_INSTALL,
-  unavailable,
-  type RulecheckHost,
-} from "./rulecheck-adapter";
 import { withStageContext } from "./stage-context";
 
 type ChecksHost = {
@@ -20,7 +15,8 @@ type ChecksHost = {
   remote: boolean;
   reportDir: string;
   rulecheckMode?: RulecheckEvaluation["mode"];
-  adapter?: RulecheckHost;
+  /* Security: Says whether the saved report is from this work's own run on this base. Another run's findings must not decide it. */
+  ownReport(report: string): boolean;
   savedReport(head: string): Promise<string | undefined>;
   runRulecheck(): Promise<string | undefined>;
   evaluate(input: CloseoutRunInput, recorded: boolean): Promise<CloseoutVerdict>;
@@ -59,29 +55,19 @@ export async function runChecksStage(
     return observation(verdict, base, head);
   };
   const mode = host.rulecheckMode;
-  const adapter = host.adapter;
-  const read = async (report: string) => {
-    const observed = readRulecheckResult(report);
-    if (!observed || !adapter) return observed;
-    const attempt = adapter.attempt(report);
-    // Why: A report written before receipt v1 can still be read without dispatching a comparison scan.
-    if (!attempt) return adapter.required ? undefined : observed;
-    if (attempt.base !== base || attempt.head !== head) return undefined;
-    return inspectRulecheck(adapter, attempt, report, observed);
-  };
+  const read = (report: string) =>
+    host.ownReport(report) ? readRulecheckResult(report) : undefined;
   const stage = await withStageContext<"readCheckResults" | "runChecks">(
     definition,
     /* Why: Closeout stops its own work when the operation is aborted and still returns a verdict to record. A signal here would discard that verdict. */
     { signal: new AbortController().signal },
     {
       async readCheckResults() {
-        if (mode && adapter?.required && !adapter.installed())
-          return evaluate(false, { ...unavailable(RULECHECK_INSTALL), mode });
         if (!host.decide) return;
         const report = host.remote ? await host.savedReport(head) : undefined;
         if (host.remote && !report) return;
         if (!mode) return evaluate(true);
-        const recorded = report && (await read(report));
+        const recorded = report && read(report);
         if (recorded) return evaluate(true, { ...recorded, mode });
         return;
       },
@@ -106,11 +92,13 @@ export async function runChecksStage(
           return observation(verdict, base, head);
         }
         const latest = await host.savedReport(head);
-        const check = latest ? await read(latest) : undefined;
+        const check = latest ? read(latest) : undefined;
         return evaluate(false, {
           ...(check ??
-            unavailable(
-              "No valid Rulecheck receipt. Update the runner to the Paws release and retry Closeout.",
+            rulecheckRunner.unjudged(
+              "The runner sent no Rulecheck result for this work. Update the runner to the Paws release and retry Closeout.",
+              null,
+              "",
             )),
           mode,
         });

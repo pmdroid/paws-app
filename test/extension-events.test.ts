@@ -14,7 +14,7 @@ import { setJournalSink } from "../src/journal";
 import { createPluginPackages, shownPlugins } from "../src/plugin-packages";
 import { systemClock } from "../src/core";
 import type { CodeHost, HostCheck, Paws } from "../src/plugins";
-import { admin, extensionSite, repositoryFile } from "./extension-site";
+import { admin, eventDelivery, extensionSite, repositoryFile } from "./extension-site";
 import { pluginPage } from "./plugin-page";
 import { savePluginValues, workspaceSettings } from "./plugin-values";
 import { waitFor } from "./wait-for";
@@ -28,14 +28,7 @@ afterEach(async () => {
 async function setup(stop?: AbortSignal) {
   const site = await extensionSite(cleanups, stop);
   const { db, extensions } = site;
-  let at = Date.now();
-  const dispatcher = new OutboxDispatcher(db, { now: () => at, mono: () => at });
-  dispatcher.setTargetHandler("extension", extensions.deliverEvent);
-  const deliver = async (after = 0) => {
-    at += after;
-    await dispatcher.tick();
-    await dispatcher.idle();
-  };
+  const deliver = eventDelivery(db, extensions);
   const rows = async () => (await listOutbox(db)).filter(({ target }) => target === "extension");
   return { ...site, deliver, rows };
 }

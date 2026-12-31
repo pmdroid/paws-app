@@ -37,7 +37,6 @@ export const AREAS: Record<string, readonly string[]> = {
     "plugin-package-startup",
     "plugin-release",
     "plugin-rule-suggestions",
-    "plugin-rulecheck",
     "removed-plugins",
     "plugin-scoped-settings",
     "plugin-sdk",

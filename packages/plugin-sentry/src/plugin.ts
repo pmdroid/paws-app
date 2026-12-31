@@ -1,10 +1,13 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import {
-  definePlugin,
+  extension,
   PLUGIN_API_VERSION,
   pluginSettings,
-  type EventSource,
+  type ExtensionCheck,
+  type Paws,
+  type Signal,
+  type SignedRequest,
 } from "../../../src/plugins/api";
 
 const level = z.enum(["warning", "error", "fatal"]);
@@ -38,15 +41,8 @@ const secrets = z.strictObject({
     credentialKind: "sentry-token",
   }),
 });
-const definition = definePlugin({
-  kind: "event-source",
-  name: "sentry",
-  apiVersion: PLUGIN_API_VERSION,
-  implementationVersion: "0.1.0",
-  needs: [],
-  settings: pluginSettings({ schemaVersion: 1, scope: "workspace", values, secrets }),
-});
-
+const needs = ["signals"] as const;
+type Sentry = Paws<typeof needs>;
 type Settings = z.output<typeof values>;
 type Payload = {
   action: string;
@@ -62,152 +58,151 @@ type Payload = {
   };
 };
 
-export default function plugin(): EventSource {
+/* Security: Only the integration's client secret can make this signature, so anyone else's message reports nothing. */
+async function isSigned(paws: Sentry, { headers, body }: SignedRequest) {
+  const secret = await paws.secret("client-secret");
+  const signature = headers["sentry-hook-signature"];
+  if (!secret || !signature || !/^[a-f0-9]{64}$/i.test(signature)) return false;
+  const mac = createHmac("sha256", secret).update(body).digest();
+  return timingSafeEqual(mac, Buffer.from(signature, "hex"));
+}
+
+/* Invariant: Undefined when the alert isn't about a new error of a mapped project that is bad enough. Throws when it isn't an alert of Sentry. */
+function signalOf(body: Uint8Array, { organization, projects }: Settings): Signal | undefined {
+  const { action, data } = JSON.parse(new TextDecoder().decode(body)) as Payload;
+  if (!["created", "regression", "regressed"].includes(action)) return;
+  const { issue } = data;
+  if (!/^\d+$/.test(issue.id) || typeof issue.title !== "string")
+    throw new Error("The issue has no ID or title.");
+  const project = issue.project.slug;
+  if (!Object.hasOwn(projects, project)) return;
+  if (issue.organization && issue.organization.slug !== organization) return;
+  const { repository, min_level = "error", min_events = 1 } = projects[project]!;
+  if (levels.indexOf(issue.level) < levels.indexOf(min_level)) return;
+  const events = Number(issue.count);
+  if (!(events >= min_events)) return;
   return {
-    definition,
-    async webhook(context, request) {
-      const secret = await context.secret("client-secret");
-      if (!secret) return { verified: false, reason: "missing_secret" };
-      const signature = request.headers["sentry-hook-signature"];
-      if (!signature) return { verified: false, reason: "missing_signature" };
-      const mac = createHmac("sha256", secret).update(request.body).digest();
-      if (
-        !/^[a-f0-9]{64}$/i.test(signature) ||
-        !timingSafeEqual(mac, Buffer.from(signature, "hex"))
-      )
-        return { verified: false, reason: "bad_signature" };
-      const { organization, projects } = (await context.settings()) as Settings;
-      const empty = {
-        verified: true,
-        deliveryId: request.headers["sentry-hook-request-id"] ?? null,
-        signals: [],
-      } as const;
-      try {
-        const { action, data } = JSON.parse(new TextDecoder().decode(request.body)) as Payload;
-        if (!["created", "regression", "regressed"].includes(action)) return empty;
-        const issue = data.issue;
-        if (!/^\d+$/.test(issue.id) || typeof issue.title !== "string")
-          return { verified: false, reason: "bad_payload" };
-        const project = issue.project.slug;
-        if (
-          !Object.hasOwn(projects, project) ||
-          (issue.organization && issue.organization.slug !== organization)
-        )
-          return empty;
-        const mapping = projects[project]!;
-        if (
-          levels.indexOf(issue.level) < levels.indexOf(mapping.min_level ?? "error") ||
-          !(Number(issue.count) >= (mapping.min_events ?? 1))
-        )
-          return empty;
-        return {
-          ...empty,
-          signals: [
-            {
-              source: "event-source:sentry",
-              fingerprint: `sentry:${issue.id}`,
-              occurredAtMs: context.now(),
-              repository: mapping.repository,
-              title: issue.title.slice(0, 180),
-              brief: `Sentry issue ${issue.id} in ${project} has ${Number(issue.count)} events. ${issue.title.slice(0, 1000)}`,
-              severity: issue.level === "warning" ? "medium" : "high",
-              links: [
-                {
-                  label: "Sentry issue",
-                  url: `https://${organization}.sentry.io/issues/${issue.id}/`,
-                },
-              ],
-            },
-          ],
-        };
-      } catch {
-        return { verified: false, reason: "bad_payload" };
-      }
-    },
-    async check(context) {
-      const { organization, projects } = (await context.settings()) as Settings;
-      const secret = await context.secret("client-secret");
-      const token = await context.secret("token");
-      const mapped = Object.keys(projects ?? {}).length;
-      const rows: { label: string; ok: boolean; detail: string; warn?: boolean }[] = [
-        secret
-          ? { label: "Webhook", ok: true, detail: "client secret saved; Paws checks each delivery" }
-          : {
-              label: "Webhook",
-              ok: false,
-              detail: "no client secret, so Paws refuses every Sentry delivery",
-            },
-        mapped > 0
-          ? {
-              label: "Projects",
-              ok: true,
-              detail: `${mapped} ${mapped === 1 ? "project" : "projects"} mapped to a repository`,
-            }
-          : {
-              label: "Projects",
-              ok: true,
-              warn: true,
-              detail: "no project is mapped to a repository",
-            },
-      ];
-      if (!token)
-        return [
-          ...rows,
-          {
-            label: "Read token",
-            ok: true,
-            warn: true,
-            detail: "no read token, so work starts with only the webhook's summary",
-          },
-        ];
-      try {
-        const result = await fetch(
-          `https://sentry.io/api/0/organizations/${encodeURIComponent(organization)}/`,
-          {
-            signal: context.signal,
-            redirect: "error",
-            headers: { Authorization: `Bearer ${token}` },
-          },
-        );
-        await result.body?.cancel();
-        rows.push(
-          result.ok
-            ? { label: "Read token", ok: true, detail: `reads ${organization}` }
-            : {
-                label: "Read token",
-                ok: false,
-                detail:
-                  result.status === 401 || result.status === 403 || result.status === 404
-                    ? `Sentry refused the token for ${organization}`
-                    : `Sentry answered ${result.status}`,
-              },
-        );
-      } catch {
-        rows.push({
-          label: "Read token",
-          ok: true,
-          warn: true,
-          detail: "Paws could not reach Sentry",
-        });
-      }
-      return rows;
-    },
-    async details(context, fingerprint) {
-      const id = /^sentry:(\d+)$/.exec(fingerprint)?.[1];
-      const token = await context.secret("token");
-      if (!id || !token) return null;
-      const { organization } = (await context.settings()) as Settings;
-      const result = await fetch(
-        `https://sentry.io/api/0/organizations/${encodeURIComponent(organization)}/issues/${id}/`,
-        {
-          signal: context.signal,
-          redirect: "error",
-          headers: { Authorization: `Bearer ${token}` },
-        },
-      );
-      if (!result.ok) return null;
-      const { title, culprit, count, status } = (await result.json()) as Record<string, unknown>;
-      return JSON.stringify({ title, culprit, count, status }).slice(0, 4096);
-    },
+    repository,
+    key: `sentry:${issue.id}`,
+    title: issue.title.slice(0, 180),
+    text: `Sentry issue ${issue.id} in ${project} has ${events} events. ${issue.title.slice(0, 1000)}`,
+    links: [
+      { label: "Sentry issue", url: `https://${organization}.sentry.io/issues/${issue.id}/` },
+    ],
   };
 }
+
+async function request(paws: Sentry, message: SignedRequest) {
+  if (!(await isSigned(paws, message))) return { verified: false };
+  let signal: Signal | undefined;
+  try {
+    signal = signalOf(message.body, (await paws.settings()) as Settings);
+  } catch {
+    // Security: What Paws can't read as an alert gets the same answer as a wrong signature.
+    return { verified: false };
+  }
+  if (signal) await paws.signals.report(signal);
+  return { verified: true };
+}
+
+async function health(paws: Sentry): Promise<ExtensionCheck[]> {
+  const { organization, projects } = (await paws.settings()) as Settings;
+  const secret = await paws.secret("client-secret");
+  const token = await paws.secret("token");
+  const mapped = Object.keys(projects ?? {}).length;
+  const rows: ExtensionCheck[] = [
+    secret
+      ? { label: "Webhook", ok: true, detail: "client secret saved; Paws checks each delivery" }
+      : {
+          label: "Webhook",
+          ok: false,
+          detail: "no client secret, so Paws refuses every Sentry delivery",
+        },
+    mapped > 0
+      ? {
+          label: "Projects",
+          ok: true,
+          detail: `${mapped} ${mapped === 1 ? "project" : "projects"} mapped to a repository`,
+        }
+      : {
+          label: "Projects",
+          ok: true,
+          warn: true,
+          detail: "no project is mapped to a repository",
+        },
+  ];
+  if (!token)
+    return [
+      ...rows,
+      {
+        label: "Read token",
+        ok: true,
+        warn: true,
+        detail: "no read token, so work starts with only the webhook's summary",
+      },
+    ];
+  try {
+    const result = await fetch(
+      `https://sentry.io/api/0/organizations/${encodeURIComponent(organization)}/`,
+      {
+        signal: paws.signal,
+        redirect: "error",
+        headers: { Authorization: `Bearer ${token}` },
+      },
+    );
+    await result.body?.cancel();
+    rows.push(
+      result.ok
+        ? { label: "Read token", ok: true, detail: `reads ${organization}` }
+        : {
+            label: "Read token",
+            ok: false,
+            detail:
+              result.status === 401 || result.status === 403 || result.status === 404
+                ? `Sentry refused the token for ${organization}`
+                : `Sentry answered ${result.status}`,
+          },
+    );
+  } catch {
+    rows.push({
+      label: "Read token",
+      ok: true,
+      warn: true,
+      detail: "Paws could not reach Sentry",
+    });
+  }
+  return rows;
+}
+
+async function details(paws: Sentry, key: string): Promise<string | null> {
+  const id = /^sentry:(\d+)$/.exec(key)?.[1];
+  const token = await paws.secret("token");
+  if (!id || !token) return null;
+  const { organization } = (await paws.settings()) as Settings;
+  const result = await fetch(
+    `https://sentry.io/api/0/organizations/${encodeURIComponent(organization)}/issues/${id}/`,
+    {
+      signal: paws.signal,
+      redirect: "error",
+      headers: { Authorization: `Bearer ${token}` },
+    },
+  );
+  if (!result.ok) return null;
+  const { title, culprit, count, status } = (await result.json()) as Record<string, unknown>;
+  return JSON.stringify({ title, culprit, count, status }).slice(0, 4096);
+}
+
+export default () =>
+  extension({
+    definition: {
+      kind: "extension",
+      name: "sentry",
+      apiVersion: PLUGIN_API_VERSION,
+      implementationVersion: "0.2.0",
+      needs,
+      settings: pluginSettings({ schemaVersion: 1, scope: "workspace", values, secrets }),
+    },
+    request,
+    health,
+    details,
+  });

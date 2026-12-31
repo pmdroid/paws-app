@@ -14,7 +14,6 @@ import {
   type AgentProvider,
   type AgentToolPlugin,
   type Extension,
-  type EventSource,
   type SecretsProvider,
   type InferenceProvider,
   type ModelCatalog,
@@ -26,15 +25,13 @@ import {
   type IssueSource,
   type PluginDefinition,
   type RepositoryTracker,
-  type StagePlugin,
-  type StageNeed,
   type PluginHost,
   type VmPluginHost,
   type NetworkPluginHost,
   type NetworkPlugin,
   type VmProviderPlugin,
 } from "../plugins";
-import { extensionShapeProblem, partsOfExtension } from "./extension-parts";
+import { extensionPartNames, extensionShapeProblem, partsOfExtension } from "./extension-parts";
 import { startPluginProcess } from "./extension-process";
 import { PluginPackageError, type PluginManifest, type PluginPackage } from "./manifest";
 
@@ -48,7 +45,6 @@ export type LoadedPlugin =
   | SecretsProvider
   | InferenceProvider
   | ModelCatalog
-  | EventSource
   | AgentToolPlugin
   | IssueSource
   | RepositoryTracker
@@ -58,7 +54,6 @@ export type LoadedPlugin =
   | ConnectedApp
   | LanguagePlugin
   | CodeHostPlugin
-  | StagePlugin<StageNeed>
   | Extension
   | Exporter;
 
@@ -77,12 +72,11 @@ const METHODS: Readonly<Record<PluginDefinition["kind"], readonly string[]>> = {
   "connected-app": ["handle"],
   language: [],
   "code-host": ["connect", "disconnect", "host"],
-  stage: ["run"],
-  "agent-tool": ["tools", "call"],
+  stage: [],
+  "agent-tool": [],
   "secrets-provider": ["resolve"],
   "inference-provider": [],
   "model-catalog": ["read"],
-  "event-source": [],
   network: [],
   extension: [],
 };
@@ -94,12 +88,11 @@ const FIELDS: Readonly<Record<PluginDefinition["kind"], readonly string[]>> = {
   "connected-app": [],
   language: ["language"],
   "code-host": ["label", "addresses", "texts"],
-  stage: ["phase"],
-  "agent-tool": [],
+  stage: [],
+  "agent-tool": ["events", "ruleSuggestions"],
   "secrets-provider": [],
   "inference-provider": ["label"],
   "model-catalog": [],
-  "event-source": [],
   network: [],
   extension: [],
 };
@@ -231,22 +224,12 @@ function checkedPlugin(plugin: unknown): LoadedPlugin {
     for (const method of ["sizes", "smallest", "price"])
       if (typeof catalogue?.[method] !== "function") missing.push("catalogue." + method);
   }
-  if (
-    definition.kind === "event-source" &&
-    !["webhook", "poll", "codeHostEvent"].some((k) => typeof members[k] === "function")
-  )
-    missing.push("webhook, poll or codeHostEvent");
-  const { references, repositoryEvent } = members;
+  const { references } = members;
   if (
     references !== undefined &&
     !(Array.isArray(references) && references.length && references.every(isReferenceStart))
   )
     missing.push("references");
-  if (
-    repositoryEvent !== undefined &&
-    !(typeof repositoryEvent === "string" && /^[a-z][a-z0-9_]{0,63}$/.test(repositoryEvent))
-  )
-    missing.push("repositoryEvent");
   if (definition.kind === "exporter") {
     const costs = members.costs as Record<string, unknown> | undefined;
     const monitoring = members.monitoring as Record<string, unknown> | undefined;
@@ -301,14 +284,6 @@ function checkedPlugin(plugin: unknown): LoadedPlugin {
       missing.push('the setting "enabled"');
     if (monitoring && typeof monitoring.open !== "function") missing.push("monitoring.open");
   }
-  if (
-    definition.kind === "stage" &&
-    definition.name === "rulecheck" &&
-    (members.rulecheckReceiptVersion !== 1 ||
-      definition.needs.length !== 1 ||
-      definition.needs[0] !== "readCheckResults")
-  )
-    missing.push("Rulecheck receipt v1 with readCheckResults");
   if (definition.kind === "extension") {
     const problem = extensionShapeProblem(members);
     if (problem) throw new PluginPackageError(problem);
@@ -359,9 +334,7 @@ export function definitionProblem(
 /* Security: An admin approved the parts in the manifest, so the code holds exactly these. */
 function partsProblem(plugin: Extension, manifest: PluginManifest) {
   const parts = partsOfExtension(plugin);
-  const wrong = (["events", "agent", "data", "page", "helper", "request"] as const).filter(
-    (part) => !Bun.deepEquals(parts[part], manifest[part]),
-  );
+  const wrong = extensionPartNames.filter((part) => !Bun.deepEquals(parts[part], manifest[part]));
   return wrong.length ? `The plugin's code and its manifest differ in: ${wrong.join(", ")}.` : null;
 }
 

@@ -28,10 +28,14 @@ export type ShownPlugin = Readonly<{
 
 /* Security: What an extension may do, so an admin sees it before the install. */
 export function partsOf(manifest: PluginManifest) {
-  const { kind, check, events, agent, data, page, helper, request, needs } = manifest;
+  const { kind, check, tools, events, agent, data, page, helper, request, needs } = manifest;
   if (kind !== "extension") return;
   return {
     check: check !== undefined,
+    programs: (tools ?? []).map(({ name, version, httpsHosts }) => ({
+      ...{ name, version },
+      hosts: httpsHosts ?? [],
+    })),
     events: events ?? [],
     tools: (agent?.tools ?? []).map(({ name, changes }) => ({ name, changes: changes === true })),
     skills: (agent?.skills ?? []).map(({ name }) => name),
@@ -40,15 +44,18 @@ export function partsOf(manifest: PluginManifest) {
     helper: helper ? { reads: helper.reads, tools: helper.tools === true } : null,
     request: request === true,
     start: needs.includes("start"),
+    signals: needs.includes("signals"),
+    servers: agent?.servers === true,
   };
 }
 
 function definitionOf(manifest: PluginManifest, ownSettings: boolean): PluginDefinition {
-  const { kind, id, apiVersion, version, needs, hosts, worksWith } = manifest;
+  const { kind, id, apiVersion, version, needs, hosts, worksWith, repositoryEvent } = manifest;
   const definition = {
     ...{ kind, name: id, apiVersion, implementationVersion: version, needs },
     ...(hosts ? { hosts } : {}),
     ...(worksWith ? { worksWith } : {}),
+    ...(repositoryEvent ? { repositoryEvent } : {}),
   };
   const settings = manifest.settings as PluginSettingsDeclaration | undefined;
   if (!settings || ownSettings) return definition;
