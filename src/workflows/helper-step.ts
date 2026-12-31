@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { z } from "zod";
-import { helperQuestionsBeforeSteps, whileJobSlotReleased, type Db, type Execution } from "../db";
+import { bookHelperQuestionSteps, whileJobSlotReleased, type Db, type Execution } from "../db";
 import { Refused, type ExecutionKind } from "../executions";
 import { bounded, cutAnswer } from "../extensions";
 import { callHelper, type HelperHost } from "../helper-models";
@@ -193,8 +193,8 @@ export function askKind(options: {
       if (!ask) throw new Refused("This step asks the helper nothing.");
       const { workspaceId } = execution;
       const at = now();
-      const asked = await store.run((q) => helperQuestionsBeforeSteps(q, execution, dayStart(at)));
-      if (asked >= limits.aDay)
+      const day = { since: dayStart(at), most: limits.aDay };
+      if (!(await store.transaction((q) => bookHelperQuestionSteps(q, execution, day))))
         return {
           later: tomorrow(at),
           reason: `The helper answered ${limits.aDay} questions today.`,

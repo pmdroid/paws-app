@@ -3,7 +3,6 @@ import { contract, Evidence, one, Report, step, type WorkflowKit } from "../src/
 import { z } from "zod";
 import { example, plan, ticket, workflowWorld, type WorldOptions } from "./workflow-files-world";
 import { examplePlugin } from "./workflow-plugins";
-import { waitFor } from "./wait-for";
 
 const closers: (() => unknown)[] = [];
 afterEach(async () => {
@@ -65,14 +64,13 @@ test("at the limit a person writes the text instead, and that takes no question 
   expect(w.asked).toHaveLength(4);
 });
 
-test("a retry can't slip past the questions that others ask now", async () => {
+test("a question that is tried again keeps its place, and others don't take it", async () => {
   let broken = true;
-  const held = Promise.withResolvers<object>();
   const w = await world(planning, {
     ...{ limits: { aDay: 1 }, connections: 4 },
     helper: {
       plan: () => {
-        if (!broken) return held.promise;
+        if (!broken) return plan;
         broken = false;
         return new Error("down");
       },
@@ -83,13 +81,15 @@ test("a retry can't slip past the questions that others ask now", async () => {
   w.clock.advance(5_000);
   await send(w, 1);
   const second = await w.plane("two");
-  const working = second.drain();
-  await waitFor(() => w.asked.length === 2);
+  await second.drain();
+  expect(w.asked).toHaveLength(1);
   w.clock.advance(6_000);
-  await w.first.work();
+  await Promise.all([w.first.drain(), second.drain()]);
   expect(w.asked).toHaveLength(2);
-  held.resolve(plan);
-  await working;
+  expect((await w.runs()).map(({ state }) => state).toSorted()).toEqual(["done", "running"]);
+  w.clock.advance(DAY);
+  await w.first.drain();
+  expect(w.asked).toHaveLength(3);
 });
 
 test("at most four steps of a run work at once", async () => {

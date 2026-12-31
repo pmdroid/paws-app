@@ -1,18 +1,4 @@
-import {
-  and,
-  desc,
-  eq,
-  gt,
-  gte,
-  inArray,
-  isNotNull,
-  isNull,
-  lt,
-  lte,
-  ne,
-  or,
-  sql,
-} from "drizzle-orm";
+import { and, desc, eq, gt, gte, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
 import { storable, ulid } from "../core";
 import type { Q, Steps } from "./db";
 import {
@@ -112,35 +98,41 @@ export function* executionsSteps(q: Q, ids: readonly string[]): Steps<Execution[
   )).map(mapExecution);
 }
 
-/* Invariant: How many questions of today go before this one, also those that run now on another control plane. */
-export function* helperQuestionsBeforeSteps(
+/* Invariant: Books one of the day's helper questions before it is asked. The lock makes the control planes book one
+ * after the other. A question that is tried again keeps its place.
+ */
+export function* bookHelperQuestionSteps(
   q: Q,
-  mine: Pick<Execution, "workspaceId" | "id" | "deadlineAt">,
-  since: number,
-): Steps<number> {
+  mine: Pick<Execution, "workspaceId" | "id" | "starts">,
+  day: Readonly<{ since: number; most: number }>,
+): Steps<boolean> {
   const { execution: e } = q.t;
+  const key = JSON.stringify(["helper-questions", mine.workspaceId]);
+  yield* q.exec(
+    q.orm
+      .select({ lock: sql`pg_advisory_xact_lock(hashtextextended(${key}, 0))` })
+      .from(sql`(SELECT 1) AS lock_scope`),
+  );
   const row = yield* q.one(
     q.orm
-      .select({ asked: sql<number>`count(*)::int` })
+      .select({ booked: sql<number>`count(*)::int` })
       .from(e)
       .where(
         and(
           ...[eq(e.workspaceId, mine.workspaceId), eq(e.kind, "ask"), ne(e.id, mine.id)],
-          or(
-            /* Why: A question that ended while it only waited for the next day was never asked. */
-            and(gte(e.endedAt, since), or(isNotNull(e.deadlineAt), gt(e.errors, 0))),
-            and(
-              eq(e.state, "working"),
-              or(
-                lt(e.deadlineAt, mine.deadlineAt!),
-                and(eq(e.deadlineAt, mine.deadlineAt!), lt(e.id, mine.id)),
-              ),
-            ),
-          ),
+          ...[isNotNull(e.usage), or(isNull(e.endedAt), gte(e.endedAt, day.since))],
         ),
       ),
   );
-  return row?.asked ?? 0;
+  if (row!.booked >= day.most) return false;
+  const booked = yield* q.one(
+    q.orm
+      .update(e)
+      .set({ usage: { questions: 1, tokens: 0 } })
+      .where(and(eq(e.id, mine.id), eq(e.state, "working"), eq(e.starts, mine.starts)))
+      .returning({ id: e.id }),
+  );
+  return Boolean(booked);
 }
 
 /* Invariant: The lock order everywhere is the workflow run or the work item, then the execution, then its job. */
