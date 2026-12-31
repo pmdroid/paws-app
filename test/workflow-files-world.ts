@@ -203,7 +203,10 @@ export async function workflowWorld(
     const heads = await db.run((q) =>
       workflowRunHeadsSteps(q, { workspaceId, teams: null, limit: 1_000 }),
     );
-    return heads.toReversed();
+    return heads.toSorted(
+      (a, b) =>
+        a.createdAt - b.createdAt || a.version - b.version || (a.workflow < b.workflow ? 1 : -1),
+    );
   };
   const run = async (id?: string): Promise<Run> => {
     const wanted = id ?? (await runs())[0]!.id;
@@ -223,7 +226,13 @@ export async function workflowWorld(
     const context = await first.service.contextOf(workspaceId);
     const who = { workspaceId, runId, by, seen: seen ?? revision };
     const came = await db.transaction((q) =>
-      personSteps(q, context, who, (tx, held) => personRefusalSteps(tx, held, by), how(context, by)),
+      personSteps(
+        q,
+        context,
+        who,
+        (tx, held) => personRefusalSteps(tx, held, by),
+        how(context, by),
+      ),
     );
     return came.kind === "saved" ? "saved" : came.reason;
   };
@@ -251,8 +260,7 @@ export async function workflowWorld(
       press((context, by) => again(context, step, by, hint), who),
     write: (step: string, value: unknown, who?: Who) =>
       press((context, by) => write(context, step, by, value), who),
-    machine: (step: string, go: boolean, who?: Who) =>
-      press((_, by) => machine(step, by, go), who),
+    machine: (step: string, go: boolean, who?: Who) => press((_, by) => machine(step, by, go), who),
     stop: (who?: Who) => press(() => close, who),
     async answer(step: string, came: ExecutionAnswer, id?: string) {
       const { execution } = (await run(id)).steps[step]!;
@@ -272,19 +280,21 @@ export async function workflowWorld(
       ),
     /* Invariant: The work that came from workflows, with when an agent started it. */
     work: () =>
-      db.run((q) =>
-        q.all(
-          q.orm
-            .select({
-              ...{ id: q.t.workItem.id, title: q.t.workItem.title, state: q.t.workItem.state },
-              ...{ key: q.t.workStart.idempotencyKey, startedAt: q.t.workStart.startedAt },
-              ...{ startedBy: q.t.workStart.startedBy, workspaceId: q.t.workStart.workspaceId },
-            })
-            .from(q.t.workStart)
-            .innerJoin(q.t.workItem, eq(q.t.workItem.id, q.t.workStart.itemId))
-            .orderBy(q.t.workItem.id),
-        ),
-      ).then((all) => all.filter(({ key }) => key.startsWith("workflow:"))),
+      db
+        .run((q) =>
+          q.all(
+            q.orm
+              .select({
+                ...{ id: q.t.workItem.id, title: q.t.workItem.title, state: q.t.workItem.state },
+                ...{ key: q.t.workStart.idempotencyKey, startedAt: q.t.workStart.startedAt },
+                ...{ startedBy: q.t.workStart.startedBy, workspaceId: q.t.workStart.workspaceId },
+              })
+              .from(q.t.workStart)
+              .innerJoin(q.t.workItem, eq(q.t.workItem.id, q.t.workStart.itemId))
+              .orderBy(q.t.workItem.id),
+          ),
+        )
+        .then((all) => all.filter(({ key }) => key.startsWith("workflow:"))),
     async close() {
       quiet();
       rmSync(dir, { recursive: true, force: true });

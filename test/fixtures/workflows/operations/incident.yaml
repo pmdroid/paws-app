@@ -15,6 +15,7 @@ steps:
     with: { about: checkout }
   update:
     use: workflows/answer
+    when: size.urgent
     takes: { report: size, notes: [open] }
     with: { instructions: Write an update for our customers. Two sentences. }
   check:

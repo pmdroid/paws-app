@@ -139,7 +139,8 @@ export function problems(kit: Kit, definition: Definition): string[] {
     for (const [name, port] of Object.entries(part.takes)) {
       const refs = own.takes[name] === undefined ? [] : list(own.takes[name]);
       if (!refs.length && !port.many) say(`the input ${name} is empty.`);
-      if (refs.length > 1 && !port.many) say(`the input ${name} takes only one.`);
+      if (Array.isArray(own.takes[name]) && !port.many)
+        say(`the input ${name} takes only one, without a list.`);
       for (const ref of refs) {
         const from = givesOf(kit, definition, ref);
         if (!from) say(`there is no step ${ref}.`);

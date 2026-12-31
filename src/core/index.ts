@@ -101,7 +101,7 @@ export { WORK_ITEM_EDGES, transition } from "./transition";
 export type { Checkpoint, RunKind, RunStatus } from "./types";
 export { FakeClock, systemClock, type Clock } from "./clock";
 export { sleep, untilAborted } from "./sleep";
-export { storable } from "./storable";
+export { mapText, storable, storableJson } from "./storable";
 export {
   DEFAULT_BACKOFF_BASE_MS,
   DEFAULT_BACKOFF_CAP_MS,

@@ -288,6 +288,12 @@ export function* workflowSourceSteps(q: Q, workspaceId: string): Steps<WorkflowS
   const { workflowSource: s } = q.t;
   return (yield* q.one(q.orm.select().from(s).where(eq(s.workspaceId, workspaceId)))) ?? null;
 }
+/* Invariant: The lock of everything that changes the files of a workspace. */
+export function* lockWorkflowSourceSteps(q: Q, workspaceId: string): Steps<WorkflowSource | null> {
+  const { workflowSource: s } = q.t;
+  const source = q.orm.select().from(s).where(eq(s.workspaceId, workspaceId));
+  return (yield* q.one(source.for("update"))) ?? null;
+}
 export function* workspacesWithWorkflowsSteps(q: Q): Steps<string[]> {
   const { workflowFile: f } = q.t;
   const rows = yield* q.all(q.orm.selectDistinct({ id: f.workspaceId }).from(f));
@@ -304,9 +310,7 @@ export function* saveWorkflowSourceSteps(
   repository: string | null,
 ): Steps<void> {
   const { workflowSource: s, workflowFile: f } = q.t;
-  const held = yield* q.one(
-    q.orm.select().from(s).where(eq(s.workspaceId, workspaceId)).for("update"),
-  );
+  const held = yield* lockWorkflowSourceSteps(q, workspaceId);
   if ((held?.repository ?? null) === repository) return;
   yield* q.exec(q.orm.delete(f).where(eq(f.workspaceId, workspaceId)));
   if (repository === null) {
@@ -322,32 +326,24 @@ export function* saveWorkflowSourceSteps(
   );
 }
 
-/* Invariant: False when an admin picked another repository since the read began. */
+/* Invariant: Called with the lock of the source. */
 export function* saveWorkflowReadSteps(
   q: Q,
-  read: {
-    workspaceId: string;
-    repository: string;
-    commit: string | null;
-    problem: string | null;
-    /* Invariant: Null keeps the files, since a repository that can't be read says nothing about them. */
-    files: readonly Omit<WorkflowFileRow, "workspaceId" | "createdAt">[] | null;
-  },
+  workspaceId: string,
+  read: Pick<WorkflowSource, "commit" | "readAt" | "problem">,
+): Steps<void> {
+  const { workflowSource: s } = q.t;
+  yield* q.exec(q.orm.update(s).set(read).where(eq(s.workspaceId, workspaceId)));
+}
+
+/* Invariant: Called with the lock of the source. These are all the files that it has now. */
+export function* saveWorkflowFilesSteps(
+  q: Q,
+  workspaceId: string,
+  files: readonly Omit<WorkflowFileRow, "workspaceId" | "createdAt">[],
   now: number,
-): Steps<boolean> {
-  const { workflowSource: s, workflowFile: f } = q.t;
-  const { workspaceId, commit, problem, files } = read;
-  const held = yield* q.one(
-    q.orm.select().from(s).where(eq(s.workspaceId, workspaceId)).for("update"),
-  );
-  if (held?.repository !== read.repository) return false;
-  yield* q.exec(
-    q.orm
-      .update(s)
-      .set({ commit: commit ?? held.commit, readAt: now, problem })
-      .where(eq(s.workspaceId, workspaceId)),
-  );
-  if (!files) return true;
+): Steps<void> {
+  const { workflowFile: f } = q.t;
   const names = files.map(({ workflow }) => workflow);
   yield* q.exec(
     q.orm
@@ -366,7 +362,6 @@ export function* saveWorkflowReadSteps(
         .values({ workspaceId, ...file, createdAt: now })
         .onConflictDoUpdate({ target: [f.workspaceId, f.workflow], set: { ...file } }),
     );
-  return true;
 }
 
 export function* workflowFilesSteps(q: Q, workspaceId: string): Steps<WorkflowFileRow[]> {

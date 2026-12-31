@@ -12,6 +12,7 @@ import {
   type Contract,
   type Step,
 } from "../plugins";
+import { mapText, storableJson } from "../core";
 import { redactAgentText } from "../runner-protocol";
 import { words } from "./definition";
 
@@ -24,7 +25,7 @@ const MOST_BYTES = 256 * 1024;
 
 /* Security: Two plugins meet at a contract, so for the names that Paws knows its own schema counts, not the plugin's. */
 export function checkedGives(contract: Contract, value: unknown): unknown {
-  const read = (KNOWN.get(contract.name) ?? contract).schema.safeParse(value);
+  const read = (KNOWN.get(contract.name) ?? contract).schema.safeParse(storableJson(value));
   if (!read.success) throw new Error(`This isn't ${contract.name}. ${words(read.error, "gives")}`);
   if (Buffer.byteLength(JSON.stringify(read.data) ?? "") > MOST_BYTES)
     throw new Error(`The result is larger than ${MOST_BYTES / 1024} KB.`);
@@ -44,11 +45,5 @@ export function checkedResult(
 }
 
 /* Security: A secret that a plugin read must not get into a result, a page or the helper. */
-export function withoutSecrets<T>(value: T, secrets: readonly string[]): T {
-  if (typeof value === "string") return redactAgentText(value, secrets) as T;
-  if (Array.isArray(value)) return value.map((one) => withoutSecrets(one, secrets)) as T;
-  if (typeof value !== "object" || value === null) return value;
-  return Object.fromEntries(
-    Object.entries(value).map(([key, one]) => [key, withoutSecrets(one, secrets)]),
-  ) as T;
-}
+export const withoutSecrets = <T>(value: T, secrets: readonly string[]): T =>
+  mapText(value, (text) => redactAgentText(text, secrets));

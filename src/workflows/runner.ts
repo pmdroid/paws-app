@@ -16,9 +16,11 @@ import {
   type WorkflowRunRow,
   type WorkflowStepRow,
 } from "../db";
-import type { Event, Step } from "../plugins";
+import { errorSummary, storable, storableJson } from "../core";
+import { Thing, type Event, type Step } from "../plugins";
 import { FAILED, list, ways, type Definition, type Kit } from "./definition";
 import { settle, stateOf, type RunState } from "./next";
+import { checkedResult } from "./results";
 
 export type Run = WorkflowRunRow<Definition>;
 export type AnyCall = Parameters<NonNullable<Step["run"]>>[1];
@@ -30,6 +32,7 @@ export const ASK = "ask";
 export const LOOK = "look";
 export const DECISION = "paws/decision";
 const LIMIT_MS = 5 * 60_000;
+const SIDE_BY_SIDE = 4;
 export const NO_MACHINES = "This team may not use virtual machines for workflows.";
 
 export const fits = (settings: Readonly<Record<string, unknown>>, { about }: Event) =>
@@ -93,6 +96,18 @@ export function callOf(kit: Kit, run: Run, id: string): AnyCall {
   };
 }
 
+/* Invariant: What an agent found, checked like the result of every other step. It throws with the reason. */
+function settled(kit: Kit, run: Run, id: string, result: unknown) {
+  const { use } = run.definition.steps[id]!;
+  const step = kit.steps.get(use);
+  if (!step?.agent) throw new Error(`No installed plugin has the step ${use}.`);
+  const answer = step.agent.answer.safeParse((result as { answer?: unknown } | null)?.answer);
+  if (!answer.success) throw new Error("The agent's answer doesn't fit its form.");
+  const call = callOf(kit, run, id);
+  const came = step.agent.settle(answer.data, call, run.definition.repositories);
+  return checkedResult(step, call.settings, came);
+}
+
 /* Invariant: How a step ended, once its execution did. */
 function ending(kit: Kit, run: Run, id: string, execution: Execution | undefined): WorkflowStepRow {
   const row = run.steps[id]!;
@@ -100,15 +115,14 @@ function ending(kit: Kit, run: Run, id: string, execution: Execution | undefined
   const { reason, result, state } = execution;
   if (state === "unclear") return { ...row, state, reason: reason ?? "" };
   if (state !== "done") return { ...row, state: "failed", reason: reason ?? "" };
-  const step = kit.steps.get(run.definition.steps[id]!.use);
-  let came = result;
-  if (step?.agent) {
-    const answer = step.agent.answer.safeParse((result as { answer: unknown }).answer);
-    if (!answer.success)
-      return { ...row, state: "failed", reason: "The agent's answer doesn't fit its form." };
-    came = step.agent.settle(answer.data, callOf(kit, run, id), run.definition.repositories);
-  }
-  const { gives, choice } = came as { gives: unknown; choice?: string };
+  let came = result as { gives: unknown; choice?: string };
+  if (execution.kind === LOOK)
+    try {
+      came = settled(kit, run, id, result);
+    } catch (error) {
+      return { ...row, state: "failed", reason: storable(errorSummary(error)) };
+    }
+  const { gives, choice } = came;
   const { reason: _, ...rest } = row;
   return { ...rest, state: "done", gives, ...(choice ? { choice } : {}) };
 }
@@ -174,9 +188,13 @@ function* moveSteps(q: Q, context: With, was: Run, changed: Run): Steps<Run> {
     const now = settle(run.definition, run.steps);
     const steps = Object.entries(run.steps).map(([id, row]) => [id, { ...row, ...now[id] }]);
     run = { ...run, steps: Object.fromEntries(steps) };
-    const ready = Object.keys(run.steps).filter((id) => run.steps[id]!.state === "ready");
-    if (!ready.length) break;
-    for (const id of ready) run = yield* startStep(q, context, run, id);
+    const all = Object.entries(run.steps);
+    const full = all.filter(([, row]) => row.state === "running").length >= SIDE_BY_SIDE;
+    const [next] = all.find(
+      ([id, row]) => row.state === "ready" && !(full && run.definition.steps[id]!.use !== DECISION),
+    ) ?? [null];
+    if (next === null) break;
+    run = yield* startStep(q, context, run, next);
   }
   const state = runState(run);
   yield* saveWorkflowRunSteps(q, was, { ...run, state }, context.now);
@@ -293,20 +311,23 @@ export const decide = ({ kit, now }: With, id: string, by: string, given: Decisi
     if (own?.use !== DECISION) return "There is nothing to decide here.";
     if (run.steps[id]!.state !== "asking") return "Somebody already decided this.";
     const { choices = {} } = own.with as { choices?: Readonly<Record<string, string>> };
-    const { choice, belongsTo } = given;
+    const { choice } = given;
     if (!Object.hasOwn(choices, choice)) return "This choice isn't in the workflow.";
     const from = shownBy(kit, run, own.takes.show as string);
-    const read = from?.schema.safeParse(given.value);
-    if (!read?.success) return "The text doesn't fit its form.";
+    const read = from?.schema.safeParse(storableJson(given.value));
+    const about = Thing.optional().safeParse(storableJson(given.belongsTo));
+    if (!read?.success || !about.success) return "The text doesn't fit its form.";
     const value = read.data;
     for (const step of Object.values(run.definition.steps)) {
       if (!ways(step.when).some((one) => one.step === id && one.choice === choice)) continue;
       for (const { contract, full } of Object.values(kit.steps.get(step.use)?.takes ?? {})) {
-        const empty = full.find((name) => !(value as Readonly<Record<string, unknown>>)?.[name]);
+        const empty = full.find(
+          (name) => !String((value as Readonly<Record<string, unknown>>)?.[name] ?? "").trim(),
+        );
         if (contract.approves && empty) return `"${empty}" is still empty.`;
       }
     }
-    const gives = { value, by, at: now, ...(belongsTo ? { belongsTo } : {}) };
+    const gives = { value, by, at: now, ...(about.data ? { belongsTo: about.data } : {}) };
     return put(run, id, { ...run.steps[id]!, state: "done", choice, by, gives });
   });
 
@@ -337,7 +358,7 @@ export const again = ({ kit }: With, id: string, by: string, hint?: string): How
     const open = put(run, shown, {
       ...{ state: "open", gives, by },
       ...(execution ? { execution } : {}),
-      ...(hint ? { hint } : {}),
+      ...(hint ? { hint: storable(hint) } : {}),
     });
     return put(open, id, { state: "open" });
   });
@@ -359,7 +380,7 @@ export const write = ({ kit, now }: With, id: string, by: string, value: unknown
       (state === "open" && !steps[id]!.when);
     if (!step?.ask || step.choices || !shown || !free)
       return "This text can't be written by hand now.";
-    const text = step.gives.schema.safeParse(value);
+    const text = step.gives.schema.safeParse(storableJson(value));
     if (!text.success) return "The text doesn't fit its form.";
     if (waits) yield* cancelExecutionSteps(q, held.id, "A person wrote the text.", now);
     return put(run, id, {
@@ -378,7 +399,7 @@ export const retry = ({ kit }: With, id: string, by: string, worked?: { gives: u
     if (row.state !== "unclear") return "Paws knows that this step didn't work.";
     const gives = kit.steps
       .get(run.definition.steps[id]!.use)
-      ?.gives.schema.safeParse(worked.gives);
+      ?.gives.schema.safeParse(storableJson(worked.gives));
     if (!gives?.success) return "The result doesn't fit its form.";
     return put(run, id, { ...rest, state: "done", by, gives: gives.data });
   });

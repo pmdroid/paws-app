@@ -193,9 +193,7 @@ export function askKind(options: {
       if (!ask) throw new Refused("This step asks the helper nothing.");
       const { workspaceId } = execution;
       const at = now();
-      const asked = await store.run((q) =>
-        helperQuestionsBeforeSteps(q, { workspaceId, id: execution.id, since: dayStart(at) }),
-      );
+      const asked = await store.run((q) => helperQuestionsBeforeSteps(q, execution, dayStart(at)));
       if (asked >= limits.aDay)
         return {
           later: tomorrow(at),

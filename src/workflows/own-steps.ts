@@ -13,6 +13,7 @@ import {
   type WorkflowKit,
 } from "../plugins";
 import { Anything } from "./definition";
+import { parseTime, validTimeZone } from "../core";
 import { Refused } from "../executions";
 
 export type Plan = z.output<typeof Proposal.schema>;
@@ -42,14 +43,19 @@ export const ownParts = (work: Work) =>
           every: z.enum(["day", "week"]).meta({ title: "Every" }),
           at: z
             .string()
-            .regex(/^\d\d:\d\d$/)
+            .refine((at) => at.length === 5 && parseTime(at), "Write a time such as 08:00.")
             .default("08:00")
             .meta({ title: "At" }),
           day: z
             .enum(["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"])
             .default("monday")
             .meta({ title: "Day of the week" }),
-          zone: z.string().max(64).default("UTC").meta({ title: "Time zone" }),
+          zone: z
+            .string()
+            .max(64)
+            .refine(validTimeZone, "Write a time zone such as Europe/Berlin.")
+            .default("UTC")
+            .meta({ title: "Time zone" }),
         }),
       }),
     },

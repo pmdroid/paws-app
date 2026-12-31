@@ -13,7 +13,7 @@ import {
   or,
   sql,
 } from "drizzle-orm";
-import { ulid } from "../core";
+import { storable, ulid } from "../core";
 import type { Q, Steps } from "./db";
 import {
   closeExecutionJobSteps,
@@ -115,7 +115,8 @@ export function* executionsSteps(q: Q, ids: readonly string[]): Steps<Execution[
 /* Invariant: How many questions of today go before this one, also those that run now on another control plane. */
 export function* helperQuestionsBeforeSteps(
   q: Q,
-  at: Readonly<{ workspaceId: string; id: string; since: number }>,
+  mine: Pick<Execution, "workspaceId" | "id" | "deadlineAt">,
+  since: number,
 ): Steps<number> {
   const { execution: e } = q.t;
   const row = yield* q.one(
@@ -124,11 +125,17 @@ export function* helperQuestionsBeforeSteps(
       .from(e)
       .where(
         and(
-          eq(e.workspaceId, at.workspaceId),
-          eq(e.kind, "ask"),
+          ...[eq(e.workspaceId, mine.workspaceId), eq(e.kind, "ask"), ne(e.id, mine.id)],
           or(
-            and(gt(e.starts, 0), gte(e.endedAt, at.since), ne(e.id, at.id)),
-            and(eq(e.state, "working"), lt(e.id, at.id)),
+            /* Why: A question that ended while it only waited for the next day was never asked. */
+            and(gte(e.endedAt, since), or(isNotNull(e.deadlineAt), gt(e.errors, 0))),
+            and(
+              eq(e.state, "working"),
+              or(
+                lt(e.deadlineAt, mine.deadlineAt!),
+                and(eq(e.deadlineAt, mine.deadlineAt!), lt(e.id, mine.id)),
+              ),
+            ),
           ),
         ),
       ),
@@ -233,13 +240,13 @@ function* endExecutionSteps(
   } = {},
 ): Steps<void> {
   const { execution: e } = q.t;
-  const { result, usage, ...rest } = more;
+  const { result, usage, reason = null, ...rest } = more;
   yield* q.exec(
     q.orm
       .update(e)
       .set({
-        reason: null,
         ...rest,
+        reason: reason && storable(reason),
         state,
         endedAt: now,
         ...(state === "done"
@@ -464,7 +471,7 @@ export function* saveExecutionSteps(
     yield* q.exec(
       q.orm
         .update(e)
-        .set({ state: "waiting", deadlineAt: null, reason: came.reason })
+        .set({ state: "waiting", deadlineAt: null, reason: storable(came.reason) })
         .where(eq(e.id, id)),
     );
     return true;
@@ -479,7 +486,7 @@ export function* saveExecutionSteps(
     yield* q.exec(
       q.orm
         .update(e)
-        .set({ state: "waiting", deadlineAt: null, errors, reason })
+        .set({ state: "waiting", deadlineAt: null, errors, reason: storable(reason) })
         .where(eq(e.id, id)),
     );
   }
