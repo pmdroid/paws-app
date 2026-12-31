@@ -1,4 +1,4 @@
-export { FIRST_ACTIVITY_BODY, acknowledgementBody, sessionCreatedAt, utcTime } from "./first-reply";
+export { FIRST_ACTIVITY_BODY, acknowledgementBody, utcTime } from "./first-reply";
 export type { TrackerAdapter, TrackerRequestOptions } from "./adapter";
 export {
   budgetFromHeaders,
@@ -6,7 +6,6 @@ export {
   currentLinearCaller,
   linearBudget,
   linearCaller,
-  linearCallerFor,
   linearDefaultCallers,
   linearItem,
   LinearRateLimitError,
@@ -51,7 +50,7 @@ export {
 } from "./graphql";
 export type { LinearClient } from "./graphql";
 export { createLinearRepositoryMethods } from "./repositories";
-export { NOTICE_FOOTER, NOTICE_MARKER, noticeCommentId } from "./notice-comments";
+export { NOTICE_FOOTER, NOTICE_MARKER } from "./notice-comments";
 export { createLinearMergeReads } from "./merge-context";
 export type { LinearMergeContext } from "./merge-context";
 export type { LinearRepositoryAdapter, RepositorySuggestionsInput } from "./repositories";
@@ -60,12 +59,10 @@ export {
   LINEAR_APP_SCOPES,
   exchangeLinearCode,
   linearAuthorizeUrl,
-  linearNeedsReconnect,
   refreshLinearToken,
 } from "./oauth";
 export type { FetchLike, LinearAuth, StoredLinearToken } from "./oauth";
 export { createLinearTracker } from "./tracker";
-export { subIssueId, planProjectIssueId } from "./legacy-ids";
 export {
   linearConnectionChangedEvent,
   linearIssueClosedEvent,
@@ -127,11 +124,7 @@ export type {
 export {
   parseLinearAdministration,
   parseLinearUndelegation,
-  parsePolledUndelegation,
   parseLinearIssueClosed,
-  parseLinearIssueLabelsChange,
-  parseLinearIssueProjectChange,
-  parseLinearSessionInstallation,
 } from "./administration";
 export type {
   LinearAdministration,
@@ -166,7 +159,6 @@ export {
   type LinearSourceSettings,
 } from "./source";
 export { promptMetadata } from "./events";
-export { callerClient, defaultCallerClient } from "./graphql";
 export type { EnvSource } from "./oauth";
 export type { IssueStartReads } from "./issue-start";
 export { createLinearIssueDelegation } from "./issue-delegation";

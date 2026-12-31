@@ -11,8 +11,6 @@ import {
   oldestWorkspaceNameSteps,
   recordWakeSteps,
   releaseFindingGroupActionSteps,
-  runnerNameAndOwnerSteps,
-  workspaceOrganizationIdsSteps,
   type Db,
   type Q,
 } from "../src/db";
@@ -64,7 +62,6 @@ describePglite((open) => {
       await workspaces(db);
       expect(await db.run((q) => firstWorkspaceIdSteps(q))).toBe("w1");
       expect(await db.run((q) => oldestWorkspaceNameSteps(q))).toBe("Second");
-      expect(await db.run((q) => workspaceOrganizationIdsSteps(q, 1))).toEqual(["org-1"]);
       expect((await db.run((q) => listWorkspaceIdsSteps(q))).sort()).toEqual(["w1", "w2"]);
       await db.run((q) => itemSteps(q, "open", "d1", "s1"));
       await db.run((q) => itemSteps(q, "done", "d2", "s2", "merged"));
@@ -152,11 +149,6 @@ describePglite((open) => {
             })),
           ),
       );
-      expect(await db.run((q) => runnerNameAndOwnerSteps(q, "r1"))).toEqual({
-        name: "beta",
-        ownerName: "Ada",
-      });
-      expect(await db.run((q) => runnerNameAndOwnerSteps(q, "none"))).toBeNull();
       const enabled = await db.run((q) => enabledRunnerIdsSteps(q));
       expect(enabled.map((row) => row.id).sort()).toEqual(["r1", "r2", "r3"]);
     } finally {

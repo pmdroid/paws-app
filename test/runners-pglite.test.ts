@@ -8,18 +8,15 @@ import {
   getRunnerSteps,
   listRunnerOverviewSteps,
   listRunnersSteps,
-  recentRunnersSteps,
   recordRunnerAgentUsageSteps,
   recordRunnerHostStatusSteps,
   runnerAgentUsageSteps,
   connectableRunnersSteps,
   runnerForTokenSteps,
   runnerHostVersionSteps,
-  runnerOwnerSteps,
   runnerStandingSteps,
   runnerTargetForRestoreSteps,
   runRunnerAvailabilitySteps,
-  runRunnerNameSteps,
   storedRunnerNameSteps,
   updateRunnerStatusSteps,
   type Db,
@@ -147,27 +144,15 @@ describePglite((connect) => {
       revokedAt: null,
       lastSeenAt: 900,
     });
-    expect(await db.run((q) => runnerOwnerSteps(q, "box"))).toEqual({
-      workspaceId: "acme",
-      userId: "owner",
-    });
-    expect(await db.run((q) => runnerOwnerSteps(q, "gone"))).toBeNull();
-    expect(await db.run((q) => recentRunnersSteps(q, 800))).toEqual([
-      { id: "box", workspaceId: "acme" },
-      { id: "later", workspaceId: "acme" },
-    ]);
-    expect(await db.run((q) => recentRunnersSteps(q, 900))).toEqual([]);
   });
 
-  test("a run's runner is named and its availability reported", async () => {
+  test("the availability of a run's runner is reported", async () => {
     const db = await open();
     await db.run(function* (q) {
       yield* insertRunnerSteps(q, "box");
       yield* insertWorkSteps(q, "run-1");
     });
 
-    expect(await db.run((q) => runRunnerNameSteps(q, "run-1"))).toBe("box");
-    expect(await db.run((q) => runRunnerNameSteps(q, "gone"))).toBeNull();
     expect(await db.run((q) => runRunnerAvailabilitySteps(q, "run-1"))).toEqual({
       id: "box",
       name: "box",

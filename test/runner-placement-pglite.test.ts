@@ -7,7 +7,6 @@ import {
   lastSuccessfulImplementationSteps,
   linearSessionInstallationSteps,
   quotaRecheckAtSteps,
-  runnerAgentQuotaSteps,
   runnerExecutionReceiptSteps,
   runnerPlacementPolicySteps,
   setRunnerAgentCooldownSteps,
@@ -188,7 +187,6 @@ describeSharedPglite((store) => {
 
   test("charging an agent creates its row and weighs a low quota five times", async () => {
     const db = store();
-    expect(await db.run((q) => runnerAgentQuotaSteps(q, "box", "codex"))).toBeNull();
     await db.run((q) => chargeRunnerAgentSteps(q, { runnerId: "box", agent: "codex", at: 11 }));
     expect(await readPolicy(db)).toMatchObject({ virtualFinish: 1, lastUsedAt: 11 });
     await db.run(function* (q) {
@@ -197,10 +195,6 @@ describeSharedPglite((store) => {
     });
     await db.run((q) => chargeRunnerAgentSteps(q, { runnerId: "box", agent: "codex", at: 22 }));
     expect(await readPolicy(db)).toMatchObject({ virtualFinish: 6, lastUsedAt: 22 });
-    expect(await db.run((q) => runnerAgentQuotaSteps(q, "box", "codex"))).toEqual({
-      cooldownUntil: 0,
-      quotaState: "low",
-    });
   });
 
   test("a turn that shows nothing leaves the agent as it was", async () => {

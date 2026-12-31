@@ -130,21 +130,6 @@ export function linearDefaultCallers<T extends object>(
   });
 }
 
-export function linearCallerFor<T extends object>(
-  target: T,
-  caller: string,
-  priority?: LinearPriority,
-): T {
-  return new Proxy(target, {
-    get(object, key) {
-      const value: unknown = Reflect.get(object, key);
-      if (typeof value !== "function") return value;
-      return (...args: unknown[]) =>
-        linearCaller(caller, () => value.apply(object, args), priority);
-    },
-  });
-}
-
 export function currentLinearCaller(): LinearCallerContext {
   const store = callers.getStore();
   return {
@@ -269,10 +254,6 @@ export function createLinearLedger(
 
 export function useLinearLedger(client: object, ledger: LinearLedger): void {
   ledgers.set(client, ledger);
-}
-
-export function linearLedger(client: object): LinearLedger | null {
-  return ledgers.get(client) ?? null;
 }
 
 export function linearBudget(client: object): LinearRateBudget | null {

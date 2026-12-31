@@ -596,14 +596,6 @@ export function* oldestWorkspaceNameSteps(q: Q) {
   return row?.name ?? null;
 }
 
-export function* workspaceOrganizationIdsSteps(q: Q, limit: number) {
-  const { workspace: w } = q.t;
-  const rows = yield* q.all(
-    q.orm.select({ id: w.linearOrganizationId }).from(w).orderBy(asc(w.id)).limit(limit),
-  );
-  return rows.flatMap((row) => (row.id === null ? [] : [row.id]));
-}
-
 export function* listWorkspaceIdsSteps(q: Q) {
   const { workspace: w } = q.t;
   return (yield* q.all(q.orm.select({ id: w.id }).from(w))).map((row) => row.id);

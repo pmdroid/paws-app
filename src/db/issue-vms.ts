@@ -478,18 +478,6 @@ export function* sweptIssueVmIdsSteps(q: Q) {
   return rows.map((row) => row.id);
 }
 
-export function* deletingHostIssueVmIdsSteps(q: Q, hostRunnerId: string) {
-  const { issueVm: v } = q.t;
-  const rows = yield* q.all(
-    q.orm
-      .select({ id: v.id })
-      .from(v)
-      .where(and(eq(v.hostRunnerId, hostRunnerId), eq(v.state, "deleting")))
-      .orderBy(v.id),
-  );
-  return rows.map((row) => row.id);
-}
-
 export function* liveHostIssueVmsSteps(q: Q, hostRunnerId: string) {
   const { issueVm: v } = q.t;
   const rows = yield* q.all(
