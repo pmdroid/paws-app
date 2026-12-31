@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { removeWorkflowTeamSteps, saveWorkflowTeamSteps, visibleWorkSteps } from "../src/db";
@@ -422,6 +423,21 @@ describePglite((open) => {
         const value = { title: "Hello", text: "Sent by hand." };
         expect(await at.press(id, { do: "it-worked", step: "tell", value })).toMatchObject({
           ...{ kind: "saved", page: { state: "done", open: false } },
+        });
+      },
+    );
+
+    withWorld(
+      "shows the run after an update that changes what the step's file may say",
+      async (at) => {
+        const id = await at.begin("1", { flow: LOOKS });
+        const look = at.kit.steps.get("test/look")!;
+        const settings = z.strictObject({ depth: z.number() });
+        (at.kit.steps as Map<string, unknown>).set("test/look", { ...look, settings });
+        const page = await at.page(id);
+        expect(page).toMatchObject({ machines: [{ step: "look", repository: null, minutes: 60 }] });
+        expect(await at.press(id, { do: "machine", step: "look", go: false })).toMatchObject({
+          kind: "saved",
         });
       },
     );

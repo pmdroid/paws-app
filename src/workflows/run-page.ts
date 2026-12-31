@@ -25,7 +25,7 @@ import {
   type WorkflowRunLine as StoredLine,
 } from "../db";
 import type { OwnExtensions } from "../extensions";
-import { Evidence, type Contract, type Thing } from "../plugins";
+import { Evidence, type Contract, type Step, type Thing } from "../plugins";
 import { LOOK_MINUTES } from "../runner-protocol";
 import { personRefusalSteps, seesRunSteps } from "./access";
 import { after, before, ways, type Definition, type Kit } from "./definition";
@@ -112,6 +112,16 @@ export const askedOf = (kit: Kit, run: Run, id: string, repositories: readonly s
     notes: (takes.notes ?? []) as readonly { things: readonly Thing[] }[],
     form: contract && only ? formOf(contract, takes.show, repositories, only) : null,
   };
+};
+
+const whereOf = (kit: Kit, run: Run, id: string, agent: NonNullable<Step["agent"]>) => {
+  const { repositories } = run.definition;
+  try {
+    return agent.where(callOf(kit, run, id).settings, repositories);
+  } catch {
+    // Why: An update of the plugin can refuse what the file says. The page still has to open, so a person can go on or stop.
+    return { repository: null, minutes: LOOK_MINUTES.most };
+  }
 };
 
 const without = (value: unknown, names: readonly string[]) =>
@@ -257,10 +267,7 @@ export function* pageSteps(
     .flatMap((id): WorkflowMachineAsk[] => {
       const agent = kit.steps.get(definition.steps[id]!.use)?.agent;
       if (!agent) return [];
-      const { repository, minutes } = agent.where(
-        callOf(kit, run, id).settings,
-        definition.repositories,
-      );
+      const { repository, minutes } = whereOf(kit, run, id, agent);
       return [
         {
           ...{ step: id, title: titleOf(id), repository },
