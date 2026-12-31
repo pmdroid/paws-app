@@ -397,6 +397,7 @@ export async function probePublicationStop(
       wipCommit: head,
       baseSha: base,
     });
+    await setItem(owned.id, { acceptedHead: head });
     const snapshot = {
       candidate: { session: "producer", model: "scripted", provider: "fake" },
       profiles: { implementer: { agent: "codex" }, reviewer: { agent: "codex" } },
