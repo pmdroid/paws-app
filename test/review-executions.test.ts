@@ -11,6 +11,8 @@ import {
   EXECUTION_EVENT_QUEUE,
   getJob,
   JobLoop,
+  listOpenQuestions,
+  listWaitsSteps,
   parkCloseoutSteps,
   recordItemCandidate,
   storedRunnerAnswerSteps,
@@ -18,10 +20,11 @@ import {
   type Execution,
 } from "../src/db";
 import { readRefusedTool, readRunnerCommand, registerExecutionEvents } from "../src/executions";
+import { sweepLiveness } from "../src/liveness";
 import { createAcpReviewer } from "../src/loop";
 import { reviewTurns } from "../src/loop/review-commands";
 import { RunnerResultSchema, type RunnerCommand, type RunnerEvent } from "../src/runner-protocol";
-import { bindFixtureAccounts, offerFixtureModels, seedCredential } from "./pglite-fixtures";
+import { bindFixtureAccounts, offerFixtureModels, seed, seedCredential } from "./pglite-fixtures";
 import { BASE, HEAD, NEXT_HEAD, workExecutionFixture } from "./work-execution-fixture";
 
 type Fixture = Awaited<ReturnType<typeof workExecutionFixture>>;
@@ -333,6 +336,29 @@ test("a usage limit moves the review to another account and is no error of it", 
   expect((await costs(f)).map(({ commandId }) => commandId).toSorted()).toEqual(
     [first.id, next.id].toSorted(),
   );
+});
+
+test("a review waits for the reset of the only account, and nobody is asked about a runner", async () => {
+  const f = await fixture();
+  const at = plane(f, "one");
+  await at.look();
+  await at.answer(await at.sent(), {
+    stopReason: "error",
+    errorMessage: "You've hit your usage limit. Try again at Nov 11th, 2030 6:35 AM.",
+  });
+  await at.look();
+  await at.pass();
+  const waits = await f.db.run((q) => listWaitsSteps(q, [f.item.id]));
+  expect(waits).toMatchObject([{ reason: "quota_cooldown", atDeadline: "retry" }]);
+  expect(waits[0]!.deadlineAt).toBeGreaterThan(f.clock.now() + 60 * 60_000);
+  f.clock.advance(60 * 60_000);
+  await sweepLiveness(f.db, f.clock.now());
+  expect(await listOpenQuestions(f.db)).toEqual([]);
+  f.clock.advance(waits[0]!.deadlineAt! - f.clock.now());
+  const seen = { lastSeenAt: f.clock.now() };
+  await seed(f.db, (q) => q.orm.update(q.t.runner).set(seen));
+  await at.sent();
+  expect(await f.db.run((q) => listWaitsSteps(q, [f.item.id]))).toEqual([]);
 });
 
 test("a review whose agent says it is signed out moves to another account", async () => {

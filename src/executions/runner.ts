@@ -205,6 +205,7 @@ export function createRunnerKind(options: {
     if (await store.run((q) => itemHasCommandAwaySteps(q, itemId))) return later(OTHER_COMMAND);
     const { provider, exclude = [] } = sending.ask.turn ?? {};
     let wait: { later: number; reason: string } | undefined;
+    let resetsAt: number | null = null;
     try {
       const offers = await places.withRoom({
         ...{ itemId, role: roleOf(work.purpose), purpose: "work", signal },
@@ -224,8 +225,10 @@ export function createRunnerKind(options: {
           wait = later((full(error) ? new RunnerCapacityWait([id]) : (error as Error)).message);
         }
     } catch (error) {
-      if (error instanceof UsageLimitPause) wait = { later: error.resumeAt, reason: error.message };
-      else if (error instanceof RunnerModelUnavailable || error instanceof RunnerSetupRequired)
+      if (error instanceof UsageLimitPause) {
+        resetsAt = error.resumeAt;
+        wait = { later: resetsAt, reason: error.message };
+      } else if (error instanceof RunnerModelUnavailable || error instanceof RunnerSetupRequired)
         throw new Refused(error.message, { cause: error });
       else if (error instanceof RunnerCapacityWait)
         wait = {
@@ -235,9 +238,11 @@ export function createRunnerKind(options: {
       else throw error;
     }
     const line = wait!.reason;
-    await store.transaction((q) =>
-      closeoutWaitSteps(q, itemId, { reason: "task_runner", line }, now(), "task"),
-    );
+    const waits =
+      resetsAt === null
+        ? { reason: "task_runner" as const, line }
+        : { reason: "quota_cooldown" as const, line, deadlineAt: resetsAt };
+    await store.transaction((q) => closeoutWaitSteps(q, itemId, waits, now(), "task"));
     return wait!;
   }
 
