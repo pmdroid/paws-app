@@ -750,7 +750,7 @@ export interface StatusProject {
 export const GENERATED_AT_HEADER = "Paws-Generated-At";
 
 export const RISK_TIERS = ["high", "normal"] as const;
-export const RISK_LISTS = ["settings", "file", "built-in"] as const;
+export const RISK_LISTS = ["settings", "file", "built-in", "rule-files"] as const;
 export type RiskTier = (typeof RISK_TIERS)[number];
 export type RiskList = (typeof RISK_LISTS)[number];
 

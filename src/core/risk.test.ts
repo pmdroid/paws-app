@@ -1,11 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import {
-  classifyRisk,
-  classifyRiskByList,
-  highRiskGlobError,
-  parseHighRiskPathsFile,
-  riskLine,
-} from "./risk";
+import { classifyRisk, classifyRuleFiles, highRiskGlobError, riskLine } from "./risk";
 
 const PAWS_APP = [
   "src/auth/**",
@@ -61,11 +55,14 @@ describe("classifyRisk", () => {
   });
 });
 
-describe("classifyRiskByList", () => {
-  test.each([".agents/closeout.yaml", ".paws/high-risk-paths", ".rulecheck/rules/a.rule.ts"])(
-    "%s is high-risk with empty lists",
+describe("classifyRuleFiles", () => {
+  const ALL = [".agents/**", ".paws/**", ".rulecheck/**"] as const;
+  const CONFIG = ".agents/paws.yaml";
+
+  test.each([".agents/closeout.yaml", ".paws/settings", ".rulecheck/rules/a.rule.ts"])(
+    "%s needs a person when main asks for its folder",
     (path) => {
-      expect(classifyRiskByList([path], { settings: [], file: [] })).toMatchObject({
+      expect(classifyRuleFiles([path, "src/x.ts"], ALL, null)).toEqual({
         tier: "high",
         paths: [path],
         matches: [{ path, lists: ["built-in"] }],
@@ -73,39 +70,24 @@ describe("classifyRiskByList", () => {
     },
   );
 
-  test("an ordinary path is normal with empty lists", () => {
-    expect(classifyRiskByList(["src/x.ts"], { settings: [], file: [] })).toEqual({
+  test("only the folders main asks about count", () => {
+    expect(
+      classifyRuleFiles([".rulecheck/a.rule.ts", CONFIG], [".agents/**", ".paws/**"], null).paths,
+    ).toEqual([CONFIG]);
+    expect(classifyRuleFiles([".agents/closeout.yaml", "src/x.ts"], [], null)).toEqual({
       tier: "normal",
       paths: [],
       matches: [],
     });
   });
 
-  test("settings and repository globs add paths to the built-ins", () => {
-    expect(
-      classifyRiskByList([".agents/closeout.yaml", "src/auth.ts", "infra/app.tf"], {
-        settings: ["src/auth.ts", ".agents/**"],
-        file: parseHighRiskPathsFile("infra/**"),
-      }),
-    ).toEqual({
-      tier: "high",
-      paths: [".agents/closeout.yaml", "infra/app.tf", "src/auth.ts"],
-      matches: [
-        { path: ".agents/closeout.yaml", lists: ["built-in", "settings"] },
-        { path: "infra/app.tf", lists: ["file"] },
-        { path: "src/auth.ts", lists: ["settings"] },
-      ],
-    });
-  });
-});
-
-describe("parseHighRiskPathsFile", () => {
-  test("reads one glob per line and skips comments, blanks and invalid lines", () => {
-    expect(
-      parseHighRiskPathsFile(
-        "# Paths a person approves\n\nsrc/auth/**\r\n  infra/*.tf  \n!src/auth/**\n/abs\nsrc/auth/**\n",
-      ),
-    ).toEqual(["src/auth/**", "infra/*.tf"]);
+  test("a change to the choice asks, whatever main says about its folder", () => {
+    expect(classifyRuleFiles([CONFIG], [], CONFIG).matches).toEqual([
+      { path: CONFIG, lists: ["rule-files"] },
+    ]);
+    expect(classifyRuleFiles([CONFIG], ALL, CONFIG).matches).toEqual([
+      { path: CONFIG, lists: ["built-in", "rule-files"] },
+    ]);
   });
 });
 

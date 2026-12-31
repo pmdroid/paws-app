@@ -33,6 +33,7 @@ type Setup = {
   decision?: "accepted" | "rejected";
   finished?: boolean;
   tier?: "normal" | "high" | null;
+  changed?: string[] | null;
   mainMoved?: "ci" | "closeout" | null;
   steps?: { id: string; kind: "command" | "review"; state: "passed" | "failed" }[];
 };
@@ -121,6 +122,7 @@ async function setup(input: Setup = {}): Promise<Db> {
         base: "b".repeat(40),
         tier: input.tier ?? "normal",
         paths: [],
+        ...(input.changed === null ? {} : { changedPaths: input.changed ?? ["src/a.ts"] }),
         classifiedAt: 1,
       }),
     );
@@ -140,6 +142,7 @@ const read = (db: Db, over: Partial<Parameters<typeof conflictChecksFor>[1]> = {
     reason: "conflict",
     policy: policy(["lint", "typecheck"]),
     briefs: false,
+    highRiskGlobs: async () => [],
     ...over,
   });
 
@@ -203,7 +206,18 @@ const refused: [string, Setup, Partial<Parameters<typeof conflictChecksFor>[1]>]
   ["the accepted head's run was rejected", { decision: "rejected" }, {}],
   ["the accepted head's run is unfinished", { finished: false }, {}],
   ["the accepted head has no risk row", { tier: null }, {}],
-  ["the accepted head is high risk", { tier: "high" }, {}],
+  ["the accepted head's paths are unknown", { changed: null }, {}],
+  ["the accepted head changes one of Paws' rule files", { changed: [".rulecheck/a.rule.ts"] }, {}],
+  [
+    "the accepted head changes a high-risk path of the repository",
+    { changed: ["src/auth/a.ts"] },
+    { highRiskGlobs: async () => ["src/auth/**"] },
+  ],
+  [
+    "the repository's high-risk paths are unreadable",
+    {},
+    { highRiskGlobs: async () => Promise.reject(new Error("no answer")) },
+  ],
   ["the task merges with main_moved closeout", { mainMoved: "closeout" }, {}],
   ["the task has no kept merge settings", { mainMoved: null }, {}],
   ["a listed id is not a step of the run", {}, { policy: policy(["lint", "format"]) }],

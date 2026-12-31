@@ -1,6 +1,7 @@
 export {
   parseRepositoryConfig,
   REPOSITORY_CONFIG_PATH,
+  ruleFileChoice,
   type RepositoryConfig,
   type RepositoryProbe,
   type RepositoryRoute,

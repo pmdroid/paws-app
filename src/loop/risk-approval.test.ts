@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { carriedMessage, fixChangedPaths, samePatch } from "../closeout-spec";
 import { DAY, reminders, subscribeToReminders, sweepLiveness } from "../../test/input-reminders";
-import { FakeClock, JOB_KIND, riskCarryOverReason } from "../core";
+import { FakeClock, JOB_KIND, type RuleFileGlob, riskCarryOverReason } from "../core";
 import {
   applyWorkItemEvent,
   mcpWorkOriginSteps,
@@ -229,8 +229,9 @@ function approvalWithFixes(db: Db, head: string, globs: readonly string[] = HIGH
       const risk = await classifyPathsRisk({
         git: async (args) => git(...args),
         base,
+        head,
         changed,
-        settingsGlobs: globs,
+        person: globs as RuleFileGlob[],
       });
       return { changed, paths: risk.paths };
     },

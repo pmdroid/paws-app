@@ -56,7 +56,6 @@ function review(id: string): string[] {
 
 async function seed(options: {
   change: Record<string, string>;
-  highRisk?: string;
   resources?: { slow: string; extra: string };
 }) {
   const { resources } = options;
@@ -101,10 +100,6 @@ async function seed(options: {
     ].join("\n"),
   );
   await writeFile(path.join(dir, ".agents/skills/review/SKILL.md"), "# Review\n");
-  if (options.highRisk) {
-    await mkdir(path.join(dir, ".paws"));
-    await writeFile(path.join(dir, ".paws/high-risk-paths"), `${options.highRisk}\n`);
-  }
   const base = await commit(dir, "init");
   await exec("git", ["-C", dir, "push", "origin", "HEAD:main"]);
   for (const [file, text] of Object.entries(options.change)) {
@@ -198,24 +193,22 @@ test("without a route every check runs but the optional ones", async () => {
   expect(rows(result)["extra"]).toBe("skipped: optional, no profile added it");
 });
 
-for (const [name, change, highRisk, reason] of [
-  ["over maxLines", { "config/app.yaml": "x\n".repeat(11) }, undefined, "11 lines"],
+for (const [name, change, reason] of [
+  ["over maxLines", { "config/app.yaml": "x\n".repeat(11) }, "11 lines"],
   [
     "over maxFiles",
     { "config/a.yaml": "a\n", "config/b.yaml": "b\n", "config/c.yaml": "c\n" },
-    undefined,
     "3 files",
   ],
+  ["a path outside the route", { "config/app.yaml": "a\n", "src/app.ts": "a\n" }, "src/app.ts"],
   [
-    "a path outside the route",
-    { "config/app.yaml": "a\n", "src/app.ts": "a\n" },
-    undefined,
-    "src/app.ts",
+    "one of Paws' rule files",
+    { "config/app.yaml": "a\n", ".rulecheck/rules/a.rule.ts": "export {};\n" },
+    ".rulecheck/rules/a.rule.ts",
   ],
-  ["a path in .paws/high-risk-paths at the base", FITS, "config/app.yaml", "config/app.yaml"],
 ] as const) {
   test(`${name}: the profile skips nothing, still adds its checks and says why`, async () => {
-    const repo = await seed({ change, ...(highRisk ? { highRisk } : {}) });
+    const repo = await seed({ change });
     const result = await runCloseoutGate({ ...repo.input, route: FULL_PLUS });
     expect(result.outcome).toBe("accepted");
     expect(repo.reviewed()).toEqual(["independent-review", "security-review"]);
@@ -249,7 +242,7 @@ test("a change that can't be read or compared skips nothing and still adds", () 
     items,
     profiles: { light: { skip: ["tests"], add: ["extra"] } },
   } as unknown as ResolvedPolicy;
-  const change = { paths: ["config/app.yaml"], lines: 1, baseHighRiskGlobs: [] };
+  const change = { paths: ["config/app.yaml"], lines: 1 };
   const added = {
     id: "extra",
     kind: "command",
@@ -259,7 +252,7 @@ test("a change that can't be read or compared skips nothing and still adds", () 
   const fits = applyProfile(policy, LIGHT, change);
   expect(fits).toMatchObject({ ok: true, policy: { items: [{ skipped: BY }, added] } });
   expect(fits).not.toHaveProperty("note");
-  for (const broken of [{ paths: null }, { lines: undefined }, { baseHighRiskGlobs: undefined }])
+  for (const broken of [{ paths: null }, { lines: undefined }])
     expect(applyProfile(policy, LIGHT, { ...change, ...broken })).toEqual({
       ok: true,
       policy: { ...policy, items: [items[0], added] } as unknown as ResolvedPolicy,

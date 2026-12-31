@@ -1,17 +1,15 @@
-import { routeFits, type RiskClassification } from "../core";
+import { routeFits } from "../core";
 
 export function routeScopeExceeded(input: {
   route: { paths: readonly string[]; maxFiles: number; maxLines: number };
   changed: readonly string[] | null;
   lines: number | null;
-  risk: RiskClassification | null;
+  highRiskPaths: readonly string[];
 }): string | null {
-  const { risk, changed, lines } = input;
-  if (risk === null) return "The change's risk is unclassified.";
-  if (risk.tier === "high") return `${risk.paths[0] ?? "The change"} is a high-risk path.`;
+  const { changed, lines } = input;
   if (changed === null) return "The changed paths could not be read.";
   if (lines === null) return "The changed lines could not be read.";
-  const fit = routeFits(input.route, { paths: changed, lines }, []);
+  const fit = routeFits(input.route, { paths: changed, lines }, input.highRiskPaths);
   return fit.fits ? null : fit.reason;
 }
 

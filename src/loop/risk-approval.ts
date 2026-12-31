@@ -1,6 +1,6 @@
 import { automaticRiskApprovalSteps } from "./automatic-risk-approval";
 import { randomUUID } from "node:crypto";
-import { JOB_KIND, riskLine } from "../core";
+import { JOB_KIND, RULE_FILE_CHOICE_CHANGED, riskLine } from "../core";
 import {
   applyWorkCommandSteps,
   applyWorkItemEventSteps,
@@ -187,9 +187,12 @@ export function riskAskDetail(risk: CandidateRisk | null, fix: RiskFix | null = 
   if (fix !== null && fix.paths.length > 0)
     return `High-risk paths the fix changed since the approved ${shortCommit(fix.approvedHead)}: ${listedPaths(fix.paths)}.`;
   const line = riskLine(risk);
-  return risk === null
-    ? `${line}. Approve only after you checked what it changes.`
-    : `High-risk paths changed: ${line.replace(/^Risk: high — /, "")}.`;
+  if (risk === null) return `${line}. Approve only after you checked what it changes.`;
+  const choice = risk.matches?.find((match) => match.lists.includes("rule-files"));
+  return [
+    `High-risk paths changed: ${line.replace(/^Risk: high — /, "")}.`,
+    ...(choice ? [`${choice.path} ${RULE_FILE_CHOICE_CHANGED}.`] : []),
+  ].join("\n\n");
 }
 
 /* Security: The ask for work an external agent added through MCP or a plugin added, or for work Paws made from it. The client name is the connection's own untrusted text: one line, without the quotes it is shown in, and never longer than 80 characters. */

@@ -31,7 +31,7 @@ import {
 } from "./run/env";
 import { scrubText } from "./run/scrub";
 import { trackCommandOutput, type LiveCommandOutput } from "./command-output";
-import { changedLines, git, highRiskGlobsAt, readHead, resolveCommit } from "./run/exec";
+import { changedLines, git, readHead, resolveCommit } from "./run/exec";
 import { applyProfile, skipReason, type CloseoutRoute } from "./evaluate/profile";
 import { executeProbe, PROBE_TIMEOUT_SECONDS } from "./run/probe";
 import { probeArgv, probeCheckId } from "./rule-result";
@@ -1957,7 +1957,7 @@ async function changedPaths(
 }
 
 async function profiled(workspace: string, route: CloseoutRoute | undefined, policy: TreePolicy) {
-  const unknown = { paths: undefined, lines: undefined, baseHighRiskGlobs: undefined };
+  const unknown = { paths: undefined, lines: undefined };
   if (!route || !(await clean(workspace))) return applyProfile(policy, route, unknown);
   const base = await comparisonBase(workspace);
   if (base === undefined) return applyProfile(policy, route, unknown);
@@ -1966,7 +1966,6 @@ async function profiled(workspace: string, route: CloseoutRoute | undefined, pol
   return applyProfile(policy, route, {
     paths: listed?.paths,
     lines: await changedLines(workspace, base, "HEAD", env),
-    baseHighRiskGlobs: await highRiskGlobsAt(workspace, base, env),
   });
 }
 

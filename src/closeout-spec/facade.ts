@@ -59,7 +59,6 @@ import {
   changedLineRanges,
   changedLines,
   changedPaths as diffPaths,
-  highRiskGlobsAt,
   DIFF_OUTPUT_BYTES,
   git,
   resolveCommit,
@@ -648,7 +647,7 @@ export async function policyChecks(
   change?: PreviewChange,
 ): Promise<PolicyChecks> {
   const loaded = await loadOrigin(repo, [], gitReader, commit);
-  return viewChecks({ repo, git: gitReader }, commit, loaded, change);
+  return viewChecks(loaded, change);
 }
 
 type OrderedCheck = { id: string; kind: "command" | "verify"; after?: string[] };
@@ -1495,15 +1494,13 @@ async function profiled<P extends ResolvedPolicy | TreePolicy>(
   if (input.route === undefined || ("source" in policy && policy.source === "none"))
     return { ok: true as const, policy, note: undefined };
   const env = scrubCommandEnv(input.env);
-  const [diff, lines, baseHighRiskGlobs] = await Promise.all([
+  const [diff, lines] = await Promise.all([
     trustedChangedPaths(input.repo, base, head, input.env),
     changedLines(input.repo, base, head, env),
-    highRiskGlobsAt(input.repo, base, env),
   ]);
   return applyProfile(policy, input.route, {
     paths: diff.ok ? diff.paths : undefined,
     lines,
-    baseHighRiskGlobs,
   });
 }
 

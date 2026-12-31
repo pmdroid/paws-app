@@ -1,13 +1,8 @@
-import {
-  HIGH_RISK_PATHS_FILE,
-  HIGH_RISK_PATHS_FILE_MAX_BYTES,
-  parseHighRiskPathsFile,
-} from "../core";
 import { REPOSITORY_CONFIG_PATH } from "../repository-config";
 import { evaluate, ruleRequirement, type RuleRequirement } from "./evaluate/evaluate";
 import { applyProfile, type CloseoutRoute } from "./evaluate/profile";
 import { PolicyReadUnavailable } from "./policy/git";
-import { filled, loadFileAt, type LoadPolicyInput, type PolicyLoadOutcome } from "./policy/load";
+import type { PolicyLoadOutcome } from "./policy/load";
 import type {
   PolicyProfiles,
   ResolvedPolicyPresent,
@@ -58,12 +53,7 @@ export type PolicyChecks = {
 
 export type PreviewChange = { paths: readonly string[]; route?: CloseoutRoute };
 
-export async function viewChecks(
-  input: Pick<LoadPolicyInput, "repo" | "git">,
-  commit: string,
-  loaded: PolicyLoadOutcome,
-  change?: PreviewChange,
-): Promise<PolicyChecks> {
+export function viewChecks(loaded: PolicyLoadOutcome, change?: PreviewChange): PolicyChecks {
   if (!loaded.ok && loaded.unread) throw new PolicyReadUnavailable(loaded.message);
   if (!loaded.ok) return { digest: null, error: loaded.message, checks: [] };
   const { policy } = loaded;
@@ -83,9 +73,7 @@ export async function viewChecks(
         checkOf(policy, ruleRequirement(rule), REPOSITORY_CONFIG_PATH),
       ),
     ],
-    ...(change
-      ? { preview: previewOf(policy, change, await highRiskGlobsOnMain(input, commit)) }
-      : {}),
+    ...(change ? { preview: previewOf(policy, change) } : {}),
   };
 }
 
@@ -155,9 +143,8 @@ function checkOf(
 function previewOf(
   policy: ResolvedPolicyPresent,
   { paths, route }: PreviewChange,
-  baseHighRiskGlobs: readonly string[],
 ): ChecksPreview {
-  const chosen = applyProfile(policy, route, { paths, lines: 0, baseHighRiskGlobs });
+  const chosen = applyProfile(policy, route, { paths, lines: 0 });
   if (!chosen.ok) return { error: chosen.message, checks: [] };
   const judged = evaluate(chosen.policy, [], {
     base: "",
@@ -173,16 +160,4 @@ function previewOf(
       state === "skipped" ? { id, runs: false, reason: message } : { id, runs: true },
     ),
   };
-}
-
-async function highRiskGlobsOnMain(
-  input: Pick<LoadPolicyInput, "repo" | "git">,
-  commit: string,
-): Promise<string[]> {
-  const read = await filled(input, () => loadFileAt(input, commit, HIGH_RISK_PATHS_FILE));
-  if (!read.ok) throw new PolicyReadUnavailable(read.message);
-  if (read.bytes === null) return [];
-  return parseHighRiskPathsFile(
-    new TextDecoder().decode(read.bytes.subarray(0, HIGH_RISK_PATHS_FILE_MAX_BYTES)),
-  );
 }

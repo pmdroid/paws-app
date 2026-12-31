@@ -3836,6 +3836,8 @@ export class Orchestrator {
             ? await mainRerun((await this.itemHead(item)).repo, await this.rulesCommit(item.id))
             : null,
         briefs: Boolean(suggestions),
+        highRiskGlobs: async () =>
+          repository ? (await this.repositoryMerge(item.id, repository)).highRiskPaths : [],
       });
       const ci = await ciChecksFor(this.store, {
         itemId: item.id,
@@ -8109,7 +8111,7 @@ export class Orchestrator {
       (candidate?.sha === head
         ? candidate.baseSha
         : (await run(["merge-base", ref, await this.upstreamMainRef(worktree, item.id)])).trim());
-    const { changed, fileGlobs } = await this.riskPaths(
+    const { changed, choiceChanged } = await this.riskPaths(
       worktree,
       repository,
       base,
@@ -8120,9 +8122,10 @@ export class Orchestrator {
     const risk = await classifyPathsRisk({
       git: run,
       base,
+      head,
       changed,
-      ...(fileGlobs ? { fileGlobs } : {}),
-      settingsGlobs: (await this.repositoryMerge(item.id, repository)).highRiskPaths,
+      ...(choiceChanged === undefined ? {} : { choiceChanged }),
+      person: (await this.repositoryMerge(item.id, repository)).ruleFilesForPerson,
     });
     await this.store.run((q) =>
       saveCandidateRiskSteps(q, {
@@ -8144,7 +8147,7 @@ export class Orchestrator {
     base: string,
     head: string,
     remote: boolean,
-  ): Promise<{ changed: string[]; fileGlobs?: string[] }> {
+  ): Promise<{ changed: string[]; choiceChanged?: boolean }> {
     const source = remote ? this.requiredSource(repository) : null;
     if (source)
       return candidateRiskInputs(
@@ -8223,10 +8226,10 @@ export class Orchestrator {
     return carried;
   }
 
-  /* Security: The files the fix from the approved head to the published head changed, and which
-   * of them are high-risk against the repository's paws.yaml on main and `.paws/high-risk-paths`
-   * at `base`. Null when the head is no fix on the approved patch, as after a rebase that changed
-   * it, or when git cannot read it, so the head asks again rather than carrying over.
+  /* Security: The files the fix from the approved head to the published head changed, and which of
+   * them need a person by the repository's paws.yaml on main. Null when the head is no fix on the
+   * approved patch, as after a rebase that changed it, or when git cannot read it, so the head asks
+   * again rather than carrying over.
    */
   private async fixRisk(
     item: WorkItemRecord,
@@ -8239,9 +8242,10 @@ export class Orchestrator {
       if (changed === null) return null;
       const risk = await classifyPathsRisk({
         git: (args) => git(["-C", published.worktree, ...args]),
-        base,
+        base: approved,
+        head: published.head,
         changed,
-        settingsGlobs: (await this.repositoryMerge(item.id, published.repository)).highRiskPaths,
+        person: (await this.repositoryMerge(item.id, published.repository)).ruleFilesForPerson,
       });
       return { changed, paths: risk.paths };
     } catch (error) {
@@ -9028,7 +9032,8 @@ export class Orchestrator {
         journalCaught(error, "orchestrator.routeScope", item.id, undefined, this.options.journal);
         return null;
       });
-      const reason = routeScopeExceeded({ route, ...change, lines });
+      const { highRiskPaths } = await this.repositoryMerge(item.id, repository);
+      const reason = routeScopeExceeded({ route, ...change, lines, highRiskPaths });
       if (reason === null) return false;
       exceeded = {
         runId,
