@@ -57,14 +57,16 @@ const app = Bun.spawn(
     "-c",
     `exec 2>&1\n${request.preview.command}`,
   ],
-  { env: { PATH: "/usr/bin:/bin" }, stdin: "ignore", stdout: "pipe", stderr: "ignore" },
+  { env: { PATH: "/usr/bin:/bin" }, stdin: "ignore", stdout: "pipe", stderr: "pipe" },
 );
 let said = "";
-const reading = (async () => {
+/* Why: The app writes everything to stdout. Only the sandbox itself uses stderr, when it can't start. */
+const read = async (stream: ReadableStream<Uint8Array>) => {
   const decoder = new TextDecoder();
-  for await (const chunk of app.stdout)
+  for await (const chunk of stream)
     said = (said + decoder.decode(chunk, { stream: true })).slice(-4096);
-})();
+};
+const reading = Promise.all([read(app.stdout), read(app.stderr)]);
 
 class AppFailure extends Error {}
 
