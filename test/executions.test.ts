@@ -548,6 +548,31 @@ describe("execution", () => {
     expect(ended).toEqual([`${id} done`]);
   });
 
+  test("a stop of Paws is no try, but what may have changed something is unclear", async () => {
+    const at = bench(await open());
+    const interrupt = async () => {
+      const closing = new AbortController();
+      const run: ExecutionKind["run"] = async (_, signal) => {
+        closing.abort();
+        signal.throwIfAborted();
+        return { result: "never" };
+      };
+      const job = (await at.claim())!;
+      await workOnExecution(at.db, at.clock, { step: { run } }, job, closing.signal);
+    };
+    const id = await at.start("a");
+    for (let times = 0; times < 4; times += 1) {
+      await interrupt();
+      expect(await at.read(id)).toMatchObject({ state: "waiting", errors: 0 });
+      at.clock.advance(60_000);
+    }
+    await at.pass(async () => ({ result: "good" }));
+    expect(await at.read(id)).toMatchObject({ state: "done", result: "good" });
+    const changing = await at.start("b", { changes: true });
+    await interrupt();
+    expect(await at.read(changing)).toMatchObject({ state: "unclear" });
+  });
+
   test("nothing here can do an unknown kind", async () => {
     const at = bench(await open());
     const id = await at.start("a", { kind: "gone" });

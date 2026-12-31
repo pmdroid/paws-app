@@ -51,6 +51,8 @@ export type ExecutionKinds = Readonly<Record<string, ExecutionKind>>;
 const TAKEN = "Another control plane has this execution now.";
 const REPAIR_JOB = "execution.repair";
 const REPAIR_EVERY_MS = 60_000;
+/* Why: This control plane may still take jobs for a moment while it stops. */
+const AFTER_STOP_MS = 10_000;
 
 function executionId(job: Job): string {
   const { execution } = job.payload as { execution?: unknown };
@@ -85,8 +87,13 @@ export async function workOnExecution(
     const limit = AbortSignal.timeout(execution.limitMs);
     came = await kind.run(execution, AbortSignal.any([signal, limit]), send, hold);
   } catch (error) {
-    if (!(error instanceof Refused)) journalCaught(error, "executions.run", null, id);
-    came = { failed: errorSummary(error), again: !(error instanceof Refused) };
+    const refused = error instanceof Refused;
+    if (signal.aborted && !refused && !execution.changes)
+      came = { later: clock.now() + AFTER_STOP_MS, reason: "Paws was stopped meanwhile." };
+    else {
+      if (!refused) journalCaught(error, "executions.run", null, id);
+      came = { failed: errorSummary(error), again: !refused };
+    }
   }
   await store.transaction((q) => saveExecutionSteps(q, claim, came, clock.now()));
   emitJobReady(store);
