@@ -35,4 +35,4 @@ export { rerunItemCi } from "./ci-rerun";
 export { PULL_RUN_MISSING } from "./readiness";
 export type { PullCi, PullMergeable } from "./readiness";
 export { HostReadError, MergeCallError } from "./result";
-export { flowStays } from "./flow-wait";
+export { mayGoOn } from "./flow-wait";

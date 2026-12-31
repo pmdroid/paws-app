@@ -106,7 +106,7 @@ import {
   type MergeStep,
   type SerialMergeStep,
 } from "./step";
-import { FlowHolds, flowMergeWait, flowStays, flowWait } from "./flow-wait";
+import { CommitMoved, FlowHolds, flowMergeWait, flowWait, mayGoOn } from "./flow-wait";
 import { githubQueueWatch } from "./wait";
 
 export type MergePublication = MergePull & {
@@ -322,6 +322,7 @@ export async function advanceMerge(
     return await advance(store, input, caps);
   } catch (error) {
     if (error instanceof FlowHolds) return heldByFlow(store, input, caps, error);
+    if (error instanceof CommitMoved) return afterMove(store, input, caps, error);
     if (!(error instanceof RiskRulesMoved)) throw error;
     return {
       kind: "wait",
@@ -331,6 +332,24 @@ export async function advanceMerge(
       message: RISK_RULES_MOVED,
     };
   }
+}
+
+async function afterMove(
+  store: Db,
+  { itemId, jobId }: { itemId: string; jobId: number },
+  caps: MergeCapabilities,
+  { gate, message }: CommitMoved,
+): Promise<MergeStep> {
+  const item = await store.run((q) => getWorkItemSteps(q, itemId));
+  if (item?.state !== "merge_queue") return { kind: "obsolete" };
+  const back =
+    gate.at === "pull" ? await backToCloseout({ store, item, caps }, gate.head, jobId) : null;
+  return (
+    back ?? {
+      ...{ kind: "wait", reason: "policy", reread: true, queued: true },
+      message: `${message} Paws looks at this pull request again.`,
+    }
+  );
 }
 
 async function heldByFlow(
@@ -357,7 +376,7 @@ async function mayStillMerge(
 ) {
   const same = await caps.sameRiskRules?.(published);
   return function* (q: Q): Steps<void> {
-    yield* flowStays(itemId, { at: "merge", head })(q);
+    yield* mayGoOn(itemId, { at: "merge", head })(q);
     if (same && !(yield* same(q))) throw new RiskRulesMoved();
   };
 }

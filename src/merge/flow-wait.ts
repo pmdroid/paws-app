@@ -1,5 +1,6 @@
 import {
   emitJobReady,
+  getWorkItemSteps,
   leaveMergeQueueSteps,
   mergeQueuePositionSteps,
   wakeMergesBehindSteps,
@@ -7,6 +8,7 @@ import {
   type Steps,
 } from "../db";
 import { flowHoldSteps, holdFlowSteps } from "../issue-flows";
+import { acceptedCommitSteps } from "./accepted";
 import { observeHeldCi, waitConflict, type MergeContext, type MergePull } from "./orders";
 import type { MergeStep } from "./step";
 import type { FlowGate, MergeWait } from "./wait";
@@ -22,11 +24,24 @@ export class FlowHolds extends Error {
   }
 }
 
-/* Security: Runs in the transaction that starts an act outside, so no new commit and no answer comes in between. */
-export const flowStays = (itemId: string, gate: FlowGate) =>
+/* Invariant: Closeout took its yes for this commit back while Paws worked with it, or accepted another one. */
+export class CommitMoved extends Error {
+  override readonly name = "CommitMoved";
+  constructor(readonly gate: FlowGate) {
+    super(`Closeout doesn't accept ${gate.head.slice(0, 7)} any more.`);
+  }
+}
+
+/* Security: Runs in the transaction that starts an act outside and keeps the work locked, so no new commit and no answer comes
+ * in between. What Paws read about the commit before can be old by now.
+ */
+export const mayGoOn = (itemId: string, gate: FlowGate) =>
   function* (q: Q): Steps<void> {
     const hold = yield* flowHoldSteps(q, itemId, gate.at, gate.head);
     if (hold) throw new FlowHolds(gate, hold.message);
+    const item = yield* getWorkItemSteps(q, itemId, true);
+    if (item?.state !== "merge_queue" || !(yield* acceptedCommitSteps(q, itemId, gate.head)))
+      throw new CommitMoved(gate);
   };
 
 /* Invariant: Null when the workflow lets this commit go on. Work that it holds must not keep the others of its repository
