@@ -1,5 +1,4 @@
 import { join } from "node:path";
-import { listReviewFindings } from "../../src/db";
 import { type FakeStep } from "../../src/acp/testing/script";
 import { runnerCheckout } from "../helpers";
 import storedCandidate from "./mirrors-off-rulecheck";
@@ -126,14 +125,6 @@ items:
         narrowing.includes("- admission.txt (+900 −0)") &&
         narrowing.includes(FAILURE),
       { purposes, prompt: narrowing.slice(0, 2_000) },
-    );
-    const finding = (await listReviewFindings(proof.store)).find(
-      (row) => row.path === "widgets.txt",
-    );
-    proof.expect(
-      "the accepted shallow candidate records its non-blocking finding",
-      finding?.severity === "P3",
-      finding,
     );
     const log = await proof.originMainLog();
     proof.expect(

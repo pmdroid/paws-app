@@ -191,7 +191,7 @@ function fields(data: Helpers, sharedBar: boolean) {
   ${settingsRow(
     {
       label: "Workspace key",
-      help: "Helpers choose the kind of work and repository, group findings and suggest rules. The workspace's provider key pays for them even when members pay for coding. Without helpers, new work starts as a code task and Paws asks which repository to use.",
+      help: "Helpers choose the kind of work and repository, and suggest rules. The workspace's provider key pays for them even when members pay for coding. Without helpers, new work starts as a code task and Paws asks which repository to use.",
     },
     `<p role="status">${states[data.status](data)}</p>`,
   )}

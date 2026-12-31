@@ -1,14 +1,5 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import * as linear from "../packages/plugin-linear/src/linear";
-
-test.each([
-  "createFindingIssueAdapter",
-  "createFakeFindingIssueAdapter",
-  "createLinearFindingIssueMethods",
-])("grouping cannot use %s to read private titles, post comments or file issues", (method) => {
-  expect(linear).not.toHaveProperty(method);
-});
 
 const creation = [
   /\b(?:issueCreate|projectCreate|createIssue|createProject(?:V2)?)\s*\(/,

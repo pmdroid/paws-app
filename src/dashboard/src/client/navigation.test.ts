@@ -190,23 +190,9 @@ test("a plugin page has an address, a title and a palette entry only while the s
   }
 });
 
-test("the Findings page of Paws goes from the menu when the plugin has one", async () => {
-  const realFetch = globalThis.fetch;
-  const { signal } = new AbortController();
-  const pages = [{ plugin: "findings", title: "Findings", icon: "search" }];
-  globalThis.fetch = (async () => Response.json({ pages })) as unknown as typeof fetch;
-  const paths = () => paletteItems("Findings").map(({ path }) => path);
-  try {
-    expect(paths()).toContain("/findings");
-    await loadPluginPages(true, signal);
-    expect(visiblePage("findings")).toBe(false);
-    expect(paths()).toContain("/pages/findings");
-    expect(paths()).not.toContain("/findings");
-  } finally {
-    globalThis.fetch = realFetch;
-    await loadPluginPages(false, signal);
-  }
-  expect(visiblePage("findings")).toBe(true);
+test("the Findings page is the plugin's alone", () => {
+  expect(Object.keys(PAGES)).not.toContain("findings");
+  expect(matchRoute("/findings")).toBeNull();
 });
 
 test("the Conversations page is gone", () => {
@@ -232,7 +218,6 @@ test("every work page reads its own resource", () => {
   expect(routeResource({ view: "issues", id: "ENG-101" })).toBe("issue");
   expect(routeResource({ view: "overview" })).toBe("overview");
   expect(routeResource({ view: "settings" })).toBeNull();
-  expect(routeResource({ view: "findings" })).toBeNull();
   expect(routeResource({ view: "runners", id: null })).toBeNull();
   expect(routeResource({ view: "question", id: "Q-1" })).toBeNull();
 });

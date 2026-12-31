@@ -1,10 +1,3 @@
-import {
-  FINDINGS_API_PATH,
-  FINDING_SEVERITIES,
-  FINDING_STATUSES,
-  DISMISS_REASON_LIMIT,
-} from "./src/findings";
-import { FINDING_GROUPS_API_PATH } from "./src/finding-groups";
 import { z } from "zod";
 import { errorBody, route, type RouteContract } from "../http-contract";
 import * as view from "./src/contract";
@@ -247,17 +240,6 @@ const mergeQueue = z.object({
 });
 const tracker = z.object({ source: text, label: text, hint: text, example: text });
 const errors = { 404: errorBody, 500: errorBody };
-const actionSchema = z.discriminatedUnion("action", [
-  z.strictObject({ action: z.literal("run") }),
-  z.strictObject({ action: z.literal("file"), id: z.string().uuid() }),
-  z.strictObject({ action: z.literal("add"), id: z.string().uuid() }),
-  z.strictObject({
-    action: z.literal("dismiss"),
-    id: z.string().uuid(),
-    reason: z.string().trim().min(1).max(500),
-  }),
-]);
-
 const links = z.array(z.object({ label: text, href: text }));
 const bypass = z.object({
   policyDigest: text,
@@ -864,129 +846,7 @@ const detail = z.object({
   request: z.object({ description: nullable, acceptanceCriteria: nullable }).optional(),
 });
 
-const severity = z.enum(FINDING_SEVERITIES);
-const finding = z.object({
-  id: number,
-  repository: text,
-  path: text,
-  lines: text,
-  severity,
-  review: text,
-  text,
-  bugClass: text,
-  why: z.enum(["pre-existing", "below failOn", "meets failOn"]),
-  firstSeenAt: text,
-  lastSeenAt: text,
-  itemCount: number,
-  items: z.array(z.object({ id: text, title: text })),
-  status: z.enum(FINDING_STATUSES),
-  statusBy: nullable,
-  statusAt: nullable,
-  statusReason: nullable,
-  filedIssue: nullable,
-});
-const findings = z.array(finding);
-const group = z.object({
-  id: text,
-  workspaceId: text,
-  repository: text,
-  teamId: text,
-  title: text,
-  summary: text,
-  scope: text,
-  suggestedIssue: nullable,
-  memberIds: z.array(number),
-  createdAt: number,
-  runId: text,
-  status: z.enum(["open", "filed", "added", "dismissed"]),
-  statusReason: nullable,
-  filedIssue: nullable,
-  action: z.enum(["file", "add", "dismiss"]).nullable(),
-  findings,
-});
-const lastRun = z.object({
-  id: text,
-  startedAt: number,
-  finishedAt: number.nullable(),
-  status: z.enum(["running", "completed", "failed"]),
-  tokens: number.nullable(),
-  groupCount: number,
-  error: nullable,
-  skipReason: nullable.optional(),
-});
-const missingId = "Send the finding's id.";
-const id = z.int({ error: missingId });
-const empty = "Say why the finding is dismissed.";
-const reason = z
-  .string({ error: empty })
-  .trim()
-  .min(1, empty)
-  .max(DISMISS_REASON_LIMIT, `Keep the reason under ${DISMISS_REASON_LIMIT} characters.`);
-const change = z.discriminatedUnion(
-  "action",
-  [
-    z.object({ id, action: z.literal("reopen") }),
-    z.object({ id, action: z.literal("dismiss"), reason }),
-  ],
-  {
-    error: ({ input }) => {
-      if (typeof input !== "object" || input === null) return "Send a finding and an action.";
-      if (!("id" in input) || !Number.isSafeInteger(input.id)) return missingId;
-      return "The action is dismiss or reopen.";
-    },
-  },
-);
-const refusal = { 400: errorBody, 401: errorBody, 403: errorBody, 404: errorBody, 409: errorBody };
 export const dashboardContracts = {
-  findings: route({
-    method: "GET",
-    path: FINDINGS_API_PATH,
-    summary: "List visible findings",
-    responses: {
-      200: z.object({
-        findings,
-        total: number,
-        counts: z.record(severity, number),
-        repositories: strings,
-        reviews: strings,
-      }),
-    },
-  }),
-  changeFinding: route({
-    method: "POST",
-    path: FINDINGS_API_PATH,
-    summary: "Dismiss or reopen a finding",
-    request: change,
-    responses: { 200: z.object({ finding }), ...refusal },
-  }),
-  groups: route({
-    method: "GET",
-    path: FINDING_GROUPS_API_PATH,
-    summary: "List visible finding groups",
-    responses: {
-      200: z.object({
-        groups: z.array(group),
-        lastRun: lastRun.nullable(),
-        canRun: flag,
-        canChange: flag,
-        enabled: flag,
-      }),
-    },
-  }),
-  changeGroup: route({
-    method: "POST",
-    path: FINDING_GROUPS_API_PATH,
-    summary: "Run grouping or act on findings",
-    request: actionSchema,
-    responses: {
-      200: z.object({ ok: z.literal(true), identifier: nullable }),
-      202: z.object({ queued: z.literal(true) }),
-      ...refusal,
-      500: errorBody,
-      503: errorBody,
-    },
-  }),
-
   questions: route({
     method: "GET",
     path: view.QUESTIONS_API_PATH,

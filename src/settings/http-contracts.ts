@@ -45,7 +45,6 @@ const merging = ci.extend({
 });
 const queue = z.object({ startTimeoutHours: number, maxRunningPerOwner: number.nullable() });
 const queueView = z.object({ queue, merge: ci, revision: text });
-const findings = z.object({ grouping: flag, groupingTime: text });
 const experimental = z.object({
   prLabelTool: flag,
   pullRequestArtifacts: flag,
@@ -107,26 +106,6 @@ export const workflowContracts = {
       ...unavailable,
       409: errorBody.extend({ revision: text }),
     },
-  }),
-  findings: route({
-    method: "GET",
-    path: "/api/settings/findings",
-    summary: "Read finding grouping settings",
-    responses: { 200: findings, ...read },
-  }),
-  groupFindings: route({
-    method: "POST",
-    path: "/api/settings/findings",
-    summary: "Turn finding grouping on or off",
-    request: findings.pick({ grouping: true }),
-    responses: { 200: findings, ...write },
-  }),
-  saveFindings: route({
-    method: "PUT",
-    path: "/api/settings/findings",
-    summary: "Change finding grouping time",
-    request: findings.pick({ groupingTime: true }),
-    responses: { 200: findings, ...write, ...unavailable },
   }),
   experimental: route({
     method: "GET",

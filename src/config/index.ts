@@ -5,7 +5,6 @@ export {
   loadSettings,
   parseConfigToml,
   configFromSections,
-  writeFindingsGroupingTime,
   writeMemberVmProviderOff,
 } from "./file";
 export type { PawsConfigFile } from "./file";

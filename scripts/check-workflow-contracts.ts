@@ -2,7 +2,6 @@ import type { z } from "zod";
 import type { workflowContracts } from "../src/settings";
 import type { BriefTemplates, ExperimentalSettings, QueueSettings } from "../src/config";
 import type { MergeSettingsView } from "../src/dashboard/src/merge-settings";
-import type { FindingSettings } from "../src/dashboard/src/client/finding-settings";
 
 type Routes = typeof workflowContracts;
 type Body<K extends keyof Routes> = z.infer<Routes[K]["responses"][200]>;
@@ -14,6 +13,5 @@ export type Responses = [
   Fits<Preview, Body<"preview">>,
   Fits<MergeSettingsView, Body<"merging" | "saveMerging">>,
   Fits<{ queue: QueueSettings }, Body<"queue" | "saveQueue">>,
-  Fits<FindingSettings, Body<"findings" | "saveFindings" | "groupFindings">>,
   Fits<ExperimentalSettings, Body<"experimental" | "saveExperimental">>,
 ];

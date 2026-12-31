@@ -21,8 +21,6 @@ import { LINEAR_ROUTES } from "./dashboard-routes/linear";
 import { LINK_ASKS_ROUTES } from "./dashboard-routes/link-asks";
 import { EXECUTION_CONTROLS_ROUTES } from "./dashboard-routes/execution-controls";
 import { FIX_RECORDS_ROUTES } from "./dashboard-routes/fix-records";
-import { FINDINGS_ROUTES } from "./dashboard-routes/findings";
-import { FINDING_GROUPS_ROUTES } from "./dashboard-routes/finding-groups";
 import { PLUGIN_PAGES_ROUTES } from "./dashboard-routes/plugin-pages";
 import { REVIEW_FINDINGS_ROUTES } from "./dashboard-routes/review-findings";
 import { FOLLOW_UPS_ROUTES } from "./dashboard-routes/follow-ups";
@@ -65,8 +63,6 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
   ...LINK_ASKS_ROUTES,
   ...EXECUTION_CONTROLS_ROUTES,
   ...FIX_RECORDS_ROUTES,
-  ...FINDINGS_ROUTES,
-  ...FINDING_GROUPS_ROUTES,
   ...PLUGIN_PAGES_ROUTES,
   ...REVIEW_FINDINGS_ROUTES,
   ...FOLLOW_UPS_ROUTES,

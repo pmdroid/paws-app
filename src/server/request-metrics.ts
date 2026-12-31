@@ -8,8 +8,6 @@ import { routes as closeoutArtifactRoutes } from "./request-routes/closeout-arti
 import { routes as costsRoutes } from "./request-routes/costs";
 import { routes as evidenceRoutes } from "./request-routes/evidence";
 import { routes as executionControlsRoutes } from "./request-routes/execution-controls";
-import { routes as findingGroupsRoutes } from "./request-routes/finding-groups";
-import { routes as findingsRoutes } from "./request-routes/findings";
 import { routes as fixRecordsRoutes } from "./request-routes/fix-records";
 import { routes as issuesRoutes } from "./request-routes/issues";
 import { routes as linearRoutes } from "./request-routes/linear";
@@ -50,8 +48,6 @@ const ROUTES = [
   ...costsRoutes,
   ...evidenceRoutes,
   ...executionControlsRoutes,
-  ...findingGroupsRoutes,
-  ...findingsRoutes,
   ...fixRecordsRoutes,
   ...issuesRoutes,
   ...linearRoutes,

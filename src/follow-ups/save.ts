@@ -5,9 +5,6 @@ import {
   workspaceLinearMemberSteps,
   workspaceMemberSteps,
   workspaceMemberUsable,
-  type SaveFindingGroup,
-  itemVisibleWith,
-  followUpAccessibleSteps,
   getWorkItemRepositorySteps,
   getWorkItemSteps,
   inheritPersonMergeSteps,
@@ -251,47 +248,3 @@ export function* saveAndStartSplitChildrenSteps(
   }
   return { ok: true, created: saved.created, items: savedFollowUps(items) };
 }
-
-export const saveFindingGroupSteps: SaveFindingGroup = function* (
-  q,
-  { actor, group, items, rows, sessions, now },
-) {
-  const key = "finding-group:" + group.id;
-  const { repository } = group;
-  const saved = yield* saveWorkSteps(q, {
-    actor,
-    title: "Address review findings",
-    repository,
-    brief:
-      "Open [Findings](/dashboard/findings), select Groups and find the group filed under this work key. Address its review findings.",
-    idempotencyKey: key,
-    createOnly: true,
-    now,
-  });
-  if (!saved.ok) throw new Error(saved.refusal.message);
-  // Security: The proposal must inherit the intersection of its source grants, including nested work.
-  const origins = new Set<string>();
-  for (const row of rows) {
-    const visible = (items.get(row.id) ?? []).filter(
-      ({ itemId, sessionKey }) =>
-        !sessions || itemVisibleWith({ id: itemId, sessionKey }, sessions),
-    );
-    if (!visible.length) throw new Error("This finding is no longer available.");
-    for (const item of visible) origins.add(item.itemId);
-  }
-  for (const itemId of origins)
-    yield* recordItemFiledIssueSteps(q, {
-      itemId,
-      sourceKind: ITEM_DEPENDENCY,
-      sourceRef: saved.item.id,
-      identifier: saved.item.key,
-      title: saved.item.title,
-      url: null,
-      started: false,
-      runId: null,
-      filedAt: now,
-    });
-  if (!(yield* followUpAccessibleSteps(q, saved.item.id, actor)))
-    throw new Error("This group is no longer available.");
-  return saved.item.key;
-};

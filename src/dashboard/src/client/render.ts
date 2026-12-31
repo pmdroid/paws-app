@@ -154,7 +154,6 @@ import {
   toolbar,
 } from "./ui/design-markup";
 
-const FINDINGS_ROOT = '<div id="findings-page"></div>';
 const PAGE_ROOTS: Partial<Record<Route["view"], string>> = {
   notebooks: '<div id="notebooks-page"></div>',
 };
@@ -174,44 +173,37 @@ export function render(model: RenderModel): Rendered {
         ? renderPending(model)
         : model.route.view === "runners"
           ? '<div id="runner-settings"></div>'
-          : model.route.view === "findings"
-            ? FINDINGS_ROOT
-            : PAGE_ROOTS[model.route.view]
-              ? PAGE_ROOTS[model.route.view]!
-              : settingsPage
-                ? renderSettingsPage(
-                    settingsPage,
-                    route.view === "workspace" ? route.plugin : undefined,
-                  )
-                : model.route.view === "evidence"
-                  ? renderEvidence(model)
-                  : model.route.view === "approvals"
-                    ? renderApprovals(model)
-                    : model.route.view === "overview"
-                      ? model.overview
-                        ? renderToStaticMarkup(
-                            viewOverview(
-                              model.overview,
-                              model.setup,
-                              parse,
-                              model.overviewSelection,
-                            ),
+          : PAGE_ROOTS[model.route.view]
+            ? PAGE_ROOTS[model.route.view]!
+            : settingsPage
+              ? renderSettingsPage(
+                  settingsPage,
+                  route.view === "workspace" ? route.plugin : undefined,
+                )
+              : model.route.view === "evidence"
+                ? renderEvidence(model)
+                : model.route.view === "approvals"
+                  ? renderApprovals(model)
+                  : model.route.view === "overview"
+                    ? model.overview
+                      ? renderToStaticMarkup(
+                          viewOverview(model.overview, model.setup, parse, model.overviewSelection),
+                        )
+                      : renderPending(model)
+                    : model.route.view === "mergeQueue"
+                      ? viewMergeQueue(model)
+                      : model.phase !== "loading" && openDetail(model)
+                        ? issuePage(
+                            model.issue!,
+                            model.closeout ?? emptyCloseoutView(),
+                            model.engineUrl,
+                            model.issueViewMode,
+                            model.issueFullTranscript,
+                            model.issueRailDefault,
                           )
-                        : renderPending(model)
-                      : model.route.view === "mergeQueue"
-                        ? viewMergeQueue(model)
-                        : model.phase !== "loading" && openDetail(model)
-                          ? issuePage(
-                              model.issue!,
-                              model.closeout ?? emptyCloseoutView(),
-                              model.engineUrl,
-                              model.issueViewMode,
-                              model.issueFullTranscript,
-                              model.issueRailDefault,
-                            )
-                          : model.phase !== "loading" && model.issues && route.view === "issues"
-                            ? viewIssues(model.issues, route.id, model.mergeQueue, model.backlog)
-                            : renderPending(model),
+                        : model.phase !== "loading" && model.issues && route.view === "issues"
+                          ? viewIssues(model.issues, route.id, model.mergeQueue, model.backlog)
+                          : renderPending(model),
     title,
   };
 }
