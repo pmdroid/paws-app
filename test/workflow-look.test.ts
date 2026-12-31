@@ -321,6 +321,27 @@ describe("the team's setting", () => {
     expect(await at.vms()).toEqual([]);
   });
 
+  test("automatic: the admin who allowed it left, so nothing starts before another one does", async () => {
+    const at = await world("automatic");
+    await at.work();
+    await seed(at.db, (q) =>
+      q.orm
+        .update(q.t.workspaceMember)
+        .set({ revokedAt: at.now() })
+        .where(eq(q.t.workspaceMember.userId, at.admin)),
+    );
+    await at.work();
+    expect(await at.stepOf()).toMatchObject({
+      state: "failed",
+      reason:
+        "The admin who allowed virtual machines has no access any more. Another admin can allow them.",
+    });
+    expect(await at.vms()).toEqual([]);
+    expect(await at.press(retry({ kit, now: at.now() }, "look", at.mia))).toBe("saved");
+    await at.sentLook();
+    expect(await at.vms()).toMatchObject([{ memberUserId: at.mia }]);
+  });
+
   test("a change of the people or repositories keeps the setting", async () => {
     const at = await world("automatic");
     await at.db.transaction((q) =>

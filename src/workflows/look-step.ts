@@ -1,7 +1,15 @@
 import { z } from "zod";
-import { workflowTeamMachinesSteps, type Db, type Execution, type Q, type Steps } from "../db";
+import {
+  workflowTeamMachinesSteps,
+  workspaceMemberSteps,
+  type Db,
+  type Execution,
+  type Q,
+  type Steps,
+} from "../db";
 import { lookKind, Refused, type ExecutionKind, type LookStep } from "../executions";
 import { LOOK_MINUTES, type RunnerLook, type RunnerProfile } from "../runner-protocol";
+import { canStartWork } from "../workspace";
 import { personRefusalSteps, runRefusalSteps } from "./access";
 import type { Offered } from "./kit";
 import { toldOf } from "./question";
@@ -83,6 +91,11 @@ export function lookStepKind(options: {
       if (allowed === "off" || !allowedBy) return { failed: NO_MACHINES };
       if (!by && !(allowed === "automatic" && startsItself(run, id)))
         return { failed: "A person has to start virtual machines for this team now." };
+      if (!canStartWork(yield* workspaceMemberSteps(q, workspaceId, allowedBy)).allowed)
+        return {
+          failed:
+            "The admin who allowed virtual machines has no access any more. Another admin can allow them.",
+        };
       return yield* machines.stepSteps(q, {
         ...{ workspaceId, executionId, memberUserId: allowedBy, profile, prompt, look },
       });
