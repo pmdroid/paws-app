@@ -315,6 +315,10 @@ export type ServerOptions = {
         }
       | undefined,
   ) => Promise<Response | null>;
+  pluginPages?: (
+    request: Request,
+    access: { principal: WorkspacePrincipal; sessionIds: readonly string[] },
+  ) => Promise<Response | null>;
   hostname?: string;
   port?: number;
   linearWebhookReady?: () => Promise<boolean>;
@@ -591,6 +595,7 @@ export function startServer(options: ServerOptions = {}): TlsServer {
           ...(options.sessionMessages ? { sessionMessages: options.sessionMessages } : {}),
           ...(options.needsInput ? { needsInput: options.needsInput } : {}),
           ...(options.findingIssues ? { findingIssues: options.findingIssues } : {}),
+          ...(options.pluginPages ? { pluginPages: options.pluginPages } : {}),
           ...(options.issueStarts ? { issueStarts: options.issueStarts } : {}),
           ...(options.agentSettings
             ? { agentSettings: { ...options.agentSettings, csrfToken } }
@@ -721,6 +726,7 @@ type Secrets = {
   sessionMessages?: ServerOptions["sessionMessages"];
   needsInput?: ServerOptions["needsInput"];
   findingIssues?: ServerOptions["findingIssues"];
+  pluginPages?: ServerOptions["pluginPages"];
   codeHost?: ServerCodeHost;
   issueIntake?: Pick<IssueIntake, "handleWebhook">;
   issueSources?: ServerOptions["issueSources"];
@@ -1135,6 +1141,11 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         });
         if (response !== null) return response;
       }
+      const page = await secrets.pluginPages?.(request, {
+        principal: access.principal,
+        sessionIds,
+      });
+      if (page) return page;
     }
   }
   if (path === "/api/link-asks" && secrets.linkAsks !== undefined) {

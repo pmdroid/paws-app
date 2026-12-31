@@ -6,18 +6,24 @@ import { localRequest, sameToken } from "../settings";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
 import { createBodyReader } from "../webhook-body";
 import { PluginInstallDenied, type PluginActor, type PluginPackages } from "./install";
+import { partsOf } from "./shown";
 import { MAX_PLUGIN_BYTES, PluginPackageError, type PluginManifest } from "./manifest";
 import { pluginsNeedRestart, pluginState, type InstalledPlugins } from "./startup";
 
 const readFile = createBodyReader({ slots: 2 });
-const shown = ({ package: name, version, id, kind, label, needs }: PluginManifest) => ({
-  package: name,
-  version,
-  id,
-  kind,
-  label,
-  needs,
-});
+const shown = (manifest: PluginManifest) => {
+  const { package: name, version, id, kind, label, needs, data } = manifest;
+  return {
+    package: name,
+    version,
+    id,
+    kind,
+    label,
+    needs,
+    ...(data ? { data: data.map((of) => ({ name: of.name, version: of.version })) } : {}),
+    parts: partsOf(manifest),
+  };
+};
 
 async function installFromFile(request: Request, packages: PluginPackages, actor: PluginActor) {
   const op = routes.install;
@@ -76,6 +82,9 @@ export async function handlePluginPackages(
       kind === "language" && languages?.[id] ? { detection: languages[id] } : {};
     const moved = await packages.moved();
     const rebuildable = await packages.rebuildable();
+    const canInstall = await packages.mayInstall(actor);
+    // Security: The numbers are of all workspaces, so only who may delete the rows sees them.
+    const rows = canInstall ? await packages.rowCounts() : new Map<string, number>();
     const withProviders = (list: typeof moved.available) =>
       Promise.all(
         list.map(async ({ vms: _vms, ...plugin }) => ({
@@ -87,18 +96,14 @@ export async function handlePluginPackages(
     return send(op, 200, {
       moved: await withProviders(moved.inUse),
       available: await withProviders(moved.available),
-      canInstall: await packages.mayInstall(actor),
+      canInstall,
       pluginsOff: options.installed.off,
       needsRestart: pluginsNeedRestart(options.installed, plugins),
       plugins: plugins.map(({ manifest, source, installedAt, installedBy }) => ({
+        ...shown(manifest),
         ...detection(manifest),
         ...(installedBy === "Paws" ? { automatic: true } : {}),
-        package: manifest.package,
-        version: manifest.version,
-        id: manifest.id,
-        kind: manifest.kind,
-        label: manifest.label,
-        needs: manifest.needs,
+        rows: rows.get(manifest.package),
         sha256: manifest.sha256,
         source,
         rebuildable: source === "clone" && rebuildable.has(manifest.package),
@@ -171,7 +176,7 @@ async function change(
   }
   const input = await readBody(routes.remove, request, 128 * 1024).catch(() => null);
   if (!input) return send(routes.remove, 400, { error: "Name the package to remove." });
-  return (await packages.remove(actor, input.package))
+  return (await packages.remove(actor, input.package, input.deleteData))
     ? { removed: input.package }
     : send(routes.remove, 404, { error: "This plugin isn't installed." });
 }

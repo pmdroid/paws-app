@@ -4,6 +4,7 @@ import { createIssueClosureReads, existingIssueIds } from "./issue-closures";
 import { createLinearProjectScopeReads } from "./project-scope";
 import { createLinearAttachmentMethods } from "./attachments";
 import { createLinearAgentIssueMethods } from "./agent-issues";
+import { createLinearNewIssueMethods } from "./new-issue";
 import type { createLinearSessionReads } from "./history";
 import type { LinearSessionAdapter } from "./sessions";
 import { createLinearSessionMethods } from "./sessions";
@@ -88,6 +89,7 @@ type LinearTracker = LinearSessionAdapter &
   ReturnType<typeof createLinearSessionReads> &
   LinearRepositoryAdapter &
   ReturnType<typeof createLinearAgentIssueMethods> &
+  ReturnType<typeof createLinearNewIssueMethods> &
   ReturnType<typeof createLinearMergeReads> &
   Required<
     Pick<
@@ -117,6 +119,7 @@ const TRACKER_CALLERS: Record<TrackerMethod, string> = {
   issueRepositoryHints: "repository-hints",
   addRepositoryLabel: "repository-label",
   issueMergeContext: "merge-context",
+  createIssue: "issue-create",
   createIssueAttachment: "issue-attachment",
   deleteIssueAttachment: "issue-attachment",
   searchAgentIssues: "agent-issue-read",
@@ -167,6 +170,7 @@ function createUnlabelledTracker(client: LinearClient, starts?: IssueStartReads)
     ...createLinearProjectScopeReads(client),
     ...repositories,
     ...createLinearAgentIssueMethods(client),
+    ...createLinearNewIssueMethods(client),
     ...createLinearMergeReads(client, starts),
     ...createLinearAttachmentMethods(client),
     listIssuePullRequests: createIssuePullRequestReads(client),

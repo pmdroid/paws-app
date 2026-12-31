@@ -22,6 +22,7 @@ const NEEDS: Readonly<Record<CheckNeed, readonly StageNeed[]>> = {
   progress: ["reportProgress"],
   agentEvidence: ["readAgentEvidence"],
 };
+const isCheckNeed = (need: string): need is CheckNeed => Object.hasOwn(NEEDS, need);
 const VERDICTS: ReadonlySet<unknown> = new Set(["pass", "needs_approval", "send_back", "blocked"]);
 
 /* Why: One plugin type for everything a check may use, so its limits hold for every check in the same place. */
@@ -71,7 +72,8 @@ export function checkStage(plugin: StagePlugin<StageNeed> | CheckExtension) {
       run: (input: VerifyInput, context: VerifyContext, _turn: CheckTurn) =>
         plugin.run(input, context),
     };
-  const { needs, ...rest } = plugin.definition;
+  const { needs: declared, ...rest } = plugin.definition;
+  const needs = declared.filter(isCheckNeed);
   return {
     definition: {
       ...rest,

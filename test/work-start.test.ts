@@ -226,7 +226,7 @@ test("MCP refresh enforces a shared six-tool budget and cancelled calls return s
     runId: "r",
     checks: false,
     repository: "acme/widgets",
-    file: { vm: { packages: [] }, tools: ["agent-tool:mcp/one", "agent-tool:mcp/two"] },
+    file: { vm: { packages: [] }, plugins: ["mcp/one", "mcp/two"] },
   };
   expect((await host.forRun(input)).hostTools).toBeUndefined();
   const refresh = host.checks.get("agent-tool:mcp")!;
@@ -294,7 +294,7 @@ test("tools are selected by the workspace and role and limited at the host bridg
     runId: "r",
     itemId: "i",
     checks: false,
-    file: { vm: { packages: [] }, tools: ["agent-tool:docs", "agent-tool:unknown"] },
+    file: { vm: { packages: [] }, plugins: ["docs", "unknown"] },
   };
   const { hostTools } = await extensions.forRun(input);
   expect(hostTools?.definitions.map((t) => t.name)).toEqual(["docs__search"]);

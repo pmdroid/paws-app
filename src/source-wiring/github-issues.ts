@@ -20,8 +20,10 @@ type RepositoryInstall = Pick<
 
 const ISSUE = String.raw`\/issues\/[1-9]\d*`;
 const ALLOWED = {
-  GET: RegExp(String.raw`^(${ISSUE}(\/comments\?[\w=&]+)?|\/collaborators\/[\w-]+\/permission)?$`),
-  POST: RegExp(String.raw`^${ISSUE}\/(labels|comments)$`),
+  GET: RegExp(
+    String.raw`^(${ISSUE}(\/comments\?[\w=&]+)?|\/issues\?[\w=&:.-]+|\/collaborators\/[\w-]+\/permission)?$`,
+  ),
+  POST: RegExp(String.raw`^\/issues$|^${ISSUE}\/(labels|comments)$`),
   PATCH: RegExp(`^${ISSUE}$`),
   DELETE: RegExp(String.raw`^${ISSUE}\/labels\/[^/?#]+$`),
 };

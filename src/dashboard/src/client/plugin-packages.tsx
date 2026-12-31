@@ -5,12 +5,12 @@ import { workspaceReader, localWorkspace } from "./workspace-identity";
 import { routeHref } from "./route";
 import { ArrowRight, ArrowLeft, PackagePlus } from "lucide-react";
 import type { ViewStatus } from "./issue-tracker";
-import { pluginState } from "./plugin-state";
+import { eventLabel, pluginState } from "./plugin-state";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { journalCaught } from "../journal";
 import { ProviderPicker, usualChoice, type AgentProviderChoice } from "./agent-provider";
 import { pluginKindLabel } from "./plugin-groups";
-import { removedNote } from "./plugin-log";
+import { DeleteDataChoice, removedNote } from "./plugin-log";
 import { PluginList, type PluginSettingsListing } from "./plugin-list";
 import { pluginPackagesRequest, pluginSettingsRequest, takePluginsNote } from "./plugin-requests";
 import { renderMarkup } from "./theme";
@@ -26,8 +26,21 @@ type Manifest = {
   kind: string;
   label: string;
   needs: string[];
+  data?: { name: string; version: number }[];
 };
-type Preview = Manifest & { file?: ArrayBuffer; providers?: AgentProviderChoice[] };
+type Parts = {
+  check: boolean;
+  events: string[];
+  tools: { name: string; changes: boolean }[];
+  skills: string[];
+  data: string[];
+  page: string | null;
+};
+type Preview = Manifest & {
+  parts?: Parts;
+  file?: ArrayBuffer;
+  providers?: AgentProviderChoice[];
+};
 type Installed = Manifest & {
   automatic?: boolean;
   source: "npm" | "file" | "clone";
@@ -35,6 +48,8 @@ type Installed = Manifest & {
   /* Why: Paws can build this plugin again from the source that it runs from. */
   rebuildable: boolean;
   installedAt: number;
+  /* Why: Only a plugin that keeps data has them. */
+  rows?: number;
   state: "running" | "waiting_for_restart" | "failed" | "off";
   problem: string | null;
 };
@@ -68,6 +83,30 @@ function detail(plugin: Installed): string {
   parts.push(`build ${plugin.sha256.slice(0, 12)}`);
   if (plugin.needs.length) parts.push(`needs ${plugin.needs.join(", ")}`);
   return [`${parts.join(" · ")}.`, plugin.detection].filter(Boolean).join(" ");
+}
+
+function abilities({ check, events, tools, skills, data, page }: Parts): string[] {
+  const changes = tools.some((tool) => tool.changes);
+  const list = tools.map((tool) => tool.name + (tool.changes ? " (changes things)" : ""));
+  return [
+    check && "It checks finished work.",
+    events.length > 0 && `Paws tells it about: ${events.map(eventLabel).join(", ")}.`,
+    tools.length > 0 && `Tools for agents: ${list.join(", ")}.`,
+    changes && "Tools that change things stay off until an admin allows changes on its page.",
+    skills.length > 0 && `Skills for the coding agent: ${skills.join(", ")}.`,
+    data.length > 0 && `It keeps data in Paws: ${data.join(", ")}.`,
+    page !== null && `It adds the page “${page}”.`,
+  ].filter((line) => line !== false);
+}
+
+/* Why: The manifests say which rows change their shape, so an admin knows it before the plugin's code runs. */
+function converts(current: Installed | undefined, next: Preview): string | null {
+  if (!current?.rows) return null;
+  const changed = (next.data ?? []).filter(({ name, version }) =>
+    current.data?.some((before) => before.name === name && before.version !== version),
+  );
+  if (!changed.length) return null;
+  return `Paws converts the saved rows of ${changed.map(({ name }) => name).join(", ")} for this version. If a row can’t be converted, the new version doesn’t start and all rows stay as they are.`;
 }
 
 const SEVERAL_WORKSPACES =
@@ -126,6 +165,7 @@ function PluginPackages({
   const [picking, setPicking] = useState<Wanted[]>([]);
   const [picked, setPicked] = useState<Record<string, string>>({});
   const [removing, setRemoving] = useState("");
+  const [deleteData, setDeleteData] = useState(false);
   const [busy, setBusy] = useState("");
   const [note, setNote] = useState(takePluginsNote);
   const [error, setError] = useState("");
@@ -306,7 +346,10 @@ function PluginPackages({
   const remove = (plugin: Installed) =>
     run("Removing…", async () => {
       setRemoving("");
-      const { stops } = await request("DELETE", { package: plugin.package });
+      const { stops } = await request("DELETE", {
+        package: plugin.package,
+        ...(deleteData ? { deleteData } : {}),
+      });
       await load();
       setNote(removedNote(plugin.label, stops));
     });
@@ -554,7 +597,10 @@ function PluginPackages({
                             type="button"
                             disabled={!!busy}
                             aria-label={`Remove ${plugin.label}`}
-                            onClick={() => setRemoving(plugin.package)}
+                            onClick={() => {
+                              setDeleteData(false);
+                              setRemoving(plugin.package);
+                            }}
                           >
                             Remove
                           </Button>
@@ -562,6 +608,12 @@ function PluginPackages({
                       )}
                       {removing === plugin.package && (
                         <>
+                          <DeleteDataChoice
+                            rows={plugin.rows}
+                            checked={deleteData}
+                            disabled={!!busy}
+                            choose={setDeleteData}
+                          />
                           <Button
                             size="sm"
                             type="button"
@@ -715,9 +767,12 @@ function PluginPackages({
                           ? "It asks for nothing extra."
                           : `It needs: ${preview.needs.join(", ")}.`}
                       </p>
+                      {preview.parts &&
+                        abilities(preview.parts).map((line) => <p key={line}>{line}</p>)}
                       {current && added.length > 0 && (
                         <p>New in this version: {added.join(", ")}.</p>
                       )}
+                      {converts(current, preview) && <p>{converts(current, preview)}</p>}
                       <p>
                         This plugin runs inside Paws and can do anything Paws can. Only install
                         plugins you trust.

@@ -39,6 +39,7 @@ export type LinearIssueProviderOptions = {
     | "loadEpic"
     | "listDeps"
     | "setStatus"
+    | "createIssue"
     | "createIssueAttachment"
     | "projectOverview"
     | "issueRepositoryHints"
@@ -60,6 +61,7 @@ export type LinearIssueProviderOptions = {
 export function createLinearIssueProvider(options: LinearIssueProviderOptions): IssueProvider {
   const instance = options.instance ?? LINEAR_PROVIDER;
   const now = options.now ?? Date.now;
+  const { tracker } = options;
 
   function startEvent(input: {
     sessionId: string;
@@ -434,6 +436,10 @@ export function createLinearIssueProvider(options: LinearIssueProviderOptions): 
         url: pull.url,
       });
     },
+
+    ...(tracker.createIssue
+      ? { create: (issue, request) => tracker.createIssue!(issue, request) }
+      : {}),
 
     closingKeyword(issue) {
       return `Fixes ${issue.key}`;

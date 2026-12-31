@@ -73,6 +73,33 @@ export function PluginLog({
   );
 }
 
+const rowCount = (rows: number) => `${rows.toLocaleString()} ${rows === 1 ? "row" : "rows"}`;
+
+export function DeleteDataChoice({
+  rows,
+  checked,
+  disabled,
+  choose,
+}: {
+  rows: number | undefined;
+  checked: boolean;
+  disabled: boolean;
+  choose(checked: boolean): void;
+}) {
+  if (!rows) return null;
+  return (
+    <label>
+      <input
+        type="checkbox"
+        checked={checked}
+        disabled={disabled}
+        onChange={(event) => choose(event.target.checked)}
+      />{" "}
+      Also delete its data ({rowCount(rows)})
+    </label>
+  );
+}
+
 export function PluginRemoval({
   engine,
   plugin,
@@ -83,6 +110,8 @@ export function PluginRemoval({
   open: (path: string) => void;
 }) {
   const [allowed, setAllowed] = useState(false);
+  const [rows, setRows] = useState<number>();
+  const [deleteData, setDeleteData] = useState(false);
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -90,18 +119,29 @@ export function PluginRemoval({
   useEffect(() => {
     let active = true;
     pluginPackagesRequest(engine, "GET")
-      .then((listing) => active && setAllowed(listing.canInstall === true))
+      .then((listing) => {
+        if (!active) return;
+        setAllowed(listing.canInstall === true);
+        setRows(
+          (listing.plugins as { package: string; rows?: number }[] | undefined)?.find(
+            (entry) => entry.package === name,
+          )?.rows,
+        );
+      })
       .catch((caught) => journalCaught(caught, "plugin-log.packages", null));
     return () => {
       active = false;
     };
-  }, [engine]);
+  }, [engine, name]);
   if (!allowed) return null;
   const remove = async () => {
     setBusy(true);
     setError("");
     try {
-      const { stops } = await pluginPackagesRequest(engine, "DELETE", { package: name });
+      const { stops } = await pluginPackagesRequest(engine, "DELETE", {
+        package: name,
+        ...(deleteData ? { deleteData } : {}),
+      });
       openPluginsWithNote(open, removedNote(label, stops));
     } catch (caught) {
       journalCaught(caught, "plugin-log.remove", null);
@@ -117,6 +157,11 @@ export function PluginRemoval({
         hint="Its saved settings are kept. To update it, use the Plugins page."
       >
         <div className="settings-panel-actions">
+          {asking && (
+            <DeleteDataChoice
+              {...{ rows, checked: deleteData, disabled: busy, choose: setDeleteData }}
+            />
+          )}
           <Button
             variant={asking ? undefined : "neutral"}
             size="sm"
@@ -132,7 +177,10 @@ export function PluginRemoval({
               size="sm"
               type="button"
               disabled={busy}
-              onClick={() => setAsking(false)}
+              onClick={() => {
+                setAsking(false);
+                setDeleteData(false);
+              }}
             >
               Cancel
             </Button>

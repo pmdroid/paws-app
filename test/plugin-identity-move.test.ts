@@ -168,6 +168,7 @@ test.each(MOVED)(
     expect(JSON.parse(JSON.parse(after.settings.find(switches)!).value)).toEqual({
       revision: 5,
       off: [to, OTHER],
+      changes: [],
     });
     expect(after.settings.join()).toContain(second);
 

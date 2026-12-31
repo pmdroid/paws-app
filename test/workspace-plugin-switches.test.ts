@@ -37,6 +37,7 @@ test("the workspace can turn an agent off without losing existing work or accoun
     expect(await store.run((q) => workspacePluginSwitchesSteps(q, "another"))).toEqual({
       revision: 0,
       off: [],
+      changes: [],
     });
     expect(await toggle(true, 1)).toMatchObject({ status: 200 });
     await queue("waiting");

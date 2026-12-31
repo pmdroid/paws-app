@@ -39,6 +39,7 @@ import {
 import { journalCaught } from "../journal";
 import { itemLabel, safeHref } from "./format";
 import { NAVIGATION, PAGES, pageTitle, visiblePage } from "./navigation";
+import { pluginPageLinks, PLUGIN_PAGE_ICONS } from "./plugin-page-links";
 import { issueSearchText } from "./issue-filter";
 import { parseRoute, routePath, type Route } from "./route";
 import { openableSettingsPages, settingsPageRoute } from "./settings-pages";
@@ -80,20 +81,25 @@ const PAGE_ICONS = {
   projects: Briefcase,
 };
 
-const viewItems = (): PaletteItem[] =>
-  NAVIGATION.flatMap((group) => group.views)
+const viewItems = (): PaletteItem[] => [
+  ...NAVIGATION.flatMap((group) => group.views)
     .filter(visiblePage)
     .map((view) => {
       const shortcut = PAGE_SHORTCUTS.find((entry) => entry.route.view === view)?.keys;
       return {
-        group: "Pages",
+        group: "Pages" as const,
         title: pageTitle(view),
         path: routePath({ view, id: null } as Route),
         issue: null,
         icon: PAGE_ICONS[view],
         ...(shortcut === undefined ? {} : { shortcut }),
       };
-    });
+    }),
+  ...pluginPageLinks().map(({ plugin, title, icon }) => ({
+    ...{ group: "Pages" as const, title, issue: null, icon: PLUGIN_PAGE_ICONS[icon] },
+    path: routePath({ view: "page", plugin }),
+  })),
+];
 
 function settingsItems(needle: string): PaletteItem[] {
   const has = (text: string) => text.toLowerCase().includes(needle);

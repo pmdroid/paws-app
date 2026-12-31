@@ -48,7 +48,7 @@
     "version": {
       "const": 1
     },
-    "plugins": {
+    "plugin_settings": {
       "type": "object"
     },
     "browser_check": {
@@ -371,11 +371,11 @@
       },
       "required": ["provider", "values"]
     },
-    "tools": {
+    "plugins": {
       "type": "array",
       "items": {
         "type": "string",
-        "pattern": "^agent-tool:[a-z0-9-]+(/[a-z0-9-]+)?$",
+        "pattern": "^[a-z0-9][a-z0-9-]*(/[a-z0-9-]+)?$",
         "maxLength": 128
       },
       "uniqueItems": true,

@@ -10,6 +10,7 @@ const PLAIN_WORDS = new Set([
   "accessibility",
   "ci-main",
   "cost-export",
+  "findings",
   "mcp",
   "page-speed",
   "screenshots",

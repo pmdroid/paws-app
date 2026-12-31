@@ -3,11 +3,17 @@ import {
   agentsUsingProviderSteps,
   auditWorkspaceAccessSteps,
   defaultProviderKey,
+  deletePluginDataSteps,
   deletePluginPackageSteps,
   deleteSettingSteps,
   deletePluginVersionSteps,
+  endExtensionEventsSteps,
+  forgetExtensionFailuresSteps,
+  forgetPluginChangesSteps,
+  dropConvertedPluginRowsSteps,
   insertPluginPackageSteps,
   lockPluginPackagesSteps,
+  lockPluginRowsSteps,
   onlyWorkspaceSteps,
   openVmAllocationsSteps,
   liveInstancesSteps,
@@ -16,6 +22,7 @@ import {
   pluginPackagesSteps,
   pluginPackageSteps,
   pluginProvidedByOtherSteps,
+  pluginRowCountsSteps,
   providerServes,
   readSettingSteps,
   updateSettingSteps,
@@ -180,6 +187,7 @@ function* storePluginSteps(
   }
   // Why: A developer builds one version many times, so a new build takes the place of the one before it.
   if (same) yield* deletePluginVersionSteps(q, name, version);
+  yield* dropConvertedPluginRowsSteps(q, name);
   if (!automatic && (kind === "language" || kind === "model-catalog"))
     yield* deleteSettingSteps(q, removalKey(kind, id));
   yield* insertPluginPackageSteps(q, {
@@ -631,13 +639,19 @@ export function createPluginPackages(options: {
       return { manifest, unchanged };
     },
 
-    async remove(actor: PluginActor, name: string): Promise<boolean> {
+    /* Why: What the dialog says before a person deletes a plugin's data with it. */
+    rowCounts: () => store.run(pluginRowCountsSteps),
+
+    /* Invariant: The plugin's rows stay for a later install unless the admin asks to delete them. */
+    async remove(actor: PluginActor, name: string, deleteData = false): Promise<boolean> {
       return store.transaction(function* (q) {
         yield* lockPluginPackagesSteps(q);
         yield* requireInstallerSteps(q, actor);
         const stored = yield* pluginPackagesSteps(q);
         const rows = stored.filter((row) => row.package === name);
         if (!rows.length) return false;
+        // Invariant: Before the changes below, because the plugin's own writes take this lock first.
+        if (deleteData) yield* lockPluginRowsSteps(q, name);
         for (const { kind, pluginId } of rows) {
           if (kind === "vm-provider") {
             const [open] = yield* openVmAllocationsSteps(q, pluginId);
@@ -673,15 +687,24 @@ export function createPluginPackages(options: {
                     ? "Open work still needs this check. Finish or cancel that work first."
                     : "This plugin still has accounts. Remove them first.",
             );
+          if (kind === "extension") {
+            yield* endExtensionEventsSteps(q, { plugin: pluginId }, "The plugin was removed.");
+            yield* forgetExtensionFailuresSteps(q, name);
+            yield* forgetPluginChangesSteps(q, `${kind}:${pluginId}`, now());
+          }
         }
         for (const { kind, pluginId } of rows)
           if (kind === "language" || kind === "model-catalog")
             yield* updateSettingSteps(q, removalKey(kind, pluginId), () => "removed", now());
         yield* deletePluginPackageSteps(q, name);
+        const gone = deleteData ? yield* deletePluginDataSteps(q, name) : null;
         yield* auditWorkspaceAccessSteps(q, {
           ...actor,
           action: "plugin.removed",
-          subject: name,
+          subject:
+            gone === null
+              ? name
+              : `${name} with ${gone} ${gone === 1 ? "row" : "rows"} of its data`,
           now: now(),
         });
         return true;

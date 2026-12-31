@@ -13,6 +13,7 @@ import { DEFAULT_MAX_AWAKE_MS } from "../core";
 import type { SessionUpdate, StopReason } from "@agentclientprotocol/sdk";
 import type { CheckpointResult } from "./checkpoint";
 import type { AgentRole } from "./adapters";
+import type { SentSkill } from "./skill-bundle";
 import type { TurnStage } from "./turn-needs";
 import type { AuthCheckResult } from "./auth";
 import type {
@@ -170,6 +171,8 @@ export interface RunAgentOptions {
   recall?: (request: unknown) => Promise<string>;
   hostTools?: HostTools;
   extensionNotes?: string[];
+  /* Why: What plugins bring. The repository's own skills are in the checkout. */
+  pluginSkills?: readonly SentSkill[];
   externalDetails?: string;
   livePreview?: import("../runner-protocol").RunnerLivePreview;
   agentSecretEnv?: Record<string, string>;

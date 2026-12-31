@@ -30,6 +30,7 @@ import {
   returnToMergeQueueSteps,
   type Job,
   type Q,
+  type Steps,
   type RunnerCapacityWaitState,
   markCloseoutAcceptedSteps,
   wakeCiWaitSteps,
@@ -422,6 +423,14 @@ export async function enqueueVerifiedMerge(store: Db, input: VerifiedMerge): Pro
   return queued.id;
 }
 
+/* Invariant: What reports an accepted review is saved together with the acceptance. */
+type ReviewReport = { reviewJob?: NewJob; reviewEvents?: (q: Q) => Steps<void> };
+
+function* reportReviewSteps(q: Q, { reviewJob, reviewEvents }: ReviewReport) {
+  if (reviewJob) yield* enqueueJobOnceSteps(q, reviewJob);
+  if (reviewEvents) yield* reviewEvents(q);
+}
+
 export type VerificationOwner = { version: number; runId: string | null };
 
 function* applyCloseoutAcceptanceSteps(
@@ -431,8 +440,8 @@ function* applyCloseoutAcceptanceSteps(
     expected,
     head,
     now,
-    reviewJob,
-  }: Omit<VerifiedMerge, "summary"> & { expected: VerificationOwner; reviewJob?: NewJob },
+    ...report
+  }: Omit<VerifiedMerge, "summary"> & ReviewReport & { expected: VerificationOwner },
 ) {
   const current = yield* getWorkItemSteps(q, itemId);
   if (
@@ -448,13 +457,13 @@ function* applyCloseoutAcceptanceSteps(
   if (current.delivery === "local_branch") {
     if (yield* completeWithoutPullSteps(q, itemId, now, "verifying")) {
       yield* markCloseoutAcceptedSteps(q, itemId, head);
-      if (reviewJob) yield* enqueueJobOnceSteps(q, reviewJob);
+      yield* reportReviewSteps(q, report);
     }
     return false;
   }
   if (current.state === "verifying")
     yield* applyWorkItemEventSteps(q, current.id, "closeout_accepted");
-  if (reviewJob) yield* enqueueJobOnceSteps(q, reviewJob);
+  yield* reportReviewSteps(q, report);
   return true;
 }
 
@@ -463,14 +472,13 @@ export async function acceptCloseout(
   input: {
     itemId: string;
     expected: VerificationOwner;
-    reviewJob?: NewJob;
     base: string;
     head: string;
     summary: string;
     rulecheckParagraph?: string;
     now: number;
     reverifyJobId?: number;
-  },
+  } & ReviewReport,
 ): Promise<number | null> {
   const accepted = await store.transaction(function* (q) {
     if (!(yield* applyCloseoutAcceptanceSteps(q, input))) return null;

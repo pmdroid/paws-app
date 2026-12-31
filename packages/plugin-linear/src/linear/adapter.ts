@@ -20,6 +20,7 @@ import type { LinearMergeContext } from "./merge-context";
 import type { BriefIssueRead } from "./brief-issue";
 import type { LinearIssueClosed } from "./administration";
 import type { createLinearAgentIssueMethods } from "./agent-issues";
+import type { createLinearNewIssueMethods } from "./new-issue";
 
 export type TrackerRequestOptions = {
   signal?: AbortSignal;
@@ -28,7 +29,9 @@ export type TrackerRequestOptions = {
   isCurrent?: () => Promise<boolean>;
 };
 
-export interface TrackerAdapter extends Partial<ReturnType<typeof createLinearAgentIssueMethods>> {
+export interface TrackerAdapter extends Partial<
+  ReturnType<typeof createLinearAgentIssueMethods> & ReturnType<typeof createLinearNewIssueMethods>
+> {
   readBriefIssue?(
     identifier: string,
     options?: TrackerRequestOptions,
