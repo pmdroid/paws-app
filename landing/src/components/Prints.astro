@@ -1,4 +1,5 @@
 ---
+import Decks from "./Decks.astro";
 import Landscape from "./Landscape.astro";
 ---
 
@@ -24,43 +25,110 @@ import Landscape from "./Landscape.astro";
     <path fill="#ffdb32" d="M239 124 341 73 290 167 328 152 211 281 252 195 216 206Z" />
   </svg>
 </div>
-<button class="mascot" type="button" disabled aria-label="Remix the Paws artwork">
-  <img
-    src="/images/mascot.webp"
-    width="1100"
-    height="1100"
-    fetchpriority="high"
-    alt="Paws, a golden retriever wearing a rainbow visor and coding headphones"
-  />
-  <svg class="burst" viewBox="0 0 500 500" aria-hidden="true">
-    {Array.from({ length: 18 }, (_, i) => (
-      <path
-        d="M250 58 245 0 255 4Z"
-        transform={`rotate(${20 * i} 250 250)`}
-        fill={["#fff5dd", "#ffd42e", "#30eeed"][i % 3]}
+<div class="booth">
+  <button class="mascot" type="button" disabled aria-label="Remix the Paws artwork">
+    <span class="head">
+      <img
+        src="/images/mascot.webp"
+        width="1100"
+        height="1100"
+        fetchpriority="high"
+        alt="Paws, a golden retriever wearing a rainbow visor and coding headphones"
       />
-    ))}
-  </svg>
-  <span class="remix">
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M21 10A9 9 0 0 0 5 6L3 9m0-6v6h6M3 14a9 9 0 0 0 16 4l2-3m0 6v-6h-6" />
+    </span>
+    <svg class="burst" viewBox="0 0 500 500" aria-hidden="true">
+      {Array.from({ length: 18 }, (_, i) => (
+        <path
+          d="M250 58 245 0 255 4Z"
+          transform={`rotate(${20 * i} 250 250)`}
+          fill={["#fff5dd", "#ffd42e", "#30eeed"][i % 3]}
+        />
+      ))}
     </svg>
-    Remix
-  </span>
-</button>
+    <span class="remix">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M21 10A9 9 0 0 0 5 6L3 9m0-6v6h6M3 14a9 9 0 0 0 16 4l2-3m0 6v-6h-6" />
+      </svg>
+      Remix
+    </span>
+  </button>
+  <Decks />
+</div>
 <span class="sr-only" id="print-name" role="status"></span>
 <script>
   const poster = document.querySelector<HTMLElement>(".hero")!;
   const button = poster.querySelector<HTMLButtonElement>(".mascot")!;
   const status = poster.querySelector("#print-name")!;
-  const prints = ["Ink", "Sunset", "Vinyl"];
+  const prints = [
+    { name: "Ink", title: "Commit Groove", file: "/audio/commit.mp3" },
+    { name: "Sunset", title: "Nightly Build", file: "/audio/nightly.mp3" },
+    { name: "Vinyl", title: "Ship It!", file: "/audio/ship.mp3" },
+  ];
   const motion = matchMedia("(prefers-reduced-motion: no-preference)");
   let current = 0;
+  const deck = poster.querySelector<HTMLButtonElement>(".decks")!;
+  const audio = poster.querySelector("audio")!;
+  const player = poster.querySelector<HTMLElement>(".player")!;
+  const volume = player.querySelector("input")!;
+  const error = poster.querySelector(".error")!;
+  const trackName = player.querySelector("strong")!;
+  const action = deck.querySelector(".action")!;
+
+  function updatePlayer(playing: boolean) {
+    player.hidden = !playing;
+    button.setAttribute(
+      "aria-label",
+      playing ? "Remix the Paws artwork and music" : "Remix the Paws artwork",
+    );
+    poster.classList.toggle("playing", playing);
+    action.textContent = playing ? "Pause DJ Paws" : "Play DJ Paws";
+  }
+  async function play() {
+    error.textContent = "";
+    if (audio.error || audio.getAttribute("src") !== prints[current].file)
+      audio.src = prints[current].file;
+    trackName.textContent = prints[current].title;
+    try {
+      await audio.play();
+    } catch (cause) {
+      if (cause instanceof DOMException && cause.name === "AbortError") return;
+      updatePlayer(false);
+      error.textContent = "Couldn’t play this mix. Try again or switch tracks.";
+    }
+  }
+
+  const dock = new IntersectionObserver(
+    ([entry]) => {
+      player.classList.toggle("docked", entry.intersectionRatio < 1);
+    },
+    { rootMargin: "-14px 0px -44px", threshold: 1 },
+  );
+  dock.observe(deck.querySelector(".tag")!);
+
+  audio.volume = volume.valueAsNumber / 100;
+  if (audio.volume === 1) volume.hidden = true;
+  volume.addEventListener("input", () => (audio.volume = volume.valueAsNumber / 100));
+  audio.addEventListener("playing", () => updatePlayer(true));
+  audio.addEventListener("pause", () => {
+    if (audio.paused) updatePlayer(false);
+  });
+  window.addEventListener("pagehide", () => audio.pause());
+  deck.disabled = false;
+  deck.addEventListener("click", () => (audio.paused ? play() : audio.pause()));
+  player.querySelector(".stop")!.addEventListener("click", () => {
+    audio.pause();
+    deck.focus({ preventScroll: true });
+  });
+  player.querySelector(".next")!.addEventListener("click", () => button.click());
+
   button.disabled = false;
   button.addEventListener("click", () => {
     current = (current + 1) % prints.length;
-    poster.dataset.print = prints[current];
-    status.textContent = `${prints[current]} print, ${current + 1} of ${prints.length}`;
+    const { name, title } = prints[current];
+    poster.dataset.print = name;
+    error.textContent = "";
+    if (!audio.paused) play();
+    status.textContent = `${name} print, ${current + 1} of ${prints.length}. DJ Paws mix: ${title}.`;
     if (!motion.matches) return;
     button.querySelector(".burst")!.animate(
       [
@@ -141,10 +209,20 @@ import Landscape from "./Landscape.astro";
   :global(.hero[data-print="Vinyl"]) .ink {
     opacity: 0;
   }
-  .mascot {
+  .booth {
+    width: 90%;
     position: relative;
-    width: 95%;
     justify-self: center;
+    aspect-ratio: 1 / 1.075;
+  }
+  .head {
+    display: block;
+    transform-origin: 50% 78%;
+  }
+  .mascot {
+    position: absolute;
+    inset: 0 0 auto;
+    width: 100%;
     -webkit-tap-highlight-color: transparent;
   }
   .mascot:focus-visible {
@@ -180,8 +258,8 @@ import Landscape from "./Landscape.astro";
   }
   .remix {
     position: absolute;
-    right: 3%;
-    bottom: 5%;
+    right: -4%;
+    top: 10%;
     display: flex;
     align-items: center;
     gap: 9px;
@@ -221,6 +299,22 @@ import Landscape from "./Landscape.astro";
       translate: 0 calc(var(--progress, 0) * -7%);
       transform: translate(var(--dx, 0px), var(--dy, 0px));
       transition: transform 0.38s ease-out;
+    }
+    :global(.hero.playing) .head {
+      animation: nod 1s ease-in-out infinite;
+    }
+    @keyframes nod {
+      0%,
+      100% {
+        transform: translateY(1.5%) rotate(-3deg);
+      }
+      25%,
+      75% {
+        transform: translateY(-1%);
+      }
+      50% {
+        transform: translateY(1.5%) rotate(3deg);
+      }
     }
     .mascot:hover .remix svg {
       transform: rotate(180deg);
@@ -264,9 +358,9 @@ import Landscape from "./Landscape.astro";
     .prints :global(.sky) {
       translate: 0 calc(var(--progress, 0) * 3%);
     }
-    .mascot {
-      width: min(74%, 340px);
-      margin: 70px auto 12px;
+    .booth {
+      width: min(78%, 340px);
+      margin: 56px auto 56px;
     }
     .ink,
     .vinyl {
@@ -283,7 +377,7 @@ import Landscape from "./Landscape.astro";
     }
     .remix {
       right: -8%;
-      bottom: 7%;
+      top: 6%;
       font-size: 12px;
       padding: 8px 11px;
       gap: 6px;
