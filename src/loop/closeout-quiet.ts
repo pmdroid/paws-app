@@ -1,5 +1,6 @@
 import { CLOSEOUT_WAITS } from "../core";
 import {
+  cancelItemExecutionsSteps,
   cancelOpenJobsSteps,
   getWorkItemSteps,
   itemActivityFactsSteps,
@@ -146,6 +147,7 @@ export async function checkQuietCloseout(
       checks,
     });
     if (!overdue) return null;
+    yield* cancelItemExecutionsSteps(q, id, "Closeout made no progress", now);
     yield* cancelOpenJobsSteps(q, { itemId: id, reason: "Closeout made no progress", now });
     return { ...overdue, last };
   });

@@ -120,7 +120,7 @@ export interface RunAgentOptions {
   checkRunnerId?: string;
   checksCommand?: Pick<
     Extract<RunnerCommand, { type: "checks" }>,
-    "rulecheckMode" | "testRetries" | "tool" | "browser"
+    "rulecheckMode" | "testRetries" | "browser"
   >;
   closeoutChecks?: Extract<RunnerCommand, { type: "run" }>["closeoutChecks"];
   closeoutStopLimits?: Extract<RunnerCommand, { type: "run" }>["closeoutStopLimits"];

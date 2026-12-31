@@ -953,9 +953,7 @@ export function createRemoteAgentRunner(options: {
         const clock = startPhaseClock({ ids: { item: itemId, run: input.runId }, now });
         input.signal?.throwIfAborted();
         const isChecks = input.checksCommand !== undefined;
-        const isolatedCheck =
-          isChecks &&
-          (input.checkToolHead !== undefined || input.checksCommand?.tool?.stage !== undefined);
+        const isolatedCheck = isChecks && input.checkToolHead !== undefined;
         if (isolatedCheck) {
           const dedicated = await store.run(function* (q) {
             const vm = yield* latestItemIssueVmSteps(q, itemId);
@@ -1076,7 +1074,7 @@ export function createRemoteAgentRunner(options: {
               isChecks
                 ? (open) =>
                     open.rulecheckMode === input.checksCommand!.rulecheckMode &&
-                    Bun.deepEquals(open.tool, input.checksCommand!.tool) &&
+                    !open.tool &&
                     Bun.deepEquals(open.browser, input.checksCommand!.browser) &&
                     (!input.checkRunnerId || open.runnerId === input.checkRunnerId) &&
                     (!input.checkToolHead ||
@@ -2887,10 +2885,9 @@ export function createRemoteAgentRunner(options: {
                 event.type === "artifact" &&
                 !answered &&
                 assigned.type === "checks" &&
-                (assigned.tool || assigned.browser)
+                assigned.browser
               ) {
-                const expected = assigned.browser ? "browser.out" : assigned.tool!.name + ".out";
-                if (!options.artifacts || event.artifact.path !== expected)
+                if (!options.artifacts || event.artifact.path !== "browser.out")
                   throw new Error("Unexpected check tool output artifact");
                 await options.artifacts.snapshot(
                   assigned.runId,
@@ -3501,7 +3498,7 @@ export function createRemoteAgentRunner(options: {
             await owned((q) => saveCheckpointSteps(q, itemId, rest));
           }
           const checkToolOutput =
-            assigned.type === "checks" && (assigned.tool || assigned.browser) && complete.toolReport
+            assigned.type === "checks" && assigned.browser && complete.toolReport
               ? await options.artifacts?.snapshot(
                   assigned.runId,
                   assigned.generation,

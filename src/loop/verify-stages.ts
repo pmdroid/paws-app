@@ -78,7 +78,11 @@ export type StageReasons = {
 
 type Verification = Partial<StageReasons> &
   Pick<StageHost, "assertCurrent" | "reportProgress"> & {
-    tools?: StageHost["tools"];
+    tools?(check: { id: string; binding: string; policyDigest: string }): NonNullable<
+      StageHost["tools"]
+    > & {
+      drop(reason: string): Promise<void>;
+    };
     pages?(config: JsonValue): StageHost["pages"];
     pageBlocked?: string;
     signal?: AbortSignal;
@@ -283,6 +287,11 @@ export function closeoutStages(
             scenarioDigest,
             round: 1 + (await fixRounds(host.store, item.id)),
           };
+          const tools = host.tools?.({
+            id: candidate.itemId,
+            binding: candidate.binding,
+            policyDigest: candidate.policyDigest,
+          });
           const sink = host.evidence;
           const verdict = await invoke(input, {
             evidence: sink && {
@@ -300,7 +309,7 @@ export function closeoutStages(
                 return saved;
               },
             },
-            ...(host.tools ? { tools: host.tools } : {}),
+            ...(tools ? { tools } : {}),
             ...(host.pages && needs.includes("visitPages") ? { pages: host.pages(config) } : {}),
             ...entry.capabilities?.(input, candidate.itemId),
             signal,
@@ -325,6 +334,12 @@ export function closeoutStages(
               : "failed before it finished";
             return { kind: "blocked" as const, reason: `${candidate.itemId} ${how}.` };
           });
+          // Why: The answers were no use, so the next try has to ask again. A stop leaves them for whoever goes on.
+          if (tools && ["blocked", "needs_input"].includes(verdict.kind) && !signal.aborted)
+            await host.assertCurrent().then(
+              () => tools.drop("The check could not use this result."),
+              (error: unknown) => journalCaught(error, "closeoutStages.drop", item.id),
+            );
           if (verdict.kind === "needs_input")
             return { kind: "blocked", reason: "Verifier needs input" };
           if (verdict.kind !== "needs_approval") return verdict;
