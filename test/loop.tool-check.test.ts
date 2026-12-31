@@ -80,14 +80,13 @@ items:
 type Kind = ExecutionKinds[string];
 
 /* Why: Planes share the database and the git mirror, and nothing in memory. */
-async function fixture(kind?: (asked: Execution[]) => Kind) {
+async function fixture(kind?: (asked: Execution[]) => Kind, found: () => string = () => "[]") {
   const root = await mkdtemp(path.join(tmpdir(), "paws-tool-check-"));
   const bare = await origin(root);
   const { db, close } = await tempStore();
   const repository = { owner: "pmdroid", repo: "paws-demo" };
   const asked: Execution[] = [];
   const at = { runId: "run", generation: 1, commandId: "command" };
-  const output = new Blob(["[]"]);
   const github = createFakeGitHub();
   const planes: { closing: AbortController; stop(): Promise<void> }[] = [];
   const runner = kind?.(asked) ?? {
@@ -134,6 +133,8 @@ async function fixture(kind?: (asked: Execution[]) => Kind) {
         agentForSession: () => runAgent,
         async readCommand(result) {
           expect(result).toEqual(at);
+          const said = found();
+          const output = new Blob([said]);
           return {
             ...{ executionId: "e", commandId: at.commandId, role: "implementer" },
             ...{ stopReason: "end_turn", timedOut: false, cancelled: false, authRequired: false },
@@ -143,7 +144,7 @@ async function fixture(kind?: (asked: Execution[]) => Kind) {
               output: {
                 ...{ id: "o", path: "scan.out", displayName: "scan.out", attachToIssue: false },
                 ...{ mimeType: "application/octet-stream", sizeBytes: output.size },
-                sha256: createHash("sha256").update("[]").digest("hex"),
+                sha256: createHash("sha256").update(said).digest("hex"),
               },
             },
           };
@@ -274,6 +275,33 @@ test("a Stop ends the command and the Closeout that waits for it", async () => {
     await closeout(plane);
     expect(f.asked).toHaveLength(1);
     expect(await f.db.run((q) => hasOpenItemJobSteps(q, JOB_KIND.reverify, item.id))).toBe(false);
+  } finally {
+    await f.close();
+  }
+}, 90_000);
+
+test("a red check that a person sends again asks the runner anew, and nothing else does", async () => {
+  let found = '["secret"]';
+  const f = await fixture(undefined, () => found);
+  try {
+    const plane = await f.plane();
+    const settle = () =>
+      waitFor(async () => {
+        await commands(plane);
+        await closeout(plane);
+        return (await f.state()) !== "verifying";
+      }, waiting);
+    await begin(plane);
+    await settle();
+    expect(await f.state()).toBe("awaiting_input");
+    const before = f.asked.length;
+    expect(await commands(plane)).toBeNull();
+    expect(f.asked).toHaveLength(before);
+    found = "[]";
+    expect(await plane.orchestrator.answerQuestion("Retry Closeout")).toBe("answered");
+    await settle();
+    expect(await f.state()).toBe("merge_queue");
+    expect(f.asked).toHaveLength(before + 2);
   } finally {
     await f.close();
   }
