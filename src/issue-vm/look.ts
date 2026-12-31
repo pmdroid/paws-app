@@ -1,5 +1,6 @@
 import {
   executionIssueVmSteps,
+  needsProviderRoute,
   ownerAgentSignInSteps,
   withProviderSteps,
   type Q,
@@ -52,7 +53,11 @@ export function* lookOnIssueVmSteps(
         failed: `The workspace has no API key that ${profile.agent} can work with. An admin can add one.`,
       };
   }
-  const vm = yield* executionIssueVmPlacementSteps(q, { ...given, profile });
+  /* Why: The provider's own list has the model of a route. The runner only finds the agent's own. */
+  const probed = needsProviderRoute(q, { ...profile, provider })
+    ? { agent: profile.agent, model: null }
+    : profile;
+  const vm = yield* executionIssueVmPlacementSteps(q, { ...given, profile: probed });
   if (!("runnerId" in vm)) return vm;
   const { runnerId, since } = vm;
   const knows = yield* runner.knowsLookSteps(q, runnerId);

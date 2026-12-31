@@ -160,7 +160,7 @@ export function* listIssueVmsSteps(
   sessionIds: readonly string[] | undefined,
   owner?: string,
 ) {
-  const { issueVm: vm, workItem: item, workspaceUser: member, runner } = q.t;
+  const { issueVm: vm, workItem: item, workspaceUser: member, runner, execution } = q.t;
   const host = alias(runner, "host_runner");
   return yield* q.all(
     q.orm
@@ -176,8 +176,9 @@ export function* listIssueVmsSteps(
         operation: vm.operation,
         spec: vm.spec,
         failure: vm.failure,
-        identifier: itemKeySql(item),
-        title: item.title,
+        /* Invariant: Null for a VM that belongs to an execution. Its title is the step it works for. */
+        identifier: sql<string | null>`${itemKeySql(item)}`,
+        title: sql<string>`coalesce(${item.title}, ${execution.input}->>'step', ${execution.kind}, '')`,
         memberUserId: vm.memberUserId,
         memberName: member.name,
         hostRunnerName: host.name,
@@ -185,14 +186,15 @@ export function* listIssueVmsSteps(
         runnerId: runner.id,
       })
       .from(vm)
-      .innerJoin(item, eq(item.id, vm.itemId))
+      .leftJoin(item, eq(item.id, vm.itemId))
+      .leftJoin(execution, eq(execution.id, vm.executionId))
       .innerJoin(member, eq(member.id, vm.memberUserId))
       .leftJoin(host, eq(host.id, vm.hostRunnerId))
       .leftJoin(runner, eq(runner.id, vm.runnerId))
       .where(
         and(
           eq(vm.workspaceId, workspaceId),
-          owner === undefined ? undefined : eq(vm.memberUserId, owner),
+          owner === undefined ? undefined : memberIssueVmWhere(q, owner),
           ne(vm.state, "deleted"),
           or(
             ne(vm.state, "failed"),

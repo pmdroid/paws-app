@@ -32,7 +32,12 @@ type Member = {
   limit: number;
   grant: Grant | null;
 };
-type FailingDelete = { id: string; itemId: string; memberUserId: string; failure: string | null };
+type FailingDelete = {
+  id: string;
+  itemId: string | null;
+  memberUserId: string;
+  failure: string | null;
+};
 type Host = {
   runnerId: string;
   vmHost: boolean;
@@ -443,7 +448,7 @@ export function createIssueVmSettings() {
     const rows = failingDeletes
       .map(
         (row) =>
-          `<li data-vm-delete-failing="${esc(row.id)}"><span class="mono">${esc(row.id)}</span> for ${esc(row.itemId)} (${esc(owner(row.memberUserId))}): ${esc(row.failure ?? "The delete failed.")}</li>`,
+          `<li data-vm-delete-failing="${esc(row.id)}"><span class="mono">${esc(row.id)}</span> for ${esc(row.itemId ?? "a workflow")} (${esc(owner(row.memberUserId))}): ${esc(row.failure ?? "The delete failed.")}</li>`,
       )
       .join("");
     return `${settingsSection("Failing deletes")}${settingsRow(

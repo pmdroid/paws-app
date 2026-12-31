@@ -32,7 +32,6 @@ function vmRow(vm: IssueVmRow, now: number) {
       : VM_STATES[vm.state];
   const label =
     vm.installed === false || vm.phase === undefined ? name : issueVmPhaseLabel(vm.phase);
-  const href = esc(routeHref({ view: "issues", id: vm.identifier }));
   const failure =
     vm.installed === false
       ? recoveryNote(vm)
@@ -42,7 +41,9 @@ function vmRow(vm: IssueVmRow, now: number) {
   return {
     cells: [
       `<span title="${esc(label)}">${statusGlyph({ state: glyph, label, glyphOnly: true })}</span>`,
-      `<a href="${href}" data-issue-link>${esc(vm.identifier)}</a>`,
+      vm.identifier === null
+        ? "Workflow"
+        : `<a href="${esc(routeHref({ view: "issues", id: vm.identifier }))}" data-issue-link>${esc(vm.identifier)}</a>`,
       `<span title="${esc(vm.title)}">${esc(vm.title)}</span>${failure ? `<small title="${esc(failure)}">${esc(failure)}</small>` : ""}`,
       esc(vm.hostRunnerName ?? issueVmProviderLabel(vm)),
       vm.spec ? `${vm.spec.vcpus} vCPU / ${vm.spec.memoryGb} GB` : "Not known",

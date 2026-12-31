@@ -291,14 +291,14 @@ export function createIssueVmLifecycle(
       const result = await Promise.race([running, interrupted.promise]);
       if (result === TIMED_OUT || result === STOPPED) {
         const reason = result === STOPPED ? "reason=stale" : "reason=late";
-        void running.then(
-          async () => {
-            ignored(vm, op, reason);
-            if (op === "create") await deleteLate(vm);
-          },
-          (error: unknown) =>
-            ignored(vm, op, `${reason} error=${JSON.stringify(failureText(errorText(error)))}`),
-        );
+        void running
+          .then(
+            () => ignored(vm, op, reason),
+            (error: unknown) =>
+              ignored(vm, op, `${reason} error=${JSON.stringify(failureText(errorText(error)))}`),
+          )
+          // Why: Also after an error, because the reply of a provider that made the VM can be lost.
+          .then(() => (op === "create" ? deleteLate(vm) : undefined));
       }
       return result;
     } finally {
