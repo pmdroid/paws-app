@@ -35,6 +35,7 @@ export default defineRule({
     "docs/database-reset.md",
     "docs/github-app.md",
     "docs/improvement-review.md",
+    "docs/issue-flows.md",
     "docs/linear-agent-sessions.md",
     "docs/new-installation.md",
     "docs/plugins.md",

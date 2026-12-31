@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
@@ -529,6 +531,29 @@ describe("how the work ends its flow", () => {
     expect(() => readDefinition(kit, missing, "default")).toThrow(BLOCK.join(", "));
     const between = TELLS.replace("takes: { merged: merge }", "takes: { merged: pr }");
     expect(() => readDefinition(kit, between, "default")).toThrow("it can only follow the merge");
+  });
+});
+
+describe("the guide", () => {
+  const guide = readFileSync(join(import.meta.dir, "../docs/issue-flows.md"), "utf8");
+  const examples = [...guide.matchAll(/```yaml\n([\s\S]*?)```/g)].map(([, text]) => text!);
+
+  test("its examples are files that Paws takes, and do what it says", async () => {
+    expect(examples).toHaveLength(2);
+    const world = await open({ "default.yaml": examples[0]!, "ask-first.yaml": examples[1]! });
+    const kit = await world.workflows.kitOf("workspace");
+    const { title: _, ...normal } = readDefinition(kit, examples[0]!, "default");
+    const { title: __, ...shipped } = SHIPPED_FLOW;
+    expect(JSON.parse(JSON.stringify(normal))).toMatchObject(shipped);
+    expect(await world.hand("A-1", ASKED)).toMatchObject({ kind: "waits" });
+    expect(await world.hand("A-2")).toEqual({ kind: "started" });
+    await world.settle();
+    await world.decide("A-1", "go");
+    expect((await world.itemOf("A-1")).state).toBe("queued");
+  });
+
+  test("it names every part that an issue brings", async () => {
+    for (const part of [...BLOCK, "paws/issue"]) expect(guide).toContain(part);
   });
 });
 

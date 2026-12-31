@@ -140,4 +140,6 @@ Once cloud VMs have cost $50 in a month, for one member or for everyone together
 2. Create an OAuth app in Linear and [connect it](setup-without-an-issue-source.md#connect-linear-later) in **Workspace › Plugins › Linear**.
 3. In **Settings › Connections**, link your own Linear account. Paws starts issues only for people who did.
 
+To ask a person before an agent starts, or to treat issues with a label differently, add an [issue flow](issue-flows.md).
+
 Everyone still signs in with GitHub, and the work that Paws already has stays as it is.
