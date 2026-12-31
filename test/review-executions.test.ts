@@ -337,6 +337,7 @@ test("a second question that waits goes to the reviewer that is named now, as a 
   const at = plane(f, "one");
   await at.look();
   await at.answer(await at.sent(), { reviewText: "I found nothing." });
+  f.clock.advance(1);
   expect(await at.look()).toMatchObject({ waits: [expect.any(String)] });
   expect(await at.look({ effort: "high" })).toMatchObject({ waits: [expect.any(String)] });
   expect((await reviews(f)).map(({ state }) => state)).toEqual(["done", "cancelled", "waiting"]);
