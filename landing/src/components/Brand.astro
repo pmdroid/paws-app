@@ -1,0 +1,38 @@
+<a href="/" class="brand" aria-label="Paws home">
+  <img src="/images/badge.webp" width="46" height="46" alt="" />
+  <span>paws<b>.</b><i>boo</i></span>
+</a>
+<style>
+  .brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    width: fit-content;
+  }
+  span {
+    font:
+      800 36px/1 "Baloo 2",
+      sans-serif;
+    letter-spacing: -0.041em;
+    transform: skew(-12deg);
+  }
+  b {
+    color: #ff2896;
+  }
+  i {
+    color: var(--cyan);
+    font-style: normal;
+  }
+  @media (max-width: 540px) {
+    img {
+      width: 39px;
+      height: 39px;
+    }
+    span {
+      font-size: 30px;
+    }
+    .brand {
+      gap: 6px;
+    }
+  }
+</style>

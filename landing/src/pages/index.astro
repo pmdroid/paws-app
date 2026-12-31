@@ -1,15 +1,46 @@
 ---
 import "@fontsource/baloo-2/latin-800.css";
-import { siLinear, siClaude, siGithub } from "simple-icons";
+import { siLinear, siClaude, siGithub, siJira, siOpencode, siSentry } from "simple-icons";
+import Brand from "../components/Brand.astro";
+import Landscape from "../components/Landscape.astro";
+import Plugins from "../components/Plugins.astro";
+import Copy from "../components/Copy.astro";
 import "../styles/global.css";
 
 const repo = "https://github.com/pmdroid/paws-app";
-const setup = `${repo}#set-up-paws`;
+const docs = repo + "/blob/main/docs/";
+const title = "Paws — Less babysitting. More shipping.";
+const description =
+  "Paws runs your coding agents in isolated VMs, verifies their changes and opens pull requests. Choose plugins for your issue tracker, agents, checks and infrastructure.";
+const tools = [
+  ["GitHub", siGithub.path],
+  ["Linear", siLinear.path],
+  ["Jira", siJira.path],
+  ["Claude", siClaude.path],
+  ["OpenCode", siOpencode.path],
+  ["Sentry", siSentry.path],
+];
 const stages = [
-  { name: "Linear issue", detail: "Issue received", symbol: "linear", description: "Delegate an issue to the Paws app in Linear. Follow progress in the agent session or on the dashboard." },
-  { name: "Coding agent", detail: "Implements the changes", symbol: "claude", description: "Paws runs your chosen coding agent in a Git worktree on a paired Linux runner." },
-  { name: "Closeout checks", detail: "Checks the work", symbol: "check", description: "Closeout runs the repository’s verification policy. Paws uses the results to drive the fix loop before moving on." },
-  { name: "GitHub pull request", detail: "Ready for review", symbol: "github", description: "The change becomes a GitHub pull request. Implementation, verification, and the merge workflow stay connected." },
+  [
+    "issue",
+    "Pick an issue",
+    "Delegate from Linear, Jira Cloud or GitHub Issues, or start work directly in the Paws dashboard.",
+  ],
+  [
+    "terminal",
+    "Run your agent",
+    "Your agent works in a dedicated VM on your own Linux host or a cloud provider. Answer questions as they come up.",
+  ],
+  [
+    "check",
+    "Check the change",
+    "Closeout runs your repository’s checks. A second model reviews the diff, and your agent can retry failed checks.",
+  ],
+  [
+    "pull",
+    "Review the PR",
+    "Paws opens a GitHub pull request. Review it yourself or let Paws merge once your required checks pass.",
+  ],
 ];
 ---
 
@@ -18,99 +49,294 @@ const stages = [
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Paws — Less babysitting. More shipping.</title>
-    <meta name="description" content="Hand Paws a Linear issue. Your coding agent implements it on a paired Linux runner, Closeout verifies the work, and GitHub gets the pull request." />
+    <title>{title}</title>
+    <meta name="description" content={description} />
     <link rel="canonical" href="https://paws.boo/" />
-    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-    <meta name="theme-color" content="#c0b4f1" />
-    <meta property="og:title" content="Paws — Less babysitting. More shipping." />
-    <meta property="og:description" content="Your issues. Your coding agent. One workflow from Linear to GitHub." />
+    <link rel="icon" href="/favicon.png" type="image/png" />
+    <meta name="theme-color" content="#090817" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://paws.boo/" />
+    <meta property="og:image" content="https://paws.boo/images/paws-boo.webp" />
     <link rel="preload" href="/fonts/bricolage.woff2" as="font" type="font/woff2" crossorigin />
   </head>
   <body>
-    <svg class="icon-definitions" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-      <symbol id="paw" viewBox="0 0 40 40"><ellipse cx="10" cy="13" rx="4" ry="6" transform="rotate(-25 10 13)"/><ellipse cx="19" cy="8" rx="4" ry="6"/><ellipse cx="29" cy="12" rx="4" ry="6" transform="rotate(25 29 12)"/><ellipse cx="34" cy="21" rx="3.5" ry="5" transform="rotate(30 34 21)"/><path d="M9 31c0-6 7-14 12-14s12 9 12 14c0 8-8 3-12 3s-12 5-12-3Z"/></symbol>
-      <symbol id="linear" viewBox="0 0 24 24"><path d={siLinear.path}/></symbol>
-      <symbol id="claude" viewBox="0 0 24 24"><path d={siClaude.path}/></symbol>
-      <symbol id="github" viewBox="0 0 24 24"><path d={siGithub.path}/></symbol>
-      <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h15m-6-6 6 6-6 6"/></symbol>
-      <symbol id="issue" viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6m-6 4h6m-6 4h4"/></symbol>
-      <symbol id="code" viewBox="0 0 24 24"><path d="m8 6-6 6 6 6m8-12 6 6-6 6m-3-14-2 16"/></symbol>
-      <symbol id="check" viewBox="0 0 24 24"><path d="m5 12 5 5L20 6"/></symbol>
-      <symbol id="branch" viewBox="0 0 24 24"><circle cx="7" cy="5" r="3"/><circle cx="7" cy="19" r="3"/><circle cx="18" cy="5" r="3"/><path d="M7 8v8m11-8c0 5-11 3-11 8"/></symbol>
+    <svg class="definitions" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+      <symbol id="github" viewBox="0 0 24 24">
+        <path d={siGithub.path} />
+      </symbol>
+      <symbol id="arrow" viewBox="0 0 24 24">
+        <path d="M3 12h17m-7-7 7 7-7 7" />
+      </symbol>
+      <symbol id="external" viewBox="0 0 24 24">
+        <path d="M5 19 19 5M6 5h13v13" />
+      </symbol>
+      <symbol id="terminal" viewBox="0 0 24 24">
+        <path d="m3 5 7 7-7 7m10-1h8" />
+      </symbol>
+      <symbol id="issue" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="9" />
+        <circle cx="12" cy="12" r="2" fill="currentColor" />
+      </symbol>
+      <symbol id="check" viewBox="0 0 24 24">
+        <path d="m8 12 3 3 5-6M12 2l8 3v6c0 5-3 8-8 11-5-3-8-6-8-11V5z" />
+      </symbol>
+      <symbol id="pull" viewBox="0 0 24 24">
+        <circle cx="6" cy="5" r="2.5" />
+        <circle cx="6" cy="19" r="2.5" />
+        <circle cx="18" cy="19" r="2.5" />
+        <path d="M6 8v8m12 0V9q0-4-4-4h-2m3-3-3 3 3 3" />
+      </symbol>
+      <symbol id="copy" viewBox="0 0 24 24">
+        <rect x="8" y="8" width="13" height="13" rx="2" />
+        <path d="M15 5V4q0-2-2-2H4Q2 2 2 4v9q0 2 2 2h1" />
+      </symbol>
+      <symbol id="puzzle" viewBox="0 0 24 24">
+        <path d="M4 4h5a2.7 2.7 0 1 1 5 0h5v5a2.7 2.7 0 1 1 0 5v6h-5a2.7 2.7 0 1 0-5 0H3v-6a2.7 2.7 0 1 0 0-5V5q0-1 1-1Z" />
+      </symbol>
+      <symbol id="server" viewBox="0 0 24 24">
+        <rect x="2" y="3" width="20" height="7" rx="2" />
+        <rect x="2" y="14" width="20" height="7" rx="2" />
+        <path d="M6 6.5h1m-1 11h1" />
+      </symbol>
+      <symbol id="layers" viewBox="0 0 24 24">
+        <path d="m2 7 10-5 10 5-10 5Zm0 5 10 5 10-5M2 17l10 5 10-5" />
+      </symbol>
     </svg>
-    <a class="skip-link" href="#main">Skip to content</a>
-    <div class="desktop">
-      <header class="navigation">
-        <a class="brand" href="/" aria-label="Paws home"><svg aria-hidden="true"><use href="#paw" /></svg>paws</a>
-        <nav aria-label="Main navigation">
+    <a class="skip" href="#main">
+      Skip to content
+    </a>
+    <header>
+      <div class="container bar">
+        <Brand />
+        <button
+          id="menu"
+          aria-controls="nav"
+          aria-expanded="false"
+          aria-label="Toggle navigation"
+          hidden
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M2 5h20M2 12h20M2 19h20" />
+          </svg>
+        </button>
+        <nav id="nav" aria-label="Main">
           <a href="#how-it-works">How it works</a>
-          <a href={setup}>Get started</a>
-          <a href={repo}>GitHub <span aria-hidden="true">↗</span></a>
+          <a href="#plugins">Plugins</a>
+          <a href="#extend">Extend Paws</a>
+          <a href={repo + "#readme"}>
+            Docs{" "}
+            <svg aria-hidden="true">
+              <use href="#external" />
+            </svg>
+          </a>
         </nav>
-      </header>
-      <main id="main">
-        <section class="window hero" aria-labelledby="hero-title">
-          <div class="titlebar"><span>paws.boo / your coding companion</span><div class="window-dots" aria-hidden="true"><i></i><i></i><i></i></div></div>
-          <div class="hero-content">
-            <div class="hero-copy">
-              <h1 id="hero-title">Less babysitting.<br />More shipping.</h1>
-              <p class="intro">Delegate a Linear issue. Paws works with your coding agent, verifies with Closeout, and opens a GitHub pull request.</p>
-              <div class="actions"><a class="button primary" href={setup}>Get started <svg aria-hidden="true"><use href="#arrow" /></svg></a><a class="button secondary" href="#how-it-works">See how it works</a></div>
-              <div class="terminal">
-                <div class="titlebar"><span>terminal</span><div class="window-dots" aria-hidden="true"><i></i><i></i><i></i></div></div>
-                <div class="terminal-content"><code><span class="prompt">$</span> curl -fsSL https://get.paws.boo | sudo sh<br /><span class="terminal-note">Connect your tools.<br />Give your issues a good home.</span><br /><span class="cursor" aria-hidden="true">_</span></code><img src="/images/sleeping-pup.png" width="1536" height="1024" alt="" /></div>
-              </div>
-              <p class="local-note">Bring a Linux runner. Naps optional.</p>
+        <a class="button github" aria-label="Paws on GitHub" href={repo}>
+          <svg class="filled" aria-hidden="true">
+            <use href="#github" />
+          </svg>
+          GitHub
+          <svg aria-hidden="true">
+            <use href="#external" />
+          </svg>
+        </a>
+      </div>
+    </header>
+    <main id="main">
+      <section class="hero" aria-labelledby="headline">
+        <Landscape />
+        <div class="container hero-body">
+          <div class="copy-area">
+            <div class="eyebrow">
+              <svg aria-hidden="true">
+                <use href="#terminal" />
+              </svg>
+              Self-hosted coding agents
             </div>
-            <div class="workflow-window">
-              <div class="titlebar"><span>Illustrative workflow</span><div class="window-dots" aria-hidden="true"><i></i><i></i><i></i></div></div>
-              <div class="workflow-content">
-                <div class="example-issue"><svg aria-hidden="true"><use href="#issue" /></svg><div><h2>Add dark mode</h2><p>PAWS-123 · example issue</p></div></div>
-                <ol class="workflow">
-                  {stages.map((stage, index) => <li><span class:list={["stage-icon", `stage-${index}`]}><svg aria-hidden="true"><use href={`#${stage.symbol}`} /></svg></span><div><h3>{stage.name}</h3><p>{stage.detail}</p></div><span class="complete"><svg aria-label="Complete" role="img"><use href="#check" /></svg></span></li>)}
-                </ol>
-                <div class="workflow-end"><span class="end-dot" aria-hidden="true"></span><div><strong>Good work. Ready to review.</strong><p>You’re still in the loop.</p></div></div>
-              </div>
+            <h1 id="headline">
+              Less babysitting.
+              <br />
+              <em>More shipping.</em>
+            </h1>
+            <p>
+              Paws turns issues into pull requests. Choose your coding agent, run it in an isolated
+              VM, and let Paws verify the changes before review.
+            </p>
+            <div class="actions">
+              <a class="button primary" href="#start">
+                Get started{" "}
+                <svg aria-hidden="true">
+                  <use href="#arrow" />
+                </svg>
+              </a>
+              <a class="button" href="#plugins">
+                <svg aria-hidden="true">
+                  <use href="#puzzle" />
+                </svg>
+                Explore plugins
+              </a>
+            </div>
+            <div class="install">
+              <span aria-hidden="true">$</span>
+              <code id="command">curl -fsSL https://get.paws.boo | sudo sh</code>
+              <Copy label="Copy Linux install command" target="command" />
             </div>
           </div>
-        </section>
-        <div class="tool-dock" aria-label="Works with your tools"><span><svg class="tool-logo" aria-hidden="true"><use href="#linear" /></svg>Linear</span><span><svg class="tool-logo claude-logo" aria-hidden="true"><use href="#claude" /></svg>Claude Code /<br />Codex / Grok</span><span><svg aria-hidden="true"><use href="#check" /></svg>Closeout</span><span><svg class="tool-logo" aria-hidden="true"><use href="#github" /></svg>GitHub</span></div>
-        <section id="how-it-works" class="window how" aria-labelledby="how-title">
-          <div class="titlebar"><span>workflow / from issue to pull request</span><div class="window-dots" aria-hidden="true"><i></i><i></i><i></i></div></div>
-          <div class="section-content">
-            <h2 id="how-title">A good home for your issues.</h2>
-            <p class="section-intro">You pick the work. Paws keeps it moving.<br />Same tools, a little less tab-juggling.</p>
-            <div class="workflow-explorer">
-              <div class="stage-controls" aria-label="Explore the workflow">{stages.map((stage, index) => <button type="button" data-stage={index} aria-pressed={index === 0} aria-controls="stage-description"><span class="step-number">{index + 1}</span>{stage.name}<svg aria-hidden="true"><use href="#arrow" /></svg></button>)}</div>
-              <div class="stage-description" id="stage-description" aria-live="polite" aria-atomic="true"><h3 id="stage-title">Start with an issue.</h3><p id="stage-copy">{stages[0]?.description}</p><a id="stage-link" href={`${repo}/blob/main/docs/linear-agent-sessions.md`}>Read the Linear guide <svg aria-hidden="true"><use href="#arrow" /></svg></a></div>
-            </div>
-            <noscript><ol class="no-script-stages">{stages.slice(1).map(stage => <li><h3>{stage.name}</h3><p>{stage.description}</p></li>)}</ol></noscript>
+          <div class="mascot">
+            <img
+              src="/images/mascot.webp"
+              width="1100"
+              height="1100"
+              fetchpriority="high"
+              alt="Paws, a golden retriever wearing a rainbow visor and coding headphones"
+            />
+            <i></i>
+            <i></i>
+            <i></i>
+            <i></i>
+            <i></i>
+            <i></i>
           </div>
-        </section>
-        <section class="local-section" aria-labelledby="local-title"><div class="local-copy"><h2 id="local-title">Your runner.<br />Your agent.<br />Your call.</h2><p>Paws coordinates the coding tools you already use. Choose Claude Code, Codex, Grok, or OpenCode on your runner and follow along in Linear and GitHub.</p><a href={`${repo}/blob/main/README.md`}>Take a closer look <svg aria-hidden="true"><use href="#arrow" /></svg></a></div><div class="window setup-window"><div class="titlebar"><span>getting-started.txt</span><div class="window-dots" aria-hidden="true"><i></i><i></i><i></i></div></div><div class="setup-content"><h3>Make yourself at home.</h3><p>Install Paws, connect Linear and GitHub, then pair a Linux runner.</p><pre><code>curl -fsSL https://get.paws.boo | sudo sh</code></pre><a class="button primary" href={setup}>Open the setup guide <svg aria-hidden="true"><use href="#arrow" /></svg></a><p class="setup-note">Linear + GitHub + your coding agent.</p></div></div></section>
-      </main>
-      <footer><a class="brand" href="/" aria-label="Paws home"><svg aria-hidden="true"><use href="#paw" /></svg>paws</a><p>A little help. A lot of good work.</p><a href={repo}>Find us on GitHub <svg aria-hidden="true"><use href="#arrow" /></svg></a><span>paws.boo</span></footer>
-    </div>
-    <script define:vars={{ stages, repo }}>
-      const titles = ["Start with an issue.", "Your agent gets to work.", "Check. Fix. Check again.", "A pull request, not a loose end."];
-      const links = ["/blob/main/docs/linear-agent-sessions.md", "/blob/main/docs/configuration.md#agents", "/blob/main/docs/closeout.md", "/blob/main/docs/github-app.md"];
-      const labels = ["Read the Linear guide", "Choose your coding agent", "Explore verification", "Read the GitHub guide"];
-      const buttons = document.querySelectorAll("[data-stage]");
-      buttons.forEach((button) => {
-        button.addEventListener("click", () => {
-          const index = Number(button.dataset.stage);
-          const stage = stages[index];
-          if (!stage) return;
-          buttons.forEach((other) => other.setAttribute("aria-pressed", String(other === button)));
-          document.getElementById("stage-title").textContent = titles[index];
-          document.getElementById("stage-copy").textContent = stage.description;
-          const link = document.getElementById("stage-link");
-          link.href = repo + links[index];
-          link.firstChild.textContent = labels[index] + " ";
-        });
+        </div>
+      </section>
+      <div class="tools">
+        <div class="container logos">
+          <span class="mono">Works with</span>
+          {tools.map(([name, path]) => (
+            <span>
+              <svg aria-hidden="true" class="filled" viewBox="0 0 24 24">
+                <path d={path} />
+              </svg>
+              {name}
+            </span>
+          ))}
+        </div>
+      </div>
+      <section id="how-it-works" class="container block" aria-labelledby="how">
+        <div class="eyebrow">
+          <svg aria-hidden="true">
+            <use href="#pull" />
+          </svg>
+          How it works
+        </div>
+        <h2 id="how">From issue to pull request.</h2>
+        <ol>
+          {stages.map(([icon, name, summary]) => (
+            <li>
+              <div class="step">
+                <svg aria-hidden="true">
+                  <use href={`#${icon}`} />
+                </svg>
+              </div>
+              <h3>{name}</h3>
+              <p>{summary}</p>
+            </li>
+          ))}
+        </ol>
+        <a class="text-link" href={docs + "closeout.md"}>
+          How Closeout verifies work{" "}
+          <svg aria-hidden="true">
+            <use href="#arrow" />
+          </svg>
+        </a>
+      </section>
+      <Plugins repo={repo} />
+      <section id="extend" class="container block split" aria-labelledby="extend-title">
+        <div>
+          <div class="eyebrow">
+            <svg aria-hidden="true">
+              <use href="#terminal" />
+            </svg>
+            Extend Paws
+          </div>
+          <h2 id="extend-title">Make it your own.</h2>
+          <p>
+            Set the agents and plugins for each repository in{" "}
+            <a href={docs + "configuration.md#choose-the-agents-in-pawsyaml"}>
+              <code>.agents/paws.yaml</code></a>. In this example, Claude writes the code and Codex reviews it. The two plugins save
+            review findings and suggest new checks based on recurring problems.
+          </p>
+          <h3>Build a plugin</h3>
+          <p>
+            Give agents new tools and skills, respond to review events, or add a page to the
+            dashboard. Run <code>paws plugin build</code> and <code>paws plugin check</code> on your
+            plugin folder. Install the package from a file or publish it to npm.
+          </p>
+          <a class="text-link" href={docs + "plugins.md#build-a-plugin"}>
+            Read the plugin guide{" "}
+            <svg aria-hidden="true">
+              <use href="#arrow" />
+            </svg>
+          </a>
+        </div>
+        <div class="editor">
+          <div>
+            <span>.agents/paws.yaml</span>
+            <Copy label="Copy repository configuration" target="config" />
+          </div>
+          <pre><code id="config"><b>version:</b> 1
+<b>agents:</b>
+  <b>implementer:</b>
+    <b>agent:</b> claude
+  <b>reviewer:</b>
+    <b>agent:</b> codex
+<b>plugins:</b>
+  - findings
+  - rule-suggestions</code></pre>
+        </div>
+      </section>
+      <section class="container block split" id="start" aria-labelledby="start-title">
+        <div>
+          <h2 id="start-title">Get started.</h2>
+          <p>
+            Run Paws on one Linux machine and accept changes on a local branch, or connect GitHub so
+            your team can review pull requests together.
+          </p>
+          <div class="actions">
+            <a class="button primary" href={docs + "standalone.md"}>
+              Run locally{" "}
+              <svg aria-hidden="true">
+                <use href="#arrow" />
+              </svg>
+            </a>
+            <a class="button" href={docs + "new-installation.md"}>
+              Set up a team{" "}
+              <svg aria-hidden="true">
+                <use href="#arrow" />
+              </svg>
+            </a>
+          </div>
+        </div>
+        <img src="/images/paws-boo.webp" alt="paws.boo" width="720" height="720" loading="lazy" />
+      </section>
+    </main>
+    <footer class="container">
+      <Brand />
+      <a href={repo + "#readme"}>Docs</a>
+      <a href={docs + "plugins.md"}>Plugin guide</a>
+      <a href={repo}>
+        GitHub{" "}
+        <svg aria-hidden="true">
+          <use href="#external" />
+        </svg>
+      </a>
+    </footer>
+    <script>
+      const menu = document.querySelector<HTMLButtonElement>("#menu")!;
+      const nav = document.querySelector("nav")!;
+      menu.hidden = false;
+      function toggle(open: boolean) {
+        menu.setAttribute("aria-expanded", String(open));
+        nav.classList.toggle("open", open);
+      }
+      menu.addEventListener("click", () => toggle(!nav.classList.contains("open")));
+      nav.addEventListener("click", () => toggle(false));
+      document.addEventListener("keydown", (event) => {
+        if (event.key === "Escape" && nav.classList.contains("open")) {
+          toggle(false);
+          menu.focus();
+        }
       });
     </script>
   </body>

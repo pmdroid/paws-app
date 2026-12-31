@@ -1,0 +1,354 @@
+---
+import {
+  siLinear,
+  siGithub,
+  siJira,
+  siClaude,
+  siOpencode,
+  siOpenrouter,
+  siSentry,
+  siJavascript,
+  siPython,
+  siGo,
+  siRust,
+  siRuby,
+  si1password,
+  siModelcontextprotocol,
+  siOpentelemetry,
+  siTailscale,
+  siHetzner,
+} from "simple-icons";
+
+const { repo } = Astro.props;
+const guide = repo + "/blob/main/docs/plugins.md";
+const groups = [
+  {
+    name: "Agents & models",
+    entries: [
+      [
+        "Claude Code",
+        "Use Claude with an Anthropic API key or a Claude plan.",
+        siClaude.path,
+        "claude",
+      ],
+      [
+        "Codex",
+        "Implement or review changes with a ChatGPT plan or an OpenAI API key.",
+        "#terminal",
+        "codex",
+      ],
+      [
+        "OpenCode",
+        "Choose a compatible provider, including OpenCode Console or a Google AI plan.",
+        siOpencode.path,
+        "opencode",
+      ],
+      [
+        "OpenRouter",
+        "Use one API key to access models from multiple providers.",
+        siOpenrouter.path,
+        "openrouter",
+      ],
+    ],
+  },
+  {
+    name: "Issues & code",
+    entries: [
+      [
+        "Linear",
+        "Delegate an issue to Paws and answer questions in the agent session.",
+        siLinear.path,
+        "linear",
+      ],
+      [
+        "Jira Cloud",
+        "Start work with a label and update the issue status when a pull request opens.",
+        siJira.path,
+        "jira",
+      ],
+      [
+        "GitHub Issues",
+        "Enable issue intake for the repositories you choose.",
+        "#issue",
+        "github-issues",
+      ],
+      [
+        "GitHub",
+        "Give Paws access to repositories, pull requests, checks and merges.",
+        siGithub.path,
+        "github",
+      ],
+    ],
+  },
+  {
+    name: "Infrastructure",
+    entries: [
+      ["exe.dev", "Create a VM for each issue with your exe.dev account.", "#server", "exe-dev"],
+      [
+        "Boat",
+        "Start each issue VM from a prepared snapshot with the runner and agents installed.",
+        "#layers",
+        "boat",
+      ],
+      [
+        "Hetzner",
+        "Configure the location and server type for your issue VMs.",
+        siHetzner.path,
+        "hetzner",
+      ],
+      [
+        "Tailscale",
+        "Connect runners to Paws over your private network.",
+        siTailscale.path,
+        "tailscale",
+      ],
+    ],
+  },
+  {
+    name: "Tools & checks",
+    entries: [
+      [
+        "MCP",
+        "Give agents read-only tools from selected MCP servers.",
+        siModelcontextprotocol.path,
+        "mcp",
+      ],
+      [
+        "1Password",
+        "Supply test credentials from your vault for a run.",
+        si1password.path,
+        "1password",
+      ],
+      [
+        "Accessibility",
+        "Compare automated accessibility findings before and after a change.",
+        "#check",
+        "accessibility",
+      ],
+      [
+        "Screenshots",
+        "Compare images of the original page and the proposed change.",
+        "#layers",
+        "screenshots",
+      ],
+    ],
+  },
+  {
+    name: "Languages",
+    entries: [
+      [
+        "JavaScript & TypeScript",
+        "Select tests for changed files in Bun, Vitest and Jest projects.",
+        siJavascript.path,
+        "language-javascript",
+      ],
+      [
+        "Python",
+        "Detect Python projects and select the relevant pytest tests.",
+        siPython.path,
+        "language-python",
+      ],
+      ["Go", "Find Go modules and choose which packages to test.", siGo.path, "language-go"],
+      [
+        "Rust",
+        "Select tests in Cargo projects using Cargo or nextest.",
+        siRust.path,
+        "language-rust",
+      ],
+      [
+        "Ruby",
+        "Recognize Ruby projects and run the configured test command in full.",
+        siRuby.path,
+        "language-ruby",
+      ],
+    ],
+  },
+  {
+    name: "Events & reports",
+    entries: [
+      [
+        "Sentry",
+        "Propose a fix when a new error arrives, or start work automatically.",
+        siSentry.path,
+        "sentry",
+      ],
+      ["Triage", "Turn tagged Pylon tickets into plans an admin can approve.", "#issue", "triage"],
+      [
+        "OpenTelemetry",
+        "Send Paws metrics to your observability collector.",
+        siOpentelemetry.path,
+        "opentelemetry",
+      ],
+      [
+        "Cost export",
+        "Export daily usage and costs to an S3-compatible bucket.",
+        "#server",
+        "cost-export",
+      ],
+    ],
+  },
+];
+---
+
+<section id="plugins" class="block container" aria-labelledby="plugins-title">
+  <div class="eyebrow">
+    <svg aria-hidden="true">
+      <use href="#puzzle" />
+    </svg>
+    Plugin library
+  </div>
+  <h2 id="plugins-title">Pick your tools.</h2>
+  <p class="lead">
+    Install plugins under <strong>Workspace › Plugins</strong>. Set defaults for your team, then
+    choose which tools each repository uses.
+  </p>
+  <div class="filters" role="group" aria-label="Filter plugins" hidden>
+    {groups.map(({ name }, i) => (
+      <button type="button" aria-pressed={i === 0} aria-controls={`group-${i}`}>
+        {name}
+      </button>
+    ))}
+  </div>
+  {groups.map(({ name, entries }, i) => (
+    <div class="group" id={`group-${i}`}>
+      <h3>{name}</h3>
+      <div class="entries">
+        {entries.map(([title, summary, icon, slug]) => (
+          <a
+            href={`${repo}/tree/main/packages/plugin-${slug}`}
+            title={`View ${title} plugin source on GitHub`}
+          >
+            <svg
+              class:list={["mark", { filled: !icon.startsWith("#") }]}
+              aria-hidden="true"
+              viewBox="0 0 24 24"
+            >
+              {icon.startsWith("#") ? <use href={icon} /> : <path d={icon} />}
+            </svg>
+            <div>
+              <h4>{title}</h4>
+              <p>{summary}</p>
+            </div>
+            <svg aria-hidden="true">
+              <use href="#external" />
+            </svg>
+          </a>
+        ))}
+      </div>
+    </div>
+  ))}
+  <a class="text-link" href={guide + "#install-our-plugins"}>
+    See all plugins and installation steps{" "}
+    <svg aria-hidden="true">
+      <use href="#arrow" />
+    </svg>
+  </a>
+</section>
+<script>
+  const filters = document.querySelector<HTMLElement>(".filters")!;
+  const categories = filters.querySelectorAll("button");
+  function selectCategory(current: HTMLButtonElement) {
+    for (const button of categories) {
+      button.setAttribute("aria-pressed", String(button === current));
+      document.getElementById(button.getAttribute("aria-controls")!)!.hidden = button !== current;
+    }
+  }
+  for (const button of categories) button.addEventListener("click", () => selectCategory(button));
+  selectCategory(categories[0]);
+  filters.hidden = false;
+</script>
+<style>
+  .filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin: 36px 0 22px;
+  }
+  .filters:not([hidden]) ~ .group h3 {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+  h3 {
+    margin: 36px 0 20px;
+  }
+  button {
+    font-weight: 550;
+    border: 1px solid var(--line);
+    padding: 10px 17px;
+    border-radius: 8px;
+    color: #dbd9ee;
+  }
+  button:hover {
+    border-color: #85809f;
+  }
+  [aria-pressed="true"] {
+    background: #0d2b39;
+    color: var(--cyan);
+    border-color: var(--cyan);
+  }
+  .entries {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 14px;
+  }
+  .entries a {
+    display: flex;
+    align-items: start;
+    gap: 20px;
+    border-radius: 14px;
+    padding: 28px;
+    background: #121126;
+    border: 1px solid var(--line);
+  }
+  .entries a:hover {
+    border-color: #9670e8;
+    background: #171430;
+  }
+  .entries a > svg:last-child {
+    color: #918bad;
+    width: 17px;
+    margin-left: auto;
+  }
+  h4 {
+    font: 700 22px/1.2 var(--display);
+    letter-spacing: -0.01em;
+  }
+  .mark {
+    color: #ffa347;
+    width: 30px;
+    height: 30px;
+  }
+  a:nth-child(2) .mark,
+  a:nth-child(5) .mark {
+    color: var(--cyan);
+  }
+  a:nth-child(3) .mark {
+    color: #d099ff;
+  }
+  a:nth-child(4) .mark {
+    color: #ff6ea5;
+  }
+  p {
+    margin-top: 9px;
+  }
+  .text-link {
+    margin-top: 26px;
+  }
+  @media (max-width: 760px) {
+    .entries {
+      grid-template-columns: 1fr;
+    }
+    .entries a {
+      padding: 20px;
+      gap: 14px;
+    }
+    .filters {
+      margin-top: 24px;
+      gap: 7px;
+    }
+    button {
+      font-size: 14px;
+      padding: 9px 11px;
+    }
+  }
+</style>
