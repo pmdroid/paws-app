@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
 import { createHmac } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -24,7 +24,10 @@ import { rowsOf, seedWork } from "../../../test/plugin-rows-fixture";
 import createPlugin from "./index";
 
 const cleanups: (() => unknown)[] = [];
+/* Why: Signatures here are made for NOW, and a slow computer must not let them age. */
+beforeEach(() => void setSystemTime(NOW * 1000));
 afterEach(async () => {
+  setSystemTime();
   for (const close of cleanups.splice(0).reverse()) await close();
 });
 
