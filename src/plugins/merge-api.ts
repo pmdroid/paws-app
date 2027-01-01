@@ -102,6 +102,7 @@ export type SerialMergeResult = {
   message?: string;
   reason?: string;
   why?: Extract<MergeChangeResult, { outcome: "refused" }>["why"] | "unreadable";
+  checkPending?: true;
   failedChecks?: FailedCheck[];
   conflictFiles?: string[];
   checks?: CiCheck[];

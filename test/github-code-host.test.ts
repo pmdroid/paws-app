@@ -175,7 +175,10 @@ function createFakeGitHubRemote(scenario: HostScenario, extra: Extra) {
       return refuse(405, "Changes must be made through the merge queue");
     if (scenario.refuses === "behind") return refuse(405, "The branch must be up to date.");
     const failing = scenario.checks?.find((check) => check && check.state !== "success");
-    if (failing) return refuse(405, `Required status check "${failing.name}" is failing.`);
+    if (failing) {
+      const state = failing.state === "queued" ? "queued" : "failing";
+      return refuse(405, `Required status check "${failing.name}" is ${state}.`);
+    }
     pull.head.sha = branches.get(pull.head.ref)!;
     pull.merge_commit_sha = commit();
     branches.set(pull.base.ref, pull.merge_commit_sha);

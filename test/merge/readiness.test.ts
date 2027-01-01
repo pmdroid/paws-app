@@ -463,6 +463,7 @@ for (const [list, nodes] of unreadableLists)
       }));
       expect(result).toEqual({
         outcome: "blocked",
+        why: "unreadable",
         message: "could not read GitHub CI and review threads",
       });
     });
@@ -482,6 +483,7 @@ for (const side of ["candidate", "base branch"] as const)
     });
     expect(result).toEqual({
       outcome: "blocked",
+      why: "unreadable",
       message: "could not read GitHub CI and review threads",
     });
   });
@@ -499,6 +501,7 @@ test("no CI stays pending when push time is missing, invalid or in the future", 
       outcome: "pending",
       checks: [],
       missingChecks: ["any CI check"],
+      noChecks: true,
       message: "Waiting for CI on the candidate commit.",
     });
   }
@@ -740,6 +743,7 @@ test("unreadable required checks block instead of merging", async () => {
   });
   expect(result).toEqual({
     outcome: "blocked",
+    why: "unreadable",
     message: "could not read GitHub CI and review threads",
   });
   expect(f.sleeps()).toBe(2);
@@ -902,7 +906,7 @@ test("a failed read logs the error message with GitHub tokens redacted", async (
   expect(logged.join("\n")).not.toContain(token);
 });
 
-test("a Linear rate limit while minting the token waits instead of blocking the merge", async () => {
+test("an error while minting the token is asked again, whatever it says", async () => {
   const f = fixture(() => withChecks([run("build", "SUCCESS")]));
   let limited = true;
   const token = async () => {
@@ -910,8 +914,8 @@ test("a Linear rate limit while minting the token waits instead of blocking the 
     return "synthetic-token-after-reset";
   };
   expect(await readMergeReadiness({ ...f.input, token })).toMatchObject({
-    outcome: "pending",
-    message: "Waiting for Linear's rate limit to reset before reading GitHub.",
+    outcome: "blocked",
+    why: "unreadable",
   });
   limited = false;
   expect((await readMergeReadiness({ ...f.input, token })).outcome).toBe("ready");

@@ -80,11 +80,5 @@ export function forgetRequiredQueue(store: Db, published: Target): void {
 }
 
 export function refusedForMergeQueue(result: SerialMergeResult | null): boolean {
-  return (
-    result?.outcome === "merge_denied" &&
-    (result.why === "queue_required" ||
-      /must be made through (?:a|the) merge queue/i.test(
-        `${result.reason ?? ""} ${result.message ?? ""}`,
-      ))
-  );
+  return result?.outcome === "merge_denied" && result.why === "queue_required";
 }

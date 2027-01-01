@@ -413,6 +413,8 @@ export type MergeChangeResult =
   | Readonly<{
       outcome: "refused";
       why: "queue_required" | "checks" | "behind" | "not_allowed" | "other";
+      /* Why: The host names a required check that hasn't finished, so Paws waits for it instead of asking a person. */
+      checkPending?: true;
       message: string;
     }>
   /* Invariant: After `unknown` the request may have worked. Paws reads the change again before it tries once more.

@@ -317,6 +317,10 @@ async function merge(
   return refusal(repo, response, { ready, title, message }, branch);
 }
 
+/* Why: GitHub tells only in its text which rule refused a merge. */
+const QUEUE_ONLY = /must be made through (?:a|the) merge queue/i;
+const CHECK_PENDING = /required status check "[^"]*" is (?:queued|in progress|expected)/i;
+
 async function refusal(
   repo: SignedIn,
   { status, body }: GitHubResponse,
@@ -326,15 +330,21 @@ async function refusal(
   const message = denialReason(body) ?? `GitHub answered ${status}.`;
   const refused = (
     why: Extract<MergeChangeResult, { outcome: "refused" }>["why"],
-  ): MergeChangeResult => ({ outcome: "refused", why, message });
+  ): MergeChangeResult => ({
+    outcome: "refused",
+    why,
+    ...(CHECK_PENDING.test(message) ? { checkPending: true } : {}),
+    message,
+  });
   if (status === 409) {
     const head = (await readChange(repo, ready.change))?.head.commit;
     return head && head !== ready.head
       ? { outcome: "head_moved", head }
       : { outcome: "unknown", message };
   }
-  if (status === 401 || status === 403) return refused("not_allowed");
   if (status < 400 || status === 408 || status >= 500) return { outcome: "unknown", message };
+  if (QUEUE_ONLY.test(message)) return refused("queue_required");
+  if (status === 401 || status === 403) return refused("not_allowed");
   if (status !== 405) return refused("other");
   if (/merge conflict/i.test(message)) return { outcome: "conflict" };
   if (/base branch was modified/i.test(message)) {
