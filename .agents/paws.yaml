@@ -1,6 +1,10 @@
 version: 1
 rulecheck: { mode: enforce }
 closeout: { check_results: notify }
+setup:
+  - id: install
+    run: bun install --frozen-lockfile
+    timeout: 10m
 agents:
   implementer: { agent: claude, model: claude-opus-5-6 }
   reviewer: { agent: codex, model: gpt-6.2-sol, effort: medium }
