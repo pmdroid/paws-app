@@ -12,10 +12,6 @@ rerun:
     run: failed
 review_first:
   since_reviews: [independent-review]
-setup:
-  - id: install
-    exec: ["bun", "install", "--frozen-lockfile"]
-    timeoutSeconds: 600
 items:
   - id: lint
     kind: command
