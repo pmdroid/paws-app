@@ -913,6 +913,39 @@ describe("a pull request that GitHub's merge queue doesn't let go of", () => {
     },
   );
 
+  test("a late word that it is out doesn't ask the person again about the same lost call", async () => {
+    const { h, queue, item } = await open();
+    await died(h, item, "after the request, before the answer");
+    const { id } = (await mergeOf(h.db, item.id))!;
+    await h.db.transaction((q) => cancelExecutionSteps(q, id, "Gone.", h.clock.now()));
+    const out = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    h.state.wrapHost = (host) => ({
+      ...host,
+      mergeQueue: {
+        ...host.mergeQueue!,
+        leave: async (change, call) => {
+          const answer = await host.mergeQueue!.leave(change, call);
+          out.resolve();
+          await release.promise;
+          return answer;
+        },
+      },
+    });
+    const change = { work: item.id, repository: "acme/app", number: item.pull };
+    const late = leaveHostQueue(h.db, h.hostOf(item.id), change);
+    await out.promise;
+    h.state.wrapHost = (host) => host;
+    expect(await h.pass(item.id)).toEqual({ kind: "asked" });
+    release.resolve();
+    expect(await late).toMatchObject({ state: "removed" });
+    expect((await mergeOf(h.db, item.id))?.result).toMatchObject({ seen: true, left: true });
+    await leavers[2]![1](h, item);
+    await h.closeout(item.id);
+    expect(await h.pass(item.id, fresh(item))).toMatchObject(queued);
+    expect(queue.enqueued).toHaveLength(2);
+  });
+
   test("one that a person puts in again after it left counts again", async () => {
     const { h, queue, item } = await open();
     expect(await h.pass(item.id)).toMatchObject(queued);

@@ -71,7 +71,7 @@ export async function leaveHostQueue(
   const call = await store.run((q) => mergeExecutionSteps(q, work));
   const left = await askQueue(store, "leave", hostOf, { work, repository, number }, signal);
   if (left.state !== "queued" && call && mayBeInHostQueue(call) && call.input.number === number)
-    await store.run((q) => leftHostQueueSteps(q, call));
+    await store.transaction((q) => leftHostQueueSteps(q, call));
   return left;
 }
 
@@ -117,7 +117,8 @@ export async function hostPlace(
     const found = await askQueue(store, "read", caps.hostOf, {
       ...{ work: item.id, repository, number },
     });
-    if (found.state !== "queued" && sent) await store.run((q) => leftHostQueueSteps(q, sent));
+    if (found.state !== "queued" && sent)
+      await store.transaction((q) => leftHostQueueSteps(q, sent));
     if (found.state === "merged") return merged({ ...at, commit: found.commit });
     /* Why: Nobody has heard yet why the queue threw it out when the answer to the call got lost. */
     const news = found.state === "removed" && sent?.result && "looked" in sent.result;

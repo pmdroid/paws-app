@@ -239,6 +239,23 @@ describe("a command of an execution", () => {
     expect(await f.occupied()).toEqual({ capacity: 1, occupied: 1 });
   });
 
+  test("waits while the one before it still saves its work after a stop", async () => {
+    const f = await fixture();
+    const { id } = await sent(f, 0);
+    await seed(f.db, (q) =>
+      q.orm
+        .update(q.t.execution)
+        .set({ state: "stopping", reason: "Stopped." })
+        .where(eq(q.t.execution.id, id)),
+    );
+    const next = await f.ask(1);
+    expect(await f.main.pass()).toBe(next);
+    expect(await f.read(next)).toMatchObject({
+      state: "waiting",
+      reason: "Another command of this work runs.",
+    });
+  });
+
   test("counts one answer, and none that names an older command", async () => {
     const f = await fixture();
     const first = await sent(f);
@@ -261,6 +278,7 @@ describe("a command of an execution", () => {
       "The command ran longer than allowed.": { timedOut: true },
       "The runner stopped the command.": { cancelled: true },
       "The runner did not finish the command.": { stopReason: "max_tokens" as const },
+      "The agent has to sign in again.": { authRequired: true },
     };
     for (const [reason, more] of Object.entries(reasons)) {
       const { id, command, token } = await sent(f);
@@ -326,6 +344,22 @@ describe("time", () => {
     expect(await f.read(id)).toMatchObject({ state: "done" });
   });
 
+  test("no time is given back past the life of the command", async () => {
+    const f = await fixture();
+    await alive(f);
+    const { id, command } = await sent(f);
+    f.clock.advance(MINUTE);
+    const gone = command.expiresAt - f.clock.now() - MINUTE;
+    f.clock.advance(gone);
+    await alive(f);
+    expect(await f.main.pass()).toBe(id);
+    expect(await f.read(id)).toMatchObject({ state: "away" });
+    expect((await jobOf(f.db, id))!.runAt).toBe(command.expiresAt);
+    f.clock.advance(MINUTE);
+    expect(await f.main.pass()).toBe(id);
+    expect(await f.read(id)).toMatchObject({ state: "failed" });
+  });
+
   test("a runner that went away ends its execution, also when its lease ran out unseen", async () => {
     const f = await fixture();
     const { id, command } = await sent(f);
@@ -363,6 +397,8 @@ describe("Stop", () => {
     expect(await f.read(waiting)).toMatchObject({ state: "cancelled" });
     expect(await jobOf(f.db, waiting)).not.toMatchObject({ status: "pending" });
     expect(await cancels(f)).toMatchObject([{ runId: command.runId, generation: 1 }]);
+    const grants = await f.db.run((q) => q.all(q.orm.select().from(q.t.runnerWorkGrant)));
+    expect(grants).toEqual([]);
     expect(await f.occupied()).toEqual({ capacity: 1, occupied: 1 });
     await expect(f.submit(command, token)).rejects.toThrow();
     expect(await f.read(id)).toMatchObject({ state: "cancelled", result: null });
