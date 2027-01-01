@@ -509,11 +509,7 @@ describe("overview resource", () => {
         op: "activity",
         orderingKey: "s2",
         idempotencyKey: `${id}:pr:${index + 1}`,
-        concerns: id,
-        payload: {
-          body: `https://github.com/acme/app/pull/${index + 1}`,
-          pullNumber: index + 1,
-        },
+        payload: { body: `https://github.com/acme/app/pull/${index + 1}` },
         now: NOW - 80,
       });
     }

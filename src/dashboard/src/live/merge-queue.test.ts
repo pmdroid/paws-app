@@ -57,9 +57,7 @@ async function queued(db: Db, id: string, session: string, at: number) {
     op: "activity",
     orderingKey: session,
     idempotencyKey: `${item.id}:pr:${at}`,
-    concerns: item.id,
     payload: {
-      pullNumber: at,
       sessionId: session,
       kind: "response",
       body: `Opened https://github.com/acme/platform/pull/${at}.`,

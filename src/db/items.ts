@@ -1883,7 +1883,7 @@ function* commitFailureSteps(
     ...(afterPr ? { delivery: "ordered" as const, generation } : {}),
     ...(afterPr
       ? { idempotencyKey: `closed:${item.id}:v${version}`, about: "closed", kept: true }
-      : { idempotencyKey: failure.key(version), about: failure.about, concerns: item.id }),
+      : { idempotencyKey: failure.key(version), about: failure.about }),
     payload: {
       sessionId,
       // Why: The session page of work with no Linear session lists only the posts that name the item.

@@ -7,10 +7,11 @@ import {
   getWorkItemSteps,
   listAgentCloseoutSteps,
   publishSessionMetadataSteps,
-  sessionFenceGenerationSteps,
   saveSessionProgressSteps,
+  sessionFenceGenerationSteps,
   sessionLinkQueuedSteps,
   sessionProgressRowSteps,
+  type SavedSessionProgress,
   type Db,
   type CloseoutTestSelection,
   type Q,
@@ -134,27 +135,28 @@ export function* linearSessionProgressSteps(
   const owner = itemId === undefined ? {} : { itemId };
   const generation = yield* sessionFenceGenerationSteps(read, sessionId);
   const progressOwner = { sessionId, generation, identifier };
-  const latestProgress = (q: Q) => sessionProgressRowSteps(q, progressOwner);
-  const saved = yield* latestProgress(read);
+  const latestPlan = (q: Q) =>
+    sessionProgressRowSteps(q, progressOwner) as Steps<
+      (SavedSessionProgress & { phase?: Phase }) | undefined
+    >;
+  const saved = yield* latestPlan(read);
   const savedHostCount =
     saved?.plan?.at(-2)?.content === CI_STEP ? HOST_STEPS.length : HOST_STEPS.length - 1;
   let steps: readonly SessionPlanStep[] =
     saved?.agentSteps ?? (saved?.plan ?? []).slice(0, -savedHostCount);
   let milestones = withCiStep(
-    (
-      saved?.hostPlan ??
-      saved?.plan.slice(-savedHostCount) ??
-      HOST_STEPS.map((content) => ({ content, status: "pending" as const }))
-    ).slice(),
+    saved?.hostPlan ??
+      saved?.plan?.slice(-savedHostCount) ??
+      HOST_STEPS.map((content) => ({ content, status: "pending" as const })),
   );
-  let phase = (saved?.phase as Phase | undefined) ?? "implementing";
+  let phase: Phase = saved?.phase ?? "implementing";
   let restartVersion = saved?.restartVersion;
-  let waits: SessionPlanStep[] = [...(saved?.waits ?? [])];
+  let waits: SessionPlanStep[] = saved?.waits ?? [];
   let started = false;
   const afterPr = (q: Q) => pullRequestPostedSteps(q, sessionId);
 
   function* preserveHostProgress(q: Q): Steps<void> {
-    const latest = yield* latestProgress(q);
+    const latest = yield* latestPlan(q);
     if (latest?.waits)
       waits = latest.waits
         .map((step, index) => {
@@ -170,7 +172,7 @@ export function* linearSessionProgressSteps(
       (restartVersion === undefined || latest.restartVersion > restartVersion)
     )
       restartVersion = latest.restartVersion;
-    const latestMilestones = withCiStep([...latest.hostPlan]);
+    const latestMilestones = withCiStep(latest.hostPlan);
     milestones = latestMilestones
       .map((step, index) => {
         const current = milestones[index];
@@ -180,7 +182,7 @@ export function* linearSessionProgressSteps(
       })
       .concat(milestones.slice(latestMilestones.length));
     if ((yield* afterPr(q)) && ["implementing", "fixing", "verifying"].includes(phase))
-      phase = (latest.phase as Phase | undefined) ?? "merging";
+      phase = latest.phase ?? "merging";
   }
 
   function* publish(q: Q, op: string, update: SessionUpdate, final = false): Steps<void> {
@@ -258,15 +260,9 @@ export function* linearSessionProgressSteps(
       ),
     ];
     if (plan.length === 0) return;
-    yield* saveSessionProgressSteps(
-      q,
-      progressOwner,
-      {
-        ...{ plan, agentSteps: steps, hostPlan: milestones, phase, waits },
-        ...(restartVersion === undefined ? {} : { restartVersion }),
-      },
-      now(),
-    );
+    const agentPlan = { plan, agentSteps: [...steps], hostPlan: milestones };
+    const progress = { ...agentPlan, phase, restartVersion, waits };
+    yield* saveSessionProgressSteps(q, progressOwner, progress);
     yield* publish(q, "linear.session.plan", { sessionId, plan }, final || phase === "completed");
   }
 
@@ -293,8 +289,7 @@ export function* linearSessionProgressSteps(
     *restart(q: Q, reason: string, round: number, version: number, limit = 3): Steps<void> {
       started = true;
       yield* preserveHostProgress(q);
-      if (restartVersion === version || (yield* latestProgress(q))?.restartVersion === version)
-        return;
+      if (restartVersion === version || (yield* latestPlan(q))?.restartVersion === version) return;
       restartVersion = version;
       const content =
         reason === "ci"
@@ -383,15 +378,15 @@ export function* linearSessionProgressSteps(
       );
     },
     *reach(q: Q, next: "merging"): Steps<void> {
-      const current = (yield* latestProgress(q))?.phase ?? phase;
+      const current = (yield* latestPlan(q))?.phase ?? phase;
       if (current === next || current === "waiting_ci" || current === "completed") return;
       yield* this.phase(q, next);
     },
     *keepalive(q: Q, lastLine: string | null): Steps<string> {
       const running = itemId ? yield* runningCloseoutSteps(q, itemId) : null;
       if (running) return closeoutKeepaliveLine(running, now());
-      const latest = yield* latestProgress(q);
-      const current = (latest?.phase as Phase | undefined) ?? phase;
+      const latest = yield* latestPlan(q);
+      const current = latest?.phase ?? phase;
       const agentSteps = latest?.agentSteps ?? steps;
       if (current === "implementing" || current === "fixing") {
         const active = agentSteps.findIndex((step) => step.status === "inProgress");
@@ -411,7 +406,7 @@ export function* linearSessionProgressSteps(
       if (!(yield* afterPr(q))) yield* this.status(q, text);
       else if (reason !== undefined)
         yield* this.phase(q, reason === "ci" ? "waiting_ci" : "merging", true);
-      else if ((yield* latestProgress(q))?.phase !== "waiting_ci")
+      else if ((yield* latestPlan(q))?.phase !== "waiting_ci")
         yield* this.status(q, `${identifier}: waiting to merge`);
     },
     *restartWait(q: Q, text: string): Steps<void> {

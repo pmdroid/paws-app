@@ -1,4 +1,16 @@
-import { and, eq, gte, inArray, isNotNull, isNull, max, notInArray, sql } from "drizzle-orm";
+import {
+  and,
+  eq,
+  gte,
+  inArray,
+  isNotNull,
+  isNull,
+  like,
+  max,
+  notInArray,
+  or,
+  sql,
+} from "drizzle-orm";
 import { repositoryIdOf } from "../core";
 import { type Q, type Steps } from "./db";
 import { getWorkItemRepositorySteps } from "./repositories";
@@ -14,6 +26,14 @@ export type OpenedSession = {
 const PULL_REQUEST_OPEN: readonly MessageAbout[] = ["ready", "opened"];
 const ENDED: readonly MessageAbout[] = ["merged", "closed", "failed", "limit", "stopped"];
 const FINAL: readonly MessageAbout[] = ["ready", "merged", "closed", "stopped"];
+
+/* Why: A post is recorded as `post:<key>`, and one that also went through the outbox as `outbox:<key>`. */
+const postKeyed = (q: Q, prefix: string) =>
+  or(
+    ...["post:", "outbox:"].map((source) =>
+      like(q.t.sessionActivity.sourceKey, `${`${source}${prefix}`.replace(/[\\%_]/g, "\\$&")}%`),
+    ),
+  );
 
 export function* pullRequestPostedSteps(q: Q, sessionId: string): Steps<boolean> {
   const { sessionActivity } = q.t;
@@ -48,16 +68,19 @@ export function* pullRequestOpenPostedSteps(q: Q, itemId: string): Steps<boolean
   return ended === null || ended < opened;
 }
 
-/* Invariant: The highest number that a post of the item has in this series, or 0. */
-export function* lastPostSequenceSteps(q: Q, itemId: string, series: string): Steps<number> {
+/* Invariant: The highest number a post of the item ended its key with, after this prefix, or 0. */
+export function* lastPostSequenceSteps(q: Q, itemId: string, prefix: string): Steps<number> {
   const { sessionActivity } = q.t;
-  const row = yield* q.one(
+  const rows = yield* q.all(
     q.orm
-      .select({ last: max(sessionActivity.seriesNumber) })
+      .select({ key: sessionActivity.sourceKey })
       .from(sessionActivity)
-      .where(and(eq(sessionActivity.itemId, itemId), eq(sessionActivity.series, series))),
+      .where(and(eq(sessionActivity.itemId, itemId), postKeyed(q, prefix))),
   );
-  return Number(row?.last ?? 0);
+  return rows.reduce((last, row) => {
+    const suffix = row.key.slice(row.key.indexOf(":") + 1 + prefix.length);
+    return /^\d+$/.test(suffix) ? Math.max(last, Number(suffix)) : last;
+  }, 0);
 }
 
 export function* sessionFinishedSteps(q: Q, itemId: string) {

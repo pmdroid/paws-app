@@ -953,7 +953,6 @@ describe("linear commands", () => {
             { content: "Verify changes", status: "pending" },
           ],
         },
-        0,
       ),
     );
     await submitCommand(db, new CommandBus(), {

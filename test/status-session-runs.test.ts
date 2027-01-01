@@ -64,7 +64,6 @@ test("one Linear session shows as one run with every attempt in its timeline", a
         op: "activity",
         orderingKey: "ses_7",
         idempotencyKey: `${runId}:thought`,
-        concerns: runId,
         payload: { sessionId: "ses_7", kind: "thought", body },
         now: at,
       });
@@ -141,7 +140,6 @@ test("a reply in the Linear session shows in the run's timeline with its author,
         op: "activity",
         orderingKey: "ses_8",
         idempotencyKey: `${run.id}:${at}`,
-        concerns: run.id,
         payload: { sessionId: "ses_8", kind: "thought", body },
         now: at,
       });

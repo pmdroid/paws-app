@@ -438,7 +438,6 @@ describe("postgres", () => {
         orderingKey: "sess",
         idempotencyKey: "fail:f:1:boom",
         about: "failed",
-        concerns: "f",
       });
       expect(row!.payload).toMatchObject({ kind: "error", body: "it broke" });
 

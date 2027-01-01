@@ -116,9 +116,7 @@ async function workspace(): Promise<Db> {
     op: "activity",
     orderingKey: "s-mine",
     idempotencyKey: "PAS-1:pr:7",
-    concerns: "PAS-1",
     payload: {
-      pullNumber: 7,
       sessionId: "s-mine",
       kind: "response",
       body: "Opened https://github.com/acme/app/pull/7.",

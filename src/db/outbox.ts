@@ -107,11 +107,8 @@ export type OutboxAbout = MessageAbout | "answer";
 
 export type NewOutbox = {
   about?: OutboxAbout;
-  /* Why: The item or run whose activity list on the dashboard shows the row. */
-  concerns?: string | null;
   /* Invariant: The row stays after it was sent. */
   kept?: true;
-  series?: SessionMessageFacts["series"];
   detail?: SessionMessageFacts["detail"];
   pawsLinks?: true;
   delivery?: OutboxDelivery;
@@ -128,8 +125,6 @@ export type NewOutbox = {
 };
 
 export type OutboxRow = {
-  about: OutboxAbout | null;
-  concerns: string | null;
   delivery?: OutboxDelivery;
   generation?: number;
   id: number;
@@ -271,14 +266,15 @@ export function* listDashboardOutboxSteps(q: Q, scope: DashboardOutboxScope) {
   const owners = [...new Set([...scope.itemIds, ...scope.runIds])];
   const sessions = [...new Set(scope.sessionKeys)];
   if (owners.length === 0 && sessions.length === 0) return [];
+  const first = sql`split_part(${outbox.idempotencyKey}, ':', 1)`;
+  const second = sql`split_part(${outbox.idempotencyKey}, ':', 2)`;
+  const owner = sql`(CASE WHEN ${first} IN ('cap', 'fail') THEN ${second} ELSE ${first} END)`;
   const activity = eq(outbox.op, "activity");
   const items = [...new Set(scope.itemIds)];
   const matches = or(
-    owners.length === 0 ? undefined : and(activity, inArray(outbox.concerns, owners)),
+    owners.length === 0 ? undefined : and(activity, inArray(owner, owners)),
     sessions.length === 0 ? undefined : and(activity, inArray(outbox.orderingKey, sessions)),
-    items.length === 0
-      ? undefined
-      : and(inArray(outbox.concerns, items), sql`(${outbox.payload}->'pullNumber') IS NOT NULL`),
+    items.length === 0 ? undefined : and(inArray(first, items), eq(second, "pr")),
   );
   const rows = yield* q.all(
     q.orm
@@ -994,7 +990,6 @@ function* recordSessionTimelineSteps(q: Q, row: NewOutbox, now: number): Steps<v
     body: payload.body,
     sourceKey: `outbox:${row.idempotencyKey}`,
     ...(row.about && row.about !== "answer" ? { about: row.about } : {}),
-    ...(row.series ? { series: row.series } : {}),
     ...(row.detail ? { detail: row.detail } : {}),
     ...(row.pawsLinks ? { pawsLinks: true as const } : {}),
     now,
@@ -1075,7 +1070,6 @@ function* insertOutboxSteps(q: Q, row: NewOutbox, ignore = false) {
           ? "Rejected by the persisted session fence."
           : null,
     about: row.about ?? null,
-    concerns: row.concerns ?? null,
     kept: row.kept ?? false,
     activityRunId: sql`(SELECT ${workItem.currentRunId} FROM ${workItem} WHERE ${workItem.id} = ${itemId})`,
   });
@@ -1240,8 +1234,6 @@ function* getFenceSteps(q: Q, target: OutboxTarget, orderingKey: string) {
 
 function mapOutbox(row: typeof pgSchema.outbox.$inferSelect): OutboxRow {
   return {
-    about: row.about as OutboxAbout | null,
-    concerns: row.concerns,
     delivery: row.deliveryKind as OutboxDelivery,
     generation: row.deliveryGeneration,
     id: row.id,
@@ -1285,7 +1277,7 @@ export function* dropUnsentSessionActivitySteps(q: Q, input: SessionActivityDrop
   );
 }
 
-export function* linearOutboxRecordedSteps(q: Q, idempotencyKey: string) {
+export function* linearOutboxKeyedSteps(q: Q, idempotencyKey: string) {
   const { outbox } = q.t;
   const row = yield* q.one(
     q.orm

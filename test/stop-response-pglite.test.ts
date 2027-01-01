@@ -88,7 +88,6 @@ describePglite((open) => {
             q,
             { sessionId: "session", generation: 0, identifier },
             { plan: steps },
-            1,
           ),
         );
       await saved("PAS-1", plan);

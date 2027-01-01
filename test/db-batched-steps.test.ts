@@ -4,7 +4,7 @@ import {
   advanceOutboxSessionSteps,
   enqueueOutbox,
   extendStalledRunnerWorkSteps,
-  linearOutboxRecordedSteps,
+  linearOutboxKeyedSteps,
   listWorkItemEventRowsForItemsSteps,
   markHandoffsCarriedSteps,
   OutboxDispatcher,
@@ -216,9 +216,9 @@ test("a keyed Linear outbox lookup reads the idempotency key index", async () =>
   await sqlRun(db, "ANALYZE outbox");
   await enqueueOutbox(db, { target: "linear", op: "activity", idempotencyKey: "a_b%c:1", now: 0 });
   let statement = { sql: "", params: [] as unknown[] };
-  const recorded = (key: string) =>
+  const keyed = (key: string) =>
     db.run((q) =>
-      linearOutboxRecordedSteps(
+      linearOutboxKeyedSteps(
         {
           ...q,
           *one<R>(query: PromiseLike<R[]>) {
@@ -229,9 +229,9 @@ test("a keyed Linear outbox lookup reads the idempotency key index", async () =>
         key,
       ),
     );
-  expect(await recorded("a_b%c:1")).toBe(true);
-  expect(await recorded("aXb%c:1")).toBe(false);
-  expect(await recorded("a_b%c:")).toBe(false);
+  expect(await keyed("a_b%c:1")).toBe(true);
+  expect(await keyed("aXb%c:1")).toBe(false);
+  expect(await keyed("a_b%c:")).toBe(false);
   const plan = await pg.$client.query<Record<string, string>>(
     `EXPLAIN ${statement.sql}`,
     statement.params,

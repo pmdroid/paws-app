@@ -3,7 +3,6 @@ import type { SessionPlanStep } from "../core";
 import { type Q, type Steps } from "./db";
 import { jsonFromText, jsonText } from "./json-text";
 import { enqueueOutboxOnceSteps, NO_LINEAR_SESSION } from "./outbox";
-import type { sessionProgress } from "./schema-pg";
 import { emitSessionMirrorUpdateSteps } from "./session-mirror";
 
 export function* sessionFenceGenerationSteps(q: Q, sessionId: string): Steps<number> {
@@ -18,89 +17,52 @@ export function* sessionFenceGenerationSteps(q: Q, sessionId: string): Steps<num
 }
 
 export type SavedSessionProgress = {
-  plan: readonly SessionPlanStep[];
-  agentSteps?: readonly SessionPlanStep[];
-  hostPlan?: readonly SessionPlanStep[];
+  plan: SessionPlanStep[];
+  agentSteps?: SessionPlanStep[];
+  hostPlan?: SessionPlanStep[];
   phase?: string;
-  waits?: readonly SessionPlanStep[];
+  waits?: SessionPlanStep[];
   restartVersion?: number;
 };
 
-type ProgressOwner = { sessionId: string; generation: number; identifier: string };
-
-function savedProgress(row: typeof sessionProgress.$inferSelect): SavedSessionProgress {
-  const { agentSteps, hostPlan, phase, waits, restartVersion } = row;
-  const steps = (value: unknown) => value as readonly SessionPlanStep[];
-  return {
-    plan: steps(row.plan),
-    ...(agentSteps === null ? {} : { agentSteps: steps(agentSteps) }),
-    ...(hostPlan === null ? {} : { hostPlan: steps(hostPlan) }),
-    ...(phase === null ? {} : { phase }),
-    ...(waits === null ? {} : { waits: steps(waits) }),
-    ...(restartVersion === null ? {} : { restartVersion }),
-  };
-}
-
 export function* saveSessionProgressSteps(
   q: Q,
-  owner: ProgressOwner,
-  saved: SavedSessionProgress,
-  now: number,
+  owner: { sessionId: string; generation: number; identifier: string },
+  progress: SavedSessionProgress,
 ): Steps<void> {
   const t = q.t.sessionProgress;
-  const row = {
-    plan: saved.plan,
-    agentSteps: saved.agentSteps ?? null,
-    hostPlan: saved.hostPlan ?? null,
-    phase: saved.phase ?? null,
-    waits: saved.waits ?? null,
-    restartVersion: saved.restartVersion ?? null,
-    updatedAt: now,
-  };
   yield* q.exec(
     q.orm
       .insert(t)
-      .values({ ...owner, ...row })
-      .onConflictDoUpdate({ target: [t.sessionId, t.generation, t.identifier], set: row }),
+      .values({ ...owner, progress })
+      .onConflictDoUpdate({
+        target: [t.sessionId, t.generation, t.identifier],
+        set: { progress },
+      }),
   );
 }
 
+/* Why: Without a generation it is the newest one. A stop starts a new generation and ends the plan of the one before. */
 export function* sessionProgressRowSteps(
   q: Q,
-  owner: ProgressOwner,
-): Steps<SavedSessionProgress | null> {
+  owner: { sessionId: string; generation?: number; identifier: string },
+): Steps<SavedSessionProgress | undefined> {
   const t = q.t.sessionProgress;
   const row = yield* q.one(
     q.orm
-      .select()
+      .select({ progress: t.progress })
       .from(t)
       .where(
         and(
           eq(t.sessionId, owner.sessionId),
-          eq(t.generation, owner.generation),
           eq(t.identifier, owner.identifier),
+          owner.generation === undefined ? undefined : eq(t.generation, owner.generation),
         ),
-      ),
-  );
-  return row === undefined ? null : savedProgress(row);
-}
-
-/* Why: A stop starts a new generation, and its plan goes on from the newest one before it. */
-export function* newestSessionPlanSteps(
-  q: Q,
-  sessionId: string,
-  identifier: string,
-): Steps<readonly SessionPlanStep[]> {
-  const t = q.t.sessionProgress;
-  const row = yield* q.one(
-    q.orm
-      .select()
-      .from(t)
-      .where(and(eq(t.sessionId, sessionId), eq(t.identifier, identifier)))
+      )
       .orderBy(desc(t.generation))
       .limit(1),
   );
-  return row === undefined ? [] : savedProgress(row).plan;
+  return row?.progress as SavedSessionProgress | undefined;
 }
 
 export type SessionMetadataPublish = {

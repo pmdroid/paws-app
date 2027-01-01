@@ -712,7 +712,6 @@ describe("live status provider", () => {
       op: "activity",
       orderingKey: "ses_1",
       idempotencyKey: `${waitingRun.run.id}:first`,
-      concerns: waitingRun.run.id,
       payload: { sessionId: "ses_1", kind: "thought", body: "Need a product decision." },
       now,
     });
@@ -727,13 +726,7 @@ describe("live status provider", () => {
       op: "activity",
       orderingKey: "ses_1",
       idempotencyKey: `${merging.id}:verdict:${head}:accepted`,
-      concerns: merging.id,
-      payload: {
-        verdict: { head, outcome: "accepted" },
-        sessionId: "ses_1",
-        kind: "response",
-        body: summary,
-      },
+      payload: { sessionId: "ses_1", kind: "response", body: summary },
       now,
     });
     await enqueueOutbox(db, {
@@ -741,9 +734,7 @@ describe("live status provider", () => {
       op: "activity",
       orderingKey: "ses_1",
       idempotencyKey: `${merging.id}:pr:7`,
-      concerns: merging.id,
       payload: {
-        pullNumber: 7,
         sessionId: "ses_1",
         kind: "response",
         body: "Opened https://github.com/pmdroid/paws-demo/pull/7.",
@@ -1161,9 +1152,7 @@ describe("live status provider", () => {
         op: "activity",
         orderingKey: "ses_q",
         idempotencyKey: `${item.id}:pr:${at}`,
-        concerns: item.id,
         payload: {
-          pullNumber: at,
           sessionId: "ses_q",
           kind: "response",
           body: `Opened https://github.com/${repository}/pull/${at}.`,

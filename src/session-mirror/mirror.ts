@@ -119,14 +119,6 @@ function mirrorActKey(input: {
   return `${input.itemId}:${input.userId}:mirror:${input.instance}:${input.eventId}`;
 }
 
-function savedOrigin(value: unknown): MirrorOrigin | null {
-  const { instance, eventId } = (value ?? {}) as Partial<Record<keyof MirrorOrigin, unknown>>;
-  return typeof instance === "string" && typeof eventId === "string" ? { instance, eventId } : null;
-}
-
-const isLevel = (value: unknown): value is SessionMirrorLevel =>
-  value === "quiet" || value === "standard" || value === "detailed";
-
 function eventOf(
   record: SessionMirrorEventRecord,
   context: {
@@ -160,15 +152,14 @@ function eventOf(
     case "action":
     case "response":
     case "error": {
-      const origin = savedOrigin(payload["origin"]);
-      const detail = payload["detail"];
+      const { origin, detail } = payload as { origin?: MirrorOrigin; detail?: SessionMirrorLevel };
       return {
         ...base,
         kind: record.kind,
         body: text("body"),
         ...(origin ? { origin } : {}),
         ...(payload["interim"] === true ? { interim: true } : {}),
-        ...(isLevel(detail) ? { detail } : {}),
+        ...(detail ? { detail } : {}),
         ...(payload["pawsLinks"] === true ? { pawsLinks: true } : {}),
       };
     }

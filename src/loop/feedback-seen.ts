@@ -20,7 +20,7 @@ export function* feedbackSeenSteps(q: Q, itemId: string, now: number): Steps<voi
   const sessionId = item && questionSession(item);
   if (item === null || sessionId === null || sessionId === "") return;
   if (item.state === "awaiting_input") {
-    const name = `linear-comments-waiting:${itemId}`;
+    const prefix = `linear-comments-waiting:${itemId}:`;
     const line = yield* commentsWaitingLineSteps(q, itemId);
     if (line === null) return;
     const payload = {
@@ -31,16 +31,15 @@ export function* feedbackSeenSteps(q: Q, itemId: string, now: number): Steps<voi
       kind: "thought",
       body: line,
     };
-    const last = yield* lastPostSequenceSteps(q, itemId, name);
+    const last = yield* lastPostSequenceSteps(q, itemId, prefix);
     if (last > 0 && now - last < WAITING_EVERY_MS)
-      yield* replaceUnsentOutboxPayloadSteps(q, `${name}:${last}`, payload);
+      yield* replaceUnsentOutboxPayloadSteps(q, `${prefix}${last}`, payload);
     else
       yield* enqueueOutboxOnceSteps(q, {
         target: "linear",
         op: "activity",
         orderingKey: sessionId,
-        idempotencyKey: `${name}:${now}`,
-        series: { name, number: now },
+        idempotencyKey: `${prefix}${now}`,
         delivery: "critical",
         payload,
         now,

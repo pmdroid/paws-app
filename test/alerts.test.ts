@@ -653,8 +653,7 @@ async function preparationFailure(db: Db, id: string, at: number, how: string) {
               payload: { body: `Closed: ${PREPARATION}\n\nFindings: ${id}.` },
             },
             ...{ idempotencyKey: `${how === "fail" ? "fail" : "closed"}:${id}:3`, createdAt: at },
-            ...(how === "fail" ? { about: "failed", concerns: id } : { about: "closed" }),
-            orderingKey: id,
+            about: how === "fail" ? "failed" : "closed",
           })
         : q.orm.insert(q.t.question).values({
             ...{ id, itemId: id, runId, sessionId: id, body: PREPARATION, status: "open" },

@@ -17,9 +17,6 @@ export const sessionActivity = pgTable(
     about: text(),
     /* Why: Who spoke: a person through Paws, or the agent itself. Empty for what Paws says. */
     author: text(),
-    /* Why: Entries that are counted or spaced out name their series and their place in it. */
-    series: text(),
-    seriesNumber: bigint("series_number", { mode: "number" }),
     createdAt: bigint("created_at", { mode: "number" }).notNull(),
   },
   (table) => [
@@ -32,7 +29,6 @@ export const sessionActivity = pgTable(
       sql`about IN ('opened', 'ready', 'merged', 'closed', 'failed', 'limit', 'stopped')`,
     ),
     check("session_activity_author", sql`author IN ('person', 'person_message', 'agent')`),
-    check("session_activity_series", sql`(series IS NULL) = (series_number IS NULL)`),
   ],
 );
 
@@ -44,13 +40,8 @@ export const sessionProgress = pgTable(
     generation: bigint({ mode: "number" }).notNull(),
     /* Why: Sibling items can share one session, so each keeps its own plan. */
     identifier: text().notNull(),
-    plan: jsonb().notNull(),
-    agentSteps: jsonb("agent_steps"),
-    hostPlan: jsonb("host_plan"),
-    phase: text(),
-    waits: jsonb(),
-    restartVersion: bigint("restart_version", { mode: "number" }),
-    updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
+    /* Why: The plan, the agent's own steps, the phase, the open waits and the restart version. */
+    progress: jsonb().notNull(),
   },
   (table) => [
     primaryKey({

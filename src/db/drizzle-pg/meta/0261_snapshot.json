@@ -1,5 +1,5 @@
 {
-  "id": "33a6af8f-d682-4a0f-a6ad-3069b33d02d9",
+  "id": "109f99d3-b302-4899-adbe-a15324a9496a",
   "prevId": "cd9e3e6c-a127-41e9-9eff-722ca3400ddb",
   "version": "7",
   "dialect": "postgresql",
@@ -15569,12 +15569,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "concerns": {
-          "name": "concerns",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "kept": {
           "name": "kept",
           "type": "boolean",
@@ -26035,18 +26029,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "series": {
-          "name": "series",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "series_number": {
-          "name": "series_number",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "bigint",
@@ -26132,10 +26114,6 @@
         "session_activity_author": {
           "name": "session_activity_author",
           "value": "author IN ('person', 'person_message', 'agent')"
-        },
-        "session_activity_series": {
-          "name": "session_activity_series",
-          "value": "(series IS NULL) = (series_number IS NULL)"
         }
       },
       "isRLSEnabled": false
@@ -26162,45 +26140,9 @@
           "primaryKey": false,
           "notNull": true
         },
-        "plan": {
-          "name": "plan",
+        "progress": {
+          "name": "progress",
           "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "agent_steps": {
-          "name": "agent_steps",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "host_plan": {
-          "name": "host_plan",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "phase": {
-          "name": "phase",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "waits": {
-          "name": "waits",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "restart_version": {
-          "name": "restart_version",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "bigint",
           "primaryKey": false,
           "notNull": true
         }

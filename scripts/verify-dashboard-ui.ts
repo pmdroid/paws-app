@@ -389,13 +389,7 @@ async function prepareDashboard() {
       op: "activity",
       orderingKey: "session-mine",
       idempotencyKey: `${itemId}:pr:${pullNumber}`,
-      concerns: itemId,
-      payload: {
-        pullNumber,
-        sessionId: "session-mine",
-        kind: "response",
-        body: `Opened ${pullUrl}.`,
-      },
+      payload: { sessionId: "session-mine", kind: "response", body: `Opened ${pullUrl}.` },
       now: Date.now(),
     });
   };

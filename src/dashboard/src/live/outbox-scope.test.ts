@@ -14,7 +14,6 @@ import { createLiveStatusProvider } from "./provider";
 import { issueRecords } from "../../test/issue-records";
 import { seed } from "../../../../test/pglite-fixtures";
 import { tempStore } from "../../../../test/pglite";
-import { outboxFacts } from "../../../../test/message-keys";
 
 const T0 = Date.parse("2026-11-01T10:00:00.000Z");
 const HEAD = "a".repeat(40);
@@ -52,14 +51,12 @@ async function row(
   kind = "thought",
 ) {
   sequence += 1;
-  const facts = outboxFacts(idempotencyKey);
   await enqueueOutbox(db, {
     target: "linear",
     op,
     orderingKey,
     idempotencyKey,
-    ...facts,
-    payload: { ...facts.payload, sessionId: orderingKey ?? "none", kind, body },
+    payload: { sessionId: orderingKey ?? "none", kind, body },
     now: T0 + 10_000 + sequence,
   });
 }

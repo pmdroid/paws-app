@@ -197,7 +197,6 @@ import {
   startupFailure,
   workMark,
   type Deferred,
-  type PostKey,
   type SessionActivityState,
 } from "./session-activity";
 import { closeStoppedChange } from "./close-change";
@@ -5429,7 +5428,7 @@ export class Orchestrator {
     const key = `${item.currentRunId ?? item.id}:closeout:${crypto.randomUUID()}`;
     const report = (
       body: string,
-      noteKey: Deferred<PostKey> = activityKey(this.sessionActivityState(), item.id, key),
+      noteKey: Deferred<string> = activityKey(this.sessionActivityState(), item.id, key),
     ) => {
       if (deps.signal?.aborted) return;
       void postWhileReporting(this.progressPostState(), item, "thought", body, noteKey, {}, () => {
@@ -6430,7 +6429,6 @@ export class Orchestrator {
         ...OUTBOX_ACTIVITY,
         orderingKey: sessionId,
         idempotencyKey: `${itemId}:rulecheck-findings:${thought.head}`,
-        concerns: itemId,
         payload: {
           sessionId,
           itemId,

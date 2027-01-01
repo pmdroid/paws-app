@@ -27,7 +27,6 @@ export type MirrorOrigin = { instance: string; eventId: string };
 export type SessionMessageFacts = {
   about?: MessageAbout;
   author?: MessageAuthor;
-  series?: { name: string; number: number };
   /* Invariant: The least detail at which a mirror shows the message. Without it the kind decides. */
   detail?: "quiet" | "standard" | "detailed";
   /* Why: The body links to Paws pages, which need the public address outside of Paws. */
@@ -69,8 +68,6 @@ export function* recordSessionActivitySteps(
         sourceKey: entry.sourceKey,
         about: entry.about ?? null,
         author: entry.author ?? null,
-        series: entry.series?.name ?? null,
-        seriesNumber: entry.series?.number ?? null,
         createdAt: entry.now,
       })
       .onConflictDoNothing(),

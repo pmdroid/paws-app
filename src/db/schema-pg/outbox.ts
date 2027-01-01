@@ -39,8 +39,6 @@ export const outbox = pgTable(
     activityRunId: text("activity_run_id").references(() => run.id),
     /* Why: What the message says happened to the work, or that it notes an answer to a question. */
     about: text(),
-    /* Why: The item or run whose activity list shows the row. */
-    concerns: text(),
     /* Invariant: A kept row stays after it was sent. */
     kept: boolean().default(false).notNull(),
   },

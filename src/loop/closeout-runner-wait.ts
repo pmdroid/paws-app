@@ -73,7 +73,7 @@ export function* closeoutRunnerWaitSteps(
     if (item.state !== "verifying" && item.state !== "merge_queue") return;
     if (line !== machineWaitLine(yield* workMachineSteps(q, itemId), now)) return;
     const key = `${item.currentRunId}:closeout-runner-wait:${item.checkpoint?.wipCommit}:${line}`;
-    yield* postNoteSteps(q, questionSession(item), item, line, key, now, item.currentRunId);
+    yield* postNoteSteps(q, questionSession(item), item, line, key, now);
     return;
   }
   const question = yield* openQuestionSteps(q, item);

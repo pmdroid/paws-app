@@ -141,12 +141,10 @@ export function* postNoteSteps(
   body: string,
   key: string,
   now: number,
-  concerns?: string | null,
 ): Steps<void> {
   yield* enqueueOutboxOnceSteps(q, {
     target: "linear",
     op: "activity",
-    ...(concerns ? { concerns } : {}),
     orderingKey: sessionId,
     idempotencyKey: key,
     delivery: "critical",

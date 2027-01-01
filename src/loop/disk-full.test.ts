@@ -10,15 +10,14 @@ test("an item gets at most one disk-full thought per hour", async () => {
   try {
     const post = async (itemId: string, now: number) => {
       const key = await db.run((q) => hostDiskFullThoughtKeySteps(q, itemId, now));
-      if (key !== null && typeof key !== "string")
+      if (key !== null)
         await db.run((q) =>
           recordSessionActivitySteps(q, {
             sessionId: `ses-${itemId}`,
             itemId,
             kind: "thought",
             body: HOST_DISK_FULL_THOUGHT,
-            sourceKey: `post:${key.key}`,
-            series: key.series,
+            sourceKey: `post:${key}`,
             now,
           }),
         );

@@ -5,7 +5,7 @@ import { type Q, type Steps, type Db } from "./db";
 import type { WorkItemRecord } from "./items";
 import { enqueueIssuePullUpdateSteps } from "./issue-source-updates";
 import { enqueueOutboxOnceSteps } from "./outbox";
-import { newestSessionPlanSteps, saveSessionProgressSteps } from "./session-progress-rows";
+import { saveSessionProgressSteps, sessionProgressRowSteps } from "./session-progress-rows";
 import { enqueueWorkspaceWebhookSteps } from "./workspace-webhooks";
 import type { itemBranchState, itemPullRequest } from "./schema-pg";
 
@@ -257,20 +257,15 @@ type EndedSession = {
 };
 
 export function* enqueueEndedSessionFaceSteps(q: Q, input: EndedSession): Steps<void> {
-  const { sessionId, generation, now } = input;
+  const { sessionId, generation } = input;
   const identifier = input.item.key;
-  const steps = yield* newestSessionPlanSteps(q, sessionId, identifier);
-  const planned = steps.map((step): SessionPlanStep => ({
+  const saved = yield* sessionProgressRowSteps(q, { sessionId, identifier });
+  const planned = (saved?.plan ?? []).map((step): SessionPlanStep => ({
     content: step.content,
     status: step.status === "completed" ? "completed" : "canceled",
   }));
   if (planned.length)
-    yield* saveSessionProgressSteps(
-      q,
-      { sessionId, generation, identifier },
-      { plan: planned },
-      now,
-    );
+    yield* saveSessionProgressSteps(q, { sessionId, generation, identifier }, { plan: planned });
   yield* enqueueOutboxOnceSteps(q, {
     target: "linear",
     op: "linear.session.plan",
