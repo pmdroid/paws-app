@@ -3127,7 +3127,7 @@ function verdictCandidates(
       if (decision && summary.trim()) {
         found.push({
           at: row.createdAt,
-          score: summary.includes("Items:") ? 1 : 0,
+          score: parsed.head !== null && summary.includes("Items:") ? 1 : 0,
           decision,
           summary,
           head: parsed.head,
