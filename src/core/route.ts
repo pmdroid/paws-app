@@ -1,4 +1,4 @@
-import { BUILT_IN_HIGH_RISK_GLOBS, classifyRisk } from "./risk";
+import { classifyRisk, RULE_FILE_PATHS } from "./risk";
 
 type RouteFit = { fits: true } | { fits: false; reason: string };
 
@@ -15,7 +15,7 @@ export function routeFits(
   const outside = paths.find((path) => !matchers.some((matcher) => matcher.match(path)));
   if (outside !== undefined)
     return { fits: false, reason: `${outside} is outside the route's paths.` };
-  const risk = classifyRisk(paths, [...BUILT_IN_HIGH_RISK_GLOBS, ...highRiskGlobs]);
+  const risk = classifyRisk(paths, [...RULE_FILE_PATHS, ...highRiskGlobs]);
   if (risk.tier === "high") return { fits: false, reason: `${risk.paths[0]} is a high-risk path.` };
   if (paths.length > route.maxFiles)
     return { fits: false, reason: `${paths.length} files, over max_files ${route.maxFiles}.` };

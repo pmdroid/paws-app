@@ -1,5 +1,5 @@
 import type { CarriedPass, CiResult, RerunPolicy, TurnPass } from "../closeout-spec";
-import { BUILT_IN_HIGH_RISK_GLOBS, classifyRisk } from "../core";
+import { classifyRisk, RULE_FILE_PATHS } from "../core";
 import {
   getCandidatePathsSteps,
   getCloseoutProgressSteps,
@@ -32,7 +32,7 @@ export async function conflictChecksFor(
   const run = policy?.rerun?.conflict?.run ?? [];
   if (!policy || run.length === 0 || input.reason !== "conflict" || input.briefs) return undefined;
   try {
-    const globs = [...BUILT_IN_HIGH_RISK_GLOBS, ...(await input.highRiskGlobs())];
+    const globs = [...RULE_FILE_PATHS, ...(await input.highRiskGlobs())];
     return await store.run(function* (q) {
       const item = yield* getWorkItemSteps(q, input.itemId);
       const records = yield* openFixRecordsSteps(q, input.itemId);

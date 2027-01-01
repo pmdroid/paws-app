@@ -12,7 +12,7 @@ import { execFile } from "node:child_process";
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 
 import { tmpdir } from "node:os";
 
@@ -303,6 +303,7 @@ export async function runCiFix(options: {
   whileCiRuns?: (db: Db) => Promise<void>;
   config?: string;
   repositoryConfig?: string;
+  mainFiles?: Record<string, string>;
   liveLineMs?: number;
   filed?: { identifier: string; title: string; url: string | null; started: boolean };
   implement?: (
@@ -342,6 +343,8 @@ export async function runCiFix(options: {
     await withGitIdentity(() =>
       commitOnMain(layout.bare, CLOSEOUT_POLICY_WITHOUT_REVIEW, ".agents/closeout.yaml"),
     );
+  for (const [file, text] of Object.entries(options.mainFiles ?? {}))
+    await withGitIdentity(() => commitOnMain(layout.bare, text, file));
   const issues = [testIssue("ENG-94", { id: "ci-rounds", title: "Write ok.txt" })];
   const { db, close } = await tempStore();
   const queuedSummary = await queuedSummaries(db);
@@ -712,6 +715,7 @@ export async function commitOnMain(bare: string, content: string, file = "ok.txt
   try {
     await exec("git", ["clone", bare, dir]);
     await gitIdentity(dir);
+    await mkdir(path.dirname(path.join(dir, file)), { recursive: true });
     await writeFile(path.join(dir, file), content);
     await exec("git", ["-C", dir, "add", file]);
     await exec("git", ["-C", dir, "commit", "-m", "main moves"]);

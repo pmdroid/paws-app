@@ -31,7 +31,7 @@ export function riskCard(risk: StatusItemRisk | null | undefined): string {
         )
         .join("")}</ul>`
     : "";
-  return `<section id="risk-tier" class="card risk-card" aria-labelledby="risk-heading"><div class="row wrap"><h2 id="risk-heading">Risk</h2>${tier}</div><p>${summary}</p>${paths}${risk.approval || risk.tier === "high" ? `<p>${esc(risk.approval ?? "Manual approval required")}</p>` : ""}<p class="risk-review">${securityReviewLine(risk)}</p><p class="muted">A person approves changes to <code>.agents/**</code>, <code>.paws/**</code> and <code>.rulecheck/**</code> before the merge, unless <code>merge.rule_files</code> in the repository's <code>.agents/paws.yaml</code> leaves a folder to the checks. A check in <code>.agents/closeout.yaml</code> can ask about other files before the pull request opens.</p></section>`;
+  return `<section id="risk-tier" class="card risk-card" aria-labelledby="risk-heading"><div class="row wrap"><h2 id="risk-heading">Risk</h2>${tier}</div><p>${summary}</p>${paths}${risk.approval || risk.tier === "high" ? `<p>${esc(risk.approval ?? "Manual approval required")}</p>` : ""}<p class="risk-review">${securityReviewLine(risk)}</p><p class="muted">A person approves changes to files in every <code>.agents</code>, <code>.paws</code> and <code>.rulecheck</code> folder, and to files that the Closeout policy loads from elsewhere, before the merge, unless <code>merge.rule_files</code> in the repository's <code>.agents/paws.yaml</code> leaves them to the checks. A check in <code>.agents/closeout.yaml</code> can ask about other files before the pull request opens.</p></section>`;
 }
 
 export function riskReason(risk: StatusItemRisk): string {

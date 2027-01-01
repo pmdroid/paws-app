@@ -3,6 +3,7 @@ import {
   classifyRuleFiles,
   type RiskClassification,
   type RiskMatch,
+  ruleFolderPaths,
   WORKFLOW_FILES,
 } from "../core";
 import { workflowSourcesSteps, type Q, type Steps } from "../db";
@@ -11,16 +12,17 @@ import { REPOSITORY_CONFIG_PATH, ruleFileChoice } from "../repository-config";
 export type RiskGit = (args: string[]) => Promise<string>;
 type CandidateReader = Pick<RepositoryReader, "changedPaths" | "fill" | "listBlobs" | "readBlob">;
 
-/* Security: The folders of this repository that need a person before the merge. `chosen` comes from its own file on main. */
+/* Security: The paths of this repository that need a person before the merge. `chosen` comes from its own file on main, and `loaded` is what main's policy reads from elsewhere. */
 export function* personFilesSteps(
   q: Q,
   repository: { owner: string; repo: string },
   chosen: readonly string[],
+  loaded: readonly string[],
 ): Steps<string[]> {
   const name = `${repository.owner}/${repository.repo}`.toLowerCase();
   const sources = yield* workflowSourcesSteps(q);
   const configures = sources.some((one) => one.repository.toLowerCase() === name);
-  return configures ? [...chosen, WORKFLOW_FILES] : [...chosen];
+  return [...ruleFolderPaths(chosen), ...loaded, ...(configures ? [WORKFLOW_FILES] : [])];
 }
 
 /* Security: `person` comes from main. A change to the choice itself always asks a person, whatever main says about its folder. */

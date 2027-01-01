@@ -354,7 +354,7 @@ function riskApprovalSection(data: MergeSettingsView): string {
   const { riskGate: gate } = data;
   if (!gate) return "";
   const hint = gate.on
-    ? "A pull request that changes Paws' own rule files waits for an approval on its issue page before it joins the merge queue, unless merge.rule_files in the repository leaves that folder to the checks. The person who delegated the issue or a workspace admin approves."
+    ? "A pull request that changes Paws' own rule files waits for an approval on its issue page before it joins the merge queue, unless merge.rule_files in the repository leaves them to the checks. The person who delegated the issue or a workspace admin approves."
     : (gate.reason ?? "The risk gate is off.");
   return `<section id="merge-risk-gate">${settingsSection("Changes to rule files")}${settingsRow({ label: "Approval before the merge", hint }, "")}</section>`;
 }

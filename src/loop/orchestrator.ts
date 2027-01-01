@@ -445,6 +445,7 @@ import {
 } from "../work-files";
 import {
   CommandBus,
+  loadedRuleFiles,
   riskLine,
   type RiskClassification,
   policyCoauthors,
@@ -3930,8 +3931,7 @@ export class Orchestrator {
             ? await mainRerun((await this.itemHead(item)).repo, await this.rulesCommit(item.id))
             : null,
         briefs: Boolean(suggestions),
-        highRiskGlobs: async () =>
-          repository ? (await this.repositoryMerge(item.id, repository)).highRiskPaths : [],
+        highRiskGlobs: () => this.fullCheckPaths(item.id, repository),
       });
       const ci = await ciChecksFor(this.store, {
         itemId: item.id,
@@ -7343,9 +7343,9 @@ export class Orchestrator {
           return { kind: "asked" };
         },
         sameRiskRules: async ({ repository }) => {
-          const { ruleFilesForPerson } = await this.repositoryMerge(itemId, repository);
+          const { chosen, loaded } = await this.ruleFiles(itemId, repository);
           return function* (q) {
-            const files = yield* personFilesSteps(q, repository, ruleFilesForPerson);
+            const files = yield* personFilesSteps(q, repository, chosen, loaded);
             return !run.personFiles || Bun.deepEquals(files, run.personFiles);
           };
         },
@@ -8443,8 +8443,32 @@ export class Orchestrator {
   }
 
   private async personFiles(itemId: string, repository: { owner: string; repo: string }) {
-    const { ruleFilesForPerson } = await this.repositoryMerge(itemId, repository);
-    return this.store.run((q) => personFilesSteps(q, repository, ruleFilesForPerson));
+    const { chosen, loaded } = await this.ruleFiles(itemId, repository);
+    return this.store.run((q) => personFilesSteps(q, repository, chosen, loaded));
+  }
+
+  private async ruleFiles(itemId: string, repository: { owner: string; repo: string }) {
+    const { ruleFilesForPerson: chosen } = await this.repositoryMerge(itemId, repository);
+    // Why: Files in .agents name the files that main's policy loads from elsewhere, so they share its choice.
+    const loaded = chosen.includes(".agents/**") ? await this.policyRuleFiles(itemId) : [];
+    return { chosen, loaded };
+  }
+
+  /* Security: Without main's policy nobody knows what it loads, so every path counts until it can be read. */
+  private async policyRuleFiles(itemId: string): Promise<string[]> {
+    const item = await this.store.run((q) => getWorkItemSteps(q, itemId));
+    if (!item) return [];
+    const { repo } = await this.itemHead(item);
+    const load = await trustedPolicyFiles(repo, await this.rulesCommit(itemId));
+    if (load.ok) return load.absent ? [] : loadedRuleFiles(load.files.keys());
+    if (load.unavailable) throw new PolicyReadUnavailable(load.message);
+    return ["**"];
+  }
+
+  private async fullCheckPaths(itemId: string, repository: RepositoryBinding | null) {
+    if (!repository) return [];
+    const { highRiskPaths } = await this.repositoryMerge(itemId, repository);
+    return [...highRiskPaths, ...(await this.policyRuleFiles(itemId))];
   }
 
   private async splitSettings(item: WorkItemRecord) {
@@ -8887,7 +8911,7 @@ export class Orchestrator {
         journalCaught(error, "orchestrator.routeScope", item.id, undefined, this.options.journal);
         return null;
       });
-      const { highRiskPaths } = await this.repositoryMerge(item.id, repository);
+      const highRiskPaths = await this.fullCheckPaths(item.id, repository);
       const reason = routeScopeExceeded({ route, ...change, lines, highRiskPaths });
       if (reason === null) return false;
       exceeded = {
