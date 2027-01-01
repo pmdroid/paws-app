@@ -227,6 +227,14 @@ try {
     await expect(history).toHaveAttribute("aria-selected", "true");
     await expect(page.locator('#issue-details [data-issue-dialog="issue-history"]')).toHaveCount(0);
     await expect(page.locator("#issue-history .history-list")).toBeVisible();
+    await expect(
+      page.locator(
+        "#issue-details :is(.issue-run-meta, .issue-rail-usage, .issue-meter, #issue-costs)",
+      ),
+    ).toHaveCount(0);
+    const runDetails = page.locator("#issue-history #issue-run-properties");
+    await runDetails.locator(":scope > summary").press("Enter");
+    await expect(runDetails.locator("dl")).toContainText("Runner");
     await expect(page.locator("#issue-questions")).toHaveCount(0);
     await page.screenshot({ path: join(out, `history-${width}.png`) });
     await history.press("Home");

@@ -766,8 +766,12 @@ async function verifyCosts() {
     await short;
 
     await page.goto(`${f.origin}/dashboard/issues/${issueId}`);
+    await page.getByRole("tab", { name: "Run history" }).click();
     const summary = page.locator(".issue-time-cost summary");
     if (admin) {
+      await page.locator(".issue-rail-usage > summary").click();
+      await page.getByRole("button", { name: "Time and cost breakdown" }).click();
+      await expect(summary.locator(".total b")).toBeVisible();
       await expect(summary.locator(".total b")).toHaveText("$3.20");
       await expect(
         summary.locator("span").filter({ hasText: "Agent cost" }).locator("b"),
@@ -792,6 +796,7 @@ async function verifyCosts() {
     });
     await page.screenshot({ path: join(out, `issue-costs-${width}.png`) });
     await page.goto(`${f.origin}/dashboard/issues/PAS-1`);
+    await page.getByRole("tab", { name: "Run history" }).click();
     expect((await readCosts("PAS-1")).entries).toEqual([]);
     if (admin)
       await expect(

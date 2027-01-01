@@ -826,15 +826,7 @@ function issuePage(
                         ? ""
                         : line("No action needed.", now.reason);
     const next = `${!settled && run?.usagePause ? usagePauseSection(item, run, run.usagePause) : ""}${panel}`;
-    const costsOpen = sectionOpen(closeout, timeCostToggleKey(item.id, mode), false);
-    const summary = `${originLine(item, snapshot.generatedAt)}${flowLine(item)}${
-      issueTimeCost(snapshot.timeCost, {
-        view: mode,
-        itemId: item.id,
-        open: costsOpen,
-        setup: { view: vmSetup, phase: snapshot.issueVm?.phase ?? null },
-      }) || '<div id="issue-costs" hidden></div>'
-    }`;
+    const summary = originLine(item, snapshot.generatedAt) + flowLine(item);
     const session =
       !run && !steer ? "" : sessionSection(snapshot.session, { form: !steer, history: false });
     const conversation =
@@ -857,12 +849,41 @@ function issuePage(
       artifacts,
       history: "",
     };
+    // Why: Completed split parents have no tabs and still need access to the run.
+    let runSummary = "";
+    if (selected === "history" || splitParked) {
+      const costsOpen = sectionOpen(closeout, timeCostToggleKey(item.id, mode), false);
+      const breakdown = issueTimeCost(snapshot.timeCost, {
+        view: mode,
+        itemId: item.id,
+        open: costsOpen,
+        setup: { view: vmSetup, phase: snapshot.issueVm?.phase ?? null },
+      });
+      const usage = issueUsage(snapshot, {
+        mode,
+        costsOpen,
+        closeout,
+        limits: issueLimits(asked),
+        breakdown,
+      });
+      const runList =
+        run && (detailed || !splitParked)
+          ? issueRunList(
+              snapshot,
+              run,
+              run.route ? runRouteValue(run.route) : "",
+              item.source?.label ?? (item.origin ? "MCP" : "Paws"),
+            )
+          : "";
+      const fallback = breakdown ? "" : '<div id="issue-costs" hidden></div>';
+      runSummary = `<div class="issue-run-summary">${usage}${fallback}${runList}</div>`;
+    }
     if (selected === "history") {
       const events = historySection(snapshot, item, run, closeout, null);
       const diagnostics = detailed
         ? riskCard(snapshot.risk) + (verdict ? reviewFindingsSection(verdict, closeout) : "")
         : "";
-      panels.history = `<div id="issue-history">${events || '<p class="issue-meta">No run history yet.</p>'}${diagnostics}${steer ? session : ""}</div>`;
+      panels.history = `<div id="issue-history">${runSummary}${events || '<p class="issue-meta">No run history yet.</p>'}${diagnostics}${steer ? session : ""}</div>`;
     }
     const secondary = selected ? panels[selected] : "";
 
@@ -924,14 +945,11 @@ function issuePage(
           : '<div data-issue-slot="summary">' +
             summary +
             "</div>" +
-            issueActions(item, visibilityControl(snapshot)),
+            issueActions(item, visibilityControl(snapshot)) +
+            (splitParked ? runSummary : ""),
         family: splitRail(snapshot),
-        limits: issueLimits(asked),
         checks: checks.rail,
         mode,
-        costsOpen,
-
-        closeout,
       }),
       ...(!showProgress &&
         vmPage &&
@@ -1217,11 +1235,8 @@ function issueRail(
     family: string;
     timestamp: string;
     extras: string;
-    limits: string;
     checks: string;
     mode: IssueView;
-    costsOpen: boolean;
-    closeout: CloseoutView;
   },
 ): string {
   const { run, family, checks, mode } = options;
@@ -1238,16 +1253,8 @@ function issueRail(
     Number.isFinite(elapsed) ? elapsedLabel(elapsed) : "",
     options.timestamp,
   );
-  const start = `<aside class="issue-rail" aria-label="Issue properties" data-issue-slot="rail">${family}${properties}${options.extras}${issueUsage(snapshot, options)}`;
+  const start = `<aside class="issue-rail" aria-label="Issue properties" data-issue-slot="rail">${family}${properties}${options.extras}`;
   if (mode === "simple") return `${start}</aside>`;
-  const runList = !run
-    ? ""
-    : issueRunList(
-        snapshot,
-        run,
-        run?.route ? runRouteValue(run.route) : "",
-        item.source?.label ?? (item.origin ? "MCP" : "Paws"),
-      );
   const relations: [string, string][] = [];
   if (snapshot.blocks.length) relations.push(["Blocks", issueLinks(snapshot.blocks)]);
   if (item.blockers.length) relations.push(["Blocked by", issueLinks(item.blockers)]);
@@ -1258,7 +1265,7 @@ function issueRail(
   const other = linkButtons(item.links.filter((link) => link.href !== item.pr?.url));
   const list = (entries: readonly [string, string][]) =>
     `<dl class="issue-run-details">${entries.map(([term, value]) => `<dt>${term}</dt><dd>${value}</dd>`).join("")}</dl>`;
-  return `${start}${runList}${deadDeliveriesSection(snapshot, item.id, "rail")}${checks}${relations.length ? `<section><h2>Relations</h2>${list(relations)}</section>` : ""}${session || other ? `<section>${session}${other}</section>` : ""}</aside>`;
+  return `${start}${deadDeliveriesSection(snapshot, item.id, "rail")}${checks}${relations.length ? `<section><h2>Relations</h2>${list(relations)}</section>` : ""}${session || other ? `<section>${session}${other}</section>` : ""}</aside>`;
 }
 
 const EXTERNAL_LINK =

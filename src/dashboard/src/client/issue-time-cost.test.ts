@@ -521,7 +521,12 @@ describe("table", () => {
 });
 
 describe("on the issue page", () => {
-  function page(mode: "simple" | "detailed", open: boolean | undefined, timeCost?: StatusTimeCost) {
+  function page(
+    mode: "simple" | "detailed",
+    open: boolean | undefined,
+    timeCost?: StatusTimeCost,
+    issueTab: "issue" | "history" = "history",
+  ) {
     const data = pageData(fullStatusFixture(), { view: "issues", id: "ENG-102" });
     if (timeCost) data.issue!.timeCost = timeCost;
     const closeout = emptyCloseoutView();
@@ -533,10 +538,11 @@ describe("on the issue page", () => {
       ...data,
       closeout,
       issueViewMode: mode,
+      issueTab,
     }).content as string;
   }
 
-  test("the usage rail displays configured workspace references only for comparable totals", () => {
+  test("the usage summary displays configured workspace references only for comparable totals", () => {
     const detail = pageData(fullStatusFixture(), { view: "issues", id: "ENG-102" }).issue!;
     detail.timeCost = model();
     const usage = () =>
@@ -559,16 +565,26 @@ describe("on the issue page", () => {
     expect(usage()).not.toContain("of $10");
   });
 
-  test("Usage starts collapsed in Simple and open in Detailed, and toggles independently from the full cost table", () => {
+  test("only Run history shows Usage and Run details, collapsed in both views", () => {
     for (const mode of ["simple", "detailed"] as const) {
+      const issue = page(mode, undefined, model(), "issue");
+      expect(issue).toContain('aria-label="Issue progress"');
+      expect(issue).not.toContain('class="issue-run-summary"');
+      expect(issue).not.toContain("issue-meter");
       const html = page(mode, undefined, model());
+      const history = html.slice(
+        html.indexOf('id="issue-history"'),
+        html.indexOf('aria-label="History"'),
+      );
       const rail = html.slice(html.indexOf('data-issue-slot="rail"'));
-      expect(html).toContain('aria-label="Issue progress"');
-      expect(rail).toContain("<h2>Usage</h2>");
-      expect(rail).toContain(`data-item="time-cost:${mode}:ENG-102"`);
-      expect(rail).toContain(`data-item="issue-usage:${mode}:ENG-102"`);
-      expect(rail.includes('<details class="issue-rail-usage" open>')).toBe(mode === "detailed");
-      expect(rail.includes("<h2>Run details</h2>")).toBe(mode === "detailed");
+      expect(rail).not.toContain("issue-run-summary");
+      expect(rail).not.toContain("issue-meter");
+      expect(history).toContain("<h2>Usage</h2>");
+      expect(history).toContain(`data-item="time-cost:${mode}:ENG-102"`);
+      expect(history).toContain(`data-item="issue-usage:${mode}:ENG-102"`);
+      expect(history).toContain('<details class="issue-rail-usage">');
+      expect(history).toContain('<details id="issue-run-properties"><summary><h2>Run details</h2>');
+      expect(history).toContain("$1.65 · 2 turns");
     }
   });
 
@@ -587,15 +603,16 @@ describe("on the issue page", () => {
     expect(usage("simple")).not.toContain(expanded);
   });
 
-  test("sits in the summary slot in the details rail, and replaces the older cost line", () => {
+  test("the time and cost meter replaces the older cost line in Run history", () => {
     const html = page("simple", undefined, model());
-    const summary = html.slice(html.indexOf('data-issue-slot="summary"'));
-    expect(html.indexOf('data-issue-slot="rail"')).toBeLessThan(
-      html.indexOf('data-issue-slot="summary"'),
-    );
-    expect(summary).toContain("issue-meter");
+    expect(html).toContain("issue-meter");
     expect(html).not.toContain('id="issue-costs"');
-    expect(page("simple", undefined)).toContain('id="issue-costs"');
+    const fallback = page("simple", undefined);
+    expect(fallback).toContain('id="issue-costs"');
+    expect(fallback.indexOf('id="issue-history"')).toBeLessThan(
+      fallback.indexOf('id="issue-costs"'),
+    );
+    expect(page("simple", undefined, undefined, "issue")).not.toContain('id="issue-costs"');
   });
 
   test("starts collapsed in both views and keeps the reader's choice across a refresh with newer figures", () => {

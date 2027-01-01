@@ -116,16 +116,14 @@ export function issueRunList(
   if (attempt > 0) rows.push(fact(History, "Attempt", String(attempt)));
   if (route) rows.push(fact(Waypoints, "Route", route));
   rows.push(fact(BookMarked, "Source", esc(source)));
-  const caption = [attempt > 0 ? `Attempt ${attempt}` : "", run?.runner]
-    .filter(Boolean)
-    .join(" · ");
+  const caption = attempt > 0 ? `Attempt ${attempt}` : "Runner and source";
   const rounds = questions.find((q) => q.itemId === item.id && q.linkAsk?.rounds)?.linkAsk?.rounds;
   const high = rounds?.open.filter((finding) => finding.severity === "P1").length;
   const review = high
     ? `<p>The reviewer flagged ${high} P1 ${high === 1 ? "finding" : "findings"}.</p>`
     : "";
-  return `<section class="issue-run-meta"><h2>Run details</h2>
-    <details id="issue-run-properties"><summary>${esc(caption || "Runner and source")}${issueIcon(ChevronDown)}</summary><dl>${rows.join("")}</dl></details>
+  return `<section class="issue-run-meta">
+    <details id="issue-run-properties"><summary><h2>Run details</h2><span>${esc(caption)}</span>${issueIcon(ChevronDown)}</summary><dl>${rows.join("")}</dl></details>
     ${review}</section>`;
 }
 
@@ -134,11 +132,13 @@ export function issueUsage(
   {
     mode,
     costsOpen,
+    breakdown = "",
     closeout,
     limits,
   }: {
     mode: IssueView;
     costsOpen: boolean;
+    breakdown?: string;
     closeout: CloseoutView;
     limits: string;
   },
@@ -175,15 +175,21 @@ export function issueUsage(
     ? `<button type="button" class="issue-link-button" data-action="section-toggle" data-item="${esc(timeCostToggleKey(item.id, mode))}" data-open="${costsOpen}" data-attempt="1" aria-expanded="${costsOpen}" aria-label="Time and cost breakdown">Time and cost${issueIcon(ChevronRight)}</button>`
     : "";
   const key = `issue-usage:${mode}:${item.id}`;
-  const open = sectionOpen(closeout, key, mode === "detailed");
+  const open = sectionOpen(closeout, key, false);
   const turnValue =
     turns === undefined
       ? ""
       : turnLimit && turnLimit > 0
         ? `${turns} of ${turnLimit}`
         : String(turns);
-  return `<section><details class="issue-rail-usage"${open ? " open" : ""}><summary data-action="section-toggle" data-item="${esc(key)}" data-attempt="1" data-open="${open}"${reference}><h2>Usage</h2><span>${esc(total)}</span>${issueIcon(ChevronDown)}</summary>
+  const caption = [
+    total,
+    turns === undefined ? "" : `${turnValue} ${turns === 1 && !turnLimit ? "turn" : "turns"}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  return `<section><details class="issue-rail-usage"${open ? " open" : ""}><summary data-action="section-toggle" data-item="${esc(key)}" data-attempt="1" data-open="${open}"${reference}><h2>Usage</h2><span>${esc(caption)}</span>${issueIcon(ChevronDown)}</summary>
     ${price ? usage("Agent spend", boundedSpend ? "" : price, dollars, limit) : ""}
     ${turns === undefined ? "" : usage("Turns", turnValue, turns, turnLimit)}
-    ${limits && price ? `<details id="issue-usage-limits"><summary>View limits</summary>${limits}</details>` : limits}${toggle}</details></section>`;
+    ${limits && price ? `<details id="issue-usage-limits"><summary>View limits</summary>${limits}</details>` : limits}${toggle}${breakdown}</details></section>`;
 }

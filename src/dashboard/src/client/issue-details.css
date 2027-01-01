@@ -20,12 +20,12 @@
 dialog#issue-details .issue-rail > section:first-child > h2:first-child {
   display: none;
 }
-#issue-details .work-disclosure {
+:is(#issue-details, #issue-history) .work-disclosure {
   margin: 0;
   padding: 0;
   min-width: 0;
 }
-#issue-details .work-disclosure > summary {
+:is(#issue-details, #issue-history) .work-disclosure > summary {
   display: flex;
   align-items: center;
   gap: 9px;
@@ -38,22 +38,22 @@ dialog#issue-details .issue-rail > section:first-child > h2:first-child {
   font-weight: 500;
   color: var(--g8);
 }
-#issue-details .work-disclosure > summary::before,
-#issue-details .work-disclosure > summary::after,
-#issue-details .work-disclosure > summary::-webkit-details-marker {
+:is(#issue-details, #issue-history) .work-disclosure > summary::before,
+:is(#issue-details, #issue-history) .work-disclosure > summary::after,
+:is(#issue-details, #issue-history) .work-disclosure > summary::-webkit-details-marker {
   display: none;
 }
-#issue-details .work-disclosure > summary:hover,
+:is(#issue-details, #issue-history) .work-disclosure > summary:hover,
 #issue-details .issue-actions > :is(a, button):hover {
   color: var(--accent-fg);
 }
-#issue-details .work-disclosure > summary svg {
+:is(#issue-details, #issue-history) .work-disclosure > summary svg {
   color: var(--g7);
 }
-#issue-details .work-disclosure > summary svg:last-child {
+:is(#issue-details, #issue-history) .work-disclosure > summary svg:last-child {
   margin-left: auto;
 }
-#issue-details .work-disclosure[open] > summary svg:last-child {
+:is(#issue-details, #issue-history) .work-disclosure[open] > summary svg:last-child {
   transform: rotate(180deg);
 }
 
@@ -121,36 +121,36 @@ dialog#issue-details .issue-rail > section:first-child > h2:first-child {
 .issue-layout .work-request li::marker {
   color: var(--g6);
 }
-#issue-details #issue-costs:not([hidden]) {
+.issue-run-summary #issue-costs:not([hidden]) {
   padding-block: 10px;
   border-top: var(--hair);
 }
-#issue-details .work-costs > summary {
+.issue-run-summary .work-costs > summary {
   font-weight: 550;
   color: var(--g9);
 }
-#issue-details .work-costs > summary span {
+.issue-run-summary .work-costs > summary span {
   margin-left: auto;
   text-align: right;
   overflow-wrap: anywhere;
   font-weight: 500;
 }
-#issue-details .work-costs > summary svg:last-child {
+.issue-run-summary .work-costs > summary svg:last-child {
   margin-left: 0;
 }
-#issue-details .work-costs dl {
+.issue-run-summary .work-costs dl {
   margin: 0 0 6px;
 }
-#issue-details .work-costs dl > div {
+.issue-run-summary .work-costs dl > div {
   display: flex;
   justify-content: space-between;
   gap: 10px;
   padding: 5px 0;
 }
-#issue-details .work-costs dt {
+.issue-run-summary .work-costs dt {
   color: var(--g7);
 }
-#issue-details .work-costs dd {
+.issue-run-summary .work-costs dd {
   text-align: right;
   overflow-wrap: anywhere;
 }
@@ -200,7 +200,7 @@ dialog#issue-details .issue-rail > section:first-child > h2:first-child {
     :is(.work-details-open, #execution-controls button, #execution-controls summary) {
     padding-inline: 9px;
   }
-  #issue-details .work-disclosure > summary,
+  :is(#issue-details, #issue-history) .work-disclosure > summary,
   #issue-details .issue-actions > :is(a, button) {
     min-height: 44px;
   }

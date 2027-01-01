@@ -193,8 +193,7 @@ const setup = issueApi(
 const detailed = async (page: Page) => {
   await showIssueView(page, "detailed");
   if (!(await page.locator(".issue-meter[open]").isVisible())) {
-    if (await page.locator(".work-details-open").isVisible())
-      await page.locator(".work-details-open").click();
+    await page.getByRole("tab", { name: "Run history" }).click();
     const usage = page.locator(".issue-rail-usage");
     if ((await usage.getAttribute("open")) === null) await usage.locator("summary").first().click();
     await page.getByRole("button", { name: "Time and cost breakdown" }).click();
@@ -214,8 +213,7 @@ export default [
     ready: METER,
     act: async (page: Page) => {
       await showIssueView(page, "simple");
-      const toggle = page.locator(".work-details-open");
-      if (await toggle.isVisible()) await toggle.click();
+      await page.getByRole("tab", { name: "Run history" }).click();
       const usage = page.locator(".issue-rail-usage > summary");
       if (await usage.isVisible()) await usage.click();
     },
@@ -261,7 +259,7 @@ export default [
         };
         const d = document.querySelector(".issue-meter");
         const s = d.querySelector("summary");
-        const slot = document.querySelector('[data-issue-slot="summary"]');
+        const slot = document.querySelector(".issue-run-summary");
         const lines = [
           "details " + box(d),
           "summary " + box(s),
