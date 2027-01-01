@@ -7164,7 +7164,11 @@ export class Orchestrator {
     }
     const candidate = await this.candidateForItem(item, { base, head });
     if (!candidate) return;
-    const decide = readBoolean(payload, "decide") === true;
+    /* Why: A job that waits for executions already judged the recorded results and then sent the checks that had none.
+     * Judging them again at each look runs the rule probes again, and the checks never end.
+     */
+    const { waitsFor = [] } = payload as { waitsFor?: string[] };
+    const decide = readBoolean(payload, "decide") === true && waitsFor.length === 0;
     const heldCheck = readString(payload, "heldCheck") ?? undefined;
     const { turn } = payload as { turn?: Turn };
     await this.evaluateHead(item, worktree, base, head, candidate, {

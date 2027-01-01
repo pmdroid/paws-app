@@ -477,10 +477,12 @@ export function* reverifyBypassedSteps(
     baseSha: recovery.base,
     wipCommit: recovery.head,
   });
+  // Why: A broken rule stops a round before its checks, so nothing that could decide is on record yet.
+  const recorded = linkAsk.kind === "bypass";
   const { inserted } = yield* enqueueJobOnceSteps(q, {
     queue: JOB_KIND.reverify,
     jobKey: `closeout-bypass:${linkAsk.questionId}`,
-    payload: { itemId: item.id, decide: true },
+    payload: { itemId: item.id, ...(recorded ? { decide: true } : {}) },
     now,
   });
   return { applied: true, jobReady: inserted };

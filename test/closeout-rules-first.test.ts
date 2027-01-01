@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
 import { runAgent, type RunAgentOptions, type RunAgentResult } from "../src/acp";
 import { createCloseoutSession, workspacePolicyFiles } from "../src/closeout-spec";
 import { JOB_KIND, type Clock } from "../src/core";
@@ -54,7 +55,19 @@ const { privateKey } = generateKeyPairSync("rsa", {
   privateKeyEncoding: { type: "pkcs8", format: "pem" },
 });
 
-test("a checks run whose rule breaks asks the rule question before the checks, and they run after approval", async () => {
+test(
+  "a checks run whose rule breaks asks the rule question before the checks, and they run after approval",
+  () => approvedRule({ judgedFirst: false }),
+  90_000,
+);
+
+test(
+  "the checks run once after a rule approval that judges the recorded results first",
+  () => approvedRule({ judgedFirst: true }),
+  90_000,
+);
+
+async function approvedRule({ judgedFirst }: { judgedFirst: boolean }) {
   const root = await mkdtemp(path.join(tmpdir(), "paws-rules-first-"));
   const checkMark = path.join(root, "check-ran");
   const bare = await originWithPolicy(root, checkMark);
@@ -169,6 +182,13 @@ test("a checks run whose rule breaks asks the rule question before the checks, a
         workspaceAdmin: true,
       }),
     ).toBe("answered");
+    if (judgedFirst)
+      await seedRows(db, (q) =>
+        q.orm
+          .update(q.t.job)
+          .set({ payload: { itemId: item.id, decide: true } })
+          .where(eq(q.t.job.queue, JOB_KIND.reverify)),
+      );
     while ((await jobs.tick([JOB_KIND.reverify])) !== null);
     await flush();
 
@@ -181,7 +201,7 @@ test("a checks run whose rule breaks asks the rule question before the checks, a
     await close();
     await rm(root, { recursive: true, force: true });
   }
-}, 90_000);
+}
 
 test("idle checks ask once at the quiet limit and a twenty-minute command keeps running", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "paws-remote-steps-"));
