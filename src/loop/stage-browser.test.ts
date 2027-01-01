@@ -94,6 +94,22 @@ test("unexpected paths, screenshots and runner movement refuse the observation",
   await expect(pages.visit({ handle, ...request })).rejects.toThrow("runner changed");
 });
 
+test("setup goes to the runner in order, ahead of the install command", async () => {
+  let sent: PageChecks | undefined;
+  const setup = [
+    { id: "install", run: "bun install", timeoutSeconds: 600 },
+    { id: "gen", run: "make gen", timeoutSeconds: 30 },
+  ];
+  const app = { ...preview, setup, install: "bun run build" };
+  const pages = stageBrowserPages(app, ["/"], commits, async (command) => {
+    sent = command;
+    return report("vm");
+  });
+  await pages.visit({ handle: await pages.launch("head"), ...request });
+  expect(sent?.browser).toMatchObject({ preview, setup, install: "bun run build" });
+  expect(sent?.browser?.preview).toEqual(preview);
+});
+
 test("the install command goes to the runner beside the start command", async () => {
   let sent: PageChecks | undefined;
   const app = { ...preview, install: "bun install --frozen-lockfile" };
