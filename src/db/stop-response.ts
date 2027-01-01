@@ -260,7 +260,7 @@ export function* enqueueEndedSessionFaceSteps(q: Q, input: EndedSession): Steps<
   const { sessionId, generation } = input;
   const identifier = input.item.key;
   const saved = yield* sessionProgressRowSteps(q, { sessionId, identifier });
-  const planned = (saved?.plan ?? []).map((step): SessionPlanStep => ({
+  const planned = (saved?.cancels ?? saved?.plan ?? []).map((step): SessionPlanStep => ({
     content: step.content,
     status: step.status === "completed" ? "completed" : "canceled",
   }));

@@ -35,7 +35,6 @@ export const sessionProgress = pgTable(
     generation: bigint({ mode: "number" }).notNull(),
     /* Why: Sibling items can share one session, so each keeps its own plan. */
     identifier: text().notNull(),
-    /* Why: The plan, the agent's own steps, the phase, the open waits and the restart version. */
     progress: jsonb().notNull(),
   },
   (table) => [primaryKey({ columns: [table.sessionId, table.generation, table.identifier] })],

@@ -3,7 +3,6 @@ import type { SessionMessageFacts } from "../src/db";
 const ABOUT: Record<string, SessionMessageFacts["about"]> = {
   ...{ "pull-request-opened": "opened", "pull-request-ready": "ready", "command:stop": "stopped" },
   ...{ merged: "merged", closed: "closed", fail: "failed", cap: "limit" },
-  ...{ "disk-full": "disk_full", "linear-comments-waiting": "comments_waiting" },
 };
 
 /* Why: What a saver says about a message. Fixtures that are written as keys get their facts here. */

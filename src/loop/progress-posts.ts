@@ -37,7 +37,7 @@ export type ProgressPostState = {
 export type ActivityKind = "thought" | "action" | "response" | "error";
 
 export type ActivityDetails = Pick<ProgressUpdate, "id" | "ephemeral" | "action"> &
-  Pick<SessionMessageFacts, "about" | "author"> & {
+  SessionMessageFacts & {
     /* Why: These show where other posts are kept back: once the pull request is open, or before work runs. */
     afterPullRequest?: true;
     whileQueued?: true;

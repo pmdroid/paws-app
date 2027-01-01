@@ -23,7 +23,7 @@ export type OpenedSession = {
   openedAt: number;
 };
 
-const PULL_REQUEST_OPEN: readonly MessageAbout[] = ["ready", "opened"];
+const PULL_REQUEST_OPEN: readonly MessageAbout[] = ["ready", "opened", "announced"];
 const ENDED: readonly MessageAbout[] = ["merged", "closed", "failed", "limit", "stopped"];
 const isFinal = (about?: string | null) => /^(ready|merged|closed|stopped)$/.test(about ?? "");
 
@@ -109,10 +109,6 @@ export function* sessionFinishedSteps(q: Q, itemId: string) {
   return rows.some((row) => isFinal(row.about));
 }
 
-/* Why: The notice that leaves a session to finish is a thought. Older notices that were responses don't. */
-const openedNotice = (q: Q) =>
-  and(eq(q.t.sessionActivity.about, "opened"), eq(q.t.sessionActivity.kind, "thought"));
-
 /* Invariant: Whether a response recorded now comes before the one that finishes the item's session. */
 export function* interimResponseSteps(q: Q, itemId: string, about?: MessageAbout) {
   if (isFinal(about)) return false;
@@ -121,7 +117,7 @@ export function* interimResponseSteps(q: Q, itemId: string, about?: MessageAbout
     q.orm
       .select({ id: sessionActivity.id })
       .from(sessionActivity)
-      .where(and(eq(sessionActivity.itemId, itemId), openedNotice(q)))
+      .where(and(eq(sessionActivity.itemId, itemId), eq(sessionActivity.about, "opened")))
       .limit(1),
   );
   return opened !== undefined && !(yield* sessionFinishedSteps(q, itemId));
@@ -141,7 +137,7 @@ export function* openedSessionsSteps(q: Q) {
       .innerJoin(workItem, eq(workItem.id, sessionActivity.itemId))
       .where(
         and(
-          openedNotice(q),
+          eq(sessionActivity.about, "opened"),
           isNull(workItem.sessionKey),
           isNotNull(workItem.issueProvider),
           notInArray(workItem.state, ["merged", "cancelled", "completed"]),

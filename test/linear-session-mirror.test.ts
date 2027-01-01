@@ -327,7 +327,7 @@ describe("the Linear session mirror", () => {
     await mirror.deliver(event({ kind: "session_started" }, 1));
     const body = "[P-1](</dashboard/issues/P-1>)";
     const eventId = `activity:${source}:item-1`;
-    await mirror.deliver(event({ kind: "response", eventId, body }, 2));
+    await mirror.deliver(event({ kind: "response", eventId, body, pawsLinks: true }, 2));
     expect(tracker.progress.at(-1)?.body).toBe(
       "[P-1](<https://paws.example/dashboard/issues/P-1>)",
     );

@@ -10,9 +10,10 @@ export type SessionActivityKind = (typeof SESSION_ACTIVITY_KINDS)[number];
 export const isSessionActivityKind = (kind: unknown): kind is SessionActivityKind =>
   (SESSION_ACTIVITY_KINDS as readonly unknown[]).includes(kind);
 
-/* Why: What a message says. Paws decides from this, so a message can change its words and its key. The last two are notes that Paws repeats only after a while. */
+/* Why: What a message says. Paws decides from this, so a message can change its words and its key. Only older rows are "announced": an open pull request that leaves no session to finish. Paws repeats the last two notes after a while. */
 export type MessageAbout =
   | "opened"
+  | "announced"
   | "ready"
   | "merged"
   | "closed"
@@ -45,6 +46,7 @@ export function* recordSessionActivitySteps(
     kind: SessionActivityKind;
     body: string;
     sourceKey: string;
+    pawsLinks?: boolean;
     now: number;
   } & SessionMessageFacts,
 ): Steps<void> {
@@ -71,7 +73,7 @@ export function* recordSessionActivitySteps(
       itemId: entry.itemId,
       kind: entry.kind,
       eventId: `activity:${entry.sourceKey}`,
-      payload: { body: entry.body, ...(interim ? { interim } : {}) },
+      payload: { body: entry.body, ...(interim && { interim }), pawsLinks: entry.pawsLinks },
       now: entry.now,
     });
   }
@@ -157,7 +159,6 @@ type SessionAction = {
   body: string;
   /* Why: Unique for this action, so a replay records it once. */
   key: string;
-  /* Why: The line carries the text that the person wrote to the agent. */
   message?: true;
   now: number;
 };

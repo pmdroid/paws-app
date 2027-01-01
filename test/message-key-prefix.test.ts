@@ -24,7 +24,7 @@ const ALLOWED: Record<string, readonly [reads: number, why: string]> = {
   "src/work-start/start.ts": [1, "work starts"],
   "src/outside-requests/live-writer.ts": [1, "the form of a key that a client sends"],
   "packages/plugin-linear/src/linear/source.ts": [1, "session starts that Linear sent"],
-  "packages/plugin-linear/src/linear/session-mirror.ts": [3, "how a mirror shows an event"],
+  "packages/plugin-linear/src/linear/session-mirror.ts": [2, "how a mirror shows an event"],
   "src/session-mirror/mirror.ts": [3, "how a mirror shows an event"],
   "src/loop/activity-policy.ts": [3, "how a mirror shows an event"],
 };
@@ -58,7 +58,8 @@ function keyReads(file: string, source: string): string[] {
     },
     TaggedTemplateExpression(node) {
       const words = node.quasi.quasis.map((part) => part.value.raw).join(" ");
-      if (KEY.test(text(node)) && SQL_READS.test(words)) found.push(text(node));
+      const key = KEY.test(text(node)) || node.quasi.expressions.some(isKey);
+      if (key && SQL_READS.test(words)) found.push(text(node));
     },
   }).visit(program);
   return found;
@@ -83,4 +84,5 @@ test.each([
   "FINAL.test(row.sourceKey)",
   'like(sessionActivity.sourceKey, "post:fail:%")',
   "sql`split_part(${outbox.idempotencyKey}, ':', 2)`",
+  "const key = outbox.idempotencyKey; sql`split_part(${key}, ':', 2)`",
 ])("the check finds %s", (source) => expect(keyReads("a.ts", source)).toHaveLength(1));

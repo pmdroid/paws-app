@@ -98,14 +98,12 @@ const PROGRESS_SQL = (row: string) =>
 
 export type OutboxDelivery = "ordered" | "progress" | "critical" | "terminal" | "stop";
 
-/* Why: "answer" notes the answer to a question. It belongs to the question mirror. */
-type OutboxAbout = MessageAbout | "answer";
-
 /* Invariant: These rows stay after they were sent. The migration marked older ones, which say nothing else, as "kept". */
 const KEPT_SENT_OUTBOX = ["ready", "merged", "closed", "kept"];
 
 export type NewOutbox = {
-  about?: OutboxAbout;
+  /* Why: "answer" notes the answer to a question. It belongs to the question mirror. */
+  about?: MessageAbout | "answer";
   delivery?: OutboxDelivery;
   generation?: number;
   target: OutboxTarget;
@@ -980,6 +978,7 @@ function* recordSessionTimelineSteps(q: Q, row: NewOutbox, now: number): Steps<v
     body?: unknown;
     itemId?: unknown;
     ephemeral?: unknown;
+    pawsLinks?: boolean;
   };
   if (!isSessionActivityKind(payload.kind) || typeof payload.body !== "string") return;
   if (payload.ephemeral === true) return;
@@ -990,6 +989,7 @@ function* recordSessionTimelineSteps(q: Q, row: NewOutbox, now: number): Steps<v
     body: payload.body,
     sourceKey: `outbox:${row.idempotencyKey}`,
     about: row.about === "answer" ? undefined : row.about,
+    pawsLinks: payload.pawsLinks,
     now,
   });
 }

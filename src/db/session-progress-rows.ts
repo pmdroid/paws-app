@@ -17,8 +17,10 @@ export function* sessionFenceGenerationSteps(q: Q, sessionId: string): Steps<num
 }
 
 export type SavedSessionProgress = {
-  plan: SessionPlanStep[];
-  agentSteps?: SessionPlanStep[];
+  plan?: SessionPlanStep[];
+  /* Why: The migration keeps the plan that ending the work cancels here. A restart may not have shown it. */
+  cancels?: SessionPlanStep[];
+  agentSteps?: readonly SessionPlanStep[];
   hostPlan?: SessionPlanStep[];
   phase?: string;
   waits?: SessionPlanStep[];
@@ -42,12 +44,15 @@ export function* saveSessionProgressSteps(
   );
 }
 
-/* Why: Without a generation it is the newest one. A stop starts a new generation and ends the plan of the one before. */
+/* Invariant: The lock is held until the transaction ends, so nobody saves over a plan that this one read. Without a generation it is the newest one. A stop starts a new generation and ends the plan of the one before. */
 export function* sessionProgressRowSteps(
   q: Q,
   owner: { sessionId: string; generation?: number; identifier: string },
 ): Steps<SavedSessionProgress | undefined> {
   const t = q.t.sessionProgress;
+  const key = `session-progress:${owner.sessionId}:${owner.identifier}`;
+  const lock = sql`pg_advisory_xact_lock(hashtextextended(${key}, 0))`;
+  yield* q.exec(q.orm.select({ lock }).from(sql`(SELECT 1) AS lock_scope`));
   const row = yield* q.one(
     q.orm
       .select({ progress: t.progress })

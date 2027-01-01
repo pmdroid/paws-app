@@ -1458,7 +1458,8 @@ export function* failWorkItemSteps(
     reason,
     text,
     now,
-    { about: "failed", key: (version) => `fail:${item.id}:${version}:${reason}` },
+    "failed",
+    (version) => `fail:${item.id}:${version}:${reason}`,
     options.stoppedByAnswer === true,
   );
   return true;
@@ -1569,6 +1570,7 @@ function* closeSplitParentSteps(q: Q, partId: string, now: number): Steps<void> 
       itemId: parent.id,
       kind: "response",
       body,
+      pawsLinks: true,
       sourceKey: `merged:split:${closed.split.id}`,
       now,
     });
@@ -1588,6 +1590,7 @@ function* closeSplitParentSteps(q: Q, partId: string, now: number): Steps<void> 
       itemId: parent.id,
       kind: "response",
       body,
+      pawsLinks: true,
     },
     now,
   });
@@ -1848,7 +1851,8 @@ function* failForCapSteps(q: Q, item: WorkItemRecord, stage: TimeStage, now: num
     "cap:time",
     capActivityText(stage, stageLimits(item), awakeBreakdown(item)),
     now,
-    { about: "limit", key: (version) => `cap:${item.id}:${version}:time` },
+    "limit",
+    (version) => `cap:${item.id}:${version}:time`,
   );
 }
 
@@ -1858,7 +1862,8 @@ function* commitFailureSteps(
   reason: string,
   text: string,
   now: number,
-  failure: { about: "failed" | "limit"; key: (version: number) => string },
+  about: "failed" | "limit",
+  idempotencyKey: (version: number) => string,
   stoppedByAnswer = false,
 ) {
   const version = yield* moveToFailedSteps(q, item, stoppedByAnswer, { now, reason });
@@ -1879,9 +1884,8 @@ function* commitFailureSteps(
     op: OUTBOX_ACTIVITY.op,
     orderingKey: sessionId,
     ...(afterPr ? { delivery: "ordered" as const, generation } : {}),
-    ...(afterPr
-      ? { idempotencyKey: `closed:${item.id}:v${version}`, about: "closed" }
-      : { idempotencyKey: failure.key(version), about: failure.about }),
+    idempotencyKey: afterPr ? `closed:${item.id}:v${version}` : idempotencyKey(version),
+    about: afterPr ? "closed" : about,
     payload: {
       sessionId,
       // Why: The session page of work with no Linear session lists only the posts that name the item.

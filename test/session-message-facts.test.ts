@@ -20,6 +20,7 @@ import {
 const POSTS: Record<string, string[]> = {
   quiet: ["post:update:x", "paws-action:message:x", "post:disk-full:x"],
   opened: ["post:pull-request-opened:x"],
+  responded: ["!post:pull-request-opened:x"],
   queued: ["outbox:pull-request-opened:x"],
   answered: ["post:pull-request-opened:x", "!outbox:pull-request-opened:x"],
   ready: ["!outbox:pull-request-ready:x"],
@@ -46,7 +47,7 @@ function old(item: string) {
   const opened = keys.findLastIndex((key) => OPEN.test(key));
   const open = opened >= 0 && keys.findLastIndex((key) => ENDED.test(key)) < opened;
   const finished = keys.some((key) => FINAL.test(key));
-  const waits = !finished && keys.some((key) => key.startsWith("post:pull-request-opened:"));
+  const waits = !finished && keys.some((key) => /^!?post:pull-request-opened:/.test(key));
   const session = Object.keys(POSTS).filter((other) => sessionOf(other) === sessionOf(item));
   const posted = session.some((other) => POSTS[other]!.some((key) => OPEN.test(key)));
   return { open, posted, finished, interim: waits, waits };
@@ -83,16 +84,17 @@ test("old rows get their facts once, and each answer stays the same", async () =
   for (const key of [...KEPT, ...NOT_KEPT, "reviewer-fault:a:b:i"])
     await insert("outbox", { ...outbox, idempotency_key: `${key}:x`, sent_at: 1 });
   const step = (content: string, status: string) => ({ content, status });
+  const plan = (name: string) => [step(name, "pending")];
   const progress = {
     ...{ agentSteps: [step("Read", "completed"), step("Write", "inProgress")] },
     ...{ phase: "implementing", restartVersion: 4, waits: [step("Wait", "completed")] },
   };
-  const plans = ["P-1 shown sent", "P-1 superseded dropped", "P-2 stopped dropped"];
-  for (const [identifier, name, status] of plans.map((plan) => plan.split(" ")))
+  const rows = ["P-1 shown sent", "P-1 superseded dropped", "P-2 stopped dropped"];
+  for (const [identifier, name, status] of rows.map((row) => row.split(" ")))
     await insert("outbox", {
       ...{ ...outbox, op: "linear.session.plan", ordering_key: "s-opened", status },
       idempotency_key: name,
-      payload: JSON.stringify({ ...progress, identifier, plan: [step(name!, "pending")] }),
+      payload: JSON.stringify({ ...progress, identifier, plan: plan(name!) }),
     });
   await apply(facts);
   const db = postgresDb(drizzle({ client, schema: pgSchema }));
@@ -111,27 +113,21 @@ test("old rows get their facts once, and each answer stays the same", async () =
     expect({ item, ...now }).toEqual({ item, ...old(item) });
   }
   const said = await client.query(
-    "SELECT COALESCE(about, author) AS fact FROM session_activity WHERE item_id IN ('quiet', 'twin') ORDER BY id",
+    "SELECT string_agg(COALESCE(about, author), ' ' ORDER BY id) AS said FROM session_activity WHERE item_id IN ('quiet', 'twin')",
   );
-  expect(said.rows).toEqual(
-    ["agent", "person_message", "disk_full", "person_message", "comments_waiting"].map((fact) => ({
-      fact,
-    })),
-  );
+  const told = "agent person_message disk_full person_message comments_waiting";
+  expect(said.rows).toEqual([{ said: told }]);
 
-  for (const [identifier, name] of Object.entries({ "P-1": "shown", "P-2": "stopped" })) {
-    const owner = { sessionId: "s-opened", identifier };
-    const row = await db.run((q) => sessionProgressRowSteps(q, owner));
-    expect(row).toMatchObject({ ...progress, plan: [step(name, "pending")] } as never);
-  }
+  const saved = (identifier: string) =>
+    db.run((q) => sessionProgressRowSteps(q, { sessionId: "s-opened", identifier }));
+  const both = { plan: plan("shown"), cancels: plan("superseded") };
+  expect(await saved("P-1")).toMatchObject({ ...progress, ...both } as never);
+  expect(await saved("P-2")).toEqual({ cancels: plan("stopped") } as never);
 
   const noted = await client.query(
-    "SELECT about, payload FROM outbox WHERE idempotency_key ~ '^(paws|review)' ORDER BY id",
+    "SELECT COALESCE(about, payload->>'reviewerFault') AS fact FROM outbox WHERE idempotency_key ~ '^(paws|review)' ORDER BY id",
   );
-  expect(noted.rows).toEqual([
-    { about: "answer", payload: {} },
-    { about: null, payload: { reviewerFault: "a:b" } },
-  ]);
+  expect(noted.rows).toEqual([{ fact: "answer" }, { fact: "a:b" }]);
   await db.run((q) => pruneSentOutboxSteps(q, 100, 1000));
   const left = await client.query(
     "SELECT idempotency_key AS key FROM outbox WHERE op = 'activity' ORDER BY id",

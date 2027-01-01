@@ -210,7 +210,6 @@ import {
   queuePost,
   postDueKeepalive,
   startKeepalive,
-  type ActivityDetails,
   type ProgressPostState,
 } from "./progress-posts";
 import { acceptedResumeNeedsTurn, mergeAcceptedWork, settleRejectedPush } from "./accepted-work";
@@ -499,6 +498,7 @@ import {
   publishedPullRequestBody,
   pullRequestTitleFor,
   type ActionDetails,
+  type ProgressUpdate,
   type SessionPlanStep,
   type RepositoryHints,
   type CandidateRepository,
@@ -8305,7 +8305,7 @@ export class Orchestrator {
   }
 
   private postAfterPullRequest(item: WorkItemRecord, body: string, key: string): void {
-    const details = { id: randomUUID(), afterPullRequest: true as const };
+    const details = { id: randomUUID() };
     void this.queuePost(item.id, (q) =>
       this.postAfterPullRequestSteps(q, item, body, key, details),
     );
@@ -8316,12 +8316,13 @@ export class Orchestrator {
     item: WorkItemRecord,
     body: string,
     key: string,
-    details: ActivityDetails,
+    details: Pick<ProgressUpdate, "id">,
   ): Steps<void> {
     if (!(yield* this.jobCurrentSteps(q, item.id))) return;
     if (yield* this.stoppedSteps(q, item.id)) return;
     const state = this.progressPostState();
-    yield* postSteps(state, q, item, "response", body, key, details);
+    const shown = { ...details, afterPullRequest: true as const };
+    yield* postSteps(state, q, item, "response", body, key, shown);
   }
 
   private queueStartTimeoutHours(): number {

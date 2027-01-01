@@ -33,6 +33,7 @@ export function keepLeftForLaterSteps(now: () => number) {
       itemId: item.id,
       kind: "response" as const,
       body,
+      pawsLinks: true,
     };
     yield* recordSessionActivitySteps(q, { ...payload, sourceKey, now: now() });
     if (saved.ok)

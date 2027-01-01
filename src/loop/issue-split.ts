@@ -298,7 +298,7 @@ function* startSplitSteps(q: Q, split: IssueSplit, item: WorkItemRecord, now: nu
       op: "activity",
       orderingKey: sessionId,
       idempotencyKey: `split-filed:${current.id}`,
-      payload: { sessionId, itemId: item.id, kind: "response", body },
+      payload: { sessionId, itemId: item.id, kind: "response", body, pawsLinks: true },
       now,
     });
   if (!drafts.length) return yield* recordSplitFiledSteps(q, current.id, [], now);

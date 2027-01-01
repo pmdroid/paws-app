@@ -260,9 +260,8 @@ export function* linearSessionProgressSteps(
       ),
     ];
     if (plan.length === 0) return;
-    const agentPlan = { plan, agentSteps: [...steps], hostPlan: milestones };
-    const progress = { ...agentPlan, phase, restartVersion, waits };
-    yield* saveSessionProgressSteps(q, progressOwner, progress);
+    const next = { plan, agentSteps: steps, hostPlan: milestones, phase, restartVersion, waits };
+    yield* saveSessionProgressSteps(q, progressOwner, next);
     yield* publish(q, "linear.session.plan", { sessionId, plan }, final || phase === "completed");
   }
 

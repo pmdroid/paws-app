@@ -230,8 +230,8 @@ test("a keyed Linear outbox lookup reads the idempotency key index", async () =>
       ),
     );
   expect(await keyed("a_b%c:1")).toBe(true);
-  expect(await keyed("aXb%c:1")).toBe(false);
-  expect(await keyed("a_b%c:")).toBe(false);
+  expect(await keyed("aXb%c:")).toBe(false);
+  expect(await keyed("a_bXc:")).toBe(false);
   const plan = await pg.$client.query<Record<string, string>>(
     `EXPLAIN ${statement.sql}`,
     statement.params,
