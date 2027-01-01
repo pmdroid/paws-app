@@ -14,9 +14,9 @@ import {
   type Db,
 } from "../src/db";
 import { askSteps, questionEffects } from "../src/loop";
-import { answerSteps } from "../src/questions";
 import { seed } from "./pglite-fixtures";
 import type { wireSources } from "./wire-sources";
+import { answerOpenSteps } from "./questions";
 
 export const sourceCases = ["split", "split without a member"] as const;
 
@@ -68,7 +68,8 @@ export async function checkSourceFollowUps(
     answeredBy: "paws:" + origin.startedBy,
     now,
   };
-  const approve = () => db.transaction((q) => answerSteps(q, reply, questionEffects(db, { now })));
+  const approve = () =>
+    db.transaction((q) => answerOpenSteps(q, reply, questionEffects(db, { now })));
   expect((await approve()).status).toBe("answered");
   expect((await approve()).status).toBe("duplicate");
   const children = await db.run((q) => listWorkGroupChildrenSteps(q, itemId));

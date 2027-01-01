@@ -15,9 +15,10 @@ import {
   reachTimeLimit,
   saveCheckpoint,
 } from "../db";
-import { answerSteps, findOpenQuestion } from "../questions";
+import { findOpenQuestion } from "../questions";
 import { questionEffects } from "./question-effects";
 import { tempStore } from "../../test/pglite";
+import { answerOpenSteps } from "../../test/questions";
 
 const open: (() => Promise<void>)[] = [];
 
@@ -128,7 +129,7 @@ async function reply(
   now: number,
 ) {
   return await db.transaction((q) =>
-    answerSteps(
+    answerOpenSteps(
       q,
       { sessionId: "ses", deliveryId: `reply:${body}`, body, answeredBy: "pascal", now },
       questionEffects(db, { now }),

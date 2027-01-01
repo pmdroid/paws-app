@@ -25,11 +25,12 @@ import { createFakeGitHub, type GitHubClient } from "../packages/plugin-github/s
 import { Orchestrator } from "../src/loop";
 import { KEEP_FOREIGN_COMMITS } from "../src/loop/attribution-return";
 import { questionEffects } from "../src/loop/question-effects";
-import { answerSteps, findOpenQuestion } from "../src/questions";
+import { findOpenQuestion } from "../src/questions";
 import { githubClient, repoLayout } from "./e2e-harness";
 import { createGitRemote } from "./git-remote";
 import { tempStore } from "./pglite";
 import { forGitHub } from "./github-repository";
+import { answerOpenSteps } from "./questions";
 
 const { privateKey } = generateKeyPairSync("rsa", {
   modulusLength: 2048,
@@ -175,7 +176,7 @@ test("a non-member's commit on the pull request branch asks once, and Keep verif
   await expect(ask(new Error("GitHub is down"))).rejects.toThrow("GitHub is down");
   const reply = { sessionId: "session", deliveryId: "keep", body: KEEP_FOREIGN_COMMITS };
   await f.db.transaction((q) =>
-    answerSteps(
+    answerOpenSteps(
       q,
       { ...reply, answeredBy: "pascal", now: 2_000 },
       questionEffects(f.db, { now: 2_000 }),
@@ -186,7 +187,7 @@ test("a non-member's commit on the pull request branch asks once, and Keep verif
   onBranch.add("0a0a0a0a0a0a");
   expect(await ask(rejection("0a0a0a0a0a0a"))).toBeNull();
   await f.db.transaction((q) =>
-    answerSteps(
+    answerOpenSteps(
       q,
       {
         ...reply,

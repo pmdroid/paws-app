@@ -29,9 +29,10 @@ import {
   type Db,
   type CloseoutStepWrite,
 } from "../db";
-import { answerSteps, findOpenQuestion } from "../questions";
+import { findOpenQuestion } from "../questions";
 import { checkCloseout } from "../../test/closeout-liveness";
 import { questionEffects } from "./question-effects";
+import { answerOpenSteps } from "../../test/questions";
 
 const minute = 60_000;
 
@@ -143,7 +144,7 @@ test("a held review with continuous output stops once across restart and an expl
     expect(question?.options).toEqual(["Retry Closeout", "Send back to the agent"]);
     expect(await listCloseoutRecoveries(db, id)).toHaveLength(1);
     await db.transaction((q) =>
-      answerSteps(
+      answerOpenSteps(
         q,
         {
           sessionId: id,
@@ -273,7 +274,7 @@ test("the repository limit reaches model and failed runner waits but protects bu
     expect(cancelled.sort()).toEqual(["model", "runner"]);
     for (const id of cancelled) expect((await findOpenQuestion(db, id))?.body).toContain(id);
     await db.transaction((q) =>
-      answerSteps(
+      answerOpenSteps(
         q,
         {
           sessionId: "model",

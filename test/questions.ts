@@ -1,9 +1,10 @@
-import { emitJobReady, type Db } from "../src/db";
+import { emitJobReady, type Db, type Q, type Steps } from "../src/db";
 import {
   answerQuestionSteps,
   answerSteps,
   askSteps,
   cancelItemQuestionsSteps,
+  findOpenQuestionSteps,
   openLinkAskSteps,
   openQuestionSteps,
   type AnswerEffects,
@@ -31,12 +32,24 @@ export function openLinkAskPg(db: Db, input: Parameters<typeof openLinkAskSteps>
   return db.transaction((q) => openLinkAskSteps(q, input));
 }
 
+export type OpenReply = Omit<QuestionReply, "questionId">;
+
+/* Why: The person answers the question that is open now. */
+export function* answerOpenSteps(
+  q: Q,
+  reply: OpenReply,
+  effects: AnswerEffects = {},
+): Steps<AnswerOutcome> {
+  const open = yield* findOpenQuestionSteps(q, reply.sessionId);
+  return yield* answerSteps(q, { ...reply, questionId: open?.id ?? "none" }, effects);
+}
+
 export async function answerPg(
   db: Db,
-  reply: QuestionReply,
+  reply: OpenReply,
   effects: AnswerEffects = {},
 ): Promise<AnswerOutcome> {
-  const outcome = await db.transaction((q) => answerSteps(q, reply, effects));
+  const outcome = await db.transaction((q) => answerOpenSteps(q, reply, effects));
   emitJobReady(db);
   return outcome;
 }

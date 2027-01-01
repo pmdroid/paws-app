@@ -45,6 +45,7 @@ export type Asked = { status: "asked" | "queued"; question: StoredQuestion };
 
 export type QuestionReply = {
   sessionId: string;
+  questionId: string;
   deliveryId: string;
   body: string;
   answeredBy: string;
@@ -140,7 +141,8 @@ export function* answerSteps(
   if (yield* questionReplyConsumedSteps(q, reply.sessionId, reply.deliveryId))
     return { status: "duplicate" };
   const open = yield* findOpenQuestionSteps(q, reply.sessionId);
-  if (open === null) return { status: "unasked" };
+  /* Invariant: The answer counts for the question that the person saw, never for the next one. */
+  if (open?.id !== reply.questionId) return { status: "unasked" };
   const answered = yield* answerQuestionSteps(q, open.id, {
     answer: selectedOption(open.options, reply.body) ?? reply.body,
     answeredBy: reply.answeredBy,

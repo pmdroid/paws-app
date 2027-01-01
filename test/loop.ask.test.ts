@@ -12,15 +12,8 @@ import {
   type Db,
 } from "../src/db";
 import { questionEffects } from "../src/loop";
-import {
-  answerSteps,
-  askSteps,
-  handoffNote,
-  getQuestion,
-  type AnswerEffects,
-  type QuestionReply,
-} from "../src/questions";
-import { openQuestionPg } from "./questions";
+import { askSteps, handoffNote, getQuestion, type AnswerEffects } from "../src/questions";
+import { answerOpenSteps, openQuestionPg, type OpenReply } from "./questions";
 import { tempStore } from "./pglite";
 
 const open: (() => Promise<void>)[] = [];
@@ -34,8 +27,8 @@ const ask = (
   ...args: Parameters<typeof askSteps> extends [unknown, ...infer R] ? R : never
 ) => db.transaction((q) => askSteps(q, ...args));
 
-async function answer(db: Db, message: QuestionReply, effects: AnswerEffects = {}) {
-  const outcome = await db.transaction((q) => answerSteps(q, message, effects));
+async function answer(db: Db, message: OpenReply, effects: AnswerEffects = {}) {
+  const outcome = await db.transaction((q) => answerOpenSteps(q, message, effects));
   emitJobReady(db);
   return outcome;
 }

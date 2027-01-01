@@ -23,7 +23,6 @@ import {
   markCloseoutAccepted,
 } from "../db";
 import { MergeCallError } from "../merge";
-import { answerSteps } from "../questions";
 import {
   GITHUB_QUEUE_WAIT_MS,
   MERGE_BACKSTOP_POLL_MS,
@@ -44,6 +43,7 @@ import { questionEffects } from "./question-effects";
 import { worktreeBranch } from "./sources";
 import { tempStore } from "../../test/pglite";
 import { beginMergeCall } from "../../test/merge-calls";
+import { answerOpenSteps } from "../../test/questions";
 
 const opened: (() => Promise<void>)[] = [];
 
@@ -962,7 +962,7 @@ describe("slow CI question", () => {
   async function reply(db: Awaited<ReturnType<typeof queue>>["db"], body: string, now: number) {
     return (
       await db.transaction((q) =>
-        answerSteps(
+        answerOpenSteps(
           q,
           { sessionId: "ses", deliveryId: `reply:${body}`, body, answeredBy: "pascal", now },
           questionEffects(db, { now }),

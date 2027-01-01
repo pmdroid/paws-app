@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { beginImplementRun, insertQueuedItem } from "../../src/db";
 import { askSteps, installStage } from "../../src/loop";
-import { answerSteps, findOpenQuestion } from "../../src/questions";
+import { findOpenQuestion } from "../../src/questions";
 import { attempt, stage, stageFixture } from "../stage-fixture";
 import type { Proof } from "./harness";
+import { answerOpenSteps } from "../questions";
 
 function build() {
   return installStage(
@@ -52,7 +53,7 @@ export default {
       replay.kind === "needs_input" && replay.question.body === open?.body,
     );
     const response = await proof.store.transaction((q) =>
-      answerSteps(q, {
+      answerOpenSteps(q, {
         sessionId: item.sessionId,
         deliveryId: "reply",
         body: "continue",
