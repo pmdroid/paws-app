@@ -2,13 +2,13 @@
 
 Three commands test Paws on a real Boat VM, in a real Tailscale network, and with real Linear and GitHub. They run on a test server with test accounts that hold nothing else. Ordinary tests and CI never start them.
 
-| Command                           | What it does                                                         | What it can cost                         |
-| --------------------------------- | -------------------------------------------------------------------- | ---------------------------------------- |
-| `verify:real vm`                  | Makes one VM, puts it to sleep, wakes it and deletes it              | One small Boat VM for at most 30 minutes |
-| `verify:real vm --agent scripted` | The same, and checks that an agent is installed on the VM            | The same                                 |
-| `verify:real linear finished`     | Makes a Linear issue and follows it until its pull request is merged | The same                                 |
+| Command                           | What it does                                                         | What it can cost                                       |
+| --------------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------ |
+| `verify:real vm`                  | Makes one VM, puts it to sleep, wakes it and deletes it              | About 1 cent: one small Boat VM for at most 30 minutes |
+| `verify:real vm --agent scripted` | The same, and checks that an agent is installed on the VM            | The same                                               |
+| `verify:real linear finished`     | Makes a Linear issue and follows it until its pull request is merged | The same                                               |
 
-The agent is a small script, so no run pays for a model. A run prints one line for each step and ends with the steps as JSON, without any key. It stops after 30 minutes or at Ctrl+C, and then deletes its VM first. If it is killed, the hourly clean-up deletes the VM.
+The agent is a small script, so no run pays for a model. A run prints one line for each step and ends with the steps as JSON, without any key. It stops after 30 minutes or at Ctrl+C, and then deletes its VM first. If it is killed, the hourly clean-up deletes the VM after three to four hours, which costs about 7 cents.
 
 ## Set up the server
 
