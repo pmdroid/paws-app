@@ -2,16 +2,20 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
   addWorkflowRunSteps,
+  endWorkflowRunSteps,
   holdExecutionSteps,
+  lockWorkflowRunSteps,
   saveWorkflowRunSteps,
   sayWorkflowStepSteps,
   workflowWordsSteps,
+  type Db,
   type ExecutionClaim,
   type Q,
   type WorkflowSaid,
 } from "../src/db";
 import { createPeople } from "../src/workflows/people";
 import { bench, closeStores, LEASE, open } from "./execution-bench";
+import { blocked, postgres, settled, stopAfter } from "./postgres-races";
 import { ticket, workflowWorld } from "./workflow-files-world";
 import { deploysPlugin, type Watching } from "./workflow-plugins";
 
@@ -236,8 +240,8 @@ describe("who may still say something", () => {
     ...{ state, means: "working", line: state, detail: null, outside: state, outsideFile: null },
     ...{ who: null, act: null, facts: {}, until: null },
   });
-  async function held() {
-    const db = await open();
+  async function held(connections?: number) {
+    const db = await open(connections);
     const b = bench(db);
     const execution = await b.start("watch");
     const run = (await db.transaction(function* (q) {
@@ -315,9 +319,7 @@ describe("who may still say something", () => {
     const first = await b.begin(b.execution);
     await b.db.run((q) => q.exec(q.orm.update(q.t.workflowStep).set({ executionId: null })));
     expect(await b.say(first, "one")).toBe(false);
-    await b.db.run((q) =>
-      q.exec(q.orm.update(q.t.workflowStep).set({ executionId: b.execution })),
-    );
+    await b.db.run((q) => q.exec(q.orm.update(q.t.workflowStep).set({ executionId: b.execution })));
     await b.say(first, "two");
     await b.save(first, { result: { gives: {} } });
     expect(await b.say(first, "late")).toBe(false);
@@ -349,5 +351,42 @@ describe("who may still say something", () => {
     expect(await b.now()).toBeNull();
     await b.db.run((q) => q.exec(q.orm.update(q.t.workflowStep).set({ state: "done" })));
     expect(await b.now()).toMatchObject({ state: "live", means: "result" });
+  });
+
+  test.skipIf(!postgres)("saving words and moving the run never wait for each other", async () => {
+    const b = await held(4);
+    const claim = await b.begin(b.execution);
+    const isSaid = (text: string) => text.startsWith('insert into "workflow_step_said"');
+    const isMoved = (text: string) => text.startsWith('update "workflow_step"');
+    const sayIn = (db: Db, state: string) =>
+      db.transaction(function* (q) {
+        if (!(yield* holdExecutionSteps(q, claim, b.clock.now()))) return false;
+        const at = { run: b.run, step: "watch", execution: claim.id };
+        return yield* sayWorkflowStepSteps(q, at, words(state), b.clock.now());
+      });
+    const move = (db: Db, closed: "stopped" | null) =>
+      db.transaction(function* (q) {
+        const run = (yield* lockWorkflowRunSteps(q, b.run))!;
+        const watch = { ...run.steps.watch!, hint: "Look again" };
+        yield* saveWorkflowRunSteps(q, run, { ...run, steps: { watch } }, 2);
+        if (closed) yield* endWorkflowRunSteps(q, run, closed, "Stopped.", 2);
+      });
+
+    const moving = stopAfter(b.db, isMoved);
+    const moved = settled(move(moving.db, null));
+    await moving.seen;
+    expect(await sayIn(b.db, "one")).toBe(true);
+    moving.go();
+    expect(await moved).toEqual({ value: undefined });
+
+    const saying = stopAfter(b.db, isSaid);
+    const said = settled(sayIn(saying.db, "two"));
+    await saying.seen;
+    const stopped = settled(move(b.db, "stopped"));
+    expect(await blocked(b.db, stopped)).toBe(true);
+    saying.go();
+    expect([await said, await stopped]).toEqual([{ value: true }, { value: undefined }]);
+    expect(await sayIn(b.db, "late")).toBe(false);
+    expect(await b.read(b.execution)).toMatchObject({ state: "cancelled" });
   });
 });
