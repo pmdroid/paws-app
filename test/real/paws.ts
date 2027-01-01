@@ -60,7 +60,7 @@ export function assertPortFree(port = NETWORK_PORT) {
   }
 }
 
-async function install(home: string, folders: readonly string[]) {
+export async function install(home: string, folders: readonly string[]) {
   const paths = pawsPaths(home);
   ensureLayout(paths);
   const { store, close } = await openPawsStore({ url: null, pgliteDir: paths.pgliteDir });
@@ -78,7 +78,7 @@ async function install(home: string, folders: readonly string[]) {
   }
 }
 
-async function open(env: Record<string, string>, start?: StartOptions) {
+export async function open(env: Record<string, string>, start?: StartOptions) {
   const paws = await startPaws(env, start);
   try {
     await paws.ready;
@@ -94,14 +94,16 @@ async function open(env: Record<string, string>, start?: StartOptions) {
       return JSON.parse(text);
     };
     const { store, stop } = paws;
-    return { store, stop, send, origin, userId: session.userId, workspaceId: session.workspaceId };
+    const { userId, workspaceId } = session;
+    return { store, stop, request, send, origin, userId, workspaceId };
   } catch (error) {
     await paws.stop();
     throw error;
   }
 }
 
-async function configure({ send, userId }: RealPaws, options: Options) {
+async function configure(paws: RealPaws, options: Options) {
+  const { send } = paws;
   const { boatKey, tailscaleSecret, accounts = [] } = options;
   const settings = "/api/settings/plugins";
   const entry = async (id: string): Promise<Entry> => {
@@ -120,6 +122,11 @@ async function configure({ send, userId }: RealPaws, options: Options) {
   await send(settings, { id: BOAT, expectedRevision: revision, values }, "PUT");
   await save(BOAT, "token", boatKey);
   await save(NETWORK, "credential", tailscaleSecret);
+  await allowWork(paws, accounts);
+}
+
+/* Why: Work starts only with a signed-in agent, and only for a member who may use VMs. */
+export async function allowWork({ send, userId }: RealPaws, accounts: readonly string[]) {
   const path = "/api/runners/agent-accounts";
   for (const agent of accounts) {
     const listed = (await send(path)) as { accounts: { id: string; agent: string }[] };

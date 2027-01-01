@@ -15,7 +15,10 @@ const WRITTEN = "update_plan answered\n";
 type LinearRun = {
   store: Db;
   runId: string;
-  linear: Pick<LinearAccount, "result" | "remove"> & { start(run: Case): Promise<string> };
+  /* Why: A stand-in for Linear only starts the work, so a run never says what Linear shows. */
+  linear: Partial<Pick<LinearAccount, "result" | "remove">> & {
+    start(run: Case): Promise<string>;
+  };
   github: PublicRepository;
   boat: Pick<BoatAccount, "vm" | "runnerVms" | "remove">;
   network: { remove(machine: string): Promise<void> };
@@ -34,7 +37,7 @@ export async function linearRun(run: LinearRun): Promise<void> {
   const file = `runs/${runId}.txt`;
   let itemId: string | undefined;
   let ended = false;
-  const issueId = await step("Linear has the test issue, and Paws is asked to do it", () =>
+  const issueId = await step("Paws is asked to do the test issue", () =>
     linear.start({ title: `Real test run ${runId}`, description: `case: finished ${runId}` }),
   );
   try {
@@ -61,20 +64,22 @@ export async function linearRun(run: LinearRun): Promise<void> {
       check(pull.head.sha === acceptedHead, "GitHub merged another commit than Paws accepted.");
       check((await github.file(file)) === WRITTEN, `${file} on main isn't what the agent wrote.`);
     });
-    await step("Linear shows the issue as done and one answered session", async () => {
-      let seen: unknown;
-      await until(
-        "Linear's end of the issue and its session",
-        async () => {
-          const { state, sessions } = await linear.result(issueId);
-          seen = { state, sessions };
-          return state === "completed" && sessions.length === 1 && sessions[0] === "complete";
-        },
-        { withinMs: 3 * MINUTE, everyMs: 10_000, wait },
-      ).catch((error: Error) => {
-        throw new Error(`${error.message} It shows ${JSON.stringify(seen)}.`);
+    const { result } = linear;
+    if (result)
+      await step("Linear shows the issue as done and one answered session", async () => {
+        let seen: unknown;
+        await until(
+          "Linear's end of the issue and its session",
+          async () => {
+            const { state, sessions } = await result(issueId);
+            seen = { state, sessions };
+            return state === "completed" && sessions.length === 1 && sessions[0] === "complete";
+          },
+          { withinMs: 3 * MINUTE, everyMs: 10_000, wait },
+        ).catch((error: Error) => {
+          throw new Error(`${error.message} It shows ${JSON.stringify(seen)}.`);
+        });
       });
-    });
     await step("The VM is gone, in Paws and at Boat", async () => {
       await until(
         "Paws' delete of the VM",
@@ -90,7 +95,7 @@ export async function linearRun(run: LinearRun): Promise<void> {
     itemId ??= (await itemOf(issueId)) ?? undefined;
     if (!ended && itemId) await removeVmNow({ ...run, itemId });
     await linear
-      .remove(issueId)
+      .remove?.(issueId)
       .catch(() => say(`Delete the test issue "Real test run ${runId}" in Linear by hand.`));
   }
 

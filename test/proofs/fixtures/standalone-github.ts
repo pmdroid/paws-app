@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { and, eq } from "drizzle-orm";
 import { JOB_KIND } from "../../../src/core";
-import { standaloneTeamId, type Q } from "../../../src/db";
+import { standaloneTeamId, type Db, type Q } from "../../../src/db";
 import { startPaws } from "../../../src/index";
 import { ISSUE_VM_SWEEP_JOB } from "../../../src/issue-vm";
 import { WORKSPACE_COOKIE } from "../../../src/workspace";
@@ -10,6 +10,14 @@ export const PUBLIC = "https://paws.example";
 
 const pending = ({ t }: Q, queue: string) =>
   and(eq(t.job.queue, queue), eq(t.job.status, "pending"));
+
+// Why: The scheduler looks every 30 seconds. A proof has it look now instead of waiting.
+export async function lookNow(store: Db) {
+  for (const queue of [JOB_KIND.schedulerTick, ISSUE_VM_SWEEP_JOB, "runner.models.refresh"])
+    await store.run((q) =>
+      q.exec(q.orm.update(q.t.job).set({ runAt: Date.now() }).where(pending(q, queue))),
+    );
+}
 
 /* Why: A Paws whose users sign in with GitHub, and what its dashboard asks it. */
 export async function openWithGitHub(env: Record<string, string>) {
@@ -66,18 +74,15 @@ export async function openWithGitHub(env: Record<string, string>) {
       assert(answer.ok, `${method} ${path}: ${answer.status} ${text}`);
       return JSON.parse(text);
     },
-    // Why: The scheduler looks every 30 seconds. The proof has it look now instead of waiting.
-    async look() {
-      for (const queue of [JOB_KIND.schedulerTick, ISSUE_VM_SWEEP_JOB, "runner.models.refresh"])
-        await paws.store.run((q) =>
-          q.exec(q.orm.update(q.t.job).set({ runAt: Date.now() }).where(pending(q, queue))),
-        );
-    },
+    look: () => lookNow(paws.store),
   };
 }
 export type OpenedWithGitHub = Awaited<ReturnType<typeof openWithGitHub>>;
 
-export async function connectGitHub({ ask, send }: OpenedWithGitHub, workspaceId: string) {
+export async function connectGitHub(
+  { ask, send }: Pick<OpenedWithGitHub, "ask" | "send">,
+  workspaceId: string,
+) {
   const setup = "/api/workspaces/repository-setup";
   const { authorizationUrl } = await send(setup, {});
   const state = new URL(authorizationUrl).searchParams.get("state");

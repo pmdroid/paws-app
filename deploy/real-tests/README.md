@@ -1,11 +1,12 @@
 # Test Paws on real services
 
-Three commands test Paws on a real Boat VM, in a real Tailscale network, and with real Linear and GitHub. They run on a test server with test accounts that hold nothing else. Ordinary tests and CI never start them.
+These commands test Paws on a real Boat VM and in a real Tailscale network, and the last one also with real Linear and GitHub. They run on a test server with test accounts that hold nothing else. Ordinary tests and CI never start them.
 
 | Command                           | What it does                                                         | What it can cost                                       |
 | --------------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------ |
 | `verify:real vm`                  | Makes one VM, puts it to sleep, wakes it and deletes it              | About 1 cent: one small Boat VM for at most 30 minutes |
 | `verify:real vm --agent scripted` | The same, and checks that an agent is installed on the VM            | The same                                               |
+| `verify:real issue`               | Follows one issue to its merge, with stand-ins for Linear and GitHub | The same                                               |
 | `verify:real linear finished`     | Makes a Linear issue and follows it until its pull request is merged | The same                                               |
 
 The agent is a small script, so no run pays for a model. A run prints one line for each step and ends with the steps as JSON, without any key. It stops after 30 minutes or at Ctrl+C, and then deletes its VM first. If it is killed, the hourly clean-up deletes the VM after three to four hours, which costs about 7 cents.
@@ -68,6 +69,21 @@ bun --env-file=/etc/paws-real/real.env run verify:real vm --agent scripted
 
 A good run shows `ok` in front of every step and ends with `"ok":true`. Otherwise the line with `failed` says what went wrong, and the first line names the file with Paws' own log.
 
+## Run one issue on a real VM
+
+This needs no Linear or GitHub account, so you can run it as soon as the server is set up:
+
+```sh
+bun --env-file=/etc/paws-real/real.env run verify:real issue
+```
+
+A new Paws gets an issue, makes a Boat VM for it and starts the scripted agent there. Then it runs the checks, opens the pull request, merges it and deletes the VM. The whole Paws is thrown away afterwards.
+
+- **Real:** Paws and its database, the Boat VM, the released runner on it, the Tailscale network, every Git transfer between Paws and the VM, and the checks.
+- **Stand-in:** Linear, GitHub and the agent. The GitHub stand-in keeps the repository on the test server and answers inside the test's own process. Its CI is always green, and it sends no webhooks.
+
+So a good run says nothing about Linear's and GitHub's own sign-in, webhooks, rules or limits. Only `linear finished` tests those.
+
 ## Connect Linear and GitHub
 
 This is done once. The test Paws keeps the connections in `PAWS_REAL_HOME`.
@@ -94,7 +110,7 @@ This is done once. The test Paws keeps the connections in `PAWS_REAL_HOME`.
 6. Connect Linear as in [Work from Linear](../../docs/standalone.md#work-from-linear), from step 3. Connect GitHub as in [Work with GitHub](../../docs/standalone.md#work-with-github), steps 2 to 6, and choose the test repository alone. Then add both webhooks as in [Let webhooks in](../../docs/standalone.md#let-webhooks-in), steps 3 and 4. The plugins are installed already.
 7. Stop this Paws with Ctrl+C. Only one command can use it at a time.
 
-## Run one issue to its merge
+## Run one issue from Linear to its merge
 
 ```sh
 bun --env-file=/etc/paws-real/real.env run verify:real linear finished
