@@ -1,0 +1,11 @@
+{
+  "name": "@acme/paws-board",
+  "version": "1.0.0",
+  "private": true,
+  "description": "An extension that shows the status of work",
+  "type": "module",
+  "paws": {
+    "label": "Board",
+    "entry": "src/index.ts"
+  }
+}

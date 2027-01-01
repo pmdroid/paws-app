@@ -26,7 +26,6 @@ import {
   workspaceMemberSteps,
   workAccountPolicySteps,
 } from "../db";
-import { isWorkspaceAdmin } from "../workspace";
 import type { RuntimeReadScope } from "./contract";
 import {
   NO_DETAIL,
@@ -121,7 +120,7 @@ export function createLiveRuntimeReader(options: LiveRuntimeReaderOptions): Runt
   /* Invariant: The person's own view, so that the status reads here as it does on their dashboard. */
   async function provider({ workspaceId, userId }: RuntimeReadScope, sessionIds: string[]) {
     const member = await store.run((q) => workspaceMemberSteps(q, workspaceId, userId));
-    const admin = member !== null && isWorkspaceAdmin(member.role);
+    const admin = member?.role === "admin";
     return createLiveStatusProvider(store, {
       ...options.dashboard,
       sessionIds,

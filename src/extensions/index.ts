@@ -37,6 +37,8 @@ import {
   createOwnEvents,
   type OwnEvent,
 } from "./own-events";
+import { createEventCall } from "./event-call";
+import { createStatusEvents, type StatusEvents } from "./status-events";
 import { createOwnHealth, healthOf } from "./own-health";
 import { createOwnRequests, requestPart } from "./own-requests";
 import { createSignedInRequests } from "./signed-in";
@@ -390,9 +392,12 @@ export function createExtensions(
   /* Why: Aborts when Paws stops, so plugin work that hangs doesn't hold up the stop. */
   stop: AbortSignal = new AbortController().signal,
   startWorkflows?: StartWorkflows,
+  statusEvents?: StatusEvents,
 ) {
   const own = createOwnExtensions(store, dir, installed, createIssue, startWorkflows);
-  const events = createOwnEvents(store, own, stop);
+  const calls = createEventCall(store, own, stop);
+  const events = createOwnEvents(store, own, calls);
+  const status = statusEvents && createStatusEvents(store, own, calls, statusEvents);
   const ownTools = createOwnTools(store, own);
   let current = extensionsOf(store, dir, plugins, own, ownTools);
   const takeRequest = createOwnRequests(own, stop);
@@ -435,7 +440,13 @@ export function createExtensions(
       (await takeRequest(workspaceId, name, request)) ?? new Response(null, { status: 401 }),
     signedIn: createSignedInRequests(own, stop),
     takesRequests: (name: string) => requestPart(own, name) !== undefined,
-    deliverEvent: events.deliver,
+    deliverEvent: ((row, context) =>
+      (row.op === "status.changed" && status ? status : events).deliver(
+        row,
+        context,
+      )) satisfies OutboxHandler,
+    /* Invariant: The plugins that get the status of work, each as a place of its own. */
+    statusPlaces: async () => (await status?.places()) ?? [],
     async codeHostEvent(
       workspaceId: string,
       event: CodeHostEvent,
