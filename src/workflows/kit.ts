@@ -16,17 +16,21 @@ export async function offeredKit(
   const triggers = new Map<string, Trigger>();
   const steps = new Map<string, Step>();
   const owners = new Map<string, InstalledExtension>();
+  const unset = new Set<string>();
   for (const [name, one] of Object.entries(paws.triggers)) triggers.set(`paws/${name}`, one);
   for (const [name, one] of Object.entries(paws.steps)) steps.set(`paws/${name}`, one);
   for (const installed of own.list()) {
     const { definition, workflows } = installed.extension;
-    if (!workflows || (await own.ready(workspaceId, installed)) === "off") continue;
+    if (!workflows) continue;
+    const ready = await own.ready(workspaceId, installed);
+    if (ready === "off") continue;
     for (const [name, one] of Object.entries(workflows.triggers ?? {}))
       triggers.set(`${definition.name}/${name}`, one);
     for (const [name, one] of Object.entries(workflows.steps ?? {})) {
       steps.set(`${definition.name}/${name}`, one);
       owners.set(`${definition.name}/${name}`, installed);
+      if (typeof ready === "string") unset.add(`${definition.name}/${name}`);
     }
   }
-  return { triggers, steps, owners };
+  return { triggers, steps, owners, unset };
 }

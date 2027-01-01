@@ -1,5 +1,6 @@
 import { and, desc, eq, gt, gte, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
 import { DEFAULT_LEASE_MS, storable, ulid } from "../core";
+import { journalCaught } from "../journal";
 import type { Q, Steps } from "./db";
 import {
   closeExecutionJobSteps,
@@ -47,15 +48,27 @@ export type Execution = NewExecution & {
   reason: string | null;
   usage: ExecutionUsage;
   deadlineAt: number | null;
+  endsBy: number | null;
+  looksAt: number | null;
+  setupSince: number | null;
   dispatchId: string | null;
   createdAt: number;
   endedAt: number | null;
 };
 
+/* Invariant: Words that belong to an outcome. They are saved in its transaction, and the outcome stands without them. */
+type Words = { also?(q: Q, now: number): Steps<void> };
 export type ExecutionOutcome =
-  /* Invariant: `also` saves what belongs to this result. It runs in the transaction that ends the execution as done. */
-  | { result: unknown; usage?: ExecutionUsage; also?(q: Q, now: number): Steps<void> }
+  | ({ result: unknown; usage?: ExecutionUsage } & Words)
   | { later: number; reason: string }
+  /* Invariant: The step wants to be called again then. It gives its place back until that time. */
+  | ({ lookAt: number } & Words)
+  /* Invariant: Four others work, so a look that is due comes back then. Nothing was called. */
+  | { noRoomUntil: number }
+  /* Invariant: The plugin isn't set up, and nothing was called. It waits without an end. */
+  | { setup: string }
+  /* Invariant: The step itself says why it can't go on, so another try is no use. */
+  | ({ problem: string } & Words)
   /* Invariant: Nobody can say what happened, so only a person decides whether it runs again. */
   | { unclear: string }
   | "away";
@@ -68,6 +81,7 @@ export const EXECUTION_ENDED_QUEUE = "execution.ended";
 const ERRORS = 3;
 const LOST = 5;
 const RETRY_MS = [10_000, 40_000];
+const SETUP_MS = 60_000;
 /* Why: A finished wake-up job is pruned after a week. Only before that does a missing one mean that it never came. */
 const WAKE_KEPT_MS = 6 * 24 * 60 * 60_000;
 
@@ -295,6 +309,12 @@ export const looksOf = ({ kind }: Pick<Execution, "kind">) => executionHooks[kin
  */
 const isLate = (row: Execution, now: number) => !looksOf(row) && row.deadlineAt! <= now;
 
+/* Invariant: Its end over all looks and tries. While it waits for its plugin it has none. */
+const isOver = (row: Execution, now: number) =>
+  row.endsBy !== null && row.setupSince === null && row.endsBy <= now;
+const untilEnd = (row: Execution, at: number) =>
+  row.endsBy === null || row.setupSince !== null ? at : Math.min(at, row.endsBy);
+
 /* Invariant: How long whoever began it may work on it now. */
 export const executionTimeLeft = (row: Execution, now: number) =>
   looksOf(row) ? row.limitMs : Math.max(0, row.deadlineAt! - now);
@@ -374,6 +394,33 @@ function* lockClaimedSteps(q: Q, claim: ExecutionClaim, now?: number): Steps<Exe
 export function* holdExecutionSteps(q: Q, claim: ExecutionClaim, now: number): Steps<boolean> {
   const row = yield* lockClaimedSteps(q, claim, now);
   return row?.state === "working" && !isLate(row, now);
+}
+
+/* Invariant: Right before the code of a plugin runs, in the transaction that locked the execution with
+ * `holdExecutionSteps`. The first call sets the end, and one after a wait for the plugin moves it by that time, once. Gives
+ * when this call has to be over.
+ */
+export function* callExecutionSteps(
+  q: Q,
+  id: string,
+  lastsMs: number | null,
+  now: number,
+): Steps<number> {
+  const row = (yield* lockExecutionSteps(q, id))!;
+  if (row.changes && row.endsBy !== null)
+    throw new Error("It may have changed something outside, so Paws doesn't call it again.");
+  const held = row.setupSince === null ? 0 : Math.max(0, now - row.setupSince);
+  const first = lastsMs === null ? null : now + lastsMs;
+  const endsBy = row.endsBy === null ? first : row.endsBy + held;
+  const deadlineAt = Math.min(row.deadlineAt!, endsBy ?? Infinity);
+  const { execution: e } = q.t;
+  yield* q.exec(
+    q.orm
+      .update(e)
+      .set({ endsBy, deadlineAt, looksAt: null, setupSince: null })
+      .where(eq(e.id, id)),
+  );
+  return deadlineAt;
 }
 
 /* Invariant: Before one more change outside, and only for a kind that looks. It renews the lease and the deadline in one
@@ -573,6 +620,10 @@ export function* beginExecutionSteps(
     });
     return null;
   }
+  if (isOver(row, now)) {
+    yield* endExecutionSteps(q, row, endingOf(row, "failed"), now, { lost, reason: TOO_LONG });
+    return null;
+  }
   if (lost >= LOST) {
     const state = row.changes ? "unclear" : "failed";
     yield* endExecutionSteps(q, row, state, now, { lost, reason: "It never came to an end." });
@@ -584,7 +635,7 @@ export function* beginExecutionSteps(
   }
   if (lost > row.lost) yield* againSteps(q, row);
   const starts = row.starts + 1;
-  const deadlineAt = row.deadlineAt ?? now + row.limitMs;
+  const deadlineAt = untilEnd(row, row.deadlineAt ?? now + row.limitMs);
   const begun = { state: "working" as const, lost, starts, deadlineAt };
   const { execution: e } = q.t;
   yield* q.exec(q.orm.update(e).set(begun).where(eq(e.id, id)));
@@ -643,7 +694,7 @@ export function* saveExecutionSteps(
       yield* endExecutionSteps(q, row, endingOf(row, "failed"), now, { reason: TOO_LONG, usage });
     else {
       yield* endExecutionSteps(q, row, "done", now, rest);
-      if (also) yield* also(q, now);
+      yield* wordsSteps(q, also, now);
     }
     return true;
   }
@@ -651,26 +702,64 @@ export function* saveExecutionSteps(
     yield* endExecutionSteps(q, row, "unclear", now, { reason: came.unclear });
     return true;
   }
-  const { execution: e } = q.t;
-  if ("later" in came) {
-    if (!(yield* parkSteps(q, job, id, came.later))) return false;
-    yield* q.exec(
-      q.orm
-        .update(e)
-        .set({
-          state: "waiting",
-          ...nextDeadline(row),
-          reason: storable(came.reason),
-          /* Why: Only trouble with nothing good in between is a loop. A long wait outlives many restarts. */
-          errors: 0,
-          lost: 0,
-        })
-        .where(eq(e.id, id)),
-    );
+  if ("problem" in came) {
+    const reason = came.problem;
+    yield* endExecutionSteps(q, row, endingOf(row, "failed"), now, { reason });
+    yield* wordsSteps(q, came.also, now);
     return true;
   }
+  /* Why: Only trouble with nothing good in between is a loop. A long wait outlives many restarts. */
+  const good = { errors: 0, lost: 0 };
+  if ("lookAt" in came) {
+    if (isOver(row, now)) {
+      yield* endExecutionSteps(q, row, endingOf(row, "failed"), now, { reason: TOO_LONG });
+      return true;
+    }
+    const looksAt = untilEnd(row, came.lookAt);
+    if (!(yield* waitSteps(q, job, row, looksAt, { ...good, looksAt, reason: null }))) return false;
+    yield* wordsSteps(q, came.also, now);
+    return true;
+  }
+  if ("noRoomUntil" in came)
+    return yield* waitSteps(q, job, row, came.noRoomUntil, { looksAt: row.looksAt ?? now });
+  if ("setup" in came) {
+    const since = { setupSince: row.setupSince ?? now, looksAt: null };
+    const held = { ...row, ...since };
+    return yield* waitSteps(q, job, held, now + SETUP_MS, { ...since, reason: came.setup });
+  }
+  if ("later" in came)
+    return yield* waitSteps(q, job, row, came.later, { ...good, reason: storable(came.reason) });
   if (came.again) return yield* tryAgainSteps(q, job, row, came.failed, now);
   yield* endExecutionSteps(q, row, "failed", now, { reason: came.failed });
+  return true;
+}
+
+function* wordsSteps(q: Q, also: Words["also"], now: number): Steps<void> {
+  if (!also) return;
+  try {
+    yield* q.transaction((inner) => also(inner, now));
+  } catch (error) {
+    // Why: A failure has to reach Retry, and a result counts, also when nobody can read its words.
+    journalCaught(error, "executions.words", null);
+  }
+}
+
+/* Invariant: Puts it off. False when somebody else has the job by now. It comes back at its end at the latest. */
+function* waitSteps(
+  q: Q,
+  job: Job,
+  row: Execution,
+  until: number,
+  changed: Partial<Row>,
+): Steps<boolean> {
+  if (!(yield* parkSteps(q, job, row.id, untilEnd(row, until)))) return false;
+  const { execution: e } = q.t;
+  yield* q.exec(
+    q.orm
+      .update(e)
+      .set({ state: "waiting", ...nextDeadline(row), ...changed })
+      .where(eq(e.id, row.id)),
+  );
   return true;
 }
 
@@ -684,19 +773,15 @@ function* tryAgainSteps(
 ): Steps<boolean> {
   const errors = row.errors + 1;
   const { lost } = row;
-  if (errors >= ERRORS || (row.changes && !looksOf(row))) {
-    yield* endExecutionSteps(q, row, endingOf(row, "failed"), now, { errors, lost, reason });
+  const next = now + (RETRY_MS[errors - 1] ?? 0);
+  if (errors >= ERRORS || (row.changes && !looksOf(row)) || isOver(row, next)) {
+    const why = isOver(row, now) ? TOO_LONG : reason;
+    yield* endExecutionSteps(q, row, endingOf(row, "failed"), now, { errors, lost, reason: why });
     return true;
   }
-  if (!(yield* parkSteps(q, job, row.id, now + RETRY_MS[errors - 1]!))) return false;
+  if (!(yield* waitSteps(q, job, row, next, { errors, lost, reason: storable(reason) })))
+    return false;
   yield* againSteps(q, row);
-  const { execution: e } = q.t;
-  yield* q.exec(
-    q.orm
-      .update(e)
-      .set({ state: "waiting", ...nextDeadline(row), errors, lost, reason: storable(reason) })
-      .where(eq(e.id, row.id)),
-  );
   return true;
 }
 
@@ -707,6 +792,42 @@ function* againSteps(q: Q, row: Execution): Steps<void> {
 
 /* Invariant: The next attempt gets a time of its own, and only a kind that looks keeps its deadline. */
 const nextDeadline = (row: Execution) => (looksOf(row) ? {} : { deadlineAt: null });
+
+/* Invariant: Whether an open one takes a place for work. A look that is due takes one before it begins, so nothing new goes
+ * before it.
+ */
+export const takesPlace = ({ looksAt, setupSince }: Execution, now: number) =>
+  looksAt === null ? setupSince === null : looksAt <= now;
+/* Invariant: Whether its code may run now. One that waits for its plugin or its next look has to ask for a place again. */
+export const hasPlace = ({ looksAt, setupSince }: Execution) =>
+  looksAt === null && setupSince === null;
+
+/* Why: They look again by themselves within a minute, and an admin who just set up the plugin shouldn't wait for that. */
+export function* wakeForSetupSteps(
+  q: Q,
+  workspaceId: string | undefined,
+  now: number,
+): Steps<void> {
+  const { execution: e } = q.t;
+  const held = yield* q.all(
+    q.orm
+      .select({ id: e.id })
+      .from(e)
+      .where(
+        and(
+          ...[isNull(e.endedAt), isNotNull(e.setupSince)],
+          workspaceId === undefined ? undefined : eq(e.workspaceId, workspaceId),
+        ),
+      )
+      .orderBy(e.id),
+  );
+  for (const { id } of held)
+    yield* q.transaction(function* (tx) {
+      const row = yield* lockExecutionSteps(tx, id);
+      if (row?.state === "waiting" && row.setupSince !== null)
+        yield* moveExecutionJobSteps(tx, id, now);
+    });
+}
 
 /* Why: The queue gives a job up after too many failures, and a person or an update can remove one. An open execution
  * without a job would wait for ever, and so would whoever asked for one that ended without a wake-up.
@@ -733,7 +854,7 @@ export function* repairExecutionsSteps(q: Q, now: number, limit = 200): Steps<nu
         queue: EXECUTION_QUEUE,
         jobKey: executionJobKey(id),
         payload: { execution: id },
-        runAt: isSent(row.state) ? row.deadlineAt! : now,
+        runAt: isSent(row.state) ? row.deadlineAt! : Math.max(now, row.looksAt ?? now),
         now,
       });
       return Number(armed);

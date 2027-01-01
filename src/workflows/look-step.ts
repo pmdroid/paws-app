@@ -13,7 +13,7 @@ import { canStartWork } from "../workspace";
 import { personRefusalSteps, runRefusalSteps } from "./access";
 import type { Offered } from "./kit";
 import { toldOf } from "./question";
-import { doingOf } from "./run-step";
+import { callStepSteps, doingOf } from "./run-step";
 import { NO_MACHINES, startsItself, type Run } from "./runner";
 
 export type LookProfile = Omit<RunnerProfile, "fast"> & { provider?: string };
@@ -58,15 +58,17 @@ export function lookStepKind(options: {
   kitOf(workspaceId: string): Promise<Offered>;
   ended(execution: Execution): Promise<void>;
   machines: LookMachines;
+  now(): number;
 }): ExecutionKind {
-  const { store, kitOf, ended, machines } = options;
+  const { store, kitOf, ended, machines, now } = options;
   return lookKind<Job>({
     store,
     ended,
-    async jobOf(execution, signal) {
+    async jobOf(execution, signal, hold) {
       const { run, id, step, call, hint } = await doingOf(store, kitOf, execution);
       const { agent } = step;
       if (!agent) throw new Refused("This step asks no agent.");
+      await store.transaction((q) => callStepSteps(q, hold, execution, null, now()));
       const { repositories } = run.definition;
       const { repository, minutes: wanted } = agent.where(call.settings, repositories);
       if (!repository || !repositories.includes(repository))

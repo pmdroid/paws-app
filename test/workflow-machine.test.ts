@@ -101,15 +101,17 @@ test("a ticket that says too little needs no machine", async () => {
   expect(w.looks).toEqual([]);
 });
 
-test("a plugin that went while the agent worked: the step says so, and Retry gets a new machine", async () => {
+test("a plugin that went while the agent worked: the step says so, the next one waits for it, and Retry gets a new machine", async () => {
   const w = await trying();
   const [workflows] = w.plugins.splice(0, 1);
   await w.answer("try", { result: { answer } });
   expect((await w.drain()).rows.try).toMatchObject({
     ...{ state: "failed", reason: "No installed plugin has the step workflows/try." },
   });
+  expect((await w.look()).steps.plan).toBe("ready");
   w.plugins.unshift(workflows!);
-  expect(await w.retry("plan")).toBe("saved");
+  await w.first.service.pluginsChanged();
+  expect((await w.drain()).steps.plan).toBe("done");
   expect(await w.retry("try")).toBe("saved");
   await w.drain();
   const looks = await w.executions("look");

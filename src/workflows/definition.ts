@@ -60,9 +60,14 @@ export type Definition = z.output<typeof Definition>;
 export type Kit = Readonly<{
   triggers: ReadonlyMap<string, Trigger>;
   steps: ReadonlyMap<string, Step>;
+  /* Invariant: Steps of a plugin that still misses a setting. They are known, and can't run. */
+  unset?: ReadonlySet<string>;
 }>;
 
 const OWN = /^paws\//;
+/* Invariant: Only an admin can change it, by installing the plugin, turning it on or saving its settings. */
+export const missesPlugin = ({ steps, unset }: Kit, use: string) =>
+  !OWN.test(use) && (!steps.has(use) || unset?.has(use) === true);
 
 export const words = (error: z.ZodError, whole = "with") =>
   error.issues.map(({ path, message }) => `${path.join(".") || whole}: ${message}`).join(" ");

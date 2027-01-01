@@ -55,8 +55,14 @@ export type WorkflowStepWords = Readonly<{
 const fixedWords = (words: StepWords | null | undefined) =>
   words ? { ...words, facts: {}, until: null, since: null, saidAt: null } : null;
 
+type Shown = Readonly<Partial<Record<WorkflowSaid["means"], readonly string[]>>>;
+const SHOWN: Shown = {
+  ...{ working: ["running"], waiting: ["running"], result: ["done"] },
+  problem: ["failed", "unclear"],
+};
+
 /* Invariant: What may be shown of a step's words now, by run and step. What it said itself counts only for its current
- * execution: a result once the step is done, and everything else while it works. One query for any number of runs, and no
+ * execution: a result once the step is done, a problem once it failed, and everything else while it works. One query for any number of runs, and no
  * plugin.
  */
 export function* workflowWordsSteps(
@@ -80,7 +86,7 @@ export function* workflowWordsSteps(
   );
   for (const { run, name, state, title, fixed, said } of rows) {
     let says: WorkflowStepWords["says"] = null;
-    if (said && (said.means === "result" ? state === "done" : state === "running")) {
+    if (said && SHOWN[said.means]?.includes(state)) {
       const { runId: _run, step: _step, executionId: _execution, ...rest } = said;
       says = rest;
     } else if (state === "running" || state === "asking") says = fixedWords(fixed?.[state]);
