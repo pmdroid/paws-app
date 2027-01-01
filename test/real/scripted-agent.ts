@@ -1,7 +1,7 @@
 import { join } from "node:path";
-import type { BoatAccount } from "./boat";
 import scriptedPlugin from "./plugins/scripted-agent/src";
 import { until, type Wait } from "./steps";
+import type { VmAccount } from "./vm-account";
 
 const LAUNCHER = "/opt/paws-runner/plugin-bin/scripted";
 const plugins = ["scripted-account", "scripted-agent"].map((name) =>
@@ -20,14 +20,14 @@ export function helloCommand(launcher = LAUNCHER) {
 }
 
 /* Why: The agent without a model, and the stand-in account that Paws needs before it starts one. */
-export function scriptedAgent(boat: Pick<BoatAccount, "run">) {
+export function scriptedAgent(account: Pick<VmAccount, "run">) {
   return {
     plugins,
     async answers(vmId: string, wait?: Wait) {
       await until(
         "The scripted agent's answer",
         () =>
-          boat.run(vmId, helloCommand()).then(
+          account.run(vmId, helloCommand()).then(
             (text) => text.includes('"protocolVersion":1'),
             // Why: The runner installs agents after it is ready, so the program may not be there yet.
             () => false,

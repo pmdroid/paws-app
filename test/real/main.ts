@@ -3,12 +3,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { setJournalSink } from "../../src/core";
-import { boatAccount } from "./boat";
 import { cleanUp } from "./clean-up";
 import { keptPaws, linearCommand } from "./linear-command";
 import { assertPortFree, openRealPaws } from "./paws";
 import { realSettings } from "./settings";
 import { runSteps, type Steps, type Wait } from "./steps";
+import { vmAccount } from "./vm-account";
 import { vmCommand } from "./vm-command";
 
 const RUN_WITHIN_MS = 30 * 60_000;
@@ -25,10 +25,9 @@ async function main(command: string): Promise<boolean> {
   switch (command) {
     case "clean-up":
     case "clean-up --dry": {
-      const settings = realSettings("boat", process.env);
+      const settings = realSettings("provider", process.env);
       const { failed } = await cleanUp({
-        boat: boatAccount(settings),
-        account: settings.PAWS_REAL_BOAT_ACCOUNT,
+        account: vmAccount(settings),
         dry: command.endsWith("--dry"),
         say,
       });
