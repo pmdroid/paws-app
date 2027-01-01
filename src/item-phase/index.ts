@@ -22,4 +22,5 @@ export {
   runStatusesSteps,
   type StatusReads,
 } from "./status-read";
+export type { OwnState, OwnWords } from "./own-words";
 export { WAITS, type WaitFact } from "./waits";

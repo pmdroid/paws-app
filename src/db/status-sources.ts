@@ -1,7 +1,15 @@
 import { and, asc, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { DEFAULT_LEASE_MS, type Checkpoint } from "../core";
+import { redactAgentText } from "../runner-protocol";
+import { agentLabel } from "./agent-id";
 import type { Q, Steps } from "./db";
-import type { Execution } from "./executions";
+import {
+  MERGE_EXECUTION,
+  PULL_EXECUTION,
+  type MergeInput,
+  type PullInput,
+} from "./delivery-executions";
+import { isOpenExecution, type Execution, type ExecutionState } from "./executions";
 import type { FixOutcome, FixReason } from "./fix-records";
 import { itemPhaseSourcesSteps, type ItemPhaseSources } from "./item-phase-sources";
 import { executionJobKey } from "./jobs";
@@ -12,10 +20,29 @@ import type { WorkflowRunHead, WorkflowStepRow } from "./workflows";
 export type StatusItem = Readonly<{
   acceptedHead: string | null;
   checkpoint: Checkpoint["phase"] | null;
+  /* Invariant: The name of the agent that has the work now. */
+  agent: string | null;
   /* Invariant: Whose work it is. Before anybody started it, that is the person who wrote or handed it over. */
   starter: Readonly<{ id: string; name: string | null }> | null;
   /* Invariant: A draft is opened early for CI and doesn't count as the pull request of the work. */
   pull: "draft" | "open" | null;
+  pullNumber: number | null;
+  /* Invariant: A call is out that opens the pull request or gives it the accepted commit. */
+  publishes: boolean;
+  /* Invariant: The merge call that isn't over. Each start after the first only looks at what came of it. */
+  merge: Readonly<{
+    state: ExecutionState;
+    starts: number;
+    number: number;
+    queue: boolean;
+  }> | null;
+  /* Invariant: The newest Closeout, without what it prepares and what it left out. */
+  closeout: Readonly<{
+    head: string;
+    open: boolean;
+    accepted: boolean;
+    checks: readonly Readonly<{ id: string; state: string; note: string | null }>[];
+  }> | null;
   waits: readonly WaitRecord[];
   /* Invariant: Not answered and not cancelled, the oldest first. Only an open one can be answered now. */
   questions: readonly Readonly<{ id: string; status: string; body: string; createdAt: number }>[];
@@ -32,6 +59,87 @@ export type StatusItems = Readonly<{
   items: ReadonlyMap<string, StatusItem>;
 }>;
 
+/* Security: The output of a check can hold a secret over several lines, so it is cleaned as a whole. */
+const noteOf = (tail: string | null) =>
+  tail === null
+    ? null
+    : (redactAgentText(tail)
+        .split("\n")
+        .findLast((line) => line.trim())
+        ?.trim() ?? null);
+
+function* closeoutsSteps(
+  q: Q,
+  ids: readonly string[],
+): Steps<Map<string, NonNullable<StatusItem["closeout"]>>> {
+  const { closeoutProgress: p, closeoutStep: s } = q.t;
+  const newest = yield* q.all(
+    q.orm
+      .selectDistinctOn([p.itemId], {
+        ...{ id: p.id, itemId: p.itemId, head: p.head },
+        ...{ decision: p.decision, finishedAt: p.finishedAt },
+      })
+      .from(p)
+      .where(and(inArray(p.itemId, [...ids]), sql`${p.decision} IS DISTINCT FROM 'superseded'`))
+      .orderBy(p.itemId, desc(p.updatedAt), desc(p.id)),
+  );
+  const checks = Map.groupBy(
+    yield* q.all(
+      q.orm
+        .select({
+          ...{ progressId: s.progressId, id: s.stepId, state: s.state },
+          tail: sql<string | null>`CASE WHEN ${s.state} = 'running' THEN ${s.liveTail} END`,
+        })
+        .from(s)
+        .where(
+          and(
+            inArray(
+              s.progressId,
+              newest.map(({ id }) => id),
+            ),
+            ne(s.kind, "setup"),
+            ne(s.state, "skipped"),
+          ),
+        )
+        .orderBy(asc(s.ordinal), asc(s.stepId)),
+    ),
+    (row) => row.progressId,
+  );
+  return new Map(
+    newest.map(({ id, itemId, head, decision, finishedAt }) => [
+      itemId,
+      {
+        ...{ head, open: finishedAt === null, accepted: decision === "accepted" },
+        checks: (checks.get(id) ?? []).map((row) => ({
+          ...{ id: row.id, state: row.state, note: noteOf(row.tail) },
+        })),
+      },
+    ]),
+  );
+}
+
+const mergeOf = (state: ExecutionState, starts: number, { number, queue }: MergeInput) =>
+  ({ state, starts, number, queue: queue === true }) as const;
+/* Invariant: The calls to the code host that aren't over, by their key. A key has at most one. */
+function* deliveriesSteps(
+  q: Q,
+  items: readonly Readonly<{ id: string; workspaceId: string | null }>[],
+) {
+  const { execution: e } = q.t;
+  const keys = items.flatMap(({ id }) => [`${MERGE_EXECUTION}:${id}`, `${PULL_EXECUTION}:${id}`]);
+  const workspaces = [...new Set(items.flatMap(({ workspaceId }) => workspaceId ?? []))];
+  const rows = yield* q.all(
+    q.orm
+      .selectDistinctOn([e.workspaceId, e.key], {
+        ...{ key: e.key, state: e.state, starts: e.starts, input: e.input },
+      })
+      .from(e)
+      .where(and(inArray(e.workspaceId, workspaces), inArray(e.key, keys)))
+      .orderBy(e.workspaceId, e.key, desc(e.number)),
+  );
+  return new Map(rows.flatMap((row) => (isOpenExecution(row.state) ? [[row.key, row]] : [])));
+}
+
 /* Invariant: What the status of many pieces of work needs, in a fixed number of queries. It writes nothing. */
 export function* statusItemsSteps(
   q: Q,
@@ -39,7 +147,7 @@ export function* statusItemsSteps(
   now: number,
 ): Steps<StatusItems> {
   const { workItem: i, workStart: w, workspaceUser: u, itemPullRequest: p } = q.t;
-  const { question, fixRecord } = q.t;
+  const { question, fixRecord, run } = q.t;
   const ids = [...itemIds];
   const phases = yield* itemPhaseSourcesSteps(q, ids, now);
   const rows = yield* q.all(
@@ -47,10 +155,12 @@ export function* statusItemsSteps(
       .select({
         ...{ id: i.id, acceptedHead: i.acceptedHead, checkpoint: i.checkpoint },
         ...{ owner: i.ownerUserId, proposedBy: w.proposedBy, draft: p.draft },
+        ...{ pullNumber: p.pullNumber, agent: run.agent },
       })
       .from(i)
       .leftJoin(w, eq(w.itemId, i.id))
       .leftJoin(p, eq(p.itemId, i.id))
+      .leftJoin(run, eq(run.id, i.currentRunId))
       .where(inArray(i.id, ids)),
   );
   const starters = rows.flatMap(({ owner, proposedBy }) => owner ?? proposedBy ?? []);
@@ -95,13 +205,22 @@ export function* statusItemsSteps(
     (row) => row.itemId,
   );
   const tries = yield* fixTriesSteps(q, ids);
-  const items = rows.map(({ id, acceptedHead, checkpoint, owner, proposedBy, draft }) => {
+  const closeouts = yield* closeoutsSteps(q, ids);
+  const deliveries = yield* deliveriesSteps(q, phases.items);
+  const items = rows.map(({ id, acceptedHead, checkpoint, owner, proposedBy, draft, ...row }) => {
+    const publish = deliveries.get(`${PULL_EXECUTION}:${id}`)?.input as PullInput | undefined;
+    const merge = deliveries.get(`${MERGE_EXECUTION}:${id}`);
     const starter = owner ?? proposedBy;
     const item: StatusItem = {
       acceptedHead,
       checkpoint: (checkpoint as Checkpoint | null)?.phase ?? null,
       starter: starter === null ? null : { id: starter, name: names.get(starter) ?? null },
+      agent: row.agent === null ? null : agentLabel(q, row.agent),
       pull: draft === null ? null : draft ? "draft" : "open",
+      pullNumber: row.pullNumber,
+      publishes: publish !== undefined && !publish.early,
+      merge: merge ? mergeOf(merge.state, merge.starts, merge.input as MergeInput) : null,
+      closeout: closeouts.get(id) ?? null,
       waits: waits.get(id) ?? [],
       questions: questions.get(id) ?? [],
       rounds: (rounds.get(id) ?? []) as StatusItem["rounds"],

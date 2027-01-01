@@ -150,3 +150,24 @@ To ask before the merge instead, let the decision show `pr` and give `merge` the
 Paws reads the files only from the main branch of the configuration repository. A pull request there that changes one of these files always needs a person's approval, also when [`merge.rule_files`](closeout-policy.md#choose-who-approves-rule-files) leaves other files to the checks.
 
 An issue that already started finishes with the version that it started with. When a file is wrong, Paws keeps using its last version that was right. A new file that was never right takes its issues but starts none of them, and each issue says so. If Paws can't even read the label in a new file, its issues take the next flow that fits.
+
+### Change what the four steps say
+
+Each of Paws' four steps says in a short line where it is. [`says`](workflows.md#steps) in the file gives other words for these lines, for example:
+
+```yaml
+implement:
+  use: paws/implement
+  takes: { plan: trigger }
+  says:
+    building: "{agent} writes the shop's code"
+```
+
+| Step                | States, with the facts that a line can use                                                                                                                                                                                                             |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `paws/implement`    | `running`, `building` (`agent`), `tool` (`agent`), `fixing` (`agent`, `source`, `round`, `most`), `conflict` (`agent`), `built`                                                                                                                        |
+| `paws/closeout`     | `running`, `checks` (`passed`, `all`, `check`), `held` (`check`), `passed` (`all`, `commit`)                                                                                                                                                           |
+| `paws/pull-request` | `running`, `updating` (`number`), `open` (`number`)                                                                                                                                                                                                    |
+| `paws/merge`        | `running`, `ci` (`passed`, `all`), `review` (`number`, `host`), `by_hand` (`number`, `host`), `lane` (`ahead`), `host_lane` (`host`), `leaving` (`host`), `unread` (`host`), `updating`, `limit` (`host`), `confirming` (`host`), `merging` (`number`) |
+
+A place in the queue, a usage limit, a question and the end of the work keep the words of Paws.
