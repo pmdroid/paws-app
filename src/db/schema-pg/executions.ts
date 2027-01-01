@@ -59,6 +59,7 @@ export const execution = pgTable(
       .on(table.id)
       .where(sql`${table.endedAt} IS NULL`),
     index("execution_ended").on(table.endedAt),
+    index("execution_dispatch").on(table.dispatchId),
     check("execution_check_number", sql`${table.number} > 0`),
     check("execution_check_limit", sql`${table.limitMs} > 0`),
     check(
