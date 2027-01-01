@@ -4,7 +4,8 @@ import { retryBackoffMs } from "./backoff";
 import { isTransientDatabaseError } from "./error-summary";
 import { UserFacingError } from "./user-facing-error";
 
-const TRANSIENT_ERROR_NAMES = new Set([
+/* Invariant: Each of these says what Paws found out about the work, so it is more than one call that failed. */
+const WORK_ERROR_NAMES = new Set([
   "ReconciliationAuthorityChangedError",
   "AgentServiceError",
   "RetryableRunnerError",
@@ -15,6 +16,11 @@ const TRANSIENT_ERROR_NAMES = new Set([
   "RunnerSetupRequired",
   "AccountPolicyUnavailable",
   "PawsShutdown",
+  "CloseoutWaiting",
+]);
+
+const TRANSIENT_ERROR_NAMES = new Set([
+  ...WORK_ERROR_NAMES,
   "TimeoutError",
   "GitTransportError",
   "RepositoryUnavailableError",
@@ -22,7 +28,6 @@ const TRANSIENT_ERROR_NAMES = new Set([
   "RemoteStartUnverified",
   "HostDiskFullError",
   "CheckpointLookupFailed",
-  "CloseoutWaiting",
 ]);
 
 const TRANSIENT_CODES = new Set([
@@ -228,6 +233,8 @@ export class TurnAway extends Error {
 
 export type FollowedTurn = {
   execution: string;
+  /* Invariant: How many looks in a row ended because a call failed. */
+  failed?: number;
   kept: Record<string, unknown>;
   loop?: Record<string, unknown>;
 };
@@ -414,6 +421,18 @@ export function isTransient(error: unknown, depth = 0): boolean {
   if (message === "fetch failed" && cause === undefined) return true;
   if (error instanceof UserFacingError && cause instanceof RunnerUnavailableError) return false;
   return isTransient(cause, depth + 1);
+}
+
+/* Invariant: Only a call failed, such as a request that took too long, and the same call can work a moment later. */
+export function isFailedCall(error: unknown): boolean {
+  if (!isTransient(error)) return false;
+  let current = error;
+  for (let depth = 0; depth <= 3 && typeof current === "object" && current !== null; depth++) {
+    const { name, cause } = current as { name?: unknown; cause?: unknown };
+    if (typeof name === "string" && WORK_ERROR_NAMES.has(name)) return false;
+    current = cause;
+  }
+  return true;
 }
 
 function rateLimitedBody(body: unknown, depth = 0): boolean {

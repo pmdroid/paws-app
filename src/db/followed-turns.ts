@@ -1,7 +1,15 @@
 import { and, eq, gt, inArray, isNull, ne, sql } from "drizzle-orm";
-import { JOB_KIND, type FollowedTurn, type PausedTurn } from "../core";
-import { isOpenExecution, lockExecutionSteps, type Execution } from "./executions";
-import type { Q, Steps } from "./db";
+import {
+  isFailedCall,
+  JOB_KIND,
+  MAX_TRANSIENT_RETRIES,
+  transientRetryDelayMs,
+  TurnAway,
+  type FollowedTurn,
+  type PausedTurn,
+} from "../core";
+import { executionSteps, isOpenExecution, lockExecutionSteps, type Execution } from "./executions";
+import type { Db, Q, Steps } from "./db";
 import { applyWorkItemEventSteps, getWorkItemSteps, type WorkItemRecord } from "./items";
 import { parkLeasedJobSteps, saveLeasedPayloadSteps, type Job } from "./jobs";
 import { jsonField } from "./json-text";
@@ -15,6 +23,8 @@ const STEPS_TOGETHER_MS = 30_000;
 const STEPS = ["activity", "plan", "permission", "checkpoint", "closeout"];
 /* Why: The end of the turn wakes who waits for it, and its own job ends it in time. */
 const STOPPING_LOOK_MS = 60_000;
+/* Why: What the agent asks for meanwhile waits for this look. */
+const FAILED_LOOK_MS = 60_000;
 const TURN_JOBS = [JOB_KIND.start, JOB_KIND.resume];
 
 const followers = (q: Q, itemId: string, states: Job["status"][]) =>
@@ -24,6 +34,26 @@ const followers = (q: Q, itemId: string, states: Job["status"][]) =>
     eq(jsonField(q.t.job.payload, "itemId"), itemId),
     sql`${q.t.job.payload}->'follows' IS NOT NULL`,
   );
+
+/* Invariant: A call that failed while Paws looked at a turn is made again at the next look, and the turn goes on. Only its
+ * own time limit ends an open turn. Once it is over, Paws tries a few times to take its answer. Null when the error has
+ * to end the turn.
+ */
+export async function lookAgain(
+  store: Db,
+  turn: FollowedTurn,
+  error: unknown,
+  now: number,
+): Promise<TurnAway | null> {
+  if (!isFailedCall(error)) return null;
+  const failed = (turn.failed ?? 0) + 1;
+  if (failed > MAX_TRANSIENT_RETRIES) {
+    const row = await store.run((q) => executionSteps(q, turn.execution));
+    if (!row || !isOpenExecution(row.state)) return null;
+  }
+  const delay = Math.min(transientRetryDelayMs(failed, error), FAILED_LOOK_MS);
+  return new TurnAway({ ...turn, failed }, now + delay);
+}
 
 /* Invariant: The job of the item sleeps until its turn says something or ends. Both take the same locks, so what came
  * while the job was still at work is seen here.
@@ -56,8 +86,10 @@ export function* parkTurnSteps(
       )
     : [];
   const at = Math.max(now, lookAt);
-  const runAt =
-    !row || !isOpenExecution(row.state) || unread.some(({ type }) => !STEPS.includes(type ?? ""))
+  /* Why: What the last look could not handle is still unread, and the call that failed needs a moment. */
+  const runAt = turn.failed
+    ? at
+    : !row || !isOpenExecution(row.state) || unread.some(({ type }) => !STEPS.includes(type ?? ""))
       ? now
       : unread.length > 0
         ? Math.min(at, now + STEPS_TOGETHER_MS)

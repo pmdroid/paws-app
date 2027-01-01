@@ -218,6 +218,7 @@ export {
   isAgentServiceError,
   isDiskFullText,
   isHostDiskFull,
+  isFailedCall,
   isTransient,
   placementWaitMs,
   resumeRetrySpreadMs,

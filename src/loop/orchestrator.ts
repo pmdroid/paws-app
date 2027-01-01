@@ -136,6 +136,7 @@ import {
   followedItemSteps,
   jobVersionCurrentSteps,
   leaveTurnSteps,
+  lookAgain,
   parkPausedTurnSteps,
   parkTurnSteps,
   pausedItemSteps,
@@ -3870,8 +3871,10 @@ export class Orchestrator {
     let starting = true;
     let toolCalled = kept.toolCalled === true;
     let workBefore = kept.workBefore;
-    let turnStart = 0;
+    let turnStart = kept.turnStart ?? 0;
     let away = false;
+    /* Invariant: The turn this look is about, until its answer was taken or something else ended it. */
+    let following = follows?.turn.execution === undefined ? undefined : follows.turn;
     let preparing = false;
 
     try {
@@ -4047,7 +4050,15 @@ export class Orchestrator {
           ...(this.mirrorsOff() ? { storedCandidate: true } : {}),
           signal: controller.signal,
           promptRunner,
-          ...(follows ? { follows: follows.turn, turnOver: follows.over } : {}),
+          ...(follows
+            ? {
+                follows: follows.turn,
+                turnOver: async () => {
+                  following = undefined;
+                  await follows.over();
+                },
+              }
+            : {}),
           askTeam,
           updatePlan: planHook(this.planStepState(), item, sessionProgress),
           pullRequest: this.pullRequestHook(item),
@@ -4095,6 +4106,7 @@ export class Orchestrator {
           },
         },
       );
+      following = undefined;
       if (await this.store.run((q) => hasOpenAgentCloseoutSteps(q, run.id)))
         await settleItemAwake(this.runnerWaitState(), item.id);
       await this.assertJobCurrent(item.id);
@@ -4340,7 +4352,20 @@ export class Orchestrator {
         conflict,
         ci,
       );
-    } catch (error) {
+    } catch (caught) {
+      const again =
+        following && !controller.signal.aborted && !(caught instanceof TurnAway)
+          ? await lookAgain(this.store, following, caught, this.now())
+          : null;
+      if (again)
+        journalCaught(
+          caught,
+          "orchestrator.runItem.look",
+          item.id,
+          "a call failed, so Paws looks at the turn again",
+          this.options.journal,
+        );
+      const error = again ?? caught;
       if (error instanceof TurnAway) {
         away = true;
         const at = this.now();
