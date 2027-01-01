@@ -1,5 +1,5 @@
 import { mobileDetails } from "./issue-details";
-import type { StatusAgentCheck } from "../contract";
+import type { IssueDetailResponse, StatusAgentCheck } from "../contract";
 import { ChevronDown, FileText, X } from "lucide-react";
 import { issueIcon } from "./issue-icons";
 import { esc } from "./format";
@@ -15,6 +15,46 @@ const SECTIONS = {
   history: "Run history",
 };
 export type IssueTab = keyof typeof SECTIONS;
+
+export function phaseTab(data?: IssueDetailResponse | null): IssueTab {
+  if (!data) return "issue";
+  const item = data.issue;
+  const run = data.runs.find(
+    (r) => r.id === item.runId || (item.runId && r.attempts?.includes(item.runId)),
+  );
+  if (item.state === "completed" || item.state === "merged")
+    return data.evidence.length ? "artifacts" : "issue";
+  if (item.state === "stopped") return "history";
+  if (
+    item.state === "awaiting_input" ||
+    data.questions.some((q) => q.itemId === item.id && (q.answerable || q.linkAsk)) ||
+    item.doing?.kind === "paused" ||
+    run?.usagePause ||
+    run?.state === "paused"
+  )
+    return "issue";
+  if (item.state === "queued" || item.doing?.kind === "vm" || item.doing?.phase === "preparing")
+    return "issue";
+  if (
+    item.state === "verifying" ||
+    item.state === "merge_queue" ||
+    data.agentChecks?.some((c) => c.state === "running")
+  )
+    return "checks";
+  if (item.state === "running" || item.state === "planning") return run ? "transcript" : "issue";
+  if (
+    item.state === "needs_human" &&
+    (data.agentChecks?.some((c) => c.state === "failed") ||
+      data.verdicts.some(
+        (v) =>
+          v.itemId === item.id &&
+          (!v.runId || v.runId === run?.id || run?.attempts?.includes(v.runId)) &&
+          v.checks.some((c) => c.state === "failed"),
+      ))
+  )
+    return "checks";
+  return "issue";
+}
 
 export function issueTab(hash: string): IssueTab {
   if (hash === "#history" || hash === "#issue-history") return "history";

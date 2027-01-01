@@ -937,7 +937,7 @@ async function verifyIssueLayout() {
     if (width <= 1050) {
       expect(documentBox.width).toBeCloseTo(gridBox.width);
       await expect(rail).toBeHidden();
-      const details = frame.getByRole("button", { name: "Details", exact: true });
+      const details = page.getByRole("button", { name: "Details", exact: true });
       await details.focus();
       await page.keyboard.press("Enter");
       const dialog = frame.getByRole("dialog", { name: "Issue details" });
@@ -1533,19 +1533,16 @@ async function verifyDashboard() {
     await visit(page, width, "history", "/dashboard/issues/PAS-7", "Issues");
     await page.getByRole("tab", { name: "Run history" }).click();
     const history = page.locator('#issue-history section[aria-label="History"]');
-    await expect(history.locator(".history-list [role=listitem] > span:nth-child(3)")).toHaveText([
-      /Opened pull request #15$/,
-      /Closeout round 3: accepted$/,
-      /Asked: rule approval · answered \d\d:\d\d$/,
-      /Closeout round 2: asked a person$/,
-      /Closeout round 1: sent back for Closeout findings$/,
-      /Started$/,
-    ]);
+    const steps = history.locator(".history-list > li");
+    await expect(steps.first()).toContainText("Opened pull request #15");
+    await expect(steps.last()).toContainText("started work");
+    await expect(history.getByText("Closeout round 3", { exact: true })).toBeVisible();
+    await expect(history.getByText("Closeout round 1", { exact: true })).toBeVisible();
     await expect(page.locator('section.issue-fold[aria-label="Timeline"]')).toHaveCount(0);
     await expect(page.locator('section.issue-fold[aria-label="Fix rounds"]')).toHaveCount(0);
     await history.screenshot({ path: join(out, `history-${width}.png`) });
-    await history.getByRole("button", { name: /^Every event \(\d+\)/ }).click();
-    await expect(history.locator('[data-log^="activity-"]')).toBeVisible();
+    await history.locator(".history-list > li summary").first().click();
+    await expect(history.locator("[data-log]").first()).toBeVisible();
     await history.screenshot({ path: join(out, `history-every-event-${width}.png`) });
     const admin = await open(width, f.adminCookie);
     await admin.route("**/api/runners", (route) =>

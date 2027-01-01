@@ -319,10 +319,10 @@
 #issue-closeout-toggle .issue-check-revision {
   margin-left: 6px;
 }
-#issue-closeout-toggle [data-check-count="Running"] {
+#issue-closeout-toggle [data-check-count^="Running"] {
   color: var(--accent-fg);
 }
-#issue-closeout-toggle [data-check-count="Running"]::before {
+#issue-closeout-toggle [data-check-count^="Running"]::before {
   display: inline-block;
   content: "";
   width: 6px;

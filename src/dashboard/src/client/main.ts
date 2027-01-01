@@ -1,3 +1,4 @@
+import { createCheckReaders } from "./check-reader";
 import { showsBacklog, showsBoard } from "./board-view";
 import { viewBoard } from "./issues-board";
 import { createElement, type ReactElement } from "react";
@@ -35,7 +36,7 @@ import { tickCloseoutTimes } from "./closeout-activity";
 import { reviewDecisionClick, holdReviewDecision } from "./review-decision-view";
 import { captureChat, restoreChat, registerChatFilters, scrollToIssueSection } from "./chat-view";
 import { toggleTranscriptFilter } from "./transcript-filter";
-import { issueTab } from "./issue-layout";
+import { issueTab, phaseTab } from "./issue-layout";
 import { captureLogs, followLog, restoreLogs } from "./log-scroll";
 import { earlierRoundsKey, findingIssueKey } from "./review-findings";
 import { createIssueCosts } from "./issue-costs";
@@ -123,6 +124,7 @@ const shell = mountShell(
 );
 const router = shell.router;
 
+const mountCheckReaders = createCheckReaders();
 const issueCosts = createIssueCosts();
 const localChange = createLocalChange();
 const workFiles = createWorkFiles();
@@ -891,6 +893,12 @@ function paint(): void {
   const settings = settingsPage.value;
   const chunkFailed =
     lazy?.failed || (browserList && issueBrowser.failed) || (!ownPage && pageRenderer.failed);
+  // Why: A manual tab or a link to a specific question/check takes precedence over live phase changes.
+  const selectedTab = parseCheckHash(location.hash)
+    ? "checks"
+    : location.hash
+      ? issueTab(location.hash)
+      : phaseTab(page.issue);
   let toolbar = "";
   const model: RenderModel = {
     route,
@@ -912,9 +920,9 @@ function paint(): void {
     missingApproval: page.missingApproval,
     error: chunkFailed ? "Could not load this page. Reload to try again" : error,
     engineUrl: currentEngine(),
-    closeout: { ...closeout, linkedChecks: issueTab(location.hash) === "checks" },
+    closeout: { ...closeout, linkedChecks: selectedTab === "checks" },
     issueViewMode: "detailed",
-    issueTab: parseCheckHash(location.hash) ? "checks" : issueTab(location.hash),
+    issueTab: selectedTab,
     issueRailDefault: railDefault(),
     mediaInfo: evidence?.info,
   };
@@ -1340,6 +1348,7 @@ function setHtml(selector: (typeof regions)[number], html: string | ReactElement
   renderMarkup(element, html);
   if (selector !== "#page-content") return;
   window.scrollTo({ top: scroll, behavior: "instant" });
+  mountCheckReaders(element);
   restoreLogs(element, logs);
   restoreChat(element, chat);
   restoreReview?.();
@@ -1532,7 +1541,8 @@ function onClick(event: MouseEvent): void {
   if (action === "issue-tab") {
     const tab = target.closest<HTMLElement>("[data-tab]")?.dataset.tab;
     if (!tab) return;
-    history.replaceState(history.state, "", location.pathname + location.search + "#" + tab);
+    const hash = tab === phaseTab(page.issue) ? "" : "#" + tab;
+    history.replaceState(history.state, "", location.pathname + location.search + hash);
     paint();
     document.getElementById("issue-tab-" + tab)?.focus({ preventScroll: true });
     if (tab === "transcript") void syncRunTranscript(paint);

@@ -579,12 +579,14 @@ describe("on the issue page", () => {
       const rail = html.slice(html.indexOf('data-issue-slot="rail"'));
       expect(rail).not.toContain("issue-run-summary");
       expect(rail).not.toContain("issue-meter");
-      expect(history).toContain("<h2>Usage</h2>");
+      expect(history).toContain('aria-label="Usage by phase"');
       expect(history).toContain(`data-item="time-cost:${mode}:ENG-102"`);
       expect(history).toContain(`data-item="issue-usage:${mode}:ENG-102"`);
       expect(history).toContain('<details class="issue-rail-usage">');
       expect(history).toContain('<details id="issue-run-properties"><summary><h2>Run details</h2>');
-      expect(history).toContain("$1.65 · 2 turns");
+      expect(history).toContain("$1.65");
+      expect(history).toContain('aria-label="Active time"');
+      expect(history.match(/<i><\/i>/g)).toHaveLength(2);
     }
   });
 

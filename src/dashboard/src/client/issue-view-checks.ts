@@ -1,3 +1,4 @@
+import { checkOutput, testProgress } from "./check-output";
 import type {
   IssueDetailResponse,
   StatusAgentCheck,
@@ -172,7 +173,7 @@ export function issueViewChecks(
   const key = `closeout:${verdict.itemId}:${attempt.number}`;
   const expanded = sectionOpen(view, key, Boolean(view.linkedChecks || chosen));
   const state =
-    !failed.length && active.some((check) => check.state === "running") ? "Running" : "";
+    !failed.length && active.some((check) => check.state === "running") ? "Running · " + count : "";
   const heading = checkHeading(
     key,
     expanded,
@@ -208,7 +209,7 @@ function foldOutput(
   const stdout = log?.status === "loaded" ? log.stdout : check.stdout;
   const live =
     check.state === "running" && check.liveTail
-      ? `<div class="issue-live-log"><strong>Live log · ${esc(label(check))}</strong><pre data-log="${esc(checkAnchor(attempt.number, check.id, verdict.itemId))}-live" data-follow tabindex="0" aria-label="Latest check output">${esc(check.liveTail)}</pre></div><p class="issue-fold-note">Latest runner output. Full log is available after this check finishes.</p>`
+      ? `<div class="issue-live-log"><strong>Live log · ${esc(label(check))}</strong>${testProgress(check.liveTail)}${checkOutput(key + "-live", check.liveTail, "Latest check output", true)}</div><p class="issue-fold-note">Latest runner output. Full log is available after this check finishes.</p>`
       : "";
   const body =
     live ||

@@ -1,3 +1,4 @@
+import { runMilestones } from "./run-summary";
 import { localWorkspace } from "./workspace-identity";
 import { issueTimestamp, originalRequest } from "./issue-details";
 import { issueProgress, hasConversation, progressHeader } from "./issue-tracker";
@@ -1478,6 +1479,28 @@ function historySection(
   const rounds = fixRounds(snapshot, item, run);
   const extra = runDetails(item);
   if (!run && !rounds && !extra) return "";
+  if (!heading) {
+    const milestones = runMilestones(snapshot, run);
+    const more =
+      (run
+        ? stateTimeBar(item.stateTimes) +
+          activityActions(
+            run.links.filter((link) => !item.links.some((shown) => shown.href === link.href)),
+          )
+        : "") +
+      rounds +
+      extra;
+    return (
+      '<section class="issue-line-section history-section" aria-label="History">' +
+      milestones +
+      (more
+        ? '<details id="history-transitions"><summary>State changes and timing</summary>' +
+          more +
+          "</details>"
+        : "") +
+      "</section>"
+    );
+  }
   const events = historyEvents(item, run);
   const key = `history:${item.id}`;
   const open = sectionOpen(view, key, false);

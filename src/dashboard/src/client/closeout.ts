@@ -1,3 +1,4 @@
+import { checkOutput } from "./check-output";
 import { RULECHECK_RESULT_ID, RULECHECK_RESULT_LABEL } from "../rulecheck-report";
 import { renderRecordedRulecheck } from "./rulecheck-result";
 import { journalCaught } from "../journal";
@@ -415,6 +416,15 @@ function output(
     .map((stream) => {
       const hidden = selected === stream ? "" : " hidden";
       const text = streams[stream];
+      if (!hidden && text && (check.state === "running" || text.split("\n", 151).length > 150)) {
+        return checkOutput(
+          logKey(itemId, attempt, check.id, stream),
+          text,
+          stream,
+          check.state === "running",
+          wrap,
+        );
+      }
       return text
         ? outputBlock(
             ansiToHtml(text),

@@ -1,0 +1,48 @@
+import { expect, test } from "bun:test";
+import { fullStatusFixture, issueResource } from "../../test/fixtures";
+import { phaseTab } from "./issue-layout";
+import { runMilestones } from "./run-summary";
+import { checkOutput, testProgress } from "./check-output";
+
+test("the automatic tab follows active work without hiding questions or VM preparation", () => {
+  const data = issueResource(fullStatusFixture(), "ENG-102");
+  data.questions = [];
+  data.agentChecks = [];
+  const issue = data.issue;
+  expect(phaseTab(data)).toBe("transcript");
+  issue.doing = { kind: "vm", runners: [], since: null };
+  expect(phaseTab(data)).toBe("issue");
+  delete issue.doing;
+  issue.state = "verifying";
+  expect(phaseTab(data)).toBe("checks");
+  data.questions.push({ ...fullStatusFixture().questions[0]!, itemId: issue.id, answerable: true });
+  expect(phaseTab(data)).toBe("issue");
+  data.questions = [];
+  issue.state = "stopped";
+  expect(phaseTab(data)).toBe("history");
+  issue.state = "merged";
+  data.evidence = [];
+  expect(phaseTab(data)).toBe("issue");
+});
+test("consecutive review retries share a milestone without losing an activity or its round", () => {
+  const data = issueResource(fullStatusFixture(), "ENG-101");
+  const timeline = data.issue.timeline!;
+  timeline.splice(5, 0, { ...timeline[2]!, at: "2026-10-09T21:59:00.000Z" });
+  const run = data.runs.find((r) => r.id === data.issue.runId)!;
+  run.activity = [{ kind: "tool", at: "2026-10-09T21:57:00.000Z", text: "Archive <export>" }];
+  const html = runMilestones(data, run);
+  expect(html.match(/data-step="review"/g)).toHaveLength(1);
+  expect(html).toContain("Closeout rounds 1–2");
+  expect(html).toContain("Closeout round 3");
+  expect(html.match(/Archive &lt;export&gt;/g)).toHaveLength(1);
+  expect(html.indexOf("Round 2 ·")).toBeLessThan(html.indexOf("Round 1 ·"));
+});
+test("a live tail only reports numeric progress for an explicit valid count", () => {
+  expect(testProgress("✓ one\n✓ two")).toBe("");
+  expect(testProgress("5 of 2 tests complete")).toBe("");
+  expect(testProgress("0 of 0 tests complete")).toBe("");
+  expect(testProgress("1 of 2 tests complete\n2 of 2 tests complete")).toContain("100%");
+  expect(checkOutput("stream", "<script>log</script>", "test", true)).toContain(
+    "&lt;script&gt;log&lt;/script&gt;",
+  );
+});

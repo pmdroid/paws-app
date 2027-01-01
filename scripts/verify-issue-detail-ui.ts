@@ -72,7 +72,16 @@ const server = Bun.serve({
     if (path === "/api/runners")
       return Response.json({ setupRequired: false, workspaceReady: true, runners: [] });
     if (path === "/api/issues/" + id) return Response.json(detail);
-    if (path === "/api" + checks.path) return Response.json(checks.api![path]);
+    if (path === "/api" + checks.path) {
+      const data = structuredClone(checks.api![path]) as typeof detail;
+      const check = data.verdicts.flatMap((v) => v.checks).find((c) => c.state === "running")!;
+      data.generatedAt = new Date().toISOString();
+      check.liveTail =
+        Array.from({ length: 4096 }, (_, i) =>
+          i === 720 ? "(fail) writes the archive" : "(pass) export " + i,
+        ).join("\n") + "\n4096 of 5000 tests complete";
+      return Response.json(data);
+    }
     return (
       (await handleStatusRequest(req, { provider, csrfToken: "test-only" })) ??
       new Response(null, { status: 404 })
@@ -258,7 +267,8 @@ try {
     await expect(page.locator('#issue-details [data-issue-dialog="issue-history"]')).toHaveCount(0);
     await expect(page.locator("#issue-history .history-list")).toBeVisible();
     await expect(page.getByRole("heading", { name: "History", exact: true })).toHaveCount(0);
-    const events = page.getByRole("button", { name: /^Every event/ });
+    await expect(page.getByText(/Every event/)).toHaveCount(0);
+    const events = page.locator(".history-list > li summary").first();
     await events.click();
     const log = page.locator("#issue-history [data-log]");
     await expect(log.locator(".tx").first()).toContainText("Read export.ts");
@@ -308,7 +318,7 @@ try {
     expect(uploads[0]).toContain("example.txt");
     await page.unroute("**/api/issues/ENG-103");
     await page.goto(base + checks.path);
-    await page.locator("#issue-tab-checks").click();
+    await expect(page.locator("#issue-tab-checks")).toHaveAttribute("aria-selected", "true");
     const logs = page.locator(".work-evidence #issue-closeout");
     await expect(logs).toContainText("Running");
     await expect(page.locator("#issue-details #issue-closeout")).toHaveCount(0);
@@ -318,6 +328,21 @@ try {
     await expect(logs.locator("#issue-closeout-body")).toBeHidden();
     await logs.locator("#issue-closeout-toggle").click();
     await expect(logs.locator("#issue-closeout-body")).toBeVisible();
+    const reader = logs.locator(".check-reader");
+    await expect(reader.locator("[data-line]")).toHaveCount(150);
+    await expect(logs.getByRole("progressbar")).toHaveAttribute("value", "4096");
+    await reader.getByRole("button", { name: "Pause" }).click();
+    await reader.getByRole("button", { name: "Previous lines" }).click();
+    await expect(reader.locator("[data-line]").first()).toHaveAttribute("data-line", "3798");
+    await reader.getByRole("button", { name: /Jump to failure/ }).click();
+    await expect(reader.locator("[data-line]").first()).toHaveAttribute("data-line", "721");
+    const search = reader.getByRole("searchbox");
+    await search.fill("archive");
+    await expect(reader.locator("[data-line]")).toHaveCount(1);
+    await expect(reader.locator("[data-line]")).toHaveAttribute("data-line", "721");
+    await reader.getByRole("button", { name: /Latest/ }).click();
+    await expect(search).toHaveValue("");
+    await expect(reader.locator("[data-line]").last()).toHaveAttribute("data-line", "4097");
     await page.screenshot({ path: join(out, `checks-${width}.png`) });
     await issue.click();
     await page.locator("#issue-tab-checks").click();

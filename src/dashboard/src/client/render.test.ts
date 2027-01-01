@@ -904,13 +904,9 @@ describe("status views", () => {
     ];
     const html = render(data).content as string;
     expect(html).not.toContain(">History</h2>");
-    expect(html).toContain("Closeout round 2: accepted");
-    expect(html.indexOf("Closeout round 2: accepted")).toBeLessThan(
-      html.indexOf("Closeout round 1: sent back"),
-    );
-    expect(html.indexOf("Closeout round 1: sent back")).toBeLessThan(
-      html.indexOf(">Started</span>"),
-    );
+    expect(html).toContain("Closeout round 2");
+    expect(html.indexOf("Closeout round 2")).toBeLessThan(html.indexOf("Closeout round 1"));
+    expect(html.indexOf("Closeout round 1")).toBeLessThan(html.indexOf("started work"));
     expect(html).toContain("Last at 22:04");
     expect(html.indexOf("Last at 22:04")).toBeLessThan(html.indexOf("First at 22:04"));
     expect(html.indexOf("First at 22:04")).toBeLessThan(html.indexOf("Older update"));

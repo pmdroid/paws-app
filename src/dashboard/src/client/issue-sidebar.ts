@@ -1,3 +1,4 @@
+import { usageSummary, usageBreakdown } from "./run-summary";
 import { agentMark } from "./agent-mark";
 import { pastAgentName } from "./agents";
 import {
@@ -190,8 +191,12 @@ export function issueUsage(
   ]
     .filter(Boolean)
     .join(" · ");
-  return `<section><details class="issue-rail-usage"${open ? " open" : ""}><summary data-action="section-toggle" data-item="${esc(key)}" data-attempt="1" data-open="${open}"${reference}><h2>Usage</h2><span>${esc(caption)}</span>${issueIcon(ChevronDown)}</summary>
-    ${price ? usage("Agent spend", boundedSpend ? "" : price, dollars, limit) : ""}
-    ${turns === undefined ? "" : usage("Turns", turnValue, turns, turnLimit)}
+  const summary = timeCost
+    ? usageSummary(timeCost, price, turns ?? 0)
+    : `<h2>Usage</h2><span>${esc(caption)}</span>${issueIcon(ChevronDown)}`;
+  return `<section${timeCost ? ' class="run-digest"' : ""}><details class="issue-rail-usage"${open ? " open" : ""}><summary data-action="section-toggle" data-item="${esc(key)}" data-attempt="1" data-open="${open}"${reference}>${summary}</summary>
+    ${timeCost ? usageBreakdown(timeCost) : ""}
+    ${price && (!timeCost || boundedSpend) ? usage("Agent spend", boundedSpend ? total : price, dollars, limit) : ""}
+    ${turns === undefined || (timeCost && !turnLimit) ? "" : usage("Turns", turnValue, turns, turnLimit)}
     ${limits && price ? `<details id="issue-usage-limits"><summary>View limits</summary>${limits}</details>` : limits}${toggle}${breakdown}</details></section>`;
 }
