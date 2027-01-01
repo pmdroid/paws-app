@@ -192,6 +192,35 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.issue-ask-background {
+  margin-block: var(--s-2) 0;
+  scroll-margin-block: 60px 72px;
+  border-top: var(--hair);
+}
+.issue-ask-background summary {
+  display: flex;
+  align-items: center;
+  gap: var(--s-1);
+  margin: 0;
+  color: var(--g8);
+  font-size: var(--t-meta);
+  font-weight: 500;
+  cursor: pointer;
+  min-height: 36px;
+  list-style: none;
+}
+.issue-ask-background summary::-webkit-details-marker {
+  display: none;
+}
+.issue-ask-background summary svg {
+  transform: rotate(-90deg);
+}
+.issue-ask-background[open] summary svg {
+  transform: none;
+}
+.issue-ask-background summary:hover {
+  color: var(--accent-fg);
+}
 .issue-page .issue-ask fieldset {
   min-width: 0;
   margin: var(--s-3) 0;
@@ -378,7 +407,7 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
-  margin-top: 10px;
+  margin-top: var(--s-1);
   padding: 0;
   border: 0;
   min-height: 32px;

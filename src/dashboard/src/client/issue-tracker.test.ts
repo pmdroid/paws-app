@@ -80,3 +80,58 @@ test("the issue header and progress distinguish a dependency, a busy slot, VM ph
     expect(issueProgress(detail, undefined, undefined, false)).toContain(description);
   }
 });
+
+test("setup steps show immediately, then leave the issue once the agent starts", () => {
+  const { detail, run, draw } = scene();
+  detail.issue.state = "queued";
+  detail.issue.runId = null;
+  detail.issueVm = {
+    provider: "test",
+    state: "creating",
+    phase: "creating",
+    since: detail.generatedAt,
+    detail: null,
+  };
+  const attempt = {
+    attempt: 1,
+    provider: "test",
+    state: "creating" as const,
+    runner: null,
+    host: null,
+    requestedAt: detail.generatedAt,
+    createdAt: null,
+    packagesAt: null,
+    runnerInstallAt: null,
+    runnerOnlineAt: null,
+    endedAt: null,
+    failure: null,
+  };
+  detail.issueVmAttempts = [attempt];
+  const preparing = draw();
+  expect(preparing).toContain('data-issue-vm-setup="active"');
+  expect(preparing).toContain('data-vm-step-state="current"');
+  expect(preparing.indexOf("Issue VM setup")).toBeLessThan(preparing.indexOf("Issue description"));
+  detail.issueVm = { ...detail.issueVm, state: "failed", phase: "failed" };
+  detail.issueVmAttempts = [
+    {
+      ...attempt,
+      state: "failed",
+      endedAt: detail.generatedAt,
+      failure: "Could not start the machine",
+    },
+  ];
+  expect(draw()).toContain("Could not start the machine");
+  detail.issue.state = "running";
+  detail.issue.runId = run.id;
+  detail.issueVm = { ...detail.issueVm, state: "awake", phase: "ready" };
+  detail.issueVmAttempts.push({
+    ...attempt,
+    attempt: 2,
+    state: "awake",
+    runnerOnlineAt: run.startedAt,
+  });
+  expect(draw()).not.toContain("Issue VM setup");
+  delete detail.issueVm;
+  detail.issueVmAttempts = [{ ...attempt, state: "deleted", endedAt: detail.generatedAt }];
+  expect(draw()).not.toContain("Issue VM setup");
+});

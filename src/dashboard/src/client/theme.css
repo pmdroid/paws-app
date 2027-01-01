@@ -5174,20 +5174,9 @@ div:has(> #content .costs-page) {
     padding-block: var(--s-2);
   }
 }
-.issue-vm-setup :is(.issue-vm-lede, .issue-vm-replacement) {
+.issue-vm-setup .issue-vm-replacement {
   margin-block: var(--s-2);
   color: var(--g8);
-}
-.issue-vm-attempt {
-  margin-block-start: var(--s-3);
-}
-.issue-vm-attempt-heading {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s-2);
-  font-size: var(--t-body);
-  font-weight: 500;
 }
 .issue-vm-attempt-meta,
 .issue-vm-step :is(.issue-vm-step-at, .issue-vm-step-time) {

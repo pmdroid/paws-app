@@ -309,6 +309,7 @@ export function issueVmSetupView(input: SetupInput): IssueVmSetupView | null {
     settingUp:
       !ended &&
       !agentOnLatest &&
+      (waiting || latest?.state !== "deleted") &&
       !(liveLatest && (issueVm?.phase === "asleep" || issueVm?.phase === "sleeping")),
     failed: failedCount > 0,
     replacement,
@@ -337,30 +338,19 @@ function stepRow(step: IssueVmStep): string {
   return `<li class="issue-vm-step" data-vm-step="${step.id}" data-vm-step-state="${step.state}">${detailGlyph(glyph)}<span class="issue-vm-step-label">${esc(step.label)}</span><span class="issue-vm-step-at">${time}</span>${took}${step.detail ? `<p class="issue-vm-step-detail">${esc(step.detail)}</p>` : ""}</li>`;
 }
 
-function attemptBlock(view: IssueVmAttemptView, count: number): string {
+export function issueVmSetupSection(view: IssueVmSetupView | null): string {
+  const current = view?.attempts.at(-1);
+  if (!view || !current || (!view.settingUp && current.tone !== "needs_human")) return "";
   const facts = [
-    view.provider,
-    view.host ? `host ${view.host}` : "",
-    view.runner ? `runner ${view.runner}` : "",
+    view.attempts.length > 1 ? `Attempt ${current.attempt}` : "",
+    current.provider,
+    current.host ? `host ${current.host}` : "",
+    current.runner ? `runner ${current.runner}` : "",
   ].filter(Boolean);
-  const heading = count > 1 ? `VM attempt ${view.attempt}` : "Issue VM";
-  return `<div class="issue-vm-attempt" data-vm-attempt="${view.attempt}" data-vm-attempt-state="${view.tone}">
-    <h3 class="issue-vm-attempt-heading">${detailGlyph(view.tone)}<span>${esc(heading)}</span><span class="issue-vm-attempt-meta">${esc([view.label, ...facts].join(", "))}</span></h3>
-    <ol class="issue-vm-steps" role="list">${view.steps.map(stepRow).join("")}</ol>
-  </div>`;
-}
-
-export function issueVmSetupSection(view: IssueVmSetupView | null, detailed: boolean): string {
-  if (view === null) return "";
-  if (!detailed && !view.settingUp && !view.failed) return "";
-  const lede = view.settingUp
-    ? "Paws is setting up this issue's VM. The agent starts once its runner is online."
-    : "";
-  return `<section class="issue-line-section issue-vm-setup" aria-labelledby="issue-vm-heading" data-issue-vm-setup="${view.settingUp ? "active" : "done"}">
-    <h2 id="issue-vm-heading">Issue VM setup</h2>
-    ${lede ? `<p class="issue-vm-lede">${esc(lede)}</p>` : ""}
+  return `<section class="issue-line-section issue-vm-setup" aria-labelledby="issue-vm-heading" data-issue-vm-setup="${current.tone === "needs_human" ? "failed" : "active"}">
+    <h2 id="issue-vm-heading">Issue VM setup<span class="issue-vm-attempt-meta">${esc(facts.join(" · "))}</span></h2>
     ${view.replacement ? `<p class="issue-vm-replacement" data-vm-replacement>${esc(view.replacement)}</p>` : ""}
-    ${view.attempts.map((attempt) => attemptBlock(attempt, view.attempts.length)).join("")}
+    <ol class="issue-vm-steps" data-vm-attempt="${current.attempt}" data-vm-attempt-state="${current.tone}" role="list">${current.steps.map(stepRow).join("")}</ol>
   </section>`;
 }
 

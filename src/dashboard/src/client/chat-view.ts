@@ -42,6 +42,13 @@ export function registerChatFilters(paint: () => void) {
   document.addEventListener("click", (event) => {
     const target = event.target;
     if (!(target instanceof Element)) return;
+    const notes = target.closest<HTMLDetailsElement>("[data-question-context]");
+    if (notes && !notes.open && target.closest("summary")) {
+      // Why: On short screens the notes can open entirely below the visible transcript.
+      requestAnimationFrame(() => {
+        if (notes.open && notes.isConnected) scrollToIssueSection(notes);
+      });
+    }
     const jump = target.closest<HTMLElement>("[data-issue-jump]")?.dataset.issueJump;
     if (jump) {
       const section = document.getElementById(jump);
@@ -83,18 +90,31 @@ export function registerChatFilters(paint: () => void) {
   );
 }
 
+// Why: Controls can shrink the transcript just before a repaint, before ResizeObserver runs.
+const heights = new WeakMap<HTMLElement, number>();
+
+function nearBottom(feed: HTMLElement) {
+  const height = heights.get(feed) ?? feed.clientHeight;
+  return feed.scrollHeight - Math.max(height, feed.clientHeight) - feed.scrollTop < 36;
+}
+
 export function captureChat(root: Element) {
   const feed = root.querySelector<HTMLElement>(".issue-chat");
   const dialog = root.querySelector<HTMLDialogElement>(".issue-dialog[open]");
   const rail = root.querySelector<HTMLElement>("#issue-details");
   return {
     issue: root.querySelector(".issue-code")?.textContent,
+    contexts: new Set(
+      [...root.querySelectorAll<HTMLElement>("[data-question-context][open]")].map(
+        (el) => el.dataset.questionContext,
+      ),
+    ),
     dialog: dialog?.id,
     dialogScroll: dialog?.scrollTop ?? 0,
     railScroll: rail?.scrollTop ?? 0,
     run: feed?.dataset.chat,
     scrollTop: feed?.scrollTop ?? 0,
-    atBottom: !feed || feed.scrollHeight - feed.clientHeight - feed.scrollTop < 36,
+    atBottom: !feed || nearBottom(feed),
     open: root.querySelector("#transcript-options")?.hasAttribute("hidden") === false,
   };
 }
@@ -115,6 +135,9 @@ export function restoreChat(root: Element, previous: ReturnType<typeof captureCh
   const sameIssue =
     previous.issue && previous.issue === root.querySelector(".issue-code")?.textContent;
   if (sameIssue) {
+    for (const details of root.querySelectorAll<HTMLDetailsElement>("[data-question-context]")) {
+      if (previous.contexts.has(details.dataset.questionContext)) details.open = true;
+    }
     const rail = root.querySelector<HTMLElement>("#issue-details");
     if (rail) rail.scrollTop = previous.railScroll;
     const dialog = previous.dialog ? root.querySelector(`dialog#${previous.dialog}`) : null;
@@ -131,11 +154,11 @@ export function restoreChat(root: Element, previous: ReturnType<typeof captureCh
   else showLatest(feed);
 
   // Why: Late execution controls can shrink the feed after it scrolled to the latest message.
-  let height = feed.clientHeight;
+  heights.set(feed, feed.clientHeight);
   chatSize = new ResizeObserver(() => {
-    if (feed.clientHeight === height) return;
-    if (feed.scrollHeight - height - feed.scrollTop < 36) showLatest(feed);
-    height = feed.clientHeight;
+    if (feed.clientHeight === heights.get(feed)) return;
+    if (nearBottom(feed)) showLatest(feed);
+    heights.set(feed, feed.clientHeight);
   });
   chatSize.observe(feed);
 }

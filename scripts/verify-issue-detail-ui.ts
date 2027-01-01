@@ -12,13 +12,16 @@ mkdirSync(out, { recursive: true });
 const snapshot = fullStatusFixture();
 const id = "ENG-103";
 const run = snapshot.runs.find((r) => r.itemId === id)!;
+const prompt = "Which format should the export use?";
+const explanation = "CSV works in a spreadsheet. JSON preserves the original field types.";
 const question = {
   ...snapshot.questions[0]!,
   id: "Q-choice",
   itemId: id,
   runId: run.id,
-  title: "Which format should the export use?",
-  body: "",
+  title: `${prompt} ${explanation}`,
+  body: `${prompt} ${explanation}`,
+  context: "The report contains nested fields.",
   options: ["CSV", "JSON"],
   recommendedOption: 0,
   answerable: true,
@@ -82,7 +85,17 @@ try {
     await page.goto(base + "/issues/ENG-103#issue-questions");
     const chat = page.locator(".issue-chat");
     const card = chat.locator("#issue-questions");
-    await expect(card.getByText(question.title)).toBeVisible();
+    await expect(card.getByText(prompt, { exact: true })).toBeVisible();
+    const context = card.locator(".issue-ask-background summary");
+    const why = card.getByText(explanation, { exact: true });
+    await expect(why).toBeHidden();
+    expect((await card.getByRole("radio", { name: "JSON" }).boundingBox())!.y).toBeLessThan(
+      (await context.boundingBox())!.y,
+    );
+    await context.press("Enter");
+    await expect(why).toBeVisible();
+    await expect(card.getByText(question.context)).toBeVisible();
+    await expect(card.getByRole("radio", { name: /CSV/ })).toBeChecked();
     const title = page.locator(".issue-headline .issue-title");
     const topbar = page.locator(".ds-topbar");
     expect((await title.boundingBox())!.y).toBeGreaterThanOrEqual(
@@ -128,11 +141,14 @@ try {
     await expect(messagesFilter).toBeChecked();
     await page.getByLabel("Tool calls", { exact: true }).check();
     await expect(chat.getByText("Read export.ts")).toBeVisible();
+    await expect(why).toBeVisible();
     await click("Show all");
     await click("Messages only");
     await page.keyboard.press("Escape");
     await expect(page.locator("#transcript-options")).toBeHidden();
     await expect(chat.getByText("Read export.ts")).toHaveCount(0);
+    await context.press("Space");
+    await expect(why).toBeHidden();
     const original = await page.locator(".issue-layout").getAttribute("data-issue-view");
     await click("Expand transcript");
     await expect(card).toBeVisible();
@@ -150,7 +166,7 @@ try {
       await page.getByRole("button", { name: "View question" }).press("Enter");
       await expect(page).toHaveURL(issueUrl);
       await expect(card).toBeFocused();
-      await expect(card.getByText(question.title)).toBeInViewport({ ratio: 1 });
+      await expect(card.getByText(prompt)).toBeInViewport({ ratio: 1 });
       await page.setViewportSize({ width, height: 900 });
     }
     await message.fill("Include a test.");

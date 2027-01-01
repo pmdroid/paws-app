@@ -103,7 +103,7 @@ import { doingLabel, issueTimeLine, itemTimingDetail } from "./doing";
 import { issuePhaseTimeHtml, phaseLine } from "./current-phase";
 import { journey, journeyStepper } from "./journey";
 import { issueStatus } from "./issue-status";
-import { issueLayout, setupDisclosure, issueDialog, type IssueView } from "./issue-layout";
+import { issueLayout, agentChecksDisclosure, issueDialog, type IssueView } from "./issue-layout";
 import { issuePropertiesList, issueRunList, issueUsage } from "./issue-sidebar";
 import { steerFor, steerForm, transcriptPreview } from "./issue-transcript";
 import { transcriptFilters } from "./transcript-filter";
@@ -747,15 +747,15 @@ function issuePage(
               now.step === "fixing" &&
               item.timeline?.findLast((event) => event.kind === "restart")?.reason === "conflict",
           });
-    const setup = setupDisclosure({
-      vm: issueVmSetupSection(vmSetup, detailed),
+    const setup = issueVmSetupSection(vmSetup);
+    const agentChecks = agentChecksDisclosure({
       checks: checks.agent,
       counts: snapshot.agentChecks ?? [],
       key: `setup:${item.id}`,
       expanded: sectionOpen(
         closeout,
         `setup:${item.id}`,
-        Boolean(vmSetup?.failed || snapshot.agentChecks?.some((check) => check.state !== "passed")),
+        Boolean(snapshot.agentChecks?.some((check) => check.state !== "passed")),
       ),
     });
     const showProgress = !splitParked && !full;
@@ -892,8 +892,9 @@ function issuePage(
             stagesOpen: sectionOpen(closeout, stagesKey, !run || layoutStatus.kind === "failed"),
           }) +
           (outcome || layoutStatus.kind === "failed" ? "" : next) +
-          (request || setup || verdict
-            ? `<div class="work-evidence">${request}${setup}${verdict ? checks.main : ""}</div>`
+          setup +
+          (request || agentChecks || verdict
+            ? `<div class="work-evidence">${request}${agentChecks}${verdict ? checks.main : ""}</div>`
             : "")
         : request + (outcome || full ? "" : next),
       controls: settled || run?.usagePause ? "" : executionControls(item),
@@ -976,7 +977,7 @@ function issuePage(
     ${hostDiskFullNotice(item)}
     ${usageWaitLine(item)}
     ${queueNotice(item)}
-    ${issueVmSetupSection(vmSetup, false)}
+    ${issueVmSetupSection(vmSetup)}
     ${requestSection(snapshot.request)}${deadDeliveriesSection(snapshot, item.id)}
     ${untrustedFeedbackSection(snapshot.untrustedFeedback, snapshot.generatedAt)}
     ${issueQuestions(

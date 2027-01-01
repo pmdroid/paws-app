@@ -161,8 +161,9 @@ const SCENARIOS: Record<string, { full: FullStatus; ready: string }> = {
     full: withQuestions([
       {
         id: "Q-62",
-        title: "Should existing download links stop working when someone signs out?",
-        body: "New links expire at sign-out. Older links can still be used for up to an hour.",
+        title:
+          "Should existing download links stop working when someone signs out? New links expire at sign-out. Older links can still be used for up to an hour.",
+        body: "",
         context:
           "Revoking every link now also interrupts downloads already in progress. Keeping the old links would give people time to finish their downloads.",
         options: ["Revoke all links at sign-out", "Let existing links expire"],

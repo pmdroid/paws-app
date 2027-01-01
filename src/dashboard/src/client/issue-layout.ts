@@ -69,18 +69,16 @@ export function transcriptHeading(input: {
   return `<h2 id="issue-transcript-heading" class="issue-transcript-title"><span>${input.full ? "Full agent transcript" : "Agent transcript"}</span></h2>${action}`;
 }
 
-export function setupDisclosure(input: {
-  vm: string;
+export function agentChecksDisclosure(input: {
   checks: string;
   counts: readonly StatusAgentCheck[];
   key: string;
   expanded: boolean;
 }): string {
-  if (!input.vm && !input.checks) return "";
+  if (!input.checks) return "";
   const passed = input.counts.filter((check) => check.state === "passed").length;
-  const count = input.checks ? `${passed} of ${input.counts.length} passed` : "";
-  const title = input.checks ? "Setup and agent checks" : "Issue VM setup";
-  return `<details class="issue-setup"${input.expanded ? " open" : ""}><summary id="issue-setup-toggle" data-action="section-toggle" data-item="${esc(input.key)}" data-attempt="1" data-open="${input.expanded}">${issueIcon(FileText)}${title}${count ? `<small>${count}</small>` : ""}${issueIcon(ChevronDown)}</summary>${input.vm}${input.checks}</details>`;
+  const count = `${passed} of ${input.counts.length} passed`;
+  return `<details class="issue-setup"${input.expanded ? " open" : ""}><summary id="issue-setup-toggle" data-action="section-toggle" data-item="${esc(input.key)}" data-attempt="1" data-open="${input.expanded}">${issueIcon(FileText)}Agent checks<small>${count}</small>${issueIcon(ChevronDown)}</summary>${input.checks}</details>`;
 }
 
 export function issueDialog(id: string, title: string, html: string): string {
