@@ -50,6 +50,22 @@ export function after({ steps }: Pick<FlowShape, "steps">, id: string): string[]
   return [...found];
 }
 
+/* Why: The database sorts the steps by name, so what each one waits for says their order. */
+export function inOrder({ steps }: Pick<FlowShape, "steps">): string[] {
+  const known = new Map<string, number>();
+  const depth = (id: string): number => {
+    const at =
+      known.get(id) ??
+      Math.max(0, ...before(steps[id]!).map((one) => (one === "trigger" ? 1 : depth(one) + 1)));
+    known.set(id, at);
+    return at;
+  };
+  return Object.keys(steps)
+    .map((id) => ({ id, at: depth(id) }))
+    .toSorted((a, b) => a.at - b.at)
+    .map(({ id }) => id);
+}
+
 /* Invariant: One piece of work goes through all four and back. Steps of other kinds can stand between them. */
 export const BLOCK = [
   "paws/implement",
