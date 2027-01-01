@@ -1151,6 +1151,37 @@ In a VM plugin, `vm.reuseSleeping` says what happens to an issue's VM while the 
 
 A VM plugin keeps its VMs firewalled at the provider; Paws sets up no firewall of its own. Its `adapter.verifyNetwork(name)` applies or checks the provider's firewall for that VM and returns `{ inbound: "closed", outbound: "open" }`. Return `outbound: "internet"` only when the provider also keeps the VM away from its own network and metadata service. Throw when the provider can't confirm that inbound traffic is closed. Paws calls it before the runner gets its token and each time the VM wakes, and gives no work to a VM whose check fails. Paws doesn't load a VM plugin without it.
 
+### Word the stages of a VM
+
+A VM plugin can say in its own words where a VM is and why it failed. The issue and its VM setup page show these lines:
+
+```ts
+words: {
+  stages: {
+    allocating: "Boat makes the VM",
+    installing_runner: "Boat installs what the agent needs",
+  },
+  failures: {
+    timed_out: { line: "The VM at Boat was not ready in time" },
+    network_policy: {
+      line: "Boat could not confirm that the VM is closed to the internet",
+      who: "admin",
+      act: "plugin-settings",
+    },
+  },
+},
+```
+
+`words` stands beside `capabilities`. Everything in it is optional, and Paws has a line for each stage and failure that you leave out.
+
+- The stages are `allocating`, `securing_network`, `booting`, `installing_packages`, `installing_runner`, `waiting_for_runner`, `sleeping`, `waking` and `removing`. Paws reports some of them itself, so your line can show for a stage that your code never reports.
+- The failures are `provider_unavailable`, `network_policy`, `install_failed` and `timed_out`. After your line Paws says what comes next, such as "Paws tries again".
+- `who` says who has to act on a failure: `starter`, `team`, `admin` or `outside`. `act` can add a button: `plugin-settings` or `connections`.
+- A stage always means that work goes on. Only Paws says that a VM is ready, why none can start now and that one is replaced.
+- Lines are plain text of up to 120 characters, without line breaks, links, `@`, `{`, `}` or secrets. They say the same for every VM.
+
+Before the install, admins read every line. Paws saves the line with the stage, so it stays readable after you update or remove the plugin.
+
 ## Give a run test credentials
 
 Install the 1Password plugin. Give a service account read access to a dedicated test vault. In **Workspace › Plugins › 1password**, add a vault by its exact name and list the repositories allowed to read it. Save the service account token in the credential field and test the connection.
