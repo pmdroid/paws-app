@@ -353,7 +353,7 @@ const accepted = (input: Partial<AcceptedLinearEvent>): AcceptedLinearEvent => (
   ...input,
 });
 
-const says = (
+const tells = (
   status: Partial<SessionMirrorStatus>,
   index: number,
   plan: readonly SessionMirrorPlanStep[] = [],
@@ -463,7 +463,7 @@ describe("the Linear session mirror", () => {
     await mirror.deliver(event({ kind: "session_started" }, 1));
     expect(tracker.progress).toHaveLength(1);
     await mirror.deliver(event({ kind: "thought", body: "Reading the issue." }, 2));
-    await mirror.deliver(says({ line: "1 of 9 tests passed" }, 3));
+    await mirror.deliver(tells({ line: "1 of 9 tests passed" }, 3));
     await mirror.deliver(event({ kind: "response", body: "The change is ready." }, 4));
     expect(bodies(tracker.progress).slice(1)).toEqual([
       "Reading the issue.",
@@ -498,7 +498,7 @@ describe("the Linear session mirror", () => {
     ] as SessionMirrorStatus["means"][];
     const steps = meant.map((means) => ({ id: means, title: "Build it", means }));
     const own = [{ content: "Rename the file", status: "completed" }] as const;
-    await mirror.deliver(says({ line: "Tests pass,\nreview runs", steps }, 2, own));
+    await mirror.deliver(tells({ line: "Tests pass,\nreview runs", steps }, 2, own));
     expect(tracker.sessionUpdates.at(-1)).toEqual({
       sessionId: "linear-session-1",
       summary: "Tests pass, review runs",
@@ -522,21 +522,36 @@ describe("the Linear session mirror", () => {
     await mirror.delegated(delegation);
     await mirror.deliver(event({ kind: "session_started" }, 1));
     const waits = { means: "person", code: "approval", line: "Waits for an approval" } as const;
-    await mirror.deliver(says({ ...waits, who: "approvers" }, 2));
-    await mirror.deliver(says({ ...waits, who: "approvers", line: "Still waits" }, 3));
+    await mirror.deliver(tells({ ...waits, who: "approvers" }, 2));
+    await mirror.deliver(tells({ ...waits, who: "approvers", line: "Still waits" }, 3));
     expect(tracker.questions.map(({ body }) => body)).toEqual([
       "Waits for an approval. Go on with it in the Paws session.",
     ]);
-    await mirror.deliver(says({}, 4));
-    await mirror.deliver(says({ line: "2 of 9 tests passed" }, 5));
+    await mirror.deliver(tells({}, 4));
+    await mirror.deliver(tells({ line: "2 of 9 tests passed" }, 5));
     expect(bodies(tracker.progress).slice(1)).toEqual(["Nobody has to act now. Paws goes on."]);
-    await mirror.deliver(says({ ...waits, code: "question", who: "starter" }, 6));
+    await mirror.deliver(tells({ ...waits, code: "question", who: "starter" }, 6));
+    expect(tracker.questions).toHaveLength(1);
+  });
+
+  test("a failed step of open work waits for input too, and a pause is not told as going on", async () => {
+    const { tracker, mirror } = mirrorFixture();
+    await mirror.delegated(delegation);
+    await mirror.deliver(event({ kind: "session_started" }, 1));
+    const failed = { means: "failed", code: "failed", line: "Failed", who: "team" } as const;
+    await mirror.deliver(tells(failed, 2));
+    expect(tracker.questions.map(({ body }) => body)).toEqual([
+      "Failed. Go on with it in the Paws session.",
+    ]);
+    await mirror.deliver(tells({ means: "paused", code: "paused", line: "Paused" }, 3));
+    expect(bodies(tracker.progress).slice(1)).toEqual(["Paused."]);
+    await mirror.deliver(tells({ ...failed, outcome: "failed" }, 4));
     expect(tracker.questions).toHaveLength(1);
   });
 
   test("a status waits until the Linear session is there", async () => {
     const { tracker, mirror } = mirrorFixture();
-    expect(await mirror.deliver(says({}, 1))).toBe("not_started");
+    expect(await mirror.deliver(tells({}, 1))).toBe("not_started");
     expect(tracker.sessionUpdates).toEqual([]);
   });
 
@@ -546,7 +561,8 @@ describe("the Linear session mirror", () => {
     await mirror.delegated(delegation);
     await mirror.deliver(event({ kind: "session_started" }, 1));
     const starting = step("Starting on paws-vm-1.", 2);
-    for (const entry of [starting, says({}, 3), starting, says({}, 3)]) await mirror.deliver(entry);
+    for (const entry of [starting, tells({}, 3), starting, tells({}, 3)])
+      await mirror.deliver(entry);
     expect(shown()).toEqual([
       ["Picked up this issue.", true],
       ["Starting on paws-vm-1.", true],

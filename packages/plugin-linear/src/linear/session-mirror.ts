@@ -399,7 +399,9 @@ export function createLinearSessionMirror(
     /* Why: Linear shows that a session waits for input only after an elicitation, and until the next other activity. */
     const key = waitsKey(sessionId);
     const before = (await state.get(key)) as WaitsPost | null;
-    if (status.means === "person") {
+    const { means, outcome } = status;
+    // Why: Open work with a failed step stands still too until somebody acts.
+    if (means === "person" || (means === "failed" && outcome === null)) {
       // Why: The question itself is an elicitation too.
       if (before?.done || (status.code === "question" && settings.mirrorQuestions !== false))
         return;
@@ -412,9 +414,9 @@ export function createLinearSessionMirror(
       return;
     }
     if (!before) return;
-    if (status.outcome === null) {
+    if (outcome === null) {
       const id = activityId(sessionId, `goes-on:${before.sequence}`);
-      const body = "Nobody has to act now. Paws goes on.";
+      const body = means === "paused" ? `${status.line}.` : "Nobody has to act now. Paws goes on.";
       await sessions.createActivity({ id, sessionId, kind: "thought", body }, request(signal));
     }
     await state.delete(key);
