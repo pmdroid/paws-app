@@ -1453,6 +1453,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     if (runnerConfig === null) return openRunnerServices(runnerServiceOptions(runnerDispatch.root));
     const coordinator = await openRunnerCoordinator({
       ...runnerServiceOptions(runnerConfig.root),
+      modelCalls: {
+        providers: inferenceProviders,
+        secretsDir: paths.secretsDir,
+        serverId: instance.id,
+      },
       hostWarnings: runnerHostRefusals.lines,
       latestRunnerVersion,
       publicUrl: runnerAddress === null ? null : runtime.publicUrl,

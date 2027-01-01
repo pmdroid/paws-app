@@ -327,6 +327,7 @@ export function createRunnerHelpers(options: {
         return result;
       });
     },
+    currentSteps,
     current: (id: string, runnerId?: string) => store.run((q) => currentSteps(q, id, runnerId)),
     async acknowledge(runnerId: string, id: string): Promise<void> {
       await store.transaction(function* (q) {

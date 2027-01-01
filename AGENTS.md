@@ -81,6 +81,7 @@ See the verification skill for [pilot and proof scenarios](.agents/skills/verify
 | `src/host-operation`             | Tracking which host operation runs, for the event-loop lag watchdog   |
 | `src/http-contract`              | HTTP request and response schemas, validation and OpenAPI generation  |
 | `src/infra-costs`                | The daily issue VM cost ledger, priced by each VM plugin              |
+| `src/model-proxy`                | Model calls that an API key pays: checks, the real key, answers, rows |
 | `src/model-prices`               | Token prices from models.dev for turns that report no cost            |
 | `src/cost-export`                | Daily cost exports, their buttons and the run history                 |
 | `src/install`                    | Agent adapter installation, login and usage probes                    |

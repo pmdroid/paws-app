@@ -2,6 +2,7 @@ export default [
   "config",
   "core",
   "git-proxy",
+  "model-proxy",
   "plugins",
   "journal",
   "db",

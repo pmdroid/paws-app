@@ -17,6 +17,7 @@ import { createRunnerHealth } from "../runner-health";
 import type { WorkspacePrincipal } from "../workspace";
 import { createRunnerWork, createRunnerWorkHttp } from "../runner-work";
 import { createGitProxyHttp, type FindRepositorySource } from "../git-proxy";
+import { createModelProxy, type ModelProxyOptions } from "../model-proxy";
 import { createCodeHostReadHttp, createRunnerRepositoryAccess } from "../runner-repository-access";
 import { createRepositoryCommandsHttp } from "../runner-repository-commands";
 import type { CodeHost } from "../plugins";
@@ -86,6 +87,10 @@ export type RunnerHttpOptions = {
   observeRequest?: (labels: RunnerRequestLabels, elapsedMs: number) => void;
   hostWarnings?: (runnerId: string) => readonly string[];
   latestRunnerVersion?: () => Promise<string | null>;
+  modelCalls?: Pick<
+    ModelProxyOptions,
+    "providers" | "secretsDir" | "serverId" | "fetch" | "limits"
+  >;
 };
 
 export async function openRunnerServices(options: RunnerServiceOptions) {
@@ -270,6 +275,9 @@ export async function startRunnerHttp(services: RunnerServices, options: RunnerH
       listed: options.repositoryAccess?.listed,
       now: options.now,
     });
+  const modelProxy =
+    options.modelCalls &&
+    createModelProxy({ ...options.modelCalls, store: db, work, helpers, now: options.now });
   const codeHostRead = createCodeHostReadHttp({ work, read: options.repositoryAccess?.agentRead });
   const repositoryCommands = createRepositoryCommandsHttp({ store: db, now: options.now });
   const transcriptsHttp = services.transcripts
@@ -291,6 +299,7 @@ export async function startRunnerHttp(services: RunnerServices, options: RunnerH
         return Response.json({ runnerId }, { headers: { "cache-control": "no-store" } });
       return (
         (await gitProxy?.(request, runnerId)) ??
+        (await modelProxy?.fetch(request, runnerId)) ??
         (await codeHostRead(request, runnerId)) ??
         (await workHttp(request, runnerId, name)) ??
         (await results.fetch(request, runnerId)) ??
@@ -317,6 +326,7 @@ export async function startRunnerHttp(services: RunnerServices, options: RunnerH
       api: runnerApi.fetch,
     }).catch(async (error: unknown) => {
       await runnerApi.stop();
+      await modelProxy?.stop();
       throw error;
     }));
   const networkListeners = new Set<Awaited<ReturnType<typeof startEnrollmentListener>>>();
@@ -353,6 +363,7 @@ export async function startRunnerHttp(services: RunnerServices, options: RunnerH
     },
     async stop() {
       await runnerApi.stop();
+      await modelProxy?.stop();
       await Promise.all([enrollment, ...networkListeners].map((listener) => listener?.stop()));
     },
   };

@@ -1,4 +1,5 @@
 export { agentRequestFile, providerProgramPin } from "./provider";
+export { runnerAccountRouteSteps } from "./admission";
 export { createRunnerWork, RunnerTeardownPending, STOP_CHECKPOINT_WINDOW_MS } from "./control";
 export { RUNNER_LIVE_GRACE_MS } from "../runner-protocol";
 export type { RunnerWork } from "./control";

@@ -74,6 +74,7 @@ export {
   type HostToolDefinitions,
 } from "./host-tools";
 
+export { isModelCallPath, MODEL_CALL_BODY_LIMIT, MODEL_CALL_NOT_SENT_HEADER } from "./model-call";
 export { GIT_READ_BODY_LIMIT, isGitReadPath, type GitReadTarget } from "./git-read";
 export {
   CODE_HOST_READ_BODY_LIMIT,

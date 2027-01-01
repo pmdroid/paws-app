@@ -5,6 +5,8 @@ import {
   GIT_READ_BODY_LIMIT,
   isCodeHostReadPath,
   isGitReadPath,
+  isModelCallPath,
+  MODEL_CALL_BODY_LIMIT,
   RunnerAccessTokenSchema,
   RUNNER_ANSWER_HEADER,
   RUNNER_IDENTITY_REJECTED,
@@ -103,7 +105,8 @@ export function createRunnerApi<Runner extends { id: string }>(options: {
       },
       elapsed,
     );
-    if (status < 500 && status !== 403 && elapsed < SLOW_MS) return;
+    // Why: A model often answers for minutes, so a long call says nothing.
+    if (status < 500 && status !== 403 && (elapsed < SLOW_MS || isModelCallPath(path))) return;
     // Security: Anyone can reach this address, so requests without a valid token can't fill the log.
     if (!known) {
       if (now() - unknownLoggedAt < UNKNOWN_LOGGED_EVERY_MS) return;
@@ -155,10 +158,14 @@ export function createRunnerApi<Runner extends { id: string }>(options: {
     try {
       if (revoked.has(runner.id)) end(runner.id, "revoked");
       signal.throwIfAborted();
-      const body = await readBody(request, bodyLimit(request.method, path), ended, active);
-      if (body === null) return answered(refusal(413));
-      // Why: A host can stay silent for minutes while it packs a big repository or answers a read.
-      if (isGitReadPath(path) || isCodeHostReadPath(path)) {
+      // Why: The model proxy reads the body itself. It counts the memory for it before the first byte is kept.
+      const modelCall = isModelCallPath(path);
+      const body = modelCall
+        ? request.body
+        : await readBody(request, bodyLimit(request.method, path), ended, active);
+      if (body === null && !modelCall) return answered(refusal(413));
+      // Why: A host can stay silent for minutes while it packs a big repository or answers a read, and a model while it thinks.
+      if (isGitReadPath(path) || isCodeHostReadPath(path) || modelCall) {
         clearTimeout(idle);
         gitIdle = setTimeout(() => controller.abort(new RequestEnded("idle")), idleMs.gitRead);
       }
@@ -231,7 +238,11 @@ export function createRunnerApi<Runner extends { id: string }>(options: {
 }
 
 /* Security: The routes get neither the token nor a cookie, so nothing behind this point can log or return them. */
-function inner(request: Request, body: Uint8Array<ArrayBuffer>, signal: AbortSignal): Request {
+function inner(
+  request: Request,
+  body: Uint8Array<ArrayBuffer> | ReadableStream<Uint8Array> | null,
+  signal: AbortSignal,
+): Request {
   const { pathname, search } = new URL(request.url);
   const headers = new Headers(request.headers);
   headers.delete(RUNNER_TOKEN_HEADER);
@@ -240,7 +251,7 @@ function inner(request: Request, body: Uint8Array<ArrayBuffer>, signal: AbortSig
     method: request.method,
     headers,
     signal,
-    ...(body.byteLength > 0 ? { body } : {}),
+    ...(body instanceof Uint8Array && body.byteLength === 0 ? {} : { body }),
   });
 }
 
@@ -336,6 +347,7 @@ function runnerRouteName(path: string): string {
     const step = ["/info/refs", "/git-upload-pack"].find((end) => path.endsWith(end)) ?? "/other";
     return `/v1/${parts[2]}/:id/git${step}`;
   }
+  if (isModelCallPath(path)) return `/v1/${parts[2]}/:id/model`;
   return parts
     .slice(0, 6)
     .map((part, index) => (index === 3 ? ":id" : part))
@@ -344,6 +356,7 @@ function runnerRouteName(path: string): string {
 
 export const RUNNER_BODY_LIMIT = Math.max(
   GIT_READ_BODY_LIMIT,
+  MODEL_CALL_BODY_LIMIT,
   6 * CLOSEOUT_LIVE_OUTPUT_MAX_BYTES + 32_768,
 );
 
