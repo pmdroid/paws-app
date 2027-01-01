@@ -81,8 +81,21 @@ describe("main asks for more than Closeout checked", () => {
   });
 });
 
+test("what GitHub's merge queue merged is saved with the commit it became", async () => {
+  const { h, queue, item, merged } = await open();
+  expect(await h.pass(item.id)).toMatchObject(queued);
+  expect(await merged()).toBeNull();
+  queue.merge(item.pull, SHA);
+  expect(await h.pass(item.id)).toEqual({ kind: "merged" });
+  expect(await merged()).toBe(SHA);
+});
+
 describe("GitHub merges although a person stops the work", () => {
-  test("the stop comes during the look that says so", async () => {
+  test.each([
+    ["dashboard", "cancelled", SHA],
+    /* Why: The sweep for hand merges finishes paused work, and it passes over work with a saved merge. */
+    ["linear", "paused", null],
+  ] as const)("the stop from %s comes during the look that says so", async (source, as, saved) => {
     const { h, queue, item, state, merged, stop, leave } = await open();
     expect(await h.pass(item.id)).toMatchObject(queued);
     let stopped = false;
@@ -95,16 +108,17 @@ describe("GitHub merges although a person stops the work", () => {
           stopped = true;
           queue.merge(item.pull, SHA);
           const answer = await host.mergeQueue!.read(...given);
-          expect(await stop("dashboard")).toMatchObject({ applied: true });
+          expect(await stop(source)).toMatchObject({ applied: true });
           return answer;
         },
       },
     });
     await h.pass(item.id);
     expect(stopped).toBe(true);
+    expect(await merged()).toBe(saved);
     await leave();
-    expect(await state()).toBe("cancelled");
-    expect(await merged()).toBe(SHA);
+    expect(await state()).toBe(as);
+    expect(await merged()).toBe(saved);
   });
 
   test("it merged before Paws took the pull request out, and the dashboard shows that", async () => {

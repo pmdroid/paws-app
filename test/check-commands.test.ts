@@ -321,6 +321,46 @@ test("another try after a failed check asks the runner again instead of reading 
   expect(await commandCount(f)).toBe(4);
 });
 
+test.each([
+  ["a failed check", { kind: "fail", code: "The test shop timed out" }],
+  [
+    "a check that sent the work back",
+    {
+      kind: "send_back",
+      findings: [{ severity: "P2", location: "scan", explanation: "New", evidence: "one" }],
+      evidence: [],
+    },
+  ],
+] as const)("%s keeps its answers until a person asks for another try", async (_name, verdict) => {
+  const f = await fixture();
+  const other = await f.addItem("other", await f.addRunner("other"));
+  const once = stage(["runTool"], async (_, context) => {
+    const { stdout } = await context.runTool({ tool: "scan", on: "head", args: ["--json"] });
+    return (JSON.parse(stdout) as Findings).found.length ? verdict : { kind: "pass", evidence: [] };
+  });
+  const check = { ...once, definition: plugin.definition };
+  const first = closeout(f, undefined, check);
+  await answer(f, ["new"]);
+  expect((await first).kind).toBe(verdict.kind);
+  expect((await closeout(f, undefined, check)).kind).toBe(verdict.kind);
+  expect(await commandCount(f)).toBe(1);
+
+  const binding = "h".repeat(64);
+  const receipt = { key: JSON.stringify({ itemId: "security" }), verdict };
+  await f.db.transaction(function* (q) {
+    for (const { id } of [f.item, other.item])
+      yield* keepVerifyReceiptSteps(q, id, binding, receipt, 1);
+    yield* askFailedChecksAgainSteps(q, f.item.id, f.clock.now());
+  });
+  const kept = (id: string) => f.db.run((q) => verifyReceiptSteps(q, id, binding));
+  expect(await kept(f.item.id)).toBeNull();
+  expect(await kept(other.item.id)).toMatchObject({ verdict: { kind: verdict.kind } });
+  const again = closeout(f, undefined, check);
+  await answer(f, []);
+  expect(await again).toEqual({ kind: "pass", evidence: [] });
+  expect(await commandCount(f)).toBe(2);
+});
+
 test("a check that asks something else at the same place is held back", async () => {
   const f = await fixture();
   const commands = () =>
