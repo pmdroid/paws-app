@@ -157,7 +157,15 @@ export function* workflowHeadsSteps(q: Q, ids: readonly string[]): Steps<StatusR
 
 export type StatusExecution = Pick<
   Execution,
-  "id" | "number" | "state" | "errors" | "starts" | "deadlineAt" | "createdAt" | "endedAt"
+  | "id"
+  | "number"
+  | "state"
+  | "errors"
+  | "starts"
+  | "deadlineAt"
+  | "setupSince"
+  | "createdAt"
+  | "endedAt"
 > &
   Readonly<{
     reason: string | null;
@@ -166,7 +174,7 @@ export type StatusExecution = Pick<
     /* Invariant: When a parked execution is looked at again. */
     nextAt: number | null;
   }>;
-export type StatusStep = Pick<WorkflowStepRow, "state" | "reason"> &
+export type StatusStep = Pick<WorkflowStepRow, "state" | "reason" | "setupSince"> &
   Readonly<{ execution: StatusExecution | null }>;
 export type StatusRun<D> = Readonly<{
   definition: D;
@@ -193,6 +201,7 @@ export function* statusRunsSteps<D>(
         ...{ runId: s.runId, name: s.name, state: s.state },
         ...{ id: e.id, number: e.number, execution: e.state, errors: e.errors, starts: e.starts },
         ...{ deadlineAt: e.deadlineAt, createdAt: e.createdAt, endedAt: e.endedAt },
+        ...{ setupSince: s.setupSince, heldSince: e.setupSince },
       })
       .from(s)
       .leftJoin(e, eq(e.id, s.executionId))
@@ -227,13 +236,14 @@ export function* statusRunsSteps<D>(
     steps.get(row.runId)![row.name] = {
       state: row.state,
       ...(said?.reason ? { reason: said.reason } : {}),
+      ...(row.setupSince === null ? {} : { setupSince: row.setupSince }),
       execution:
         row.id === null
           ? null
           : {
               ...{ id: row.id, number: row.number!, state: row.execution! },
               ...{ errors: row.errors!, starts: row.starts!, deadlineAt: row.deadlineAt },
-              ...{ createdAt: row.createdAt!, endedAt: row.endedAt },
+              ...{ setupSince: row.heldSince, createdAt: row.createdAt!, endedAt: row.endedAt },
               reason: said?.execution ?? null,
               lease: until === null ? null : { until, lastSignalAt: until - DEFAULT_LEASE_MS },
               nextAt: held?.status === "pending" ? held.runAt : null,
