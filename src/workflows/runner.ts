@@ -197,7 +197,9 @@ function* nameSteps(q: Q, { kit }: With, run: Run): Steps<void> {
     const own = run.definition.steps[id];
     const step = own && kit.steps.get(own.use);
     if (!step) continue;
-    const { title, states } = step;
+    const { title } = step;
+    /* Why: Paws' four steps run on the work of the issue, so only its saved rows say which state counts. */
+    const states = (BLOCK as readonly string[]).includes(own.use) ? undefined : step.states;
     yield* nameWorkflowStepSteps(q, run.id, id, { title, words: fixedWords(states, own) });
   }
 }
