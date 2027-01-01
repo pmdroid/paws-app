@@ -4,7 +4,7 @@ import { bounded, type OwnExtensions } from "../extensions";
 import { redactAgentText } from "../runner-protocol";
 import { errorSummary } from "../core";
 import type { Step } from "../plugins";
-import { decidersOf, personRefusalSteps, runRefusalSteps } from "./access";
+import { decidersOf, personRefusalSteps, repositoryRefusalSteps, runRefusalSteps } from "./access";
 import { list, type Definition } from "./definition";
 import type { Offered } from "./kit";
 import { checkedResult, withoutSecrets } from "./results";
@@ -42,7 +42,13 @@ export async function doingOf(
     const step = kit.steps.get(use);
     if (!step) throw new Refused(`No installed plugin has the step ${use}.`);
     /* Security: Whoever decided may have lost the access since. */
-    for (const by of decidersOf(held, approvedPorts(held, id, step))) {
+    const approvals = approvedPorts(held, id, step);
+    for (const from of approvals) {
+      const given = (held.steps[from]?.gives as { value?: unknown } | undefined)?.value;
+      const elsewhere = yield* repositoryRefusalSteps(q, held, given);
+      if (elsewhere) throw new Refused(elsewhere);
+    }
+    for (const by of decidersOf(held, approvals)) {
       const lost = by
         ? yield* personRefusalSteps(q, held, by)
         : "Nobody approved what this step takes.";

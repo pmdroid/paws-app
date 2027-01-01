@@ -15,7 +15,6 @@ import {
   workflowRunHeadsSteps,
   workflowRunSteps,
   workflowSourceSteps,
-  workflowTeamsSteps,
   workspaceMemberNamesSteps,
   workStartForKeySteps,
   type Db,
@@ -27,7 +26,7 @@ import {
 import type { OwnExtensions } from "../extensions";
 import { Evidence, type Contract, type Step, type Thing } from "../plugins";
 import { LOOK_MINUTES } from "../runner-protocol";
-import { personRefusalSteps, seesRunSteps } from "./access";
+import { personRefusalSteps, repositoriesSteps, seesRunSteps } from "./access";
 import { after, before, ways, type Definition, type Kit } from "./definition";
 import { BLOCK, MOST_TEXT, SHIPPED } from "../issue-flows";
 import { PLACE } from "./reading";
@@ -78,19 +77,6 @@ function buttonsOf({ definition: { steps } }: Run, id: string): WorkflowAsk["but
   return Object.entries(choices)
     .map(([choice, label]) => ({ choice, label }))
     .toSorted((a, b) => rank(a.choice) - rank(b.choice));
-}
-
-/* Security: A person may send work only where the file or its team allows it. An issue may also stay where it is. */
-export function* repositoriesSteps(q: Q, run: Run): Steps<readonly string[]> {
-  let { repositories } = run.definition;
-  if (!repositories.length && run.team !== null)
-    repositories =
-      (yield* workflowTeamsSteps(q, run.workspaceId)).find(({ name }) => name === run.team)
-        ?.repositories ?? [];
-  const { repository } = run.input as { repository?: string };
-  return run.itemId === null || !repository || repositories.includes(repository)
-    ? repositories
-    : [repository, ...repositories];
 }
 
 const GOES_ON =

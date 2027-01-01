@@ -93,13 +93,13 @@ steps:
 
 To ask for every issue, call the file `default.yaml` and leave out `with: { label: ask first }`.
 
-While the issue waits, Paws puts a link to its page on the issue in your tracker. Everybody who can see the work and may start work in Paws can decide. With a file from the folder of a team, the people of the team and admins decide. They can also change the text that the agent gets.
+While the issue waits, Paws puts a link to its page on the issue in your tracker. Everybody who can see the work and may start work in Paws can decide. With a file from the folder of a team, the people of the team and admins decide. They can also change the text that the agent gets. The issue can only move to another repository of that team.
 
 - **Start work** starts the agent. The costs stay with the person who handed the issue over.
-- **Not now** closes the work in Paws. Hand the issue over again when you want it after all.
+- **Not now** closes the work in Paws, with its sub-issues that wait too. **Stop** does the same. Hand the issue over again when you want it after all.
 - When the text of the issue changes before somebody decided, Paws asks again with the new text.
 - When the issue is closed, the question goes away.
-- Sub-issues wait with their parent and start together with it.
+- Sub-issues wait with their parent and start together with it. When the parent closed before anybody decided, a sub-issue takes a flow of its own.
 
 **Start** in the dashboard and a request from a connected app can't go around the question. If the person who handed the issue over can't start work any more, the page says so, and somebody else hands it over again.
 
