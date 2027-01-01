@@ -656,7 +656,9 @@ export function createIssueVmLifecycle(
     }
     const goneAt = now();
     const item = await store.transaction(function* (q) {
-      const change = yield* setIssueVmStateSteps(q, { id: vm.id, state: "deleted", now: goneAt });
+      const { id, generation } = vm;
+      const set = { id, generation, state: "deleted", now: goneAt } as const;
+      const change = yield* setIssueVmStateSteps(q, set);
       if (!change.ok) return null;
       yield* revokeIssueVmRunnerSteps(q, vm, goneAt);
       const found = vm.itemId ? yield* getWorkItemSteps(q, vm.itemId) : null;

@@ -129,8 +129,15 @@ describePglite((connect) => {
         }),
       );
     }
-    await db.run((q) => setIssueVmStateSteps(q, { id: "two", state: "awake", now: NOW }));
-    await db.run((q) => setIssueVmStateSteps(q, { id: "three", state: "asleep", now: NOW }));
+    await db.run((q) =>
+      setIssueVmStateSteps(q, { id: "two", generation: 0, state: "awake", now: NOW }),
+    );
+    await db.run((q) =>
+      setIssueVmStateSteps(q, { id: "three", generation: 0, state: "awake", now: NOW }),
+    );
+    await db.run((q) =>
+      setIssueVmStateSteps(q, { id: "three", generation: 0, state: "asleep", now: NOW }),
+    );
     expect(await ada(db)).toEqual({
       userId: "ada",
       name: "Ada",
@@ -214,7 +221,12 @@ describePglite((connect) => {
     await vm("one");
     await vm("two");
     await vm("theirs", "admin");
-    await db.run((q) => setIssueVmStateSteps(q, { id: "two", state: "asleep", now: at }));
+    await db.run((q) =>
+      setIssueVmStateSteps(q, { id: "two", generation: 0, state: "awake", now: at }),
+    );
+    await db.run((q) =>
+      setIssueVmStateSteps(q, { id: "two", generation: 0, state: "asleep", now: at }),
+    );
     expect(await own()).toEqual({ inUse: 2, limit: 2, grantEndsAt: null });
     expect(await admit(db, at)).toEqual({ ok: false, reason: "member_limit", limit: 2, inUse: 2 });
 
