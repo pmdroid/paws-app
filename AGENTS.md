@@ -250,7 +250,7 @@ An execution is one piece of work that takes time or can fail, such as an agent'
 
 To add a kind:
 
-1. Write an `ExecutionKind`. `run` returns a result, `later` with a reason, `unclear` or `"away"` after `send`. It throws `Refused` when another try is no use. `ended` wakes whoever asked.
+1. Write an `ExecutionKind`. `run` returns a result (with `also` for what is saved in the same transaction), `later` with a reason, `unclear` or `"away"` after `send`. It throws `Refused` when another try is no use. `ended` wakes whoever asked.
 2. Add it to `kinds` in `src/index.ts`. A kind that keeps a command or a VM beyond `run`, or that only looks after a loss, also needs its hooks in `src/db/execution-kinds.ts`.
 3. Start it with `startExecutionSteps` in the transaction that decides on it, with a key that names what it is for.
 4. Test a crash before and after the change outside, two control planes at once, a late answer and Stop.

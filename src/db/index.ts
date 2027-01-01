@@ -289,5 +289,6 @@ export * from "./paused-turns";
 export * from "./merge-waits";
 export * from "./workflows";
 export * from "./workflow-files";
+export * from "./workflow-said";
 export * from "./workspace-work";
 export * from "./issue-flows";

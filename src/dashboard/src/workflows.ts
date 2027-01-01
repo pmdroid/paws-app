@@ -66,6 +66,8 @@ export type WorkflowRunStep = {
   state: WorkflowStepNow;
   optional: boolean;
   tries: number;
+  /* Invariant: What the step says about itself now, or about its result. Its state comes from Paws and not from here. */
+  says: { line: string; detail: string | null } | null;
   result: WorkflowShown | null;
   /* Invariant: What a coding agent on a virtual machine ran, and at which commit. */
   looked: { commands: string[]; commit: string | null } | null;

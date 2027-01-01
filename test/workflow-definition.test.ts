@@ -19,7 +19,7 @@ import { readDefinition } from "../src/workflows/files";
 import { offeredKit } from "../src/workflows/kit";
 import { settle, stateOf, type Now } from "../src/workflows/next";
 import { example } from "./workflow-files-world";
-import { examplePlugin, examplePlugins } from "./workflow-plugins";
+import { deploysPlugin, examplePlugin, examplePlugins } from "./workflow-plugins";
 
 const never = async (): Promise<never> => {
   throw new Error("Nobody runs it here");
@@ -44,7 +44,8 @@ const odd = examplePlugin("odd", {
     }),
   },
 });
-const installed = [createWorkflowsPlugin(), createPylon(), ...examplePlugins(), odd].map(
+const deploys = deploysPlugin(never);
+const installed = [createWorkflowsPlugin(), createPylon(), ...examplePlugins(), odd, deploys].map(
   (extension) =>
     ({ package: "p", label: "p", build: "1", extension }) as never as InstalledExtension,
 );
@@ -231,6 +232,30 @@ describe("a wrong file says what is wrong", () => {
         "zone: Write a time zone such as Europe/Berlin.",
       );
     expect(wrong("every: week", "every: hour", text)).toContain("paws/schedule: every:");
+  });
+
+  test("other words for a step", () => {
+    const text = (more: object) =>
+      problems(
+        kit,
+        Definition.parse({
+          ...{ title: "T", trigger: [{ use: "pylon/ticket", with: { route: "r" } }] },
+          steps: { watch: { use: "deploys/watch", takes: { report: "trigger" }, ...more } },
+        }),
+      );
+    expect(text({ title: "Roll out", says: { rolling: "{ready} shops on {host}" } })).toEqual([]);
+    expect(text({ title: "Ask @everyone" })).toEqual(["watch: its title has to be plain text."]);
+    expect(text({ says: { passed: "It passed" } })).toEqual([
+      "watch: deploys/watch has no state passed.",
+    ]);
+    expect(text({ says: { rolling: "{left} are left" } })).toEqual([
+      "watch: what it says for rolling has {left}, which isn't one of its facts.",
+    ]);
+    expect(text({ says: { rolling: "See https://example.com" } })).toEqual([
+      "watch: what it says for rolling can only be plain text, without line breaks, links, @ or secrets.",
+    ]);
+    for (const says of [{ rolling: { means: "waiting" } }, { rolling: "x".repeat(121) }])
+      expect(() => text({ says })).toThrow();
   });
 
   test("a file for a team lies in the folder of the team", () => {

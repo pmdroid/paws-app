@@ -52,9 +52,12 @@ steps:
     takes: { report: trigger, notes: [same, look, try] }
   decide:
     use: paws/decision
+    title: Look at the plan
     with:
       choices: { start: Start work, later: Save for later, dismiss: Dismiss }
     takes: { show: plan, notes: [same] }
+    says:
+      asking: Somebody has to read the plan
   start:
     use: paws/start-work
     when: decide.start
@@ -82,6 +85,8 @@ Each step has a name of your choice and says with `use` what it does. A file has
 - `takes` hands over what came before: `trigger`, or the name of another step. A step starts when everything that it takes is there, so the order in the file doesn't matter, and steps that don't need each other run at the same time.
 - `with` holds the settings of the step.
 - `when` runs a step only after a certain choice, such as `decide.start`. A list means that any of them is enough. Steps that weren't chosen are skipped.
+- `title` is the name of the step on the page of the run, up to 80 characters. Without it the step has the title of its plugin.
+- `says` gives other words for what a step says about itself, up to 120 characters a line. It can only name states that the step has, such as `asking` of `paws/decision`, and use only their facts, such as `{ready}`. What a state means and who has to act stay as they are.
 - `optional: true` lets the run go on when the step fails. Without it, a failed step holds the run up until somebody presses **Retry**. After an optional step, `when: look.failed` runs a step only if `look` failed.
 
 | Step                                                                 | What it does                                                                                  |

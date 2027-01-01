@@ -200,16 +200,39 @@ test("the check says what an extension does, and marks the tools that change thi
       servers: true,
       triggers: ["A new ticket"],
       steps: [
-        { title: "Look for the same", by: "code", outside: false },
-        { title: "Write a plan", by: "helper", outside: false },
-        { title: "Look into the code", by: "agent", outside: false },
-        { title: "Answer the ticket", by: "code", outside: true },
+        { title: "Look for the same", by: "code", outside: false, states: [] },
+        { title: "Write a plan", by: "helper", outside: false, states: [] },
+        { title: "Look into the code", by: "agent", outside: false, states: [] },
+        {
+          ...{ title: "Answer the ticket", by: "code", outside: true },
+          states: [
+            {
+              ...{ name: "sending", means: "working", line: "Sent {done} to {host}", who: null },
+              ...{ outside: "Sent {done}", detail: "It said {answer}" },
+              facts: [
+                { name: "done", kind: "count" },
+                { name: "host", kind: "name" },
+                { name: "answer", kind: "text" },
+              ],
+            },
+            {
+              ...{ name: "refused", means: "problem", line: "{host} refused it", who: "admin" },
+              ...{ outside: null, detail: null, facts: [{ name: "host", kind: "name" }] },
+            },
+          ],
+        },
       ],
     },
   );
   expect(text()).toContain("Workflows can start with: A new ticket.");
   expect(text()).toContain(
     "Steps for workflows: Look for the same, Write a plan (asks the background helpers), Look into the code (uses a coding agent on a virtual machine), Answer the ticket (changes something outside of Paws).",
+  );
+  expect(text()).toContain(
+    "“Answer the ticket” says while it works: “Sent {done} to {host}”. Other places see “Sent {done}”. Inside Paws it adds “It said {answer}”. May leave Paws: done. Stays in Paws: host and answer.",
+  );
+  expect(text()).toContain(
+    "“Answer the ticket” says when it fails: “{host} refused it”. Other places see no words of it. Stays in Paws: host. An admin has to act.",
   );
   expect(text()).toContain("It checks finished work.");
   expect(text()).toContain("It runs gitleaks 8.30.1, without internet access.");

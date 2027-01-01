@@ -69,7 +69,7 @@ const shown = (more: Partial<WorkflowShown>): WorkflowShown => ({
 const part = (label: string, text: string) => ({ label, text, at: null });
 const step = (name: string, title: string, more: Partial<WorkflowRunStep>): WorkflowRunStep => ({
   ...{ name, title, after: [], state: "open", optional: false, tries: 1, result: null },
-  ...{ looked: null, choice: null, reason: null, hint: null, by: null },
+  ...{ says: null, looked: null, choice: null, reason: null, hint: null, by: null },
   ...{ mayRetry: false, write: null, worked: null },
   ...more,
 });

@@ -158,6 +158,57 @@ export type Call<P extends Ports, S> = Readonly<{
 /* Invariant: `choice` names the way that the run goes on. Only for a step with `choices`. */
 export type Gave<G> = Readonly<{ gives: G; choice?: string }>;
 
+/* Security: "count" and "public" may leave Paws. "name" shows inside Paws only, and "text" only in `detail`. */
+export type FactKind = "count" | "public" | "name" | "text";
+type Words = Readonly<{
+  /* Invariant: At most 120 characters. `{ready}` puts the fact `ready` in, of any kind but "text". */
+  line: string;
+  /* Security: What other places get when `line` holds a "name". Without it they get what Paws says for the meaning. */
+  outside?: string;
+  /* Security: Only for people who may see the run. It never leaves Paws. */
+  detail?: string;
+  facts?: Readonly<Record<string, FactKind>>;
+}>;
+export type HasToAct = Readonly<{
+  who: "starter" | "team" | "admin" | "outside";
+  /* Invariant: Names a button that Paws has. Paws decides who sees it and where it leads. */
+  act?: "plugin-settings" | "connections" | "open-run";
+}>;
+export type StepState =
+  | (Words & Readonly<{ means: "working" | "waiting" }>)
+  /* Invariant: Shown only once Paws saved the step as done. */
+  | (Words & Readonly<{ means: "result" }>)
+  /* Invariant: Words for a stop that Paws saved itself. No code of a plugin can say it. */
+  | (Words & HasToAct & Readonly<{ means: "person" }>)
+  /* Invariant: Can only be thrown. The step ends, and Paws decides what that does to the run. */
+  | (Words & HasToAct & Readonly<{ means: "problem" }>);
+/* Invariant: Two names have a fixed use. `running` counts until the step says something, and `asking` while a person decides. */
+export type StepStates = Readonly<Record<string, StepState>>;
+/* Why: A step with code of its own can't ask a person. `asks`, `works` and the decision of Paws do that. */
+type RunStates = Readonly<Record<string, Exclude<StepState, { means: "person" }>>>;
+
+type Values<T extends StepState> = T extends {
+  facts: infer F extends Readonly<Record<string, FactKind>>;
+}
+  ? { readonly [K in keyof F]: F[K] extends "count" ? number : string }
+  : Readonly<Record<string, never>>;
+type Named<St extends StepStates, M extends StepState["means"]> = {
+  [K in keyof St]: St[K]["means"] extends M ? K : never;
+}[keyof St];
+export type FactValues = Readonly<Record<string, string | number>>;
+/* Invariant: A failure with a type of its own, so nobody has to read its sentence. */
+export type StepProblem = Error & Readonly<{ state: string; facts: FactValues }>;
+export type Says<St extends RunStates> = Readonly<{
+  /* Invariant: The newest one counts. It never fails the step, changes its state or asks anybody. */
+  say<K extends Named<St, "working" | "waiting" | "result">>(
+    state: K,
+    facts: Values<St[K]>,
+    more?: Readonly<{ until?: number }>,
+  ): Promise<void>;
+  /* Invariant: Throw what this gives. */
+  problem<K extends Named<St, "problem">>(state: K, facts: Values<St[K]>): StepProblem;
+}>;
+
 type About<P extends Ports, G, S> = Readonly<{
   title: string;
   takes: P;
@@ -172,6 +223,7 @@ export type Step = About<Ports, Any, Any> &
     needs: readonly Need[];
     /* Invariant: It changes something outside of Paws. Paws never repeats it by itself. */
     outside?: true;
+    states?: StepStates;
     run?(paws: Any, call: Call<Any, Any>): Promise<Gave<Any>>;
     ask?: Ask<Any, Any, Any, Any>;
     agent?: Agent<Any, Any, Any, Any>;
@@ -182,11 +234,13 @@ export const step = <
   P extends Ports,
   G,
   S extends object = Record<never, never>,
+  const St extends RunStates = Record<never, never>,
 >(
   needs: N,
   about: About<P, G, S> & {
     outside?: true;
-    run(paws: StepHost<N>, call: Call<P, S>): Promise<Gave<G>>;
+    states?: St;
+    run(paws: StepHost<N> & Says<St>, call: Call<P, S>): Promise<Gave<G>>;
   },
 ): Step => ({ needs, ...about }) as unknown as Step;
 
@@ -203,7 +257,7 @@ type Ask<P extends Ports, G, S, A> = Readonly<{
 }>;
 /* Invariant: A step in which Paws asks its background helper. No virtual machine and no agent run. */
 export const asks = <P extends Ports, G, A, S extends object = Record<never, never>>(
-  about: About<P, G, S> & { ask: Ask<P, G, S, A> },
+  about: About<P, G, S> & { states?: StepStates; ask: Ask<P, G, S, A> },
 ): Step => ({ needs: [], ...about }) as unknown as Step;
 
 type Agent<P extends Ports, G, S, A> = Readonly<{
@@ -216,7 +270,7 @@ type Agent<P extends Ports, G, S, A> = Readonly<{
   Omit<Ask<P, G, S, A>, "tools" | "code">;
 /* Invariant: A step for a coding agent in a checkout on a virtual machine of its own. It runs commands and checks, and Paws takes no commit from it. */
 export const works = <P extends Ports, G, A, S extends object = Record<never, never>>(
-  about: About<P, G, S> & { agent: Agent<P, G, S, A> },
+  about: About<P, G, S> & { states?: StepStates; agent: Agent<P, G, S, A> },
 ): Step => ({ needs: [], ...about }) as unknown as Step;
 
 type Plain = string | number | boolean;
