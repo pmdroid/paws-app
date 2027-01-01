@@ -172,7 +172,7 @@ export async function workExecutionFixture(
       }),
     };
     return {
-      ...{ work, results, artifacts },
+      ...{ work, results, artifacts, kinds },
       async pass(): Promise<string | null> {
         const job = await db.run((q) =>
           claimNextJobSteps(q, {

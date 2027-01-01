@@ -120,6 +120,21 @@ test("a repository that was taken away stops the next step and every press", asy
   expect(await w.work()).toHaveLength(1);
 });
 
+test("a repository that was taken away stops a helper that nobody asked yet", async () => {
+  const w = await world(triage);
+  await w.start("pylon", "ticket", ticket());
+  await w.first.service.follow((await w.run()).id);
+  await w.team("support", ["member"], []);
+  const { rows } = await w.drain();
+  expect(rows.cause).toMatchObject({
+    ...{
+      state: "failed",
+      reason: "The team support may not use acme/commerce. An admin can allow it.",
+    },
+  });
+  expect(w.asked).toEqual([]);
+});
+
 test("Go for a repository that this workflow or workspace doesn't have starts nothing", async () => {
   const w = await waiting();
   await w.decide("decide", "go", { ...plan, repository: "acme/secret" });

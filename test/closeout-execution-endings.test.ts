@@ -8,7 +8,6 @@ import {
   enqueueJob,
   EXECUTION_ENDED_QUEUE,
   parkCloseoutSteps,
-  wakeWaitingJobSteps,
 } from "../src/db";
 import { readRunnerCommand } from "../src/executions";
 import { checkCommands } from "../src/loop/check-commands";
@@ -96,7 +95,7 @@ async function wake(f: Fixture): Promise<void> {
     }),
   );
   const { execution } = job!.payload as { execution: string };
-  await f.db.transaction((q) => wakeWaitingJobSteps(q, execution, f.clock.now()));
+  await f.main.kinds.runner.ended!(await f.read(execution));
 }
 
 const start = (f: Fixture) =>

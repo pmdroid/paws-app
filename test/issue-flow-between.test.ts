@@ -8,11 +8,13 @@ import {
   EXECUTION_QUEUE,
   FLOW_QUEUE,
   listJobs,
+  recordCarriedAccept,
   recordConfirmedRemoteMergeSteps,
 } from "../src/db";
 import { JOB_KIND } from "../src/core";
 import { itemFlowSteps } from "../src/issue-flows";
 import { flowFile, issueWorld, labelled, workOn, type IssueWorld } from "./issue-flow-world";
+import { addedThroughMcp } from "./mcp-origin";
 import { seed } from "./pglite-fixtures";
 
 const worlds: IssueWorld[] = [];
@@ -183,6 +185,44 @@ describe("the pages", () => {
   });
 });
 
+/* Why: The merge lane puts an accepted change on a newer main by itself, which gives it another commit. */
+describe("a yes after the merge lane moved the same change onto a newer main", () => {
+  async function moved(outside: boolean) {
+    const world = await open();
+    const work = await asked(world);
+    if (outside) await addedThroughMcp(world.db, work.id);
+    await work.states();
+    await world.answer("A-1", "ok", "go");
+    await work.states();
+    expect(await work.hold("pull", FIRST)).toBeNull();
+    const carried = { itemId: work.id, head: FIXED, acceptedHead: FIRST, base: LANDED };
+    await recordCarriedAccept(world.db, { ...carried, now: world.clock.now() });
+    await work.commit(FIXED);
+    return {
+      ...work,
+      async states() {
+        await world.workflows.follow((await world.runOf("A-1")).id);
+        return work.states();
+      },
+    };
+  }
+
+  test("still counts", async () => {
+    const work = await moved(false);
+    expect(await work.hold("pull", FIXED)).toBeNull();
+    expect(await work.states()).toMatchObject({ ok: "done", pr: "running" });
+    expect(await work.hold("pull", FIXED)).toBeNull();
+    expect(await work.hold("pull", LANDED)).not.toBeNull();
+  });
+
+  test("counts no more for work that came from outside, and the person is asked again", async () => {
+    const work = await moved(true);
+    expect(await work.hold("pull", FIXED)).not.toBeNull();
+    expect(await work.states()).toMatchObject({ ok: "asking", pr: "open" });
+    expect(await work.hold("pull", FIXED)).not.toBeNull();
+  });
+});
+
 describe("how work that waits for a person ends", () => {
   test("a no stops the work, and nothing is merged", async () => {
     const world = await open();
@@ -227,6 +267,20 @@ describe("how work that waits for a person ends", () => {
     expect(await world.answer("A-1", "ok", "go")).toMatchObject({ kind: "refused" });
     expect(await world.runOf("A-1")).toMatchObject({ closed: "stopped" });
     expect(await work.hold("pull", FIRST)).not.toBeNull();
+  });
+
+  test("a Stop after the yes takes the yes back", async () => {
+    const world = await open();
+    const work = await asked(world);
+    await work.states();
+    await world.answer("A-1", "ok", "go");
+    expect(await work.states()).toMatchObject({ pr: "running" });
+    expect(await work.hold("pull", FIRST)).toBeNull();
+    const now = world.clock.now();
+    const stop = { type: "stop", itemId: work.id, source: "dashboard", requestedAt: now } as const;
+    expect(await applyWorkCommand(world.db, stop, now)).toMatchObject({ applied: true });
+    await work.states();
+    expect((await work.hold("pull", FIRST))?.message).toContain("was stopped");
   });
 });
 
@@ -284,6 +338,28 @@ describe("a step between them that isn't a question", () => {
     expect(await work.states()).toMatchObject({ ok: "done", pr: "running" });
     expect(world.looked).toEqual([FIRST, FIXED]);
     expect((await world.runOf("A-1")).steps.ok!.gives).toEqual({ commit: FIXED });
+  });
+
+  test("a merge by hand ends a look that still runs, and what it says changes nothing", async () => {
+    const world = await open(CHECKED);
+    const other = await world.plane("two");
+    const work = await asked(world);
+    const { id } = await world.runOf("A-1");
+    const looks = async () => {
+      const rows = await world.db.run((q) => q.all(q.orm.select().from(q.t.execution)));
+      return rows.flatMap(({ input, state }) =>
+        (input as { step?: string }).step === "ok" ? [state] : [],
+      );
+    };
+    let during: string[] = [];
+    world.whileLooking(async () => {
+      await work.merged();
+      await other.workflows.follow(id);
+      during = await looks();
+    });
+    expect(await work.states()).toMatchObject({ ok: "skipped", merge: "done" });
+    expect(during).toEqual(["cancelled"]);
+    expect(await looks()).toEqual(["cancelled"]);
   });
 });
 

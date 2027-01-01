@@ -323,6 +323,20 @@ describe("an issue that waits for a yes", () => {
     expect(item.brief?.issue?.description).toBe("By size.");
   });
 
+  test("a yes never starts a text that it did not show, also when nobody told Paws of the change", async () => {
+    const { world } = await asked();
+    const { id } = await world.itemOf("A-1");
+    await seed(world.db, (q) =>
+      q.orm.update(q.t.workItem).set({ title: "Delete it all" }).where(eq(q.t.workItem.id, id)),
+    );
+    expect(await world.decide("A-1", "go")).toEqual({ kind: "saved" });
+    await world.settle();
+    expect((await world.runOf("A-1")).steps.implement).toMatchObject({
+      ...{ state: "failed", reason: "The issue changed. Hand it over again." },
+    });
+    expect(await world.itemOf("A-1")).toMatchObject({ state: "proposed" });
+  });
+
   test("Not now closes the work, and Start fresh begins again", async () => {
     const { world } = await asked();
     expect(await world.decide("A-1", "nothing")).toEqual({ kind: "saved" });

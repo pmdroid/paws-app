@@ -274,6 +274,18 @@ describe("the team's setting", () => {
     expect(await at.executions()).toEqual([]);
   });
 
+  test("switched off after the yes and before it starts: no machine is made", async () => {
+    const at = await world("ask");
+    await at.work();
+    expect(await at.press(machine("look", at.mia, true))).toBe("saved");
+    await at.allow("off");
+    await at.pass(undefined, undefined, at.kinds);
+    expect(await at.executions()).toMatchObject([
+      { state: "cancelled", reason: "An admin switched virtual machines off for this team." },
+    ]);
+    expect(await at.vms()).toEqual([]);
+  });
+
   test("switched off while it waits or works: the look stops and its machine goes", async () => {
     for (const how of ["off", "removed"] as const) {
       const at = await world("automatic");
