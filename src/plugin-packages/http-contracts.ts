@@ -57,6 +57,7 @@ const listing = z.object({
   pluginsOff: flag,
   plugins: plugin.array(),
 });
+const who = z.enum(["starter", "team", "admin", "outside"]).nullable();
 const parts = z.object({
   check: flag,
   programs: z.object({ name: text, version: text, hosts: text.array() }).array(),
@@ -79,15 +80,21 @@ const parts = z.object({
           facts: z
             .object({ name: text, kind: z.enum(["count", "public", "name", "text"]) })
             .array(),
-          who: z.enum(["starter", "team", "admin", "outside"]).nullable(),
+          who,
         })
         .array(),
     })
     .array(),
   servers: flag,
 });
+const words = z.object({
+  stages: text.array(),
+  failures: z.object({ line: text, who }).array(),
+});
 const answer = z.union([
-  z.object({ preview: manifest.extend({ providers, parts: parts.optional() }) }),
+  z.object({
+    preview: manifest.extend({ providers, parts: parts.optional(), words: words.optional() }),
+  }),
   z.object({
     installed: manifest.pick({ package: true, version: true }),
     unchanged: flag.optional(),

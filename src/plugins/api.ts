@@ -1,3 +1,5 @@
+import type { HasToAct } from "./workflow-parts";
+
 export const PLUGIN_API_VERSION = 1;
 export const PLUGIN_KINDS = [
   "stage",
@@ -200,22 +202,26 @@ export type ProviderVmState =
   | "missing";
 export type VmExecResult = Readonly<{ exitCode: number; stdout: string; stderr: string }>;
 
-export type VmLifecycleStage =
-  | "allocating"
-  | "securing_network"
-  | "booting"
-  | "installing_packages"
-  | "installing_runner"
-  | "waiting_for_runner"
-  | "sleeping"
-  | "waking"
-  | "removing";
+export const VM_LIFECYCLE_STAGES = [
+  "allocating",
+  "securing_network",
+  "booting",
+  "installing_packages",
+  "installing_runner",
+  "waiting_for_runner",
+  "sleeping",
+  "waking",
+  "removing",
+] as const;
+export type VmLifecycleStage = (typeof VM_LIFECYCLE_STAGES)[number];
 
-export type VmLifecycleFailureCode =
-  | "provider_unavailable"
-  | "network_policy"
-  | "install_failed"
-  | "timed_out";
+export const VM_LIFECYCLE_FAILURES = [
+  "provider_unavailable",
+  "network_policy",
+  "install_failed",
+  "timed_out",
+] as const;
+export type VmLifecycleFailureCode = (typeof VM_LIFECYCLE_FAILURES)[number];
 
 export type VmLifecycleEvent =
   | { stage: VmLifecycleStage }
@@ -224,6 +230,20 @@ export type VmLifecycleEvent =
 export interface VmLifecycleReporter {
   report(event: VmLifecycleEvent): Promise<void>;
 }
+
+/* Security: Plain text, at most 120 characters each. Paws gives the meaning and adds what comes next, and only Paws says that a VM is ready.
+ * A stage or failure without a line gets the one that Paws has.
+ */
+export type VmWords = Readonly<{
+  stages?: Readonly<Partial<Record<VmLifecycleStage, string>>>;
+  failures?: Readonly<Partial<Record<VmLifecycleFailureCode, VmFailureWords>>>;
+}>;
+export type VmFailureWords = Readonly<{
+  line: string;
+  who?: HasToAct["who"];
+  /* Invariant: Needs `who`. */
+  act?: "plugin-settings" | "connections";
+}>;
 
 /* Why: "internet" reaches only the public internet; "open" also reaches the provider's own
  * network and metadata service. A plugin says only what its provider confirms.

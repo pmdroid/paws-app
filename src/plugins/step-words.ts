@@ -1,9 +1,10 @@
 import { z } from "zod";
 import { storable } from "../core";
 import { redactAgentText } from "../runner-protocol";
+import { VM_LIFECYCLE_FAILURES, VM_LIFECYCLE_STAGES, type VmWords } from "./api";
 import type { FactKind, FactValues, HasToAct, StepState, StepStates } from "./workflow-parts";
 
-/* Invariant: The one place that says which words a step may use, and that turns them into finished ones. */
+/* Invariant: The one place that says which words a step or a VM may use, and that turns them into finished ones. */
 const MOST = { states: 12, line: 120, detail: 500, facts: 10, name: 60 } as const;
 const IN_A_LINE: readonly FactKind[] = ["count", "public", "name"];
 /* Security: Everything else stays inside Paws. */
@@ -22,19 +23,35 @@ const words = {
     .refine((facts) => Object.keys(facts).length <= MOST.facts, `At most ${MOST.facts} facts.`)
     .optional(),
 };
+const toAct = {
+  who: z.enum(["starter", "team", "admin", "outside"]),
+  act: z.enum(["plugin-settings", "connections", "open-run"]).optional(),
+};
 export const StepStatesForm = z
   .record(
     z.string().regex(/^[a-z][a-z0-9_]{0,29}$/),
     z.discriminatedUnion("means", [
       z.strictObject({ means: z.enum(["working", "waiting", "result"]), ...words }),
       z.strictObject({
-        ...{ means: z.enum(["person", "problem"]), ...words },
-        who: z.enum(["starter", "team", "admin", "outside"]),
-        act: z.enum(["plugin-settings", "connections", "open-run"]).optional(),
+        ...{ means: z.enum(["person", "problem"]), ...words, ...toAct },
       }),
     ]),
   )
   .refine((states) => Object.keys(states).length <= MOST.states, `At most ${MOST.states} states.`);
+
+export const VmWordsForm = z.strictObject({
+  stages: z.partialRecord(z.enum(VM_LIFECYCLE_STAGES), words.line).optional(),
+  failures: z
+    .partialRecord(
+      z.enum(VM_LIFECYCLE_FAILURES),
+      z.strictObject({
+        line: words.line,
+        who: toAct.who.optional(),
+        act: z.enum(["plugin-settings", "connections"]).optional(),
+      }),
+    )
+    .optional(),
+});
 
 const LINK = /[a-z][a-z0-9+.-]*:\/\/\S*|www\.\S*|\]\(\S*/gi;
 /* Security: Also the characters that turn the direction of a text around, so a line can't look like another one. Half of a
@@ -89,6 +106,20 @@ export function statesProblem(states: StepStates, hasCode: boolean): string | nu
       const wrong = text === undefined ? null : textProblem(text, facts, kinds);
       if (wrong) return `the ${where} of its state "${name}" ${wrong}`;
     }
+  }
+  return null;
+}
+
+/* Security: An admin reads these lines before the install. They have no facts, so a line can only say what the admin saw. */
+export function vmWordsProblem({ stages = {}, failures = {} }: VmWords): string | null {
+  for (const [name, line] of Object.entries(stages)) {
+    const wrong = textProblem(line, {}, []);
+    if (wrong) return `the line of the stage "${name}" ${wrong}`;
+  }
+  for (const [name, { line, who, act }] of Object.entries(failures)) {
+    const wrong = textProblem(line, {}, []);
+    if (wrong) return `the line of the failure "${name}" ${wrong}`;
+    if (act && !who) return `the failure "${name}" has a button but doesn't say who has to act`;
   }
   return null;
 }
