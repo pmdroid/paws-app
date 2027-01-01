@@ -49,6 +49,7 @@ export function* startFreshBudgetSteps(q: Q, input: FreshBudget): Steps<void> {
     op: "activity",
     orderingKey: input.sessionId,
     idempotencyKey: `fresh-budget:${input.key}`,
+    detail: "quiet",
     payload: {
       sessionId: input.sessionId,
       itemId: input.itemId,

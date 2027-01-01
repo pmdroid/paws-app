@@ -676,15 +676,21 @@ export function* failureOccurrencesSteps(q: Q, since: number): Steps<FailureOccu
         runId: runAt(outbox.createdAt),
       })
       .from(outbox)
-      .innerJoin(workItem, eq(workItem.id, sql`split_part(${outbox.idempotencyKey}, ':', 2)`))
+      .innerJoin(
+        workItem,
+        or(
+          eq(workItem.id, outbox.concerns),
+          and(
+            eq(outbox.about, "closed"),
+            eq(outbox.orderingKey, sql`coalesce(${workItem.sessionKey}, ${workItem.id})`),
+          ),
+        ),
+      )
       .leftJoin(itemPullRequest, eq(itemPullRequest.itemId, workItem.id))
       .where(
         and(
           gte(outbox.createdAt, since),
-          or(
-            like(outbox.idempotencyKey, "fail:%"),
-            and(like(outbox.idempotencyKey, "closed:%"), exists(failedAt)),
-          ),
+          or(eq(outbox.about, "failed"), and(eq(outbox.about, "closed"), exists(failedAt))),
         ),
       ),
   );

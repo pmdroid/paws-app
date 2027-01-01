@@ -18,6 +18,7 @@ import {
   settleSessionMirrorInboundSteps,
   syncSessionMirrorProvidersSteps,
   type Db,
+  type MirrorOrigin,
   type SessionMirrorEventRecord,
   type Q,
   emitSessionMirrorEventSteps,
@@ -84,7 +85,9 @@ type Act = { itemId: string; person: SessionMirrorPerson; at: number };
 
 export type SessionMirrorActs = {
   /* Why: `key` is stable for the message, so a replay sends it once. */
-  message(input: Act & { body: string; key: string }): Promise<SessionMirrorActOutcome>;
+  message(
+    input: Act & { body: string; key: string; origin: MirrorOrigin },
+  ): Promise<SessionMirrorActOutcome>;
   answer(input: Act & { questionId: string; body: string }): Promise<SessionMirrorActOutcome>;
   stop(input: Act): Promise<SessionMirrorActOutcome>;
 };
@@ -106,40 +109,31 @@ export type SessionMirrorOptions = {
   pollMs?: number;
 };
 
-const MIRROR_ACT_MARKER = ":mirror:";
-
-/* Why: The key of a message a mirror sent in. The session page records the message under it, so the timeline line it adds names the instance and event it came from. */
+/* Why: The key of a message a mirror sent in. It names the instance and event, so a redelivery sends the message once. */
 function mirrorActKey(input: {
   itemId: string;
   userId: string;
   instance: string;
   eventId: string;
 }): string {
-  return `${input.itemId}:${input.userId}${MIRROR_ACT_MARKER}${input.instance}:${input.eventId}`;
+  return `${input.itemId}:${input.userId}:mirror:${input.instance}:${input.eventId}`;
 }
 
-function mirrorActOrigin(
-  eventId: string,
-  instances: readonly string[],
-): { instance: string; eventId: string } | null {
-  if (!eventId.startsWith("activity:")) return null;
-  const at = eventId.indexOf(MIRROR_ACT_MARKER);
-  if (at === -1) return null;
-  const rest = eventId.slice(at + MIRROR_ACT_MARKER.length);
-  for (const instance of [...instances].sort((a, b) => b.length - a.length))
-    if (rest.startsWith(`${instance}:`) && rest.length > instance.length + 1)
-      return { instance, eventId: rest.slice(instance.length + 1) };
-  return null;
+function savedOrigin(value: unknown): MirrorOrigin | null {
+  const { instance, eventId } = (value ?? {}) as Partial<Record<keyof MirrorOrigin, unknown>>;
+  return typeof instance === "string" && typeof eventId === "string" ? { instance, eventId } : null;
 }
+
+const isLevel = (value: unknown): value is SessionMirrorLevel =>
+  value === "quiet" || value === "standard" || value === "detailed";
 
 function eventOf(
   record: SessionMirrorEventRecord,
   context: {
-    instances: readonly string[];
     answeredByName?: string | null;
     level?: SessionMirrorLevel;
     startedInPaws?: boolean;
-  } = { instances: [] },
+  } = {},
 ): SessionMirrorEvent {
   const payload = record.payload;
   const text = (key: string): string => {
@@ -166,13 +160,16 @@ function eventOf(
     case "action":
     case "response":
     case "error": {
-      const origin = mirrorActOrigin(record.eventId, context.instances);
+      const origin = savedOrigin(payload["origin"]);
+      const detail = payload["detail"];
       return {
         ...base,
         kind: record.kind,
         body: text("body"),
         ...(origin ? { origin } : {}),
         ...(payload["interim"] === true ? { interim: true } : {}),
+        ...(isLevel(detail) ? { detail } : {}),
+        ...(payload["pawsLinks"] === true ? { pawsLinks: true } : {}),
       };
     }
     case "summary":
@@ -323,7 +320,6 @@ export function createSessionMirror(options: SessionMirrorOptions) {
       const settings = await db.run((q) => itemTrackerSessionSteps(q, record.itemId));
       const answeredBy = record.payload["answeredBy"];
       const event = eventOf(record, {
-        instances: [...instances.keys()],
         level: settings.updates,
         ...(record.kind === "session_started"
           ? { startedInPaws: await db.run((q) => startedFreshSteps(q, record.itemId)) }
@@ -427,6 +423,7 @@ export function createSessionMirror(options: SessionMirrorOptions) {
         instance: record.instance,
         eventId: record.eventId,
       }),
+      origin: { instance: record.instance, eventId: record.eventId },
     });
   }
 

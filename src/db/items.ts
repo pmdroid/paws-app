@@ -1458,7 +1458,7 @@ export function* failWorkItemSteps(
     reason,
     text,
     now,
-    (version) => `fail:${item.id}:${version}:${reason}`,
+    { about: "failed", key: (version) => `fail:${item.id}:${version}:${reason}` },
     options.stoppedByAnswer === true,
   );
   return true;
@@ -1500,6 +1500,8 @@ export function* completeMergedItemSteps(
     delivery: (yield* mergeStopRequestedSteps(q, current.id)) ? "stop" : "ordered",
     generation,
     idempotencyKey: `merged:${current.id}:${generation}`,
+    about: "merged",
+    kept: true,
     payload: {
       sessionId,
       itemId: current.id,
@@ -1569,6 +1571,7 @@ function* closeSplitParentSteps(q: Q, partId: string, now: number): Steps<void> 
       kind: "response",
       body,
       sourceKey: `merged:split:${closed.split.id}`,
+      pawsLinks: true,
       now,
     });
     return;
@@ -1581,6 +1584,9 @@ function* closeSplitParentSteps(q: Q, partId: string, now: number): Steps<void> 
     orderingKey: sessionId,
     generation,
     idempotencyKey: `merged:split:${closed.split.id}`,
+    about: "merged",
+    kept: true,
+    pawsLinks: true,
     payload: {
       sessionId,
       itemId: parent.id,
@@ -1738,12 +1744,13 @@ export function* deferWorkItemSteps(q: Q, item: WorkItemRecord, input: DeferInpu
       idempotencyKey: fault
         ? fault.reviewer === undefined
           ? `closeout-fault:${item.id}:${fault.jobId}`
-          : `${REVIEWER_ALERT}${fault.reviewer}:${item.id}:${fault.jobId}`
+          : `reviewer-fault:${fault.reviewer}:${item.id}:${fault.jobId}`
         : `retry:${item.id}:${current.version}`,
       payload: {
         sessionId: item.sessionKey ?? item.id,
         kind: input.usageLimitAgent ? "action" : "thought",
         body: input.message,
+        ...(fault?.reviewer === undefined ? {} : { reviewerFault: fault.reviewer }),
       },
       now: input.now,
     });
@@ -1759,8 +1766,6 @@ export async function deferWorkItem(
 }
 
 export type CloseoutFaults = { head: string; reasons: readonly string[] };
-
-const REVIEWER_ALERT = "reviewer-fault:";
 
 export function* reviewerFaultHoldsSteps(q: Q, reviewer: string) {
   const { job } = q.t;
@@ -1797,10 +1802,7 @@ export function* reviewerAlertedSinceSteps(q: Q, reviewer: string, since: number
       .select({ id: outbox.id })
       .from(outbox)
       .where(
-        and(
-          ilike(outbox.idempotencyKey, `${REVIEWER_ALERT}${reviewer}:%`),
-          gte(outbox.createdAt, since),
-        ),
+        and(eq(jsonField(outbox.payload, "reviewerFault"), reviewer), gte(outbox.createdAt, since)),
       )
       .limit(1),
   );
@@ -1848,7 +1850,7 @@ function* failForCapSteps(q: Q, item: WorkItemRecord, stage: TimeStage, now: num
     "cap:time",
     capActivityText(stage, stageLimits(item), awakeBreakdown(item)),
     now,
-    (version) => `cap:${item.id}:${version}:time`,
+    { about: "limit", key: (version) => `cap:${item.id}:${version}:time` },
   );
 }
 
@@ -1858,7 +1860,7 @@ function* commitFailureSteps(
   reason: string,
   text: string,
   now: number,
-  idempotencyKey: (version: number) => string,
+  failure: { about: "failed" | "limit"; key: (version: number) => string },
   stoppedByAnswer = false,
 ) {
   const version = yield* moveToFailedSteps(q, item, stoppedByAnswer, { now, reason });
@@ -1879,7 +1881,9 @@ function* commitFailureSteps(
     op: OUTBOX_ACTIVITY.op,
     orderingKey: sessionId,
     ...(afterPr ? { delivery: "ordered" as const, generation } : {}),
-    idempotencyKey: afterPr ? `closed:${item.id}:v${version}` : idempotencyKey(version),
+    ...(afterPr
+      ? { idempotencyKey: `closed:${item.id}:v${version}`, about: "closed", kept: true }
+      : { idempotencyKey: failure.key(version), about: failure.about, concerns: item.id }),
     payload: {
       sessionId,
       // Why: The session page of work with no Linear session lists only the posts that name the item.

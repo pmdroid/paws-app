@@ -20,6 +20,9 @@ import { questionSession } from "./item-reads";
 import { capacityWaitIn, readString } from "./runner-waits";
 import { createLinearSessionProgress, linearSessionProgressSteps } from "./session-progress";
 
+/* Why: A key only stops a second save. A post that is counted names its series beside it. */
+export type PostKey = string | { key: string; series: { name: string; number: number } };
+
 export type Deferred<T> = T | ((q: Q) => Steps<T>);
 
 export type SessionActivityState = {
@@ -125,7 +128,7 @@ export function activityKey(
   itemId: string,
   prefix: string,
   origin?: ActivityOrigin,
-): Deferred<string> {
+): Deferred<PostKey> {
   if (origin)
     return `${prefix}:${origin.runId}:${origin.generation}:${origin.sequence}:${origin.part}`;
   return (q) => activitySequenceSteps(state, q, itemId, prefix);
@@ -136,10 +139,9 @@ export function* activitySequenceSteps(
   q: Q,
   itemId: string,
   prefix: string,
-): Steps<string> {
+): Steps<PostKey> {
   const sequences = itemEntries(state.activitySeqs, itemId);
-  const next =
-    (sequences.get(prefix) ?? (yield* lastPostSequenceSteps(q, itemId, `${prefix}:`))) + 1;
+  const next = (sequences.get(prefix) ?? (yield* lastPostSequenceSteps(q, itemId, prefix))) + 1;
   sequences.set(prefix, next);
-  return `${prefix}:${next}`;
+  return { key: `${prefix}:${next}`, series: { name: prefix, number: next } };
 }

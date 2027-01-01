@@ -6,7 +6,6 @@ export {
   activityFromAcpEvent,
   createAcpActivityReporter,
 } from "./activity";
-export { activityDetail } from "./activity-policy";
 export { hintedRepository, repositoryAnswer } from "./repository-selection";
 export {
   createAcpReviewer,

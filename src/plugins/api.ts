@@ -632,6 +632,10 @@ export type SessionMirrorEvent = SessionMirrorEventBase &
         origin?: Readonly<{ instance: string; eventId: string }>;
         /* Invariant: Set on a response that comes before the one that finishes the session. A mirror whose system ends a session at a response shows it without ending the session. */
         interim?: true;
+        /* Invariant: The least level that shows this message. Without it a response or an error shows at every level, and the rest from "standard" on. */
+        detail?: SessionMirrorLevel;
+        /* Why: The body links to Paws pages by path, so a mirror outside of Paws adds the public address. */
+        pawsLinks?: true;
       }>
     | Readonly<{ kind: "plan"; steps: readonly SessionMirrorPlanStep[] }>
     | Readonly<{
@@ -755,7 +759,6 @@ export type IssueSourceHost = Readonly<{
     issueId: string,
   ): Promise<{ open: boolean; latest: { state: string; createdAt: number } | null }>;
   handledStart?(instance: string, issueId: string, eventId: string): Promise<boolean>;
-  activityDetail?(kind: string, sourceKey: string): "quiet" | "standard" | "detailed";
   sessionUrl?(sessionId: string, itemId?: string): string | null;
   log?(line: string): void;
   count?: {

@@ -197,6 +197,7 @@ import {
   startupFailure,
   workMark,
   type Deferred,
+  type PostKey,
   type SessionActivityState,
 } from "./session-activity";
 import { closeStoppedChange } from "./close-change";
@@ -210,6 +211,7 @@ import {
   queuePost,
   postDueKeepalive,
   startKeepalive,
+  type ActivityDetails,
   type ProgressPostState,
 } from "./progress-posts";
 import { acceptedResumeNeedsTurn, mergeAcceptedWork, settleRejectedPush } from "./accepted-work";
@@ -498,7 +500,6 @@ import {
   publishedPullRequestBody,
   pullRequestTitleFor,
   type ActionDetails,
-  type ProgressUpdate,
   type SessionPlanStep,
   type RepositoryHints,
   type CandidateRepository,
@@ -3497,6 +3498,7 @@ export class Orchestrator {
       "thought",
       waiting,
       `${item.id}:policy-read:${error.path}:${retry?.since ?? now}`,
+      { whileQueued: true },
     );
     if (
       (item.state === "verifying" && job.queue !== JOB_KIND.reverify) ||
@@ -5427,7 +5429,7 @@ export class Orchestrator {
     const key = `${item.currentRunId ?? item.id}:closeout:${crypto.randomUUID()}`;
     const report = (
       body: string,
-      noteKey: Deferred<string> = activityKey(this.sessionActivityState(), item.id, key),
+      noteKey: Deferred<PostKey> = activityKey(this.sessionActivityState(), item.id, key),
     ) => {
       if (deps.signal?.aborted) return;
       void postWhileReporting(this.progressPostState(), item, "thought", body, noteKey, {}, () => {
@@ -6428,6 +6430,7 @@ export class Orchestrator {
         ...OUTBOX_ACTIVITY,
         orderingKey: sessionId,
         idempotencyKey: `${itemId}:rulecheck-findings:${thought.head}`,
+        concerns: itemId,
         payload: {
           sessionId,
           itemId,
@@ -7792,6 +7795,7 @@ export class Orchestrator {
         journal: this.options.journal,
       }),
       `${sessionDone === "pull_request" ? "pull-request-ready" : "pull-request-opened"}:${item.id}:${generation}`,
+      { about: sessionDone === "pull_request" ? "ready" : "opened", afterPullRequest: true },
     );
     const sessionProgress = await openSessionProgress(this.sessionActivityState(), item);
     await sessionProgress?.link("Pull request", published.pull.url);
@@ -8302,7 +8306,7 @@ export class Orchestrator {
   }
 
   private postAfterPullRequest(item: WorkItemRecord, body: string, key: string): void {
-    const details = { id: randomUUID() };
+    const details = { id: randomUUID(), afterPullRequest: true as const };
     void this.queuePost(item.id, (q) =>
       this.postAfterPullRequestSteps(q, item, body, key, details),
     );
@@ -8313,7 +8317,7 @@ export class Orchestrator {
     item: WorkItemRecord,
     body: string,
     key: string,
-    details: Pick<ProgressUpdate, "id">,
+    details: ActivityDetails,
   ): Steps<void> {
     if (!(yield* this.jobCurrentSteps(q, item.id))) return;
     if (yield* this.stoppedSteps(q, item.id)) return;
@@ -10184,7 +10188,9 @@ export class Orchestrator {
       )
         await this.store.run((q) => releaseRunCapacitySteps(q, current.currentRunId!, this.now()));
     } else {
-      await this.post(current, "error", text, `fail:${current.id}:${current.version}:${reason}`);
+      await this.post(current, "error", text, `fail:${current.id}:${current.version}:${reason}`, {
+        about: "failed",
+      });
     }
     await this.dispatch();
   }
@@ -10341,7 +10347,7 @@ export class Orchestrator {
           const key = origin
             ? `update:${item.id}:${origin.runId}:${origin.generation}:${origin.sequence}`
             : `update:${item.id}:${this.now()}`;
-          await this.post(item, visible ? "action" : "thought", line, key);
+          await this.post(item, visible ? "action" : "thought", line, key, { author: "agent" });
           await this.flush();
         }
         return allowed;
@@ -10361,7 +10367,7 @@ export class Orchestrator {
         const key = origin
           ? `reply:${item.id}:${origin.runId}:${origin.generation}:${origin.sequence}`
           : activityKey(this.sessionActivityState(), item.id, `reply:${item.id}`);
-        await this.post(item, "response", publicToolText(text), key);
+        await this.post(item, "response", publicToolText(text), key, { afterPullRequest: true });
         await this.flush();
         return { posted: true };
       },
@@ -12895,6 +12901,7 @@ export class Orchestrator {
               "thought",
               `Working in ${await this.store.run((q) => repositoryNameSteps(q, choice.bind))}.`,
               `${item.id}:repository`,
+              { whileQueued: true },
             );
           await this.flush();
           return true;

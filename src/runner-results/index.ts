@@ -438,6 +438,8 @@ export function createRunnerResults(options: {
             action: "session.message",
             body: `${member.name} sent a message: ${queued.body}`,
             key: `message:${queued.requestKey}`,
+            message: true,
+            origin: queued.origin,
             now: now(),
           });
         }

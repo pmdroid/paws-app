@@ -34,7 +34,12 @@ export function keepLeftForLaterSteps(now: () => number) {
       kind: "response" as const,
       body,
     };
-    yield* recordSessionActivitySteps(q, { ...payload, sourceKey, now: now() });
+    yield* recordSessionActivitySteps(q, {
+      ...payload,
+      sourceKey,
+      pawsLinks: true,
+      now: now(),
+    });
     if (saved.ok)
       journal(
         `item ${item.key} kept ${saved.items.length} parts left for later as follow-up work: ${saved.items.map((part) => part.identifier).join(", ")}`,

@@ -3120,7 +3120,7 @@ function verdictCandidates(
 ): VerdictCandidate[] {
   const found: VerdictCandidate[] = [];
   for (const row of rows) {
-    const parsed = verdictKey(record.id, row.idempotencyKey);
+    const parsed = row.concerns === record.id ? savedVerdict(row.payload) : null;
     if (parsed) {
       const summary = readString(row.payload, "body") ?? "";
       const decision = decisionOf(parsed.outcome) ?? decisionFromSummary(summary);
@@ -3131,18 +3131,6 @@ function verdictCandidates(
           decision,
           summary,
           head: parsed.head,
-        });
-      }
-    }
-    if (row.idempotencyKey === `${record.id}:exhausted`) {
-      const summary = readString(row.payload, "body") ?? "";
-      if (summary.trim()) {
-        found.push({
-          at: row.createdAt,
-          score: 0,
-          decision: "exhausted",
-          summary,
-          head: null,
         });
       }
     }
@@ -3567,7 +3555,7 @@ function mergeSteps(job: Job | undefined): StatusMergeEntry["steps"] {
 
 export function indexActivityRows(rows: readonly OutboxRow[]) {
   const position = new Map<OutboxRow, number>();
-  const byKeyOwner = new Map<string, OutboxRow[]>();
+  const byOwner = new Map<string, OutboxRow[]>();
   const bySession = new Map<string, OutboxRow[]>();
   const add = (index: Map<string, OutboxRow[]>, key: string, row: OutboxRow) => {
     const list = index.get(key);
@@ -3577,15 +3565,14 @@ export function indexActivityRows(rows: readonly OutboxRow[]) {
   rows.forEach((row, at) => {
     if (row.op !== "activity") return;
     position.set(row, at);
-    const parts = row.idempotencyKey.split(":");
-    add(byKeyOwner, (parts[0] === "cap" || parts[0] === "fail" ? parts[1] : parts[0]) ?? "", row);
+    if (row.concerns !== null) add(byOwner, row.concerns, row);
     if (row.orderingKey !== null) add(bySession, row.orderingKey, row);
   });
   return {
     for(record: WorkItemRecord, stored: readonly StoredRun[]): OutboxRow[] {
       const found = new Set<OutboxRow>([
-        ...(byKeyOwner.get(record.id) ?? []),
-        ...stored.flatMap((run) => byKeyOwner.get(run.id) ?? []),
+        ...(byOwner.get(record.id) ?? []),
+        ...stored.flatMap((run) => byOwner.get(run.id) ?? []),
         ...(record.sessionKey === null ? [] : (bySession.get(record.sessionKey) ?? [])),
       ]);
       return [...found].sort((left, right) => position.get(left)! - position.get(right)!);
@@ -3608,8 +3595,9 @@ export function recentAgentMessage(
       continue;
     // Security: A shared session key alone does not identify the recipient of an update.
     if (
-      !row.idempotencyKey.startsWith(record.id + ":") &&
-      !runs.some((run) => row.idempotencyKey.startsWith(run.id + ":"))
+      row.about === "failed" ||
+      row.about === "limit" ||
+      (row.concerns !== record.id && !runs.some((run) => row.concerns === run.id))
     )
       continue;
     const text = readString(row.payload, "body")?.trim();
@@ -3684,9 +3672,7 @@ function turnAuthor(payload: string): string {
 
 function concerns(row: OutboxRow, record: WorkItemRecord, runId: string): boolean {
   if (row.op !== "activity") return false;
-  const key = row.idempotencyKey;
-  if (key.startsWith(`${runId}:`) || key.startsWith(`${record.id}:`)) return true;
-  if (key.startsWith(`cap:${record.id}:`) || key.startsWith(`fail:${record.id}:`)) return true;
+  if (row.concerns === runId || row.concerns === record.id) return true;
   const body = readString(row.payload, "body") ?? "";
   return (
     record.sessionKey !== null && row.orderingKey === record.sessionKey && body.includes(record.key)
@@ -3698,10 +3684,14 @@ export function pullRequest(
   rows: readonly OutboxRow[],
   repo: string | undefined,
 ): StatusPullRequest | null {
-  const prefix = `${record.id}:pr:`;
-  const row = latest(rows, (candidate) => candidate.idempotencyKey.startsWith(prefix));
+  const pullNumber = (row: OutboxRow) =>
+    (row.payload as { pullNumber?: unknown } | null)?.pullNumber;
+  const row = latest(
+    rows,
+    (candidate) => candidate.concerns === record.id && pullNumber(candidate) !== undefined,
+  );
   if (row === undefined) return null;
-  const number = Number(row.idempotencyKey.slice(prefix.length));
+  const number = Number(pullNumber(row));
   if (!Number.isInteger(number) || number < 1) return null;
   const body = readString(row.payload, "body") ?? "";
   const matched = /https?:\/\/[^\s)]+/.exec(body)?.[0]?.replace(/[.,)]+$/, "");
@@ -3812,16 +3802,10 @@ function isMergeJob(queue: string): boolean {
   return queue === MERGE_QUEUE || queue.startsWith(`${MERGE_QUEUE}.`);
 }
 
-function verdictKey(itemId: string, key: string): { head: string; outcome: string } | null {
-  const prefix = `${itemId}:verdict:`;
-  if (!key.startsWith(prefix)) return null;
-  const rest = key.slice(prefix.length);
-  const split = rest.lastIndexOf(":");
-  if (split <= 0) return null;
-  const head = rest.slice(0, split);
-  const outcome = rest.slice(split + 1);
-  if (!head || !outcome) return null;
-  return { head, outcome };
+function savedVerdict(payload: unknown): { head: string | null; outcome: string } | null {
+  const { verdict } = (payload ?? {}) as { verdict?: { head?: unknown; outcome?: unknown } };
+  if (typeof verdict?.outcome !== "string") return null;
+  return { head: typeof verdict.head === "string" ? verdict.head : null, outcome: verdict.outcome };
 }
 
 function parseQuestion(body: string): { title: string; body: string; context: string } {

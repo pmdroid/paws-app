@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNull, or, like, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import type { Db, Q, Steps } from "./db";
 import { auditWorkspaceAccessSteps } from "./workspace";
 import { interimResponseSteps } from "./session-done";
@@ -10,6 +10,31 @@ export type SessionActivityKind = (typeof SESSION_ACTIVITY_KINDS)[number];
 export const isSessionActivityKind = (kind: unknown): kind is SessionActivityKind =>
   (SESSION_ACTIVITY_KINDS as readonly unknown[]).includes(kind);
 
+/* Why: What a message says happened to the work. Paws decides from this, so a message can change its words and its key. */
+export type MessageAbout =
+  | "opened"
+  | "ready"
+  | "merged"
+  | "closed"
+  | "failed"
+  | "limit"
+  | "stopped";
+
+export type MessageAuthor = "person" | "person_message" | "agent";
+
+export type MirrorOrigin = { instance: string; eventId: string };
+
+export type SessionMessageFacts = {
+  about?: MessageAbout;
+  author?: MessageAuthor;
+  series?: { name: string; number: number };
+  /* Invariant: The least detail at which a mirror shows the message. Without it the kind decides. */
+  detail?: "quiet" | "standard" | "detailed";
+  /* Why: The body links to Paws pages, which need the public address outside of Paws. */
+  pawsLinks?: true;
+  origin?: MirrorOrigin;
+};
+
 export type SessionActivityEntry = {
   id: number;
   sessionId: string;
@@ -17,6 +42,7 @@ export type SessionActivityEntry = {
   kind: SessionActivityKind;
   body: string;
   sourceKey: string;
+  author: MessageAuthor | null;
   createdAt: number;
 };
 
@@ -29,7 +55,7 @@ export function* recordSessionActivitySteps(
     body: string;
     sourceKey: string;
     now: number;
-  },
+  } & SessionMessageFacts,
 ): Steps<void> {
   if (entry.body.trim() === "") return;
   yield* q.exec(
@@ -41,18 +67,31 @@ export function* recordSessionActivitySteps(
         kind: entry.kind,
         body: entry.body,
         sourceKey: entry.sourceKey,
+        about: entry.about ?? null,
+        author: entry.author ?? null,
+        series: entry.series?.name ?? null,
+        seriesNumber: entry.series?.number ?? null,
         createdAt: entry.now,
       })
       .onConflictDoNothing(),
   );
   if (entry.itemId !== null) {
     const interim =
-      entry.kind === "response" && (yield* interimResponseSteps(q, entry.itemId, entry.sourceKey));
+      entry.kind === "response" && (yield* interimResponseSteps(q, entry.itemId, entry.about));
+    const detail =
+      entry.detail ??
+      (entry.author === "agent" && entry.kind === "thought" ? "detailed" : undefined);
     yield* emitSessionMirrorEventSteps(q, {
       itemId: entry.itemId,
       kind: entry.kind,
       eventId: `activity:${entry.sourceKey}`,
-      payload: { body: entry.body, ...(interim ? { interim } : {}) },
+      payload: {
+        body: entry.body,
+        ...(interim ? { interim } : {}),
+        ...(detail ? { detail } : {}),
+        ...(entry.pawsLinks ? { pawsLinks: true } : {}),
+        ...(entry.origin ? { origin: entry.origin } : {}),
+      },
       now: entry.now,
     });
   }
@@ -84,11 +123,7 @@ export function* latestSessionMessagesSteps(
             t.itemId,
             items.map((row) => row.id),
           ),
-          or(
-            inArray(t.itemId, native),
-            like(t.sourceKey, "paws-action:%"),
-            like(t.sourceKey, "post:update:%"),
-          ),
+          or(inArray(t.itemId, native), isNotNull(t.author)),
         ),
       )
       .orderBy(t.itemId, desc(t.createdAt), desc(t.id)),
@@ -129,7 +164,11 @@ export function* sessionActivitySteps(
   );
   return rows
     .toReversed()
-    .flatMap((row) => (isSessionActivityKind(row.kind) ? [{ ...row, kind: row.kind }] : []));
+    .flatMap((row) =>
+      isSessionActivityKind(row.kind)
+        ? [{ ...row, kind: row.kind, author: row.author as MessageAuthor | null }]
+        : [],
+    );
 }
 
 const SESSION_ACTION_KEY = "paws-action:";
@@ -142,6 +181,9 @@ type SessionAction = {
   body: string;
   /* Why: Unique for this action, so a replay records it once. */
   key: string;
+  /* Why: The line carries the text that the person wrote to the agent. */
+  message?: true;
+  origin?: MirrorOrigin | null;
   now: number;
 };
 
@@ -152,6 +194,8 @@ export function* recordSessionActionSteps(q: Q, input: SessionAction): Steps<voi
     kind: "action",
     body: input.body,
     sourceKey: `${SESSION_ACTION_KEY}${input.key}`,
+    author: input.message ? "person_message" : "person",
+    ...(input.origin ? { origin: input.origin } : {}),
     now: input.now,
   });
   yield* auditWorkspaceAccessSteps(q, {

@@ -322,7 +322,6 @@ import {
 import { startHost, createLagWatchdog, createProcessMetrics } from "./host";
 import { agentRequestFile, providerProgramPin, recoverRunnerWorkStall } from "./runner-work";
 import {
-  activityDetail,
   languageRepositoryReader,
   acceptCodeHostDelivery,
   itemCiJob,
@@ -1878,7 +1877,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         }
       : {}),
     runsJobs: roleRunsJobs(runtime.role),
-    activityDetail,
     acts: sessionPageActs({
       db: store,
       send: () => (orchestrator ? (input) => orchestrator!.sendFromPaws(input) : null),

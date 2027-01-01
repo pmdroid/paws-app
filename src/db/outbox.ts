@@ -1,5 +1,10 @@
 import { isIssueSourceRateLimit } from "../core";
-import { isSessionActivityKind, recordSessionActivitySteps } from "./session-activity";
+import {
+  isSessionActivityKind,
+  recordSessionActivitySteps,
+  type MessageAbout,
+  type SessionMessageFacts,
+} from "./session-activity";
 import { itemTrackerSessionSteps } from "./tracker-session";
 import {
   and,
@@ -11,12 +16,10 @@ import {
   ilike,
   inArray,
   isNull,
-  like,
   lt,
   ne,
   notExists,
   notInArray,
-  notLike,
   or,
   sql,
 } from "drizzle-orm";
@@ -99,7 +102,18 @@ const PROGRESS_SQL = (row: string) =>
 
 export type OutboxDelivery = "ordered" | "progress" | "critical" | "terminal" | "stop";
 
+/* Why: "answer" notes the answer to a question. It belongs to the question mirror. */
+export type OutboxAbout = MessageAbout | "answer";
+
 export type NewOutbox = {
+  about?: OutboxAbout;
+  /* Why: The item or run whose activity list on the dashboard shows the row. */
+  concerns?: string | null;
+  /* Invariant: The row stays after it was sent. */
+  kept?: true;
+  series?: SessionMessageFacts["series"];
+  detail?: SessionMessageFacts["detail"];
+  pawsLinks?: true;
   delivery?: OutboxDelivery;
   generation?: number;
   target: OutboxTarget;
@@ -114,6 +128,8 @@ export type NewOutbox = {
 };
 
 export type OutboxRow = {
+  about: OutboxAbout | null;
+  concerns: string | null;
   delivery?: OutboxDelivery;
   generation?: number;
   id: number;
@@ -255,15 +271,14 @@ export function* listDashboardOutboxSteps(q: Q, scope: DashboardOutboxScope) {
   const owners = [...new Set([...scope.itemIds, ...scope.runIds])];
   const sessions = [...new Set(scope.sessionKeys)];
   if (owners.length === 0 && sessions.length === 0) return [];
-  const first = sql`split_part(${outbox.idempotencyKey}, ':', 1)`;
-  const second = sql`split_part(${outbox.idempotencyKey}, ':', 2)`;
-  const owner = sql`(CASE WHEN ${first} IN ('cap', 'fail') THEN ${second} ELSE ${first} END)`;
   const activity = eq(outbox.op, "activity");
   const items = [...new Set(scope.itemIds)];
   const matches = or(
-    owners.length === 0 ? undefined : and(activity, inArray(owner, owners)),
+    owners.length === 0 ? undefined : and(activity, inArray(outbox.concerns, owners)),
     sessions.length === 0 ? undefined : and(activity, inArray(outbox.orderingKey, sessions)),
-    items.length === 0 ? undefined : and(inArray(first, items), eq(second, "pr")),
+    items.length === 0
+      ? undefined
+      : and(inArray(outbox.concerns, items), sql`(${outbox.payload}->'pullNumber') IS NOT NULL`),
   );
   const rows = yield* q.all(
     q.orm
@@ -852,11 +867,6 @@ export function* attachSessionUpdatesSteps(q: Q, id: number, now: number) {
 }
 
 const SESSION_FIELDS = new Set([
-  "agentSteps",
-  "hostPlan",
-  "phase",
-  "restartVersion",
-  "waits",
   "sessionId",
   "plan",
   "summary",
@@ -943,7 +953,7 @@ export const QUESTIONS_NOT_MIRRORED = "Questions are not mirrored to the Linear 
 /* Why: A question, its reminder and the note that it was answered in Paws all belong to the question mirror. With the mirror switched off they are stored as dropped, so the question is asked and answered on the Paws session page only. */
 function* unmirroredQuestionSteps(q: Q, row: NewOutbox): Steps<boolean> {
   if (row.target !== "linear") return false;
-  const question = row.op === "activity" && row.idempotencyKey.startsWith("paws-answer:");
+  const question = row.op === "activity" && row.about === "answer";
   const itemId = outboxItemId(row);
   return (
     question && itemId !== null && !(yield* itemTrackerSessionSteps(q, itemId)).mirrorQuestions
@@ -983,6 +993,10 @@ function* recordSessionTimelineSteps(q: Q, row: NewOutbox, now: number): Steps<v
     kind: payload.kind,
     body: payload.body,
     sourceKey: `outbox:${row.idempotencyKey}`,
+    ...(row.about && row.about !== "answer" ? { about: row.about } : {}),
+    ...(row.series ? { series: row.series } : {}),
+    ...(row.detail ? { detail: row.detail } : {}),
+    ...(row.pawsLinks ? { pawsLinks: true as const } : {}),
     now,
   });
 }
@@ -1060,6 +1074,9 @@ function* insertOutboxSteps(q: Q, row: NewOutbox, ignore = false) {
         : blocked
           ? "Rejected by the persisted session fence."
           : null,
+    about: row.about ?? null,
+    concerns: row.concerns ?? null,
+    kept: row.kept ?? false,
     activityRunId: sql`(SELECT ${workItem.currentRunId} FROM ${workItem} WHERE ${workItem.id} = ${itemId})`,
   });
   const inserted = yield* q.one(
@@ -1223,6 +1240,8 @@ function* getFenceSteps(q: Q, target: OutboxTarget, orderingKey: string) {
 
 function mapOutbox(row: typeof pgSchema.outbox.$inferSelect): OutboxRow {
   return {
+    about: row.about as OutboxAbout | null,
+    concerns: row.concerns,
     delivery: row.deliveryKind as OutboxDelivery,
     generation: row.deliveryGeneration,
     id: row.id,
@@ -1266,7 +1285,7 @@ export function* dropUnsentSessionActivitySteps(q: Q, input: SessionActivityDrop
   );
 }
 
-export function* linearOutboxKeyedSteps(q: Q, prefix: string) {
+export function* linearOutboxRecordedSteps(q: Q, idempotencyKey: string) {
   const { outbox } = q.t;
   const row = yield* q.one(
     q.orm
@@ -1275,7 +1294,7 @@ export function* linearOutboxKeyedSteps(q: Q, prefix: string) {
       .where(
         and(
           eq(outbox.target, "linear"),
-          like(outbox.idempotencyKey, `${prefix.replace(/[\\%_]/g, "\\$&")}%`),
+          eq(outbox.idempotencyKey, idempotencyKey),
           or(ne(outbox.status, "dropped"), eq(outbox.error, NO_LINEAR_SESSION)),
         ),
       )
@@ -1295,15 +1314,6 @@ export function* outboxKeyExistsSteps(q: Q, idempotencyKey: string) {
   return row !== undefined;
 }
 
-const KEPT_SENT_OUTBOX_KEYS = [
-  "pull-request-ready:",
-  "merged:",
-  "closed:",
-  "parent-summary:",
-  "link-ask-reminder:",
-  "paused-runner:",
-];
-
 export function* pruneSentOutboxSteps(q: Q, cutoff: number, limit: number): Steps<number> {
   const { outbox } = q.t;
   const newer = alias(outbox, "newer");
@@ -1315,7 +1325,7 @@ export function* pruneSentOutboxSteps(q: Q, cutoff: number, limit: number): Step
         eq(outbox.status, "sent"),
         lt(outbox.sentAt, cutoff),
         notInArray(outbox.deliveryKind, ["terminal", "stop"]),
-        ...KEPT_SENT_OUTBOX_KEYS.map((prefix) => notLike(outbox.idempotencyKey, `${prefix}%`)),
+        eq(outbox.kept, false),
         or(
           isNull(outbox.orderingKey),
           exists(

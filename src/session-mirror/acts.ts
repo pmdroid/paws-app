@@ -36,10 +36,10 @@ export function sessionPageActs(input: {
     return value;
   }
   return {
-    async message({ itemId, person, body, key, at }) {
+    async message({ itemId, person, body, key, origin, at }) {
       const outcome = await sendSessionMessageAs(
         input.db,
-        { itemId, message: body, key, ...person, requestedAt: at },
+        { itemId, message: body, key, origin, ...person, requestedAt: at },
         ready(input.send()),
         now,
       );

@@ -7,7 +7,7 @@ import {
   openQuestionRowSteps,
   recordItemCandidateSteps,
   type WorkItemRecord,
-  linearOutboxKeyedSteps,
+  linearOutboxRecordedSteps,
   type Q,
   type Steps,
 } from "../db";
@@ -112,7 +112,7 @@ export function* outsidePushSteps(
   const candidate = yield* getItemCandidateSteps(q, item.id);
   if (!candidate || candidate.sha === delivery.head) return null;
   const key = `outside-push:${item.id}:${delivery.head}`;
-  if (yield* linearOutboxKeyedSteps(q, key)) return null;
+  if (yield* linearOutboxRecordedSteps(q, key)) return null;
   yield* enqueueOutboxOnceSteps(q, {
     target: "linear",
     op: "activity",

@@ -90,7 +90,9 @@ function* noteWaitSteps(
       return;
   }
   if (wait.kind === "runner" && wait.reminderKey && wait.noRunner) {
-    yield* postSteps(state, q, item, "thought", wait.noRunner, wait.reminderKey);
+    yield* postSteps(state, q, item, "thought", wait.noRunner, wait.reminderKey, {
+      whileQueued: true,
+    });
     state.waitFaces().set(wait.itemId, face);
     if (!wait.restart) return;
   }
