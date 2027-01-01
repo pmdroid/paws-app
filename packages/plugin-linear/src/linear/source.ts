@@ -65,7 +65,7 @@ const level = (value: (typeof LINEAR_MIRROR_DETAILS)[number], description: strin
   z.literal(value).meta({ title: value[0]!.toUpperCase() + value.slice(1), description });
 const sessionEnd = (value: string, title: string) => z.literal(value).meta({ title });
 
-/* Invariant: Paws reads these four by name from any tracker that declares them. */
+/* Invariant: Paws reads these by name from any tracker that declares them. */
 const sessionValues = {
   updates: z
     .union([
@@ -102,6 +102,12 @@ const sessionValues = {
     title: "Quiet minutes",
     description:
       "How long the pull request has to be quiet, from 1 to 120 minutes. Counts only when the session waits for a quiet pull request.",
+  }),
+  /* Security: Paws reads the saved value itself and leaves the words out, so this plugin never gets them while it is off. */
+  share_workflow_words: z.boolean().default(false).meta({
+    title: "Share words from workflow files",
+    description:
+      "Shows step titles and lines from your workflow files in the Linear session. While this is off, Linear gets the words of Paws and of its plugins.",
   }),
 };
 const values = z.strictObject({

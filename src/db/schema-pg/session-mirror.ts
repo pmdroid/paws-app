@@ -1,4 +1,13 @@
-import { bigint, check, index, integer, pgTable, text, unique } from "drizzle-orm/pg-core";
+import {
+  bigint,
+  check,
+  index,
+  integer,
+  pgTable,
+  text,
+  unique,
+  uniqueIndex,
+} from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 
 /* Why: The issue provider plugins that mirror sessions, by plugin name. Each process that installs a mirror lists its plugins here at startup, so a session event is stored only for work whose source can take it. */
@@ -7,6 +16,7 @@ export const sessionMirrorProvider = pgTable("session_mirror_provider", {
   updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
 });
 
+/* Why: `plan`, `waiting_on_person` and `summary` are only in rows from before `status`, which says all three. */
 export const SESSION_MIRROR_EVENT_KINDS = [
   "session_started",
   "thought",
@@ -19,6 +29,7 @@ export const SESSION_MIRROR_EVENT_KINDS = [
   "waiting_on_person",
   "summary",
   "session_ended",
+  "status",
 ] as const;
 export type SessionMirrorEventKind = (typeof SESSION_MIRROR_EVENT_KINDS)[number];
 export const SESSION_MIRROR_DELIVERY_OUTCOMES = ["delivered", "failed", "skipped"] as const;
@@ -51,10 +62,14 @@ export const sessionMirrorEvent = pgTable(
     index("session_mirror_event_pending")
       .on(table.sessionId, table.id)
       .where(sql`delivered_at IS NULL`),
+    /* Invariant: At most one status of a piece of work waits. Its words are made right before it is sent. */
+    uniqueIndex("session_mirror_event_status")
+      .on(table.itemId)
+      .where(sql`kind = 'status' AND delivered_at IS NULL`),
     index("session_mirror_event_session").on(table.sessionId, table.kind, table.id),
     check(
       "session_mirror_event_kind",
-      sql`kind IN ('session_started', 'thought', 'action', 'response', 'error', 'plan', 'question_opened', 'question_answered', 'waiting_on_person', 'summary', 'session_ended')`,
+      sql`kind IN ('session_started', 'thought', 'action', 'response', 'error', 'plan', 'question_opened', 'question_answered', 'waiting_on_person', 'summary', 'session_ended', 'status')`,
     ),
     check(
       "session_mirror_event_outcome",

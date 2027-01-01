@@ -47,6 +47,7 @@ export * from "./work-schedules";
 export * from "./session-activity";
 export * from "./session-messages";
 export * from "./session-mirror";
+export * from "./status";
 export * from "./linear-plugin-path";
 export * from "./work-item-files";
 export * from "./mcp";

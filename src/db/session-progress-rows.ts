@@ -3,7 +3,6 @@ import type { SessionPlanStep } from "../core";
 import { type Q, type Steps } from "./db";
 import { jsonFromText, jsonText } from "./json-text";
 import { enqueueOutboxOnceSteps, NO_LINEAR_SESSION } from "./outbox";
-import { emitSessionMirrorUpdateSteps } from "./session-mirror";
 
 export function* sessionFenceGenerationSteps(q: Q, sessionId: string): Steps<number> {
   const f = q.t.outboxSessionFence;
@@ -83,27 +82,7 @@ export type SessionMetadataPublish = {
   at: number;
 };
 
-function mirrorUpdate(field: "plan" | "summary", value: unknown): object | null {
-  if (field === "summary")
-    return typeof value === "string" && value.trim() !== "" ? { body: value } : null;
-  if (!Array.isArray(value)) return null;
-  const steps = value.flatMap((step: { content?: unknown; status?: unknown }) =>
-    typeof step?.content === "string" && typeof step.status === "string"
-      ? [{ content: step.content, status: step.status }]
-      : [],
-  );
-  return steps.length > 0 ? { steps } : null;
-}
-
 export function* publishSessionMetadataSteps(q: Q, input: SessionMetadataPublish) {
-  const mirrored = mirrorUpdate(input.field, input.value);
-  if (mirrored !== null)
-    yield* emitSessionMirrorUpdateSteps(q, {
-      sessionKey: input.sessionId,
-      kind: input.field,
-      payload: mirrored,
-      now: input.at,
-    });
   const o = q.t.outbox;
   const scope = and(
     eq(o.target, "linear"),

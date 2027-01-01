@@ -4,6 +4,8 @@ import type {
   SessionMirror,
   SessionMirrorEvent,
   SessionMirrorInboundEvent,
+  SessionMirrorPlanStep,
+  SessionMirrorStatus,
 } from "../../../../src/plugins/api";
 import { acknowledgementBody } from "./first-reply";
 import type { IntakeSighting, PolledActivity } from "./catchup";
@@ -144,6 +146,7 @@ const issueStartedKey = (issueId: string) => `issue-started:${issueId}`;
 const openQuestionKey = (linearSessionId: string) => `open-question:${linearSessionId}`;
 const acknowledgedKey = (linearSessionId: string) => `acknowledged:${linearSessionId}`;
 const temporaryKey = (linearSessionId: string) => `temporary:${linearSessionId}`;
+const waitsKey = (linearSessionId: string) => `waits-for-person:${linearSessionId}`;
 const answeredHereKey = (questionId: string) => `answered-in-linear:${questionId}`;
 
 const commentEventId = (commentId: string) => `comment:${commentId}`;
@@ -151,10 +154,13 @@ const promptEventId = (activityEventId: string, sourceCommentId: string | null) 
   sourceCommentId === null ? activityEventId : commentEventId(sourceCommentId);
 
 /* Why: These can come while the work still waits for its VM, before the session starts. */
-const BEFORE_START: readonly SessionMirrorEvent["kind"][] = ["thought", "plan", "summary"];
+const BEFORE_START: readonly SessionMirrorEvent["kind"][] = ["thought"];
 
 /* Why: `failed` is set after a delivery that Linear didn't confirm, and `done` once Paws won't send it again. */
+type StatusEvent = Extract<SessionMirrorEvent, { kind: "status" }>;
 type Acknowledgement = { body: string; temporary?: true; failed?: true; done?: true };
+/* Why: The text is kept, because Linear refuses a repeat under one id that says something else. */
+type WaitsPost = { sequence: number; body: string; done?: true };
 type TemporaryPost = { sequence: number; failed?: true };
 
 /* Invariant: The note an answer given in Paws leaves on the Linear session, as before the plugin. */
@@ -167,6 +173,29 @@ function summaryLine(body: string): string | null {
   if (line === "") return null;
   const chars = [...line];
   return chars.length <= 255 ? line : `${chars.slice(0, 254).join("")}…`;
+}
+
+/* Invariant: Linear has four states for a step of a plan. What they don't say stands behind the title. */
+const STEP_MEANS: Readonly<
+  Record<SessionMirrorStatus["means"], readonly [SessionMirrorPlanStep["status"], string?]>
+> = {
+  not_started: ["pending"],
+  working: ["inProgress"],
+  waiting: ["inProgress", "waiting"],
+  person: ["inProgress", "needs a person"],
+  paused: ["inProgress", "paused"],
+  unknown: ["inProgress", "no sign of it"],
+  failed: ["inProgress", "failed"],
+  done: ["completed"],
+  cancelled: ["canceled"],
+};
+
+function planOf({ status, plan }: StatusEvent): SessionMirrorPlanStep[] {
+  const steps = status.steps.map(({ title, means }): SessionMirrorPlanStep => {
+    const [state, note] = STEP_MEANS[means];
+    return { content: note ? `${title} (${note})` : title, status: state };
+  });
+  return [...plan.map(({ content, status: state }) => ({ content, status: state })), ...steps];
 }
 
 /* Invariant: Linear select options: 1 to 8 choices of at most 80 characters each. */
@@ -353,6 +382,44 @@ export function createLinearSessionMirror(
     await state.set(key, { sequence });
   }
 
+  /* Invariant: The newest status takes the place of the one before, so sending it again changes nothing. */
+  async function showStatus(
+    sessionId: string,
+    event: StatusEvent,
+    settings: LinearMirrorSettings,
+    signal: IssueRequestOptions | undefined,
+  ) {
+    const { status, sequence } = event;
+    const summary = summaryLine(status.line);
+    const plan = planOf(event);
+    await sessions.updateSession(
+      { sessionId, ...(summary ? { summary } : {}), ...(plan.length > 0 ? { plan } : {}) },
+      request(signal),
+    );
+    /* Why: Linear shows that a session waits for input only after an elicitation, and until the next other activity. */
+    const key = waitsKey(sessionId);
+    const before = (await state.get(key)) as WaitsPost | null;
+    if (status.means === "person") {
+      // Why: The question itself is an elicitation too.
+      if (before?.done || (status.code === "question" && settings.mirrorQuestions !== false))
+        return;
+      const body = `${status.line}. Go on with it in the Paws session.`;
+      const post: WaitsPost = before ?? { sequence, body };
+      if (!before) await state.set(key, post);
+      const id = activityId(sessionId, `waits:${post.sequence}`);
+      await sessions.createElicitation({ id, sessionId, body: post.body }, request(signal));
+      await state.set(key, { ...post, done: true });
+      return;
+    }
+    if (!before) return;
+    if (status.outcome === null) {
+      const id = activityId(sessionId, `goes-on:${before.sequence}`);
+      const body = "Nobody has to act now. Paws goes on.";
+      await sessions.createActivity({ id, sessionId, kind: "thought", body }, request(signal));
+    }
+    await state.delete(key);
+  }
+
   function sessionLink(sessionId: string, itemId?: string): SessionUrl | null {
     const url = options.sessionUrl?.(sessionId, itemId) ?? null;
     return url === null ? null : { label: "Paws session", url };
@@ -363,9 +430,12 @@ export function createLinearSessionMirror(
     return DETAIL_ORDER.indexOf(activityDetail(kind, key)) <= DETAIL_ORDER.indexOf(level);
   }
 
-  async function deliver(event: SessionMirrorEvent, signal?: IssueRequestOptions) {
+  async function deliver(
+    event: SessionMirrorEvent,
+    signal?: IssueRequestOptions,
+  ): Promise<void | "not_started"> {
     const linear = await linearSessionFor(event, signal);
-    if (linear === null) return;
+    if (linear === null) return event.kind === "status" ? "not_started" : undefined;
     if (event.kind === "session_ended") {
       await state.delete(observedKey(linear.id));
       const key = delegatedKey(event.issue.externalId);
@@ -420,15 +490,8 @@ export function createLinearSessionMirror(
         await (temporary ? postTemporary(linear.id, event, send) : send());
         return;
       }
-      case "plan":
-        if (event.steps.length === 0) return;
-        await sessions.updateSession(
-          {
-            sessionId: linear.id,
-            plan: event.steps.map((step) => ({ content: step.content, status: step.status })),
-          },
-          request(signal),
-        );
+      case "status":
+        await showStatus(linear.id, event, settings, signal);
         return;
       case "question_opened": {
         if (settings.mirrorQuestions === false) return;
@@ -468,14 +531,6 @@ export function createLinearSessionMirror(
         );
         return;
       }
-      case "summary": {
-        const summary = summaryLine(event.body);
-        if (summary !== null)
-          await sessions.updateSession({ sessionId: linear.id, summary }, request(signal));
-        return;
-      }
-      case "waiting_on_person":
-        return;
       case "session_ended":
         await state.delete(openQuestionKey(linear.id));
         if (event.outcome === "cancelled")

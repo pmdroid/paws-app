@@ -19,6 +19,8 @@ export const JOB_KIND = {
   workLiveness: "work.liveness",
   runnerSetupCheck: "runner_setup.check",
   schedulerTick: "scheduler.tick",
+  /* Why: The trigger that raises the number of a piece of work lets the job with this name as its key come at once. */
+  statusLook: "status.look",
   // Invariant: The job is stored under the name of the first provider that had snapshots.
   vmSnapshots: "issue-vm.boat-snapshot",
 } as const;

@@ -55,10 +55,18 @@ export function sessionMirrorContractEvents(session: {
     { kind: "session_started" },
     { kind: "thought", body: "Reading the issue." },
     {
-      kind: "plan",
-      steps: [
-        { content: "Implement", status: "inProgress" },
-        { content: "Verify", status: "pending" },
+      kind: "status",
+      status: {
+        ...{ means: "working", code: "running", line: "Writing the change", outcome: null },
+        ...{ step: "implement", who: null, until: null },
+        steps: [
+          { id: "implement", title: "Build it", means: "working" },
+          { id: "closeout", title: "Check and review it", means: "not_started" },
+        ],
+      },
+      plan: [
+        { content: "Sort the widgets", status: "inProgress" },
+        { content: "Add a test", status: "pending" },
       ],
     },
     { kind: "action", body: "Ran the tests." },
@@ -72,11 +80,9 @@ export function sessionMirrorContractEvents(session: {
       ],
       answerable: true,
     },
-    { kind: "waiting_on_person", reason: "ask" },
     { kind: "question_answered", questionId: "contract-question", answer: "Blue" },
     { kind: "error", body: "The first push was refused." },
     { kind: "response", body: "The change is ready." },
-    { kind: "summary", body: "Made the widget blue." },
     { kind: "session_ended", outcome: "completed" },
   ];
   return parts.map(
