@@ -7,13 +7,21 @@ const repo = resolve(import.meta.dir, "..");
 const proofs = join(repo, "test/proofs");
 const evidence = resolve(process.env.PAWS_EVIDENCE_DIR ?? join(repo, "proof-evidence"));
 const args = process.argv.slice(2);
-const changedAt = args.indexOf("--changed");
-const base = changedAt >= 0 ? args[changedAt + 1] : undefined;
-if (changedAt >= 0 && !base)
-  throw new Error("Usage: bun run verify:proof [--changed <base>] [name…]");
-const named = args.filter(
-  (_, index) => changedAt < 0 || (index !== changedAt && index !== changedAt + 1),
-);
+const USAGE = "Usage: bun run verify:proof [--changed <base>] [--shard <index>/<count>] [name…]";
+
+function option(flag: string): string | undefined {
+  const at = args.indexOf(flag);
+  if (at < 0) return undefined;
+  const [, value] = args.splice(at, 2);
+  if (!value) throw new Error(USAGE);
+  return value;
+}
+
+const base = option("--changed");
+const shard = option("--shard");
+const [, shardIndex, shardCount] = shard?.match(/^([1-9]\d*)\/([1-9]\d*)$/)?.map(Number) ?? [];
+if (shard && (!shardIndex || !shardCount || shardIndex > shardCount)) throw new Error(USAGE);
+const named = args;
 const all = readdirSync(proofs)
   .filter((file) => file.endsWith(".ts") && file !== "harness.ts")
   .map((file) => file.slice(0, -3))
@@ -64,6 +72,9 @@ if (base) {
   const matches = await Promise.all(selected.map((name) => covered(name, changed)));
   selected = selected.filter((_, index) => matches[index]);
 }
+// Why: Scenarios with a shared first word are alike and take about as long, so each shard gets some of each kind.
+if (shardIndex && shardCount)
+  selected = selected.filter((_, index) => index % shardCount === shardIndex - 1);
 console.log(
   `${selected.length > 0 ? `Proof scenarios: ${selected.join(", ")}` : "No proof scenario covers these paths"}\nEvidence: ${evidence}`,
 );
@@ -73,6 +84,7 @@ async function runScenario(name: string) {
   rmSync(`${bundle}.md`, { force: true });
   rmSync(`${bundle}.json`, { force: true });
   const { root, home, env } = throwawayEnvironment();
+  const startedAt = performance.now();
   const child = Bun.spawn([process.execPath, "--no-env-file", "scripts/run-proof.ts", name], {
     cwd: repo,
     env: { ...env, PAWS_EVIDENCE_DIR: evidence },
@@ -86,12 +98,13 @@ async function runScenario(name: string) {
     new Response(child.stderr).text(),
   ]);
   clearTimeout(timer);
+  const seconds = Math.round((performance.now() - startedAt) / 1000);
   rmSync(home, { recursive: true, force: true });
   const markdown = existsSync(`${bundle}.md`) ? readFileSync(`${bundle}.md`, "utf8") : undefined;
   const passed = exit === 0 && markdown !== undefined;
   console.log(
     [
-      `${passed ? "PASS" : "FAIL"} ${name} (${root})`,
+      `${passed ? "PASS" : "FAIL"} ${name} (${seconds} s, ${root})`,
       stdout.trimEnd(),
       stderr.trimEnd(),
       markdown === undefined ? "" : forLog(markdown),

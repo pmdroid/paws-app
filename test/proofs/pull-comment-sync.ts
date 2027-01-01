@@ -16,7 +16,6 @@ export default {
   ...mainMoved,
   covers: ["src/**/pull-comments.ts", "src/loop/orchestrator.ts", "src/merge/advance.ts"],
   summary: "GitHub feedback missed by the webhook restarts the work before the merge.",
-  config: "[merge]\ncomment_quiet_seconds = 0\ncomment_max_wait_seconds = 0\n",
   mergeQueue: true,
   agent: (input) =>
     input.prompt.includes("Reply list.")

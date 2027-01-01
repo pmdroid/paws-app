@@ -1,6 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { git } from "../../src/acp";
 import { executeRunnerCommand } from "../../src/runner-worker";
+import { supportedLanguages } from "../../src/plugins";
 import { scratchDirectory } from "../local/scratch";
 import { RUNNER_ACCOUNT, signInRunnerAccount } from "../runner-account-home";
 import type { RunnerJob } from "../../src/runner-execution";
@@ -112,6 +113,7 @@ export default {
         profile: { agent: "claude", model: "fixture-model" },
         account: RUNNER_ACCOUNT,
         prompt: "Implement acme",
+        languages: supportedLanguages.detect(["Cargo.toml"]),
         repository: { id: "acme/widgets", baseSha },
         checkpointBot: {
           login: "paws-test[bot]",

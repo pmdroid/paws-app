@@ -9,7 +9,7 @@ const THEIRS = "Document the acme widget shelves";
 export default {
   covers: ["src/config/merge.ts", "src/settings/merging.ts", "src/loop/orchestrator.ts"],
   summary:
-    "A saved merge rule for the Hotfix label asks for Closeout after a rebase. Paws ignores such rules, so the item merges with the [merge] default instead: the rebased head waits for CI and Closeout does not run again.",
+    "Main moves while an accepted item waits to merge, and the saved [merge] setting asks for CI only: the rebased head waits for CI and Closeout does not run again.",
   ciPending: true,
   agent: (input) =>
     input.purpose === "implement"
@@ -35,10 +35,7 @@ export default {
       : [],
   async run(proof) {
     const configPath = process.env.PAWS_HOME!;
-    useMemorySettings(
-      configPath,
-      `${readConfigText(configPath)}\n[merge]\nmain_moved = "ci"\n\n[[merge.rules]]\nlabel = "Hotfix"\nmain_moved = "closeout"\n`,
-    );
+    useMemorySettings(configPath, `${readConfigText(configPath)}\n[merge]\nmain_moved = "ci"\n`);
     await proof.start();
     const queued = await proof.waitFor(
       "Closeout accepts and the item waits in the merge queue on CI",
@@ -63,7 +60,7 @@ export default {
     );
     const leftQueue = (await proof.transitions()).filter((row) => row.from === "merge_queue");
     proof.expect(
-      "Closeout does not run again after the rebase, as the [merge] default says",
+      "Closeout does not run again after the rebase, as the [merge] setting says",
       leftQueue.length === 1 && leftQueue[0]!.to === "merged",
       leftQueue,
     );

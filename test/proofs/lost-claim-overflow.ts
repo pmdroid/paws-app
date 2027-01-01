@@ -68,7 +68,11 @@ export default {
     await proof.dispatch();
     clock.advance(30_000);
     await proof.dispatch();
-    const created = await store.run((q) => latestItemIssueVmSteps(q, "lost-item"));
+    const requested = () => store.run((q) => latestItemIssueVmSteps(q, "lost-item"));
+    // Why: The second tick can return before its request is saved. No further tick runs here.
+    for (let wait = 0; wait < 500 && !hasLiveIssueVm(await requested()); wait++)
+      await Bun.sleep(20);
+    const created = await requested();
     proof.expect(
       "The restarted process requests an issue VM within two ticks",
       hasLiveIssueVm(created),

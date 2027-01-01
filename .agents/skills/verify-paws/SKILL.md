@@ -143,7 +143,7 @@ The guest uses 4 vCPUs and 8 GiB. The launcher copies this machine’s `/usr/bin
 
 `bun run verify:pilot > pilot.json` compares built-in old, new and empty loopback fixtures without Paws. The JSON report includes passing and failing requests, timeouts and listener cleanup. A successful command writes the report even when a scenario fails. It accepts no arguments and never changes a Closeout decision.
 
-`bun run verify:proof [--changed <base>] [name…]` runs scenarios from `test/proofs/`. Each exports `covers`, `summary` and `run(proof)`. The driver in `test/proofs/harness.ts` scripts the person’s actions and asserts on fake providers. Reports go to `PAWS_EVIDENCE_DIR` (default `./proof-evidence`).
+`bun run verify:proof [--changed <base>] [--shard <index>/<count>] [name…]` runs scenarios from `test/proofs/`. Each exports `covers`, `summary` and `run(proof)`. The driver in `test/proofs/harness.ts` scripts the person’s actions and asserts on fake providers. Reports go to `PAWS_EVIDENCE_DIR` (default `./proof-evidence`).
 
 Start with the proof scenarios covering the changed behavior:
 
@@ -157,7 +157,7 @@ PAWS_EVIDENCE_DIR=/absolute/fresh/evidence bun --no-env-file scripts/verify-proo
 PAWS_EVIDENCE_DIR=/absolute/fresh/evidence bun --no-env-file scripts/verify-proof.ts happy-path question-answered cancel-closes-pr
 ```
 
-Omit names and `--changed` to run every scenario. Each runs in a fresh disposable environment with real storage and Git, fake providers and scripted agent subprocesses. Inspect every retained `proof-<name>.json` assertion and its `.md` companion, as well as the command exit code.
+Omit names and `--changed` to run every scenario. CI does that on every pull request and on `main`, split over the `proof scenarios` jobs with `--shard`; one failed scenario fails the required check. Run them as a normal user: runner agents refuse to start as root. Each runs in a fresh disposable environment with real storage and Git, fake providers and scripted agent subprocesses. Inspect every retained `proof-<name>.json` assertion and its `.md` companion, as well as the command exit code.
 Run `bun run bench:closeout [--base <ref>] [--samples 5]` to measure dispatch to Closeout acceptance and merge and write both reports to `PAWS_EVIDENCE_DIR`.
 
 For a change to web or worker roles, run ownership, shared storage or webhook intake, run the process-loss proof:
