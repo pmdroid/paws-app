@@ -24,7 +24,7 @@
     "build:plugin-sdk": "bun scripts/build-plugin-sdk.ts",
     "build:dashboard": "bun src/dashboard/build.ts",
     "verify:local": "bun --no-env-file scripts/verify-local.ts",
-    "verify:real": "bun --no-env-file scripts/verify-real.ts",
+    "verify:real": "bun --no-env-file test/real/main.ts",
     "verify:vm-contract": "bun --no-env-file scripts/verify-vm-contract.ts",
     "verify:proof": "bun --no-env-file scripts/verify-proof.ts",
     "verify:pilot": "bun --no-env-file scripts/verify-pilot.ts",

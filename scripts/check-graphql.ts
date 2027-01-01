@@ -18,7 +18,6 @@ export function apiForFile(file: string): Api | null {
   if (file.startsWith("packages/plugin-github/")) return "github";
   if (
     file.startsWith("packages/plugin-linear/") ||
-    file.startsWith("src/linear/") ||
     file === "src/doctor/probe.ts" ||
     file === "test/real/linear.ts"
   )
@@ -113,7 +112,7 @@ export function loadSchemas(root: string): Record<Api, GraphQLSchema> {
 export async function checkRepository(root: string): Promise<GraphqlProblem[]> {
   const schemas = loadSchemas(root);
   const problems: GraphqlProblem[] = [];
-  for await (const file of new Glob("{src,packages,test/real}/**/*.ts").scan(root)) {
+  for await (const file of new Glob("{src,packages,test}/**/*.ts").scan(root)) {
     if (/\.test\.ts$|(^|\/)fake\.ts$|\/testing\//.test(file)) continue;
     const found = documentsIn(file, await Bun.file(join(root, file)).text());
     problems.push(...found.problems);

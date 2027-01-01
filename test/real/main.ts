@@ -2,14 +2,14 @@ import { createWriteStream, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { setJournalSink } from "../src/core";
-import { boatAccount } from "../test/real/boat";
-import { cleanUp } from "../test/real/clean-up";
-import { keptPaws, linearCommand } from "../test/real/linear-command";
-import { assertPortFree, openRealPaws } from "../test/real/paws";
-import { realSettings } from "../test/real/settings";
-import { runSteps, type Steps, type Wait } from "../test/real/steps";
-import { vmCommand } from "../test/real/vm-command";
+import { setJournalSink } from "../../src/core";
+import { boatAccount } from "./boat";
+import { cleanUp } from "./clean-up";
+import { keptPaws, linearCommand } from "./linear-command";
+import { assertPortFree, openRealPaws } from "./paws";
+import { realSettings } from "./settings";
+import { runSteps, type Steps, type Wait } from "./steps";
+import { vmCommand } from "./vm-command";
 
 const RUN_WITHIN_MS = 30 * 60_000;
 const USAGE = `Usage: bun run verify:real <command>
