@@ -48,6 +48,8 @@ test("only relative pages, capped script and bounded viewport are accepted", () 
     }).success,
   ).toBe(true);
   expect(RunnerCommandSchema.safeParse({ ...checks, account: true }).success).toBe(false);
+  const long = { id: "a", run: "😀".repeat(4096), timeoutSeconds: 30 };
+  expect(RunnerBrowserSchema.safeParse({ ...browser, setup: [long] }).success).toBe(true);
 
   for (const value of [
     { ...browser, paths: ["//outside.example"] },

@@ -21,7 +21,8 @@ export const RunnerBrowserSchema = z.strictObject({
     .array(
       z.strictObject({
         id: z.string().min(1),
-        run: RunnerLivePreviewSchema.shape.command,
+        // Why: paws.yaml limits the length, in code points. A second limit here in code units would refuse valid items.
+        run: z.string().regex(/^[^\0\r\n]+$/),
         timeoutSeconds: z.number().int().min(1).max(3600),
       }),
     )
