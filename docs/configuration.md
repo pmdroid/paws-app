@@ -122,7 +122,7 @@ merge:
 | `checks_passed`   | As soon as Closeout accepts the work.                                                                      |
 | `never`           | Someone marks the pull request ready on the code host.                                                     |
 
-Only `green_and_quiet` accepts `quiet_minutes`. Omitting `merge.ready_for_review` selects `green_and_quiet` with a 10-minute quiet period. The policy applies to all contributors and scheduled work. Changes apply to drafts still waiting for review. Required checks and reviews still gate the merge.
+Only `green_and_quiet` accepts `quiet_minutes`. Omitting `merge.ready_for_review` selects `green_and_quiet` with a 10-minute quiet period. A draft that conflicts with main gets no pull request CI on GitHub, so `green_and_quiet` sends it back to its agent to rebase. The policy applies to all contributors and scheduled work. Changes apply to drafts still waiting for review. Required checks and reviews still gate the merge.
 
 To run a command in pull request CI, set `run_in: ci` and `ci` on that command in [the Closeout policy](closeout-policy.md).
 

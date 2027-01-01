@@ -686,7 +686,11 @@ describe("GitHub as a code host", () => {
       { route: `POST ${pulls}/1/requested_reviewers`, body: { reviewers: ["ada"] } },
     ]);
     await publish({ recordedPull: 1 });
-    expect(writes()).toEqual([{ route: `PATCH ${pulls}/1`, body: { title: "Add widgets", body } }]);
+    expect(writes()).toEqual([]);
+    await publish({ recordedPull: 1, title: "Add more widgets" });
+    expect(writes()).toEqual([
+      { route: `PATCH ${pulls}/1`, body: { title: "Add more widgets", body } },
+    ]);
     await publish({ linkedPull: 1 });
     await publish({ linkedPull: 1 });
     expect(writes()).toEqual([

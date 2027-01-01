@@ -372,7 +372,7 @@ function wakeTargets(detail: HostDeliveryDetail) {
   )
     return { head: detail.commit, branches: detail.branches };
   if (
-    (detail.kind === "change" ||
+    ((detail.kind === "change" && detail.action !== "other") ||
       (detail.kind === "feedback" && detail.source !== "conversation")) &&
     (detail.head || detail.branch)
   )

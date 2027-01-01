@@ -118,8 +118,10 @@ export async function publishOnce(
   const mayOpen = input.early ? undefined : mayGoOn(itemId, { at: "pull", head });
   const begin = async () => (signal = await act.begin(mayOpen));
   try {
-    const result = await publishChange({ ...input, begin });
-    if (result.outcome === "published" && !signal && !saysSo(last, ask)) await act.begin();
+    const finished = saysSo(last, ask);
+    const { kept, ...change } = input;
+    const result = await publishChange({ ...change, ...(finished && kept ? { kept } : {}), begin });
+    if (result.outcome === "published" && !signal && !finished) await act.begin();
     await act.end({ result: cameOf(result) });
     return result;
   } catch (error) {

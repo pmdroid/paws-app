@@ -588,7 +588,19 @@ export type HostDeliveryDetail =
   | Readonly<
       HostDeliveryTarget & {
         kind: "change";
-        action: "ready" | "draft" | "updated" | "merged" | "other";
+        /* Invariant: "retargeted" is a change of the base branch. "queued" is a move into or out of the host's merge
+         * queue. "other" can't change whether it merges, such as an edited text, a label or a review request.
+         */
+        action:
+          | "ready"
+          | "draft"
+          | "updated"
+          | "merged"
+          | "closed"
+          | "reopened"
+          | "retargeted"
+          | "queued"
+          | "other";
         actor: HostFeedbackActor;
         defaultBranch: string | null;
         base: string | null;

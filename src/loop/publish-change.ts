@@ -25,6 +25,11 @@ export class ForeignPullError extends Error {
 
 export type ChangeMember = Readonly<{ login: string; token: string }>;
 
+export type PullText = Readonly<Pick<Change, "title" | "body">>;
+
+export const samePullText = (one: PullText, other: PullText) =>
+  one.title === other.title && one.body === other.body;
+
 export type PublishChangeInput = Readonly<{
   host: Pick<CodeHost, "changes" | "codeOwners" | "requestReviewers">;
   repository: RepositoryId;
@@ -40,15 +45,15 @@ export type PublishChangeInput = Readonly<{
   expected: string | null;
   /* Why: Null means that Paws couldn't tell. */
   changed: readonly string[] | null;
-  /* Invariant: Called right before each request that changes something on the host, which has to end with this signal. A
-   * repeated text changes nothing.
-   */
+  /* Invariant: Called right before each request that changes something on the host, which has to end with this signal. */
   begin(): Promise<AbortSignal>;
   push(): Promise<{ branch: string; head: string }>;
   linkedPull?: number;
   /* Why: The host's list can lag behind the pull request that Paws recorded for this work. */
   recordedPull?: number;
   ownPulls?: readonly number[];
+  /* Why: A later step can shorten the text. A pass for the same commit that finds it unchanged has nothing to write. */
+  kept?: PullText;
   reviewer?: string;
   member?: ChangeMember;
 }>;
@@ -58,7 +63,7 @@ export type PublishedChange = Readonly<{
   draft?: boolean;
   branch: string;
   head: string;
-  pull: { number: number; url: string; body: string };
+  pull: { number: number; url: string } & PullText;
   evidence: string;
   memberRefused?: string;
 }>;
@@ -102,15 +107,17 @@ async function publishOwnChange(input: PublishChangeInput): Promise<PublishChang
         : null,
   );
   const updated = async (change: Change, body: string) => {
-    const same = change.title === title && change.body === body;
-    const call = same ? {} : { signal: await input.begin() };
-    return readyValue(await changes.edit(change.ref, { title, body }, call));
+    const next = { title, body };
+    // Why: A code host can report an edit that changes nothing, which starts the next pass.
+    if (samePullText(change, next) || (input.kept && samePullText(change, input.kept)))
+      return change;
+    return readyValue(await changes.edit(change.ref, next, { signal: await input.begin() }));
   };
   const published = (change: Change, evidence: string): PublishedChange => ({
     outcome: "published",
     ...pushed,
     ...(change.draft === undefined ? {} : { draft: change.draft }),
-    pull: { number: change.ref.number, url: change.url, body: change.body },
+    pull: pullOf(change),
     evidence,
   });
   if (input.recordedPull !== undefined) {
@@ -181,6 +188,8 @@ async function publishOwnChange(input: PublishChangeInput): Promise<PublishChang
   };
 }
 
+const pullOf = ({ ref: { number }, url, title, body }: Change) => ({ number, url, title, body });
+
 const mergedAt = (change: Change, head: string) =>
   change.state === "merged" && change.base.branch === BASE && change.head.commit === head;
 
@@ -243,7 +252,7 @@ async function publishLinkedChange(
     return {
       outcome: "published",
       ...pushed,
-      pull: { number, url: change.url, body: change.body },
+      pull: pullOf(change),
       evidence: "",
     };
   const marker = publishedMarker(pushed.head);
@@ -256,7 +265,7 @@ async function publishLinkedChange(
   return {
     outcome: "published",
     ...pushed,
-    pull: { number, url: change.url, body: change.body },
+    pull: pullOf(change),
     evidence: input.evidence,
   };
 }
