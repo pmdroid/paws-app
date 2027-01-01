@@ -15,7 +15,7 @@ const ALLOWED: Record<string, readonly [reads: number, why: string]> = {
   "src/dashboard/src/live/provider.ts": [11, "the item or run that an outbox row belongs to"],
   "src/db/alerts.ts": [1, "the item that an outbox row belongs to"],
   "src/db/outbox.ts": [2, "the item or run that an outbox row belongs to"],
-  "src/db/session-done.ts": [1, "the number at the end of a counted key"],
+  "src/db/session-done.ts": [1, "the next number for a new key"],
   "src/db/alert-destinations.ts": [1, "deliveries of alerts"],
   "src/db/workspace-webhooks.ts": [1, "deliveries of webhooks"],
   "src/db/item-filed-issues.ts": [2, "work starts"],
@@ -24,6 +24,9 @@ const ALLOWED: Record<string, readonly [reads: number, why: string]> = {
   "src/work-start/start.ts": [1, "work starts"],
   "src/outside-requests/live-writer.ts": [1, "the form of a key that a client sends"],
   "packages/plugin-linear/src/linear/source.ts": [1, "session starts that Linear sent"],
+  "packages/plugin-linear/src/linear/session-mirror.ts": [3, "how a mirror shows an event"],
+  "src/session-mirror/mirror.ts": [3, "how a mirror shows an event"],
+  "src/loop/activity-policy.ts": [3, "how a mirror shows an event"],
 };
 
 function keyReads(file: string, source: string): string[] {
@@ -32,17 +35,17 @@ function keyReads(file: string, source: string): string[] {
   type Node = { start: number; end: number };
   const text = (node: Node) => source.slice(node.start, node.end);
   const aliases = new Set<string>();
+  const isKey = (node: Node) => KEY.test(text(node)) || aliases.has(text(node));
   new Visitor({
     VariableDeclarator({ id, init }) {
       if (id.type !== "Identifier" || !init) return;
-      if (/^(Member|Logical|Conditional|Template)/.test(init.type) && KEY.test(text(init)))
+      if (/^(Identifier|Member|Logical|Conditional|Template)/.test(init.type) && isKey(init))
         aliases.add(id.name);
     },
     Property({ key, value }) {
       if (value.type === "Identifier" && KEY.test(text(key))) aliases.add(value.name);
     },
   }).visit(program);
-  const isKey = (node: Node) => KEY.test(text(node)) || aliases.has(text(node));
   const found: string[] = [];
   new Visitor({
     CallExpression(node) {
@@ -75,6 +78,7 @@ test("no code decides from the prefix of a message key", () => {
 test.each([
   'row.idempotencyKey.startsWith("merged:")',
   'const key = row.idempotencyKey; key.startsWith("merged:")',
+  'const key = row.sourceKey; const saved = key; saved.startsWith("merged:")',
   'const { sourceKey: key } = row; key.split(":")',
   "FINAL.test(row.sourceKey)",
   'like(sessionActivity.sourceKey, "post:fail:%")',

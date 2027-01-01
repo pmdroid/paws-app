@@ -1,10 +1,6 @@
 import { isIssueSourceRateLimit } from "../core";
-import {
-  isSessionActivityKind,
-  recordSessionActivitySteps,
-  type MessageAbout,
-  type SessionMessageFacts,
-} from "./session-activity";
+import { isSessionActivityKind, recordSessionActivitySteps } from "./session-activity";
+import type { MessageAbout } from "./session-activity";
 import { itemTrackerSessionSteps } from "./tracker-session";
 import {
   and,
@@ -103,14 +99,13 @@ const PROGRESS_SQL = (row: string) =>
 export type OutboxDelivery = "ordered" | "progress" | "critical" | "terminal" | "stop";
 
 /* Why: "answer" notes the answer to a question. It belongs to the question mirror. */
-export type OutboxAbout = MessageAbout | "answer";
+type OutboxAbout = MessageAbout | "answer";
+
+/* Invariant: These rows stay after they were sent. The migration marked older ones, which say nothing else, as "kept". */
+const KEPT_SENT_OUTBOX = ["ready", "merged", "closed", "kept"];
 
 export type NewOutbox = {
   about?: OutboxAbout;
-  /* Invariant: The row stays after it was sent. */
-  kept?: true;
-  detail?: SessionMessageFacts["detail"];
-  pawsLinks?: true;
   delivery?: OutboxDelivery;
   generation?: number;
   target: OutboxTarget;
@@ -863,6 +858,11 @@ export function* attachSessionUpdatesSteps(q: Q, id: number, now: number) {
 }
 
 const SESSION_FIELDS = new Set([
+  "agentSteps",
+  "hostPlan",
+  "phase",
+  "restartVersion",
+  "waits",
   "sessionId",
   "plan",
   "summary",
@@ -989,9 +989,7 @@ function* recordSessionTimelineSteps(q: Q, row: NewOutbox, now: number): Steps<v
     kind: payload.kind,
     body: payload.body,
     sourceKey: `outbox:${row.idempotencyKey}`,
-    ...(row.about && row.about !== "answer" ? { about: row.about } : {}),
-    ...(row.detail ? { detail: row.detail } : {}),
-    ...(row.pawsLinks ? { pawsLinks: true as const } : {}),
+    about: row.about === "answer" ? undefined : row.about,
     now,
   });
 }
@@ -1070,7 +1068,6 @@ function* insertOutboxSteps(q: Q, row: NewOutbox, ignore = false) {
           ? "Rejected by the persisted session fence."
           : null,
     about: row.about ?? null,
-    kept: row.kept ?? false,
     activityRunId: sql`(SELECT ${workItem.currentRunId} FROM ${workItem} WHERE ${workItem.id} = ${itemId})`,
   });
   const inserted = yield* q.one(
@@ -1317,7 +1314,7 @@ export function* pruneSentOutboxSteps(q: Q, cutoff: number, limit: number): Step
         eq(outbox.status, "sent"),
         lt(outbox.sentAt, cutoff),
         notInArray(outbox.deliveryKind, ["terminal", "stop"]),
-        eq(outbox.kept, false),
+        or(isNull(outbox.about), notInArray(outbox.about, KEPT_SENT_OUTBOX)),
         or(
           isNull(outbox.orderingKey),
           exists(

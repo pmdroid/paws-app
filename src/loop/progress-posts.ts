@@ -12,6 +12,7 @@ import { journalCaught } from "../journal";
 import type { ProgressUpdate } from "../core";
 import { findOpenQuestionSteps } from "../questions";
 import { KEEPALIVE_MS } from "./activity";
+import { CLOSEOUT_KEEPALIVE_PREFIX } from "./activity-policy";
 import { sessionProgressSteps, type Deferred } from "./session-activity";
 import {
   CLOSEOUT_KEEPALIVE_MS,
@@ -144,8 +145,8 @@ export async function postDueKeepalive(
   const check = await state.store.run((q) => runningCloseoutSteps(q, item.id));
   const since = Math.max(keptAt, check?.startedAt ?? 0);
   if (now - since < (check ? CLOSEOUT_KEEPALIVE_MS : KEEPALIVE_MS)) return false;
-  const closeout = check !== null;
-  const allowed = await postKeepalive(state, item, `${key}:keep:${now}`, closeout, function* (q) {
+  const prefix = check ? `${CLOSEOUT_KEEPALIVE_PREFIX}${key}` : `${key}:keep`;
+  const allowed = await postKeepalive(state, item, `${prefix}:${now}`, !!check, function* (q) {
     if (check) return [closeoutKeepaliveLine(check, now)];
     return [
       sessionProgress ? yield* sessionProgress.steps.keepalive(q, live.progress) : live.progress,
@@ -176,7 +177,10 @@ export function startKeepalive(
         const expected = active;
         const now = state.now();
         const progress = live.progress;
-        void postKeepalive(state, item, `${key}:keep:${now}`, expected !== "", function* (q) {
+        const postKey = expected
+          ? `${CLOSEOUT_KEEPALIVE_PREFIX}${key}:${now}`
+          : `${key}:keep:${now}`;
+        void postKeepalive(state, item, postKey, !!expected, function* (q) {
           if (expected) {
             const check = yield* runningCloseoutSteps(q, item.id);
             return check &&

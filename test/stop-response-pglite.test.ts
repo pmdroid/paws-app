@@ -6,12 +6,10 @@ import {
   listOutboxSteps,
   recordItemBranchStateSteps,
   recordItemPullRequestSteps,
-  saveSessionProgressSteps,
   stoppedResponseSteps,
   type WorkItemRecord,
 } from "../src/db";
-import type { SessionPlanStep } from "../src/core";
-import { describePglite, insertWorkItem } from "./pglite-fixtures";
+import { describePglite, insertWorkItem, seed } from "./pglite-fixtures";
 
 const item = {
   id: "item",
@@ -78,20 +76,17 @@ describePglite((open) => {
   test("an ended session cancels its unfinished plan steps once", async () => {
     const { db, close } = await open();
     try {
-      const plan: SessionPlanStep[] = [
+      const plan = [
         { content: "Read", status: "completed" },
         { content: "Write", status: "inProgress" },
       ];
-      const saved = (identifier: string, steps: SessionPlanStep[]) =>
-        db.run((q) =>
-          saveSessionProgressSteps(
-            q,
-            { sessionId: "session", generation: 0, identifier },
-            { plan: steps },
-          ),
-        );
-      await saved("PAS-1", plan);
-      await saved("PAS-2", []);
+      const owner = { sessionId: "session", generation: 0 };
+      await seed(db, (q) =>
+        q.orm.insert(q.t.sessionProgress).values([
+          { ...owner, identifier: "PAS-1", progress: { plan } },
+          { ...owner, identifier: "PAS-2", progress: { plan: [] } },
+        ]),
+      );
       const input = {
         sessionId: "session",
         generation: 1,

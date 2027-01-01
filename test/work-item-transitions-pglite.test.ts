@@ -434,11 +434,8 @@ describe("postgres", () => {
       expect((await db.run((q) => getRunSteps(q, "f-run")))?.status).toBe("lost");
       expect((await jobs(db))[0]).toMatchObject({ status: "cancelled", lastError: "boom" });
       const [row] = await outbox(db);
-      expect(row).toMatchObject({
-        orderingKey: "sess",
-        idempotencyKey: "fail:f:1:boom",
-        about: "failed",
-      });
+      expect(row).toMatchObject({ orderingKey: "sess", idempotencyKey: "fail:f:1:boom" });
+      expect(row!.about).toBe("failed");
       expect(row!.payload).toMatchObject({ kind: "error", body: "it broke" });
 
       expect(await db.transaction((q) => failWorkItemSteps(q, failing, "boom", "x", 11))).toBe(

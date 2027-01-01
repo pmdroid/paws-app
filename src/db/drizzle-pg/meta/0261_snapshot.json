@@ -1,5 +1,5 @@
 {
-  "id": "109f99d3-b302-4899-adbe-a15324a9496a",
+  "id": "aff1d4f7-121a-4742-aba1-817f87f8f10b",
   "prevId": "cd9e3e6c-a127-41e9-9eff-722ca3400ddb",
   "version": "7",
   "dialect": "postgresql",
@@ -15568,13 +15568,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
-        },
-        "kept": {
-          "name": "kept",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
         }
       },
       "indexes": {
@@ -15724,10 +15717,6 @@
         "outbox_check_1": {
           "name": "outbox_check_1",
           "value": "target IN ('linear', 'slack', 'github', 'webhook', 'issue_source', 'alert', 'extension')"
-        },
-        "outbox_about": {
-          "name": "outbox_about",
-          "value": "about IN ('opened', 'ready', 'merged', 'closed', 'failed', 'limit', 'stopped', 'answer')"
         },
         "outbox_check_3": {
           "name": "outbox_check_3",
@@ -26106,14 +26095,6 @@
         "session_activity_kind": {
           "name": "session_activity_kind",
           "value": "kind IN ('thought', 'action', 'response', 'error')"
-        },
-        "session_activity_about": {
-          "name": "session_activity_about",
-          "value": "about IN ('opened', 'ready', 'merged', 'closed', 'failed', 'limit', 'stopped')"
-        },
-        "session_activity_author": {
-          "name": "session_activity_author",
-          "value": "author IN ('person', 'person_message', 'agent')"
         }
       },
       "isRLSEnabled": false
@@ -26150,8 +26131,8 @@
       "indexes": {},
       "foreignKeys": {},
       "compositePrimaryKeys": {
-        "session_progress_pk": {
-          "name": "session_progress_pk",
+        "session_progress_session_id_generation_identifier_pk": {
+          "name": "session_progress_session_id_generation_identifier_pk",
           "columns": ["session_id", "generation", "identifier"]
         }
       },
@@ -26205,12 +26186,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
-        },
-        "origin": {
-          "name": "origin",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
         },
         "sequence": {
           "name": "sequence",

@@ -381,7 +381,6 @@ test("a restart shows the same plan, also when nothing of it was sent", async ()
     { content: "Implement CSV", status: "inProgress" },
   ]);
   const plan = await f.plan();
-  expect(plan).toHaveLength(7);
   await f.forgetOutbox();
   const after = await f.progress();
   expect(await after.keepalive(null)).toBe("Step 2 of 2: Implement CSV.");

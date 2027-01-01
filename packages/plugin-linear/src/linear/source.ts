@@ -735,6 +735,7 @@ export function createLinearSource(options: LinearSourceOptions = {}) {
     const made =
       mirrors.get(context) ??
       createLinearSessionMirror({
+        activityDetail: context.host?.activityDetail,
         sessionUrl: context.host?.sessionUrl,
         log: context.host?.log,
         instance: context.install.instance,

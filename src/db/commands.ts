@@ -249,7 +249,7 @@ export function* applyCommandRowsSteps(
       idempotencyKey: !closed
         ? `command:stop:${sessionId}:${generation}`
         : `closed:${item.id}:${generation}`,
-      ...(closed ? { about: "closed", kept: true } : { about: "stopped" }),
+      about: closed ? "closed" : "stopped",
       payload: { sessionId, kind: "response", body: text, id: crypto.randomUUID() },
       now,
     });

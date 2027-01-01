@@ -16,7 +16,7 @@ export const sessionActivity = pgTable(
     /* Why: What the entry says happened to the work, for what Paws decides later. Empty for every other entry. */
     about: text(),
     /* Why: Who spoke: a person through Paws, or the agent itself. Empty for what Paws says. */
-    author: text(),
+    author: text({ enum: ["person", "person_message", "agent"] }),
     createdAt: bigint("created_at", { mode: "number" }).notNull(),
   },
   (table) => [
@@ -24,11 +24,6 @@ export const sessionActivity = pgTable(
     index("session_activity_session").on(table.sessionId, table.createdAt, table.id),
     index("session_activity_item").on(table.itemId, table.createdAt, table.id),
     check("session_activity_kind", sql`kind IN ('thought', 'action', 'response', 'error')`),
-    check(
-      "session_activity_about",
-      sql`about IN ('opened', 'ready', 'merged', 'closed', 'failed', 'limit', 'stopped')`,
-    ),
-    check("session_activity_author", sql`author IN ('person', 'person_message', 'agent')`),
   ],
 );
 
@@ -43,10 +38,5 @@ export const sessionProgress = pgTable(
     /* Why: The plan, the agent's own steps, the phase, the open waits and the restart version. */
     progress: jsonb().notNull(),
   },
-  (table) => [
-    primaryKey({
-      columns: [table.sessionId, table.generation, table.identifier],
-      name: "session_progress_pk",
-    }),
-  ],
+  (table) => [primaryKey({ columns: [table.sessionId, table.generation, table.identifier] })],
 );

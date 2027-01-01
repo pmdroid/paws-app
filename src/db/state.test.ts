@@ -37,7 +37,6 @@ import {
   TransitionRejectedError,
   type Db,
   mergeExecutionSteps,
-  saveSessionProgressSteps,
 } from "./index";
 import { seed } from "../../test/pglite-fixtures";
 import { copyMigratedPglite, tempStore } from "../../test/pglite";
@@ -942,18 +941,19 @@ describe("linear commands", () => {
     await insertQueuedItem(db, { id: "eng-6", sessionKey: "ses", now: clock.now() });
     const identifier = (await getWorkItem(db, "eng-6"))!.linearIdentifier;
     await beginImplementRun(db, "eng-6", clock.now());
-    await db.run((q) =>
-      saveSessionProgressSteps(
-        q,
-        { sessionId: "ses", generation: 0, identifier: identifier! },
-        {
+    await seed(db, (q) =>
+      q.orm.insert(q.t.sessionProgress).values({
+        sessionId: "ses",
+        generation: 0,
+        identifier: identifier!,
+        progress: {
           plan: [
             { content: "Read the code", status: "completed" },
             { content: "Change it", status: "inProgress" },
             { content: "Verify changes", status: "pending" },
           ],
         },
-      ),
+      }),
     );
     await submitCommand(db, new CommandBus(), {
       type: "stop",

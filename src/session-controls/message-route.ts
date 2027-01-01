@@ -32,7 +32,6 @@ import {
   recordItemFiledIssueSteps,
   recordSessionAction,
   recordSessionActionSteps,
-  type MirrorOrigin,
   releaseSessionMessageSteps,
   sourceIssueOfItemSteps,
   trackerLabel,
@@ -144,7 +143,6 @@ type QueuedMessage = {
   continueChange?: boolean;
   workspaceId: string;
   userId: string;
-  origin?: MirrorOrigin;
   requestedAt: number;
 };
 
@@ -340,7 +338,6 @@ function* freshWorkSteps(
     body: `${permission.name} ${continued ? "asked for more work" : "started fresh"}: ${message.message}`,
     key: `message:${message.key}`,
     message: true,
-    ...(message.origin ? { origin: message.origin } : {}),
     now: message.requestedAt,
   });
   return { outcome: "sent" };
@@ -431,7 +428,6 @@ async function recordQueuedMessage(
     body: `${name} queued a message: ${message.body}`,
     key: `message-queued:${message.requestKey}`,
     message: true,
-    origin: message.origin,
     now,
   });
 }
@@ -451,7 +447,6 @@ async function recordDeliveredMessage(
     body: `${name} sent a message: ${message.body}`,
     key: `message:${message.requestKey}`,
     message: true,
-    origin: message.origin,
     now,
   });
 }
@@ -471,7 +466,6 @@ async function recordRefusedMessage(
     action: "session.message.refused",
     body: `${name}'s message was not delivered: ${message.body} (${reason})`,
     key: `message-refused:${message.requestKey}`,
-    origin: message.origin,
     now,
   });
 }
@@ -626,7 +620,6 @@ export async function sendSessionMessageAs(
     key: string;
     workspaceId: string;
     userId: string;
-    origin?: MirrorOrigin;
     requestedAt: number;
   },
   send: SendSessionMessage,
@@ -696,7 +689,6 @@ async function applyQueuedMessage(
     userId: message.userId,
     body,
     requestKey: message.key,
-    ...(message.origin ? { origin: message.origin } : {}),
     now: message.requestedAt,
   });
   const row = stored.message;

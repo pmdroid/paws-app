@@ -25,7 +25,7 @@ export type OpenedSession = {
 
 const PULL_REQUEST_OPEN: readonly MessageAbout[] = ["ready", "opened"];
 const ENDED: readonly MessageAbout[] = ["merged", "closed", "failed", "limit", "stopped"];
-const FINAL: readonly MessageAbout[] = ["ready", "merged", "closed", "stopped"];
+const isFinal = (about?: string | null) => /^(ready|merged|closed|stopped)$/.test(about ?? "");
 
 /* Why: A post is recorded as `post:<key>`, and one that also went through the outbox as `outbox:<key>`. */
 const postKeyed = (q: Q, prefix: string) =>
@@ -35,21 +35,24 @@ const postKeyed = (q: Q, prefix: string) =>
     ),
   );
 
-export function* pullRequestPostedSteps(q: Q, sessionId: string): Steps<boolean> {
+export function* sessionPostedSteps(
+  q: Q,
+  sessionId: string,
+  about: readonly MessageAbout[],
+): Steps<boolean> {
   const { sessionActivity } = q.t;
   const row = yield* q.one(
     q.orm
       .select({ id: sessionActivity.id })
       .from(sessionActivity)
-      .where(
-        and(
-          eq(sessionActivity.sessionId, sessionId),
-          inArray(sessionActivity.about, PULL_REQUEST_OPEN),
-        ),
-      )
+      .where(and(eq(sessionActivity.sessionId, sessionId), inArray(sessionActivity.about, about)))
       .limit(1),
   );
   return row !== undefined;
+}
+
+export function* pullRequestPostedSteps(q: Q, sessionId: string): Steps<boolean> {
+  return yield* sessionPostedSteps(q, sessionId, PULL_REQUEST_OPEN);
 }
 
 /* Why: Posts of an open pull request keep progress quiet; once the work ended, a retry speaks again. */
@@ -66,6 +69,18 @@ export function* pullRequestOpenPostedSteps(q: Q, itemId: string): Steps<boolean
   if (opened === null) return false;
   const ended = (yield* latest(ENDED))?.id ?? null;
   return ended === null || ended < opened;
+}
+
+/* Why: When the item last got a note of this kind, or 0. */
+export function* lastPostedAtSteps(q: Q, itemId: string, about: MessageAbout): Steps<number> {
+  const t = q.t.sessionActivity;
+  const row = yield* q.one(
+    q.orm
+      .select({ at: max(t.createdAt) })
+      .from(t)
+      .where(and(eq(t.itemId, itemId), eq(t.about, about))),
+  );
+  return row?.at ?? 0;
 }
 
 /* Invariant: The highest number a post of the item ended its key with, after this prefix, or 0. */
@@ -85,31 +100,28 @@ export function* lastPostSequenceSteps(q: Q, itemId: string, prefix: string): St
 
 export function* sessionFinishedSteps(q: Q, itemId: string) {
   const { sessionActivity } = q.t;
-  const row = yield* q.one(
+  const rows = yield* q.all(
     q.orm
-      .select({ id: sessionActivity.id })
+      .select({ about: sessionActivity.about })
       .from(sessionActivity)
-      .where(
-        and(
-          eq(sessionActivity.itemId, itemId),
-          eq(sessionActivity.kind, "response"),
-          inArray(sessionActivity.about, FINAL),
-        ),
-      )
-      .limit(1),
+      .where(and(eq(sessionActivity.itemId, itemId), eq(sessionActivity.kind, "response"))),
   );
-  return row !== undefined;
+  return rows.some((row) => isFinal(row.about));
 }
+
+/* Why: The notice that leaves a session to finish is a thought. Older notices that were responses don't. */
+const openedNotice = (q: Q) =>
+  and(eq(q.t.sessionActivity.about, "opened"), eq(q.t.sessionActivity.kind, "thought"));
 
 /* Invariant: Whether a response recorded now comes before the one that finishes the item's session. */
 export function* interimResponseSteps(q: Q, itemId: string, about?: MessageAbout) {
-  if (about && FINAL.includes(about)) return false;
+  if (isFinal(about)) return false;
   const { sessionActivity } = q.t;
   const opened = yield* q.one(
     q.orm
       .select({ id: sessionActivity.id })
       .from(sessionActivity)
-      .where(and(eq(sessionActivity.itemId, itemId), eq(sessionActivity.about, "opened")))
+      .where(and(eq(sessionActivity.itemId, itemId), openedNotice(q)))
       .limit(1),
   );
   return opened !== undefined && !(yield* sessionFinishedSteps(q, itemId));
@@ -129,7 +141,7 @@ export function* openedSessionsSteps(q: Q) {
       .innerJoin(workItem, eq(workItem.id, sessionActivity.itemId))
       .where(
         and(
-          eq(sessionActivity.about, "opened"),
+          openedNotice(q),
           isNull(workItem.sessionKey),
           isNotNull(workItem.issueProvider),
           notInArray(workItem.state, ["merged", "cancelled", "completed"]),

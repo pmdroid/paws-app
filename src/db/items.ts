@@ -1501,7 +1501,6 @@ export function* completeMergedItemSteps(
     generation,
     idempotencyKey: `merged:${current.id}:${generation}`,
     about: "merged",
-    kept: true,
     payload: {
       sessionId,
       itemId: current.id,
@@ -1571,7 +1570,6 @@ function* closeSplitParentSteps(q: Q, partId: string, now: number): Steps<void> 
       kind: "response",
       body,
       sourceKey: `merged:split:${closed.split.id}`,
-      pawsLinks: true,
       now,
     });
     return;
@@ -1585,8 +1583,6 @@ function* closeSplitParentSteps(q: Q, partId: string, now: number): Steps<void> 
     generation,
     idempotencyKey: `merged:split:${closed.split.id}`,
     about: "merged",
-    kept: true,
-    pawsLinks: true,
     payload: {
       sessionId,
       itemId: parent.id,
@@ -1744,7 +1740,7 @@ export function* deferWorkItemSteps(q: Q, item: WorkItemRecord, input: DeferInpu
       idempotencyKey: fault
         ? fault.reviewer === undefined
           ? `closeout-fault:${item.id}:${fault.jobId}`
-          : `reviewer-fault:${fault.reviewer}:${item.id}:${fault.jobId}`
+          : `${REVIEWER_ALERT}${fault.reviewer}:${item.id}:${fault.jobId}`
         : `retry:${item.id}:${current.version}`,
       payload: {
         sessionId: item.sessionKey ?? item.id,
@@ -1766,6 +1762,8 @@ export async function deferWorkItem(
 }
 
 export type CloseoutFaults = { head: string; reasons: readonly string[] };
+
+const REVIEWER_ALERT = "reviewer-fault:";
 
 export function* reviewerFaultHoldsSteps(q: Q, reviewer: string) {
   const { job } = q.t;
@@ -1882,7 +1880,7 @@ function* commitFailureSteps(
     orderingKey: sessionId,
     ...(afterPr ? { delivery: "ordered" as const, generation } : {}),
     ...(afterPr
-      ? { idempotencyKey: `closed:${item.id}:v${version}`, about: "closed", kept: true }
+      ? { idempotencyKey: `closed:${item.id}:v${version}`, about: "closed" }
       : { idempotencyKey: failure.key(version), about: failure.about }),
     payload: {
       sessionId,

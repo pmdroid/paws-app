@@ -3099,7 +3099,8 @@ export class Orchestrator {
     const item = await this.store.run((q) => getWorkItemSteps(q, itemId));
     const key =
       item && (await this.store.run((q) => hostDiskFullThoughtKeySteps(q, item.id, this.now())));
-    if (item && key) await this.post(item, "thought", HOST_DISK_FULL_THOUGHT, key);
+    if (item && key)
+      await this.post(item, "thought", HOST_DISK_FULL_THOUGHT, key, { about: "disk_full" });
   }
 
   private async pushWorked(repository: string): Promise<void> {

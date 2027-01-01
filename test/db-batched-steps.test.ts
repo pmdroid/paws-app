@@ -216,7 +216,7 @@ test("a keyed Linear outbox lookup reads the idempotency key index", async () =>
   await sqlRun(db, "ANALYZE outbox");
   await enqueueOutbox(db, { target: "linear", op: "activity", idempotencyKey: "a_b%c:1", now: 0 });
   let statement = { sql: "", params: [] as unknown[] };
-  const keyed = (key: string) =>
+  const keyed = (prefix: string) =>
     db.run((q) =>
       linearOutboxKeyedSteps(
         {
@@ -226,7 +226,7 @@ test("a keyed Linear outbox lookup reads the idempotency key index", async () =>
             return yield* q.one(query);
           },
         },
-        key,
+        prefix,
       ),
     );
   expect(await keyed("a_b%c:1")).toBe(true);

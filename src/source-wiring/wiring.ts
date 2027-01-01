@@ -33,6 +33,7 @@ import {
 import type { RunnerReleases, RunningDeploy } from "../intake";
 import { createSourceWebhookRoute } from "./webhook";
 import { defaultRecorder } from "../metrics";
+import type { IssueSourceHost } from "../plugins";
 import { dashboardIssuePath, dashboardUrl } from "../dashboard-links";
 import type { IssueProviderInstance, IssueSource, RepositoryTracker } from "../plugins";
 import { createSessionMirror, type SessionMirrorActs } from "../session-mirror";
@@ -60,6 +61,7 @@ export type SourceWiringOptions = {
   installedIssueSources?: readonly IssueSource[];
   sourceFetch?: typeof fetch;
   linearWebhooks: boolean;
+  activityDetail: NonNullable<IssueSourceHost["activityDetail"]>;
   releases?: RunnerReleases;
   deployed?: RunningDeploy;
   handlers?: Partial<IssueIntakeHandlers>;
@@ -206,6 +208,8 @@ export async function createSourceWiring(options: SourceWiringOptions) {
                   openWork: yield* sourceWorkOpenSteps(q, instance),
                 };
               }),
+            activityDetail: (kind, key) =>
+              options.activityDetail(kind, key.replace(/^(outbox|post):/, "")),
             sessionUrl: (sessionId, itemId) =>
               options.publicUrl === null
                 ? null

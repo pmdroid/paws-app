@@ -10,7 +10,7 @@ export type SessionActivityKind = (typeof SESSION_ACTIVITY_KINDS)[number];
 export const isSessionActivityKind = (kind: unknown): kind is SessionActivityKind =>
   (SESSION_ACTIVITY_KINDS as readonly unknown[]).includes(kind);
 
-/* Why: What a message says happened to the work. Paws decides from this, so a message can change its words and its key. */
+/* Why: What a message says. Paws decides from this, so a message can change its words and its key. The last two are notes that Paws repeats only after a while. */
 export type MessageAbout =
   | "opened"
   | "ready"
@@ -18,21 +18,13 @@ export type MessageAbout =
   | "closed"
   | "failed"
   | "limit"
-  | "stopped";
+  | "stopped"
+  | "disk_full"
+  | "comments_waiting";
 
 export type MessageAuthor = "person" | "person_message" | "agent";
 
-export type MirrorOrigin = { instance: string; eventId: string };
-
-export type SessionMessageFacts = {
-  about?: MessageAbout;
-  author?: MessageAuthor;
-  /* Invariant: The least detail at which a mirror shows the message. Without it the kind decides. */
-  detail?: "quiet" | "standard" | "detailed";
-  /* Why: The body links to Paws pages, which need the public address outside of Paws. */
-  pawsLinks?: true;
-  origin?: MirrorOrigin;
-};
+export type SessionMessageFacts = { about?: MessageAbout; author?: MessageAuthor };
 
 export type SessionActivityEntry = {
   id: number;
@@ -75,20 +67,11 @@ export function* recordSessionActivitySteps(
   if (entry.itemId !== null) {
     const interim =
       entry.kind === "response" && (yield* interimResponseSteps(q, entry.itemId, entry.about));
-    const detail =
-      entry.detail ??
-      (entry.author === "agent" && entry.kind === "thought" ? "detailed" : undefined);
     yield* emitSessionMirrorEventSteps(q, {
       itemId: entry.itemId,
       kind: entry.kind,
       eventId: `activity:${entry.sourceKey}`,
-      payload: {
-        body: entry.body,
-        ...(interim ? { interim } : {}),
-        ...(detail ? { detail } : {}),
-        ...(entry.pawsLinks ? { pawsLinks: true } : {}),
-        ...(entry.origin ? { origin: entry.origin } : {}),
-      },
+      payload: { body: entry.body, ...(interim ? { interim } : {}) },
       now: entry.now,
     });
   }
@@ -161,11 +144,7 @@ export function* sessionActivitySteps(
   );
   return rows
     .toReversed()
-    .flatMap((row) =>
-      isSessionActivityKind(row.kind)
-        ? [{ ...row, kind: row.kind, author: row.author as MessageAuthor | null }]
-        : [],
-    );
+    .flatMap((row) => (isSessionActivityKind(row.kind) ? [{ ...row, kind: row.kind }] : []));
 }
 
 const SESSION_ACTION_KEY = "paws-action:";
@@ -180,7 +159,6 @@ type SessionAction = {
   key: string;
   /* Why: The line carries the text that the person wrote to the agent. */
   message?: true;
-  origin?: MirrorOrigin | null;
   now: number;
 };
 
@@ -192,7 +170,6 @@ export function* recordSessionActionSteps(q: Q, input: SessionAction): Steps<voi
     body: input.body,
     sourceKey: `${SESSION_ACTION_KEY}${input.key}`,
     author: input.message ? "person_message" : "person",
-    ...(input.origin ? { origin: input.origin } : {}),
     now: input.now,
   });
   yield* auditWorkspaceAccessSteps(q, {

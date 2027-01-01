@@ -1,7 +1,6 @@
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { ulid } from "../core";
 import type { Db, Q, Steps } from "./db";
-import type { MirrorOrigin } from "./session-activity";
 import type { sessionMessage } from "./schema-pg/session-messages";
 
 type SessionMessageState = "pending" | "delivering" | "delivered" | "refused";
@@ -14,7 +13,6 @@ export type StoredSessionMessage = {
   userId: string;
   body: string;
   requestKey: string;
-  origin: MirrorOrigin | null;
   sequence: number;
   state: SessionMessageState;
   reason: string | null;
@@ -33,7 +31,6 @@ function mapSessionMessage(row: SessionMessageRow): StoredSessionMessage {
     userId: row.userId,
     body: row.body,
     requestKey: row.requestKey,
-    origin: row.origin as MirrorOrigin | null,
     sequence: row.sequence,
     state: row.state as SessionMessageState,
     reason: row.reason,
@@ -81,7 +78,6 @@ function* insertSessionMessageOnceSteps(
     userId: string;
     body: string;
     requestKey: string;
-    origin?: MirrorOrigin;
     now: number;
   },
 ): Steps<{ message: StoredSessionMessage; inserted: boolean }> {
@@ -107,7 +103,6 @@ function* insertSessionMessageOnceSteps(
       userId: input.userId,
       body: input.body,
       requestKey: input.requestKey,
-      origin: input.origin ?? null,
       sequence: next!.sequence,
       state: "pending",
       createdAt: input.now,
@@ -123,7 +118,6 @@ function* insertSessionMessageOnceSteps(
       userId: input.userId,
       body: input.body,
       requestKey: input.requestKey,
-      origin: input.origin ?? null,
       sequence: next!.sequence,
       state: "pending",
       reason: null,

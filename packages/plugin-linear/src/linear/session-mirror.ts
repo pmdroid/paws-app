@@ -87,9 +87,11 @@ export function createMemoryLinearMirrorState(): LinearMirrorState & {
   };
 }
 
+export type LinearActivityDetail = (kind: string, sourceKey: string) => LinearMirrorDetail;
+
 const DETAIL_ORDER: readonly LinearMirrorDetail[] = ["quiet", "standard", "detailed"];
 
-const defaultDetail = (kind: SessionMirrorEvent["kind"]): LinearMirrorDetail =>
+const defaultActivityDetail: LinearActivityDetail = (kind) =>
   kind === "response" || kind === "error" ? "quiet" : "standard";
 
 export type LinearSessionMirrorOptions = {
@@ -100,6 +102,7 @@ export type LinearSessionMirrorOptions = {
   >;
   state: LinearMirrorState;
   settings: (target: { itemId: string; issueExternalId: string }) => Promise<LinearMirrorSettings>;
+  activityDetail?: LinearActivityDetail;
   log?: (line: string) => void;
   /* Why: Whether a comment thread belongs to a Linear agent session. Linear sends a reply there as a prompt too, so the comment is left out. */
   sessionThread?: (commentId: string) => Promise<boolean>;
@@ -177,6 +180,7 @@ export function createLinearSessionMirror(
 ): LinearSessionMirror {
   const { instance, sessions, state } = options;
   const now = options.now ?? Date.now;
+  const activityDetail = options.activityDetail ?? defaultActivityDetail;
 
   const request = (signal: IssueRequestOptions | undefined) => ({
     reconcile: true,
@@ -290,8 +294,9 @@ export function createLinearSessionMirror(
     return url === null ? null : { label: "Paws session", url };
   }
 
-  function shows(level: LinearMirrorDetail, detail: LinearMirrorDetail): boolean {
-    return DETAIL_ORDER.indexOf(detail) <= DETAIL_ORDER.indexOf(level);
+  function shows(level: LinearMirrorDetail, kind: string, eventId: string): boolean {
+    const key = eventId.startsWith("activity:") ? eventId.slice("activity:".length) : eventId;
+    return DETAIL_ORDER.indexOf(activityDetail(kind, key)) <= DETAIL_ORDER.indexOf(level);
   }
 
   async function deliver(event: SessionMirrorEvent, signal?: IssueRequestOptions) {
@@ -345,11 +350,13 @@ export function createLinearSessionMirror(
       case "response":
       case "error": {
         if (event.origin?.instance === instance) return;
-        if (!shows(event.level ?? settings.detail, event.detail ?? defaultDetail(event.kind)))
-          return;
-        const session = event.pawsLinks
-          ? options.sessionUrl?.(event.sessionId, event.itemId)
-          : null;
+        if (!shows(event.level ?? settings.detail, event.kind, event.eventId)) return;
+        const session =
+          /^activity:(?:outbox:)?(reply:remaining|merged:split|(plan|split)-filed):/.test(
+            event.eventId,
+          )
+            ? options.sessionUrl?.(event.sessionId, event.itemId)
+            : null;
         await sessions.createActivity(
           {
             id,

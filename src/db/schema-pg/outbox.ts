@@ -1,6 +1,5 @@
 import {
   bigint,
-  boolean,
   check,
   index,
   integer,
@@ -39,8 +38,6 @@ export const outbox = pgTable(
     activityRunId: text("activity_run_id").references(() => run.id),
     /* Why: What the message says happened to the work, or that it notes an answer to a question. */
     about: text(),
-    /* Invariant: A kept row stays after it was sent. */
-    kept: boolean().default(false).notNull(),
   },
   (table) => [
     unique().on(table.idempotencyKey),
@@ -58,10 +55,6 @@ export const outbox = pgTable(
     check(
       "outbox_check_1",
       sql`target IN ('linear', 'slack', 'github', 'webhook', 'issue_source', 'alert', 'extension')`,
-    ),
-    check(
-      "outbox_about",
-      sql`about IN ('opened', 'ready', 'merged', 'closed', 'failed', 'limit', 'stopped', 'answer')`,
     ),
     check("outbox_check_3", sql`status IN ('pending', 'sent', 'dead', 'dropped')`),
     check(
