@@ -56,6 +56,7 @@ describe("a state that Paws refuses", () => {
     ["a mention", { line: "Ask @everyone" }, "plain text"],
     ["a secret", { line: "password=hunter2" }, "plain text"],
     ["a text that turns around", { line: "Works \u202e.won" }, "plain text"],
+    ["half of a character", { line: "Works \ud83d" }, "plain text"],
     ["a person in a step with code", { means: "person", who: "team" }, "asks a person"],
   ])("%s", (_, state, says) => expect(wrong(state)).toContain(says));
   test("the two fixed names keep their meaning and have no facts", () => {
@@ -111,6 +112,17 @@ describe("finished words", () => {
     const { detail } = say({ answer: `hunter2\n${"y".repeat(900)}` }).words;
     expect(detail).toStartWith("The last answer: [redacted]\ny");
     expect(detail).toHaveLength(500);
+  });
+  test("values can't make a link together that none of them is", () => {
+    const state: StepState = {
+      ...{ means: "working", line: "Look at {how}://{where} and {name}({where})" },
+      facts: { how: "public", where: "public", name: "public" },
+    };
+    const given = { how: "https", where: "evil.example", name: "[this]" };
+    const came = wordsOf({ state }, "state", given);
+    if (typeof came === "string") throw new Error(came);
+    for (const line of [came.words.line, came.words.outside])
+      expect(line).toBe("Look at and [this");
   });
   test("an unknown state, an unknown fact and a wrong value say nothing", () => {
     const no = (name: string, given: unknown) => wordsOf({ rolling }, name, given);
@@ -245,20 +257,20 @@ describe("how often a step says something", () => {
   });
 
   test("a result waits for the end, and so does what found no room", async () => {
-    const one = speaking();
-    await one.speaker.say("left", { at: 1 });
-    await one.speaker.say("done", {});
-    await one.pass(60_000);
-    expect(one.lines()).toEqual(["Left 1"]);
-    expect(await one.speaker.close()).toMatchObject({ means: "result", line: "Done" });
+    const first = speaking();
+    await first.speaker.say("left", { at: 1 });
+    await first.speaker.say("done", {});
+    await first.pass(60_000);
+    expect(first.lines()).toEqual(["Left 1"]);
+    expect(await first.speaker.close()).toMatchObject({ means: "result", line: "Done" });
 
-    const two = speaking();
-    await two.speaker.say("left", { at: 1 });
-    await two.speaker.say("left", { at: 2 });
-    expect(await two.speaker.close()).toMatchObject({ line: "Left 2" });
-    await two.speaker.say("right", { at: 3 });
-    await two.pass(60_000);
-    expect(two.lines()).toEqual(["Left 1"]);
+    const second = speaking();
+    await second.speaker.say("left", { at: 1 });
+    await second.speaker.say("left", { at: 2 });
+    expect(await second.speaker.close()).toMatchObject({ line: "Left 2" });
+    await second.speaker.say("right", { at: 3 });
+    await second.pass(60_000);
+    expect(second.lines()).toEqual(["Left 1"]);
   });
 
   test("words that can't be saved or said never fail the step", async () => {

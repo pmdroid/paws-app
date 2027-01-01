@@ -37,8 +37,10 @@ export const StepStatesForm = z
   .refine((states) => Object.keys(states).length <= MOST.states, `At most ${MOST.states} states.`);
 
 const LINK = /[a-z][a-z0-9+.-]*:\/\/\S*|www\.\S*|\]\(\S*/gi;
-/* Security: Also the characters that turn the direction of a text around, so a line can't look like another one. */
-const UNPLAIN = /[@\p{Cc}\p{Zl}\p{Zp}\u202a-\u202e\u2066-\u2069]/gu;
+/* Security: Also the characters that turn the direction of a text around, so a line can't look like another one. Half of a
+ * character is none, and the database refuses it in a saved run.
+ */
+const UNPLAIN = /[@\p{Cc}\p{Cs}\p{Zl}\p{Zp}\u202a-\u202e\u2066-\u2069]/gu;
 const PLAIN = "can only be plain text, without line breaks, links, @ or secrets";
 
 /* Security: A line can go to places that make links and mentions out of it. */
@@ -136,24 +138,23 @@ export function wordsOf(
     if (value === null) return `The fact "${fact}" of the state "${name}" isn't a "${kind}".`;
     facts.set(fact, value as string | number);
   }
-  const filled = (text: string, most: number) =>
-    cut(
-      redactAgentText(
-        text.replace(HOLE, (_, fact: string) => String(facts.get(fact))),
-        secrets,
-      ),
-      most,
+  const filled = (text: string) =>
+    redactAgentText(
+      text.replace(HOLE, (_, fact: string) => String(facts.get(fact))),
+      secrets,
     );
+  /* Security: Two values beside each other can make a link that neither of them is. */
+  const plain = (text: string) => cut(lineOf(filled(text)), MOST.line) || "…";
   /* Why: An update of the plugin can change the facts under a file that is still running. */
   const own = says !== undefined && !lineProblem(state, says) ? says : null;
   const leaves = lineOutside(state);
   const { who = null, act = null } = "who" in state ? state : {};
   return {
     words: {
-      ...{ state: name, means, line: filled(own ?? line, MOST.line), who, act },
-      detail: detail === undefined ? null : filled(detail, MOST.detail),
-      outside: leaves === null ? null : filled(leaves, MOST.line),
-      outsideFile: own !== null && only(own, kinds, MAY_LEAVE) ? filled(own, MOST.line) : null,
+      ...{ state: name, means, line: plain(own ?? line), who, act },
+      detail: detail === undefined ? null : cut(filled(detail), MOST.detail),
+      outside: leaves === null ? null : plain(leaves),
+      outsideFile: own !== null && only(own, kinds, MAY_LEAVE) ? plain(own) : null,
     },
     facts: Object.fromEntries([...facts].filter(([fact]) => kinds[fact] !== "text")),
   };

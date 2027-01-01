@@ -1,6 +1,8 @@
 import type { FixedWords, WorkflowSaid } from "../db";
+import { storable } from "../core";
 import { journalCaught } from "../journal";
 import { wordsOf, type StepProblem, type StepStates } from "../plugins";
+import { redactAgentText } from "../runner-protocol";
 
 /* Invariant: The step as its workflow file has it. */
 type File = Readonly<{ says?: Readonly<Record<string, string>> | undefined }>;
@@ -19,6 +21,7 @@ export function fixedWords(states: StepStates = {}, file: File): FixedWords {
 const MINUTE = 60_000;
 const NEW_STATES = 12;
 const SAME_STATE_MS = 5_000;
+const MOST_REFUSED = 20;
 
 export type Speaking = Readonly<{
   states: StepStates | undefined;
@@ -37,14 +40,7 @@ const timer = (run: () => void, ms: number) => {
 /* Invariant: The words of one try. They never fail, stop or steer the step, and only the newest ones count. What comes too fast
  * is kept until there is room or the try ends, and a result always waits for the end.
  */
-export function createSpeaker({
-  states = {},
-  file,
-  secrets,
-  save,
-  now,
-  later = timer,
-}: Speaking) {
+export function createSpeaker({ states = {}, file, secrets, save, now, later = timer }: Speaking) {
   let newest: WorkflowSaid | null = null;
   let last: Readonly<{ state: string; at: number }> | null = null;
   let changes: number[] = [];
@@ -61,7 +57,8 @@ export function createSpeaker({
   async function work() {
     saving = true;
     wake();
-    while (!closed && newest && newest.means !== "result") {
+    while (newest && newest.means !== "result") {
+      if (closed) break;
       const said = newest;
       const at = now();
       const wait = roomAt(said.state) - at;
@@ -91,10 +88,12 @@ export function createSpeaker({
     if (typeof came === "string" || may.includes(came.words.means)) return came;
     return `The state "${state}" means "${came.words.means}", so the step can't use it here.`;
   };
-  /* Why: A step can say the same wrong thing every second. */
+  /* Why: A step can say something wrong every second, and the wrong name can be any text. */
   function refuse(reason: string) {
-    if (!refused.has(reason)) journalCaught(new Error(reason), "workflows.say", null);
+    if (refused.has(reason) || refused.size === MOST_REFUSED) return;
     refused.add(reason);
+    const why = storable(redactAgentText(reason, secrets), 300);
+    journalCaught(new Error(why), "workflows.say", null);
   }
 
   return {
