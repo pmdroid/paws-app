@@ -179,7 +179,7 @@ test("lists setup items with paws.yaml as their file", async () => {
   - { id: login, run: make login KEY=hidden, timeout: 90s }
 `;
   const { view } = await opened({ ...FILES, ".agents/paws.yaml": config }, config);
-  const shown = await view("", "ada");
+  const shown = await view("?policy=1", "ada");
   expect(shown.policy?.preparation).toMatchObject([
     {
       ...{ id: "install", kind: "setup", file: ".agents/paws.yaml", timeoutSeconds: 600 },
