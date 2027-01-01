@@ -310,9 +310,9 @@ test("a merge-queue item whose re-verify waits for a runner slot says it is next
     });
     const parsed = parseMergeQueueResponse(await response?.json());
     if (!parsed.ok) throw new Error(parsed.error);
-    expect(parsed.response.entries.map((entry) => [entry.itemId, entry.detail, entry.wait])).toEqual([
-      ["ENG-3", "Waiting for a runner slot (next in line).", { code: "runner_slot" }],
-    ]);
+    expect(
+      parsed.response.entries.map((entry) => [entry.itemId, entry.detail, entry.wait]),
+    ).toEqual([["ENG-3", "Waiting for a runner slot (next in line).", { code: "runner_slot" }]]);
   } finally {
     await close();
   }

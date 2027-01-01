@@ -415,8 +415,7 @@ function waitStatus(queue: MergeQueueResponse, group: Group, entry: StatusMergeE
   const code = entry.wait?.code;
   if (code === "disk_full")
     return { glyph: "awaiting_input", text: "Paws's host is out of disk space" };
-  if (code === "runner_slot")
-    return { glyph: "queued", text: "Waiting for a runner slot" };
+  if (code === "runner_slot") return { glyph: "queued", text: "Waiting for a runner slot" };
   switch (entry.waitingFor) {
     case "ci": {
       const { passed, total, startedAt } = entry.ciWait ?? {};

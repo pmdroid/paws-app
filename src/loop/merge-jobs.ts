@@ -1,7 +1,13 @@
 import type { CodeHostDelivery, HostDeliveryDetail } from "../plugins";
 import { liftStartupPausesSteps } from "../intake";
 import { journalCaught } from "../journal";
-import { type CloseoutResult, type MergeReason, JOB_KIND, TIME_LIMIT_MERGE, repositoryIdOf } from "../core";
+import {
+  type CloseoutResult,
+  type MergeReason,
+  JOB_KIND,
+  TIME_LIMIT_MERGE,
+  repositoryIdOf,
+} from "../core";
 import {
   markedReadySteps,
   armCiWakeSteps,
@@ -38,12 +44,7 @@ import {
   type Db,
   itemWorkspaceGitHubMembersSteps,
 } from "../db";
-import {
-  MERGE_CI_ASK_AFTER_MS,
-  MergeCallError,
-  githubQueueWatch,
-  mainMovedSteps,
-} from "../merge";
+import { MERGE_CI_ASK_AFTER_MS, MergeCallError, githubQueueWatch, mainMovedSteps } from "../merge";
 import { enqueueItemCiSteps } from "./item-ci";
 import { askSteps } from "./operations";
 import {

@@ -462,8 +462,7 @@ export function* issueVmPlacementSteps(q: Q, given: IssueVmDispatchInput): Steps
   if ("wait" in chosen) return { wait: chosen.wait, why: chosen.why };
   const { provider, hostRunnerId } = chosen;
   if (input.create === false) {
-    if (latest?.state === "failed" && latest.deletedAt === null)
-      return REPLACING;
+    if (latest?.state === "failed" && latest.deletedAt === null) return REPLACING;
     if (latest?.state === "deleting") return DELETING_OLD;
     if (latest !== null && LIVE.includes(latest.state)) {
       if (latest.state === "awake" && latest.operation === null && latest.runnerId !== null)
@@ -505,8 +504,7 @@ export function* issueVmPlacementSteps(q: Q, given: IssueVmDispatchInput): Steps
 export function* issueVmRunnerWaitSteps(q: Q, runnerId: string, now: number): Steps<VmWait | null> {
   const standing = yield* runnerStandingSteps(q, runnerId);
   if (standing === null) return null;
-  if (standing.revokedAt !== null || standing.status === "revoked")
-    return REPLACING;
+  if (standing.revokedAt !== null || standing.status === "revoked") return REPLACING;
   if (standing.status !== "active")
     return waits("Waiting for its issue VM runner to activate", "runner_inactive");
   if (standing.lastSeenAt === null || standing.lastSeenAt <= now - RUNNER_ONLINE_MS)

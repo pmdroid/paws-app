@@ -1,10 +1,5 @@
 import { createHash } from "node:crypto";
-import {
-  issueVmWaitKind,
-  OWNER_CAP_WAIT,
-  WAIT_REASONS,
-  type WorkItemState,
-} from "../core";
+import { issueVmWaitKind, OWNER_CAP_WAIT, WAIT_REASONS, type WorkItemState } from "../core";
 import {
   itemPhaseSourcesSteps,
   runnerVerdictsMissingLine,

@@ -1,6 +1,17 @@
 import { itemKeySql } from "./item-key";
-import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, notInArray, sql } from "drizzle-orm";
-import type { AnyColumn } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  notInArray,
+  sql,
+  type AnyColumn,
+} from "drizzle-orm";
 import { type Q, type Db, type Steps } from "./db";
 import { jsonField } from "./json-text";
 import { schedulerWaitFilter, syncWaitsSteps } from "./wait-record";
@@ -256,7 +267,8 @@ export function* currentItemQueueWaitSteps(q: Q, itemId: string) {
         ),
       ),
   );
-  if (row?.reason === "cap") return { line: OWNER_CAP_WAIT, slot: undefined, since: row.since, capped: true };
+  if (row?.reason === "cap")
+    return { line: OWNER_CAP_WAIT, slot: undefined, since: row.since, capped: true };
   const line = (row?.blockers as string[] | undefined)?.[0];
   return row && line
     ? { line, slot: slotWait(row.detail?.slot), since: row.since, capped: false }

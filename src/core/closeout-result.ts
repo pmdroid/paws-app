@@ -7,12 +7,6 @@ const OUTCOMES = {
 } as const;
 
 export type CloseoutOutcome = keyof typeof OUTCOMES;
-export type CloseoutResultCheck = Readonly<{
-  id: string;
-  kind: string;
-  state: string;
-  message: string;
-}>;
 
 /* Invariant: What a Closeout decided, with its numbers. Code and pages read this and never the summary beside it, which is only for people. */
 export type CloseoutResult = Readonly<{
@@ -21,7 +15,7 @@ export type CloseoutResult = Readonly<{
   head: string;
   fixAttempts: number;
   evaluations: number;
-  checks: readonly CloseoutResultCheck[];
+  checks: readonly Readonly<{ id: string; kind: string; state: string; message: string }>[];
 }>;
 
 /* Why: A merge from before the results has none. It counts as accepted, as every merge is. */

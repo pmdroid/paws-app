@@ -3185,10 +3185,7 @@ function toVerdict(record: WorkItemRecord, candidate: VerdictCandidate): StatusV
     summary: candidate.summary.trim(),
     failingCheck: candidate.decision === "accepted" ? null : (failing?.id ?? null),
     baseSha: blank(result?.base) ?? blank(record.checkpoint?.baseSha),
-    headSha:
-      blank(result?.head) ??
-      blank(candidate.head) ??
-      blank(record.checkpoint?.wipCommit),
+    headSha: blank(result?.head) ?? blank(candidate.head) ?? blank(record.checkpoint?.wipCommit),
     sealed: candidate.decision !== "running",
     checks,
     links: [],

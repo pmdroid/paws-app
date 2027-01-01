@@ -25,7 +25,7 @@ function facts(overrides: Partial<MergeFacts> = {}): MergeFacts {
 }
 
 function pull(
-  readiness: Partial<Omit<Readiness, "checks">> = {},
+  readiness: Partial<Omit<Readiness, "checks">> & { why?: "unreadable" | "closed" } = {},
   rest: Partial<PullFacts> = {},
 ): PullFacts {
   return {
@@ -33,7 +33,7 @@ function pull(
     head: S,
     base: MAIN,
     containsMain: true,
-    readiness: { outcome: "ready", message: "CI passed", ...readiness },
+    readiness: { outcome: "ready", message: "CI passed", ...readiness } as Readiness,
     review: "none",
     ...rest,
   };
