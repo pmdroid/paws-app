@@ -23,7 +23,7 @@ import {
 } from "../src/item-phase";
 import { dashboardPath } from "../src/dashboard-links";
 import { FLOW_RULES, leaveFlowSteps } from "../src/issue-flows";
-import { runsSeenSteps } from "../src/workflows";
+import { ownWords, runsSeenSteps } from "../src/workflows";
 import { personRefusalSteps, seesRunSteps } from "../src/workflows/access";
 import type { Definition } from "../src/workflows/definition";
 import { ownParts } from "../src/workflows/own-steps";
@@ -43,6 +43,7 @@ async function open(files: Record<string, string> | null = null) {
 const readsFor = (userId: string, over: Partial<StatusReads> = {}): StatusReads => ({
   ...{ runnerNames: "all", issues: "all", accessDetail: false },
   ...{ viewer: { userId, admin: userId === "ada" }, flows: FLOW_RULES, path: dashboardPath },
+  ...{ words: ownWords, codeHost: "GitHub" },
   runs: (q, runs) => runsSeenSteps(q, runs, userId),
   ...over,
 });
@@ -126,6 +127,32 @@ test("the status follows the work past a step that stands between Closeout and t
   await world.answer("A-1", "ok", "go");
   await world.settle();
   expect((await status()).step?.id).toBe("pr");
+});
+
+test("the lines of Paws' four steps come from the workflow file of the run, and only the status has them", async () => {
+  const file = flowFile("ask-first").replace(
+    "implement: { use: paws/implement,",
+    'implement: { use: paws/implement, says: { running: "The shop is opened" },',
+  );
+  const world = await open({ "ask-first.yaml": file });
+  await world.hand("A-1", labelled("A-1", "ask first"));
+  await world.settle();
+  await world.decide("A-1", "go");
+  await world.settle();
+  const work = await workOn(world, "A-1");
+  await work.begin();
+  await seed(world.db, (q) =>
+    q.orm.insert(q.t.job).values({
+      ...{ queue: "item.start", payload: { itemId: work.id }, status: "running" },
+      ...{ runAt: START, lockedUntil: world.clock.now() + 60_000, createdAt: START },
+    }),
+  );
+  expect(await reader(world, work.id)()).toMatchObject({
+    ...{ means: "working", code: "paws/implement.running", line: "The shop is opened" },
+  });
+  /* Invariant: The page of the run would show this line as long as the agent builds. */
+  const shown = (await world.page("A-1")).steps.find(({ name }) => name === "implement")!;
+  expect(shown.says).toBeNull();
 });
 
 test("work whose run was replaced goes on without it, and the old run asks nobody any more", async () => {

@@ -49,7 +49,7 @@ import { dashboardPath } from "../src/dashboard-links";
 import { FLOW_RULES } from "../src/issue-flows";
 import { itemIssueVmPhasesSteps } from "../src/issue-vm";
 import { dispatch } from "../src/scheduler";
-import { runsSeenSteps } from "../src/workflows";
+import { ownWords, runsSeenSteps } from "../src/workflows";
 import { workspaceAdmission } from "./fake-workspace";
 import { insertWorkItem, insertWorkItemSteps, seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
@@ -776,14 +776,15 @@ const PERSON: Partial<Record<WaitReason, string>> = {
   ...{ merge_plugin: "admin", github_missing: "admin" },
   ...{ code_host_missing: "admin", runner_setup: "admin" },
 };
-const OF_STEP = new Set<WaitReason>([
-  ...(["ci", "github_queue", "review", "review_unreadable", "github_review"] as const),
-  ...(["merge_outcome", "leaving_queue", "dependencies", "stopped_dependency"] as const),
-  ...(["ahead", "flow", "branch_update"] as const),
-]);
+/* Invariant: The waits that a step words itself. Without the numbers that `ci`, `ahead`, a review and `check_hold` need, Paws does. */
+const OF_STEP: Partial<Record<WaitReason, string>> = {
+  ...{ github_queue: "host_lane", review_unreadable: "unread", merge_outcome: "confirming" },
+  ...{ leaving_queue: "leaving", branch_update: "updating", rate_limit: "limit" },
+};
 const SEES_ALL: StatusReads = {
   ...{ runnerNames: "all", issues: "all", accessDetail: true, runs: "all" },
   ...{ viewer: { userId: null, admin: false }, flows: FLOW_RULES, path: dashboardPath },
+  ...{ words: ownWords, codeHost: "GitHub" },
 };
 const stateFor = (reason: WaitReason): WorkItemState => {
   if (reason === "start_request") return "proposed";
@@ -817,7 +818,7 @@ test("each of the 58 reasons has its meaning, the step it holds and who has to a
   const found = await read(SEES_ALL);
   for (const reason of reasons) {
     const who = PERSON[reason] ?? null;
-    const own = OF_STEP.has(reason) ? `paws/pull-request.${reason}` : reason;
+    const own = OF_STEP[reason] ? `paws/merge.${OF_STEP[reason]}` : reason;
     const code = reason === "item_clock" ? "queued" : own;
     expect({ reason, now: found.get(reason) }).toMatchObject({
       reason,
@@ -869,7 +870,7 @@ test("a merge wait brings its numbers, and what the agent has to do asks no pers
     itemStatusesSteps(q, Object.keys(details), NOW, { ...SEES_ALL, accessDetail: false }),
   );
   expect(found.get("checks")).toMatchObject({
-    ...{ means: "waiting", line: "Waiting for CI" },
+    ...{ means: "waiting", code: "paws/merge.ci", line: "3 of 8 CI checks passed" },
     facts: { why: "checks", passed: 3, total: 8 },
   });
   expect(found.get("approval")).toMatchObject({ means: "person", who: { kind: "outside" } });

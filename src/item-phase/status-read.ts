@@ -1,7 +1,6 @@
 import {
   isTerminalWorkItemState,
   issueVmWaitKind,
-  MERGE_WAITS,
   slotWait,
   WAIT_REASONS,
   type SlotWait,
@@ -46,6 +45,7 @@ import {
   type Who,
   type WorkFact,
 } from "./status";
+import { doneState, ownState, PULL, waitState, type OwnState, type OwnWords } from "./own-words";
 import { ruleOf, waitFactOf } from "./waits";
 
 type State = StepFact["state"];
@@ -60,6 +60,7 @@ type Flow = Readonly<{
         when?: string | readonly string[] | undefined;
         optional: boolean;
         title?: string | undefined;
+        says?: Readonly<Record<string, string>> | undefined;
       }>
     >
   >;
@@ -85,6 +86,10 @@ export type StatusReads = Pick<
 > &
   Readonly<{
     flows: FlowRules;
+    /* Invariant: `ownWords` of the workflows, which lie above this module. Null when the step can't say this state. */
+    words: (state: OwnState, says: Readonly<Record<string, string>> | undefined) => OwnWords | null;
+    /* Invariant: How the code host is called. Null without one. */
+    codeHost: string | null;
     /* Invariant: The address of a page of the dashboard. */
     path: (page: string) => string;
     viewer: Readonly<{ userId: string | null; admin: boolean }>;
@@ -125,6 +130,8 @@ type Run = Readonly<{
   words: ReadonlyMap<string, WorkflowStepWords>;
 }>;
 type Context = Readonly<{ reads: StatusReads; now: number }>;
+/* Invariant: The flow that leads the work, whose file can have other words for its steps. */
+type Led = Work & Readonly<{ flow: Flow }>;
 type Speaks = Pick<StepFact, "ask" | "stuck" | "hold" | "setup" | "sign" | "said">;
 
 const SILENCE: Speaks = {
@@ -165,11 +172,26 @@ function numbersOf(fact: Readonly<Record<string, unknown>>): Numbers {
   );
 }
 
+/* Invariant: What a step of Paws says of itself, in the words of its workflow file where that has some. */
+function ownSpeaks(context: Context, { item, flow }: Led, state: OwnState | null) {
+  if (!state) return null;
+  const file = Object.values(flow.steps).find(({ use }) => use === state.use);
+  const words = context.reads.words(state, file?.says);
+  if (!words) return null;
+  const { issues, codeHost } = context.reads;
+  const seen = issues === "all" || issues.has(item.identifier);
+  /* Why: Without a name the code host can begin the line. A real name stays as it is written. */
+  const line = state.facts.host && !codeHost ? sentence(words.line) : words.line;
+  return {
+    ...{ code: `${state.use}.${state.state}`, line, facts: words.facts },
+    ...{ means: words.means, detail: seen && !state.quiet ? (words.detail?.trim() ?? null) : null },
+  };
+}
+
 /* Invariant: What one saved wait says of the step that it holds. */
 function waitSpeaks(
   context: Context,
-  work: Work,
-  use: string,
+  work: Led,
   reason: WaitReason,
   row: WaitRecord | undefined,
   text?: string,
@@ -184,11 +206,14 @@ function waitSpeaks(
     reason === "usage_pause"
       ? (work.sources.pauses.get(currentRunId ?? "")?.resumeAt ?? row?.deadlineAt)
       : row?.detail.until;
-  const ofStep = Object.hasOwn(MERGE_WAITS, reason) && (rule === "step" || rule === "person");
+  const state = waitState(reason, fact, row?.detail ?? {}, work.facts, context.reads.codeHost);
+  const own = ownSpeaks(context, work, state);
+  const ofStep = rule === "step" || who === "outside";
+  const line = text ?? (full && row ? row.line : WAIT_REASONS[reason].line);
   const said: Said = {
-    code: ofStep ? `${use}.${reason}` : reason,
-    line: sentence(text ?? (full && row ? row.line : WAIT_REASONS[reason].line)),
-    facts: fact ? { ...numbersOf(fact), why: fact.code } : {},
+    code: own?.code ?? reason,
+    line: own?.line ?? sentence(ofStep ? WAIT_REASONS[reason].line : line),
+    facts: { ...(fact ? { ...numbersOf(fact), why: fact.code } : {}), ...own?.facts },
     since: row?.since ?? null,
     until: typeof until === "number" ? until : null,
   };
@@ -202,7 +227,7 @@ function waitSpeaks(
           : starterOf(context, work)),
       },
     };
-  if (rule === "step") return { said: { ...said, means: "waiting" } };
+  if (own) return { said: { ...said, means: "waiting" } };
   const starting = issueVmWaitKind(slot ?? slotWait(row?.detail.slot)) === "starting";
   return { hold: { ...said, means: starting ? "working" : "waiting" } };
 }
@@ -241,9 +266,8 @@ function questionOf(context: Context, work: Work): StepFact["ask"] {
     : { code: "awaiting_input", line, ...who, since, answerable: true };
 }
 
-const PULL = "paws/pull-request";
 /* Invariant: What is known of the work itself, for the one of Paws' four steps that it is at. */
-function workSpeaks(context: Context, work: Work, use: string): Speaks {
+function workSpeaks(context: Context, work: Led, use: string): Speaks {
   const { item, phase, sources } = work;
   const { code, kind, text } = phase;
   const since = at(phase.since);
@@ -256,11 +280,20 @@ function workSpeaks(context: Context, work: Work, use: string): Speaks {
   if (item.state === "awaiting_input") return { ...SILENCE, ask };
   if (item.state === "paused" || item.state === "manual")
     return { ...SILENCE, ask, hold: { code, line: text, since, means: "waiting" } };
-  const rows = waitsOf(work);
+  const doing = ownState(item.state, work.facts, use, code, context.reads.codeHost);
+  const own = ownSpeaks(context, work, doing);
+  /* Invariant: Paws asked the code host for the pull request or for the merge, and this goes on without the work's own job. */
+  const calls =
+    item.state === "merge_queue" &&
+    (use === PULL ? work.facts.publishes : doing?.state !== "running");
+  /* Why: A wait for the code host was over when the call went out. */
+  const passed = calls && doing?.state !== "confirming";
+  const rows = waitsOf(work).filter(({ reason }) => {
+    const { rule, who } = ruleOf(reason, null);
+    return !passed || (rule !== "step" && who !== "outside");
+  });
   const slot = sources.holds.get(item.id)?.slot;
-  const spoken: Partial<Speaks>[] = rows.map((row) =>
-    waitSpeaks(context, work, use, row.reason, row),
-  );
+  const spoken: Partial<Speaks>[] = rows.map((row) => waitSpeaks(context, work, row.reason, row));
   const said = { code, line: sentence(text), since } as const;
   const setup = sources.setupHolds.get(item.id);
   if (code.startsWith("setup_") && setup) {
@@ -273,7 +306,7 @@ function workSpeaks(context: Context, work: Work, use: string): Speaks {
     const reason = code as WaitReason;
     const held = work.facts.waits.find((row) => row.reason === reason);
     const now = waitSpeaks(
-      ...([context, work, use, reason, held, text] as const),
+      ...([context, work, reason, held, text] as const),
       reason === "slot" ? slot : undefined,
     );
     if (!rows.some((row) => row.reason === reason))
@@ -287,10 +320,9 @@ function workSpeaks(context: Context, work: Work, use: string): Speaks {
     const starting = code === "runner_wait" && issueVmWaitKind(slot) === "starting";
     spoken.push({ hold: { ...said, facts, means: starting ? "working" : "waiting" } });
   } else if (!rows.length && item.state === "merge_queue") {
-    const line = use === PULL ? "Opening the pull request" : "Merging";
     spoken.push(
-      kind === "working"
-        ? { said: { ...said, code: `${use}.working`, line, means: "working" } }
+      own && (kind === "working" || calls)
+        ? { said: { ...own, since, means: own.means === "waiting" ? "waiting" : "working" } }
         : { hold: { code: "merge_turn", line: "Waiting for its merge turn", means: "waiting" } },
     );
   } else if (!rows.length) {
@@ -299,7 +331,13 @@ function workSpeaks(context: Context, work: Work, use: string): Speaks {
     spoken.push(
       kind === "unknown"
         ? { sign }
-        : { said: { ...said, means: kind === "working" ? "working" : "waiting" }, sign },
+        : {
+            said: {
+              ...{ ...said, ...own },
+              means: (own?.means ?? kind) === "waiting" ? "waiting" : "working",
+            },
+            sign,
+          },
     );
   }
   const first = <K extends keyof Speaks>(key: K) => spoken.find((one) => one[key])?.[key] ?? null;
@@ -442,7 +480,7 @@ function ownStates(work: Work, own: Own): Map<string, State> {
   const place = placeOf(work);
   if (place === 0) return states(own, [now, later, later, later]);
   if (place === 1) return states(own, ["done", now, later, later]);
-  return work.facts.pull === "open"
+  return work.facts.pull === "open" && !work.facts.publishes
     ? states(own, ["done", "done", "done", now])
     : states(own, ["done", "done", now, later]);
 }
@@ -468,6 +506,12 @@ function placedStates({ reads }: Context, work: Work, own: Own, rows: StatusRun<
     : states(own, ["done", "done", held(own.pull), held(own.merge)]);
 }
 
+/* Invariant: What one of Paws' four steps came to, once it is done. */
+function resultOf(context: Context, work: Led, use: string): StepFact["said"] {
+  const own = ownSpeaks(context, work, doneState(work.facts, work.item.state, use));
+  return own && { ...own, means: "result" };
+}
+
 const WORK_STATE: Readonly<Record<WorkItemState, WorkFact["state"]>> = {
   planning: "planned",
   proposed: "planned",
@@ -485,14 +529,12 @@ const WORK_STATE: Readonly<Record<WorkItemState, WorkFact["state"]>> = {
   cancelled: "cancelled",
 };
 
-function workFact(context: Context, work: Work): StatusFacts["work"] {
+function workFact(context: Context, work: Led): StatusFacts["work"] {
   const { item, phase } = work;
   const state = WORK_STATE[item.state];
   const since = state === "planned" ? item.createdAt : (item.stateSince ?? item.createdAt);
   if (state !== "planned") return { state, since, ask: null, hold: null };
-  const spoken = waitsOf(work).map((row) =>
-    waitSpeaks(context, work, "paws/implement", row.reason, row),
-  );
+  const spoken = waitsOf(work).map((row) => waitSpeaks(context, work, row.reason, row));
   const held = spoken.find(({ hold, said }) => hold ?? said);
   return {
     ...{ state, since: at(phase.since) ?? since },
@@ -501,9 +543,10 @@ function workFact(context: Context, work: Work): StatusFacts["work"] {
   };
 }
 
-function factsOf(context: Context, work: Work | null, run: Run | null): StatusFacts {
+function factsOf(context: Context, found: Work | null, run: Run | null): StatusFacts {
   const { flows } = context.reads;
   const definition = run?.stored.definition ?? flows.shipped;
+  const work = found && { ...found, flow: definition };
   const rows = run?.stored.steps ?? {};
   const own = flows.blockOf(definition);
   const placed =
@@ -551,9 +594,11 @@ function factsOf(context: Context, work: Work | null, run: Run | null): StatusFa
       since: row.execution?.createdAt ?? null,
       ...(id === speaker
         ? workSpeaks(context, work!, use)
-        : run
-          ? flowSpeaks(context, run, work, use, { ...row, state }, words?.says ?? null)
-          : SILENCE),
+        : work && state === "done" && order.includes(id)
+          ? { ...SILENCE, said: resultOf(context, work, use) }
+          : run
+            ? flowSpeaks(context, run, work, use, { ...row, state }, words?.says ?? null)
+            : SILENCE),
     };
   });
   return {
