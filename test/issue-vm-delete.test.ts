@@ -169,7 +169,10 @@ test.each(["merged", "awaiting_input"])(
     await setState(w.db, state);
     await w.sweep();
     await insertWorkItem(w.db, "PAS-2");
-    expect(await place(w, "PAS-2")).toEqual({ wait: "Waiting for its issue VM to be created" });
+    expect(await place(w, "PAS-2")).toEqual({
+      wait: "Waiting for its issue VM to be created",
+      why: { code: "creating" },
+    });
     expect((await vms(w.db)).sort((a, b) => a.itemId!.localeCompare(b.itemId!))).toMatchObject([
       { id: vm.id, itemId: "PAS-1", state: "asleep", want: "asleep" },
       { itemId: "PAS-2", state: "creating" },
@@ -223,6 +226,7 @@ test("a sleeping VM of an item still waiting keeps its owner's slot", async () =
 
   expect(await place(w, "PAS-2", "owner", "host", ["jq"], false)).toEqual({
     wait: "Waiting for an issue VM: its owner already has 1 of 1",
+    why: { code: "member_limit", inUse: 1, limit: 1 },
   });
 });
 
@@ -235,7 +239,10 @@ test("an issue that waits for an answer wakes its own VM within the hour", async
   w.clock.t = (await vms(w.db))[0]!.stateAt + 59 * MINUTE;
   await w.sweep();
   await setState(w.db, "queued");
-  expect(await place(w)).toEqual({ wait: "Waiting for its issue VM to wake" });
+  expect(await place(w)).toEqual({
+    wait: "Waiting for its issue VM to wake",
+    why: { code: "waking" },
+  });
   await w.sweep();
   expect(await vms(w.db)).toMatchObject([{ id: vm.id, itemId: "PAS-1", state: "awake" }]);
   expect(ops(w)).toEqual([`create:${vm.id}`, `sleep:${vm.id}`, `wake:${vm.id}`]);
@@ -260,7 +267,10 @@ test("a VM is deleted after an hour asleep by default, and the resumed item gets
 
   await setState(w.db, "running");
   await seed(w.db, (q) => q.orm.update(q.t.runner).set({ lastSeenAt: w.clock.t }));
-  expect(await place(w)).toEqual({ wait: "Waiting for its issue VM to be created" });
+  expect(await place(w)).toEqual({
+    wait: "Waiting for its issue VM to be created",
+    why: { code: "creating" },
+  });
   const [old, fresh, ...others] = await vms(w.db);
   expect(others).toEqual([]);
   expect(old).toMatchObject({ id: vm.id, state: "deleted" });
@@ -306,7 +316,10 @@ test("a failed delete stays deleting with its failure, shows as failing and retr
   await seed(w.db, (q) =>
     q.orm.update(q.t.runner).set({ lastSeenAt: w.clock.t }).where(eq(q.t.runner.id, "host")),
   );
-  expect(await place(w)).toEqual({ wait: "Waiting for its old issue VM to be deleted" });
+  expect(await place(w)).toEqual({
+    wait: "Waiting for its old issue VM to be deleted",
+    why: { code: "deleting_old" },
+  });
 
   await w.sweep();
   expect(ops(w).filter((op) => op.startsWith("delete"))).toHaveLength(1);
@@ -385,7 +398,10 @@ test("a delete that fails past the limit frees the item and budget place, alerts
   await setState(w.db, "running");
   w.clock.t += 1;
   await seed(w.db, (q) => q.orm.update(q.t.runner).set({ lastSeenAt: w.clock.t }));
-  expect(await place(w)).toEqual({ wait: "Waiting for its issue VM to be created" });
+  expect(await place(w)).toEqual({
+    wait: "Waiting for its issue VM to be created",
+    why: { code: "creating" },
+  });
   expect(await vms(w.db)).toMatchObject([
     { id: vm.id, itemId: "PAS-1", state: "deleting", releasedAt },
     { itemId: "PAS-1", state: "creating" },

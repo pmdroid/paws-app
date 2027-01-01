@@ -26,9 +26,9 @@ export type CiQuestion = Readonly<{ state: ChangeState; publishedAt: number | nu
 
 export const UNREADABLE: Readiness = {
   outcome: "blocked",
+  why: "unreadable",
   message: "could not read GitHub CI and review threads",
 };
-export const PULL_RUN_MISSING = "CI didn't report";
 
 const PULL_RUN_WAIT_MS = 10 * 60_000;
 const NO_CI_WAIT_MS = 5 * 60_000;
@@ -55,7 +55,7 @@ export function withoutOwnThreads(state: ChangeState, own: OwnComment | undefine
 export function readinessOf({ state, publishedAt, now }: CiQuestion): Readiness {
   const { change, checks, missingRuns, baseChecks, openThreads, rules } = state;
   if (change.state !== "open")
-    return { outcome: "blocked", message: "pull request is no longer open" };
+    return { outcome: "blocked", why: "closed", message: "pull request is no longer open" };
   if (
     !checks.known ||
     !missingRuns.known ||
@@ -78,10 +78,11 @@ export function readinessOf({ state, publishedAt, now }: CiQuestion): Readiness 
       checks: forWait(),
     };
     const dueAt = Math.max(publishedAt ?? change.createdAt, change.createdAt) + PULL_RUN_WAIT_MS;
-    if (now < dueAt) return { ...waiting, pullRunDueAt: dueAt };
+    if (now < dueAt)
+      return { ...waiting, ...(ci.noChecks ? { noChecks: true } : {}), pullRunDueAt: dueAt };
     return {
       ...waiting,
-      message: `${PULL_RUN_MISSING}: GitHub started no pull_request run of ${missing.join(", ")} for ${change.head.commit.slice(0, 7)} within 10 min. Push again or re-run CI.`,
+      message: `CI didn't report: GitHub started no pull_request run of ${missing.join(", ")} for ${change.head.commit.slice(0, 7)} within 10 min. Push again or re-run CI.`,
       pullRunMissing: true,
     };
   }
@@ -165,6 +166,7 @@ function judgeChecks(
     return {
       outcome: "pending",
       missingChecks: ["any CI check"],
+      noChecks: true,
       message: "Waiting for CI on the candidate commit.",
       ...(dueAt === null ? {} : { recheckAt: dueAt }),
     };

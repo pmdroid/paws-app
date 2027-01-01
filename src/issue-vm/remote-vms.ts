@@ -16,6 +16,7 @@ import { createBudget, type CreateBudget } from "./budget";
 import type { ProviderIssueVms } from "./driver";
 import { issueVmAptCommand } from "./resources";
 import { verifyVmNetwork } from "./network";
+import { IssueVmLifecycleError } from "./wake-error";
 
 const PACKAGES = "/tmp/paws-iv-packages";
 const packagesStart = (apt: string) =>
@@ -97,7 +98,8 @@ export function createRemoteIssueVms({
       if (state.trim() === "exited 0") return;
       if (state.startsWith("exited"))
         throw new Error(`${name}: installing packages failed: ${log.join("\n").trim()}`);
-      if (clock.now() >= deadline) throw new Error(`${name}: installing packages timed out`);
+      if (clock.now() >= deadline)
+        throw new IssueVmLifecycleError("timeout", `${name}: installing packages timed out`);
     }
   }
 

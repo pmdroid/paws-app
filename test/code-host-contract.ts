@@ -135,6 +135,16 @@ export function codeHostContract(
       expect(await merge()).toMatchObject({ outcome: "refused", why, message: expect.any(String) });
     });
 
+    test.each([
+      ["queued", true],
+      ["failure", undefined],
+    ])("a merge refused for a %s check says whether it still runs", async (state, pending) => {
+      const { merge } = await opened({ checks: [{ name: "test", state }], required: ["test"] });
+      const refused = await merge();
+      expect(refused).toMatchObject({ outcome: "refused", why: "checks" });
+      expect(refused.outcome === "refused" && refused.checkPending).toBe(pending as true);
+    });
+
     test("a conflict isn't merged", async () => {
       const { merge, state } = await opened({ conflict: true });
       expect(state.merges).toEqual({ known: true, value: "conflict" });

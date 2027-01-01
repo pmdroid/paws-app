@@ -38,6 +38,7 @@ export async function laneTurn(actions: LaneActions): Promise<LaneTurn> {
         outcome: "blocked",
         branch: pull.branch,
         head: pull.head,
+        ...(pull.readiness.why === "unreadable" ? { why: "unreadable" as const } : {}),
         message: pull.readiness.message,
       },
     };
@@ -138,8 +139,8 @@ function step(facts: SerialMergeFacts): SerialMergeStep {
       return blocked(facts, turn.block, turn.pull);
     case "stopped": {
       const { result } = turn;
-      if (result.outcome === "blocked" && result.message?.startsWith("could not read") === true)
-        return { kind: "unreadable", message: result.message };
+      if (result.outcome === "blocked" && result.why === "unreadable")
+        return { kind: "unreadable", message: result.message ?? result.outcome };
       if (result.outcome === "conflict")
         return facts.rebaseBudget.allowed
           ? { kind: "return", reason: "rebase-conflict" }
@@ -203,6 +204,7 @@ function blocked(facts: SerialMergeFacts, block: LaneBlock, pull: PullFacts): Se
         kind: "wait",
         reason: "ci",
         message: pull.readiness.message || "Waiting for CI on the candidate commit.",
+        ...(pull.readiness.noChecks || !pull.readiness.message ? { noChecks: true as const } : {}),
         ...(pull.readiness.outcome === "pending" && pull.readiness.checks
           ? { checks: pull.readiness.checks }
           : {}),
@@ -217,6 +219,7 @@ function blocked(facts: SerialMergeFacts, block: LaneBlock, pull: PullFacts): Se
         reason: "review",
         queued: true,
         message: pull.readiness.message,
+        fact: { code: "threads", open: pull.readiness.unresolvedThreads ?? 0 },
         ...candidate,
       };
     case "review_unreadable":
@@ -237,6 +240,7 @@ function blocked(facts: SerialMergeFacts, block: LaneBlock, pull: PullFacts): Se
           pull.review === "changes_requested"
             ? "Changes were requested on the pull request. It merges once approved."
             : "Waiting for an approving review on the pull request.",
+        fact: { code: pull.review === "changes_requested" ? "changes_requested" : "approval" },
         ...candidate,
       };
   }

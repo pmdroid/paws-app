@@ -17,12 +17,9 @@ export function retriesMerge(question: Pick<StoredQuestion, "options" | "answer"
 }
 
 export function refusedForPendingCheck(
-  result: Pick<SerialMergeResult, "outcome" | "reason"> | null,
+  result: Pick<SerialMergeResult, "outcome" | "checkPending"> | null,
 ): boolean {
-  return (
-    result?.outcome === "merge_denied" &&
-    /required status check "[^"]*" is (?:queued|in progress|expected)/i.test(result.reason ?? "")
-  );
+  return result?.outcome === "merge_denied" && result.checkPending === true;
 }
 
 export function mergeDeniedQuestion(denial: {

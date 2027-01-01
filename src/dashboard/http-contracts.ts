@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ISSUE_VM_WAIT_CODES } from "../core";
 import { errorBody, route, type RouteContract } from "../http-contract";
 import * as view from "./src/contract";
 import { ISSUE_STARTS_API_PATH } from "./src/issue-starts";
@@ -197,8 +198,24 @@ const settings = z.object({
   mainMoved: z.enum(view.MAIN_MOVED_CHOICES),
   rule: nullable,
 });
+const byQueue = z.literal(true).optional();
+const mergeWait = z.discriminatedUnion("code", [
+  z.object({ code: z.literal("disk_full") }),
+  z.object({ code: z.literal("runner_slot") }),
+  z.object({ code: z.literal("no_checks") }),
+  z.object({ code: z.literal("checks"), passed: number, total: number }),
+  z.object({ code: z.literal("branch_updated"), main: text }),
+  z.object({ code: z.literal("threads"), open: number }),
+  z.object({ code: z.literal("approval"), queue: byQueue }),
+  z.object({ code: z.literal("changes_requested"), queue: byQueue }),
+  z.object({ code: z.literal("by_hand"), number }),
+  z.object({ code: z.literal("feedback") }),
+  z.object({ code: z.literal("lane"), ahead: number }),
+  z.object({ code: z.literal("host_queue"), position: number.nullable() }),
+]);
 const entry = z.object({
   ciWait,
+  wait: mergeWait.optional(),
   waiting: z.object({ kind: z.literal("pr_ci"), runUrl: nullable, since: text }).optional(),
   position: number.nullable(),
   itemId: text,
@@ -643,6 +660,14 @@ const ciRun = z.object({
   url: text,
   failedJobs: failedJob.array(),
 });
+const issueVmWait = z.union([
+  z.object({ code: z.enum(ISSUE_VM_WAIT_CODES).exclude(["member_limit", "workspace_limit"]) }),
+  z.object({
+    code: z.enum(["member_limit", "workspace_limit"]),
+    inUse: number,
+    limit: number,
+  }),
+]);
 const issueVm = z.object({
   provider: text,
   providerLabel: optional,
@@ -650,6 +675,8 @@ const issueVm = z.object({
   phase: z.enum(view.ISSUE_VM_PHASES).optional(),
   since: optional,
   detail: text.nullish(),
+  wait: issueVmWait.optional(),
+  waitText: optional,
 });
 const vmAttempt = z.object({
   attempt: number,
@@ -666,6 +693,7 @@ const vmAttempt = z.object({
   runnerOnlineAt: nullable,
   endedAt: nullable,
   failure: nullable,
+  timedOut: z.literal(true).optional(),
 });
 const agentCheck = z.object({
   id: text,

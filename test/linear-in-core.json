@@ -142,7 +142,6 @@
   "src/loop/visual-review.ts": 10,
   "src/mcp-writes/control.ts": 3,
   "src/merge/budget.ts": 1,
-  "src/merge/host.ts": 5,
   "src/merge/orders.ts": 6,
   "src/merge/returns.ts": 5,
   "src/notebook/http.ts": 2,

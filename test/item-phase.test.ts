@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { eq, sql } from "drizzle-orm";
-import { WORK_ITEM_STATES, ulid } from "../src/core";
+import { WORK_ITEM_STATES, ulid, type SlotWait } from "../src/core";
 import { PHASE_KINDS as CONTRACT_KINDS } from "../src/dashboard/src/contract";
 import {
   beginImplementRun,
@@ -250,7 +250,12 @@ test("the queue position counts the items ahead", async () => {
   expect((await phase("third"))?.text).toBe("Waiting for a runner (2 items ahead)");
   await saveItemHolds(
     db,
-    [{ itemId: "third", reason: "slot", blockers: ["Waiting for a free runner"] }],
+    [
+      {
+        ...{ itemId: "third", reason: "slot", blockers: ["Waiting for a free runner"] },
+        slot: { code: "free_runner" },
+      },
+    ],
     NOW,
   );
   expect((await phase("third"))?.text).toBe("Waiting for a runner (2 items ahead)");
@@ -439,8 +444,8 @@ test("a restore outcome names its reason and never claims a transfer for a missi
 test("an item whose issue VM is being set up shows the VM's step, not a runner wait", async () => {
   const { db, queue, dashboard, linear } = await world();
   await queue("booting");
-  const hold = (blocker: string, reason: "slot" | "blocked" = "slot") =>
-    saveItemHolds(db, [{ itemId: "booting", reason, blockers: [blocker] }], NOW - 5_000);
+  const hold = (blocker: string, slot?: SlotWait, reason: "slot" | "blocked" = "slot") =>
+    saveItemHolds(db, [{ itemId: "booting", reason, blockers: [blocker], slot }], NOW - 5_000);
   const read = async (
     vm: { phase: string; detail?: string } | null,
     audience: PhaseAudience = dashboard,
@@ -454,7 +459,7 @@ test("an item whose issue VM is being set up shows the VM's step, not a runner w
         ),
       )
     ).get("booting")?.currentPhase;
-  await hold("Waiting for its issue VM to be created");
+  await hold("Waiting for its issue VM to be created", { code: "creating" });
   expect(await read({ phase: "booting" })).toEqual({
     code: "issue_vm_booting",
     text: "Starting its issue VM",
@@ -473,7 +478,7 @@ test("an item whose issue VM is being set up shows the VM's step, not a runner w
   expect((await read(null))?.code).toBe("runner_wait");
   expect((await read({ phase: "failed" }))?.code).toBe("runner_wait");
 
-  await hold("Waiting for a free runner");
+  await hold("Waiting for a free runner", { code: "free_runner" });
   expect((await read({ phase: "packages" }))?.text).toBe("Installing packages on its issue VM");
   expect((await read({ phase: "ready" }))?.text).toBe("Starting work on its issue VM");
 
@@ -483,7 +488,7 @@ test("an item whose issue VM is being set up shows the VM's step, not a runner w
   );
   expect((await read({ phase: "booting" }))?.code).toBe("issue_vm_booting");
 
-  await hold("PAS-1", "blocked");
+  await hold("PAS-1", undefined, "blocked");
   expect((await read({ phase: "booting" }))?.code).toBe("blocked");
 });
 

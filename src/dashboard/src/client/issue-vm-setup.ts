@@ -119,7 +119,7 @@ function agentStartedOn(
 function activeLabel(id: IssueVmStepId, vm: StatusIssueVm): string {
   switch (id) {
     case "waiting":
-      return vm.detail?.replace(/^Waiting for an issue VM:\s*/, "") || "Waiting for VM capacity";
+      return vm.waitText || "Waiting for VM capacity";
     case "created":
       return vm.phase === "requested"
         ? "Waiting for the provider to create the VM"
@@ -457,8 +457,6 @@ const FAILED_NOUNS = [
   "Agent start",
 ];
 
-const CAPACITY = /\b(its owner|the workspace) already has (\d+) of (\d+)/;
-
 function sentence(text: string): string {
   const trimmed = text.trim();
   return /[.!?…]$/.test(trimmed) ? trimmed : `${trimmed}.`;
@@ -541,10 +539,10 @@ export function issueVmPageView(input: PageInput): IssueVmPageView | null {
     };
   });
   const provider = latest ? issueVmProviderLabel(latest) : "";
-  const capacity = waiting ? CAPACITY.exec(issueVm?.detail ?? "") : null;
-  const waitLine = (issueVm?.detail ?? "").replace(/^Waiting for an issue VM:\s*/, "").trim();
+  const capacity = waiting && issueVm?.wait && "limit" in issueVm.wait ? issueVm.wait : null;
+  const waitLine = (issueVm?.waitText ?? "").trim();
   const failure = latest?.failure ?? null;
-  const timedOut = failed && /\btimed out\b|\bwithin \d/i.test(failure ?? "");
+  const timedOut = failed && latest?.timedOut === true;
   const headings = [
     "Waiting for capacity",
     `Request sent to ${provider}`,
@@ -556,9 +554,9 @@ export function issueVmPageView(input: PageInput): IssueVmPageView | null {
     "Starting the agent",
   ];
   const capacityLine = capacity
-    ? capacity[1] === "the workspace"
-      ? `All ${capacity[3]} workspace VMs are in use.`
-      : `This issue's owner already has ${capacity[2]} of ${capacity[3]} issue VMs.`
+    ? capacity.code === "workspace_limit"
+      ? `All ${capacity.limit} workspace VMs are in use.`
+      : `This issue's owner already has ${capacity.inUse} of ${capacity.limit} issue VMs.`
     : "";
   const messages = [
     capacity
@@ -626,8 +624,8 @@ export function issueVmPageView(input: PageInput): IssueVmPageView | null {
     ["Provider", provider || "Not chosen yet"],
     capacity
       ? [
-          capacity[1] === "the workspace" ? "Workspace capacity" : "Owner capacity",
-          `${capacity[2]} of ${capacity[3]} in use`,
+          capacity.code === "workspace_limit" ? "Workspace capacity" : "Owner capacity",
+          `${capacity.inUse} of ${capacity.limit} in use`,
         ]
       : ["Attempt", String(latest?.attempt ?? (previous?.attempt ?? 0) + 1)],
     ...(latest?.name && index >= 3 ? [["VM name", latest.name] as [string, string]] : []),

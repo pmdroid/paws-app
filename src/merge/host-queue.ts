@@ -1,4 +1,4 @@
-import type { ChangeState, HostMergeQueue, QueueEntry } from "../plugins";
+import type { ChangeState, HostMergeQueue, QueueEntry, QueueRefused } from "../plugins";
 import { decideMerge } from "./decide";
 import { MERGES_UNKNOWN_RECHECK_MS, readState, withLogs } from "./host";
 import type { FailedCheck, Readiness, WaitingCiCheck } from "./readiness";
@@ -11,12 +11,14 @@ export type QueueCache = {
 
 export type QueueMergeResult =
   | { outcome: "merged"; sha: string }
-  | { outcome: "no_queue" | "review" | "conflict"; message: string }
+  | { outcome: "no_queue" | "conflict"; message: string }
+  | { outcome: "review"; message: string; said: string; changesRequested?: true }
   | {
       outcome: "checks_pending";
       message: string;
       checks?: WaitingCiCheck[];
       missingChecks?: string[];
+      noChecks?: true;
       recheckAt?: number;
       ask?: true;
     }
@@ -85,19 +87,24 @@ export async function mergeThroughHostQueue(
     };
   }
   if (readiness.outcome === "pending") {
-    const { message, checks, missingChecks, pullRunDueAt, recheckAt = pullRunDueAt } = readiness;
+    const { message, checks, missingChecks, noChecks, pullRunDueAt } = readiness;
+    const { recheckAt = pullRunDueAt } = readiness;
     return {
       outcome: "checks_pending",
       message,
       ...(checks ? { checks } : {}),
       ...(missingChecks ? { missingChecks } : {}),
+      ...(noChecks ? { noChecks } : {}),
       ...(recheckAt === undefined ? {} : { recheckAt }),
       ...(readiness.pullRunMissing ? { ask: true } : {}),
     };
   }
   if (readiness.outcome !== "ready" || !state || !queue)
     return {
-      outcome: readiness.message.startsWith("could not read") ? "unreadable" : "blocked",
+      outcome:
+        readiness.outcome === "blocked" && readiness.why === "unreadable"
+          ? "unreadable"
+          : "blocked",
       message: readiness.message,
     };
   return enter(lane, state, queue, options.beforeEnqueue);
@@ -113,9 +120,16 @@ async function enter(
   const decision = decideMerge({ way: "queue", state, publishedAt, now: lane.now() });
   if (decision.outcome === "blocked") {
     const { why, message } = decision;
-    if (why === "review" || why === "conflict" || why === "unreadable")
-      return { outcome: why === "unreadable" ? "unreadable" : why, message };
-    return { outcome: "blocked", message };
+    if (why === "review")
+      return {
+        outcome: "review",
+        message,
+        said: message,
+        ...(state.review.known && state.review.value === "changes_requested"
+          ? { changesRequested: true }
+          : {}),
+      };
+    return { outcome: why === "conflict" || why === "unreadable" ? why : "blocked", message };
   }
   if (decision.outcome !== "ready")
     return {
@@ -131,11 +145,22 @@ async function enter(
     if (lane.signal.aborted || !call.aborted) throw error;
     return { known: false, reason: "GitHub didn't answer in time." } as const;
   });
-  if (!entered.known) {
-    const message = entered.reason.replace(/^GitHub didn't show the merge queue: /, "");
-    return { outcome: /refused to add/i.test(message) ? "blocked" : "unreadable", message };
-  }
+  /* Why: The queue's name is left out of the quote. No decision reads the text. */
+  if (!entered.known)
+    return {
+      outcome: "unreadable",
+      message: entered.reason.replace(/^GitHub didn't show the merge queue: /, ""),
+    };
+  if (entered.value.state === "refused") return refused(entered.value);
   return settled(entered.value) ?? UNREAD;
+}
+
+function refused({ why, message, said }: QueueRefused): QueueMergeResult {
+  if (why !== "review") return { outcome: "blocked", message };
+  /* Why: This only quotes the code host in fewer words. What it refused is already known. */
+  const owners = /waiting on (code owners? review from .+?)\.?$/i.exec(said);
+  const wait = owners ? `Waiting for ${owners[1]}.` : `Waiting for a review: ${said}`;
+  return { outcome: "review", message: wait, said };
 }
 
 const ORDINALS = [

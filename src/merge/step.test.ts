@@ -25,7 +25,7 @@ function facts(overrides: Partial<MergeFacts> = {}): MergeFacts {
 }
 
 function pull(
-  readiness: Partial<Omit<Readiness, "checks">> = {},
+  readiness: Partial<Omit<Readiness, "checks">> & { why?: "unreadable" | "closed" } = {},
   rest: Partial<PullFacts> = {},
 ): PullFacts {
   return {
@@ -33,7 +33,7 @@ function pull(
     head: S,
     base: MAIN,
     containsMain: true,
-    readiness: { outcome: "ready", message: "CI passed", ...readiness },
+    readiness: { outcome: "ready", message: "CI passed", ...readiness } as Readiness,
     review: "none",
     ...rest,
   };
@@ -474,6 +474,7 @@ describe("merge lane turn", () => {
         reason: "review",
         queued: true,
         message: "Waiting for 1 unresolved review thread(s).",
+        fact: { code: "threads", open: 1 },
         base: MAIN,
         head: S,
       },
@@ -530,7 +531,11 @@ describe("merge lane turn", () => {
     const unreadable = await fakeLane(
       {},
       {
-        read: pull({ outcome: "blocked", message: "could not read GitHub CI and review threads" }),
+        read: pull({
+          outcome: "blocked",
+          why: "unreadable",
+          message: "could not read GitHub CI and review threads",
+        }),
       },
     ).turn;
     expect(stepFor(unreadable)).toEqual({
@@ -539,7 +544,13 @@ describe("merge lane turn", () => {
     });
     const closed = fakeLane(
       {},
-      { read: pull({ outcome: "blocked", message: "pull request is no longer open" }) },
+      {
+        read: pull({
+          outcome: "blocked",
+          why: "closed",
+          message: "pull request is no longer open",
+        }),
+      },
     );
     expect(stepFor(await closed.turn)).toEqual({
       step: { kind: "failed", message: "pull request is no longer open" },

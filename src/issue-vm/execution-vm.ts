@@ -14,7 +14,7 @@ import {
   creatingWaitSteps,
   issueVmRunnerWaitSteps,
   noIssueVmSteps,
-  refusalLine,
+  refusalWait,
   testSizedSteps,
   type IssueVmChoiceInput,
   type RepositoryVmSource,
@@ -54,7 +54,7 @@ function* standingSteps(q: Q, vm: IssueVm, now: number): Steps<ExecutionIssueVm>
     return now - vm.stateAt < SILENT_MS
       ? soon("Waiting for the VM provider to answer")
       : { unclear: `${vm.provider} doesn't say whether the virtual machine exists.` };
-  if (vm.state === "creating") return soon(yield* creatingWaitSteps(q, vm));
+  if (vm.state === "creating") return soon((yield* creatingWaitSteps(q, vm)).wait);
   if (vm.state !== "awake" || vm.want !== "awake" || vm.runnerId === null) {
     const why = vm.failure ? ` ${redactAgentText(vm.failure).trim()}` : "";
     return { failed: `The virtual machine didn't start.${why}` };
@@ -62,7 +62,7 @@ function* standingSteps(q: Q, vm: IssueVm, now: number): Steps<ExecutionIssueVm>
   const wait = yield* issueVmRunnerWaitSteps(q, vm.runnerId, now);
   return wait === null
     ? { runnerId: vm.runnerId, since: vm.stateAt }
-    : waitingOnVm(wait, vm.stateAt, now);
+    : waitingOnVm(wait.wait, vm.stateAt, now);
 }
 
 /* Invariant: Saves the VM's row before anybody asks a provider, and never a second one for the same execution. The caller has locked the execution. */
@@ -96,7 +96,7 @@ export function* executionIssueVmPlacementSteps(
     ...{ workspaceId, provider, spec, at: now },
     memberUserId: null,
   });
-  if (!admission.ok) return wait(refusalLine(admission));
+  if (!admission.ok) return wait(refusalWait(admission).wait);
   const id = yield* recordIssueVmSteps(q, {
     ...{ workspaceId, executionId, memberUserId, provider, hostRunnerId, now },
     spec: { ...spec, probeAgent: profile.agent, probeProfiles: [profile] },
