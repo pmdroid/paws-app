@@ -215,7 +215,6 @@ const selectedIssueIds = new Set<string>();
 const bulkArchive = createBulkArchive({ selected: selectedIssueIds, reload: () => refresh() });
 let currentIssueId: string | undefined;
 let temporaryIssueView: { issue: string; mode: "simple" | "detailed" } | null = null;
-let fullTranscriptIssue: string | null = null;
 let showAllDone = false;
 
 registerChatFilters(paint);
@@ -297,7 +296,6 @@ router.subscribe((state) => {
   }
   selectedIssueIds.clear();
   currentIssueId = undefined;
-  fullTranscriptIssue = null;
   showAllDone = false;
   shownPath = state.location.pathname;
   shownSearch = state.location.search;
@@ -474,7 +472,6 @@ function readerChanged(): void {
   closeout.logs = {};
   closeout.issueCheck = {};
   temporaryIssueView = null;
-  fullTranscriptIssue = null;
   logRequests.clear();
   closeout.filing = {};
   needsInput.reset();
@@ -545,19 +542,13 @@ function followSettingsRedirect(): boolean {
   return true;
 }
 
-function fullTranscript(): boolean {
-  const id = openIssue(currentRoute());
-  return id !== null && fullTranscriptIssue === id;
-}
-
 function detailAnchor() {
   return location.hash === "#issue-questions" || location.hash === "#issue-closeout";
 }
 
 function issueMode() {
   const id = openIssue(currentRoute());
-  if (id !== null && (parseCheckHash(location.hash) || fullTranscriptIssue === id))
-    return "detailed";
+  if (id !== null && parseCheckHash(location.hash)) return "detailed";
   return id !== null && temporaryIssueView?.issue === id
     ? temporaryIssueView.mode
     : readIssueViewMode();
@@ -760,12 +751,6 @@ function signedInUserId(): string | null {
 let visibleIssueIds: string[] = [];
 let issueListSearch = "";
 
-function setFullTranscript(issue: string, full: boolean): void {
-  fullTranscriptIssue = full ? issue : null;
-  paint();
-  window.scrollTo({ top: 0, behavior: "instant" });
-}
-
 function transcriptEntryKey(key: string): boolean {
   const entries = [
     ...document.querySelectorAll<HTMLElement>(".issue-layout .issue-transcript .issue-feed-entry"),
@@ -796,9 +781,10 @@ function issueShortcut(key: string): boolean {
     actions.querySelector("summary")?.focus();
     return true;
   }
-  if (layout && (key === "t" || (key === "Escape" && fullTranscript()))) {
-    setFullTranscript(route.id, !fullTranscript());
-    return true;
+  if (layout && key === "t") {
+    const tab = layout.querySelector<HTMLButtonElement>("#issue-tab-transcript");
+    tab?.click();
+    return !!tab;
   }
   if (layout && (key === "j" || key === "k" || key === "Enter")) return transcriptEntryKey(key);
   if (key === "Escape") {
@@ -935,7 +921,6 @@ function paint(): void {
     closeout: { ...closeout, linkedChecks: issueTab(location.hash) === "checks" },
     issueViewMode: issueMode(),
     issueTab: parseCheckHash(location.hash) ? "checks" : issueTab(location.hash),
-    issueFullTranscript: fullTranscript(),
     issueRailDefault: railDefault(),
     mediaInfo: evidence?.info,
   };
@@ -1178,7 +1163,7 @@ function paint(): void {
                 : {}),
               ...(openDetail(model) && model.issueViewMode
                 ? {
-                    view: viewToggle(model.issueViewMode, model.issueFullTranscript),
+                    view: viewToggle(model.issueViewMode),
                     ...(model.issue && pageRenderer.value
                       ? { status: pageRenderer.value.issueHeader(model.issue) }
                       : {}),
@@ -1555,12 +1540,6 @@ function onClick(event: MouseEvent): void {
     paint();
     document.getElementById("issue-tab-" + tab)?.focus({ preventScroll: true });
     if (tab === "transcript") void syncRunTranscript(paint);
-    return;
-  }
-  if (action === "issue-full") {
-    const issue = openIssue(currentRoute());
-    if (issue)
-      setFullTranscript(issue, target.closest<HTMLElement>("[data-full]")?.dataset.full === "true");
     return;
   }
   if (action === "issue-mode") {

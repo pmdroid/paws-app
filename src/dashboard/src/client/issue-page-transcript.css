@@ -170,6 +170,11 @@
 .issue-feed-meta {
   margin-top: var(--s-2);
 }
+.issue-feed-meta [data-earlier-updates] {
+  min-height: 40px;
+  color: var(--accent-fg);
+  cursor: pointer;
+}
 .issue-feed-cut {
   padding: 0 var(--s-3) var(--s-2);
   background: var(--g1);
@@ -283,27 +288,7 @@
 }
 .issue-feed-toolbar {
   display: flex;
-  align-items: center;
-  gap: 9px;
-}
-.issue-layout .issue-feed-toolbar .issue-transcript-title {
-  margin: 0 auto 0 0;
-  min-width: 0;
-  font-size: var(--t-head);
-  letter-spacing: -0.025em;
-  line-height: 24px;
-}
-.issue-layout .issue-feed-toolbar .issue-transcript-more {
-  order: 2;
-  margin: 0;
-  padding: 0;
-  justify-content: center;
-}
-.issue-layout .issue-feed-toolbar button.issue-transcript-more {
-  height: 28px;
-  width: 28px;
-  flex: none;
-  color: var(--g8);
+  justify-content: flex-end;
 }
 .issue-feed-filter {
   position: relative;
@@ -557,13 +542,6 @@
   }
 }
 @media (max-width: 620px) {
-  .issue-feed-toolbar {
-    gap: 5px;
-    flex-wrap: wrap;
-  }
-  .issue-layout .issue-feed-toolbar .issue-transcript-title {
-    font-size: 15px;
-  }
   #transcript-filter {
     height: 34px;
     padding-inline: 7px;

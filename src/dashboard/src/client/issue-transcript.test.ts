@@ -29,6 +29,30 @@ const preview = (filters: TranscriptGroup[]) =>
     },
   });
 
+test("the Transcript tab can reveal earlier updates without leaving the issue", () => {
+  const draw = (earlier: number) =>
+    transcriptPreview({
+      run: undefined,
+      disconnected: false,
+      transcriptHref: null,
+      open: () => false,
+      plain: (text) => text,
+      filters: ["messages"],
+      earlier,
+      transcript: Array.from({ length: 25 }, (_, i) => ({
+        at: at(1),
+        kind: "thought",
+        text: "Update " + i,
+      })),
+    });
+  const recent = draw(0);
+  expect(recent).toContain("Show earlier updates");
+  expect(recent).not.toContain("Update 0");
+  expect(recent).toContain("Update 24");
+  expect(draw(50)).toContain("Update 0");
+  expect(draw(50)).not.toContain("Show earlier updates");
+});
+
 test("the issue transcript shows the run's agent messages under Messages", () => {
   const html = preview(["messages"]);
   expect(html).toContain("The README change is committed.");

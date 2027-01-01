@@ -1,4 +1,4 @@
-/* Issue page: Page shell: header, status row, stage strip, content and rail grid, footer, Simple and full transcript modes. */
+/* Issue page: Page shell: header, status row, stage strip, content and rail grid, footer. */
 
 .issue-page.issue-layout {
   display: block;
@@ -61,23 +61,6 @@
 }
 #issue-rail-toggle[aria-expanded="false"] svg {
   transform: scaleX(-1);
-}
-#issue-request-toggle::before {
-  content: "";
-  width: 6px;
-  height: 6px;
-  border: solid currentColor;
-  border-width: 0 1px 1px 0;
-  transform: rotate(-45deg);
-}
-#issue-request-toggle[aria-expanded="true"]::before {
-  transform: rotate(45deg);
-}
-#issue-description .issue-line-section {
-  margin-top: var(--s-2);
-  padding: var(--s-4);
-  background: var(--g1);
-  border-radius: var(--radius-m);
 }
 .issue-layout .issue-intro > .issue-family-back {
   display: inline-block;
@@ -226,40 +209,6 @@
   text-align: right;
 }
 
-/* Agent transcript heading row and its Full transcript button. */
-.issue-layout .issue-transcript-title {
-  display: flex;
-}
-.issue-layout .issue-transcript-more {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--s-2);
-  height: var(--control);
-  margin-inline-start: auto;
-  padding: 0 var(--s-1);
-  border: 0;
-  border-radius: var(--radius-s);
-  background: none;
-  color: var(--accent);
-  font: 500 var(--t-body) var(--font-sans);
-  cursor: pointer;
-  white-space: nowrap;
-}
-.issue-layout .issue-transcript-more:hover {
-  background: var(--g2);
-}
-.issue-layout .issue-transcript-more:focus-visible {
-  outline: 2px solid var(--accent);
-}
-
-.issue-layout[data-issue-full] :is(.issue-intro, .issue-steps, .issue-rail) {
-  display: none;
-}
-.issue-layout[data-issue-full] .issue-grid {
-  display: block;
-  max-width: 1240px;
-  margin: auto;
-}
 /* Top bar crumb, the view button and the footer note. */
 .ds-topbar #issue-view-toggle {
   width: auto;
@@ -413,32 +362,12 @@
 .issue-layout[data-issue-status="done"] .issue-status {
   color: var(--ok-text);
 }
-.issue-layout #issue-request-toggle {
-  position: relative;
-  margin-left: 6px;
-}
-.issue-layout #issue-request-toggle::before {
-  margin-left: 20px;
-  margin-right: 3px;
-}
-.issue-layout #issue-request-toggle::after {
-  content: "";
-  position: absolute;
-  inset-inline-start: 0;
-  border-left: 1px solid var(--g4);
-  height: 14px;
-}
 .issue-layout
   :is(
     .issue-meter:not([open]),
     .issue-summary:has(> .issue-meter:not([open])):not(:has(.issue-origin))
   ) {
   display: none;
-}
-.issue-layout .issue-conversation .issue-transcript-title {
-  font-size: 16px;
-  line-height: 24px;
-  letter-spacing: -0.016em;
 }
 .issue-dialog {
   width: min(490px, calc(100vw - 32px));
@@ -558,15 +487,6 @@ body:has(.issue-dialog[open]) {
     margin-top: 0;
   }
   .ds-issue-crumbs .workspace-home b {
-    display: none;
-  }
-  .issue-layout #issue-request-toggle {
-    margin: 0;
-  }
-  .issue-layout #issue-request-toggle::before {
-    margin-left: 0;
-  }
-  .issue-layout #issue-request-toggle::after {
     display: none;
   }
 }

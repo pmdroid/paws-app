@@ -1,5 +1,5 @@
 import type { StatusRequest } from "../contract";
-import { ChevronDown, Clock3, PanelRight } from "lucide-react";
+import { Clock3, PanelRight } from "lucide-react";
 import { renderToStaticMarkup } from "react-dom/server.browser";
 export function mobileDetails() {
   return renderToStaticMarkup(
@@ -17,38 +17,52 @@ export function mobileDetails() {
   );
 }
 
-export function originalRequest(request: StatusRequest | undefined, key: string, open: boolean) {
+function inlineText(text: string) {
+  return text
+    .split(/(`[^`\n]+`)/)
+    .map((part, i) => (i % 2 ? <code key={i}>{part.slice(1, -1)}</code> : part));
+}
+
+// Why: Linear descriptions are plain text with Markdown. Keep unrecognized markup as text.
+function descriptionBlocks(text: string) {
+  if (/^\s*(?:```|~~~)/m.test(text)) return <p>{text}</p>;
+  return text.split(/\r?\n(?:[ \t]*\r?\n)+/).map((block, index) => {
+    const heading = /^#{1,6}[ \t]+(.+)$/.exec(block);
+    if (heading) return <h3 key={index}>{inlineText(heading[1]!)}</h3>;
+    const lines = block.split(/\r?\n/);
+    if (lines.every((line) => /^[-*•]\s+/.test(line)))
+      return (
+        <ul key={index}>
+          {lines.map((line, i) => (
+            <li key={i}>{inlineText(line.replace(/^[-*•]\s+/, ""))}</li>
+          ))}
+        </ul>
+      );
+    return <p key={index}>{inlineText(block)}</p>;
+  });
+}
+
+export function originalRequest(request: StatusRequest | undefined) {
   const description = request?.description?.trim();
   const criteria = request?.acceptanceCriteria?.split(/\r?\n/).filter((line) => line.trim()) ?? [];
   if (!description && !criteria.length) return "";
   return renderToStaticMarkup(
-    <details className="work-request" open={open}>
-      <summary
-        id="issue-request-toggle"
-        data-action="section-toggle"
-        data-item={key}
-        data-open={String(open)}
-        data-attempt="1"
-        aria-controls="issue-description"
-        aria-expanded={open}
-      >
-        Issue description
-        <ChevronDown size={16} aria-hidden="true" />
-      </summary>
+    <section className="work-request" aria-labelledby="issue-request-heading">
+      <h2 id="issue-request-heading">Issue description</h2>
       <div id="issue-description">
-        {description && <p data-request-description="">{description}</p>}
+        {description && <div data-request-description="">{descriptionBlocks(description)}</div>}
         {criteria.length > 0 && (
           <div data-request-acceptance="">
             <h3>Acceptance criteria</h3>
             <ul>
               {criteria.map((line, i) => (
-                <li key={i}>{line.replace(/^[-*•]\s+/, "")}</li>
+                <li key={i}>{inlineText(line.replace(/^[-*•]\s+/, ""))}</li>
               ))}
             </ul>
           </div>
         )}
       </div>
-    </details>,
+    </section>,
   );
 }
 

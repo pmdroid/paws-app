@@ -148,12 +148,10 @@ try {
       await expect(page.locator("#issue-details")).toBeHidden();
       await expect(page.getByRole("button", { name: "Details", exact: true })).toBeFocused();
     }
-    await expect(page.locator("#issue-description")).toBeHidden();
-    await page.locator("#issue-request-toggle").click();
+    await expect(page.locator("#issue-description")).toBeVisible();
     await expect(page.locator("#issue-description")).toContainText(
       "The export must include a header.",
     );
-    await page.locator("#issue-request-toggle").click();
     await issue.press("ArrowRight");
     await expect(transcript).toBeFocused();
     await expect(transcript).toHaveAttribute("aria-selected", "true");
@@ -172,11 +170,12 @@ try {
     await expect(page.locator("#transcript-options")).toBeHidden();
     await expect(chat.getByText("Read export.ts")).toHaveCount(0);
 
-    const original = await page.locator(".issue-layout").getAttribute("data-issue-view");
-    await click("Expand transcript");
-    await expect(card).toBeVisible();
-    await click("Back to issue");
-    await expect(page.locator(".issue-layout")).toHaveAttribute("data-issue-view", original!);
+    await expect(page.getByRole("heading", { name: "Agent transcript" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Expand transcript" })).toHaveCount(0);
+    await expect(page.locator("#issue-description")).toHaveCount(0);
+    await issue.click();
+    await page.keyboard.press("t");
+    await expect(transcript).toHaveAttribute("aria-selected", "true");
     const message = page.locator("#issue-steer-message");
     if (width === 390) {
       await page.setViewportSize({ width, height: 640 });

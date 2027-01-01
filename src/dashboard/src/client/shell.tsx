@@ -506,10 +506,8 @@ function IssueViewButton({ view }: { view: IssueViewToggle }) {
       id="issue-view-toggle"
       title={view.label}
       aria-label={view.label}
-      data-action={view.action}
-      {...(view.action === "issue-mode"
-        ? { "data-mode": view.value }
-        : { "data-full": view.value })}
+      data-action="issue-mode"
+      data-mode={view.value}
     >
       <Layers size={14} aria-hidden="true" />
       <span>{view.label}</span>

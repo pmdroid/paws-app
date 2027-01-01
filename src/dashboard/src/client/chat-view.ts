@@ -1,4 +1,4 @@
-import { toggleTranscriptFilter, transcriptFilters } from "./transcript-filter";
+import { showEarlierUpdates, toggleTranscriptFilter, transcriptFilters } from "./transcript-filter";
 
 function showFilters(open: boolean) {
   const options = document.getElementById("transcript-options");
@@ -46,6 +46,20 @@ export function registerChatFilters(paint: () => void) {
   document.addEventListener("click", (event) => {
     const target = event.target;
     if (!(target instanceof Element)) return;
+    if (target.closest("[data-earlier-updates]")) {
+      const feed = target.closest<HTMLElement>(".issue-chat");
+      const run = feed?.dataset.chat || document.querySelector(".issue-code")?.textContent;
+      if (!feed || !run) return;
+      const shown = feed.querySelectorAll(".issue-feed-entry").length;
+      showEarlierUpdates(run);
+      paint();
+      // Why: Keep the previous first entry in view, with the earlier messages just above it.
+      const rows = document.querySelectorAll<HTMLElement>(".issue-chat .issue-feed-entry");
+      const previous = rows[rows.length - shown];
+      previous?.focus({ preventScroll: true });
+      previous?.scrollIntoView({ block: "end" });
+      return;
+    }
     const notes = target.closest<HTMLDetailsElement>("[data-question-context]");
     if (notes && !notes.open && target.closest("summary")) {
       // Why: On short screens the notes can open entirely below the visible transcript.

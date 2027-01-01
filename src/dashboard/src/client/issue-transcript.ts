@@ -18,7 +18,6 @@ import {
   sessionMessageStatus,
 } from "./session-message";
 import { transcriptGroups, activityGroup, type TranscriptGroup } from "./transcript-filter";
-import { transcriptHeading } from "./issue-layout";
 
 export const TIMELINE_LIMIT = 20;
 export const OUTPUT_LINES = 40;
@@ -33,7 +32,7 @@ export interface TranscriptPreviewInput {
   /* Why: Whether a fold is open; kept outside the markup so a refresh keeps it. `fallback` is the fold's default: diffs start open, output and long updates closed. */
   open: (key: string, fallback: boolean) => boolean;
   plain: (text: string) => string;
-  full?: boolean;
+  earlier?: number;
   questions?: string;
   questionsOnIssue?: boolean;
   working?: boolean;
@@ -301,10 +300,15 @@ export function transcriptPreview(input: TranscriptPreviewInput): string {
   const matches = activity.filter(({ entry }) =>
     input.filters.includes(DIFF_LINE.test(entry.text) ? "changes" : activityGroup[entry.kind]),
   );
-  const entries = input.full ? matches : matches.slice(-TIMELINE_LIMIT);
+  const limit = TIMELINE_LIMIT + (input.earlier ?? 0);
+  const entries = matches.slice(-limit);
+  const more =
+    input.earlier === undefined
+      ? ""
+      : '<button type="button" class="issue-text-action" data-earlier-updates>Show earlier updates</button>';
   const count =
-    matches.length > TIMELINE_LIMIT && !input.full
-      ? `<p class="issue-feed-meta">Latest ${TIMELINE_LIMIT} of ${matches.length} updates.</p>`
+    matches.length > limit
+      ? `<p class="issue-feed-meta">Latest ${limit} of ${matches.length} updates. ${more}</p>`
       : "";
   const disconnected = input.disconnected
     ? `<p class="issue-feed-meta" data-transcript-disconnected>Paws has had no recent report from this run, so the latest updates may be missing.</p>`
@@ -323,7 +327,8 @@ export function transcriptPreview(input: TranscriptPreviewInput): string {
     : input.questions && !input.questionsOnIssue
       ? ""
       : `<p class="issue-feed-meta">${activity.length ? "No updates match this filter." : run ? "No agent updates yet." : "No agent run yet."}</p>`;
-  return `<section class="issue-line-section issue-transcript" aria-labelledby="issue-transcript-heading"><div class="issue-feed-toolbar">${transcriptHeading({ full: input.full, run: run !== undefined, transcriptHref: input.transcriptHref })}${filterControls(input)}</div><div class="issue-chat" data-chat="${esc(run?.id ?? "")}">${disconnected}${count}${list}${next < 0 ? setup : ""}${input.questionsOnIssue ? "" : (input.questions ?? "")}${working}${input.checks ?? ""}</div></section>`;
+  const filters = filterControls(input);
+  return `<section class="issue-line-section issue-transcript" aria-label="Agent transcript">${filters ? `<div class="issue-feed-toolbar">${filters}</div>` : ""}<div class="issue-chat" data-chat="${esc(run?.id ?? "")}">${disconnected}${count}${list}${next < 0 ? setup : ""}${input.questionsOnIssue ? "" : (input.questions ?? "")}${working}${input.checks ?? ""}</div></section>`;
 }
 
 export interface SteerView {

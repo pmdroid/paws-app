@@ -100,7 +100,7 @@ import { issueStatus } from "./issue-status";
 import { issueLayout, agentChecksDisclosure, type IssueView } from "./issue-layout";
 import { issuePropertiesList, issueRunList, issueUsage } from "./issue-sidebar";
 import { steerFor, steerForm, transcriptPreview } from "./issue-transcript";
-import { transcriptFilters } from "./transcript-filter";
+import { earlierUpdates, transcriptFilters } from "./transcript-filter";
 import {
   currentHead,
   issueOutcome,
@@ -194,7 +194,6 @@ export function render(model: RenderModel): Rendered {
                             model.closeout ?? emptyCloseoutView(),
                             model.engineUrl,
                             model.issueViewMode,
-                            model.issueFullTranscript,
                             model.issueRailDefault,
                             false,
                             model.issueTab,
@@ -479,7 +478,7 @@ function issueLinks(ids: readonly string[]): string {
 }
 
 export function inboxConversation(snapshot: IssueDetailResponse, view: CloseoutView) {
-  return issuePage(snapshot, view, null, "simple", false, true, true);
+  return issuePage(snapshot, view, null, "simple", true, true);
 }
 
 function issuePage(
@@ -487,7 +486,6 @@ function issuePage(
   closeout: CloseoutView,
   engineUrl: string | null,
   mode?: RenderModel["issueViewMode"],
-  full = false,
   railDefault = true,
   reader = false,
   tab: RenderModel["issueTab"] = "issue",
@@ -682,7 +680,7 @@ function issuePage(
         (entry) => entry.itemId === item.id && entry.outcome === "merged",
       ),
     });
-    const tabbed = !full && !splitParked && !reader;
+    const tabbed = !splitParked && !reader;
     const checks = issueChecks({
       snapshot,
       item,
@@ -741,15 +739,12 @@ function issuePage(
         Boolean(snapshot.agentChecks?.some((check) => check.state !== "passed")),
       ),
     });
-    const showProgress = !splitParked && !full;
-    const waiting = !run && item.state !== "planning" && item.state !== "running";
-    const requestKey =
-      "issue-request:" + item.id + (waiting ? ":waiting" : ":run:" + (run?.id ?? item.attempts));
-    const requestOpen = sectionOpen(closeout, requestKey, waiting);
-    const request = full ? "" : originalRequest(snapshot.request, requestKey, requestOpen);
+    const showProgress = !splitParked;
+    const request =
+      !reader && (splitParked || tab === "issue") ? originalRequest(snapshot.request) : "";
     const stagesKey = `issue-stages:${item.id}`;
     const pending = tabbed && !vmPage ? asks : "";
-    const showTranscript = full || reader || (tabbed && tab === "transcript");
+    const showTranscript = reader || (tabbed && tab === "transcript");
     const jump =
       (openQuestion || waitingReview) &&
       layoutStatus.kind === "decision" &&
@@ -782,7 +777,7 @@ function issuePage(
             transcriptHref: null,
             open: (key, fallback) => sectionOpen(closeout, key, fallback),
             plain: plainTask,
-            full,
+            ...(tabbed ? { earlier: earlierUpdates(run?.id ?? item.id) } : {}),
           });
     const restart = "Start it again to continue.";
     let simple = "";
@@ -891,7 +886,6 @@ function issuePage(
       tab: selected,
       preview: previewLink,
       view: mode,
-      full,
       id: item.id,
       title: item.title,
       status: layoutStatus,
@@ -918,7 +912,7 @@ function issuePage(
             setup +
             (pending ? `<div class="issue-pending">${pending}</div>` : "") +
             (request ? `<div class="work-evidence">${request}</div>` : "")
-          : request + (outcome || full ? "" : next),
+          : request + (outcome ? "" : next),
       controls: settled || run?.usagePause ? "" : executionControls(item),
       main: secondary
         ? secondary
@@ -926,7 +920,6 @@ function issuePage(
           ? asks
           : `${subIssueSections(snapshot)}${mcpStartRequestSlot(item)}${item.state === "merge_queue" && outcome?.kind === "queue" ? "" : outcomeSection(outcome)}${hostDiskFullNotice(item)}${usageWaitLine(item)}
         ${issueMatchSection(verdict?.issueMatch)}
-        ${full ? conversation : ""}
         ${untrustedFeedbackSection(snapshot.untrustedFeedback, snapshot.generatedAt)}
         <div id="issue-visual-review">${visualReviewSection(snapshot, item, engineUrl, run?.itemId)}</div>
         ${!titleLink || item.state === "merged" || item.state === "completed" || (snapshot.followUps?.length ?? 0) ? resultsSection(snapshot, item, { pull: !outcome }) : ""}
@@ -940,13 +933,12 @@ function issuePage(
             snapshot.generatedAt,
           ),
         ),
-        extras: full
-          ? ""
-          : '<div data-issue-slot="summary">' +
-            summary +
-            "</div>" +
-            issueActions(item, visibilityControl(snapshot)) +
-            (splitParked ? runSummary : ""),
+        extras:
+          '<div data-issue-slot="summary">' +
+          summary +
+          "</div>" +
+          issueActions(item, visibilityControl(snapshot)) +
+          (splitParked ? runSummary : ""),
         family: splitRail(snapshot),
         checks: checks.rail,
         mode,

@@ -1,6 +1,6 @@
 import { mobileDetails } from "./issue-details";
 import type { StatusAgentCheck } from "../contract";
-import { Maximize2, ChevronDown, FileText, X } from "lucide-react";
+import { ChevronDown, FileText, X } from "lucide-react";
 import { issueIcon } from "./issue-icons";
 import { esc } from "./format";
 import type { IssueStatus } from "./issue-status";
@@ -44,7 +44,6 @@ function issueTabs(active: IssueTab, waiting: boolean): string {
 export interface IssueLayoutSlots {
   tab?: IssueTab | undefined;
   view: IssueView;
-  full?: boolean;
   id: string;
   title: string;
   status: IssueStatus;
@@ -80,28 +79,14 @@ function slot(name: IssueSlot, html: string, tag = "div", attrs = ""): string {
 }
 
 export interface IssueViewToggle {
-  label: "Simple view" | "Detailed view" | "Back to issue";
-  action: "issue-mode" | "issue-full";
-  value: string;
+  label: "Simple view" | "Detailed view";
+  value: IssueView;
 }
 
-export function viewToggle(view: IssueView, full = false): IssueViewToggle {
-  if (full) return { label: "Back to issue", action: "issue-full", value: "false" };
+export function viewToggle(view: IssueView): IssueViewToggle {
   return view === "detailed"
-    ? { label: "Simple view", action: "issue-mode", value: "simple" }
-    : { label: "Detailed view", action: "issue-mode", value: "detailed" };
-}
-
-export function transcriptHeading(input: {
-  full?: boolean | undefined;
-  run: boolean;
-  transcriptHref: string | null;
-}): string {
-  const action =
-    !input.full && input.run
-      ? `<button type="button" class="issue-link-button issue-transcript-more" aria-label="Expand transcript" title="Expand transcript" data-action="issue-full" data-full="true">${issueIcon(Maximize2)}</button>`
-      : "";
-  return `<h2 id="issue-transcript-heading" class="issue-transcript-title"><span>${input.full ? "Full agent transcript" : "Agent transcript"}</span></h2>${action}`;
+    ? { label: "Simple view", value: "simple" }
+    : { label: "Detailed view", value: "detailed" };
 }
 
 export function agentChecksDisclosure(input: {
@@ -122,12 +107,11 @@ function issueDialog(id: string, title: string, html: string): string {
 
 export function issueLayout(slots: IssueLayoutSlots): string {
   const { status } = slots;
-  const full = slots.full === true;
-  const simple = slots.view === "simple" && !full && slots.simple !== "";
-  const details = full ? undefined : slots.details;
+  const simple = slots.view === "simple" && slots.simple !== "";
+  const { details } = slots;
   const actions = `<div class="issue-intro-actions">${slot("controls", slots.controls)}${details?.mobile ? mobileDetails() : ""}</div>`;
   const title = `<h1 class="issue-title">${esc(slots.title)}</h1>`;
-  return `<article class="issue-page issue-layout" data-issue-view="${slots.view}"${full ? ' data-issue-full="true"' : ""} data-issue-status="${status.kind}">
+  return `<article class="issue-page issue-layout" data-issue-view="${slots.view}" data-issue-status="${status.kind}">
     <section class="issue-intro">
       ${slots.back ?? ""}<code class="issue-code">${esc(slots.id)}</code>
       ${details ? `<div class="issue-headline">${title}${actions}</div>` : title}

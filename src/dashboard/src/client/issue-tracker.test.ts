@@ -27,12 +27,12 @@ function scene() {
   return { detail, run, closeout, draw };
 }
 
-test("a queued restart uses its own brief, folds on dispatch and respects a manual reopen for one run", () => {
-  const { run, detail, closeout, draw } = scene();
+test("the issue brief stays visible while queued, during work and after a restart", () => {
+  const { run, detail, draw } = scene();
   detail.issue.state = "queued";
   detail.issue.runId = null;
   const queued = draw();
-  expect(queued).toContain('class="work-request" open');
+  expect(queued).toContain('<section class="work-request"');
   expect(queued).toContain("Keep &lt;the brief&gt; visible.");
   expect(queued).toContain("<li>First</li><li>Second</li>");
   expect(queued).not.toContain("Agent transcript");
@@ -40,13 +40,20 @@ test("a queued restart uses its own brief, folds on dispatch and respects a manu
   expect(queued).not.toContain("issue-actions-menu");
   detail.issue.state = "planning";
   detail.issue.runId = run.id;
-  expect(draw()).not.toContain('class="work-request" open');
-  closeout.open["section\nissue-request:ENG-102:run:" + run.id] = true;
+  expect(draw()).toContain('id="issue-description"');
   detail.issue.state = "running";
-  expect(draw()).toContain('class="work-request" open');
-  expect(draw()).toContain('class="work-request" open');
+  expect(draw()).toContain('<section class="work-request"');
   detail.issue.runId = run.id = "new-run";
-  expect(draw()).not.toContain('class="work-request" open');
+  expect(draw()).toContain("Keep &lt;the brief&gt; visible.");
+});
+
+test("description headings, lists and inline code stay readable and escape HTML", () => {
+  const { detail, draw } = scene();
+  detail.request!.description = "## Behavior\n\n* Check `<tag>`\n* Keep <script> as text";
+  const html = draw();
+  expect(html).toContain("<h3>Behavior</h3>");
+  expect(html).toContain("<li>Check <code>&lt;tag&gt;</code></li>");
+  expect(html).toContain("<li>Keep &lt;script&gt; as text</li>");
 });
 
 test("the issue header and progress distinguish a dependency, a busy slot, VM phases and a failed start", () => {

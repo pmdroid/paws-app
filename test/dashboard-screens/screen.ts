@@ -31,9 +31,7 @@ export async function showIssueView(page: Page, mode: "simple" | "detailed"): Pr
   await layout.waitFor();
   if ((await layout.getAttribute("data-issue-view")) !== mode)
     await page.locator(`#issue-view-toggle[data-action="issue-mode"][data-mode="${mode}"]`).click();
-  await page
-    .locator(`.issue-layout[data-issue-view="${mode}"]:not([data-issue-full="true"])`)
-    .waitFor();
+  await page.locator(`.issue-layout[data-issue-view="${mode}"]`).waitFor();
 }
 
 export const standaloneSession = {

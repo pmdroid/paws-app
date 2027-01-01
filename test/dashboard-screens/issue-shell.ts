@@ -29,13 +29,6 @@ async function detailed(page: Page): Promise<void> {
   await showIssueView(page, "detailed");
 }
 
-async function fullTranscript(page: Page): Promise<void> {
-  await detailed(page);
-  await page.locator("#issue-tab-transcript").click();
-  await page.locator('.issue-layout button[data-action="issue-full"][data-full="true"]').click();
-  await page.locator('.issue-layout[data-issue-full="true"]').waitFor();
-}
-
 export default [
   {
     name: "issue-shell-running-simple",
@@ -61,12 +54,7 @@ export default [
     ready: ".issue-layout .issue-title",
     act: async (page: Page) => {
       await detailed(page);
-      // Why: On the base dashboard the request is already expanded.
-      if (await page.locator("#issue-request [data-request-description]").isVisible()) return;
-      await page.locator("#issue-request-toggle").click();
       await page.locator("#issue-description").waitFor();
-      if (await page.locator(".work-request").count())
-        await page.locator(".work-request[open]").waitFor();
     },
   },
   {
@@ -75,7 +63,11 @@ export default [
     api,
     widths,
     ready: ".issue-layout .issue-title",
-    act: fullTranscript,
+    act: async (page: Page) => {
+      await detailed(page);
+      await page.locator("#issue-tab-transcript").click();
+      await page.locator(".issue-chat").waitFor();
+    },
   },
   {
     name: "issue-shell-merged-simple",

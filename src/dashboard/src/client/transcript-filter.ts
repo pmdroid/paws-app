@@ -25,11 +25,23 @@ export const activityGroup: Record<ActivityKind, TranscriptGroup> = {
 const groups = Object.keys(transcriptGroups) as TranscriptGroup[];
 let selected: readonly TranscriptGroup[] = ["messages"];
 
+// Why: A long run can have thousands of entries. Only build older rows when requested.
+let earlier: { run: string; count: number } | undefined;
+
+export function earlierUpdates(run: string): number {
+  return earlier?.run === run ? earlier.count : 0;
+}
+
+export function showEarlierUpdates(run: string): void {
+  earlier = { run, count: earlierUpdates(run) + 50 };
+}
+
 export function transcriptFilters(): readonly TranscriptGroup[] {
   return selected;
 }
 
 export function setTranscriptFilters(next: readonly TranscriptGroup[]): void {
+  earlier = undefined;
   selected = next.length ? next : ["messages"];
 }
 
