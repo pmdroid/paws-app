@@ -49,6 +49,7 @@ export function createSpeaker({ states = {}, file, secrets, save, now, later = t
   let closed = false;
   let wake = () => {};
   const refused = new Set<string>();
+  const problems = new WeakMap<object, WorkflowSaid | null>();
 
   const roomAt = (state: string) => {
     if (last?.state === state) return last.at + SAME_STATE_MS;
@@ -110,9 +111,16 @@ export function createSpeaker({ states = {}, file, secrets, save, now, later = t
     problem(state: string, facts: unknown): StepProblem {
       const came = wordsFor(state, facts, ["problem"]);
       const said = typeof came === "string" ? null : came;
-      return Object.assign(new Error(said?.words.line ?? String(came)), {
+      const error = Object.assign(new Error(said?.words.line ?? String(came)), {
         ...{ state, facts: said?.facts ?? {} },
       });
+      problems.set(error, said && { ...said.words, facts: said.facts, until: null });
+      return error;
+    },
+    /* Invariant: Null for every error that `problem` didn't make. Such an error is tried again. */
+    thrown(error: unknown): Readonly<{ said: WorkflowSaid | null }> | null {
+      const said = problems.get(error as object);
+      return said === undefined ? null : { said };
     },
     /* Invariant: Nothing is said after it. Gives what still has to be saved with the end of this try. */
     async close(): Promise<WorkflowSaid | null> {

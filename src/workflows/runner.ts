@@ -9,6 +9,7 @@ import {
   lockWorkflowRunSteps,
   nameWorkflowStepSteps,
   saveWorkflowRunSteps,
+  takesPlace,
   unnamedWorkflowStepsSteps,
   workflowTeamMachinesSteps,
   type Execution,
@@ -37,7 +38,16 @@ import {
   tellWorkSteps,
   withoutMerge,
 } from "./block";
-import { after, DECISION, FAILED, list, ways, type Definition, type Kit } from "./definition";
+import {
+  after,
+  DECISION,
+  FAILED,
+  list,
+  missesPlugin,
+  ways,
+  type Definition,
+  type Kit,
+} from "./definition";
 import { settle, stateOf, type RunState } from "./next";
 import { checkedResult } from "./results";
 import { fixedWords } from "./step-says";
@@ -52,7 +62,8 @@ export const STEP = "step";
 export const ASK = "ask";
 export const LOOK = "look";
 const LIMIT_MS = 5 * 60_000;
-const SIDE_BY_SIDE = 4;
+export const SIDE_BY_SIDE = 4;
+const SETUP = "An admin has to set up the plugin of this step. Then it goes on by itself.";
 export const NO_MACHINES = "This team may not use virtual machines for workflows.";
 
 export const fits = (settings: Readonly<Record<string, unknown>>, { about }: Event) =>
@@ -187,6 +198,19 @@ function* startStep(q: Q, { kit, now }: With, run: Run, id: string): Steps<Run> 
   return put(run, id, { ...row, state: "running", execution });
 }
 
+/* Invariant: A ready step whose plugin isn't set up waits without an execution, so it has no clock and takes no place. Here no
+ * code of the plugin runs.
+ */
+function heldForSetup({ kit, now }: With, run: Run): Run {
+  for (const [id, { setupSince, ...row }] of Object.entries(run.steps)) {
+    const holds = row.state === "ready" && missesPlugin(kit, run.definition.steps[id]!.use);
+    if (holds === (setupSince !== undefined)) continue;
+    const { reason: _, ...free } = row;
+    run = put(run, id, holds ? { ...row, setupSince: now, reason: SETUP } : free);
+  }
+  return run;
+}
+
 const FREE = new Set<string>([DECISION, ...BLOCK]);
 const isAt = (run: Run, id: string, execution: string) =>
   run.steps[id]!.state === "running" && run.steps[id]!.execution === execution;
@@ -225,11 +249,19 @@ function* moveSteps(q: Q, context: With, was: Run, changed: Run): Steps<Run> {
     for (const [id, { state }] of Object.entries(now)) assertStepMove(run, id, state);
     const steps = Object.entries(run.steps).map(([id, row]) => [id, { ...row, ...now[id] }]);
     run = { ...run, steps: Object.fromEntries(steps) };
+    run = heldForSetup(context, run);
     const all = Object.entries(run.steps);
-    const full =
-      all.filter(([, row]) => row.state === "running" && row.execution).length >= SIDE_BY_SIDE;
+    const taken = all.filter(([, { state, execution }]) => {
+      if (state !== "running" || !execution) return false;
+      const one = came.get(execution);
+      return !one || takesPlace(one, context.now);
+    });
+    const full = taken.length >= SIDE_BY_SIDE;
     const [next] = all.find(
-      ([id, row]) => row.state === "ready" && !(full && !FREE.has(run.definition.steps[id]!.use)),
+      ([id, row]) =>
+        row.state === "ready" &&
+        row.setupSince === undefined &&
+        !(full && !FREE.has(run.definition.steps[id]!.use)),
     ) ?? [null];
     if (next === null) break;
     run = yield* startStep(q, context, run, next);

@@ -157,6 +157,10 @@ export type Call<P extends Ports, S> = Readonly<{
 }>;
 /* Invariant: `choice` names the way that the run goes on. Only for a step with `choices`. */
 export type Gave<G> = Readonly<{ gives: G; choice?: string }>;
+/* Invariant: The step is not done yet. Paws calls `run` again after this time, which is between 5 seconds and 1 hour, and
+ * nothing runs until then.
+ */
+export type LookAgain = Readonly<{ lookAgainAfterMs: number }>;
 
 /* Security: "count" and "public" may leave Paws. "name" shows inside Paws only, and "text" only in `detail`. */
 export type FactKind = "count" | "public" | "name" | "text";
@@ -223,8 +227,11 @@ export type Step = About<Ports, Any, Any> &
     needs: readonly Need[];
     /* Invariant: It changes something outside of Paws. Paws never repeats it by itself. */
     outside?: true;
+    /* Invariant: How long the step may take over all its looks and tries, from the first call on. 60 when left out, 1440 at
+     * most. Only for a step with `run`. */
+    minutes?: number;
     states?: StepStates;
-    run?(paws: Any, call: Call<Any, Any>): Promise<Gave<Any>>;
+    run?(paws: Any, call: Call<Any, Any>): Promise<Gave<Any> | LookAgain>;
     ask?: Ask<Any, Any, Any, Any>;
     agent?: Agent<Any, Any, Any, Any>;
   }>;
@@ -235,12 +242,18 @@ export const step = <
   G,
   S extends object = Record<never, never>,
   const St extends RunStates = Record<never, never>,
+  const O extends true | undefined = undefined,
 >(
   needs: N,
   about: About<P, G, S> & {
-    outside?: true;
+    outside?: O;
+    minutes?: number;
     states?: St;
-    run(paws: StepHost<N> & Says<St>, call: Call<P, S>): Promise<Gave<G>>;
+    /* Security: One that changes something outside runs once, so it can't look again. */
+    run(
+      paws: StepHost<N> & Says<St>,
+      call: Call<P, S>,
+    ): Promise<Gave<G> | (O extends true ? never : LookAgain)>;
   },
 ): Step => ({ needs, ...about }) as unknown as Step;
 

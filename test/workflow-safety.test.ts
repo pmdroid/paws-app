@@ -161,17 +161,17 @@ const turn = (w: World, enabled: boolean, expectedRevision: number) =>
     ),
   );
 
-test("a plugin that is off or gone fails its step with the reason, and Retry works once it is back", async () => {
+test("a step waits while its plugin is off, and goes on once an admin turns it on", async () => {
   const w = await incident();
   expect(await turn(w, false, 0)).toBeTruthy();
   expect((await w.drain()).rows.open).toMatchObject({
-    ...{ state: "failed", reason: "No installed plugin has the step incidents/open." },
+    ...{ state: "ready", setupSince: w.clock.now() },
   });
   await turn(w, true, 1);
   const real = globalThis.fetch;
   globalThis.fetch = (async () => Response.json({ incidents: [] })) as never;
   closers.push(() => void (globalThis.fetch = real));
-  expect(await w.retry("open", undefined, { by: "admin" })).toBe("saved");
+  await w.first.service.setupChanged("w");
   expect((await w.drain()).steps).toMatchObject({ open: "done", check: "asking" });
 });
 

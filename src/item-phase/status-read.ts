@@ -103,8 +103,6 @@ export type StatusReads = Pick<
     ) => Steps<ReadonlyMap<string, ItemVmPhase>>;
     /* Invariant: What the plugin calls its step. Without a name the step has the one from the file. */
     titleOf?: (use: string) => string | undefined;
-    /* Invariant: The plugin of this step isn't installed or isn't set up. */
-    missing?: (use: string) => boolean;
   }>;
 
 export const OWN_TITLES: Readonly<Record<string, string>> = {
@@ -393,6 +391,7 @@ function executionSpeaks(
     ({ code, line, detail: reason, since: createdAt }) as const;
   const said = saidOf(use, says, createdAt);
   if (state === "waiting") {
+    if (execution.setupSince !== null) return {};
     if (starts === 0)
       return { hold: { ...word("step_queued", "Waiting to start"), means: "waiting" } };
     const until = nextAt;
@@ -417,13 +416,37 @@ function executionSpeaks(
     : {};
 }
 
+/* Invariant: Who has to act on a problem, in the words of the step. Paws knows who that is for this person, and where it leads. */
+function problemSpeaks(
+  context: Context,
+  work: Work | null,
+  use: string,
+  says: Says,
+  person: Readonly<{ who: Who; act: Act | null }>,
+): Omit<Said, "since"> {
+  const admin = adminOf(context);
+  const whoOf = (): Who => {
+    if (says.who === "admin") return admin.who;
+    if (says.who === "starter" && work) return starterOf(context, work).who;
+    return says.who === "outside" ? { kind: "outside", name: null } : person.who;
+  };
+  const who = whoOf();
+  const connections: Act = {
+    ...{ kind: "connections", label: "Open your connections" },
+    href: context.reads.path("/settings/connections"),
+  };
+  const acts = { "plugin-settings": admin.act, connections: who === YOU ? connections : null };
+  const act = says.act === null || says.act === "open-run" ? person.act : acts[says.act];
+  return { ...sayingOf(use, says), who, act };
+}
+
 const DECISION = "paws/decision";
 function flowSpeaks(
   context: Context,
   { head, sight }: Run,
   work: Work | null,
   use: string,
-  { state, reason, execution }: StatusStep,
+  { state, reason, execution, setupSince }: StatusStep,
   says: Says | null,
 ): Speaks {
   const presses = sight?.presses ?? false;
@@ -453,23 +476,28 @@ function flowSpeaks(
           : { code: "team_access", line: stopped, who: adminOf(context).who, means: "waiting" },
     };
   }
+  const since = execution?.endedAt ?? null;
+  const problem = says?.means === "problem" ? says : null;
+  if (state === "failed" && problem)
+    return {
+      ...SILENCE,
+      stuck: { ...problemSpeaks(context, work, use, problem, person), since },
+    };
   if (state === "failed" || state === "unclear" || state === "skipped")
     return {
       ...SILENCE,
       stuck: {
         ...{ code: state, line: state === "failed" ? "Failed" : "Nobody knows how it ended" },
-        ...{ ...person, detail: reason ?? null, since: execution?.endedAt ?? null },
+        ...{ ...person, detail: reason ?? null, since },
       },
     };
-  if (state === "done" && says)
-    return { ...SILENCE, said: saidOf(use, says, execution?.endedAt ?? null) };
+  if (state === "done" && says) return { ...SILENCE, said: saidOf(use, says, since) };
   if (state !== "ready" && state !== "running") return SILENCE;
-  const missing = context.reads.missing?.(use)
-    ? { code: "plugin_missing", line: "Its plugin is not set up", ...adminOf(context) }
-    : null;
+  const held = setupSince ?? execution?.setupSince ?? null;
+  const missing = { code: "plugin_missing", line: "Its plugin is not set up", since: held };
   return {
     ...SILENCE,
-    setup: missing,
+    setup: held === null ? null : { ...missing, ...adminOf(context) },
     ...(state === "running" && execution ? executionSpeaks(context, use, execution, says) : {}),
   };
 }

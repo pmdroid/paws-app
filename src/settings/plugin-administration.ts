@@ -119,6 +119,8 @@ export type PluginAdministration = PluginButtons & {
   saved?: (pluginId: string) => void | Promise<void>;
   // Why: A connected tracker uses new settings and secrets at once.
   changed?: (workspaceId: string, pluginId: string) => Promise<void>;
+  // Why: Steps of workflows that wait for a plugin go on at once when an admin turns it on.
+  switched?: (workspaceId: string) => Promise<void>;
   // Why: A new or removed VM key makes the saved check result old, so Paws checks again at once.
   vmKeyChanged?: (provider: string) => Promise<unknown>;
   checks?: ReadonlyMap<string, PluginCheckRun>;
@@ -542,6 +544,7 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
         const result = await store.transaction((q) =>
           setWorkspacePluginSwitchSteps(q, principal, toggle.data, Date.now()),
         );
+        if (result.status === 200) await plugins.switched?.(workspaceId);
         return send(op, result.status, result);
       }
       const chosen = skip.safeParse(body);

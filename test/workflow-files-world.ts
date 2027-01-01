@@ -172,7 +172,7 @@ export async function workflowWorld(
   const looks: string[] = [];
 
   /* Invariant: One control plane. It has its own memory and shares only the database. */
-  async function plane(name: string, store: Db = db) {
+  async function plane(name: string, store: Db = db, stop = closing.signal) {
     const own = createOwnExtensions(store, dir, () => plugins);
     const service = createWorkflows({
       ...{ store, clock, own, readFolder },
@@ -195,7 +195,7 @@ export async function workflowWorld(
       },
     });
     const loop = new JobLoop(store, clock, { workerId: name });
-    await registerExecutions(store, loop, clock, service.kinds, closing.signal);
+    await registerExecutions(store, loop, clock, service.kinds, stop);
     return {
       ...{ service, own },
       work: () => loop.tick(),

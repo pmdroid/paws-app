@@ -1,5 +1,5 @@
 import { emitJobReady, type Db, type Execution, type Q, type Steps } from "../db";
-import { Refused, type ExecutionKind } from "./work";
+import { Refused, type ExecutionKind, type HoldExecution } from "./work";
 
 /* Invariant: `later` is a limit or a machine that isn't ready yet, and no error. */
 export type LookStep =
@@ -14,7 +14,7 @@ export type LookStep =
 export function lookKind<Job>(options: {
   store: Db;
   /* Invariant: What to do, read outside of the transaction. It throws `Refused` when nobody wants it any more. */
-  jobOf(execution: Execution, signal: AbortSignal): Promise<Job>;
+  jobOf(execution: Execution, signal: AbortSignal, hold: HoldExecution): Promise<Job>;
   stepSteps(q: Q, execution: Execution, job: Job): Steps<LookStep>;
   ended(execution: Execution): Promise<void>;
 }): ExecutionKind {
@@ -22,7 +22,7 @@ export function lookKind<Job>(options: {
   return {
     ended,
     async run(execution, signal, send, hold) {
-      const job = await jobOf(execution, signal);
+      const job = await jobOf(execution, signal, hold);
       const came = await store.transaction(function* (q) {
         yield* hold(q);
         const next = yield* stepSteps(q, execution, job);

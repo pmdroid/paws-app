@@ -7,7 +7,16 @@ import {
   wordsOf,
   type VmWords,
 } from "../src/plugins";
-import { Evidence, one, Report, step, type StepState, type StepStates } from "../src/plugins/api";
+import {
+  approved,
+  Evidence,
+  one,
+  Proposal,
+  Report,
+  step,
+  type StepState,
+  type StepStates,
+} from "../src/plugins/api";
 import { createSpeaker, fixedWords } from "../src/workflows/step-says";
 
 const rolling: StepState = {
@@ -189,6 +198,20 @@ test("the types let a step say only what it declared", () => {
     run: async () => ({ gives }),
   });
   expect(states.refused.who).toBe("admin");
+});
+
+test("the types let only a step that changes nothing outside look again", () => {
+  const about = { title: "T", gives: Evidence };
+  const reads = step([], {
+    ...{ ...about, takes: { report: one(Report) }, minutes: 5 },
+    run: async () => ({ lookAgainAfterMs: 15_000 }),
+  });
+  step([], {
+    ...{ ...about, takes: { plan: one(approved(Proposal)) }, outside: true },
+    // @ts-expect-error Paws never runs it twice by itself.
+    run: async () => ({ lookAgainAfterMs: 15_000 }),
+  });
+  expect(reads.minutes).toBe(5);
 });
 
 describe("how often a step says something", () => {
