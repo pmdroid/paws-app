@@ -87,6 +87,7 @@ export function* completeWithoutPullSteps(
       op: "activity",
       orderingKey: sessionId,
       idempotencyKey: `${pull ? "closed:completed" : "completed-without-pull"}:${itemId}`,
+      ...(pull ? { about: "closed" } : {}),
       payload: {
         sessionId,
         itemId,

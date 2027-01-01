@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   commentsWaitingLineSteps,
   enqueueOutboxOnceSteps,
-  lastPostSequenceSteps,
+  lastPostedAtSteps,
   getWorkItemSteps,
   pendingChangeRequestsSteps,
   pendingPullCommentsSteps,
@@ -31,7 +31,7 @@ export function* feedbackSeenSteps(q: Q, itemId: string, now: number): Steps<voi
       kind: "thought",
       body: line,
     };
-    const last = yield* lastPostSequenceSteps(q, itemId, prefix);
+    const last = yield* lastPostedAtSteps(q, itemId, "comments_waiting");
     if (last > 0 && now - last < WAITING_EVERY_MS)
       yield* replaceUnsentOutboxPayloadSteps(q, `${prefix}${last}`, payload);
     else
@@ -40,6 +40,7 @@ export function* feedbackSeenSteps(q: Q, itemId: string, now: number): Steps<voi
         op: "activity",
         orderingKey: sessionId,
         idempotencyKey: `${prefix}${now}`,
+        about: "comments_waiting",
         delivery: "critical",
         payload,
         now,

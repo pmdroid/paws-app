@@ -161,6 +161,7 @@ async function finishOpenedSession(
       kind: "response",
       body,
       sourceKey: `post:${key}`,
+      about: "ready",
       now: deps.now(),
     });
   });

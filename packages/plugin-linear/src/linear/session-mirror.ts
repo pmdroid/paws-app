@@ -351,12 +351,7 @@ export function createLinearSessionMirror(
       case "error": {
         if (event.origin?.instance === instance) return;
         if (!shows(event.level ?? settings.detail, event.kind, event.eventId)) return;
-        const session =
-          /^activity:(?:outbox:)?(reply:remaining|merged:split|(plan|split)-filed):/.test(
-            event.eventId,
-          )
-            ? options.sessionUrl?.(event.sessionId, event.itemId)
-            : null;
+        const session = event.pawsLinks && options.sessionUrl?.(event.sessionId, event.itemId);
         await sessions.createActivity(
           {
             id,

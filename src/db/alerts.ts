@@ -681,10 +681,7 @@ export function* failureOccurrencesSteps(q: Q, since: number): Steps<FailureOccu
       .where(
         and(
           gte(outbox.createdAt, since),
-          or(
-            like(outbox.idempotencyKey, "fail:%"),
-            and(like(outbox.idempotencyKey, "closed:%"), exists(failedAt)),
-          ),
+          or(eq(outbox.about, "failed"), and(eq(outbox.about, "closed"), exists(failedAt))),
         ),
       ),
   );

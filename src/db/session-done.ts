@@ -14,6 +14,7 @@ import {
 import { repositoryIdOf } from "../core";
 import { type Q, type Steps } from "./db";
 import { getWorkItemRepositorySteps } from "./repositories";
+import type { MessageAbout } from "./session-activity";
 
 export type OpenedSession = {
   itemId: string;
@@ -22,8 +23,9 @@ export type OpenedSession = {
   openedAt: number;
 };
 
-const PULL_REQUEST_OPEN = ["pull-request-ready:", "pull-request-opened:"] as const;
-const ENDED = ["merged:", "closed:", "fail:", "cap:", "command:stop:"] as const;
+const PULL_REQUEST_OPEN: readonly MessageAbout[] = ["ready", "opened", "announced"];
+const ENDED: readonly MessageAbout[] = ["merged", "closed", "failed", "limit", "stopped"];
+const isFinal = (about?: string | null) => /^(ready|merged|closed|stopped)$/.test(about ?? "");
 
 /* Why: A post is recorded as `post:<key>`, and one that also went through the outbox as `outbox:<key>`. */
 const postKeyed = (q: Q, prefix: string) =>
@@ -36,19 +38,14 @@ const postKeyed = (q: Q, prefix: string) =>
 export function* sessionPostedSteps(
   q: Q,
   sessionId: string,
-  prefixes: readonly string[],
+  about: readonly MessageAbout[],
 ): Steps<boolean> {
   const { sessionActivity } = q.t;
   const row = yield* q.one(
     q.orm
       .select({ id: sessionActivity.id })
       .from(sessionActivity)
-      .where(
-        and(
-          eq(sessionActivity.sessionId, sessionId),
-          or(...prefixes.map((prefix) => postKeyed(q, prefix))),
-        ),
-      )
+      .where(and(eq(sessionActivity.sessionId, sessionId), inArray(sessionActivity.about, about)))
       .limit(1),
   );
   return row !== undefined;
@@ -61,22 +58,29 @@ export function* pullRequestPostedSteps(q: Q, sessionId: string): Steps<boolean>
 /* Why: Posts of an open pull request keep progress quiet; once the work ended, a retry speaks again. */
 export function* pullRequestOpenPostedSteps(q: Q, itemId: string): Steps<boolean> {
   const { sessionActivity } = q.t;
-  const latest = (prefixes: readonly string[]) =>
+  const latest = (about: readonly MessageAbout[]) =>
     q.one(
       q.orm
         .select({ id: max(sessionActivity.id) })
         .from(sessionActivity)
-        .where(
-          and(
-            eq(sessionActivity.itemId, itemId),
-            or(...prefixes.map((prefix) => postKeyed(q, prefix))),
-          ),
-        ),
+        .where(and(eq(sessionActivity.itemId, itemId), inArray(sessionActivity.about, about))),
     );
   const opened = (yield* latest(PULL_REQUEST_OPEN))?.id ?? null;
   if (opened === null) return false;
   const ended = (yield* latest(ENDED))?.id ?? null;
   return ended === null || ended < opened;
+}
+
+/* Why: When the item last got a note of this kind, or 0. */
+export function* lastPostedAtSteps(q: Q, itemId: string, about: MessageAbout): Steps<number> {
+  const t = q.t.sessionActivity;
+  const row = yield* q.one(
+    q.orm
+      .select({ at: max(t.createdAt) })
+      .from(t)
+      .where(and(eq(t.itemId, itemId), eq(t.about, about))),
+  );
+  return row?.at ?? 0;
 }
 
 /* Invariant: The highest number a post of the item ended its key with, after this prefix, or 0. */
@@ -94,31 +98,26 @@ export function* lastPostSequenceSteps(q: Q, itemId: string, prefix: string): St
   }, 0);
 }
 
-const OPENED_KEY = "post:pull-request-opened:";
-const FINAL_KEY = /^(outbox|post):(pull-request-ready:|merged:|closed:|command:stop:)/;
-
 export function* sessionFinishedSteps(q: Q, itemId: string) {
   const { sessionActivity } = q.t;
   const rows = yield* q.all(
     q.orm
-      .select({ key: sessionActivity.sourceKey })
+      .select({ about: sessionActivity.about })
       .from(sessionActivity)
       .where(and(eq(sessionActivity.itemId, itemId), eq(sessionActivity.kind, "response"))),
   );
-  return rows.some((row) => FINAL_KEY.test(row.key));
+  return rows.some((row) => isFinal(row.about));
 }
 
 /* Invariant: Whether a response recorded now comes before the one that finishes the item's session. */
-export function* interimResponseSteps(q: Q, itemId: string, sourceKey: string) {
-  if (FINAL_KEY.test(sourceKey)) return false;
+export function* interimResponseSteps(q: Q, itemId: string, about?: MessageAbout) {
+  if (isFinal(about)) return false;
   const { sessionActivity } = q.t;
   const opened = yield* q.one(
     q.orm
       .select({ id: sessionActivity.id })
       .from(sessionActivity)
-      .where(
-        and(eq(sessionActivity.itemId, itemId), like(sessionActivity.sourceKey, `${OPENED_KEY}%`)),
-      )
+      .where(and(eq(sessionActivity.itemId, itemId), eq(sessionActivity.about, "opened")))
       .limit(1),
   );
   return opened !== undefined && !(yield* sessionFinishedSteps(q, itemId));
@@ -138,7 +137,7 @@ export function* openedSessionsSteps(q: Q) {
       .innerJoin(workItem, eq(workItem.id, sessionActivity.itemId))
       .where(
         and(
-          like(sessionActivity.sourceKey, `${OPENED_KEY}%`),
+          eq(sessionActivity.about, "opened"),
           isNull(workItem.sessionKey),
           isNotNull(workItem.issueProvider),
           notInArray(workItem.state, ["merged", "cancelled", "completed"]),

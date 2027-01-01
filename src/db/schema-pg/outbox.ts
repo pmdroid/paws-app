@@ -36,6 +36,8 @@ export const outbox = pgTable(
     deliveryKind: text("delivery_kind").default("ordered").notNull(),
     deliveryGeneration: bigint("delivery_generation", { mode: "number" }).default(0).notNull(),
     activityRunId: text("activity_run_id").references(() => run.id),
+    /* Why: What the message says happened to the work, or that it notes an answer to a question. */
+    about: text(),
   },
   (table) => [
     unique().on(table.idempotencyKey),

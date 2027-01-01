@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import {
   enqueueEndedSessionFaceSteps,
-  enqueueOutboxSteps,
   getItemBranchStateSteps,
   getItemPullRequestSteps,
   listOutboxSteps,
@@ -10,7 +9,7 @@ import {
   stoppedResponseSteps,
   type WorkItemRecord,
 } from "../src/db";
-import { describePglite, insertWorkItem } from "./pglite-fixtures";
+import { describePglite, insertWorkItem, seed } from "./pglite-fixtures";
 
 const item = {
   id: "item",
@@ -81,25 +80,12 @@ describePglite((open) => {
         { content: "Read", status: "completed" },
         { content: "Write", status: "inProgress" },
       ];
-      await db.run((q) =>
-        enqueueOutboxSteps(q, {
-          target: "linear",
-          op: "linear.session.plan",
-          orderingKey: "session",
-          idempotencyKey: "plan-1",
-          payload: { sessionId: "session", plan, identifier: "PAS-1" },
-          now: 1,
-        }),
-      );
-      await db.run((q) =>
-        enqueueOutboxSteps(q, {
-          target: "linear",
-          op: "linear.session.plan",
-          orderingKey: "session",
-          idempotencyKey: "plan-other",
-          payload: { sessionId: "session", plan: [], identifier: "PAS-2" },
-          now: 2,
-        }),
+      const owner = { sessionId: "session", generation: 0 };
+      await seed(db, (q) =>
+        q.orm.insert(q.t.sessionProgress).values([
+          { ...owner, identifier: "PAS-1", progress: { plan } },
+          { ...owner, identifier: "PAS-2", progress: { plan: [] } },
+        ]),
       );
       const input = {
         sessionId: "session",

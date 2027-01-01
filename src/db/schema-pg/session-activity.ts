@@ -1,5 +1,6 @@
-import { bigint, check, index, pgTable, text, unique } from "drizzle-orm/pg-core";
+import { bigint, check, index, pgTable, primaryKey, text, unique } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
+import { jsonb } from "./types";
 
 /* Why: The Paws session's own record of what it showed: each thought, action, response and error, as the Linear agent session would receive it. The session page reads it, with or without Linear. */
 export const sessionActivity = pgTable(
@@ -12,6 +13,10 @@ export const sessionActivity = pgTable(
     body: text().notNull(),
     /* Why: Where the entry came from, so a replay of the same post records it once. */
     sourceKey: text("source_key").notNull(),
+    /* Why: What the entry says happened to the work, for what Paws decides later. Empty for every other entry. */
+    about: text(),
+    /* Why: Who spoke: a person through Paws, or the agent itself. Empty for what Paws says. */
+    author: text({ enum: ["person", "person_message", "agent"] }),
     createdAt: bigint("created_at", { mode: "number" }).notNull(),
   },
   (table) => [
@@ -20,4 +25,17 @@ export const sessionActivity = pgTable(
     index("session_activity_item").on(table.itemId, table.createdAt, table.id),
     check("session_activity_kind", sql`kind IN ('thought', 'action', 'response', 'error')`),
   ],
+);
+
+/* Why: The plan that Paws last made for the work in a session, with what it needs to go on from there after a restart. It doesn't depend on the plan being sent anywhere. */
+export const sessionProgress = pgTable(
+  "session_progress",
+  {
+    sessionId: text("session_id").notNull(),
+    generation: bigint({ mode: "number" }).notNull(),
+    /* Why: Sibling items can share one session, so each keeps its own plan. */
+    identifier: text().notNull(),
+    progress: jsonb().notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.sessionId, table.generation, table.identifier] })],
 );

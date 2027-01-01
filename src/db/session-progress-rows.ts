@@ -1,4 +1,5 @@
 import { and, desc, eq, gt, inArray, isNull, like, lt, lte, max, or, sql } from "drizzle-orm";
+import type { SessionPlanStep } from "../core";
 import { type Q, type Steps } from "./db";
 import { jsonFromText, jsonText } from "./json-text";
 import { enqueueOutboxOnceSteps, NO_LINEAR_SESSION } from "./outbox";
@@ -13,6 +14,60 @@ export function* sessionFenceGenerationSteps(q: Q, sessionId: string): Steps<num
       .where(and(eq(f.target, "linear"), eq(f.orderingKey, sessionId))),
   );
   return row?.generation ?? 0;
+}
+
+export type SavedSessionProgress = {
+  plan?: SessionPlanStep[];
+  /* Why: The migration keeps the plan that ending the work cancels here. A restart may not have shown it. */
+  cancels?: SessionPlanStep[];
+  agentSteps?: readonly SessionPlanStep[];
+  hostPlan?: SessionPlanStep[];
+  phase?: string;
+  waits?: SessionPlanStep[];
+  restartVersion?: number;
+};
+
+export function* saveSessionProgressSteps(
+  q: Q,
+  owner: { sessionId: string; generation: number; identifier: string },
+  progress: SavedSessionProgress,
+): Steps<void> {
+  const t = q.t.sessionProgress;
+  yield* q.exec(
+    q.orm
+      .insert(t)
+      .values({ ...owner, progress })
+      .onConflictDoUpdate({
+        target: [t.sessionId, t.generation, t.identifier],
+        set: { progress },
+      }),
+  );
+}
+
+/* Invariant: The lock is held until the transaction ends, so nobody saves over a plan that this one read. Without a generation it is the newest one. A stop starts a new generation and ends the plan of the one before. */
+export function* sessionProgressRowSteps(
+  q: Q,
+  owner: { sessionId: string; generation?: number; identifier: string },
+): Steps<SavedSessionProgress | undefined> {
+  const t = q.t.sessionProgress;
+  const key = `session-progress:${owner.sessionId}:${owner.identifier}`;
+  const lock = sql`pg_advisory_xact_lock(hashtextextended(${key}, 0))`;
+  yield* q.exec(q.orm.select({ lock }).from(sql`(SELECT 1) AS lock_scope`));
+  const row = yield* q.one(
+    q.orm
+      .select({ progress: t.progress })
+      .from(t)
+      .where(
+        and(
+          eq(t.sessionId, owner.sessionId),
+          eq(t.identifier, owner.identifier),
+          owner.generation === undefined ? undefined : eq(t.generation, owner.generation),
+        ),
+      )
+      .orderBy(desc(t.generation))
+      .limit(1),
+  );
+  return row?.progress as SavedSessionProgress | undefined;
 }
 
 export type SessionMetadataPublish = {

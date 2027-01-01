@@ -49,6 +49,7 @@ import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { saveOwnTrackerValues, saveTrackerValues, withTrackers } from "./tracker-settings";
 import { wireSources } from "./wire-sources";
+import { activityFacts } from "./message-keys";
 
 const NOW = Date.parse("2026-12-21T12:00:00.000Z");
 const SECRET = "fake-linear-webhook-secret";
@@ -326,7 +327,7 @@ describe("the Linear session mirror", () => {
     await mirror.deliver(event({ kind: "session_started" }, 1));
     const body = "[P-1](</dashboard/issues/P-1>)";
     const eventId = `activity:${source}:item-1`;
-    await mirror.deliver(event({ kind: "response", eventId, body }, 2));
+    await mirror.deliver(event({ kind: "response", eventId, body, pawsLinks: true }, 2));
     expect(tracker.progress.at(-1)?.body).toBe(
       "[P-1](<https://paws.example/dashboard/issues/P-1>)",
     );
@@ -1230,6 +1231,7 @@ describe("the Linear plugin in Paws", () => {
           kind,
           body,
           sourceKey: `post:${key}:${item.id}:0`,
+          ...activityFacts(`post:${key}:`),
           now: NOW,
         }),
       );
