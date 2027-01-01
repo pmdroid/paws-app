@@ -22,7 +22,7 @@ afterEach(async () => {
   for (const end of ends.splice(0)) await end();
 });
 
-/* Something else ends the first question after Paws checked it and before Paws saves the answer. */
+/* Why: Something else ends the first question after Paws checked it and before Paws saves the answer. */
 function between(db: Db, step: () => Promise<unknown>): Db {
   let done = false;
   return new Proxy(db, {
