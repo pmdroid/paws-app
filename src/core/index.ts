@@ -146,6 +146,7 @@ export {
   type AwakeBreakdown,
   type StageLimits,
   type TimeStage,
+  TIME_STAGES,
 } from "./caps";
 export { CommandBus, parseWorkCommand, type WorkCommand } from "./commands";
 export { WAKE_GAP_MS } from "./limits";

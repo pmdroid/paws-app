@@ -14,8 +14,7 @@ import {
   type TimeStage,
   type UntrustedFeedbackKind,
 } from "../../core";
-export { isBlockerSatisfied } from "../../core";
-export { TIME_STAGES } from "../../core/caps";
+export { isBlockerSatisfied, TIME_STAGES } from "../../core";
 export type { LinkAskKind, TimeStage };
 
 import { journalCaught } from "./journal";

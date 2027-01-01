@@ -159,12 +159,14 @@ test("a list leaves out only the row with the wrong word, and another error goes
 
 test("an item with a wrong state can't be read alone, and the board shows the others and says so once", () =>
   wrongWord(async (db) => {
+    // Why: Paws reports a row once per process, and CI runs a changed test three times in one.
+    const word = `runing-${crypto.randomUUID()}`.slice(0, 20);
     for (const id of ["PAS-1", "PAS-2"])
       await insertQueuedItem(db, { id, key: id, title: id, now: 1 } as never);
     await withoutLists(db, "work_item");
-    await rows(db, sql`UPDATE work_item SET state = 'runing' WHERE id = 'PAS-1'`);
+    await rows(db, sql`UPDATE work_item SET state = ${word} WHERE id = 'PAS-1'`);
     await expect(getWorkItem(db, "PAS-1")).rejects.toThrow(
-      `work_item PAS-1 holds a word this Paws doesn't know: state "runing"`,
+      `work_item PAS-1 holds a word this Paws doesn't know: state "${word}"`,
     );
     const provider = createLiveStatusProvider(db);
     const { result, lines } = await journaled(async () => [
@@ -175,7 +177,7 @@ test("an item with a wrong state can't be read alone, and the board shows the ot
       expect(JSON.stringify(shown)).toContain("PAS-2");
       expect(JSON.stringify(shown)).not.toContain("PAS-1");
     }
-    expect(lines.filter((line) => line.includes("runing"))).toHaveLength(1);
+    expect(lines.filter((line) => line.includes(word))).toHaveLength(1);
   }));
 
 test("recovery goes on with the other items, and the count before a restart fails", () =>

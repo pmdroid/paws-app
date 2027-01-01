@@ -270,12 +270,12 @@ export const workItemMergeSettings = pgTable(
   ],
 );
 
-export const LINEAR_READ_KINDS = [
+export const TRACKER_READ_KINDS = [
   "project_overview",
   "repository_hints",
   "repository_suggestions",
 ] as const;
-export type TaskLinearReadKind = (typeof LINEAR_READ_KINDS)[number];
+export type TrackerReadKind = (typeof TRACKER_READ_KINDS)[number];
 
 export const workItemLinearRead = pgTable(
   "work_item_linear_read",
@@ -283,7 +283,7 @@ export const workItemLinearRead = pgTable(
     itemId: text("item_id")
       .notNull()
       .references(() => workItem.id),
-    kind: text({ enum: LINEAR_READ_KINDS }).notNull(),
+    kind: text({ enum: TRACKER_READ_KINDS }).notNull(),
     valueJson: jsonb("value_json").notNull(),
     readAt: bigint("read_at", { mode: "number" }).notNull(),
   },

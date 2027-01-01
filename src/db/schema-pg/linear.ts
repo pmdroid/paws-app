@@ -47,8 +47,8 @@ export const linearSession = pgTable("linear_session", {
   activitiesListedGeneration: bigint("activities_listed_generation", { mode: "number" }),
 });
 
-export const LINEAR_TURN_STATES = ["pending", "applied", "cancelled"] as const;
-export type LinearTurnState = (typeof LINEAR_TURN_STATES)[number];
+export const SESSION_TURN_STATES = ["pending", "applied", "cancelled"] as const;
+export type SessionTurnState = (typeof SESSION_TURN_STATES)[number];
 
 export const linearTurn = pgTable(
   "linear_turn",
@@ -65,7 +65,7 @@ export const linearTurn = pgTable(
     createdAtMs: bigint("created_at_ms", { mode: "number" }).notNull(),
     receivedAt: bigint("received_at", { mode: "number" }).notNull(),
     itemId: text("item_id").references(() => workItem.id),
-    state: text({ enum: LINEAR_TURN_STATES }).default("pending").notNull(),
+    state: text({ enum: SESSION_TURN_STATES }).default("pending").notNull(),
     announcedGeneration: bigint("announced_generation", { mode: "number" }),
   },
   (table) => [
