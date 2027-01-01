@@ -3,7 +3,9 @@ import { eq } from "drizzle-orm";
 import { FakeClock } from "../src/core";
 import { JobLoop, OutboxDispatcher, syncSteps, type WorkItemRecord } from "../src/db";
 import { Orchestrator, type OrchestratorOptions } from "../src/loop";
-import { seed } from "./pglite-fixtures";
+import { fixtureRepositoryConfig } from "./fixture-agents";
+import { tempHome } from "./helpers";
+import { seed, withInstalledAgents } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { NOW, workspaceWithRunners } from "./runner-slot-fixture";
 
@@ -31,8 +33,8 @@ async function setup() {
     });
   const clock = new FakeClock(NOW);
   const orchestrator = new Orchestrator({
-    ...{ store: db, clock, pawsRoot: "/nowhere", repositories: [], issueVm },
-    readRepositoryConfig: async () => ({}) as never,
+    ...{ store: withInstalledAgents(db), clock, pawsRoot: tempHome(), repositories: [], issueVm },
+    readRepositoryConfig: fixtureRepositoryConfig,
     jobs: new JobLoop(db, clock),
     outbox: new OutboxDispatcher(db, clock),
   });
@@ -44,7 +46,7 @@ async function setup() {
         .set({ state, ...more })
         .where(eq(q.t.workItem.id, "one")),
     );
-  return { asked, set, forCheck: () => orchestrator.issueVmForCheck("one") };
+  return { db, asked, set, forCheck: () => orchestrator.issueVmForCheck("one") };
 }
 
 test("a check wakes the VM of its work", async () => {
@@ -68,4 +70,12 @@ test("work that was stopped or is over gets no VM for a check", async () => {
   await set("verifying", { cancelRequested: 1 });
   expect(await forCheck()).toBeNull();
   expect(asked).toEqual([]);
+});
+
+test("a check waits while nobody is signed in to the agent of its work", async () => {
+  const { db, set, asked, forCheck } = await setup();
+  await set("verifying");
+  await seed(db, (q) => q.orm.update(q.t.issueVm).set({ state: "deleted" }));
+  expect(await forCheck()).toBe("Waiting for the account of its agent");
+  expect(asked).toEqual(["one"]);
 });

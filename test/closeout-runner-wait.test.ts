@@ -6,11 +6,13 @@ import {
   completeJob,
   enqueueJob,
   handOverCloseoutSteps,
+  keepVerifyReceiptSteps,
   latestItemIssueVmSteps,
   listJobs,
   listWaitsSteps,
   openQuestionRowSteps,
   saveCheckpoint,
+  verifyReceiptSteps,
   type Job,
 } from "../src/db";
 import { sweepLiveness } from "../src/liveness";
@@ -154,6 +156,16 @@ for (const [kind, input] of [
     expect(await f.due()).toBe(1);
   });
 
+test("to keep waiting for the runner runs no failed check again", async () => {
+  const f = await waiting();
+  const receipt = { key: JSON.stringify({ itemId: "shop" }), verdict: { kind: "fail" } };
+  await f.db.run((q) => keepVerifyReceiptSteps(q, f.item.id, "binding", receipt, f.clock.now()));
+  await f.pass(31);
+  await f.answer("Keep waiting");
+  expect((await f.current()).state).toBe("verifying");
+  expect(await f.db.run((q) => verifyReceiptSteps(q, f.item.id, "binding"))).toEqual(receipt);
+});
+
 test("a runner that is back right before the deadline needs no question", async () => {
   const f = await waiting();
   await f.pass(29);
@@ -260,6 +272,46 @@ test("a check whose VM is gone asks for a new one and runs there", async () => {
   expect(await f.read(id)).toMatchObject({ state: "away" });
   expect(await f.commands(next)).toHaveLength(1);
   expect(asked).toEqual([f.item.id]);
+});
+
+test("a check wakes the sleeping VM of its work and says that it waits for it", async () => {
+  const asked: string[] = [];
+  const f = await workExecutionFixture(1, {}, async (itemId) => {
+    asked.push(itemId);
+    return "Waiting for its issue VM to wake";
+  });
+  open.push(f);
+  await seed(f.db, (q) => q.orm.update(q.t.issueVm).set({ state: "asleep" }));
+  const id = await f.ask(0);
+  await f.main.pass();
+  expect(asked).toEqual([f.item.id]);
+  expect(await f.read(id)).toMatchObject({ state: "waiting" });
+  expect(await f.db.run((q) => listWaitsSteps(q, [f.item.id]))).toMatchObject([
+    { reason: "task_runner", line: "Waiting for its issue VM to wake" },
+  ]);
+
+  await seed(f.db, (q) => q.orm.update(q.t.issueVm).set({ state: "awake" }));
+  f.clock.advance(10_000);
+  await f.main.pass();
+  expect(await f.read(id)).toMatchObject({ state: "away" });
+  expect(asked).toHaveLength(1);
+});
+
+test("a command that needs the files of the old VM doesn't wait for the new one", async () => {
+  const f = await workExecutionFixture();
+  open.push(f);
+  await seed(f.db, (q) => q.orm.update(q.t.issueVm).set({ state: "deleted" }));
+  const at = f.clock.now() + 1;
+  await seed(f.db, (q) =>
+    q.orm.insert(q.t.issueVm).values({
+      ...{ id: "vm-next", workspaceId: f.workspaceId, itemId: f.item.id, memberUserId: f.userId },
+      ...{ provider: "fixture", state: "creating", operation: "create" },
+      ...{ createdAt: at, stateAt: at },
+    }),
+  );
+  const id = await f.ask(0, { input: { command: scan, runnerId: f.runnerId } });
+  await f.main.pass();
+  expect((await f.read(id)).state).toBe("failed");
 });
 
 test("a command that needs the files of an earlier one doesn't move to a new VM", async () => {

@@ -127,6 +127,18 @@ describePglite((connect) => {
     expect(stopped).toEqual([]);
   });
 
+  test("whoever closes while a turn still saves its work doesn't cancel it", async () => {
+    const db = await fixture({ lastSeenAt: 1 });
+    const { work, enqueued } = recordingWork();
+    const closing = new AbortController();
+    const cancelItem = createRemoteCancellation({
+      ...{ store: db, work, pollIntervalMs: 1 },
+      stopTurn: async () => closing.abort(),
+    });
+    await expect(cancelItem("item", closing.signal)).rejects.toThrow("aborted");
+    expect(enqueued).toEqual([]);
+  });
+
   test("cancelling an item on a paused runner still asks it and waits", async () => {
     const db = await fixture({ status: "paused" });
     const { work, enqueued } = recordingWork();
