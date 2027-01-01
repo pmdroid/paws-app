@@ -187,6 +187,8 @@ export function* ensureCloseoutProgressSteps(
       "A new Closeout began.",
       ne(q.t.closeoutStep.progressId, id),
     );
+  // Why: A step that the new plan leaves out keeps what it shows, but it isn't a result of this round.
+  if (reset) yield* leavePreviousRoundSteps(q, id);
   yield* q.exec(
     q.orm
       .insert(closeoutProgress)
@@ -216,6 +218,22 @@ export function* ensureCloseoutProgressSteps(
       }),
   );
   return id;
+}
+
+function* leavePreviousRoundSteps(q: Q, id: string) {
+  const { closeoutProgress: progress, closeoutStep: step } = q.t;
+  const ended = q.orm
+    .select({ id: progress.id })
+    .from(progress)
+    .where(
+      and(eq(progress.id, id), isNotNull(progress.decision), ne(progress.decision, "running")),
+    );
+  yield* q.exec(
+    q.orm
+      .update(step)
+      .set({ evidencePath: null })
+      .where(and(inArray(step.progressId, ended), ne(step.kind, "review"))),
+  );
 }
 
 export async function upsertCloseoutStep(

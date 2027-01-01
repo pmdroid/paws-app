@@ -40,7 +40,31 @@ export function* parkCloseoutSteps(
     ...(job.payload as Record<string, unknown>),
     verificationWaitRunId: waiting.runId,
     waitsFor: waiting.executions,
+    lookAt: runAt,
   });
+}
+
+/* Why: Nothing ended and a command is out, so Closeout would only find again what it found before. A job that something
+ * else woke doesn't start at the time it was parked for, and that one looks.
+ * Invariant: True ends the turn of Closeout's job.
+ */
+export function* keepWaitingSteps(q: Q, job: Job, now: number): Steps<boolean> {
+  const payload = job.payload as {
+    itemId?: string;
+    waitsFor?: string[];
+    lookAt?: number;
+    verificationWaitRunId?: string | null;
+  };
+  const { itemId, waitsFor: executions = [], verificationWaitRunId: runId = null } = payload;
+  if (itemId === undefined || job.runAt !== payload.lookAt) return false;
+  yield* getWorkItemSteps(q, itemId, true);
+  let out = false;
+  for (const id of executions.toSorted()) {
+    const row = yield* lockExecutionSteps(q, id);
+    if (!row || !isOpenExecution(row.state)) return false;
+    out ||= row.state !== "waiting";
+  }
+  return out && (yield* parkCloseoutSteps(q, job, { itemId, executions, runId }, now));
 }
 
 /* Invariant: A Closeout that began in the job of the agent's turn goes on in a job of its own. Only the holder of the
@@ -64,6 +88,7 @@ export function* handOverCloseoutSteps(
       itemId: item.id,
       verificationWaitRunId: current.currentRunId,
       waitsFor: waiting.executions,
+      lookAt: runAt,
     },
     runAt,
     now,
