@@ -1,16 +1,19 @@
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
+import { FakeClock } from "../src/core";
 import {
   beginExecutionSteps,
   cancelItemExecutionsSteps,
   claimNextJobSteps,
   closeExpiredRunnerLeases,
   driveItemSteps,
+  EXECUTION_EVENT_QUEUE,
   EXECUTION_QUEUE,
   getWorkItem,
   haltSteps,
   insertRunSteps,
   itemTurnSteps,
+  JobLoop,
   loseActiveItemRunsSteps,
   markRunSteps,
   repairExecutionsSteps,
@@ -272,6 +275,16 @@ test("what a turn has read of its events never goes back, and the next command b
   await started(2);
   await db.run((q) => setRunnerWorkCursorSteps(q, run.id, 1, 9));
   expect(await read()).toBe(0);
+});
+
+test("only the control plane that follows a turn answers its tool calls and progress", async () => {
+  const { fixture, started, report, now } = await setup();
+  const { command } = await started();
+  await report(command, { type: "tool", name: "notebook", arguments: { notebook: "repository" } });
+  await report(command, { type: "progress", text: "Half way." });
+  const jobs = new JobLoop(fixture.db, new FakeClock(now()));
+  jobs.register(EXECUTION_EVENT_QUEUE, () => Promise.reject(new Error("This is for reviewers.")));
+  expect(await jobs.tick([EXECUTION_EVENT_QUEUE])).toBeNull();
 });
 
 test("a control plane that starts later knows when the turn reaches its limit, also while it stops", async () => {

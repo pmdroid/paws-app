@@ -1242,8 +1242,9 @@ export function createRunnerWork(options: {
         const sealed = sealRunnerEvent(eventKey, input, event);
         yield* insertRunnerEventSteps(q, key, sealed, at);
         const { event: came } = input;
+        // Why: The control plane that follows a turn answers it itself. Nobody follows a review.
         const answered =
-          command.type !== "checks" &&
+          command.type === "review" &&
           (came.type === "tool" || (came.type === "progress" && came.preparation === undefined));
         if (answered) woke = yield* queueExecutionEventSteps(q, key, at);
         // Why: Nobody reads along while Closeout waits for an execution, so its steps are saved as they come.
