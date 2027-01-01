@@ -87,13 +87,14 @@ test("a sign-in check without an account reports no sign-in and starts nothing",
 });
 
 test("a helper without an account fails as signed out before its agent starts", async () => {
+  const issuedAt = Date.now();
   const { result, home } = await execute({
     id: "helper",
     type: "helper",
     runnerId: "runner",
     workspaceId: "workspace",
-    issuedAt: Date.now(),
-    expiresAt: Date.now() + 60_000,
+    issuedAt,
+    expiresAt: issuedAt + 60_000,
     profile: { agent: "claude", model: "fixture-model" },
     sessionId: "classify-request",
     sessionGeneration: 0,

@@ -412,6 +412,61 @@ test("an unrelated agent cannot hold admission or invalidate a saved run", async
   }
 });
 
+test("a repository's bad key is refused the same before and after the workspace's setup", async () => {
+  const { db, close } = await tempStore();
+  const extension = definePlugin({
+    ...agent,
+    kind: "extension",
+    name: "other",
+    settings: {
+      ...agent.settings,
+      schema: { ...agent.settings.schema, required: ["mode", "restricted"] },
+    },
+  });
+  const host = pluginSettings(db, async () => "team", {
+    installations: [{ definition: agent }, { definition: extension }],
+  });
+  const file = (plugin: string, key: string) =>
+    readMirrorRepositoryConfig(
+      "sample",
+      createFakeGitReader({
+        ".agents/paws.yaml": `version: 1\nplugin_settings:\n  ${plugin}:\n    ${key}: red\n`,
+      }),
+    );
+  const everyone = [null, "claude", "sample"];
+  const refuses = async () => {
+    for (const plugin of ["extension:other", agentId])
+      for (const chosen of everyone) {
+        await expect(host.prepare(await file(plugin, "restricted"), chosen)).rejects.toThrow(
+          `${plugin} forbidden repository override "restricted"`,
+        );
+        await expect(host.prepare(await file(plugin, "typo"), chosen)).rejects.toThrow(
+          `${plugin} unknown setting "typo"`,
+        );
+      }
+    for (const chosen of everyone)
+      await expect(host.prepare(await file("extension:gone", "mode"), chosen)).rejects.toThrow(
+        "extension:gone isn't installed",
+      );
+  };
+  try {
+    await refuses();
+    for (const plugin of ["extension:other", agentId])
+      expect(await host.prepare(await file(plugin, "mode"), null)).toBeUndefined();
+    // Why: The repository's value is allowed, but only an admin can finish the chosen agent.
+    await expect(host.prepare(await file(agentId, "mode"), "sample")).rejects.toThrow(
+      "invalid workspace configuration",
+    );
+    await savePluginValues(db, extension, "team", { mode: "blue" });
+    await refuses();
+    await savePluginValues(db, extension, "team", { mode: "blue", restricted: "eu" });
+    await savePluginValues(db, agent, "team", { mode: "blue" });
+    await refuses();
+  } finally {
+    await close();
+  }
+});
+
 test("a value a VM provider no longer declares is not shown and survives a save", async () => {
   const { db, close } = await tempStore();
   const cloud = definePlugin({

@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-const slotId = z.string().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/);
+export const slotId = z.string().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/);
 const text = z.string().trim().min(1);
 const scope = z.enum(["installation", "workspace"]);
 const label = text.max(80);

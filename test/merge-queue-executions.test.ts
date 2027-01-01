@@ -3,6 +3,7 @@ import { DEFAULT_LEASE_MS, JOB_KIND, type WorkItemState } from "../src/core";
 import {
   applyWorkCommand,
   applyWorkItemEvent,
+  cancelExecutionSteps,
   enqueueJob,
   getConfirmedRemoteMerge,
   getWorkItem,
@@ -759,6 +760,174 @@ describe("a pull request that GitHub's merge queue doesn't let go of", () => {
       expect(await leaving()).toMatchObject({ status: "done" });
     },
   );
+
+  test.each(["Paws", "a person"])(
+    "nothing merges what %s put in before the code host says that it is out",
+    async (who) => {
+      const { h, queue, item } = await open();
+      if (who === "a person") queue.move(item.pull, 1);
+      expect(await h.pass(item.id)).toMatchObject(queued);
+      noQueue(h);
+      queue.branches.delete("main");
+      for (const given of [undefined, fresh(item)])
+        expect(await h.pass(item.id, given)).toMatchObject({
+          ...{ kind: "wait", githubQueue: { queued: true } },
+          message: "Could not read the GitHub merge queue.",
+        });
+      const { result } = (await mergeOf(h.db, item.id))!;
+      expect(result).toMatchObject({ merged: false, outcome: "queued" });
+      expect(result).not.toHaveProperty("left");
+      expect(h.github.merged).toEqual([]);
+      h.state.wrapHost = (host) => host;
+      const change = { work: item.id, repository: "acme/app", number: item.pull };
+      await leaveHostQueue(h.db, h.hostOf(item.id), change);
+      expect(await h.pass(item.id, fresh(item))).toEqual({ kind: "merged" });
+      expect(h.github.merged).toHaveLength(1);
+    },
+  );
+
+  /* Why: Nobody could see how the call ended until a person's stop ended the look. */
+  async function givenUp() {
+    const { h, queue, item } = await open();
+    await died(h, item, "after the request, before the answer");
+    const read = h.state.wrapHost;
+    h.state.wrapHost = (host) => ({
+      ...host,
+      changes: { ...host.changes, read: async () => ({ state: "unavailable", message: "down" }) },
+    });
+    expect(await leavers[0]![1](h, item)).toMatchObject({ deferred: true });
+    await loopOf(h, item);
+    h.clock.advance(60_000);
+    expect(await leavers[0]![1](h, item)).toMatchObject({ applied: true });
+    expect(await mergeOf(h.db, item.id)).toMatchObject({ state: "unclear" });
+    h.state.wrapHost = read;
+    return { h, queue, item };
+  }
+
+  test("a stop that ends the look for a lost call takes it out later", async () => {
+    const { h, queue, item } = await givenUp();
+    expect(queue.isQueued(item.pull)).toBe(true);
+    await drain(h, item);
+    expect(queue.isQueued(item.pull)).toBe(false);
+    expect((await mergeOf(h.db, item.id))?.result).toMatchObject({ left: true });
+  });
+
+  test("nothing merges behind a lost call before the code host says that it is out", async () => {
+    const { h, queue, item } = await open();
+    await died(h, item, "after the request, before the answer");
+    const { id } = (await mergeOf(h.db, item.id))!;
+    await h.db.transaction((q) => cancelExecutionSteps(q, id, "Gone.", h.clock.now()));
+    expect(await h.pass(item.id)).toEqual({ kind: "asked" });
+    await leavers[2]![1](h, item);
+    await h.closeout(item.id);
+    noQueue(h);
+    queue.branches.delete("main");
+    expect(await h.pass(item.id, fresh(item))).toMatchObject({ kind: "wait" });
+    expect(h.github.merged).toEqual([]);
+    h.state.wrapHost = (host) => host;
+    queue.remove(item.pull, "MANUAL", "maintainer");
+    expect(await h.pass(item.id, fresh(item))).toEqual({ kind: "merged" });
+  });
+
+  /* Why: The code host said that the pull request is in there, and the answer reaches Paws much later. */
+  async function lateAnswer(h: MergeHarnessPg, item: HarnessItem) {
+    const read = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    h.state.wrapHost = (host) => ({
+      ...host,
+      mergeQueue: {
+        ...host.mergeQueue!,
+        read: async (change, call) => {
+          const answer = await host.mergeQueue!.read(change, call);
+          read.resolve();
+          await release.promise;
+          return answer;
+        },
+      },
+    });
+    const late = h.pass(item.id);
+    await read.promise;
+    h.state.wrapHost = (host) => host;
+    return () => (release.resolve(), late);
+  }
+
+  test("a late answer doesn't hide a merge whose control plane died, so a stop waits", async () => {
+    const { h, queue, item } = await open();
+    queue.move(item.pull, 1);
+    const answer = await lateAnswer(h, item);
+    queue.remove(item.pull, "MANUAL", "maintainer");
+    queue.branches.delete("main");
+    const gone = Promise.withResolvers<"stopped">();
+    const once = (name: "run" | "transaction") => async (how: Parameters<Db["run"]>[0]) => {
+      const came = await h.db[name](how);
+      if (!(await mergeOf(h.db, item.id))?.result?.merged) return came;
+      gone.resolve("stopped");
+      return new Promise<never>(() => {});
+    };
+    const calls = { run: once("run"), transaction: once("transaction") };
+    const plane = new Proxy(h.db, {
+      get: (db, name) => Reflect.get(name in calls ? calls : db, name),
+    });
+    expect(await Promise.race([h.pass(item.id, undefined, plane), gone.promise])).toBe("stopped");
+    const merge = await mergeOf(h.db, item.id);
+    expect(await answer()).toMatchObject({ kind: "wait", reason: "merge_outcome" });
+    expect(await mergeOf(h.db, item.id)).toEqual(merge);
+    expect(await getConfirmedRemoteMerge(h.db, item.id)).toBeNull();
+    expect(await leavers[0]![1](h, item)).toMatchObject({ applied: false, deferred: true });
+    expect((await getWorkItem(h.db, item.id))?.state).toBe("merge_queue");
+    expect(h.lines.filter(({ body }) => body.startsWith("Added "))).toEqual([]);
+    expect(await h.pass(item.id)).toEqual({ kind: "merged" });
+    expect(h.github.merged).toHaveLength(1);
+  });
+
+  test.each(["Paws", "a person"])(
+    "a late answer doesn't bring back what %s put in and a stop took out",
+    async (who) => {
+      const { h, queue, item } = await open();
+      if (who === "a person") queue.move(item.pull, 1);
+      expect(await h.pass(item.id)).toMatchObject(queued);
+      const answer = await lateAnswer(h, item);
+      await leavers[0]![1](h, item);
+      await drain(h, item);
+      const merge = await mergeOf(h.db, item.id);
+      expect(merge?.result).toMatchObject({ left: true });
+      expect(await answer()).toEqual({ kind: "obsolete" });
+      expect(await mergeOf(h.db, item.id)).toEqual(merge);
+      const jobs = await listJobs(h.db);
+      expect(
+        jobs.flatMap((job) => (job.queue === JOB_KIND.leaveMergeQueue ? job.status : [])),
+      ).toEqual(["done"]);
+    },
+  );
+
+  test.each(leavers.slice(0, 3))(
+    "a late first answer behind %s still takes it out",
+    async (_, leave) => {
+      const { h, queue, item } = await open();
+      queue.move(item.pull, 1);
+      const answer = await lateAnswer(h, item);
+      await leave(h, item);
+      await answer();
+      await drain(h, item);
+      expect(queue.isQueued(item.pull)).toBe(false);
+    },
+  );
+
+  test("one that a person puts in again after it left counts again", async () => {
+    const { h, queue, item } = await open();
+    expect(await h.pass(item.id)).toMatchObject(queued);
+    await leavers[2]![1](h, item);
+    await drain(h, item);
+    await h.closeout(item.id);
+    queue.move(item.pull, 1);
+    expect(await h.pass(item.id)).toMatchObject(queued);
+    expect((await mergeOf(h.db, item.id))?.result).toEqual({
+      ...{ merged: false, outcome: "queued", looked: true },
+    });
+    await leavers[0]![1](h, item);
+    await drain(h, item);
+    expect(queue.isQueued(item.pull)).toBe(false);
+  });
 
   test("a code host that never had a merge queue holds nothing up", async () => {
     const { h, item } = await open();

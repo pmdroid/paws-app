@@ -90,6 +90,8 @@ plugin_settings:
     region: eu
 ```
 
+A setting that the plugin doesn't have, or doesn't let repositories change, holds new work in the repository until `main` is fixed. This is also the case before an admin has set the plugin up.
+
 If a listed plugin has tools or skills for agents and none of them reach a turn, the work says why, for example "Skipped findings: not enabled."
 
 ### Allow a plugin to change things

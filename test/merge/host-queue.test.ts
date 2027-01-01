@@ -169,6 +169,7 @@ function onAnyHost(
     entry?: QueueEntry;
     entered?: Awaited<ReturnType<HostMergeQueue["enter"]>>;
     withoutQueue?: true;
+    queued?: true;
   } = {},
 ) {
   const entered: { head: string }[] = [];
@@ -188,7 +189,7 @@ function onAnyHost(
   let ready = 0;
   const pass = () =>
     mergeThroughHostQueue(laneOn(host), HEAD, {
-      queued: false,
+      queued: options.queued ?? false,
       beforeEnqueue: async () => (ready++, new AbortController().signal),
     });
   return { entered, pass, readied: () => ready };
@@ -241,6 +242,15 @@ describe("the merge queue on any code host", () => {
         "main in acme/platform merges only through a merge queue, and Paws can't use merge queues on this code host.",
     });
     expect(readied()).toBe(0);
+  });
+
+  test("a host without a merge queue can't say that a change seen in one is out", async () => {
+    const parts = { rules: known({ upToDate: false, queue: false, requiredChecks: ["test"] }) };
+    const alone = onAnyHost({ withoutQueue: true, parts });
+    expect((await alone.pass()).outcome).toBe("no_queue");
+    const seen = onAnyHost({ withoutQueue: true, parts, queued: true });
+    expect((await seen.pass()).outcome).toBe("unreadable");
+    expect(seen.readied()).toBe(0);
   });
 
   test("an entry whose answer was lost is read again, not entered twice", async () => {

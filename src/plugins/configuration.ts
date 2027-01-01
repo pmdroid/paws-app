@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { JsonValue, PluginDefinition } from "./api";
 import { runSettingsOf } from "./settings";
+import { slotId } from "./settings-check";
 import { wrongSetting } from "./vm-settings";
 
 type Values = Readonly<Record<string, JsonValue>>;
@@ -47,6 +48,11 @@ function safe(value: unknown, slots: Set<string>, seen = new Set<object>()): val
       key !== "__proto__" &&
       safe(v, slots, seen),
   );
+}
+
+/* Security: A repository's key can be any text, so only one that looks like a setting's name and like no secret is shown. */
+function shownKey(key: string): string {
+  return slotId.safeParse(key).success && safe(key, new Set()) ? ` "${key}"` : "";
 }
 
 function freeze<T>(value: T): T {
@@ -99,21 +105,29 @@ export function resolvePluginInputs(
       !Object.hasOwn(workspace, pluginId) && !Object.hasOwn(repository?.values ?? {}, pluginId);
     if (mode === "run" && kind === "extension" && unsaved) continue;
     const provenanceByKey: Record<string, Source> = {};
-    function merge(source: Source, input: unknown) {
-      if (input === undefined) return;
+    function checked(source: Source, input: unknown): Values {
+      if (input === undefined) return {};
       if (!record(input) || !safe(input, slots))
         throw new PluginConfigError(pluginId + " forbidden " + source + " settings");
-      for (const [key, value] of Object.entries(input)) {
+      for (const key of Object.keys(input)) {
+        const shown = source === "trusted-main" ? shownKey(key) : "";
         if (!record(keys) || !Object.hasOwn(keys, key))
-          throw new PluginConfigError(pluginId + " unknown setting");
+          throw new PluginConfigError(pluginId + " unknown setting" + shown);
         if (source === "trusted-main" && !allowed.includes(key))
-          throw new PluginConfigError(pluginId + " forbidden repository override");
-        values[key] = value as JsonValue;
+          throw new PluginConfigError(pluginId + " forbidden repository override" + shown);
+      }
+      return input as Values;
+    }
+    function merge(source: Source, input: Values) {
+      for (const [key, value] of Object.entries(input)) {
+        values[key] = value;
         provenanceByKey[key] = source;
       }
     }
-    merge("default", spec.defaults);
-    merge("workspace", workspace[pluginId]);
+    // Why: What a repository may not set is its own mistake, so it shows before an admin has set the plugin up too.
+    const overrides = checked("trusted-main", repository?.values[pluginId]);
+    merge("default", checked("default", spec.defaults));
+    merge("workspace", checked("workspace", workspace[pluginId]));
     if (!registry.validateConfig(pluginId, values)) {
       // Why: An admin needs the settings form before supplying the first required value.
       if (
@@ -133,7 +147,7 @@ export function resolvePluginInputs(
       if (wrong !== null) throw new PluginConfigError(`Check "${wrong}" and try again.`);
       throw new PluginNotSetUp(pluginId + " invalid workspace configuration");
     }
-    merge("trusted-main", repository?.values[pluginId]);
+    merge("trusted-main", overrides);
     if (!registry.validateConfig(pluginId, values))
       throw new PluginConfigError(pluginId + " invalid resolved configuration");
     const inputs = {

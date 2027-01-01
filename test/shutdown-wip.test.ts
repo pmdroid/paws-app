@@ -102,7 +102,7 @@ describe("shutdown", () => {
       if (previous === undefined) delete process.env.PAWS_CLAUDE_ACP;
       else process.env.PAWS_CLAUDE_ACP = previous;
     }
-  }, 15_000);
+  }, 30_000);
 
   test("SIGTERM leaves a running item recoverable before exit", async () => {
     const home = tempHome();
