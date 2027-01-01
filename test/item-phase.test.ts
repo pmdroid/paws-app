@@ -1,8 +1,18 @@
 import { afterEach, expect, test } from "bun:test";
 import { eq, sql } from "drizzle-orm";
-import { WORK_ITEM_STATES, ulid } from "../src/core";
+import {
+  CLOSEOUT_WAITS,
+  MERGE_WAITS,
+  QUEUE_WAITS,
+  WAIT_REASONS,
+  WORK_ITEM_STATES,
+  ulid,
+  type WaitReason,
+  type WorkItemState,
+} from "../src/core";
 import { PHASE_KINDS as CONTRACT_KINDS } from "../src/dashboard/src/contract";
 import {
+  addWorkflowRunSteps,
   beginImplementRun,
   holdForRunnerSetup,
   itemPhaseOperation,
@@ -13,10 +23,27 @@ import {
   type ItemRunnerVerdictsOutcome,
   type Q,
 } from "../src/db";
-import { PHASE_KINDS, currentPhasesForItemsSteps, type PhaseAudience } from "../src/item-phase";
+import {
+  PHASE_KINDS,
+  PLAIN,
+  currentPhasesForItemsSteps,
+  detailedStatusOf,
+  itemDetailedStatusesSteps,
+  itemStatusesSteps,
+  statusOf,
+  type Means,
+  type PhaseAudience,
+  type Status,
+  type StatusFacts,
+  type StatusReads,
+  type StepFact,
+  type WorkFact,
+} from "../src/item-phase";
+import { itemIssueVmPhasesSteps } from "../src/issue-vm";
 import { dispatch } from "../src/scheduler";
+import { runsSeenSteps } from "../src/workflows";
 import { workspaceAdmission } from "./fake-workspace";
-import { seed } from "./pglite-fixtures";
+import { insertWorkItemSteps, seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { NOW, REPOSITORY, workspaceWithRunners } from "./runner-slot-fixture";
 
@@ -495,4 +522,396 @@ test("work with no Linear session has a phase in its workspace", async () => {
   );
   await saveItemHolds(db, [{ itemId: "native", reason: "slot", blockers: [] }], NOW);
   expect((await phase("native"))?.text).toBe("Waiting for a free runner");
+});
+
+/* Invariant: The rules of the status, on facts alone. */
+const fact = (id: string, over: Partial<StepFact> = {}): StepFact => ({
+  ...{ id, title: id, plugin: null, state: "running", optional: false, again: false, tries: null },
+  ...{ ask: null, stuck: null, hold: null, setup: null, sign: null, said: null, since: null },
+  ...over,
+});
+const factsWith = (steps: readonly StepFact[], over: Partial<StatusFacts> = {}): StatusFacts => ({
+  work: { state: "active", since: 1, ask: null, hold: null },
+  run: { id: "run", ended: null, endedAt: null },
+  ...{ seesRun: true, steps, rounds: [], ...over },
+});
+const workIs = (state: WorkFact["state"], over: Partial<WorkFact> = {}): WorkFact => ({
+  ...{ state, since: 1, ask: null, hold: null, ...over },
+});
+const word = (code: string) => ({ code, line: `Line of ${code}` });
+const ASKS = { state: "asking", ask: { ...word("decision"), answerable: true } } as const;
+const STUCK = { state: "failed", stuck: word("failed") } as const;
+const HELD = { hold: { ...word("slot"), means: "waiting" } } as const;
+const MAKES_VM = { hold: { ...word("vm"), means: "working" } } as const;
+const UNSET = { setup: word("plugin_missing") } as const;
+const SILENT = { sign: { at: 5, late: true } } as const;
+const SAYS = { said: { ...word("says"), means: "waiting" } } as const;
+
+test.each<[string, Partial<StepFact>, Means, string]>([
+  ["a question comes before every other fact", { ...ASKS, ...HELD, ...SAYS }, "person", "decision"],
+  ["a failure comes before a hold", { ...STUCK, ...HELD, ...UNSET }, "failed", "failed"],
+  ["an unclear end waits for Retry too", { ...STUCK, state: "unclear" }, "failed", "failed"],
+  ["a hold comes before a missing plugin", { ...HELD, ...UNSET, ...SILENT }, "waiting", "slot"],
+  ["a machine in the making is work", { ...MAKES_VM, ...SILENT }, "working", "vm"],
+  ["an admin has to set the plugin up", { ...UNSET, ...SILENT }, "person", "plugin_missing"],
+  ["a late sign says more than old words", { ...SILENT, ...SAYS }, "unknown", "no_activity"],
+  ["the step says it itself", { ...SAYS, sign: { at: 5, late: false } }, "waiting", "says"],
+  ["a step that says nothing runs", {}, "working", "running"],
+  ["a step that may run waits for a place", { state: "ready" }, "waiting", "ready"],
+  [
+    "a hold that blocks the answer shows first",
+    { state: "asking", ask: { ...word("decision"), answerable: false }, ...HELD },
+    "waiting",
+    "slot",
+  ],
+])("%s", (_, over, means, code) => {
+  const now = statusOf(factsWith([fact("one", over)]));
+  expect(now).toMatchObject({ means, code, step: { run: "run", id: "one" } });
+  expect(now.steps).toMatchObject([{ means, code, asks: over.ask !== undefined }]);
+});
+
+test("the headline is the most urgent step, and the first in the file among equals", () => {
+  const steps = [
+    fact("waits", HELD),
+    fact("silent", SILENT),
+    fact("works"),
+    fact("broken", STUCK),
+    fact("asks", ASKS),
+  ];
+  const order: [string | undefined, Means][] = [];
+  for (let left = steps; left.length;) {
+    const { step, means } = statusOf(factsWith(left));
+    order.push([step?.id, means]);
+    left = left.filter(({ id }) => id !== step?.id);
+  }
+  expect(order).toEqual([
+    ["asks", "person"],
+    ["broken", "failed"],
+    ["works", "working"],
+    ["silent", "unknown"],
+    ["waits", "waiting"],
+  ]);
+  const same = statusOf(factsWith([fact("first", ASKS), fact("second", ASKS)]));
+  expect(same.step?.id).toBe("first");
+  const optional = factsWith([fact("extra", { ...STUCK, optional: true }), fact("waits", HELD)]);
+  expect(statusOf(optional)).toMatchObject({ means: "waiting", step: { id: "waits" } });
+  expect(statusOf(optional).steps[0]).toMatchObject({ means: "failed", optional: true });
+});
+
+test("a silent step hides neither an approval nor healthy work, and nobody else counts it", () => {
+  const steps = [fact("quiet", SILENT), fact("works"), fact("asks", ASKS)];
+  expect(statusOf(factsWith(steps))).toMatchObject({ means: "person", silent: 1 });
+  expect(statusOf(factsWith(steps.slice(0, 2)))).toMatchObject({ means: "working", silent: 1 });
+  expect(statusOf(factsWith(steps.slice(0, 1)))).toMatchObject({
+    ...{ means: "unknown", silent: 1, since: null, lastSignalAt: iso(5) },
+  });
+  const hidden = statusOf(factsWith(steps, { seesRun: false }));
+  expect(hidden).toMatchObject({ means: "person", silent: 0, steps: [], step: null });
+  const planned = fact("looks", { ...SAYS, sign: null });
+  expect(statusOf(factsWith([planned]))).toMatchObject({ means: "waiting", silent: 0 });
+});
+
+test.each<[WorkFact["state"], Means, string, Status["outcome"]]>([
+  ["planned", "not_started", "not_started", null],
+  ["paused", "paused", "paused", null],
+  ["manual", "paused", "manual", null],
+  ["merged", "done", "merged", "merged"],
+  ["completed", "done", "completed", "completed"],
+  ["cancelled", "cancelled", "cancelled", "cancelled"],
+])("work that is %s speaks as a whole", (state, means, code, outcome) => {
+  const ended = { id: "run", ended: "done", endedAt: 2 } as const;
+  const run = state === "merged" || state === "completed" ? ended : null;
+  const steps = [fact("build", state === "planned" ? { state: "open" } : ASKS)];
+  const now = statusOf(factsWith(steps, { work: workIs(state), run }));
+  expect(now).toMatchObject({ means, code, outcome, step: null });
+});
+
+test("work that waits before its first step says for what, and a person comes first", () => {
+  const steps = [fact("build", { state: "open" })];
+  const planned = (over: Partial<WorkFact>) =>
+    statusOf(factsWith(steps, { work: workIs("planned", over), run: null }));
+  expect(planned({ hold: word("blocked") })).toMatchObject({ means: "waiting", code: "blocked" });
+  const both = planned({ ask: word("start_request"), hold: word("blocked") });
+  expect(both).toMatchObject({ means: "person", code: "start_request" });
+  /* Why: A step of the flow that asks before the agent starts has begun. */
+  const gate = factsWith([fact("go", ASKS), ...steps], { work: workIs("planned") });
+  expect(statusOf(gate)).toMatchObject({ means: "person", step: { id: "go" } });
+});
+
+test("after the merge the later step speaks and the outcome stays", () => {
+  const after = (over: Partial<StepFact>) =>
+    statusOf(
+      factsWith([fact("merge", { state: "done" }), fact("deploy", over)], {
+        work: workIs("merged"),
+      }),
+    );
+  expect(after({})).toMatchObject({ means: "working", outcome: "merged", step: { id: "deploy" } });
+  expect(after(STUCK)).toMatchObject({ means: "failed", outcome: "merged" });
+});
+
+test("failed work waits for Retry, also when no step of it is open", () => {
+  const failed = (steps: readonly StepFact[]) =>
+    statusOf(factsWith(steps, { work: workIs("failed") }));
+  expect(failed([fact("build", STUCK)])).toMatchObject({ means: "failed", outcome: "failed" });
+  expect(failed([])).toMatchObject({ means: "failed", code: "failed", step: null });
+  expect(statusOf(factsWith([]))).toMatchObject({ means: "waiting", code: "between_steps" });
+});
+
+test("a run without work has a status from its start to its end", () => {
+  const run = (ended: "done" | "stopped" | "replaced" | null, over: Partial<StepFact>) =>
+    statusOf(
+      factsWith([fact("look", over)], { work: null, run: { id: "run", ended, endedAt: 9 } }),
+    );
+  expect(run(null, { state: "open" })).toMatchObject({ means: "not_started", outcome: null });
+  expect(run(null, { state: "ready" })).toMatchObject({ means: "waiting", code: "ready" });
+  expect(run(null, {})).toMatchObject({ means: "working", outcome: null });
+  expect(run(null, STUCK)).toMatchObject({ means: "failed", outcome: "failed" });
+  expect(run("done", { state: "done" })).toMatchObject({ means: "done", outcome: "completed" });
+  for (const ended of ["stopped", "replaced"] as const)
+    expect(run(ended, ASKS)).toMatchObject({
+      ...{ means: "cancelled", code: ended, outcome: "cancelled", step: null, since: iso(9) },
+    });
+});
+
+test("a fix round marks the steps that run again, and only the detailed status lists the rounds", () => {
+  const steps = [
+    fact("build", { again: true, tries: { round: 2, most: 3 } }),
+    fact("check", { state: "open", again: true }),
+  ];
+  const rounds = [
+    { cause: "ci", round: 1, most: null, outcome: "not_fixed" },
+    { cause: "ci", round: 2, most: 3, outcome: null },
+  ] as const;
+  const now = detailedStatusOf(factsWith(steps, { rounds }));
+  expect(now.steps).toMatchObject([
+    { means: "working", again: true, tries: { round: 2, most: 3 } },
+    { means: "not_started", again: true, tries: null },
+  ]);
+  expect(now.rounds).toEqual(rounds);
+  expect(statusOf(factsWith(steps, { rounds }))).not.toHaveProperty("rounds");
+});
+
+test("somebody who may not see the run gets its meaning and a plain line", () => {
+  const ask = {
+    ...{ ...word("decision"), facts: { open: 3 }, detail: "secret", since: 4, answerable: true },
+    ...{ who: { kind: "team", name: "Web" } as const, act: { kind: "a", label: "b", href: "c" } },
+  };
+  const steps = [fact("go", { ...ASKS, ask })];
+  const rounds = [{ cause: "ci", round: 1, most: null, outcome: null }] as const;
+  expect(detailedStatusOf(factsWith(steps, { rounds }))).toMatchObject({
+    ...{ detail: "secret", facts: { open: 3 }, who: { name: "Web" }, since: iso(4) },
+  });
+  expect(detailedStatusOf(factsWith(steps, { rounds, seesRun: false }))).toEqual({
+    ...{ means: "person", code: "person", line: PLAIN.person, facts: {}, who: null, act: null },
+    ...{ since: null, until: null, lastSignalAt: null, outcome: null, step: null, steps: [] },
+    ...{ silent: 0, detail: null, rounds: [] },
+  });
+  /* Why: What the work says as a whole comes from the issue, which this person may see. */
+  const paused = factsWith(steps, { work: workIs("paused"), seesRun: false });
+  expect(statusOf(paused)).toMatchObject({ means: "paused", code: "paused", since: iso(1) });
+});
+
+const PERSON: Partial<Record<WaitReason, string>> = {
+  ...{ start_request: "starter", head_approval: "starter" },
+  ...{ review: "outside", github_review: "outside" },
+  ...{ merge_plugin: "admin", github_missing: "admin" },
+  ...{ code_host_missing: "admin", runner_setup: "admin" },
+};
+const OF_STEP = new Set<WaitReason>([
+  ...(["ci", "github_queue", "review", "review_unreadable", "github_review"] as const),
+  ...(["merge_outcome", "leaving_queue", "dependencies", "stopped_dependency"] as const),
+  ...(["ahead", "flow", "branch_update"] as const),
+]);
+const SEES_ALL: StatusReads = {
+  ...{ runnerNames: "all", issues: "all", accessDetail: true, runs: "all" },
+  viewer: { userId: null, admin: false },
+};
+const stateFor = (reason: WaitReason): WorkItemState => {
+  if (reason === "start_request") return "proposed";
+  if (reason === "usage_pause") return "running";
+  if (Object.hasOwn(CLOSEOUT_WAITS, reason)) return "verifying";
+  return Object.hasOwn(MERGE_WAITS, reason) || reason === "head_approval"
+    ? "merge_queue"
+    : "queued";
+};
+
+test("each of the 58 reasons has its meaning, the step it holds and who has to act", async () => {
+  const { db } = await world();
+  const reasons = Object.keys(WAIT_REASONS) as WaitReason[];
+  expect(reasons).toHaveLength(58);
+  await db.transaction(function* (q) {
+    for (const reason of reasons) {
+      const state = stateFor(reason);
+      yield* insertWorkItemSteps(q, reason, NOW);
+      yield* q.exec(q.orm.update(q.t.workItem).set({ state }).where(eq(q.t.workItem.id, reason)));
+      const scheduler = (QUEUE_WAITS as readonly string[]).includes(reason);
+      yield* q.exec(
+        q.orm.insert(q.t.waitRecord).values({
+          ...{ itemId: reason, reason, itemState: state, line: `Line of ${reason}`, since: NOW },
+          detail: scheduler ? { scheduler } : {},
+        }),
+      );
+    }
+  });
+  const read = (reads: StatusReads) =>
+    db.run((q) => itemDetailedStatusesSteps(q, reasons, NOW, reads));
+  const found = await read(SEES_ALL);
+  for (const reason of reasons) {
+    const who = PERSON[reason] ?? null;
+    const own = OF_STEP.has(reason) ? `paws/pull-request.${reason}` : reason;
+    const code = reason === "item_clock" ? "queued" : own;
+    expect({ reason, now: found.get(reason) }).toMatchObject({
+      reason,
+      now: { means: who ? "person" : "waiting", code, silent: 0, who: who && { kind: who } },
+    });
+  }
+  expect(found.get("start_request")!.step).toBeNull();
+  const stepOf = (reason: WaitReason) => found.get(reason)!.step?.id;
+  expect([stepOf("slot"), stepOf("offline"), stepOf("ci")]).toEqual([
+    ...["implement", "closeout", "pr"],
+  ]);
+});
+
+test("queued work waits for its machine, and works while that is being made", async () => {
+  const { db, queue } = await world();
+  await queue("item");
+  const line = "Waiting for its issue VM to start.";
+  await saveItemHolds(db, [{ itemId: "item", reason: "slot", blockers: [line] }], NOW);
+  const read = async (vms?: StatusReads["vms"]) =>
+    (await db.run((q) => itemStatusesSteps(q, ["item"], NOW, { ...SEES_ALL, vms }))).get("item");
+  expect(await read()).toMatchObject({ means: "waiting", line, step: { id: "implement" } });
+  const booting = new Map([["item", { phase: "booting", since: NOW, detail: null }]]);
+  expect(await read(() => syncSteps(() => booting))).toMatchObject({
+    ...{ means: "working", code: "issue_vm_booting", since: iso(NOW) },
+  });
+});
+
+test("a merge wait brings its numbers, and what the agent has to do asks no person", async () => {
+  const { db } = await world();
+  const details = {
+    checks: { reason: "ci", fact: { code: "checks", passed: 3, total: 8 } },
+    approval: { reason: "review", fact: { code: "approval", queue: true } },
+    feedback: { reason: "review", fact: { code: "feedback" } },
+    paused: { reason: "ci", pausedAt: NOW },
+  } as const;
+  await db.transaction(function* (q) {
+    for (const [id, { reason, ...detail }] of Object.entries(details)) {
+      yield* insertWorkItemSteps(q, id, NOW);
+      const state = "merge_queue";
+      yield* q.exec(q.orm.update(q.t.workItem).set({ state }).where(eq(q.t.workItem.id, id)));
+      yield* q.exec(
+        q.orm
+          .insert(q.t.waitRecord)
+          .values({ ...{ itemId: id, reason, itemState: state, line: "x" }, detail, since: NOW }),
+      );
+    }
+  });
+  const found = await db.run((q) =>
+    itemStatusesSteps(q, Object.keys(details), NOW, { ...SEES_ALL, accessDetail: false }),
+  );
+  expect(found.get("checks")).toMatchObject({
+    ...{ means: "waiting", line: "Waiting for CI" },
+    facts: { why: "checks", passed: 3, total: 8 },
+  });
+  expect(found.get("approval")).toMatchObject({ means: "person", who: { kind: "outside" } });
+  expect(found.get("feedback")).toMatchObject({ means: "waiting", who: null });
+  expect(found.get("paused")).toMatchObject({ means: "waiting", code: "merge_turn" });
+});
+
+test("work without a run shows the steps of Paws' own flow in every state", async () => {
+  const { db } = await world();
+  await db.transaction(function* (q) {
+    for (const state of WORK_ITEM_STATES) {
+      yield* insertWorkItemSteps(q, state, NOW);
+      yield* q.exec(q.orm.update(q.t.workItem).set({ state }).where(eq(q.t.workItem.id, state)));
+    }
+    yield* q.exec(
+      q.orm.insert(q.t.job).values({
+        ...{ queue: "item.start", payload: { itemId: "recovering" }, status: "running" },
+        ...{ runAt: NOW, lockedUntil: NOW + 60_000, createdAt: NOW },
+      }),
+    );
+  });
+  const found = await db.run((q) => itemStatusesSteps(q, WORK_ITEM_STATES, NOW, SEES_ALL));
+  const letter = ({ means }: Status["steps"][number]) =>
+    means === "working" ? "W" : means.slice(0, 1);
+  const table = [...found].map(([state, { means, outcome, step, steps }]) => [
+    state,
+    [means, outcome, step?.id ?? null, steps.map(letter).join("")],
+  ]);
+  /* Invariant: The letters are the meanings of build, check, pull request and merge, with W for working. */
+  expect(Object.fromEntries(table)).toEqual({
+    planning: ["not_started", null, null, "nnnn"],
+    proposed: ["not_started", null, null, "nnnn"],
+    queued: ["waiting", null, "implement", "wnnn"],
+    running: ["unknown", null, "implement", "unnn"],
+    paused: ["paused", null, null, "wnnn"],
+    awaiting_input: ["person", null, "implement", "pnnn"],
+    recovering: ["working", null, "implement", "Wnnn"],
+    verifying: ["unknown", null, "closeout", "dunn"],
+    failed: ["failed", "failed", "implement", "fnnn"],
+    merge_queue: ["waiting", null, "pr", "ddwn"],
+    manual: ["paused", null, null, "wnnn"],
+    completed: ["done", "completed", null, "ddcc"],
+    merged: ["done", "merged", null, "dddd"],
+    cancelled: ["cancelled", "cancelled", null, "cccc"],
+  });
+});
+
+test("the status of 200 items takes as many queries as that of one, and writes nothing", async () => {
+  const { db, workspace, userId } = await world();
+  const ids = Array.from({ length: 200 }, (_, index) => `item-${index}`);
+  const definition = {
+    ...{ title: "Look", trigger: [], repositories: [] },
+    steps: { look: { use: "test/look", with: {}, takes: {}, optional: false } },
+  };
+  await db.transaction(function* (q) {
+    for (const id of ids) {
+      yield* insertWorkItemSteps(q, id, NOW);
+      const run = yield* addWorkflowRunSteps(
+        q,
+        {
+          ...{ workspaceId: workspace.id, workflow: "look", team: null, subject: id, version: 1 },
+          ...{ trigger: "paws/issue", definition, commit: null, input: {}, content: id },
+          ...{ itemId: id, why: null },
+        },
+        { look: { state: "running" } },
+        NOW,
+      );
+      const executionId = `execution-${id}`;
+      yield* q.exec(
+        q.orm.insert(q.t.execution).values({
+          ...{ id: executionId, workspaceId: workspace.id, kind: "step", key: id, number: 1 },
+          ...{ input: {}, changes: false, limitMs: 1, state: "working", createdAt: NOW },
+        }),
+      );
+      yield* q.exec(
+        q.orm
+          .update(q.t.workflowStep)
+          .set({ executionId })
+          .where(eq(q.t.workflowStep.runId, run!.id)),
+      );
+    }
+  });
+  const reads: StatusReads = {
+    ...{ ...SEES_ALL, viewer: { userId, admin: true }, vms: itemIssueVmPhasesSteps },
+    runs: (q, runs) => runsSeenSteps(q, runs, userId),
+  };
+  const count = async (items: readonly string[]) => {
+    const seen = { reads: 0, writes: 0 };
+    const found = await db.run((q) => {
+      const counted: Q = {
+        ...q,
+        all: (query) => (seen.reads++, q.all(query)),
+        one: (query) => (seen.reads++, q.one(query)),
+        exec: (query) => (seen.writes++, q.exec(query)),
+      };
+      return itemStatusesSteps(counted, items, NOW, reads);
+    });
+    expect(found.size).toBe(items.length);
+    return seen;
+  };
+  const one = await count(ids.slice(0, 1));
+  expect(await count(ids)).toEqual(one);
+  expect(one.writes).toBe(0);
 });
