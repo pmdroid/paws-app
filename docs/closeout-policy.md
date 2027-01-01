@@ -153,7 +153,7 @@ setup:
 
 Closeout reads `setup` from main, so a pull request that changes it is still checked with the version on main. A change to `setup` on main makes earlier check results invalid. Changes to other settings in the file, except `probes`, don't.
 
-`setup` in `.agents/closeout.yaml` or an imported file is an error. Move it to `.agents/paws.yaml` and write each `exec` as one `run` line, and `timeoutSeconds: 600` as `timeout: 10m`. Update Paws and its runners first, because an older Paws refuses a `.agents/paws.yaml` with `setup`.
+`setup` in `.agents/closeout.yaml` or an imported file is an error. Move it to `.agents/paws.yaml` and write each `exec` as one `run` line, and `timeoutSeconds: 600` as `timeout: 10m`. Update Paws first, because an older version refuses `setup` in `.agents/paws.yaml`. After the update, Paws holds work in the repository until main has the new form. Closeout can't check the pull request that moves it, so merge that one yourself.
 
 ### Choose the order
 
