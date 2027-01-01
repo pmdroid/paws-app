@@ -2,6 +2,7 @@ import {
   issueListItem,
   parseOverviewResponse,
   overviewQuestion,
+  type OverviewIssue,
   type OverviewResponse,
   type QuestionCard,
   type QuestionDetailResponse,
@@ -863,6 +864,14 @@ export function questionReaders(
   };
 }
 
+function inboxFixture(work: FixtureItem, at: string): OverviewIssue["inbox"] {
+  const { id, state, pr } = work;
+  if (state === "merged")
+    return { kind: state, id, at, text: pr ? `Merged #${pr.number}` : "Merged" };
+  if (!pr || state === "completed" || state === "stopped") return undefined;
+  return { kind: "pull", id: `${pr.number}`, at, text: `Pull request #${pr.number} is open` };
+}
+
 export function overviewOf(full: FullStatus): OverviewResponse {
   const mergeEntries = new Map(full.mergeQueue.map((entry) => [entry.itemId, entry]));
   const runs = new Map(full.runs.map((run) => [run.id, run]));
@@ -876,6 +885,7 @@ export function overviewOf(full: FullStatus): OverviewResponse {
           const verdict = full.verdicts.find((entry) => entry.itemId === issue.id);
           return {
             ...withStatus(issue),
+            inbox: inboxFixture(issue, full.generatedAt),
             mergeDetail: mergeEntries.get(issue.id)?.detail ?? undefined,
             ciWait: mergeEntries.get(issue.id)?.ciWait,
             run: run ? { state: run.state, usagePause: run.usagePause } : null,

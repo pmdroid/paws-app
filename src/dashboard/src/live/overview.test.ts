@@ -17,6 +17,7 @@ import {
   upsertCloseoutStep,
   type Db,
   type Job,
+  type MessageAbout,
   type Q,
   type Steps,
 } from "../../../db";
@@ -27,7 +28,6 @@ import { createLiveStatusProvider } from "./provider";
 import { seed, withoutForeignKeys } from "../../../../test/pglite-fixtures";
 import { tempStore } from "../../../../test/pglite";
 import { queriesDuring } from "../../../../test/query-log";
-import { activityFacts } from "../../../../test/message-keys";
 
 const NOW = 1_700_000_000_000;
 const HEAD = "7f65200aa1b2c3d4";
@@ -179,6 +179,8 @@ describe("overview resource", () => {
     if (!parsed.ok) throw new Error(parsed.error);
     expect(overviewHtml(parsed.response)).toContain('id="needs-heading"');
     expect(parsed.response.issues.map((issue) => issue.id)).toEqual([
+      "ENG-7",
+      "ENG-6",
       "ENG-5",
       "ENG-4",
       "ENG-3",
@@ -351,43 +353,32 @@ describe("overview resource", () => {
     expect(body).not.toContain("check output that only the issue page reads");
   });
 
-  test("bounds inbox previews and isolates each issue, including shared sessions", async () => {
+  test("the inbox gets one bounded event of each issue, and none of an issue in a shared or hidden session", async () => {
     const db = await fixture();
-    const post = (itemId: string, sourceKey: string, body: string, now: number) =>
+    const post = (itemId: string | null, about: MessageAbout | undefined, body: string, at = NOW) =>
       db.run((q) =>
         recordSessionActivitySteps(q, {
-          itemId,
-          sessionId: "s1",
-          sourceKey,
-          ...activityFacts(sourceKey),
-          body,
-          kind: "thought",
-          now,
+          ...{ itemId, sessionId: "s1", sourceKey: `post:${body}`, about, body },
+          ...{ kind: "thought", now: at },
         }),
       );
-    await post("ENG-1", "paws-action:message:1", "first", NOW - 5);
-    await post("ENG-1", "post:update:a", "a".repeat(320), NOW - 4);
-    await post("ENG-1", "post:notice:b", "hidden notice", NOW - 3);
-    await post("ENG-2", "post:update:c", "second issue", NOW - 2);
-    const response = await createLiveStatusProvider(db, {
-      now: () => new Date(NOW),
-      env: {},
-      sessionIds: ["s1"],
-    }).overview();
-    expect(parseOverviewResponse(response).ok).toBe(true);
-    expect(response.issues.find((item) => item.id === "ENG-1")?.message?.preview).toBe(
-      "a".repeat(240),
-    );
-    expect(response.issues.find((item) => item.id === "ENG-2")?.message?.preview).toBe(
-      "second issue",
-    );
-    const hidden = await createLiveStatusProvider(db, {
-      now: () => new Date(NOW),
-      env: {},
-      sessionIds: [],
-    }).overview();
+    await post("ENG-6", "closed", "a".repeat(320));
+    await post(null, "closed", "words that name no issue");
+    await post("ENG-1", undefined, "only an update");
+    const read = (sessionIds: string[]) =>
+      createLiveStatusProvider(db, {
+        ...{ now: () => new Date(NOW), env: {}, sessionIds },
+      }).overview();
+    const parsed = parseOverviewResponse(await read(["s1"]));
+    if (!parsed.ok) throw new Error(parsed.error);
+    const events = parsed.response.issues.map(({ id, inbox }) => [id, inbox?.kind, inbox?.text]);
+    expect(events).toContainEqual(["ENG-6", "closed", "a".repeat(240)]);
+    expect(events).toContainEqual(["ENG-7", "closed", "Closed"]);
+    expect(events).toContainEqual(["ENG-1", undefined, undefined]);
+    expect(JSON.stringify(parsed.response)).not.toMatch(/name no issue|only an update/);
+    const hidden = await read([]);
     expect(hidden.issues).toEqual([]);
-    expect(JSON.stringify(hidden)).not.toContain("second issue");
+    expect(JSON.stringify(hidden)).not.toContain("aaaa");
   });
 
   test("lists only the reader's sessions", async () => {

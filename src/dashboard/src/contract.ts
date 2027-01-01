@@ -1444,6 +1444,9 @@ export function parseSetupResponse(input: unknown) {
 
 export const OVERVIEW_API_PATH = "/api/overview";
 
+export const INBOX_EVENT_KINDS = ["pull", "merged", "completed", "closed"] as const;
+export type InboxEventKind = (typeof INBOX_EVENT_KINDS)[number];
+
 export interface OverviewIssue extends Pick<
   StatusItem,
   | "workItemId"
@@ -1465,7 +1468,8 @@ export interface OverviewIssue extends Pick<
   | "activeMs"
   | "currentPhase"
 > {
-  message?: { id: number; at: string; preview: string };
+  /* Invariant: The newest event that the inbox speaks of by itself. Questions and what needs a person come from `questions` and `status`. */
+  inbox?: { kind: InboxEventKind; id: string; at: string; text: string };
   repository?: string;
   workState?: "paused" | "failed";
   visualReviews?: Pick<StatusVisualReview, "round" | "state">[];
@@ -1651,12 +1655,13 @@ function readOverviewIssue(input: unknown, path: string): OverviewIssue {
     pr: readPr(body.pr, `${path}.pr`),
     ...(body.workItemId === undefined ? {} : { workItemId: text(body, "workItemId", path) }),
     ...(body.version === undefined ? {} : { version: count(body, "version", path) }),
-    ...optional("message", (inputMessage, at) => {
-      const message = object(inputMessage, at);
+    ...optional("inbox", (raw, at) => {
+      const event = object(raw, at);
       return {
-        id: count(message, "id", at),
-        at: dateString(message, "at", at),
-        preview: text(message, "preview", at),
+        kind: oneOf(string(event, "kind", at), INBOX_EVENT_KINDS, `${at}.kind`),
+        id: text(event, "id", at),
+        at: dateString(event, "at", at),
+        text: text(event, "text", at),
       };
     }),
     ...listContext(body, path),
