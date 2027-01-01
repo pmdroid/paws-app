@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import { JOB_KIND } from "../src/core";
+import { JOB_KIND, type FollowedTurn } from "../src/core";
 import {
   claimNextJob,
   getItemCandidate,
@@ -188,6 +188,106 @@ test(
       },
       ["first", "second"],
     ),
+  TIMEOUT,
+);
+
+const tooSlow = () => new DOMException("The operation timed out.", "TimeoutError");
+
+type Plane = Awaited<ReturnType<Planes["plane"]>>;
+
+/* Invariant: A call fails in this look. The turn is still the same one, and its job sleeps for a moment. */
+async function failedLook(f: Planes, by: Plane, failed: number) {
+  let job: Awaited<ReturnType<typeof follower>>;
+  await f.until(async () => {
+    await by.look();
+    job = await follower(f.db);
+    return (followedTurn(job?.payload) as FollowedTurn | undefined)?.failed === failed;
+  }, `failed look ${failed}`);
+  if (!job) throw new Error("Nobody follows the turn");
+  const { id } = job;
+  expect(job.runAt).toBeGreaterThan(Date.now() + 10_000);
+  expect((await f.item()).state).toBe("running");
+  expect((await f.turns())[0]).toMatchObject({ number: 1 });
+  expect(f.sent).toHaveLength(1);
+  expect(await f.cancelled()).toBe(false);
+  await seed(f.db, (q) => q.orm.update(q.t.job).set({ runAt: 0 }).where(eq(q.t.job.id, id)));
+}
+
+test(
+  "a call that takes too long for what a turn said is made again, and the turn goes on",
+  () =>
+    planes(async (f) => {
+      const turn = await f.turn(f.first);
+      let calls = 0;
+      const second = await f.plane(undefined, undefined, {
+        pullRequest: {
+          async update() {
+            if (++calls === 1) throw tooSlow();
+          },
+        },
+      });
+      await f.say(turn, 1, { type: "pull_request", title: "Write output", body: "It writes." });
+      await failedLook(f, second, 1);
+      expect(calls).toBe(1);
+      await f.until(async () => {
+        await second.look();
+        return calls === 2 && (await follower(f.db)) !== undefined;
+      }, "the same call again");
+      expect(followedTurn((await follower(f.db))?.payload)).not.toHaveProperty("failed");
+      await f.answer(turn, { candidateSha: f.candidate });
+      await f.until(async () => {
+        await second.look();
+        return await taken(f);
+      }, "the answer");
+      expect(calls).toBe(2);
+      await used(f);
+    }),
+  TIMEOUT,
+);
+
+test(
+  "a call that takes too long before Paws looks at a turn leaves the turn alone",
+  () =>
+    planes(async (f) => {
+      const turn = await f.turn(f.first);
+      let fails = true;
+      const second = await f.plane(undefined, undefined, undefined, () => {
+        if (fails) throw tooSlow();
+      });
+      await f.say(turn, 1, { type: "pull_request", title: "Write output", body: "It writes." });
+      for (const failed of [1, 2, 3, 4, 5, 6, 7]) await failedLook(f, second, failed);
+      fails = false;
+      await f.answer(turn, { candidateSha: f.candidate });
+      await f.until(async () => {
+        await second.look();
+        return await taken(f);
+      }, "the answer");
+      await used(f);
+    }),
+  TIMEOUT,
+);
+
+test(
+  "a call that keeps failing after the end of a turn is tried a few times",
+  () =>
+    planes(async (f) => {
+      const turn = await f.turn(f.first);
+      const second = await f.plane(undefined, undefined, {
+        pullRequest: {
+          async update() {
+            throw tooSlow();
+          },
+        },
+      });
+      await f.say(turn, 1, { type: "pull_request", title: "Write output", body: "It writes." });
+      await f.answer(turn, { candidateSha: f.candidate });
+      for (const failed of [1, 2, 3, 4, 5]) await failedLook(f, second, failed);
+      await f.until(async () => {
+        await second.look();
+        return (await follower(f.db)) === undefined;
+      }, "the end of the looks");
+      expect((await f.item()).state).toBe("recovering");
+    }),
   TIMEOUT,
 );
 

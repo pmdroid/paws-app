@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { desc, eq } from "drizzle-orm";
 import { boundGitHubHost } from "../packages/plugin-github/src/host";
 import type { GitHubClient } from "../packages/plugin-github/src/github";
+import type { RunAgentOptions } from "../src/acp";
 import { JOB_KIND, systemClock } from "../src/core";
 import {
   EXECUTION_ENDED_QUEUE,
@@ -137,7 +138,12 @@ export async function turnPlanes(names = ["first"]) {
     { id: "issue", identifier: "ENG-1", title: "Write output", description: null },
   ];
   /* Invariant: `readsConfig` runs each time before the plane reads paws.yaml: for a start, and again for its run. */
-  async function plane(turnOver?: () => Promise<void>, readsConfig?: () => Promise<void>) {
+  async function plane(
+    turnOver?: () => Promise<void>,
+    readsConfig?: () => Promise<void>,
+    hooks: Partial<RunAgentOptions> = {},
+    launches: () => void = () => {},
+  ) {
     const instanceId = await runnerFixtureInstance(db);
     const jobs = new JobLoop(db, systemClock);
     const backend = createRemoteAgentRunner({
@@ -165,13 +171,17 @@ export async function turnPlanes(names = ["first"]) {
       codeHostForRepository: () =>
         boundGitHubHost(binding, createFakeRepositoryAccess({ "acme/fixture": origin })),
       reviewRequirements: async () => ({ ok: true, items: [] }),
-      launch: () => ({ command: "/forbidden-local-agent", args: [] }),
+      launch: () => {
+        launches();
+        return { command: "/forbidden-local-agent", args: [] };
+      },
       remoteExecution: {
         agentForItem: (itemId) => (options) =>
           backend.forItem(itemId)({
             ...options,
             networkGit: git,
             ...(turnOver && { turnOver }),
+            ...hooks,
           }),
         cancelItem: backend.cancelItem,
       },
@@ -264,6 +274,11 @@ export async function turnPlanes(names = ["first"]) {
             .orderBy(desc(e.number)),
         );
       }),
+    /* Invariant: Paws told a runner to stop its turn. */
+    cancelled: async () =>
+      (await db.run((q) => q.all(q.orm.select().from(q.t.runnerCommand)))).some(
+        ({ kind }) => kind === "cancel",
+      ),
     async close() {
       await close();
       rmSync(root, { recursive: true, force: true });

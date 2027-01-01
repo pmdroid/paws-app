@@ -87,6 +87,7 @@ import {
   type Steps,
   unpublishedCandidateSteps,
   itemPhaseOperation,
+  lookAgain,
 } from "../db";
 import {
   ArtifactRejectedError,
@@ -648,6 +649,9 @@ export function createRemoteAgentRunner(options: {
         }
         let turnStarted = kept.turnStarted === true;
         let away: TurnAway | undefined;
+        /* Invariant: What the next look needs, as soon as the turn is one that Paws can look at again. */
+        let goesOn: (() => FollowedTurn) | undefined = attached && follows && (() => follows);
+        let handling = "";
         const restored = (code: string, reason?: string) =>
           phaseStep(async () =>
             restoring.begin({ runnerName: await runnerName(selected.id), reason }, code),
@@ -1803,9 +1807,7 @@ export function createRemoteAgentRunner(options: {
           const turnId = await store.run((q) => turnOfCommandSteps(q, assigned.id));
           if (!turnId) throw new RunnerWorkFencedError("The command belongs to no turn.");
           /* Invariant: Nobody waits here for the runner. The job of the item saves this and looks again later. */
-          const leave = () => {
-            const at = now();
-            const next = at + (openAsk || recovering ? OPEN_ASK_CHECK_MS : lookMs);
+          const keep = () => {
             const state: KeptTurn = {
               ...{ heardAt, savedAt, preparingSince, transcriptStart },
               ...{ turnStarted, asked, publishedEffects, recovering },
@@ -1814,10 +1816,13 @@ export function createRemoteAgentRunner(options: {
               ...(openQuestion ? { openQuestion } : {}),
               ...(replayed < replayTo ? { replayTo } : {}),
             };
-            return new TurnAway(
-              { execution: turnId, kept: state },
-              recovering ? next : Math.max(at, Math.min(next, deadline)),
-            );
+            return { execution: turnId, kept: state };
+          };
+          goesOn = keep;
+          const leave = () => {
+            const at = now();
+            const next = at + (openAsk || recovering ? OPEN_ASK_CHECK_MS : lookMs);
+            return new TurnAway(keep(), recovering ? next : Math.max(at, Math.min(next, deadline)));
           };
           const unlessFenced = async <T>(read: () => Promise<T>): Promise<T | typeof FENCED> => {
             try {
@@ -2050,6 +2055,7 @@ export function createRemoteAgentRunner(options: {
             for (const row of pendingEvents) {
               await check();
               const event = row.event;
+              handling = ` at its ${event.type} event`;
               const origin = {
                 runId: assigned.runId,
                 generation: assigned.generation,
@@ -2397,6 +2403,7 @@ export function createRemoteAgentRunner(options: {
               await owned((q) =>
                 setRunnerWorkCursorSteps(q, assigned.runId, assigned.generation, consumed),
               );
+              handling = "";
             }
             if (pendingEvents.length) heardAt = now();
             if (complete && pendingEvents.length < 64) break;
@@ -2790,6 +2797,19 @@ export function createRemoteAgentRunner(options: {
           if (caught instanceof TurnAway) {
             away = caught;
             throw caught;
+          }
+          if (command && goesOn && !signal.aborted && !claimLost) {
+            const turn = { ...goesOn(), ...(follows?.failed ? { failed: follows.failed } : {}) };
+            away = (await lookAgain(store, turn, caught, now())) ?? undefined;
+            if (away) {
+              journalCaught(
+                caught,
+                "runner-backend.forItem.look",
+                itemId,
+                `a call failed${handling}, so Paws looks at the turn again`,
+              );
+              throw away;
+            }
           }
           let error = caught;
           if (questionError && questionSession !== null && !(error instanceof StaleQuestionOwner)) {
