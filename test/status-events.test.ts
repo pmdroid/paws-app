@@ -135,15 +135,15 @@ test("a plugin gets no part without declaring its switch, and no default of its 
 
 test("only an admin changes a switch", async () => {
   const { definition } = board("first", ALL);
-  const site = await pluginFixture(undefined, undefined, [{ definition }]);
-  cleanups.push(site.close);
+  const pages = await pluginFixture(undefined, undefined, [{ definition }]);
+  cleanups.push(pages.close);
   const save = async (path: string, name: "id" | "pluginId", values: object, member: boolean) => {
-    const { status } = await fetch(`${site.origin}${path}`, {
+    const { status } = await fetch(`${pages.origin}${path}`, {
       method: "PUT",
       headers: {
-        ...{ origin: site.origin, "content-type": "application/json" },
-        cookie: member ? site.cookie : site.adminCookie,
-        "x-paws-csrf": member ? site.csrfToken : site.adminCsrfToken,
+        ...{ origin: pages.origin, "content-type": "application/json" },
+        cookie: member ? pages.cookie : pages.adminCookie,
+        "x-paws-csrf": member ? pages.csrfToken : pages.adminCsrfToken,
       },
       body: JSON.stringify({ [name]: "extension:first", expectedRevision: 0, values }),
     });
@@ -153,7 +153,7 @@ test("only an admin changes a switch", async () => {
     const owner = { workspaceId: "workspace", definition };
     return sharesOf(
       definition,
-      (await site.db.run((q) => readPluginSettingsSteps(q, owner))).values,
+      (await pages.db.run((q) => readPluginSettingsSteps(q, owner))).values,
     );
   };
   const on = Object.fromEntries(ALL.map((name) => [name, true]));
