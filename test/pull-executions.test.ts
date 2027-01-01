@@ -247,6 +247,17 @@ describe("a pull request of somebody else after a crash", () => {
     expect(await w.opened(1)).toBe(true);
   });
 
+  test("an older one of Paws at another commit isn't the one that was asked for", async () => {
+    const w = await world();
+    w.remote.branches.set(BRANCH, NEXT);
+    await w.openAs({ state: "closed", createdAt: w.clock.now() - 1 });
+    const { login } = w.remote.changes[0]!.author!;
+    expect(await w.host.bot(w.repository)).toMatchObject({ value: { login } });
+    await died(w, "open", "before the request");
+    expect(await w.last()).toMatchObject({ state: "done", result: { outcome: "not_opened" } });
+    expect(await w.opened(1)).toBe(false);
+  });
+
   test("nobody guesses while the host doesn't say who Paws is", async () => {
     const w = await world();
     await died(w, "open", "after the request, before the answer");
@@ -274,6 +285,39 @@ describe("the pull request execution", () => {
     expect(await first).toMatchObject({ outcome: "published" });
     expect(w.sent).toEqual(["open"]);
   });
+
+  test.each(["an answer", "an error"])(
+    "%s that comes after another control plane went on changes nothing",
+    async (late) => {
+      const w = await world();
+      const out = Promise.withResolvers<void>();
+      const gate = Promise.withResolvers<void>();
+      const how: Around = async (send) => {
+        const answer = await send();
+        out.resolve();
+        await gate.promise;
+        if (late === "an error") throw new RepositoryUnavailableError("The connection broke.");
+        return answer;
+      };
+      w.state.around = { write: "open", how };
+      const first = w.publish().catch((error: unknown) => error);
+      await out.promise;
+      w.state.around = null;
+      w.clock.advance(OVER_MS);
+      expect(await w.last()).toMatchObject({ state: "done", number: 1, starts: 2 });
+      const more = { title: "Better title", head: NEXT, recordedPull: 1 };
+      expect(await w.publish(more)).toMatchObject({ outcome: "published", pull: { number: 1 } });
+      const executions = () =>
+        w.db.run((q) => q.all(q.orm.select().from(q.t.execution).orderBy(q.t.execution.number)));
+      const before = await executions();
+      expect(before).toMatchObject([{ state: "done" }, { state: "done", input: { head: NEXT } }]);
+      gate.resolve();
+      await first;
+      expect(await executions()).toEqual(before);
+      expect(w.sent).toEqual(["open", "edit"]);
+      expect(w.remote.changes).toMatchObject([{ title: "Better title" }]);
+    },
+  );
 
   test("a pass that changes nothing starts none", async () => {
     const w = await world();

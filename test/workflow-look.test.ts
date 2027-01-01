@@ -453,17 +453,24 @@ describe("a run that ends before the answer", () => {
     );
   });
 
-  test("a look that a cancel ended, and Retry: a new execution with a new machine", async () => {
+  test("a look that a cancel ended, and Retry: a new execution with a new machine, and only its answer counts", async () => {
     const at = await world("automatic");
     await at.work();
-    await at.sentLook();
+    const older = await at.sentLook();
     const first = (await at.stepOf()).execution!;
     await at.db.transaction((q) => cancelExecutionSteps(q, first, "Stopped.", at.now()));
     await at.wake();
     await at.sweep();
     expect(await at.press(retry({ kit, now: at.now() }, "look", at.mia))).toBe("saved");
-    await at.sentLook();
+    const newer = await at.sentLook();
     expect((await at.vms()).map(({ memberUserId }) => memberUserId)).toEqual([at.admin, at.mia]);
+    await expect(at.answer(older)).rejects.toThrow();
+    await at.wake();
+    expect(await at.stepOf()).toMatchObject({ state: "running" });
+    await at.answer(newer);
+    await expect(at.answer(older)).rejects.toThrow();
+    await at.wake();
+    expect(await at.stepOf()).toMatchObject({ state: "done", gives: { text: "A leak." } });
   });
 });
 
