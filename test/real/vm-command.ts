@@ -86,8 +86,9 @@ export async function accountsReady(settings: RealSettings["vm"]) {
   check(computer.ok, computer.ok ? "" : computer.message);
 }
 
-export async function answersAsPaws(_response: Response): Promise<boolean> {
-  return false;
+export async function answersAsPaws(response: Response): Promise<boolean> {
+  const body: unknown = await response.json().catch(() => null);
+  return typeof body === "object" && body !== null && "service" in body && body.service === "paws";
 }
 
 /* Why: A VM that can't reach Paws costs money until the run gives up, so this is asked first. */
@@ -97,11 +98,7 @@ export async function answersInNetwork(wait: Wait) {
   const url = `http://${computer.name}:${NETWORK_PORT}/health`;
   await until(
     `An answer at ${url}`,
-    () =>
-      fetch(url, { signal: AbortSignal.timeout(5_000) }).then(
-        ({ ok }) => ok,
-        () => false,
-      ),
+    () => fetch(url, { signal: AbortSignal.timeout(5_000) }).then(answersAsPaws, () => false),
     { withinMs: 60_000, wait },
   );
 }
