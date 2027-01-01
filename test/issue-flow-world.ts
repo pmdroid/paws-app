@@ -172,9 +172,9 @@ export async function issueWorld(files: Files | null, { connections = 1 } = {}) 
     stepHostOf: async (_: unknown, given: object) => given,
   } as unknown as WorkflowOptions["own"];
 
-  async function plane(name = "one", { stopped = false } = {}) {
+  async function plane(name = "one", { stopped = false, store = db } = {}) {
     const workflows = createWorkflows({
-      ...{ store: db, clock, own },
+      ...{ store, clock, own },
       readFolder: async () => ({
         ...{ ok: true as const, commit: "c".repeat(40) },
         files: Object.entries(folder).map(([path, text]) => ({
@@ -204,8 +204,8 @@ export async function issueWorld(files: Files | null, { connections = 1 } = {}) 
         },
       },
     });
-    const loop = new JobLoop(db, clock, { workerId: name });
-    await registerExecutions(db, loop, clock, workflows.kinds, new AbortController().signal);
+    const loop = new JobLoop(store, clock, { workerId: name });
+    await registerExecutions(store, loop, clock, workflows.kinds, new AbortController().signal);
     if (!stopped)
       loop.register(FLOW_QUEUE, (job) => workflows.follow((job.payload as { run: string }).run));
     return {
@@ -257,10 +257,11 @@ export async function issueWorld(files: Files | null, { connections = 1 } = {}) 
       context: Awaited<ReturnType<typeof main.workflows.contextOf>>,
     ) => Parameters<typeof personSteps>[3],
     seen?: number,
+    store = db,
   ) => {
     const run = await runOf(key);
     const context = await main.workflows.contextOf("workspace");
-    return db.transaction((q) =>
+    return store.transaction((q) =>
       personSteps(
         q,
         context,
@@ -302,7 +303,7 @@ export async function issueWorld(files: Files | null, { connections = 1 } = {}) 
         flowsUrl: () => "https://paws.test/workflows",
       }),
     /* Invariant: Presses a button under what the step shows now, unless the test looked at an older page. */
-    answer: (key: string, id: string, choice: string, by = "bo", seen?: Run) =>
+    answer: (key: string, id: string, choice: string, by = "bo", seen?: Run, store = db) =>
       press(
         key,
         by,
@@ -312,6 +313,7 @@ export async function issueWorld(files: Files | null, { connections = 1 } = {}) 
           return decide(context, id, by, { choice, value });
         },
         seen?.revision,
+        store,
       ),
     decide: (key: string, choice: string, by = "bo", value?: unknown, seen?: number) =>
       press(
@@ -322,10 +324,10 @@ export async function issueWorld(files: Files | null, { connections = 1 } = {}) 
       ),
     retry: (key: string, step_: string, by = "ada") =>
       press(key, by, (_, context) => retry(context, step_, by)),
-    startMachine: (key: string, step_: string, by = "ada") =>
-      press(key, by, () => machine(step_, by, true)),
-    agentSays: (execution: string, commit: string) =>
-      db.transaction((q) =>
+    startMachine: (key: string, step_: string, by = "ada", store = db) =>
+      press(key, by, () => machine(step_, by, true), undefined, store),
+    agentSays: (execution: string, commit: string, store = db) =>
+      store.transaction((q) =>
         answerExecutionSteps(
           q,
           execution,

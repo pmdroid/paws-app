@@ -101,8 +101,8 @@ jobs:
           --health-retries 30
     env:
       PAWS_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
-      # Test files whose database follows PAWS_TEST_DATABASE_URL (helpers in test/pglite.ts).
-      DATABASE_TESTS: &database-tests tempStore|serverPostgres|turnPlanes|describePglite|pgliteServer|decision-memory-fixture
+      # Test files whose database follows PAWS_TEST_DATABASE_URL (helpers in test/pglite.ts, and fixtures that open one for a test).
+      DATABASE_TESTS: &database-tests tempStore|serverPostgres|turnPlanes|describePglite|pgliteServer|decision-memory-fixture|execution-bench|execution-look-world|issue-flow-world|issue-to-merge-world|work-execution-fixture|workflow-files-world
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
