@@ -32,11 +32,10 @@ import {
   type CheckLogView,
 } from "./closeout";
 import { tickCloseoutTimes } from "./closeout-activity";
-import { readIssueViewMode, writeIssueViewMode } from "./issue-view-preference";
 import { reviewDecisionClick, holdReviewDecision } from "./review-decision-view";
 import { captureChat, restoreChat, registerChatFilters, scrollToIssueSection } from "./chat-view";
 import { toggleTranscriptFilter } from "./transcript-filter";
-import { issueTab, viewToggle } from "./issue-layout";
+import { issueTab } from "./issue-layout";
 import { captureLogs, followLog, restoreLogs } from "./log-scroll";
 import { earlierRoundsKey, findingIssueKey } from "./review-findings";
 import { createIssueCosts } from "./issue-costs";
@@ -214,7 +213,6 @@ let shownSearch = router.state.location.search;
 const selectedIssueIds = new Set<string>();
 const bulkArchive = createBulkArchive({ selected: selectedIssueIds, reload: () => refresh() });
 let currentIssueId: string | undefined;
-let temporaryIssueView: { issue: string; mode: "simple" | "detailed" } | null = null;
 let showAllDone = false;
 
 registerChatFilters(paint);
@@ -471,7 +469,6 @@ function readerChanged(): void {
   loader.reset();
   closeout.logs = {};
   closeout.issueCheck = {};
-  temporaryIssueView = null;
   logRequests.clear();
   closeout.filing = {};
   needsInput.reset();
@@ -544,14 +541,6 @@ function followSettingsRedirect(): boolean {
 
 function detailAnchor() {
   return location.hash === "#issue-questions" || location.hash === "#issue-closeout";
-}
-
-function issueMode() {
-  const id = openIssue(currentRoute());
-  if (id !== null && parseCheckHash(location.hash)) return "detailed";
-  return id !== null && temporaryIssueView?.issue === id
-    ? temporaryIssueView.mode
-    : readIssueViewMode();
 }
 
 function schedule(): void {
@@ -919,7 +908,7 @@ function paint(): void {
     error: chunkFailed ? "Could not load this page. Reload to try again" : error,
     engineUrl: currentEngine(),
     closeout: { ...closeout, linkedChecks: issueTab(location.hash) === "checks" },
-    issueViewMode: issueMode(),
+    issueViewMode: "detailed",
     issueTab: parseCheckHash(location.hash) ? "checks" : issueTab(location.hash),
     issueRailDefault: railDefault(),
     mediaInfo: evidence?.info,
@@ -1161,13 +1150,8 @@ function paint(): void {
               !model.issues.issues.some((item) => item.id === issueId)
                 ? { status: { tone: "mute" as const, label: "Unavailable" } }
                 : {}),
-              ...(openDetail(model) && model.issueViewMode
-                ? {
-                    view: viewToggle(model.issueViewMode),
-                    ...(model.issue && pageRenderer.value
-                      ? { status: pageRenderer.value.issueHeader(model.issue) }
-                      : {}),
-                  }
+              ...(openDetail(model) && model.issue && pageRenderer.value
+                ? { status: pageRenderer.value.issueHeader(model.issue) }
                 : {}),
             }
           : null,
@@ -1540,18 +1524,6 @@ function onClick(event: MouseEvent): void {
     paint();
     document.getElementById("issue-tab-" + tab)?.focus({ preventScroll: true });
     if (tab === "transcript") void syncRunTranscript(paint);
-    return;
-  }
-  if (action === "issue-mode") {
-    const mode = target.closest<HTMLElement>("[data-mode]")?.dataset.mode;
-    const issue = openIssue(currentRoute());
-    if (issue && (mode === "simple" || mode === "detailed")) {
-      writeIssueViewMode(mode);
-      temporaryIssueView = { issue, mode };
-      if (mode === "simple" && (parseCheckHash(location.hash) || detailAnchor()))
-        history.replaceState(history.state, "", location.pathname + location.search);
-      paint();
-    }
     return;
   }
   if (action === "split-draft") {

@@ -19,7 +19,6 @@ import {
   ChevronsLeft,
   ChevronRight,
   Copy,
-  Layers,
   Inbox,
   Info,
   CircleAlert,
@@ -72,7 +71,6 @@ import {
   typing,
 } from "./shortcuts";
 import { KeyboardFooter } from "./ui/design";
-import type { IssueViewToggle } from "./issue-layout";
 import { Button } from "./ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from "./ui/sheet";
 import {
@@ -492,27 +490,7 @@ export function Navigation({
 interface PageDetail {
   issueId: string | null;
   entityId: string;
-  view?: IssueViewToggle;
   status?: ViewStatus;
-}
-
-function IssueViewButton({ view }: { view: IssueViewToggle }) {
-  return (
-    <Button
-      type="button"
-      variant="neutral"
-      size="compact"
-      className="shrink-0 px-2.5"
-      id="issue-view-toggle"
-      title={view.label}
-      aria-label={view.label}
-      data-action="issue-mode"
-      data-mode={view.value}
-    >
-      <Layers size={14} aria-hidden="true" />
-      <span>{view.label}</span>
-    </Button>
-  );
 }
 
 export function Breadcrumb({
@@ -1004,9 +982,6 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
             )}
             {authenticated && route.view === "costs" && <MonthlySpend key={workspaceReader()} />}
             <div className="flex shrink-0 items-center gap-2 workspace-actions">
-              {authenticated && issueDetail && detail?.view && (
-                <IssueViewButton view={detail.view} />
-              )}
               {authenticated && (
                 <CommandPalette onNavigate={(path) => void router.navigate(path)} />
               )}

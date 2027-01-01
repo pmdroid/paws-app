@@ -155,13 +155,6 @@
   color: var(--g9);
   background: none;
 }
-[data-work-view] .ds-topbar #issue-view-toggle {
-  gap: var(--s-2);
-  font-size: var(--t-body);
-  color: var(--g8);
-  width: auto;
-  padding-inline: 6px;
-}
 [data-work-view] .ds-topbar .ds-jump {
   width: 28px;
   min-width: 0;
@@ -213,27 +206,9 @@
     display: none;
   }
 }
-@media (max-width: 620px) {
-  [data-work-view] .ds-topbar #issue-view-toggle {
-    font-size: var(--t-meta);
-    padding: 0 4px;
-  }
-  [data-work-view] .ds-topbar #issue-view-toggle svg {
-    display: none;
-  }
-}
 
 [data-work-view] .ds-crumbs .ds-crumb-sep {
   margin-inline: 0;
-}
-[data-work-view] .ds-topbar #issue-view-toggle {
-  border: 0;
-  box-shadow: none;
-  background: transparent;
-  font-weight: 500;
-}
-[data-work-view] .ds-topbar #issue-view-toggle:hover {
-  background: var(--g2);
 }
 [data-work-view] .ds-nav [data-slot="sidebar-menu"] {
   gap: 4px;

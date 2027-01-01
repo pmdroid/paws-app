@@ -6,7 +6,7 @@ import type {
   StatusSpendAsk,
 } from "../../src/dashboard/src/contract";
 import { fullStatusFixture, type FullStatus } from "../../src/dashboard/test/fixtures";
-import { showIssueView, statusApi, type Screen } from "./screen";
+import { waitForIssueView, statusApi, type Screen } from "./screen";
 
 const ITEM = "ENG-103";
 const ASKED_AT = "2026-10-09T22:01:00.000Z";
@@ -275,13 +275,7 @@ const SCENARIOS: Record<string, { full: FullStatus; ready: string }> = {
   },
 };
 
-async function detailed(page: Page): Promise<void> {
-  await showIssueView(page, "detailed");
-}
-
-const SIMPLE = new Set(["questions", "turns", "failed", "rounds"]);
-
-export default Object.entries(SCENARIOS).flatMap(([scenario, { full, ready }]) => {
+export default Object.entries(SCENARIOS).map(([scenario, { full, ready }]) => {
   if (scenario === "reminder") full.runs.find((run) => run.id === "r-103")!.activity = [];
   if (scenario === "export") {
     full.items.find((item) => item.id === ITEM)!.title =
@@ -338,52 +332,13 @@ export default Object.entries(SCENARIOS).flatMap(([scenario, { full, ready }]) =
     };
   }
   const base = { path: `/issues/${ITEM}`, api, widths: [1440, 390], ready };
-  return [
-    ...(SIMPLE.has(scenario)
-      ? [
-          {
-            ...base,
-            name: `issue-decision-${scenario}-simple`,
-            act: async (page: Page) => {
-              await showIssueView(page, "simple");
-              if (scenario === "questions") await debugStyles(page);
-            },
-          },
-        ]
-      : []),
-    {
-      ...base,
-      name: `issue-decision-${scenario}-detailed`,
-      act: async (page: Page) => {
-        await detailed(page);
-        if (scenario === "reminder")
-          await page.getByText("This has been waiting").first().scrollIntoViewIfNeeded();
-      },
+  return {
+    ...base,
+    name: `issue-decision-${scenario}-detailed`,
+    act: async (page: Page) => {
+      await waitForIssueView(page);
+      if (scenario === "reminder")
+        await page.getByText("This has been waiting").first().scrollIntoViewIfNeeded();
     },
-  ];
+  };
 }) satisfies Screen[];
-
-const DEBUG_SELECTORS = [
-  "#questions fieldset",
-  "#questions fieldset label",
-  "#questions fieldset input",
-  ".issue-ask-box",
-  ".issue-ask-box textarea",
-  "[data-issue-slot=next]",
-];
-const DEBUG_SCRIPT = `(() => {
-  const rules = [];
-  const walk = (list) => { for (const rule of Array.from(list)) { if (rule.selectorText) rules.push(rule); if (rule.cssRules) walk(rule.cssRules); } };
-  for (const sheet of Array.from(document.styleSheets)) walk(sheet.cssRules);
-  return ${JSON.stringify(DEBUG_SELECTORS)}.map((selector) => {
-    const el = document.querySelector(selector);
-    if (!el) return selector + ": missing";
-    const cs = getComputedStyle(el);
-    const box = el.getBoundingClientRect();
-    const matched = rules.filter((rule) => { try { return el.matches(rule.selectorText); } catch { return false; } }).map((rule) => rule.cssText.slice(0, 160));
-    return selector + ": display=" + cs.display + " width=" + cs.width + " height=" + cs.height + " margin=" + cs.margin + " minh=" + cs.minHeight + " font=" + cs.font + " box=" + Math.round(box.width) + "x" + Math.round(box.height) + "\\n  " + matched.join("\\n  ");
-  }).join("\\n");
-})()`;
-export async function debugStyles(page: Page): Promise<void> {
-  console.log(`DEBUG-DECISION\n${String(await page.evaluate(DEBUG_SCRIPT))}`);
-}

@@ -26,12 +26,8 @@ export interface Screen {
   act?(page: Page): Promise<void>;
 }
 
-export async function showIssueView(page: Page, mode: "simple" | "detailed"): Promise<void> {
-  const layout = page.locator(".issue-layout[data-issue-view]");
-  await layout.waitFor();
-  if ((await layout.getAttribute("data-issue-view")) !== mode)
-    await page.locator(`#issue-view-toggle[data-action="issue-mode"][data-mode="${mode}"]`).click();
-  await page.locator(`.issue-layout[data-issue-view="${mode}"]`).waitFor();
+export async function waitForIssueView(page: Page): Promise<void> {
+  await page.locator('.issue-layout[data-issue-view="detailed"]').waitFor();
 }
 
 export const standaloneSession = {

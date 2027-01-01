@@ -202,16 +202,7 @@
   color: var(--ok-text);
 }
 @media (max-width: 860px) {
-  .ds-topbar #issue-view-toggle span {
-    display: none;
-  }
-  [data-work-view] .ds-topbar #issue-view-toggle svg {
-    display: block;
-  }
-  .ds-topbar #issue-view-toggle {
-    min-width: 28px;
-  }
-  [data-work-view] .ds-topbar:has(#issue-view-toggle) .ds-crumbs :is(.ds-crumb, .ds-crumb-sep) {
+  [data-work-view] .ds-topbar:has(.issue-key) .ds-crumbs :is(.ds-crumb, .ds-crumb + .ds-crumb-sep) {
     display: block;
   }
 }
@@ -235,13 +226,13 @@
   white-space: nowrap;
 }
 @media (max-width: 460px) {
-  [data-work-view] .ds-topbar:has(#issue-view-toggle) {
+  [data-work-view] .ds-topbar:has(.issue-key) {
     padding-inline: 9px;
   }
-  [data-work-view] .ds-topbar:has(#issue-view-toggle) .ds-crumbs {
+  [data-work-view] .ds-topbar:has(.issue-key) .ds-crumbs {
     gap: 4px;
   }
-  .ds-topbar:has(#issue-view-toggle) > div:first-child {
+  .ds-topbar:has(.issue-key) > div:first-child {
     gap: 4px;
   }
 }

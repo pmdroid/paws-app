@@ -109,13 +109,9 @@
   border-top: var(--hair);
 }
 .personal-settings #account-settings .ds-controls,
-.personal-settings #issue-view-mode,
 .personal-settings #account-settings [data-slot="native-select-wrapper"] {
   width: 100%;
   max-width: none;
-}
-.personal-settings #issue-view-mode {
-  height: 34px;
 }
 .personal-settings #vm-costs .ds-setting {
   align-items: center;
@@ -207,9 +203,6 @@
   }
 }
 
-.personal-settings #issue-view-mode-feedback:empty {
-  display: none;
-}
 .personal-settings #account-settings .adm-appearance {
   padding-bottom: 0;
 }

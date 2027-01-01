@@ -1,5 +1,5 @@
 import { fullStatusFixture } from "../../src/dashboard/test/fixtures";
-import { showIssueView, statusApi, type Screen } from "./screen";
+import { waitForIssueView, statusApi, type Screen } from "./screen";
 
 function match(state: "met" | "missing" | "settled" | "empty"): Screen {
   const full = fullStatusFixture();
@@ -49,7 +49,7 @@ function match(state: "met" | "missing" | "settled" | "empty"): Screen {
     widths: [1440, 390],
     api: statusApi(full),
     async act(page) {
-      await showIssueView(page, "detailed");
+      await waitForIssueView(page);
     },
   };
 }

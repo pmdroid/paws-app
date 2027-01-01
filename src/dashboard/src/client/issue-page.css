@@ -1,6 +1,5 @@
 /*
- * The issue page (Simple and Detailed views, the VM setup view and split
- * progress). Imported last from theme.css so these rules follow the shared
+ * The issue page, VM setup and split progress. Imported last from theme.css so these rules follow the shared
  * dashboard styles. Each part of the page keeps its rules in its own file.
  */
 @import "./issue-page-shell.css";

@@ -110,7 +110,12 @@ try {
         },
       });
     });
+    await page.addInitScript(() =>
+      localStorage.setItem('paws.issueViewMode.["workspace","owner"]', "simple"),
+    );
     await page.goto(base + "/issues/ENG-103#issue-questions");
+    await expect(page.locator('.issue-layout[data-issue-view="detailed"]')).toBeVisible();
+    await expect(page.locator("#issue-view-toggle")).toHaveCount(0);
     const chat = page.locator(".issue-chat");
     const issue = page.locator("#issue-tab-issue");
     const transcript = page.locator("#issue-tab-transcript");
@@ -289,9 +294,6 @@ try {
     expect(uploads[0]).toContain("example.txt");
     await page.unroute("**/api/issues/ENG-103");
     await page.goto(base + checks.path);
-    const mode = page.locator("#issue-view-toggle");
-    await mode.waitFor();
-    if ((await mode.getAttribute("data-mode")) === "simple") await mode.click();
     await page.locator("#issue-tab-checks").click();
     const logs = page.locator(".work-evidence #issue-closeout");
     await expect(logs).toContainText("Running");
@@ -303,7 +305,8 @@ try {
     await logs.locator("#issue-closeout-toggle").click();
     await expect(logs.locator("#issue-closeout-body")).toBeVisible();
     await page.screenshot({ path: join(out, `checks-${width}.png`) });
-    await click("Detailed view");
+    await issue.click();
+    await page.locator("#issue-tab-checks").click();
     await expect(logs.locator("#issue-closeout-body")).toBeVisible();
     await expect(page.locator("#issue-details #issue-closeout")).toHaveCount(0);
     expect(errors).toEqual([]);

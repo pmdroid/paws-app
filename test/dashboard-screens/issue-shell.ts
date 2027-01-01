@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { fullStatusFixture, issueResource } from "../../src/dashboard/test/fixtures";
-import { showIssueView, statusApi, type Screen } from "./screen";
+import { waitForIssueView, statusApi, type Screen } from "./screen";
 
 const full = fullStatusFixture();
 for (const run of full.runs) if (run.id === "r-102") run.runner = "runner-02";
@@ -21,30 +21,14 @@ api["/api/issues/ENG-102"] = {
 
 const widths = [1440, 390];
 
-async function simple(page: Page): Promise<void> {
-  await showIssueView(page, "simple");
-}
-
-async function detailed(page: Page): Promise<void> {
-  await showIssueView(page, "detailed");
-}
-
 export default [
-  {
-    name: "issue-shell-running-simple",
-    path: "/issues/ENG-102",
-    api,
-    widths,
-    ready: ".issue-layout .issue-title",
-    act: simple,
-  },
   {
     name: "issue-shell-running-detailed",
     path: "/issues/ENG-102",
     api,
     widths,
     ready: ".issue-layout .issue-title",
-    act: detailed,
+    act: waitForIssueView,
   },
   {
     name: "issue-shell-description-detailed",
@@ -53,7 +37,7 @@ export default [
     widths,
     ready: ".issue-layout .issue-title",
     act: async (page: Page) => {
-      await detailed(page);
+      await waitForIssueView(page);
       await page.locator("#issue-description").waitFor();
     },
   },
@@ -64,18 +48,10 @@ export default [
     widths,
     ready: ".issue-layout .issue-title",
     act: async (page: Page) => {
-      await detailed(page);
+      await waitForIssueView(page);
       await page.locator("#issue-tab-transcript").click();
       await page.locator(".issue-chat").waitFor();
     },
-  },
-  {
-    name: "issue-shell-merged-simple",
-    path: "/issues/ENG-99",
-    api,
-    widths,
-    ready: ".issue-layout .issue-title",
-    act: simple,
   },
   {
     name: "issue-shell-merged-detailed",
@@ -83,6 +59,6 @@ export default [
     api,
     widths,
     ready: ".issue-layout .issue-title",
-    act: detailed,
+    act: waitForIssueView,
   },
 ] satisfies Screen[];

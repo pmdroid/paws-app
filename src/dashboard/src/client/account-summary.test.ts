@@ -37,17 +37,15 @@ test("personal sign-in follows the payer for both roles and removes unavailable 
     expect(settingsRedirect("/settings/agent-accounts")).toBe("/settings/account");
   }
 });
-test("theme and issue preferences stay with the same workspace member across a role change", () => {
-  for (const key of ["paws.appearance", "paws.issueViewMode"]) {
-    const preference = (user: string, workspace: string, role: string) => {
-      setWorkspaceReader(JSON.stringify([user, workspace, role]), true);
-      return preferenceKey(key);
-    };
-    const alice = preference("alice", "one", "member");
-    expect(preference("alice", "two", "member")).not.toBe(alice);
-    expect(preference("bob", "one", "member")).not.toBe(alice);
-    expect(preference("alice", "one", "admin")).toBe(alice);
-  }
+test("the theme preference stays with the same workspace member across a role change", () => {
+  const preference = (user: string, workspace: string, role: string) => {
+    setWorkspaceReader(JSON.stringify([user, workspace, role]), true);
+    return preferenceKey("paws.appearance");
+  };
+  const alice = preference("alice", "one", "member");
+  expect(preference("alice", "two", "member")).not.toBe(alice);
+  expect(preference("bob", "one", "member")).not.toBe(alice);
+  expect(preference("alice", "one", "admin")).toBe(alice);
 });
 test("account attention takes priority over other successful sign-ins", () => {
   const agent = bundledAgents[0]!;

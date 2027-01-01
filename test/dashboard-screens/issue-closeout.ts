@@ -1,4 +1,3 @@
-import type { Page } from "@playwright/test";
 import type {
   StatusAgentCheck,
   StatusCheck,
@@ -10,7 +9,7 @@ import {
   issueResource,
   type FullStatus,
 } from "../../src/dashboard/test/fixtures";
-import { showIssueView, statusApi, type Screen } from "./screen";
+import { waitForIssueView, statusApi, type Screen } from "./screen";
 
 const ID = "ENG-101";
 const PATH = `/issues/${ID}`;
@@ -216,27 +215,20 @@ function api(scenario: Scenario): Record<string, unknown> {
   };
 }
 
-function view(mode: "simple" | "detailed") {
-  return async (page: Page) => {
-    await showIssueView(page, mode);
-  };
-}
-
-const READY: Record<Scenario, { simple: string; detailed: string }> = {
+const READY: Record<Scenario, { initial: string; target: string }> = {
   verify: {
-    simple: ".issue-layout .issue-title",
-    detailed: '[aria-label="Findings and evidence"]',
+    initial: ".issue-layout .issue-title",
+    target: '[aria-label="Findings and evidence"]',
   },
-  closeout: { simple: ".issue-layout .issue-title", detailed: "#issue-agent-checks" },
-  ready: { simple: "#issue-outcome", detailed: "#issue-outcome" },
-  queue: { simple: ".work-progress, #issue-outcome", detailed: ".work-progress, #issue-outcome" },
-  conflict: { simple: "#issue-outcome", detailed: "#issue-outcome" },
-  merged: { simple: "#issue-outcome", detailed: "#issue-outcome" },
-  paused: { simple: ".issue-layout", detailed: "#issue-agent-checks" },
-  stopped: { simple: ".issue-layout", detailed: "#issue-agent-checks" },
+  closeout: { initial: ".issue-layout .issue-title", target: "#issue-agent-checks" },
+  ready: { initial: "#issue-outcome", target: "#issue-outcome" },
+  queue: { initial: ".work-progress, #issue-outcome", target: ".work-progress, #issue-outcome" },
+  conflict: { initial: "#issue-outcome", target: "#issue-outcome" },
+  merged: { initial: "#issue-outcome", target: "#issue-outcome" },
+  paused: { initial: ".issue-layout", target: "#issue-agent-checks" },
+  stopped: { initial: ".issue-layout", target: "#issue-agent-checks" },
 };
 
-const SIMPLE: readonly Scenario[] = ["closeout", "merged"];
 const SCENARIOS: readonly Scenario[] = [
   "verify",
   "closeout",
@@ -248,38 +240,24 @@ const SCENARIOS: readonly Scenario[] = [
   "stopped",
 ];
 
-export default SCENARIOS.flatMap((scenario): Screen[] => [
-  ...(SIMPLE.includes(scenario)
-    ? [
-        {
-          name: `issue-closeout-${scenario}-simple`,
-          path: PATH,
-          api: api(scenario),
-          widths: WIDTHS,
-          ready: READY[scenario].simple,
-          act: view("simple"),
-        },
-      ]
-    : []),
-  {
-    name: `issue-closeout-${scenario}-detailed`,
-    path: PATH,
-    api: api(scenario),
-    widths: WIDTHS,
-    ready: READY[scenario].simple,
-    act: async (page) => {
-      await view("detailed")(page);
-      if (READY[scenario].detailed === "#issue-agent-checks" || scenario === "verify")
-        await page.locator("#issue-tab-checks").click();
-      const target = page.locator(READY[scenario].detailed).first();
-      const setup = page.locator("details.issue-setup:not([open]) > summary");
-      if (await setup.isVisible()) await setup.click();
-      if (scenario === "verify") {
-        const checks = page.locator('#issue-closeout-toggle[aria-expanded="false"]');
-        if (await checks.isVisible()) await checks.click();
-      }
-      await target.waitFor();
-      if (scenario === "verify") await target.scrollIntoViewIfNeeded();
-    },
+export default SCENARIOS.map((scenario): Screen => ({
+  name: `issue-closeout-${scenario}-detailed`,
+  path: PATH,
+  api: api(scenario),
+  widths: WIDTHS,
+  ready: READY[scenario].initial,
+  act: async (page) => {
+    await waitForIssueView(page);
+    if (READY[scenario].target === "#issue-agent-checks" || scenario === "verify")
+      await page.locator("#issue-tab-checks").click();
+    const target = page.locator(READY[scenario].target).first();
+    const setup = page.locator("details.issue-setup:not([open]) > summary");
+    if (await setup.isVisible()) await setup.click();
+    if (scenario === "verify") {
+      const checks = page.locator('#issue-closeout-toggle[aria-expanded="false"]');
+      if (await checks.isVisible()) await checks.click();
+    }
+    await target.waitFor();
+    if (scenario === "verify") await target.scrollIntoViewIfNeeded();
   },
-]) satisfies Screen[];
+})) satisfies Screen[];

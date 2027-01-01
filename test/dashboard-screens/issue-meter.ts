@@ -10,7 +10,7 @@ import {
   issueResource,
   type FullStatus,
 } from "../../src/dashboard/test/fixtures";
-import { SCREEN_NOW, showIssueView, statusApi, type Screen } from "./screen";
+import { SCREEN_NOW, waitForIssueView, statusApi, type Screen } from "./screen";
 
 const MIN = 60_000;
 const NOW = Date.parse(SCREEN_NOW);
@@ -191,7 +191,7 @@ const setup = issueApi(
 );
 
 const detailed = async (page: Page) => {
-  await showIssueView(page, "detailed");
+  await waitForIssueView(page);
   if (!(await page.locator(".issue-meter[open]").isVisible())) {
     await page.getByRole("tab", { name: "Run history" }).click();
     const usage = page.locator(".issue-rail-usage");
@@ -206,13 +206,13 @@ const widths = [1440, 390];
 
 export default [
   {
-    name: "issue-meter-running-simple",
+    name: "issue-meter-running-summary",
     path: "/issues/ENG-102",
     api: running,
     widths,
     ready: METER,
     act: async (page: Page) => {
-      await showIssueView(page, "simple");
+      await waitForIssueView(page);
       await page.getByRole("tab", { name: "Run history" }).click();
       const usage = page.locator(".issue-rail-usage > summary");
       if (await usage.isVisible()) await usage.click();

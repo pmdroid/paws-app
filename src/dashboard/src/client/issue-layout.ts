@@ -78,17 +78,6 @@ function slot(name: IssueSlot, html: string, tag = "div", attrs = ""): string {
   return `<${tag} data-issue-slot="${name}"${attrs}>${html}</${tag}>`;
 }
 
-export interface IssueViewToggle {
-  label: "Simple view" | "Detailed view";
-  value: IssueView;
-}
-
-export function viewToggle(view: IssueView): IssueViewToggle {
-  return view === "detailed"
-    ? { label: "Simple view", value: "simple" }
-    : { label: "Detailed view", value: "detailed" };
-}
-
 export function agentChecksDisclosure(input: {
   checks: string;
   counts: readonly StatusAgentCheck[];
