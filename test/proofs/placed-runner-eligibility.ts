@@ -196,11 +196,16 @@ export default {
     await account(0);
     proof.expect("disabling a busy account clears the wait", await ready());
     await account(1);
+    // Why: A new runner also gets the accounts that its owner's other runners have.
+    const shared = new Set(
+      bindings.filter((row) => row.runnerId !== newly).map((row) => row.accountId),
+    );
     await bindAgentAccount(db, {
       userId,
       workspaceId: workspace.id,
       runnerId: previous,
-      accountId: bindings.find((row) => row.runnerId === newly)!.accountId,
+      accountId: bindings.find((row) => row.runnerId === newly && !shared.has(row.accountId))!
+        .accountId,
       now: NOW,
     });
     proof.expect("another ready binding clears the wait", await ready());
