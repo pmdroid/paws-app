@@ -302,6 +302,7 @@ async function setup() {
     await reset();
     const record = await item();
     const notices: string[] = [];
+    const temporary: string[] = [];
     const turn = () =>
       followTurn(
         backend,
@@ -316,7 +317,9 @@ async function setup() {
         pawsRoot: root,
         networkGit: async () => "",
         onEvent(event) {
-          if (event.type === "progress") notices.push(event.text);
+          if (event.type !== "progress") return;
+          notices.push(event.text);
+          if (event.temporary) temporary.push(event.text);
         },
       });
     /* Why: B waits out the first turn: runners enrolled in the same millisecond tie on everything
@@ -351,7 +354,7 @@ async function setup() {
       await exec(sql`UPDATE run SET status='ended' WHERE id=${record.runId}`);
       await free();
     }
-    return { record, onA, onB, sealed, notices };
+    return { record, onA, onB, sealed, notices, temporary };
   }
   async function free() {
     for (const [name, runnerId] of Object.entries(runners)) {
@@ -540,6 +543,22 @@ test("a run that stays on its runner never sends restoreSession", async () => {
   expect(onB.restoreSession).toBeUndefined();
   expect(onB.resumeSessionId).toBe("claude-session");
   expect(notices.some((notice) => notice.startsWith("Moved this run"))).toBe(false);
+});
+
+test("the lines of a turn's start are temporary, and what the agent writes is not", async () => {
+  const { notices, temporary } = await context.move({
+    stay: true,
+    events: [
+      { type: "progress", text: "Preparing the repository.", preparation: "started" },
+      { type: "progress", text: "Found the cause." },
+    ],
+  });
+  expect(temporary).toEqual([
+    expect.stringMatching(/^Starting on A in /),
+    expect.stringMatching(/^Continuing the agent's session on A in /),
+    "Preparing the repository.\n",
+  ]);
+  expect(notices).toContain("Found the cause.");
 });
 
 test("a run moved from its offline runner posts and journals the restore outcome", async () => {

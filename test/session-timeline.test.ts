@@ -32,6 +32,7 @@ async function withPosts(run: (db: Db) => Promise<void>) {
           body,
           sourceKey,
           ...activityFacts(sourceKey),
+          ...(sourceKey.startsWith("post:preparing:") ? { temporary: true } : {}),
           now: NOW + index,
         }),
       );
@@ -65,7 +66,7 @@ test("an item with a tracker session shows its agent's updates and people's mess
   });
 });
 
-test("an item with no tracker session still shows every post of its own", async () => {
+test("an item with no tracker session still shows every post of its own, the temporary ones too", async () => {
   await withPosts(async (db) => {
     await seed(db, (q) =>
       q.orm

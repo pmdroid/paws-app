@@ -272,17 +272,21 @@ export function createLinearSessionMirror(
     signal: IssueRequestOptions | undefined,
     link: SessionUrl | null,
   ) {
-    // Invariant: Linear refuses a second activity under one id with another text, and the late text depends on the time, so the first text is kept for every repeat.
+    // Invariant: Linear refuses a second activity under one id that differs from the first, and the late text depends on the time, so what the first one said is kept for every repeat. A saved text alone is from a first one that stays as a message.
     const key = acknowledgedKey(linearSessionId);
-    const kept = await state.get(key);
-    const body = typeof kept === "string" ? kept : acknowledgementBody(createdAtMs, now());
-    if (kept !== body) await state.set(key, body);
+    const kept = (await state.get(key)) as string | { body: string; temporary: true } | null;
+    const first =
+      typeof kept === "string"
+        ? { body: kept }
+        : (kept ?? { body: acknowledgementBody(createdAtMs, now()), temporary: true });
+    if (kept === null) await state.set(key, first);
     await sessions.createActivity(
       {
         id: acknowledgementId(linearSessionId),
         sessionId: linearSessionId,
         kind: "thought",
-        body,
+        body: first.body,
+        ...("temporary" in first ? { ephemeral: true } : {}),
       },
       request(signal),
       link ? { sessionId: linearSessionId, addedExternalUrls: [link] } : undefined,
@@ -360,6 +364,9 @@ export function createLinearSessionMirror(
             body: session
               ? event.body.replaceAll("](</dashboard/", `](<${new URL(session).origin}/dashboard/`)
               : event.body,
+            ...(event.temporary && (event.kind === "thought" || event.kind === "action")
+              ? { ephemeral: true }
+              : {}),
           },
           request(signal),
         );
