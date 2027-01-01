@@ -1,9 +1,1 @@
-export default [
-  "core",
-
-  "db",
-  "issue-flows",
-  "issue-vm",
-  "item-phase",
-  "journal",
-];
+export default ["core", "db", "issue-flows", "issue-vm", "item-phase", "journal"];

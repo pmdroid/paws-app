@@ -23,6 +23,7 @@ export const MAX_SKILL_BYTES = 1024 * 1024;
 const EVENTS: Readonly<Record<ExtensionEventName, true>> = {
   "branch.checked": true,
   "review.completed": true,
+  "status.changed": true,
 };
 const CHECK_NEEDS: Readonly<Record<CheckNeed, true>> = {
   browser: true,

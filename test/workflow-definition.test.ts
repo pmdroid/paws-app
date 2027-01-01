@@ -50,7 +50,7 @@ const installed = [createWorkflowsPlugin(), createPylon(), ...examplePlugins(), 
     ({ package: "p", label: "p", build: "1", extension }) as never as InstalledExtension,
 );
 const kit: Kit = await offeredKit(
-  { list: () => installed, ready: async () => ({ values: {}, revision: 1 }) },
+  { list: () => installed, ready: async () => ({ values: {}, saved: {}, revision: 1 }) },
   "w",
   {} as never,
 );

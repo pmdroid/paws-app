@@ -38,7 +38,7 @@ export function signedInPlugins({
   const own: Pick<OwnExtensions, "list" | "ready" | "pawsOf"> = {
     list: () => plugins.map(asInstalled),
     ready: async (_, { extension }) =>
-      notReady(extension.definition.name) ?? { values: {}, revision: 0 },
+      notReady(extension.definition.name) ?? { values: {}, saved: {}, revision: 0 },
     pawsOf: (_, { values, signal }, secrets) => {
       secrets.push(...read);
       const paws = {
