@@ -284,7 +284,7 @@ const withoutRun = ({ means }: Judged): Judged => ({ ...plain(means, means), sig
 export function statusOf(facts: StatusFacts): Status {
   const { steps, head, now } = resolve(facts);
   const { run, seesRun } = facts;
-  const lines = seesRun ? steps.map(({ step, now }) => lineOf(step, now)) : [];
+  const lines = seesRun ? steps.map((one) => lineOf(one.step, one.now)) : [];
   const step = seesRun ? head?.step : undefined;
   return {
     ...shown(head && !seesRun ? withoutRun(now) : now),

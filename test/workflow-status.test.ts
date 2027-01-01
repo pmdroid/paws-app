@@ -26,7 +26,7 @@ import { personRefusalSteps, seesRunSteps } from "../src/workflows/access";
 import type { Definition } from "../src/workflows/definition";
 import { ownParts } from "../src/workflows/own-steps";
 import { flowFile, issueWorld, labelled, START, workOn, type IssueWorld } from "./issue-flow-world";
-import { seed } from "./pglite-fixtures";
+import { insertWorkItem, seed } from "./pglite-fixtures";
 
 const worlds: IssueWorld[] = [];
 afterEach(async () => {
@@ -168,6 +168,7 @@ async function seedRun(
   team: string | null,
   steps: Record<string, Seeded>,
   itemId?: string,
+  input: object = {},
 ) {
   const subject = `run-${++runs}`;
   return db.transaction(function* (q) {
@@ -175,7 +176,7 @@ async function seedRun(
       q,
       {
         ...{ workspaceId: "workspace", workflow: "branches", team, subject, version: 1 },
-        ...{ trigger: "paws/schedule", definition: BRANCHES, commit: null, input: {} },
+        ...{ trigger: "paws/schedule", definition: BRANCHES, commit: null, input },
         ...{ content: subject, itemId: itemId ?? null, why: null },
       },
       Object.fromEntries(Object.entries(steps).map(([id, { state }]) => [id, { state }])),
@@ -286,11 +287,19 @@ test("many runs at once are seen by exactly the people who see each one alone", 
     await seedRun(world.db, null, steps),
   ];
   const { id: itemId } = await world.itemOf("A-1");
+  await insertWorkItem(world.db, "other");
+  ids.push(await seedRun(world.db, "Web", steps, "other", { repository: "acme/api" }));
+  ids.push(await seedRun(world.db, "Web", steps, undefined, { repository: "acme/api" }));
   const heads = await world.db.run(function* (q) {
     const of = yield* newestFlowHeadsSteps(q, [itemId]);
     return [...of.values(), ...(yield* workflowHeadsSteps(q, ids))] as StatusRunHead[];
   });
-  expect(heads).toHaveLength(5);
+  expect(heads).toHaveLength(7);
+  const ofBo = await world.db.run((q) => runsSeenSteps(q, heads, "bo"));
+  expect(ids.map((id) => ofBo.get(id)?.stopped)).toEqual([
+    ...[null, undefined, undefined, undefined],
+    ...["The team Web may not use acme/api. An admin can allow it.", null],
+  ]);
   for (const userId of ["ada", "bo", "cy", "nobody"]) {
     const seen = await world.db.run((q) => runsSeenSteps(q, heads, userId));
     for (const { id } of heads) {

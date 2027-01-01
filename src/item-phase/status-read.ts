@@ -216,8 +216,8 @@ function questionOf(context: Context, work: Work): StepFact["ask"] {
     const setup = sources.setupHolds.get(item.id);
     if (!setup || setup.workspacePays || setup.reason === "no-runner") return null;
     if (!phase.code.startsWith("setup_")) return null;
-    const line = who.who === YOU ? phase.text : "Waiting for its starter to sign in";
-    return { code: phase.code, line, ...who, since: setup.since, answerable: true };
+    const asks = who.who === YOU ? phase.text : "Waiting for its starter to sign in";
+    return { code: phase.code, line: asks, ...who, since: setup.since, answerable: true };
   }
   const since = at(phase.since);
   return facts.questions.length
@@ -373,9 +373,9 @@ const states = (own: Own, [a, b, c, d]: readonly [State, State, State, State]) =
 const STAYS = new Set<string>(["recovering", "awaiting_input", "failed", "paused", "manual"]);
 /* Invariant: How far the work is, as the run places it. Work that waits for a person or stopped stays where it was. */
 function placeOf({ item: { state }, facts }: Work): 0 | 1 | 2 {
-  const at = STAYS.has(state) ? facts.checkpoint : state;
-  if (at === "merge_queue" || (at === "awaiting_input" && facts.acceptedHead !== null)) return 2;
-  return at === "verifying" ? 1 : 0;
+  const was = STAYS.has(state) ? facts.checkpoint : state;
+  if (was === "merge_queue" || (was === "awaiting_input" && facts.acceptedHead !== null)) return 2;
+  return was === "verifying" ? 1 : 0;
 }
 
 /* Why: Work without a run goes through Paws' own flow, and only the work says how far it is. */
@@ -400,9 +400,9 @@ function placedStates({ reads }: Context, work: Work, own: Own, rows: StatusRun<
   const row = (id: string): State => rows[id]?.state ?? "open";
   const { state } = work.item;
   const steps = Object.fromEntries(
-    Object.entries(rows).map(([id, { state, execution }]) => [
+    Object.entries(rows).map(([id, { execution, ...one }]) => [
       id,
-      { state, ...(execution ? { execution: execution.id } : {}) },
+      { state: one.state, ...(execution ? { execution: execution.id } : {}) },
     ]),
   );
   if (isTerminalWorkItemState(state) || STAYS.has(state) || !reads.flows.begunWork({ steps }, own))
