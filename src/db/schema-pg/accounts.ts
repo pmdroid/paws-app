@@ -108,6 +108,8 @@ export const runnerCommandAccount = pgTable(
       .references(() => agentAccountBinding.id),
     named: integer().notNull(),
     recordedAt: bigint("recorded_at", { mode: "number" }).notNull(),
+    /* Invariant: The saved key that the turn started with, or null until a runner took the command. */
+    keyRevision: bigint("key_revision", { mode: "number" }),
   },
   (table) => [
     index("runner_command_account_binding").on(table.bindingId),

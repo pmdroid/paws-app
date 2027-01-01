@@ -23,6 +23,7 @@ import { awaitLostPublicationSteps } from "./runner-backend-reads";
 import { runnerLeaseCutoff } from "./runner-lease";
 import type { WorkItemRecord } from "./items";
 import { branchHeldByOtherItemSteps } from "./work-item-fields";
+import { pinKeyRevisionSteps } from "./model-calls";
 import { itemWorkRunSteps } from "./turn-executions";
 
 export function* itemOpenRunnerWorkRunsSteps(q: Q, itemId: string) {
@@ -526,6 +527,7 @@ export function* acknowledgeRunnerCommandSteps(
       .where(and(eq(c.id, commandId), eq(c.runnerId, runnerId)))
       .returning({ id: c.id }),
   );
+  if (rows.length > 0) yield* pinKeyRevisionSteps(q, commandId);
   return rows.length;
 }
 

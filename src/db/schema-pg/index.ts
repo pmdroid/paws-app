@@ -58,3 +58,4 @@ export * from "./executions";
 export * from "./work-executions";
 export * from "./verify-receipts";
 export * from "./workflows";
+export * from "./model-calls";

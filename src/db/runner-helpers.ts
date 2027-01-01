@@ -1,4 +1,5 @@
 import { and, asc, eq, gt, inArray, isNull, lt, sql, type SQL } from "drizzle-orm";
+import { pinKeyRevisionSteps } from "./model-calls";
 import { type Q, type Steps } from "./db";
 import { jsonFromText, jsonText } from "./json-text";
 
@@ -81,6 +82,7 @@ export function* acknowledgeRunnerHelperSteps(q: Q, id: string, at: number) {
       .set({ acknowledgedAt: sql`COALESCE(${helper.acknowledgedAt}, ${at})` })
       .where(eq(helper.id, id)),
   );
+  yield* pinKeyRevisionSteps(q, id);
 }
 
 export function* runnerHelperResultMatchesSteps(q: Q, id: string, payload: string): Steps<boolean> {

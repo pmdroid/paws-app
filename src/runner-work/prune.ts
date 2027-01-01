@@ -9,6 +9,7 @@ import {
   pruneLinearAccessEventsSteps,
   pruneMcpAuthCodesSteps,
   pruneMcpTokensSteps,
+  pruneModelCallsSteps,
   pruneRunnerEventsSteps,
   pruneEndedRunnerCommandsSteps,
   pruneEndedRunnerHelpersSteps,
@@ -46,6 +47,7 @@ export const LOOP_QUEUE_RETENTION_MS = {
   workspace_access_audit: 90 * DAY,
   mcp_auth_code: DAY,
   mcp_token: DAY,
+  model_call: 90 * DAY,
 } as const;
 
 type LoopQueue = keyof typeof LOOP_QUEUE_RETENTION_MS;
@@ -64,6 +66,7 @@ const LOOP_QUEUE_PRUNES: Record<LoopQueue, PruneSteps> = {
   workspace_access_audit: pruneWorkspaceAccessAuditSteps,
   mcp_auth_code: pruneMcpAuthCodesSteps,
   mcp_token: pruneMcpTokensSteps,
+  model_call: pruneModelCallsSteps,
 };
 
 export const RUNNER_TABLE_RETENTION_MS = {

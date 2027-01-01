@@ -76,6 +76,7 @@ type CommandAccount = {
   bindingId: string;
   named: boolean;
   recordedAt: number;
+  keyRevision: number | null;
 };
 
 type AgentAccountErrorCode =
