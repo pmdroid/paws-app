@@ -24,6 +24,7 @@ import {
   type WorkItemRecord,
   type WorkStartRecord,
 } from "../db";
+import { assertRunMove, assertStepMove } from "./moves";
 import { DEFAULT, elsewhere, pickFlow, type Picked } from "./pick";
 import { blockOf, ISSUE, SHIPPED, SHIPPED_FLOW, type FlowShape } from "./shape";
 
@@ -223,6 +224,7 @@ export function* issueChangedSteps(q: Q, itemId: string, now: number): Steps<voi
   const item = yield* getWorkItemSteps(q, itemId);
   const start = yield* workStartSteps(q, itemId);
   if (!item || !start || issueWork({ item, start }).content === run.content) return;
+  assertRunMove(run, "replaced");
   yield* endWorkflowRunSteps(q, run, "replaced", "The issue changed.", now);
   const { workflow: id, team, definition, commit } = run;
   const flow = { id, team, definition, commit, why: run.why as Chosen["why"] };
@@ -251,8 +253,9 @@ export function* flowElsewhereSteps(
 /* Why: An issue that becomes a sub-issue of another hand-over starts with it, so a question of its own is over. */
 export function* leaveFlowSteps(q: Q, itemId: string, now: number): Steps<void> {
   const run = yield* lockOpenFlowSteps<FlowShape>(q, itemId);
-  if (run && waitsForFlow(run))
-    yield* endWorkflowRunSteps(q, run, "replaced", "It now starts with its parent.", now);
+  if (!run || !waitsForFlow(run)) return;
+  assertRunMove(run, "replaced");
+  yield* endWorkflowRunSteps(q, run, "replaced", "It now starts with its parent.", now);
 }
 
 /* Why: Handing the issue over again is the way on when the agent could not start, also for somebody else when the first person
@@ -270,6 +273,7 @@ export function* handedAgainSteps(
   const { reason: _reason, ...row } = run.steps[implement]!;
   const by = (yield* usable(q, row.by!)) ? row.by! : userId;
   const state = row.state === "failed" ? "ready" : row.state;
+  assertStepMove(run, implement, state);
   const steps = { ...run.steps, [implement]: { ...row, by, state } };
   if (yield* saveWorkflowRunSteps(q, run, { ...run, steps }, now))
     yield* wakeRunSteps(q, run.id, `again:${run.revision}`, now);

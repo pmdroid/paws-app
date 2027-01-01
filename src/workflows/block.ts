@@ -24,6 +24,7 @@ import {
 } from "../db";
 import {
   after,
+  assertStepMove,
   begunWork,
   BLOCK,
   blockOf,
@@ -61,6 +62,7 @@ const withRows = (run: Run, rows: Readonly<Record<string, Partial<WorkflowStepRo
     ...run.steps,
     ...Object.fromEntries(
       Object.entries(rows).map(([id, row]) => {
+        if (row.state) assertStepMove(run, id, row.state);
         const { reason: _, ...before } = run.steps[id]!;
         return [id, { ...before, ...row } as WorkflowStepRow];
       }),
@@ -98,10 +100,10 @@ const reopened = (run: Run, rows: readonly (readonly [string, WorkflowStepRow])[
   steps: {
     ...run.steps,
     ...Object.fromEntries(
-      rows.map(([id, { execution }]) => [
-        id,
-        { state: "open", ...(execution ? { execution } : {}) } as const,
-      ]),
+      rows.map(([id, { execution }]) => {
+        assertStepMove(run, id, "open");
+        return [id, { state: "open", ...(execution ? { execution } : {}) } as const];
+      }),
     ),
   },
 });
@@ -220,6 +222,12 @@ const passedBy = (run: Run, block: Block): Run => {
   return withRows(next, Object.fromEntries(held.map(([id]) => [id, skipped])));
 };
 
+/* Why: The flow sees only where the work is now. Since its last look the work can have gone back and ended another way, or
+ * somebody merged it at the code host. So these two steps open again before they take in the end, whatever they said before.
+ */
+const openedForEnd = (run: Run, { pull, merge }: Block) =>
+  withRows(run, { [pull]: { state: "open" }, [merge]: { state: "open" } });
+
 /* Invariant: Takes in where the work of the issue is, and once how it ended. A failed work can start again, so it ends
  * nothing.
  */
@@ -237,17 +245,18 @@ export function* followItemSteps(q: Q, run: Run): Steps<Run> {
     return run;
   if (last.state !== "open" && last.state !== "running") return run;
   if (item.state === "cancelled") return { ...run, closed: "stopped" };
+  const next = openedForEnd(passedBy(run, block), block);
   const worked = { [implement]: { state: "done" }, [closeout]: { state: "done" } } as const;
   if (item.state === "completed") {
     const nothing = { state: "skipped", reason: NOT_MERGED } as const;
-    return withRows(passedBy(run, block), { ...worked, [pull]: nothing, [merge]: nothing });
+    return withRows(next, { ...worked, [pull]: nothing, [merge]: nothing });
   }
   const passed = yield* commitSteps(q, item, 2);
   const known = { state: "done", ...(passed ? { gives: passed } : {}) } as const;
   const gives = yield* landedSteps(q, item);
   const link = gives?.link ?? (yield* getItemPullRequestSteps(q, item.id))?.pullUrl ?? "";
   const tells = gives !== null || !wantsMerge(run, merge);
-  return withRows(passedBy(run, block), {
+  return withRows(next, {
     ...{ [implement]: known, [closeout]: known },
     [pull]: { state: "done", ...(passed ? { gives: { ...passed, link } } : {}) },
     [merge]: tells ? { state: "done", ...(gives ? { gives } : {}) } : { state: "ready" },
