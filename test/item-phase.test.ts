@@ -14,8 +14,13 @@ import { PHASE_KINDS as CONTRACT_KINDS } from "../src/dashboard/src/contract";
 import {
   addWorkflowRunSteps,
   beginImplementRun,
+  fixRoundsSteps,
+  fixTriesSteps,
+  getWorkItem,
   holdForRunnerSetup,
   itemPhaseOperation,
+  restart,
+  restartLimitSteps,
   itemPhaseObservationsSteps,
   saveItemHolds,
   syncSteps,
@@ -39,11 +44,13 @@ import {
   type StepFact,
   type WorkFact,
 } from "../src/item-phase";
+import { dashboardPath } from "../src/dashboard-links";
+import { FLOW_RULES } from "../src/issue-flows";
 import { itemIssueVmPhasesSteps } from "../src/issue-vm";
 import { dispatch } from "../src/scheduler";
 import { runsSeenSteps } from "../src/workflows";
 import { workspaceAdmission } from "./fake-workspace";
-import { insertWorkItemSteps, seed } from "./pglite-fixtures";
+import { insertWorkItem, insertWorkItemSteps, seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { NOW, REPOSITORY, workspaceWithRunners } from "./runner-slot-fixture";
 
@@ -526,7 +533,8 @@ test("work with no Linear session has a phase in its workspace", async () => {
 
 /* Invariant: The rules of the status, on facts alone. */
 const fact = (id: string, over: Partial<StepFact> = {}): StepFact => ({
-  ...{ id, title: id, plugin: null, state: "running", optional: false, again: false, tries: null },
+  ...{ id, title: id, plugin: null, state: "running", optional: false, closed: false },
+  ...{ again: false, tries: null },
   ...{ ask: null, stuck: null, hold: null, setup: null, sign: null, said: null, since: null },
   ...over,
 });
@@ -657,6 +665,51 @@ test("failed work waits for Retry, also when no step of it is open", () => {
   expect(statusOf(factsWith([]))).toMatchObject({ means: "waiting", code: "between_steps" });
 });
 
+test("a step that says something is shown by it, and its result only once it is done", () => {
+  const said = {
+    ...word("live"),
+    facts: { all: 4 },
+    since: 3,
+    signalAt: 7,
+    means: "result",
+  } as const;
+  const [done, runs] = statusOf(
+    factsWith([fact("a", { state: "done", said }), fact("b", { said })]),
+  ).steps;
+  expect(done).toMatchObject({
+    ...{ means: "done", code: "live", line: "Line of live", facts: { all: 4 } },
+    ...{ since: iso(3), lastSignalAt: iso(7) },
+  });
+  expect(runs).toMatchObject({ means: "working", code: "running", facts: {} });
+  const looks = fact("c", { said: { ...said, means: "waiting", until: 9 } });
+  expect(statusOf(factsWith([looks]))).toMatchObject({
+    ...{ means: "waiting", until: iso(9), lastSignalAt: iso(7), silent: 0 },
+  });
+});
+
+test("a step whose run ended asks nobody, owes nothing and never takes the headline", () => {
+  const who = {
+    who: { kind: "you", name: null },
+    act: { kind: "a", label: "b", href: "c" },
+  } as const;
+  const steps = [
+    fact("asks", { ...ASKS, closed: true }),
+    fact("quiet", { ...SILENT, closed: true }),
+    fact("broken", { state: "failed", stuck: { ...word("failed"), ...who }, closed: true }),
+    fact("later", { state: "open", closed: true }),
+    fact("works"),
+  ];
+  const now = statusOf(factsWith(steps));
+  expect(now).toMatchObject({ means: "working", step: { id: "works" }, silent: 0 });
+  expect(now.steps).toMatchObject([
+    { means: "cancelled", code: "stopped", asks: false },
+    { means: "cancelled", code: "stopped", silent: false },
+    { means: "failed", who: null, act: null },
+    { means: "cancelled", code: "skipped" },
+    { means: "working" },
+  ]);
+});
+
 test("a run without work has a status from its start to its end", () => {
   const run = (ended: "done" | "stopped" | "replaced" | null, over: Partial<StepFact>) =>
     statusOf(
@@ -724,7 +777,7 @@ const OF_STEP = new Set<WaitReason>([
 ]);
 const SEES_ALL: StatusReads = {
   ...{ runnerNames: "all", issues: "all", accessDetail: true, runs: "all" },
-  viewer: { userId: null, admin: false },
+  ...{ viewer: { userId: null, admin: false }, flows: FLOW_RULES, path: dashboardPath },
 };
 const stateFor = (reason: WaitReason): WorkItemState => {
   if (reason === "start_request") return "proposed";
@@ -816,6 +869,44 @@ test("a merge wait brings its numbers, and what the agent has to do asks no pers
   expect(found.get("approval")).toMatchObject({ means: "person", who: { kind: "outside" } });
   expect(found.get("feedback")).toMatchObject({ means: "waiting", who: null });
   expect(found.get("paused")).toMatchObject({ means: "waiting", code: "merge_turn" });
+});
+
+test("a fix round shows its try, its limit and what runs again", async () => {
+  const { db } = await world();
+  const sendBack = async (id: string, reason: "ci" | "review" | "answer", now: number) => {
+    const item = (await getWorkItem(db, id))!;
+    await restart(db, item, { reason, body: reason, now, limit: 3 });
+  };
+  for (const id of ["one", "two", "three"]) await insertWorkItem(db, id, NOW);
+  await sendBack("one", "ci", NOW);
+  await sendBack("two", "ci", NOW);
+  await sendBack("two", "review", NOW + 1);
+  await sendBack("three", "ci", NOW);
+  await sendBack("three", "answer", NOW + 1);
+  await sendBack("three", "ci", NOW + 2);
+  const ids = ["one", "two", "three"];
+  const tries = await db.run((q) => fixTriesSteps(q, [...ids, "nothing"]));
+  for (const id of ids)
+    expect(tries.get(id)).toEqual(
+      await db.run(function* (q) {
+        return { round: yield* fixRoundsSteps(q, id), most: yield* restartLimitSteps(q, id) };
+      }),
+    );
+  expect(ids.map((id) => tries.get(id)?.round)).toEqual([1, 2, 1]);
+  expect(tries.has("nothing")).toBeFalse();
+  const status = (await db.run((q) => itemDetailedStatusesSteps(q, ids, NOW + 3, SEES_ALL))).get(
+    "two",
+  )!;
+  expect(status.steps).toMatchObject([
+    { id: "implement", again: true, tries: { round: 2, most: 3 } },
+    { id: "closeout", means: "not_started", again: true },
+    { id: "pr", again: false },
+    { id: "merge", again: false },
+  ]);
+  expect(status.rounds.map(({ cause, round }) => [cause, round])).toEqual([
+    ["ci", 1],
+    ["review", 2],
+  ]);
 });
 
 test("work without a run shows the steps of Paws' own flow in every state", async () => {

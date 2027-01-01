@@ -38,6 +38,8 @@ export type StepFact = Readonly<{
   plugin: string | null;
   state: "open" | "ready" | "running" | "asking" | "done" | "skipped" | "failed" | "unclear";
   optional: boolean;
+  /* Invariant: Its run ended before the step did. Nobody can act on it, and it owes no sign. */
+  closed: boolean;
   /* Invariant: The step ran before and was opened again. */
   again: boolean;
   /* Invariant: Which try this is, and after how many Paws stops. Null for a step that has no tries. */
@@ -52,8 +54,10 @@ export type StepFact = Readonly<{
   setup: Said | null;
   /* Invariant: The last sign of the step and whether the next one is late. Null for a step that owes none, as in a planned wait. */
   sign: Readonly<{ at: number | null; late: boolean }> | null;
-  /* Invariant: What the step said of itself. PAS-5137 fills it for the steps of plugins. */
-  said: (Said & Readonly<{ means: "waiting" | "working" | "person" }>) | null;
+  /* Invariant: What the step said of itself, and when it last did. A result counts only once the step is done. */
+  said:
+    | (Said & Readonly<{ means: "waiting" | "working" | "result"; signalAt?: number | null }>)
+    | null;
   since: number | null;
 }>;
 
@@ -161,22 +165,30 @@ function openStep(step: StepFact): Judged {
       ...{ means: "unknown", code: "no_activity", line: "No current activity reported" },
       signalAt: sign.at,
     };
-  if (said) return { ...said, signalAt: sign?.at ?? null };
+  if (said && said.means !== "result")
+    return { ...said, means: said.means, signalAt: sign?.at ?? said.signalAt ?? null };
   if (ask) return { ...ask, means: "waiting", who: null, act: null };
   if (step.state === "ready") return plain("waiting", "ready", since);
   return { ...plain("working", "running", since), line: "Running", signalAt: sign?.at ?? null };
 }
 
+const SKIPPED = { ...plain("cancelled", "skipped"), line: "Skipped" };
 function judge(step: StepFact): Judged {
-  switch (step.state) {
+  const { state, closed, said, stuck, since } = step;
+  switch (state) {
     case "open":
-      return plain("not_started", "open");
+      return closed ? SKIPPED : plain("not_started", "open");
     case "done":
-      return plain("done", "done", step.since);
+      return said?.means === "result" ? judged("done", said) : plain("done", "done", since);
     case "skipped":
-      return { ...plain("cancelled", "skipped"), line: "Skipped", detail: step.stuck?.detail };
+      return { ...SKIPPED, detail: stuck?.detail };
+    case "failed":
+    case "unclear":
+      return closed && stuck
+        ? { ...judged("failed", stuck), who: null, act: null }
+        : openStep(step);
     default:
-      return openStep(step);
+      return closed ? { ...plain("cancelled", "stopped"), line: "Stopped" } : openStep(step);
   }
 }
 
@@ -188,7 +200,8 @@ const shown = (now: Judged): Shown => ({
   lastSignalAt: iso(now.signalAt === undefined ? now.since : now.signalAt),
 });
 
-const isOpen = ({ state }: StepFact) => !["open", "done", "skipped"].includes(state);
+const isOpen = ({ state, closed }: StepFact) =>
+  !closed && !["open", "done", "skipped"].includes(state);
 const isSilent = (step: StepFact, now: Judged) => isOpen(step) && now.means === "unknown";
 const lineOf = (step: StepFact, now: Judged): StepLine => ({
   ...shown(now),
@@ -235,7 +248,7 @@ function wholeOf({ work, run, steps }: StatusFacts): Judged | null {
     if (state === "manual")
       return { ...plain("paused", "manual", since), line: "Handed over for manual work" };
   } else if (run && run.ended !== null) return { ...ENDED[run.ended], since: run.endedAt };
-  const begun = steps.some(({ state }) => state !== "open" && state !== "ready");
+  const begun = steps.some(({ state, closed }) => !closed && state !== "open" && state !== "ready");
   if (begun || (work && work.state !== "planned")) return null;
   if (work?.ask) return judged("person", work.ask);
   if (work?.hold) return judged("waiting", work.hold);

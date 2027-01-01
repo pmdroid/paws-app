@@ -19,6 +19,8 @@ import {
   runStatusesSteps,
   type StatusReads,
 } from "../src/item-phase";
+import { dashboardPath } from "../src/dashboard-links";
+import { FLOW_RULES, leaveFlowSteps } from "../src/issue-flows";
 import { runsSeenSteps } from "../src/workflows";
 import { personRefusalSteps, seesRunSteps } from "../src/workflows/access";
 import type { Definition } from "../src/workflows/definition";
@@ -38,7 +40,7 @@ async function open(files: Record<string, string> | null = null) {
 
 const readsFor = (userId: string, over: Partial<StatusReads> = {}): StatusReads => ({
   ...{ runnerNames: "all", issues: "all", accessDetail: false },
-  viewer: { userId, admin: userId === "ada" },
+  ...{ viewer: { userId, admin: userId === "ada" }, flows: FLOW_RULES, path: dashboardPath },
   runs: (q, runs) => runsSeenSteps(q, runs, userId),
   ...over,
 });
@@ -122,6 +124,24 @@ test("the status follows the work past a step that stands between Closeout and t
   await world.answer("A-1", "ok", "go");
   await world.settle();
   expect((await status()).step?.id).toBe("pr");
+});
+
+test("work whose run was replaced goes on without it, and the old run asks nobody any more", async () => {
+  const world = await open({ "ask-first.yaml": flowFile("ask-first") });
+  await world.hand("B-1", labelled("B-1", "ask first"));
+  await world.settle();
+  const { id } = await world.itemOf("B-1");
+  const run = await world.runOf("B-1");
+  expect(await reader(world, id)()).toMatchObject({ means: "person", step: { run: run.id } });
+  await world.db.transaction((q) => leaveFlowSteps(q, id, world.clock.now()));
+  const now = await reader(world, id)();
+  expect(now).toMatchObject({ means: "not_started", outcome: null, step: null });
+  expect(now.steps.map((one) => one.id)).toEqual(["implement", "closeout", "pr", "merge"]);
+  const old = (
+    await world.db.run((q) => runStatusesSteps(q, [run.id], world.clock.now(), readsFor("bo")))
+  ).get(run.id)!;
+  expect(old).toMatchObject({ means: "cancelled", code: "replaced", who: null, act: null });
+  expect(old.steps[0]).toMatchObject({ id: "go", means: "cancelled", asks: false, act: null });
 });
 
 const step = (use: string, over: object = {}) => ({

@@ -12,7 +12,8 @@ import type { WorkflowRunHead, WorkflowStepRow } from "./workflows";
 export type StatusItem = Readonly<{
   acceptedHead: string | null;
   checkpoint: Checkpoint["phase"] | null;
-  owner: Readonly<{ id: string; name: string | null }> | null;
+  /* Invariant: Whose work it is. Before anybody started it, that is the person who wrote or handed it over. */
+  starter: Readonly<{ id: string; name: string | null }> | null;
   /* Invariant: A draft is opened early for CI and doesn't count as the pull request of the work. */
   pull: "draft" | "open" | null;
   waits: readonly WaitRecord[];
@@ -37,20 +38,29 @@ export function* statusItemsSteps(
   itemIds: readonly string[],
   now: number,
 ): Steps<StatusItems> {
-  const { workItem: i, workspaceUser: u, itemPullRequest: p, question, fixRecord } = q.t;
+  const { workItem: i, workStart: w, workspaceUser: u, itemPullRequest: p } = q.t;
+  const { question, fixRecord } = q.t;
   const ids = [...itemIds];
   const phases = yield* itemPhaseSourcesSteps(q, ids, now);
   const rows = yield* q.all(
     q.orm
       .select({
         ...{ id: i.id, acceptedHead: i.acceptedHead, checkpoint: i.checkpoint },
-        ...{ owner: i.ownerUserId, ownerName: u.name, draft: p.draft },
+        ...{ owner: i.ownerUserId, proposedBy: w.proposedBy, draft: p.draft },
       })
       .from(i)
-      .leftJoin(u, eq(u.id, i.ownerUserId))
+      .leftJoin(w, eq(w.itemId, i.id))
       .leftJoin(p, eq(p.itemId, i.id))
       .where(inArray(i.id, ids)),
   );
+  const starters = rows.flatMap(({ owner, proposedBy }) => owner ?? proposedBy ?? []);
+  const people = yield* q.all(
+    q.orm
+      .select({ id: u.id, name: u.name })
+      .from(u)
+      .where(inArray(u.id, [...new Set(starters)])),
+  );
+  const names = new Map(people.map(({ id, name }) => [id, name]));
   const waits = Map.groupBy(yield* listWaitsSteps(q, ids), (row) => row.itemId);
   const questions = Map.groupBy(
     yield* q.all(
@@ -85,11 +95,12 @@ export function* statusItemsSteps(
     (row) => row.itemId,
   );
   const tries = yield* fixTriesSteps(q, ids);
-  const items = rows.map(({ id, acceptedHead, checkpoint, owner, ownerName, draft }) => {
+  const items = rows.map(({ id, acceptedHead, checkpoint, owner, proposedBy, draft }) => {
+    const starter = owner ?? proposedBy;
     const item: StatusItem = {
       acceptedHead,
       checkpoint: (checkpoint as Checkpoint | null)?.phase ?? null,
-      owner: owner === null ? null : { id: owner, name: ownerName },
+      starter: starter === null ? null : { id: starter, name: names.get(starter) ?? null },
       pull: draft === null ? null : draft ? "draft" : "open",
       waits: waits.get(id) ?? [],
       questions: questions.get(id) ?? [],

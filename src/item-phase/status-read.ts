@@ -5,7 +5,6 @@ import {
   type WaitReason,
   type WorkItemState,
 } from "../core";
-import { dashboardIssuePath, dashboardPath } from "../dashboard-links";
 import {
   newestFlowHeadsSteps,
   statusItemsSteps,
@@ -23,14 +22,6 @@ import {
   type Steps,
   type WaitRecord,
 } from "../db";
-import {
-  begunWork,
-  BLOCK,
-  blockOf,
-  inOrder,
-  SHIPPED_FLOW,
-  type FlowShape,
-} from "../issue-flows";
 import {
   currentPhasesForItemsSteps,
   type CurrentPhase,
@@ -52,6 +43,34 @@ import {
 } from "./status";
 import { ruleOf, waitFactOf } from "./waits";
 
+type State = StepFact["state"];
+type Flow = Readonly<{
+  steps: Readonly<
+    Record<
+      string,
+      Readonly<{
+        use: string;
+        with: Readonly<Record<string, unknown>>;
+        takes: Readonly<Record<string, string | readonly string[]>>;
+        when?: string | readonly string[] | undefined;
+        optional: boolean;
+      }>
+    >
+  >;
+}>;
+type Own = Readonly<Record<"implement" | "closeout" | "pull" | "merge", string>>;
+/* Invariant: `FLOW_RULES` of the flows, which lie above this module. */
+type FlowRules = Readonly<{
+  shipped: Flow;
+  blockOf(flow: Flow): Own | null;
+  inOrder(flow: Flow): string[];
+  begunWork(
+    run: Readonly<{
+      steps: Readonly<Record<string, Readonly<{ state: State; execution?: string }>>>;
+    }>,
+    own: Own,
+  ): boolean;
+}>;
 /* Security: Why nobody can press the buttons of a run now, and whether this person may. */
 type RunSight = Readonly<{ stopped: string | null; presses: boolean }>;
 export type StatusReads = Pick<
@@ -59,11 +78,12 @@ export type StatusReads = Pick<
   "runnerNames" | "issues" | "accessDetail"
 > &
   Readonly<{
+    flows: FlowRules;
+    /* Invariant: The address of a page of the dashboard. */
+    path: (page: string) => string;
     viewer: Readonly<{ userId: string | null; admin: boolean }>;
     /* Security: Asked before the words of any run are read. A run that isn't in the answer gives only its meaning. */
-    runs:
-      | "all"
-      | ((q: Q, runs: readonly StatusRunHead[]) => Steps<ReadonlyMap<string, RunSight>>);
+    runs: "all" | ((q: Q, runs: readonly StatusRunHead[]) => Steps<ReadonlyMap<string, RunSight>>);
     vms?: (
       q: Q,
       itemIds: readonly string[],
@@ -86,14 +106,13 @@ export const OWN_TITLES: Readonly<Record<string, string>> = {
   "paws/report": "Keep it as the result",
 };
 
-type State = StepFact["state"];
 type Work = Readonly<{
   item: ItemPhaseItem;
   facts: StatusItem;
   phase: CurrentPhase;
   sources: ItemPhaseSources;
 }>;
-type Run = Readonly<{ head: StatusRunHead; stored: StatusRun<FlowShape>; sight: RunSight | null }>;
+type Run = Readonly<{ head: StatusRunHead; stored: StatusRun<Flow>; sight: RunSight | null }>;
 type Context = Readonly<{ reads: StatusReads; now: number }>;
 type Speaks = Pick<StepFact, "ask" | "stuck" | "hold" | "setup" | "sign" | "said">;
 
@@ -104,28 +123,23 @@ const SILENCE: Speaks = {
 const at = (iso: string | null) => (iso === null ? null : Date.parse(iso));
 const sentence = (line: string) => line.slice(0, 1).toUpperCase() + line.slice(1);
 const YOU: Who = { kind: "you", name: null };
-const PLUGINS: Act = {
-  ...{ kind: "plugin-settings", label: "Open the plugins" },
-  href: dashboardPath("/workspace/plugins"),
-};
 
-const admins = ({ reads }: Context) => ({
-  who: reads.viewer.admin ? YOU : ({ kind: "admin", name: null } as const),
-  act: reads.viewer.admin ? PLUGINS : null,
-});
+function adminOf({ reads: { viewer, path } }: Context): { who: Who; act: Act | null } {
+  if (!viewer.admin) return { who: { kind: "admin", name: null }, act: null };
+  const href = path("/workspace/plugins");
+  return { who: YOU, act: { kind: "plugin-settings", label: "Open the plugins", href } };
+}
 
-const isOwner = ({ reads }: Context, { owner }: StatusItem) =>
-  owner !== null && owner.id === reads.viewer.userId;
 function starterOf(context: Context, { item, facts }: Work) {
-  const { issues, viewer } = context.reads;
-  const you = isOwner(context, facts);
+  const { issues, viewer, path } = context.reads;
+  const you = facts.starter !== null && facts.starter.id === viewer.userId;
   const sees = issues === "all" || issues.has(item.identifier);
   const act: Act = {
     ...{ kind: "open-work", label: "Open the issue" },
-    href: dashboardIssuePath(item.identifier),
+    href: path(`/issues/${encodeURIComponent(item.identifier)}`),
   };
   return {
-    who: you ? YOU : ({ kind: "starter", name: facts.owner?.name ?? null } as const),
+    who: you ? YOU : ({ kind: "starter", name: facts.starter?.name ?? null } as const),
     act: sees && (you || viewer.admin) ? act : null,
   };
 }
@@ -166,7 +180,7 @@ function waitSpeaks(
     since: row?.since ?? null,
     until: typeof until === "number" ? until : null,
   };
-  if (rule === "setup") return { setup: { ...said, ...admins(context) } };
+  if (rule === "setup") return { setup: { ...said, ...adminOf(context) } };
   if (rule === "person")
     return {
       ask: {
@@ -214,7 +228,7 @@ function questionOf(context: Context, work: Work): StepFact["ask"] {
     : { code: "awaiting_input", line, ...who, since, answerable: true };
 }
 
-const PULL = BLOCK[2];
+const PULL = "paws/pull-request";
 /* Invariant: What is known of the work itself, for the one of Paws' four steps that it is at. */
 function workSpeaks(context: Context, work: Work, use: string): Speaks {
   const { item, phase, sources } = work;
@@ -236,10 +250,10 @@ function workSpeaks(context: Context, work: Work, use: string): Speaks {
   const said = { code, line: sentence(text), since } as const;
   const setup = sources.setupHolds.get(item.id);
   if (code.startsWith("setup_") && setup) {
-    const { who } = admins(context);
+    const { who } = adminOf(context);
     if (code === "setup_workspace-key") spoken.push({ hold: { ...said, means: "waiting", who } });
     else if (setup.workspacePays || setup.reason === "no-runner")
-      spoken.push({ setup: { ...said, ...admins(context) } });
+      spoken.push({ setup: { ...said, ...adminOf(context) } });
   } else if (code.startsWith("issue_vm_")) spoken.push({ hold: { ...said, means: "working" } });
   else if (Object.hasOwn(WAIT_REASONS, code)) {
     const reason = code as WaitReason;
@@ -308,7 +322,7 @@ function flowSpeaks(
   const team = { kind: "team", name: head.team } as const;
   const act: Act = {
     ...{ kind: "open-run", label: "Open the run" },
-    href: dashboardPath(`/workflows/runs/${encodeURIComponent(head.id)}`),
+    href: context.reads.path(`/workflows/runs/${encodeURIComponent(head.id)}`),
   };
   const person = {
     who: head.team === null && work ? starterOf(context, work).who : presses ? YOU : team,
@@ -326,7 +340,7 @@ function flowSpeaks(
       hold:
         stopped === null
           ? null
-          : { code: "team_access", line: stopped, who: admins(context).who, means: "waiting" },
+          : { code: "team_access", line: stopped, who: adminOf(context).who, means: "waiting" },
     };
   }
   if (state === "failed" || state === "unclear" || state === "skipped")
@@ -339,7 +353,7 @@ function flowSpeaks(
     };
   if (state !== "ready" && state !== "running") return SILENCE;
   const missing = context.reads.missing?.(use)
-    ? { code: "plugin_missing", line: "Its plugin is not set up", ...admins(context) }
+    ? { code: "plugin_missing", line: "Its plugin is not set up", ...adminOf(context) }
     : null;
   return {
     ...SILENCE,
@@ -348,7 +362,6 @@ function flowSpeaks(
   };
 }
 
-type Own = Readonly<Record<"implement" | "closeout" | "pull" | "merge", string>>;
 const states = (own: Own, [a, b, c, d]: readonly [State, State, State, State]) =>
   new Map<string, State>([
     [own.implement, a],
@@ -383,7 +396,7 @@ function ownStates(work: Work, own: Own): Map<string, State> {
 }
 
 /* Why: The run takes in where its work is a moment later, so the work itself says it. */
-function placedStates(work: Work, own: Own, rows: StatusRun<FlowShape>["steps"]) {
+function placedStates({ reads }: Context, work: Work, own: Own, rows: StatusRun<Flow>["steps"]) {
   const row = (id: string): State => rows[id]?.state ?? "open";
   const { state } = work.item;
   const steps = Object.fromEntries(
@@ -392,7 +405,7 @@ function placedStates(work: Work, own: Own, rows: StatusRun<FlowShape>["steps"])
       { state, ...(execution ? { execution: execution.id } : {}) },
     ]),
   );
-  if (isTerminalWorkItemState(state) || STAYS.has(state) || !begunWork({ steps }, own))
+  if (isTerminalWorkItemState(state) || STAYS.has(state) || !reads.flows.begunWork({ steps }, own))
     return states(own, [row(own.implement), row(own.closeout), row(own.pull), row(own.merge)]);
   const held = (id: string): State =>
     row(id) === "running" || row(id) === "done" ? row(id) : "open";
@@ -426,7 +439,7 @@ function workFact(context: Context, work: Work): StatusFacts["work"] {
   const since = state === "planned" ? item.createdAt : (item.stateSince ?? item.createdAt);
   if (state !== "planned") return { state, since, ask: null, hold: null };
   const spoken = waitsOf(work).map((row) =>
-    waitSpeaks(context, work, BLOCK[0], row.reason, row),
+    waitSpeaks(context, work, "paws/implement", row.reason, row),
   );
   const held = spoken.find(({ hold, said }) => hold ?? said);
   return {
@@ -437,25 +450,28 @@ function workFact(context: Context, work: Work): StatusFacts["work"] {
 }
 
 function factsOf(context: Context, work: Work | null, run: Run | null): StatusFacts {
-  const definition = run?.stored.definition ?? SHIPPED_FLOW;
+  const { flows } = context.reads;
+  const definition = run?.stored.definition ?? flows.shipped;
   const rows = run?.stored.steps ?? {};
-  const own = blockOf(definition);
+  const own = flows.blockOf(definition);
   const placed =
-    work && own ? (run ? placedStates(work, own, rows) : ownStates(work, own)) : null;
+    work && own ? (run ? placedStates(context, work, own, rows) : ownStates(work, own)) : null;
   const live = work !== null && WORK_STATE[work.item.state] !== "planned";
   const speaking = live && !isTerminalWorkItemState(work.item.state) && own !== null;
   const order = own ? [own.implement, own.closeout, own.pull, own.merge] : [];
   const there = order.find((id) => placed?.get(id) === "running");
-  /* Why: A question or a failure of the work must show also while a step between two of the four holds the next one. */
-  const needed = work?.item.state === "failed" || work?.facts.questions.length;
+  /* Why: Between two of the four another step can hold the next one. A question or a failure of the work must show also then,
+   * and so must work that goes on without its run. */
+  const needed = run?.head.closed || work?.item.state === "failed" || work?.facts.questions.length;
   const speaker = speaking
     ? (there ?? (needed ? order.find((id) => placed?.get(id) !== "done") : undefined))
     : undefined;
+  const ended = (run && run.head.endedAt !== null) || work?.item.state === "cancelled";
   const rounds = work?.facts.rounds ?? [];
   const fixing = rounds.some(({ endedAt }) => endedAt === null);
   const tries = (fixing && work?.facts.tries) || null;
 
-  const steps = inOrder(definition).map((id): StepFact => {
+  const steps = flows.inOrder(definition).map((id): StepFact => {
     const { use, optional } = definition.steps[id]!;
     const row: StatusStep = rows[id] ?? { state: "open", execution: null };
     const state = id === speaker ? "running" : (placed?.get(id) ?? row.state);
@@ -467,7 +483,7 @@ function factsOf(context: Context, work: Work | null, run: Run | null): StatusFa
         (id === own.pull && rounds.length > 0 && work?.facts.pull === "open")
       : false;
     return {
-      ...{ id, state, optional },
+      ...{ id, state, optional, closed: !!ended && id !== speaker },
       title: OWN_TITLES[use] ?? context.reads.titleOf?.(use) ?? id,
       plugin: plugin === "paws" ? null : plugin,
       again:
@@ -513,16 +529,19 @@ function* factsSteps(
 ): Steps<{ items: Map<string, StatusFacts>; runs: Map<string, StatusFacts> }> {
   const { reads, now } = context;
   const named = asked.runs.length ? yield* workflowHeadsSteps(q, asked.runs) : [];
-  const itemIds = [...new Set([...asked.items, ...named.flatMap(({ itemId }) => itemId ?? [])])];
-  const { phases: sources, items } = yield* statusItemsSteps(q, itemIds, now);
-  const newest = yield* newestFlowHeadsSteps(q, itemIds);
+  const newest = yield* newestFlowHeadsSteps(q, [
+    ...new Set([...asked.items, ...named.flatMap(({ itemId }) => itemId ?? [])]),
+  ]);
   const heads = new Map([...newest.values(), ...named].map((head) => [head.id, head]));
   const sights =
     reads.runs === "all"
       ? new Map([...heads.keys()].map((id) => [id, SEES_ALL]))
       : yield* reads.runs(q, [...heads.values()]);
   const seen = [...heads.keys()].filter((id) => sights.has(id));
-  const stored = yield* statusRunsSteps<FlowShape>(q, [...heads.keys()], seen);
+  const ofSeen = named.flatMap(({ id, itemId }) => (sights.has(id) && itemId ? [itemId] : []));
+  const itemIds = [...new Set([...asked.items, ...ofSeen])];
+  const { phases: sources, items } = yield* statusItemsSteps(q, itemIds, now);
+  const stored = yield* statusRunsSteps<Flow>(q, [...heads.keys()], seen);
 
   const queued = sources.items.filter(
     ({ id, state }) => state === "queued" && !sources.setupHolds.has(id),
@@ -556,16 +575,21 @@ function* factsSteps(
     const found = head && stored.get(head.id);
     return found ? { head, stored: found, sight: sights.get(head.id) ?? null } : null;
   };
+  /* Why: Work whose newest run was replaced begins with its parent and goes on without a run. */
+  const leads = (itemId: string) => {
+    const head = newest.get(itemId);
+    return head?.closed === "replaced" ? undefined : head;
+  };
   const ofItems = asked.items.flatMap((id) => {
     const work = works.get(id);
-    return work ? [[id, factsOf(context, work, runOf(newest.get(id)))] as const] : [];
+    return work ? [[id, factsOf(context, work, runOf(leads(id)))] as const] : [];
   });
   const ofRuns = named.flatMap((head) => {
     const run = runOf(head);
     if (!run || run.sight === null) return [];
     /* Why: An older run of the same work is over, and the work goes on in the newest one. */
-    const itemId = head.itemId !== null && newest.get(head.itemId)?.id === head.id && head.itemId;
-    return [[head.id, factsOf(context, (itemId && works.get(itemId)) || null, run)] as const];
+    const work = head.itemId !== null && leads(head.itemId)?.id === head.id;
+    return [[head.id, factsOf(context, (work && works.get(head.itemId!)) || null, run)] as const];
   });
   return { items: new Map(ofItems), runs: new Map(ofRuns) };
 }

@@ -25,9 +25,7 @@ export function* issueVmAgentSteps(
   if (!agent || !vm.agentsSha256) return null;
   const program = (yield* read.list(q, vm.agentsSha256)).find((a) => a.agent === agent);
   if (!program) return null;
-  const report = vm.runnerId
-    ? yield* read.report(q, vm.runnerId, agent, program.id)
-    : null;
+  const report = vm.runnerId ? yield* read.report(q, vm.runnerId, agent, program.id) : null;
   const name = `${agentLabel(q, agent)} ${program.version}`;
   const error = report?.error ?? null;
   return {

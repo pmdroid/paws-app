@@ -8,7 +8,7 @@ import {
   type Steps,
 } from "../db";
 import type { IssueRun } from "./flows";
-import { before, blockOf, type FlowShape } from "./shape";
+import { before, blockOf, inOrder, SHIPPED_FLOW, type FlowShape } from "./shape";
 
 type Block = NonNullable<ReturnType<typeof blockOf>>;
 export type HeldStep = "pull" | "merge";
@@ -28,6 +28,11 @@ export function begunWork({ steps }: Pick<IssueRun, "steps">, { implement, merge
     ["open", "ready", "running"].includes(state)
   );
 }
+
+/* Why: The status of work lies below the flows and can't read them itself, so whoever asks for one gives it these. */
+export const FLOW_RULES = {
+  ...{ shipped: SHIPPED_FLOW, blockOf, inOrder, begunWork },
+};
 
 export const hasHold = (
   { steps }: Pick<FlowShape, "steps">,

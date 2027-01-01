@@ -16,6 +16,7 @@ export {
 export {
   begunWork,
   commitOf,
+  FLOW_RULES,
   flowHoldSteps,
   hasHold,
   holdFlowSteps,

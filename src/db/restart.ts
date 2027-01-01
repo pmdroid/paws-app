@@ -151,11 +151,7 @@ export function* latestHumanTurnSteps(q: Q, itemId: string): Steps<number> {
       .select({ id: sql<number>`COALESCE(MAX(${job.activationId}), 0)`.mapWith(Number) })
       .from(job)
       .where(
-        and(
-          eq(job.queue, JOB_KIND.resume),
-          sql`${text(q, "itemId")} = ${itemId}`,
-          humanTurn(q),
-        ),
+        and(eq(job.queue, JOB_KIND.resume), sql`${text(q, "itemId")} = ${itemId}`, humanTurn(q)),
       ),
   );
   return row!.id;
@@ -241,7 +237,8 @@ export function* fixTriesSteps(q: Q, itemIds: readonly string[]): Steps<Map<stri
     const since = jobs.find(({ human }) => human)?.id ?? 0;
     const counted = jobs.filter(
       ({ id, reason, fix, after }) =>
-        (fix || FIX_REASONS.includes(reason ?? "")) && (after === null ? id > since : after === since),
+        (fix || FIX_REASONS.includes(reason ?? "")) &&
+        (after === null ? id > since : after === since),
     );
     return [
       itemId,

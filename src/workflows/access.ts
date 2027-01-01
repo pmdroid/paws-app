@@ -101,9 +101,7 @@ export function* runsSeenSteps(
         ? yield* followUpsAccessibleSteps(q, [...new Set(ofIssues)], { workspaceId, userId })
         : new Set<string>();
     for (const run of rows) {
-      const inTeam = teams.some(
-        ({ name, people }) => name === run.team && people.includes(userId),
-      );
+      const inTeam = teams.some(({ name, people }) => name === run.team && people.includes(userId));
       const sees =
         (usable && (member.role === "admin" || inTeam)) ||
         (run.team === null && run.itemId !== null && issues.has(run.itemId));
