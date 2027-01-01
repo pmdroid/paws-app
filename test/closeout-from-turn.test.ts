@@ -13,6 +13,7 @@ import {
   type TurnPass,
 } from "../src/closeout-spec";
 import type { AgentCloseoutEvent } from "../src/db";
+import { setJournalSink } from "../src/journal";
 import { runChecksStage } from "../src/loop/checks-stage";
 import { turnPasses } from "../src/loop/turn-passes";
 
@@ -261,6 +262,26 @@ test("a check that failed in the turn, or never ran, runs with its setup", async
   const result = await runCloseoutGate({ ...repo.input, fromTurn: passes });
   expect(result.outcome).toBe("accepted");
   expect(repo.ran()).toEqual(["install", "lint", "test"]);
+}, 60_000);
+
+test("a setup that the remaining checks need runs again, and the journal says why", async () => {
+  const repo = await seed();
+  await writeFile(path.join(repo.root, "ok"), "");
+  const passes = await turn(repo.dir, ["lint"]);
+  expect(repo.ran()).toEqual(["install", "lint"]);
+
+  const rejected: string[] = [];
+  const restore = setJournalSink((line) => {
+    if (line.startsWith("closeout reuse rejected ")) rejected.push(line);
+  });
+  try {
+    const result = await runCloseoutGate({ ...repo.input, fromTurn: passes });
+    expect(result.outcome).toBe("accepted");
+  } finally {
+    restore();
+  }
+  expect(repo.ran()).toEqual(["install", "test"]);
+  expect(rejected).toEqual(["closeout reuse rejected install commands_remain"]);
 }, 60_000);
 
 test("a pass on an uncommitted change is not kept", async () => {

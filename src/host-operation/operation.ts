@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { setJournalItemSource } from "../core";
 
 type Operation = { name: string; now: () => number; owner?: string };
 const state = {
@@ -9,6 +10,8 @@ const state = {
   slowest: null as { name: string; ms: number } | null,
 };
 const { context, active } = state;
+
+setJournalItemSource(hostOperationOwner);
 
 function leave(name: string): void {
   const count = (active.get(name) ?? 1) - 1;

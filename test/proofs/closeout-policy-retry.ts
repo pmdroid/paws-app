@@ -102,8 +102,10 @@ export default {
       "a fresh 429 extends the earlier 500 deadline without spending a job attempt",
       (await parked()) &&
         reads === 2 &&
-        (await pending())?.runAt === clock.now() + 46_000 &&
+        // Why: The wait GitHub asks for is counted on the real clock, so a few ms of it can be gone.
+        Math.abs((await pending())!.runAt - clock.now() - 46_000) < 1_000 &&
         (await pending())?.attempts === start.attempts,
+      { late: (await pending())!.runAt - clock.now() - 46_000, reads },
     );
     await proof.store.run((q) =>
       q.exec(q.orm.update(q.t.job).set({ maxAttempts: 2 }).where(eq(q.t.job.id, start.id))),

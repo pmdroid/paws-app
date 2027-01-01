@@ -1045,7 +1045,7 @@ async function runDetachedProbe(
       full: [ran.stdout, ran.stderr, problem].filter(Boolean).join("\n"),
     };
   } catch (error) {
-    journalCaught(error, "session.runDetachedProbe", rule.id);
+    journalCaught(error, "session.runDetachedProbe", { check: rule.id });
     const message = error instanceof Error ? error.message : String(error);
     const output = scrubText(message, credentialSecrets());
     return {
@@ -1510,7 +1510,7 @@ async function execute(
   try {
     if (!checked) options.allowCommand?.(argv);
   } catch (error) {
-    journalCaught(error, "session.execute.allowCommand", item?.id);
+    journalCaught(error, "session.execute.allowCommand", { check: item.id });
     const message = error instanceof Error ? error.message : String(error);
     return { ok: false, text: message };
   }

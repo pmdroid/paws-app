@@ -12,6 +12,7 @@ import {
   enqueueJob,
   getWorkItem,
   getWorkItemRepositorySteps,
+  insertIssueVmSteps,
   insertQueuedItem,
   insertRun,
   listItemHolds,
@@ -20,12 +21,19 @@ import {
   openRunnerWorkCommandSteps,
   applyWorkItemEventSteps,
   runnerHasCapacitySteps,
+  syncSteps,
   wakeRunnerSlotWaitsSteps,
   type Db,
 } from "../src/db";
 import { createRunnerPlacement, PlacementRaceError } from "../src/runner-placement";
 import { createRunnerWork } from "../src/runner-work";
-import { createAdmission, dispatch, registerRecoveryJobs } from "../src/scheduler";
+import type { OrchestratorOptions } from "../src/loop";
+import {
+  createAdmission,
+  dispatch,
+  registerRecoveryJobs,
+  type IssueVmPlacement,
+} from "../src/scheduler";
 import { copySeededRepo } from "./e2e-harness";
 import { EMPTY_CLOSEOUT_POLICY, tempHome } from "./helpers";
 import { tempStore } from "./pglite";
@@ -38,12 +46,17 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-async function fixture(runners: number, count: number, beforeAssignment?: () => Promise<void>) {
+async function fixture(
+  runners: number,
+  count: number,
+  beforeAssignment?: () => Promise<void>,
+  issueVm?: OrchestratorOptions["issueVm"],
+) {
   const pawsRoot = tempHome();
   const origin = join(tempHome(), "origin.git");
   await copySeededRepo({ ".agents/closeout.yaml": EMPTY_CLOSEOUT_POLICY }, origin);
   const { db, close } = await tempStore();
-  const { pair, workspace } = await workspaceWithRunners(db);
+  const { pair, workspace, userId } = await workspaceWithRunners(db);
   const runnerIds: string[] = [];
   for (let index = 0; index < runners; index++)
     runnerIds.push(await pair(`agentbox-${index}`, "none"));
@@ -96,6 +109,7 @@ async function fixture(runners: number, count: number, beforeAssignment?: () => 
     repositories: [{ owner, repo, remoteUrl: origin }],
     launch: () => ({ command: "false", args: [], env: process.env }),
     journal: () => {},
+    ...(issueVm ? { issueVm } : {}),
     remoteExecution: {
       dispatchOnAssignment: true,
       agentForItem: (itemId) => (input) => agent({ ...input, itemId }),
@@ -116,7 +130,7 @@ async function fixture(runners: number, count: number, beforeAssignment?: () => 
   });
   for (const issue of issues) await orchestrator.startIssue(issue.id);
   const pass = () => dispatch(db, { now: Date.now(), admission: createAdmission({ db }) });
-  return { db, jobs, orchestrator, runnerId, occupy, states, run, pass };
+  return { db, jobs, orchestrator, workspace, userId, runnerId, occupy, states, run, pass };
 }
 
 function dispatchedEvents(db: Db, itemId: string) {
@@ -172,6 +186,49 @@ test("a start that finds its runner full stays queued with the wait reason, then
   await waitFor(() => states.length === 1, { timeoutMs: 20_000 });
 
   expect(states).toEqual([1]);
+  expect((await dispatchedEvents(db, item.id)).map((row) => row.event)).toContain("dispatched");
+}, 60_000);
+
+test("a start that waits for its issue VM keeps its state, version and job, then runs once the VM is ready", async () => {
+  let placement: IssueVmPlacement = { wait: "Waiting for its issue VM to be created" };
+  const { db, jobs, workspace, userId, runnerId, states, run, pass } = await fixture(
+    1,
+    1,
+    undefined,
+    () => syncSteps(() => placement),
+  );
+  const item = (await listWorkItems(db))[0]!;
+  await db.run((q) =>
+    insertIssueVmSteps(q, {
+      workspaceId: workspace.id,
+      memberUserId: userId,
+      itemId: item.id,
+      provider: "boat",
+      now: Date.now(),
+    }),
+  );
+  const start = (await listJobs(db)).find((job) => job.queue === JOB_KIND.start)!;
+  const version = (await getWorkItem(db, item.id))!.version;
+
+  for (let round = 0; round < 2; round++) {
+    await jobs.tick([JOB_KIND.start]);
+    expect(await getWorkItem(db, item.id)).toMatchObject({ state: "queued", version });
+    const turns = (await listJobs(db)).filter(
+      ({ queue, status }) =>
+        (queue === JOB_KIND.start || queue === JOB_KIND.resume) && status === "pending",
+    );
+    expect(turns).toMatchObject([{ queue: JOB_KIND.start, attempts: 0 }]);
+    expect(turns[0]!.payload).toEqual(start.payload);
+    expect(await jobs.tick([JOB_KIND.start])).toBeNull();
+    if (round === 0) expect(await pass()).toEqual([item.id]);
+  }
+  expect((await dispatchedEvents(db, item.id)).map((row) => row.event)).not.toContain("restart");
+  expect(states).toEqual([]);
+
+  placement = { runnerId };
+  await pass();
+  run();
+  await waitFor(() => states.length === 1, { timeoutMs: 20_000 });
   expect((await dispatchedEvents(db, item.id)).map((row) => row.event)).toContain("dispatched");
 }, 60_000);
 

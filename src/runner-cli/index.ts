@@ -7,7 +7,7 @@ import { createRunnerHostSampler, EnrollmentTokenSchema, openRunnerDaemon } from
 import { sampleRunnerFilesystems } from "../runner-daemon";
 import {
   ExecutionIdSchema,
-  ISSUE_VM_MARKER,
+  onIssueVm,
   onTmpfs,
   RUNNER_ACCOUNT_HOMES,
   RUNNER_WORK_ROOT,
@@ -301,7 +301,7 @@ export async function runRunnerCli(
     if (process.getuid?.() !== ids.runnerUid)
       throw new RunnerCliFailure("identity", "Runner service identity is invalid.");
     const config = loadConfig(args[1]!, ids.runnerUid);
-    const issueVm = existsSync(ISSUE_VM_MARKER);
+    const issueVm = onIssueVm();
     // Why: The package gives a VM host no linger and no user namespaces, because it runs no helper turns.
     const vmHost = existsSync(VM_HOST_MARKER);
     const accountHomes = join("/var/lib/paws-agent", RUNNER_ACCOUNT_HOMES);

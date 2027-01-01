@@ -1434,7 +1434,7 @@ export async function prepareReview(input: PrepareReviewInput): Promise<Prepared
     try {
       await evidence.add(record);
     } catch (error) {
-      journalCaught(error, "facade.prepareReview.save", input.itemId);
+      journalCaught(error, "facade.prepareReview.save", { check: input.itemId });
       const message = error instanceof Error ? error.message : String(error);
       return { ok: false, message };
     }

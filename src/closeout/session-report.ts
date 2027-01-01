@@ -123,7 +123,9 @@ export function missingResultReason(
     if (entry.result.head !== request.expectedHead) return "its result is for another commit";
     return "its result is for another command or timeout";
   } catch (caughtError) {
-    journalCaught(caughtError, "session-report.missingResultReason.parse", request.itemId);
+    journalCaught(caughtError, "session-report.missingResultReason.parse", {
+      check: request.itemId,
+    });
     return "the checks run's report is unreadable";
   }
 }
@@ -149,7 +151,7 @@ function withheldBy(report: string | undefined, request: LoggedCommandRequest): 
         (candidate.result.exitCode !== 0 || candidate.result.timedOut),
     )?.id;
   } catch (caughtError) {
-    journalCaught(caughtError, "session-report.withheldBy.parse", request.itemId);
+    journalCaught(caughtError, "session-report.withheldBy.parse", { check: request.itemId });
     return undefined;
   }
 }
@@ -177,7 +179,9 @@ export function sessionCloseoutResult(
         typeof entry.result.truncated === "boolean",
     )?.result;
   } catch (caughtError3) {
-    journalCaught(caughtError3, "session-report.sessionCloseoutResult.parse", request.itemId);
+    journalCaught(caughtError3, "session-report.sessionCloseoutResult.parse", {
+      check: request.itemId,
+    });
     return undefined;
   }
 }

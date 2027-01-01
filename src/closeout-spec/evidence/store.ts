@@ -184,7 +184,7 @@ async function filenameAttempts(
     prefix = `${directory}/`;
     directory = absoluteInside(root, directory);
   } catch (caughtError1) {
-    journalCaught(caughtError1, "store.filenameAttempts.absoluteInside", key.itemId);
+    journalCaught(caughtError1, "store.filenameAttempts.absoluteInside", { check: key.itemId });
     return [];
   }
   const names = stored
@@ -197,7 +197,7 @@ async function filenameAttempts(
       journalCaught(
         error,
         "store.filenameAttempts.readdir",
-        key.itemId,
+        { check: key.itemId },
         "optional file may be absent",
       );
     } else throw error;

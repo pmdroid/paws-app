@@ -356,8 +356,10 @@ export function* testSizedSteps(
 
 export function* creatingWaitSteps(q: Q, vm: IssueVm) {
   const agent = vm.runnerId === null ? null : yield* issueVmAgentSteps(q, vm);
-  if (!agent || agent.ready) return "Waiting for its issue VM to be created";
-  return `Waiting for its issue VM: ${agent.line}`;
+  if (!agent) return "Waiting for its issue VM to be created";
+  return agent.ready
+    ? "Waiting for its issue VM to finish starting"
+    : `Waiting for its issue VM: ${agent.line}`;
 }
 
 export function* issueVmPlacementSteps(q: Q, given: IssueVmDispatchInput): Steps<IssueVmPlacement> {

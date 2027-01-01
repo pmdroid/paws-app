@@ -108,6 +108,7 @@ const REUSE_REJECTION = {
   command: "In-turn reuse rejected because the in-turn command differed.",
   dirty: "In-turn reuse rejected because the in-turn worktree was dirty.",
   setup_missing: "In-turn reuse rejected because matching in-turn setup evidence was missing.",
+  commands_remain: "In-turn reuse rejected because a check that still runs needs this setup.",
   other: "In-turn reuse rejected because the in-turn result was ineligible.",
 } as const;
 
@@ -626,6 +627,11 @@ function fromTurn(
   const commandsRemain = reused.some(
     (action) => action.kind === "run" && action.item.kind !== "setup",
   );
+  const setupReason = (action: Action) => {
+    if (action.kind !== "run") return "other";
+    if (setupMissing) return "setup_missing";
+    return commandsRemain && action.item.kind === "setup" ? "commands_remain" : "other";
+  };
   return reused.map((action): Action => {
     if (action.kind === "turn" || action.kind === "skip") return action;
     const { item } = action;
@@ -634,8 +640,7 @@ function fromTurn(
       return { kind: "turn", item, pass: match };
     const pass = match ?? input.fromTurn!.find((entry) => entry.id === item.id);
     if (!pass) return action;
-    const reason =
-      reasonOf(item, pass) ?? (setupMissing && action.kind === "run" ? "setup_missing" : "other");
+    const reason = reasonOf(item, pass) ?? setupReason(action);
     rejectReuse(input, item.id, reason);
     return action;
   });
@@ -1271,7 +1276,7 @@ async function runRule(
       ...(input.pullRequest ? { pullRequest: input.pullRequest } : {}),
     });
   } catch (caughtError) {
-    journalCaught(caughtError, "run.runRule.runProbe", rule.id);
+    journalCaught(caughtError, "run.runRule.runProbe", { check: rule.id });
     ran = undefined;
     reason = caughtError instanceof Error ? caughtError.message : String(caughtError);
   }

@@ -102,6 +102,7 @@ export function createRepositoryVmReader(
   remote: Parameters<typeof trustedMainFile>[2],
   onError: (error: unknown) => void,
   timeoutMs = 30_000,
+  onRead?: () => unknown,
 ) {
   type Need = { cpus: number; memoryGb: number };
   const cache = new Map<
@@ -136,6 +137,7 @@ export function createRepositoryVmReader(
     } finally {
       timer.abort();
       cache.set(mirror, { file, need, expires: Date.now() + 60_000 });
+      onRead?.();
     }
   };
 

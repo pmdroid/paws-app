@@ -130,7 +130,8 @@ import {
   executionAccount,
   providerSignInReady,
   runnerAccountHome,
-  ISSUE_VM_MARKER,
+  issueVmMarkerFile,
+  onIssueVm,
   RUNNER_ACCOUNT_HOMES,
   removeRunnerSignIn,
   runnerAccountCache,
@@ -1208,7 +1209,7 @@ async function executeParsedCommand(
     ? openRunnerAccountHome(options.home, binding.account, binding.agent, { provider })
     : options.workRoot;
   let temporary = options.turnStorage;
-  const issueVm = existsSync(ISSUE_VM_MARKER);
+  const issueVm = onIssueVm();
   const ownStorage = !!temporary || (issueVm && !!side?.database);
   let signInRemoved = false;
   let exitPending = false;
@@ -1433,13 +1434,13 @@ async function executeParsedCommand(
   const previewStart = new AbortController();
   try {
     enterPhase("checkout");
-    if (checks && command.browser) assertIsolatedCheckGuest(ISSUE_VM_MARKER);
+    if (checks && command.browser) assertIsolatedCheckGuest(issueVmMarkerFile());
     if (checks && command.tool?.stage) {
       if (options.toolTransport?.dedicatedIssueVm) {
         if (!options.toolTransport.dedicatedIssueVm())
           throw new Error("This isolated check requires a dedicated issue VM.");
       } else {
-        assertIsolatedCheckGuest(ISSUE_VM_MARKER);
+        assertIsolatedCheckGuest(issueVmMarkerFile());
       }
     }
     if (issueVm && (ownStorage || existsSync(join(options.home, RUNNER_ACCOUNT_HOMES)))) {
@@ -1744,7 +1745,7 @@ async function executeParsedCommand(
       const name = command.browser ? "browser" : command.tool!.name;
       const started = Date.now();
       if (command.browser) {
-        assertIsolatedCheckGuest(ISSUE_VM_MARKER);
+        assertIsolatedCheckGuest(issueVmMarkerFile());
         const expected = command.browser.head;
         if (command.browser.on === "base")
           await invokeGit(["-C", worktree, "checkout", "--detach", expected]);
