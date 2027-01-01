@@ -275,6 +275,39 @@ describe("the pull request execution", () => {
     expect(w.sent).toEqual(["open"]);
   });
 
+  test.each(["an answer", "an error"])(
+    "%s that comes after another control plane went on changes nothing",
+    async (late) => {
+      const w = await world();
+      const out = Promise.withResolvers<void>();
+      const gate = Promise.withResolvers<void>();
+      const how: Around = async (send) => {
+        const answer = await send();
+        out.resolve();
+        await gate.promise;
+        if (late === "an error") throw new RepositoryUnavailableError("The connection broke.");
+        return answer;
+      };
+      w.state.around = { write: "open", how };
+      const first = w.publish().catch((error: unknown) => error);
+      await out.promise;
+      w.state.around = null;
+      w.clock.advance(OVER_MS);
+      expect(await w.last()).toMatchObject({ state: "done", number: 1, starts: 2 });
+      const more = { title: "Better title", head: NEXT, recordedPull: 1 };
+      expect(await w.publish(more)).toMatchObject({ outcome: "published", pull: { number: 1 } });
+      const executions = () =>
+        w.db.run((q) => q.all(q.orm.select().from(q.t.execution).orderBy(q.t.execution.number)));
+      const before = await executions();
+      expect(before).toMatchObject([{ state: "done" }, { state: "done", input: { head: NEXT } }]);
+      gate.resolve();
+      await first;
+      expect(await executions()).toEqual(before);
+      expect(w.sent).toEqual(["open", "edit"]);
+      expect(w.remote.changes).toMatchObject([{ title: "Better title" }]);
+    },
+  );
+
   test("a pass that changes nothing starts none", async () => {
     const w = await world();
     await w.publish();

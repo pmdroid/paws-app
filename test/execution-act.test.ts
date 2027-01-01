@@ -1,10 +1,11 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { DEFAULT_LEASE_MS, FakeClock } from "../src/core";
 import {
   beginExecutionSteps,
   claimExecutionJobSteps,
   executionSteps,
   JobLoop,
+  listJobs,
   startExecutionSteps,
   syncSteps,
   type Db,
@@ -14,13 +15,14 @@ import {
 import { actHere, ExecutionTaken, lookHere, registerExecutions } from "../src/executions";
 import { seed } from "./pglite-fixtures";
 import { serverPostgres, tempStore } from "./pglite";
+import { waitFor } from "./wait-for";
 
 const ends: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const end of ends.splice(0)) await end();
 });
 
-async function world(kind = "merge") {
+async function world(kind = "merge", limitMs = 60_000) {
   const base = process.env.PAWS_TEST_DATABASE_URL;
   const server = base ? await serverPostgres(base, 4) : null;
   const opened = server ? { db: server.store, close: () => server.close() } : await tempStore();
@@ -33,7 +35,7 @@ async function world(kind = "merge") {
       q,
       {
         ...{ workspaceId: "w", team: null, kind, key: "k", input: {}, allowedBy: null },
-        ...{ changes: true, limitMs: 60_000 },
+        ...{ changes: true, limitMs },
       },
       clock.now(),
     ),
@@ -105,6 +107,40 @@ describe("acting in the job of the one who asked", () => {
     await expect(act.begin()).rejects.toBeInstanceOf(ExecutionTaken);
     await act.end({ result: "too late" });
     expect(await w.row()).toMatchObject({ state: "done", result: "seen", starts: 2 });
+  });
+
+  test("it keeps its lease as long as the call outside takes, and not after that", async () => {
+    const w = await world();
+    const every = spyOn(globalThis, "setInterval");
+    const stopped = spyOn(globalThis, "clearInterval");
+    const act = w.act();
+    try {
+      await act.begin();
+      const at = every.mock.calls.findIndex(([, ms]) => ms === 10_000);
+      const renew = every.mock.calls[at]![0] as () => void;
+      const lease = async () => (await listJobs(w.db))[0]?.lockedUntil;
+      for (let round = 0; round < 4; round += 1) {
+        w.clock.advance(10_000);
+        renew();
+        const until = w.clock.now() + DEFAULT_LEASE_MS;
+        await waitFor(async () => (await lease()) === until);
+        expect(await w.look()).toBe(false);
+      }
+      await act.begin();
+      await act.end({ result: "done here" });
+      expect(stopped).toHaveBeenCalledWith(every.mock.results[at]!.value);
+    } finally {
+      every.mockRestore();
+      stopped.mockRestore();
+    }
+    expect(await w.row()).toMatchObject({ state: "done", result: "done here", starts: 1 });
+  });
+
+  test("the call outside has to end half a minute before the execution is over", async () => {
+    const short = await (await world("merge", 30_000)).act().begin();
+    await waitFor(() => short.aborted);
+    const long = await (await world("merge", 60_000)).act().begin();
+    expect(long.aborted).toBe(false);
   });
 
   test("an outcome that nobody knows is looked at later", async () => {

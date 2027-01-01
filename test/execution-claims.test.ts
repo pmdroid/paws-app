@@ -1,10 +1,13 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { eq, inArray } from "drizzle-orm";
 import {
+  askDeliverySteps,
   beginExecutionSteps,
   EXECUTION_QUEUE,
   executionJobKey,
   holdExecutionSteps,
+  insertQueuedItem,
+  MERGE_EXECUTION,
   moveExecutionJobSteps,
   reenqueueJobSteps,
   renewExecutionSteps,
@@ -15,6 +18,7 @@ import {
   type Job,
 } from "../src/db";
 import { bench, closeStores, LEASE, open, wanted } from "./execution-bench";
+import { joinFakeWorkspaceSteps } from "./fake-workspace";
 
 let db: Db;
 beforeAll(async () => {
@@ -204,5 +208,22 @@ describe("only one of an ask is open", () => {
     const third = await at.retry(second);
     expect(await at.read(third)).toMatchObject({ state: "waiting", number: 3 });
     await at.stop(third);
+  });
+
+  test("a merge that is open stays the only one when another commit is asked for", async () => {
+    const at = claims("merge");
+    const now = at.clock.now();
+    const item = { itemId: "two commits", repository: "acme/app", number: 1, url: null };
+    await insertQueuedItem(db, { id: item.itemId, now, sessionKey: "two commits" });
+    await db.transaction((q) => joinFakeWorkspaceSteps(q, item.itemId, true));
+    const ask = (head: string) =>
+      db.transaction((q) => askDeliverySteps(q, MERGE_EXECUTION, { ...item, head }, now));
+    const first = await ask("a".repeat(40));
+    expect(await ask("b".repeat(40))).toBe(first);
+    expect(await at.read(first)).toMatchObject({ number: 1, input: { head: "a".repeat(40) } });
+    await at.stop(first);
+    const second = await ask("b".repeat(40));
+    expect(await at.read(second)).toMatchObject({ number: 2, input: { head: "b".repeat(40) } });
+    await at.stop(second);
   });
 });

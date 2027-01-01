@@ -771,6 +771,39 @@ describe("execution", () => {
     expect(ended).toEqual([`${id} done`]);
   });
 
+  test("a lost job comes back when a control plane starts, and every minute after that", async () => {
+    const at = bench(await open());
+    const lose = (id: string) =>
+      at.db.run((q) =>
+        q.exec(q.orm.delete(q.t.job).where(eq(q.t.job.jobKey, executionJobKey(id)))),
+      );
+    const kinds = { step: { run: async () => ({ result: "ok" }) } };
+    const starts = async (workerId: string) => {
+      const loop = new JobLoop(at.db, at.clock, { workerId });
+      await registerExecutions(at.db, loop, at.clock, kinds, never);
+      return async () => {
+        while (await loop.tick());
+      };
+    };
+    await (
+      await starts("one")
+    )();
+    const first = await at.start("a");
+    await lose(first);
+    const work = await starts("two");
+    await work();
+    expect(await at.read(first)).toMatchObject({ state: "done", starts: 1 });
+    for (const key of ["b", "c"]) {
+      const id = await at.start(key);
+      await lose(id);
+      await work();
+      expect(await at.read(id)).toMatchObject({ state: "waiting" });
+      at.clock.advance(60_000);
+      await work();
+      expect(await at.read(id)).toMatchObject({ state: "done", starts: 1 });
+    }
+  });
+
   test("a stop of Paws is no try, but what may have changed something is unclear", async () => {
     const at = bench(await open());
     const interrupt = async () => {

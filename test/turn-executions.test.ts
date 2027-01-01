@@ -168,6 +168,17 @@ test("the turn's own job stops it at its limit when its control plane is gone, a
   expect(await db.run((q) => turnAtLimitSteps(q, item.id, run.id))).toBe(command.id);
 });
 
+test("a command that outlived Paws for too long is not asked to save its work any more", async () => {
+  const { started, pass, clock, turn, sent, otherPlane } = await setup();
+  const { command } = await started();
+  await pass(command.expiresAt - clock.at - 1_000);
+  clock.at = command.expiresAt + 1;
+  expect(await turn()).toMatchObject({ state: "away" });
+  expect(await otherPlane()).toBe(true);
+  expect(await turn()).toMatchObject({ state: "cancelled", reason: TURN_TIME_LIMIT });
+  expect(await sent()).not.toContain("checkpoint");
+});
+
 test("a control plane that dies while a turn stops leaves the end to the turn's own job", async () => {
   const { fixture, turn, work, sent, started, pass, otherPlane, run, now, db } = await setup();
   await started();
@@ -304,6 +315,23 @@ test("a turn whose runner is gone fails once its lease is over", async () => {
   expect(await closeExpiredRunnerLeases(db, clock.at)).toEqual([run.id]);
   expect(await turn()).toMatchObject({ state: "failed", reason: "The runner stopped answering." });
   expect((await work())?.endedAt).toBe(clock.at);
+});
+
+test("a turn that moved to another runner has no result", async () => {
+  const { fixture, turn, started, run } = await setup();
+  const { command, result } = await started();
+  const { runnerId, generation } = command;
+  const { token } = await fixture.work.issueGrant({
+    ...{ runnerId, runId: run.id, generation, commandId: command.id },
+  });
+  const { candidateSha: _, ...rest } = result;
+  await fixture.results.submit({
+    ...{ runnerId, runId: run.id, generation, token },
+    result: { ...rest, handedOver: true },
+  });
+  expect(await turn()).toMatchObject({
+    ...{ state: "failed", result: null, reason: "The work moved to another runner." },
+  });
 });
 
 test("a run that ends or gets lost ends its turn, and the runner saves its work first", async () => {

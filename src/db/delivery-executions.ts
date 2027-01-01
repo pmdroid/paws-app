@@ -4,6 +4,7 @@ import type { Db, Q, Steps } from "./db";
 import {
   cancelExecutionSteps,
   isOpenExecution,
+  lockExecutionSteps,
   newestExecutionSteps,
   retryExecutionSteps,
   settleExecutionSteps,
@@ -129,12 +130,14 @@ export function* giveMergeUpSteps(q: Q, itemId: string, now: number): Steps<stri
 }
 
 /* Why: How a lost merge call ended is dealt with once: Closeout checks the commit again, or a person is asked. */
-export function* seeMergeSteps(q: Q, merge: Pick<MergeExecution, "id" | "result">): Steps<void> {
-  yield* saveResultSteps(q, merge.id, { ...merge.result, seen: true });
+export function* seeMergeSteps(q: Q, merge: Pick<MergeExecution, "id">): Steps<void> {
+  yield* noteResultSteps(q, merge.id, { seen: true });
 }
 
-function* saveResultSteps(q: Q, id: string, value: object): Steps<void> {
+/* Invariant: Called in a transaction. Adds to what is saved now, since whoever notes something read it a while ago. */
+function* noteResultSteps(q: Q, id: string, note: object): Steps<void> {
   const { execution: e } = q.t;
+  const value = { ...((yield* lockExecutionSteps(q, id))?.result as object | null), ...note };
   yield* q.exec(
     q.orm
       .update(e)
@@ -205,8 +208,8 @@ export function* sawInHostQueueSteps(
   return true;
 }
 
-export const leftHostQueueSteps = (q: Q, { id, result }: Pick<MergeExecution, "id" | "result">) =>
-  saveResultSteps(q, id, { ...result, left: true });
+export const leftHostQueueSteps = (q: Q, { id }: Pick<MergeExecution, "id">) =>
+  noteResultSteps(q, id, { left: true });
 
 /* Why: The code host would still merge the pull request of work that leaves the merge lane, such as after a stop.
  * Invariant: The payload names no `itemId`, since nothing that ends the jobs of the work may end this one.
