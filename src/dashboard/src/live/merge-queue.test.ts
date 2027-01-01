@@ -82,6 +82,7 @@ async function queued(db: Db, id: string, session: string, at: number) {
     identity,
     {
       id: "test",
+      cause: "result",
       kind: "command",
       state: "failed",
       command: "bun test",

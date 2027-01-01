@@ -33,6 +33,7 @@ async function reviewed(...reviewers: string[]) {
       f.item.id,
       identity,
       {
+        cause: state === "running" ? "progress" : "result",
         ...{ id, kind: "review", state, command: "", detail: null, attempt: 1 },
         ...{ timeoutSeconds: null, startedAt: f.clock.now(), finishedAt: null, exitCode: null },
         ...{ timedOut: false, timeoutReason: null, truncated: false, logPath: null },

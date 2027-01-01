@@ -57,6 +57,7 @@ const identity = (taskId: string) => ({
 function step(state: CloseoutStepWrite["state"]): CloseoutStepWrite {
   return {
     id: "unit",
+    cause: state === "running" ? "progress" : "result",
     kind: "command",
     state,
     command: "bun test",

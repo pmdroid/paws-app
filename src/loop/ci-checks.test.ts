@@ -79,6 +79,7 @@ async function setup(input: Setup = {}): Promise<Db> {
   for (const [ordinal, id] of ids.entries())
     await progress.step(identity, {
       id,
+      cause: "result",
       kind: id === "independent-review" ? "review" : "command",
       state: "passed",
       command: id,

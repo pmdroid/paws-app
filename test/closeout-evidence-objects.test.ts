@@ -68,6 +68,7 @@ async function closeoutRun(db: Db, home: string, item = ITEM): Promise<string> {
     identity,
     {
       id: "independent-review",
+      cause: "result",
       kind: "review",
       state: "failed",
       command: "",
@@ -200,6 +201,7 @@ test("a finished check's files are stored before its step is recorded, while the
   const identity = { taskId: ITEM, base: BASE, head: HEAD, policyDigest: DIGEST, policyPath: null };
   const step = (state: "running" | "passed") => ({
     id: "independent-review",
+    cause: state === "running" ? ("progress" as const) : ("result" as const),
     kind: "review" as const,
     state,
     command: "",
@@ -299,6 +301,7 @@ test("a check whose evidence can't be stored is recorded as failed, never as pas
     );
     progress.step(identity, {
       id: "test",
+      cause: "result",
       kind: "command",
       state: "passed",
       command: "bun test",
@@ -452,6 +455,7 @@ test("a runner turn's Closeout report survives a restart that wipes the Paws hom
 function evidenceStep(id: string, state: "running" | "passed") {
   return {
     id,
+    cause: state === "running" ? ("progress" as const) : ("result" as const),
     kind: "command" as const,
     state,
     command: "bun test",
