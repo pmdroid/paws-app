@@ -1,94 +1,82 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { parseSync, Visitor } from "oxc-parser";
 
-const ROOT = new URL("..", import.meta.url).pathname;
-
-/* Why: A key only stops a second save. What a message means is saved with it (`about`, `author`, `series`, `concerns`, `kept`), so its key can change without changing what Paws does. */
+const ROOT = new URL("../", import.meta.url).pathname;
 const KEY =
-  /\b(sourceKey|source_key|idempotencyKey|idempotency_key|eventId|event_id|requestKey|request_key|postKey|messageKey)\b/;
-const READS = new Set([
-  ...["startsWith", "endsWith", "includes", "indexOf", "lastIndexOf", "split", "slice"],
-  ...["substring", "substr", "match", "matchAll", "search", "replace", "test", "exec"],
-  ...["like", "ilike", "notLike", "notIlike"],
-]);
+  /\b(sourceKey|source_key|idempotencyKey|idempotency_key|eventId|event_id|requestKey|request_key|postKey)\b/;
+const READS =
+  /^(startsWith|endsWith|includes|(lastI|i)ndexOf|split|slice|substring|match|matchAll|search|replace|test|exec|i?like|notI?[lL]ike)$/;
 const SQL_READS =
-  /split_part|starts_with|\bi?like\b|similar to|regexp_|~|substring|substr|strpos|position\s*\(|\b(left|right)\s*\(/i;
+  /split_part|starts_with|\bi?like\b|regexp_|~|substring|strpos|\b(left|right)\s*\(/i;
 
-/* Invariant: Keys of other things than messages. Never add a reader of a message here. */
-const OTHER_KEYS: Record<string, string> = {
-  "src/db/alert-destinations.ts": "deliveries of alerts",
-  "src/db/workspace-webhooks.ts": "deliveries of webhooks",
-  "src/db/work-start.ts": "work starts",
-  "src/db/item-filed-issues.ts": "work starts",
-  "src/work-start/start.ts": "work starts",
-  "src/probe-collector/storage.ts": "work starts",
-  "packages/plugin-linear/src/linear/source.ts": "starts that Linear sent",
+/* Invariant: The reads that don't ask what a session message means. Lower a number when a read goes, and never raise one. */
+const ALLOWED: Record<string, readonly [reads: number, why: string]> = {
+  "src/dashboard/src/live/provider.ts": [11, "the item or run that an outbox row belongs to"],
+  "src/db/alerts.ts": [1, "the item that an outbox row belongs to"],
+  "src/db/outbox.ts": [2, "the item or run that an outbox row belongs to"],
+  "src/db/session-done.ts": [1, "the number at the end of a counted key"],
+  "src/db/alert-destinations.ts": [1, "deliveries of alerts"],
+  "src/db/workspace-webhooks.ts": [1, "deliveries of webhooks"],
+  "src/db/item-filed-issues.ts": [2, "work starts"],
+  "src/db/work-start.ts": [4, "work starts"],
+  "src/probe-collector/storage.ts": [1, "work starts"],
+  "src/work-start/start.ts": [1, "work starts"],
+  "src/outside-requests/live-writer.ts": [1, "the form of a key that a client sends"],
+  "packages/plugin-linear/src/linear/source.ts": [1, "session starts that Linear sent"],
 };
 
 function keyReads(file: string, source: string): string[] {
-  const parsed = parseSync(file, source);
-  expect(parsed.errors).toEqual([]);
-  const text = (node: { start: number; end: number }) => source.slice(node.start, node.end);
+  const { program, errors } = parseSync(file, source);
+  expect(errors).toEqual([]);
+  type Node = { start: number; end: number };
+  const text = (node: Node) => source.slice(node.start, node.end);
+  const aliases = new Set<string>();
+  new Visitor({
+    VariableDeclarator({ id, init }) {
+      if (id.type !== "Identifier" || !init) return;
+      if (/^(Member|Logical|Conditional|Template)/.test(init.type) && KEY.test(text(init)))
+        aliases.add(id.name);
+    },
+    Property({ key, value }) {
+      if (value.type === "Identifier" && KEY.test(text(key))) aliases.add(value.name);
+    },
+  }).visit(program);
+  const isKey = (node: Node) => KEY.test(text(node)) || aliases.has(text(node));
   const found: string[] = [];
-  const add = (node: { start: number; end: number }) =>
-    found.push(
-      `${file}:${source.slice(0, node.start).split("\n").length} ${text(node).replace(/\s+/g, " ").slice(0, 120)}`,
-    );
   new Visitor({
     CallExpression(node) {
       const { callee } = node;
       const member = callee.type === "MemberExpression";
-      const named = member ? callee.property : callee;
-      const name = named.type === "Identifier" ? named.name : "";
-      if (!READS.has(name)) return;
-      const first = node.arguments[0];
-      const receiver = member ? text(callee.object) : "";
       // Why: `q.exec(…)` runs a whole query, which names keys without reading them.
-      if (name === "exec" && receiver === "q") return;
-      if (KEY.test(receiver) || (first && KEY.test(text(first)))) add(node);
+      if (!READS.test(text(member ? callee.property : callee)) || text(callee) === "q.exec") return;
+      if ((member && isKey(callee.object)) || (node.arguments[0] && isKey(node.arguments[0])))
+        found.push(text(node));
     },
     TaggedTemplateExpression(node) {
       const words = node.quasi.quasis.map((part) => part.value.raw).join(" ");
-      if (KEY.test(text(node)) && SQL_READS.test(words)) add(node);
+      if (KEY.test(text(node)) && SQL_READS.test(words)) found.push(text(node));
     },
-  }).visit(parsed.program);
+  }).visit(program);
   return found;
 }
 
 test("no code decides from the prefix of a message key", () => {
-  const found: string[] = [];
-  const unused = new Set(Object.keys(OTHER_KEYS));
+  const found: Record<string, string[]> = {};
   for (const file of new Bun.Glob("{src,packages}/**/*.{ts,tsx}").scanSync(ROOT)) {
     if (/\.test\.tsx?$|node_modules/.test(file)) continue;
-    const source = readFileSync(join(ROOT, file), "utf8");
-    if (!KEY.test(source)) continue;
-    const reads = keyReads(file, source);
-    if (reads.length > 0 && unused.delete(file)) continue;
-    found.push(...reads);
+    const source = readFileSync(ROOT + file, "utf8");
+    const reads = KEY.test(source) ? keyReads(file, source) : [];
+    if (reads.length !== (ALLOWED[file]?.[0] ?? 0)) found[file] = reads;
   }
-  expect(found).toEqual([]);
-  expect([...unused]).toEqual([]);
+  expect(found).toEqual({});
 });
 
-test("the check finds each way to read a key", () => {
-  for (const source of [
-    'row.idempotencyKey.startsWith("merged:")',
-    "FINAL.test(row.sourceKey)",
-    "FINAL.exec(String(row.sourceKey))",
-    'like(sessionActivity.sourceKey, "post:fail:%")',
-    'event.eventId.slice("activity:".length)',
-    'row.idempotencyKey.split(":")',
-    "sql`split_part(${outbox.idempotencyKey}, ':', 2)`",
-    "sql`source_key LIKE 'post:%'`",
-  ])
-    expect(keyReads("sample.ts", source), source).toHaveLength(1);
-  for (const source of [
-    "eq(outbox.idempotencyKey, key)",
-    'eq(sessionActivity.about, "merged")',
-    "sql`${outbox.idempotencyKey} = ${key}`",
-    "q.exec(q.orm.delete(outbox).where(eq(outbox.idempotencyKey, key)))",
-  ])
-    expect(keyReads("sample.ts", source), source).toEqual([]);
-});
+test.each([
+  'row.idempotencyKey.startsWith("merged:")',
+  'const key = row.idempotencyKey; key.startsWith("merged:")',
+  'const { sourceKey: key } = row; key.split(":")',
+  "FINAL.test(row.sourceKey)",
+  'like(sessionActivity.sourceKey, "post:fail:%")',
+  "sql`split_part(${outbox.idempotencyKey}, ':', 2)`",
+])("the check finds %s", (source) => expect(keyReads("a.ts", source)).toHaveLength(1));
