@@ -1274,7 +1274,7 @@ describe("the Linear plugin in Paws", () => {
       const item = (await getWorkItem(db, itemId))!;
       await postWhileReporting(state, item, "thought", activity.body, key, activity);
     };
-    const report = (itemId: string, wait: string | null = null) =>
+    const report = (itemId: string, wait: { wait: string } | null = null) =>
       db.transaction((q) => reportIssueVmPhaseSteps(q, itemId, NOW, wait));
     const requestVm = (itemId: string, at = NOW) =>
       db.transaction((q) =>
@@ -1300,7 +1300,7 @@ describe("the Linear plugin in Paws", () => {
     await mirror.sync();
     await send(sessionCreated(), "delivery-created");
     const { id } = await linearItem("starting", true);
-    await report(id, "Waiting for an issue VM: 5 of 5 are in use.");
+    await report(id, { wait: "Waiting for an issue VM: 5 of 5 are in use." });
     const vmId = await requestVm(id);
     await report(id);
     await change(id, vmId, { providerVmId: "vm-1" });

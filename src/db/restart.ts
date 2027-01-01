@@ -141,6 +141,9 @@ function one(q: Q, key: Payload): SQL {
   return sql`COALESCE((${payload}->${sql.raw(`'${key}'`)}) IN ('true'::jsonb, '1'::jsonb), false)`;
 }
 
+const humanTurn = (q: Q) =>
+  or(ilike(q.t.job.jobKey, "linear-turn:%"), sql`${text(q, "reason")} = 'answer'`);
+
 export function* latestHumanTurnSteps(q: Q, itemId: string): Steps<number> {
   const { job } = q.t;
   const row = yield* q.one(
@@ -148,11 +151,7 @@ export function* latestHumanTurnSteps(q: Q, itemId: string): Steps<number> {
       .select({ id: sql<number>`COALESCE(MAX(${job.activationId}), 0)`.mapWith(Number) })
       .from(job)
       .where(
-        and(
-          eq(job.queue, JOB_KIND.resume),
-          sql`${text(q, "itemId")} = ${itemId}`,
-          or(ilike(job.jobKey, "linear-turn:%"), sql`${text(q, "reason")} = 'answer'`),
-        ),
+        and(eq(job.queue, JOB_KIND.resume), sql`${text(q, "itemId")} = ${itemId}`, humanTurn(q)),
       ),
   );
   return row!.id;
@@ -210,6 +209,46 @@ export function* fixRoundsSteps(q: Q, itemId: string): Steps<number> {
 
 export async function fixRounds(store: Db, itemId: string): Promise<number> {
   return store.run((q) => fixRoundsSteps(q, itemId));
+}
+
+/* Invariant: How often a fix was tried since a person last said something, and after how many Paws stops. */
+export type FixTries = Readonly<{ round: number; most: number | null }>;
+
+/* Invariant: The count of `fixRoundsSteps` with the limit of the newest restart, for many items in one query. */
+export function* fixTriesSteps(q: Q, itemIds: readonly string[]): Steps<Map<string, FixTries>> {
+  const { job } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({
+        itemId: sql<string>`${text(q, "itemId")}`,
+        id: job.activationId,
+        human: sql<boolean>`coalesce(${humanTurn(q)}, false)`,
+        reason: sql<string | null>`${text(q, "reason")}`,
+        fix: one(q, "fixRound") as SQL<boolean>,
+        rounds: number(q, "fixRounds") as SQL<number | null>,
+        after: number(q, "fixRoundsAfter") as SQL<number | null>,
+        limit: number(q, "limit") as SQL<number | null>,
+      })
+      .from(job)
+      .where(and(eq(job.queue, JOB_KIND.resume), inArray(text(q, "itemId"), [...itemIds])))
+      .orderBy(desc(job.activationId)),
+  );
+  const tries = [...Map.groupBy(rows, (row) => row.itemId)].map(([itemId, jobs]) => {
+    const since = jobs.find(({ human }) => human)?.id ?? 0;
+    const counted = jobs.filter(
+      ({ id, reason, fix, after }) =>
+        (fix || FIX_REASONS.includes(reason ?? "")) &&
+        (after === null ? id > since : after === since),
+    );
+    return [
+      itemId,
+      {
+        round: counted.reduce((sum, { rounds }) => sum + (rounds ?? 1), 0),
+        most: jobs.find(({ reason }) => reason !== null)?.limit ?? null,
+      },
+    ] as const;
+  });
+  return new Map(tries);
 }
 
 export function* restartLimitSteps(q: Q, itemId: string): Steps<number | null> {

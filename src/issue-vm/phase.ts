@@ -137,6 +137,8 @@ export function* issueVmPhaseSteps(
   vm: IssueVmPhaseRow | null,
   now: number,
   wait?: { line: string; why?: IssueVmWait; since: number },
+  /* Why: For many items at once both are read before. */
+  read = { runner: runnerStandingSteps, agent: issueVmAgentSteps },
 ): Steps<IssueVmPhase | null> {
   if ((!vm || vm.state === "deleted" || (vm.state === "failed" && vm.deletedAt !== null)) && wait) {
     const detail = redactAgentText(wait.line);
@@ -167,7 +169,7 @@ export function* issueVmPhaseSteps(
   if (vm.operation === "sleep") return observed ?? phase("sleeping");
   if (vm.state === "asleep") return phase("asleep");
   if (vm.runnerId !== null) {
-    const runner = yield* runnerStandingSteps(q, vm.runnerId);
+    const runner = yield* read.runner(q, vm.runnerId);
     if (
       vm.state === "awake" &&
       runner?.status === "active" &&
@@ -176,7 +178,7 @@ export function* issueVmPhaseSteps(
       runner.lastSeenAt > now - RUNNER_ONLINE_MS
     )
       return phase("ready");
-    const agent = vm.state === "creating" ? yield* issueVmAgentSteps(q, vm) : null;
+    const agent = vm.state === "creating" ? yield* read.agent(q, vm) : null;
     if (agent && !agent.ready)
       return phase(
         "connecting",

@@ -132,6 +132,17 @@ export function* agentListSteps(q: Q, sha256: string) {
   return row ? readAgentList(row.list) : [];
 }
 
+export function* agentListsSteps(q: Q, sha256s: readonly string[]) {
+  const { agentList: l } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({ sha256: l.sha256, list: l.list })
+      .from(l)
+      .where(inArray(l.sha256, [...new Set(sha256s)])),
+  );
+  return new Map(rows.map(({ sha256, list }) => [sha256, readAgentList(list)]));
+}
+
 export function* insertIssueVmSteps(q: Q, input: NewIssueVm) {
   const { now, hostRunnerId, id = ulid(now), ...row } = input;
   checkVmProviderState(input.providerState);
@@ -279,6 +290,22 @@ export function* latestItemIssueVmSteps(q: Q, itemId: string): Steps<IssueVmPhas
       .limit(1),
   );
   return (row ?? null) as IssueVmPhaseRow | null;
+}
+
+/* Invariant: The same VM of each item that `latestItemIssueVmSteps` gives. */
+export function* latestItemIssueVmsSteps(
+  q: Q,
+  itemIds: readonly string[],
+): Steps<IssueVmPhaseRow[]> {
+  const { issueVm: v } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .selectDistinctOn([v.itemId])
+      .from(v)
+      .where(and(inArray(v.itemId, [...itemIds]), isNull(v.releasedAt)))
+      .orderBy(v.itemId, desc(notInArray(v.state, ENDED_STATES)!), desc(v.createdAt), desc(v.id)),
+  );
+  return rows as IssueVmPhaseRow[];
 }
 
 export const DEDICATED_CHECK_RUNNER_REQUIRED = "Check plugins require this work's awake VM.";

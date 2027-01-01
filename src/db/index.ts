@@ -136,6 +136,7 @@ export * from "./queue-wait";
 export * from "./item-hold";
 export * from "./item-phase-observations";
 export * from "./item-phase-sources";
+export * from "./status-sources";
 export * from "./liveness";
 export * from "./startup-pause";
 export * from "./check-hold";

@@ -1,10 +1,7 @@
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, inArray } from "drizzle-orm";
 import { LINEAR_PROVIDER } from "../core";
 import type { Q, Steps } from "./db";
-import { filedIssueOriginsSteps } from "./item-filed-issues";
 import { ITEM_DEPENDENCY } from "./task-blocks";
-import { getWorkItemSteps } from "./items";
-import { linearSessionClientIdSteps } from "./linear-sessions";
 import { workspaceSessionIdsSteps } from "./workspace-scope";
 import { nativeItemVisibilityKey } from "./visible-items";
 import { workspaceMemberUsableWhere } from "./workspace";
@@ -56,39 +53,87 @@ export function* workspaceReachesItemSteps(
   );
 }
 
-// Security: A worker must recheck the source team when it consumes a queued action on a native child.
-export function* followUpClientIdSteps(q: Q, itemId: string): Steps<string | null> {
-  const seen = new Set<string>();
-  const pending = [itemId];
-  for (const id of pending) {
-    if (seen.has(id)) continue;
-    seen.add(id);
-    for (const link of yield* filedIssueOriginsSteps(q, ITEM_DEPENDENCY, id)) {
-      const parent = yield* getWorkItemSteps(q, link.itemId);
-      if (parent?.sessionKey) return yield* linearSessionClientIdSteps(q, parent.sessionKey);
-      pending.push(link.itemId);
-    }
+/* Invariant: Follow-ups of follow-ups lead back to work with a session, whose client says who may see them. How many queries this
+ * takes depends on how deep they go, and not on how many items there are. `open` has no origin and no tracker team. */
+function* followUpSourcesSteps(q: Q, itemIds: readonly string[]) {
+  const { workItem: i, itemFiledIssue: f, linearSession: s } = q.t;
+  const items = new Map<string, { provider: string | null; sessionKey: string | null }>();
+  const origins = new Map<string, string[]>();
+  for (let level = [...new Set(itemIds)]; level.length;) {
+    const rows = yield* q.all(
+      q.orm
+        .select({ id: i.id, provider: i.issueProvider, sessionKey: i.sessionKey })
+        .from(i)
+        .where(inArray(i.id, level)),
+    );
+    for (const { id, ...row } of rows) items.set(id, row);
+    const links = yield* q.all(
+      q.orm
+        .select({ child: f.sourceRef, origin: f.itemId })
+        .from(f)
+        .where(and(eq(f.sourceKind, ITEM_DEPENDENCY), inArray(f.sourceRef, level)))
+        .orderBy(asc(f.filedAt), asc(f.itemId)),
+    );
+    for (const id of level) origins.set(id, []);
+    for (const { child, origin } of links) origins.get(child)!.push(origin);
+    level = [...new Set(links.map(({ origin }) => origin))].filter((id) => !origins.has(id));
   }
-  return null;
+  const sessionOf = (itemId: string) => {
+    const pending = new Set([itemId]);
+    for (const id of pending)
+      for (const origin of origins.get(id)!) {
+        const key = items.get(origin)?.sessionKey;
+        if (key) return key;
+        pending.add(origin);
+      }
+    return null;
+  };
+  const sessions = new Map(itemIds.map((id) => [id, sessionOf(id)]));
+  const keys = [...new Set([...sessions.values()].flatMap((key) => key ?? []))];
+  const rows = keys.length
+    ? yield* q.all(
+        q.orm
+          .select({ key: s.sessionId, client: s.oauthClientId })
+          .from(s)
+          .where(inArray(s.sessionId, keys)),
+      )
+    : [];
+  const clients = new Map(rows.map(({ key, client }) => [key, client]));
+  return {
+    open: (id: string) => !origins.get(id)!.length && items.get(id)?.provider !== LINEAR_PROVIDER,
+    clientOf: (id: string) => clients.get(sessions.get(id) ?? "") ?? null,
+  };
 }
 
-export function* followUpAccessibleSteps(
+// Security: A worker must recheck the source team when it consumes a queued action on a native child.
+export function* followUpClientIdSteps(q: Q, itemId: string): Steps<string | null> {
+  return (yield* followUpSourcesSteps(q, [itemId])).clientOf(itemId);
+}
+
+type Viewer = { workspaceId: string; userId?: string; sessionIds?: readonly string[] | null };
+
+/* Security: The one rule for who reaches work without a session of its own, for one item and for many. */
+export function* followUpsAccessibleSteps(
   q: Q,
-  itemId: string,
-  viewer: { workspaceId: string; userId?: string; sessionIds?: readonly string[] | null },
-): Steps<boolean> {
-  if (!(yield* filedIssueOriginsSteps(q, ITEM_DEPENDENCY, itemId)).length) {
-    if ((yield* getWorkItemSteps(q, itemId))?.issue?.provider !== LINEAR_PROVIDER) return true;
+  itemIds: readonly string[],
+  { workspaceId, userId, sessionIds }: Viewer,
+): Steps<Set<string>> {
+  const { open, clientOf } = yield* followUpSourcesSteps(q, itemIds);
+  const keyIn = (keys: readonly string[]) => {
+    const visible = new Set(keys);
+    return (id: string) => visible.has(nativeItemVisibilityKey(id));
+  };
+  const accessible = new Set(itemIds.filter(open));
+  const closed = itemIds.filter((id) => !accessible.has(id));
+  const asked = sessionIds ? closed.filter(keyIn(sessionIds)) : closed;
+  if (!userId) return new Set([...accessible, ...(sessionIds ? asked : [])]);
+  for (const [client, ids] of Map.groupBy(asked, (id) => clientOf(id) ?? "")) {
+    const visible = yield* workspaceSessionIdsSteps(q, workspaceId, userId, client);
+    for (const id of ids.filter(keyIn(visible))) accessible.add(id);
   }
-  const key = nativeItemVisibilityKey(itemId);
-  if (viewer.sessionIds && !viewer.sessionIds.includes(key)) return false;
-  if (!viewer.userId) return viewer.sessionIds != null;
-  const clientId = yield* followUpClientIdSteps(q, itemId);
-  const visible = yield* workspaceSessionIdsSteps(
-    q,
-    viewer.workspaceId,
-    viewer.userId,
-    clientId ?? "",
-  );
-  return visible.includes(key);
+  return accessible;
+}
+
+export function* followUpAccessibleSteps(q: Q, itemId: string, viewer: Viewer): Steps<boolean> {
+  return (yield* followUpsAccessibleSteps(q, [itemId], viewer)).has(itemId);
 }

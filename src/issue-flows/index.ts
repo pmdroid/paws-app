@@ -5,15 +5,18 @@ export {
   BLOCK,
   blockOf,
   FAILED,
+  inOrder,
   ISSUE,
   list,
   SHIPPED,
   SHIPPED_FLOW,
   ways,
+  type FlowShape,
 } from "./shape";
 export {
   begunWork,
   commitOf,
+  FLOW_RULES,
   flowHoldSteps,
   hasHold,
   holdFlowSteps,
