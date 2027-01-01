@@ -340,7 +340,9 @@ export function* applyWorkItemEventSteps(
       (current.state === "merge_queue" && result.to === "verifying") ||
       (current.state === "verifying" && result.to === "merge_queue");
     if (rechecking) yield* pauseCiSteps(q, id, now);
-    if (current.state === "merge_queue" && !(yield* getConfirmedRemoteMergeSteps(q, id)))
+    const stopped = result.to === "cancelled" || result.to === "paused";
+    const leaves = stopped || current.state === "merge_queue";
+    if (leaves && !(yield* getConfirmedRemoteMergeSteps(q, id)))
       yield* leaveHostQueueSteps(q, id, now);
     const cleared = yield* clearWaitSteps(q, id, null, now, rechecking);
     if (current.state === "queued" && cleared.length) yield* closeHoldIntervalSteps(q, id, now);
