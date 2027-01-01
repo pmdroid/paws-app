@@ -38,24 +38,41 @@ import {
   type IssueListResponse,
   type IssueDetailResponse,
   type MergeQueueResponse,
-  type ItemState,
+  type Means,
+  type WorkStatus,
 } from "../contract";
 import { freezeBulkArchive, runBulkArchive, type BulkArchiveTarget } from "../bulk-archive";
 import { bulkArchiveSummary, sendArchive } from "./bulk-archive";
 import { sendExecutionControl } from "./execution-controls";
 import { issueQuestions } from "./issue-questions";
-import { issueFilterFromSearch, issueFilterSearch, NO_PROJECT_FILTER } from "./issue-filter";
+import {
+  issueFilterFromSearch,
+  issueFilterSearch,
+  NO_PROJECT_FILTER,
+  type IssueStateFilter,
+} from "./issue-filter";
 import { themedMarkup } from "./theme";
 import { ISSUE_START_PANEL, NEW_WORK_PANEL } from "./work-panel";
 import { flowHref, waitText } from "./issue-flow";
 import type { createNewWork, ProposedWork } from "./new-work";
 import { journalCaught } from "../journal";
-import type { issueStatusText } from "./render";
+import {
+  LANES,
+  MEANING,
+  laneName,
+  laneOf,
+  statusNotes,
+  statusLine,
+  statusText,
+  statusTime,
+} from "./meaning";
 
 type Work = {
   key: string;
   title: string;
-  state: ItemState | "draft" | "paused";
+  means: Means | "draft";
+  status?: WorkStatus;
+  control?: "pause" | "resume" | "restart_failed" | undefined;
   agent: string;
   owner?: string | null;
   mine: boolean;
@@ -63,6 +80,7 @@ type Work = {
   project?: string;
   detail: string;
   age: string;
+  time?: string;
   elapsed: number;
   row?: IssueListItem;
   proposal?: ProposedWork;
@@ -87,7 +105,6 @@ type Props = {
   savedOwner: "mine" | "all";
   open: (id: string, hash: string) => void;
   updateSearch: (search: string, owner: "mine" | "all") => void;
-  describe: typeof issueStatusText;
 };
 
 function duration(ms: number) {
@@ -104,50 +121,51 @@ function duration(ms: number) {
           : Math.floor(mins / 1440) + "d";
 }
 
-function workRows({ list, merge, newWork, viewer, local, describe }: Props): Work[] {
+function controlOf({ state, workState }: IssueListItem): Work["control"] {
+  if (workState === "paused") return "resume";
+  return state === "running" ? "pause" : state === "needs_human" ? "restart_failed" : undefined;
+}
+
+function workRows({ list, merge, newWork, viewer, local }: Props): Work[] {
   const now = Date.parse(list.generatedAt);
-  const phases = new Map(merge?.issues.map((i) => [i.id, i.mergePhase]));
-  const waits = new Map(merge?.entries.map((e) => [e.itemId, e]));
+  const repositories = new Map(merge?.entries.map((e) => [e.itemId, e.repository]));
   const rows: Work[] = list.issues.map((row) => {
-    const phase = phases.get(row.id);
-    const state = row.workState === "paused" ? "paused" : row.state;
-    const since =
-      row.finishedAt ?? row.currentPhase?.since ?? row.doing?.since ?? row.stateTimes?.since;
-    const elapsed = since ? Math.max(0, now - Date.parse(since)) : (row.activeMs ?? Infinity);
-    const ci = waits.get(row.id)?.ciWait;
+    const { status } = row;
+    const { means } = status;
+    const since = row.finishedAt ?? status.since;
+    const elapsed = since ? Math.max(0, now - Date.parse(since)) : Infinity;
     const blockers = row.held?.reason === "blocked" ? row.held.blockers : row.blockers;
-    const detail =
-      state === "queued" && blockers.length
-        ? "Blocked by " + blockers.join(", ")
-        : ci
-          ? `CI · ${ci.passed} of ${ci.total} checks passed`
-          : describe({ ...row, mergePhase: phase }, waits, merge?.generatedAt ?? list.generatedAt);
+    const detail = statusText(status);
     return {
       key: row.id,
-      blocker: state === "queued" ? blockers[0] : undefined,
+      blocker: row.state === "queued" ? blockers[0] : undefined,
       title: row.title,
-      state,
+      ...{ means, status },
       row,
       detail,
       owner: row.owner,
       mine: viewer !== null && row.ownerId === viewer,
       project: row.project?.name,
       agent: row.agent ? pastAgentName(row.agent) : "Unassigned",
-      repo: row.repository ?? waits.get(row.id)?.repository ?? list.project.repo,
+      repo: row.repository ?? repositories.get(row.id) ?? list.project.repo,
       elapsed,
       age: duration(elapsed),
-      check: state === "verifying",
+      time: statusTime(status, list.generatedAt),
+      check: row.state === "verifying",
       result: row.finishedAt ? detail : undefined,
       canArchive: local && row.archivable && row.version !== undefined,
+      control: controlOf(row),
       canControl:
-        local && row.version !== undefined && (state === "running" || row.workState !== undefined),
+        local &&
+        row.version !== undefined &&
+        (row.state === "running" || row.workState !== undefined),
     };
   });
   const saved: Work[] = (newWork.saved ?? []).map((proposal) => ({
     key: proposal.key,
     title: proposal.title,
     proposal,
-    state: "draft",
+    means: "draft",
     agent: "Unassigned",
     owner: proposal.proposedByName ?? undefined,
     mine: viewer !== null && proposal.proposedBy === viewer,
@@ -282,27 +300,14 @@ function Menu({
     </div>
   );
 }
-const tabs = ["All", "Needs you", "Active", "Backlog", "Finished", "Archived"] as const;
-type Tab = (typeof tabs)[number];
-const categories = ["Needs you", "In flight", "Merge queue", "Queued", "Backlog", "Finished"];
-const states: Record<Work["state"], [number, string]> = {
-  awaiting_input: [0, "Input needed"],
-  paused: [0, "Paused"],
-  needs_human: [0, "Failed"],
-  running: [1, "Running"],
-  verifying: [1, "Closeout"],
-  merge_queue: [2, "Waiting for CI"],
-  queued: [3, "Queued"],
-  planning: [3, "Waiting"],
-  draft: [4, "Backlog"],
-  completed: [5, "Done"],
-  stopped: [5, "Stopped"],
-  merged: [5, "Merged"],
-};
-const category = (w: Work) => states[w.state][0];
-const status = (w: Work) => (w.blocker ? "Blocked" : states[w.state][1]);
-const glyph = (w: Work) =>
-  w.state === "paused" ? "stopped" : w.state === "draft" ? "queued" : w.state;
+const tabs: readonly (readonly [IssueStateFilter, string])[] = [
+  ["all", "All"],
+  ...LANES,
+  ["archived", "Archived"],
+];
+const lane = (w: Work) => (w.status ? laneOf(w.status) : "backlog");
+const status = (w: Work) => (w.means === "draft" ? "Backlog" : MEANING[w.means].label);
+const glyph = (w: Work) => (w.means === "draft" ? "not_started" : w.means);
 const ownerLabel = (w: Work) => w.owner || "Unassigned";
 const agent = (w: Work) => w.agent;
 const groups = ["Status", "Repository", "None"];
@@ -315,27 +320,15 @@ const defaults = {
   mine: false,
   group: "Status",
   sort: "Recently updated",
-  tab: "All" as Tab,
+  tab: "all" as IssueStateFilter,
 };
 
 function initialFilters({ search, savedOwner, list }: Props) {
   const parsed = issueFilterFromSearch(search, savedOwner);
   const params = new URLSearchParams(search);
-  const tab: Tab =
-    parsed.state === "needs"
-      ? "Needs you"
-      : parsed.state === "done"
-        ? "Finished"
-        : parsed.state === "archived"
-          ? "Archived"
-          : parsed.state === "active"
-            ? "Active"
-            : ["backlog", "saved"].includes(params.get("state") ?? "")
-              ? "Backlog"
-              : "All";
   return {
     ...defaults,
-    tab,
+    tab: parsed.state,
     query: parsed.query,
     mine: parsed.owner === "mine",
     project:
@@ -344,7 +337,7 @@ function initialFilters({ search, savedOwner, list }: Props) {
         : (list.issues.find((i) => i.project?.id === parsed.project)?.project?.name ??
           parsed.project),
     agent: parsed.agent,
-    status: parsed.state === "ci" ? "Waiting for CI" : (params.get("status") ?? ""),
+    status: params.get("status") ?? "",
     repo: params.get("repo") ?? "",
     group: groups.find((group) => group === params.get("group")) ?? defaults.group,
     sort: params.get("sort") ?? defaults.sort,
@@ -359,7 +352,10 @@ type PreviewActions = {
 };
 function State({ w }: { w: Work }) {
   return (
-    <span className="line il-state" data-kind={w.state}>
+    <span
+      className="line il-state"
+      data-tone={w.means === "draft" ? "mute" : MEANING[w.means].tone}
+    >
       <StatusGlyph state={glyph(w)} glyphOnly />
       {status(w)}
     </span>
@@ -380,18 +376,27 @@ function Preview({
   archived: boolean;
   close?: () => void;
 } & PreviewActions) {
-  const controls: Partial<Record<Work["state"], [string, typeof Play]>> = {
-    draft: w.proposal?.flow ? undefined : ["Start work", Play],
-    paused: w.canControl ? ["Resume", Play] : undefined,
-    running: w.canControl ? ["Pause", Pause] : undefined,
-    needs_human: w.canControl ? ["Retry", RotateCcw] : undefined,
-    queued: w.blocker ? ["View blocker", ArrowRight] : undefined,
+  const notes = w.status ? [...statusNotes(w.status), w.time].filter(Boolean) : [];
+  const controls: Record<NonNullable<Work["control"]>, [string, typeof Play]> = {
+    resume: ["Resume", Play],
+    pause: ["Pause", Pause],
+    restart_failed: ["Retry", RotateCcw],
   };
-  const shortcut = !w.primary && controls[w.state];
+  const press = w.proposal
+    ? w.proposal.flow
+      ? undefined
+      : (["Start work", Play] as const)
+    : w.blocker
+      ? (["View blocker", ArrowRight] as const)
+      : w.control && w.canControl
+        ? controls[w.control]
+        : undefined;
+  const shortcut = !w.primary && press;
+  const act = w.primary ? null : w.status?.act;
   const Icon = shortcut ? shortcut[1] : ArrowUpRight;
   const direct = w.primary
     ? "Open issue"
-    : w.state === "draft"
+    : w.means === "draft"
       ? "Edit backlog item"
       : w.check
         ? "View checks"
@@ -434,8 +439,9 @@ function Preview({
         </div>
       ) : (
         <div className="il-update">
-          <h3>{w.result ? "Result" : "Latest update"}</h3>
-          <p>{w.result || w.detail}</p>
+          <h3>{w.result ? "Result" : "Now"}</h3>
+          <p>{w.status ? statusLine(w.status) : w.detail}</p>
+          {notes.length > 0 && <small>{notes.join(" · ")}</small>}
           {w.proposal?.flow && <a href={flowHref(w.proposal.flow)}>{waitText(w.proposal.flow)}</a>}
           {shortcut && (
             <Button variant="outline" onClick={() => action(w)}>
@@ -443,6 +449,7 @@ function Preview({
               {shortcut[0]}
             </Button>
           )}
+          {act && <a href={act.href}>{act.label}</a>}
         </div>
       )}
       {w.criteria && (
@@ -511,16 +518,7 @@ export function IssueBrowser(props: Props) {
     set(next);
     const owner = next.mine ? "mine" : "all";
     const search = issueFilterSearch(props.search, {
-      state:
-        next.tab === "Needs you"
-          ? "needs"
-          : next.tab === "Finished"
-            ? "done"
-            : next.tab === "Archived"
-              ? "archived"
-              : next.tab === "Active"
-                ? "active"
-                : "all",
+      state: next.tab,
       query: next.query,
       owner,
       agent: next.agent,
@@ -531,7 +529,6 @@ export function IssueBrowser(props: Props) {
             next.project),
     });
     const params = new URLSearchParams(search);
-    if (next.tab === "Backlog") params.set("state", "backlog");
     for (const k of ["repo", "status", "group", "sort"] as const) {
       if (next[k] === defaults[k]) params.delete(k);
       else params.set(k, next[k]);
@@ -578,20 +575,10 @@ export function IssueBrowser(props: Props) {
         .toLowerCase()
         .includes(f.query.trim().toLowerCase()),
   );
-  function rows(tab: Tab) {
-    return matches.filter((w) => {
-      const done = category(w) === 5;
-      if (w.row?.archivedAt !== undefined) return tab === "Archived";
-      if (tab === "Archived") return false;
-      return (
-        tab === "All" ||
-        (tab === "Finished" && done) ||
-        (tab === "Backlog" && w.state === "draft") ||
-        (tab === "Needs you" && category(w) === 0) ||
-        (tab === "Active" && [1, 2, 3].includes(category(w)))
-      );
-    });
-  }
+  const rows = (tab: IssueStateFilter) =>
+    matches.filter((w) =>
+      w.row?.archivedAt !== undefined ? tab === "archived" : tab === "all" || tab === lane(w),
+    );
   const filtered = rows(f.tab).sort((a, b) =>
     f.sort === "Title"
       ? a.title.localeCompare(b.title)
@@ -602,12 +589,9 @@ export function IssueBrowser(props: Props) {
           : a.elapsed - b.elapsed,
   );
   const keyOf = (w: Work) =>
-    f.group === "Repository"
-      ? w.repo
-      : f.group === "None"
-        ? "All issues"
-        : categories[category(w)]!;
-  const titles = f.group === "Status" ? categories : [...new Set(filtered.map(keyOf))].sort();
+    f.group === "Repository" ? w.repo : f.group === "None" ? "All issues" : laneName(lane(w));
+  const titles: readonly string[] =
+    f.group === "Status" ? LANES.map(([, name]) => name) : [...new Set(filtered.map(keyOf))].sort();
   const sections = titles
     .map((name) => ({ name, items: filtered.filter((w) => keyOf(w) === name) }))
     .filter((g) => g.items.length);
@@ -630,7 +614,7 @@ export function IssueBrowser(props: Props) {
   };
   const filterKeys = Object.keys(opts) as (keyof typeof opts)[];
   const count = filterKeys.filter((k) => f[k]).length + Number(f.mine);
-  const restore = f.tab === "Archived";
+  const restore = f.tab === "archived";
   const eligible = visible.filter((w) => w.canArchive);
   const selectedDone = eligible.filter((w) => marked.includes(w.key)).map((w) => w.key);
 
@@ -698,18 +682,23 @@ export function IssueBrowser(props: Props) {
     if (busy || !local) return;
     if (w.proposal) return newWork.openProposal(w.proposal.itemId, "start");
     if (w.blocker) return open(w.blocker, "");
-    if (!detail || detail.issue.id !== w.key || detail.issue.noControls || !w.canControl) return;
+    if (
+      !detail ||
+      detail.issue.id !== w.key ||
+      detail.issue.noControls ||
+      !w.canControl ||
+      !w.control
+    )
+      return;
     setBusy(true);
     try {
-      const op =
-        w.state === "running" ? "pause" : w.state === "paused" ? "resume" : "restart_failed";
-      const queued = await sendExecutionControl(w.key, op, {
+      const queued = await sendExecutionControl(w.key, w.control, {
         workItemId: detail.issue.workItemId,
         version: w.row?.version,
       });
       notify(queued ? "Action queued." : "Issue updated.");
       await reload();
-      if (w.state === "paused" && f.tab === "Needs you") patch({ tab: "Active" });
+      if (w.control === "resume" && f.tab === "paused") patch({ tab: "all" });
     } catch (error) {
       notify(error instanceof Error ? error.message : "The action failed.");
     } finally {
@@ -802,19 +791,19 @@ export function IssueBrowser(props: Props) {
       <h1 className="sr-only">Issues</h1>
       <div className="ov-top">
         <div className="line ov-tabs">
-          {tabs.map((t) => (
+          {tabs.map(([tab, name]) => (
             <button
-              key={t}
-              aria-pressed={f.tab === t}
+              key={tab}
+              aria-pressed={f.tab === tab}
               onClick={() => {
-                patch({ tab: t });
+                patch({ tab });
                 fold([]);
                 mark([]);
                 notify("");
                 undoable([]);
               }}
             >
-              {t} <span>{rows(t).length}</span>
+              {name} <span>{rows(tab).length}</span>
             </button>
           ))}
         </div>
@@ -1104,13 +1093,13 @@ export function IssueBrowser(props: Props) {
             <div className="ov-empty">
               <FolderOpen />
               <h2>
-                {f.tab === "Backlog" && !count && !f.query
+                {f.tab === "backlog" && !count && !f.query
                   ? "No backlog items"
                   : restore && !count && !f.query
                     ? "No archived issues"
                     : "No matching issues"}
               </h2>
-              {f.tab === "Backlog" && !count && !f.query && (
+              {f.tab === "backlog" && !count && !f.query && (
                 <p>Choose New work and select Add to backlog.</p>
               )}
               <Button variant="outline" onClick={reset}>

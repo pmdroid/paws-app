@@ -449,15 +449,7 @@ a.inbox-icon:hover {
 .inbox-native .issue-question-replied,
 .inbox-native
   .issue-layout
-  :is(
-    .issue-intro,
-    .issue-steps,
-    .issue-simple,
-    #issue-details,
-    .issue-feed-toolbar,
-    .issue-checks,
-    .issue-code
-  ),
+  :is(.issue-intro, .issue-steps, #issue-details, .issue-feed-toolbar, .issue-checks, .issue-code),
 .inbox-native .issue-document > :not(.issue-main),
 .inbox-native .issue-main > :not(.issue-conversation) {
   display: none;

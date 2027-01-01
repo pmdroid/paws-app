@@ -1,6 +1,6 @@
 import { ExternalLink } from "lucide-react";
 import { useEffect, useRef, type ReactNode } from "react";
-import type { WorkflowRunNow, WorkflowShown, WorkflowStepNow, WorkflowThing } from "../workflows";
+import type { WorkflowRunNow, WorkflowShown, WorkflowThing } from "../workflows";
 import { Time, WorkLink } from "./plugin-page-values";
 import { Button } from "./ui/button";
 import type { Failure } from "./workflow-requests";
@@ -13,29 +13,12 @@ export const RUN_STATES: Record<WorkflowRunNow, string> = {
   stopped: "Stopped",
   replaced: "Replaced by a newer one",
 };
-export const STEP_STATES: Record<WorkflowStepNow, string> = {
-  open: "Not started",
-  ready: "Starts now",
-  running: "Running",
-  asking: "Waits for a person",
-  done: "Done",
-  skipped: "Skipped",
-  failed: "Failed",
-  unclear: "Nobody knows if it worked",
-};
-type State = WorkflowRunNow | WorkflowStepNow;
-const TONES: Partial<Record<State, string>> = {
-  ...{ waiting: "wait", asking: "wait", stuck: "bad", failed: "bad", unclear: "bad" },
-  ...{ running: "live", ready: "live", done: "ok" },
+const TONES: Partial<Record<WorkflowRunNow, string>> = {
+  ...{ waiting: "wait", stuck: "bad", running: "live", done: "ok" },
 };
 export const RunState = ({ state }: { state: WorkflowRunNow }) => (
   <span className="wf-state" data-tone={TONES[state]}>
     {RUN_STATES[state]}
-  </span>
-);
-export const StepState = ({ state }: { state: WorkflowStepNow }) => (
-  <span className="wf-state" data-tone={TONES[state]}>
-    {STEP_STATES[state]}
   </span>
 );
 

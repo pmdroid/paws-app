@@ -177,7 +177,7 @@ describe("overview resource", () => {
     const live = createLiveStatusProvider(db, { now: () => new Date(NOW), env: {} });
     const parsed = parseOverviewResponse(JSON.parse(JSON.stringify(await live.overview())));
     if (!parsed.ok) throw new Error(parsed.error);
-    expect(overviewHtml(parsed.response)).toContain('id="attention-heading"');
+    expect(overviewHtml(parsed.response)).toContain('id="needs-heading"');
     expect(parsed.response.issues.map((issue) => issue.id)).toEqual([
       "ENG-5",
       "ENG-4",
@@ -206,7 +206,7 @@ describe("overview resource", () => {
     expect(parsed.response.issues.find((issue) => issue.id === "ENG-2")?.activeMs).toBe(0);
   });
 
-  test("Needs you offers Resume and Retry for paused and failed work", async () => {
+  test("Paused offers Resume and Needs you offers Retry", async () => {
     const db = await fixture();
     const paused = "ENG-2";
     const failed = "ENG-8";
@@ -241,16 +241,18 @@ describe("overview resource", () => {
     expect(pausedItem.version).toBeNumber();
     expect(overview.issues.find((issue) => issue.id === failed)?.workItemId).toBeUndefined();
     pausedItem.run = { state: "done" };
-    const attention = () => section(overviewHtml(overview), "attention-heading", "flight-heading");
+    const attention = () => section(overviewHtml(overview), "needs-heading", "active-heading");
+    const resting = section(overviewHtml(overview), "paused-heading", "done-heading");
     const html = attention();
-    expect(html).toContain('title="Paused">Paused</span>');
-    expect(html).toContain(
+    expect(resting).toContain('aria-label="Paused"');
+    expect(html).not.toContain('aria-label="Paused"');
+    expect(resting).toContain(
       `href="/issues/${paused}#execution-controls" aria-label="Resume: ${paused}">Resume</a>`,
     );
-    expect(html).toContain(
+    expect(resting).toContain(
       'href="/issues/ENG-1#execution-controls" aria-label="Resume: ENG-1">Resume</a>',
     );
-    expect(html).toContain("Failed: Question owner is stale");
+    expect(html).toContain('aria-label="Failed"');
     expect(html).not.toContain("Internal details");
     expect(html).toContain(`href="/issues/${failed}" aria-label="Retry: ${failed}">Retry</a>`);
     for (const id of ["ENG-6", "ENG-7", "ENG-9", "ENG-10"])
@@ -263,7 +265,6 @@ describe("overview resource", () => {
       title: "Choose an owner",
       linkAsk: null,
     });
-    expect(attention()).toContain("Choose an owner");
     expect(attention()).toContain('href="/issues/ENG-8#issue-questions"');
     expect(attention()).not.toContain("Retry");
   });
@@ -297,7 +298,7 @@ describe("overview resource", () => {
       env: {},
     }).overview();
     const html = overviewHtml(overview);
-    const attention = html.slice(html.indexOf('id="attention-heading"')).split("</section>")[0]!;
+    const attention = html.slice(html.indexOf('id="needs-heading"')).split("</section>")[0]!;
     expect(attention).toContain(`/issues/ENG-4#${LINK_ASK_ANCHORS.risk}`);
     expect(overview.questions).toMatchObject([
       {
@@ -316,7 +317,7 @@ describe("overview resource", () => {
       verdict: { decision: "running" },
     });
     expect(attention).not.toContain("ENG-5");
-    expect(section(html, "flight-heading", "merge-heading")).toContain("ENG-5");
+    expect(section(html, "active-heading", "done-heading")).toContain("ENG-5");
   });
 
   test("reads no check output, evidence, CI rounds, agent Closeout or merge queue detail", async () => {

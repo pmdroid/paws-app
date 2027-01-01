@@ -33,12 +33,13 @@ import {
   parseIssueListResponse,
   parseMergeQueueResponse,
   type IssueListItem,
-  type ItemState,
+  type Means,
   type MergeQueueResponse,
   type StatusItemSource,
 } from "../contract";
 import { journalCaught } from "../journal";
-import { itemLabel, safeHref } from "./format";
+import { safeHref } from "./format";
+import { statusLine } from "./meaning";
 import { NAVIGATION, PAGES, pageTitle, visiblePage } from "./navigation";
 import { pluginPageLinks, PLUGIN_PAGE_ICONS } from "./plugin-page-links";
 import { issueSearchText } from "./issue-filter";
@@ -55,7 +56,7 @@ export type PaletteItem = {
   path: string;
   issue: string | null;
   code?: string;
-  state?: ItemState;
+  state?: Means;
   icon?: LucideIcon;
   detail?: string;
   shortcut?: string;
@@ -133,8 +134,8 @@ function issueItem(issue: IssueListItem, group: PaletteGroup): PaletteItem {
     path: routePath({ view: "issues", id: issue.id }),
     issue: issue.id,
     code: issue.id,
-    state: issue.state,
-    detail: itemLabel(issue.state),
+    state: issue.status.means,
+    detail: statusLine(issue.status),
     ...(issue.source === undefined ? {} : { source: issue.source }),
   };
 }

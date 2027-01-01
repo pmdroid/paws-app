@@ -1,9 +1,11 @@
-import type { IssueListItem, StatusItem } from "../contract";
-import { itemLabel } from "./format";
+import type { IssueListItem } from "../contract";
+import { LANES, laneOf, statusSearch, type Lane } from "./meaning";
 
 export const NO_PROJECT_FILTER = "none";
 
-export type IssueStateFilter = "backlog" | "all" | "active" | "needs" | "done" | "ci" | "archived";
+export type IssueStateFilter = Lane | "all" | "archived";
+export const isStateFilter = (state: string | null): state is IssueStateFilter =>
+  state === "all" || state === "archived" || LANES.some(([lane]) => lane === state);
 
 export type IssueListFilter = {
   state: IssueStateFilter;
@@ -16,7 +18,6 @@ export type IssueListFilter = {
 export function issueRowMatches(
   row: {
     state: string | undefined;
-    group?: string | undefined;
     project: string | undefined;
     agent?: string | undefined;
     text?: string | undefined;
@@ -31,9 +32,7 @@ export function issueRowMatches(
   return (
     (filter.state === "archived"
       ? archived
-      : !archived &&
-        (filter.state === "all" ||
-          (filter.state === "ci" ? row.group === "ci" : row.state === filter.state))) &&
+      : !archived && (filter.state === "all" || row.state === filter.state)) &&
     (filter.owner === "all" || row.ownerId === viewerId) &&
     (!filter.project || row.project === filter.project) &&
     (!filter.agent || row.agent === filter.agent) &&
@@ -48,15 +47,7 @@ export function issueFilterFromSearch(
   const params = new URLSearchParams(search);
   const state = params.get("state");
   return {
-    state:
-      state === "backlog" ||
-      state === "active" ||
-      state === "needs" ||
-      state === "done" ||
-      state === "ci" ||
-      state === "archived"
-        ? state
-        : "all",
+    state: isStateFilter(state) ? state : "all",
     owner: params.has("owner") ? (params.get("owner") === "mine" ? "mine" : "all") : savedOwner,
     project: params.get("project") ?? "",
     agent: params.get("agent") ?? "",
@@ -76,61 +67,17 @@ export function issueFilterSearch(search: string, filter: IssueListFilter): stri
   return text ? `?${text}` : "";
 }
 
-export const ISSUE_GROUPS = [
-  ["needs", "Needs you", "awaiting_input"],
-  ["flight", "In flight", "running"],
-  ["closeout", "Closeout", "verifying"],
-  ["ci", "Waiting for CI", "verifying"],
-  ["merge", "Merge queue", "merge_queue"],
-  ["queued", "Queued", "queued"],
-  ["done", "Done", "merged"],
-] as const;
+/* Invariant: The list has the lanes of the board as its groups and its filters. */
+export const issueLane = ({ status }: Pick<IssueListItem, "status">): Lane => laneOf(status);
 
-type IssueRow = IssueListItem & Pick<StatusItem, "mergePhase">;
-
-export function issueGroup(item: IssueRow): (typeof ISSUE_GROUPS)[number][0] {
-  switch (item.state) {
-    case "awaiting_input":
-    case "needs_human":
-      return "needs";
-    case "merge_queue":
-      return item.mergePhase === "ci" ? "ci" : "merge";
-    case "verifying":
-      return "closeout";
-    case "queued":
-      return "queued";
-    case "merged":
-    case "completed":
-    case "stopped":
-      return "done";
-    default:
-      return "flight";
-  }
-}
-
-const ISSUE_BUCKET_LABELS: Record<ReturnType<typeof issueBucket>, string> = {
-  active: "Active",
-  queued: "Queued",
-  needs: "Needs attention",
-  done: "Done",
-};
-
-export function issueSearchText(item: IssueRow): string {
+export function issueSearchText(item: IssueListItem): string {
   return [
     item.id,
     item.title,
-    item.state,
-    itemLabel(item.state),
-    ISSUE_BUCKET_LABELS[issueBucket(item)],
     item.project?.name ?? "",
     item.agent ?? "",
-    ISSUE_GROUPS.find(([key]) => key === issueGroup(item))?.[1],
+    statusSearch(item.status),
   ]
     .join(" ")
     .toLowerCase();
-}
-
-export function issueBucket(item: IssueRow): "needs" | "done" | "active" | "queued" {
-  const group = issueGroup(item);
-  return group === "needs" || group === "queued" || group === "done" ? group : "active";
 }

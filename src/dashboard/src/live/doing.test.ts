@@ -12,7 +12,7 @@ import {
 } from "../../../db";
 import { JOB_KIND } from "../../../core";
 import type { StatusItem } from "../contract";
-import { doingTimeLine, issueTimeLine, itemTimingDetail } from "../client/doing";
+import { issueTimeLine } from "../client/doing";
 import { createLiveStatusProvider } from "./provider";
 import { issueRecords } from "../../test/issue-records";
 import { STALL_MS, doingOf } from "./doing";
@@ -107,7 +107,7 @@ describe("what an item does now", () => {
       since: null,
       phase: "agent",
     });
-    expect(itemTimingDetail(shown, now)).toContain("Running on agentbox");
+    expect(shown.status).toMatchObject({ means: "waiting", step: { title: "Build it" } });
   });
 
   test("live runner work is preparing until its current generation reports agent activity", async () => {
@@ -120,13 +120,9 @@ describe("what an item does now", () => {
     await event(db, runId, 2, "progress");
     const preparing = await item(db, "setup", now);
     expect(preparing.doing).toMatchObject({ kind: "running", phase: "preparing" });
-    expect(itemTimingDetail(preparing, now)).toContain(
-      "Preparing: checking out and installing runtimes on agentbox",
-    );
     await event(db, runId, 2, "activity");
     const agent = await item(db, "setup", now);
     expect(agent.doing).toMatchObject({ kind: "running", phase: "agent" });
-    expect(itemTimingDetail(agent, now)).toContain("Running on agentbox");
   });
 
   test("a run without runner work has no phase", async () => {
@@ -157,8 +153,7 @@ describe("what an item does now", () => {
     });
     const shown = await item(db, "parked", now);
     expect(shown.doing).toMatchObject({ kind: "slot", runners: [] });
-    expect(itemTimingDetail(shown, now)).toContain("Waiting for a free runner · 1.9 h active");
-    expect(doingTimeLine(shown, now)).toBe("1.9 h active · waiting 26 min");
+    expect(shown.status).toMatchObject({ means: "waiting" });
   });
 
   test("the issue page splits the item's time by stage and marks stages that are not counted", async () => {
@@ -184,8 +179,8 @@ describe("what an item does now", () => {
       fixes: { ms: 65 * MINUTE, limitMs: 0 },
       closeout: { ms: 22 * MINUTE, limitMs: 0 },
     });
-    expect(issueTimeLine(shown, now)).toBe(
-      "Implementation 2 h 10 m of 3 h · Fixes 1 h 05 m (not counted) · Closeout 22 m (not counted) · waiting 1 min",
+    expect(issueTimeLine(shown)).toBe(
+      "Implementation 2 h 10 m of 3 h · Fixes 1 h 05 m (not counted) · Closeout 22 m (not counted)",
     );
   });
 
@@ -219,9 +214,9 @@ describe("what an item does now", () => {
       until: "2026-11-01T15:00:00.000Z",
       checkedAt: "2026-11-01T14:01:30.000Z",
     });
-    expect(itemTimingDetail(shown, START + 2 * MINUTE)).toContain(
-      "Paused: Claude usage limit until 15:00 UTC",
-    );
+    expect(shown.status).toMatchObject({
+      ...{ means: "waiting", code: "usage_pause", until: "2026-11-01T15:00:00.000Z" },
+    });
   });
 
   test("a running item waiting to resume shows a capacity wait", async () => {
@@ -234,7 +229,6 @@ describe("what an item does now", () => {
     const shown = await item(db, "resuming", now);
     expect(shown.state).toBe("running");
     expect(shown.doing).toMatchObject({ kind: "slot", runners: [] });
-    expect(itemTimingDetail(shown, now)).toContain("Waiting for a free runner");
     const agentbox = (await listRunnerOverview(db, "workspace", now)).find(
       (r) => r.id === "agentbox",
     )!;

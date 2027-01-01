@@ -20,8 +20,17 @@ const project = { name: "Project", team: "Team", repo: "example", workspace: nul
 const currentPhase = { code: "run", text: "Run", kind: "working", since: at, lastSignalAt: at };
 const waitingFor = { kind: "quota", text: "Quota", until: 5 };
 const identity = { id: "1", title: "Work", project: null };
+const workStatus = {
+  ...{ means: "waiting", code: "merge.ci", line: "Waiting for CI", outcome: null },
+  ...{ since: at, until: at, lastSignalAt: at, silent: 1 },
+  who: { kind: "team", name: "Release" },
+  act: { kind: "answer", label: "Answer", href: "/issues/1" },
+  step: { id: "merge", title: "Merge it", plugin: null, run: null },
+  facts: { why: "checks", passed: 1, total: 2 },
+};
 const item = {
   ...identity,
+  status: workStatus,
   state: "running",
   blockers: [],
   currentPhase,
@@ -153,12 +162,12 @@ const mergeQueue = {
   issues: [
     {
       ...identity,
+      status: workStatus,
       owner: "Ada",
       ownerId: "1",
       pr,
       branch: "test",
       mergePhase: "ci",
-      currentPhase,
     },
   ],
   pushOutages: [],

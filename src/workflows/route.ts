@@ -39,7 +39,8 @@ export function createWorkflowsRoute(options: PeopleOptions & SetupOptions) {
     if (pathname !== WORKFLOWS_API_PATH && !pathname.startsWith(`${WORKFLOWS_API_PATH}/`))
       return null;
     const { workspaceId, userId, role } = access.principal;
-    const viewer = { workspaceId, userId, keys: access.sessionIds };
+    const admin = isWorkspaceAdmin(role);
+    const viewer = { workspaceId, userId, keys: access.sessionIds, admin };
     const [head = "", id, ...rest] = pathname.slice(WORKFLOWS_API_PATH.length + 1).split("/");
     const { method } = request;
     const at = (contract: RouteContract, path = id === undefined) =>
@@ -75,9 +76,8 @@ export function createWorkflowsRoute(options: PeopleOptions & SetupOptions) {
       });
 
     /* Security: Everything from here on says who may use which repository and spend money on machines. */
-    const admin = async (contract: RouteContract, save?: () => Promise<Saved>) => {
-      if (!isWorkspaceAdmin(role))
-        return send(contract, 403, { error: "Workspace settings are for admins only." });
+    const forAdmins = async (contract: RouteContract, save?: () => Promise<Saved>) => {
+      if (!admin) return send(contract, 403, { error: "Workspace settings are for admins only." });
       return reading(contract, async () => {
         const saved = await save?.();
         return saved && !saved.ok
@@ -85,16 +85,16 @@ export function createWorkflowsRoute(options: PeopleOptions & SetupOptions) {
           : send(contract, 200, await setup.settings(workspaceId));
       });
     };
-    if (head === "settings" && at(routes.settings)) return admin(routes.settings);
+    if (head === "settings" && at(routes.settings)) return forAdmins(routes.settings);
     if (head === "source" && at(routes.source))
-      return admin(routes.source, async () =>
+      return forAdmins(routes.source, async () =>
         setup.saveSource(viewer, (await readBody(routes.source, request, PRESS_BYTES)).repository),
       );
     if (head !== "teams" || !id) return missing();
     if (at(routes.removeTeam, true))
-      return admin(routes.removeTeam, () => setup.removeTeam(viewer, id));
+      return forAdmins(routes.removeTeam, () => setup.removeTeam(viewer, id));
     if (at(routes.saveTeam, true))
-      return admin(routes.saveTeam, async () =>
+      return forAdmins(routes.saveTeam, async () =>
         TEAM.test(id)
           ? setup.saveTeam(viewer, id, await readBody(routes.saveTeam, request, PRESS_BYTES))
           : {

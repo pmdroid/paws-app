@@ -1,4 +1,5 @@
 import type { PluginField, PluginWork } from "./plugin-pages";
+import type { WorkStatus, WorkStatusParts } from "./work-status";
 
 export const WORKFLOWS_API_PATH = "/api/workflows";
 
@@ -99,6 +100,8 @@ export type WorkflowMachineAsk = {
   minutes: number;
 };
 export type WorkflowRunPage = WorkflowRunLine & {
+  generatedAt: string;
+  status: WorkStatus & WorkStatusParts;
   revision: number;
   open: boolean;
   file: { path: string; commit: string | null; link: string | null } | null;

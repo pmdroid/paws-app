@@ -88,7 +88,12 @@ import {
   restoreForRun,
 } from "./executions";
 import { parseRuntimeFiles, RUNTIME_FILES } from "./runtimes";
-import { createWorkflows, createWorkflowsRoute, WORKFLOWS_FOLDER } from "./workflows";
+import {
+  createRunSights,
+  createWorkflows,
+  createWorkflowsRoute,
+  WORKFLOWS_FOLDER,
+} from "./workflows";
 import { useEvidenceRecordObjects } from "./closeout-spec";
 import {
   closeoutRecordObjects,
@@ -2489,6 +2494,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       closeoutHome: paths.home,
       readAgentTranscript: async (runId) => (await runnerReady)?.transcripts?.readAccepted(runId),
       trackerAlerts: issueSources.alerts,
+      runSights: createRunSights(workflows),
       checkActivity: {
         openEvent: async (row) => (await runnerReady)?.work.openEvent(row),
         reviewerPlacement: (itemId, profile, now) =>

@@ -93,6 +93,7 @@ export interface StatusServerOptions {
   closeoutOutput?: LiveStatusOptions["closeoutOutput"];
   checkActivity?: LiveStatusOptions["checkActivity"];
   trackerAlerts?: LiveStatusOptions["trackerAlerts"];
+  runSights?: LiveStatusOptions["runSights"];
   now?: LiveStatusOptions["now"];
   responseSizes?: ResponseSizeJournal;
   resourceCache?: ResourceCache;
@@ -197,6 +198,7 @@ function liveProvider(options: StatusServerOptions): StatusProvider {
       ...(options.riskApproval ? { riskApproval: options.riskApproval } : {}),
       ...(options.checkActivity ? { checkActivity: options.checkActivity } : {}),
       ...(options.trackerAlerts ? { trackerAlerts: options.trackerAlerts } : {}),
+      ...(options.runSights ? { runSights: options.runSights } : {}),
       ...(options.closeoutOutput ? { closeoutOutput: options.closeoutOutput } : {}),
       ...(options.now ? { now: options.now } : {}),
     });
@@ -341,7 +343,7 @@ async function diagnosticCacheKey(resource: string, options: StatusServerOptions
     options.sessionIds !== undefined
       ? await visibleDiagnosticRepositories(options.store, { sessionIds: options.sessionIds })
       : null;
-  return JSON.stringify([cacheKey(resource, "", options), visible]);
+  return JSON.stringify([cacheKey(resource, "", options, true), visible]);
 }
 
 async function issuesResponse(

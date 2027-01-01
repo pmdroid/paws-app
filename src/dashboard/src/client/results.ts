@@ -8,11 +8,13 @@ import type {
   StatusPullSize,
   StepState,
 } from "../contract";
-import { clock24, esc, itemLabel, mergeQueueLine, safeHref, statePill } from "./format";
+import { clock24, esc, mergeQueueLine, safeHref, statePill } from "./format";
 import { codeHostLabel } from "./running-code-host";
 import { ciWaitLine } from "./closeout-activity";
 import { detailGlyph, detailLine } from "./issue-detail";
+import { statusLine } from "./meaning";
 import { routeHref } from "./route";
+import { statusGlyph } from "./ui/design-markup";
 
 const NOT_HANDED = "Not handed to Paws";
 
@@ -183,8 +185,8 @@ function followUpRow(entry: StatusFollowUp): string {
     return `<li class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 [overflow-wrap:anywhere]" data-follow-up data-follow-up-proposed>${link}${followUpChoice(entry.proposed)}</li>`;
   const state = entry.dismissed
     ? `<span class="muted">Dismissed</span>`
-    : entry.state
-      ? statePill(entry.state, itemLabel(entry.state))
+    : entry.status
+      ? statusGlyph({ state: entry.status.means, label: statusLine(entry.status) })
       : `<span class="muted">${entry.started ? "Handed to Paws" : NOT_HANDED}</span>`;
   const pullUrl = entry.pull ? safeHref(entry.pull.url) : null;
   const pull =

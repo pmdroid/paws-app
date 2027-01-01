@@ -2,8 +2,8 @@ import { bundledAgents, showAgents } from "../../../../test/installed-agents-fix
 import {
   openedView,
   fullStatusFixture,
-  mergeQueueOf,
   pageData,
+  workStatus,
   type FullStatus,
 } from "../../test/fixtures";
 import { describe, expect, test } from "bun:test";
@@ -16,9 +16,10 @@ import {
   render,
   type RenderModel,
 } from "./render";
-import { parseRoute, routeHref } from "./route";
+import { parseRoute, routeHref, type Route } from "./route";
 import { checkKey } from "./closeout";
 import { clock24, esc } from "./format";
+import type { WorkStatus } from "../contract";
 
 function model(
   patch: Omit<Partial<RenderModel>, "snapshot"> & { snapshot?: FullStatus | null } = {},
@@ -70,13 +71,13 @@ describe("status views", () => {
     const running = render(model({ snapshot })).content;
     expect(running).toContain(`href="/issues/${item.id}"`);
     expect(running).not.toContain('href="/runs/');
-    expect(overviewRow(running, item.id)).toContain('aria-label="Running"');
-    expect(tallies(running)).toEqual([0, 1, 0, 0, 0]);
+    expect(overviewRow(running, item.id)).toContain('aria-label="Working"');
+    expect(tallies(running)).toEqual([0, 1, 0, 0, 0, 0]);
     item.state = "queued";
     item.runId = null;
     const queued = render(model({ snapshot })).content;
-    expect(tallies(queued)).toEqual([0, 0, 0, 1, 0]);
-    expect(queued).toContain("Waiting to start");
+    expect(tallies(queued)).toEqual([0, 0, 0, 0, 1, 0]);
+    expect(queued).toContain("Not started");
     expect(queued).toContain('href="/issues"');
     expect(queued).not.toContain('href="/runs/old-run"');
     expect(queued).not.toContain('href="/runs/current-run"');
@@ -113,7 +114,7 @@ describe("status views", () => {
       },
     ];
     const page = render(model({ snapshot, route: { view: "issues", id: item.id } })).content;
-    expect(page.slice(0, page.indexOf("History"))).toContain(esc(reason));
+    expect(page.slice(0, page.indexOf("History"))).toContain(reason.replace("'", "&#x27;"));
   });
   test("artifact links use the selected engine and wait for completed checks", () => {
     const snapshot = fullStatusFixture();
@@ -151,17 +152,17 @@ describe("status views", () => {
       "ENG-103",
       "ENG-100",
       "ENG-102",
-      "ENG-101",
       "ENG-104",
+      "ENG-101",
       "ENG-99",
     ]);
-    expect(tallies(view.content)).toEqual([2, 1, 1, 1, 1]);
+    expect(tallies(view.content)).toEqual([2, 1, 2, 0, 0, 1]);
     expect(view.content).toContain('href="/issues/ENG-103#issue-questions"');
     expect(view.content).toContain("Answer question");
-    expect(view.content).toContain("Closeout requirement unit exhausted (3/3)");
+    expect(view.content).toContain("Build it · Waiting for your answer");
     expect(view.content).toContain('href="/issues/ENG-102"');
     expect(view.content).toContain('href="/issues/ENG-101"');
-    expect(view.content).toContain("Blocked by ENG-101, ENG-102, ENG-103");
+    expect(view.content).toContain("Waiting for ENG-101, ENG-102, ENG-103");
     expect(view.content).toContain("All issues");
     expect(view.content).not.toContain("Delivery");
     expect(view.content).not.toContain("Recent events");
@@ -192,14 +193,14 @@ describe("status views", () => {
     snapshot.items.splice(0, 0, extra("ENG-110", "queued"));
     snapshot.items.push(extra("ENG-111", "running"));
     snapshot.mergeQueue = snapshot.mergeQueue.slice(0, 1);
-    const fixing = byId("ENG-102");
-    fixing.doing = { kind: "running", runners: ["agentbox"], since: at(8), stalled: false };
-    fixing.activeMs = 74 * 60_000;
+    byId("ENG-102").status = workStatus({
+      ...{ line: "Running on agentbox", since: at(8) },
+    });
     const html = render(model({ snapshot })).content;
-    expect(tallies(html)).toEqual([1, 3, 0, 3, 1]);
+    expect(tallies(html)).toEqual([1, 3, 1, 0, 2, 1]);
     snapshot.items = snapshot.items.filter((item) => item.id !== "ENG-104");
     const view = render(model({ snapshot })).content;
-    expect(tallies(view)).toEqual([1, 3, 0, 2, 1]);
+    expect(tallies(view)).toEqual([1, 3, 0, 0, 2, 1]);
     expect(overviewIds(view)).toEqual([
       "ENG-103",
       "ENG-102",
@@ -211,11 +212,11 @@ describe("status views", () => {
     ]);
     expect(overviewRow(view, "ENG-102")).toContain("Running on agentbox");
     expect(overviewRow(view, "ENG-102")).toContain('href="/issues/ENG-102"');
-    expect(overviewRow(view, "ENG-103")).toContain('aria-label="Needs input"');
-    expect(overviewRow(view, "ENG-110")).toContain("Waiting to start");
-    expect(view.slice(view.indexOf("merged-heading"))).toContain("Audit event schema v2");
-    expect(html).toContain("In flight");
-    expect(html).toContain("Blocked by ENG-103");
+    expect(overviewRow(view, "ENG-103")).toContain('aria-label="Needs you"');
+    expect(overviewRow(view, "ENG-110")).toContain("Not started");
+    expect(view.slice(view.indexOf("done-heading"))).toContain("Audit event schema v2");
+    expect(html).toContain("In progress");
+    expect(html).toContain("Waiting for ENG-101");
   });
 
   test("a lifecycle entry reads `event → state` with its time and reason", () => {
@@ -263,57 +264,38 @@ describe("status views", () => {
     expect(page).toContain(
       '<span class="muted" data-item-now>Implementation 2 h 10 m of 3 h · Fixes 1 h 05 m (not counted)</span>',
     );
-    expect(overviewRow(render(model({ snapshot })).content, "ENG-102")).toContain("3h 37m");
   });
 
-  test("runner work still preparing shows Preparing on Overview, Issues and the issue page", () => {
+  test("Overview, Issues and the issue page say the same line of the status", () => {
     const snapshot = fullStatusFixture();
-    snapshot.questions = [];
-    snapshot.verdicts = [];
-    const item = snapshot.items.find((entry) => entry.id === "ENG-102")!;
-    item.timeline = [];
-    item.activeMs = 3 * 60_000;
-    const label = "Preparing: checking out and installing runtimes on agentbox";
-    const views = () => {
-      const overview = render(model({ snapshot })).content;
-      return {
-        overview: overviewRow(overview, "ENG-102"),
-        issues: issueRow(
-          render(model({ snapshot, route: { view: "issues", id: null } })).content,
-          "ENG-102",
-        ),
-        page: render(model({ snapshot, route: { view: "issues", id: "ENG-102" } })).content,
-      };
-    };
-    item.doing = { kind: "running", runners: ["agentbox"], since: null, phase: "preparing" };
-    const preparing = views();
-    expect(preparing.overview).toContain(label);
-    expect(preparing.issues).toContain(label);
-    expect(preparing.page).toMatch(new RegExp(`class="journey-activity[^"]*">.*${label}`));
-    item.doing = { ...item.doing, phase: "agent" };
-    const agent = views();
-    for (const html of Object.values(agent)) expect(html).not.toContain("Preparing");
-    expect(agent.overview).toContain("Running on agentbox");
-    expect(agent.issues).toContain("Running on agentbox");
+    snapshot.items.find((entry) => entry.id === "ENG-102")!.status = workStatus({
+      line: "Preparing on agentbox",
+      step: { id: "build", title: "Build it", plugin: null, run: null },
+    });
+    const line = "Build it · Preparing on agentbox";
+    const on = (route: Route) => render(model({ snapshot, route })).content;
+    expect(overviewRow(on({ view: "overview" }), "ENG-102")).toContain(line);
+    expect(issueRow(on({ view: "issues", id: null }), "ENG-102")).toContain(line);
+    expect(on({ view: "issues", id: "ENG-102" })).toContain(`<h2 role="status">${line}</h2>`);
   });
 
-  test("overview includes input holds without a question and paused work under Needs you", () => {
+  test("overview lists input holds without a question under Needs you and paused work under Paused", () => {
     const snapshot = fullStatusFixture();
     snapshot.questions = [];
     snapshot.verdicts = [];
     snapshot.items[0]!.state = "awaiting_input";
     const html = render(model({ snapshot })).content;
     expect(html).toContain("Review issue");
-    expect(html).toContain("Waiting for your input");
+    expect(html).toContain("Waiting for your answer");
     expect(html).not.toContain('href="/runs/r-102"');
-    snapshot.runs[0]!.state = "paused";
+    snapshot.items[0]!.status = workStatus({ means: "paused", line: "Paused" });
     const paused = render(model({ snapshot })).content;
-    expect(paused).toContain("This issue is paused");
+    expect(tallies(paused)[3]).toBe(1);
+    expect(overviewRow(paused, snapshot.items[0]!.id)).toContain('aria-label="Paused"');
     expect(paused.match(/data-overview-open="ENG-102"/g)).toHaveLength(1);
-    expect(overviewIds(paused)).toContain("ENG-102");
   });
 
-  test("Overview counts only active work as in flight", () => {
+  test("Overview counts only active work as in progress", () => {
     const snapshot = fullStatusFixture();
     const [active, paused, cancelled, failed, manual, planning] = snapshot.items;
     const run = snapshot.runs[0]!;
@@ -321,51 +303,41 @@ describe("status views", () => {
     snapshot.verdicts = [];
     snapshot.items = [active!, paused!, cancelled!, failed!, manual!, planning!];
     Object.assign(active!, { state: "running", runId: null });
-    Object.assign(paused!, { state: "stopped", runId: run.id });
+    Object.assign(paused!, { state: "stopped", runId: run.id, workState: "paused" });
     Object.assign(cancelled!, { state: "stopped", runId: null });
-    Object.assign(failed!, { state: "needs_human", runId: null });
+    Object.assign(failed!, { state: "needs_human", runId: null, workState: "failed" });
     Object.assign(manual!, { state: "needs_human", runId: null });
     Object.assign(planning!, { state: "planning", runId: null });
     run.state = "paused";
-    const input = model({ snapshot });
-    input.overview!.issues.find((item) => item.id === paused!.id)!.workState = "paused";
-    input.overview!.issues.find((item) => item.id === failed!.id)!.workState = "failed";
-    const html = render(input).content;
-    expect(tallies(html)).toEqual([3, 1, 0, 0, 1]);
+    const html = render(model({ snapshot })).content;
+    expect(tallies(html)).toEqual([2, 2, 0, 1, 0, 1]);
     expect(overviewIds(html)).toEqual([
-      paused!.id,
-      failed!.id,
-      manual!.id,
-      active!.id,
-      cancelled!.id,
+      ...[failed!.id, manual!.id, active!.id, planning!.id],
+      ...[paused!.id, cancelled!.id],
     ]);
+    expect(overviewRow(html, paused!.id)).toContain(`Resume: ${paused!.id}`);
+    expect(overviewRow(html, failed!.id)).toContain(`Retry: ${failed!.id}`);
     expect(overviewRow(html, paused!.id)).toContain('title="Paused"');
   });
 
-  test("overview lists a verdict as needing a person only while the item is stopped on it", () => {
+  test("overview lists work as needing a person by its status, not by its verdict", () => {
     const snapshot = fullStatusFixture();
     snapshot.questions = [];
     const verdict = snapshot.verdicts[0];
     const item = snapshot.items.find((entry) => entry.id === verdict?.itemId);
-    const run = snapshot.runs.find((entry) => entry.id === item?.runId);
-    if (!item || !run || !verdict) throw new Error("missing fixture");
+    if (!item || !verdict) throw new Error("missing fixture");
     snapshot.items = [item];
     snapshot.mergeQueue = [];
     item.blockers = [];
     item.state = "verifying";
-    run.state = "verifying";
     verdict.decision = "exhausted";
     const verifying = render(model({ snapshot })).content;
-    expect(verifying).not.toContain('id="attention-heading"');
-    expect(tallies(verifying)).toEqual([0, 1, 0, 0, 0]);
-    expect(verifying).not.toContain("Closeout exhausted");
-    item.state = "awaiting_input";
-    run.state = "awaiting_input";
-    expect(render(model({ snapshot })).content).toContain("Closeout exhausted");
+    expect(verifying).not.toContain('id="needs-heading"');
+    expect(tallies(verifying)).toEqual([0, 1, 0, 0, 0, 0]);
     item.state = "needs_human";
-    run.state = "stopped";
-    verdict.decision = "blocked";
-    expect(render(model({ snapshot })).content).toContain("Closeout blocked");
+    const stopped = render(model({ snapshot })).content;
+    expect(tallies(stopped)).toEqual([1, 0, 0, 0, 0, 0]);
+    expect(stopped).toContain("Stopped and needs a person");
   });
 
   test("overview keeps finished work out of the active lists and shows it as recently merged", () => {
@@ -373,39 +345,37 @@ describe("status views", () => {
     snapshot.questions = [];
     snapshot.items = snapshot.items.filter((item) => item.state === "merged");
     const html = render(model({ snapshot })).content;
-    expect(tallies(html)).toEqual([0, 0, 0, 0, 1]);
+    expect(tallies(html)).toEqual([0, 0, 0, 0, 0, 1]);
     expect(overviewIds(html)).toEqual(["ENG-99"]);
-    const merged = html.slice(html.indexOf("merged-heading"));
+    const merged = html.slice(html.indexOf("done-heading"));
     expect(merged).toContain("Audit event schema v2");
-    expect(merged).toContain("Merged #474");
+    expect(merged).toContain("Merged");
     expect(html).toContain("Nothing needs you, and no work is running or waiting.");
-    expect(html).not.toContain("attention-heading");
+    expect(html).not.toContain("needs-heading");
     expect(html).not.toContain("data-attention");
   });
 
-  test("overview keeps the question, round and pull request over a phase that only names the state", () => {
+  test("overview says the status of the work, how long it lasts and what to do", () => {
     const snapshot = fullStatusFixture();
     const since = new Date(Date.parse(snapshot.generatedAt) - 14 * 60_000).toISOString();
-    const waiting = snapshot.items.find((item) => item.id === "ENG-103")!;
-    const verifying = snapshot.items.find((item) => item.id === "ENG-102")!;
-    const plain = { kind: "waiting", since, lastSignalAt: null } as const;
-    waiting.currentPhase = { ...plain, code: "awaiting_input", text: "Waiting for your answer" };
-    verifying.state = "verifying";
-    verifying.currentPhase = { ...plain, code: "verifying", text: "Verifying the work" };
-    snapshot.verdicts.push({
-      ...snapshot.verdicts[0]!,
-      itemId: verifying.id,
-      decision: "running",
-      attempt: 1,
-      maxAttempts: 3,
+    snapshot.items.find((item) => item.id === "ENG-103")!.status = workStatus({
+      ...{ means: "person", line: "Waiting for your answer", since },
+      who: { kind: "you", name: null },
+    });
+    snapshot.items.find((item) => item.id === "ENG-102")!.status = workStatus({
+      ...{
+        line: "3 of 5 checks passed",
+        step: { id: "check", title: "Check it", plugin: null, run: null },
+      },
+      silent: 1,
     });
     const html = render(model({ snapshot })).content;
-    expect(overviewRow(html, waiting.id)).toContain("How long should export download links");
-    expect(overviewRow(html, waiting.id)).toMatch(/class="overview-age"[^>]*>14m</);
-    expect(overviewRow(html, verifying.id)).toContain("Closeout round 1 of 3");
-    verifying.currentPhase = { ...plain, code: "test_slot", text: "Waiting for a test slot" };
-    expect(overviewRow(render(model({ snapshot })).content, verifying.id)).toContain(
-      ">Waiting for a test slot</span>",
+    const asked = overviewRow(html, "ENG-103");
+    expect(asked).toContain(">Waiting for your answer</span>");
+    expect(asked).toContain("Answer question: ENG-103");
+    expect(asked).toMatch(/class="overview-age"[^>]*>14m</);
+    expect(overviewRow(html, "ENG-102")).toContain(
+      ">Check it · 3 of 5 checks passed · 1 step gives no sign</span>",
     );
   });
 
@@ -417,7 +387,7 @@ describe("status views", () => {
       { ...snapshot.questions[0]!, id: "Q-later", title: "Another question" },
     ];
     const html = render(model({ snapshot })).content;
-    expect(tallies(html)).toEqual([1, 0, 0, 0, 0]);
+    expect(tallies(html)).toEqual([1, 0, 0, 0, 0, 0]);
     expect(html).toContain('href="/issues/ENG-103#issue-questions"');
     expect(overviewIds(html)).toEqual(["ENG-103"]);
     snapshot.questions = [];
@@ -492,10 +462,10 @@ describe("status views", () => {
     const html = render(model({ route: { view: "issues", id: null } })).content;
     const blocked = issueRow(html, "ENG-104");
     expect(blocked).toContain("Audit log export");
-    expect(blocked).toContain("Blocked by ENG-101, ENG-102, ENG-103");
+    expect(blocked).toContain("Waiting for ENG-101, ENG-102, ENG-103");
     const solo = issueRow(html, "ENG-102");
     expect(solo).not.toContain("Audit log export");
-    expect(solo).not.toContain("Blocked by");
+    expect(solo).not.toContain("Waiting for");
     const detail = render(model({ route: { view: "issues", id: "ENG-101" } })).content;
     expect(detail).toContain("Jonas Berg");
     expect(detail).toContain("Audit log export");
@@ -511,11 +481,7 @@ describe("status views", () => {
     const html = render(model({ snapshot, route: { view: "issues", id: null } })).content;
     expect(html).toContain('role="table" aria-label="Issues"');
     expect([...html.matchAll(/data-issue-group="([^"]+)"/g)].map(([, group]) => group)).toEqual([
-      "needs",
-      "flight",
-      "merge",
-      "queued",
-      "done",
+      ...["needs", "active", "waiting", "done"],
     ]);
     const rows = [
       ...html.matchAll(
@@ -525,7 +491,7 @@ describe("status views", () => {
     expect(rows.map((row) => row[1]).sort()).toEqual(snapshot.items.map((item) => item.id).sort());
     const blocked = issueRow(html, "ENG-104");
     expect(blocked).toContain('class="issue-title" title="Admin export UI"');
-    expect(blocked).toContain("data-wait-reason>Blocked by ENG-101, ENG-102</span>");
+    expect(blocked).toContain("data-wait-reason>Waiting for ENG-101, ENG-102</span>");
     expect(blocked).not.toContain('href="/issues/ENG-101"');
     const filtered = rows.filter((row) =>
       issueRowMatches(
@@ -583,38 +549,20 @@ describe("status views", () => {
     expect(html).toContain("Retry failed");
   });
 
-  test("CI waits have their own issue group and count as waiting to merge on Overview", () => {
+  test("a wait for CI is in Waiting with its checks on Issues and Overview", () => {
     const snapshot = fullStatusFixture();
-    const waiting = snapshot.items.find((item) => item.id === "ENG-101")!;
-    waiting.mergePhase = "ci";
-    snapshot.items.push({ ...waiting, id: "ENG-110", mergePhase: "queued" });
-    snapshot.items.push({ ...waiting, id: "ENG-111", state: "verifying" });
-    snapshot.mergeQueue.find((entry) => entry.itemId === waiting.id)!.ciWait = {
-      head: null,
-      startedAt: new Date(Date.parse(snapshot.generatedAt) - 9 * 60_000).toISOString(),
-      checks: [],
-      passed: 4,
-      total: 7,
-    };
-
+    snapshot.items.find((item) => item.id === "ENG-101")!.status = workStatus({
+      ...{ means: "waiting", code: "merge.ci", line: "Waiting for CI" },
+      facts: { why: "checks", passed: 4, total: 7 },
+    });
     const route = { view: "issues", id: null } as const;
-    const issues = render({
-      ...model({ snapshot, route }),
-      mergeQueue: mergeQueueOf(snapshot),
-    }).content;
-    expect(issues.indexOf('data-issue-group="closeout"')).toBeLessThan(
-      issues.indexOf('data-issue-group="ci"'),
-    );
-    expect(issues.indexOf('data-issue-group="ci"')).toBeLessThan(
-      issues.indexOf('data-issue-group="merge"'),
-    );
-    expect(issueRow(issues, "ENG-101")).toContain("issue-ci-status");
-    expect(issueRow(issues, "ENG-101")).toContain("4 of 7 checks · 9 min");
-    expect(issueRow(issues, "ENG-110")).not.toContain("issue-ci-status");
+    const issues = render(model({ snapshot, route })).content;
+    expect(issueRow(issues, "ENG-101")).toContain('data-issue-state="waiting"');
+    expect(issueRow(issues, "ENG-101")).toContain("Waiting for CI · 4 of 7 checks passed");
     const overview = render(model({ snapshot })).content;
-    expect(overview).toContain('data-overview-count="merge">2</b>');
-    expect(overviewRow(overview, "ENG-101")).toContain("#479 · CI 4 of 7 checks");
-    expect(overviewRow(overview, "ENG-101")).toContain('aria-label="Merge queue"');
+    expect(overview).toContain('data-overview-count="waiting">2</b>');
+    expect(overviewRow(overview, "ENG-101")).toContain("Waiting for CI · 4 of 7 checks passed");
+    expect(overviewRow(overview, "ENG-101")).toContain('aria-label="Waiting"');
   });
 
   test("the Issues search matches id, title, state and project on top of the filters", () => {
@@ -645,7 +593,7 @@ describe("status views", () => {
     expect(shown(project.project!.name)).toContain(project.id);
     const needs = rows.filter((row) => row.state === "needs").map((row) => row.id);
     expect(needs.length).toBeGreaterThan(0);
-    expect(shown("needs attention")).toEqual(expect.arrayContaining(needs));
+    expect(shown("needs you")).toEqual(expect.arrayContaining(needs));
     expect(shown("")).toEqual(rows.map((row) => row.id));
     expect(shown("no-such-issue-zzz")).toEqual([]);
     expect(shown(first.id, "done").length).toBeLessThanOrEqual(
@@ -732,7 +680,7 @@ describe("status views", () => {
     expect(page).toContain("Queued, 2nd in line. 4 of 4 runner slots are busy.");
     expect(page).toContain('<span class="result-icon" aria-hidden="true">2</span>');
     expect(page).toContain(`Paws starts ${item.id} when a slot frees.`);
-    expect(page).toContain('data-issue-glyph="queued" data-label');
+    expect(page).toContain('data-issue-glyph="not_started" data-label');
     item.queue = { position: 11, busySlots: 1, totalSlots: 1 };
     const issue = render(model({ snapshot, route: { view: "issues", id: item.id } })).content;
     expect(issue).toContain("Queued, 11th in line. 1 of 1 runner slot is busy.");
@@ -807,10 +755,6 @@ describe("status views", () => {
       item.held = held;
       expect(issue()).toContain(line);
     }
-    item.held = { reason: "workspace", blockers: [] };
-    expect(render(model({ snapshot, route: { view: "issues", id: null } })).content).toContain(
-      "data-wait-reason>Waiting: its workspace is not ready</span>",
-    );
     item.held = { reason: "slot", blockers: [] };
     item.queue = { position: 2, busySlots: 4, totalSlots: 4 };
     expect(issue()).toContain("Queued, 2nd in line. 4 of 4 runner slots are busy.");
@@ -830,7 +774,6 @@ describe("status views", () => {
     item.mergeQueue = { repository: "acme/platform", position: 2, total: 3, ahead: "ENG-101" };
     const page = render(model({ snapshot, route: { view: "issues", id: run.itemId } })).content;
     expect(page).toContain("Second in the acme/platform queue");
-    expect(page).toContain("position 2");
     expect(page).toContain("ENG-101 merges first.");
     item.mergeQueue = { repository: "acme/platform", position: 1, total: 1, ahead: null };
     const issue = render(model({ snapshot, route: { view: "issues", id: item.id } })).content;
@@ -1090,84 +1033,34 @@ test("CI failure without an external URL links to its complete stored log", () =
   expect(html).toContain("Stored log");
 });
 
-describe("Issues rows say what is being asked or happening", () => {
-  function row(
-    id: string,
-    change: (snapshot: FullStatus, item: FullStatus["items"][number]) => void,
-  ) {
+describe("Issues rows say the status of the work", () => {
+  function row(status: Partial<WorkStatus>) {
     const snapshot = fullStatusFixture();
-    change(
-      snapshot,
-      snapshot.items.find((item) => item.id === id)!,
+    snapshot.items.find((item) => item.id === "ENG-104")!.status = workStatus(status);
+    return issueRow(
+      render(model({ snapshot, route: { view: "issues", id: null } })).content,
+      "ENG-104",
     );
-    const html = render({
-      ...model({ snapshot, route: { view: "issues", id: null } }),
-      mergeQueue: mergeQueueOf(snapshot),
-    }).content;
-    const start = html.indexOf(`data-issue-id="${id}"`);
-    const cell = html.slice(html.indexOf("data-wait-reason>", start) + 17);
-    return cell
-      .slice(0, cell.indexOf('<span role="cell"'))
-      .replace(/<[^>]+>/g, "")
-      .trim();
   }
-  const phase = (kind: "attention" | "waiting" | "working" | "inactive", text: string) => ({
-    code: "x",
-    text,
-    kind,
-    since: "2026-10-09T21:24:00.000Z",
-    lastSignalAt: null,
+
+  test("a row says the step, the line, whom it waits for and since when", () => {
+    const html = row({
+      ...{ means: "waiting", line: "Waiting for approval", since: "2026-10-09T21:24:00.000Z" },
+      ...{
+        step: { id: "ship", title: "Ship it", plugin: null, run: null },
+        who: { kind: "team", name: "Release" },
+      },
+    });
+    expect(html).toContain("Ship it · Waiting for approval · For the team Release");
+    expect(html).toContain("for 51 min");
   });
 
-  test("a waiting issue shows its question, not that it waits", () => {
-    expect(
-      row("ENG-104", (_, item) => {
-        item.state = "awaiting_input";
-        item.blockers = [];
-        item.currentPhase = phase("attention", "Waiting for your answer");
-        item.doing = { kind: "person", runners: [], since: null, question: "Keep the old links?" };
-      }),
-    ).toBe("Keep the old links?");
-  });
-
-  test("blocker references keep every provider key intact", () => {
-    const blocked = (blockers: string[]) =>
-      row("ENG-104", (_, item) => {
-        item.blockers = blockers;
-        delete item.currentPhase;
-        delete item.held;
-      });
-    expect(blocked(["ENG-101", "ENG-102", "ENG-103"])).toBe("Blocked by ENG-101, ENG-102, ENG-103");
-    expect(blocked(["ENG-101", "ENG-102"])).toBe("Blocked by ENG-101, ENG-102");
-    expect(blocked(["ENG-101", "OPS-2", "ENG-103"])).toBe("Blocked by ENG-101, OPS-2, ENG-103");
-  });
-
-  test("a queued merge names its pull request and the issue ahead, a merged one its request", () => {
-    const pr = { number: 479, url: "https://github.com/acme/platform/pull/479" };
-    expect(
-      row("ENG-104", (snapshot, item) => {
-        item.state = "merge_queue";
-        item.pr = { ...item.pr, ...pr };
-        item.currentPhase = phase("waiting", "Waiting for merge turn");
-        snapshot.mergeQueue.push({
-          ...snapshot.mergeQueue[0]!,
-          position: 2,
-          itemId: "ENG-104",
-          waitingFor: "ahead",
-        });
-      }),
-    ).toStartWith("#479 · behind ENG-101");
-    expect(
-      row("ENG-104", (_, item) => {
-        item.state = "merged";
-        item.pr = { ...item.pr, ...pr };
-        item.currentPhase = phase("inactive", "Merged");
-      }),
-    ).toBe("Merged #479");
-  });
-
-  test("Waiting for CI is a tab only while an issue waits for it", () => {
-    const html = render(model({ route: { view: "issues", id: null } })).content;
-    expect(html).toMatch(/<button hidden=""[^>]*data-issue-filter="ci"/);
+  test("a merged issue with a failed step says both", () => {
+    const html = row({
+      ...{ means: "failed", line: "Failed", outcome: "merged" },
+      step: { id: "announce", title: "Announce it", plugin: null, run: null },
+    });
+    expect(html).toContain('data-issue-state="needs"');
+    expect(html).toContain("Announce it · Failed · Merged");
   });
 });

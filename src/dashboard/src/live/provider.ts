@@ -35,6 +35,7 @@ import type {
 import {
   readSettingSectionsSteps,
   archiveEligibleItemIdsSteps,
+  workflowHeadsSteps,
   commentsWaitingLineSteps,
   getLinearConversationSourcesSteps,
   itemActivityFactsForItemsSteps,
@@ -153,6 +154,14 @@ import { linkAnswererId } from "../../../questions";
 import { redactCloseoutText } from "../../../runner-transcripts";
 import { doingOf } from "./doing";
 import { currentPhasesFor } from "./phases";
+import {
+  detailedStatusesFor,
+  runsFor as runsSeenBy,
+  statusesFor,
+  type RunSights,
+  type StatusesOf,
+} from "./statuses";
+import type { WorkStatusParts } from "../work-status";
 import { readOverview } from "./overview";
 import { issueMatchFor, itemReviews } from "./reviews";
 import { readRulecheckReport, withRulecheckCheck } from "./rulecheck";
@@ -277,6 +286,7 @@ export type LiveStatusOptions = {
   closeoutOutput?: CloseoutOutputReader;
   checkActivity?: CheckActivityReaders;
   trackerAlerts?: (workspaceId: string) => Promise<readonly TrackerAlert[]>;
+  runSights?: RunSights;
 };
 
 type TrackerAlert = Omit<StatusTrackerAlert, "lastOkAt"> & { lastOkAt: number | null };
@@ -396,6 +406,7 @@ type ItemDetail = IssueScope &
     | "split"
     | "splitParent"
     | "request"
+    | "statusParts"
   > & {
     id: string;
     issue: StatusItem;
@@ -519,7 +530,7 @@ async function readMergeQueue(store: Db, options: LiveStatusOptions): Promise<Me
         };
       })
     : { titles: new Map<string, string>(), merges: new Map() };
-  const issues = records.map((record): MergeQueueIssue => {
+  const issues = records.map((record): Omit<MergeQueueIssue, "status"> => {
     const pr = pullRequest(record, rows, options.project?.repo);
     const title = pulls.titles.get(record.id)?.trim();
     return {
@@ -551,28 +562,20 @@ async function readMergeQueue(store: Db, options: LiveStatusOptions): Promise<Me
   const entries = merge.mergeQueue.filter((entry) => listed.has(entry.itemId));
   const history = (merge.mergeHistory ?? []).filter((entry) => listed.has(entry.itemId));
   const shown = new Set([...entries, ...history].map((entry) => entry.itemId));
-  const phases = await currentPhasesFor(
-    store,
-    records.filter((record) => shown.has(publicId(record))),
-    options.sessionIds,
-    now.getTime(),
-  );
+  const mergeRecords = records.filter((record) => shown.has(publicId(record)));
+  const statuses = await statusesFor(store, options, mergeRecords, visible, now.getTime());
   return {
     source: "live",
     generatedAt,
     project: projectOf(visible, options.project),
     entries,
     history,
-    issues: issues
-      .map((issue, index) => {
-        const currentPhase = phases.get(records[index]!.id);
-        return {
-          ...issue,
-          mergePhase: merge.mergeStatuses.get(records[index]!.id)?.mergePhase,
-          ...(currentPhase ? { currentPhase } : {}),
-        };
-      })
-      .filter((issue) => shown.has(issue.id)),
+    issues: issues.flatMap((issue, index) => {
+      const { id } = records[index]!;
+      const status = statuses.get(id);
+      const mergePhase = merge.mergeStatuses.get(id)?.mergePhase;
+      return status ? [{ ...issue, mergePhase, status }] : [];
+    }),
     pushOutages: (await readPushOutages(store, options)).pushOutages ?? [],
   };
 }
@@ -738,6 +741,7 @@ function toIssueDetail(detail: ItemDetail): IssueDetailResponse {
     generatedAt: detail.generatedAt,
     project: detail.project,
     issue: detail.issue,
+    statusParts: detail.statusParts,
     costItemId: detail.costItemId,
     ...(detail.preview ? { preview: detail.preview } : {}),
     ...(detail.issueVm === undefined ? {} : { issueVm: detail.issueVm }),
@@ -821,7 +825,7 @@ async function readItemDetail(
   id: string,
   options: LiveStatusOptions,
 ): Promise<ItemDetail | null> {
-  const { scope, blocks, records, visible, facts, current, ciRuns } = await readIssueScope(
+  const { scope, blocks, records, visible, facts, current, ciRuns, parts } = await readIssueScope(
     store,
     options,
     id,
@@ -886,7 +890,9 @@ async function readItemDetail(
   const control = viewer
     ? await store.run((q) => searchControlSteps(q, records[issueIndex]!.id, viewer))
     : null;
+  const statusesOf: StatusesOf = (linked) => statusesFor(store, options, linked, visible, nowMs);
   const detail = {
+    statusParts: parts.get(records[issueIndex]!.id)!,
     ...(control ? { sessionSearch: { itemId: control.itemId, hidden: control.hidden } } : {}),
     ...(preview?.url
       ? {
@@ -954,9 +960,10 @@ async function readItemDetail(
       records,
       pawsHome,
       options.sessionIds === undefined ? { all: visible, facts } : undefined,
+      statusesOf,
     )),
-    ...(await splitProps(store, options, records[issueIndex]!, visible, facts)),
-    ...(await splitParentProps(store, records[issueIndex]!, visible, facts)),
+    ...(await splitProps(store, options, records[issueIndex]!, visible, facts, statusesOf)),
+    ...(await splitParentProps(store, records[issueIndex]!, visible, facts, statusesOf)),
   };
   if (!pawsHome || detail.verdicts.length === 0) return { ...detail, id, blocks, risk };
   const progress = await store.run((q) =>
@@ -1352,6 +1359,7 @@ type ScopedIssues = {
   visible: WorkItemRecord[];
   facts: ReadonlyMap<string, WorkItemFact>;
   current: CurrentItem | null;
+  parts: ReadonlyMap<string, WorkStatusParts>;
 };
 
 type CurrentItem = {
@@ -1390,6 +1398,7 @@ async function readIssueScope(
       visible,
       facts,
       current: null,
+      parts: new Map(),
     };
   const ids = records.map((record) => record.id);
   const changed = listChanged ?? (await store.run((q) => listLastWorkItemEventTimesSteps(q, ids)));
@@ -1432,9 +1441,16 @@ async function readIssueScope(
       visibleIds,
       options.viewerId,
       options.viewer ?? null,
+      runsSeenBy(options),
     ),
   );
   const phases = await currentPhasesFor(store, records, options.sessionIds, now.getTime());
+  const { statuses, parts } = issuesOnly
+    ? {
+        statuses: await statusesFor(store, options, records, visible, now.getTime()),
+        parts: new Map<string, WorkStatusParts>(),
+      }
+    : await detailedStatusesFor(store, options, records, visible, now.getTime());
   const items: StatusItem[] = [];
   for (const record of records) {
     const item = toItem(
@@ -1476,6 +1492,7 @@ async function readIssueScope(
     const flow = reads.flows.get(record.id);
     items.push({
       ...item,
+      status: statuses.get(record.id)!,
       ...(issuesOnly && ownerId != null ? { ownerId } : {}),
       ...held,
       ...session,
@@ -1623,6 +1640,7 @@ async function readIssueScope(
       verdict: recordVerdicts.get(current.id)?.[0],
       progress: progressFor(current, progress),
     },
+    parts,
   };
 }
 
@@ -1838,6 +1856,7 @@ function* itemReadsSteps(
   visibleIds: ReadonlySet<string> = new Set(),
   viewerId?: string,
   viewer: LiveStatusOptions["viewer"] | null = null,
+  seen: ReturnType<typeof runsSeenBy> = "all",
 ) {
   const ids = records.map((record) => record.id);
   const trail = yield* reviewTrailSteps(q, ids, now);
@@ -1870,7 +1889,9 @@ function* itemReadsSteps(
     relations: withRelations
       ? yield* relationsForRecordsSteps(q, records, visibleIds, viewerId)
       : new Map<string, StatusWorkRelations>(),
-    flows: withRelations ? yield* flowsSteps(q, records) : new Map<string, StatusItem["flow"]>(),
+    flows: withRelations
+      ? yield* flowsSteps(q, records, seen)
+      : new Map<string, StatusItem["flow"]>(),
     archiveEligible: yield* archiveEligibleItemIdsSteps(q, records, viewer ?? null),
   };
 }
@@ -1878,13 +1899,17 @@ function* itemReadsSteps(
 function* flowsSteps(
   q: Q,
   records: readonly WorkItemRecord[],
+  seen: ReturnType<typeof runsSeenBy>,
 ): Steps<Map<string, StatusItem["flow"]>> {
-  const found = new Map<string, StatusItem["flow"]>();
+  const found = new Map<string, NonNullable<StatusItem["flow"]>>();
   for (const { id, issue } of records) {
     const flow = issue ? yield* itemFlowSteps(q, id) : null;
     if (flow) found.set(id, { ...flow, waits: flow.waits && [...flow.waits] });
   }
-  return found;
+  if (seen === "all" || found.size === 0) return found;
+  const runs = [...found.values()].map(({ run }) => run);
+  const shown = yield* seen(q, yield* workflowHeadsSteps(q, runs));
+  return new Map([...found].filter(([, { run }]) => shown.has(run)));
 }
 
 const EDITABLE_RELATION_STATES = new Set(["proposed", "queued", "failed", "manual"]);
@@ -1997,7 +2022,7 @@ function toItem(
   merging: ReadonlyMap<string, StatusMergeQueue>,
   jobs: readonly Job[],
   attempts: number,
-): StatusItem {
+): Omit<StatusItem, "status"> {
   const id = publicId(record);
   const runId = linkedRunId(record, runs);
   const pr = pullRequest(record, rows, repo);
@@ -2801,9 +2826,10 @@ async function splitProps(
   record: WorkItemRecord,
   visible: readonly WorkItemRecord[],
   facts: ReadonlyMap<string, WorkItemFact>,
+  statusesOf: StatusesOf,
 ): Promise<{ split?: StatusSplit }> {
   // Why: A child's questions come from the viewer's own question list, so the parent page shows no question the viewer could not open on the child's page.
-  const split = await splitFor(store, record, visible, facts, async (itemIds) => {
+  const split = await splitFor(store, record, visible, facts, statusesOf, async (itemIds) => {
     const wanted = new Set(itemIds);
     const byItem = new Map<string, StatusQuestion[]>();
     for (const { issue: _, ...question } of (await readQuestionList(store, options)).questions)
@@ -2819,8 +2845,9 @@ async function splitParentProps(
   record: WorkItemRecord,
   visible: readonly WorkItemRecord[],
   facts: ReadonlyMap<string, WorkItemFact>,
+  statusesOf: StatusesOf,
 ): Promise<{ splitParent?: StatusSplitParent }> {
-  const splitParent = await splitParentFor(store, record, visible, facts);
+  const splitParent = await splitParentFor(store, record, visible, facts, statusesOf);
   return splitParent === undefined ? {} : { splitParent };
 }
 

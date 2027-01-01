@@ -25,7 +25,8 @@ export type { InstalledAgent, InstalledAgentsResponse } from "./src/agents";
 export type { CheckView, RepositoryChecksView } from "./src/repository-checks";
 
 export { SETUP_API_PATH, parseSetupResponse, type SetupResponse } from "./src/contract";
-export { dashboardContracts, HTTP_CONTRACTS } from "./http-contracts";
+export { dashboardContracts, HTTP_CONTRACTS, WORK_STATUS } from "./http-contracts";
+export { runStatusSteps } from "./src/live/statuses";
 export {
   PLUGIN_FIELD_KINDS,
   PLUGIN_PAGE_PROBLEMS,

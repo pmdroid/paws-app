@@ -1,9 +1,9 @@
 import { mobileDetails } from "./issue-details";
-import type { StatusAgentCheck } from "../contract";
+import type { StatusAgentCheck, WorkStatus } from "../contract";
 import { Maximize2, ChevronDown, FileText, X } from "lucide-react";
 import { issueIcon } from "./issue-icons";
 import { esc } from "./format";
-import type { IssueStatus } from "./issue-status";
+import { MEANING } from "./meaning";
 
 export type IssueView = "simple" | "detailed";
 
@@ -12,8 +12,7 @@ export interface IssueLayoutSlots {
   full?: boolean;
   id: string;
   title: string;
-  status: IssueStatus;
-  current: string;
+  status: WorkStatus;
   details?: {
     mobile: boolean;
     rail: boolean;
@@ -22,7 +21,6 @@ export interface IssueLayoutSlots {
   };
   back?: string;
   stages: string;
-  simple: string;
   next: string;
   main: string;
   preview?: string;
@@ -30,15 +28,7 @@ export interface IssueLayoutSlots {
   rail: string;
 }
 
-export const ISSUE_SLOTS = [
-  "summary",
-  "stages",
-  "simple",
-  "next",
-  "controls",
-  "main",
-  "rail",
-] as const;
+export const ISSUE_SLOTS = ["summary", "stages", "next", "controls", "main", "rail"] as const;
 
 export type IssueSlot = (typeof ISSUE_SLOTS)[number];
 
@@ -92,19 +82,17 @@ export function issueDialog(id: string, title: string, html: string): string {
 export function issueLayout(slots: IssueLayoutSlots): string {
   const { status } = slots;
   const full = slots.full === true;
-  const simple = slots.view === "simple" && !full && slots.simple !== "";
   const details = full ? undefined : slots.details;
   const actions = `<div class="issue-intro-actions">${slot("controls", slots.controls)}${details?.mobile ? mobileDetails() : ""}</div>`;
   const title = `<h1 class="issue-title">${esc(slots.title)}</h1>`;
-  return `<article class="issue-page issue-layout" data-issue-view="${slots.view}"${full ? ' data-issue-full="true"' : ""} data-issue-status="${status.kind}">
+  return `<article class="issue-page issue-layout" data-issue-view="${slots.view}"${full ? ' data-issue-full="true"' : ""} data-issue-status="${status.means}">
     <section class="issue-intro">
       ${slots.back ?? ""}<code class="issue-code">${esc(slots.id)}</code>
       ${details ? `<div class="issue-headline">${title}${actions}</div>` : title}
-      ${details?.decisionHref ? `<a class="sr-only focus:not-sr-only" href="${esc(details.decisionHref)}">${esc(status.label)}</a>` : ""}
+      ${details?.decisionHref ? `<a class="sr-only focus:not-sr-only" href="${esc(details.decisionHref)}">${esc(MEANING[status.means].label)}</a>` : ""}
       ${slots.preview ?? ""}
     </section>
     ${slot("stages", slots.stages, "div", ' class="issue-steps"')}
-    ${slot("simple", simple ? `<h2>${esc(slots.current || status.label)}</h2>${slots.simple}` : "", "section", ` class="issue-simple"${simple ? "" : " hidden"}`)}
     <div class="issue-grid">
       <div class="issue-document issue-mode-document">
         ${slot("next", (details?.request ?? "") + slots.next)}

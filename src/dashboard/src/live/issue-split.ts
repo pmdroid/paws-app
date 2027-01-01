@@ -13,6 +13,7 @@ import {
 import { dashboardIssuePath } from "../../../dashboard-links";
 import type { StatusQuestion, StatusSplit, StatusSplitDraft, StatusSplitParent } from "../contract";
 import { itemState, latestByIssue, publicId } from "./provider";
+import type { StatusesOf } from "./statuses";
 
 /* Invariant: The open questions of the given items, by public item id, as the viewer's own question list shows them: an item or question the viewer cannot see is never in it. */
 export type ChildQuestions = (
@@ -24,6 +25,7 @@ export async function splitFor(
   record: WorkItemRecord,
   visible: readonly WorkItemRecord[],
   facts: ReadonlyMap<string, WorkItemFact>,
+  statusesOf: StatusesOf,
   childQuestions?: ChildQuestions,
 ): Promise<StatusSplit | undefined> {
   const read = await store.run(function* (q) {
@@ -59,6 +61,7 @@ export async function splitFor(
     childQuestions === undefined || children.length === 0
       ? new Map<string, StatusQuestion[]>()
       : await childQuestions(children);
+  const statuses = await statusesOf(parts.flatMap(({ id }) => items.get(id) ?? []));
   return {
     id: split.id,
     status: split.status,
@@ -84,6 +87,7 @@ export async function splitFor(
           : {
               path: dashboardIssuePath(publicId(child)),
               state: itemState(child.state),
+              status: statuses.get(child.id)!,
               questions: questions.get(publicId(child)) ?? [],
             }),
       };
@@ -97,6 +101,7 @@ export async function splitParentFor(
   record: WorkItemRecord,
   visible: readonly WorkItemRecord[],
   facts: ReadonlyMap<string, WorkItemFact>,
+  statusesOf: StatusesOf,
 ): Promise<StatusSplitParent | undefined> {
   const found = await store.run(function* (q) {
     const partId = yield* splitPartIdForWorkSteps(q, record);
@@ -106,7 +111,7 @@ export async function splitParentFor(
   const { split, position } = found;
   const parent = visible.find((entry) => entry.id === split.itemId);
   if (parent === undefined) return { identifier: split.parentIdentifier, position };
-  const parentSplit = await splitFor(store, parent, visible, facts);
+  const parentSplit = await splitFor(store, parent, visible, facts, statusesOf);
   return {
     identifier: publicId(parent),
     path: dashboardIssuePath(publicId(parent)),

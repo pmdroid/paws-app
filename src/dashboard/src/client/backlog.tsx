@@ -5,7 +5,7 @@ import { Check, Inbox, Play, SlidersHorizontal } from "lucide-react";
 import type { ProposedWork, createNewWork } from "./new-work";
 import { workContext } from "./overview-rail";
 import { GridRow } from "./ui/design";
-import { gridRow, groupHeader, statusGlyph } from "./ui/design-markup";
+import { gridRow, statusGlyph } from "./ui/design-markup";
 import { esc } from "./format";
 import { flowHref, waitText } from "./issue-flow";
 
@@ -148,10 +148,10 @@ export function BacklogRow({
   );
 }
 
+/* Invariant: The rows alone. The list puts them into its group for the work that has not started. */
 export function listBacklog(work: Controller) {
   const entries = backlogEntries(work);
-  if (!entries.size) return "";
-  const rows = Array.from(entries.values(), (entry) => {
+  return Array.from(entries.values(), (entry) => {
     const item = esc(entry.itemId),
       id = esc(entry.key);
     const button = 'type="button" data-item="' + item + '" ';
@@ -214,10 +214,4 @@ export function listBacklog(work: Controller) {
       ].join(""),
     );
   }).join("");
-  return (
-    '<section role="rowgroup" data-issue-group="backlog">' +
-    groupHeader({ state: "queued", name: "Backlog", count: entries.size }) +
-    rows +
-    "</section>"
-  );
 }

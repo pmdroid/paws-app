@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { fullStatusFixture, overviewOf } from "../../test/fixtures";
+import { fullStatusFixture, overviewOf, workStatus } from "../../test/fixtures";
 import { conversations } from "./inbox";
 import { showsBacklog, showsBoard } from "./board-view";
 
@@ -19,7 +19,7 @@ test("the inbox leaves silent work on the board and a blocker must be visible to
   overview.questions = [];
   overview.issues = [{ ...item, state: "queued", run: null, blockers: ["HIDDEN"] }];
   expect(conversations(overview)).toHaveLength(0);
-  overview.issues[0]!.state = "needs_human";
+  overview.issues[0]!.status = workStatus({ means: "person", line: "Stopped and needs a person" });
   const [thread] = conversations(overview);
   expect(thread?.blockedBy).toEqual([]);
   expect(thread?.needs).toBe(true);

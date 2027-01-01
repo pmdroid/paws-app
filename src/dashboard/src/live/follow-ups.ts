@@ -15,7 +15,8 @@ import {
   type WorkStartRecord,
 } from "../../../db";
 import { dashboardIssuePath } from "../../../dashboard-links";
-import type { StatusFiledFrom, StatusFollowUp } from "../contract";
+import type { StatusFiledFrom, StatusFollowUp, WorkStatus } from "../contract";
+import type { StatusesOf } from "./statuses";
 import { pullFactsFor, type PullFacts } from "./pull-facts";
 import {
   itemState,
@@ -29,8 +30,9 @@ export async function followUpsFor(
   store: Db,
   options: LiveStatusOptions,
   records: readonly WorkItemRecord[],
-  pawsHome?: string,
-  known?: { all: readonly WorkItemRecord[]; facts: ReadonlyMap<string, WorkItemFact> },
+  pawsHome: string | undefined,
+  known: { all: readonly WorkItemRecord[]; facts: ReadonlyMap<string, WorkItemFact> } | undefined,
+  statusesOf: StatusesOf,
 ): Promise<{ followUps: StatusFollowUp[]; filedFrom?: StatusFiledFrom }> {
   if (records.length === 0) return { followUps: [] };
   const all =
@@ -63,6 +65,7 @@ export async function followUpsFor(
     return item !== undefined && visible(item) ? [item] : [];
   });
   const pulls = await pullFactsFor(store, shown, pawsHome);
+  const statuses = await statusesOf(shown);
   const seen = new Set<string>();
   const followUps: StatusFollowUp[] = [];
   for (const row of rows.sort((left, right) => left.filedAt - right.filedAt)) {
@@ -71,7 +74,10 @@ export async function followUpsFor(
     seen.add(key);
     if (row.sourceKind === ITEM_DEPENDENCY) {
       const found = native.get(row.sourceRef);
-      if (found) followUps.push(nativeFollowUp(found, pulls.get(found.item.id)));
+      if (found)
+        followUps.push(
+          nativeFollowUp(found, pulls.get(found.item.id), statuses.get(found.item.id)!),
+        );
       continue;
     }
     const item = linked(row);
@@ -86,7 +92,10 @@ export async function followUpsFor(
       started: row.started,
       ...(item === undefined
         ? {}
-        : { state: itemState(item.state), path: dashboardIssuePath(publicId(item)) }),
+        : {
+            ...{ state: itemState(item.state), status: statuses.get(item.id)! },
+            path: dashboardIssuePath(publicId(item)),
+          }),
       ...pullFor(item === undefined ? undefined : pulls.get(item.id)),
     });
   }
@@ -115,7 +124,11 @@ export async function followUpsFor(
 type NativeFollowUp = { item: WorkItemRecord; start: WorkStartRecord | null };
 
 /* Invariant: A follow-up kept in Paws. Until someone starts it, it is proposed: it has no page yet, and the row carries what the Start and Dismiss buttons send. */
-function nativeFollowUp(found: NativeFollowUp, pull: PullFacts | undefined): StatusFollowUp {
+function nativeFollowUp(
+  found: NativeFollowUp,
+  pull: PullFacts | undefined,
+  status: WorkStatus,
+): StatusFollowUp {
   const { item, start } = found;
   const identifier = publicId(item);
   const title = item.title?.trim() || identifier;
@@ -131,7 +144,7 @@ function nativeFollowUp(found: NativeFollowUp, pull: PullFacts | undefined): Sta
     identifier,
     title,
     started: !dismissed,
-    ...(dismissed ? { dismissed: true } : { state: itemState(item.state) }),
+    ...(dismissed ? { dismissed: true } : { state: itemState(item.state), status }),
     ...(!dismissed ? { path: dashboardIssuePath(identifier) } : {}),
     ...pullFor(pull),
   };

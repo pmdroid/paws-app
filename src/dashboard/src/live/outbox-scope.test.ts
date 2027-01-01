@@ -116,8 +116,11 @@ async function responses(db: Db, sessionIds?: string[]) {
   };
 }
 
+/* Why: The digests hold what stands beside the status. The status has its own tests. */
 function stable(value: unknown): string {
-  return JSON.stringify(value, (key, entry: unknown) => (key === "mergePhase" ? undefined : entry))
+  return JSON.stringify(value, (key, entry: unknown) =>
+    key === "mergePhase" || key === "status" ? undefined : entry,
+  )
     .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, "<uuid>")
     .replace(/[0-9A-HJKMNP-TV-Z]{26}/g, "<ulid>");
 }

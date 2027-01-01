@@ -64,7 +64,7 @@ export type StepFact = Readonly<{
 export type WorkFact = Readonly<{
   state: "planned" | "active" | "paused" | "manual" | "failed" | Exclude<Outcome, "failed">;
   since: number | null;
-  /* Invariant: What planned work waits for before any step of it begins. */
+  /* Invariant: What planned work waits for before any step of it begins, or completed work after all of them. */
   ask: Said | null;
   hold: Said | null;
 }>;
@@ -242,6 +242,7 @@ function wholeOf({ work, run, steps }: StatusFacts): Judged | null {
   const over = run === null || run.ended !== null;
   if (work) {
     const { state, since } = work;
+    if (state === "completed" && work.hold) return judged("waiting", work.hold);
     if (state === "cancelled" || ((state === "merged" || state === "completed") && over))
       return { ...OVER[state], since };
     if (state === "paused") return plain("paused", "paused", since);
@@ -258,7 +259,7 @@ function wholeOf({ work, run, steps }: StatusFacts): Judged | null {
 
 const OUTCOMES: readonly string[] = ["merged", "completed", "cancelled", "failed"];
 function outcomeOf({ work, run }: StatusFacts, head: Found | null): Outcome | null {
-  if (work) return OUTCOMES.includes(work.state) ? (work.state as Outcome) : null;
+  if (work) return !work.hold && OUTCOMES.includes(work.state) ? (work.state as Outcome) : null;
   if (run?.ended) return run.ended === "done" ? "completed" : "cancelled";
   return head?.now.means === "failed" ? "failed" : null;
 }

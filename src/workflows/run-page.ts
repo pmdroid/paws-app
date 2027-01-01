@@ -6,6 +6,7 @@ import type {
   WorkflowRunPage,
   WorkflowRunStep,
 } from "../dashboard";
+import { runStatusSteps } from "../dashboard";
 import {
   executionsSteps,
   nextWorkflowRunSteps,
@@ -27,16 +28,22 @@ import {
 import type { OwnExtensions } from "../extensions";
 import { Evidence, type Contract, type Step, type Thing } from "../plugins";
 import { LOOK_MINUTES } from "../runner-protocol";
-import { personRefusalSteps, repositoriesSteps, seesRunSteps } from "./access";
+import { personRefusalSteps, repositoriesSteps, runsSeenSteps, seesRunSteps } from "./access";
 import { after, before, ways, type Definition, type Kit } from "./definition";
 import { BLOCK, inOrder, MOST_TEXT, SHIPPED } from "../issue-flows";
 import { PLACE } from "./reading";
 import { callOf, DECISION, mayWrite, type Run, type With } from "./runner";
 import { changesOf, formOf, shownOf, workIn, type Sight } from "./shown";
+import { pluginsOf } from "./status-sight";
 import { workKeyOf } from "./work";
 
 /* Security: `keys` are the sessions through which this person may see work, as on every other page. */
-export type Viewer = Readonly<{ workspaceId: string; userId: string; keys: readonly string[] }>;
+export type Viewer = Readonly<{
+  workspaceId: string;
+  userId: string;
+  keys: readonly string[];
+  admin?: boolean;
+}>;
 export type PeopleOptions = Readonly<{
   store: Db;
   own: Pick<OwnExtensions, "list">;
@@ -158,7 +165,7 @@ function* fileSteps(q: Q, run: Run): Steps<WorkflowRunPage["file"]> {
 export function* pageSteps(
   q: Q,
   { own }: PeopleOptions,
-  { kit }: With,
+  { kit, now }: With,
   viewer: Viewer,
   runId: string,
 ): Steps<WorkflowRunPage | null> {
@@ -167,7 +174,9 @@ export function* pageSteps(
   const { workspaceId, definition } = run;
   if (!(yield* seesRunSteps(q, run, viewer.userId))) return null;
   const [line] = yield* workflowRunHeadsSteps(q, { workspaceId, teams: null, id: runId, limit: 1 });
-  if (!line) return null;
+  const person = { viewer, sessionIds: viewer.keys, seen: runsSeenSteps, ...pluginsOf(kit) };
+  const status = yield* runStatusSteps(q, runId, now, person);
+  if (!line || !status) return null;
 
   const open = run.endedAt === null;
   const blocked = open ? yield* personRefusalSteps(q, run, viewer.userId) : null;
@@ -262,7 +271,7 @@ export function* pageSteps(
     });
 
   return {
-    ...lineOf(line, !blocked),
+    ...{ ...lineOf(line, !blocked), generatedAt: new Date(now).toISOString(), status },
     ...{ revision: run.revision, open, blocked, work, why: run.why },
     file: yield* fileSteps(q, run),
     replacedBy: run.closed === "replaced" ? yield* nextWorkflowRunSteps(q, run) : null,

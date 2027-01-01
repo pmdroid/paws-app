@@ -7,23 +7,16 @@ import type {
   WorkflowRunPage as RunPage,
   WorkflowRunStep,
 } from "../workflows";
+import type { WorkStatus, WorkStatusStep } from "../contract";
 import type { Schema, Values } from "./plugin-fields";
 import { FormFields } from "./plugin-form";
 import { fieldLabel, Time, WorkLink } from "./plugin-page-values";
+import { fullTime, statusText, statusTimes, stepNotes } from "./meaning";
 import { routeHref } from "./route";
 import { Button } from "./ui/button";
+import { StatusGlyph } from "./ui/design";
 import { Textarea } from "./ui/textarea";
-import {
-  NoPage,
-  Note,
-  Outside,
-  RunState,
-  Shown,
-  Stale,
-  StepState,
-  ThingLine,
-  type Said,
-} from "./workflow-parts";
+import { NoPage, Note, Outside, Shown, Stale, ThingLine, type Said } from "./workflow-parts";
 import { sendWorkflow, useLive } from "./workflow-requests";
 
 type Do = WorkflowPress extends infer P ? (P extends unknown ? Omit<P, "seen"> : never) : never;
@@ -292,22 +285,51 @@ function StepActions({ step, press, busy }: Acts & { step: WorkflowRunStep }) {
   );
 }
 
-function Step({ step, press, busy }: Acts & { step: WorkflowRunStep }) {
+function Times({ status, now }: { status: Parameters<typeof statusTimes>[0]; now: string }) {
+  return statusTimes(status, now).map(({ at, text }) => (
+    <time key={text} dateTime={at} title={fullTime(at)}>
+      {text}
+    </time>
+  ));
+}
+
+/* Invariant: The words of the page of its work: the same line, the same meaning. */
+function Now({ status, now }: { status: WorkStatus; now: string }) {
+  return (
+    <div className="wf-now">
+      <StatusGlyph state={status.means} />
+      <span>{statusText(status)}</span>
+      <Times status={status} now={now} />
+    </div>
+  );
+}
+
+function Step({
+  step,
+  status,
+  now,
+  press,
+  busy,
+}: Acts & { step: WorkflowRunStep; status: WorkStatusStep | undefined; now: string }) {
   const { title, state, tries, says, reason, hint, by, choice, result, looked, optional } = step;
   const facts = [
     choice && `Chose “${choice}”`,
     by && (choice ? `by ${by}` : `By ${by}`),
     tries > 1 && `Try ${tries}`,
-    optional && state !== "done" && "The workflow goes on without it",
+    optional && state !== "done" && status?.means !== "failed" && "The workflow goes on without it",
   ].filter((one) => one);
   const has = result !== null || looked !== null;
   return (
-    <li className="wf-step" data-state={state}>
+    <li className="wf-step" data-means={status?.means}>
       <div className="wf-step-head">
         <h3>{title}</h3>
-        <StepState state={state} />
+        {status && <StatusGlyph state={status.means} />}
       </div>
-      {says && <p className="wf-says">{says.line}</p>}
+      {status && (
+        <p className="wf-says">
+          {[status.line, ...stepNotes(status)].join(" · ")} <Times status={status} now={now} />
+        </p>
+      )}
       {says?.detail && <p className="wf-facts wf-detail">{says.detail}</p>}
       {facts.length > 0 && <p className="wf-facts">{facts.join(" · ")}</p>}
       {reason && <p className="wf-reason">{reason}</p>}
@@ -451,7 +473,7 @@ export function WorkflowRun({ id }: { id: string }) {
       <header className="wf-head">
         <div>
           <h1>{page.title}</h1>
-          <RunState state={page.state} />
+          <Now status={page.status} now={page.generatedAt} />
         </div>
         {page.open && !page.blocked && <Stop {...acts} />}
       </header>
@@ -501,7 +523,13 @@ export function WorkflowRun({ id }: { id: string }) {
           <h2>Steps</h2>
           <ol className="wf-steps">
             {page.steps.map((step) => (
-              <Step key={step.name} step={step} {...acts} />
+              <Step
+                key={step.name}
+                step={step}
+                status={page.status.steps.find((one) => one.id === step.name)}
+                now={page.generatedAt}
+                {...acts}
+              />
             ))}
           </ol>
         </div>

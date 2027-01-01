@@ -5,6 +5,7 @@ import {
   mergeQueueOf,
   overviewOf,
   questionCardFixture,
+  workStatus,
 } from "../test/fixtures";
 import { describe, expect, test } from "bun:test";
 import {
@@ -91,7 +92,7 @@ describe("current phase", () => {
   };
   const withPhase = (value: unknown) => {
     const full = fullStatusFixture();
-    (full.items[0] as { currentPhase?: unknown }).currentPhase = value;
+    Object.assign(full.items[0]!, { currentPhase: value, status: workStatus() });
     return full;
   };
   const readAll = (value: unknown) => {
@@ -107,18 +108,17 @@ describe("current phase", () => {
       list.response.issues.find((row) => row.id === id)?.currentPhase,
       detail.response.issue.currentPhase,
       overview.response.issues.find((row) => row.id === id)?.currentPhase,
-      merge.response.issues.find((row) => row.id === id)?.currentPhase,
     ];
   };
 
-  test("round-trips through the list, detail, Overview and merge queue parsers", () => {
-    expect(readAll(phase)).toEqual([phase, phase, phase, phase]);
+  test("round-trips through the list, detail and Overview parsers", () => {
+    expect(readAll(phase)).toEqual([phase, phase, phase]);
     const later = { ...phase, code: "runner.new_step", since: null, lastSignalAt: phase.since };
-    expect(readAll(later)).toEqual([later, later, later, later]);
+    expect(readAll(later)).toEqual([later, later, later]);
   });
 
   test("omits the field for old providers and drops a malformed phase without failing", () => {
-    expect(readAll(undefined)).toEqual([undefined, undefined, undefined, undefined]);
+    expect(readAll(undefined)).toEqual([undefined, undefined, undefined]);
     for (const bad of [
       { ...phase, kind: "stalled" },
       { ...phase, since: "not a date" },
@@ -127,7 +127,7 @@ describe("current phase", () => {
       { ...phase, code: "x".repeat(81) },
       "waiting",
     ])
-      expect(readAll(bad)).toEqual([undefined, undefined, undefined, undefined]);
+      expect(readAll(bad)).toEqual([undefined, undefined, undefined]);
   });
 
   test("keeps fields outside the public shape out of the parsed phase", () => {

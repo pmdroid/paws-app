@@ -9,16 +9,17 @@ import {
   ChevronDown,
   ChevronUp,
   CircleAlert,
+  Circle,
   CircleCheck,
-  GitMerge,
+  CircleHelp,
   Inbox as Tray,
   Mail,
   MailOpen,
   MessageCircleQuestion,
-  MessageSquare,
   PauseCircle,
-  ListChecks,
   CircleSlash,
+  CircleX,
+  Clock,
   GitBranch,
   UserRound,
   UserRoundCheck,
@@ -27,22 +28,32 @@ import {
 import type { ReactNode } from "react";
 import { GuideLauncher, hasGuide } from "./onboarding";
 import { renderSetupChecklist } from "./setup-checklist";
-import { itemLabel } from "./format";
 import { pastAgentName } from "./agents";
 import {
   type IssueDetailResponse,
+  type Means,
   type OverviewResponse,
   type SetupResponse,
   issuePath,
   parseIssueDetailResponse,
 } from "../contract";
 import { routeHref, routePath } from "./route";
+import { MEANING, laneOf, statusText, type Tone } from "./meaning";
 import { journalCaught } from "../journal";
 import { themedMarkup } from "./theme";
 import { boardSetting, saveBoardSetting } from "./board-view";
 import type { ViewStatus } from "./issue-tracker";
 
 type Filter = "all" | "unread" | "needs";
+const ICONS: Record<Means, LucideIcon> = {
+  ...{ not_started: Circle, waiting: Clock, working: Bot, person: CircleAlert },
+  ...{ paused: PauseCircle, failed: CircleX, done: CircleCheck, cancelled: CircleSlash },
+  unknown: CircleHelp,
+};
+const TONES: Record<Tone, "attention" | "blocked" | "active" | "done" | "muted"> = {
+  ...({ warn: "attention", bad: "blocked", accent: "active" } as const),
+  ...({ ok: "done", mute: "muted" } as const),
+};
 const mobile = "(max-width: 760px)";
 function related(ids: string[], overview: OverviewResponse) {
   return ids.flatMap((id) => {
@@ -57,37 +68,17 @@ export function conversations(overview: OverviewResponse) {
     .flatMap((item) => {
       const request = requests.get(item.id);
       const message = item.message;
-      const blocked = item.blockers.length > 0;
-      const needs = !!request || item.state === "needs_human" || item.state === "awaiting_input";
-      const paused = item.workState === "paused" || item.run?.state === "paused";
-      if (!needs && !paused && !message) return [];
+      const { means } = item.status;
+      const needs = !!request || laneOf(item.status) === "needs";
+      if (!needs && means !== "paused" && !message) return [];
       const [label, Icon, tone] = request
         ? (["Question", MessageCircleQuestion, "attention"] as const)
-        : blocked
-          ? (["Blocked", CircleSlash, "blocked"] as const)
-          : needs
-            ? (["Needs you", CircleAlert, "blocked"] as const)
-            : paused
-              ? (["Paused", PauseCircle, "muted"] as const)
-              : item.state === "merged"
-                ? (["Merged", GitMerge, "done"] as const)
-                : item.state === "completed"
-                  ? (["Completed", CircleCheck, "done"] as const)
-                  : item.state === "stopped"
-                    ? (["Stopped", PauseCircle, "muted"] as const)
-                    : item.state === "verifying"
-                      ? (["Checking", ListChecks, "active"] as const)
-                      : (["Message", MessageSquare, "active"] as const);
+        : ([MEANING[means].label, ICONS[means], TONES[MEANING[means].tone]] as const);
       const preview = request?.undeliveredTo
         ? "Not delivered to " + request.undeliveredTo + " · " + request.title
-        : request?.title || item.currentPhase?.text || message?.preview || item.title;
-      const last = item.timeline?.at(-1)?.at;
+        : request?.title || (needs ? statusText(item.status) : message?.preview) || item.title;
       const updated =
-        request?.askedAt ||
-        message?.at ||
-        item.stateTimes?.since ||
-        last ||
-        item.currentPhase?.lastSignalAt;
+        request?.askedAt || message?.at || item.status.since || item.status.lastSignalAt;
       const elapsed = Math.max(
         0,
         Math.floor(
@@ -107,16 +98,16 @@ export function conversations(overview: OverviewResponse) {
         item.version,
         item.workState,
         message?.id,
-        last,
         request?.id,
-        item.currentPhase?.code,
+        item.status.code,
       ]);
       return [
         {
           id: item.id,
           title: item.title,
           repo: item.repository,
-          status: paused ? "Paused" : blocked ? "Blocked" : itemLabel(item.state),
+          status: statusText(item.status),
+          means,
           blockedBy: related(item.blockers, overview),
           preview,
           Icon,
@@ -194,7 +185,7 @@ function IssueContext({ thread }: { thread: Context }) {
         <a href={routeHref({ view: "issues", id: thread.id })}>{thread.title}</a>
       </h2>
       <dl className="inbox-facts" data-tone={thread.tone}>
-        <Fact label="Status" icon={thread.Icon}>
+        <Fact label="Status" icon={ICONS[thread.means]}>
           {thread.status}
         </Fact>
         <Fact label="Assignee" icon={UserRoundCheck}>

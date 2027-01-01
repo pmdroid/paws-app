@@ -5,7 +5,12 @@ import type {
   StatusMergeEntry,
 } from "../../src/dashboard/src/contract";
 import type { Page } from "@playwright/test";
-import { fullStatusFixture, issueList, mergeQueueOf } from "../../src/dashboard/test/fixtures";
+import {
+  fullStatusFixture,
+  issueList,
+  mergeQueueOf,
+  statusFixture,
+} from "../../src/dashboard/test/fixtures";
 import { SCREEN_NOW, statusApi, type Screen } from "./screen";
 
 const minutesAgo = (minutes: number) =>
@@ -24,6 +29,7 @@ const issue = (row: Row): IssueListItem => ({
   ownerId: "admin",
   agent: "claude",
   ...row,
+  status: statusFixture({ blockers: [], ...row }),
 });
 
 function aged(state: string, minutes: number): Pick<IssueListItem, "stateTimes"> {
@@ -256,7 +262,7 @@ export function issuesApi(issues: IssueListItem[] = ISSUES): Record<string, unkn
     generatedAt: SCREEN_NOW,
     entries: issues.length ? ENTRIES : [],
     history: [],
-    issues: issues.map(({ id, title, project, currentPhase }) => ({
+    issues: issues.map(({ id, title, project, status }) => ({
       id,
       title,
       owner: null,
@@ -264,7 +270,7 @@ export function issuesApi(issues: IssueListItem[] = ISSUES): Record<string, unkn
       pr: null,
       branch: null,
       ...(id === "ENG-127" ? { mergePhase: "ci" as const } : {}),
-      ...(currentPhase ? { currentPhase } : {}),
+      status,
     })),
   };
   return {

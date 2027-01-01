@@ -4,6 +4,7 @@ import {
   WORKFLOW_MACHINES,
   WORKFLOW_RUN_STATES,
   WORKFLOW_STEP_STATES,
+  WORK_STATUS,
 } from "../dashboard";
 import { errorBody, route, type RouteContract } from "../http-contract";
 
@@ -40,6 +41,7 @@ const step = z.object({
   ...{ write: form.nullable(), worked: form.nullable() },
 });
 const page = run.extend({
+  ...{ generatedAt: text, status: WORK_STATUS },
   ...{ revision: number, open: z.boolean(), replacedBy: maybe, why: maybe, blocked: maybe, work },
   file: z.object({ path: text, commit: maybe, link: maybe }).nullable(),
   trigger: z.object({ title: text, shown }),

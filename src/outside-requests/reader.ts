@@ -5,7 +5,8 @@ type StatusItem = IssueDetailResponse["issue"];
 type IssueListItem = IssueListResponse["issues"][number];
 
 /* Invariant: One work item as the dashboard already reads it: the list fields plus whatever of the full item the reader has. Requests from outside see a projection of these; they never read another state machine. */
-export type WorkFacts = IssueListItem & Partial<Omit<StatusItem, keyof IssueListItem>>;
+export type WorkFacts = Omit<IssueListItem, "status"> &
+  Partial<Omit<StatusItem, keyof IssueListItem>>;
 export type IssueDetail = Pick<IssueDetailResponse, "blocks" | "verdicts" | "followUps"> & {
   issue: WorkFacts;
 };

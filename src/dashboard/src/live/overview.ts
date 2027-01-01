@@ -40,6 +40,7 @@ import type {
 import { isPawsSession } from "./session";
 import { overviewQuestion } from "../contract";
 import { currentPhasesFor } from "./phases";
+import { statusesFor } from "./statuses";
 import {
   blockersFrom,
   dependencyRefs,
@@ -144,8 +145,11 @@ export async function readOverview(
     storedRuns,
   };
   const phases = await currentPhasesFor(store, shown, options.sessionIds, nowMs);
-  const issues: OverviewIssue[] = [];
-  for (const record of shown) issues.push(overviewIssue(record, context, phases.get(record.id)));
+  const statuses = await statusesFor(store, options, shown, visible, nowMs);
+  const issues = shown.map((record) => ({
+    ...overviewIssue(record, context, phases.get(record.id)),
+    status: statuses.get(record.id)!,
+  }));
   return {
     source: "live",
     generatedAt,
@@ -247,7 +251,7 @@ function overviewIssue(
   record: WorkItemRecord,
   context: IssueContext,
   currentPhase: StatusCurrentPhase | undefined,
-): OverviewIssue {
+): Omit<OverviewIssue, "status"> {
   const { reads, nowMs } = context;
   const id = publicId(record);
   const work = reads.works.get(record.id) ?? "";

@@ -489,6 +489,11 @@ function workFact(context: Context, work: Work): StatusFacts["work"] {
   const { item, phase } = work;
   const state = WORK_STATE[item.state];
   const since = state === "planned" ? item.createdAt : (item.stateSince ?? item.createdAt);
+  /* Invariant: The work of a split issue is over, and the issue goes on until its sub-issues are merged. */
+  if (state === "completed" && work.facts.parts) {
+    const hold = { code: "sub_issues", line: "Waiting for its sub-issues", since };
+    return { state, since, ask: null, hold };
+  }
   if (state !== "planned") return { state, since, ask: null, hold: null };
   const spoken = waitsOf(work).map((row) =>
     waitSpeaks(context, work, "paws/implement", row.reason, row),
