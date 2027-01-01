@@ -22,6 +22,7 @@ import type {
   HostCall,
   HostThread,
   QueueEntry,
+  QueueRefused,
   UpdateBranch,
   UpdateBranchResult,
 } from "../../../../src/plugins/api";
@@ -61,6 +62,15 @@ function toEntry(entry: Awaited<ReturnType<typeof readMergeQueueEntry>>): QueueE
   if (!entry.lastRemoval) return { state: "not_queued" };
   const { cause, reason } = entry.lastRemoval;
   return { state: "removed", cause, reason };
+}
+
+/* Why: GitHub tells only in its text whether a refused change misses a review. */
+const NEEDS_REVIEW =
+  /\b(?:code owners? review|approving reviews?|reviews? (?:is |are )?required|changes (?:were |are )?requested)\b/i;
+
+function queueRefused(message: string, text: string): QueueRefused {
+  const said = text.replace(/^pull request\s+/i, "").trim();
+  return { state: "refused", why: NEEDS_REVIEW.test(said) ? "review" : "other", message, said };
 }
 
 /* Why: Only GitHub's REST API says when somebody wrote a comment, and only the other one knows threads. */
@@ -137,10 +147,10 @@ export function gitHubParts(
     call: HostCall | undefined,
     read: (repo: SignedIn) => Promise<T>,
   ) => answered(now, call, async () => read(await account.signIn(repository, call)));
-  const queue = (
+  const queue = <T>(
     ref: ChangeRef,
     call: HostCall | undefined,
-    act: (pull: SignedIn & { prNumber: number }) => Promise<QueueEntry | null>,
+    act: (pull: SignedIn & { prNumber: number }) => Promise<T | null>,
   ) =>
     knownOr(now, call, "the merge queue", async () =>
       act({ ...(await account.signIn(ref.repository, call)), prNumber: ref.number }),
@@ -150,7 +160,7 @@ export function gitHubParts(
       read: (ref, call) =>
         queue(ref, call, async (pull) => toEntry(await readMergeQueueEntry(pull))),
       enter: ({ change, head }, call) =>
-        queue(change, call, async (pull) => {
+        queue<QueueEntry | QueueRefused>(change, call, async (pull) => {
           const entry = await readMergeQueueEntry(pull);
           if ((entry?.kind === "queued" || entry?.kind === "not_queued") && entry.head !== head)
             throw new Error("The change has another commit now.");
@@ -161,6 +171,8 @@ export function gitHubParts(
             pullRequestId: entry.pullRequestId,
             head,
           });
+          if (!entered.ok && entered.refused !== undefined)
+            return queueRefused(entered.message, entered.refused);
           if (!entered.ok) throw new Error(entered.message);
           return { state: "queued", position: entered.position };
         }),

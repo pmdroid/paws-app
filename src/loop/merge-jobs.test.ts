@@ -997,6 +997,7 @@ describe("slow CI question", () => {
     expect(await parkMerge(db, job, clock.now(), { reason: "ci", ask: true })).toBe("ask");
     const input = {
       checks: "CI didn't report: GitHub started no pull_request run",
+      neverStarted: true,
       now: clock.now(),
     };
     expect(await askAboutSlowCi(db, "eng-1", input)).toBe(true);

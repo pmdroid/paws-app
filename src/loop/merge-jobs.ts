@@ -41,7 +41,6 @@ import {
 import {
   MERGE_CI_ASK_AFTER_MS,
   MergeCallError,
-  PULL_RUN_MISSING,
   githubQueueWatch,
   mainMovedSteps,
 } from "../merge";
@@ -512,7 +511,7 @@ export const SLOW_CI_REASON = "ci_slow";
 export async function askAboutSlowCi(
   store: Db,
   itemId: string,
-  input: { checks: string; now: number },
+  input: { checks: string; neverStarted?: boolean; now: number },
 ): Promise<boolean> {
   return await store.transaction(function* (q) {
     const item = yield* getWorkItemSteps(q, itemId);
@@ -523,7 +522,7 @@ export async function askAboutSlowCi(
       { itemId, runId: item.currentRunId, sessionId: item.sessionId, version: item.version },
       "time-limit",
       [
-        input.checks.startsWith(PULL_RUN_MISSING)
+        input.neverStarted
           ? "GitHub started no pull_request CI run on the accepted head within 10 minutes, so Paws hasn't merged it; merge or stop?"
           : `GitHub CI is still pending ${hours} hours after it started on the accepted head; merge or stop?`,
         input.checks,

@@ -124,7 +124,10 @@ const behindUnread = ({ state, readiness }: LaneRead) =>
 export async function readState(lane: StateLane, head: string): Promise<LaneRead> {
   for (let read = 1; ; read++) {
     if (await lane.isCancelled())
-      return { state: null, readiness: { outcome: "blocked", message: "merge cancelled" } };
+      return {
+        state: null,
+        readiness: { outcome: "blocked", why: "cancelled", message: "merge cancelled" },
+      };
     const now = await readOnce(lane, head);
     const unread = now.readiness === UNREADABLE || behindUnread(now);
     if (!unread || now.noAnswer?.retryAt !== undefined || read === STATE_READS) return now;
@@ -236,6 +239,9 @@ async function readOverlap(
     : { apart: true, shared };
 }
 
+const unreadWhy = (readiness: Readiness): Pick<SerialMergeResult, "why"> =>
+  readiness.outcome === "blocked" && readiness.why === "unreadable" ? { why: "unreadable" } : {};
+
 type Expected = { head: string; base: string };
 type Checked = { stopped: SerialMergeResult } | { ready: ReadyToMerge<"merge">; onMain: boolean };
 
@@ -257,6 +263,7 @@ async function checkAgain(lane: MergeLane, expected: Expected): Promise<Checked>
     return stop({
       outcome: readiness.outcome === "sha_moved" ? "sha_moved" : "blocked",
       message: readiness.message,
+      ...unreadWhy(readiness),
       readiness: await withLogs(lane, read),
     });
   if (await lane.isCancelled()) return { stopped: cancelled(branch) };
@@ -299,6 +306,7 @@ function refusal(
     case "unreadable":
       return {
         outcome: "blocked",
+        why: "unreadable",
         message,
         ...(state.review.known
           ? { readiness: askAgain("Waiting for GitHub to show whether the branch is behind.", now) }

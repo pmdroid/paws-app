@@ -41,10 +41,12 @@ export type OwnComment = (comment: { author: string | null; body: string }) => b
 export type Readiness = (
   | { outcome: "pending"; checks?: WaitingCiCheck[] }
   | {
-      outcome: "ready" | "blocked" | "sha_moved" | "ci_failed";
+      outcome: "ready" | "sha_moved" | "ci_failed";
       checks?: CiCheck[];
       checksForWait?: WaitingCiCheck[];
     }
+  /* Invariant: Only `unreadable` is asked again. The code host gave no answer, which says nothing about the change. */
+  | { outcome: "blocked"; why: "unreadable" | "closed" | "cancelled"; checks?: undefined }
 ) & {
   message: string;
   failedChecks?: FailedCheck[];
@@ -52,6 +54,8 @@ export type Readiness = (
   waitingChecks?: { name: string; url: string | null }[];
   onlyCancelled?: true;
   missingChecks?: string[];
+  /* Why: No check reported and none is required, so nothing can be counted yet. */
+  noChecks?: true;
   unresolvedThreads?: number;
   passed?: PassedCheck[];
   main?: MainCi;
@@ -97,7 +101,7 @@ export type SerialMergeResult = {
   summary?: string;
   message?: string;
   reason?: string;
-  why?: Extract<MergeChangeResult, { outcome: "refused" }>["why"];
+  why?: Extract<MergeChangeResult, { outcome: "refused" }>["why"] | "unreadable";
   failedChecks?: FailedCheck[];
   conflictFiles?: string[];
   checks?: CiCheck[];

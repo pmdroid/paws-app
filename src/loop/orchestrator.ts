@@ -1646,7 +1646,11 @@ export class Orchestrator {
       if (
         parked === "ask" &&
         itemId &&
-        (await askAboutSlowCi(this.store, itemId, { checks: waiting.message, now: this.now() }))
+        (await askAboutSlowCi(this.store, itemId, {
+          checks: waiting.message,
+          neverStarted: waiting.ask === true,
+          now: this.now(),
+        }))
       ) {
         await this.flush();
         return;
