@@ -1,13 +1,20 @@
 import { RETRY_NEW_VM } from "../core";
 import {
   getWorkItemSteps,
+  hasLiveIssueVm,
+  latestItemIssueVmSteps,
   parkLeasedJobSteps,
   type Job,
   type Q,
   type Steps,
   type WorkItemRecord,
 } from "../db";
-import { machineWaitLine, workMachineSteps, type WorkMachine } from "../executions";
+import {
+  issueVmWaitLine,
+  machineWaitLine,
+  workMachineSteps,
+  type WorkMachine,
+} from "../executions";
 import { cancelQuestionSteps, findOpenQuestionSteps } from "../questions";
 import { questionSession } from "./item-reads";
 import { verifyAgainSteps } from "./question-effects";
@@ -28,17 +35,22 @@ function nameOf(machine: WorkMachine | null) {
 export function* runnerWaitQuestionSteps(q: Q, itemId: string, minutes: number, now: number) {
   const item = yield* getWorkItemSteps(q, itemId);
   const machine = yield* workMachineSteps(q, itemId);
-  const why =
-    machine && machineWaitLine(machine, now) === null
+  const vm = yield* latestItemIssueVmSteps(q, itemId);
+  const notReady = vm !== null && (!hasLiveIssueVm(vm) || issueVmWaitLine(vm) !== null);
+  const why = notReady
+    ? `The issue VM has not been ready for ${minutes} minutes`
+    : machine && machineWaitLine(machine, now) === null
       ? `No runner had room for ${minutes} minutes`
       : `${nameOf(machine)} has been unavailable for ${minutes} minutes`;
   const body = `${why}, so Closeout for ${item?.key} has not started.`;
+  // Why: A VM that is being made, replaced or deleted is no use to replace once more.
+  const canRetry = machine?.issueVm && ["awake", "asleep", "unknown"].includes(vm?.state ?? "");
   return {
     version: item?.version,
-    body: machine?.issueVm
+    body: canRetry
       ? `${body} Retry in a new VM, or keep waiting? ${vmRetryWarning(item?.checkpoint?.wipCommit)}`
       : `${body} Keep waiting?`,
-    options: machine?.issueVm ? [RETRY_NEW_VM, KEEP_WAITING] : [KEEP_WAITING],
+    options: canRetry ? [RETRY_NEW_VM, KEEP_WAITING] : [KEEP_WAITING],
   };
 }
 

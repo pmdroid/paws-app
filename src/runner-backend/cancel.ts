@@ -15,7 +15,7 @@ export function createRemoteCancellation(options: {
   work: RunnerWork;
   now?: () => number;
   pollIntervalMs?: number;
-  stopTurn?: (runId: string, reason: string, store?: Db) => Promise<void>;
+  stopTurn?: (runId: string, reason: string, store?: Db, signal?: AbortSignal) => Promise<void>;
 }) {
   const { store: defaultStore, work } = options;
   const now = options.now ?? Date.now;
@@ -28,8 +28,9 @@ export function createRemoteCancellation(options: {
     if (stopTurn) {
       const running = await store.run((q) => itemOpenRunnerWorkRunsSteps(q, itemId));
       await Promise.all(
-        running.map(({ runId }) => stopTurn(runId, "Paws stopped the work.", store)),
+        running.map(({ runId }) => stopTurn(runId, "Paws stopped the work.", store, signal)),
       );
+      signal?.throwIfAborted();
     }
     const requests = await store.transaction(function* (q) {
       const rows = yield* itemRunnerCancelWorkSteps(q, itemId);

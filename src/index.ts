@@ -3324,6 +3324,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             return stageCheckSecrets((await runnerReady)?.inputs, secrets, to);
           },
         },
+        issueVm: async (itemId) => (await orchestrator?.issueVmForCheck(itemId)) ?? null,
         turnInputs: async (turn, to, signal) => {
           const inputs = await orchestrator!.turnInputs(turn, to.runId, signal);
           return stageTurn((await runnerReady)?.inputs, inputs, to);

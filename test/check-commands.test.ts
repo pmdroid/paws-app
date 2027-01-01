@@ -2,9 +2,19 @@ import { afterEach, expect, test } from "bun:test";
 import { createHash, randomUUID } from "node:crypto";
 import { count } from "drizzle-orm";
 import { CloseoutWaiting } from "../src/core";
-import { DEDICATED_CHECK_RUNNER_REQUIRED, isOpenExecution, recordItemCandidate } from "../src/db";
+import {
+  DEDICATED_CHECK_RUNNER_REQUIRED,
+  isOpenExecution,
+  keepVerifyReceiptSteps,
+  recordItemCandidate,
+  verifyReceiptSteps,
+} from "../src/db";
 import { readRunnerCommand } from "../src/executions";
-import { checkCommands, type CheckCommands } from "../src/loop/check-commands";
+import {
+  askFailedChecksAgainSteps,
+  checkCommands,
+  type CheckCommands,
+} from "../src/loop/check-commands";
 import { stageBrowserPages } from "../src/loop/stage-browser";
 import { StageToolBlocked, stageToolCommand, stageToolResult } from "../src/loop/stage-tool";
 import { closeoutStages, type CheckIdentity } from "../src/loop/verify-stages";
@@ -277,13 +287,38 @@ test("what went wrong on the runner is said in Paws' own words", async () => {
   expect(JSON.stringify(await lost)).not.toContain(marker);
 });
 
-test("a check of a plugin runs only on the work's own awake VM", async () => {
+test("a check of a plugin runs only on the work's own VM, and not at all when none can be made", async () => {
   const f = await fixture();
-  await seed(f.db, (q) => q.orm.update(q.t.issueVm).set({ state: "asleep" }));
+  await seed(f.db, (q) => q.orm.update(q.t.issueVm).set({ state: "deleted" }));
   const verdict = closeout(f);
   await waitFor(() => f.main.pass());
   expect(await verdict).toEqual({ kind: "blocked", reason: DEDICATED_CHECK_RUNNER_REQUIRED });
   expect(await commandCount(f)).toBe(0);
+});
+
+test("another try after a failed check asks the runner again instead of reading the old answers", async () => {
+  const f = await fixture();
+  const verdict = closeout(f);
+  await answer(f, []);
+  await answer(f, ["new"]);
+  expect(await verdict).toEqual({ kind: "blocked", reason: "New: new" });
+  const key = JSON.stringify({ itemId: "security" });
+  const again = (kind: string) =>
+    f.db.transaction(function* (q) {
+      const binding = "h".repeat(64);
+      yield* keepVerifyReceiptSteps(q, f.item.id, binding, { key, verdict: { kind } }, 1);
+      yield* askFailedChecksAgainSteps(q, f.item.id, f.clock.now());
+      return yield* verifyReceiptSteps(q, f.item.id, binding);
+    });
+  expect(await again("fail")).toBeNull();
+  const retried = closeout(f);
+  await answer(f, []);
+  await answer(f, []);
+  expect(await retried).toEqual({ kind: "pass", evidence: [] });
+
+  expect(await again("pass")).toMatchObject({ verdict: { kind: "pass" } });
+  expect(await closeout(f)).toEqual({ kind: "pass", evidence: [] });
+  expect(await commandCount(f)).toBe(4);
 });
 
 test("a check that asks something else at the same place is held back", async () => {

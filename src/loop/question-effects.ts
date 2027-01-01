@@ -72,6 +72,7 @@ import {
   KEEP_FOREIGN_COMMITS,
   RESET_FOREIGN_COMMITS,
 } from "./attribution-return";
+import { askFailedChecksAgainSteps } from "./check-commands";
 import { RECOVERY_BUDGET_REASON, recoveryRetryAgent } from "./recovery-budget";
 import { AGENT_HUNG_REASON, AGENT_HUNG_STOP, MISSING_MODEL_REASON } from "./runner-wait";
 import { recordVisualReviewContinueSteps, visualReviewHandoffSteps } from "./visual-review";
@@ -104,6 +105,7 @@ export function* verifyAgainSteps(q: Q, question: StoredQuestion, input: VerifyI
   }
   yield* applyWorkItemEventSteps(q, item.id, "reverify_requested", { now: input.now });
   const retry = input.key === "retry-closeout";
+  if (retry) yield* askFailedChecksAgainSteps(q, item.id, input.now);
   if (item.checkpoint)
     yield* saveCheckpointSteps(q, item.id, {
       ...item.checkpoint,

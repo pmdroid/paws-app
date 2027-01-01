@@ -171,6 +171,42 @@ test("the turn's own job stops it at its limit when its control plane is gone, a
   expect(await db.run((q) => turnAtLimitSteps(q, item.id, run.id))).toBe(command.id);
 });
 
+test("a stop that joins a turn at its time limit keeps the time limit as the reason", async () => {
+  const { started, pass, otherPlane, turn, db, item, run, clock } = await setup();
+  const { command } = await started();
+  await pass(TURN_MS);
+  expect(await otherPlane()).toBe(true);
+  const { deadlineAt } = (await turn())!;
+  const waits = Promise.withResolvers<void>();
+  let looks = 0;
+  const stop = createTurnStop({
+    ...{ store: db, pollIntervalMs: 5 },
+    now() {
+      if (++looks === 2) waits.resolve();
+      return clock.at;
+    },
+  });
+  const stopped = stop(run.id, "Paws stopped the work.");
+  await waits.promise;
+  expect(await turn()).toMatchObject({ state: "stopping", reason: TURN_TIME_LIMIT });
+  clock.at = deadlineAt!;
+  await stopped;
+  expect(await turn()).toMatchObject({ state: "cancelled", reason: TURN_TIME_LIMIT });
+  expect(await db.run((q) => turnAtLimitSteps(q, item.id, run.id))).toBe(command.id);
+});
+
+test("whoever waits for a stop can leave, and the turn still stops", async () => {
+  const { started, turn, db, run, now } = await setup();
+  await started();
+  const left = new AbortController();
+  const stop = createTurnStop({ store: db, now, pollIntervalMs: 60_000 });
+  const stopped = stop(run.id, "Paws stopped the work.", db, left.signal);
+  await waitFor(async () => (await turn())?.state === "stopping");
+  left.abort();
+  await stopped;
+  expect(await turn()).toMatchObject({ state: "stopping", reason: "Paws stopped the work." });
+});
+
 test("a command that outlived Paws for too long is not asked to save its work any more", async () => {
   const { started, pass, clock, turn, sent, otherPlane } = await setup();
   const { command } = await started();

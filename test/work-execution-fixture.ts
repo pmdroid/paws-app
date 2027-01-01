@@ -60,6 +60,7 @@ export const scan = {
 export async function workExecutionFixture(
   connections = 1,
   checks: Partial<NonNullable<Parameters<typeof createRunnerKind>[0]["repositoryChecks"]>> = {},
+  issueVm?: Parameters<typeof createRunnerKind>[0]["issueVm"],
 ) {
   const root = mkdtempSync(join(tmpdir(), "paws-work-execution-"));
   const server = process.env.PAWS_TEST_DATABASE_URL;
@@ -169,6 +170,7 @@ export async function workExecutionFixture(
       runner: createRunnerKind({
         ...{ store: db, work: async () => work, placement, repositoryChecks, now },
         waits: closeoutRunnerWaitSteps,
+        ...(issueVm && { issueVm }),
       }),
     };
     return {

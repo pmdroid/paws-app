@@ -1,6 +1,7 @@
 import { CloseoutWaiting } from "../core";
 import {
   askWorkSteps,
+  dropFailedVerifyReceiptsSteps,
   dropWorkResultsSteps,
   emitJobReady,
   executionSteps,
@@ -9,11 +10,13 @@ import {
   isFailedAsk,
   isOpenExecution,
   recordItemCandidateSteps,
-  workAskedSteps,
   WorkAskChanged,
+  workAskedSteps,
   type Db,
   type Execution,
+  type Q,
   type RunnerExecutionResult,
+  type Steps,
 } from "../db";
 import type { RunnerAsk, RunnerCommandResult } from "../executions";
 import type { RunnerCommand } from "../runner-protocol";
@@ -122,6 +125,19 @@ export async function askRunner(
   return { failed: execution };
 }
 
+const checkKey = (itemId: string, checkId: string) => `check:${itemId}:${checkId}`;
+
+/* Why: A check that failed for a reason outside of the commit fails again when it reads its saved answers. So whoever
+ * asks for another try gets new ones, also from the commands of the check.
+ */
+export function* askFailedChecksAgainSteps(q: Q, itemId: string, now: number): Steps<void> {
+  for (const { binding, key } of yield* dropFailedVerifyReceiptsSteps(q, itemId)) {
+    const { itemId: checkId } = JSON.parse(key) as { itemId: string };
+    const answers = `${checkKey(itemId, checkId)}:${binding}:`;
+    yield* dropWorkResultsSteps(q, itemId, answers, "A person asked for another try.", now);
+  }
+}
+
 /* Invariant: Each command of a check is an execution of its own, named by the check and its place in the check. */
 export function checkCommands(
   options: AskOptions & {
@@ -137,7 +153,7 @@ export function checkCommands(
 ): CheckCommands {
   const { store, now } = options;
   const { itemId, base, head } = check;
-  const asks = { check: `check:${itemId}:${check.checkId}`, binding: check.binding };
+  const asks = { check: checkKey(itemId, check.checkId), binding: check.binding };
   let position = 0;
 
   return {

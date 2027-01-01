@@ -213,3 +213,81 @@ test("the question says so when the machine is there and only no runner has room
   const { body } = await f.db.run((q) => runnerWaitQuestionSteps(q, f.item.id, 30, f.clock.now()));
   expect(body).toContain("No runner had room for 30 minutes");
 });
+
+test.each([
+  ["is created and has no runner yet", { state: "creating", operation: "create", runnerId: null }],
+  ["is created and its agent is set up", { state: "creating", operation: "create" }],
+  ["wakes and its runner is back already", { state: "asleep", operation: "wake" }],
+  ["is looked at after a restart of Paws", { state: "unknown" }],
+] as const)("a check waits while the VM of its work %s", async (_name, vm) => {
+  const f = await workExecutionFixture();
+  open.push(f);
+  await seed(f.db, (q) => q.orm.update(q.t.issueVm).set(vm));
+  const id = await f.ask(0);
+  expect(await f.main.pass()).toBe(id);
+  expect(await f.read(id)).toMatchObject({ state: "waiting", endedAt: null });
+
+  const awake = { state: "awake", operation: null, runnerId: f.runnerId } as const;
+  await seed(f.db, (q) => q.orm.update(q.t.issueVm).set(awake));
+  f.clock.advance(10_000);
+  expect(await f.main.pass()).toBe(id);
+  expect(await f.read(id)).toMatchObject({ state: "away" });
+});
+
+test("a check whose VM is gone asks for a new one and runs there", async () => {
+  const asked: string[] = [];
+  const f = await workExecutionFixture(1, {}, async (itemId) => {
+    asked.push(itemId);
+    return "Waiting for its issue VM to be created";
+  });
+  open.push(f);
+  await seed(f.db, (q) => q.orm.update(q.t.issueVm).set({ state: "deleted" }));
+  const id = await f.ask(0);
+  await f.main.pass();
+  expect(await f.read(id)).toMatchObject({ state: "waiting" });
+  expect(asked).toEqual([f.item.id]);
+
+  const next = await f.addRunner("next");
+  const at = f.clock.now();
+  await seed(f.db, (q) =>
+    q.orm.insert(q.t.issueVm).values({
+      ...{ id: "vm-next", workspaceId: f.workspaceId, itemId: f.item.id, memberUserId: f.userId },
+      ...{ provider: "fixture", runnerId: next, state: "awake", createdAt: at, stateAt: at },
+    }),
+  );
+  f.clock.advance(10_000);
+  await f.main.pass();
+  expect(await f.read(id)).toMatchObject({ state: "away" });
+  expect(await f.commands(next)).toHaveLength(1);
+  expect(asked).toEqual([f.item.id]);
+});
+
+test("a command that needs the files of an earlier one doesn't move to a new VM", async () => {
+  const asked: string[] = [];
+  const f = await workExecutionFixture(1, {}, async (itemId) => {
+    asked.push(itemId);
+    return "Waiting for its issue VM to be created";
+  });
+  open.push(f);
+  await seed(f.db, (q) => q.orm.update(q.t.issueVm).set({ state: "deleted" }));
+  const id = await f.ask(0, { input: { command: scan, runnerId: f.runnerId } });
+  await f.main.pass();
+  expect((await f.read(id)).state).toBe("failed");
+  expect(asked).toEqual([]);
+});
+
+test.each([
+  ["creating", null, ["Keep waiting"]],
+  ["deleted", null, ["Keep waiting"]],
+  ["asleep", "wake", [RETRY_NEW_VM, "Keep waiting"]],
+] as const)(
+  "the question about a VM that is %s says that it isn't ready",
+  async (state, operation, options) => {
+    const f = await waiting();
+    await f.runner({ status: "active" });
+    await seed(f.db, (q) => q.orm.update(q.t.issueVm).set({ state, operation }));
+    const asked = await f.db.run((q) => runnerWaitQuestionSteps(q, f.item.id, 30, f.clock.now()));
+    expect(asked.body).toContain("The issue VM has not been ready for 30 minutes");
+    expect(asked.options).toEqual([...options]);
+  },
+);
