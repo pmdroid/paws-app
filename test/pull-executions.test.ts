@@ -247,6 +247,17 @@ describe("a pull request of somebody else after a crash", () => {
     expect(await w.opened(1)).toBe(true);
   });
 
+  test("an older one of Paws at another commit isn't the one that was asked for", async () => {
+    const w = await world();
+    w.remote.branches.set(BRANCH, NEXT);
+    await w.openAs({ state: "closed", createdAt: w.clock.now() - 1 });
+    const { login } = w.remote.changes[0]!.author!;
+    expect(await w.host.bot(w.repository)).toMatchObject({ value: { login } });
+    await died(w, "open", "before the request");
+    expect(await w.last()).toMatchObject({ state: "done", result: { outcome: "not_opened" } });
+    expect(await w.opened(1)).toBe(false);
+  });
+
   test("nobody guesses while the host doesn't say who Paws is", async () => {
     const w = await world();
     await died(w, "open", "after the request, before the answer");

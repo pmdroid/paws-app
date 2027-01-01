@@ -56,6 +56,17 @@ test("Go starts the agent once, with what the person changed", async () => {
   ]);
 });
 
+test("a decision stays as it is, also for somebody who sees the newest page", async () => {
+  const w = await world(triage);
+  await w.start("pylon", "ticket", ticket());
+  await w.drain();
+  expect(await w.decide("decide", "go")).toBe("saved");
+  expect(await w.decide("decide", "save")).toBe("Somebody already decided this.");
+  expect(await w.drain()).toMatchObject({
+    ...{ state: "done", steps: { start: "done", save: "skipped" } },
+  });
+});
+
 test("Save for later keeps the work and starts nothing", async () => {
   const w = await world(triage);
   await w.start("pylon", "ticket", ticket());
@@ -158,6 +169,7 @@ test("a step that isn't optional stops the run, and after Retry it has its three
   });
   expect(tries()).toBe(3);
   expect(await w.retry("cause")).toBe("This step didn't fail.");
+  expect(await w.retry("plan", { gives: plan })).toBe("Paws knows that this step didn't work.");
   expect(await w.retry("plan")).toBe("saved");
   await w.drainTries();
   expect(tries()).toBe(6);
