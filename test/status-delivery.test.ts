@@ -1,7 +1,14 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { applyWorkItemEvent, emitSessionMirrorEventSteps, type Db } from "../src/db";
+import {
+  applyWorkItemEvent,
+  emitSessionMirrorEventSteps,
+  openPostgres,
+  postgresDb,
+  type Db,
+} from "../src/db";
 import { IssueSourceRateLimit } from "../src/core";
-import { tempStore } from "./pglite";
+import { serverPostgres, tempStore } from "./pglite";
+import { postgres } from "./postgres-races";
 import { answerQuestionPg, askPg } from "./questions";
 import { SAYS, statusWorld, type StatusWorld } from "./status-world";
 
@@ -162,6 +169,27 @@ describe("a send without an answer", () => {
     await w.mirror.deliver();
     expect(w.lines()).toEqual([SAYS.line, "Merged"]);
   });
+});
+
+test.skipIf(!postgres)("two servers on two connections send each status once", async () => {
+  const server = await serverPostgres(postgres!);
+  const pool = openPostgres(server.url);
+  try {
+    w = await statusWorld(server.store);
+    const other = await w.server(undefined, postgresDb(pool));
+    await w.work("one");
+    for (let round = 1; round <= 20; round++) {
+      w.at.now += 3 * MINUTE;
+      w.says.set("one", { ...SAYS, line: `${round} of 20 tests passed` });
+      await Promise.all([w.look.all(), other.look.all()]);
+      await Promise.all([w.mirror.deliver(), other.mirror.deliver()]);
+      expect(w.sent()).toHaveLength(round + 1);
+    }
+    expect(new Set(w.sent().map(({ eventId }) => eventId)).size).toBe(21);
+  } finally {
+    await pool.$client.close();
+    await server.close();
+  }
 });
 
 describe("who gets a status", () => {

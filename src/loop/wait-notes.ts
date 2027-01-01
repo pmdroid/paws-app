@@ -1,19 +1,10 @@
-import {
-  JOB_KIND,
-  ordinal,
-  OUTBOX_ACTIVITY,
-  OWNER_CAP_WAIT,
-  queueLine,
-  RunnerModelUnavailable,
-} from "../core";
+import { JOB_KIND, OUTBOX_ACTIVITY, queueLine, RunnerModelUnavailable } from "../core";
 import {
   currentItemQueueWaitSteps,
   enqueueOutboxOnceSteps,
-  fixRoundsSteps,
   getQueuePosition,
   getWorkItemSteps,
   hasOpenItemJobSteps,
-  latestRestartEventSteps,
   missingModelOptions,
   usageLimitLine,
   type Db,
@@ -22,12 +13,11 @@ import {
   type Steps,
   type WorkItemRecord,
 } from "../db";
-import { overlapLine, type ItemWait } from "../scheduler";
+import type { ItemWait } from "../scheduler";
 import { askStoppedBlockersSteps } from "./stopped-blockers";
 import { queuedNoticeSteps } from "./fix-round-notice";
 import { questionSession } from "./item-reads";
 import { postSteps } from "./progress-posts";
-import { sessionProgressSteps } from "./session-activity";
 
 export type WaitNoteState = {
   readonly store: Db;
@@ -39,7 +29,6 @@ export type WaitNoteState = {
     item: WorkItemRecord,
     missing: RunnerModelUnavailable,
   ) => Steps<boolean>;
-  readonly fixAttemptLimitSteps: (q: Q, item: WorkItemRecord, reason: string) => Steps<number>;
 };
 
 export async function noteWaits(
@@ -72,8 +61,7 @@ function* noteWaitSteps(
   verdicts?: ItemRunnerVerdicts,
 ): Steps<void> {
   const wait = sortedWait(given);
-  const round = wait.kind === "runner" && wait.restart ? yield* fixRoundsSteps(q, wait.itemId) : 0;
-  const face = JSON.stringify([wait, round]);
+  const face = JSON.stringify(wait);
   if (state.waitFaces().get(wait.itemId) === face) return;
   const item = yield* getWorkItemSteps(q, wait.itemId, wait.kind === "runner" && !!verdicts?.model);
   if (!item || item.version !== wait.version) return;
@@ -93,61 +81,7 @@ function* noteWaitSteps(
     yield* postSteps(state, q, item, "thought", wait.noRunner, wait.reminderKey, {
       whileQueued: true,
     });
-    state.waitFaces().set(wait.itemId, face);
-    if (!wait.restart) return;
   }
-  const progress = yield* sessionProgressSteps(state, q, item);
-  if (!progress) return;
-  const name = item.key;
-  if (wait.kind === "blocked") {
-    const blockers = wait.blockers.length ? wait.blockers.join(", ") : "a blocking issue";
-    yield* progress.wait(q, `Waiting for ${blockers}`, `${name}: waiting for ${blockers}`, true);
-  } else if (wait.kind === "overlap") {
-    const reason = overlapLine(wait.blocker, wait.files, wait.start);
-    yield* progress.wait(
-      q,
-      reason.charAt(0).toUpperCase() + reason.slice(1),
-      `${name} held: ${reason}`,
-      true,
-    );
-  } else if (wait.kind === "runner" && wait.restart) {
-    const reason = wait.capped ? OWNER_CAP_WAIT : wait.noRunner;
-    const limit = yield* state.fixAttemptLimitSteps(q, item, wait.restart);
-    const restarted = yield* latestRestartEventSteps(q, item.id);
-    if (restarted) yield* progress.restart(q, wait.restart, round, restarted.version, limit);
-    yield* progress.restartWait(
-      q,
-      `${name}: waiting${wait.capped ? "" : " for a runner"} to ${
-        wait.restart === "ci"
-          ? `fix CI (${round} of ${limit})`
-          : wait.restart === "review"
-            ? `address the review (${round} of ${limit})`
-            : wait.restart === "conflict"
-              ? "resolve a merge conflict"
-              : `fix Closeout findings (${round} of ${limit})`
-      }${reason ? ". " + reason : ""}`,
-    );
-  } else if (wait.kind === "runner" && wait.capped)
-    yield* progress.wait(
-      q,
-      "Wait for the owner to finish another task",
-      `${name}: ${OWNER_CAP_WAIT}`,
-    );
-  else if (wait.kind === "runner")
-    yield* progress.wait(
-      q,
-      "Wait for a runner",
-      wait.noRunner
-        ? `${name}: ${wait.noRunner}`
-        : wait.position === null
-          ? `${name}: waiting for a runner`
-          : `${name}: ${ordinal(wait.position)} in line for a runner`,
-    );
-  else if (wait.kind === "paused")
-    yield* progress.status(q, `${name}: paused by ${wait.by ?? "a workspace member"}`);
-  else if (wait.kind === "startup_pause")
-    yield* progress.wait(q, "Wait for new starts to resume", `${name}: ${wait.line}`, true);
-  else yield* progress.status(q, `${name}: recovering an interrupted turn`);
   state.waitFaces().set(wait.itemId, face);
 }
 

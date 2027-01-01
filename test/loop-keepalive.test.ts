@@ -3,6 +3,7 @@ import { existsSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { FakeScript } from "../src/acp/testing/script";
 import { FakeClock } from "../src/core";
+import { agentList } from "./status-world";
 import { getWorkItem, JobLoop, listOutbox, OutboxDispatcher } from "../src/db";
 import { sessionTimelineSteps } from "../src/dashboard/src/live/session";
 import { KEEPALIVE_MS, LINEAR_STALE_MS } from "../src/loop";
@@ -95,12 +96,6 @@ test("the running keepalive names the agent's current plan step and leaves no li
     },
   });
   const thoughts = async () => (await postedTexts(db, "thought")).map(({ body }) => body);
-  const hasPlan = async () =>
-    (await listOutbox(db)).some(
-      (row) =>
-        row.op === "linear.session.plan" &&
-        JSON.stringify(row.payload).includes("rank runners by load share"),
-    );
   let running: Promise<unknown> | undefined;
   try {
     const item = await orchestrator.startIssue();
@@ -108,6 +103,8 @@ test("the running keepalive names the agent's current plan step and leaves no li
       (
         await createLinearSessionProgress(db, item.sessionId!, item.key, () => clock.now(), item.id)
       ).keepalive(null);
+    const hasPlan = async () =>
+      (await agentList(db, item)).some(({ content }) => content === "rank runners by load share");
     running = tickWithRestartsPg(jobs, orchestrator, db);
     await waitUntil(() => ticks.length > 0, { timeoutMs: 10_000, what: "the keepalive timer" });
     expect(ticks).toHaveLength(1);

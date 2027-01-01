@@ -4,16 +4,18 @@ import {
   beginImplementRun,
   getWorkItem,
   insertQueuedItem,
+  sessionProgressRowSteps,
   type Db,
   type OutsideStatuses,
 } from "../src/db";
-import { createStatusLook } from "../src/outside-status";
+import { createOutsideStatuses, createStatusLook } from "../src/outside-status";
 import {
   createFakeIssueProvider,
   fakeIssueProviderDefinition,
   type SessionMirrorEvent,
   type SessionMirrorStatus,
 } from "../src/plugins";
+import { ownWords } from "../src/workflows";
 import { seed } from "./pglite-fixtures";
 import { wireSources } from "./wire-sources";
 
@@ -25,6 +27,20 @@ export const SAYS: SessionMirrorStatus = {
   ...{ step: "implement", who: null, until: null },
   steps: [{ id: "implement", title: "Build it", means: "working" }],
 };
+
+/* Why: What a place outside is told of this work when no admin shares more. */
+export async function toldOutside(db: Db, itemId: string, now: number) {
+  const statuses = createOutsideStatuses({ words: ownWords, codeHost: "GitHub" });
+  const asks = new Map([[itemId, { shares: { workflowWords: false } }]]);
+  return (await db.run((q) => statuses(q, asks, now))).get(itemId)!;
+}
+
+/* Why: The list that the agent made for itself, as saved. */
+export async function agentList(db: Db, item: { sessionId: string | null; key: string }) {
+  const owner = { sessionId: item.sessionId!, identifier: item.key };
+  const saved = await db.run((q) => sessionProgressRowSteps(q, owner));
+  return saved?.agentSteps ?? [];
+}
 
 /* Why: Paws with one source whose sessions show in another system. The test says what the status of each work is. */
 export async function statusWorld(db: Db) {
@@ -39,8 +55,8 @@ export async function statusWorld(db: Db) {
     yield* [];
     return new Map([...asks.keys()].flatMap((id) => (says.has(id) ? [[id, says.get(id)!]] : [])));
   };
-  async function server(reads: OutsideStatuses<SessionMirrorStatus> = statuses) {
-    const { sessionMirror: mirror } = await wireSources(db, {
+  async function server(reads: OutsideStatuses<SessionMirrorStatus> = statuses, store = db) {
+    const { sessionMirror: mirror } = await wireSources(store, {
       issueProviders: [
         {
           ...{ instance: "fake", definition: fakeIssueProviderDefinition },
@@ -50,7 +66,7 @@ export async function statusWorld(db: Db) {
       ...{ now, statuses: reads },
     });
     await mirror.sync();
-    const look = createStatusLook({ db, places: mirror.statusPlaces, statuses: reads, now });
+    const look = createStatusLook({ db: store, places: mirror.statusPlaces, statuses: reads, now });
     return { mirror, look };
   }
   const paws = await server();

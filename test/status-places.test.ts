@@ -96,11 +96,12 @@ describe("the number of a piece of work", () => {
 
   test("goes back with a change that is undone", async () => {
     await w.work("one");
-    const undone = db.transaction(function* (q) {
-      yield* q.exec(q.orm.update(q.t.workItem).set({ state: "paused" }));
-      throw new Error("undone");
-    });
-    expect(await raises(() => undone.catch(() => {}))).toBe(0);
+    const undone = () =>
+      db.transaction(function* (q) {
+        yield* q.exec(q.orm.update(q.t.workItem).set({ state: "paused" }));
+        throw new Error("undone");
+      });
+    expect(await raises(() => undone().catch(() => {}))).toBe(0);
   });
 
   test("lets the next look come at once, and not one that runs", async () => {
