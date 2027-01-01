@@ -7,7 +7,9 @@ import {
   isOpenExecution,
   lockNewestWorkflowRunSteps,
   lockWorkflowRunSteps,
+  nameWorkflowStepSteps,
   saveWorkflowRunSteps,
+  unnamedWorkflowStepsSteps,
   workflowTeamMachinesSteps,
   type Execution,
   type Q,
@@ -38,6 +40,7 @@ import {
 import { after, DECISION, FAILED, list, ways, type Definition, type Kit } from "./definition";
 import { settle, stateOf, type RunState } from "./next";
 import { checkedResult } from "./results";
+import { fixedWords } from "./step-says";
 
 export { DECISION };
 export type Run = WorkflowRunRow<Definition>;
@@ -103,7 +106,8 @@ export function callOf(kit: Kit, run: Run, id: string): AnyCall {
     .flatMap((ref) => {
       const { state, reason } = run.steps[ref] ?? {};
       if (!reason || (state !== "failed" && state !== "skipped")) return [];
-      return [`${kit.steps.get(run.definition.steps[ref]!.use)?.title ?? ref}: ${reason}`];
+      const { use, title = kit.steps.get(use)?.title ?? ref } = run.definition.steps[ref]!;
+      return [`${title}: ${reason}`];
     });
   return {
     key: `${run.id}:${id}`,
@@ -187,8 +191,20 @@ const FREE = new Set<string>([DECISION, ...BLOCK]);
 const isAt = (run: Run, id: string, execution: string) =>
   run.steps[id]!.state === "running" && run.steps[id]!.execution === execution;
 
+/* Invariant: Once for each step, with the plugin that is installed then. A step whose plugin is missing gets them later. */
+function* nameSteps(q: Q, { kit }: With, run: Run): Steps<void> {
+  for (const id of yield* unnamedWorkflowStepsSteps(q, run.id)) {
+    const own = run.definition.steps[id];
+    const step = own && kit.steps.get(own.use);
+    if (!step) continue;
+    const { title, states } = step;
+    yield* nameWorkflowStepSteps(q, run.id, id, { title, words: fixedWords(states, own) });
+  }
+}
+
 /* Invariant: Called with the lock of the run. Takes in what ended and starts what can start, as often as anybody likes. */
 function* moveSteps(q: Q, context: With, was: Run, changed: Run): Steps<Run> {
+  yield* nameSteps(q, context, was);
   const waiting = Object.values(changed.steps).flatMap(({ state, execution }) =>
     state === "running" && execution ? [execution] : [],
   );
