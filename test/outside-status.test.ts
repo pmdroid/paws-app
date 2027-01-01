@@ -1,9 +1,14 @@
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import { PLAIN, itemLeavingStatusesSteps, outsideOf } from "../src/item-phase";
+import { PLAIN, itemLeavingStatusesSteps, outsideOf, type OutsideStatus } from "../src/item-phase";
 import { FLOW_RULES } from "../src/issue-flows";
 import { leavingStatusOf } from "../src/item-phase/outside";
-import { detailedStatusOf, type StatusFacts, type StepFact } from "../src/item-phase/status";
+import {
+  detailedStatusOf,
+  type Said,
+  type StatusFacts,
+  type StepFact,
+} from "../src/item-phase/status";
 import { ownWords } from "../src/workflows";
 import { flowFile, issueWorld, labelled, START, workOn, type IssueWorld } from "./issue-flow-world";
 import { seed } from "./pglite-fixtures";
@@ -27,22 +32,22 @@ const factsWith = (steps: readonly StepFact[], over: Partial<StatusFacts> = {}):
   run: { id: "run", ended: null, endedAt: null },
   ...{ seesRun: true, steps, rounds: [], ...over },
 });
-const said = {
+const said: Said = {
   ...{ code: "shop/watch.stuck", line: "Ada's key was refused by vault-7" },
   ...{ facts: { host: "vault-7" }, detail: "Error: 403 at https://vault-7.internal" },
   ...{
     who: { kind: "team", name: "Team Vault" },
     act: { kind: "open-run", label: "Open", href: "/x" },
   },
-} as const;
+};
 
 test("a place outside gets its own line, and that of the workflow file only when an admin allows it", () => {
   const stuck = { ...said, outside: "The server refused the key", outsideFile: "The shop is shut" };
   const leaving = leavingStatusOf(factsWith([step({ state: "failed", stuck })]));
-  const status = {
+  const status: Omit<OutsideStatus, "line" | "steps"> = {
     ...{ means: "failed", code: "shop/watch.stuck", outcome: null, step: "1" },
     ...{ who: "team", until: null },
-  } as const;
+  };
   expect(outsideOf(leaving, NONE)).toEqual({
     ...{ ...status, line: "The server refused the key" },
     steps: [{ id: "1", title: "Watch the deploy", means: "failed" }],
