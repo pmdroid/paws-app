@@ -3,7 +3,6 @@ import { z } from "zod";
 import type { Q } from "./db";
 import { issueSourceInstallSteps } from "./issue-sources";
 import { readSettingSteps, updateSettingSteps, readSettingsByPrefixSteps } from "./settings";
-import { SESSION_DONE } from "./tracker-session";
 import { auditWorkspaceAccessSteps } from "./workspace";
 import { workspaceMemberNamesSteps } from "./workspace-auth";
 import { storedWorkspaceModeSteps } from "./workspace-mode";
@@ -18,7 +17,7 @@ const timingSchema = z.discriminatedUnion("sessionDone", [
     sessionDone: z.literal("settled"),
     sessionQuietMinutes: z.int().min(1).max(120),
   }),
-  z.strictObject({ sessionDone: z.enum([SESSION_DONE[0], SESSION_DONE[1]]) }),
+  z.strictObject({ sessionDone: z.enum(["flow", "pull_request", "ci_green"]) }),
 ]);
 export const ProjectOverride = z.strictObject({
   runningLimit: limit,

@@ -7854,7 +7854,8 @@ export class Orchestrator {
     const summaryRun = runs.findLast((stored) => stored.checkpoint?.resultBody?.trim());
     await this.post(
       item,
-      sessionDone === "pull_request" ? "response" : "thought",
+      // Why: Every level of updates shows a response. This one is marked as not the last, so the session goes on.
+      sessionDone === "pull_request" || sessionDone === "flow" ? "response" : "thought",
       await pullRequestReadyResponse({
         itemId: item.id,
         head: published.head,

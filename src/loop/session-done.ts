@@ -82,6 +82,8 @@ export async function finishOpenedSessions(
   if (opened.length === 0) return;
   for (const session of opened) {
     const settings = await store.run((q) => itemTrackerSessionSteps(q, session.itemId));
+    // Why: The end of the work and of its run finish this one, in the transaction that finds both over.
+    if (settings.sessionDone === "flow") continue;
     await finishOpenedSession(store, deps, settings, session);
   }
 }

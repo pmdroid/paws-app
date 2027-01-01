@@ -1,5 +1,6 @@
 import {
   and,
+  desc,
   eq,
   gte,
   inArray,
@@ -7,6 +8,7 @@ import {
   isNull,
   like,
   max,
+  not,
   notInArray,
   or,
   sql,
@@ -15,6 +17,7 @@ import { repositoryIdOf } from "../core";
 import { type Q, type Steps } from "./db";
 import { getWorkItemRepositorySteps } from "./repositories";
 import type { MessageAbout } from "./session-activity";
+import { itemTrackerSessionSteps } from "./tracker-session";
 
 export type OpenedSession = {
   itemId: string;
@@ -112,6 +115,8 @@ export function* sessionFinishedSteps(q: Q, itemId: string) {
 /* Invariant: Whether a response recorded now comes before the one that finishes the item's session. */
 export function* interimResponseSteps(q: Q, itemId: string, about?: MessageAbout) {
   if (isFinal(about)) return false;
+  // Why: The session goes on after an opened pull request, also when a stop before it had finished it once.
+  if (about === "opened") return true;
   const { sessionActivity } = q.t;
   const opened = yield* q.one(
     q.orm
@@ -121,6 +126,59 @@ export function* interimResponseSteps(q: Q, itemId: string, about?: MessageAbout
       .limit(1),
   );
   return opened !== undefined && !(yield* sessionFinishedSteps(q, itemId));
+}
+
+/* Invariant: Whether the work has a run that isn't over. A failed step that waits for Retry keeps it open. */
+export function* flowOpenSteps(q: Q, itemId: string): Steps<boolean> {
+  const { workflowRun: r } = q.t;
+  const open = and(eq(r.itemId, itemId), isNull(r.endedAt));
+  return (yield* q.one(q.orm.select({ id: r.id }).from(r).where(open).limit(1))) !== undefined;
+}
+
+const OF_THE_WORK = ["paws/implement", "paws/closeout", "paws/pull-request", "paws/merge"];
+
+/* Invariant: Whether a step of the run is left that the end of the work doesn't end with it. */
+function* stepsLeftSteps(q: Q, itemId: string): Steps<boolean> {
+  const { workflowRun: r, workflowStep: s } = q.t;
+  const step = sql`${r.definition}->'steps'->${s.name}`;
+  const row = yield* q.one(
+    q.orm
+      .select({ name: s.name })
+      .from(s)
+      .innerJoin(r, eq(r.id, s.runId))
+      .where(
+        and(
+          ...[eq(r.itemId, itemId), isNull(r.endedAt)],
+          notInArray(s.state, ["done", "skipped"]),
+          not(and(eq(s.state, "failed"), sql`coalesce(${step}->>'optional', '') = 'true'`)!),
+          notInArray(sql<string>`${step}->>'use'`, OF_THE_WORK),
+        ),
+      )
+      .limit(1),
+  );
+  return row !== undefined;
+}
+
+/* Why: How the work says that it is merged or completed. With `flow` that closes the session only when no step is left, and
+ * otherwise `endSessionWithRunSteps` closes it. A session that an open pull request already closed stays closed. */
+export function* endAnswerKindSteps(q: Q, itemId: string): Steps<"response" | "thought"> {
+  if ((yield* itemTrackerSessionSteps(q, itemId)).sessionDone !== "flow") return "response";
+  if (!(yield* stepsLeftSteps(q, itemId))) return "response";
+  const { sessionActivity: a } = q.t;
+  const last = yield* q.one(
+    q.orm
+      .select({ about: a.about })
+      .from(a)
+      .where(
+        and(
+          ...[eq(a.itemId, itemId), eq(a.kind, "response")],
+          inArray(a.about, ["ready", "merged", "closed", "stopped"]),
+        ),
+      )
+      .orderBy(desc(a.id))
+      .limit(1),
+  );
+  return last?.about === "ready" ? "response" : "thought";
 }
 
 export function* openedSessionsSteps(q: Q) {

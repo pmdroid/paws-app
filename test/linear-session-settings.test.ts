@@ -274,12 +274,12 @@ test("project controls require an active tracker and administrator, inherit defa
   expect((await write(change)).status).toBe(409);
   expect((await write({ revision: 2, ceiling: 1 })).status).toBe(400);
   expect(await sessionOf("p1")).toMatchObject(timing);
-  expect((await sessionOf("p2")).sessionDone).toBe("pull_request");
+  expect((await sessionOf("p2")).sessionDone).toBe("flow");
   expect(
     (await write({ ...change, revision: 2, override: { timing: null, runningLimit: null } }))
       .status,
   ).toBe(200);
-  expect((await sessionOf("p1")).sessionDone).toBe("pull_request");
+  expect((await sessionOf("p1")).sessionDone).toBe("flow");
   await seed(db, (q) => q.orm.update(q.t.issueSourceInstall).set({ state: "disconnected" }));
   expect((await get()).status).toBe(404);
 });

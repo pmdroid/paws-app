@@ -84,7 +84,7 @@ import { closeFixRecordsSteps, type FixOutcome } from "./fix-records";
 import { journal } from "./journal";
 import { enqueueOutboxOnceSteps } from "./outbox";
 import { getLinearSessionGenerationSteps } from "./linear-sessions";
-import { pullRequestOpenPostedSteps } from "./session-done";
+import { endAnswerKindSteps, pullRequestOpenPostedSteps } from "./session-done";
 import { withOpenFindingsSteps } from "./stop-response";
 import { getRunSteps, markRunSteps, releaseRunCapacitySteps } from "./runs";
 import { getConfirmedRemoteMergeSteps, mergeStopRequestedSteps } from "./remote-merges";
@@ -1520,7 +1520,7 @@ export function* completeMergedItemSteps(
     payload: {
       sessionId,
       itemId: current.id,
-      kind: "response",
+      kind: yield* endAnswerKindSteps(q, current.id),
       body: yield* withOpenFindingsSteps(
         q,
         current.id,
