@@ -12,6 +12,7 @@ import {
   getWorkItem,
   haltSteps,
   insertRunSteps,
+  followedTurnSteps,
   itemTurnSteps,
   JobLoop,
   loseActiveItemRunsSteps,
@@ -23,6 +24,7 @@ import {
   TURN_TIME_LIMIT,
   turnAtLimitSteps,
   turnLimitAtSteps,
+  turnStoppedSteps,
 } from "../src/db";
 import { createTurnStop } from "../src/runner-backend/stop";
 import { RUNNER_LEASE_GRACE_MS, type RunnerEvent } from "../src/runner-protocol";
@@ -125,6 +127,8 @@ test("the next command of the run is the next number, which says why the one bef
   );
   const ended = await turn();
   expect(ended).toMatchObject({ id: first!.id, state: "cancelled" });
+  const followed = (id: string) => fixture.db.run((q) => followedTurnSteps(q, fixture.item.id, id));
+  expect(await followed(first!.id)).toMatchObject({ createdAt: first!.createdAt });
   const [cancel] = (await fixture.work.commands(runnerId)).filter(
     ({ payload }) => payload.type === "cancel",
   );
@@ -137,6 +141,8 @@ test("the next command of the run is the next number, which says why the one bef
     ...{ number: 2, state: "away" },
     input: { after: { execution: first!.id, reason: ended!.reason } },
   });
+  expect(await followed(first!.id)).toBeNull();
+  expect(await followed((await turn())!.id)).not.toBeNull();
 });
 
 test("a control plane that dies before the command is saved leaves no turn behind", async () => {
@@ -169,6 +175,9 @@ test("the turn's own job stops it at its limit when its control plane is gone, a
   expect(await sent()).toEqual(["run", "checkpoint", "cancel"]);
   expect((await work())?.endedAt).not.toBeNull();
   expect(await db.run((q) => turnAtLimitSteps(q, item.id, run.id))).toBe(command.id);
+  /* Invariant: Nobody let go of it, so whoever follows the turn decides what happens next. */
+  const { id } = (await turn())!;
+  expect(await db.run((q) => turnStoppedSteps(q, id))).toBeNull();
 });
 
 test("a command that outlived Paws for too long is not asked to save its work any more", async () => {
@@ -310,15 +319,25 @@ test("a control plane that starts later knows when the turn reaches its limit, a
 });
 
 test("another run that takes the item ends the turn of the one before", async () => {
-  const { turn, work, started, report, db, item, now } = await setup();
+  const { fixture, turn, work, started, report, db, item, now } = await setup();
   const { command } = await started();
-  await db.transaction(function* (q) {
-    const next = yield* insertRunSteps(q, { itemId: item.id, now: now() });
-    yield* setCurrentRunSteps(q, item.id, next.id, now());
+  const first = (await turn())!;
+  const next = await db.transaction(function* (q) {
+    const run = yield* insertRunSteps(q, { itemId: item.id, now: now() });
+    yield* setCurrentRunSteps(q, item.id, run.id, now());
+    return run;
   });
   expect(await turn()).toMatchObject({ state: "cancelled" });
   expect((await work())?.endedAt).not.toBeNull();
   await expect(report(command, { type: "progress", text: "late" })).rejects.toThrow();
+  const gone = [{ runId: command.runId, generation: 1, commandId: command.id }];
+  await fixture.work.heartbeat(command.runnerId, {}, undefined, undefined, [], gone);
+  await fixture.work.assign({ ...fixture.runCommand(1), runId: next.id });
+  const second = (await turn())!;
+  expect(second).toMatchObject({ number: 2, state: "away", input: { runId: next.id } });
+  const followed = (id: string) => db.run((q) => followedTurnSteps(q, item.id, id));
+  expect(await followed(first.id)).toBeNull();
+  expect(await followed(second.id)).not.toBeNull();
 });
 
 test("a turn whose runner is gone fails once its lease is over", async () => {

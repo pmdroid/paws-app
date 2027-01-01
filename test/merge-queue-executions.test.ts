@@ -16,6 +16,7 @@ import {
   recordItemCandidateSteps,
   recordPullReview,
   restart,
+  sawInHostQueueSteps,
   type Db,
 } from "../src/db";
 import { registerExecutions } from "../src/executions";
@@ -242,6 +243,57 @@ describe("the call to GitHub's merge queue", () => {
       result: { merged: false, outcome: "queued", looked: true },
     });
     expect(queue.enqueued).toHaveLength(1);
+  });
+
+  test("a stop waits until Paws has looked at least once, however long that takes", async () => {
+    const { h, item } = await open();
+    around(h, async (send) => {
+      await send();
+      return { known: false, reason: "merge queue request failed: reset" };
+    });
+    await h.pass(item.id);
+    expect(await mergeOf(h.db, item.id)).toMatchObject({ state: "waiting", starts: 1 });
+    h.clock.advance(10 * OVER_MS);
+    const stop = { type: "stop", source: "dashboard", itemId: item.id } as const;
+    const requestedAt = h.clock.now();
+    expect((await applyWorkCommand(h.db, { ...stop, requestedAt })).deferred).toBe(true);
+    expect((await getWorkItem(h.db, item.id))?.state).toBe("merge_queue");
+  });
+
+  test("a queue that can't be read says nothing about a lost call, so Paws looks again", async () => {
+    const { h, queue, item } = await open();
+    await died(h, item, "after the request, before the answer");
+    h.state.wrapHost = (host) => ({
+      ...host,
+      mergeQueue: {
+        ...host.mergeQueue!,
+        read: () => Promise.resolve({ known: false, reason: "GitHub didn't answer." }),
+      },
+    });
+    await loopOf(h, item);
+    expect(await mergeOf(h.db, item.id)).toMatchObject({
+      ...{ state: "waiting", errors: 0 },
+      reason: "Waiting for the code host to show whether it merged.",
+    });
+    h.state.wrapHost = (host) => host;
+    h.clock.advance(60_000);
+    await loopOf(h, item);
+    expect(await mergeOf(h.db, item.id)).toMatchObject({
+      state: "done",
+      result: { merged: false, outcome: "queued", looked: true },
+    });
+    expect(queue.enqueued).toHaveLength(1);
+  });
+
+  test("a word that it is in there changes nothing while the call for it is open", async () => {
+    const { h, item } = await open();
+    await died(h, item, "before the request", DEFAULT_LEASE_MS + 1);
+    const lost = (await mergeOf(h.db, item.id))!;
+    const input = { ...lost.input, queue: true as const };
+    expect(await h.db.transaction((q) => sawInHostQueueSteps(q, input, null, h.clock.now()))).toBe(
+      false,
+    );
+    expect(await mergeOf(h.db, item.id)).toEqual(lost);
   });
 
   test("a refusal is known at once", async () => {

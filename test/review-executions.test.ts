@@ -254,6 +254,7 @@ test("a review waits for the reset of the only account, and nobody is asked abou
   expect(waits).toMatchObject([{ reason: "quota_cooldown", atDeadline: "retry" }]);
   expect(waits[0]!.deadlineAt).toBeGreaterThan(f.clock.now() + 60 * 60_000);
   f.clock.advance(60 * 60_000);
+  expect(await at.pass()).toBeNull();
   await sweepLiveness(f.db, f.clock.now());
   expect(await listOpenQuestions(f.db)).toEqual([]);
   f.clock.advance(waits[0]!.deadlineAt! - f.clock.now());

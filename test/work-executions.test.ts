@@ -306,6 +306,35 @@ describe("a command of an execution", () => {
   });
 });
 
+describe("the runner that a command goes to", () => {
+  test("a check without a machine of its own is refused, and nothing is sent", async () => {
+    const f = await fixture();
+    const other = await f.addRunner("other");
+    const id = await f.ask(0, { input: { command: scan, runnerId: other } });
+    expect(await f.main.pass()).toBe(id);
+    expect(await f.read(id)).toMatchObject({
+      ...{ state: "failed", reason: "Check plugins require this work's awake VM." },
+    });
+    expect([await f.commands(), await f.commands(other)]).toEqual([[], []]);
+  });
+
+  test("the checks of a repository go to the next runner when the first one is full", async () => {
+    const places: string[] = [];
+    const f = await workExecutionFixture(1, { place: async () => places });
+    open.push(f);
+    const spare = await f.addRunner("spare");
+    const { item } = await f.addItem("neighbour", f.runnerId);
+    places.push(f.runnerId, spare);
+    const before = await f.ask(0, {}, item.id);
+    expect(await f.main.pass()).toBe(before);
+    const id = await f.ask(0, { input: { command: scan, room: { need: null } } });
+    expect(await f.main.pass()).toBe(id);
+    expect((await f.read(id)).state).toBe("away");
+    expect((await f.command(id)).runnerId).toBe(spare);
+    expect((await f.read(before)).state).toBe("away");
+  });
+});
+
 describe("time", () => {
   test("a command without an answer ends at its limit, with a cancel", async () => {
     const f = await fixture();
