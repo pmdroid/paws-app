@@ -20,6 +20,10 @@ function openIssueDialog(dialog: HTMLDialogElement) {
 }
 
 export function scrollToIssueSection(section: HTMLElement) {
+  if (section.id === "issue-questions" && section.closest(".issue-pending")) {
+    section.scrollIntoView({ block: "nearest" });
+    return;
+  }
   const feed = section.closest<HTMLElement>(".issue-chat");
   if (!feed || getComputedStyle(feed).overflowY !== "auto") {
     section.scrollIntoView({ block: "start" });
@@ -98,23 +102,42 @@ function nearBottom(feed: HTMLElement) {
   return feed.scrollHeight - Math.max(height, feed.clientHeight) - feed.scrollTop < 36;
 }
 
+// Why: Only the selected tab is mounted. Keep the latest reading position for this issue.
+let reading:
+  | {
+      issue: string | null | undefined;
+      contexts: Set<string | undefined>;
+      run?: string | undefined;
+      scrollTop?: number;
+      atBottom?: boolean;
+    }
+  | undefined;
+
 export function captureChat(root: Element) {
   const feed = root.querySelector<HTMLElement>(".issue-chat");
   const dialog = root.querySelector<HTMLDialogElement>(".issue-dialog[open]");
   const rail = root.querySelector<HTMLElement>("#issue-details");
-  return {
-    issue: root.querySelector(".issue-code")?.textContent,
-    contexts: new Set(
+  const issue = root.querySelector(".issue-code")?.textContent;
+  if (!reading || !issue || reading.issue !== issue) reading = { issue, contexts: new Set() };
+  if (root.querySelector("[data-question-context]")) {
+    reading.contexts = new Set(
       [...root.querySelectorAll<HTMLElement>("[data-question-context][open]")].map(
         (el) => el.dataset.questionContext,
       ),
-    ),
+    );
+  }
+  if (feed) {
+    reading.run = feed.dataset.chat;
+    reading.scrollTop = feed.scrollTop;
+    reading.atBottom = nearBottom(feed);
+  }
+  return {
+    ...reading,
     dialog: dialog?.id,
     dialogScroll: dialog?.scrollTop ?? 0,
     railScroll: rail?.scrollTop ?? 0,
-    run: feed?.dataset.chat,
-    scrollTop: feed?.scrollTop ?? 0,
-    atBottom: !feed || nearBottom(feed),
+    scrollTop: reading.scrollTop ?? 0,
+    atBottom: reading.atBottom ?? true,
     open: root.querySelector("#transcript-options")?.hasAttribute("hidden") === false,
   };
 }

@@ -36,7 +36,7 @@ import { readIssueViewMode, writeIssueViewMode } from "./issue-view-preference";
 import { reviewDecisionClick, holdReviewDecision } from "./review-decision-view";
 import { captureChat, restoreChat, registerChatFilters, scrollToIssueSection } from "./chat-view";
 import { toggleTranscriptFilter } from "./transcript-filter";
-import { viewToggle } from "./issue-layout";
+import { issueTab, viewToggle } from "./issue-layout";
 import { captureLogs, followLog, restoreLogs } from "./log-scroll";
 import { earlierRoundsKey, findingIssueKey } from "./review-findings";
 import { createIssueCosts } from "./issue-costs";
@@ -256,11 +256,31 @@ document.addEventListener("input", (event) => {
   rememberSessionMessageDraft(event.target);
 });
 document.addEventListener("keydown", (event) => {
+  const tab = event.target instanceof HTMLElement && event.target.closest(".issue-tabs [role=tab]");
+  if (tab) {
+    const tabs = [...document.querySelectorAll<HTMLButtonElement>(".issue-tabs [role=tab]")];
+    const index = tabs.findIndex((button) => button === tab);
+    const next = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: tabs.length - 1 }[
+      event.key
+    ];
+    if (next !== undefined) {
+      event.preventDefault();
+      tabs[(next + tabs.length) % tabs.length]?.click();
+      return;
+    }
+  }
   steerShortcut(event);
 });
 document.addEventListener("change", (event) => rememberLinkAskDraft(event.target));
 subscribePluginPages(() => {
   if (currentRoute().view === "page") paint();
+});
+// Why: Check and question links can target a section outside the current tab.
+window.addEventListener("hashchange", () => {
+  if (openIssue(currentRoute())) {
+    paint();
+    if (location.hash === "#transcript") void syncRunTranscript(paint);
+  }
 });
 router.subscribe((state) => {
   if (state.location.pathname === shownPath) {
@@ -912,8 +932,9 @@ function paint(): void {
     missingApproval: page.missingApproval,
     error: chunkFailed ? "Could not load this page. Reload to try again" : error,
     engineUrl: currentEngine(),
-    closeout: { ...closeout, linkedChecks: location.hash === "#issue-closeout" },
+    closeout: { ...closeout, linkedChecks: issueTab(location.hash) === "checks" },
     issueViewMode: issueMode(),
+    issueTab: parseCheckHash(location.hash) ? "checks" : issueTab(location.hash),
     issueFullTranscript: fullTranscript(),
     issueRailDefault: railDefault(),
     mediaInfo: evidence?.info,
@@ -1193,9 +1214,7 @@ function paint(): void {
   const workFilesRoot = document.querySelector<HTMLElement>("#issue-work-files");
   workFiles.mount(
     workFilesRoot,
-    openDetail(model) && model.issue?.source === "live"
-      ? (workFilesRoot?.dataset.item ?? null)
-      : null,
+    openDetail(model) && model.issue?.source === "live" ? (model.issue.costItemId ?? null) : null,
   );
   issueRelations.mount(
     openDetail(model) ? document.querySelector<HTMLElement>("#issue-relations") : null,
@@ -1335,7 +1354,10 @@ function setHtml(selector: (typeof regions)[number], html: string | ReactElement
   const logs = selector === "#page-content" ? captureLogs(element) : [];
   const scroll = selector === "#page-content" ? window.scrollY : 0;
   painted.set(selector, html);
-  if (selector === "#page-content") evidencePage.value?.detach();
+  if (selector === "#page-content") {
+    evidencePage.value?.detach();
+    workFiles.detach();
+  }
   renderMarkup(element, html);
   if (selector !== "#page-content") return;
   window.scrollTo({ top: scroll, behavior: "instant" });
@@ -1524,6 +1546,15 @@ function onClick(event: MouseEvent): void {
       toggleTranscriptFilter(button.dataset.group ?? "");
       paint();
     }
+    return;
+  }
+  if (action === "issue-tab") {
+    const tab = target.closest<HTMLElement>("[data-tab]")?.dataset.tab;
+    if (!tab) return;
+    history.replaceState(history.state, "", location.pathname + location.search + "#" + tab);
+    paint();
+    document.getElementById("issue-tab-" + tab)?.focus({ preventScroll: true });
+    if (tab === "transcript") void syncRunTranscript(paint);
     return;
   }
   if (action === "issue-full") {

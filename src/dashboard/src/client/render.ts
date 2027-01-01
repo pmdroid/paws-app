@@ -89,13 +89,7 @@ import { resultsSection } from "./results";
 import { ciMinutes, failedCiPanel, waitingCiPanel } from "./github-ci";
 import { ciRunsSection, ciFailedWhilePending } from "./issue-ci";
 import { issueMatchSection, reviewFindingsSection } from "./review-findings";
-import {
-  evidencePageHref,
-  evidenceSlot,
-  renderEvidenceGallery,
-  renderEvidencePage,
-  runEvidence,
-} from "./evidence";
+import { evidenceSlot, renderEvidenceGallery, renderEvidencePage, runEvidence } from "./evidence";
 import { PAGES } from "./navigation";
 import { renderMergeQueue } from "./merge-queue";
 import { compactIssueAge, stateTimeBar } from "./state-times";
@@ -202,6 +196,8 @@ export function render(model: RenderModel): Rendered {
                             model.issueViewMode,
                             model.issueFullTranscript,
                             model.issueRailDefault,
+                            false,
+                            model.issueTab,
                           )
                         : model.phase !== "loading" && model.issues && route.view === "issues"
                           ? viewIssues(model.issues, route.id, model.mergeQueue, model.backlog)
@@ -494,6 +490,7 @@ function issuePage(
   full = false,
   railDefault = true,
   reader = false,
+  tab: RenderModel["issueTab"] = "issue",
 ): string {
   const item = snapshot.issue;
   const preview = snapshot.preview;
@@ -685,13 +682,14 @@ function issuePage(
         (entry) => entry.itemId === item.id && entry.outcome === "merged",
       ),
     });
+    const tabbed = !full && !splitParked && !reader;
     const checks = issueChecks({
       snapshot,
       item,
       verdict,
       view: closeout,
       engineUrl,
-      detailed,
+      detailed: detailed || tab === "checks",
       context: {
         head: currentHead(item, verdict),
         evidence,
@@ -720,15 +718,6 @@ function issuePage(
           .map(([at, label]) => `<div>${timelineTime(at)}<span>${esc(label)}</span></div>`)
           .join("")}</section>`
       : "";
-    const direct =
-      detailed && evidence.length
-        ? `<div class="row wrap issue-mode-links">${evidence
-            .map(
-              (entry) =>
-                `<a href="${esc(evidencePageHref(entry.id))}">${esc(entry.displayName)}</a>`,
-            )
-            .join("")}</div>`
-        : "";
     const steer =
       !run && item.state === "queued" && !item.noControls && snapshot.session?.messageItemId
         ? {
@@ -765,29 +754,27 @@ function issuePage(
     const requestOpen = sectionOpen(closeout, requestKey, waiting);
     const request = full ? "" : originalRequest(snapshot.request, requestKey, requestOpen);
     const stagesKey = `issue-stages:${item.id}`;
+    const pending = tabbed && !vmPage ? asks : "";
+    const showTranscript = full || reader || (tabbed && tab === "transcript");
     const jump =
-      (openQuestion || waitingReview) && layoutStatus.kind === "decision"
-        ? {
-            target: action.slice(1),
-            label:
-              waitingReview || openQuestion?.linkAsk
-                ? "Review"
-                : asked.length > 1
-                  ? "View questions"
-                  : "View question",
-          }
+      (openQuestion || waitingReview) &&
+      layoutStatus.kind === "decision" &&
+      action !== "#issue-questions"
+        ? { target: action.slice(1), label: "Review" }
         : undefined;
-    const runEntries = run
-      ? runTranscript(run.id, run.state === "done" || run.state === "stopped")
-      : [];
+    const runEntries =
+      run && showTranscript
+        ? runTranscript(run.id, run.state === "done" || run.state === "stopped")
+        : [];
     const transcript =
-      !full && !asks && !hasConversation(snapshot, run, runEntries)
+      !showTranscript || (reader && !asks && !hasConversation(snapshot, run, runEntries))
         ? ""
         : transcriptPreview({
             run,
             transcript: runEntries,
             filters: transcriptFilters(),
             questions: asks,
+            questionsOnIssue: tabbed,
             working: false,
             setup: "",
             setupAt: snapshot.agentChecks?.reduce(
@@ -863,11 +850,29 @@ function issuePage(
     const historyBody = `${events || recent}${diagnostics}${steer ? session : ""}`;
     const history = historyBody ? issueDialog("issue-history", "Run history", historyBody) : "";
     const conversation =
-      !transcript && !steer
+      !showTranscript || (!transcript && !steer)
         ? ""
         : `<div class="issue-conversation">${transcript}${steerForm(steer)}</div>`;
     if (reader) return conversation;
+    const files = workFilesSlot(snapshot);
+    const gallery = recorded ? evidenceSlot(snapshot, recorded.id) : "";
+    const artifacts = `<div class="issue-artifacts">${files}${gallery}${gallery || files ? "" : '<p class="issue-meta">No artifacts yet.</p>'}</div>`;
+    const checkPanel =
+      agentChecks || checks.main
+        ? `<div class="work-evidence">${agentChecks}${checks.main}</div>`
+        : '<p class="issue-meta">No checks have run yet.</p>';
+    const selected = tabbed ? tab : undefined;
+    const secondary =
+      selected === "transcript"
+        ? conversation
+        : selected === "artifacts"
+          ? artifacts
+          : selected === "checks"
+            ? checkPanel
+            : "";
+
     return `${pageHeading("issues")}${issueLayout({
+      tab: selected,
       preview: previewLink,
       view: mode,
       full,
@@ -885,28 +890,31 @@ function issuePage(
           ? `<strong class="issue-family-status">${esc(current)}</strong>${splitBranch(snapshot.split)}`
           : "",
       simple: showProgress ? "" : simple,
-      next: showProgress
-        ? issueProgress(snapshot, run, verdict, localWorkspace(), {
-            jump,
-            stagesKey,
-            stagesOpen: sectionOpen(closeout, stagesKey, !run || layoutStatus.kind === "failed"),
-          }) +
-          (outcome || layoutStatus.kind === "failed" ? "" : next) +
-          setup +
-          (request || agentChecks || verdict
-            ? `<div class="work-evidence">${request}${agentChecks}${verdict ? checks.main : ""}</div>`
-            : "")
-        : request + (outcome || full ? "" : next),
+      next: secondary
+        ? ""
+        : showProgress
+          ? issueProgress(snapshot, run, verdict, localWorkspace(), {
+              jump,
+              stagesKey,
+              stagesOpen: sectionOpen(closeout, stagesKey, !run || layoutStatus.kind === "failed"),
+            }) +
+            (outcome || layoutStatus.kind === "failed" ? "" : next) +
+            setup +
+            (pending ? `<div class="issue-pending">${pending}</div>` : "") +
+            (request ? `<div class="work-evidence">${request}</div>` : "")
+          : request + (outcome || full ? "" : next),
       controls: settled || run?.usagePause ? "" : executionControls(item),
-      main: splitParked
-        ? asks
-        : `${subIssueSections(snapshot)}${mcpStartRequestSlot(item)}${item.state === "merge_queue" && outcome?.kind === "queue" ? "" : outcomeSection(outcome)}${hostDiskFullNotice(item)}${usageWaitLine(item)}
+      main: secondary
+        ? secondary + history
+        : splitParked
+          ? asks
+          : `${subIssueSections(snapshot)}${mcpStartRequestSlot(item)}${item.state === "merge_queue" && outcome?.kind === "queue" ? "" : outcomeSection(outcome)}${hostDiskFullNotice(item)}${usageWaitLine(item)}
         ${issueMatchSection(verdict?.issueMatch)}
-        ${conversation}
+        ${full ? conversation : ""}
         ${untrustedFeedbackSection(snapshot.untrustedFeedback, snapshot.generatedAt)}
         <div id="issue-visual-review">${visualReviewSection(snapshot, item, engineUrl, run?.itemId)}</div>
         ${!titleLink || item.state === "merged" || item.state === "completed" || (snapshot.followUps?.length ?? 0) ? resultsSection(snapshot, item, { pull: !outcome }) : ""}
-        ${localChangeSlot(snapshot, item)}${history}${direct}${steer ? "" : session}${workFilesSlot(snapshot)}${renderIssueRelations(item.id, item.relations)}`,
+        ${localChangeSlot(snapshot, item)}${history}${steer ? "" : session}${renderIssueRelations(item.id, item.relations)}`,
       rail: issueRail(snapshot, {
         run,
         timestamp: issueTimestamp(
@@ -1010,7 +1018,7 @@ function localChangeSlot(snapshot: IssueDetailResponse, item: StatusItem): strin
 }
 
 function workFilesSlot(snapshot: IssueDetailResponse): string {
-  if (!snapshot.session?.pawsOnly || !snapshot.costItemId) return "";
+  if (!snapshot.costItemId) return "";
   return `<div id="issue-work-files" data-item="${esc(snapshot.costItemId)}" hidden></div>`;
 }
 

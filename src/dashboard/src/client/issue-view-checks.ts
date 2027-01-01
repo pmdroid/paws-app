@@ -308,7 +308,7 @@ export function issueChecks(input: ChecksInput): { main: string; rail: string; a
     open: (key) => input.open(key, true),
   });
   const key = `closeout-pending:${item.id}`;
-  const expanded = input.open(key, false);
+  const expanded = input.open(key, !!input.view.linkedChecks);
   const pending =
     !closeout && ["running", "verifying", "awaiting_input"].includes(item.state)
       ? `<section id="issue-closeout" class="issue-checks-group" aria-labelledby="issue-closeout-heading"><h2 id="issue-closeout-heading">${checkHeading(key, expanded, item.state === "awaiting_input" ? "Awaiting decision" : "Pending")}</h2><div id="issue-closeout-body"${expanded ? "" : " hidden"}><p class="issue-fold-note">No Closeout checks have been reported yet.</p></div></section>`

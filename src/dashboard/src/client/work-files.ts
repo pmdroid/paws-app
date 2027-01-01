@@ -1,3 +1,5 @@
+import { Paperclip } from "lucide-react";
+import { issueIcon } from "./issue-icons";
 import { journalCaught } from "../journal";
 import { readCsrfToken } from "./csrf";
 import { esc } from "./format";
@@ -83,24 +85,25 @@ export function renderWorkFiles(files: WorkFiles): string {
   const { limits } = files;
   const inputs = files.inputs.length
     ? `<ul role="list" data-work-files-inputs>${files.inputs.map((file) => fileLine(file, file.addedByName ? `added by ${file.addedByName}` : "attached")).join("")}</ul>`
-    : `<p class="issue-meta">No files are attached.</p>`;
+    : "";
   const outputs = files.outputs.length
     ? `<ul role="list" data-work-files-outputs>${files.outputs.map((file) => fileLine(file, "made by the agent")).join("")}</ul>`
-    : `<p class="issue-meta">The agent has made no files yet.</p>`;
+    : "";
   const add = files.canAdd
-    ? `<form data-work-files-add class="row wrap">
-        <label class="field"><span>Attach files</span><input type="file" name="file" multiple required aria-describedby="work-files-hint" /></label>
-        <button type="submit" class="btn">Attach</button>
+    ? `<form data-work-files-add>
+        <label class="btn compact">${issueIcon(Paperclip)}Choose files<input type="file" name="file" multiple required aria-describedby="work-files-hint" /></label>
+        <span class="issue-meta" data-chosen-files></span>
+        <button type="submit" class="btn compact" hidden>Attach</button>
       </form>
-      <p class="muted" id="work-files-hint">Up to ${limits.maxFiles} files, ${esc(mib(limits.maxFileBytes))} each and ${esc(mib(limits.maxBytes))} in all: ${esc(limits.types)}. The agent reads them on its next turn.</p>`
+      <details class="issue-meta"><summary>File types and limits</summary><p id="work-files-hint">Up to ${limits.maxFiles} files, ${esc(mib(limits.maxFileBytes))} each and ${esc(mib(limits.maxBytes))} in all: ${esc(limits.types)}. The agent reads them on its next turn.</p></details>`
     : files.reason
       ? `<p class="issue-meta" data-work-files-reason>${esc(files.reason)}</p>`
       : "";
   return `<section class="issue-line-section" aria-labelledby="issue-files-heading" data-work-files>
     <h2 id="issue-files-heading">Files</h2>
-    <h3 class="issue-meta">Attached</h3>${inputs}
-    <h3 class="issue-meta">Made by the agent</h3>${outputs}
-    ${add}
+    ${add ? `<div class="issue-attach">${add}</div>` : ""}
+    ${inputs ? `<h3 class="issue-meta">Attached</h3>${inputs}` : ""}
+    ${outputs ? `<h3 class="issue-meta">Made by the agent</h3>${outputs}` : ""}
     <p data-work-files-status role="status" aria-live="polite"></p>
   </section>`;
 }
@@ -158,15 +161,26 @@ export function createWorkFiles() {
     root.hidden = shown === null;
     if (shown === null) return;
     if (drawn?.files === shown) {
-      if (drawn.into !== root) root.replaceChildren(...drawn.into.childNodes);
-      drawn = { files: shown, into: root };
+      if (drawn.into.parentElement !== root) root.replaceChildren(drawn.into);
       return;
     }
-    drawn = { files: shown, into: root };
-    renderMarkup(root, renderWorkFiles(shown));
+    const into = document.createElement("div");
+    drawn = { files: shown, into };
+    root.replaceChildren(into);
+    renderMarkup(into, renderWorkFiles(shown));
     const line = root.querySelector<HTMLElement>("[data-work-files-status]");
     if (line) line.textContent = status;
-    root.querySelector("form[data-work-files-add]")?.addEventListener("submit", (event) => {
+    const form = root.querySelector<HTMLFormElement>("form[data-work-files-add]");
+    const picker = form?.querySelector<HTMLInputElement>('input[type="file"]');
+    const chosen = form?.querySelector<HTMLElement>("[data-chosen-files]");
+    const submit = form?.querySelector<HTMLButtonElement>('button[type="submit"]');
+    if (picker && chosen && submit)
+      picker.addEventListener("change", () => {
+        chosen.textContent = Array.from(picker.files ?? [], (file) => file.name).join(", ");
+        submit.hidden = !picker.files?.length;
+        if (line) line.textContent = "";
+      });
+    form?.addEventListener("submit", (event) => {
       event.preventDefault();
       void attach(event.currentTarget as HTMLFormElement);
     });
@@ -211,6 +225,7 @@ export function createWorkFiles() {
     );
     if (item !== itemId) return;
     if (result.ok) {
+      request?.abort();
       shown = result.files;
       loadedAt = Date.now();
       status = files.length === 1 ? "Attached 1 file." : `Attached ${files.length} files.`;
@@ -223,6 +238,10 @@ export function createWorkFiles() {
   }
 
   return {
+    // Why: Keep the native file picker outside the page React root while it unmounts.
+    detach(): void {
+      drawn?.into.remove();
+    },
     mount(element: HTMLElement | null, itemId: string | null): void {
       root = element;
       if (itemId !== item) {
@@ -230,9 +249,15 @@ export function createWorkFiles() {
         item = itemId;
         shown = null;
         drawn = null;
+        loadedAt = 0;
         status = "";
         if (itemId !== null && element !== null) load(itemId);
-      } else if (itemId !== null && element !== null && Date.now() - loadedAt > FRESH_MS)
+      } else if (
+        itemId !== null &&
+        element !== null &&
+        !drawn?.into.querySelector<HTMLInputElement>('input[type="file"]')?.files?.length &&
+        Date.now() - loadedAt > FRESH_MS
+      )
         load(itemId);
       paint();
     },

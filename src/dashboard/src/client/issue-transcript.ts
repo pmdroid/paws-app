@@ -35,6 +35,7 @@ export interface TranscriptPreviewInput {
   plain: (text: string) => string;
   full?: boolean;
   questions?: string;
+  questionsOnIssue?: boolean;
   working?: boolean;
   setup?: string;
   setupAt?: number;
@@ -319,10 +320,10 @@ export function transcriptPreview(input: TranscriptPreviewInput): string {
     rows.splice(next, 0, `<article class="issue-check-update">${setup}</article>`);
   const list = rows.length
     ? `<div data-design-primitive><div class="issue-feed" role="feed" aria-label="Recent agent updates">${rows.join("")}</div></div>`
-    : input.questions
+    : input.questions && !input.questionsOnIssue
       ? ""
       : `<p class="issue-feed-meta">${activity.length ? "No updates match this filter." : run ? "No agent updates yet." : "No agent run yet."}</p>`;
-  return `<section class="issue-line-section issue-transcript" aria-labelledby="issue-transcript-heading"><div class="issue-feed-toolbar">${transcriptHeading({ full: input.full, run: run !== undefined, transcriptHref: input.transcriptHref })}${filterControls(input)}</div><div class="issue-chat" data-chat="${esc(run?.id ?? "")}">${disconnected}${count}${list}${next < 0 ? setup : ""}${input.questions ?? ""}${working}${input.checks ?? ""}</div></section>`;
+  return `<section class="issue-line-section issue-transcript" aria-labelledby="issue-transcript-heading"><div class="issue-feed-toolbar">${transcriptHeading({ full: input.full, run: run !== undefined, transcriptHref: input.transcriptHref })}${filterControls(input)}</div><div class="issue-chat" data-chat="${esc(run?.id ?? "")}">${disconnected}${count}${list}${next < 0 ? setup : ""}${input.questionsOnIssue ? "" : (input.questions ?? "")}${working}${input.checks ?? ""}</div></section>`;
 }
 
 export interface SteerView {

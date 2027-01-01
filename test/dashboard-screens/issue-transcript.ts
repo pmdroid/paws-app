@@ -137,12 +137,14 @@ async function showSteer(page: Page): Promise<void> {
 
 async function detailed(page: Page): Promise<void> {
   await showIssueView(page, "detailed");
+  await page.locator("#issue-tab-transcript").click();
   await page.locator(".issue-feed-entry").first().waitFor();
   await showSteer(page);
 }
 
 async function simple(page: Page): Promise<void> {
   await showIssueView(page, "simple");
+  await page.locator("#issue-tab-transcript").click();
   await showSteer(page);
 }
 
@@ -384,7 +386,7 @@ export default [
         path: `/issues/${ID}`,
         api,
         widths: [1440, 390],
-        ready: "#issue-steer",
+        ready: "#issue-tab-transcript",
         act: detailed,
       },
       {
@@ -392,7 +394,7 @@ export default [
         path: `/issues/${ID}`,
         api,
         widths: [1440, 390],
-        ready: "#issue-steer",
+        ready: "#issue-tab-transcript",
         act: simple,
       },
     ];

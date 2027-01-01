@@ -32,9 +32,11 @@ detail.request = {
   description: "Let the user download a report.",
   acceptanceCriteria: "The export must include a header.",
 };
+detail.costItemId = "work-103";
 detail.session = {
   messageItemId: id,
-  pawsOnly: true,
+  pawsOnly: false,
+  tracker: "Linear",
   mirrorQuestions: false,
   activities: [],
   questions: [],
@@ -82,9 +84,27 @@ try {
       return route.fulfill({ json: { ok: true, queued: true }, status: 202 });
     });
     const base = "http://127.0.0.1:" + server.port + "/dashboard";
+    const uploads: string[] = [];
+    await page.route("**/api/work/files?item=work-103", (route) => {
+      if (route.request().method() === "POST") uploads.push(route.request().postData() ?? "");
+      return route.fulfill({
+        json: {
+          canAdd: true,
+          reason: null,
+          limits: { maxFileBytes: 10485760, maxFiles: 10, maxBytes: 15728640, types: "Text files" },
+          inputs: [],
+          outputs: [],
+        },
+      });
+    });
     await page.goto(base + "/issues/ENG-103#issue-questions");
     const chat = page.locator(".issue-chat");
-    const card = chat.locator("#issue-questions");
+    const issue = page.locator("#issue-tab-issue");
+    const transcript = page.locator("#issue-tab-transcript");
+    const artifacts = page.locator("#issue-tab-artifacts");
+    await expect(issue).toHaveAttribute("aria-selected", "true");
+    await expect(chat).toHaveCount(0);
+    const card = page.locator("#issue-questions");
     await expect(card.getByText(prompt, { exact: true })).toBeVisible();
     const context = card.locator(".issue-ask-background summary");
     const why = card.getByText(explanation, { exact: true });
@@ -101,8 +121,7 @@ try {
     expect((await title.boundingBox())!.y).toBeGreaterThanOrEqual(
       (await topbar.boundingBox())!.height,
     );
-    await expect(chat.getByText("Read export.ts")).toHaveCount(0);
-    await expect(chat.getByText("I checked both formats.")).toBeVisible();
+
     const click = (name: string) => page.getByRole("button", { name, exact: true }).click();
     if (width > 1050) {
       await click("Expand menu");
@@ -135,20 +154,24 @@ try {
       "The export must include a header.",
     );
     await page.locator("#issue-request-toggle").click();
+    await issue.press("ArrowRight");
+    await expect(transcript).toBeFocused();
+    await expect(transcript).toHaveAttribute("aria-selected", "true");
+    await expect(card).toHaveCount(0);
+    await expect(chat.getByText("Read export.ts")).toHaveCount(0);
+    await expect(chat.getByText("I checked both formats.")).toBeVisible();
     await click("Filter transcript");
     const messagesFilter = page.getByLabel("Messages", { exact: true });
     await messagesFilter.click();
     await expect(messagesFilter).toBeChecked();
     await page.getByLabel("Tool calls", { exact: true }).check();
     await expect(chat.getByText("Read export.ts")).toBeVisible();
-    await expect(why).toBeVisible();
     await click("Show all");
     await click("Messages only");
     await page.keyboard.press("Escape");
     await expect(page.locator("#transcript-options")).toBeHidden();
     await expect(chat.getByText("Read export.ts")).toHaveCount(0);
-    await context.press("Space");
-    await expect(why).toBeHidden();
+
     const original = await page.locator(".issue-layout").getAttribute("data-issue-view");
     await click("Expand transcript");
     await expect(card).toBeVisible();
@@ -159,14 +182,10 @@ try {
       await page.setViewportSize({ width, height: 640 });
       await page.evaluate(() => window.scrollTo(0, 0));
       await expect(page.locator(".issue-steer-box")).toBeInViewport({ ratio: 1 });
-      await chat.evaluate((element) => {
-        element.scrollTop = 0;
-      });
-      const issueUrl = page.url();
-      await page.getByRole("button", { name: "View question" }).press("Enter");
-      await expect(page).toHaveURL(issueUrl);
-      await expect(card).toBeFocused();
+      await transcript.press("ArrowLeft");
       await expect(card.getByText(prompt)).toBeInViewport({ ratio: 1 });
+      await expect(chat).toHaveCount(0);
+      await transcript.click();
       await page.setViewportSize({ width, height: 900 });
     }
     await message.fill("Include a test.");
@@ -175,14 +194,34 @@ try {
     expect(messages[0]).toMatchObject({ itemId: id, message: "Include a test." });
     await expect(page.locator(".issue-steer-notice")).toHaveText("Queued");
     await expect(message).toHaveValue("");
+    await issue.click();
     await expect(card).toBeVisible();
+    await expect(why).toBeVisible();
+    await context.press("Space");
+    await expect(why).toBeHidden();
     expect(answers).toEqual([]);
     await card.getByRole("radio", { name: "Other…" }).check();
     const custom = card.getByRole("textbox");
     await custom.fill("Use a TSV file.");
+    await artifacts.click();
+    const picker = page.locator('input[type="file"][name="file"]');
+    await picker.setInputFiles({
+      name: "example.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("sample"),
+    });
+    await expect(page.locator("[data-chosen-files]")).toHaveText("example.txt");
+    await transcript.click();
     await click("Filter transcript");
     await click("Show all");
     await page.keyboard.press("Escape");
+    await artifacts.click();
+    await expect(page.locator("[data-chosen-files]")).toHaveText("example.txt");
+    await click("Attach");
+    await expect(page.locator("[data-work-files-status]")).toHaveText("Attached 1 file.");
+    expect(uploads).toHaveLength(1);
+    expect(uploads[0]).toContain("example.txt");
+    await issue.click();
     await expect(custom).toHaveValue("Use a TSV file.");
     await click("Submit answer");
     await expect.poll(() => answers.length).toBe(1);
@@ -195,10 +234,13 @@ try {
     const mode = page.locator("#issue-view-toggle");
     await mode.waitFor();
     if ((await mode.getAttribute("data-mode")) === "simple") await mode.click();
+    await page.locator("#issue-tab-checks").click();
     const logs = page.locator(".work-evidence #issue-closeout");
     await expect(logs).toContainText("Running");
     await expect(page.locator("#issue-details #issue-closeout")).toHaveCount(0);
     await expect(page.locator(".issue-conversation #issue-closeout")).toHaveCount(0);
+    await expect(logs.locator("#issue-closeout-body")).toBeVisible();
+    await logs.locator("#issue-closeout-toggle").click();
     await expect(logs.locator("#issue-closeout-body")).toBeHidden();
     await logs.locator("#issue-closeout-toggle").click();
     await expect(logs.locator("#issue-closeout-body")).toBeVisible();

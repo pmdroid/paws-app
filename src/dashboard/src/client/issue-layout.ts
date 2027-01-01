@@ -7,7 +7,33 @@ import type { IssueStatus } from "./issue-status";
 
 export type IssueView = "simple" | "detailed";
 
+const SECTIONS = {
+  issue: "Issue",
+  transcript: "Transcript",
+  checks: "Checks",
+  artifacts: "Artifacts",
+};
+export type IssueTab = keyof typeof SECTIONS;
+
+export function issueTab(hash: string): IssueTab {
+  if (hash === "#artifacts") return "artifacts";
+  if (hash === "#transcript") return "transcript";
+  if (hash === "#checks" || hash === "#issue-closeout") return "checks";
+  return "issue";
+}
+
+function issueTabs(active: IssueTab, waiting: boolean): string {
+  const tabs = (Object.keys(SECTIONS) as IssueTab[])
+    .map(
+      (tab) =>
+        `<button type="button" id="issue-tab-${tab}" role="tab" aria-selected="${active === tab}" aria-controls="issue-panel" tabindex="${active === tab ? 0 : -1}" data-action="issue-tab" data-tab="${tab}">${SECTIONS[tab]}${tab === "issue" && waiting && active !== tab ? '<span class="issue-attention" aria-label="Waiting for input"></span>' : ""}</button>`,
+    )
+    .join("");
+  return `<div class="issue-tabs" role="tablist" aria-label="Issue sections">${tabs}</div>`;
+}
+
 export interface IssueLayoutSlots {
+  tab?: IssueTab | undefined;
   view: IssueView;
   full?: boolean;
   id: string;
@@ -97,11 +123,12 @@ export function issueLayout(slots: IssueLayoutSlots): string {
       ${slots.back ?? ""}<code class="issue-code">${esc(slots.id)}</code>
       ${details ? `<div class="issue-headline">${title}${actions}</div>` : title}
       ${slots.preview ?? ""}
+      ${slots.tab ? issueTabs(slots.tab, status.kind === "decision") : ""}
     </section>
     ${slot("stages", slots.stages, "div", ' class="issue-steps"')}
     ${slot("simple", simple ? `<h2>${esc(slots.current || status.label)}</h2>${slots.simple}` : "", "section", ` class="issue-simple"${simple ? "" : " hidden"}`)}
     <div class="issue-grid">
-      <div class="issue-document issue-mode-document">
+      <div class="issue-document issue-mode-document"${slots.tab ? ` id="issue-panel" role="tabpanel" aria-labelledby="issue-tab-${slots.tab}" tabindex="0"` : ""}>
         ${slot("next", slots.next)}
         ${slot("main", slots.main, "div", ' class="issue-main"')}
       </div>

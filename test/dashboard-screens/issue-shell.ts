@@ -31,6 +31,7 @@ async function detailed(page: Page): Promise<void> {
 
 async function fullTranscript(page: Page): Promise<void> {
   await detailed(page);
+  await page.locator("#issue-tab-transcript").click();
   await page.locator('.issue-layout button[data-action="issue-full"][data-full="true"]').click();
   await page.locator('.issue-layout[data-issue-full="true"]').waitFor();
 }

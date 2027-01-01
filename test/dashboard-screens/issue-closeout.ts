@@ -269,6 +269,8 @@ export default SCENARIOS.flatMap((scenario): Screen[] => [
     ready: READY[scenario].simple,
     act: async (page) => {
       await view("detailed")(page);
+      if (READY[scenario].detailed === "#issue-agent-checks" || scenario === "verify")
+        await page.locator("#issue-tab-checks").click();
       const target = page.locator(READY[scenario].detailed).first();
       const setup = page.locator("details.issue-setup:not([open]) > summary");
       if (await setup.isVisible()) await setup.click();
