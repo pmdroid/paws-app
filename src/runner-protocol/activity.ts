@@ -148,7 +148,7 @@ function publicText(text: string): string {
     )
     .replace(/\b(Bearer|Basic)\s+[^\s"'<>]+/gi, "$1 [redacted]")
     .replace(
-      /\b([\w-]*(?:api[_-]?key|password|secret|token|authorization|cookie)[\w-]*["']?\s*[:=]\s*)(\[redacted\]|"[^"]*"|'[^']*'|[^\s,;}\]]+)/gi,
+      /(?<![\w-])(?=[\w-]*(?:api[_-]?key|password|secret|token|authorization|cookie))([\w-]+["']?\s*[:=]\s*)(\[redacted\]|"[^"]*"|'[^']*'|[^\s,;}\]]+)/gi,
       (_match, prefix: string, value: string) =>
         `${prefix}${value.startsWith('"') ? '"[redacted]"' : value.startsWith("'") ? "'[redacted]'" : "[redacted]"}`,
     )
