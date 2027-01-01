@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { eq } from "drizzle-orm";
-import { EXECUTION_QUEUE, pgSchema } from "../src/db";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { eq, sql } from "drizzle-orm";
+import { EXECUTION_QUEUE, PG_MIGRATIONS_FOLDER, pgSchema } from "../src/db";
 import { dying } from "./stopping-store";
 import { waitFor } from "./wait-for";
 import { plan, ticket, workflowWorld, type WorkflowWorld } from "./workflow-files-world";
@@ -255,3 +257,46 @@ test("a restart after any saved step of a look and of a problem goes on, and the
     await w.close();
   }
 }, 180_000);
+
+test("work that runs while a live database gets its new columns goes on", async () => {
+  const w = await workflowWorld({});
+  try {
+    const seen = callsOf({ held: [never, () => live], broke: [broken, () => live], ship: [never] });
+    w.plugins.push(installedDeploys(seen.call).installed);
+    w.repository.files = {
+      "support/old": fileOf(watches("held"), watches("broke"), ...shipsAs("ship")),
+    };
+    await w.first.service.read();
+    await w.start("pylon", "ticket", ticket());
+    const { db, stopNow } = dying(w.db, Infinity);
+    const takes = async (name: string) => void (await w.plane(name, db)).drain();
+    await takes("weak-1");
+    await takes("weak-2");
+    await waitFor(async () => (await w.look()).steps.ok === "asking");
+    expect(await w.decide("ok", "go", plan)).toBe("saved");
+    await takes("weak-3");
+    await waitFor(() => seen.keys.length === 3);
+    await waitFor(async () => (await w.executions()).some(({ errors }) => errors === 1));
+    stopNow();
+
+    const migration = readFileSync(join(PG_MIGRATIONS_FOLDER, "0264_step_looks.sql"), "utf8");
+    const before = [
+      "DROP INDEX workflow_step_ready",
+      "ALTER TABLE execution DROP COLUMN ends_by, DROP COLUMN looks_at, DROP COLUMN setup_since",
+      "ALTER TABLE workflow_step DROP COLUMN setup_since",
+    ];
+    for (const one of [...before, ...migration.split("--> statement-breakpoint")])
+      await w.db.orm.execute(sql.raw(one));
+    expect((await w.executions()).map(({ endsBy }) => endsBy)).not.toContain(w.clock.now() + HOUR);
+
+    w.clock.advance(MINUTE);
+    await start(w);
+    await w.drain();
+    expect((await w.look()).steps).toMatchObject({ held: "done", broke: "done", ship: "unclear" });
+    expect(["held", "broke", "ship"].map(seen.count)).toEqual([2, 2, 1]);
+    const ends = (await w.executions()).filter(({ key }) => /:(held|broke)$/.test(key));
+    expect(ends.map(({ endsBy }) => endsBy)).toEqual(Array(2).fill(w.clock.now() + HOUR));
+  } finally {
+    await w.close();
+  }
+}, 60_000);

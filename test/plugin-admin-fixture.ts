@@ -9,7 +9,7 @@ export async function pluginFixture(
   packages?: PluginAdministration["packages"],
   inspectRepository?: PluginAdministration["inspectRepository"],
   more: readonly PluginInstallation[] = [],
-  answers: Pick<PluginAdministration, "helpersReady" | "entryTools"> = {},
+  answers: Pick<PluginAdministration, "helpersReady" | "entryTools" | "switched"> = {},
 ) {
   const fake = fakeVmProvider();
   const definition = definePlugin({

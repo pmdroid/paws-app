@@ -270,6 +270,20 @@ test("a part that Paws doesn't run is refused", () => {
     expect(extensionShapeProblem({ ...whole, ...change })).toContain(says);
 });
 
+test("only a step with code of its own has minutes, and at most a day of them", () => {
+  const shape = (minutes: unknown, way: object = { run: async () => ({ gives: 1 }) }) => {
+    const made = { title: "T", takes: {}, gives: contract("odd/it@1", z.unknown()), ...way };
+    return extensionShapeProblem({
+      ...(examplePlugin("odd", {}) as object),
+      workflows: { steps: { it: { ...made, minutes } } },
+    });
+  };
+  for (const minutes of [undefined, 1, 60, 1440]) expect(shape(minutes)).toBeNull();
+  for (const minutes of [0, -1, 1.5, 1441, "60", Infinity])
+    expect(shape(minutes)).toContain("a whole number from 1 to 1440");
+  expect(shape(5, { agent: () => ({}) })).toContain("has no run, so it can't have minutes");
+});
+
 test("only Paws gives what a person approved or what passed Closeout", () => {
   const refused = (name: string, where: "steps" | "triggers" = "steps") => {
     const gives = contract(name as `${string}@1`, z.unknown());
