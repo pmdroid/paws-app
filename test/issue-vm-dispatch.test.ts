@@ -213,6 +213,8 @@ test("plugin drivers verify inbound access and memory-only homes before reusing 
   } as unknown as VmProviderPlugin;
   expect(issueVmDriverProblem(unsafe)).toContain("firewall");
   expect(drivers(unsafe).fake).toBeUndefined();
+  const words = { stages: { booting: "The fake starts the VM" } };
+  expect(drivers({ ...provider, words }).fake?.words).toEqual(words);
   const driver = drivers(provider).fake!;
   const id = await db.transaction((q) =>
     recordIssueVmSteps(q, {

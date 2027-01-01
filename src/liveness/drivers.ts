@@ -152,7 +152,7 @@ export function* itemDriversSteps(
         if (state !== "queued") return null;
         if (
           phase?.code.startsWith("issue_vm_") &&
-          !["issue_vm_ready", "issue_vm_online"].includes(phase.code)
+          !["issue_vm_ready", "issue_vm_online", "issue_vm_failed"].includes(phase.code)
         )
           return wait("issue_vm", phase.since ? Date.parse(phase.since) : null, phase.text);
         const hold = sources.holds.get(id);

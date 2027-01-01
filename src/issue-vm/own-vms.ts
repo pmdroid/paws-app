@@ -116,7 +116,10 @@ export function lacksOwnVmParts(plugin: VmProviderPlugin): boolean {
   );
 }
 
-type Driven<T extends ImageVm | PreparedVm> = Pick<T, "definition" | "catalogue" | "adapter">;
+type Driven<T extends ImageVm | PreparedVm> = Pick<
+  T,
+  "definition" | "catalogue" | "words" | "adapter"
+>;
 
 /* Why: Their drivers use more of the adapter than an installed plugin has to offer. */
 export function ownVms(plugins: {

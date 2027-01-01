@@ -7,6 +7,7 @@ import {
 } from "../db";
 import { redactAgentText } from "../runner-protocol";
 import { issueVmName } from "./driver";
+import { providerProgressFailure } from "./provider-progress";
 
 const FAILURE_SHOWN = 300;
 
@@ -24,6 +25,8 @@ export type IssueVmAttempt = {
   runnerOnlineAt: number | null;
   endedAt: number | null;
   failure: string | null;
+  // Invariant: The failure in the provider's words, or in the core's. Only when the provider or the time limit named it.
+  line?: string;
   timedOut?: true;
 };
 
@@ -51,12 +54,18 @@ export function* itemIssueVmAttemptsSteps(q: Q, itemId: string): Steps<IssueVmAt
           ? (row.deletedAt ?? row.stateAt)
           : null,
     failure: row.state === "failed" ? issueVmFailureLine(row.failure) : null,
-    ...(row.state === "failed" && timedOut(row.providerProgress) ? { timedOut: true } : {}),
+    ...(row.state === "failed" ? coded(row.providerProgress) : {}),
   }));
 }
 
-const timedOut = (progress: IssueVmProviderProgress | null) =>
-  progress?.stage === "failed" && progress.code === "timed_out";
+function coded(
+  progress: IssueVmProviderProgress | null,
+): Pick<IssueVmAttempt, "line" | "timedOut"> {
+  const failure = providerProgressFailure(progress);
+  return failure
+    ? { line: failure.line, ...(progress!.code === "timed_out" ? { timedOut: true } : {}) }
+    : {};
+}
 
 /* Invariant: The failure's first non-empty line with secrets redacted, at most `FAILURE_SHOWN` long. */
 function issueVmFailureLine(failure: string | null): string | null {

@@ -304,6 +304,8 @@ test("an installed package cannot take over Hetzner servers yet", () => {
     installed: { providers: [hetznerPlugin(config)], bootstrap: unused },
   });
   expect(drivers.hetzner).toBeUndefined();
+  const plugin = hetznerPlugin(config);
+  expect(hetznerDriver({} as Db, plugin).words).toEqual(plugin.words);
 });
 
 // Why: Every case drives the real sweep, driver and reservation, so only the provider answers are scripted.

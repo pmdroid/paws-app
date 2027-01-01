@@ -35,7 +35,7 @@ const ENROLLMENT_MS = 10 * 60_000;
 const STARTS_PER_MINUTE = 10;
 const NAME = /^paws-(?:iv-)?([0-9a-z]{26})$/;
 
-type BuiltInVm = Pick<VmProviderPlugin, "definition" | "catalogue">;
+type BuiltInVm = Pick<VmProviderPlugin, "definition" | "catalogue" | "words">;
 
 export type CloudIssueVmDriverOptions = {
   installed?: InstalledVmDrivers;
@@ -261,6 +261,7 @@ export function createCloudIssueVmDrivers(
       provider,
       createProviderIssueVmDriver(rowOf(vm), machines, {
         ...shared,
+        words: vm.words,
         snapshot: () => null,
         verifyWake: verifyRemoteWake(adapter),
         getVm: getVm(adapter),
@@ -281,6 +282,7 @@ export function createCloudIssueVmDrivers(
     });
     const driver = createProviderIssueVmDriver(rowOf(vm), machines, {
       ...shared,
+      words: vm.words,
       snapshot: (id) => snapshot(definition, id),
       getVm: getVm(adapter),
     });
