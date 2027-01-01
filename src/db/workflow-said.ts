@@ -62,8 +62,8 @@ const SHOWN: Shown = {
 };
 
 /* Invariant: What may be shown of a step's words now, by run and step. What it said itself counts only for its current
- * execution: a result once the step is done, a problem once it failed, and everything else while it works. One query for any number of runs, and no
- * plugin.
+ * execution: a result once the step is done, a problem once it failed, and everything else while it works. One query for
+ * any number of runs, and no plugin.
  */
 export function* workflowWordsSteps(
   q: Q,

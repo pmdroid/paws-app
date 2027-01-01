@@ -147,8 +147,8 @@ export async function lookWorld({
     remove: () => void w.plugins.splice(w.plugins.indexOf(installed), 1),
     setUp: () => w.first.service.setupChanged("w"),
     async execution(id: string) {
-      const { execution: of } = (await w.run()).steps[id]!;
-      return (await w.executions()).find((one) => one.id === of) ?? null;
+      const { execution } = (await w.run()).steps[id]!;
+      return (await w.executions()).find((row) => row.id === execution) ?? null;
     },
     /* Why: The jobs run while nothing else does, and then the clock goes on. */
     async pass(ms: number) {
