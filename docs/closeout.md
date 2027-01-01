@@ -79,6 +79,8 @@ The request lists what changed and shows one before and after for each page and 
 
 Read the failed check and its output before choosing an action. When review rounds run out, the question lists the diff size of each round, so a change that kept growing shows at a glance. You can give the agent guidance, retry verification when the problem is resolved, or use the dashboard's available controls. If you bypass a check, supply the reason requested by Paws.
 
+An agent can ask you to bypass a failed check that it can't fix. You then get this question right away with the agent's reason, and no fix turn or check runs while it waits. The bypass counts only after you approve it, and only for that commit. An answer to an agent's own question never bypasses a check, so Paws doesn't post a question that offers one.
+
 ## Follow merging
 
 Only accepted work on a pull request that is ready for review can enter the merge queue. Drafts wait outside it until the [ready setting](configuration.md#pull-requests) takes effect or someone marks them ready. Paws waits for required CI and reviews. If the target branch moves or a reviewer requests changes, Paws follows your [merge settings](configuration.md#merging) and may ask the agent to fix or recheck the work.

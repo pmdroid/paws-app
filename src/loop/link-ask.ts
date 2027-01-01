@@ -480,7 +480,7 @@ export function* reverifyBypassedSteps(
   const { inserted } = yield* enqueueJobOnceSteps(q, {
     queue: JOB_KIND.reverify,
     jobKey: `closeout-bypass:${linkAsk.questionId}`,
-    payload: { itemId: item.id },
+    payload: { itemId: item.id, decide: true },
     now,
   });
   return { applied: true, jobReady: inserted };

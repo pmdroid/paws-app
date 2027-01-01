@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { JOB_KIND } from "../core";
+import { JOB_KIND, type BypassRequest } from "../core";
 import {
   applyWorkItemEvent,
   beginImplementRun,
@@ -45,7 +45,11 @@ function audit(db: Db) {
 
 type Checks = NonNullable<Parameters<typeof askCloseoutHelp>[3]["checks"]>;
 
-async function blocked(publicUrl: string | null = "https://paws.example", more: Checks = []) {
+async function blocked(
+  publicUrl: string | null = "https://paws.example",
+  more: Checks = [],
+  requested?: BypassRequest,
+) {
   const { db, close } = await tempStore();
   open.push(close);
   const item = await insertSavedWork(db, { id: "PAS-633", title: "Signed URLs", now: NOW - 20 });
@@ -85,6 +89,7 @@ async function blocked(publicUrl: string | null = "https://paws.example", more: 
         { id: "test", kind: "command", state: "exhausted", attempt: 3, message: "exited 1" },
         ...more,
       ],
+      ...(requested ? { requested } : {}),
     },
   );
   const question = (await findOpenQuestion(db, item.sessionId))!;
@@ -119,6 +124,20 @@ test("Closeout help is a bypass link ask with the failed checks of the head", as
     { checkId: "test", kind: "command", state: "exhausted", attempt: 3 },
   ]);
   expect((await getWorkItem(db, itemId))?.state).toBe("awaiting_input");
+});
+
+test("a bypass an agent asked for is the same link ask, with the agent's reason", async () => {
+  const { db, question } = await blocked(undefined, [], {
+    checks: ["independent-review", "test"],
+    reason: "Both fail on main too.",
+  });
+  expect(question.kind).toBe("link");
+  expect(question.body).toContain(
+    "The agent asks to bypass independent-review, test on 7f65200: Both fail on main too.",
+  );
+  const checks = await listCloseoutBypassChecks(db, question.id);
+  expect(checks.map(({ checkId }) => checkId)).toEqual(["independent-review", "test"]);
+  expect(checks.every(({ approvedAt }) => approvedAt === null)).toBe(true);
 });
 
 test("bypassing from the page writes the rows and verifies the same head again", async () => {

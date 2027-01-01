@@ -58,8 +58,10 @@ export function* restartSteps(
   };
   const queued = yield* applyWorkItemEventSteps(q, item.id, "restart", record);
   yield* q.exec(q.orm.delete(restartHold).where(eq(restartHold.itemId, item.id)));
-  if (item.checkpoint)
-    yield* saveCheckpointSteps(q, item.id, { ...item.checkpoint, phase: "running" });
+  if (item.checkpoint) {
+    const { bypassRequest: _answered, ...checkpoint } = item.checkpoint;
+    yield* saveCheckpointSteps(q, item.id, { ...checkpoint, phase: "running" });
+  }
   const fixReason = handoff.fix?.reason ?? (handoff.reason === "answer" ? null : handoff.reason);
   if (fixReason !== null && !handoff.carried)
     yield* fixRecordSteps(q, item, {

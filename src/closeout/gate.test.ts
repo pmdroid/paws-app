@@ -20,6 +20,7 @@ import {
   reviewRecordsSince,
   reviewRequirements,
   type CloseoutProgressStep,
+  type CloseoutProgress,
 } from "../closeout-spec";
 
 const exec = promisify(execFile);
@@ -753,6 +754,61 @@ describe("closeout gate", () => {
         expect(result.outcome).toBe("exhausted");
         expect(result.bypasses).toBeUndefined();
       }
+    } finally {
+      await repo.cleanup();
+    }
+  });
+
+  test("an approved bypass closes the recorded round as accepted without running a check", async () => {
+    const repo = await originRepo({
+      ".agents/closeout.yaml": policy([alwaysFail("first"), alwaysFail("second")], 1),
+    });
+    try {
+      const closed: string[] = [];
+      const ran: string[] = [];
+      const input = {
+        worktree: repo.dir,
+        taskId: TASK,
+        base: repo.base,
+        candidate: candidate(),
+        pawsHome: repo.pawsHome,
+        reviewer: throwingReviewer(),
+      };
+      const progress = (): CloseoutProgress => ({
+        async begin() {},
+        async step(_identity, step) {
+          if (step.state === "running") ran.push(step.id);
+        },
+        async output() {},
+        async finish(identity, decision) {
+          closed.push(`${identity.head} ${decision}`);
+        },
+      });
+      const failed = await runCloseoutGate({ ...input, progress: progress() });
+      expect(closed.at(-1)).toBe(`${repo.head} exhausted`);
+      closed.length = 0;
+      expect(ran.toSorted()).toEqual(["first", "second"]);
+      const bypass = (...checkIds: string[]) => ({
+        ...input,
+        progress: progress(),
+        bypasses: [
+          {
+            questionId: "question-1",
+            taskId: TASK,
+            base: repo.base,
+            head: repo.head,
+            policyDigest: failed.decision!.policy.digest!,
+            checkIds,
+            actor: "pascal",
+            reason: "Approved known failure for this candidate",
+          },
+        ],
+      });
+      expect((await decideCloseoutGate(bypass("first"))).outcome).toBe("exhausted");
+      expect(closed).toEqual([]);
+      expect((await decideCloseoutGate(bypass("first", "second"))).outcome).toBe("accepted");
+      expect(closed).toEqual([`${repo.head} accepted`]);
+      expect(ran).toHaveLength(2);
     } finally {
       await repo.cleanup();
     }

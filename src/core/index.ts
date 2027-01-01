@@ -98,7 +98,7 @@ export {
 export { policyOutageCause, type PolicyOutageReason } from "./policy-outage";
 export { RESTART_REASONS, type RestartReason, type WorkItemEventKind } from "./item-events";
 export { WORK_ITEM_EDGES, transition } from "./transition";
-export type { Checkpoint, RunKind, RunStatus } from "./types";
+export type { BypassRequest, Checkpoint, RunKind, RunStatus } from "./types";
 export { FakeClock, systemClock, type Clock } from "./clock";
 export { sleep, untilAborted } from "./sleep";
 export { mapText, storable, storableJson } from "./storable";

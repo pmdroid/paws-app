@@ -23,6 +23,7 @@ test("implement prompts tell the agent to call list_checks", () => {
   expect(text).not.toContain("get_closeout");
   expect(text).not.toContain("run_closeout");
   expect(text).toContain("pending");
+  expect(text).toContain("To have a failed check pass anyway, call request_bypass");
   expect(text).toContain(
     "When list_checks shows a broken rule, fix it unless the break is intended. If it is intended, say so and why in the final response.",
   );
