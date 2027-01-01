@@ -889,6 +889,7 @@ import {
   holdForPolicyOutage,
   policyLoadFailed,
   policyLoads,
+  policyMissing,
   policyOutageNote,
   type MainPolicyError,
 } from "./policy-outage";
@@ -6722,9 +6723,7 @@ export class Orchestrator {
     const repository = await this.repositoryForItem(item);
     const repositoryName = repository ? repositoryIdOf(repository) : null;
     const policyFailed = repositoryName !== null && policyLoadFailed(result?.decision);
-    const missingPolicy =
-      result?.decision?.decision === "blocked" &&
-      result.decision.message?.startsWith("no Closeout policy on origin/main");
+    const missingPolicy = policyMissing(result?.decision);
     const startedAt = missingPolicy || policyFailed ? await this.rulesCommit(item.id) : undefined;
     const unreadable = startedAt
       ? null

@@ -650,7 +650,10 @@ async function preparationFailure(db: Db, id: string, at: number, how: string) {
             ...{
               target: "linear",
               op: "activity",
-              payload: { body: `Closed: ${PREPARATION}\n\nFindings: ${id}.` },
+              payload:
+                how === "fail"
+                  ? { body: PREPARATION }
+                  : { body: `Zzyzx ${id}.\n\n${PREPARATION}`, failure: PREPARATION },
             },
             ...{ idempotencyKey: `${how === "fail" ? "fail" : "closed"}:${id}:3`, createdAt: at },
             about: how === "fail" ? "failed" : "closed",

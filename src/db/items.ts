@@ -1894,6 +1894,8 @@ function* commitFailureSteps(
       ...(item.linearIssueId === null && item.sessionKey === null ? { itemId: item.id } : {}),
       kind: afterPr ? "response" : "error",
       body: afterPr ? yield* withOpenFindingsSteps(q, item.id, `Closed: ${text}`) : text,
+      // Why: Alerts compare this text, without the words around it.
+      ...(afterPr ? { failure: text } : {}),
     },
     now,
   });

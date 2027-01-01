@@ -995,6 +995,7 @@ describe("linear commands", () => {
         { type: "cancel", source: "linear", itemId, requestedAt: clock.now() },
         clock.now(),
         "Closed: the issue was canceled in Linear.",
+        { issueClosed: true },
       );
     expect(
       (await listOutbox(db))

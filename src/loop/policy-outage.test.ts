@@ -22,6 +22,7 @@ import {
   holdForPolicyOutage,
   policyLoadFailed,
   policyLoads,
+  policyMissing,
   policyOutageNote,
   type MainPolicyError,
 } from "./policy-outage";
@@ -145,6 +146,21 @@ describe("an unreadable Closeout policy on main", () => {
         items: [],
       } as never),
     ).toBe(false);
+  });
+
+  test("a missing policy is a field of the result, whatever its message says", () => {
+    const blocked = (absent: boolean, message: string) =>
+      ({
+        decision: "blocked",
+        message,
+        policy: { path: null, digest: null, absent },
+        items: [],
+        warnings: [],
+      }) as never;
+    for (const message of ["No Closeout policy", "Zzyzx"]) {
+      expect(policyMissing(blocked(true, message))).toBe(true);
+      expect(policyMissing(blocked(false, message))).toBe(false);
+    }
   });
 });
 
