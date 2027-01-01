@@ -8,12 +8,14 @@ import {
   createIssueVmDrivers,
   createIssueVmLifecycle,
   issueVmName,
+  itemIssueVmAttemptsSteps,
   requestIssueVmAwakeSteps,
   type IssueVmDriver,
   type IssueVmLifecycle,
 } from "../src/issue-vm";
 import { setJournalSink } from "../src/journal";
 import {
+  BootstrapError,
   createFakeBoat,
   createFakeBootstrap,
   type RunnerBootstrap,
@@ -147,6 +149,7 @@ async function world(
       (
         await db.run((q) => q.all(q.orm.select().from(q.t.issueVm).where(eq(q.t.issueVm.id, id))))
       )[0] as IssueVm,
+    attempt: async () => (await db.run((q) => itemIssueVmAttemptsSteps(q, "item-1")))[0]!,
     enrollments: () => db.run((q) => q.all(q.orm.select().from(q.t.runnerEnrollment))),
     steps: () => fake.calls.map((call) => call.step),
   };
@@ -302,6 +305,20 @@ test("time spent installing packages comes out of the runner install budget", as
     runnerId: null,
     failure: `${subject.name}: runner install timed out`,
   });
+  expect(await subject.attempt()).toMatchObject({ state: "failed", timedOut: true });
+});
+
+test("the error says that a setup step ran out of time, not its words", async () => {
+  for (const timedOut of [true, undefined] as const) {
+    const subject = await world();
+    const error = new BootstrapError("start", "Zzyzx", timedOut ? { timedOut } : {});
+    subject.on((step) => {
+      if (step === "startRunner") throw error;
+    });
+    await subject.lifecycle().sweep();
+    expect(await subject.row()).toMatchObject({ state: "failed", failure: "Zzyzx" });
+    expect((await subject.attempt()).timedOut === true).toBe(timedOut === true);
+  }
 });
 
 test("a failed create keeps its failure with secrets redacted", async () => {

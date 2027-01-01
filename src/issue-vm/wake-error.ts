@@ -1,4 +1,4 @@
-import { isProvisioningError } from "../provisioning";
+import { isBootstrapError, isProvisioningError } from "../provisioning";
 
 export class IssueVmLifecycleError extends Error {
   readonly code: "retention" | "lost" | "timeout" | "failed";
@@ -11,6 +11,7 @@ export class IssueVmLifecycleError extends Error {
 }
 
 export const isVmTimeout = (error: unknown): boolean =>
+  (isBootstrapError(error) && error.timedOut) ||
   ((error instanceof IssueVmLifecycleError || isProvisioningError(error)) &&
     error.code === "timeout") ||
   (error instanceof Error && error.cause !== undefined && isVmTimeout(error.cause));
