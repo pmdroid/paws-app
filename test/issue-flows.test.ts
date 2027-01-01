@@ -704,7 +704,12 @@ describe("how the work ends its flow", () => {
 
 describe("the guide", () => {
   const guide = readFileSync(join(import.meta.dir, "../docs/issue-flows.md"), "utf8");
-  const examples = [...guide.matchAll(/```yaml\n([\s\S]*?)```/g)].map(([, text]) => text!);
+  /* Why: The last one shows a single step of a file, not a whole file. */
+  const shown = Map.groupBy(
+    [...guide.matchAll(/```yaml\n([\s\S]*?)```/g)].map(([, text]) => text!),
+    (text) => text.startsWith("implement:"),
+  );
+  const examples = shown.get(false)!;
 
   test("its examples are files that Paws takes, and do what it says", async () => {
     expect(examples).toHaveLength(3);
@@ -735,6 +740,18 @@ describe("the guide", () => {
     await work.publish(HEAD);
     expect(await work.states()).toMatchObject({ pr: "done", merge: "running" });
     expect(await work.hold("merge", HEAD)).toBeNull();
+  });
+
+  test("its step with other words is right in a whole file", async () => {
+    const world = await open({ "default.yaml": DEFAULT });
+    const kit = await world.workflows.kitOf("workspace");
+    const [says] = shown.get(true)!;
+    const step = says!.replace(/^/gm, "  ").trimEnd();
+    const whole = DEFAULT.replace(/^  implement:\n(?:    .*\n|\n)*/m, `${step}\n`);
+    expect(whole).toContain("writes the shop's code");
+    expect(readDefinition(kit, whole, "default").steps).toMatchObject({
+      implement: { says: { building: "{agent} writes the shop's code" } },
+    });
   });
 
   test("it names every part that an issue brings", async () => {

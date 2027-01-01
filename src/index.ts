@@ -2494,7 +2494,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       closeoutHome: paths.home,
       readAgentTranscript: async (runId) => (await runnerReady)?.transcripts?.readAccepted(runId),
       trackerAlerts: issueSources.alerts,
-      runSights: createRunSights(workflows),
+      runSights: createRunSights({ contextOf: workflows.contextOf, codeHost: codeHost?.label }),
       checkActivity: {
         openEvent: async (row) => (await runnerReady)?.work.openEvent(row),
         reviewerPlacement: (itemId, profile, now) =>
@@ -2556,7 +2556,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       }),
       workflows: createWorkflowsRoute({
         ...{ store, clock: systemClock, own: extensions.own },
-        ...{ contextOf: workflows.contextOf, readNow: readWorkflowsNow },
+        ...{ contextOf: workflows.contextOf, readNow: readWorkflowsNow, codeHost: codeHost?.label },
       }),
       issueStarts,
       agentSettings: {

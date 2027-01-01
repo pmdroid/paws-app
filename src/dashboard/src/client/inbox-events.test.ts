@@ -47,7 +47,8 @@ async function pull(db: Db, id: string, pullNumber: number, at: number) {
 const ask = (db: Db, itemId: string, id: string, at: number) =>
   seed(db, (q) =>
     q.orm.insert(q.t.question).values({
-      ...{ id, itemId, sessionId: "s1", kind: "blocking", status: "open", createdAt: at },
+      ...{ id, itemId, sessionId: "s1", kind: "agent", createdAt: at },
+      status: "open",
       body: `Which one for ${id}?`,
     }),
   );

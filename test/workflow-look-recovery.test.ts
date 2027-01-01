@@ -279,7 +279,7 @@ test("work that runs while a live database gets its new columns goes on", async 
     await waitFor(async () => (await w.executions()).some(({ errors }) => errors === 1));
     stopNow();
 
-    const migration = readFileSync(join(PG_MIGRATIONS_FOLDER, "0264_step_looks.sql"), "utf8");
+    const migration = readFileSync(join(PG_MIGRATIONS_FOLDER, "0265_step_looks.sql"), "utf8");
     const before = [
       "DROP INDEX workflow_step_ready",
       "ALTER TABLE execution DROP COLUMN ends_by, DROP COLUMN looks_at, DROP COLUMN setup_since",

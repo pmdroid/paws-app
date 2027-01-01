@@ -18,15 +18,16 @@ import {
 import type { WorkStatus, WorkStatusParts } from "../work-status";
 
 type Runs = Exclude<StatusReads["runs"], "all">;
-type Plugins = Pick<StatusReads, "titleOf" | "missing">;
+type Plugins = Pick<StatusReads, "titleOf">;
 type Viewer = Readonly<{ workspaceId: string; userId: string; admin?: boolean }>;
 
-/* Security: The workflows lie above the dashboard, so the server hands over who may see which run. Without it, a page for one
- * person shows the words of no run. */
-export type RunSights = Readonly<{
-  seen(q: Q, runs: Parameters<Runs>[1], userId: string): ReturnType<Runs>;
-  plugins(workspaceId: string): Promise<Plugins>;
-}>;
+/* Security: The workflows lie above the dashboard, so the server hands over their words and who may see which run. Without it, a
+ * page for one person shows the words of no run. */
+export type RunSights = Pick<StatusReads, "words" | "codeHost"> &
+  Readonly<{
+    seen(q: Q, runs: Parameters<Runs>[1], userId: string): ReturnType<Runs>;
+    plugins(workspaceId: string): Promise<Plugins>;
+  }>;
 type Reader = Readonly<{
   sessionIds?: readonly string[];
   viewer?: Viewer;
@@ -37,6 +38,7 @@ const NO_RUNS: Runs = function* () {
   yield* [];
   return new Map();
 };
+const NO_WORDS = { words: () => null, codeHost: null } as const;
 const SHARED = { flows: FLOW_RULES, path: dashboardPath, vms: itemIssueVmPhasesSteps } as const;
 
 /* Security: Every person of a workspace may see its runners. A page without a person names none. */
@@ -54,7 +56,9 @@ export const runsFor = ({ sessionIds, viewer, runSights }: Reader): StatusReads[
 async function readsFor(reader: Reader, visible: readonly WorkItemRecord[]): Promise<StatusReads> {
   const { sessionIds, viewer, runSights } = reader;
   const all = sessionIds === undefined;
+  const { words, codeHost } = runSights ?? NO_WORDS;
   const reads = {
+    ...{ words, codeHost },
     issues: all ? ("all" as const) : new Set(visible.map(({ key }) => key)),
     accessDetail: all,
     runs: runsFor(reader),
@@ -112,11 +116,13 @@ export function* runStatusSteps(
   q: Q,
   run: string,
   now: number,
-  person: Readonly<{ viewer: Viewer; sessionIds: readonly string[]; seen: RunSights["seen"] }> &
+  person: Readonly<{ viewer: Viewer; sessionIds: readonly string[] } & Omit<RunSights, "plugins">> &
     Plugins,
 ): Steps<(WorkStatus & WorkStatusParts) | null> {
   const { viewer, sessionIds, seen, ...plugins } = person;
-  const visible = yield* listWorkItemsByStatesSteps(q, WORK_ITEM_STATES, sessionIds);
+  const visible = yield* listWorkItemsByStatesSteps(q, WORK_ITEM_STATES, {
+    ...{ sessionKeys: sessionIds, unreadable: "skip" },
+  });
   const reads: StatusReads = {
     ...{ ...personReads(viewer), ...plugins, accessDetail: false },
     issues: new Set(visible.map(({ key }) => key)),

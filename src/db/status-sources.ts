@@ -1,5 +1,5 @@
 import { and, asc, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
-import { DEFAULT_LEASE_MS, type Checkpoint } from "../core";
+import { DEFAULT_LEASE_MS, type Checkpoint, type CloseoutStepState } from "../core";
 import { redactAgentText } from "../runner-protocol";
 import { agentLabel } from "./agent-id";
 import type { Q, Steps } from "./db";
@@ -41,7 +41,7 @@ export type StatusItem = Readonly<{
     head: string;
     open: boolean;
     accepted: boolean;
-    checks: readonly Readonly<{ id: string; state: string; note: string | null }>[];
+    checks: readonly Readonly<{ id: string; state: CloseoutStepState; note: string | null }>[];
   }> | null;
   waits: readonly WaitRecord[];
   /* Invariant: Not answered and not cancelled, the oldest first. Only an open one can be answered now. */

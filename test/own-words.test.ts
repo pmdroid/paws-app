@@ -1,6 +1,12 @@
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import { ulid, WAIT_REASONS, type WaitReason, type WorkItemState } from "../src/core";
+import {
+  ulid,
+  WAIT_REASONS,
+  type CloseoutStepState,
+  type WaitReason,
+  type WorkItemState,
+} from "../src/core";
 import { beginImplementRun, type Db, type FixReason } from "../src/db";
 import { itemDetailedStatusesSteps, type OwnWords, type StatusReads } from "../src/item-phase";
 import { Refused } from "../src/executions";
@@ -48,7 +54,7 @@ type Saved = Readonly<{
   fix?: Readonly<{ reason: FixReason; limit: number | null }>;
   pull?: number;
   accepted?: boolean;
-  checks?: readonly Readonly<[id: string, state: string, tail?: string]>[];
+  checks?: readonly Readonly<[id: string, state: CloseoutStepState, tail?: string]>[];
   decision?: string;
   wait?: Readonly<{ reason: WaitReason; detail?: object }>;
   call?: Readonly<{
@@ -166,8 +172,8 @@ async function closeout(
     (q) =>
       q.orm.insert(q.t.closeoutStep).values(
         checks.map(([stepId, state, liveTail = null], ordinal) => ({
-          ...{ progressId: id, stepId, kind: "command", state, command: stepId, attempt: 1 },
-          ...{ ordinal, liveTail },
+          ...{ progressId: id, stepId, kind: "command" as const, command: stepId, attempt: 1 },
+          ...{ ordinal, liveTail, state },
         })),
       ),
   );
