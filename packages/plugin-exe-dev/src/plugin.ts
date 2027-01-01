@@ -17,6 +17,7 @@ import {
   type VmNetwork,
   VmProviderError,
   type VmRunnerBootstrap,
+  type VmWords,
 } from "../../../src/plugins/api";
 
 type ExeDevTransport = {
@@ -63,7 +64,7 @@ export const exeDevVmDefinition = definePlugin({
   },
   name: "exe-dev",
   apiVersion: PLUGIN_API_VERSION,
-  implementationVersion: "0.2.0",
+  implementationVersion: "0.3.0",
   needs: [],
   hosts: ["exe.dev"],
   settings: pluginSettings({
@@ -74,6 +75,23 @@ export const exeDevVmDefinition = definePlugin({
     links: [{ label: "Open exe.dev", url: "https://exe.dev" }],
   }),
 });
+
+const exeDevVmWords: VmWords = {
+  stages: {
+    allocating: "exe.dev makes the VM",
+    securing_network: "exe.dev closes the VM to the internet",
+    installing_packages: "exe.dev installs the packages of the repository",
+    installing_runner: "exe.dev installs what the agent needs",
+    waiting_for_runner: "The VM at exe.dev connects to Paws",
+    sleeping: "exe.dev puts the VM to sleep",
+    waking: "exe.dev wakes the VM",
+    removing: "exe.dev deletes the VM",
+  },
+  failures: {
+    install_failed: { line: "exe.dev could not install what the agent needs" },
+    timed_out: { line: "The VM at exe.dev was not ready in time" },
+  },
+};
 
 type ExeDevImageChoice = {
   runnerVersion: string | undefined;
@@ -230,6 +248,7 @@ export function createExeDevVmPlugin(
     runnerBootstrap: bootstrap,
     definition: exeDevVmDefinition,
     capabilities: { sleep: true, exec: true, snapshot: false } as const,
+    words: exeDevVmWords,
     adapter: {
       ...adapter,
       bootstrap,
