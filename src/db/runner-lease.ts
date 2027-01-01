@@ -185,9 +185,13 @@ export function* shiftRunnerLeasesForDowntimeSteps(
       ...{ leaseUntil: row.leaseUntil, expiresAt: row.expiresAt, aliveAt },
       ...{ now: aliveAt + down, budgetMs, skewMs: PAWS_ALIVE_LEASE_SKEW_MS },
     });
+    /* Why: Another control plane can take a report of the runner meanwhile, and its lease is the newer one. */
     if (leaseUntil !== row.leaseUntil)
       yield* q.exec(
-        q.orm.update(runnerWork).set({ leaseUntil }).where(eq(runnerWork.runId, row.runId)),
+        q.orm
+          .update(runnerWork)
+          .set({ leaseUntil })
+          .where(and(eq(runnerWork.runId, row.runId), eq(runnerWork.leaseUntil, row.leaseUntil))),
       );
   }
 }

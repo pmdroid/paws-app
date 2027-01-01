@@ -1828,6 +1828,13 @@
       "when": 1798713363592,
       "tag": "0260_execution_stopping",
       "breakpoints": true
+    },
+    {
+      "idx": 261,
+      "version": "7",
+      "when": 1798769836000,
+      "tag": "0261_execution_lookups",
+      "breakpoints": true
     }
   ]
 }

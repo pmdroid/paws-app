@@ -100,6 +100,7 @@ import {
   latestModelCatalogRowSteps,
   applyRunnerCloseoutStepSteps,
   lockRunExecutionSteps,
+  lockItemTurnSteps,
   lockOpenTurnSteps,
   endTurnSteps,
   endStoppedTurnSteps,
@@ -485,13 +486,14 @@ export function createRunnerWork(options: {
     });
     return envelope;
   }
-  /* Invariant: The item before the runner. A stop locks the item and then sends the runner a command. */
+  /* Invariant: The item, its open turn, then the runner. A stop and a report of the runner lock them in the same order. */
   function* lockForWorkSteps(
     q: Q,
     { workspaceId, itemId, runnerId }: Pick<WorkCommand, "workspaceId" | "itemId" | "runnerId">,
   ) {
     yield* lockWorkRelationsSteps(q, workspaceId);
     yield* getWorkItemSteps(q, itemId, true);
+    yield* lockItemTurnSteps(q, itemId);
     return yield* runnerSteps(q, runnerId, true);
   }
   function* assignSteps(
