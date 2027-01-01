@@ -356,9 +356,11 @@ async function sendMerge(
       });
     if (sent.outcome !== "unknown")
       return attempt === 0 || sent.outcome === "merged" ? sent : unconfirmed;
-    /* Why: A host that names a time to ask again didn't take this merge. */
-    if (sent.retryAt !== undefined)
-      throw new MergeCallError(sent.message, Math.max(0, sent.retryAt - lane.now()));
+    if (sent.retryAt !== undefined) {
+      /* Why: A host that names a time to ask again didn't take this merge. That says nothing about one sent before it. */
+      const NoMerge = attempt === 0 ? MergeCallError : HostReadError;
+      throw new NoMerge(sent.message, Math.max(0, sent.retryAt - lane.now()));
+    }
     if (await lane.isCancelled()) return unconfirmed;
     if (delay === null) {
       /* Why: GitHub can still merge for a moment after its answer got lost. */

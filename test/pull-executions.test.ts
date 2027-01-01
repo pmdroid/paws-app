@@ -239,6 +239,20 @@ describe("a pull request of somebody else after a crash", () => {
     },
   );
 
+  test.each([
+    ["its bot", {}],
+    ["a person", { member: { login: "sam", token: "token" } }],
+  ])(
+    "one whose author the code host doesn't name isn't Paws' own, which opens them as %s",
+    async (_, more) => {
+      const w = await world();
+      await died(w, "open", "before the request", more);
+      await w.openAs({ author: null, title: "Theirs" });
+      expect(await w.last()).toMatchObject({ state: "done", result: { outcome: "not_opened" } });
+      expect(await w.opened(1)).toBe(false);
+    },
+  );
+
   test("one that Paws opened as the person who linked an account is its own", async () => {
     const w = await world();
     const member = { login: "Sam", token: "token" };

@@ -38,10 +38,12 @@ export function pullKind(options: { hostOf: PullHostOf; now(): number }): Execut
           later: now() + LOOK_AGAIN_MS,
           reason: "Waiting for the code host to show the pull request.",
         };
-      const openers = [bot.value.login, member].map((login) => login?.toLowerCase());
+      /* Security: The code host names no author for some, such as one whose account is deleted. That is never Paws. */
+      const openers = [bot.value.login, member ?? ""].map((login) => login.toLowerCase());
       const ours = ({ ref, author, state, ...change }: Change) =>
         ref.number === number ||
-        (openers.includes(author?.login.toLowerCase()) &&
+        (author !== null &&
+          openers.includes(author.login.toLowerCase()) &&
           (change.head.commit === head || (state === "open" && change.createdAt >= createdAt)));
       const own = found.value.filter(ours);
       const change = own.find(({ state }) => state === "open") ?? own[0];

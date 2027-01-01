@@ -670,6 +670,21 @@ export async function mergeThroughGitHubQueue(
     if (outcome === "queued" && !sent)
       late = !(await store.transaction((q) => sawInHostQueueSteps(q, entry, before, caps.now())));
   }
+  if (result.outcome === "merged") {
+    await store.transaction(function* (q) {
+      const state = (yield* getWorkItemSteps(q, item.id, true))?.state;
+      if (state !== "merge_queue" && state !== "cancelled") return;
+      yield* recordConfirmedRemoteMergeSteps(q, {
+        itemId: item.id,
+        repositoryOwner: repository.owner,
+        repositoryName: repository.repo,
+        pullNumber: pull.number,
+        pullUrl: pull.url,
+        mergeSha: result.sha,
+        confirmedAt: caps.now(),
+      });
+    });
+  }
   if (await caps.stopped()) return { kind: "obsolete" };
   if (lost || late) return pendingMergeOutcome();
   if (
@@ -734,17 +749,6 @@ export async function mergeThroughGitHubQueue(
       };
     }
     case "merged":
-      await store.transaction((q) =>
-        recordConfirmedRemoteMergeSteps(q, {
-          itemId: item.id,
-          repositoryOwner: repository.owner,
-          repositoryName: repository.repo,
-          pullNumber: pull.number,
-          pullUrl: pull.url,
-          mergeSha: result.sha,
-          confirmedAt: caps.now(),
-        }),
-      );
       return { kind: "merged" };
     case "ci_failed": {
       const ci = await collectCiFailure(merge, pull.number, head, result.readiness);

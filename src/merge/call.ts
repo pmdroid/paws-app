@@ -38,10 +38,12 @@ export function mergeKind(options: {
       if (change?.state === "merged") return saw({ merged: true, commit: change.mergeCommit });
       if (change?.state === "open" && change.head.commit === head) {
         const entry = queue && (await host?.mergeQueue?.read({ repository, number }, { signal }));
-        if (entry?.known === false) return unread;
-        if (entry?.value.state === "merged")
+        /* Security: A host that shows no merge queue says nothing about a call to it. */
+        if (queue && !entry?.known) return unread;
+        if (entry?.known && entry.value.state === "merged")
           return saw({ merged: true, commit: entry.value.commit });
-        if (entry?.value.state === "queued") return saw({ merged: false, outcome: "queued" });
+        if (entry?.known && entry.value.state === "queued")
+          return saw({ merged: false, outcome: "queued" });
         return canLand(deadlineAt, now()) ?? saw({ merged: false, outcome: "not_merged" });
       }
       const how = change?.state === "open" ? "has another commit now" : "is closed";

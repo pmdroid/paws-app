@@ -2,11 +2,13 @@ import {
   getItemPullRequestSteps,
   getWorkItemRepositorySteps,
   getWorkItemSteps,
+  inHostQueue,
   leftHostQueueSteps,
   mayBeInHostQueue,
   maybeInHostQueueSteps,
   mergeExecutionSteps,
   parkLeasedJob,
+  recordConfirmedRemoteMergeSteps,
   type Db,
   type Job,
   type JobContext,
@@ -120,8 +122,8 @@ export async function hostPlace(
     if (found.state !== "queued" && sent)
       await store.transaction((q) => leftHostQueueSteps(q, sent));
     if (found.state === "merged") return merged({ ...at, commit: found.commit });
-    /* Why: Nobody has heard yet why the queue threw it out when the answer to the call got lost. */
-    const news = found.state === "removed" && sent?.result && "looked" in sent.result;
+    /* Why: It was in the queue at the last look, so nobody has heard yet why it is out. */
+    const news = found.state === "removed" && inHostQueue(sent);
     if (found.state !== "queued" && !news) watch = undefined;
     else if (!watch?.queued) watch = { queued: true };
   }
@@ -165,7 +167,21 @@ export function leaveQueueHandler(store: Db, hostOf: HostOf, now: () => number) 
       const head = (yield* mergeExecutionSteps(q, work))?.input.head;
       return head !== undefined && (yield* acceptedCommitSteps(q, work, head));
     });
-    if (stays || (await leaveHostQueue(store, hostOf, change, signal)).state !== "queued") return;
+    if (stays) return;
+    const left = await leaveHostQueue(store, hostOf, change, signal);
+    if (left.state === "merged") {
+      const [repositoryOwner = "", repositoryName = ""] = change.repository.split("/");
+      await store.transaction(function* (q) {
+        /* Why: The sweep for hand merges finishes work that waits, and it skips work with a saved merge. */
+        if ((yield* getWorkItemSteps(q, work, true))?.state !== "cancelled") return;
+        const call = yield* mergeExecutionSteps(q, work);
+        yield* recordConfirmedRemoteMergeSteps(q, {
+          ...{ itemId: work, repositoryOwner, repositoryName, pullNumber: change.number },
+          ...{ pullUrl: call?.input.url ?? null, mergeSha: left.commit, confirmedAt: now() },
+        });
+      });
+    }
+    if (left.state !== "queued") return;
     const at = now();
     const payload = { ...change, tries: tries + 1 };
     await parkLeasedJob(store, job, {

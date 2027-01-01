@@ -260,30 +260,33 @@ describe("the call to GitHub's merge queue", () => {
     expect((await getWorkItem(h.db, item.id))?.state).toBe("merge_queue");
   });
 
-  test("a queue that can't be read says nothing about a lost call, so Paws looks again", async () => {
-    const { h, queue, item } = await open();
-    await died(h, item, "after the request, before the answer");
-    h.state.wrapHost = (host) => ({
-      ...host,
-      mergeQueue: {
-        ...host.mergeQueue!,
-        read: () => Promise.resolve({ known: false, reason: "GitHub didn't answer." }),
-      },
-    });
-    await loopOf(h, item);
-    expect(await mergeOf(h.db, item.id)).toMatchObject({
-      ...{ state: "waiting", errors: 0 },
-      reason: "Waiting for the code host to show whether it merged.",
-    });
-    h.state.wrapHost = (host) => host;
-    h.clock.advance(60_000);
-    await loopOf(h, item);
-    expect(await mergeOf(h.db, item.id)).toMatchObject({
-      state: "done",
-      result: { merged: false, outcome: "queued", looked: true },
-    });
-    expect(queue.enqueued).toHaveLength(1);
-  });
+  test.each([
+    ["doesn't answer", async () => ({ known: false, reason: "GitHub didn't answer." })],
+    ["isn't there any more", null],
+  ] satisfies [string, HostMergeQueue["read"] | null][])(
+    "a queue that %s says nothing about a lost call: Paws looks again",
+    async (_, read) => {
+      const { h, queue, item } = await open();
+      await died(h, item, "after the request, before the answer");
+      h.state.wrapHost = ({ mergeQueue, ...host }) => ({
+        ...host,
+        ...(read ? { mergeQueue: { ...mergeQueue!, read } } : {}),
+      });
+      await loopOf(h, item);
+      expect(await mergeOf(h.db, item.id)).toMatchObject({
+        ...{ state: "waiting", errors: 0 },
+        reason: "Waiting for the code host to show whether it merged.",
+      });
+      h.state.wrapHost = (host) => host;
+      h.clock.advance(60_000);
+      await loopOf(h, item);
+      expect(await mergeOf(h.db, item.id)).toMatchObject({
+        state: "done",
+        result: { merged: false, outcome: "queued", looked: true },
+      });
+      expect(queue.enqueued).toHaveLength(1);
+    },
+  );
 
   test("a word that it is in there changes nothing while the call for it is open", async () => {
     const { h, item } = await open();
@@ -460,6 +463,11 @@ const ways: Way[] = [
     why: "the policy on main is unreadable",
     change: (h) => void (h.state.mainPolicy = BROKEN_POLICY),
     after: { kind: "wait", reason: "policy", githubQueue: { queued: false } },
+  },
+  {
+    why: "main asks for more than Closeout checked",
+    change: (h) => void (h.state.policyDigest = h.state.recheckDigest = "sha256:one-more-check"),
+    ...{ after: { kind: "returned" }, state: "verifying" },
   },
   {
     why: "the merged settings file doesn't load",

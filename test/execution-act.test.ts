@@ -12,7 +12,14 @@ import {
   type Execution,
   type ExecutionOutcome,
 } from "../src/db";
-import { actHere, ExecutionTaken, lookHere, registerExecutions } from "../src/executions";
+import {
+  actHere,
+  ExecutionTaken,
+  lookHere,
+  registerExecutions,
+  workOnExecution,
+  type ExecutionKind,
+} from "../src/executions";
 import { seed } from "./pglite-fixtures";
 import { serverPostgres, tempStore } from "./pglite";
 import { waitFor } from "./wait-for";
@@ -168,6 +175,25 @@ describe("a kind that only looks", () => {
     await acting.loop();
     expect(await acting.row()).toMatchObject({ state: "unclear" });
     expect(acting.looks).toEqual([]);
+  });
+
+  test("a stop of Paws during a look is no error, however often that happens", async () => {
+    const w = await world();
+    await w.lose();
+    for (let times = 0; times < 4; times += 1) {
+      const closing = new AbortController();
+      const run: ExecutionKind["run"] = async (_, signal) => {
+        closing.abort();
+        signal.throwIfAborted();
+        return { result: "never" };
+      };
+      const job = await w.db.transaction((q) => claimExecutionJobSteps(q, w.id, w.clock.now()));
+      await workOnExecution(w.db, w.clock, { merge: { run } }, job!, closing.signal);
+      expect(await w.row()).toMatchObject({ state: "waiting", errors: 0 });
+      w.clock.advance(60_000);
+    }
+    await w.loop();
+    expect(await w.row()).toMatchObject({ state: "done", result: "seen" });
   });
 
   test("a person has to look after too many losses", async () => {

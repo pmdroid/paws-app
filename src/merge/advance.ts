@@ -460,7 +460,12 @@ async function advance(
     if (riskApproval === "missing") return holdForRisk(store, item, caps, published);
     const refused = await githubQueuePolicy(merge, caps, published, place);
     if (refused) return refused;
-    if (!accepted) {
+    const stale = accepted && (await recheckChanged(store, item, caps, published.worktree));
+    if (stale) {
+      const queued = await place.leave(pullPlace(published));
+      if (queued) return queued;
+    }
+    if (!accepted || stale) {
       await reverify(
         merge,
         { kind: "reverify", head: published.head, base: "", rebased: false },

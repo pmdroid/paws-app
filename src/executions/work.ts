@@ -10,6 +10,7 @@ import {
   executionSteps,
   executionTimeLeft,
   holdExecutionSteps,
+  looksOf,
   repairExecutionsSteps,
   saveExecutionSteps,
   type Db,
@@ -92,7 +93,7 @@ export async function workOnExecution(
     );
   } catch (error) {
     const refused = error instanceof Refused;
-    if (signal.aborted && !refused && !execution.changes)
+    if (signal.aborted && !refused && (!execution.changes || looksOf(execution)))
       came = { later: clock.now() + AFTER_STOP_MS, reason: "Paws was stopped meanwhile." };
     else {
       if (!refused) journalCaught(error, "executions.run", null, id);
