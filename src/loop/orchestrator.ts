@@ -617,6 +617,7 @@ import {
   runnerHoldsRunWorkSteps,
   runPlacementCommandSteps,
   runnerLoadSteps,
+  getPullRequestTextSteps,
   savePullRequestTextSteps,
   startCloseoutRoundSteps,
   suggestedFindingsSteps,
@@ -7620,6 +7621,9 @@ export class Orchestrator {
         head: yield* getPublishedHeadSteps(q, item.id),
         draft: yield* getPullRequestDraftSteps(q, item.id),
         reviewer: (yield* getItemRunCommitPolicySteps(q, item.id))?.credit?.login,
+        artifacts: storedExperimental(yield* readSettingSectionsSteps(q, ["experimental"]))
+          .pullRequestArtifacts,
+        text: yield* getPullRequestTextSteps(q, item.id),
       };
     });
     if (facts === null) return { kind: "obsolete" };
@@ -7709,6 +7713,7 @@ export class Orchestrator {
       ...own,
       ...(facts.reviewer ? { reviewer: facts.reviewer } : {}),
       ...(member ? { member } : {}),
+      ...(facts.artifacts && facts.text ? { kept: facts.text } : {}),
     }).catch((error: unknown) => this.branchMoved(item, error));
     if (published === null) return { kind: "returned" };
     if (published.outcome === "foreign")
@@ -7769,12 +7774,11 @@ export class Orchestrator {
     });
     if (obsolete) return { kind: "obsolete" };
     const description = draft ? withLeftForLater(draft.body, draft.remaining ?? []) : undefined;
-    const shown = storedExperimental(
-      await this.store.run((q) => readSettingSectionsSteps(q, ["experimental"])),
-    ).pullRequestArtifacts
+    const shown = facts.artifacts
       ? await publishCloseoutArtifact({
           host,
           pull: { repository: repositoryName, number: published.pull.number },
+          live: published.pull,
           publishReport: (body) =>
             github.publishReport({
               number: published.pull.number,
