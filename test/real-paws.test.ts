@@ -13,6 +13,7 @@ import { keptPaws } from "./real/linear-command";
 import { standInPaws } from "./real/issue-command";
 import { assertPortFree, openRealPaws } from "./real/paws";
 import { vmAccount } from "./real/vm-account";
+import { answersAsPaws } from "./real/vm-command";
 import { connectStandIn, standInGitHub, standInServices } from "./real/stand-ins";
 import { fakeBoatAccount, SETTINGS } from "./real-boat-world";
 import { waitFor } from "./wait-for";
@@ -225,4 +226,13 @@ test("a taken port stops the run before it starts", () => {
   } finally {
     taken.stop(true);
   }
+});
+
+test("the runner address counts as reached when its answer names Paws, as a VM checks it", async () => {
+  const paws = Response.json({ service: "paws", error: "Not found." }, { status: 404 });
+  const other = Response.json({ service: "other" }, { status: 200 });
+  const text = new Response("ok", { status: 200 });
+  expect(await answersAsPaws(paws)).toBe(true);
+  expect(await answersAsPaws(other)).toBe(false);
+  expect(await answersAsPaws(text)).toBe(false);
 });

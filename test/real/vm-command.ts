@@ -86,6 +86,10 @@ export async function accountsReady(settings: RealSettings["vm"]) {
   check(computer.ok, computer.ok ? "" : computer.message);
 }
 
+export async function answersAsPaws(_response: Response): Promise<boolean> {
+  return false;
+}
+
 /* Why: A VM that can't reach Paws costs money until the run gives up, so this is asked first. */
 export async function answersInNetwork(wait: Wait) {
   const computer = await tailscaleComputer({ run: runNetworkCommand });
