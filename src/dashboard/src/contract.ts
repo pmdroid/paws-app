@@ -1,5 +1,6 @@
 export { isBlockerSatisfied } from "../../core";
 
+import { mergeWaitFact, type MergeWaitFact } from "../../core";
 import { journalCaught } from "./journal";
 import { readTimeCost, type StatusTimeCost } from "./time-cost-contract";
 import type { z } from "zod";
@@ -732,8 +733,12 @@ export interface StatusCiWait {
   total: number;
 }
 
+/* Invariant: What the entry waits for, with its numbers. `detail` beside it is only for people, and no page reads it. */
+export type StatusMergeWait = MergeWaitFact | Readonly<{ code: "disk_full" | "runner_slot" }>;
+
 export interface StatusMergeEntry {
   ciWait?: StatusCiWait;
+  wait?: StatusMergeWait;
   waiting?: StatusPrCiWait;
   position: number | null;
   itemId: string;
@@ -3479,11 +3484,21 @@ function readMerge(input: unknown, index: number, repo: string): StatusMergeEntr
       readStep(entry, `${path}.steps[${step}]`),
     ),
     ...(body.ciWait === undefined ? {} : { ciWait: readLiveCiWait(body.ciWait, `${path}.ciWait`) }),
+    ...(body.wait === undefined ? {} : { wait: readMergeWait(body.wait, `${path}.wait`) }),
     ...(body.waiting === undefined
       ? {}
       : { waiting: { kind: "pr_ci", ...readCiWait(object(body.waiting, path), path) } }),
     ...(body.after === undefined ? {} : { after: readMergeAfter(body.after, `${path}.after`) }),
   };
+}
+
+function readMergeWait(input: unknown, path: string): StatusMergeWait {
+  const fact = object(input, path);
+  const { code } = fact;
+  if (code === "disk_full" || code === "runner_slot") return { code };
+  const wait = mergeWaitFact({ fact });
+  if (!wait) throw new DashboardContractError(`${path}.code is unknown`);
+  return wait;
 }
 
 function readMergeAfter(input: unknown, path: string): { itemId: string; files: string[] } {

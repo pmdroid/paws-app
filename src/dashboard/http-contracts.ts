@@ -197,8 +197,24 @@ const settings = z.object({
   mainMoved: z.enum(view.MAIN_MOVED_CHOICES),
   rule: nullable,
 });
+const byQueue = z.literal(true).optional();
+const mergeWait = z.discriminatedUnion("code", [
+  z.object({ code: z.literal("disk_full") }),
+  z.object({ code: z.literal("runner_slot") }),
+  z.object({ code: z.literal("no_checks") }),
+  z.object({ code: z.literal("checks"), passed: number, total: number }),
+  z.object({ code: z.literal("branch_updated"), main: text }),
+  z.object({ code: z.literal("threads"), open: number }),
+  z.object({ code: z.literal("approval"), queue: byQueue }),
+  z.object({ code: z.literal("changes_requested"), queue: byQueue }),
+  z.object({ code: z.literal("by_hand"), number }),
+  z.object({ code: z.literal("feedback") }),
+  z.object({ code: z.literal("lane"), ahead: number }),
+  z.object({ code: z.literal("host_queue"), position: number.nullable() }),
+]);
 const entry = z.object({
   ciWait,
+  wait: mergeWait.optional(),
   waiting: z.object({ kind: z.literal("pr_ci"), runUrl: nullable, since: text }).optional(),
   position: number.nullable(),
   itemId: text,

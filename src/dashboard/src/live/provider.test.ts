@@ -1327,7 +1327,7 @@ describe("live status provider", () => {
     expect(detail.response.issue.hostDiskFull).toBe(reason);
     const queue = parseMergeQueueResponse(await provider.mergeQueue());
     if (!queue.ok) throw new Error(queue.error);
-    expect(queue.response.entries[0]?.detail).toBe(reason);
+    expect(queue.response.entries[0]).toMatchObject({ detail: reason, wait: { code: "disk_full" } });
 
     await updateJob(db, job, { lastError: "push failed: permission denied" });
     expect((await provider.issue("ENG-31"))?.issue.hostDiskFull).toBeUndefined();

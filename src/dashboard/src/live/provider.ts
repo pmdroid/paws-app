@@ -135,7 +135,9 @@ import { splitFor, splitParentFor } from "./issue-split";
 import { pullFactsFor, pullState, withPullFacts } from "./pull-facts";
 import {
   hostAddress,
+  checkCounts,
   hostDiskFullReason,
+  mergeWaitFact,
   isTerminalWorkItemState,
   JOB_KIND,
   readHostAddress,
@@ -198,6 +200,7 @@ import {
   type StatusStateTimes,
   type StatusMergeQueue,
   type StatusMergeEntry,
+  type StatusMergeWait,
   type StatusUsagePause,
   type StatusMergeOutcome,
   type StatusMergeSettings,
@@ -3295,9 +3298,18 @@ async function mergeQueueFor(store: Db, input: MergeQueueInput) {
       ? iso(place.readyAt, generatedAt)
       : enqueuedAt(record.id, jobs, generatedAt);
     const accepted = acceptedAt(record.id, jobs, generatedAt);
+    const diskFull = hostDiskFullReason(job?.lastError ?? null);
+    const needsSlot = waitsForRunnerSlot(record.id, jobs);
+    const code: StatusMergeWait | null = diskFull
+      ? { code: "disk_full" }
+      : needsSlot
+        ? { code: "runner_slot" }
+        : reason === "ahead" || reason === "closeout" || !wait
+          ? null
+          : mergeWaitFact(wait.detail);
     const detail =
-      hostDiskFullReason(job?.lastError ?? null) ??
-      (waitsForRunnerSlot(record.id, jobs)
+      diskFull ??
+      (needsSlot
         ? SLOT_WAIT_DETAIL
         : reason === "ahead"
           ? ahead
@@ -3309,6 +3321,7 @@ async function mergeQueueFor(store: Db, input: MergeQueueInput) {
     const ciWait = mergeStatuses.get(record.id)?.ciWait;
     waiting.push({
       ...(ciWait ? { ciWait } : {}),
+      ...(code ? { wait: code } : {}),
       position: place?.position ?? null,
       itemId: publicId(record),
       repository,
@@ -3501,14 +3514,11 @@ export function* mergeStatusesSteps(
 function ciWaitFor(input: unknown, start: number): StatusCiWait {
   const payload = isRecord(input) ? input : {};
   const checks = waitingChecks(payload.ciWaitChecks);
-  const required = checks.filter((check) => check.required);
-  const counted = required.length ? required : checks;
   return {
     head: blank(readString(payload, "ciWaitHead")),
     startedAt: typeof start === "number" ? iso(start, "") || null : null,
     checks,
-    passed: counted.filter((check) => check.state === "passed").length,
-    total: counted.length,
+    ...checkCounts(checks),
   };
 }
 

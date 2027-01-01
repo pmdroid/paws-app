@@ -375,7 +375,7 @@ function mergeSteps(entry: StatusMergeEntry, merging: boolean): StatusMergeStep[
   const [rebase, closeout] = entry.steps;
   const squash = entry.steps.length > 2 ? entry.steps.at(-1) : undefined;
   const check = entry.steps.length > 3 ? entry.steps[2] : undefined;
-  const main = /\bonto main ([0-9a-f]{7,40})\b/.exec(entry.detail ?? "")?.[1] ?? null;
+  const main = entry.wait?.code === "branch_updated" ? entry.wait.main : null;
   const known = !merging && entry.steps.some((step) => step.state !== "wait");
   const [a, b, c, d]: readonly StepState[] = merging
     ? ["done", "done", "done", "run"]
@@ -412,35 +412,28 @@ function waitStatus(queue: MergeQueueResponse, group: Group, entry: StatusMergeE
     const batch = group.waiting.filter((each) => isMerging(each, issue(each.itemId))).length;
     return { glyph: "merge_queue", text: batch > 1 ? `Merging · batch of ${batch}` : "Merging" };
   }
-  const detail = entry.detail ?? "";
-  if (/out of disk space/.test(detail))
+  const code = entry.wait?.code;
+  if (code === "disk_full")
     return { glyph: "awaiting_input", text: "Paws's host is out of disk space" };
-  if (/^Waiting for a runner slot/.test(detail))
+  if (code === "runner_slot")
     return { glyph: "queued", text: "Waiting for a runner slot" };
   switch (entry.waitingFor) {
     case "ci": {
       const { passed, total, startedAt } = entry.ciWait ?? {};
-      const [, done, all] = total
-        ? [null, passed, total]
-        : (/(\d+) of (\d+) checks/.exec(detail) ?? []);
       return {
         glyph: "running",
-        text: all ? `Waiting on CI · ${done} of ${all} checks` : "Waiting on CI",
+        text: total ? `Waiting on CI · ${passed} of ${total} checks` : "Waiting on CI",
         ...(startedAt ? { title: `${ciMinutes(startedAt, queue.generatedAt)} min` } : {}),
       };
     }
     case "ahead": {
-      const said = /^Starts when (\S+) merges/.exec(detail)?.[1];
-      const pull = group.waiting.find(
-        (each) => `#${issue(each.itemId)?.pr?.number ?? ""}` === said,
-      )?.itemId;
-      const ahead = entry.after?.itemId ?? pull ?? said;
+      const ahead = entry.after?.itemId;
       return { glyph: "queued", text: ahead ? `Waiting for ${ahead}` : "Waiting for its turn" };
     }
     case "review":
       return {
         glyph: "awaiting_input",
-        text: /^Changes were requested/.test(detail) ? "Changes requested" : "Waiting for review",
+        text: code === "changes_requested" ? "Changes requested" : "Waiting for review",
       };
     case "branch_update":
       return { glyph: "running", text: "Updating the branch" };
@@ -459,7 +452,7 @@ function notes(group: Group, entry: StatusMergeEntry): string[] {
   const file = entry.after?.files[0]?.split("/").pop();
   if (file) lines.push(`Both change ${file}`);
   const detail = entry.detail?.replace(/\.$/, "");
-  if (detail && !SAID.test(detail)) lines.push(detail);
+  if (detail && !said(entry)) lines.push(detail);
   for (const step of entry.steps)
     if (step.detail && !COMMIT.test(step.detail)) lines.push(`${step.name}: ${step.detail}`);
   const own = entry.settings;
@@ -471,8 +464,12 @@ function notes(group: Group, entry: StatusMergeEntry): string[] {
   return lines;
 }
 
-const SAID =
-  /^(Starts when \S+ merges|Re-checking, keeps its place|Waiting for CI on the candidate commit|Waiting for an approving review on the pull request|Waiting for a runner slot|Branch updated onto main [0-9a-f]+\. CI \d+ of \d+ checks done)$/;
+/* Why: The row shows these waits itself, so its note would only repeat them. */
+function said({ wait, waitingFor }: StatusMergeEntry): boolean {
+  if (wait?.code === "disk_full" || wait?.code === "runner_slot") return false;
+  if (waitingFor === "ahead" || waitingFor === "closeout") return true;
+  return wait?.code === "no_checks" || (wait?.code === "approval" && !wait.queue);
+}
 
 function finished(rows: Rows, title: string, entries: StatusMergeOutcome[]): string {
   if (!entries.length) return "";

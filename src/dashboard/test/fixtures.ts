@@ -376,7 +376,8 @@ const FIXTURE: FullStatus = {
       enqueuedAt: "2026-10-09T21:05:00.000Z",
       acceptedAt: "2026-10-09T21:05:00.000Z",
       waitingFor: "ci",
-      detail: "Branch updated onto main a1c9e07. CI 4 of 6 checks done.",
+      wait: { code: "branch_updated", main: "a1c9e07" },
+      detail: "Branch updated onto main a1c9e07, waiting for CI.",
       settings: { order: "queue", mainMoved: "ci", rule: null },
       steps: [
         { name: "Rebase onto main", state: "run", detail: "a1c9e07 → main" },
