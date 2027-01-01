@@ -2042,8 +2042,8 @@ export class Orchestrator {
     const now = this.now();
     const [budget, returned] = await this.store.run(function* (q) {
       const conflict = { base, files: null };
-      const budget = yield* rebaseBudgetForSteps(q, item.id, conflict, now);
-      return [budget, yield* rebaseReturnedForSteps(q, item.id, head)] as const;
+      const left = yield* rebaseBudgetForSteps(q, item.id, conflict, now);
+      return [left, yield* rebaseReturnedForSteps(q, item.id, head)] as const;
     });
     const spent = !budget.allowed;
     if (!spent && !returned) return null;

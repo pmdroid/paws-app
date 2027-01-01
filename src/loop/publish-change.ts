@@ -107,11 +107,11 @@ async function publishOwnChange(input: PublishChangeInput): Promise<PublishChang
         : null,
   );
   const updated = async (change: Change, body: string) => {
-    const text = { title, body };
+    const next = { title, body };
     // Why: A code host can report an edit that changes nothing, which starts the next pass.
-    if (samePullText(change, text) || (input.kept && samePullText(change, input.kept)))
+    if (samePullText(change, next) || (input.kept && samePullText(change, input.kept)))
       return change;
-    return readyValue(await changes.edit(change.ref, text, { signal: await input.begin() }));
+    return readyValue(await changes.edit(change.ref, next, { signal: await input.begin() }));
   };
   const published = (change: Change, evidence: string): PublishedChange => ({
     outcome: "published",

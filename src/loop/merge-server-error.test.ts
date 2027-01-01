@@ -112,8 +112,8 @@ async function fixture(mergeable: boolean | null) {
         context,
       ),
     draftPass: async () => {
-      const { plugin, context, connection, remote, repository } = createFakeCodeHost();
-      const host = plugin.host(context, connection);
+      const { plugin, context: owner, connection, remote, repository } = createFakeCodeHost();
+      const host = plugin.host(owner, connection);
       remote.branches.set("paws/DEP-661", HEAD);
       const text = { title: "", body: "", base: "main", expectedHead: HEAD };
       await host.changes.open({ repository, branch: "paws/DEP-661", draft: true, ...text });
