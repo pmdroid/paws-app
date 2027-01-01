@@ -52,13 +52,15 @@ const DUMP = join(CACHE, `paws-pglite-dump-v2-${FINGERPRINT}.tar`);
 
 const OBJECTS_CACHE = join(CACHE, `paws-pglite-objects-${FINGERPRINT}.json`);
 
-let cachedSchemaTables: string[] | undefined;
+let cachedTableConfigs: ReturnType<typeof getTableConfig>[] | undefined;
 
-function schemaTables(): string[] {
-  return (cachedSchemaTables ??= Object.values(pgSchema)
+function tableConfigs() {
+  return (cachedTableConfigs ??= Object.values(pgSchema)
     .filter((value) => is(value, PgTable))
-    .map((table) => getTableConfig(table as PgTable).name));
+    .map((table) => getTableConfig(table as PgTable)));
 }
+
+const schemaTables = () => tableConfigs().map(({ name }) => name);
 
 const QUOTED = (names: string[]) =>
   names.map((name) => `'${name.replaceAll("'", "''")}'`).join(", ");
@@ -245,11 +247,14 @@ async function schemaIntact(scan: Scan): Promise<boolean> {
     (SELECT count(DISTINCT p.proname) FROM pg_proc p
       JOIN pg_namespace n ON n.oid = p.pronamespace
       WHERE n.nspname = 'public'
-        AND p.proname = ANY (ARRAY[${QUOTED(objects.functions)}]::text[])) AS functions`);
+        AND p.proname = ANY (ARRAY[${QUOTED(objects.functions)}]::text[])) AS functions,
+    (SELECT count(*) FROM pg_constraint
+      WHERE contype = 'c' AND connamespace = 'public'::regnamespace) AS checks`);
   return (
     Number(row?.tables) === tables.length &&
     Number(row?.triggers) === objects.triggers.length &&
-    Number(row?.functions) === objects.functions.length
+    Number(row?.functions) === objects.functions.length &&
+    Number(row?.checks) === tableConfigs().reduce((sum, { checks }) => sum + checks.length, 0)
   );
 }
 

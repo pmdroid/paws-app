@@ -1,0 +1,5 @@
+version: 1
+agents:
+  implementer: { agent: scripted }
+  # Paws wants a second model named as the reviewer. The Closeout policy asks for no review, so it never starts.
+  reviewer: { agent: scripted, model: unused }

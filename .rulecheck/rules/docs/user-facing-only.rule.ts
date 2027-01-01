@@ -25,6 +25,7 @@ export default defineRule({
     "CLAUDE.md",
     "README.md",
     "deploy/issue-vm/README.md",
+    "deploy/real-tests/README.md",
     "docs/closeout-policy.md",
     "docs/closeout.md",
     "docs/configuration.md",
