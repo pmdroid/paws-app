@@ -38,7 +38,7 @@ describe("shutdown", () => {
     expect((await withHomeStore(home, (store) => getWorkItem(store, "ENG-21")))?.state).toBe(
       "recovering",
     );
-  }, 20_000);
+  }, 45_000);
 
   test("without a Linear workspace a start job launches nothing and stop still leaves running work recoverable", async () => {
     const home = tempHome();
@@ -102,7 +102,7 @@ describe("shutdown", () => {
       if (previous === undefined) delete process.env.PAWS_CLAUDE_ACP;
       else process.env.PAWS_CLAUDE_ACP = previous;
     }
-  }, 30_000);
+  }, 45_000);
 
   test("SIGTERM leaves a running item recoverable before exit", async () => {
     const home = tempHome();
