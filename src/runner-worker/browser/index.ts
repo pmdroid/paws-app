@@ -119,8 +119,10 @@ export async function runBrowser(
   const browser = await checkBrowser(options);
   const { scriptGzip, setup = [], install, ...visit } = request;
   const prepare = { cwd, bun: driver.bun, runtimes, signal };
-  for (const { id, run, timeoutSeconds } of setup)
-    await installApp(run, { ...prepare, name: `setup item ${id}`, seconds: timeoutSeconds });
+  for (const { id, run, timeoutSeconds: seconds } of setup) {
+    const attempt = () => installApp(run, { ...prepare, name: `setup item ${id}`, seconds });
+    await attempt().catch(attempt);
+  }
   if (install) await installApp(install, prepare);
   const scratch = mkdtempSync(join(tmpdir(), "paws-browser-"));
   try {

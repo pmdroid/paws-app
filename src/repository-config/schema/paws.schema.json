@@ -25,11 +25,7 @@
     "paths": {
       "type": "array",
       "minItems": 1,
-      "items": {
-        "type": "string",
-        "minLength": 1,
-        "maxLength": 256
-      }
+      "items": { "type": "string", "minLength": 1, "maxLength": 256 }
     },
     "rulecheck": {
       "type": "object",
@@ -120,26 +116,16 @@
         "dependentRequired": { "except": ["paths"] },
         "required": ["id", "run"],
         "properties": {
-          "id": {
-            "type": "string",
-            "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$"
-          },
+          "id": { "type": "string", "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$" },
           "run": {
             "type": "string",
             "minLength": 1,
             "maxLength": 4096,
             "pattern": "^[^\\x00\\r\\n]+$"
           },
-          "timeout": {
-            "type": "string",
-            "pattern": "^[1-9][0-9]{0,4}[sm]$"
-          },
-          "paths": {
-            "$ref": "#/$defs/paths"
-          },
-          "except": {
-            "$ref": "#/$defs/paths"
-          }
+          "timeout": { "type": "string", "pattern": "^[1-9][0-9]{0,4}[sm]$" },
+          "paths": { "$ref": "#/$defs/paths" },
+          "except": { "$ref": "#/$defs/paths" }
         }
       }
     },

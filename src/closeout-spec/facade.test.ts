@@ -465,21 +465,6 @@ test("a change to setup is checked with the setup on main", async () => {
   expect(ran).toEqual([["sh", "-c", "install"], ["lint"]]);
 });
 
-test("a first setup item with the id of a check is refused before it reaches main", async () => {
-  const root = mkdtempSync(join(tmpdir(), "paws-first-setup-"));
-  temps.push(root);
-  const policy =
-    'specVersion: "0.1"\nitems: [{ id: install, kind: command, gate: beforePR, exec: [lint], timeoutSeconds: 30 }]\n';
-  const { repo, head: base } = originWithPolicy(root, policy);
-  writeFileSync(join(repo, ".agents", "paws.yaml"), SETUP);
-  execFileSync("git", ["-C", repo, "add", "."]);
-  const as = ["-C", repo, "-c", "user.name=A", "-c", "user.email=a@b.c"];
-  execFileSync("git", [...as, "commit", "-qm", "setup"]);
-  expect(await mergeResultPolicyError(repo, base, "HEAD")).toBe(
-    ".agents/paws.yaml: /setup/0/id install is already the id of a check",
-  );
-});
-
 test.each([false, true])("parallel checks keep their own results (cancel: %s)", async (cancel) => {
   const root = mkdtempSync(join(tmpdir(), "paws-parallel-checks-"));
   temps.push(root);

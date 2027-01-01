@@ -20,7 +20,7 @@ export const RunnerBrowserSchema = z.strictObject({
   setup: z
     .array(
       z.strictObject({
-        id: z.string().min(1).max(200),
+        id: z.string().min(1),
         run: RunnerLivePreviewSchema.shape.command,
         timeoutSeconds: z.number().int().min(1).max(3600),
       }),

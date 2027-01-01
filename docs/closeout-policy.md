@@ -146,8 +146,8 @@ setup:
     paths: ["schema/**"]
 ```
 
-- `id` and `run` are required. An item can't have the id of another item or of a check. `run` is one line for the shell.
-- `timeout` is a number of seconds or minutes, such as `90s` or `10m`. It is 10 minutes when left out and 60 minutes at most.
+- An item can't have the id of another item or of a check. `run` is one line for the shell.
+- `timeout` is in seconds or minutes, such as `90s`. It is 10 minutes when left out and 60 minutes at most.
 - `paths` and `except` tell Closeout which changes need the item. [Browser checks](#install-packages-first) run every item.
 - Up to 32 items run in order. Closeout runs them in its own fresh copy of the change before the commands, and tries a failed one once more.
 
@@ -348,14 +348,11 @@ High-risk files is an optional [check from a plugin](plugins.md#write-a-check) t
 
 Page speed is an optional [check from a plugin](plugins.md#write-a-check). Install it under **Workspace › Plugins**. A version before 0.2.0 [moves to the new kind](plugins.md#move-older-checks-to-their-new-kind) once.
 
-Set the app's start command and port in `.agents/paws.yaml` on main, the command that installs its packages if it has any, and the one that builds it:
+Set the app's start command and port in `.agents/paws.yaml` on main, and the command that installs its packages if it has any:
 
 ```yaml
-setup:
-  - id: install
-    run: bun install --frozen-lockfile
 browser_check:
-  install: bun run build
+  install: bun install --frozen-lockfile
   command: bun run start
   port: 3000
 ```
@@ -389,10 +386,8 @@ Add a preview to `.agents/paws.yaml` on the default branch. The runner starts th
 
 ```yaml
 version: 1
-setup:
-  - id: install
-    run: bun install --frozen-lockfile
 preview:
+  install: bun install --frozen-lockfile
   command: bun run dev
   port: 3000
   path: /
@@ -453,7 +448,7 @@ agents:
     agent: codex
 ```
 
-You can add [setup commands](#prepare-the-checkout) and settings for agent presets, VM requirements, Rulecheck mode and retry limits. Changes to the file in a pull request take effect after they merge.
+You can add settings for agent presets, VM requirements, Rulecheck mode and retry limits. Changes to the file in a pull request take effect after they merge.
 
 ```yaml
 version: 1

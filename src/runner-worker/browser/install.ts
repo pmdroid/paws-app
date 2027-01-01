@@ -97,7 +97,7 @@ export async function installApp(
   options.signal.throwIfAborted();
   if (ran.timedOut)
     throw new BrowserCheckFailure(
-      `The ${name} ran longer than ${seconds < 60 ? `${seconds} seconds` : `${Math.round(seconds / 6) / 10} minutes`}.`,
+      `The ${name} ran longer than ${seconds / 60} minutes.`,
       ran.stderr,
     );
   if (!ran.started || ran.exitCode !== 0)

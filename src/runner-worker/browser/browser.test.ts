@@ -203,7 +203,11 @@ test.skipIf(Bun.env.PAWS_VERIFY_BROWSER_SANDBOX !== "1")(
           `test "$(cat order)" = "one two" && (sleep ${left} &) && bun install.ts`,
           [
             { id: "one", run: "pinned-tool && printf one > order", timeoutSeconds: 30 },
-            { id: "two", run: "printf ' two' >> order && bun install", timeoutSeconds: 60 },
+            {
+              id: "two",
+              run: "test -e tried || { touch tried; exit 1; }; printf ' two' >> order && bun install",
+              timeoutSeconds: 60,
+            },
           ],
         );
         const [page] = JSON.parse(bytes.toString());

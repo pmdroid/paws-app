@@ -61,9 +61,9 @@ export const commandCheckout = (exclusions: readonly string[]) => ({
 /* Why: The tool has ten minutes. The rest is for the checkout with its history and for downloads. */
 const LIMIT_MS = 30 * 60_000;
 
-/* Why: The app's setup runs before the page check and has its own limits, which can be longer than the tool's. */
+/* Why: The app's setup runs before the page check, each item up to twice, and can take longer than the tool. */
 const setupMs = ({ browser }: ChecksCommand) =>
-  (browser?.setup ?? []).reduce((total, { timeoutSeconds }) => total + timeoutSeconds * 1000, 0);
+  (browser?.setup ?? []).reduce((total, { timeoutSeconds }) => total + timeoutSeconds * 2000, 0);
 
 /* Invariant: Asking never waits: without an answer it throws `CloseoutWaiting`, and Closeout starts over when the
  * command ended. It then gets the saved answers from its start, so no command runs twice.

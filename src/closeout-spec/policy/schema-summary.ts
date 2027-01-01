@@ -17,9 +17,6 @@ export type PolicySchemaDocument = SchemaObject & {
   };
 };
 
-const SETUP_SUMMARY =
-  '- setup is not part of this file. In .agents/paws.yaml, setup[]: requires id, run (one shell line); optional timeout="10m" (at most 60m), paths, except';
-
 export const POLICY_SCHEMA_SUMMARY = `Closeout policy schema (.agents/closeout.yaml). No other keys or kinds exist.
 - top level: requires specVersion="0.1"; optional description, retry, imports, items, rerun, review_first, profiles
 - imports[]: requires path, as; optional paths, except, dir
@@ -27,8 +24,7 @@ export const POLICY_SCHEMA_SUMMARY = `Closeout policy schema (.agents/closeout.y
 - items[] kind "review": requires id, gate="beforePR", skill, independence, failOn=P0|P1|P2|P3; optional issueMatch=inform|block|off, scope=candidate|diff, parallel, minChangedLines, after, optional=true, except, paths, recheck
 - items[] kind "evidence": requires id, gate="beforePR"; optional media, minimum, hint, approval="human", after, optional=true, except, paths, recheck
 - items[] kind "preview": requires id, gate="beforePR", approval="human"; optional hint, after, optional=true, except, paths, recheck
-- items[] kind <registered verify stage name>: requires id, gate="beforePR", config; optional approval="always", after, optional=true, except, paths, recheck
-${SETUP_SUMMARY}`;
+- items[] kind <registered verify stage name>: requires id, gate="beforePR", config; optional approval="always", after, optional=true, except, paths, recheck`;
 
 export function summarizePolicySchema(schema: PolicySchemaDocument): string {
   const kinds = schema.$defs.item.oneOf.map((entry) => {
@@ -41,7 +37,6 @@ export function summarizePolicySchema(schema: PolicySchemaDocument): string {
     `- top level: ${fields(schema)}`,
     `- imports[]: ${fields(schema.properties.imports.items)}`,
     ...kinds,
-    SETUP_SUMMARY,
   ].join("\n");
 }
 

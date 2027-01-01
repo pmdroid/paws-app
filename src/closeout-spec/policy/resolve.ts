@@ -4,7 +4,6 @@ import {
   REPOSITORY_CONFIG_PATH,
   type RepositoryProbe,
   type RepositorySetupItem,
-  setupField,
 } from "../../repository-config";
 import { lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
@@ -149,8 +148,6 @@ function loadTree(tree: PolicyTree): TreeLoad {
   };
   const walked = walk(state, PUBLIC_POLICY_PATH, "", []);
   if (walked !== undefined) return { ok: false, message: walked };
-  const setup = resolveSetup(state, repository.setup ?? []);
-  if (setup !== undefined) return { ok: false, message: `${REPOSITORY_CONFIG_PATH}: ${setup}` };
   for (const [index, raw] of (repository.probes ?? []).entries()) {
     const probe = parseProbe(raw, index, state.unknownKeys);
     if (typeof probe === "string")
@@ -159,6 +156,8 @@ function loadTree(tree: PolicyTree): TreeLoad {
     if (typeof rule === "string") return { ok: false, message: rule, probes: true };
     state.rules.push(rule);
   }
+  const setup = resolveSetup(state, repository.setup ?? []);
+  if (setup !== undefined) return { ok: false, message: `${REPOSITORY_CONFIG_PATH}: ${setup}` };
   const reviews = state.items.filter(
     (item): item is ResolvedReview => item.kind === "review" && !("supported" in item),
   );
@@ -445,12 +444,12 @@ function resolveSetup(
 ): string | undefined {
   for (const [index, entry] of entries.entries()) {
     if (state.ids.has(entry.id))
-      return `${setupField(index, "id")} ${entry.id} is already the id of a check`;
+      return `id ${entry.id} at /setup/${index}/id is already the id of a check`;
     state.ids.add(entry.id);
     const paths = checkPathPatterns(entry.paths ?? []);
-    if (!paths.ok) return `${setupField(index, "paths")} ${paths.message}`;
+    if (!paths.ok) return `${paths.message} at /setup/${index}/paths`;
     const except = checkPathPatterns(entry.except ?? []);
-    if (!except.ok) return `${setupField(index, "except")} ${except.message}`;
+    if (!except.ok) return `${except.message} at /setup/${index}/except`;
     const { id, run, timeoutSeconds } = entry;
     state.setup.push({
       id,

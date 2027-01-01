@@ -213,11 +213,8 @@ export function parseRepositoryConfig(
   if (scope === "checks") {
     if (!value || typeof value !== "object" || !("probes" in value || "setup" in value))
       return { vm: { packages: [] } };
-    value = {
-      version: "version" in value ? value.version : undefined,
-      ...("probes" in value ? { probes: value.probes } : {}),
-      ...("setup" in value ? { setup: value.setup } : {}),
-    };
+    const { version, probes, setup } = value as Record<string, unknown>;
+    value = { version, probes, setup };
   }
   if (
     value &&

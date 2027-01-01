@@ -28,4 +28,4 @@ export {
 } from "./resolve";
 export { repositoryDescriptionLine } from "./resolve";
 
-export { livePreviewFor, secretsForRun, setupField, type RepositorySetupItem } from "./run";
+export { livePreviewFor, secretsForRun, type RepositorySetupItem } from "./run";
