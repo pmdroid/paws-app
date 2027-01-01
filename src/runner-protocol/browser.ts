@@ -17,6 +17,18 @@ export const RunnerBrowserSchema = z.strictObject({
   on: z.enum(["base", "head"]),
   head: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
   preview: RunnerLivePreviewSchema.pick({ command: true, port: true, fixtures: true }),
+  setup: z
+    .array(
+      z.strictObject({
+        id: z.string().min(1),
+        // Why: paws.yaml limits the length, in code points. A second limit here in code units would refuse valid items.
+        run: z.string().regex(/^[^\0\r\n]+$/),
+        timeoutSeconds: z.number().int().min(1).max(3600),
+      }),
+    )
+    .min(1)
+    .max(32)
+    .optional(),
   install: RunnerLivePreviewSchema.shape.command.optional(),
   paths: z
     .array(path)

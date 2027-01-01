@@ -47,9 +47,13 @@ export async function probeCloseoutCommandRunner(
     join(source, ".agents/closeout.yaml"),
     JSON.stringify({
       specVersion: "0.1",
-      setup: [{ id: "prepare", exec: argv, timeoutSeconds: 5 }],
       items: [{ id: "check", kind: "command", gate: "beforePR", exec: argv, timeoutSeconds: 5 }],
     }),
+  );
+  const run = `touch ${sentinel}`;
+  writeFileSync(
+    join(source, ".agents/paws.yaml"),
+    JSON.stringify({ version: 1, setup: [{ id: "prepare", run, timeout: "5s" }] }),
   );
   writeFileSync(join(source, "result.txt"), "base\n");
   await git(["-C", source, "add", "."]);
@@ -85,7 +89,7 @@ export async function probeCloseoutCommandRunner(
           assert.equal(request.expectedHead, head);
           assert.notEqual(request.cwd, source);
           assert.equal(await git(["-C", request.cwd, "rev-parse", "HEAD"]), head);
-          assert.deepEqual(request.argv, argv);
+          assert.deepEqual(request.argv, request.itemId === "prepare" ? ["sh", "-c", run] : argv);
           mkdirSync(dirname(request.logFile), { recursive: true });
           writeFileSync(request.logFile, logBytes);
           request.onOutput?.("stdout", `Scripted ${variant}`, false);

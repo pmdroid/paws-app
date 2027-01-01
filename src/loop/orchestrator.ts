@@ -5507,8 +5507,11 @@ export class Orchestrator {
         ? await this.options.readRepositoryConfig(mirror.path, base)
         : undefined;
     const preview =
-      browserConfig?.mainCommit === base && !browserConfig.error
-        ? browserConfig.browser_check
+      browserConfig?.mainCommit === base && !browserConfig.error && browserConfig.browser_check
+        ? {
+            ...browserConfig.browser_check,
+            setup: browserConfig.setup?.map(({ paths: _paths, except: _except, ...step }) => step),
+          }
         : undefined;
     /* Invariant: The tools and pages of one check count its commands together. */
     const askedBy = new Map<string, CheckCommands>();

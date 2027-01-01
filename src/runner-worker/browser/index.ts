@@ -30,7 +30,7 @@ const runtime = createRequire(import.meta.url);
 const child = fileURLToPath(new URL("./child.ts", import.meta.url));
 
 /* Invariant: What `child.ts` reads. It runs alone in the sandbox, so it can only import types. */
-export type SandboxRequest = Omit<RunnerBrowser, "scriptGzip" | "install"> & {
+export type SandboxRequest = Omit<RunnerBrowser, "scriptGzip" | "setup" | "install"> & {
   script: string;
   browser: Pick<CheckBrowser, "name" | "executable" | "archive">;
   app: { mounts: readonly string[]; path: string };
@@ -117,8 +117,13 @@ export async function runBrowser(
     child: trustedCheckInstall(child),
   };
   const browser = await checkBrowser(options);
-  const { scriptGzip, install, ...visit } = request;
-  if (install) await installApp(install, { cwd, bun: driver.bun, runtimes, signal });
+  const { scriptGzip, setup = [], install, ...visit } = request;
+  const prepare = { cwd, bun: driver.bun, runtimes, signal };
+  for (const { id, run, timeoutSeconds: seconds } of setup) {
+    const attempt = () => installApp(run, { ...prepare, name: `setup item ${id}`, seconds });
+    await attempt().catch(attempt);
+  }
+  if (install) await installApp(install, prepare);
   const scratch = mkdtempSync(join(tmpdir(), "paws-browser-"));
   try {
     const content = Buffer.from(

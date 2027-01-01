@@ -49,7 +49,7 @@ test("trusted main supplies previews, browser checks and per-target names", asyn
   ]);
   expect(secretsForRun(config, "checks").map((r) => r.name)).toEqual(["TEST_DB", "OTHER"]);
   expect(config.plugins).toHaveLength(2);
-  const candidate = parseRepositoryConfig(yaml, "probes");
+  const candidate = parseRepositoryConfig(yaml, "checks");
   expect(candidate.plugins).toBeUndefined();
   expect(candidate.secrets).toBeUndefined();
   expect(livePreviewFor(candidate)).toBeUndefined();

@@ -763,9 +763,9 @@ describe("closeout gate", () => {
       ".agents/closeout.yaml": JSON.stringify({
         specVersion: "0.1",
         retry: { attempts_per_check: 5, fix_rounds_per_item: 3 },
-        setup: [{ id: "install", exec: ["sh", "-c", "exit 1"], timeoutSeconds: 30 }],
         items: [alwaysPass("test")],
       }),
+      ".agents/paws.yaml": "version: 1\nsetup: [{ id: install, run: exit 1, timeout: 30s }]\n",
     });
     try {
       const result = await runCloseoutGate({
@@ -791,9 +791,9 @@ describe("closeout gate", () => {
       ".agents/closeout.yaml": JSON.stringify({
         specVersion: "0.1",
         retry: { maxFailedAttemptsPerItem: 1, scope: "task" },
-        setup: [{ id: "install", exec: ["sh", "-c", "exit 1"], timeoutSeconds: 30 }],
         items: [alwaysPass("test")],
       }),
+      ".agents/paws.yaml": "version: 1\nsetup: [{ id: install, run: exit 1, timeout: 30s }]\n",
     });
     try {
       const input = {

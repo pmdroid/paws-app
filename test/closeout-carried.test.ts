@@ -17,6 +17,9 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
+const SETUP = (root: string) =>
+  `version: 1\nsetup:\n  - id: install\n    run: echo install >> ${path.join(root, "ran")}\n    timeout: 30s\n`;
+
 function policy(root: string): string {
   const ran = path.join(root, "ran");
   const mark = (id: string, extra = "") =>
@@ -31,10 +34,6 @@ function policy(root: string): string {
   ];
   return [
     'specVersion: "0.1"',
-    "setup:",
-    "  - id: install",
-    `    exec: ${mark("install")}`,
-    "    timeoutSeconds: 30",
     "items:",
     ...command("lint", "test -f ok && "),
     ...command("typecheck"),
@@ -52,8 +51,7 @@ function policy(root: string): string {
   ].join("\n");
 }
 
-const REPOSITORY_CONFIG = [
-  "version: 1",
+const PROBES = [
   "probes:",
   "  - id: contract",
   "    summary: Nothing breaks.",
@@ -62,7 +60,7 @@ const REPOSITORY_CONFIG = [
   "",
 ].join("\n");
 
-async function seed(edit: (yaml: string) => string = (yaml) => yaml, probes = true) {
+async function seed(edit: (yaml: string) => string = (yaml) => yaml, probes = true, setup = true) {
   const root = mkdtempSync(path.join(tmpdir(), "paws-carried-"));
   roots.push(root);
   const dir = path.join(root, "repo");
@@ -75,7 +73,10 @@ async function seed(edit: (yaml: string) => string = (yaml) => yaml, probes = tr
   await mkdir(path.join(dir, ".agents/skills/review"), { recursive: true });
   await mkdir(path.join(dir, ".agents/probes"), { recursive: true });
   await writeFile(path.join(dir, ".agents/closeout.yaml"), edit(policy(root)));
-  if (probes) await writeFile(path.join(dir, ".agents/paws.yaml"), REPOSITORY_CONFIG);
+  await writeFile(
+    path.join(dir, ".agents/paws.yaml"),
+    (setup ? SETUP(root) : "version: 1\n") + (probes ? PROBES : ""),
+  );
   await writeFile(path.join(dir, ".agents/skills/review/SKILL.md"), "# Review\n");
   await writeFile(
     path.join(dir, ".agents/probes/contract.ts"),
@@ -193,7 +194,7 @@ test("a setup step, a rule or an unknown id named in carried runs as today", asy
 }, 60_000);
 
 test("checks that are all carried or skipped create no worktree", async () => {
-  const repo = await seed((yaml) => yaml.replace(/setup:\n {2}- id: install\n.*\n.*\n/, ""), false);
+  const repo = await seed((yaml) => yaml, false, false);
   const head = repo.head;
   const worktrees = path.join(repo.pawsHome, "closeout", "tmp");
   const result = await runCloseoutGate({

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sealedCheckCommand } from "../sealed-launch";
@@ -48,9 +48,14 @@ test("only relative pages, capped script and bounded viewport are accepted", () 
     }).success,
   ).toBe(true);
   expect(RunnerCommandSchema.safeParse({ ...checks, account: true }).success).toBe(false);
+  const long = { id: "a", run: "😀".repeat(4096), timeoutSeconds: 30 };
+  expect(RunnerBrowserSchema.safeParse({ ...browser, setup: [long] }).success).toBe(true);
 
   for (const value of [
     { ...browser, paths: ["//outside.example"] },
+    { ...browser, setup: [] },
+    { ...browser, setup: [{ id: "a", run: "make\nid", timeoutSeconds: 30 }] },
+    { ...browser, setup: [{ id: "a", run: "make", timeoutSeconds: 3601 }] },
     { ...browser, install: "" },
     { ...browser, install: "bun install\nid" },
     { ...browser, paths: Array.from({ length: 21 }, (_, i) => `/${i}`) },
@@ -145,7 +150,12 @@ test.skipIf(Bun.env.PAWS_VERIFY_BROWSER_SANDBOX !== "1")(
           fetched, git, outside: existsSync(${JSON.stringify(outside)}) }));
       `,
       );
-      const visit = (on: "base" | "head", preview: object, install?: string) => {
+      const visit = (
+        on: "base" | "head",
+        preview: object,
+        install?: string,
+        setup?: { id: string; run: string; timeoutSeconds: number }[],
+      ) => {
         const script = `(async () => {
           let other = "blocked";
           try { other = await (await fetch("http://127.0.0.1:8081/")).text(); } catch {}
@@ -156,6 +166,7 @@ test.skipIf(Bun.env.PAWS_VERIFY_BROWSER_SANDBOX !== "1")(
             ...browser,
             on,
             preview: { port: 8080, ...preview },
+            ...(setup ? { setup } : {}),
             ...(install ? { install } : {}),
             scriptGzip: Buffer.from(Bun.gzipSync(Buffer.from(script))).toString("base64"),
           }),
@@ -191,7 +202,15 @@ test.skipIf(Bun.env.PAWS_VERIFY_BROWSER_SANDBOX !== "1")(
         const bytes = await visit(
           on,
           { command: "pinned-tool && bun --no-env-file --config=/dev/null app.ts" },
-          `pinned-tool && (sleep ${left} &) && bun install && bun install.ts`,
+          `test "$(cat order)" = "one two" && (sleep ${left} &) && bun install.ts`,
+          [
+            { id: "one", run: "pinned-tool && printf one > order", timeoutSeconds: 30 },
+            {
+              id: "two",
+              run: "test -e tried || { touch tried; exit 1; }; printf ' two' >> order && bun install",
+              timeoutSeconds: 60,
+            },
+          ],
         );
         const [page] = JSON.parse(bytes.toString());
         expect(page.status).toBe(200);
@@ -209,6 +228,10 @@ test.skipIf(Bun.env.PAWS_VERIFY_BROWSER_SANDBOX !== "1")(
       await expect(visit("head", start, "echo no such package; exit 3")).rejects.toThrow(
         "The install command failed with exit code 3.\nno such package",
       );
+      await expect(
+        visit("head", start, "touch installed", [{ id: "gen", run: "exit 5", timeoutSeconds: 30 }]),
+      ).rejects.toThrow("The setup item gen failed with exit code 5.");
+      expect(existsSync(join(work, "installed"))).toBe(false);
       await expect(visit("head", { command: "echo no config; exit 4" })).rejects.toThrow(
         /The app did not start for the page check\.\n.*exit code 4\.\nno config/,
       );

@@ -3,6 +3,7 @@ import {
   parseRepositoryConfig,
   REPOSITORY_CONFIG_PATH,
   type RepositoryProbe,
+  type RepositorySetupItem,
 } from "../../repository-config";
 import { lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
@@ -100,16 +101,19 @@ export function loadHomePolicy(home: string): TreeLoad {
   return loadTree(fsTree(home));
 }
 
-export function readRepositoryProbes(
+export function readRepositoryChecks(
   bytes: Uint8Array | null,
-): { ok: true; probes?: RepositoryProbe[] } | { ok: false; message: string } {
+):
+  | { ok: true; probes?: RepositoryProbe[]; setup?: RepositorySetupItem[] }
+  | { ok: false; message: string } {
   if (bytes === null) return { ok: true };
   const text = decodeUtf8(bytes);
   if (text === undefined)
     return { ok: false, message: `${REPOSITORY_CONFIG_PATH}: not UTF-8 text` };
-  const config = parseRepositoryConfig(text, "probes");
+  const config = parseRepositoryConfig(text, "checks");
   if (config.error !== undefined) return { ok: false, message: config.error };
-  return config.probes === undefined ? { ok: true } : { ok: true, probes: config.probes };
+  const { probes, setup } = config;
+  return { ok: true, ...(probes ? { probes } : {}), ...(setup ? { setup } : {}) };
 }
 
 function loadTree(tree: PolicyTree): TreeLoad {
@@ -122,7 +126,7 @@ function loadTree(tree: PolicyTree): TreeLoad {
   const config = tree.read(REPOSITORY_CONFIG_PATH);
   if (config.status === "error")
     return { ok: false, message: `${REPOSITORY_CONFIG_PATH}: ${config.message}` };
-  const repository = readRepositoryProbes(config.status === "file" ? config.bytes : null);
+  const repository = readRepositoryChecks(config.status === "file" ? config.bytes : null);
   if (!repository.ok) return repository;
   const state: WalkState = {
     tree,
@@ -152,6 +156,8 @@ function loadTree(tree: PolicyTree): TreeLoad {
     if (typeof rule === "string") return { ok: false, message: rule, probes: true };
     state.rules.push(rule);
   }
+  const setup = resolveSetup(state, repository.setup ?? []);
+  if (setup !== undefined) return { ok: false, message: `${REPOSITORY_CONFIG_PATH}: ${setup}` };
   const reviews = state.items.filter(
     (item): item is ResolvedReview => item.kind === "review" && !("supported" in item),
   );
@@ -174,12 +180,17 @@ function loadTree(tree: PolicyTree): TreeLoad {
   const skills = hashSkills(state);
   if (skills !== undefined) return { ok: false, message: skills };
   if (
-    repository.probes !== undefined &&
+    (repository.probes ?? repository.setup) !== undefined &&
     !state.files.some((file) => file.path === REPOSITORY_CONFIG_PATH)
   ) {
     state.files.push({
       path: REPOSITORY_CONFIG_PATH,
-      sha256: sha256Text(canonicalJson({ probes: state.rules })),
+      sha256: sha256Text(
+        canonicalJson({
+          probes: state.rules,
+          ...(state.setup.length > 0 ? { setup: state.setup } : {}),
+        }),
+      ),
     });
   }
   const files = sortPolicyFiles(state.files);
@@ -253,6 +264,7 @@ function walk(
   const text = decodeUtf8(read.bytes);
   if (text === undefined) return `${safe}: could not read the policy file`;
   const parsed = parsePolicy(text);
+  if (!parsed.ok && parsed.moved) return `\`${safe}\`: ${parsed.message}`;
   if (!parsed.ok)
     return `${safe}${parsed.line === undefined ? "" : `:${parsed.line}`}: ${parsed.message}`;
   for (const key of parsed.unknownKeys) state.unknownKeys.push(`${safe}:${key}`);
@@ -273,9 +285,6 @@ function walk(
     return "profiles is only allowed on the entry policy";
   }
   if (prefix.length === 0) state.profiles = document.profiles;
-  if (prefix.length > 0 && document.setup !== undefined && document.setup.length > 0) {
-    return "setup is only allowed on the entry policy";
-  }
   if (!state.seenFiles.has(safe)) {
     state.seenFiles.add(safe);
     state.files.push({ path: safe, sha256: sha256Hex(read.bytes) });
@@ -300,27 +309,6 @@ function walk(
     });
     if (nested !== undefined) return nested;
     state.importFiles[childPrefix] = repoPath(entry.path) ?? entry.path;
-  }
-  if (prefix.length === 0) {
-    for (const step of document.setup ?? []) {
-      if (!isSlug(step.id)) return `invalid id ${step.id}`;
-      if (state.ids.has(step.id)) return `duplicate requirement id ${step.id}`;
-      state.ids.add(step.id);
-      const paths = checkPathPatterns(step.paths ?? []);
-      const except = checkPathPatterns(step.except ?? []);
-      if (!except.ok) return except.message;
-      if (!paths.ok) return paths.message;
-      const resolved: ResolvedSetup = {
-        id: step.id,
-        kind: "setup",
-        gate: "beforePR",
-        exec: step.exec,
-        timeoutSeconds: step.timeoutSeconds,
-      };
-      if (paths.paths.length > 0) resolved.paths = paths.paths;
-      if (except.paths.length > 0) resolved.except = except.paths;
-      state.setup.push(resolved);
-    }
   }
   for (const [index, raw] of (document.items ?? []).entries()) {
     if (!isSlug(raw.id)) return `invalid id ${raw.id}`;
@@ -445,6 +433,33 @@ function walk(
     if (scoped.except !== undefined) item.except = scoped.except;
     if (raw.recheck === true) item.recheck = true;
     add(item);
+  }
+  return undefined;
+}
+
+/* Invariant: Checks get their ids first, so a clash names the field of the setup item. */
+function resolveSetup(
+  state: WalkState,
+  entries: readonly RepositorySetupItem[],
+): string | undefined {
+  for (const [index, entry] of entries.entries()) {
+    if (state.ids.has(entry.id))
+      return `id ${entry.id} at /setup/${index}/id is already the id of a check`;
+    state.ids.add(entry.id);
+    const paths = checkPathPatterns(entry.paths ?? []);
+    if (!paths.ok) return `${paths.message} at /setup/${index}/paths`;
+    const except = checkPathPatterns(entry.except ?? []);
+    if (!except.ok) return `${except.message} at /setup/${index}/except`;
+    const { id, run, timeoutSeconds } = entry;
+    state.setup.push({
+      id,
+      kind: "setup",
+      gate: "beforePR",
+      exec: ["sh", "-c", run],
+      timeoutSeconds,
+      ...(paths.paths.length > 0 ? { paths: paths.paths } : {}),
+      ...(except.paths.length > 0 ? { except: except.paths } : {}),
+    });
   }
   return undefined;
 }

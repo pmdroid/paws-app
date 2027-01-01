@@ -74,9 +74,10 @@ export async function installApp(
     runtimes: CheckRuntimes;
     signal: AbortSignal;
     seconds?: number;
+    name?: string;
   },
 ): Promise<void> {
-  const seconds = options.seconds ?? INSTALL_SECONDS;
+  const { seconds = INSTALL_SECONDS, name = "install command" } = options;
   const ran = await spawnArgv(
     [
       "/usr/bin/bwrap",
@@ -96,14 +97,14 @@ export async function installApp(
   options.signal.throwIfAborted();
   if (ran.timedOut)
     throw new BrowserCheckFailure(
-      `The install command ran longer than ${seconds / 60} minutes.`,
+      `The ${name} ran longer than ${seconds / 60} minutes.`,
       ran.stderr,
     );
   if (!ran.started || ran.exitCode !== 0)
     throw new BrowserCheckFailure(
       ran.started
-        ? `The install command failed with exit code ${ran.exitCode ?? "unknown"}.`
-        : "The install command could not start.",
+        ? `The ${name} failed with exit code ${ran.exitCode ?? "unknown"}.`
+        : `The ${name} could not start.`,
       ran.stderr,
     );
 }
