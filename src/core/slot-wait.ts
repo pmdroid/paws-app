@@ -32,8 +32,7 @@ type LimitCode = "member_limit" | "workspace_limit";
 
 /* Invariant: Why an item waits for its issue VM, with its numbers. Code and pages read this and never the line beside it, which is only for people. */
 export type IssueVmWait = Readonly<
-  | { code: Exclude<IssueVmWaitCode, LimitCode> }
-  | { code: LimitCode; inUse: number; limit: number }
+  { code: Exclude<IssueVmWaitCode, LimitCode> } | { code: LimitCode; inUse: number; limit: number }
 >;
 /* Why: A slot hold without one waits for anything else, or is from before the codes. Both count as an ordinary wait. */
 export type SlotWait = IssueVmWait | Readonly<{ code: "free_runner" }>;

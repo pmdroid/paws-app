@@ -69,11 +69,13 @@ function rendered([waitingFor, wait, , , , more]: Case, detail: string): string 
   return renderMergeQueue(parsed.response);
 }
 
-test.each(CASES)("a row that waits for %s %o shows it whatever its sentence says", (...row) => {
-  const [, , detail, status, noted] = row as Case;
+const NAMED = CASES.map((row) => [row[0], row[1], row] as const);
+
+test.each(NAMED)("a row that waits for %s %o shows it whatever its words", (_for, _wait, row) => {
+  const [, , detail, status, noted] = row;
   const word = "Zzyzx";
-  const plain = rendered(row as Case, detail.replace(/\.$/, ""));
-  const other = rendered(row as Case, word);
+  const plain = rendered(row, detail.replace(/\.$/, ""));
+  const other = rendered(row, word);
   expect(plain).toContain(status);
   expect(other).toContain(status);
   expect(other.includes(word)).toBe(noted);

@@ -1012,7 +1012,7 @@ test.each([402, 500])(
       });
     const created = {
       wait: "Waiting for its issue VM to be created",
-      why: { code: "creating" },
+      why: { code: "creating" as const },
     };
     const refused = async (at: number) =>
       (await readAlerts(db, at, undefined, "ws")).filter(
