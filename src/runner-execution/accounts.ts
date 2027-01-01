@@ -66,7 +66,13 @@ const MANIFEST = "account.json";
 const ACTIVE = ".paws-active";
 const PUBLISHING = ".paws-publishing";
 const ADMISSION_MS = 60_000;
-export const ISSUE_VM_MARKER = "/etc/paws-runner/issue-vm";
+let issueVmMarker = "/etc/paws-runner/issue-vm";
+export const issueVmMarkerFile = () => issueVmMarker;
+export const onIssueVm = () => existsSync(issueVmMarker);
+// Why: Tests have to do the same on an issue VM as anywhere else, so they name a file of their own.
+export function useIssueVmMarker(path: string): void {
+  issueVmMarker = path;
+}
 const CACHES = ".paws-account-caches";
 const STATE = ".paws-account-state";
 const DISK_FOLDERS = each((side) => side.diskFolders);
@@ -197,7 +203,7 @@ export function onTmpfs(path: string): boolean {
 export function runnerAccountCache(
   agentHome: string,
   home: string,
-  issueVm = existsSync(ISSUE_VM_MARKER),
+  issueVm = onIssueVm(),
   executionId?: string,
 ): { cache: string; state: string } | null {
   if (!issueVm) return null;

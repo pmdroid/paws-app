@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { setJournalItemSource } from "../journal";
+import { setJournalItemSource } from "../core";
 
 type Operation = { name: string; now: () => number; owner?: string };
 const state = {

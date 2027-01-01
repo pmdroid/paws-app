@@ -25,7 +25,9 @@ export {
 export {
   RUNNER_ACCOUNT_HOMES,
   executionPrefix,
-  ISSUE_VM_MARKER,
+  issueVmMarkerFile,
+  onIssueVm,
+  useIssueVmMarker,
   RunnerAccountHomeError,
   markRunnerAccountSignedIn,
   openRunnerAccountHome,

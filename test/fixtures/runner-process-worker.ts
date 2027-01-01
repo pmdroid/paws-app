@@ -2,6 +2,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { executeRunnerCommand } from "../../src/runner-worker";
 import { sourceRepository } from "../local/source-repository";
+import "../issue-vm-marker";
 
 const [root, executionId] = process.argv.slice(2) as [string, string];
 const { repository, bundle } = sourceRepository(root);

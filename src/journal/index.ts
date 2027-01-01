@@ -4,7 +4,6 @@ export {
   journalItemId,
   journalReason,
   journalRejection,
-  setJournalItemSource,
   setJournalSink,
   startPhaseClock,
 } from "../core";
