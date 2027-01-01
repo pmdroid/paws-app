@@ -203,7 +203,10 @@ test("a member sets which issues a note is for, sees it in the history and undoe
   expect(await set(meta)).toMatchObject({ status: 409 });
   expect(await set({ scope_globs: ["../other/**"] })).toMatchObject({
     status: 409,
-    body: { error: 'operation 1: path "../other/**" must be relative to the repository' },
+    body: {
+      error: 'operation 1: path "../other/**" must be relative to the repository',
+      fault: { code: null, line: 'path "../other/**" must be relative to the repository' },
+    },
   });
   expect((await call("bob", `${REPO}/edits`, { operations: [] })).status).toBe(404);
   const undone = await call("ann", `${REPO}/undo`, { changeId: changed.body.changes[0]!.id });

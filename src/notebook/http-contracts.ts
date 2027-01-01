@@ -57,6 +57,12 @@ const change = label.extend({
   at: z.number(),
   undoable: z.boolean(),
 });
+const fault = z.object({
+  code: z.enum(["full", "too_long", "no_match", "many_match"]).nullable(),
+  line: z.string(),
+  size: z.number().optional(),
+  limit: z.number().optional(),
+});
 const notebook = scope.extend({
   revision: z.number(),
   size: z.number(),
@@ -94,7 +100,7 @@ const mutations = {
   200: notebook,
   400: errorBody,
   ...errors,
-  409: errorBody.extend({ operation: z.number().nullable(), notebook }),
+  409: errorBody.extend({ operation: z.number().nullable(), fault, notebook }),
 };
 export const notebookContracts = {
   list: route({

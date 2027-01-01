@@ -37,7 +37,6 @@ export function initializeWorkspaceGitHub(
           label: "Webhook secret",
           path: "/api/workspaces/github-app/webhook-secret",
           fields: [],
-          pendable: true,
           note: "Paws makes a new secret, sends it to GitHub and keeps the old one until GitHub accepts it.",
         },
       ]);

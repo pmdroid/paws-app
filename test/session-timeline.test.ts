@@ -55,6 +55,7 @@ test("an item with a tracker session shows its agent's updates and people's mess
       {
         kind: "action",
         personMessage: true,
+        message: { name: "Pat", text: "Keep it small.", queued: false },
         body: "Pat sent a message: Keep it small.",
         at: new Date(NOW + 2).toISOString(),
       },

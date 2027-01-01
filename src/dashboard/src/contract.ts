@@ -1021,6 +1021,8 @@ export interface StatusSessionTimeline {
     body: string;
     at: string;
     personMessage?: boolean;
+    /* Invariant: Who wrote a person message and the words alone; absent when a saved row names nobody. */
+    message?: { name: string; text: string; queued: boolean };
   }[];
   questions: {
     id: string;
@@ -2463,6 +2465,15 @@ function readFiledFrom(input: unknown, path: string): StatusFiledFrom {
   return { identifier, title: text(body, "title", path), path: text(body, "path", path) };
 }
 
+function readPersonMessage(input: unknown, path: string) {
+  const body = object(input, path);
+  return {
+    name: text(body, "name", path),
+    text: string(body, "text", path),
+    queued: boolean(body, "queued", path),
+  };
+}
+
 function readSessionTimeline(input: unknown, path: string): StatusSessionTimeline {
   const body = object(input, path);
   return {
@@ -2477,6 +2488,9 @@ function readSessionTimeline(input: unknown, path: string): StatusSessionTimelin
       return {
         kind: oneOf(string(activity, "kind", at), SESSION_ACTIVITY_KINDS, `${at}.kind`),
         ...(optionalBoolean(activity, "personMessage") ? { personMessage: true } : {}),
+        ...(activity.message === undefined
+          ? {}
+          : { message: readPersonMessage(activity.message, `${at}.message`) }),
         body: string(activity, "body", at),
         at: dateString(activity, "at", at),
       };

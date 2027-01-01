@@ -1,6 +1,6 @@
 import type { StatusQuestion, StatusSplit, StatusSplitDraft } from "../contract";
 import { esc, safeHref } from "./format";
-import { childProgress, splitChildren, splitFamily } from "./issue-split-progress";
+import { splitChildren, splitFamily } from "./issue-split-progress";
 import {
   questionAnswerDraft,
   questionAnswerLocked,
@@ -160,24 +160,8 @@ const runsFirst = (split: StatusSplit, position: number) =>
 const waitsOf = (split: StatusSplit, draft: StatusSplitDraft) =>
   draft.waitsFor.filter((position) => split.drafts[position] !== undefined);
 
-const CHILD_STATES: Partial<Record<string, string>> = {
-  merged: "Merged",
-  completed: "Merged",
-  question: "Needs input",
-  blocked: "Waiting",
-  waiting: "Waiting",
-  failed: "Failed",
-  stopped: "Stopped",
-  not_filed: "Not filed",
-  unseen: "Filed",
-};
-
 function listNote(split: StatusSplit, position: number): string {
   const draft = split.drafts[position]!;
-  if (split.status === "approved" || split.status === "auto") {
-    const kind = childProgress(split, position).kind;
-    return CHILD_STATES[kind] ?? "In progress";
-  }
   const waits = waitsOf(split, draft);
   if (waits.length) return `After ${waits.map(code).join(", ")}`;
   return runsFirst(split, position) ? "First" : "Parallel";
@@ -257,7 +241,7 @@ function decisionForm(input: SplitCardInput): string {
   const id = question.id;
   const locked = questionAnswerLocked(id);
   const disabled = locked ? ' disabled=""' : "";
-  const approve = question.options.find((option) => /^split into /i.test(option));
+  const approve = question.options.find((option) => option !== KEEP_OPTION);
   const keep = question.options.find((option) => option === KEEP_OPTION);
   const canApprove = approve !== undefined;
   const explain = canApprove

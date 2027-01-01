@@ -787,6 +787,7 @@ const activity = z.object({
   body: text,
   at: text,
   personMessage: flag.optional(),
+  message: z.object({ name: text, text, queued: flag }).optional(),
 });
 const prompt = z.object({
   undeliveredTo: text.optional(),

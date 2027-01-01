@@ -208,6 +208,7 @@ export {
   inheritPersonMergeSteps,
   personMergeRequiredSteps,
 } from "./person-merge";
+export { personMessageBody, personMessageOf } from "./person-message";
 export {
   hootWorkSteps,
   markHootWorkSteps,
