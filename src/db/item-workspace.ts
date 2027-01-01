@@ -1,4 +1,4 @@
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, inArray } from "drizzle-orm";
 import { LINEAR_PROVIDER } from "../core";
 import type { Q, Steps } from "./db";
 import { filedIssueOriginsSteps } from "./item-filed-issues";
@@ -91,4 +91,69 @@ export function* followUpAccessibleSteps(
     clientId ?? "",
   );
   return visible.includes(key);
+}
+
+/* Security: `followUpAccessibleSteps` for one person and many items. How many queries it takes depends on how deep follow-ups of
+ * follow-ups go, and not on how many items there are. */
+export function* followUpsAccessibleSteps(
+  q: Q,
+  itemIds: readonly string[],
+  { workspaceId, userId }: { workspaceId: string; userId: string },
+): Steps<Set<string>> {
+  const { workItem: i, itemFiledIssue: f, linearSession: s } = q.t;
+  const items = new Map<string, { provider: string | null; sessionKey: string | null }>();
+  const origins = new Map<string, string[]>();
+  for (let level = [...new Set(itemIds)]; level.length;) {
+    const rows = yield* q.all(
+      q.orm
+        .select({ id: i.id, provider: i.issueProvider, sessionKey: i.sessionKey })
+        .from(i)
+        .where(inArray(i.id, level)),
+    );
+    for (const { id, ...row } of rows) items.set(id, row);
+    const links = yield* q.all(
+      q.orm
+        .select({ child: f.sourceRef, origin: f.itemId })
+        .from(f)
+        .where(and(eq(f.sourceKind, ITEM_DEPENDENCY), inArray(f.sourceRef, level)))
+        .orderBy(asc(f.filedAt), asc(f.itemId)),
+    );
+    for (const id of level) origins.set(id, []);
+    for (const { child, origin } of links) origins.get(child)!.push(origin);
+    level = [...new Set(links.map(({ origin }) => origin))].filter((id) => !origins.has(id));
+  }
+  const sessionOf = (itemId: string) => {
+    const pending = new Set([itemId]);
+    for (const id of pending)
+      for (const origin of origins.get(id)!) {
+        const key = items.get(origin)?.sessionKey;
+        if (key) return key;
+        pending.add(origin);
+      }
+    return null;
+  };
+  const open = (id: string) =>
+    !origins.get(id)!.length && items.get(id)?.provider !== LINEAR_PROVIDER;
+  const accessible = new Set(itemIds.filter(open));
+  const asked = itemIds
+    .filter((id) => !accessible.has(id))
+    .map((id) => ({ id, session: sessionOf(id) }));
+  const sessions = asked.flatMap(({ session }) => session ?? []);
+  const clients = new Map(
+    (sessions.length
+      ? yield* q.all(
+          q.orm
+            .select({ id: s.sessionId, client: s.oauthClientId })
+            .from(s)
+            .where(inArray(s.sessionId, sessions)),
+        )
+      : []
+    ).map(({ id, client }) => [id, client]),
+  );
+  const byClient = Map.groupBy(asked, ({ session }) => clients.get(session ?? "") ?? "");
+  for (const [client, rows] of byClient) {
+    const visible = new Set(yield* workspaceSessionIdsSteps(q, workspaceId, userId, client));
+    for (const { id } of rows) if (visible.has(nativeItemVisibilityKey(id))) accessible.add(id);
+  }
+  return accessible;
 }
