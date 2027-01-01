@@ -9,6 +9,9 @@ export const BUILT_IN_HIGH_RISK_GLOBS = [".agents/**", ".paws/**", ".rulecheck/*
 export type RuleFileGlob = (typeof BUILT_IN_HIGH_RISK_GLOBS)[number];
 /* Security: In a configuration repository these files say who may start an agent, so `merge.rule_files` can't leave them to the checks. */
 export const WORKFLOW_FILES = ".paws/workflows/**";
+/* Security: These folders count at every depth, because a policy can import `apps/web/.agents/checks.yaml`. */
+export const ruleFolderPaths = (folders: readonly string[]) => folders.map((glob) => `**/${glob}`);
+export const RULE_FILE_PATHS: readonly string[] = ruleFolderPaths(BUILT_IN_HIGH_RISK_GLOBS);
 export const HIGH_RISK_GLOB_MAX = 300;
 export const HIGH_RISK_GLOBS_MAX = 200;
 
@@ -29,6 +32,16 @@ export function highRiskGlobError(glob: string): string | null {
   return null;
 }
 
+/* Security: What main's policy loads from outside the rule folders. A skill is its whole folder, so a file that a change adds there counts too. */
+export function loadedRuleFiles(loaded: Iterable<string>): string[] {
+  const outside = classifyRisk([...loaded], ["**"]).paths.filter(
+    (path) => classifyRisk([path], RULE_FILE_PATHS).tier === "normal",
+  );
+  const skills = outside.filter((path) => path.endsWith("/SKILL.md"));
+  return [...outside, ...skills.map((path) => path.replace(/SKILL\.md$/, "**"))];
+}
+
+/* Why: A listed path can hold characters that mean something else in a glob, such as `app/[id]/checks.yaml`. */
 export function classifyRisk(
   changed: readonly string[],
   globs: readonly string[],
@@ -37,7 +50,7 @@ export function classifyRisk(
     .filter((glob) => highRiskGlobError(glob) === null)
     .map((glob) => new Bun.Glob(glob));
   const paths = [...new Set(changed)]
-    .filter((path) => matchers.some((matcher) => matcher.match(path)))
+    .filter((path) => globs.includes(path) || matchers.some((matcher) => matcher.match(path)))
     .sort();
   return { tier: paths.length > 0 ? "high" : "normal", paths };
 }

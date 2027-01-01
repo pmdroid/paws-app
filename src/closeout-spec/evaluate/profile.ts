@@ -1,6 +1,6 @@
-import { routeFits } from "../../core";
+import { loadedRuleFiles, routeFits } from "../../core";
 import { PUBLIC_POLICY_PATH } from "../policy/resolve";
-import type { PolicyProfiles, ResolvedRequirement } from "../types";
+import type { PolicyFile, PolicyProfiles, ResolvedRequirement } from "../types";
 
 export type CloseoutRoute = {
   name: string;
@@ -30,7 +30,12 @@ export function skipReason(item: { optional?: boolean; skipped?: string }): stri
 /* Why: An added check always runs, so it can't be lost to its own paths or to a change that outgrew
    the route. A skip needs a change that still fits the route, and counts for nothing while unsure. */
 export function applyProfile<
-  P extends { items: ResolvedRequirement[]; profiles?: PolicyProfiles; entryPath?: string | null },
+  P extends {
+    items: ResolvedRequirement[];
+    profiles?: PolicyProfiles;
+    entryPath?: string | null;
+    files?: readonly PolicyFile[];
+  },
 >(policy: P, route: CloseoutRoute | undefined, change: RoutedChange): Profiled<P> {
   if (route === undefined) return { ok: true, policy };
   const profile = Object.hasOwn(policy.profiles ?? {}, route.profile)
@@ -43,7 +48,7 @@ export function applyProfile<
     };
   const skip = new Set(profile.skip);
   const add = new Set(profile.add);
-  const misfit = skip.size === 0 ? undefined : unfit(route, change);
+  const misfit = skip.size === 0 ? undefined : unfit(route, change, policy.files ?? []);
   const items = policy.items.map((item): ResolvedRequirement => {
     if (add.has(item.id)) return addedItem(item);
     if (skip.has(item.id) && misfit === undefined)
@@ -61,11 +66,18 @@ export function applyProfile<
   };
 }
 
-function unfit(route: CloseoutRoute, change: RoutedChange): string | undefined {
+function unfit(
+  route: CloseoutRoute,
+  change: RoutedChange,
+  files: readonly PolicyFile[],
+): string | undefined {
   const { paths, lines } = change;
   if (paths == null || lines === undefined)
     return "The changed files could not be compared with the route.";
-  const fit = routeFits(route, { paths, lines }, route.highRiskGlobs);
+  const fit = routeFits(route, { paths, lines }, [
+    ...route.highRiskGlobs,
+    ...loadedRuleFiles(files.map((file) => file.path)),
+  ]);
   return fit.fits ? undefined : fit.reason;
 }
 

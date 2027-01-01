@@ -185,7 +185,7 @@ test("workflows of a configuration repository need a person, whatever its own fi
           {},
           { [path]: "a\n" },
           await db.run((q) =>
-            personFilesSteps(q, { owner: "acme", repo: name }, ruleFilesForPerson),
+            personFilesSteps(q, { owner: "acme", repo: name }, ruleFilesForPerson, []),
           ),
         )
       ).paths;

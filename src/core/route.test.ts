@@ -32,6 +32,12 @@ test("a path outside the route does not fit", () => {
 });
 
 test("a path under .agents/ does not fit even when the route covers it", () => {
+  const deep = { ...route, paths: ["**"] };
+  const nested = { paths: ["apps/web/.agents/checks.yaml"], lines: 2 };
+  expect(routeFits(deep, nested, [])).toEqual({
+    fits: false,
+    reason: "apps/web/.agents/checks.yaml is a high-risk path.",
+  });
   expect(routeFits(route, { paths: [".agents/paws.yaml"], lines: 2 }, [])).toEqual({
     fits: false,
     reason: ".agents/paws.yaml is a high-risk path.",

@@ -1,5 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { classifyRisk, classifyRuleFiles, highRiskGlobError, riskLine } from "./risk";
+import {
+  classifyRisk,
+  classifyRuleFiles,
+  highRiskGlobError,
+  loadedRuleFiles,
+  RULE_FILE_PATHS,
+  riskLine,
+} from "./risk";
 
 const PAWS_APP = [
   "src/auth/**",
@@ -88,6 +95,24 @@ describe("classifyRuleFiles", () => {
     expect(classifyRuleFiles([CONFIG], ALL, CONFIG).matches).toEqual([
       { path: CONFIG, lists: ["built-in", "rule-files"] },
     ]);
+  });
+});
+
+describe("rule files in any folder", () => {
+  test("a rule folder counts at every depth, and a name that only looks like one doesn't", () => {
+    const deep = ["apps/web/.agents/checks.yaml", "a/b/.paws/x", "a/.rulecheck/rules/b.ts"];
+    const other = ["apps/web/.agentsx/a", "docs/agents/a.md", "apps/.agents"];
+    expect(classifyRisk([...deep, ...other, ".paws/x"], RULE_FILE_PATHS).paths).toEqual(
+      [...deep, ".paws/x"].sort(),
+    );
+  });
+
+  test("what the policy loads from elsewhere counts, a skill with its whole folder", () => {
+    const files = [".agents/closeout.yaml", "ci/[a]/checks.yaml", "skills/review/SKILL.md"];
+    const loaded = loadedRuleFiles(files);
+    expect(loaded).toEqual([...files.slice(1), "skills/review/**"]);
+    const changed = ["ci/[a]/checks.yaml", "ci/b/checks.yaml", "skills/review/new.md", "src/a.ts"];
+    expect(classifyRisk(changed, loaded).paths).toEqual([changed[0]!, changed[2]!]);
   });
 });
 

@@ -521,7 +521,7 @@ agents:
 
 A rule that names a preset the file doesn't define makes the file invalid, and every agent that a used preset names must be installed. Labels in an issue tracker don't choose a preset.
 
-When Paws starts a run, it compares the task's scope estimate with the rules in order, and the first rule that fits wins. A rule fits when every estimated file matches one of its `paths` globs, the file and line counts stay within its limits, and no file is high-risk. High-risk files are those under `.agents/`, `.paws/` and `.rulecheck/`, plus those matching `merge.high_risk_paths`. Paws doesn't route an item when the estimate is missing or not confident, when the delegation has other items, when the preset's implementer matches the reviewer, or when that implementer is unusable on the repository's runners. A routed run changes only the implementer; the reviewer stays as it would be. A run keeps its route for retries. Removing a rule affects only new runs.
+When Paws starts a run, it compares the task's scope estimate with the rules in order, and the first rule that fits wins. A rule fits when every estimated file matches one of its `paths` globs, the file and line counts stay within its limits, and no file is high-risk. High-risk files are those in an `.agents`, `.paws` or `.rulecheck` folder at any depth and those that the policy on main loads from elsewhere, plus those matching `merge.high_risk_paths`. Paws doesn't route an item when the estimate is missing or not confident, when the delegation has other items, when the preset's implementer matches the reviewer, or when that implementer is unusable on the repository's runners. A routed run changes only the implementer; the reviewer stays as it would be. A run keeps its route for retries. Removing a rule affects only new runs.
 
 A rule's optional `checks` names a [profile](#choose-checks-for-each-kind-of-work) in `.agents/closeout.yaml`, so this kind of work runs other checks. The profile stays when another agent does the work, such as after Paws restarts an item that outgrew its rule. If you remove the rule or its `checks`, work that starts again runs without the profile, and Paws says so in the session.
 
@@ -563,7 +563,7 @@ merge:
 
 #### Choose who approves rule files
 
-A person approves each change to `.agents/**`, `.paws/**` and `.rulecheck/**` before the merge, because these files decide how Paws works on the repository. `merge.rule_files` can leave one of the three folders to the checks:
+A person approves each change to `.agents/**`, `.paws/**` and `.rulecheck/**` before the merge, because these files decide how Paws works on the repository. This covers folders with these names at every depth, such as `apps/web/.agents/checks.yaml`. It also covers each file that `.agents/closeout.yaml` on main loads from elsewhere: an import, a probe or a skill with its whole folder. `merge.rule_files` can leave one of the three to the checks:
 
 ```yaml
 merge:
@@ -573,6 +573,8 @@ merge:
 ```
 
 - `person` is the default, also for a folder that isn't listed. With `checks`, the change merges like any other once Closeout accepts it.
+- The choice for `.agents/**` also decides about the files that the policy loads from elsewhere.
+- While Paws can't read the policy on main, every change needs a person, unless `.agents/**` is left to the checks.
 - Paws reads the choice from main, so a pull request can't change the rule for itself.
 - A change to this choice always needs a person, whatever it says.
 - Work that came in from outside still needs a person for the exact commit.

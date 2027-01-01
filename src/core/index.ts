@@ -244,7 +244,10 @@ export { errorSummary, isTransientDatabaseError, withPostgresReason } from "./er
 export { startPhaseClock } from "./start-phases";
 export {
   BUILT_IN_HIGH_RISK_GLOBS,
+  RULE_FILE_PATHS,
   classifyRisk,
+  loadedRuleFiles,
+  ruleFolderPaths,
   HIGH_RISK_GLOBS_MAX,
   RULE_FILE_CHOICE_CHANGED,
   WORKFLOW_FILES,
