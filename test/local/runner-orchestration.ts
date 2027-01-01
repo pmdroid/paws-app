@@ -43,6 +43,11 @@ import { saveSchedulingContext } from "../scheduling-context";
 import { attachTestWork, startTestWork, testIssue } from "../start-work";
 import { checksOf } from "../closeout-runner";
 
+const checkArgv = (id: string) =>
+  id === "prepare"
+    ? ["sh", "-c", "/forbidden-local-check setup"]
+    : ["/forbidden-local-check", "check"];
+
 export const RUNNER_ORCHESTRATION_SCENARIOS = [
   "success",
   "error",
@@ -98,7 +103,6 @@ async function createRunnerRepository(root: string) {
     join(source, ".agents/closeout.yaml"),
     JSON.stringify({
       specVersion: "0.1",
-      setup: [{ id: "prepare", exec: ["/forbidden-local-check", "setup"], timeoutSeconds: 5 }],
       items: [
         {
           id: "check",
@@ -117,6 +121,10 @@ async function createRunnerRepository(root: string) {
         },
       ],
     }),
+  );
+  writeFileSync(
+    join(source, ".agents/paws.yaml"),
+    "version: 1\nsetup: [{ id: prepare, run: /forbidden-local-check setup, timeout: 5s }]\n",
   );
   await git(["-C", source, "add", "."]);
   await git(["-C", source, "commit", "-m", "Fixture policy"]);
@@ -399,10 +407,7 @@ export async function probeRunnerOrchestration(
                         ? {}
                         : {
                             result: {
-                              argv: [
-                                "/forbidden-local-check",
-                                id === "prepare" ? "setup" : "check",
-                              ],
+                              argv: checkArgv(id),
                               head,
                               exitCode: failing && id === "check" ? 1 : 0,
                               timedOut: false,
@@ -532,7 +537,7 @@ export async function probeRunnerOrchestration(
                           id,
                           status: "passed",
                           result: {
-                            argv: ["/forbidden-local-check", id === "prepare" ? "setup" : "check"],
+                            argv: checkArgv(id),
                             head: result.checkpoint?.sha ?? "",
                             exitCode: 0,
                             timedOut: false,

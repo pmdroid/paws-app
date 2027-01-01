@@ -11,7 +11,7 @@ export type PageChecks = Pick<
   "rulecheckMode" | "browser"
 >;
 type Browser = NonNullable<PageChecks["browser"]>;
-type App = Browser["preview"] & Pick<Browser, "install">;
+type App = Browser["preview"] & Pick<Browser, "setup" | "install">;
 type BrowserRun = ToolRun & Pick<RunAgentResult, "checkRunnerId">;
 type BrowserPort = (command: PageChecks, requiredRunner?: string) => Promise<BrowserRun>;
 
@@ -81,7 +81,7 @@ export function pathsIn(config: JsonValue): string[] {
 /* Security: The URL paths and app start command are trusted-main policy values, not candidate
  * data or arbitrary plugin input. Handles are object identities scoped to one check. */
 export function stageBrowserPages(
-  { install, ...preview }: App,
+  { setup, install, ...preview }: App,
   paths: readonly string[],
   commits: Readonly<Record<CandidateSide, string>>,
   run: BrowserPort,
@@ -116,6 +116,7 @@ export function stageBrowserPages(
               ...(ignoreSelectors ? { ignoreSelectors: [...ignoreSelectors] } : {}),
               paths: [...requested],
               preview,
+              ...(setup?.length ? { setup } : {}),
               ...(install ? { install } : {}),
               on,
               head: commits[on],

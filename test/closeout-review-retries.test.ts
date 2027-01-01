@@ -16,7 +16,12 @@ const finding = (location: string, severity: Finding["severity"] = "P1"): Findin
   evidence: "Reproduced in fixture",
 });
 
-function fixture(cap: unknown = 12, scope = "task", extra: Record<string, unknown> = {}) {
+function fixture(
+  cap: unknown = 12,
+  scope = "task",
+  extra: Record<string, unknown> = {},
+  setup?: { id: string; run: string; timeout: string },
+) {
   const root = mkdtempSync(join(tmpdir(), "paws-review-retry-"));
   const repo = join(root, "repo");
   const origin = join(root, "origin.git");
@@ -58,6 +63,8 @@ function fixture(cap: unknown = 12, scope = "task", extra: Record<string, unknow
     ...extra,
   };
   writeFileSync(join(repo, ".agents/closeout.yaml"), JSON.stringify(policy));
+  if (setup)
+    writeFileSync(join(repo, ".agents/paws.yaml"), JSON.stringify({ version: 1, setup: [setup] }));
   git("-C", repo, "add", ".");
   git("-C", repo, "commit", "-m", "Policy fixture");
   git("-C", repo, "push", "origin", "HEAD:main");
@@ -277,7 +284,8 @@ test("commands and setup retain the ordinary limit with progress-aware reviews",
     const fx = fixture(
       12,
       "task",
-      kind === "setup" ? { setup: [command] } : { items: [{ ...command, kind, gate: "beforePR" }] },
+      kind === "setup" ? {} : { items: [{ ...command, kind, gate: "beforePR" }] },
+      kind === "setup" ? { id: "fail", run: "exit 1", timeout: "10s" } : undefined,
     );
     try {
       for (let round = 0; round < 3; round += 1) {
@@ -316,9 +324,7 @@ test("policies without retry default to three failed review attempts", async () 
 });
 
 test("exhausted reviews prevent further setup and command execution", async () => {
-  const fx = fixture(12, "task", {
-    setup: [{ id: "prepare", exec: ["true"], timeoutSeconds: 10 }],
-  });
+  const fx = fixture(12, "task", {}, { id: "prepare", run: "true", timeout: "10s" });
   try {
     for (let round = 0; round < 3; round += 1) {
       expect((await fx.review([finding("src/repeat.ts")])).ok).toBe(true);
@@ -396,11 +402,7 @@ test("fixes left follow the latest failed review, not the evidence path order", 
 });
 
 test("fixes left count a failed setup step at its own limit", async () => {
-  const fx = fixture(12, "task", {
-    setup: [
-      { id: "install", exec: [process.execPath, "-e", "process.exit(1)"], timeoutSeconds: 10 },
-    ],
-  });
+  const fx = fixture(12, "task", {}, { id: "install", run: "exit 1", timeout: "10s" });
   try {
     const result = await run({ ...fx.input(), pawsHome: join(fx.root, "paws") });
     expect(result.items.find((item) => item.id === "install")?.state).toBe("exhausted");

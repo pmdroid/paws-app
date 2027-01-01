@@ -42,6 +42,7 @@ type Scenario = {
   bypass?: string[];
   verdicts?: Record<string, "pass" | "blocked">;
   top?: string;
+  config?: string;
   remote?: boolean;
   // Why: What fails in one more gate at the same commit, without and with the bypass.
   retry?: string[];
@@ -162,6 +163,7 @@ async function scenario(items: string[], options: Scenario = {}) {
         "",
       ].join("\n"),
     );
+    if (options.config) await writeFile(path.join(dir, ".agents/paws.yaml"), options.config);
     await writeFile(path.join(dir, ".agents/skills/review/SKILL.md"), "# Review\n");
     await git("add", ".");
     await git("commit", "-m", "init");
@@ -478,7 +480,7 @@ describe("after", () => {
         review("review"),
         plugin("last", ", after: [review]"),
       ],
-      { top: 'setup: [{ id: install, gate: beforePR, exec: ["install"], timeoutSeconds: 30 }]' },
+      { config: "version: 1\nsetup: [{ id: install, run: install, timeout: 30s }]\n" },
     );
     expect(events).toEqual(["install", "test", "flow", "check", "review", "last"]);
     expect(result.outcome).toBe("accepted");

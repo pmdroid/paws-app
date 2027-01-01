@@ -3,10 +3,6 @@ description: Bun install, typecheck, and tests must pass before a pull request. 
 retry:
   maxFailedAttemptsPerItem: 3
   scope: task
-setup:
-  - id: install
-    exec: ["bun", "install", "--frozen-lockfile"]
-    timeoutSeconds: 600
 items:
   - id: typecheck
     kind: command

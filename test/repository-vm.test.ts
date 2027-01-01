@@ -39,12 +39,33 @@ test.each([
 });
 
 describe("parseRepositoryConfig", () => {
-  test.each(["all", "probes"] as const)("rejects legacy rules in %s scope", (scope) => {
+  test.each(["all", "checks"] as const)("rejects legacy rules in %s scope", (scope) => {
     const config = parseRepositoryConfig("version: 1\nrules: { mode: enforce }\n", scope);
     expect(config.error).toContain("rulecheck.mode");
   });
 
-  test.each(["all", "probes"] as const)("rejects a pipeline in %s scope", (scope) => {
+  test.each(["all", "checks"] as const)("reads setup in order in %s scope", (scope) => {
+    const read = (setup: string) => parseRepositoryConfig(`version: 1\nsetup:\n${setup}`, scope);
+    const items = `  - { id: install, run: bun install && bun run build }
+  - { id: gen, run: make gen, timeout: 60m, paths: ["src/**"], except: ["src/docs/**"] }\n`;
+    expect(read(items)).toMatchObject({
+      setup: [
+        { id: "install", run: "bun install && bun run build", timeoutSeconds: 600 },
+        { id: "gen", run: "make gen", timeoutSeconds: 3600, paths: ["src/**"] },
+      ],
+    });
+    for (const [item, field] of [
+      ["{ id: Bad_Id, run: make }", "/setup/0/id must match pattern"],
+      ["{ id: a, run: make }\n  - { id: a, run: make }", "duplicate id a at /setup/1/id"],
+      ["{ id: a, run: make, timeout: 3601s }", "more than 60m at /setup/0/timeout"],
+      ["{ id: a, run: make, timeout: 0m }", "/setup/0/timeout must match pattern"],
+      ['{ id: a, run: "make\\nmake" }', "/setup/0/run must match pattern"],
+      ["{ id: a, run: make, except: [b] }", "/setup/0 must have property paths"],
+    ])
+      expect(read(`  - ${item}\n`).error).toContain(field!);
+  });
+
+  test.each(["all", "checks"] as const)("rejects a pipeline in %s scope", (scope) => {
     for (const list of ["[]", "[{ use: verify-widgets }]"])
       expect(parseRepositoryConfig(`version: 1\npipeline: ${list}\n`, scope).error).toBe(
         "`.agents/paws.yaml` is invalid: replace pipeline with items in .agents/closeout.yaml, one for each plugin check.",

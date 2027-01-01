@@ -50,12 +50,9 @@ function acme(slow: Record<string, number> = {}, attempts?: number): Acme {
   writeFileSync(join(repo, "README.md"), "acme\n");
   commit(repo);
   git(repo, ["update-ref", "refs/remotes/origin/main", "HEAD"]);
-  const step = (id: string) =>
-    JSON.stringify([
-      "sh",
-      "-c",
-      `sleep ${slow[id] ?? 0}; echo "${id} bail=$PAWS_TEST_BAIL" >> ${log}; test ! -e ${join(failing, id)}`,
-    ]);
+  const line = (id: string) =>
+    `sleep ${slow[id] ?? 0}; echo "${id} bail=$PAWS_TEST_BAIL" >> ${log}; test ! -e ${join(failing, id)}`;
+  const step = (id: string) => JSON.stringify(["sh", "-c", line(id)]);
   const command = (id: string, timeoutSeconds: number) => [
     `  - id: ${id}`,
     "    kind: command",
@@ -75,10 +72,6 @@ function acme(slow: Record<string, number> = {}, attempts?: number): Acme {
     [
       'specVersion: "0.1"',
       ...(attempts === undefined ? [] : ["retry:", `  maxFailedAttemptsPerItem: ${attempts}`]),
-      "setup:",
-      "  - id: install",
-      `    exec: ${step("install")}`,
-      "    timeoutSeconds: 600",
       "items:",
       ...command("lint", 300),
       ...command("format", 300),
@@ -98,6 +91,9 @@ function acme(slow: Record<string, number> = {}, attempts?: number): Acme {
     join(repo, ".agents", "paws.yaml"),
     [
       "version: 1",
+      "setup:",
+      "  - id: install",
+      `    run: ${JSON.stringify(line("install"))}`,
       "probes:",
       "  - id: api-contract",
       "    summary: No removed field.",

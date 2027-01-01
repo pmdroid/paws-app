@@ -45,17 +45,18 @@ function repo(): string {
   return root;
 }
 
+function setup(root: string, run: string, ...extra: string[]): void {
+  const item = ["  - id: install", `    run: ${run}`, "    timeout: 30s", ...extra];
+  write(root, ".agents/paws.yaml", ["version: 1", "setup:", ...item, ""].join("\n"));
+}
+
 function policy(root: string, extra: string[] = []): void {
+  setup(root, '"true"', '    paths: ["bun.lock", "package.json"]');
   write(
     root,
     ".agents/closeout.yaml",
     [
       'specVersion: "0.1"',
-      "setup:",
-      "  - id: install",
-      '    exec: ["true"]',
-      "    timeoutSeconds: 30",
-      '    paths: ["bun.lock", "package.json"]',
       "items:",
       check("a-test", "services/a/**"),
       check("b-test", "services/b/**"),
@@ -134,15 +135,11 @@ test.each(["unrelated", "covered", "unscoped", "policy", "dirty pass", "dirty he
   "reports clean retained passes at the final head after %s changes",
   async (change) => {
     const root = repo();
-    const policyText = [
-      'specVersion: "0.1"',
-      "setup:",
-      '  - { id: install, exec: ["true"], timeoutSeconds: 30' +
-        (change === "unscoped" ? " }" : ", paths: [package.json] }"),
-      "items:",
-      check("a-test", "services/a/**"),
-    ].join("\n");
+    const policyText = ['specVersion: "0.1"', "items:", check("a-test", "services/a/**")].join(
+      "\n",
+    );
     write(root, ".agents/closeout.yaml", policyText);
+    setup(root, '"true"', ...(change === "unscoped" ? [] : ["    paths: [package.json]"]));
     git(root, ["add", "."]);
     git(root, ["commit", "-m", "policy"]);
     git(root, ["remote", "add", "origin", "."]);
@@ -277,15 +274,12 @@ test("deleting a covered file makes the check stale", async () => {
 });
 
 function lintPolicy(root: string): void {
+  setup(root, '"test ! -e setup-broken"');
   write(
     root,
     ".agents/closeout.yaml",
     [
       'specVersion: "0.1"',
-      "setup:",
-      "  - id: install",
-      '    exec: ["sh", "-c", "test ! -e setup-broken"]',
-      "    timeoutSeconds: 30",
       "items:",
       "  - id: lint",
       "    kind: command",
@@ -566,18 +560,11 @@ test("the runner finishes a parallel check after its peer fails", async () => {
 
 test("the runner runs an applicable setup step even when no command matches the change", async () => {
   const root = repo();
+  setup(root, '"true"');
   write(
     root,
     ".agents/closeout.yaml",
-    [
-      'specVersion: "0.1"',
-      "setup:",
-      "  - id: install",
-      '    exec: ["true"]',
-      "    timeoutSeconds: 30",
-      "items:",
-      check("a-test", "services/a/**"),
-    ].join("\n") + "\n",
+    ['specVersion: "0.1"', "items:", check("a-test", "services/a/**")].join("\n") + "\n",
   );
   git(root, ["add", "."]);
   git(root, ["commit", "-m", "policy"]);

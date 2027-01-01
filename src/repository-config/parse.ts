@@ -1,4 +1,10 @@
-import { livePreviewFor, type RunConfiguration } from "./run";
+import {
+  livePreviewFor,
+  setupItems,
+  type RepositorySetupItem,
+  type RunConfiguration,
+  type SetupEntry,
+} from "./run";
 import Ajv2020 from "ajv/dist/2020";
 import type { ErrorObject } from "ajv/dist/2020";
 import { parse } from "yaml";
@@ -63,6 +69,7 @@ export type RepositoryConfig = import("../closeout-spec").PolicyReadError &
     agents?: z.infer<typeof agentsSchema>;
     rulecheck?: RepositoryRulecheck;
     probes?: RepositoryProbe[];
+    setup?: RepositorySetupItem[];
     closeout?: RepositoryCloseout;
     browser_check?: { command: string; port: number; install?: string };
     limits?: RepositoryLimits;
@@ -84,6 +91,7 @@ type ConfigDocument = RunConfiguration & {
   agents?: unknown;
   rulecheck?: RepositoryRulecheck;
   probes?: RepositoryProbe[];
+  setup?: SetupEntry[];
   closeout?: RepositoryCloseout;
   browser_check?: { command: string; port: number; install?: string };
   limits?: RepositoryLimits;
@@ -175,7 +183,7 @@ const validate = new Ajv2020({ allErrors: true, strict: true }).compile<ConfigDo
 
 export function parseRepositoryConfig(
   text: string,
-  scope: "all" | "probes" = "all",
+  scope: "all" | "checks" = "all",
   receivePlugins?: (value: Record<string, unknown>) => void,
 ): RepositoryConfig {
   let value: unknown;
@@ -202,10 +210,11 @@ export function parseRepositoryConfig(
     return invalidRepositoryConfig(
       "Remove closeout.test. Set run_in: ci on the command in .agents/closeout.yaml to use pull request CI.",
     );
-  if (scope === "probes") {
-    if (!value || typeof value !== "object" || !("probes" in value))
+  if (scope === "checks") {
+    if (!value || typeof value !== "object" || !("probes" in value || "setup" in value))
       return { vm: { packages: [] } };
-    value = { version: "version" in value ? value.version : undefined, probes: value.probes };
+    const { version, probes, setup } = value as Record<string, unknown>;
+    value = { version, probes, setup };
   }
   if (
     value &&
@@ -223,6 +232,8 @@ export function parseRepositoryConfig(
     );
   if (value.preview?.secrets?.some((name) => !Object.hasOwn(value.secrets?.values ?? {}, name)))
     return invalidRepositoryConfig("preview.secrets names an undeclared secret.");
+  const setup = setupItems(value.setup);
+  if (typeof setup === "string") return invalidRepositoryConfig(setup);
   if (value.plugin_settings) receivePlugins?.(value.plugin_settings);
   const { max, pinned, packages = [] } = value.vm ?? {};
   for (const key of ["cpus", "memory_gb"] as const) {
@@ -249,6 +260,7 @@ export function parseRepositoryConfig(
     ...(value.session_search === undefined ? {} : { session_search: value.session_search }),
     ...(value.rulecheck === undefined ? {} : { rulecheck: value.rulecheck }),
     ...(value.probes === undefined ? {} : { probes: value.probes }),
+    ...(setup === undefined ? {} : { setup }),
     ...(value.closeout === undefined ? {} : { closeout: value.closeout }),
     ...(value.preview
       ? {

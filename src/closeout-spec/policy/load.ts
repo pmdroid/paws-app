@@ -16,7 +16,7 @@ import {
   loadHomePolicy,
   loadMemoryPolicy,
   PUBLIC_POLICY_PATH,
-  readRepositoryProbes,
+  readRepositoryChecks,
   type TreePolicy,
   unknownKeysWarning,
 } from "./resolve";
@@ -319,9 +319,9 @@ async function materialize(
           ? await loadFileAt({ repo, git }, commit, REPOSITORY_CONFIG_PATH)
           : { ok: true as const, bytes: null };
       if (!config.ok) return config;
-      const repository = readRepositoryProbes(config.bytes);
+      const repository = readRepositoryChecks(config.bytes);
       if (!repository.ok) return repository;
-      if (config.bytes !== null && repository.probes !== undefined)
+      if (config.bytes !== null && (repository.probes ?? repository.setup) !== undefined)
         files.set(REPOSITORY_CONFIG_PATH, config.bytes);
       const text = decodeUtf8(read.bytes);
       if (text !== undefined) {
