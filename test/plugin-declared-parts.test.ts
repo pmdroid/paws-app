@@ -35,7 +35,7 @@ const server = {
   roles: ["implementer"],
 };
 
-/* Why: Answers as an MCP server at every address of acme.example, and keeps the key that each request had. */
+/* Why: Answers as an MCP server at every address of acme.example, and keeps the key that each request had. An installed plugin runs in its own process, so `first` sends its requests here. */
 function fakeMcpServers() {
   const keys: { host: string; key: string | null }[] = [];
   const real = globalThis.fetch;
@@ -56,17 +56,35 @@ function fakeMcpServers() {
       ],
     },
   };
+  const answer = async (host: string, request: Request) => {
+    if (!host.endsWith(".acme.example")) return new Response(null, { status: 503 });
+    keys.push({ host, key: request.headers.get("authorization") });
+    if (request.method !== "POST") return new Response(null, { status: 405 });
+    const { method, id } = (await request.json()) as { method: string; id: number };
+    if (!answers[method]) return new Response(null, { status: 202 });
+    return Response.json({ jsonrpc: "2.0", id, result: answers[method] });
+  };
   globalThis.fetch = (async (input, init) => {
     const { hostname } = new URL(input instanceof Request ? input.url : input);
     if (hostname === "127.0.0.1") return real(input, init);
-    if (!hostname.endsWith(".acme.example")) return new Response(null, { status: 503 });
-    keys.push({ host: hostname, key: new Headers(init?.headers).get("authorization") });
-    if (init?.method !== "POST") return new Response(null, { status: 405 });
-    const { method, id } = JSON.parse(String(init.body));
-    if (!answers[method]) return new Response(null, { status: 202 });
-    return Response.json({ jsonrpc: "2.0", id, result: answers[method] });
+    return answer(hostname, new Request(input as Request, init));
   }) as typeof fetch;
-  return keys;
+  const listener = Bun.serve({
+    ...{ hostname: "127.0.0.1", port: 0 },
+    fetch: (request) => answer(request.headers.get("x-asked-host") ?? "", request),
+  });
+  cleanups.push(() => listener.stop(true));
+  const first = `{
+    const send = globalThis.fetch;
+    globalThis.fetch = async (input, init) => {
+      const { url, method, headers, body, signal } = new Request(input, init);
+      headers.set("x-asked-host", new URL(url).hostname);
+      const text = body ? await new Response(body).text() : undefined;
+      return send("${listener.url.href}", { method, headers, body: text, signal });
+    };
+  }
+`;
+  return { keys, first };
 }
 
 type Listed = {
@@ -79,11 +97,12 @@ type Listed = {
 };
 
 /* Why: A home with these packages. Each `visit` starts Paws, as after a restart. */
-async function installed(...packages: string[]) {
+async function installed(first: string, ...packages: string[]) {
   const home = await migratedHome();
   cleanups.push(() => rmSync(home, { recursive: true, force: true }));
   await withHomeStore(home, async (db) => {
-    for (const name of packages) await installPackagedPlugin(db, name);
+    for (const name of packages)
+      await installPackagedPlugin(db, name, 0, name === "mcp" ? first : "");
   });
   async function visit<T>(work: (page: Awaited<ReturnType<typeof pageOf>>) => Promise<T>) {
     const paws = await startPaws(localEnv(home));
@@ -129,8 +148,8 @@ async function pageOf(paws: { port?: number }) {
 }
 
 test("an MCP key, the 1Password token and the export setting work after a restart", async () => {
-  const keys = fakeMcpServers();
-  const { home, visit } = await installed("mcp", "1password", "cost-export");
+  const { keys, first } = fakeMcpServers();
+  const { home, visit } = await installed(first, "mcp", "1password", "cost-export");
   const vaults = [{ name: "team", repositories: ["acme/web"] }];
   const saved = await visit(async ({ workspaceId, save, bind }) => {
     const wiki = { ...server, id: "wiki", url: "https://wiki.acme.example/mcp" };
@@ -207,8 +226,8 @@ test("an MCP key, the 1Password token and the export setting work after a restar
 }, 60_000);
 
 test("a server with a saved key keeps its address and its place, and a new ID needs its own key", async () => {
-  const keys = fakeMcpServers();
-  const { visit } = await installed("mcp");
+  const { keys, first } = fakeMcpServers();
+  const { visit } = await installed(first, "mcp");
   await visit(async ({ read, save, bind }) => {
     const notes = { ...server, id: "notes", url: "https://notes.acme.example/mcp" };
     expect((await save(MCP, { servers: [server, notes] })).status).toBe(200);
@@ -280,7 +299,7 @@ async function saveKey(db: Db, dir: string, key: string) {
 }
 
 test("any secrets plugin reads the addresses it declares, and an unread address never leaves Paws", async () => {
-  const keys = fakeMcpServers();
+  const { keys } = fakeMcpServers();
   const { db, dir } = await workspace();
   const plugin = await saveKey(db, dir, "vault://team/docs");
   const reader = vault({ "vault://team/docs": "docs-key" });

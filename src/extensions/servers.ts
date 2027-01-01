@@ -5,6 +5,7 @@ import { journal } from "../journal";
 import type { InstalledExtension } from "../plugin-packages";
 import { pluginIdOf } from "../plugin-settings";
 import {
+  PluginProcessEnded,
   settingEntries,
   type AgentToolCaller,
   type AgentToolDefinition,
@@ -239,8 +240,10 @@ export function createServers(
           );
           const most = scope.role === "helper" ? HELPER_ANSWER_BYTES : undefined;
           answer = toolAnswer(result, read, most);
-        } catch {
-          if (!scope.signal?.aborted) await saveCatalog(key, server, null);
+        } catch (error) {
+          // Why: The plugin's process ends for all of its servers, and most of them did nothing wrong.
+          const ended = error instanceof PluginProcessEnded;
+          if (!ended && !scope.signal?.aborted) await saveCatalog(key, server, null);
         }
         const by =
           scope.role === "helper"

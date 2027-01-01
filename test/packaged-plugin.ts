@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -16,12 +17,14 @@ export async function packagedPlugin(name: string): Promise<{ default: unknown }
   return import(pathToFileURL(join(source, "dist/plugin.js")).href);
 }
 
-/* Why: Stores the package's build the way an installation does, without npm. */
-export async function installPackagedPlugin(db: Db, name: string, installedAt = 0) {
+/* Why: Stores the package's build the way an installation does, without npm. `first` is code that runs before the plugin's, also in its own process, where a test can't replace anything. */
+export async function installPackagedPlugin(db: Db, name: string, installedAt = 0, first = "") {
   await packagedPlugin(name);
   const dist = join(import.meta.dir, `../packages/plugin-${name}/dist`);
   const manifest = await Bun.file(join(dist, "paws-plugin.json")).json();
-  await storePlugin(db, manifest, await Bun.file(join(dist, "plugin.js")).bytes(), installedAt);
+  const code = new TextEncoder().encode(first + (await Bun.file(join(dist, "plugin.js")).text()));
+  const sha256 = createHash("sha256").update(code).digest("hex");
+  await storePlugin(db, { ...manifest, sha256 }, code, installedAt);
 }
 
 export function packagedPluginVersion(name: string): string {

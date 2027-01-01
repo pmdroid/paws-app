@@ -32,6 +32,7 @@ import {
   type VmProviderPlugin,
 } from "../plugins";
 import { extensionPartNames, extensionShapeProblem, partsOfExtension } from "./extension-parts";
+import { startPluginProcess } from "./extension-process";
 import { PluginPackageError, type PluginManifest, type PluginPackage } from "./manifest";
 
 /* Why: Building and checking a package needs no key. */
@@ -135,6 +136,32 @@ export async function startPlugin(
     if (isPluginSettingsError(error)) throw new PluginPackageError(error.message);
     throw new PluginPackageError("The plugin failed to start.", { cause: error });
   }
+  return checkedPlugin(plugin);
+}
+
+/* Invariant: A plugin with its own process ends it through `retire`, after its running calls. */
+export type StartedPlugin = Readonly<{ plugin: LoadedPlugin; retire(): void }>;
+
+/* Why: Paws reads the schemas of workflow steps and asks some of their functions without waiting, so a plugin with such steps runs inside Paws, under the guard. */
+export const hasOwnProcess = ({ kind, workflows }: Pick<PluginManifest, "kind" | "workflows">) =>
+  kind === "extension" && workflows === undefined;
+
+/* Security: Only the plugin's own process runs its code. Null when the code can't run there, because it is of another kind than the general one or has parts for workflows. */
+export async function startExtension(
+  options: Parameters<typeof startPluginProcess>[0],
+): Promise<StartedPlugin | null> {
+  const { of, plugin, retire } = await startPluginProcess(options);
+  try {
+    if (of === "extension" && plugin !== null) return { plugin: checkedPlugin(plugin), retire };
+  } catch (error) {
+    retire();
+    throw error;
+  }
+  retire();
+  return null;
+}
+
+function checkedPlugin(plugin: unknown): LoadedPlugin {
   const definition = (plugin as { definition?: PluginDefinition } | null | undefined)?.definition;
   if (!definition) throw new PluginPackageError("The plugin returned no definition.");
   try {
@@ -319,9 +346,31 @@ function partsProblem(plugin: Extension, manifest: PluginManifest) {
 export async function loadPluginPackage(
   { manifest, code }: PluginPackage,
   folder: string,
-  vm: VmPluginHost = NO_VMS,
-  network?: NetworkPluginHost,
-): Promise<LoadedPlugin> {
+  {
+    vm = NO_VMS,
+    network,
+    loadMs,
+    onEnd,
+  }: {
+    vm?: VmPluginHost;
+    network?: NetworkPluginHost;
+    loadMs?: number;
+    onEnd?: (reason: string) => void;
+  } = {},
+): Promise<StartedPlugin> {
+  if (hasOwnProcess(manifest)) {
+    const started = await startExtension({ name: manifest.package, code, loadMs, onEnd });
+    if (!started)
+      throw new PluginPackageError(
+        "The plugin's code and its manifest differ in: kind or workflows.",
+      );
+    const extension = started.plugin as Extension;
+    const problem =
+      definitionProblem(extension.definition, manifest) ?? partsProblem(extension, manifest);
+    if (!problem) return started;
+    started.retire();
+    throw new PluginPackageError(problem);
+  }
   const path = join(await mkdtemp(join(folder, `${manifest.id}-`)), "plugin.js");
   await writeFile(path, code, { flag: "wx", mode: 0o600 });
   const plugin = await startPlugin(
@@ -333,5 +382,5 @@ export async function loadPluginPackage(
     definitionProblem(plugin.definition, manifest) ??
     (manifest.kind === "extension" ? partsProblem(plugin as Extension, manifest) : null);
   if (problem) throw new PluginPackageError(problem);
-  return plugin;
+  return { plugin, retire: () => undefined };
 }

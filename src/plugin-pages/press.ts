@@ -20,7 +20,7 @@ import { bounded } from "../extensions";
 import { journal } from "../journal";
 import { checkRow, rowHash } from "../plugin-packages";
 import { pluginIdOf } from "../plugin-settings";
-import type { DataPart, PageButton, Press } from "../plugins";
+import { PluginProcessEnded, type DataPart, type PageButton, type Press } from "../plugins";
 import { redactAgentText } from "../runner-protocol";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
 import {
@@ -56,7 +56,7 @@ const FAILED: PluginPressResult = {
 const UNCERTAIN: PluginPressResult = {
   kind: "uncertain",
   message:
-    "The plugin didn't answer in time, so nobody knows what it did. Check the row before you try again.",
+    "The plugin didn't finish this, so nobody knows what it did. Check the row before you try again.",
 };
 
 /* Security: The plugin's own words reach a person only here, short and without the secrets that it read. */
@@ -101,11 +101,12 @@ async function run(
       const press: Press = Object.freeze({ id, row: seen, form, change });
       return resultOf(await button.run(paws, press), secrets);
     });
-  } catch {
+  } catch (error) {
+    const ended = error instanceof PluginProcessEnded;
     // Security: The plugin's own words can quote the row or what the person typed.
-    const reason = signal.aborted ? "too slow" : "failed";
+    const reason = signal.aborted ? "too slow" : ended ? "process ended" : "failed";
     journal(`plugin page press failed plugin=${of.plugin} button=${name} result=${reason}`);
-    return signal.aborted ? UNCERTAIN : FAILED;
+    return signal.aborted || ended ? UNCERTAIN : FAILED;
   }
 }
 

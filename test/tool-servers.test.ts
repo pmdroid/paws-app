@@ -4,7 +4,7 @@ import { z } from "zod";
 import mcp from "../packages/plugin-mcp/src/plugin";
 import { sealSecret } from "../src/credentials";
 import { replaceSecretSteps } from "../src/db";
-import type { ExtensionServers, ToolServer } from "../src/plugins";
+import { PluginProcessEnded, type ExtensionServers, type ToolServer } from "../src/plugins";
 import { pluginSettings } from "../src/plugins/api";
 import { extensionSite, repositoryFile } from "./extension-site";
 import { savePluginValues } from "./plugin-values";
@@ -59,13 +59,13 @@ async function site(parts: ExtensionServers, list: object[]) {
 }
 
 test("two servers share six tools, and one that fails gives nothing until the next test", async () => {
-  let broken = false;
+  let broken: Error | null = null;
   const { refresh, run } = await site(
     {
       catalog: async (_paws, { id }) =>
         (id === "one" ? ["a", "b", "c", "d"] : ["a", "b", "c", "d", "e"]).map(tool),
       async call(_paws, { id }) {
-        if (broken) throw new Error("one-example-key was refused");
+        if (broken) throw broken;
         return { text: `from ${id}` };
       },
     },
@@ -80,11 +80,15 @@ test("two servers share six tools, and one that fails gives nothing until the ne
   expect(first.names).toEqual(["one__a", "one__b", "one__c", "one__d", "two__a", "two__b"]);
   expect(first.notes).toContain("Skipped box/two: over budget or collision.");
   expect(await first.call("two__a")).toEqual({ text: "from two", isError: false });
-  broken = true;
+  // Why: One plugin process runs all servers, so its end says nothing about this one.
+  broken = new PluginProcessEnded("The plugin's process ended.");
+  expect((await first.call("one__a")).isError).toBe(true);
+  expect((await run()).names).toHaveLength(6);
+  broken = new Error("one-example-key was refused");
   const failed = await first.call("one__a");
   expect(failed.isError).toBe(true);
   expect(failed.text).not.toContain("example-key");
-  broken = false;
+  broken = null;
   expect((await run()).names).toEqual(["two__a", "two__b", "two__c", "two__d", "two__e"]);
   expect(await refresh(AbortSignal.abort())).toMatchObject({ state: "limited" });
   expect((await run()).names).toEqual([]);
