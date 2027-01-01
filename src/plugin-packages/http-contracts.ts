@@ -69,7 +69,21 @@ const parts = z.object({
   requests: flag,
   signals: flag,
   triggers: text.array(),
-  steps: z.object({ title: text, by: z.enum(["code", "helper", "agent"]), outside: flag }).array(),
+  steps: z
+    .object({
+      ...{ title: text, by: z.enum(["code", "helper", "agent"]), outside: flag },
+      states: z
+        .object({
+          ...{ name: text, line: text, outside: text.nullable(), detail: text.nullable() },
+          means: z.enum(["working", "waiting", "result", "person", "problem"]),
+          facts: z
+            .object({ name: text, kind: z.enum(["count", "public", "name", "text"]) })
+            .array(),
+          who: z.enum(["starter", "team", "admin", "outside"]).nullable(),
+        })
+        .array(),
+    })
+    .array(),
   servers: flag,
 });
 const answer = z.union([

@@ -3,8 +3,10 @@ import { journalCaught } from "../journal";
 import {
   createPluginRegistry,
   knownVm,
+  lineOutside,
   type PluginDefinition,
   type PluginSettingsDeclaration,
+  type StepState,
 } from "../plugins";
 import type { PluginManifest } from "./manifest";
 import { pluginState, type InstalledPlugins, type PluginState } from "./startup";
@@ -46,8 +48,14 @@ export function partsOf(manifest: PluginManifest) {
     requests: requests === true,
     signals: needs.includes("signals"),
     triggers: (workflows?.triggers ?? []).map(({ title }) => title),
-    steps: (workflows?.steps ?? []).map(({ title, by, outside }) => ({
+    steps: (workflows?.steps ?? []).map(({ title, by, outside, states = {} }) => ({
       ...{ title, by, outside: outside === true },
+      states: Object.entries(states).map(([name, state]) => ({
+        ...{ name, means: state.means, line: state.line, detail: state.detail ?? null },
+        outside: lineOutside(state as StepState),
+        facts: Object.entries(state.facts ?? {}).map(([fact, kind]) => ({ name: fact, kind })),
+        who: "who" in state ? state.who : null,
+      })),
     })),
     servers: agent?.servers === true,
   };

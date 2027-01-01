@@ -41,8 +41,40 @@ type Parts = {
   signals: boolean;
   servers: boolean;
   triggers: string[];
-  steps: { title: string; by: "code" | "helper" | "agent"; outside: boolean }[];
+  steps: {
+    title: string;
+    by: "code" | "helper" | "agent";
+    outside: boolean;
+    states: Says[];
+  }[];
 };
+type Says = {
+  name: string;
+  means: "working" | "waiting" | "result" | "person" | "problem";
+  line: string;
+  /* Security: What may leave Paws of it, or null when the line names something private. */
+  outside: string | null;
+  detail: string | null;
+  facts: { name: string; kind: "count" | "public" | "name" | "text" }[];
+  who: "starter" | "team" | "admin" | "outside" | null;
+};
+const MEANS: Record<Says["means"], string> = {
+  working: "while it works",
+  waiting: "while it waits",
+  result: "as its result",
+  person: "when a person has to act",
+  problem: "when it fails",
+};
+const WHO: Record<NonNullable<Says["who"]>, string> = {
+  starter: "Whoever started it has to act.",
+  team: "The team has to act.",
+  admin: "An admin has to act.",
+  outside: "Somebody outside of Paws has to act.",
+};
+const namesOf = (facts: Says["facts"], kinds: readonly string[]) =>
+  new Intl.ListFormat("en").format(
+    facts.filter(({ kind }) => kinds.includes(kind)).map(({ name }) => name),
+  );
 /* Why: An admin sees what a step may do before a workflow uses it. */
 const STEPS_BY = {
   code: "",
@@ -53,6 +85,23 @@ const stepText = ({ title, by, outside }: Parts["steps"][number]) => {
   const does = [STEPS_BY[by], outside && "changes something outside of Paws"].filter(Boolean);
   return title + (does.length ? ` (${does.join(", ")})` : "");
 };
+/* Security: An admin approves these words, and which facts in them may leave Paws. */
+const sayings = ({ title, states }: Parts["steps"][number]) =>
+  states.map(({ means, line, outside, detail, facts, who }) => {
+    const leaves = namesOf(facts, ["count", "public"]);
+    const stays = namesOf(facts, ["name", "text"]);
+    return [
+      `“${title}” says ${MEANS[means]}: “${line}”.`,
+      outside === null && "Other places see no words of it.",
+      outside !== null && outside !== line && `Other places see “${outside}”.`,
+      detail && `Inside Paws it adds “${detail}”.`,
+      leaves && `May leave Paws: ${leaves}.`,
+      stays && `Stays in Paws: ${stays}.`,
+      who && WHO[who],
+    ]
+      .filter(Boolean)
+      .join(" ");
+  });
 type Preview = Manifest & {
   parts?: Parts;
   file?: ArrayBuffer;
@@ -126,6 +175,7 @@ function abilities(parts: Parts): string[] {
     parts.signals && "It proposes or starts work from what it hears.",
     triggers.length > 0 && `Workflows can start with: ${triggers.join(", ")}.`,
     steps.length > 0 && `Steps for workflows: ${steps.map(stepText).join(", ")}.`,
+    ...steps.flatMap(sayings),
   ].filter((line) => line !== false);
 }
 
