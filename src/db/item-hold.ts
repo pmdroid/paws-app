@@ -1,5 +1,6 @@
 import { itemKeySql } from "./item-key";
 import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, notInArray, sql } from "drizzle-orm";
+import type { AnyColumn } from "drizzle-orm";
 import { type Q, type Db, type Steps } from "./db";
 import { jsonField } from "./json-text";
 import { schedulerWaitFilter, syncWaitsSteps } from "./wait-record";
@@ -10,7 +11,9 @@ import {
   holdLine,
   JOB_KIND,
   OWNER_CAP_WAIT,
+  slotWait,
   ulid,
+  type SlotWait,
 } from "../core";
 
 export type ItemHoldReason = (typeof HOLD_REASONS)[number];
@@ -23,6 +26,7 @@ export type ItemHold = {
   overlapBlockerId?: string;
   queueReason?: (typeof SLOT_WAITS)[number];
   until?: number;
+  slot?: SlotWait;
 };
 
 const FINISHED = new Set(["completed", "merged", "cancelled"]);
@@ -227,13 +231,22 @@ function* openHoldIntervalSteps(q: Q, hold: ItemHold, now: number): Steps<void> 
   );
 }
 
+const waitOf = (q: Q, itemId: AnyColumn) =>
+  and(eq(q.t.waitRecord.itemId, itemId), schedulerWaitFilter(q));
+
 export function* currentItemQueueWaitSteps(q: Q, itemId: string) {
-  const { itemHoldInterval: i, workItem: w } = q.t;
+  const { itemHoldInterval: i, waitRecord: r, workItem: w } = q.t;
   const row = yield* q.one(
     q.orm
-      .select({ reason: i.reason, blockers: i.blockers, since: i.startedAt })
+      .select({
+        reason: i.reason,
+        blockers: i.blockers,
+        since: i.startedAt,
+        detail: r.detail,
+      })
       .from(i)
       .innerJoin(w, eq(w.id, i.itemId))
+      .leftJoin(r, waitOf(q, i.itemId))
       .where(
         and(
           eq(i.itemId, itemId),
@@ -243,16 +256,18 @@ export function* currentItemQueueWaitSteps(q: Q, itemId: string) {
         ),
       ),
   );
-  if (row?.reason === "cap") return { line: OWNER_CAP_WAIT, since: row.since, capped: true };
+  if (row?.reason === "cap") return { line: OWNER_CAP_WAIT, slot: undefined, since: row.since, capped: true };
   const line = (row?.blockers as string[] | undefined)?.[0];
-  return row && line ? { line, since: row.since, capped: false } : null;
+  return row && line
+    ? { line, slot: slotWait(row.detail?.slot), since: row.since, capped: false }
+    : null;
 }
 
 export function* itemStartWaitSteps(
   q: Q,
   itemId: string,
-): Steps<{ line: string | null; since: number | null } | null> {
-  const { itemHoldInterval: i, schedulerAdmission: a, workItem: w } = q.t;
+): Steps<{ line: string | null; slot?: SlotWait; since: number | null } | null> {
+  const { itemHoldInterval: i, schedulerAdmission: a, waitRecord: r, workItem: w } = q.t;
   const row = yield* q.one(
     q.orm
       .select({
@@ -261,10 +276,12 @@ export function* itemStartWaitSteps(
         blockers: i.blockers,
         since: i.startedAt,
         admitted: a.itemId,
+        detail: r.detail,
       })
       .from(w)
       .leftJoin(i, and(eq(i.itemId, w.id), isNull(i.endedAt)))
       .leftJoin(a, eq(a.itemId, w.id))
+      .leftJoin(r, waitOf(q, w.id))
       .where(eq(w.id, itemId))
       .orderBy(desc(i.startedAt))
       .limit(1),
@@ -274,6 +291,7 @@ export function* itemStartWaitSteps(
   const line = (row.blockers as string[] | null)?.[0];
   return {
     line: (row.reason === "slot" || row.reason === "paused") && line ? line : null,
+    slot: slotWait(row.detail?.slot),
     since: row.since,
   };
 }

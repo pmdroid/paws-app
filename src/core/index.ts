@@ -323,6 +323,7 @@ export {
 export { CodeHostError, isCodeHostError } from "./code-host-error";
 export { IssueSourceRateLimit, isIssueSourceRateLimit } from "./issue-source-rate-limit";
 export * from "./merge-wait";
+export * from "./slot-wait";
 export * from "./waits";
 export * from "./hold-line";
 export * from "./approval";

@@ -150,7 +150,10 @@ test("issue VM enrollment activates the runner, sets issue_vm isolation, binds s
       now: NOW + 3,
     }),
   );
-  expect(waitingOffline).toEqual({ wait: "Waiting for its issue VM runner to come online" });
+  expect(waitingOffline).toEqual({
+    wait: "Waiting for its issue VM runner to come online",
+    why: { code: "runner_offline" },
+  });
 
   const liveBindings = [{ bindingId: bindings[0]!.id, agent: "claude" as const }];
   await db.transaction(function* (q) {

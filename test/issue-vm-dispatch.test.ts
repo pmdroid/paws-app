@@ -1010,7 +1010,10 @@ test.each([402, 500])(
           "payment_required: Add a payment method",
         );
       });
-    const created = { wait: "Waiting for its issue VM to be created" };
+    const created = {
+      wait: "Waiting for its issue VM to be created",
+      why: { code: "creating" },
+    };
     const refused = async (at: number) =>
       (await readAlerts(db, at, undefined, "ws")).filter(
         ({ id }) => alertKind(id) === "issue_vm_provider_refused",
@@ -1034,6 +1037,7 @@ test.each([402, 500])(
       clock = start + 20_000 + minutes * 60_000;
       expect(await place()).toEqual({
         wait: "Waiting for an issue VM: boat refused to create issue VMs. Paws tries again within 30 minutes",
+        why: { code: "provider_held" },
       });
       await sweep();
     }
@@ -1093,6 +1097,7 @@ test("a refused create leaves no live VM, and its item says why it waits", async
     await db.transaction((q) => issueVmPlacementSteps(q, { ...input, create: false })),
   ).toEqual({
     wait: "Waiting for an issue VM: boat refused to create issue VMs. Paws tries again within 30 minutes",
+    why: { code: "provider_held" },
   });
 });
 

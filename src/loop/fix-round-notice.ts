@@ -72,7 +72,7 @@ function* waitLineSteps(q: Q, itemId: string): Steps<string> {
     if (blockers.length > 0) return `Waiting for ${list(blockers)} to merge first.`;
     const wait = yield* currentItemQueueWaitSteps(q, itemId);
     if (wait?.capped) return wait.line + ".";
-    if (wait && wait.line !== "Waiting for a free runner") return "Waiting for a runner.";
+    if (wait && wait.slot?.code !== "free_runner") return "Waiting for a runner.";
     const ahead = ((yield* queuePositionSteps(q, itemId))?.position ?? 1) - 1;
     return ahead === 0
       ? "Waiting for a runner."

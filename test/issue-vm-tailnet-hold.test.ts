@@ -124,6 +124,7 @@ test("a refused tailnet join holds the provider, so another item waits without a
     wait: expect.stringMatching(
       /^Waiting for an issue VM: VMs at boat can't reach this Paws\. Tailscale network: paws-\w+: tailnet: the Tailscale auth key is expired or revoked\. Paws tries again within 30 minutes$/,
     ),
+    why: { code: "provider_held" },
   });
   await w.sweep();
   expect(await w.vms()).toEqual([expect.objectContaining({ itemId: "PAS-1", state: "failed" })]);
@@ -299,6 +300,7 @@ test("with Tailscale stopped, Paws asks for no VM and the item says what to fix"
   ]);
   expect(await w.place("PAS-2")).toEqual({
     wait: "Waiting for an issue VM: VMs at boat can't reach this Paws. Tailscale network: Tailscale isn't running on this computer. Run `tailscale up`. Paws tries again within 30 minutes",
+    why: { code: "provider_held" },
   });
 });
 

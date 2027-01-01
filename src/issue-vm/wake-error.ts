@@ -1,3 +1,5 @@
+import { isProvisioningError } from "../provisioning";
+
 export class IssueVmLifecycleError extends Error {
   readonly code: "retention" | "lost" | "timeout" | "failed";
 
@@ -7,6 +9,11 @@ export class IssueVmLifecycleError extends Error {
     this.code = code;
   }
 }
+
+export const isVmTimeout = (error: unknown): boolean =>
+  ((error instanceof IssueVmLifecycleError || isProvisioningError(error)) &&
+    error.code === "timeout") ||
+  (error instanceof Error && error.cause !== undefined && isVmTimeout(error.cause));
 
 export class WakeCheckError extends IssueVmLifecycleError {
   constructor(message: string, cause?: unknown) {

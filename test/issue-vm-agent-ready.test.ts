@@ -394,7 +394,10 @@ test("a VM without the agent of the next turn is deleted once nothing runs on it
   await w.occupy(w.clock.t + 60_000);
   expect(await w.nextTurn(AGENT, "later-agent")).toEqual(ready);
   w.clock.t += 60 * 60_000;
-  expect(await w.nextTurn(AGENT, "later-agent")).toEqual({ wait: expect.any(String) });
+  expect(await w.nextTurn(AGENT, "later-agent")).toEqual({
+    wait: expect.any(String),
+    why: { code: expect.any(String) },
+  });
   expect(await w.vm()).toMatchObject({ state: "deleting" });
   expect(w.lines).toContain(
     `issue_vm_deleting vm=${(await w.vm()).id} item=item from=awake missing=later-agent`,
@@ -433,7 +436,10 @@ test("a VM with an older runner is left alone while a turn runs on it, then repl
   expect(await w.nextTurn(AGENT, AGENT, newer)).toEqual(ready);
   expect(await w.vm()).toMatchObject({ state: "awake" });
   w.clock.t += 60 * 60_000;
-  expect(await w.nextTurn(AGENT, AGENT, newer)).toEqual({ wait: expect.any(String) });
+  expect(await w.nextTurn(AGENT, AGENT, newer)).toEqual({
+    wait: expect.any(String),
+    why: { code: expect.any(String) },
+  });
   const { id, state } = await w.vm();
   expect(state).toBe("deleting");
   expect(w.lines).toContain(

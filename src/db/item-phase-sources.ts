@@ -1,6 +1,12 @@
 import { itemKeySql } from "./item-key";
 import { and, asc, eq, gt, inArray, isNull, like, ne, or, sql } from "drizzle-orm";
-import { CLOSEOUT_WAITS, type WaitReason, type WorkItemState } from "../core";
+import {
+  CLOSEOUT_WAITS,
+  slotWait,
+  type SlotWait,
+  type WaitReason,
+  type WorkItemState,
+} from "../core";
 import { schedulerWaitFilter } from "./wait-record";
 import { type Q, type Steps } from "./db";
 import type { ItemHoldReason, QueueHold } from "./item-hold";
@@ -27,6 +33,7 @@ export type ItemPhaseItem = {
 
 export type ItemPhaseHold = {
   blockers: string[];
+  slot?: SlotWait;
   since: number | null;
 } & (
   | { reason: ItemHoldReason; queueLine?: undefined }
@@ -224,6 +231,7 @@ export function* itemPhaseSourcesSteps(
               ? { reason: (detail.hold ?? reason) as ItemHoldReason }
               : { reason: reason as QueueHold["reason"], queueLine: line }),
             blockers: (detail.blockers ?? []) as string[],
+            slot: slotWait(detail.slot),
           },
         ]),
     ),

@@ -9,6 +9,7 @@ import {
   type Q,
   type Steps,
 } from "../db";
+import { ISSUE_VM_WAIT, issueVmWaitKind, issueVmWaitOf, type IssueVmWait } from "../core";
 import { RUNNER_ONLINE_MS } from "../runner-placement";
 import { redactAgentText } from "../runner-protocol";
 import { issueVmAgentSteps } from "./agent-ready";
@@ -37,6 +38,9 @@ export type IssueVmPhase = {
   provider: IssueVmProvider | null;
   since: number;
   detail: string | null;
+  // Why: Only while the phase is "waiting". The text is the detail without the words every such wait starts with.
+  wait?: IssueVmWait;
+  waitText?: string;
 };
 
 const PROVIDER_PHASES = {
@@ -93,24 +97,27 @@ export function* itemIssueVmStatusSteps(
   q: Q,
   itemId: string,
   now: number,
-  placementWait?: string | null,
+  placement?: { wait: string; why?: IssueVmWait } | null,
 ) {
   const vm = yield* latestItemIssueVmSteps(q, itemId);
-  const wait =
-    placementWait === undefined && (!vm || vm.deletedAt !== null)
+  const held =
+    placement === undefined && (!vm || vm.deletedAt !== null)
       ? yield* currentItemQueueWaitSteps(q, itemId)
-      : placementWait
-        ? { line: placementWait, since: now }
-        : null;
+      : null;
   const phase = yield* issueVmPhaseSteps(
     q,
     vm,
     now,
-    wait && (placementWait !== undefined || isIssueVmWait(wait.line)) ? wait : undefined,
+    placement
+      ? { line: placement.wait, why: placement.why, since: now }
+      : held && issueVmWaitKind(held.slot) === "new"
+        ? { line: held.line, why: issueVmWaitOf(held.slot), since: held.since }
+        : undefined,
   );
   if (phase?.phase !== "ready") return { vm: phase?.phase === "waiting" ? null : vm, phase };
   const start = yield* itemStartWaitSteps(q, itemId);
   if (!start) return { vm, phase };
+  const kind = issueVmWaitKind(start.slot);
   return {
     vm,
     phase: {
@@ -118,32 +125,30 @@ export function* itemIssueVmStatusSteps(
       phase: "online" as const,
       since: Math.max(phase.since, start.since ?? 0),
       detail:
-        start.line && !/^Waiting for its (old )?issue VM\b/.test(start.line)
+        start.line && kind !== "starting" && kind !== "leaving"
           ? redactAgentText(start.line)
           : null,
     },
   };
 }
 
-function isIssueVmWait(line: string) {
-  return /^(Waiting for (an issue VM:|a VM host|room on a VM host)|Reading the repository VM requirements$|VM request .* is larger than any available issue VM)/.test(
-    line,
-  );
-}
-
 export function* issueVmPhaseSteps(
   q: Q,
   vm: IssueVmPhaseRow | null,
   now: number,
-  wait?: { line: string; since: number },
+  wait?: { line: string; why?: IssueVmWait; since: number },
 ): Steps<IssueVmPhase | null> {
-  if ((!vm || vm.state === "deleted" || (vm.state === "failed" && vm.deletedAt !== null)) && wait)
+  if ((!vm || vm.state === "deleted" || (vm.state === "failed" && vm.deletedAt !== null)) && wait) {
+    const detail = redactAgentText(wait.line);
     return {
       phase: "waiting",
       provider: null,
       since: wait.since,
-      detail: redactAgentText(wait.line),
+      detail,
+      ...(wait.why ? { wait: wait.why } : {}),
+      waitText: detail.replace(ISSUE_VM_WAIT, ""),
     };
+  }
   if (!vm || vm.state === "deleted") return null;
   const phase = (
     name: IssueVmPhase["phase"],

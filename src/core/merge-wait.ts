@@ -25,7 +25,6 @@ const CODES: Readonly<Record<MergeWaitCode, true>> = {
   lane: true,
   host_queue: true,
 };
-export const MERGE_WAIT_CODES = Object.keys(CODES) as readonly MergeWaitCode[];
 
 /* Why: A wait from before the codes has none. It counts as an ordinary wait until its next look saves one. */
 export function mergeWaitFact(detail: Readonly<Record<string, unknown>>): MergeWaitFact | null {

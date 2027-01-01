@@ -314,6 +314,7 @@ export type IssueVmMove = Partial<
     | "operation"
     | "deadlineAt"
     | "failure"
+    | "providerProgress"
     | "providerState"
     | "deleteFailures"
     | "releasedAt"
@@ -1140,6 +1141,7 @@ export function* itemIssueVmAttemptRowsSteps(
         packagesAt: v.packagesAt,
         tokenMintedAt: v.tokenMintedAt,
         failure: v.failure,
+        providerProgress: v.providerProgress,
         runnerName: r.name,
         runnerEnrolledAt: r.createdAt,
         hostName: host.name,
@@ -1174,6 +1176,7 @@ export type IssueVmAttemptRow = {
   packagesAt: number | null;
   tokenMintedAt: number | null;
   failure: string | null;
+  providerProgress: IssueVmProviderProgress | null;
   runnerName: string | null;
   runnerEnrolledAt: number | null;
   hostName: string | null;

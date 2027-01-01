@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ISSUE_VM_WAIT_CODES } from "../core";
 import { errorBody, route, type RouteContract } from "../http-contract";
 import * as view from "./src/contract";
 import { ISSUE_STARTS_API_PATH } from "./src/issue-starts";
@@ -659,6 +660,14 @@ const ciRun = z.object({
   url: text,
   failedJobs: failedJob.array(),
 });
+const issueVmWait = z.union([
+  z.object({ code: z.enum(ISSUE_VM_WAIT_CODES).exclude(["member_limit", "workspace_limit"]) }),
+  z.object({
+    code: z.enum(["member_limit", "workspace_limit"]),
+    inUse: number,
+    limit: number,
+  }),
+]);
 const issueVm = z.object({
   provider: text,
   providerLabel: optional,
@@ -666,6 +675,8 @@ const issueVm = z.object({
   phase: z.enum(view.ISSUE_VM_PHASES).optional(),
   since: optional,
   detail: text.nullish(),
+  wait: issueVmWait.optional(),
+  waitText: optional,
 });
 const vmAttempt = z.object({
   attempt: number,
@@ -682,6 +693,7 @@ const vmAttempt = z.object({
   runnerOnlineAt: nullable,
   endedAt: nullable,
   failure: nullable,
+  timedOut: z.literal(true).optional(),
 });
 const agentCheck = z.object({
   id: text,
