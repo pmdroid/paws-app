@@ -10,6 +10,7 @@ export function makerProvider(
   > & {
     modelsDev: string;
     keyCheck: { url: string; headers(key: string): Record<string, string> };
+    keyHeaders(key: string): Record<string, string>;
   },
   request: Request = fetch,
 ): KeyProvider {
@@ -21,6 +22,8 @@ export function makerProvider(
     key: keyText,
     helpers: options.helpers,
     endpoints,
+    keyHeaders: (_protocol, key) => options.keyHeaders(key),
+    refused: () => null,
     async checkKey(key, signal) {
       const response = await request(keyCheck.url, {
         headers: keyCheck.headers(key),

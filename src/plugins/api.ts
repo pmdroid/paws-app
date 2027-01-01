@@ -887,6 +887,7 @@ export type * from "./inference-api";
 export { floatEmbeddings, helperText } from "./helper-adapter";
 export type * from "./model-catalog-api";
 export { makerProvider } from "./maker-provider";
+export { requestToolTypes } from "./request-tools";
 export type * from "./code-host-api";
 export type * from "./code-host-parts";
 export type * from "./connected-app";

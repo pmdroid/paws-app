@@ -11,13 +11,23 @@ export const takesKey = (provider: InferenceProvider): provider is KeyProvider =
 export function inferenceProviderProblem(
   provider: Pick<
     InferenceProvider,
-    "definition" | "endpoints" | "key" | "checkKey" | "models" | "signIns" | "helpers"
+    | "definition"
+    | "endpoints"
+    | "key"
+    | "checkKey"
+    | "models"
+    | "signIns"
+    | "helpers"
+    | "keyHeaders"
+    | "refused"
   >,
 ) {
   const { endpoints, key, checkKey, models, signIns = [] } = provider;
   if (!key && !signIns.length) return "The provider has no plan login and takes no API key.";
   if ([key, endpoints, checkKey, models].some((part) => !part !== !key))
     return "The provider has only some of the parts that an API key needs.";
+  if (!provider.keyHeaders !== !provider.refused || (provider.keyHeaders && !key))
+    return "The provider has only some of the parts that passing an agent's requests on needs.";
   if (
     provider.helpers !== undefined &&
     (!key || !provider.helpers || !validInferenceHelpers(endpoints!, provider.helpers))

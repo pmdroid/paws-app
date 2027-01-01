@@ -331,3 +331,26 @@ test("helper declarations require a workspace-key provider and matching, bounded
       }),
     ).toContain("helper");
 });
+
+test("each provider signs a request with its own header, and OpenRouter keeps to the chosen model", () => {
+  const passing = (provider: KeyProvider) => provider as Required<KeyProvider>;
+  const bearer = { authorization: `Bearer ${KEY}` };
+  const router = passing(openrouterKey());
+  expect(passing(anthropic()).keyHeaders("anthropic-messages", KEY)).toEqual({ "x-api-key": KEY });
+  expect(passing(openai()).keyHeaders("openai-responses", KEY)).toEqual(bearer);
+  for (const protocol of ["openai-chat", "openai-responses", "anthropic-messages"] as const)
+    expect(router.keyHeaders(protocol, KEY)).toEqual(bearer);
+
+  const body = { model: "acme/large", tools: [{ type: "function" }] };
+  for (const field of ["models", "fallbacks", "route", "preset", "plugins", "provider"]) {
+    expect(router.refused("openai-chat", { ...body, [field]: [] })).toBe(field);
+    expect(passing(anthropic()).refused("anthropic-messages", { ...body, [field]: [] })).toBeNull();
+  }
+  const search = { type: "openrouter:web_search" };
+  expect(router.refused("openai-chat", { ...body, tools: [search] })).toBe("tools");
+  expect(router.refused("openai-responses", { tools: [{ type: "x", tools: [search] }] })).toBe(
+    "tools",
+  );
+  expect(router.refused("openai-chat", body)).toBeNull();
+  expect(passing(openai()).refused("openai-responses", body)).toBeNull();
+});

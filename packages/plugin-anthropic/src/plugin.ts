@@ -12,7 +12,7 @@ export const createProvider = (
         kind: "inference-provider",
         name: "anthropic",
         apiVersion: PLUGIN_API_VERSION,
-        implementationVersion: "0.3.0",
+        implementationVersion: "0.4.0",
         needs: [],
       }),
       helpers,
@@ -33,6 +33,7 @@ export const createProvider = (
         url: "https://api.anthropic.com/v1/models",
         headers: (key) => ({ "x-api-key": key, "anthropic-version": "2023-06-01" }),
       },
+      keyHeaders: (key) => ({ "x-api-key": key }),
     },
     request,
   );

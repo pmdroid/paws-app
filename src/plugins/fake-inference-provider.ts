@@ -41,6 +41,9 @@ export function fakeInferenceProvider(...agents: readonly string[]): KeyProvider
       link: { label: "Create an Example key", url: "https://inference.example/keys" },
     },
     endpoints: { "openai-responses": "https://inference.example/v1" },
+    keyHeaders: (_protocol, key) => ({ authorization: `Bearer ${key}` }),
+    refused: (_protocol, body) =>
+      Object.hasOwn(body, "example_refused") ? "example_refused" : null,
     checkKey: async (key) => key === "good-key",
     models: async () => [
       {

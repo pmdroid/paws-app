@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   definePlugin,
   PLUGIN_API_VERSION,
+  requestToolTypes,
   type InferencePrice,
   type InferenceProvider,
 } from "../../../src/plugins/api";
@@ -51,6 +52,9 @@ function priceOf(pricing: Pricing): InferencePrice | null {
 const picksPerRequest = (id: string, pricing: Pricing) =>
   id.startsWith("openrouter/") || Number(pricing?.prompt) < 0;
 
+/* Security: Each of these lets OpenRouter use another model, service or account setting than the one Paws chose. */
+const REFUSED = ["models", "fallbacks", "route", "preset", "plugins", "provider"];
+
 export function createProvider(
   request: (url: string, init?: RequestInit) => Promise<Response> = fetch,
 ): InferenceProvider {
@@ -59,7 +63,7 @@ export function createProvider(
       kind: "inference-provider",
       name: "openrouter",
       apiVersion: PLUGIN_API_VERSION,
-      implementationVersion: "0.2.0",
+      implementationVersion: "0.3.0",
       needs: [],
     }),
     helpers,
@@ -75,6 +79,10 @@ export function createProvider(
       "openai-responses": `${API}/v1`,
       "anthropic-messages": API,
     },
+    keyHeaders: (_protocol, key) => ({ authorization: `Bearer ${key}` }),
+    refused: (_protocol, body) =>
+      REFUSED.find((field) => Object.hasOwn(body, field)) ??
+      (requestToolTypes(body).some((type) => type.startsWith("openrouter:")) ? "tools" : null),
     async checkKey(key, signal) {
       const response = await request(`${API}/v1/key`, {
         headers: { authorization: `Bearer ${key}` },
