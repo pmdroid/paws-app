@@ -15,6 +15,7 @@ const RUN_WITHIN_MS = 30 * 60_000;
 const USAGE = `Usage: bun run verify:real <command>
   clean-up [--dry]        delete the VMs that stopped runs left behind
   vm [--agent scripted]   one VM's whole life
+  issue                   one issue to its merge on a real VM, with no Linear or GitHub
   paws                    keep the test Paws open, to connect GitHub and Linear
   linear finished         one Linear issue, from Paws' start to its merge`;
 
@@ -38,6 +39,12 @@ async function main(command: string): Promise<boolean> {
       const settings = realSettings("vm", process.env);
       const agent = command !== "vm";
       return realRun(settings, (run) => vmCommand({ ...run, settings, agent }));
+    }
+    case "issue": {
+      const settings = realSettings("vm", process.env);
+      // Why: The stand-ins bring much of the test code, and the hourly clean-up needs none of it.
+      const { issueCommand } = await import("./issue-command");
+      return realRun(settings, (run) => issueCommand({ ...run, settings }));
     }
     case "linear finished": {
       const settings = realSettings("linear", process.env);
