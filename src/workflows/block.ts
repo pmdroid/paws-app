@@ -37,7 +37,7 @@ import {
 import type { Merged, Passed, Work } from "../plugins";
 import { reviseWorkSteps, startWorkSteps, type StartRefusal } from "../work-start";
 import type { z } from "zod";
-import { decidersOf, personRefusalSteps } from "./access";
+import { decidersOf, personRefusalSteps, repositoryRefusalSteps } from "./access";
 import { askStepSteps } from "./ask";
 import { list } from "./definition";
 import type { Run } from "./runner";
@@ -292,7 +292,10 @@ function* planSteps(
   const from = run.definition.steps[implement]!.takes.plan as string;
   if (from === "trigger") return { plan: run.input as Plan, by: null, shown: true };
   const [by = null] = decidersOf(run, [from]);
-  const lost = by ? yield* personRefusalSteps(q, run, by) : "Nobody approved what this step takes.";
+  const lost = by
+    ? ((yield* personRefusalSteps(q, run, by)) ??
+      (yield* repositoryRefusalSteps(q, run, (run.steps[from]!.gives as { value: Plan }).value)))
+    : "Nobody approved what this step takes.";
   if (lost !== null) throw new NotStarted(lost);
   const show = run.definition.steps[from]!.takes.show as string;
   const seen = (show === "trigger" ? run.input : run.steps[show]?.gives) as Plan | undefined;
@@ -410,7 +413,8 @@ export function* dropWorkSteps(q: Q, run: Run, now: number): Steps<void> {
     );
     return;
   }
-  if (run.steps[block.implement]!.state !== "skipped" || state !== "proposed") return;
+  if (state !== "proposed") return;
+  if (run.closed !== "stopped" && run.steps[block.implement]!.state !== "skipped") return;
   for (const id of [...(yield* waitingChildrenSteps(q, itemId)), itemId])
     if (yield* claimProposedWorkSteps(q, id))
       yield* applyWorkItemEventSteps(q, id, "cancel", { now });

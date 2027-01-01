@@ -14,14 +14,13 @@ import {
   type WorkflowRunLine as StoredLine,
 } from "../db";
 import { canStartWork } from "../workspace";
-import { seenRunsSteps, seesRunSteps, waitingForSteps } from "./access";
-import type { Definition } from "./definition";
+import { repositoriesSteps, seenRunsSteps, seesRunSteps, waitingForSteps } from "./access";
+import { list, ways, type Definition } from "./definition";
 import {
   askedOf,
   contractOf,
   lineOf,
   pageSteps,
-  repositoriesSteps,
   sightSteps,
   type PeopleOptions,
   type Viewer,
@@ -94,7 +93,12 @@ function* howSteps(
         form && press.value
           ? filledIn(form, press.value, show as Readonly<Record<string, unknown>>)
           : show;
-      const no = form && press.value ? elsewhere(value as Readonly<Record<string, unknown>>) : null;
+      const leads = Object.values(run.definition.steps).some(
+        ({ when, takes }) =>
+          ways(when).some((way) => way.step === step && way.choice === choice) &&
+          Object.values(takes).flatMap(list).includes(step),
+      );
+      const no = form && leads ? elsewhere(value as Readonly<Record<string, unknown>>) : null;
       if (no) return no;
       if (belongsTo === undefined) return decide(context, step, userId, { choice, value });
       const { sight } = yield* sightSteps(q, own, run, keys);
