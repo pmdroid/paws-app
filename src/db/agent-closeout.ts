@@ -1,3 +1,5 @@
+import { storedRow } from "./stored-row";
+import type { AgentCloseoutState } from "../runner-protocol";
 import { asc, eq, inArray, max } from "drizzle-orm";
 import { journalCaught } from "../journal";
 import {
@@ -8,7 +10,7 @@ import {
 import { type Q, type Db } from "./db";
 import { accrueAwakeSteps, getWorkItemSteps } from "./items";
 import { emitJobReady } from "./jobs";
-import type * as pgSchema from "./schema-pg";
+import * as pgSchema from "./schema-pg";
 
 export type AgentCloseoutCheck = {
   id: string;
@@ -43,7 +45,7 @@ export type AgentCloseoutProgress =
       command: string;
       attempt: number;
       maxAttempts: number | null;
-      state: "passed" | "failed" | "exhausted" | "cancelled";
+      state: AgentCloseoutState;
       exitCode: number | null;
       timedOut: boolean;
       durationMs: number;
@@ -161,6 +163,7 @@ export async function listAgentCloseout(
 }
 
 function toEvent(row: EventRow): AgentCloseoutEvent {
+  storedRow(pgSchema.agentCloseoutEvent, row, `${row.runId} ${row.sequence}`);
   const base = { runId: row.runId, itemId: row.itemId, sequence: row.sequence, at: row.at };
   if (row.type === "report") {
     return {

@@ -13,6 +13,18 @@ import {
 import { jsonb } from "./types";
 import { workspace, workspaceUser } from "./workspace";
 
+export const EXECUTION_STATES = [
+  "waiting",
+  "working",
+  "away",
+  "stopping",
+  "done",
+  "failed",
+  "cancelled",
+  "unclear",
+] as const;
+export type ExecutionState = (typeof EXECUTION_STATES)[number];
+
 /* Invariant: One thing to do, with who allowed it, its limits, what it cost and how it ended. It names no workflow,
  * item or machine. Its queue job `execution:<id>` is the only lease a control plane has on it.
  */
@@ -34,11 +46,7 @@ export const execution = pgTable(
     limitMs: bigint("limit_ms", { mode: "number" }).notNull(),
     deadlineAt: bigint("deadline_at", { mode: "number" }),
     dispatchId: text("dispatch_id"),
-    state: text()
-      .$type<
-        "waiting" | "working" | "away" | "stopping" | "done" | "failed" | "cancelled" | "unclear"
-      >()
-      .notNull(),
+    state: text({ enum: EXECUTION_STATES }).notNull(),
     errors: integer().notNull().default(0),
     lost: integer().notNull().default(0),
     /* Invariant: Raised each time a control plane begins it. Only the newest start may send, finish or put it off. */

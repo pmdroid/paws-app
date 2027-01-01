@@ -1,7 +1,7 @@
 import { createHmac } from "node:crypto";
 import { afterEach, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import { JOB_KIND } from "../src/core";
+import { JOB_KIND, type RunnerStatus } from "../src/core";
 import {
   enqueueJob,
   JOB_PROGRESS_STALE_MS,
@@ -10,6 +10,7 @@ import {
   type Db,
   type JobLoopLiveness,
   type Q,
+  type pgSchema,
 } from "../src/db";
 import { createSourceWebhookRoute } from "../src/source-wiring";
 import { receiver } from "./source-context";
@@ -36,9 +37,9 @@ async function emptyStore(): Promise<Db> {
 }
 
 let keys = 0;
-const job = (status: string, lockedUntil: number | null) => (q: Q) =>
+const job = (status: pgSchema.JobStatus, lockedUntil: number | null) => (q: Q) =>
   q.orm.insert(q.t.job).values({ queue: "health", status, lockedUntil, runAt: 0, createdAt: 0 });
-const outbox = (status: string) => (q: Q) =>
+const outbox = (status: pgSchema.OutboxStatus) => (q: Q) =>
   q.orm.insert(q.t.outbox).values({
     target: "linear",
     op: "health",
@@ -47,7 +48,7 @@ const outbox = (status: string) => (q: Q) =>
     status,
     createdAt: 0,
   });
-const runner = (status: string, lastSeenAt: number | null, revokedAt: number | null = null) =>
+const runner = (status: RunnerStatus, lastSeenAt: number | null, revokedAt: number | null = null) =>
   function insert(q: Q) {
     const id = `runner-${++keys}`;
     return q.orm.insert(q.t.runner).values({

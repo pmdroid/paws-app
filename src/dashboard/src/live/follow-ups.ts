@@ -1,3 +1,4 @@
+import { WORK_ITEM_STATES } from "../../../core";
 import {
   filedIssueOriginsSteps,
   getWorkItemSteps,
@@ -17,13 +18,7 @@ import {
 import { dashboardIssuePath } from "../../../dashboard-links";
 import type { StatusFiledFrom, StatusFollowUp } from "../contract";
 import { pullFactsFor, type PullFacts } from "./pull-facts";
-import {
-  itemState,
-  latestByIssue,
-  publicId,
-  WORK_ITEM_STATES,
-  type LiveStatusOptions,
-} from "./provider";
+import { itemState, latestByIssue, publicId, type LiveStatusOptions } from "./provider";
 
 export async function followUpsFor(
   store: Db,
@@ -34,7 +29,10 @@ export async function followUpsFor(
 ): Promise<{ followUps: StatusFollowUp[]; filedFrom?: StatusFiledFrom }> {
   if (records.length === 0) return { followUps: [] };
   const all =
-    known?.all ?? (await store.run((q) => listWorkItemsByStatesSteps(q, WORK_ITEM_STATES)));
+    known?.all ??
+    (await store.run((q) =>
+      listWorkItemsByStatesSteps(q, WORK_ITEM_STATES, { unreadable: "skip" }),
+    ));
   const facts =
     known?.facts ??
     new Map((await store.run(listWorkItemFactsSteps)).map((fact) => [fact.itemId, fact]));

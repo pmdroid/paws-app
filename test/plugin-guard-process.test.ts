@@ -55,7 +55,7 @@ async function site(atStart = "") {
       } },
     });`);
   const manifest = {
-    ...{ format: 1, package: PACKAGE, version: "1.0.0", id: "stuck", kind: "extension" },
+    ...{ format: 1, package: PACKAGE, version: "1.0.0", id: "stuck", kind: "extension" as const },
     ...{ label: "Stuck", apiVersion: 1, needs: [], entry: "plugin.js" },
     events: ["review.completed"],
     sha256: createHash("sha256").update(code).digest("hex"),

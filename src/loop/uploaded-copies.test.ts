@@ -19,12 +19,14 @@ import {
   startEvidenceUploadSteps,
   type EvidenceUploadResult,
   type Q,
+  type pgSchema,
 } from "../db";
 import { createEvidenceStore, handleEvidenceRequest } from "../evidence";
 import type { Change, HostAnswer } from "../plugins";
 import { createFakeRunFileObjects } from "../run-files";
 import { uploadPullRequestEvidenceSteps } from "./evidence-uploads";
 import { deleteUploadedCopies } from "./uploaded-copies";
+import type { WorkItemState } from "../core";
 
 const HEAD = "a".repeat(40);
 const REPOSITORY = "acme/widgets";
@@ -101,7 +103,7 @@ async function setup({ bucket = false } = {}) {
         yield* finishEvidenceUploadSteps(q, attempt, result, NOW);
       });
     },
-    async item(state: string) {
+    async item(state: WorkItemState) {
       await db.run((q) =>
         q.exec(q.orm.update(q.t.workItem).set({ state }).where(eq(q.t.workItem.id, "ENG-7"))),
       );
@@ -224,17 +226,18 @@ test("a copy with another upload still open stays until that one has ended", asy
 test("a picture that a person sent back stays, one that they accepted afterwards goes", async () => {
   const f = await setup();
   const shot = await f.add();
-  const answer = (questionId: string, outcome: string, answeredAt: number) => (q: Q) =>
-    q.orm.insert(q.t.visualReview).values({
-      questionId,
-      itemId: "ENG-7",
-      checkId: "proof",
-      evidenceIds: [shot.id],
-      createdAt: answeredAt,
-      outcome,
-      answeredBy: "ada",
-      answeredAt,
-    });
+  const answer =
+    (questionId: string, outcome: pgSchema.VisualReviewOutcome, answeredAt: number) => (q: Q) =>
+      q.orm.insert(q.t.visualReview).values({
+        questionId,
+        itemId: "ENG-7",
+        checkId: "proof",
+        evidenceIds: [shot.id],
+        createdAt: answeredAt,
+        outcome,
+        answeredBy: "ada",
+        answeredAt,
+      });
   await seed(f.db, answer("q-1", "changes_requested", NOW));
   expect(await f.clean()).toBe(0);
   expect(await f.kept(shot.id)).toBe(true);

@@ -1,3 +1,4 @@
+import { storedRow } from "./stored-row";
 import { itemKeySql } from "./item-key";
 import { and, asc, eq, exists, inArray, isNotNull, isNull, ne, not, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
@@ -40,8 +41,7 @@ export function* readItemDependencyTargetSteps(q: Q, itemId: string) {
   if (!row) return null;
   const { issueProvider, issueExternalId, ...item } = row;
   return {
-    ...item,
-    state: item.state as WorkItemState,
+    ...storedRow(workItem, item, item.id, ["state"]),
     issue:
       issueProvider !== null && issueExternalId !== null
         ? { kind: issueProvider, ref: issueExternalId }
@@ -161,8 +161,7 @@ export function* listDependencyBlockerItemsSteps(
   const wanted = new Set(itemIds);
   for (const { issueProvider, issueExternalId, ...row } of rows) {
     const item: DependencyBlockerItem = {
-      ...row,
-      state: row.state as WorkItemState,
+      ...storedRow(workItem, row, row.id, ["state", "delivery"]),
       splitClosed: splitClosed.has(row.id),
     };
     const keys = [

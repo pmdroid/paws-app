@@ -1,8 +1,7 @@
+import type { CiRerunSource } from "./schema-pg";
 import { and, asc, eq, inArray, ne } from "drizzle-orm";
 import { type Q, type Db } from "./db";
 import { getWorkItemSteps } from "./items";
-
-type CiRerunSource = "automatic" | "agent" | "infrastructure";
 
 export type CiRerun = {
   itemId: string;

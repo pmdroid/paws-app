@@ -39,6 +39,7 @@ import {
   saveCheckpoint,
   unreportedReviewReplies,
   type PullFeedbackWait,
+  type pgSchema,
 } from "../db";
 import { advanceMerge, type MergeCapabilities, type MergeStep } from "../merge";
 import { askSteps as rawAsk, findOpenQuestion } from "../questions";
@@ -280,7 +281,7 @@ async function setup(wait: PullFeedbackWait = { quietMs: 60_000, maxMs: 300_000 
         job.status === "pending" &&
         !finished.has(job.id),
     );
-  const jobStatus = (id: number, status: string) =>
+  const jobStatus = (id: number, status: pgSchema.JobStatus) =>
     seed(db, (q) => q.orm.update(q.t.job).set({ status }).where(eq(q.t.job.id, id)));
   const runDue = async (): Promise<string[]> => {
     const steps: string[] = [];

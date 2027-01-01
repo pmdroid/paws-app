@@ -1,5 +1,5 @@
 {
-  "id": "3f7cab0e-5b99-4c12-9d03-09cf831ef0e4",
+  "id": "a8d1da0c-9dce-43d2-827c-1b10b2e3a8a6",
   "prevId": "4b86b76e-7c53-4ed2-91bf-2b19d92bbd2c",
   "version": "7",
   "dialect": "postgresql",
@@ -4697,7 +4697,16 @@
       },
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "item_ci_run_kind": {
+          "name": "item_ci_run_kind",
+          "value": "\"item_ci_run\".\"kind\" IN ('candidate', 'pull_request')"
+        },
+        "item_ci_run_status": {
+          "name": "item_ci_run_status",
+          "value": "\"item_ci_run\".\"status\" IN ('queued', 'in_progress', 'completed')"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.item_continuation": {
@@ -5921,6 +5930,10 @@
         "run_check_3": {
           "name": "run_check_3",
           "value": "fresh_session IN (0, 1)"
+        },
+        "run_kind": {
+          "name": "run_kind",
+          "value": "\"run\".\"kind\" IN ('plan', 'implement', 'fix', 'rebase', 'review', 'recheck')"
         }
       },
       "isRLSEnabled": false
@@ -6408,6 +6421,14 @@
         "wait_record_deadline": {
           "name": "wait_record_deadline",
           "value": "(deadline_at IS NULL) = (at_deadline IS NULL) AND at_deadline IN ('ask','retry','fail')"
+        },
+        "wait_record_item_state": {
+          "name": "wait_record_item_state",
+          "value": "\"wait_record\".\"item_state\" IN ('planning', 'proposed', 'queued', 'running', 'paused', 'awaiting_input', 'recovering', 'verifying', 'failed', 'merge_queue', 'manual', 'completed', 'merged', 'cancelled')"
+        },
+        "wait_record_at_deadline": {
+          "name": "wait_record_at_deadline",
+          "value": "\"wait_record\".\"at_deadline\" IN ('ask', 'retry', 'fail')"
         }
       },
       "isRLSEnabled": false
@@ -7189,6 +7210,14 @@
         "work_item_event_check_3": {
           "name": "work_item_event_check_3",
           "value": "kind<>'ask' OR reason IS NOT NULL"
+        },
+        "work_item_event_from_state": {
+          "name": "work_item_event_from_state",
+          "value": "\"work_item_event\".\"from_state\" IN ('planning', 'proposed', 'queued', 'running', 'paused', 'awaiting_input', 'recovering', 'verifying', 'failed', 'merge_queue', 'manual', 'completed', 'merged', 'cancelled')"
+        },
+        "work_item_event_to_state": {
+          "name": "work_item_event_to_state",
+          "value": "\"work_item_event\".\"to_state\" IN ('planning', 'proposed', 'queued', 'running', 'paused', 'awaiting_input', 'recovering', 'verifying', 'failed', 'merge_queue', 'manual', 'completed', 'merged', 'cancelled')"
         }
       },
       "isRLSEnabled": false
@@ -7920,6 +7949,10 @@
         "ci_rerun_check_2": {
           "name": "ci_rerun_check_2",
           "value": "length(reason) BETWEEN 1 AND 2000"
+        },
+        "ci_rerun_source": {
+          "name": "ci_rerun_source",
+          "value": "\"ci_rerun\".\"source\" IN ('automatic', 'agent', 'infrastructure')"
         }
       },
       "isRLSEnabled": false
@@ -8104,7 +8137,12 @@
       },
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "closeout_bypass_check_state": {
+          "name": "closeout_bypass_check_state",
+          "value": "\"closeout_bypass_check\".\"state\" IN ('waiting', 'skipped', 'exhausted', 'unsupported', 'missing', 'stale', 'invalid', 'untrusted', 'failed', 'passed', 'independence')"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.closeout_evidence_object": {
@@ -8327,7 +8365,12 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "closeout_policy_outage_reason": {
+          "name": "closeout_policy_outage_reason",
+          "value": "\"closeout_policy_outage\".\"reason\" IN ('no-answer', 'unreadable', 'folder')"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.closeout_policy_summary": {
@@ -11511,7 +11554,7 @@
       "checkConstraints": {
         "runner_agent_check_1": {
           "name": "runner_agent_check_1",
-          "value": "status IN ('current','previous','installing','waiting','failed')"
+          "value": "status IN ('current','installing','failed')"
         }
       },
       "isRLSEnabled": false
@@ -12561,6 +12604,10 @@
         "runner_execution_usage_check_8": {
           "name": "runner_execution_usage_check_8",
           "value": "account_fallback IS NULL OR length(account_fallback) BETWEEN 1 AND 500"
+        },
+        "runner_execution_usage_outcome": {
+          "name": "runner_execution_usage_outcome",
+          "value": "\"runner_execution_usage\".\"outcome\" IN ('success', 'model_conflict', 'auth_required', 'quota_exhausted', 'heartbeat_lost', 'cancelled', 'timeout', 'error')"
         }
       },
       "isRLSEnabled": false
@@ -15724,7 +15771,11 @@
         },
         "outbox_check_4": {
           "name": "outbox_check_4",
-          "value": "delivery_kind IN ('ordered', 'progress', 'critical', 'terminal', 'stop', 'status')"
+          "value": "delivery_kind IN ('ordered', 'progress', 'critical', 'terminal', 'stop')"
+        },
+        "outbox_about": {
+          "name": "outbox_about",
+          "value": "about IN ('opened','announced','ready','merged','closed','failed','limit','stopped','disk_full','comments_waiting','answer','kept')"
         }
       },
       "isRLSEnabled": false
@@ -16493,6 +16544,10 @@
         "question_check_2": {
           "name": "question_check_2",
           "value": "status IN ('queued', 'open', 'answered')"
+        },
+        "question_kind": {
+          "name": "question_kind",
+          "value": "\"question\".\"kind\" IN ('agent', 'clarification', 'repository', 'runner-wait', 'closeout-help', 'ci-help', 'time-limit', 'visual-review', 'github-auth', 'split', 'link', 'push-outage', 'policy-outage')"
         }
       },
       "isRLSEnabled": false
@@ -17098,7 +17153,7 @@
       "checkConstraints": {
         "agent_account_health_check_1": {
           "name": "agent_account_health_check_1",
-          "value": "kind IN ('quota','auth','provider','model','subscription','runner')"
+          "value": "kind IN ('quota','auth','provider','model','runner')"
         },
         "agent_account_health_check_2": {
           "name": "agent_account_health_check_2",
@@ -17118,7 +17173,7 @@
         },
         "agent_account_health_check_6": {
           "name": "agent_account_health_check_6",
-          "value": "state IN ('ok','low','exhausted','auth_required','restricted','unsupported_model','mismatched','runner_fault')"
+          "value": "state IN ('ok','low','exhausted','auth_required','restricted','unsupported_model','runner_fault')"
         },
         "agent_account_health_check_7": {
           "name": "agent_account_health_check_7",
@@ -19616,6 +19671,10 @@
         "notebook_change_action": {
           "name": "notebook_change_action",
           "value": "action IN ('add', 'patch', 'remove')"
+        },
+        "notebook_change_scope_kind": {
+          "name": "notebook_change_scope_kind",
+          "value": "\"notebook_change\".\"scope_kind\" IN ('repository', 'project', 'channel', 'user')"
         }
       },
       "isRLSEnabled": false
@@ -19768,6 +19827,10 @@
         "notebook_entry_tier": {
           "name": "notebook_entry_tier",
           "value": "tier IN ('core', 'episodic')"
+        },
+        "notebook_entry_scope_kind": {
+          "name": "notebook_entry_scope_kind",
+          "value": "\"notebook_entry\".\"scope_kind\" IN ('repository', 'project', 'channel', 'user')"
         }
       },
       "isRLSEnabled": false
@@ -19867,6 +19930,10 @@
         "notebook_mark_verdict": {
           "name": "notebook_mark_verdict",
           "value": "verdict IN ('useful', 'wrong')"
+        },
+        "notebook_mark_scope_kind": {
+          "name": "notebook_mark_scope_kind",
+          "value": "\"notebook_mark\".\"scope_kind\" IN ('repository', 'project', 'channel', 'user')"
         }
       },
       "isRLSEnabled": false
@@ -19988,6 +20055,10 @@
         "notebook_use_kind": {
           "name": "notebook_use_kind",
           "value": "kind IN ('brief', 'read')"
+        },
+        "notebook_use_scope_kind": {
+          "name": "notebook_use_scope_kind",
+          "value": "\"notebook_use\".\"scope_kind\" IN ('repository', 'project', 'channel', 'user')"
         }
       },
       "isRLSEnabled": false
@@ -21928,7 +21999,12 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "issue_split_status": {
+          "name": "issue_split_status",
+          "value": "\"issue_split\".\"status\" IN ('asked', 'approved', 'auto', 'rejected', 'edited')"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.issue_split_part": {
@@ -22134,7 +22210,16 @@
         }
       },
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "infra_cost_kind": {
+          "name": "infra_cost_kind",
+          "value": "\"infra_cost\".\"kind\" IN ('runner', 'issue_vm')"
+        },
+        "infra_cost_currency": {
+          "name": "infra_cost_currency",
+          "value": "\"infra_cost\".\"currency\" IN ('USD')"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.infra_cost_day": {
@@ -22272,7 +22357,16 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "cost_export_run_trigger": {
+          "name": "cost_export_run_trigger",
+          "value": "\"cost_export_run\".\"trigger\" IN ('schedule', 'manual')"
+        },
+        "cost_export_run_status": {
+          "name": "cost_export_run_status",
+          "value": "\"cost_export_run\".\"status\" IN ('running', 'ok', 'failed')"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.cost_budget": {
@@ -24682,6 +24776,10 @@
         "issue_provider_event_handled": {
           "name": "issue_provider_event_handled",
           "value": "(handled_at IS NULL) = (outcome IS NULL)"
+        },
+        "issue_provider_event_outcome": {
+          "name": "issue_provider_event_outcome",
+          "value": "\"issue_provider_event\".\"outcome\" IN ('handled', 'refused', 'stale', 'failed')"
         }
       },
       "isRLSEnabled": false
@@ -25478,6 +25576,10 @@
         "mcp_write_request_pre_approved": {
           "name": "mcp_write_request_pre_approved",
           "value": "pre_approved IN (0,1)"
+        },
+        "mcp_write_request_state": {
+          "name": "mcp_write_request_state",
+          "value": "\"mcp_write_request\".\"state\" IN ('planning', 'proposed', 'queued', 'running', 'paused', 'awaiting_input', 'recovering', 'verifying', 'failed', 'merge_queue', 'manual', 'completed', 'merged', 'cancelled')"
         }
       },
       "isRLSEnabled": false
@@ -26095,6 +26197,14 @@
         "session_activity_kind": {
           "name": "session_activity_kind",
           "value": "kind IN ('thought', 'action', 'response', 'error')"
+        },
+        "session_activity_about": {
+          "name": "session_activity_about",
+          "value": "about IN ('opened','announced','ready','merged','closed','failed','limit','stopped','disk_full','comments_waiting')"
+        },
+        "session_activity_author": {
+          "name": "session_activity_author",
+          "value": "author IN ('person','person_message','agent')"
         }
       },
       "isRLSEnabled": false
@@ -28604,7 +28714,16 @@
       },
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "plugin_package_kind": {
+          "name": "plugin_package_kind",
+          "value": "\"plugin_package\".\"kind\" IN ('stage', 'vm-provider', 'network', 'issue-provider', 'agent-provider', 'code-host', 'connected-app', 'language', 'exporter', 'agent-tool', 'secrets-provider', 'inference-provider', 'model-catalog', 'extension', 'event-source')"
+        },
+        "plugin_package_source": {
+          "name": "plugin_package_source",
+          "value": "\"plugin_package\".\"source\" IN ('npm', 'file', 'clone')"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.plugin_page_press": {
@@ -30068,7 +30187,16 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "workflow_run_closed": {
+          "name": "workflow_run_closed",
+          "value": "\"workflow_run\".\"closed\" IN ('stopped', 'replaced')"
+        },
+        "workflow_run_state": {
+          "name": "workflow_run_state",
+          "value": "\"workflow_run\".\"state\" IN ('running', 'waiting', 'stopped', 'done', 'replaced')"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.workflow_source": {
@@ -30181,18 +30309,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
-        },
-        "title": {
-          "name": "title",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "words": {
-          "name": "words",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {
@@ -30240,150 +30356,12 @@
       },
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.workflow_step_said": {
-      "name": "workflow_step_said",
-      "schema": "",
-      "columns": {
-        "run_id": {
-          "name": "run_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "step": {
-          "name": "step",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "execution_id": {
-          "name": "execution_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "state": {
-          "name": "state",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "means": {
-          "name": "means",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "facts": {
-          "name": "facts",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "line": {
-          "name": "line",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "detail": {
-          "name": "detail",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "outside": {
-          "name": "outside",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "outside_file": {
-          "name": "outside_file",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "who": {
-          "name": "who",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "act": {
-          "name": "act",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "until": {
-          "name": "until",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "since": {
-          "name": "since",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "said_at": {
-          "name": "said_at",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
+      "checkConstraints": {
+        "workflow_step_state": {
+          "name": "workflow_step_state",
+          "value": "\"workflow_step\".\"state\" IN ('open', 'ready', 'running', 'asking', 'done', 'skipped', 'failed', 'unclear')"
         }
       },
-      "indexes": {
-        "workflow_step_said_execution": {
-          "name": "workflow_step_said_execution",
-          "columns": [
-            {
-              "expression": "execution_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "workflow_step_said_execution_id_execution_id_fk": {
-          "name": "workflow_step_said_execution_id_execution_id_fk",
-          "tableFrom": "workflow_step_said",
-          "tableTo": "execution",
-          "columnsFrom": ["execution_id"],
-          "columnsTo": ["id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "workflow_step_said_run_id_step_workflow_step_run_id_name_fk": {
-          "name": "workflow_step_said_run_id_step_workflow_step_run_id_name_fk",
-          "tableFrom": "workflow_step_said",
-          "tableTo": "workflow_step",
-          "columnsFrom": ["run_id", "step"],
-          "columnsTo": ["run_id", "name"],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "workflow_step_said_run_id_step_pk": {
-          "name": "workflow_step_said_run_id_step_pk",
-          "columns": ["run_id", "step"]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.workflow_team": {

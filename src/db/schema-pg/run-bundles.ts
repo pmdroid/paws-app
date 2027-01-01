@@ -1,9 +1,13 @@
+import { RUN_BUNDLE_KINDS } from "../../runner-protocol";
 import { bigint, check, index, pgTable, text, uniqueIndex } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
-import type { RunBundleKind, RunPublication } from "../../runner-protocol";
+import type { RunPublication } from "../../runner-protocol";
 import { jsonb } from "./types";
 import { run, workItem } from "./items";
 import { workspace } from "./workspace";
+
+export const RUN_BUNDLE_STATUSES = ["uploading", "ready", "discarded"] as const;
+export type RunBundleStatus = (typeof RUN_BUNDLE_STATUSES)[number];
 
 export const runBundle = pgTable(
   "run_bundle",
@@ -19,9 +23,9 @@ export const runBundle = pgTable(
       .references(() => workItem.id),
     commandId: text("command_id").notNull(),
     generation: bigint({ mode: "number" }),
-    kind: text().$type<RunBundleKind>().notNull(),
+    kind: text({ enum: RUN_BUNDLE_KINDS }).notNull(),
     sequence: bigint({ mode: "number" }).notNull(),
-    status: text().$type<"uploading" | "ready" | "discarded">().default("uploading").notNull(),
+    status: text({ enum: RUN_BUNDLE_STATUSES }).default("uploading").notNull(),
     sizeBytes: bigint("size_bytes", { mode: "number" }).default(0).notNull(),
     storedBytes: bigint("stored_bytes", { mode: "number" }).default(0).notNull(),
     reservedAt: bigint("reserved_at", { mode: "number" }).notNull(),

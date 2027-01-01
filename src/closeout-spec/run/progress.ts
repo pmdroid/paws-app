@@ -1,19 +1,6 @@
+import type { CloseoutStepCause, CloseoutStepKind, CloseoutStepState } from "../../core";
 import type { StoredFailedTests, StoredTestSelection } from "../tests";
 
-export const CLOSEOUT_STEP_STATES = [
-  "pending",
-  "running",
-  "passed",
-  "failed",
-  "blocked",
-  "skipped",
-  "exhausted",
-] as const;
-
-export const CLOSEOUT_STEP_KINDS = ["setup", "command", "review"] as const;
-
-export type CloseoutStepState = (typeof CLOSEOUT_STEP_STATES)[number];
-export type CloseoutStepKind = (typeof CLOSEOUT_STEP_KINDS)[number];
 export type CloseoutOutputStream = "stdout" | "stderr";
 
 export type CloseoutProgressIdentity = {
@@ -27,6 +14,7 @@ export type CloseoutProgressIdentity = {
 
 export type CloseoutProgressStep = {
   id: string;
+  cause: CloseoutStepCause;
   kind: CloseoutStepKind;
   state: CloseoutStepState;
   command: string;

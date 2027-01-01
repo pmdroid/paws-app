@@ -18,7 +18,7 @@ test("the daily ledger charges VMs at their plugin's price and runners at nothin
       name: id,
       ownerUserId: "admin",
       workspaceId: "workspace",
-      status: "active",
+      status: "active" as const,
       createdAt: YESTERDAY,
       revokedAt: TODAY,
     });
@@ -44,7 +44,7 @@ test("the daily ledger charges VMs at their plugin's price and runners at nothin
       memberUserId: "member",
       provider,
       workspaceId: "workspace",
-      state: "asleep",
+      state: "asleep" as const,
       createdAt: YESTERDAY - DAY,
       stateAt: YESTERDAY,
       ...(provider === "host" ? { hostRunnerId: "machine" } : {}),

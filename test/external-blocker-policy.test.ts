@@ -18,6 +18,7 @@ import {
   testIssue,
   type TestIssue,
 } from "./start-work";
+import type { WorkItemState } from "../src/core";
 
 const SHA = "c".repeat(40);
 const BLOCKER = testIssue("DEP-3", { id: "a", title: "Code blocker" });
@@ -26,7 +27,12 @@ const DEPENDENT = testIssue("DEP-2", { id: "b", title: "Dependent", blockedBy: [
 function setItem(
   db: Db,
   id: string,
-  set: { state?: string; createdAt?: number; cancelRequested?: number; issueExternalId?: string },
+  set: {
+    state?: WorkItemState;
+    createdAt?: number;
+    cancelRequested?: number;
+    issueExternalId?: string;
+  },
 ): Promise<void> {
   return seed(db, (q) => q.orm.update(q.t.workItem).set(set).where(eq(q.t.workItem.id, id)));
 }
@@ -82,7 +88,7 @@ test("a blocker started in Paws releases its dependent only with a confirmed mer
     await recordMerge(f.db, blocker.id, 12, SHA, 2000);
     expect(await f.ready()).toBe(true);
     expect(await f.held()).toEqual([]);
-    for (const state of ["failed", "manual", "running", "cancelled"]) {
+    for (const state of ["failed", "manual", "running", "cancelled"] as const) {
       await setItem(f.db, blocker.id, { state });
       expect(await f.ready()).toBe(false);
     }

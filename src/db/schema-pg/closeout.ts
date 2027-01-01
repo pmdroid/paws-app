@@ -1,4 +1,11 @@
 import {
+  CLOSEOUT_ITEM_STATES,
+  CLOSEOUT_STEP_KINDS,
+  CLOSEOUT_STEP_STATES,
+  EVIDENCE_UPLOAD_STATES,
+  POLICY_OUTAGE_REASONS,
+} from "../../core";
+import {
   bigint,
   boolean,
   check,
@@ -9,7 +16,6 @@ import {
   text,
   unique,
 } from "drizzle-orm/pg-core";
-import type { PolicyOutageReason } from "../../core";
 import { jsonb } from "./types";
 import { sql } from "drizzle-orm";
 import { question } from "./asks";
@@ -43,8 +49,8 @@ export const closeoutStep = pgTable(
       .notNull()
       .references(() => closeoutProgress.id),
     stepId: text("step_id").notNull(),
-    kind: text().notNull(),
-    state: text().notNull(),
+    kind: text({ enum: CLOSEOUT_STEP_KINDS }).notNull(),
+    state: text({ enum: CLOSEOUT_STEP_STATES }).notNull(),
     command: text().notNull(),
     detail: text(),
     attempt: bigint({ mode: "number" }).notNull(),
@@ -185,6 +191,16 @@ export const ciRound = pgTable(
   ],
 );
 
+export const VISUAL_REVIEW_KINDS = ["review", "continue"] as const;
+export type VisualReviewKind = (typeof VISUAL_REVIEW_KINDS)[number];
+export const VISUAL_REVIEW_OUTCOMES = [
+  "accepted",
+  "changes_requested",
+  "stale",
+  "continued",
+] as const;
+export type VisualReviewOutcome = (typeof VISUAL_REVIEW_OUTCOMES)[number];
+
 export const visualReview = pgTable(
   "visual_review",
   {
@@ -193,8 +209,8 @@ export const visualReview = pgTable(
     checkId: text("check_id").notNull(),
     evidenceIds: jsonb("evidence_ids").notNull(),
     createdAt: bigint("created_at", { mode: "number" }).notNull(),
-    kind: text().default("review").notNull(),
-    outcome: text(),
+    kind: text({ enum: VISUAL_REVIEW_KINDS }).default("review").notNull(),
+    outcome: text({ enum: VISUAL_REVIEW_OUTCOMES }),
     answeredBy: text("answered_by"),
     answeredAt: bigint("answered_at", { mode: "number" }),
     feedback: text(),
@@ -240,7 +256,7 @@ export const evidenceUpload = pgTable(
     sha256: text().notNull(),
     destination: text().notNull(),
     pullRequest: bigint("pull_request", { mode: "number" }).notNull(),
-    state: text().default("waiting").notNull(),
+    state: text({ enum: EVIDENCE_UPLOAD_STATES }).default("waiting").notNull(),
     url: text(),
     hostId: text("host_id"),
     attempts: bigint({ mode: "number" }).default(0).notNull(),
@@ -322,7 +338,7 @@ export const closeoutBypassCheck = pgTable(
       .references(() => question.id),
     checkId: text("check_id").notNull(),
     kind: text().notNull(),
-    state: text().notNull(),
+    state: text({ enum: CLOSEOUT_ITEM_STATES }).notNull(),
     attempt: bigint({ mode: "number" }),
     message: text().notNull(),
     ordinal: bigint({ mode: "number" }).notNull(),
@@ -336,6 +352,10 @@ export const closeoutBypassCheck = pgTable(
       columns: [table.questionId, table.checkId],
       name: "closeout_bypass_check_question_id_check_id_pk",
     }),
+    check(
+      "closeout_bypass_check_state",
+      sql`${table.state} IN ('waiting', 'skipped', 'exhausted', 'unsupported', 'missing', 'stale', 'invalid', 'untrusted', 'failed', 'passed', 'independence')`,
+    ),
   ],
 );
 
@@ -429,7 +449,9 @@ export const reviewFinding = pgTable(
     lastHead: text("last_head").notNull(),
     lastSeenAt: bigint("last_seen_at", { mode: "number" }).notNull(),
     itemCount: bigint("item_count", { mode: "number" }).default(1).notNull(),
-    status: text().default("open").notNull(),
+    status: text({ enum: ["open", "filed", "dismissed", "gone"] })
+      .default("open")
+      .notNull(),
     statusBy: text("status_by"),
     statusAt: bigint("status_at", { mode: "number" }),
     statusReason: text("status_reason"),
@@ -477,7 +499,7 @@ export const findingGroupRun = pgTable(
     startedAt: bigint("started_at", { mode: "number" }).notNull(),
     finishedAt: bigint("finished_at", { mode: "number" }),
     fingerprint: text().notNull(),
-    status: text().notNull(),
+    status: text({ enum: ["running", "completed", "failed"] }).notNull(),
     tokens: bigint({ mode: "number" }),
     groupCount: bigint("group_count", { mode: "number" }).default(0).notNull(),
     error: text(),
@@ -509,7 +531,9 @@ export const findingGroup = pgTable(
     runId: text("run_id")
       .notNull()
       .references(() => findingGroupRun.id),
-    status: text().default("open").notNull(),
+    status: text({ enum: ["open", "filed", "added", "dismissed"] })
+      .default("open")
+      .notNull(),
     statusReason: text("status_reason"),
     statusBy: text("status_by"),
     statusAt: bigint("status_at", { mode: "number" }),
@@ -522,6 +546,9 @@ export const findingGroup = pgTable(
     check("finding_group_check_3", sql`action IS NULL OR action IN ('file','add','dismiss')`),
   ],
 );
+
+export const REVIEW_REPLY_OUTCOMES = ["fixed", "answered", "not_changed", "unreported"] as const;
+export type ReviewReplyOutcome = (typeof REVIEW_REPLY_OUTCOMES)[number];
 
 export const reviewReply = pgTable(
   "review_reply",
@@ -538,7 +565,7 @@ export const reviewReply = pgTable(
     authorBot: boolean("author_bot").notNull().default(false),
     excerpt: text().notNull(),
     recordedAt: bigint("recorded_at", { mode: "number" }).notNull(),
-    outcome: text(),
+    outcome: text({ enum: REVIEW_REPLY_OUTCOMES }),
     reply: text(),
     reportedAt: bigint("reported_at", { mode: "number" }),
     repliedAt: bigint("replied_at", { mode: "number" }),
@@ -590,6 +617,9 @@ export const closeoutRetryWindow = pgTable(
   ],
 );
 
+export const CI_RERUN_SOURCES = ["automatic", "agent", "infrastructure"] as const;
+export type CiRerunSource = (typeof CI_RERUN_SOURCES)[number];
+
 export const ciRerun = pgTable(
   "ci_rerun",
   {
@@ -597,9 +627,7 @@ export const ciRerun = pgTable(
       .notNull()
       .references(() => workItem.id, { onDelete: "cascade" }),
     headSha: text("head_sha").notNull(),
-    source: text({ enum: ["automatic", "agent", "infrastructure"] })
-      .notNull()
-      .default("automatic"),
+    source: text({ enum: CI_RERUN_SOURCES }).notNull().default("automatic"),
     agentTurnVersion: integer("agent_turn_version"),
     runIds: jsonb("run_ids").notNull(),
     reason: text().notNull(),
@@ -611,6 +639,7 @@ export const ciRerun = pgTable(
       name: "ci_rerun_item_id_head_sha_source_pk",
     }),
     check("ci_rerun_check_2", sql`length(reason) BETWEEN 1 AND 2000`),
+    check("ci_rerun_source", sql`${table.source} IN ('automatic', 'agent', 'infrastructure')`),
   ],
 );
 
@@ -656,13 +685,16 @@ export const suggestedFinding = pgTable(
   ],
 );
 
+export const SUGGESTION_TURN_OUTCOMES = ["started", "skipped"] as const;
+export type SuggestionTurnOutcome = (typeof SUGGESTION_TURN_OUTCOMES)[number];
+
 export const suggestionTurn = pgTable(
   "suggestion_turn",
   {
     itemId: text("item_id")
       .primaryKey()
       .references(() => workItem.id),
-    outcome: text().notNull(),
+    outcome: text({ enum: SUGGESTION_TURN_OUTCOMES }).notNull(),
     reason: text(),
     head: text().notNull(),
     recordedAt: bigint("recorded_at", { mode: "number" }).notNull(),
@@ -670,18 +702,27 @@ export const suggestionTurn = pgTable(
   () => [check("suggestion_turn_check_1", sql`outcome IN ('started','skipped')`)],
 );
 
-export const closeoutPolicyOutage = pgTable("closeout_policy_outage", {
-  repository: text().primaryKey(),
-  startedAt: bigint("started_at", { mode: "number" }).notNull(),
-  error: text().notNull(),
-  reason: text().$type<PolicyOutageReason>().notNull().default("unreadable"),
-  policyPath: text("policy_path").notNull(),
-  path: text().notNull().default(".agents/closeout.yaml"),
-  mainSha: text("main_sha").notNull(),
-  changedBySha: text("changed_by_sha"),
-  questionId: text("question_id"),
-  questionItemId: text("question_item_id"),
-});
+export const closeoutPolicyOutage = pgTable(
+  "closeout_policy_outage",
+  {
+    repository: text().primaryKey(),
+    startedAt: bigint("started_at", { mode: "number" }).notNull(),
+    error: text().notNull(),
+    reason: text({ enum: POLICY_OUTAGE_REASONS }).notNull().default("unreadable"),
+    policyPath: text("policy_path").notNull(),
+    path: text().notNull().default(".agents/closeout.yaml"),
+    mainSha: text("main_sha").notNull(),
+    changedBySha: text("changed_by_sha"),
+    questionId: text("question_id"),
+    questionItemId: text("question_item_id"),
+  },
+  (table) => [
+    check(
+      "closeout_policy_outage_reason",
+      sql`${table.reason} IN ('no-answer', 'unreadable', 'folder')`,
+    ),
+  ],
+);
 
 export const closeoutPolicyBlock = pgTable(
   "closeout_policy_block",
@@ -702,6 +743,9 @@ export const closeoutPolicyBlock = pgTable(
   ],
 );
 
+export const FIX_OUTCOMES = ["fixed", "not_fixed", "asked", "abandoned"] as const;
+export type FixOutcome = (typeof FIX_OUTCOMES)[number];
+
 export const fixRecord = pgTable(
   "fix_record",
   {
@@ -715,7 +759,7 @@ export const fixRecord = pgTable(
     round: bigint({ mode: "number" }).notNull(),
     startedAt: bigint("started_at", { mode: "number" }).notNull(),
     endedAt: bigint("ended_at", { mode: "number" }),
-    outcome: text(),
+    outcome: text({ enum: FIX_OUTCOMES }),
     headBefore: text("head_before"),
     headAfter: text("head_after"),
     agent: text(),

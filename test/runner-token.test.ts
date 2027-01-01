@@ -1,5 +1,6 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
-import { eq } from "drizzle-orm";
+import { eq, is } from "drizzle-orm";
+import { PgTable } from "drizzle-orm/pg-core";
 import { mkdtempSync, rmSync } from "node:fs";
 import { request } from "node:https";
 import { tmpdir } from "node:os";
@@ -225,7 +226,7 @@ async function paws() {
         await db.run(function* (q) {
           const rows: unknown[] = [];
           for (const table of Object.values(q.t))
-            rows.push(yield* q.all(q.orm.select().from(table)));
+            if (is(table, PgTable)) rows.push(yield* q.all(q.orm.select().from(table)));
           return rows;
         }),
       );

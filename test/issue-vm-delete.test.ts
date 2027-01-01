@@ -30,6 +30,7 @@ import { insertWorkItem, seed, withoutForeignKeys } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { seedSettings } from "./saved-settings";
 import { issueVmRunnersSignedOut } from "./issue-vm-sign-ins";
+import type { WorkItemState } from "../src/core";
 
 const GIB = 1024 ** 3;
 const MINUTE = 60_000;
@@ -111,7 +112,7 @@ const vms = (db: Db) =>
     IssueVm[]
   >;
 
-const setState = (db: Db, state: string) =>
+const setState = (db: Db, state: WorkItemState) =>
   seed(db, (q) => q.orm.update(q.t.workItem).set({ state }).where(eq(q.t.workItem.id, "PAS-1")));
 
 const ops = (w: World) => w.driver.calls.map((call) => `${call.op}:${call.name}`);

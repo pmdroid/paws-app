@@ -588,9 +588,9 @@ describe("live status provider", () => {
         const values = {
           id: `${id}-earlier`,
           itemId: item.id,
-          kind: "implement",
+          kind: "implement" as const,
           agent: run.agent,
-          status: "ended",
+          status: "ended" as const,
           createdAt: 2,
           updatedAt: 2,
         };
@@ -1462,6 +1462,7 @@ describe("live status provider", () => {
     };
     const step = (id: string, state: CloseoutStepWrite["state"], ordinal: number) => ({
       id,
+      cause: "result" as const,
       kind: "command" as const,
       state,
       command: id,
@@ -1595,6 +1596,7 @@ describe("live status provider", () => {
         { ...identity, policyPath: null },
         {
           id: "independent-review",
+          cause: "result",
           kind: "review",
           state: "failed",
           command: "",
@@ -1707,6 +1709,7 @@ describe("live status provider", () => {
         identity,
         {
           id: "test",
+          cause: "result",
           kind: "command",
           state: index === 0 ? "failed" : "passed",
           command: "bun test",
@@ -1732,6 +1735,7 @@ describe("live status provider", () => {
         identity,
         {
           id: "export",
+          cause: "result",
           kind: "review",
           command: "Verify stage · Export validator",
           state: index === 0 ? "failed" : "passed",
@@ -1822,6 +1826,7 @@ describe("live status provider", () => {
     });
     const review = (state: CloseoutStepWrite["state"], detail: string | null) => ({
       id: "security-review",
+      cause: "result" as const,
       kind: "review" as const,
       state,
       command: "security-review",
@@ -1916,33 +1921,31 @@ describe("live status provider", () => {
         policyDigest: "sha256:policy",
         policyPath: null,
       };
-      await upsertCloseoutStep(
-        db,
-        item.id,
-        identity,
-        {
-          id: check,
-          kind: "command",
-          state: "failed",
-          command: "bun test",
-          detail: null,
-          attempt: 1,
-          timeoutSeconds: null,
-          startedAt: now,
-          finishedAt: now,
-          exitCode: 1,
-          timedOut: false,
-          timeoutReason: null,
-          truncated: false,
-          logPath: null,
-          evidencePath: null,
-          findings: null,
-          ordinal: 0,
-        },
-        now,
-      );
+      const step = {
+        id: check,
+        cause: "result" as const,
+        kind: "command" as const,
+        state: "failed" as const,
+        command: "bun test",
+        detail: null,
+        attempt: 1,
+        timeoutSeconds: null,
+        startedAt: now,
+        finishedAt: now,
+        exitCode: 1,
+        timedOut: false,
+        timeoutReason: null,
+        truncated: false,
+        logPath: null,
+        evidencePath: null,
+        findings: null,
+        ordinal: 0,
+      };
+      const running = { ...step, cause: "progress", state: "running" } as const;
+      await upsertCloseoutStep(db, item.id, identity, running, now);
       await appendCloseoutOutput(db, item.id, identity, check, "stderr", output, false, now);
       await appendCloseoutOutput(db, item.id, identity, check, "stdout", `${id} out`, false, now);
+      await upsertCloseoutStep(db, item.id, identity, step, now);
       await finishCloseoutProgress(db, item.id, identity, "rejected", now);
     };
     await seedCheck("ENG-11", "ses_11", "unit", "unit failed");
@@ -2028,6 +2031,7 @@ describe("live status provider", () => {
         identity,
         {
           id: "independent-review",
+          cause: state === "running" ? "progress" : "result",
           kind: "review",
           state,
           command: "",
@@ -2111,7 +2115,7 @@ describe("live status provider", () => {
       expect(check).not.toHaveProperty(field);
     expect(check?.elapsedMs).toBe(180_000);
     expect(check?.tokens).toBe(52_000);
-    await step("running", now + 950_000);
+    await step("running", now + 950_000, { cause: "round" });
     const rerun = (
       await createLiveStatusProvider(db, {
         now: () => new Date(now + 960_000),
@@ -2151,6 +2155,7 @@ describe("live status provider", () => {
         identity,
         {
           id: "test",
+          cause: "result",
           kind: "command",
           state,
           command: "bun test",

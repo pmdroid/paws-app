@@ -1,3 +1,5 @@
+import { storedRow } from "./stored-row";
+import type { JobStatus } from "./schema-pg";
 import { journalCaught } from "../journal";
 import {
   and,
@@ -35,8 +37,7 @@ import { liveInstancesSteps, roleRunsJobs } from "./instances";
 import { journal } from "./journal";
 import { jsonField, jsonFromText, jsonText } from "./json-text";
 
-export const JOB_STATUSES = ["pending", "running", "done", "dead", "cancelled"] as const;
-export type JobStatus = (typeof JOB_STATUSES)[number];
+export type { JobStatus };
 
 export type NewJob = {
   queue: string;
@@ -1019,6 +1020,7 @@ function* findByKeySteps(q: Q, jobKey: string) {
 }
 
 function mapJob(q: Q, row: JobRow): Job {
+  storedRow(q.t.job, row, row.id);
   return {
     id: row.id,
     activationId: row.activationId,
@@ -1027,7 +1029,7 @@ function mapJob(q: Q, row: JobRow): Job {
     payload: row.payload,
     priority: row.priority,
     runAt: row.runAt,
-    status: row.status as JobStatus,
+    status: row.status,
     attempts: row.attempts,
     maxAttempts: row.maxAttempts,
     lockedBy: row.lockedBy,
@@ -1067,7 +1069,7 @@ export function* latestItemJobIdSteps(
   q: Q,
   itemId: string,
   queues: readonly string[],
-  statuses: readonly string[],
+  statuses: readonly JobStatus[],
 ) {
   const { job } = q.t;
   const row = yield* q.one(

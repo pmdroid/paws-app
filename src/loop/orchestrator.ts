@@ -459,7 +459,6 @@ import {
   isLocalRepository,
   type RepositoryAccess,
   isTerminalWorkItemState,
-  type WorkItemState,
   type Clock,
   type StageLimits,
   type RepositoryBinding,
@@ -9112,7 +9111,7 @@ export class Orchestrator {
     if (remembered.size === 0) return;
     const states = await this.store.run((q) => workItemStatesSteps(q, [...remembered]));
     for (const itemId of remembered) {
-      const state = states.get(itemId) as WorkItemState | undefined;
+      const state = states.get(itemId);
       if (state !== undefined && state !== "failed" && !isTerminalWorkItemState(state)) continue;
       if (this.jobContexts.has(itemId) || this.liveItem(itemId)) continue;
       this.runStartHeads.delete(itemId);

@@ -3,6 +3,8 @@ import type { Q, Steps } from "./db";
 import { CODE } from "./tasks";
 import type { workSchedule as workScheduleTable } from "./schema-pg";
 
+export { WORK_SCHEDULE_STATES } from "./schema-pg";
+
 type Row = typeof workScheduleTable.$inferSelect;
 export type WorkScheduleRecord = Omit<Row, "mode">;
 

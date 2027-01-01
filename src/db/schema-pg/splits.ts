@@ -1,4 +1,6 @@
-import { bigint, index, pgTable, text } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
+import { ISSUE_SPLIT_STATUSES } from "../../core";
+import { check, bigint, index, pgTable, text } from "drizzle-orm/pg-core";
 import { workItem } from "./items";
 import { jsonb } from "./types";
 
@@ -15,7 +17,7 @@ export const issueSplit = pgTable(
     repository: text(),
     drafts: jsonb().notNull(),
     questionId: text("question_id"),
-    status: text().notNull(),
+    status: text({ enum: ISSUE_SPLIT_STATUSES }).notNull(),
     decidedBy: text("decided_by"),
     createdAt: bigint("created_at", { mode: "number" }).notNull(),
     filedAt: bigint("filed_at", { mode: "number" }),
@@ -24,6 +26,10 @@ export const issueSplit = pgTable(
   (table) => [
     index("issue_split_workspace").on(table.workspaceId, table.status),
     index("issue_split_question").on(table.questionId),
+    check(
+      "issue_split_status",
+      sql`${table.status} IN ('asked', 'approved', 'auto', 'rejected', 'edited')`,
+    ),
   ],
 );
 

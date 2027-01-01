@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { agentQuotaExhausted, readAlerts, sharedCheckFailures } from "../src/alerts";
 import { codeHostCallsLow } from "../src/alerts/alerts";
-import { FakeClock, JOB_KIND } from "../src/core";
+import { FakeClock, JOB_KIND, type CloseoutStepState } from "../src/core";
 import {
   enqueueJob,
   insertMetricMinutesSteps,
@@ -238,7 +238,7 @@ async function idleRunners(db: Db, count: number, queuedAt: number) {
           workspaceId: "ws-1",
           ownerUserId: "user-1",
           name: `Runner ${index + 1}`,
-          status: "active",
+          status: "active" as const,
           createdAt: NOW - 24 * 60 * MINUTE,
           lastSeenAt: NOW - 1_000,
         })),
@@ -393,7 +393,7 @@ test("shared_check_failure reads proof FAIL lines as the scenario file and lists
   ]);
 });
 
-type Step = { state: string; failedTests?: unknown; stdout?: string };
+type Step = { state: CloseoutStepState; failedTests?: unknown; stdout?: string };
 
 async function closeoutRun(db: Db, id: string, base: string, ago: number, step: Step) {
   const at = NOW - ago * MINUTE;
@@ -585,7 +585,7 @@ test("a workspace key cannot mask an exhausted quota", async () => {
 test("readAlerts raises agent_quota_exhausted until the account's quota row clears", async () => {
   const db = await store();
   const scope = { workspaceId: "ws-1", agent: "codex", createdAt: 0, updatedAt: NOW };
-  const health = { kind: "quota", scope: "account", scopeId: "acct-1", source: "result" };
+  const health = { kind: "quota", scope: "account", scopeId: "acct-1", source: "result" } as const;
   const pause = { runId: "run-1", itemId: "PAS-1", agent: "codex", resumeAt: 0, pausedAt: NOW };
   await db.run((q) => insertWorkItemSteps(q, "PAS-1"));
   await seed(
@@ -608,7 +608,16 @@ test("readAlerts raises agent_quota_exhausted until the account's quota row clea
 const PREPARATION =
   "Agent preparation failed after 3 retries.\nimplementer preparation failed: claude (default model) did not report a concrete session model";
 
-async function preparationFailure(db: Db, id: string, at: number, how: string) {
+type Stop =
+  | "fail"
+  | "closed"
+  | "stopped"
+  | "budget"
+  | "closeout-help"
+  | "time-limit"
+  | "runner-wait";
+
+async function preparationFailure(db: Db, id: string, at: number, how: Stop) {
   const [runId, shared] = [`run-${id}`, { workspaceId: "ws-1", runnerId: "runner-1" }];
   const snapshot = { profiles: { implementer: { agent: "claude", model: null } } };
   const lease = { generation: 1, runnerFence: 0, leaseUntil: at };
@@ -623,7 +632,13 @@ async function preparationFailure(db: Db, id: string, at: number, how: string) {
     (q) =>
       q.orm.insert(q.t.run).values(
         [runId, `next-${id}`].map((run, i) => ({
-          ...{ id: run, itemId: id, kind: "implement", agent: "claude", status: "ended" },
+          ...({
+            id: run,
+            itemId: id,
+            kind: "implement",
+            agent: "claude",
+            status: "ended",
+          } as const),
           ...{ createdAt: at - MINUTE + i * 2 * MINUTE, updatedAt: at },
         })),
       ),
@@ -645,7 +660,7 @@ async function preparationFailure(db: Db, id: string, at: number, how: string) {
         ...{ bindingId: "binding-1", named: 1, recordedAt: at },
       }),
     (q) =>
-      ["fail", "closed", "stopped"].includes(how)
+      how === "fail" || how === "closed" || how === "stopped"
         ? q.orm.insert(q.t.outbox).values({
             ...{
               target: "linear",
@@ -674,7 +689,7 @@ async function sharedCauses(db: Db, now: number) {
 
 test("shared_failure_cause raises one alert for three items with one preparation error", async () => {
   const db = await store();
-  const runner = { id: "runner-1", ownerUserId: "u", name: "Astra", status: "active" };
+  const runner = { id: "runner-1", ownerUserId: "u", name: "Astra", status: "active" } as const;
   const account = { id: "acct-1", agent: "claude", label: "acct-1", updatedAt: 0 };
   const at = { workspaceId: "ws-1", createdAt: 0 };
   await seed(

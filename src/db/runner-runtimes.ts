@@ -1,3 +1,4 @@
+import { storedRow } from "./stored-row";
 import { and, asc, eq } from "drizzle-orm";
 import { type Q, type Db } from "./db";
 
@@ -96,7 +97,9 @@ export function* listRunnerRuntimesSteps(q: Q, runnerId: string) {
       .where(eq(runnerRuntime.runnerId, runnerId))
       .orderBy(asc(runnerRuntime.tool), asc(runnerRuntime.version)),
   );
-  return rows as RunnerRuntimeStatus[];
+  return rows.map((row) =>
+    storedRow(runnerRuntime, row, `${runnerId} ${row.tool} ${row.version}`, ["status"]),
+  );
 }
 
 export async function listRunnerRuntimes(

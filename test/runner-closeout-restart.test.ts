@@ -34,6 +34,7 @@ import {
   runnerOccupancySteps,
   runnerSlotsHeldBetweenCommandsSteps,
   saveCheckpoint,
+  type pgSchema,
 } from "../src/db";
 import { createRemoteAgentRunner } from "../src/runner-backend";
 import { createRunnerArtifactStore } from "../src/runner-artifacts";
@@ -289,7 +290,7 @@ async function fixture(
     }
     throw new Error("Timed out");
   };
-  const commandCount = async (kind?: string) => {
+  const commandCount = async (kind?: pgSchema.RunnerCommandKind) => {
     const [row] = await db.run((q) =>
       q.all(
         q.orm

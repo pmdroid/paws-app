@@ -10,6 +10,7 @@ import type { JsonValue, MonitoringSettings } from "../src/plugins";
 import { monitoringSettings } from "./monitoring-settings";
 import { insertWorkItemSteps } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
+import type { WorkItemState } from "../src/core";
 
 const MINUTE = 60_000;
 const START = Date.UTC(2026, 10, 25, 8, 0, 0);
@@ -66,10 +67,10 @@ async function setup(traces: Partial<MonitoringSettings["traces"]> = {}) {
   return { db: opened.db, memory, telemetry, settings, delivery, save };
 }
 
-function seedItem(db: Db, id: string, states: [string, number][]) {
+function seedItem(db: Db, id: string, states: [WorkItemState, number][]) {
   return db.run(function* (q: Q) {
     yield* insertWorkItemSteps(q, id, START);
-    let from = "queued";
+    let from: WorkItemState = "queued";
     for (const [index, [to, minutes]] of states.entries()) {
       yield* q.exec(
         q.orm.insert(q.t.workItemEvent).values({
@@ -93,7 +94,7 @@ function seedRun(db: Db, itemId: string, id: string, from: number, to: number) {
       q.orm.insert(q.t.run).values({
         id,
         itemId,
-        kind: "work",
+        kind: "implement",
         agent: "claude",
         status: "ended",
         createdAt: at(from),

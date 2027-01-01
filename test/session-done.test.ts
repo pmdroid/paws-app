@@ -17,6 +17,7 @@ import { seed } from "./pglite-fixtures";
 import { startTestWork, testIssue } from "./start-work";
 import { saveTrackerValues, withTrackers } from "./tracker-settings";
 import { activityFacts } from "./message-keys";
+import type { WorkItemState } from "../src/core";
 
 const OPENED = 1_000_000;
 const MINUTE = 60_000;
@@ -28,7 +29,10 @@ afterEach(async () => {
   close = undefined;
 });
 
-async function opened(settings: Partial<SessionDoneSettings>, state = "merge_queue") {
+async function opened(
+  settings: Partial<SessionDoneSettings>,
+  state: WorkItemState = "merge_queue",
+) {
   const store = await tempStore();
   close = store.close;
   const db = withTrackers(store.db);

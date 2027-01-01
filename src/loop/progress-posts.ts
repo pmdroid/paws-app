@@ -9,7 +9,7 @@ import {
   pullRequestOpenPostedSteps,
 } from "../db";
 import { journalCaught } from "../journal";
-import type { ProgressUpdate } from "../core";
+import type { ProgressUpdate, SessionActivityKind } from "../core";
 import { findOpenQuestionSteps } from "../questions";
 import { KEEPALIVE_MS } from "./activity";
 import { CLOSEOUT_KEEPALIVE_PREFIX } from "./activity-policy";
@@ -33,8 +33,6 @@ export type ProgressPostState = {
   readonly flush: () => Promise<void>;
   readonly jobCurrentSteps: (q: Q, itemId: string) => Steps<boolean>;
 };
-
-export type ActivityKind = "thought" | "action" | "response" | "error";
 
 type PostDetails = Pick<ProgressUpdate, "id" | "ephemeral" | "action"> & {
   /* Why: Only matters until the next message. An ephemeral one isn't saved at all. */
@@ -61,7 +59,7 @@ export function* deferredSteps<T>(q: Q, value: Deferred<T>): Steps<T> {
 export function post(
   state: ProgressPostState,
   item: WorkItemRecord,
-  kind: ActivityKind,
+  kind: SessionActivityKind,
   body: string,
   key: Deferred<string>,
   details: Deferred<ActivityDetails> = {},
@@ -77,7 +75,7 @@ export function post(
 export async function postWhileReporting(
   state: ProgressPostState,
   item: WorkItemRecord,
-  kind: ActivityKind,
+  kind: SessionActivityKind,
   body: Deferred<string>,
   key: Deferred<string>,
   details: PostDetails = {},
@@ -94,7 +92,7 @@ function* postWhileReportingSteps(
   state: ProgressPostState,
   q: Q,
   item: WorkItemRecord,
-  kind: ActivityKind,
+  kind: SessionActivityKind,
   body: Deferred<string>,
   key: Deferred<string>,
   details: PostDetails,
@@ -258,7 +256,7 @@ export function* postSteps(
   state: Pick<ProgressPostState, "jobCurrentSteps" | "now">,
   q: Q,
   item: WorkItemRecord,
-  kind: ActivityKind,
+  kind: SessionActivityKind,
   body: string,
   postKey: Deferred<string>,
   details: ActivityDetails = {},

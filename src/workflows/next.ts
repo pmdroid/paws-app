@@ -1,17 +1,10 @@
+import type { WorkflowRunState, WorkflowStepState } from "../core";
 import { before, FAILED, list, ways, type Definition } from "./definition";
 
-export type StepState =
-  | "open" /* Invariant: waits for steps before it */
-  | "ready"
-  | "running" /* Invariant: its execution isn't over: it waits, works or is on a virtual machine */
-  | "asking" /* Invariant: waits for a person: a decision, or a virtual machine that somebody has to start */
-  | "done"
-  | "skipped"
-  | "failed"
-  | "unclear"; /* Invariant: it may have changed something outside, and nobody knows */
+export type StepState = WorkflowStepState;
 export type StepNow = Readonly<{ state: StepState; choice?: string }>;
 export type Now = Readonly<Record<string, StepNow>>;
-export type RunState = "running" | "waiting" | "stopped" | "done" | "replaced";
+export type RunState = WorkflowRunState;
 
 const ended = new Set<StepState>(["done", "skipped"]);
 /* Invariant: `optional` lets the run go on without the result. */

@@ -1,4 +1,4 @@
-import type { RecordedApproval } from "../core";
+import type { CloseoutItemState, RecordedApproval } from "../core";
 
 export type {
   Approval,
@@ -492,18 +492,7 @@ export type CandidateIdentity = {
   provider: string;
 };
 
-export type ItemState =
-  | "waiting"
-  | "skipped"
-  | "exhausted"
-  | "unsupported"
-  | "missing"
-  | "stale"
-  | "invalid"
-  | "untrusted"
-  | "failed"
-  | "passed"
-  | "independence";
+export type ItemState = CloseoutItemState;
 
 export const STALE_POLICY_EVIDENCE = "evidence is for a different policy";
 

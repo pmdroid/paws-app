@@ -79,7 +79,7 @@ async function world() {
   return { db, ...fixture, dashboard, linear, read, phase };
 }
 
-function setState(db: Db, id: string, state: string) {
+function setState(db: Db, id: string, state: WorkItemState) {
   return seed(db, (q) => q.orm.update(q.t.workItem).set({ state }).where(eq(q.t.workItem.id, id)));
 }
 

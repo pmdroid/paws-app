@@ -3,6 +3,9 @@ import { boolean, check, index, pgTable, text } from "drizzle-orm/pg-core";
 import { execution } from "./executions";
 import { workItem } from "./items";
 
+export const WORK_EXECUTION_PURPOSES = ["check", "review", "implement"] as const;
+export type WorkExecutionPurpose = (typeof WORK_EXECUTION_PURPOSES)[number];
+
 /* Invariant: What an execution does for a work item. Its rights end when the head is no longer the item's candidate. */
 export const workExecution = pgTable(
   "work_execution",
@@ -13,7 +16,7 @@ export const workExecution = pgTable(
     itemId: text("item_id")
       .notNull()
       .references(() => workItem.id),
-    purpose: text().$type<"check" | "review" | "implement">().notNull(),
+    purpose: text({ enum: WORK_EXECUTION_PURPOSES }).notNull(),
     base: text().notNull(),
     head: text(),
     policyDigest: text("policy_digest"),

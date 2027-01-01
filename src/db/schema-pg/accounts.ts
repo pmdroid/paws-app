@@ -133,10 +133,23 @@ export const runnerAccountCapability = pgTable(
   () => [check("runner_account_capability_check_1", sql`protocol>=1`)],
 );
 
+export const ACCOUNT_HEALTH_KINDS = ["quota", "auth", "provider", "model", "runner"] as const;
+export type AccountHealthKind = (typeof ACCOUNT_HEALTH_KINDS)[number];
+export const ACCOUNT_HEALTH_STATES = [
+  "ok",
+  "low",
+  "exhausted",
+  "auth_required",
+  "restricted",
+  "unsupported_model",
+  "runner_fault",
+] as const;
+export type AccountHealthState = (typeof ACCOUNT_HEALTH_STATES)[number];
+
 export const agentAccountHealth = pgTable(
   "agent_account_health",
   {
-    kind: text().notNull(),
+    kind: text({ enum: ACCOUNT_HEALTH_KINDS }).notNull(),
     scope: text().notNull(),
     scopeId: text("scope_id").notNull(),
     model: text().default("").notNull(),
@@ -144,7 +157,7 @@ export const agentAccountHealth = pgTable(
       .notNull()
       .references(() => workspace.id),
     agent: text().notNull(),
-    state: text().notNull(),
+    state: text({ enum: ACCOUNT_HEALTH_STATES }).notNull(),
     source: text().notNull(),
     sourceId: text("source_id").notNull(),
     bindingId: text("binding_id").references(() => agentAccountBinding.id),
@@ -164,7 +177,7 @@ export const agentAccountHealth = pgTable(
     index("agent_account_health_agent").on(table.workspaceId, table.agent, table.nextCheckAt),
     check(
       "agent_account_health_check_1",
-      sql`kind IN ('quota','auth','provider','model','subscription','runner')`,
+      sql`kind IN ('quota','auth','provider','model','runner')`,
     ),
     check("agent_account_health_check_2", sql`scope IN ('account','binding','provider')`),
     check("agent_account_health_check_3", sql`length(scope_id) BETWEEN 1 AND 300`),
@@ -172,7 +185,7 @@ export const agentAccountHealth = pgTable(
     check("agent_account_health_check_5", sql`agent COLLATE "C" ~ '^[a-z][a-z0-9-]{0,63}$'`),
     check(
       "agent_account_health_check_6",
-      sql`state IN ('ok','low','exhausted','auth_required','restricted','unsupported_model','mismatched','runner_fault')`,
+      sql`state IN ('ok','low','exhausted','auth_required','restricted','unsupported_model','runner_fault')`,
     ),
     check(
       "agent_account_health_check_7",

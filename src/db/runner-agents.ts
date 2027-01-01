@@ -1,13 +1,13 @@
+import { storedRow } from "./stored-row";
+import type { RunnerAgentStatus } from "../runner-protocol";
 import { agentLabel, requireAgentId } from "./agent-id";
 import { and, eq, inArray } from "drizzle-orm";
 import type { Q, Db, Steps } from "./db";
 
-type ReportedStatus = "current" | "installing" | "failed";
-
 type RunnerAgentReport = {
   agent: string;
   version: string;
-  status: ReportedStatus;
+  status: RunnerAgentStatus;
   target?: string;
   error?: string;
 };
@@ -16,7 +16,7 @@ export type RunnerAgentView = {
   agent: string;
   name: string;
   version: string;
-  status: ReportedStatus;
+  status: RunnerAgentStatus;
   error: string | null;
   reportedAt: number;
 };
@@ -118,9 +118,8 @@ export function* listRunnerAgentsSteps(q: Q, runnerId: string): Steps<RunnerAgen
   );
   return rows
     .map((row) => ({
-      ...row,
+      ...storedRow(runnerAgent, row, `${runnerId} ${row.agent}`, ["status"]),
       name: agentLabel(q, row.agent),
-      status: row.status as ReportedStatus,
     }))
     .sort((a, b) => a.agent.localeCompare(b.agent));
 }
@@ -163,9 +162,9 @@ export function* runnerAgentReportSteps(q: Q, runnerId: string, agent: string, t
   return bestReport(rows);
 }
 
-type ReportRow = { status: string; version: string; error: string | null };
+type ReportRow = { status: RunnerAgentStatus; version: string; error: string | null };
 function bestReport(rows: readonly ReportRow[]) {
-  const by = (status: ReportedStatus) => rows.find((row) => row.status === status);
+  const by = (status: RunnerAgentStatus) => rows.find((row) => row.status === status);
   const row = by("current") ?? by("failed") ?? rows[0];
   if (!row) return null;
   const error = row.status === "failed" ? (row.error ?? "the installer gave no reason") : null;

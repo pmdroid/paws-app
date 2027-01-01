@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { STEP_ACTORS, STEP_MEANINGS } from "../core";
+import { PLUGIN_PACKAGE_SOURCES } from "../db";
 import { errorBody, route, type RouteContract } from "../http-contract";
 
 const install = z.union([
@@ -45,7 +47,7 @@ const plugin = manifest.extend({
   rows: z.number().optional(),
   detection: text.optional(),
   automatic: flag.optional(),
-  source: z.enum(["npm", "file", "clone"]),
+  source: z.enum(PLUGIN_PACKAGE_SOURCES),
   state: z.enum(["running", "waiting_for_restart", "failed", "turned_off", "off"]),
   problem: text.nullable(),
 });
@@ -75,11 +77,11 @@ const parts = z.object({
       states: z
         .object({
           ...{ name: text, line: text, outside: text.nullable(), detail: text.nullable() },
-          means: z.enum(["working", "waiting", "result", "person", "problem"]),
+          means: z.enum(STEP_MEANINGS),
           facts: z
             .object({ name: text, kind: z.enum(["count", "public", "name", "text"]) })
             .array(),
-          who: z.enum(["starter", "team", "admin", "outside"]).nullable(),
+          who: z.enum(STEP_ACTORS).nullable(),
         })
         .array(),
     })

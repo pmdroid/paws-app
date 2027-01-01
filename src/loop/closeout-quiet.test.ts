@@ -67,6 +67,7 @@ function step(db: Db, id: string, now: number, patch: Partial<CloseoutStepWrite>
       evidencePath: null,
       findings: null,
       ordinal: 0,
+      cause: (patch.state ?? "running") === "running" ? "progress" : "result",
       ...patch,
     },
     now,

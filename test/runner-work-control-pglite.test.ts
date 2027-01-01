@@ -33,6 +33,7 @@ import {
 } from "../src/db";
 import { describeSharedPglite, insertWorkItem, seed } from "./pglite-fixtures";
 import { seedCommand, seedRun, seedRunner, seedWork } from "./runner-rows";
+import type { WorkItemState } from "../src/core";
 
 function work(db: Db, runId = "run") {
   return db.run(function* (q) {
@@ -328,7 +329,7 @@ describeSharedPglite((store) => {
     const db = store();
     const add = async (
       name: string,
-      state: string,
+      state: WorkItemState,
       runner: string,
       teardownConfirmedAt: number | null,
     ) => {

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { PROPOSED_PRIORITIES } from "../core";
+import { WORK_SCHEDULE_STATES } from "../db";
 import { errorBody, route, type RouteContract } from "../http-contract";
 import { FLOW_WHYS } from "../issue-flows";
 
@@ -119,7 +120,7 @@ const schedule = z.object({
   localTime: text,
   timeZone: text,
   weekday: z.number(),
-  state: z.enum(["active", "paused", "ended"]),
+  state: z.enum(WORK_SCHEDULE_STATES),
   nextOccurrence: z.number().nullable(),
   failureReason: nullable,
 });

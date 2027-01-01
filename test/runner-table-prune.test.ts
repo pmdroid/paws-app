@@ -11,6 +11,7 @@ import {
   lastRunResultSteps,
   type Db,
   type Q,
+  type pgSchema,
 } from "../src/db";
 import { pruneRunnerEvents, pruneRunnerTables } from "../src/runner-work";
 import {
@@ -71,7 +72,7 @@ function fixtures(db: Db) {
         q.orm.insert(q.t.run).values({
           id,
           itemId: `item-${id}`,
-          kind: "agent",
+          kind: "implement",
           agent: "codex",
           status: endedDaysAgo === null ? "active" : "ended",
           createdAt: 0,
@@ -94,7 +95,7 @@ function fixtures(db: Db) {
     id: string,
     runId: string | null,
     options: {
-      kind?: string;
+      kind?: pgSchema.RunnerCommandKind;
       generation?: number;
       acknowledged?: boolean;
       expiresAt?: number;

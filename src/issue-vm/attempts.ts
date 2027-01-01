@@ -1,3 +1,4 @@
+import type { IssueVmState } from "../core";
 import {
   itemIssueVmAttemptRowsSteps,
   type IssueVmProvider,
@@ -13,7 +14,7 @@ const FAILURE_SHOWN = 300;
 export type IssueVmAttempt = {
   attempt: number;
   provider: IssueVmProvider;
-  state: "creating" | "awake" | "asleep" | "unknown" | "deleting" | "deleted" | "failed";
+  state: IssueVmState;
   runner: string | null;
   host: string | null;
   name: string | null;

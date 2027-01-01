@@ -2,7 +2,7 @@ import { itemOwnerScopeRowSteps } from "./runner-eligibility";
 import { and, asc, eq, inArray, isNull, lte, ne, or, sql } from "drizzle-orm";
 import { jsonField } from "./json-text";
 import { itemStateSinceSql } from "./item-state-since";
-import { QUEUE_WAITS, WAIT_REASONS, type WaitReason, type WorkItemState } from "../core";
+import { QUEUE_WAITS, WAIT_REASONS, type WaitReason } from "../core";
 import type { Q, Steps } from "./db";
 import type { waitRecord } from "./schema-pg";
 
@@ -69,7 +69,7 @@ export function* recordWaitSteps(
       .insert(w)
       .values({
         ...wait,
-        itemState: owner.state as WorkItemState,
+        itemState: owner.state,
         line,
         detail,
         since: wait.since ?? now,

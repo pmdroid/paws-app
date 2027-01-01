@@ -25,6 +25,8 @@ import {
   slotWait,
   ulid,
   type SlotWait,
+  type WorkItemState,
+  TERMINAL_WORK_ITEM_STATES,
 } from "../core";
 
 export type ItemHoldReason = (typeof HOLD_REASONS)[number];
@@ -40,7 +42,7 @@ export type ItemHold = {
   slot?: SlotWait;
 };
 
-const FINISHED = new Set(["completed", "merged", "cancelled"]);
+const FINISHED: ReadonlySet<WorkItemState> = new Set(TERMINAL_WORK_ITEM_STATES);
 export type ItemHoldChange = { itemId: string; held: ItemHold | null };
 
 export function* listItemHoldsSteps(q: Q) {

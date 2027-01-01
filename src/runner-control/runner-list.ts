@@ -1,14 +1,16 @@
 import { z } from "zod";
+import { RUNNER_STATUSES } from "../core";
+import { RUNNER_AGENT_STATUSES, RUNNER_RUNTIME_STATUSES } from "../runner-protocol";
 
 const text = z.string();
 const number = z.number();
 const maybeNum = number.nullable();
 const maybeText = text.nullable();
 const capacity = z.object({ used: number, total: number });
-export const runnerState = z.enum(["active", "paused", "draining", "revoked"]);
+export const runnerState = z.enum(RUNNER_STATUSES);
 const report = { version: text, error: maybeText, reportedAt: number };
 const stray = z.object({ pid: number, name: text, ageSeconds: number, cpuPercent: number });
-const agentStatus = z.enum(["current", "installing", "failed"]);
+const agentStatus = z.enum(RUNNER_AGENT_STATUSES);
 const runner = z.object({
   id: text,
   workspaceId: text,
@@ -52,7 +54,7 @@ const runner = z.object({
       movable: z.boolean(),
     }),
   ),
-  runtimes: z.array(z.object({ ...report, tool: text, status: z.enum(["installed", "failed"]) })),
+  runtimes: z.array(z.object({ ...report, tool: text, status: z.enum(RUNNER_RUNTIME_STATUSES) })),
   codingAgents: z.array(z.object({ ...report, agent: text, name: text, status: agentStatus })),
 });
 

@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { and, asc, eq, like, sql } from "drizzle-orm";
-import { FakeClock } from "../../src/core";
+import { FakeClock, type WorkItemState } from "../../src/core";
 import {
   JobLoop,
   OutboxDispatcher,
@@ -269,7 +269,7 @@ async function executionControlsFixture(
   };
 }
 
-function setItemState(db: Db, state: string): Promise<void> {
+function setItemState(db: Db, state: WorkItemState): Promise<void> {
   return seed(db, (q) =>
     q.orm
       .update(q.t.workItem)

@@ -1,3 +1,4 @@
+import { storedRow } from "./stored-row";
 import {
   and,
   count,
@@ -12,11 +13,11 @@ import {
   or,
   sql,
 } from "drizzle-orm";
-import { ulid } from "../core";
+import { ulid, type WorkflowRunShownState } from "../core";
 import type { Q, Steps } from "./db";
 import { cancelExecutionSteps } from "./executions";
 import { lockWorkItemStateSteps } from "./remote-merges";
-import type { workflowRun, workflowStep } from "./schema-pg";
+import { type workflowRun, workflowStep } from "./schema-pg";
 
 type RunRow = typeof workflowRun.$inferSelect;
 type StepRowOf = typeof workflowStep.$inferSelect;
@@ -47,6 +48,7 @@ const boxed = (value: unknown) => ({ value: value ?? null });
 const unboxed = (value: unknown) => (value as { value?: unknown } | null)?.value;
 
 function mapStep(row: StepRowOf): WorkflowStepRow {
+  storedRow(workflowStep, row, `${row.runId} ${row.name}`);
   const { state, choice, executionId, gives, reason, hint, by } = row;
   return {
     state,
@@ -60,10 +62,10 @@ function mapStep(row: StepRowOf): WorkflowStepRow {
 }
 
 function* mapRunSteps<D>(q: Q, row: RunRow): Steps<WorkflowRunRow<D>> {
-  const { workflowStep: s } = q.t;
+  const { workflowRun: r, workflowStep: s } = q.t;
   const steps = yield* q.all(q.orm.select().from(s).where(eq(s.runId, row.id)));
   return {
-    ...row,
+    ...storedRow(r, row, row.id),
     definition: row.definition as D,
     input: unboxed(row.input),
     steps: Object.fromEntries(steps.map((step) => [step.name, mapStep(step)])),
@@ -239,7 +241,7 @@ export type WorkflowRunLine = WorkflowRunHead & {
   /* Invariant: What the run is about, or the title of the workflow when what came has no title. */
   title: string;
   workflowTitle: string;
-  now: "running" | "waiting" | "stuck" | "stopped" | "replaced" | "done";
+  now: WorkflowRunShownState;
   /* Invariant: A person has to decide, allow a virtual machine or look at a failure. */
   waits: boolean;
 };

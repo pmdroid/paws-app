@@ -1,8 +1,14 @@
+import type { WorkItemState } from "../core";
 import { itemKeySql } from "./item-key";
 import { and, asc, eq, gte, inArray, isNotNull, isNull, lt, max, or } from "drizzle-orm";
 import { type Q } from "./db";
 
-const FINAL = ["merged", "completed", "cancelled", "failed"];
+const FINAL = [
+  "merged",
+  "completed",
+  "cancelled",
+  "failed",
+] as const satisfies readonly WorkItemState[];
 
 export function* itemsToTraceSteps(q: Q, query: { since: number; limit: number }) {
   const { workItem: w, workItemEvent: e, traceExport: x } = q.t;

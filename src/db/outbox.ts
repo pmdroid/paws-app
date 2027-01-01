@@ -1,3 +1,5 @@
+import { storedRow } from "./stored-row";
+import type { OutboxStatus, OutboxDelivery, OutboxAbout } from "./schema-pg";
 import { isIssueSourceRateLimit } from "../core";
 import { isSessionActivityKind, recordSessionActivitySteps } from "./session-activity";
 import type { MessageAbout } from "./session-activity";
@@ -31,7 +33,9 @@ import {
 import { afterCommit, type Db, type Q, type Steps } from "./db";
 import { jsonField } from "./json-text";
 import { journal } from "./journal";
-import type * as pgSchema from "./schema-pg";
+import * as pgSchema from "./schema-pg";
+
+export type { OutboxStatus, OutboxDelivery };
 
 const OUTBOX_TARGETS = [
   "linear",
@@ -42,9 +46,6 @@ const OUTBOX_TARGETS = [
   "extension",
 ] as const;
 export type OutboxTarget = (typeof OUTBOX_TARGETS)[number];
-
-const OUTBOX_STATUSES = ["pending", "sent", "dead", "dropped"] as const;
-export type OutboxStatus = (typeof OUTBOX_STATUSES)[number];
 
 export const LINEAR_INTAKE_RETRY_MS = [
   5_000, 15_000, 30_000, 60_000, 120_000, 300_000, 600_000,
@@ -96,10 +97,8 @@ const PROGRESS_SQL = (row: string) =>
     AND ${row}.op = 'activity'
     AND COALESCE(${jsonText(`${row}.payload`, "kind")},'') IN ('thought','action'))`;
 
-export type OutboxDelivery = "ordered" | "progress" | "critical" | "terminal" | "stop";
-
 /* Invariant: These rows stay after they were sent. The migration marked older ones, which say nothing else, as "kept". */
-const KEPT_SENT_OUTBOX = ["ready", "merged", "closed", "kept"];
+const KEPT_SENT_OUTBOX: readonly OutboxAbout[] = ["ready", "merged", "closed", "kept"];
 
 export type NewOutbox = {
   /* Why: "answer" notes the answer to a question. It belongs to the question mirror. */
@@ -1232,8 +1231,9 @@ function* getFenceSteps(q: Q, target: OutboxTarget, orderingKey: string) {
 }
 
 function mapOutbox(row: typeof pgSchema.outbox.$inferSelect): OutboxRow {
+  storedRow(pgSchema.outbox, row, row.id);
   return {
-    delivery: row.deliveryKind as OutboxDelivery,
+    delivery: row.deliveryKind,
     generation: row.deliveryGeneration,
     id: row.id,
     target: row.target as OutboxTarget,
@@ -1245,7 +1245,7 @@ function mapOutbox(row: typeof pgSchema.outbox.$inferSelect): OutboxRow {
     notBefore: row.notBefore,
     attempts: row.attempts,
     maxAttempts: row.maxAttempts,
-    status: row.status as OutboxStatus,
+    status: row.status,
     createdAt: row.createdAt,
     sentAt: row.sentAt,
     lockedBy: row.lockedBy,
@@ -1316,7 +1316,7 @@ export function* pruneSentOutboxSteps(q: Q, cutoff: number, limit: number): Step
         eq(outbox.status, "sent"),
         lt(outbox.sentAt, cutoff),
         notInArray(outbox.deliveryKind, ["terminal", "stop"]),
-        or(isNull(outbox.about), notInArray(outbox.about, KEPT_SENT_OUTBOX)),
+        or(isNull(outbox.about), notInArray(outbox.about, [...KEPT_SENT_OUTBOX])),
         or(
           isNull(outbox.orderingKey),
           exists(

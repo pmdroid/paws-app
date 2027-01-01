@@ -4,7 +4,7 @@ import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import * as store from "../src/db";
-import { isTransient, retryAfterMs } from "../src/core";
+import { isTransient, retryAfterMs, type WorkItemState } from "../src/core";
 import {
   BranchMovedError,
   createFakeRepositoryAccess,
@@ -404,7 +404,7 @@ describe("run bundles", () => {
     expect(await collect(b.read(checkpoint))).toEqual(MARKER);
     expect(await collect(b.read(candidate))).toEqual(big.subarray(0, 99));
 
-    const setState = (state: string) =>
+    const setState = (state: WorkItemState) =>
       seed(db, (q) =>
         q.orm.update(q.t.workItem).set({ state }).where(eq(q.t.workItem.id, access.itemId)),
       );

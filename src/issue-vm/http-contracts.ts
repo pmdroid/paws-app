@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ISSUE_VM_STATES } from "../core";
 import { errorBody, route, type RouteContract } from "../http-contract";
 import { ISSUE_VM_PHASES } from "./phase";
 
@@ -17,7 +18,7 @@ const spec = size.extend({
 const vm = z.object({
   id: text,
   provider: text,
-  state: z.enum(["creating", "awake", "asleep", "unknown", "deleting", "failed"]),
+  state: z.enum(ISSUE_VM_STATES).exclude(["deleted"]),
   stateSince: num,
   createdAt: num,
   operation: nullable,

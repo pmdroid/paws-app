@@ -1,3 +1,9 @@
+import { storedRow } from "./stored-row";
+import {
+  pullReview as pullReviewTable,
+  type PullReviewState,
+  type PullReviewOutcome,
+} from "./schema-pg";
 import { and, asc, desc, eq, isNull, notInArray, sql } from "drizzle-orm";
 import { JOB_KIND } from "../core";
 import { type Q, type Db } from "./db";
@@ -11,8 +17,7 @@ import {
   type PullFeedbackWait,
 } from "./pull-comments";
 
-export type PullReviewState = "changes_requested" | "commented";
-export type PullReviewOutcome = "restarted" | "asked" | "posted" | "dropped";
+export type { PullReviewState, PullReviewOutcome };
 
 export type PullReviewRecord = {
   reviewId: number;
@@ -180,17 +185,18 @@ export function* settlePullReviewSteps(
 }
 
 function mapRow(row: Row): PullReviewRecord {
+  storedRow(pullReviewTable, row, row.reviewId);
   return {
     reviewId: row.reviewId,
     itemId: row.itemId,
-    state: row.state as PullReviewState,
+    state: row.state,
     pullNumber: row.pullNumber,
     head: row.head,
     reviewer: row.reviewer,
     body: row.body,
     receivedAt: row.receivedAt,
     handledAt: row.handledAt,
-    outcome: row.outcome as PullReviewOutcome | null,
+    outcome: row.outcome,
   };
 }
 

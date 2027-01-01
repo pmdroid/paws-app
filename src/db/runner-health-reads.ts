@@ -1,10 +1,11 @@
+import type { RunnerCommandKind } from "./schema-pg";
 import { and, count, desc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import type { Q, Steps } from "./db";
 import { jsonText } from "./json-text";
 import { workspaceMemberUsableWhere } from "./workspace";
 import { noteRunnerSeenSteps } from "./runners";
 
-const HEALTH_KINDS = ["probe", "login_check"];
+const HEALTH_KINDS = ["probe", "login_check"] as const satisfies readonly RunnerCommandKind[];
 
 export function* healthCommandEnvelopeSteps(
   q: Q,
@@ -43,7 +44,7 @@ export function* pendingHealthChecksSteps(q: Q, runnerId: string, at: number): S
 export function* healthCheckHistorySteps(
   q: Q,
   runnerId: string,
-  kinds: readonly string[],
+  kinds: readonly RunnerCommandKind[],
   limit: number,
 ) {
   const { runnerCommand: c, runnerHealthResult: h } = q.t;
@@ -124,8 +125,8 @@ export function* touchRunnerSeenSteps(q: Q, runnerId: string, at: number) {
   yield* noteRunnerSeenSteps(q, runnerId, at);
 }
 
-export const HEALTH_COMMAND_KINDS: readonly string[] = HEALTH_KINDS;
-export const LOGIN_CHECK_KINDS: readonly string[] = ["login_check"];
+export const HEALTH_COMMAND_KINDS: readonly RunnerCommandKind[] = HEALTH_KINDS;
+export const LOGIN_CHECK_KINDS: readonly RunnerCommandKind[] = ["login_check"];
 
 const RUNNER_HEALTH_RESULTS_KEPT = 50;
 

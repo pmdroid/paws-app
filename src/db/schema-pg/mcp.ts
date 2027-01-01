@@ -13,6 +13,9 @@ import { jsonb } from "./types";
 import { workItem } from "./items";
 import { workspace, workspaceUser } from "./workspace";
 
+export const MCP_CLIENT_KINDS = ["cimd", "registered"] as const;
+export type McpClientKind = (typeof MCP_CLIENT_KINDS)[number];
+
 export const mcpClient = pgTable(
   "mcp_client",
   {
@@ -20,7 +23,7 @@ export const mcpClient = pgTable(
       .notNull()
       .references(() => workspace.id),
     clientId: text("client_id").notNull(),
-    kind: text().notNull(),
+    kind: text({ enum: MCP_CLIENT_KINDS }).notNull(),
     name: text().notNull(),
     redirectUris: jsonb("redirect_uris").notNull(),
     createdAt: bigint("created_at", { mode: "number" }).notNull(),
@@ -85,6 +88,9 @@ export const mcpAuthCode = pgTable(
   (table) => [index("mcp_auth_code_grant").on(table.grantId)],
 );
 
+export const MCP_TOKEN_KINDS = ["access", "refresh"] as const;
+export type McpTokenKind = (typeof MCP_TOKEN_KINDS)[number];
+
 export const mcpToken = pgTable(
   "mcp_token",
   {
@@ -92,7 +98,7 @@ export const mcpToken = pgTable(
     grantId: text("grant_id")
       .notNull()
       .references(() => mcpGrant.id, { onDelete: "cascade" }),
-    kind: text().notNull(),
+    kind: text({ enum: MCP_TOKEN_KINDS }).notNull(),
     createdAt: bigint("created_at", { mode: "number" }).notNull(),
     expiresAt: bigint("expires_at", { mode: "number" }).notNull(),
     revokedAt: bigint("revoked_at", { mode: "number" }),
@@ -138,6 +144,9 @@ export const mcpStartRequest = pgTable(
   ],
 );
 
+export const MCP_FILE_WRITE_STATUSES = ["requested", "applied", "refused"] as const;
+export type McpFileWriteStatus = (typeof MCP_FILE_WRITE_STATUSES)[number];
+
 export const mcpFileWrite = pgTable(
   "mcp_file_write",
   {
@@ -156,7 +165,7 @@ export const mcpFileWrite = pgTable(
       .references(() => workItem.id, { onDelete: "cascade" }),
     idempotencyKey: text("idempotency_key").notNull(),
     action: text().notNull(),
-    status: text().notNull(),
+    status: text({ enum: MCP_FILE_WRITE_STATUSES }).notNull(),
     fileId: text("file_id"),
     filename: text(),
     mediaType: text("media_type"),

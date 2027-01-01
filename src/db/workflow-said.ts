@@ -1,6 +1,7 @@
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { Q, Steps } from "./db";
-import type { FixedWords, StepWords } from "./schema-pg";
+import { workflowStepSaid, type FixedWords, type StepWords } from "./schema-pg";
+import { storedRow } from "./stored-row";
 
 export type { FixedWords, StepWords } from "./schema-pg";
 export type WorkflowSaid = StepWords & {
@@ -81,7 +82,8 @@ export function* workflowWordsSteps(
   for (const { run, name, state, title, fixed, said } of rows) {
     let says: WorkflowStepWords["says"] = null;
     if (said && (said.means === "result" ? state === "done" : state === "running")) {
-      const { runId: _run, step: _step, executionId: _execution, ...rest } = said;
+      const row = storedRow(workflowStepSaid, said, `${run} ${name}`);
+      const { runId: _run, step: _step, executionId: _execution, ...rest } = row;
       says = rest;
     } else if (state === "running" || state === "asking") says = fixedWords(fixed?.[state]);
     found.get(run)!.set(name, { title, says });

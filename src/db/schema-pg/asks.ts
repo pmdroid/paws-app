@@ -1,3 +1,4 @@
+import { LINK_ASK_KINDS } from "../../core";
 import { bigint, check, index, pgTable, text, unique, uniqueIndex } from "drizzle-orm/pg-core";
 import { jsonb, tsvector } from "./types";
 import { sql } from "drizzle-orm";
@@ -59,6 +60,25 @@ export const decisionSuggestion = pgTable(
   ],
 );
 
+export const QUESTION_KINDS = [
+  "agent",
+  "clarification",
+  "repository",
+  "runner-wait",
+  "closeout-help",
+  "ci-help",
+  "time-limit",
+  "visual-review",
+  "github-auth",
+  "split",
+  "link",
+  "push-outage",
+  "policy-outage",
+] as const;
+export type QuestionKind = (typeof QUESTION_KINDS)[number];
+export const QUESTION_STATUSES = ["queued", "open", "answered"] as const;
+export type QuestionStatus = (typeof QUESTION_STATUSES)[number];
+
 export const question = pgTable(
   "question",
   {
@@ -66,11 +86,11 @@ export const question = pgTable(
     itemId: text("item_id").notNull(),
     runId: text("run_id"),
     sessionId: text("session_id").notNull(),
-    kind: text().default("agent").notNull(),
+    kind: text({ enum: QUESTION_KINDS }).default("agent").notNull(),
     body: text().notNull(),
     context: text(),
     options: jsonb(),
-    status: text().notNull(),
+    status: text({ enum: QUESTION_STATUSES }).notNull(),
     answer: text(),
     answeredBy: text("answered_by"),
     createdAt: bigint("created_at", { mode: "number" }).notNull(),
@@ -90,6 +110,10 @@ export const question = pgTable(
     index("question_run_kind").on(table.runId, table.kind),
     index("question_session_open").on(table.sessionId, table.status),
     check("question_check_2", sql`status IN ('queued', 'open', 'answered')`),
+    check(
+      "question_kind",
+      sql`${table.kind} IN ('agent', 'clarification', 'repository', 'runner-wait', 'closeout-help', 'ci-help', 'time-limit', 'visual-review', 'github-auth', 'split', 'link', 'push-outage', 'policy-outage')`,
+    ),
   ],
 );
 
@@ -119,7 +143,7 @@ export const linkAsk = pgTable(
       .primaryKey()
       .references(() => question.id),
     itemId: text("item_id").notNull(),
-    kind: text().notNull(),
+    kind: text({ enum: LINK_ASK_KINDS }).notNull(),
     headCommit: text("head_commit").notNull(),
     link: text().notNull(),
     title: text().notNull(),

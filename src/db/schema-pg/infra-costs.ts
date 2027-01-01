@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { bigint, date, pgTable, text, unique, uniqueIndex } from "drizzle-orm/pg-core";
+import { check, bigint, date, pgTable, text, unique, uniqueIndex } from "drizzle-orm/pg-core";
 
 export const infraCostDay = pgTable("infra_cost_day", {
   day: date().primaryKey(),
@@ -30,5 +30,7 @@ export const infraCost = pgTable(
     uniqueIndex("infra_cost_unused")
       .on(table.day, table.kind, table.sourceId)
       .where(sql`${table.itemId} IS NULL`),
+    check("infra_cost_kind", sql`${table.kind} IN ('runner', 'issue_vm')`),
+    check("infra_cost_currency", sql`${table.currency} IN ('USD')`),
   ],
 );

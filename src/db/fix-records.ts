@@ -1,12 +1,14 @@
+import { storedRow } from "./stored-row";
+import type { FixOutcome } from "./schema-pg";
 import { itemVisibleSql } from "./visible-items";
 import { and, asc, desc, eq, gte, inArray, isNull, sql } from "drizzle-orm";
 import { type Db, type Q, type Steps } from "./db";
 import type { WorkItemRecord } from "./items";
 import { ulid, repositoryIdOf } from "../core";
 
-export type FixReason = "ci" | "review" | "conflict" | "findings" | "suggested" | "follow_up";
+export type { FixOutcome };
 
-export type FixOutcome = "fixed" | "not_fixed" | "asked" | "abandoned";
+export type FixReason = "ci" | "review" | "conflict" | "findings" | "suggested" | "follow_up";
 
 export type FixTriggers = {
   checks?: { name: string; url: string | null }[];
@@ -193,9 +195,8 @@ export function listFixRecords(store: Db, filter: FixRecordFilter = {}): Promise
 
 function mapRow(q: Q, row: Row): FixRecord {
   return {
-    ...row,
+    ...storedRow(q.t.fixRecord, row, row.id),
     reason: row.reason as FixReason,
-    outcome: row.outcome as FixOutcome | null,
     triggers: row.triggers as FixTriggers,
   };
 }

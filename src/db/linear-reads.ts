@@ -1,12 +1,13 @@
+import type { TrackerReadKind } from "./schema-pg";
 import { and, eq, sql } from "drizzle-orm";
 import { type Q } from "./db";
 
-export type TaskLinearReadKind = "project_overview" | "repository_hints" | "repository_suggestions";
+export type { TrackerReadKind };
 
 export function* keepTaskLinearReadSteps(
   q: Q,
   itemId: string,
-  kind: TaskLinearReadKind,
+  kind: TrackerReadKind,
   value: unknown,
   now: number,
 ) {
@@ -24,7 +25,7 @@ export function* keepTaskLinearReadSteps(
   );
 }
 
-export function* getTaskLinearReadSteps(q: Q, itemId: string, kind: TaskLinearReadKind) {
+export function* getTaskLinearReadSteps(q: Q, itemId: string, kind: TrackerReadKind) {
   const { workItemLinearRead } = q.t;
   const row = yield* q.one(
     q.orm
@@ -36,7 +37,7 @@ export function* getTaskLinearReadSteps(q: Q, itemId: string, kind: TaskLinearRe
   return row.valueJson;
 }
 
-export function* getTaskLinearReadEntrySteps(q: Q, itemId: string, kind: TaskLinearReadKind) {
+export function* getTaskLinearReadEntrySteps(q: Q, itemId: string, kind: TrackerReadKind) {
   const { workItemLinearRead } = q.t;
   return yield* q.one(
     q.orm

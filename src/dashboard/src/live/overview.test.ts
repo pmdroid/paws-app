@@ -55,6 +55,7 @@ async function fixture(): Promise<Db> {
     { ...identity, policyPath: null },
     {
       id: "test",
+      cause: "result",
       kind: "command",
       state: "failed",
       command: "bun test",
@@ -454,7 +455,7 @@ describe("overview resource", () => {
             queue: queues[(start + index) % queues.length]!,
             payload: { itemId: `GHOST-${start + index}`, summary: "Closeout: accepted" },
             runAt: NOW - 100,
-            status: "done",
+            status: "done" as const,
             createdAt: NOW - 50,
             finishedAt: NOW - 50,
           })),
@@ -544,7 +545,12 @@ describe("overview resource", () => {
     const read = () =>
       createLiveStatusProvider(db, { now: () => new Date(NOW), env: {} }).overview();
     await withoutForeignKeys(db);
-    const runner = { workspaceId: "ws", ownerUserId: "owner", status: "active", createdAt: 0 };
+    const runner = {
+      workspaceId: "ws",
+      ownerUserId: "owner",
+      status: "active" as const,
+      createdAt: 0,
+    };
     await seed(
       db,
       (q) =>

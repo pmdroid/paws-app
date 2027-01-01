@@ -1,3 +1,5 @@
+import { RUNNER_AGENT_STATUSES, RUNNER_RUNTIME_STATUSES } from "../../runner-protocol";
+import { RUNNER_STATUSES } from "../../core";
 import {
   bigint,
   boolean,
@@ -28,7 +30,7 @@ export const runner = pgTable(
     workspaceId: text("workspace_id").notNull(),
     ownerUserId: text("owner_user_id").notNull(),
     name: text().notNull(),
-    status: text().notNull(),
+    status: text({ enum: RUNNER_STATUSES }).notNull(),
     fence: bigint({ mode: "number" }).default(0).notNull(),
     createdAt: bigint("created_at", { mode: "number" }).notNull(),
     revokedAt: bigint("revoked_at", { mode: "number" }),
@@ -445,7 +447,7 @@ export const runnerSkill = pgTable(
     name: text().notNull(),
     version: text().notNull(),
     sha256: text().notNull(),
-    status: text().notNull(),
+    status: text({ enum: ["installed", "pending", "refused"] }).notNull(),
     reportedAt: bigint("reported_at", { mode: "number" }).notNull(),
     error: text(),
     waiting: bigint({ mode: "number" }),
@@ -464,7 +466,7 @@ export const runnerRuntime = pgTable(
       .references(() => runner.id),
     tool: text().notNull(),
     version: text().notNull(),
-    status: text().notNull(),
+    status: text({ enum: RUNNER_RUNTIME_STATUSES }).notNull(),
     error: text(),
     reportedAt: bigint("reported_at", { mode: "number" }).notNull(),
   },
@@ -485,7 +487,7 @@ export const runnerAgent = pgTable(
       .references(() => runner.id),
     agent: text().notNull(),
     version: text().notNull(),
-    status: text().notNull(),
+    status: text({ enum: RUNNER_AGENT_STATUSES }).notNull(),
     error: text(),
     sessions: bigint({ mode: "number" }),
     targetId: text("target_id"),
@@ -496,10 +498,7 @@ export const runnerAgent = pgTable(
       columns: [table.runnerId, table.agent, table.status],
       name: "runner_agent_runner_id_agent_status_pk",
     }),
-    check(
-      "runner_agent_check_1",
-      sql`status IN ('current','previous','installing','waiting','failed')`,
-    ),
+    check("runner_agent_check_1", sql`status IN ('current','installing','failed')`),
   ],
 );
 
@@ -541,7 +540,9 @@ export const runnerEnrollment = pgTable(
     adminRepositories: jsonb("admin_repositories"),
     issueVmId: text("issue_vm_id"),
     issueVmGeneration: integer("issue_vm_generation"),
-    kind: text().default("personal").notNull(),
+    kind: text({ enum: ["personal", "vm_host"] })
+      .default("personal")
+      .notNull(),
     // Why: Unused since a VM host has no size settings. Dropping the column needs a decision of its own.
     vmHostSettings: jsonb("vm_host_settings"),
   },
@@ -659,6 +660,23 @@ export const runnerSetupResume = pgTable("runner_setup_resume", {
   releasedAt: bigint("released_at", { mode: "number" }).notNull(),
 });
 
+export const RUNNER_COMMAND_KINDS = [
+  "run",
+  "review",
+  "check",
+  "task",
+  "cancel",
+  "handover",
+  "checkpoint",
+  "probe",
+  "login_check",
+  "login",
+  "upgrade",
+  "storage.report",
+  "storage.cleanup",
+] as const;
+export type RunnerCommandKind = (typeof RUNNER_COMMAND_KINDS)[number];
+
 export const runnerCommand = pgTable(
   "runner_command",
   {
@@ -669,7 +687,7 @@ export const runnerCommand = pgTable(
       .references(() => runner.id),
     runId: text("run_id").references(() => run.id),
     generation: bigint({ mode: "number" }),
-    kind: text().notNull(),
+    kind: text({ enum: RUNNER_COMMAND_KINDS }).notNull(),
     envelope: jsonb().notNull(),
     expiresAt: bigint("expires_at", { mode: "number" }).notNull(),
     acknowledgedAt: bigint("acknowledged_at", { mode: "number" }),
@@ -695,7 +713,7 @@ export const runnerSessionMove = pgTable(
       .notNull()
       .references(() => runner.id),
     requestedBy: text("requested_by"),
-    status: text().notNull(),
+    status: text({ enum: ["moving", "waiting", "stayed"] }).notNull(),
     reason: text(),
     updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
   },
@@ -727,7 +745,9 @@ export const runnerLogin = pgTable(
       .notNull()
       .references(() => workspaceUser.id),
     agent: text().notNull(),
-    state: text().notNull(),
+    state: text({
+      enum: ["starting", "waiting", "connected", "failed", "cancelled", "expired"],
+    }).notNull(),
     expiresAt: bigint("expires_at", { mode: "number" }).notNull(),
     updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
     bindingId: text("binding_id").references(() => agentAccountBinding.id),
@@ -754,6 +774,9 @@ export const runnerRepositories = pgTable("runner_repositories", {
   adminRepositories: jsonb("admin_repositories"),
 });
 
+export const REPOSITORY_COMMAND_STATES = ["pending", "delivered", "done", "expired"] as const;
+export type RepositoryCommandState = (typeof REPOSITORY_COMMAND_STATES)[number];
+
 export const runnerRepositoryCommand = pgTable(
   "runner_repository_command",
   {
@@ -765,7 +788,7 @@ export const runnerRepositoryCommand = pgTable(
       .notNull()
       .references(() => workItem.id),
     payload: text().notNull(),
-    state: text().notNull(),
+    state: text({ enum: REPOSITORY_COMMAND_STATES }).notNull(),
     result: text(),
     grantHash: text("grant_hash"),
     grantExpiresAt: bigint("grant_expires_at", { mode: "number" }),
@@ -784,6 +807,9 @@ export const runnerRepositoryCommand = pgTable(
   ],
 );
 
+export const RUNNER_QUOTA_STATES = ["ok", "low", "exhausted", "spent_extra"] as const;
+export type RunnerQuotaState = (typeof RUNNER_QUOTA_STATES)[number];
+
 export const runnerAgentPolicy = pgTable(
   "runner_agent_policy",
   {
@@ -791,7 +817,7 @@ export const runnerAgentPolicy = pgTable(
       .notNull()
       .references(() => runner.id),
     agent: text().notNull(),
-    quotaState: text("quota_state").default("ok").notNull(),
+    quotaState: text("quota_state", { enum: RUNNER_QUOTA_STATES }).default("ok").notNull(),
     resetsAt: bigint("resets_at", { mode: "number" }),
     cooldownUntil: bigint("cooldown_until", { mode: "number" }).default(0).notNull(),
     resolvedModel: text("resolved_model"),
@@ -811,6 +837,18 @@ export const runnerAgentPolicy = pgTable(
   ],
 );
 
+export const RUNNER_EXECUTION_OUTCOMES = [
+  "success",
+  "model_conflict",
+  "auth_required",
+  "quota_exhausted",
+  "heartbeat_lost",
+  "cancelled",
+  "timeout",
+  "error",
+] as const;
+export type RunnerExecutionOutcome = (typeof RUNNER_EXECUTION_OUTCOMES)[number];
+
 export const runnerExecutionUsage = pgTable(
   "runner_execution_usage",
   {
@@ -829,7 +867,7 @@ export const runnerExecutionUsage = pgTable(
     purpose: text().notNull(),
     startedAt: bigint("started_at", { mode: "number" }).notNull(),
     endedAt: bigint("ended_at", { mode: "number" }),
-    outcome: text(),
+    outcome: text({ enum: RUNNER_EXECUTION_OUTCOMES }),
     resolvedModel: text("resolved_model"),
     outputBytes: bigint("output_bytes", { mode: "number" }).default(0).notNull(),
     resetsAt: bigint("resets_at", { mode: "number" }),
@@ -857,8 +895,15 @@ export const runnerExecutionUsage = pgTable(
       "runner_execution_usage_check_8",
       sql`account_fallback IS NULL OR length(account_fallback) BETWEEN 1 AND 500`,
     ),
+    check(
+      "runner_execution_usage_outcome",
+      sql`${table.outcome} IN ('success', 'model_conflict', 'auth_required', 'quota_exhausted', 'heartbeat_lost', 'cancelled', 'timeout', 'error')`,
+    ),
   ],
 );
+
+export const RUNNER_FILE_KINDS = ["input", "artifact"] as const;
+export type RunnerFileKind = (typeof RUNNER_FILE_KINDS)[number];
 
 export const runnerFileObject = pgTable(
   "runner_file_object",
@@ -866,7 +911,7 @@ export const runnerFileObject = pgTable(
     key: text().primaryKey(),
     runId: text("run_id").notNull(),
     commandId: text("command_id").notNull(),
-    kind: text().notNull(),
+    kind: text({ enum: RUNNER_FILE_KINDS }).notNull(),
     name: text().notNull(),
     digest: text().notNull(),
     sha256: text().notNull(),

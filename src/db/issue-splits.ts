@@ -1,3 +1,5 @@
+import { storedRow } from "./stored-row";
+import type { IssueSplitStatus } from "../core";
 import { and, asc, count, desc, eq, isNull } from "drizzle-orm";
 import type { WorkItemRecord } from "./items";
 import {
@@ -10,7 +12,7 @@ import type { Q, Steps } from "./db";
 import { outboxKeyExistsSteps } from "./outbox";
 import { jsonText } from "./json-text";
 
-export type IssueSplitStatus = "asked" | "approved" | "auto" | "rejected" | "edited";
+export type { IssueSplitStatus };
 
 export type IssueSplit = {
   id: string;
@@ -65,24 +67,23 @@ function selectSplits(q: Q) {
     .from(table);
 }
 
-type SplitRow = Omit<IssueSplit, "drafts" | "status"> & { drafts: string; status: string };
+type SplitRow = Omit<IssueSplit, "drafts"> & { drafts: string };
 
-function splitOf(row: SplitRow | undefined): IssueSplit | null {
+function splitOf(q: Q, row: SplitRow | undefined): IssueSplit | null {
   return row === undefined
     ? null
     : {
-        ...row,
-        status: row.status as IssueSplitStatus,
+        ...storedRow(q.t.issueSplit, row, row.id, ["status"]),
         drafts: validateSubIssueDrafts(JSON.parse(row.drafts)),
       };
 }
 
 export function* getIssueSplitSteps(q: Q, id: string): Steps<IssueSplit | null> {
-  return splitOf(yield* q.one(selectSplits(q).where(eq(q.t.issueSplit.id, id))));
+  return splitOf(q, yield* q.one(selectSplits(q).where(eq(q.t.issueSplit.id, id))));
 }
 
 export function* issueSplitForQuestionSteps(q: Q, questionId: string): Steps<IssueSplit | null> {
-  return splitOf(yield* q.one(selectSplits(q).where(eq(q.t.issueSplit.questionId, questionId))));
+  return splitOf(q, yield* q.one(selectSplits(q).where(eq(q.t.issueSplit.questionId, questionId))));
 }
 
 export function* itemIssueSplitsSteps(q: Q, itemId: string): Steps<IssueSplit[]> {
@@ -91,7 +92,7 @@ export function* itemIssueSplitsSteps(q: Q, itemId: string): Steps<IssueSplit[]>
     selectSplits(q).where(eq(table.itemId, itemId)).orderBy(asc(table.createdAt), asc(table.id)),
   );
   return rows.flatMap((row) => {
-    const split = splitOf(row);
+    const split = splitOf(q, row);
     return split === null ? [] : [split];
   });
 }
@@ -107,7 +108,7 @@ export function* unfiledAutoSplitSteps(q: Q, itemId: string): Steps<IssueSplit |
   for (const row of rows) {
     if (yield* outboxKeyExistsSteps(q, `split:${row.id}`)) continue;
     if (yield* outboxKeyExistsSteps(q, `split-filed:${row.id}`)) continue;
-    return splitOf(row);
+    return splitOf(q, row);
   }
   return null;
 }

@@ -25,6 +25,7 @@ import {
   setRetryAnswerSteps,
   type Db,
   type Q,
+  type pgSchema,
 } from "../src/db";
 import { JOB_KIND } from "../src/core";
 import { describeSharedPglite, insertLinearSession, insertWorkItem } from "./pglite-fixtures";
@@ -269,7 +270,7 @@ describeSharedPglite((store) => {
         q.orm.insert(q.t.run).values({
           id,
           itemId: "item",
-          kind: "code",
+          kind: "implement",
           agent: "codex",
           status: "ended",
           createdAt: 1,
@@ -326,7 +327,7 @@ describeSharedPglite((store) => {
   });
 
   test("answered questions wait for a handoff until a version is recorded", async () => {
-    const answered = (id: string, answeredAt: number, kind = "agent") =>
+    const answered = (id: string, answeredAt: number, kind: pgSchema.QuestionKind = "agent") =>
       question(db, id, {
         status: "answered",
         answer: `${id} answer`,

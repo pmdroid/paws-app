@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { storable } from "../core";
+import { STEP_ACTORS, STEP_ACTS, storable } from "../core";
 import { redactAgentText } from "../runner-protocol";
 import type { FactKind, FactValues, HasToAct, StepState, StepStates } from "./workflow-parts";
 
@@ -29,8 +29,8 @@ export const StepStatesForm = z
       z.strictObject({ means: z.enum(["working", "waiting", "result"]), ...words }),
       z.strictObject({
         ...{ means: z.enum(["person", "problem"]), ...words },
-        who: z.enum(["starter", "team", "admin", "outside"]),
-        act: z.enum(["plugin-settings", "connections", "open-run"]).optional(),
+        who: z.enum(STEP_ACTORS),
+        act: z.enum(STEP_ACTS).optional(),
       }),
     ]),
   )

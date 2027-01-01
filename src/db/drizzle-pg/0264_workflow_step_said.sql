@@ -14,7 +14,10 @@ CREATE TABLE "workflow_step_said" (
 	"until" bigint,
 	"since" bigint NOT NULL,
 	"said_at" bigint NOT NULL,
-	CONSTRAINT "workflow_step_said_run_id_step_pk" PRIMARY KEY("run_id","step")
+	CONSTRAINT "workflow_step_said_run_id_step_pk" PRIMARY KEY("run_id","step"),
+	CONSTRAINT "workflow_step_said_means" CHECK ("workflow_step_said"."means" IN ('working', 'waiting', 'result', 'person', 'problem')),
+	CONSTRAINT "workflow_step_said_who" CHECK ("workflow_step_said"."who" IN ('starter', 'team', 'admin', 'outside')),
+	CONSTRAINT "workflow_step_said_act" CHECK ("workflow_step_said"."act" IN ('plugin-settings', 'connections', 'open-run'))
 );
 --> statement-breakpoint
 ALTER TABLE "workflow_step" ADD COLUMN "title" text;--> statement-breakpoint
