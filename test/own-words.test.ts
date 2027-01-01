@@ -8,7 +8,13 @@ import {
   type WorkItemState,
 } from "../src/core";
 import { beginImplementRun, type Db, type FixReason } from "../src/db";
-import { itemDetailedStatusesSteps, type OwnWords, type StatusReads } from "../src/item-phase";
+import {
+  itemDetailedStatusesSteps,
+  itemLeavingStatusesSteps,
+  outsideOf,
+  type OwnWords,
+  type StatusReads,
+} from "../src/item-phase";
 import { Refused } from "../src/executions";
 import { dashboardPath } from "../src/dashboard-links";
 import { FLOW_RULES, SHIPPED_FLOW } from "../src/issue-flows";
@@ -323,6 +329,20 @@ test("every state of Paws' four steps is reached from saved rows, and a workflow
   for (const code of all) {
     const id = stepIdOf(stateOf(code).use);
     expect(changed.get(code)!.steps.find((step) => step.id === id)!.line).toBe(code);
+  }
+
+  const leaving = await at.db.run((q) =>
+    itemLeavingStatusesSteps(
+      q,
+      all,
+      NOW + 1,
+      readsOf({ flows: { ...FLOW_RULES, shipped: definition } }),
+    ),
+  );
+  for (const code of all.filter((one) => stateOf(one).means !== "result")) {
+    const status = leaving.get(code)!;
+    expect(outsideOf(status, { workflowWords: false }).line).toBe(outside.get(code)!);
+    expect(outsideOf(status, { workflowWords: true }).line).toBe(code);
   }
 });
 

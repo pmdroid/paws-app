@@ -23,10 +23,19 @@ import {
   type Q,
   type Steps,
   type WorkItemRecord,
+  workspaceMemberSteps,
   workAccountPolicySteps,
 } from "../db";
+import { isWorkspaceAdmin } from "../workspace";
 import type { RuntimeReadScope } from "./contract";
-import type { CapacityFacts, IssueDetail, QuestionFacts, RuntimeReader, WorkFacts } from "./reader";
+import {
+  NO_DETAIL,
+  type CapacityFacts,
+  type IssueDetail,
+  type QuestionFacts,
+  type RuntimeReader,
+  type WorkFacts,
+} from "./reader";
 
 type AccountState = CapacityFacts["accounts"][number]["state"];
 
@@ -36,7 +45,7 @@ export interface LiveRuntimeReaderOptions {
   now?: () => Date;
   pawsHome?: string;
   env?: NodeJS.ProcessEnv;
-  dashboard?: Omit<LiveStatusOptions, "sessionIds" | "now" | "pawsHome" | "env">;
+  dashboard?: Omit<LiveStatusOptions, "sessionIds" | "viewer" | "now" | "pawsHome" | "env">;
 }
 
 function repositoryName(binding: RepositoryBinding): string {
@@ -89,7 +98,7 @@ export function createLiveRuntimeReader(options: LiveRuntimeReaderOptions): Runt
   async function nativeOf(
     scope: RuntimeReadScope,
     sessionIds: readonly string[],
-  ): Promise<WorkFacts[]> {
+  ): Promise<Omit<WorkFacts, "status">[]> {
     if (scope.sessions !== null) return [];
     const rows = await store.run((q) => nativeWorkSteps(q, scope.workspaceId));
     return rows
@@ -109,10 +118,14 @@ export function createLiveRuntimeReader(options: LiveRuntimeReaderOptions): Runt
       }));
   }
 
-  function provider(sessionIds: readonly string[]) {
+  /* Invariant: The person's own view, so that the status reads here as it does on their dashboard. */
+  async function provider({ workspaceId, userId }: RuntimeReadScope, sessionIds: string[]) {
+    const member = await store.run((q) => workspaceMemberSteps(q, workspaceId, userId));
+    const admin = member !== null && isWorkspaceAdmin(member.role);
     return createLiveStatusProvider(store, {
       ...options.dashboard,
       sessionIds,
+      viewer: { workspaceId, userId, admin },
       now,
       ...(options.pawsHome === undefined ? {} : { pawsHome: options.pawsHome }),
       ...(options.env === undefined ? {} : { env: options.env }),
@@ -151,7 +164,7 @@ export function createLiveRuntimeReader(options: LiveRuntimeReaderOptions): Runt
       const sessionIds = await sessionsOf(scope);
       if (sessionIds.length === 0) return { generatedAt, items: [] };
       const [list, bindings] = await Promise.all([
-        provider(sessionIds).issues(),
+        (await provider(scope, sessionIds)).issues(),
         bindingsOf(sessionIds),
       ]);
       const items: WorkFacts[] = [];
@@ -162,21 +175,27 @@ export function createLiveRuntimeReader(options: LiveRuntimeReaderOptions): Runt
         items.push(url === null ? item : { ...item, pr: { number: item.pullNumber!, url } });
       }
       const listed = new Set(items.map((item) => item.id));
-      const unbound = (await nativeOf(scope, sessionIds)).filter((item) => !listed.has(item.id));
+      const statuses = new Map(list.issues.map((item) => [item.id, item.status]));
+      const unbound = (await nativeOf(scope, sessionIds)).flatMap((item) => {
+        const status = listed.has(item.id) ? undefined : statuses.get(item.id);
+        return status ? [{ ...item, status }] : [];
+      });
       return { generatedAt: list.generatedAt, items: [...items, ...unbound] };
     },
 
     async getWork(scope, id) {
       if (scope.repositories.length === 0) return null;
       const sessionIds = await sessionsOf(scope);
+      if (sessionIds.length === 0) return null;
       const own = (await nativeOf(scope, sessionIds)).find(
         (item) => item.id.toLowerCase() === id.toLowerCase(),
       );
-      const bare: IssueDetail | null =
-        own === undefined ? null : { issue: own, blocks: [], verdicts: [], followUps: [] };
-      if (sessionIds.length === 0) return bare;
-      const detail = await provider(sessionIds).issue(own?.id ?? id);
-      if (detail === null) return bare;
+      const detail = await (await provider(scope, sessionIds)).issue(own?.id ?? id);
+      if (detail === null) return null;
+      const { statusParts } = detail;
+      const bare: IssueDetail | null = own
+        ? { ...NO_DETAIL, statusParts, issue: { ...own, status: detail.issue.status } }
+        : null;
       const itemId = detail.issue.workItemId;
       const binding =
         itemId === undefined
@@ -188,6 +207,7 @@ export function createLiveRuntimeReader(options: LiveRuntimeReaderOptions): Runt
         blocks: detail.blocks,
         verdicts: detail.verdicts,
         followUps: detail.followUps,
+        statusParts,
       };
       return result;
     },
@@ -203,7 +223,7 @@ export function createLiveRuntimeReader(options: LiveRuntimeReaderOptions): Runt
       const sessionIds = await sessionsOf(scope);
       if (sessionIds.length === 0) return { generatedAt, questions: [] };
       const [list, bindings] = await Promise.all([
-        provider(sessionIds).questions(),
+        (await provider(scope, sessionIds)).questions(),
         bindingsOf(sessionIds),
       ]);
       const questions: QuestionFacts[] = [];

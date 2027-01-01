@@ -35,7 +35,9 @@ import {
   currentPhasesForItemsSteps,
   detailedStatusOf,
   itemDetailedStatusesSteps,
+  itemLeavingStatusesSteps,
   itemStatusesSteps,
+  outsideOf,
   statusOf,
   type Means,
   type PhaseAudience,
@@ -827,6 +829,13 @@ test("each of the 58 reasons has its meaning, the step it holds and who has to a
       now: { means: who ? "person" : "waiting", code, silent: 0, who: who && { kind: who } },
     });
   }
+  /* Security: The saved sentence can name a runner or an issue, so a place outside gets the one that Paws has for the reason. */
+  const leaving = await db.run((q) => itemLeavingStatusesSteps(q, reasons, NOW, SEES_ALL));
+  for (const reason of reasons) {
+    const { code, line } = outsideOf(leaving.get(reason)!, { workflowWords: true });
+    expect({ reason, line }).not.toMatchObject({ line: expect.stringContaining("Line of") });
+    if (code === reason) expect(line.toLowerCase()).toBe(WAIT_REASONS[reason].line.toLowerCase());
+  }
   expect(found.get("start_request")!.step).toBeNull();
   const stepOf = (reason: WaitReason) => found.get(reason)!.step?.id;
   expect([stepOf("slot"), stepOf("offline"), stepOf("ci")]).toEqual([
@@ -852,6 +861,14 @@ test("queued work waits for its machine, and works while that is being made", as
   expect(await at("booting")).toMatchObject({
     ...{ means: "working", code: "issue_vm_booting", since: iso(NOW), line: "Boat said so" },
     ...{ who: null, act: null },
+  });
+  const setsUp = { phase: "connecting", since: NOW, line: "403 at vault-7", outside: "Installs" };
+  const vms = () => syncSteps(() => new Map([["item", setsUp]]));
+  const leaving = await db.run((q) =>
+    itemLeavingStatusesSteps(q, ["item"], NOW, { ...SEES_ALL, vms }),
+  );
+  expect(outsideOf(leaving.get("item")!, { workflowWords: true })).toMatchObject({
+    ...{ code: "issue_vm_connecting", line: "Installs", who: null },
   });
   /* Invariant: The provider says who has to act. Paws says who that is, what comes next and who gets the button. */
   const failed = { means: "waiting", line: "Boat said so. Paws tries again." };

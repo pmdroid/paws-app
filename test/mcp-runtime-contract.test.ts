@@ -15,8 +15,7 @@ describe("runtime MCP contract examples", () => {
     expect<unknown>(WorkSummarySchema.parse(work)).toEqual(work);
     expect(work.engine.state).toBe("queued");
     expect(work.execution).toMatchObject({ state: "waiting", proof: null, runner: null });
-    expect(work.wait).toMatchObject({ kind: "slot" });
-    expect(work.wait?.text).toContain("4 of 4 slots busy");
+    expect(work.wait).toEqual({ kind: "slot", blockers: [] });
   });
 
   test("queued work whose issue VM is starting waits for that VM, not a slot", () => {
@@ -31,12 +30,7 @@ describe("runtime MCP contract examples", () => {
     );
     expect<unknown>(WorkSummarySchema.parse(work)).toEqual(work);
     expect(work.execution).toMatchObject({ state: "waiting", proof: null });
-    expect(work.wait).toEqual({
-      kind: "runner",
-      text: "Waits for its issue VM to start.",
-      until: null,
-      blockers: ["Waiting for its issue VM to be created"],
-    });
+    expect(work.wait).toEqual({ kind: "runner", blockers: [] });
   });
 
   test("executing work names its runner and the lease that proves it", () => {
@@ -57,29 +51,21 @@ describe("runtime MCP contract examples", () => {
     });
   });
 
-  test("a usage limit is a quota wait with the reset time, not execution", () => {
+  test("a usage limit is a quota wait, not execution", () => {
     const work = summaryOf(EXAMPLES.quotaWait, now);
     expect(work.engine.state).toBe("running");
     expect(work.execution.state).toBe("waiting");
-    expect(work.wait).toMatchObject({
-      kind: "quota",
-      until: new Date(now + 45 * 60_000).toISOString(),
-    });
+    expect(work.wait).toEqual({ kind: "quota", blockers: [] });
   });
 
-  test("a missing runner is a capacity wait with Paws' own reason", () => {
-    expect(waitOf(EXAMPLES.capacityWait)).toEqual({
-      kind: "runner",
-      text: "No runner for this repository is online.",
-      until: null,
-      blockers: [],
-    });
+  test("a missing runner is a capacity wait", () => {
+    expect(waitOf(EXAMPLES.capacityWait)).toEqual({ kind: "runner", blockers: [] });
     expect(executionOf(EXAMPLES.capacityWait, now).state).toBe("waiting");
   });
 
-  test("an approval hold waits for a person and shows the question", () => {
+  test("an approval hold waits for a person", () => {
     const work = summaryOf(EXAMPLES.approvalHold, now);
-    expect(work.wait).toMatchObject({ kind: "person", text: "Approve the failed rule?" });
+    expect(work.wait).toEqual({ kind: "person", blockers: [] });
     expect(work.execution.state).toBe("waiting");
   });
 
@@ -138,14 +124,20 @@ describe("runtime MCP contract examples", () => {
       GetWorkOutput.parse({
         generatedAt: NOW.toISOString(),
         evidence: work.execution.evidence,
-        work: { ...work, phase: null, blocks: [], followUps: [], closeout: null },
+        work: { ...work, steps: [], blocks: [], followUps: [], closeout: null },
       });
     }
   });
 
-  test("long titles and wait text are clipped to the contract's bound", () => {
-    const work = summaryOf({ ...EXAMPLES.queued, title: "x".repeat(2000) }, now);
+  test("long titles and status lines are clipped to the contract's bound", () => {
+    const long = "x".repeat(2000);
+    const { status } = EXAMPLES.queued;
+    const work = summaryOf(
+      { ...EXAMPLES.queued, title: long, status: { ...status, line: long } },
+      now,
+    );
     expect(work.title.length).toBe(500);
+    expect(work.status.line.length).toBe(500);
     expect(WorkSummarySchema.safeParse(work).success).toBe(true);
   });
 });
