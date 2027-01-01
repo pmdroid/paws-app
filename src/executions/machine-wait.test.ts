@@ -1,5 +1,11 @@
 import { expect, test } from "bun:test";
-import { machineWaitLine, RUNNER_OFFLINE_MS, type WorkMachine } from "./machine-wait";
+import type { IssueVm } from "../db";
+import {
+  issueVmWaitLine,
+  machineWaitLine,
+  RUNNER_OFFLINE_MS,
+  type WorkMachine,
+} from "./machine-wait";
 
 const goldbox: WorkMachine = {
   id: "runner-1",
@@ -33,4 +39,19 @@ test("issue VM waits name the VM without directing the owner to manage its runne
   expect(machineWaitLine({ ...runner, revoked: true }, 1_000)).toBe(
     "Waiting: the issue VM's runner was removed.",
   );
+});
+
+test("a VM that can't take a command yet says what the work waits for", () => {
+  const line = (vm: Partial<IssueVm>) =>
+    issueVmWaitLine({ operation: null, deletedAt: null, ...vm } as IssueVm);
+  expect(issueVmWaitLine(null)).toBeNull();
+  expect(line({ state: "deleted" })).toBeNull();
+  expect(line({ state: "failed", deletedAt: 1 })).toBeNull();
+  expect(line({ state: "awake" })).toBeNull();
+  expect(line({ state: "awake", operation: "sleep" })).toBe("Waiting for its issue VM to wake");
+  expect(line({ state: "asleep" })).toBe("Waiting for its issue VM to wake");
+  expect(line({ state: "creating" })).toBe("Waiting for its issue VM to be created");
+  expect(line({ state: "deleting" })).toBe("Waiting for its old issue VM to be deleted");
+  expect(line({ state: "failed" })).toBe("Waiting for its issue VM to be replaced");
+  expect(line({ state: "unknown" })).toBe("Waiting for its issue VM to answer");
 });

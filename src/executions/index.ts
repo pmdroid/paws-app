@@ -17,6 +17,7 @@ export {
   type RunnerCommandResult,
 } from "./runner";
 export {
+  issueVmWaitLine,
   machineWaitLine,
   RUNNER_OFFLINE_MS,
   workMachineSteps,

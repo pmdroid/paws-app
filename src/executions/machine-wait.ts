@@ -5,6 +5,7 @@ import {
   latestItemIssueVmSteps,
   runnerAvailabilitySteps,
   runRunnerAvailabilitySteps,
+  type IssueVm,
   type Q,
   type RunnerAvailability,
   type Steps,
@@ -27,6 +28,25 @@ export function* workMachineSteps(q: Q, itemId: string): Steps<WorkMachine | nul
   const item = yield* getWorkItemSteps(q, itemId);
   const runId = item && (yield* itemWorkRunSteps(q, item));
   return runId ? yield* runRunnerAvailabilitySteps(q, runId) : null;
+}
+
+/* Invariant: Why the VM of this work can't take a command yet, or null when it can or when there is none. */
+export function issueVmWaitLine(vm: IssueVm | null): string | null {
+  if (!vm || !hasLiveIssueVm(vm)) return null;
+  switch (vm.state) {
+    case "awake":
+      return vm.operation === null ? null : "Waiting for its issue VM to wake";
+    case "creating":
+      return "Waiting for its issue VM to be created";
+    case "deleting":
+      return "Waiting for its old issue VM to be deleted";
+    case "failed":
+      return "Waiting for its issue VM to be replaced";
+    case "unknown":
+      return "Waiting for its issue VM to answer";
+    default:
+      return "Waiting for its issue VM to wake";
+  }
 }
 
 export function machineWaitLine(runner: WorkMachine | null, now: number): string | null {

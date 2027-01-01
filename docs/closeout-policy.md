@@ -283,6 +283,8 @@ This is the only place to list a plugin check. Leave out `paths` to run it on ev
 
 Work whose changed files match `paths` never merges without this check. If the plugin isn't installed, is turned off for the workspace, didn't start or Paws runs with `PAWS_PLUGINS=off`, the work waits and says why, such as "blackbox needs the black-box-verifier plugin, which isn't installed." Install the plugin or remove that setting, restart Paws, then choose **Retry Closeout** on the work. After you update the plugin, the check runs again the next time Closeout checks the work. Work that Closeout already accepted keeps its result.
 
+When a plugin's check fails, **Retry Closeout** runs that check again on the same commit. A check that passed keeps its result. A check runs on the issue's own VM. While that VM is being made or wakes up, the check waits, and after 30 minutes Paws asks what to do.
+
 ### Ask a person every time
 
 Some plugin checks ask a person when they need a decision. To have a person decide on every result, also when the check passes, add `approval: always`:

@@ -15,6 +15,7 @@ import {
   getRunSteps,
   getWorkItemRepositorySteps,
   getWorkItemSteps,
+  hasLiveIssueVm,
   insertRunnerExecutionUsageSteps,
   insertRunSteps,
   itemHasCommandAwaySteps,
@@ -45,7 +46,7 @@ import type { RunnerResults } from "../runner-results";
 import { RunnerTeardownPending, type RunnerWork } from "../runner-work";
 import { commandAccount, commandProfile } from "./agent-command";
 import { createAgentPlaces } from "./agent-places";
-import { machineWaitLine, workMachineSteps } from "./machine-wait";
+import { issueVmWaitLine, machineWaitLine, workMachineSteps } from "./machine-wait";
 import { UsageLimitPause } from "./usage-limit";
 import { Refused, type ExecutionKind, type SendExecution } from "./work";
 
@@ -126,6 +127,10 @@ export function createRunnerKind(options: {
       signal: AbortSignal,
     ): Promise<CheckInputs>;
   };
+  /* Invariant: Wakes the VM of the work, or makes a new one when it is gone. Gives what the work waits for, or null when
+   * it gets no VM.
+   */
+  issueVm?(itemId: string): Promise<string | null>;
   /* Why: Files and a long prompt travel beside the command, under its id. */
   turnInputs?(
     turn: { itemId: string; purpose: WorkExecution["purpose"]; prompt: string },
@@ -168,7 +173,7 @@ export function createRunnerKind(options: {
       try {
         if (ask.room) return await sendRoomy(sending, ask.room.need, signal);
         if ("profile" in ask.command) return await sendTurn(sending, ask.command, signal);
-        return await options.store.transaction((q) => sendSteps(q, sending));
+        return await sendCheck(sending);
       } catch (error) {
         if (error instanceof RunnerTeardownPending)
           return later("The runner still stops the last command.");
@@ -177,6 +182,23 @@ export function createRunnerKind(options: {
       }
     },
   };
+
+  async function sendCheck(sending: Sending): Promise<ExecutionOutcome> {
+    const { store } = options;
+    const itemId = await store.run(function* (q) {
+      const work = yield* workExecutionSteps(q, sending.execution.id);
+      // Why: What an earlier command of the check left is on that machine only, so another VM is no use.
+      if (!work || sending.ask.runnerId) return null;
+      const vm = yield* latestItemIssueVmSteps(q, work.itemId);
+      return !hasLiveIssueVm(vm) || issueVmWaitLine(vm) !== null ? work.itemId : null;
+    });
+    const line = itemId === null ? null : await options.issueVm?.(itemId);
+    return store.transaction(function* (q) {
+      if (itemId === null || !line) return yield* sendSteps(q, sending);
+      yield* waitSteps(q, itemId, line);
+      return later(line);
+    });
+  }
 
   async function sendRoomy(sending: Sending, need: TestNeed | null, signal: AbortSignal) {
     const { store, repositoryChecks: checks } = options;
@@ -269,12 +291,16 @@ export function createRunnerKind(options: {
       throw new Refused("The work was stopped or has another commit now.");
     const repository = yield* getWorkItemRepositorySteps(q, itemId);
     if (!repository) throw new Refused("The work has no repository.");
-    const runnerId = chosen ?? (yield* latestItemIssueVmSteps(q, itemId))?.runnerId ?? null;
+    const vm = yield* latestItemIssueVmSteps(q, itemId);
+    const runnerId = chosen ?? vm?.runnerId ?? null;
     const own = runnerId !== null && (yield* dedicatedCheckRunnerSteps(q, itemId, runnerId));
     const profile = "profile" in ask.command ? ask.command.profile : null;
     if (!ask.room && !profile) {
       const machine = yield* workMachineSteps(q, itemId);
-      const line = machine?.id === runnerId ? machineWaitLine(machine, at) : null;
+      const comesBack = chosen === undefined || chosen === vm?.runnerId;
+      const line =
+        (comesBack ? issueVmWaitLine(vm) : null) ??
+        (machine?.id === runnerId ? machineWaitLine(machine, at) : null);
       if (line !== null) {
         yield* waitSteps(q, itemId, line);
         return later(line);

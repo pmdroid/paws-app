@@ -7026,6 +7026,21 @@ export class Orchestrator {
     });
   }
 
+  /* Invariant: Wakes or makes the VM for a check of this work, and says what the check waits for. Null when the work gets
+   * no VM. While a person is asked about the wait, nothing is made and the check still waits.
+   */
+  async issueVmForCheck(itemId: string): Promise<string | null> {
+    const { issueVm } = this.options;
+    const item = await this.store.run((q) => getWorkItemSteps(q, itemId));
+    if (!issueVm || !item || item.cancelRequested) return null;
+    if (item.state === "awaiting_input") return "Waiting for its issue VM to be ready";
+    if (item.state !== "verifying") return null;
+    const placed = await prepareIssueVm(this.issueVmPlacementState(), item, issueVm);
+    // Why: The person was just asked for the account, and the VM is made once it is there.
+    if (placed === false) return "Waiting for the account of its agent";
+    return placed && "wait" in placed ? placed.wait : null;
+  }
+
   private async issueVmOnTheWay(item: WorkItemRecord): Promise<boolean> {
     const { issueVm } = this.options;
     if (!issueVm || item.state !== "verifying") return false;
