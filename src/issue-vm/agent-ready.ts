@@ -19,13 +19,14 @@ const POLL_MS = 2_000;
 export function* issueVmAgentSteps(
   q: Q,
   vm: Pick<IssueVm, "workspaceId" | "runnerId" | "spec" | "agentsSha256">,
+  read = { list: agentListSteps, report: runnerAgentReportSteps },
 ) {
   const agent = vm.spec?.probeAgent;
   if (!agent || !vm.agentsSha256) return null;
-  const program = (yield* agentListSteps(q, vm.agentsSha256)).find((a) => a.agent === agent);
+  const program = (yield* read.list(q, vm.agentsSha256)).find((a) => a.agent === agent);
   if (!program) return null;
   const report = vm.runnerId
-    ? yield* runnerAgentReportSteps(q, vm.runnerId, agent, program.id)
+    ? yield* read.report(q, vm.runnerId, agent, program.id)
     : null;
   const name = `${agentLabel(q, agent)} ${program.version}`;
   const error = report?.error ?? null;
