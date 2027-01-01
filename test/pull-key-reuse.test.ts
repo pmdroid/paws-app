@@ -68,17 +68,17 @@ test("a new item given the key of an older open pull request stops and leaves th
   }
 }, 150_000);
 
-test("an item adopts its own pull request again when the merge job runs again", async () => {
+test("an item keeps its own pull request unwritten when the merge job runs again", async () => {
   const run = await runWork({ ciPending: true });
   try {
     await run.until(
       async () => run.pulls.length === 1 && (await stateOfPg(run.db, "ENG-11")) === "merge_queue",
     );
     expect(run.writes()).toEqual(["POST /pulls"]);
+    await run.until(() => mergeParked(run.db));
     await wakeMerge(run.db);
-    await run.until(async () => run.writes().includes("PATCH /pulls/1"));
-    expect([...new Set(run.writes())]).toEqual(["POST /pulls", "PATCH /pulls/1"]);
-    expect(run.writes().filter((write) => write === "POST /pulls")).toHaveLength(1);
+    await run.until(() => mergeParked(run.db));
+    expect(run.writes()).toEqual(["POST /pulls"]);
     run.ciReady = true;
     await wakeMerge(run.db);
     await run.until(async () => (await stateOfPg(run.db, "ENG-11")) === "merged");
@@ -102,6 +102,11 @@ function wakeMerge(db: Db): Promise<void> {
         .where(and(eq(q.t.job.queue, JOB_KIND.merge), eq(q.t.job.status, "pending"))),
     ),
   );
+}
+
+async function mergeParked(db: Db): Promise<boolean> {
+  const job = (await listJobs(db)).find((entry) => entry.queue === JOB_KIND.merge);
+  return job?.status === "pending" && job.runAt > systemClock.now();
 }
 
 async function olderBranch(bare: string, branch: string): Promise<string> {
