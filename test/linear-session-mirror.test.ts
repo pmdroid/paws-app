@@ -77,16 +77,29 @@ const LINEAR = { definition: linearSourceDefinition };
 function reconcilingTracker() {
   const tracker = createFakeTracker();
   const posted = new Map<string, string>();
+  const replaced = new Set<string>();
+  /* Why: Linear may forget a temporary activity at the next one, and still refuse its ID. */
+  const replace = (id: string | undefined) => {
+    if (id !== undefined && replaced.has(id)) throw new Error("This ID is taken");
+    for (const entry of tracker.progress)
+      if (entry.ephemeral && entry.id !== undefined) replaced.add(entry.id);
+  };
   const said = (update: Pick<ProgressUpdate, "body" | "ephemeral">) =>
     JSON.stringify([update.body, update.ephemeral === true]);
   const sessions: LinearSessionMirrorOptions["sessions"] = {
     async createActivity(update, options, session) {
-      if (options?.reconcile && update.id !== undefined && posted.has(update.id)) {
+      if (
+        options?.reconcile &&
+        update.id !== undefined &&
+        posted.has(update.id) &&
+        !replaced.has(update.id)
+      ) {
         if (posted.get(update.id) !== said(update))
           throw new Error("The existing Linear activity does not match this delivery");
         if (session) await tracker.updateSession(session, options);
         return { id: update.id };
       }
+      replace(update.id);
       const receipt = await tracker.createActivity(update, options);
       if (update.id !== undefined) posted.set(update.id, said(update));
       if (session) await tracker.updateSession(session, options);
@@ -95,6 +108,7 @@ function reconcilingTracker() {
     async createElicitation(question, options) {
       if (options?.reconcile && question.id !== undefined && posted.has(question.id))
         return { id: question.id };
+      replace(question.id);
       const receipt = await tracker.createElicitation(question, options);
       if (question.id !== undefined) posted.set(question.id, question.body);
       return receipt;
@@ -105,17 +119,27 @@ function reconcilingTracker() {
   return { tracker, sessions };
 }
 
-/* Why: Linear itself, as far as the real adapter asks it: it keeps each activity and answers a look by ID. */
-function fakeLinear() {
+type Replaced = "kept" | "forgotten, its ID taken" | "forgotten, its ID free";
+
+/* Why: Linear itself, as far as the real adapter asks it: it keeps each activity and answers a look by ID. What it does with a temporary one that was replaced isn't documented, so each test that depends on it says it. */
+function fakeLinear(replaced: Replaced = "kept") {
   type Activity = { id: string; content: { type: string; body?: string }; ephemeral: boolean };
   const activities: Activity[] = [];
+  const gone = new Set<Activity>();
+  const links: unknown[] = [];
+  const fault = { down: false, loseAnswer: false };
+  const replaceTemporary = () => {
+    if (replaced === "kept") return;
+    for (const activity of activities) if (activity.ephemeral) gone.add(activity);
+  };
   const client: LinearClient = {
     async query(query, variables = {}) {
+      if (fault.down) throw new Error("Linear is down");
       if (query.includes("AgentActivityByCallerId"))
         return {
           agentActivities: {
             nodes: activities
-              .filter(({ id }) => id === variables["id"])
+              .filter((activity) => activity.id === variables["id"] && !gone.has(activity))
               .map((activity) => ({
                 ...activity,
                 agentSession: { id: variables["sessionId"] },
@@ -127,9 +151,19 @@ function fakeLinear() {
         };
       const input = variables["input"] as Partial<Activity>;
       if (query.includes("agentActivityCreate")) {
-        if (activities.some(({ id }) => id === input.id)) throw new Error("This ID is taken");
+        const free = (activity: Activity) =>
+          replaced === "forgotten, its ID free" && gone.has(activity);
+        if (activities.some((activity) => activity.id === input.id && !free(activity)))
+          throw new Error("This ID is taken");
+        replaceTemporary();
         activities.push({ ephemeral: false, ...input } as Activity);
+        if (fault.loseAnswer) {
+          fault.loseAnswer = false;
+          throw new Error("Linear's answer was lost");
+        }
       }
+      if (query.includes("agentSessionUpdate"))
+        links.push(variables["session"] ?? variables["input"]);
       return {
         agentActivityCreate: { success: true, agentActivity: { id: input.id } },
         agentSessionUpdate: { success: true, agentSession: { id: variables["id"] } },
@@ -138,6 +172,9 @@ function fakeLinear() {
   };
   return {
     activities,
+    links,
+    fault,
+    replaceTemporary,
     sessions: createLinearTracker(client),
     shown: () => activities.map(({ content, ephemeral }) => [content.body, ephemeral]),
   };
@@ -495,8 +532,115 @@ describe("the Linear session mirror", () => {
     expect(activities[2]?.content).toMatchObject({ parameter: "Preparing the repository." });
   });
 
+  const PAWS_LINK = {
+    addedExternalUrls: [
+      { label: "Paws session", url: "https://paws.example/sessions/paws-session-1" },
+    ],
+  };
+  const delegation = {
+    linearSessionId: "linear-session-1",
+    issueId: ISSUE.externalId,
+    createdAtMs: NOW,
+  };
+  const step = (body: string, index: number) =>
+    event({ kind: "thought", body, temporary: true }, index);
+
+  for (const replaced of ["forgotten, its ID taken", "forgotten, its ID free"] as const)
+    test(`nothing is posted twice or blocked when a replaced activity is ${replaced}`, async () => {
+      const { links, sessions, shown } = fakeLinear(replaced);
+      const { mirror } = mirrorFixture({ sessions });
+      const events = [
+        step("Waiting for an issue VM.", 1),
+        step("Requested an issue VM on boat.", 2),
+        event({ kind: "session_started" }, 3),
+        step("Starting on paws-vm-1.", 4),
+        event({ kind: "thought", body: "Reading the issue." }, 5),
+        event({ kind: "session_started" }, 6),
+      ];
+      for (let i = 0; i < 2; i++) {
+        await mirror.delegated(delegation);
+        for (const entry of events) for (let j = 0; j < 2; j++) await mirror.deliver(entry);
+      }
+      expect(shown()).toEqual([
+        ["Picked up this issue.", true],
+        ["Waiting for an issue VM.", true],
+        ["Requested an issue VM on boat.", true],
+        ["Starting on paws-vm-1.", true],
+        ["Reading the issue.", false],
+      ]);
+      for (const link of links) expect(link).toEqual(PAWS_LINK);
+      expect(links.length).toBeGreaterThan(0);
+    });
+
+  test("an acknowledgement whose answer was lost holds the start back once, and the link is added", async () => {
+    const { fault, links, replaceTemporary, sessions, shown } =
+      fakeLinear("forgotten, its ID taken");
+    const { mirror } = mirrorFixture({ sessions });
+    fault.loseAnswer = true;
+    await mirror.delegated(delegation);
+    replaceTemporary();
+    const started = event({ kind: "session_started" }, 1);
+    await expect(mirror.deliver(started)).rejects.toThrow("This ID is taken");
+    fault.down = true;
+    await expect(mirror.deliver(started)).rejects.toThrow("Linear is down");
+    fault.down = false;
+    for (let i = 0; i < 2; i++) await mirror.deliver(started);
+    expect(links).toEqual([PAWS_LINK, PAWS_LINK]);
+    expect(shown()).toEqual([["Picked up this issue.", true]]);
+  });
+
+  test("an acknowledgement that Linear never got is sent once Linear answers again", async () => {
+    const { fault, links, sessions, shown } = fakeLinear("forgotten, its ID taken");
+    const { mirror } = mirrorFixture({ sessions });
+    fault.down = true;
+    await mirror.delegated(delegation);
+    const started = event({ kind: "session_started" }, 1);
+    for (let i = 0; i < 3; i++)
+      await expect(mirror.deliver(started)).rejects.toThrow("Linear is down");
+    fault.down = false;
+    await mirror.deliver(started);
+    expect(shown()).toEqual([["Picked up this issue.", true]]);
+    expect(links).toEqual([PAWS_LINK]);
+  });
+
+  test("a step whose answer was lost holds the messages behind it back once", async () => {
+    const { fault, replaceTemporary, sessions, shown } = fakeLinear("forgotten, its ID taken");
+    const log: string[] = [];
+    const { mirror } = mirrorFixture({ sessions, log: (line) => log.push(line) });
+    await mirror.delegated(delegation);
+    await mirror.deliver(event({ kind: "session_started" }, 1));
+    const starting = step("Starting on paws-vm-1.", 2);
+    fault.loseAnswer = true;
+    await expect(mirror.deliver(starting)).rejects.toThrow("Linear's answer was lost");
+    replaceTemporary();
+    for (let i = 0; i < 2; i++) await mirror.deliver(starting);
+    expect(log).toEqual([expect.stringContaining("paws-session-1:2")]);
+    await mirror.deliver(step("Preparing the repository.", 3));
+    expect(shown().map(([body]) => body)).toEqual([
+      "Picked up this issue.",
+      "Starting on paws-vm-1.",
+      "Preparing the repository.",
+    ]);
+  });
+
+  test("a step that failed once is tried again", async () => {
+    const { fault, sessions, shown } = fakeLinear("forgotten, its ID taken");
+    const { mirror } = mirrorFixture({ sessions });
+    await mirror.delegated(delegation);
+    const starting = step("Starting on paws-vm-1.", 1);
+    await mirror.deliver(event({ kind: "session_started" }, 0));
+    fault.down = true;
+    await expect(mirror.deliver(starting)).rejects.toThrow("Linear is down");
+    fault.down = false;
+    for (let i = 0; i < 2; i++) await mirror.deliver(starting);
+    expect(shown().map(([body]) => body)).toEqual([
+      "Picked up this issue.",
+      "Starting on paws-vm-1.",
+    ]);
+  });
+
   test("a session acknowledged before the first reply was temporary keeps that reply", async () => {
-    const { activities, sessions, shown } = fakeLinear();
+    const { activities, links, sessions, shown } = fakeLinear("forgotten, its ID taken");
     const { mirror, state } = mirrorFixture({ sessions });
     await mirror.delegated({
       linearSessionId: "linear-session-1",
@@ -507,6 +651,7 @@ describe("the Linear session mirror", () => {
     activities[0]!.ephemeral = false;
     for (let i = 0; i < 2; i++) await mirror.deliver(event({ kind: "session_started" }, 1));
     expect(shown()).toEqual([["Picked up this issue.", false]]);
+    expect(links).toEqual([PAWS_LINK, PAWS_LINK]);
   });
 
   test("a missing account link stays as a message", async () => {
@@ -1234,13 +1379,13 @@ describe("the Linear plugin in Paws", () => {
     const updates = orchestrator["updateHook"](item);
     const origin = (sequence: number) => ({ runId: "run", generation: 1, sequence });
     await updates.post("Starting on paws-vm-1.", origin(1), false, true);
-    await updates.post("Live preview: https://preview.example", origin(2), true);
+    await updates.post("Live preview is ready.", origin(2), true);
     const events = await db.run((q) => sessionMirrorEventsSteps(q, item.sessionId!));
     expect(
       events.flatMap(({ kind, payload }) => (kind === "session_started" ? [] : [payload])),
     ).toEqual([
       { body: "Starting on paws-vm-1.", temporary: true },
-      { body: "Live preview: https://preview.example" },
+      { body: "Live preview is ready." },
     ]);
   });
 

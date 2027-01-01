@@ -335,6 +335,7 @@ async function setup() {
     await first;
     expect(onA.restoreSession).toBeUndefined();
     notices.length = 0;
+    temporary.length = 0;
     await work.heartbeat(runners.b);
     if (!options.stay)
       await exec(sql`UPDATE runner SET last_seen_at=${now - 60_001} WHERE id=${runners.a}`);
@@ -555,7 +556,6 @@ test("the lines of a turn's start are temporary, and what the agent writes is no
   });
   expect(temporary).toEqual([
     expect.stringMatching(/^Starting on A in /),
-    expect.stringMatching(/^Continuing the agent's session on A in /),
     "Preparing the repository.\n",
   ]);
   expect(notices).toContain("Found the cause.");

@@ -143,6 +143,7 @@ const issueSessionKey = (issueId: string) => `issue-session:${issueId}`;
 const issueStartedKey = (issueId: string) => `issue-started:${issueId}`;
 const openQuestionKey = (linearSessionId: string) => `open-question:${linearSessionId}`;
 const acknowledgedKey = (linearSessionId: string) => `acknowledged:${linearSessionId}`;
+const temporaryKey = (linearSessionId: string) => `temporary:${linearSessionId}`;
 const answeredHereKey = (questionId: string) => `answered-in-linear:${questionId}`;
 
 const commentEventId = (commentId: string) => `comment:${commentId}`;
@@ -151,6 +152,10 @@ const promptEventId = (activityEventId: string, sourceCommentId: string | null) 
 
 /* Why: These can come while the work still waits for its VM, before the session starts. */
 const BEFORE_START: readonly SessionMirrorEvent["kind"][] = ["thought", "plan", "summary"];
+
+/* Why: `failed` is set after a delivery that Linear didn't confirm, and `done` once Paws won't send it again. */
+type Acknowledgement = { body: string; temporary?: true; failed?: true; done?: true };
+type TemporaryPost = { sequence: number; failed?: true };
 
 /* Invariant: The note an answer given in Paws leaves on the Linear session, as before the plugin. */
 export const answeredInPawsNote = (name: string, answer: string): string =>
@@ -174,7 +179,7 @@ function selectOptions(
   return options.map((option) => ({ label: option.label, value: option.value }));
 }
 
-/* Why: The Linear plugin's session mirror: the Paws session shown in the Linear agent session a delegation opened, and what people do there sent back to Paws. Each post has an id made from the Paws event id and is reconciled with Linear before it is made, so a restart or a redelivery never posts twice. The plugin keeps which Linear session shows which Paws session. */
+/* Why: The Linear plugin's session mirror: the Paws session shown in the Linear agent session a delegation opened, and what people do there sent back to Paws. Each post has an id made from the Paws event id and is reconciled with Linear before it is made, so a restart or a redelivery never posts twice. What Linear may replace is kept as sent here instead. The plugin keeps which Linear session shows which Paws session. */
 export function createLinearSessionMirror(
   options: LinearSessionMirrorOptions,
 ): LinearSessionMirror {
@@ -274,23 +279,78 @@ export function createLinearSessionMirror(
   ) {
     // Invariant: Linear refuses a second activity under one id that differs from the first, and the late text depends on the time, so what the first one said is kept for every repeat. A saved text alone is from a first one that stays as a message.
     const key = acknowledgedKey(linearSessionId);
-    const kept = (await state.get(key)) as string | { body: string; temporary: true } | null;
-    const first =
+    const kept = (await state.get(key)) as string | Acknowledgement | null;
+    const first: Acknowledgement =
       typeof kept === "string"
         ? { body: kept }
         : (kept ?? { body: acknowledgementBody(createdAtMs, now()), temporary: true });
-    if (kept === null) await state.set(key, first);
+    if (first !== kept) await state.set(key, first);
+    const update = link && { sessionId: linearSessionId, addedExternalUrls: [link] };
+    // Invariant: Linear may forget a temporary activity that the next one replaced and still refuse its id, so Linear isn't asked whether it has this one.
+    if (first.done || (await state.get(temporaryKey(linearSessionId))) !== null) {
+      if (update) await sessions.updateSession(update, request(signal));
+      return;
+    }
     await sessions.createActivity(
       {
         id: acknowledgementId(linearSessionId),
         sessionId: linearSessionId,
         kind: "thought",
         body: first.body,
-        ...("temporary" in first ? { ephemeral: true } : {}),
+        ...(first.temporary ? { ephemeral: true } : {}),
       },
       request(signal),
-      link ? { sessionId: linearSessionId, addedExternalUrls: [link] } : undefined,
+      update ?? undefined,
     );
+    await state.set(key, { ...first, done: true });
+  }
+
+  async function acknowledgeStart(
+    linear: ShownSession,
+    event: SessionMirrorEvent,
+    signal: IssueRequestOptions | undefined,
+  ) {
+    const link = sessionLink(event.sessionId, event.itemId);
+    try {
+      await acknowledge(linear.id, linear.createdAtMs, signal, link);
+    } catch (error) {
+      const key = acknowledgedKey(linear.id);
+      const first = (await state.get(key)) as Acknowledgement | null;
+      if (first === null || first.done) throw error;
+      if (!first.failed) {
+        await state.set(key, { ...first, failed: true });
+        throw error;
+      }
+      // Why: Linear may have it although its answer was lost, and refuses it for good once it was replaced. The link is what the messages behind it still need, and it fails too while Linear is down.
+      if (link)
+        await sessions.updateSession(
+          { sessionId: linear.id, addedExternalUrls: [link] },
+          request(signal),
+        );
+      await state.set(key, { ...first, done: true });
+    }
+  }
+
+  /* Invariant: A session's events come in order, so the last temporary one that was sent tells which ones were. None is sent again after that, because Linear may have forgotten it, and a second failure lets the messages behind it go on. */
+  async function postTemporary(
+    linearSessionId: string,
+    { sequence, eventId }: SessionMirrorEvent,
+    send: () => Promise<unknown>,
+  ) {
+    const key = temporaryKey(linearSessionId);
+    const last = (await state.get(key)) as TemporaryPost | null;
+    const again = last?.sequence === sequence;
+    if (last && (sequence < last.sequence || (again && !last.failed))) return;
+    try {
+      await send();
+    } catch (error) {
+      if (!again) {
+        await state.set(key, { sequence, failed: true });
+        throw error;
+      }
+      options.log?.(`linear mirror left out ${eventId}: Linear refused it twice`);
+    }
+    await state.set(key, { sequence });
   }
 
   function sessionLink(sessionId: string, itemId?: string): SessionUrl | null {
@@ -323,31 +383,14 @@ export function createLinearSessionMirror(
       issueExternalId: event.issue.externalId,
     });
     const id = activityId(linear.id, event.eventId);
-    if (linear.early)
-      await acknowledge(
-        linear.id,
-        linear.createdAtMs,
-        signal,
-        sessionLink(event.sessionId, event.itemId),
-      );
+    if (linear.early) await acknowledgeStart(linear, event, signal);
     if (!settings.mirror) {
-      if (event.kind === "session_started")
-        await acknowledge(
-          linear.id,
-          linear.createdAtMs,
-          signal,
-          sessionLink(event.sessionId, event.itemId),
-        );
+      if (event.kind === "session_started") await acknowledgeStart(linear, event, signal);
       return;
     }
     switch (event.kind) {
       case "session_started":
-        await acknowledge(
-          linear.id,
-          linear.createdAtMs,
-          signal,
-          sessionLink(event.sessionId, event.itemId),
-        );
+        await acknowledgeStart(linear, event, signal);
         return;
       case "thought":
       case "action":
@@ -356,20 +399,25 @@ export function createLinearSessionMirror(
         if (event.origin?.instance === instance) return;
         if (!shows(event.level ?? settings.detail, event.kind, event.eventId)) return;
         const session = event.pawsLinks && options.sessionUrl?.(event.sessionId, event.itemId);
-        await sessions.createActivity(
-          {
-            id,
-            sessionId: linear.id,
-            kind: event.interim ? "thought" : event.kind,
-            body: session
-              ? event.body.replaceAll("](</dashboard/", `](<${new URL(session).origin}/dashboard/`)
-              : event.body,
-            ...(event.temporary && (event.kind === "thought" || event.kind === "action")
-              ? { ephemeral: true }
-              : {}),
-          },
-          request(signal),
-        );
+        const temporary =
+          event.temporary === true && (event.kind === "thought" || event.kind === "action");
+        const send = () =>
+          sessions.createActivity(
+            {
+              id,
+              sessionId: linear.id,
+              kind: event.interim ? "thought" : event.kind,
+              body: session
+                ? event.body.replaceAll(
+                    "](</dashboard/",
+                    `](<${new URL(session).origin}/dashboard/`,
+                  )
+                : event.body,
+              ...(temporary ? { ephemeral: true } : {}),
+            },
+            request(signal),
+          );
+        await (temporary ? postTemporary(linear.id, event, send) : send());
         return;
       }
       case "plan":
