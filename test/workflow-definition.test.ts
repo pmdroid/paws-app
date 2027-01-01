@@ -3,7 +3,17 @@ import createPylon from "../packages/plugin-pylon/src";
 import createWorkflowsPlugin from "../packages/plugin-workflows/src";
 import { findFile, takeFiles } from "../src/configuration";
 import type { InstalledExtension } from "../src/plugin-packages";
-import { Changed, Evidence, Merged, Message, one, Report, step } from "../src/plugins/api";
+import {
+  approved,
+  Changed,
+  Evidence,
+  many,
+  Merged,
+  Message,
+  one,
+  Report,
+  step,
+} from "../src/plugins/api";
 import { Definition, problems, type Kit } from "../src/workflows/definition";
 import { readDefinition } from "../src/workflows/files";
 import { offeredKit } from "../src/workflows/kit";
@@ -20,6 +30,10 @@ const odd = examplePlugin("odd", {
   steps: {
     shout: step([], {
       ...{ title: "Tell", takes: { it: one(Message) }, gives: Message, outside: true, run: never },
+    }),
+    send: step([], {
+      ...{ title: "Send", takes: { texts: many(approved(Message)) }, gives: Message },
+      ...{ outside: true, run: never },
     }),
     failed: step([], { ...report, title: "Odd", gives: Evidence, choices: () => ["failed"] }),
     change: step([], { ...report, title: "Change", gives: Changed }),
@@ -176,6 +190,21 @@ describe("a wrong file says what is wrong", () => {
         "use: odd/shout\n    takes: { it: update }",
       ] as const),
       "post: odd/shout changes something outside of Paws, so it has to take something approved.",
+      incident,
+    ],
+    [
+      "a step that changes something and could take something approved",
+      ...([
+        "use: incidents/post\n    when: check.post\n    takes: { message: check }",
+        "use: odd/send",
+      ] as const),
+      "post: odd/send changes something outside of Paws, so it has to take something approved.",
+      incident,
+    ],
+    [
+      "a decision without a button",
+      ...(["{ post: Post it, nothing: Don't post }", "{}"] as const),
+      "check: choices: Name at least one button. post: check has no choice post.",
       incident,
     ],
     [

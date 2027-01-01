@@ -25,7 +25,8 @@ export function due({ every, at, day, zone }: Schedule, since: number, now: numb
   };
   const found = lastBefore(rule, Math.max(since, now - LATE_MS), now);
   if (!found) return null;
-  const length = (every === "day" ? 2 : 8) * DAY;
+  /* Why: The change to summer time can skip one time, so look past it for the one before. */
+  const length = (every === "day" ? 3 : 15) * DAY;
   const before = lastBefore(rule, found.at - length, found.at - 1);
   return { key: found.localDate, from: before?.at ?? found.at - length, to: found.at };
 }

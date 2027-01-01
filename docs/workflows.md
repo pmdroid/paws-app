@@ -67,7 +67,7 @@ steps:
 
 ## Triggers
 
-`trigger` lists up to five ways to start. All of them have to give the same kind of thing, so a ticket and a schedule can't share a file.
+`trigger` lists up to five ways to start. All of them have to give the same kind of thing, so a ticket and a schedule can't share a file. Each schedule in the list starts its own run.
 
 | Trigger         | Starts when                                                                              | Settings                                                                           |
 | --------------- | ---------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
@@ -86,7 +86,7 @@ Each step has a name of your choice and says with `use` what it does. A file has
 
 | Step                                                                 | What it does                                                                                  |
 | -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| `paws/decision`                                                      | Asks a person. `choices` names the buttons.                                                   |
+| `paws/decision`                                                      | Asks a person. `choices` names the buttons, at least one.                                     |
 | `paws/start-work`, `paws/save-work`                                  | Starts a coding agent with the plan, or saves the plan as work for later                      |
 | `paws/report`                                                        | Keeps a text as the result of the run                                                         |
 | `paws/implement`, `paws/closeout`, `paws/pull-request`, `paws/merge` | Take an issue from the agent to the merge. Only a file [for issues](issue-flows.md) has them. |

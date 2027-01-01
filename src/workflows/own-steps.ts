@@ -88,7 +88,10 @@ export const ownParts = (work: Work) =>
         takes: { show: one({ name: Anything, schema: z.unknown() }), notes: many(Evidence) },
         gives: Nothing,
         settings: z.strictObject({
-          choices: z.record(z.string(), z.string().min(1).max(40)).meta({ title: "Buttons" }),
+          choices: z
+            .record(z.string(), z.string().min(1).max(40))
+            .refine((choices) => Object.keys(choices).length > 0, "Name at least one button.")
+            .meta({ title: "Buttons" }),
         }),
         choices: ({ choices }) => Object.keys(choices),
         run: async () => {
