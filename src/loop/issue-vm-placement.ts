@@ -2,6 +2,8 @@ import { itemAgentSteps, itemAgentWaitSteps } from "./workspace-agent";
 import { loadSettings, type AgentProfile, type AgentProfiles } from "../config";
 import type { AgentSignInNeed, RepositoryBinding } from "../core";
 import {
+  dropSchedulerAdmissionSteps,
+  getRunSteps,
   getWorkItemSteps,
   hasLiveIssueVm,
   itemQuestionStatusSteps,
@@ -9,11 +11,14 @@ import {
   missingModelOptions,
   modelsNotProbedReason,
   needsProviderRoute,
+  parkLeasedJobSteps,
   runnerVerdictsMissing,
   runnerVerdictsOnly,
   setIssueVmProbesSteps,
   type ItemRunnerVerdicts,
   type ItemRunnerVerdictsOutcome,
+  type Db,
+  type Job,
   type ProbeProfile,
   type Q,
   type Steps,
@@ -80,6 +85,27 @@ export async function prepareIssueVm(
     return false;
   }
   return prepared;
+}
+
+/* Invariant: Queued work that waits for its VM keeps its state and its job. Only its place among the started work is
+ * given back, so the scheduler starts it again once the VM can take it. False when a run already began.
+ */
+export async function waitForIssueVm(
+  store: Db,
+  item: WorkItemRecord,
+  job: Job,
+  now: number,
+): Promise<boolean> {
+  return store.transaction(function* (q) {
+    const current = yield* getWorkItemSteps(q, item.id, true);
+    if (current?.state !== "queued" || current.cancelRequested) return false;
+    const run = current.currentRunId && (yield* getRunSteps(q, current.currentRunId));
+    if (run && (run.status === "active" || run.status === "provisioning")) return false;
+    const { payload, attempts } = job;
+    if (yield* parkLeasedJobSteps(q, job, { runAt: now, payload, attempts: attempts - 1, now }))
+      yield* dropSchedulerAdmissionSteps(q, item.id);
+    return true;
+  });
 }
 
 async function noteMissingAccount(

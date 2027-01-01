@@ -20,8 +20,11 @@ import {
   placeAndReportIssueVmSteps,
   type IssueVmPlacementState,
 } from "../src/loop/issue-vm-placement";
+import { JOB_KIND } from "../src/core";
 import {
+  enqueueJob,
   latestItemIssueVmSteps,
+  listJobs,
   postgresDb,
   recordRunnerAgentsSteps,
   recordRunnerSignInsSteps,
@@ -186,6 +189,16 @@ async function world(agent: string = AGENT) {
         .values({ ...row, generation: 1, runnerFence: 0, commandId: "command" }),
     );
   };
+  const scheduler = async (runAt?: number) => {
+    if (runAt !== undefined)
+      await enqueueJob(opened.db, {
+        queue: JOB_KIND.schedulerTick,
+        payload: {},
+        runAt,
+        now: clock.t,
+      });
+    return (await listJobs(opened.db)).find((job) => job.queue === JOB_KIND.schedulerTick)?.runAt;
+  };
   const verdict = async () => {
     const asked = { itemId: "item", agent: AGENT, now: clock.t };
     const found = await db.run((q) => itemRunnerVerdictsSteps(q, db, asked));
@@ -200,6 +213,7 @@ async function world(agent: string = AGENT) {
       nextTurn,
       finish,
       verdict,
+      scheduler,
       occupy,
       deleter,
       runnerId,
@@ -253,6 +267,24 @@ test.each([
   expect(w.lines.filter((line) => line.startsWith("issue_vm_agent_ready"))).toEqual([
     expect.stringContaining("ms=6000"),
   ]);
+});
+
+test("a starting VM's wait never goes back, and work starts as soon as the VM is awake", async () => {
+  const w = await world();
+  const tick = w.clock.t + 60 * 60_000;
+  const seen: unknown[] = [];
+  await w.scheduler(tick);
+  await w.start(async (poll) => {
+    if (poll === 2) await w.report([installed(w.target)]);
+    seen.push(await w.place());
+    expect(await w.scheduler()).toBe(tick);
+  });
+  expect(seen).toEqual([
+    "Waiting for its issue VM: installing Sample agent 2.0.0",
+    "Waiting for its issue VM to finish starting",
+  ]);
+  expect((await w.vm()).state).toBe("awake");
+  expect(await w.scheduler()).toBe(w.clock.t);
 });
 
 test("the runner of a VM that is being made gets the VM's own list, and none after that", async () => {

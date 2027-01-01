@@ -1101,8 +1101,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     );
   };
   const commentFilter = pullCommentFilter(runtime, gitHub, resolveApp, readRepositoryConfig);
-  const issueVmRepositoryFile = createRepositoryVmReader(repositoryReader, (error) =>
-    journalCaught(error, "index.issueVmRepositoryFile", null),
+  const issueVmRepositoryFile = createRepositoryVmReader(
+    repositoryReader,
+    (error) => journalCaught(error, "index.issueVmRepositoryFile", null),
+    undefined,
+    () => orchestrator?.requestExecution(),
   );
   useGitReader(repositoryReader);
   if (components.worker) {

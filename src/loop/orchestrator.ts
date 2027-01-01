@@ -771,6 +771,7 @@ import {
   ownerHasRunnerSteps,
   placeAndReportIssueVmSteps,
   prepareIssueVm,
+  waitForIssueVm,
   type AdmissionProfiles,
   type IssueVmPlacementState,
 } from "./issue-vm-placement";
@@ -3255,7 +3256,8 @@ export class Orchestrator {
         if (!item) return;
       }
       if (prepared && !("runnerId" in prepared)) {
-        await this.requeueForModel(item, job, issueVmWait);
+        if (!(await waitForIssueVm(this.store, item, job, this.now())))
+          await this.requeueForModel(item, job, issueVmWait);
         return;
       }
       const now = this.now();

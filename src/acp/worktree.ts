@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { copyFile, lstat, mkdir, mkdtemp, rename, rm, stat } from "node:fs/promises";
 import { dirname, isAbsolute } from "node:path";
 import { assertDescendsFromAny } from "../core";
-import { git } from "./git";
+import { git, GitError } from "./git";
 import { excludeInputs, INPUT_DIRECTORY } from "./input-exclude";
 import { branchName, candidateRef, mirrorPath, worktreePath } from "./paths";
 
@@ -41,7 +41,9 @@ async function revParse(gitDir: string, ref: string): Promise<string | undefined
     const sha = (await git(["--git-dir", gitDir, "rev-parse", "--verify", "--quiet", ref])).trim();
     return sha || undefined;
   } catch (caughtError2) {
-    journalCaught(caughtError2, "worktree.revParse.trim", null);
+    // Why: `--quiet` ends with 1 when the ref does not exist, which is an answer and no failure.
+    if (!(caughtError2 instanceof GitError && caughtError2.code === 1))
+      journalCaught(caughtError2, "worktree.revParse.trim", null);
     return undefined;
   }
 }

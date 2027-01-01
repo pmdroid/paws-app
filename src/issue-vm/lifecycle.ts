@@ -10,6 +10,7 @@ import {
   ISSUE_VM_NETWORK_HOLD_STATUS,
   closeIssueVmAwakeSteps,
   deleteLateIssueVmSteps,
+  emitJobReady,
   issueVmByIdSteps,
   issueVmProviderIdSteps,
   latestItemIssueVmSteps,
@@ -20,6 +21,7 @@ import {
   runnerSignInsClearSteps,
   setIssueVmWantSteps,
   sweptIssueVmIdsSteps,
+  wakeRunnerSlotWaitsSteps,
   type Db,
   type VmProviderState,
   type IssueVm,
@@ -388,6 +390,7 @@ export function createIssueVmLifecycle(
 
   async function settle(vm: IssueVm, op: IssueVmOperation, providerState?: VmProviderState) {
     const at = now();
+    let woke = false;
     const outcome = await store.transaction(function* (q) {
       const current = yield* lockIssueVmSteps(q, vm.id);
       if (current === null || current.generation !== vm.generation) return "stale" as const;
@@ -404,8 +407,11 @@ export function createIssueVmLifecycle(
         return "ended" as const;
       yield* followIssueVmSpendSteps(q, vm.id, set.state, at);
       yield* tellIssueVmPhaseSteps(q, options.onPhase, vm, at);
+      if (set.state === "awake" && current.runnerId !== null)
+        woke = yield* wakeRunnerSlotWaitsSteps(q, current.runnerId, at);
       return "moved" as const;
     });
+    if (woke) emitJobReady(store);
     if (outcome === "moved") return journal(`issue_vm_${SETTLED[op]} vm=${vm.id} op=${op}`);
     ignored(vm, op, `reason=${outcome}`);
     if (outcome === "late") await unknown(vm, MISSED[op]);

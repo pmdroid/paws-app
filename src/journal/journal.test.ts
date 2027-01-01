@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { DrizzleQueryError } from "drizzle-orm";
 import { errorSummary } from "../core";
+import { trackHostOperation } from "../host-operation";
 import { journalCaught, journalItemId, journalRejection, setJournalSink } from "./index";
 
 test("caught query errors put the cause first and omit SQL parameters", () => {
@@ -35,6 +36,31 @@ test("recovered failures write one journal line with operation, item and message
   } finally {
     restore();
   }
+});
+
+test("a failure inside a job names the job's work item, and the check beside it", async () => {
+  const lines: string[] = [];
+  const write = (line: string) => lines.push(line);
+  const fail = (about?: Parameters<typeof journalCaught>[2]) =>
+    journalCaught("gone", "read", about, undefined, write);
+  await trackHostOperation(
+    "job:run.reverify",
+    async () => {
+      await Promise.resolve();
+      fail();
+      fail({ check: "lint" });
+      fail("another-item");
+    },
+    undefined,
+    "item-715",
+  );
+  fail({ check: "lint" });
+  expect(lines).toEqual([
+    "catch item=item-715 operation=read error=gone",
+    "catch item=item-715 check=lint operation=read error=gone",
+    "catch item=another-item operation=read error=gone",
+    "catch item=none check=lint operation=read error=gone",
+  ]);
 });
 
 test("expected optional-file failures and unscoped operations are explicit", () => {

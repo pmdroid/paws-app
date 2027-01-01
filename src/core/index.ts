@@ -236,6 +236,7 @@ export {
   journalItemId,
   journalReason,
   journalRejection,
+  setJournalItemSource,
   setJournalSink,
 } from "./journal";
 export { errorSummary, isTransientDatabaseError, withPostgresReason } from "./error-summary";

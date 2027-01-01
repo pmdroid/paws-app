@@ -1,4 +1,3 @@
-import { journalCaught } from "../journal";
 import { promisify } from "node:util";
 import { execFile } from "node:child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -57,16 +56,11 @@ async function gitAsync(tree: string, args: string[], env?: NodeJS.ProcessEnv): 
 }
 
 async function readSparsePatterns(tree: string, env?: NodeJS.ProcessEnv): Promise<string[]> {
-  let enabled: string;
-  try {
-    enabled = await gitAsync(tree, ["config", "--bool", "--get", "core.sparseCheckout"], env);
-  } catch (error) {
-    if ((error as { code?: number }).code === 1) {
-      journalCaught(error, "worktree-checkout.readSparsePatterns.gitAsync", null);
-      return [];
-    }
-    throw error;
-  }
+  const enabled = await gitAsync(
+    tree,
+    ["config", "--type=bool", "--default=false", "--get", "core.sparseCheckout"],
+    env,
+  );
   if (enabled.trim() !== "true") return [];
   const path = (
     await gitAsync(

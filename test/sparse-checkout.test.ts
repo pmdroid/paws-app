@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { createWorktree, ensureBareMirror, commitCheckpoint } from "../src/acp";
+import { setJournalSink } from "../src/journal";
 import { checkoutPatterns, exclusionPatterns } from "../src/worktree-checkout";
 
 const roots: string[] = [];
@@ -62,6 +63,20 @@ async function fixture() {
     });
   return { root, source, pawsRoot, mirror, create };
 }
+
+test("a new worktree with every file journals no failure", async () => {
+  const lines: string[] = [];
+  const restore = setJournalSink((line) => lines.push(line));
+  try {
+    const { create } = await fixture();
+    const { path } = await create();
+    await checkoutPatterns(path, []);
+    expect(existsSync(join(path, "large/file.txt"))).toBe(true);
+  } finally {
+    restore();
+  }
+  expect(lines.filter((line) => !line.includes(" expected="))).toEqual([]);
+});
 
 test("sparse worktrees exclude literal nested folders and keep omissions out of commits", async () => {
   const f = await fixture();

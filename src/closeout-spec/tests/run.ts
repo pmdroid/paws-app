@@ -112,7 +112,7 @@ async function withFullFileCount(
     const files = await adapter.fullFiles(context);
     return files === undefined ? selection : { ...selection, files };
   } catch (error) {
-    journalCaught(error, "tests.withFullFileCount", context.item.id);
+    journalCaught(error, "tests.withFullFileCount", { check: context.item.id });
     return selection;
   }
 }
@@ -151,7 +151,7 @@ async function planOf(
     }
     return await adapter.plan(context);
   } catch (error) {
-    journalCaught(error, "tests.planOf.plan", context.item.id);
+    journalCaught(error, "tests.planOf.plan", { check: context.item.id });
     const plan = adapter.full(context);
     const why = error instanceof Error ? error.message : String(error);
     return {
