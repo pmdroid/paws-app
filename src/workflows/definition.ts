@@ -135,7 +135,9 @@ export function problems(kit: Kit, definition: Definition): string[] {
     if (
       part.outside &&
       !OWN.test(own.use) &&
-      !Object.values(part.takes).some(({ contract }) => contract.approves)
+      !Object.entries(part.takes).some(
+        ([name, { contract }]) => contract.approves && own.takes[name] !== undefined,
+      )
     )
       say(`${own.use} changes something outside of Paws, so it has to take something approved.`);
     for (const { step: from, choice } of ways(own.when)) {

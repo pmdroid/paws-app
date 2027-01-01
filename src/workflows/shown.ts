@@ -26,7 +26,9 @@ const LABELS: Readonly<Record<string, string>> = {
   to: "Until",
 };
 const label = (name: string) =>
-  LABELS[name] ?? name.replace(/[-_]/g, " ").replace(/^./, (first) => first.toUpperCase());
+  Object.hasOwn(LABELS, name)
+    ? LABELS[name]!
+    : name.replace(/[-_]/g, " ").replace(/^./, (first) => first.toUpperCase());
 
 type Json = Readonly<{ properties?: Record<string, Values>; required?: readonly string[] }>;
 const jsonOf = (contract: Contract | undefined) =>

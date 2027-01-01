@@ -72,6 +72,22 @@ test("another time on the same day gives no second report", async () => {
   expect(await w.runs()).toHaveLength(1);
 });
 
+test("two schedules of one file on the same day give two reports, and each only once", async () => {
+  const w = await world();
+  const one = /  - use: paws\/schedule\n    with: .*\n/.exec(digest)![0];
+  const second = one.replace("08:00", "17:00");
+  w.repository.files["quality/weekly-digest"] = digest.replace(one, one + second);
+  await w.first.service.read();
+  for (const hours of [0, 1, 9, 10]) {
+    w.to(FIRST + hours * HOUR);
+    await w.tick();
+  }
+  expect(await w.runs()).toEqual([
+    "paws:quality/weekly-digest:2027-01-04",
+    "paws:quality/weekly-digest:2027-01-04:2",
+  ]);
+});
+
 test("a file that came after the time waits for the next one", async () => {
   const w = await world();
   w.repository.files = {};
@@ -101,6 +117,14 @@ describe("which time is due", () => {
     const weekly: Schedule = { ...daily, every: "week" };
     expect(due(weekly, 0, on("2027-03-15T15:00Z"))).toEqual({
       ...{ key: "2027-03-15", from: on("2027-03-08T16:00Z"), to: on("2027-03-15T15:00Z") },
+    });
+  });
+
+  test("after a time that the change skips, the next one covers what the skipped one didn't", () => {
+    const night = { ...daily, at: "02:30", day: "sunday" };
+    expect(due(night, 0, on("2027-03-15T09:30Z"))?.from).toBe(on("2027-03-13T10:30Z"));
+    expect(due({ ...night, every: "week" }, 0, on("2027-03-21T09:30Z"))).toEqual({
+      ...{ key: "2027-03-21", from: on("2027-03-07T10:30Z"), to: on("2027-03-21T09:30Z") },
     });
   });
 

@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { parse as yaml } from "yaml";
 import { z } from "zod";
 import { issueProblems, pickFlow, SHIPPED, type Flow } from "../src/issue-flows";
-import { approved, contract, Merged, one, Passed, step, Work } from "../src/plugins";
+import { approved, contract, Evidence, Merged, one, Passed, step, Work } from "../src/plugins";
 import { Definition, outOfBlock, problems, type Kit } from "../src/workflows/definition";
 import { ownParts } from "../src/workflows/own-steps";
 import { flowFile, REPOSITORY } from "./issue-flow-world";
@@ -18,12 +18,17 @@ const page = step([], {
   ...{ title: "Page somebody", outside: true, gives: Done, run: async () => ({ gives: {} }) },
   takes: { plan: one(approved(Work)), change: one(Passed) },
 });
+const sooner = step([], {
+  ...{ title: "Page early", outside: true, gives: Evidence, run: never },
+  takes: { plan: one(approved(Work)) },
+});
 const kit = {
   triggers: new Map(Object.entries(own.triggers).map(([id, part]) => [`paws/${id}`, part])),
   steps: new Map([
     ...Object.entries(own.steps).map(([id, part]) => [`paws/${id}`, part] as const),
     ["mail/tell", tell] as const,
     ["mail/page", page] as const,
+    ["mail/early", sooner] as const,
   ]),
 } as unknown as Kit;
 
@@ -107,7 +112,22 @@ describe("what a file for issues may say", () => {
     ]);
   });
 
-  test("before the merge, no step changes anything outside", () => {
+  test("before the agent starts, a person's yes is enough for a step outside", () => {
+    const first = `  first:
+    use: paws/decision
+    takes: { show: trigger }
+    with: { choices: { go: Go } }
+  early: { use: mail/early, when: first.go, takes: { plan: first } }
+`;
+    const noted = ASK.replace("{ show: trigger }", "{ show: trigger, notes: [early] }");
+    expect(noted).not.toBe(ASK);
+    expect(saysOf(noted + first)).toEqual([]);
+    expect(saysOf(noted + first.replace("{ plan: first }", "{ plan: trigger }"))).toEqual([
+      "early: plan needs a person's yes. Handing over an issue only starts the work.",
+    ]);
+  });
+
+  test("from the agent to the merge, no step changes anything outside", () => {
     const told = "  tell: { use: mail/tell, when: ok.a, takes: { plan: ok, merged: merge } }\n";
     expect(saysOf(NORMAL + ask("ok", "trigger") + told)).toEqual([]);
     const early = "  page: { use: mail/page, when: ok.a, takes: { plan: ok, change: closeout } }\n";

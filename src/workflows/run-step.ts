@@ -43,6 +43,8 @@ export async function doingOf(
     if (!step) throw new Refused(`No installed plugin has the step ${use}.`);
     /* Security: Whoever decided may have lost the access since. */
     const approvals = approvedPorts(held, id, step);
+    if (step.outside && !approvals.length)
+      throw new Refused("Nobody approved what this step takes.");
     for (const from of approvals) {
       const given = (held.steps[from]?.gives as { value?: unknown } | undefined)?.value;
       const elsewhere = yield* repositoryRefusalSteps(q, held, given);

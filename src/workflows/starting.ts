@@ -73,15 +73,15 @@ export async function startScheduled(
   const started: string[] = [];
   for (const file of await readyFiles(store, workspaceId, context.kit)) {
     const { id, team, definition, commit, createdAt } = file;
-    for (const { use, with: settings } of definition.trigger) {
-      if (use !== SCHEDULE) continue;
+    const schedules = definition.trigger.filter(({ use }) => use === SCHEDULE);
+    for (const [place, { use, with: settings }] of schedules.entries()) {
       try {
         const schedule = context.kit.triggers.get(use)!.settings!.parse(settings) as Schedule;
         const time = due(schedule, createdAt, context.now);
         if (!time) continue;
         const { from, to } = time;
         /* Why: Two workflows of one day are about two things, so what they start is two pieces of work. */
-        const key = `${id}:${time.key}`;
+        const key = [id, time.key, ...(place ? [place + 1] : [])].join(":");
         const subject = `paws:${key}`;
         const run = await store.transaction(function* (q) {
           if (yield* lockNewestWorkflowRunSteps(q, { workspaceId, workflow: id, subject }))
