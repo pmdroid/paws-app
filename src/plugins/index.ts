@@ -81,6 +81,7 @@ export {
   type VmWords,
   type IssueLifecycleEvent,
   type IssuePollResult,
+  isIssueSourceRateLimit,
   type IssueConnectionChange,
   type IssueCreateRequest,
   type IssueCreateResult,
@@ -119,7 +120,7 @@ export {
   type SessionMirrorEventKind,
   type SessionMirrorLevel,
   type SessionMirrorInboundEvent,
-  type SessionMirrorPlanStep,
+  type SessionMirrorStatus,
 } from "./api";
 
 const metadata = z.object({

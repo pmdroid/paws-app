@@ -36,7 +36,11 @@ import { defaultRecorder } from "../metrics";
 import type { IssueSourceHost } from "../plugins";
 import { dashboardIssuePath, dashboardUrl } from "../dashboard-links";
 import type { IssueProviderInstance, IssueSource, RepositoryTracker } from "../plugins";
-import { createSessionMirror, type SessionMirrorActs } from "../session-mirror";
+import {
+  createSessionMirror,
+  type SessionMirrorActs,
+  type SessionMirrorOptions,
+} from "../session-mirror";
 import { createBlockerHolds } from "./blocker-holds";
 import { createIssueStarts } from "./issue-starts";
 import { issueUpdateDeliverer } from "./issue-updates";
@@ -54,6 +58,7 @@ export type SourceWiringOptions = {
   local?: Parameters<typeof createIssueSources>[0]["local"];
   runsJobs: boolean;
   acts: SessionMirrorActs;
+  statuses?: SessionMirrorOptions["statuses"];
   closeIssue: (closed: IssueClosedEvent) => Promise<void>;
   issueProviders?: readonly IssueProviderInstance[];
   issueSources?: readonly IssueSource[];
@@ -80,6 +85,7 @@ export async function createSourceWiring(options: SourceWiringOptions) {
     providers,
     works: options.runsJobs,
     acts: options.acts,
+    statuses: options.statuses,
     now,
   });
   const installSecrets: IssueSourceSecrets = options.secrets ?? {

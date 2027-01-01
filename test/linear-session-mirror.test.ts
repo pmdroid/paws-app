@@ -59,7 +59,9 @@ import {
   type IssueProviderInstance,
   type IssueWebhookRequest,
   type SessionMirrorEvent,
+  type SessionMirrorStatus,
 } from "../src/plugins";
+import type { SessionMirrorPlanStep } from "../src/plugins/api";
 import { getQuestion } from "../src/questions";
 import { sessionPageActs } from "../src/session-mirror";
 import { askPg } from "./questions";
@@ -68,6 +70,7 @@ import { tempStore } from "./pglite";
 import { saveOwnTrackerValues, saveTrackerValues, withTrackers } from "./tracker-settings";
 import { wireSources } from "./wire-sources";
 import { activityFacts } from "./message-keys";
+import { SAYS } from "./status-world";
 
 const NOW = Date.parse("2026-12-21T12:00:00.000Z");
 const SECRET = "fake-linear-webhook-secret";
@@ -350,8 +353,27 @@ const accepted = (input: Partial<AcceptedLinearEvent>): AcceptedLinearEvent => (
   ...input,
 });
 
+const says = (
+  status: Partial<SessionMirrorStatus>,
+  index: number,
+  plan: readonly SessionMirrorPlanStep[] = [],
+) => event({ kind: "status", status: { ...SAYS, ...status }, plan }, index);
+
 const bodies = (progress: readonly ProgressUpdate[], sessionId = "linear-session-1") =>
   progress.filter((entry) => entry.sessionId === sessionId).map((entry) => entry.body);
+
+const PAWS_LINK = {
+  addedExternalUrls: [
+    { label: "Paws session", url: "https://paws.example/sessions/paws-session-1" },
+  ],
+};
+const delegation = {
+  linearSessionId: "linear-session-1",
+  issueId: ISSUE.externalId,
+  createdAtMs: NOW,
+};
+const step = (body: string, index: number) =>
+  event({ kind: "thought", body, temporary: true }, index);
 
 describe("the Linear session mirror contract", () => {
   test("the Linear plugin's mirror passes", async () => {
@@ -441,11 +463,8 @@ describe("the Linear session mirror", () => {
     await mirror.deliver(event({ kind: "session_started" }, 1));
     expect(tracker.progress).toHaveLength(1);
     await mirror.deliver(event({ kind: "thought", body: "Reading the issue." }, 2));
-    await mirror.deliver(
-      event({ kind: "plan", steps: [{ content: "Implement", status: "inProgress" }] }, 3),
-    );
+    await mirror.deliver(says({ line: "1 of 9 tests passed" }, 3));
     await mirror.deliver(event({ kind: "response", body: "The change is ready." }, 4));
-    await mirror.deliver(event({ kind: "summary", body: "Made\nthe widget blue." }, 5));
     expect(bodies(tracker.progress).slice(1)).toEqual([
       "Reading the issue.",
       "The change is ready.",
@@ -459,14 +478,80 @@ describe("the Linear session mirror", () => {
       },
       {
         sessionId: "linear-session-1",
-        plan: [{ content: "Implement", status: "inProgress" }],
+        summary: "1 of 9 tests passed",
+        plan: [{ content: "Build it", status: "inProgress" }],
       },
-      { sessionId: "linear-session-1", summary: "Made the widget blue." },
     ]);
 
     await mirror.deliver(event({ kind: "thought", body: "Reading the issue." }, 2));
     await mirror.deliver(event({ kind: "response", body: "The change is ready." }, 4));
     expect(bodies(tracker.progress)).toHaveLength(3);
+  });
+
+  test("a status is the headline and the list of the session, with what each step means", async () => {
+    const { tracker, mirror } = mirrorFixture();
+    await mirror.delegated(delegation);
+    await mirror.deliver(event({ kind: "session_started" }, 1));
+    const meant = [
+      ...["not_started", "working", "waiting", "person", "paused"],
+      ...["unknown", "failed", "done", "cancelled"],
+    ] as SessionMirrorStatus["means"][];
+    const steps = meant.map((means) => ({ id: means, title: "Build it", means }));
+    const own = [{ content: "Rename the file", status: "completed" }] as const;
+    await mirror.deliver(says({ line: "Tests pass,\nreview runs", steps }, 2, own));
+    expect(tracker.sessionUpdates.at(-1)).toEqual({
+      sessionId: "linear-session-1",
+      summary: "Tests pass, review runs",
+      plan: [
+        { content: "Rename the file", status: "completed" },
+        { content: "Build it", status: "pending" },
+        { content: "Build it", status: "inProgress" },
+        { content: "Build it (waiting)", status: "inProgress" },
+        { content: "Build it (needs a person)", status: "inProgress" },
+        { content: "Build it (paused)", status: "inProgress" },
+        { content: "Build it (no sign of it)", status: "inProgress" },
+        { content: "Build it (failed)", status: "inProgress" },
+        { content: "Build it", status: "completed" },
+        { content: "Build it", status: "canceled" },
+      ],
+    });
+  });
+
+  test("a status shows once that the session waits for input, and when it goes on", async () => {
+    const { tracker, mirror } = mirrorFixture();
+    await mirror.delegated(delegation);
+    await mirror.deliver(event({ kind: "session_started" }, 1));
+    const waits = { means: "person", code: "approval", line: "Waits for an approval" } as const;
+    await mirror.deliver(says({ ...waits, who: "approvers" }, 2));
+    await mirror.deliver(says({ ...waits, who: "approvers", line: "Still waits" }, 3));
+    expect(tracker.questions.map(({ body }) => body)).toEqual([
+      "Waits for an approval. Go on with it in the Paws session.",
+    ]);
+    await mirror.deliver(says({}, 4));
+    await mirror.deliver(says({ line: "2 of 9 tests passed" }, 5));
+    expect(bodies(tracker.progress).slice(1)).toEqual(["Nobody has to act now. Paws goes on."]);
+    await mirror.deliver(says({ ...waits, code: "question", who: "starter" }, 6));
+    expect(tracker.questions).toHaveLength(1);
+  });
+
+  test("a status waits until the Linear session is there", async () => {
+    const { tracker, mirror } = mirrorFixture();
+    expect(await mirror.deliver(says({}, 1))).toBe("not_started");
+    expect(tracker.sessionUpdates).toEqual([]);
+  });
+
+  test("a status replaces no temporary step of the start", async () => {
+    const { links, sessions, shown } = fakeLinear("forgotten, its ID taken");
+    const { mirror } = mirrorFixture({ sessions });
+    await mirror.delegated(delegation);
+    await mirror.deliver(event({ kind: "session_started" }, 1));
+    const starting = step("Starting on paws-vm-1.", 2);
+    for (const entry of [starting, says({}, 3), starting, says({}, 3)]) await mirror.deliver(entry);
+    expect(shown()).toEqual([
+      ["Picked up this issue.", true],
+      ["Starting on paws-vm-1.", true],
+    ]);
+    expect(links.at(-1)).toMatchObject({ summary: SAYS.line });
   });
 
   test("a session that starts long after its delegation still shows its updates", async () => {
@@ -531,19 +616,6 @@ describe("the Linear session mirror", () => {
     ]);
     expect(activities[2]?.content).toMatchObject({ parameter: "Preparing the repository." });
   });
-
-  const PAWS_LINK = {
-    addedExternalUrls: [
-      { label: "Paws session", url: "https://paws.example/sessions/paws-session-1" },
-    ],
-  };
-  const delegation = {
-    linearSessionId: "linear-session-1",
-    issueId: ISSUE.externalId,
-    createdAtMs: NOW,
-  };
-  const step = (body: string, index: number) =>
-    event({ kind: "thought", body, temporary: true }, index);
 
   for (const replaced of ["forgotten, its ID taken", "forgotten, its ID free"] as const)
     test(`nothing is posted twice or blocked when a replaced activity is ${replaced}`, async () => {

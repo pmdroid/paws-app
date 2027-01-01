@@ -426,6 +426,8 @@ describe("Postgres drizzle-kit migrations", () => {
         "runner_setup_resume_ends",
         "work_item_paws_session_on_bind",
         "work_item_paws_session_on_insert",
+        "work_item_status_added",
+        "work_item_status_changed",
       ]);
       const jobTriggers = await client.query<{ tgname: string }>(
         "SELECT tgname FROM pg_trigger WHERE tgrelid = 'job'::regclass AND NOT tgisinternal",
