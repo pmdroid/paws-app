@@ -1,0 +1,11 @@
+{
+  "name": "@pmdroid/paws-plugin-scripted-agent",
+  "version": "0.1.0",
+  "private": true,
+  "description": "An agent without a model that plays fixed cases in Paws' own test runs",
+  "type": "module",
+  "paws": {
+    "label": "Scripted agent",
+    "entry": "src/index.ts"
+  }
+}

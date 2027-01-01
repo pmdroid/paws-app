@@ -1,0 +1,19 @@
+[Unit]
+Description=Delete the VMs that stopped Paws test runs left behind
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=paws-test
+Group=paws-test
+WorkingDirectory=/srv/paws-app
+EnvironmentFile=/etc/paws-real/real.env
+ExecStart=/usr/local/bin/bun --no-env-file scripts/verify-real.ts clean-up
+TimeoutStartSec=15min
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
