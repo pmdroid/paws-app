@@ -1,6 +1,7 @@
 import { bigint, check, index, pgTable, text, unique } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import { workItem } from "./items";
+import { jsonb } from "./types";
 
 /* Invariant: A message sent to a work item's Paws session, kept until an agent can take it. `state` moves from pending through delivering to delivered or refused. `sequence` keeps one item's messages in the order they were sent. */
 export const sessionMessage = pgTable(
@@ -16,6 +17,8 @@ export const sessionMessage = pgTable(
     userId: text("user_id").notNull(),
     body: text().notNull(),
     requestKey: text("request_key").notNull(),
+    /* Why: The source that a person wrote the message in, so it isn't shown there twice. */
+    origin: jsonb(),
     sequence: bigint({ mode: "number" }).notNull(),
     state: text().default("pending").notNull(),
     reason: text(),
