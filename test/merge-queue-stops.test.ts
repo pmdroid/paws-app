@@ -2,6 +2,8 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { JOB_KIND } from "../src/core";
 import {
   applyWorkCommand,
+  applyWorkItemEvent,
+  bindWorkItemRepository,
   getConfirmedRemoteMerge,
   getWorkItem,
   JobLoop,
@@ -151,6 +153,85 @@ describe("GitHub merges although a person stops the work", () => {
     });
     expect(entered).toEqual([item.id]);
     expect(await merged()).toBe(SHA);
+  });
+});
+
+describe("a person queues the pull request, and the work stops before Paws looks", () => {
+  const bound = async () => {
+    const world = await open();
+    await bindWorkItemRepository(world.h.db, world.item.id, {
+      ...{ owner: "acme", repo: "app", remoteUrl: "https://github.com/acme/app.git" },
+    });
+    const jobs = async () =>
+      (await listJobs(world.h.db)).filter((job) => job.queue === JOB_KIND.leaveMergeQueue);
+    return { ...world, jobs };
+  };
+
+  test.each([
+    ["dashboard", "cancelled"],
+    ["linear", "paused"],
+  ] as const)("a stop from %s takes it out", async (source, as) => {
+    const { queue, item, state, merged, stop, leave } = await bound();
+    queue.move(item.pull, 1);
+    expect(await stop(source)).toMatchObject({ applied: true });
+    await leave();
+    expect(queue.isQueued(item.pull)).toBe(false);
+    expect(await state()).toBe(as);
+    expect(await merged()).toBeNull();
+  });
+
+  test("so does a stop of work that Paws is still checking", async () => {
+    const { h, queue, item, state, stop, leave } = await bound();
+    await applyWorkItemEvent(h.db, item.id, "reverify_requested", { now: h.clock.now() });
+    expect(await state()).toBe("verifying");
+    await leave();
+    queue.move(item.pull, 1);
+    expect(await stop("dashboard")).toMatchObject({ applied: true });
+    await leave();
+    expect(queue.isQueued(item.pull)).toBe(false);
+  });
+
+  test("work that goes back to its checks takes it out too", async () => {
+    const { h, queue, item, leave } = await bound();
+    queue.move(item.pull, 1);
+    await applyWorkItemEvent(h.db, item.id, "reverify_requested", { now: h.clock.now() });
+    await leave();
+    expect(queue.isQueued(item.pull)).toBe(false);
+  });
+
+  test("GitHub merged it first, and the stopped work shows that", async () => {
+    const { h, queue, item, state, merged, stop, leave } = await bound();
+    queue.merge(item.pull, SHA);
+    expect(await stop("dashboard")).toMatchObject({ applied: true });
+    await leave();
+    expect(await merged()).toBe(SHA);
+    expect(await state()).toBe("cancelled");
+    expect((await getConfirmedRemoteMerge(h.db, item.id))?.pullUrl).toEndWith(`/pull/${item.pull}`);
+  });
+
+  test("one that isn't in the queue stays as it is, and Paws asks once", async () => {
+    const { h, queue, item, stop, leave, jobs } = await bound();
+    expect(await stop("dashboard")).toMatchObject({ applied: true });
+    expect(await jobs()).toMatchObject([{ status: "pending" }]);
+    await leave();
+    expect((await jobs()).filter((job) => job.status === "pending")).toEqual([]);
+    expect(queue.isQueued(item.pull)).toBe(false);
+    expect(h.github.merged).toEqual([]);
+  });
+
+  test("work that merged, and work without a pull request, asks nothing", async () => {
+    const { h, state, stop, jobs } = await bound();
+    await h.db.run((q) => q.exec(q.orm.delete(q.t.itemPullRequest)));
+    expect(await stop("linear")).toMatchObject({ applied: true });
+    expect(await state()).toBe("paused");
+    expect(await jobs()).toEqual([]);
+
+    await harness?.cleanup();
+    const second = await bound();
+    expect(await second.h.pass(second.item.id)).toMatchObject(queued);
+    second.queue.merge(second.item.pull, SHA);
+    expect(await second.h.pass(second.item.id)).toEqual({ kind: "merged" });
+    expect(await second.jobs()).toEqual([]);
   });
 });
 

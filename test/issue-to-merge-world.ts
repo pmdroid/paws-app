@@ -270,7 +270,8 @@ export async function issueToMergeWorld(
           return (await what()) || undefined;
         },
         {
-          timeoutMs: 30_000,
+          /* Why: A whole piece of work with nine turns takes 20 seconds on CI and more when it is busy. This ends before the 60 seconds of a test, so that a failure still shows where the work was. */
+          timeoutMs: 55_000,
           observe: async () => ({ planes, launches, steps: (await flow()).steps }),
         },
       ),

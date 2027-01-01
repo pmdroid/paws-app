@@ -1,5 +1,5 @@
 import { and, eq, gt, sql } from "drizzle-orm";
-import { JOB_KIND, isTerminalWorkItemState } from "../core";
+import { JOB_KIND, isTerminalWorkItemState, repositoryIdOf } from "../core";
 import type { Db, Q, Steps } from "./db";
 import {
   cancelExecutionSteps,
@@ -14,7 +14,9 @@ import {
 import { getWorkItemSteps } from "./items";
 import { enqueueJobSteps } from "./jobs";
 import { jsonField, jsonFromText } from "./json-text";
+import { getWorkItemRepositorySteps } from "./repositories";
 import { itemOwnerScopeRowSteps } from "./runner-eligibility";
+import { getItemPullRequestSteps } from "./stop-response";
 
 export const MERGE_EXECUTION = "merge";
 export const PULL_EXECUTION = "pull-request";
@@ -211,14 +213,20 @@ export function* sawInHostQueueSteps(
 export const leftHostQueueSteps = (q: Q, { id }: Pick<MergeExecution, "id">) =>
   noteResultSteps(q, id, { left: true });
 
-/* Why: The code host would still merge the pull request of work that leaves the merge lane, such as after a stop.
+/* Why: The code host would still merge the pull request of work that is stopped or leaves the merge lane. A person can have put
+ * it in since Paws last looked, so Paws asks about it even if it never saw it there.
  * Invariant: The payload names no `itemId`, since nothing that ends the jobs of the work may end this one.
  */
 export function* leaveHostQueueSteps(q: Q, itemId: string, now: number): Steps<void> {
   const merge = yield* mergeExecutionSteps(q, itemId);
-  if (!merge || !mayBeInHostQueue(merge)) return;
-  const { repository, number } = merge.input;
-  const payload: LeaveQueue = { work: itemId, repository, number };
+  const known = merge && mayBeInHostQueue(merge) ? merge.input : null;
+  const pull = known ? null : yield* getItemPullRequestSteps(q, itemId);
+  const bound = pull ? yield* getWorkItemRepositorySteps(q, itemId) : null;
+  const at =
+    known ??
+    (pull && bound ? { repository: repositoryIdOf(bound), number: pull.pullNumber } : null);
+  if (!at) return;
+  const payload: LeaveQueue = { work: itemId, repository: at.repository, number: at.number };
   yield* enqueueJobSteps(q, { queue: JOB_KIND.leaveMergeQueue, payload, now });
 }
 

@@ -175,9 +175,14 @@ export function leaveQueueHandler(store: Db, hostOf: HostOf, now: () => number) 
         /* Why: The sweep for hand merges finishes work that waits, and it skips work with a saved merge. */
         if ((yield* getWorkItemSteps(q, work, true))?.state !== "cancelled") return;
         const call = yield* mergeExecutionSteps(q, work);
+        const pull = yield* getItemPullRequestSteps(q, work);
         yield* recordConfirmedRemoteMergeSteps(q, {
           ...{ itemId: work, repositoryOwner, repositoryName, pullNumber: change.number },
-          ...{ pullUrl: call?.input.url ?? null, mergeSha: left.commit, confirmedAt: now() },
+          ...{
+            pullUrl: call?.input.url ?? pull?.pullUrl ?? null,
+            mergeSha: left.commit,
+            confirmedAt: now(),
+          },
         });
       });
     }
