@@ -8,7 +8,7 @@ import {
   OutboxDispatcher,
   applyWorkItemEvent,
   beginImplementRun,
-  enqueueOutboxOnce,
+  enqueueOutboxOnceSteps,
   getWorkItem,
   insertQueuedItem,
   itemTrackerSessionSteps,
@@ -33,7 +33,7 @@ import {
 } from "../packages/plugin-linear/src/linear";
 import type { ProgressUpdate } from "../src/core";
 import type { PullCi } from "../packages/plugin-github/src/github";
-import { activityDetail, attachOrchestrator } from "../src/loop";
+import { attachOrchestrator } from "../src/loop";
 import { finishOpenedSessions } from "../src/loop/session-done";
 import {
   runSessionMirrorContract,
@@ -49,6 +49,7 @@ import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { saveOwnTrackerValues, saveTrackerValues, withTrackers } from "./tracker-settings";
 import { wireSources } from "./wire-sources";
+import { activityFacts } from "./message-keys";
 
 const NOW = Date.parse("2026-12-21T12:00:00.000Z");
 const SECRET = "fake-linear-webhook-secret";
@@ -314,22 +315,17 @@ describe("the Linear session mirror contract", () => {
 });
 
 describe("the Linear session mirror", () => {
-  test.each([
-    "reply:remaining",
-    "outbox:reply:remaining",
-    "outbox:plan-filed",
-    "outbox:split-filed",
-    "merged:split",
-  ])("%s links lead back to Paws from Linear", async (source) => {
+  test("links to Paws pages lead back to Paws from Linear", async () => {
     const { tracker, mirror } = mirrorFixture();
     await mirror.delegated({ linearSessionId: "s", issueId: ISSUE.externalId, createdAtMs: NOW });
     await mirror.deliver(event({ kind: "session_started" }, 1));
     const body = "[P-1](</dashboard/issues/P-1>)";
-    const eventId = `activity:${source}:item-1`;
-    await mirror.deliver(event({ kind: "response", eventId, body }, 2));
+    await mirror.deliver(event({ kind: "response", body, pawsLinks: true }, 2));
     expect(tracker.progress.at(-1)?.body).toBe(
       "[P-1](<https://paws.example/dashboard/issues/P-1>)",
     );
+    await mirror.deliver(event({ kind: "response", body }, 3));
+    expect(tracker.progress.at(-1)?.body).toBe(body);
   });
 
   test("a delegation is acknowledged at once and shows the Paws session that starts on it", async () => {
@@ -452,8 +448,6 @@ describe("the Linear session mirror", () => {
 
     const detailed = mirrorFixture({
       settings: { mirror: true, detail: "standard" },
-      activityDetail: (kind, key) =>
-        key.startsWith("tool-detail:") ? "detailed" : kind === "response" ? "quiet" : "standard",
     });
     await detailed.mirror.delegated({
       linearSessionId: "linear-session-1",
@@ -461,10 +455,9 @@ describe("the Linear session mirror", () => {
       createdAtMs: NOW,
     });
     await detailed.mirror.deliver(event({ kind: "session_started" }, 1));
-    await detailed.mirror.deliver({
-      ...event({ kind: "action", body: "Read src/a.ts" }, 2),
-      eventId: "activity:tool-detail:1",
-    });
+    await detailed.mirror.deliver(
+      event({ kind: "action", body: "Read src/a.ts", detail: "detailed" }, 2),
+    );
     await detailed.mirror.deliver(event({ kind: "action", body: "Ran the tests." }, 3));
     expect(bodies(detailed.tracker.progress).slice(1)).toEqual(["Ran the tests."]);
   });
@@ -904,7 +897,6 @@ describe("the Linear plugin in Paws", () => {
       sessions,
       state,
       settings: async () => ({ mirror: true, detail: "standard" }),
-      activityDetail: (kind, key) => activityDetail(kind, key.replace(/^outbox:/, "")),
       sessionThread: async (commentId) => commentId === "session-root",
       now,
     });
@@ -997,14 +989,22 @@ describe("the Linear plugin in Paws", () => {
     return (await getWorkItem(db, id))!;
   }
 
-  const says = (itemId: string, kind: "thought" | "response", body: string, key: string = kind) =>
-    enqueueOutboxOnce(db, {
-      target: "linear",
-      op: "activity",
-      orderingKey: itemId,
-      idempotencyKey: `${key}:${itemId}:${body}`,
-      payload: { kind, body, itemId },
-      now: NOW,
+  const says = (itemId: string, kind: "thought" | "response", body: string, update = false) =>
+    db.transaction(function* (q) {
+      if (update)
+        yield* recordSessionActivitySteps(q, {
+          ...{ sessionId: itemId, itemId, kind, body, author: "agent", now: NOW },
+          sourceKey: `post:update:${itemId}:${body}`,
+        });
+      else
+        yield* enqueueOutboxOnceSteps(q, {
+          target: "linear",
+          op: "activity",
+          orderingKey: itemId,
+          idempotencyKey: `${kind}:${itemId}:${body}`,
+          payload: { kind, body, itemId },
+          now: NOW,
+        });
     });
 
   test("a queued Linear reply is acknowledged once and reaches the first running agent", async () => {
@@ -1140,7 +1140,7 @@ describe("the Linear plugin in Paws", () => {
     await choose(null, level === "quiet" ? "detailed" : "quiet");
     await choose("user-2", level);
     await says(item.id, "thought", "Reading the issue.");
-    await says(item.id, "thought", "Ran the tests.", "update");
+    await says(item.id, "thought", "Ran the tests.", true);
     await says(item.id, "response", "Done.");
     await mirror.deliver();
     expect(bodies(tracker.progress).slice(before)).toEqual(expected);
@@ -1230,6 +1230,7 @@ describe("the Linear plugin in Paws", () => {
           kind,
           body,
           sourceKey: `post:${key}:${item.id}:0`,
+          ...activityFacts(`post:${key}:`),
           now: NOW,
         }),
       );

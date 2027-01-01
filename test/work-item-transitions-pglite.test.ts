@@ -222,7 +222,7 @@ describe("postgres", () => {
       expect(jobReady).toBe(false);
       expect((await db.run((q) => getRunSteps(q, "cap-run")))?.status).toBe("lost");
       const [row] = await outbox(db);
-      expect(row).toMatchObject({ idempotencyKey: "cap:cap:1:time" });
+      expect(row).toMatchObject({ idempotencyKey: "cap:cap:1:time", about: "limit" });
       expect(row!.payload).toMatchObject({ sessionId: "cap", kind: "error" });
     } finally {
       await close();
@@ -434,7 +434,12 @@ describe("postgres", () => {
       expect((await db.run((q) => getRunSteps(q, "f-run")))?.status).toBe("lost");
       expect((await jobs(db))[0]).toMatchObject({ status: "cancelled", lastError: "boom" });
       const [row] = await outbox(db);
-      expect(row).toMatchObject({ orderingKey: "sess", idempotencyKey: "fail:f:1:boom" });
+      expect(row).toMatchObject({
+        orderingKey: "sess",
+        idempotencyKey: "fail:f:1:boom",
+        about: "failed",
+        concerns: "f",
+      });
       expect(row!.payload).toMatchObject({ kind: "error", body: "it broke" });
 
       expect(await db.transaction((q) => failWorkItemSteps(q, failing, "boom", "x", 11))).toBe(
@@ -457,6 +462,7 @@ describe("postgres", () => {
           generation: 0,
           delivery: "ordered",
           idempotencyKey: "pull-request-ready:pr",
+          about: "ready",
           payload: {
             sessionId: "pr-s",
             itemId: "pr",
@@ -484,7 +490,7 @@ describe("postgres", () => {
         "answer_stopped",
       );
       const closed = (await outbox(db))[1];
-      expect(closed).toMatchObject({ idempotencyKey: "closed:pr:v1" });
+      expect(closed).toMatchObject({ idempotencyKey: "closed:pr:v1", about: "closed" });
       expect(closed!.payload).toMatchObject({
         kind: "response",
         body: "Closed: stopped\n\nOpen: one",

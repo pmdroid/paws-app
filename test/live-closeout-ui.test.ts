@@ -160,7 +160,13 @@ async function acceptVerdict(
     op: "activity",
     orderingKey: "session",
     idempotencyKey: `${id}:verdict:${head}:accepted`,
-    payload: { sessionId: "session", kind: "response", body },
+    concerns: id,
+    payload: {
+      verdict: { head, outcome: "accepted" },
+      sessionId: "session",
+      kind: "response",
+      body,
+    },
     now,
   });
 }
@@ -363,6 +369,7 @@ describe("live closeout ui", () => {
       op: "activity",
       orderingKey: "session",
       idempotencyKey: `${id}:note:done`,
+      concerns: id,
       payload: {
         sessionId: "session",
         kind: "response",

@@ -1,6 +1,6 @@
 import { sealSecret } from "../src/credentials";
 import type { Db } from "../src/db";
-import { activityDetail, closeClosedIssueTasks } from "../src/loop";
+import { closeClosedIssueTasks } from "../src/loop";
 import { sessionPageActs } from "../src/session-mirror";
 import { createSourceWiring } from "../src/source-wiring";
 import { saveTracker } from "./trackers";
@@ -22,7 +22,6 @@ export async function wireSources(db: Db, options: Options) {
     },
     issueSources: [],
     linearWebhooks: false,
-    activityDetail,
     ...options,
   });
   if (!wiring.issueIntake) throw new Error("Give the wiring a provider or a source.");

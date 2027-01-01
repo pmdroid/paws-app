@@ -27,6 +27,7 @@ import { createLiveStatusProvider } from "./provider";
 import { seed, withoutForeignKeys } from "../../../../test/pglite-fixtures";
 import { tempStore } from "../../../../test/pglite";
 import { queriesDuring } from "../../../../test/query-log";
+import { activityFacts } from "../../../../test/message-keys";
 
 const NOW = 1_700_000_000_000;
 const HEAD = "7f65200aa1b2c3d4";
@@ -357,6 +358,7 @@ describe("overview resource", () => {
           itemId,
           sessionId: "s1",
           sourceKey,
+          ...activityFacts(sourceKey),
           body,
           kind: "thought",
           now,
@@ -507,7 +509,11 @@ describe("overview resource", () => {
         op: "activity",
         orderingKey: "s2",
         idempotencyKey: `${id}:pr:${index + 1}`,
-        payload: { body: `https://github.com/acme/app/pull/${index + 1}` },
+        concerns: id,
+        payload: {
+          body: `https://github.com/acme/app/pull/${index + 1}`,
+          pullNumber: index + 1,
+        },
         now: NOW - 80,
       });
     }

@@ -72,6 +72,7 @@ async function activity(
     op: "activity",
     orderingKey: sessionId,
     idempotencyKey: `${runId}:${at}`,
+    concerns: runId,
     payload: { sessionId, kind: "thought", body },
     now: at,
   });

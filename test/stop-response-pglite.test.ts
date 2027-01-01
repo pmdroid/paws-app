@@ -1,15 +1,16 @@
 import { expect, test } from "bun:test";
 import {
   enqueueEndedSessionFaceSteps,
-  enqueueOutboxSteps,
   getItemBranchStateSteps,
   getItemPullRequestSteps,
   listOutboxSteps,
   recordItemBranchStateSteps,
   recordItemPullRequestSteps,
+  saveSessionProgressSteps,
   stoppedResponseSteps,
   type WorkItemRecord,
 } from "../src/db";
+import type { SessionPlanStep } from "../src/core";
 import { describePglite, insertWorkItem } from "./pglite-fixtures";
 
 const item = {
@@ -77,30 +78,21 @@ describePglite((open) => {
   test("an ended session cancels its unfinished plan steps once", async () => {
     const { db, close } = await open();
     try {
-      const plan = [
+      const plan: SessionPlanStep[] = [
         { content: "Read", status: "completed" },
         { content: "Write", status: "inProgress" },
       ];
-      await db.run((q) =>
-        enqueueOutboxSteps(q, {
-          target: "linear",
-          op: "linear.session.plan",
-          orderingKey: "session",
-          idempotencyKey: "plan-1",
-          payload: { sessionId: "session", plan, identifier: "PAS-1" },
-          now: 1,
-        }),
-      );
-      await db.run((q) =>
-        enqueueOutboxSteps(q, {
-          target: "linear",
-          op: "linear.session.plan",
-          orderingKey: "session",
-          idempotencyKey: "plan-other",
-          payload: { sessionId: "session", plan: [], identifier: "PAS-2" },
-          now: 2,
-        }),
-      );
+      const saved = (identifier: string, steps: SessionPlanStep[]) =>
+        db.run((q) =>
+          saveSessionProgressSteps(
+            q,
+            { sessionId: "session", generation: 0, identifier },
+            { plan: steps },
+            1,
+          ),
+        );
+      await saved("PAS-1", plan);
+      await saved("PAS-2", []);
       const input = {
         sessionId: "session",
         generation: 1,

@@ -103,6 +103,7 @@ test("fake e2e rows show up on the issue, question and merge queue resources as 
       op: "activity",
       orderingKey: "ses_1",
       idempotencyKey: `${parked.run.id}:thought`,
+      concerns: parked.run.id,
       payload: { sessionId: "ses_1", kind: "thought", body: "Need a product decision." },
       now: NOW,
     });
@@ -145,7 +146,13 @@ test("fake e2e rows show up on the issue, question and merge queue resources as 
       op: "activity",
       orderingKey: "ses_1",
       idempotencyKey: `${merging.id}:verdict:${HEAD}:accepted`,
-      payload: { sessionId: "ses_1", kind: "response", body: summary },
+      concerns: merging.id,
+      payload: {
+        verdict: { head: HEAD, outcome: "accepted" },
+        sessionId: "ses_1",
+        kind: "response",
+        body: summary,
+      },
       now: NOW,
     });
     await enqueueJob(db, {
@@ -159,7 +166,9 @@ test("fake e2e rows show up on the issue, question and merge queue resources as 
       op: "activity",
       orderingKey: "ses_1",
       idempotencyKey: `${merging.id}:pr:4`,
+      concerns: merging.id,
       payload: {
+        pullNumber: 4,
         sessionId: "ses_1",
         kind: "response",
         body: "Opened https://github.com/pmdroid/paws-demo/pull/4.",

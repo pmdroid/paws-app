@@ -24,7 +24,7 @@ import {
   type Db,
 } from "../src/db";
 import { ISSUE_SOURCES_PATH } from "../src/issue-sources";
-import { worktreeBranch, activityDetail, closeClosedIssueTasks } from "../src/loop";
+import { worktreeBranch, closeClosedIssueTasks } from "../src/loop";
 import { createFakeIssueSource, type IssueSource } from "../src/plugins";
 import { itemReadiness } from "../src/intake";
 import { saveAndStartWork } from "../src/work-start";
@@ -88,7 +88,6 @@ async function wire(issueSources?: readonly IssueSource[]) {
     issueSources,
     now: () => Date.now() + skew,
     linearWebhooks: false,
-    activityDetail,
   });
   return wiring;
 }
