@@ -60,6 +60,36 @@ test("without PAWS_TEST_DATABASE_URL tempStore is in-memory PGlite, emptied on r
   }
 });
 
+test("a store that lost a CHECK in a test is never given to the next one", async () => {
+  const checks = async (db: Db) => {
+    const [row] = await rows<{ count: string }>(
+      db,
+      sql`SELECT count(*) AS count FROM pg_constraint
+          WHERE contype = 'c' AND conrelid = 'work_item'::regclass`,
+    );
+    return Number(row!.count);
+  };
+  const first = await tempStore();
+  const whole = await checks(first.db);
+  try {
+    const [found] = await rows<{ name: string }>(
+      first.db,
+      sql`SELECT conname AS name FROM pg_constraint
+          WHERE contype = 'c' AND conrelid = 'work_item'::regclass LIMIT 1`,
+    );
+    await rows(first.db, sql`ALTER TABLE work_item DROP CONSTRAINT ${sql.identifier(found!.name)}`);
+    expect(await checks(first.db)).toBe(whole - 1);
+  } finally {
+    await first.close();
+  }
+  const second = await tempStore();
+  try {
+    expect(await checks(second.db)).toBe(whole);
+  } finally {
+    await second.close();
+  }
+});
+
 test.skipIf(!SERVER)(
   "with PAWS_TEST_DATABASE_URL tempStore is a migrated database, emptied on reuse",
   async () => {
