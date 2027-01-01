@@ -1,7 +1,9 @@
 import { and, desc, eq, gt, inArray, isNull, like, lt, lte, max, or, sql } from "drizzle-orm";
+import type { SessionPlanStep } from "../core";
 import { type Q, type Steps } from "./db";
 import { jsonFromText, jsonText } from "./json-text";
 import { enqueueOutboxOnceSteps, NO_LINEAR_SESSION } from "./outbox";
+import type { sessionProgress } from "./schema-pg";
 import { emitSessionMirrorUpdateSteps } from "./session-mirror";
 
 export function* sessionFenceGenerationSteps(q: Q, sessionId: string): Steps<number> {
@@ -13,6 +15,92 @@ export function* sessionFenceGenerationSteps(q: Q, sessionId: string): Steps<num
       .where(and(eq(f.target, "linear"), eq(f.orderingKey, sessionId))),
   );
   return row?.generation ?? 0;
+}
+
+export type SavedSessionProgress = {
+  plan: readonly SessionPlanStep[];
+  agentSteps?: readonly SessionPlanStep[];
+  hostPlan?: readonly SessionPlanStep[];
+  phase?: string;
+  waits?: readonly SessionPlanStep[];
+  restartVersion?: number;
+};
+
+type ProgressOwner = { sessionId: string; generation: number; identifier: string };
+
+function savedProgress(row: typeof sessionProgress.$inferSelect): SavedSessionProgress {
+  const { agentSteps, hostPlan, phase, waits, restartVersion } = row;
+  const steps = (value: unknown) => value as readonly SessionPlanStep[];
+  return {
+    plan: steps(row.plan),
+    ...(agentSteps === null ? {} : { agentSteps: steps(agentSteps) }),
+    ...(hostPlan === null ? {} : { hostPlan: steps(hostPlan) }),
+    ...(phase === null ? {} : { phase }),
+    ...(waits === null ? {} : { waits: steps(waits) }),
+    ...(restartVersion === null ? {} : { restartVersion }),
+  };
+}
+
+export function* saveSessionProgressSteps(
+  q: Q,
+  owner: ProgressOwner,
+  saved: SavedSessionProgress,
+  now: number,
+): Steps<void> {
+  const t = q.t.sessionProgress;
+  const row = {
+    plan: saved.plan,
+    agentSteps: saved.agentSteps ?? null,
+    hostPlan: saved.hostPlan ?? null,
+    phase: saved.phase ?? null,
+    waits: saved.waits ?? null,
+    restartVersion: saved.restartVersion ?? null,
+    updatedAt: now,
+  };
+  yield* q.exec(
+    q.orm
+      .insert(t)
+      .values({ ...owner, ...row })
+      .onConflictDoUpdate({ target: [t.sessionId, t.generation, t.identifier], set: row }),
+  );
+}
+
+export function* sessionProgressRowSteps(
+  q: Q,
+  owner: ProgressOwner,
+): Steps<SavedSessionProgress | null> {
+  const t = q.t.sessionProgress;
+  const row = yield* q.one(
+    q.orm
+      .select()
+      .from(t)
+      .where(
+        and(
+          eq(t.sessionId, owner.sessionId),
+          eq(t.generation, owner.generation),
+          eq(t.identifier, owner.identifier),
+        ),
+      ),
+  );
+  return row === undefined ? null : savedProgress(row);
+}
+
+/* Why: A stop starts a new generation, and its plan goes on from the newest one before it. */
+export function* newestSessionPlanSteps(
+  q: Q,
+  sessionId: string,
+  identifier: string,
+): Steps<readonly SessionPlanStep[]> {
+  const t = q.t.sessionProgress;
+  const row = yield* q.one(
+    q.orm
+      .select()
+      .from(t)
+      .where(and(eq(t.sessionId, sessionId), eq(t.identifier, identifier)))
+      .orderBy(desc(t.generation))
+      .limit(1),
+  );
+  return row === undefined ? [] : savedProgress(row).plan;
 }
 
 export type SessionMetadataPublish = {
