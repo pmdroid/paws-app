@@ -54,12 +54,9 @@ describe("after in closeout.yaml", () => {
     expect(message).toContain("tset");
     expect(failure(checks(command("a", ", after: [a]")))).toContain("item a");
     expect(
-      failure(
-        checks(
-          command("a", ", after: [install]"),
-          'setup:\n  - { id: install, exec: ["true"], timeoutSeconds: 30 }\n',
-        ),
-      ),
+      failure(checks(command("a", ", after: [install]")), {
+        ".agents/paws.yaml": "version: 1\nsetup:\n  - { id: install, run: bun install }\n",
+      }),
     ).toContain("install");
   });
 

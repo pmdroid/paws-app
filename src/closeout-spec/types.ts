@@ -180,14 +180,6 @@ export type PolicyItem =
   | PolicyPreview
   | PolicyVerify;
 
-export type PolicySetupStep = {
-  id: string;
-  exec: string[];
-  timeoutSeconds: number;
-  paths?: PolicyPaths;
-  except?: PolicyPaths;
-};
-
 export type PolicyProfile = { skip?: string[]; add?: string[] };
 
 export type PolicyProfiles = Record<string, PolicyProfile>;
@@ -209,7 +201,6 @@ export type PolicyDocument = {
   profiles?: PolicyProfiles;
   imports?: PolicyImport[];
   items?: PolicyItem[];
-  setup?: PolicySetupStep[];
 };
 
 export type PolicyFile = {

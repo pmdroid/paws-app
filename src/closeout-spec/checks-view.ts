@@ -61,7 +61,7 @@ export function viewChecks(loaded: PolicyLoadOutcome, change?: PreviewChange): P
   return {
     digest: policy.digest,
     profiles: Object.keys(policy.profiles ?? {}),
-    preparation: policy.setup.map((item) => checkOf(policy, item, fileOf(policy, item.id))),
+    preparation: policy.setup.map((item) => checkOf(policy, item, REPOSITORY_CONFIG_PATH)),
     retry: {
       attempts: policy.retry?.maxFailedAttemptsPerItem ?? 3,
       fixRounds: policy.retry?.fix_rounds_per_item ?? 3,
@@ -106,25 +106,30 @@ function checkOf(
   if ("scope" in item && item.scope) check.scope = item.scope;
   if ("failOn" in item) check.failOn = item.failOn;
   if ("independence" in item) check.independence = item.independence;
+  const argv =
+    item.kind === "setup" && "exec" in item
+      ? item.exec.at(-1)!.trim().split(/\s+/)
+      : "exec" in item
+        ? item.exec
+        : [];
   // Security: Arguments can contain inline credentials or arbitrary scripts. Only identify known tools.
   if (
-    "exec" in item &&
-    item.exec[0] &&
+    argv[0] &&
     /^(?:bun|npm|pnpm|yarn|npx|go|cargo|make|just|deno|pytest|python3?|node|ruby|bash|sh|docker|uv|gradle|mvn|dotnet)$/.test(
-      item.exec[0],
+      argv[0],
     )
   ) {
-    check.executable = item.exec[0];
+    check.executable = argv[0];
     // Security: Expose only a fixed vocabulary of non-sensitive subcommands and flags.
-    check.command = item.exec.every(
+    check.command = argv.every(
       (arg, index) =>
         !index ||
         /^(?:run|test|install|lint|format|check|typecheck|build|verify|links|knip|fmt:check|build:dashboard|verify:proof|origin\/main|--(?:frozen-lockfile|no-orphans|changed|(?:parallel|timeout)=\d{1,6}))$/.test(
           arg,
         ),
     )
-      ? item.exec.join(" ")
-      : item.exec[0] + " …";
+      ? argv.join(" ")
+      : argv[0] + " …";
   }
   if (item.kind === "command" && "run_in" in item && item.run_in === "ci") check.runInCi = true;
   if (item.kind === "command" && "fast" in item && item.fast) check.fast = true;

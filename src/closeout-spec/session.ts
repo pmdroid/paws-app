@@ -1916,7 +1916,7 @@ function describeItem(item: ResolvedSetup | ResolvedRequirement, paths: readonly
   return {
     id: item.id,
     kind: item.kind,
-    hint: `Run ${item.exec.join(" ")}`,
+    hint: `Run ${item.kind === "setup" ? item.exec.at(-1) : item.exec.join(" ")}`,
     exec: item.exec,
     timeoutSeconds: item.timeoutSeconds,
     ...("resources" in item && item.resources !== undefined ? { resources: item.resources } : {}),

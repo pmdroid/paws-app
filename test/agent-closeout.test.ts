@@ -59,10 +59,6 @@ if (!text.includes("fixed")) {
       "retry:",
       "  maxFailedAttemptsPerItem: 3",
       "  scope: task",
-      "setup:",
-      "  - id: install",
-      `    exec: ["bun", "--version"]`,
-      "    timeoutSeconds: 30",
       "items:",
       "  - id: test",
       "    kind: command",
@@ -71,6 +67,10 @@ if (!text.includes("fixed")) {
       "    timeoutSeconds: 30",
       "",
     ].join("\n"),
+  );
+  writeFileSync(
+    join(workspace, ".agents", "paws.yaml"),
+    "version: 1\nsetup:\n  - { id: install, run: bun --version }\n",
   );
   writeFileSync(join(workspace, "README.md"), "hello\n");
   git(workspace, ["add", "."]);

@@ -23,6 +23,8 @@ afterEach(() => {
   for (const dir of temps.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
+const PAWS = ".agents/paws.yaml";
+
 describe("canonical policy JSON", () => {
   test("sorts object keys by UTF-16 code unit and keeps array order", () => {
     expect(canonicalJson({ b: [2, 1], a: { d: true, c: "x/y" } })).toBe(
@@ -173,29 +175,44 @@ describe("policy errors", () => {
     );
   });
 
-  test("setup bounds and entry-only setup", async () => {
-    const empty = await origin({ [PUBLIC_POLICY_PATH]: 'specVersion: "0.1"\nsetup: []\n' });
-    expectBlocked(
-      empty.result,
-      "repo",
-      ".agents/closeout.yaml: /setup must NOT have fewer than 1 items",
+  test("setup bounds", async () => {
+    const blocked = async (setup: string, message: string) => {
+      const files = { [PUBLIC_POLICY_PATH]: commandPolicy("lint"), [PAWS]: setup };
+      expectBlocked((await origin(files)).result, "repo", message);
+    };
+    await blocked(
+      "version: 1\nsetup: []\n",
+      "`.agents/paws.yaml` is invalid: /setup must NOT have fewer than 1 items",
     );
     const steps = Array.from({ length: 33 }, (_, index) => stepYaml(`s${index}`)).join("\n");
-    const tooMany = await origin({
-      [PUBLIC_POLICY_PATH]: `specVersion: "0.1"\nsetup:\n${steps}\n`,
-    });
-    expectBlocked(
-      tooMany.result,
-      "repo",
-      ".agents/closeout.yaml: /setup must NOT have more than 32 items",
+    await blocked(
+      setupConfig(steps),
+      "`.agents/paws.yaml` is invalid: /setup must NOT have more than 32 items",
     );
+    await blocked(
+      setupConfig(stepYaml("js", '    paths: ["../outside"]\n')),
+      ".agents/paws.yaml: /setup/0/paths path pattern is invalid: ../outside",
+    );
+  });
+
+  test("setup in the entry policy or an import is refused, whatever else the file holds", async () => {
+    const setup = `setup:\n${stepYaml("js")}\n`;
+    for (const text of [setup, "setup: []\n", "setup:\n"])
+      expectBlocked(
+        (await origin({ [PUBLIC_POLICY_PATH]: `specVersion: "0.1"\nnope: 1\n${text}` })).result,
+        "repo",
+        "`.agents/closeout.yaml`: move `setup` to `.agents/paws.yaml`.",
+      );
     const { result } = await origin({
       [PUBLIC_POLICY_PATH]:
         'specVersion: "0.1"\nimports:\n  - path: .agents/closeout/extra.yaml\n    as: extra\n',
-      ".agents/closeout/extra.yaml":
-        'specVersion: "0.1"\nsetup:\n  - id: js\n    exec: ["true"]\n    timeoutSeconds: 30\n',
+      ".agents/closeout/extra.yaml": `specVersion: "0.1"\n${setup}`,
     });
-    expectBlocked(result, "repo", "setup is only allowed on the entry policy");
+    expectBlocked(
+      result,
+      "repo",
+      "`.agents/closeout/extra.yaml`: move `setup` to `.agents/paws.yaml`.",
+    );
   });
 
   test("retry bounds and entry-only retry", async () => {
@@ -339,20 +356,22 @@ describe("policy errors", () => {
     expectBlocked(
       (
         await origin({
-          [PUBLIC_POLICY_PATH]: `specVersion: "0.1"\nsetup:\n${stepYaml("markdown")}\nitems:\n${commandItem("markdown")}\n`,
+          [PUBLIC_POLICY_PATH]: commandPolicy("markdown"),
+          [PAWS]: setupConfig(stepYaml("js"), stepYaml("markdown")),
         })
       ).result,
       "repo",
-      "duplicate requirement id markdown",
+      ".agents/paws.yaml: /setup/1/id markdown is already the id of a check",
     );
     expectBlocked(
       (
         await origin({
-          [PUBLIC_POLICY_PATH]: `specVersion: "0.1"\nsetup:\n${stepYaml("js")}\n${stepYaml("js")}\n`,
+          [PUBLIC_POLICY_PATH]: commandPolicy("lint"),
+          [PAWS]: setupConfig(stepYaml("js"), stepYaml("js")),
         })
       ).result,
       "repo",
-      "duplicate requirement id js",
+      "`.agents/paws.yaml` is invalid: /setup/1/id repeats the id js",
     );
   });
 
@@ -527,9 +546,6 @@ description: Requires Bun.
 retry:
   maxFailedAttemptsPerItem: 5
   scope: task
-setup:
-${stepYaml("js")}
-${stepYaml("worker", '    paths: ["apps/worker/**"]\n')}
 imports:
   - path: .agents/closeout/a.yaml
     as: a
@@ -547,6 +563,7 @@ ${commandItem("mid")}
 `,
       ".agents/closeout/c.yaml": commandPolicy("deep"),
       ".agents/closeout/b.yaml": commandPolicy("side"),
+      [PAWS]: setupConfig(stepYaml("js"), stepYaml("worker", '    paths: ["apps/worker/**"]\n')),
     });
     const policy = present(result);
     expect(policy.items.map((item) => item.id)).toEqual(["a/c/deep", "a/mid", "b/side", "top"]);
@@ -555,7 +572,7 @@ ${commandItem("mid")}
       id: "js",
       kind: "setup",
       gate: "beforePR",
-      exec: ["true"],
+      exec: ["sh", "-c", "make-js"],
       timeoutSeconds: 30,
     });
     expect(policy.setup[1]?.paths).toEqual(["apps/worker/**"]);
@@ -566,6 +583,7 @@ ${commandItem("mid")}
       ".agents/closeout/a.yaml",
       ".agents/closeout/b.yaml",
       ".agents/closeout/c.yaml",
+      ".agents/paws.yaml",
     ]);
     const json = policyCanonicalJson(policy);
     expect(json.includes(" ")).toBe(false);
@@ -579,6 +597,30 @@ ${commandItem("mid")}
     expect(json.indexOf('"kind"')).toBeLessThan(json.indexOf('"timeoutSeconds"'));
     expect(policy.digest).toBe(`sha256:${createHash("sha256").update(json, "utf8").digest("hex")}`);
     expect(policy.digest).toMatch(/^sha256:[0-9a-f]{64}$/);
+  });
+
+  test("the digest follows setup and no other setting of paws.yaml", async () => {
+    const digest = async (config: string) => {
+      const files = { [PUBLIC_POLICY_PATH]: commandPolicy("lint"), [PAWS]: config };
+      return present((await origin(files)).result).digest;
+    };
+    const config = setupConfig(stepYaml("js"));
+    const before = await digest(config);
+    for (const same of [
+      "vm: { packages: [git] }\n",
+      "limits: { ci_reruns: 1 }\n",
+      "preview: { command: bun dev, port: 3000, install: bun install }\n",
+      "# comment\n",
+    ])
+      expect(await digest(config + same)).toBe(before);
+    expect(await digest(config.replace("30s", "1m"))).not.toBe(before);
+    expect(await digest(config.replace("make-js", "make-all"))).not.toBe(before);
+    expect(await digest(config.replace("id: js", "id: node"))).not.toBe(before);
+    expect(await digest(`${config}    paths: [src/**]\n`)).not.toBe(before);
+    expect(await digest("version: 1\n")).not.toBe(before);
+    expect(await digest(config.replace("30s", "60s"))).toBe(
+      await digest(config.replace("30s", "1m")),
+    );
   });
 
   test("identical inputs produce the same digest", async () => {
@@ -848,9 +890,13 @@ ${extra}`.trimEnd();
 
 function stepYaml(id: string, extra = ""): string {
   return `  - id: ${id}
-    exec: ["true"]
-    timeoutSeconds: 30
+    run: make-${id}
+    timeout: 30s
 ${extra}`.trimEnd();
+}
+
+function setupConfig(...steps: string[]): string {
+  return `version: 1\nsetup:\n${steps.join("\n")}\n`;
 }
 
 function reviewPolicy(skill: string): string {

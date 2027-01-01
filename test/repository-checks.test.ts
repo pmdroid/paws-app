@@ -173,6 +173,23 @@ test("lists the checks on main with their file, plugin and profiles", async () =
   expect(shown.rulecheck).toBeUndefined();
 });
 
+test("lists setup items with paws.yaml as their file", async () => {
+  const config = `${CONFIG}setup:
+  - { id: install, run: bun install --frozen-lockfile, paths: ["package.json"] }
+  - { id: login, run: make login KEY=hidden, timeout: 90s }
+`;
+  const { view } = await opened({ ...FILES, ".agents/paws.yaml": config }, config);
+  const shown = await view("", "ada");
+  expect(shown.policy?.preparation).toMatchObject([
+    {
+      ...{ id: "install", kind: "setup", file: ".agents/paws.yaml", timeoutSeconds: 600 },
+      ...{ executable: "bun", command: "bun install --frozen-lockfile", paths: ["package.json"] },
+    },
+    { id: "login", file: ".agents/paws.yaml", timeoutSeconds: 90, command: "make …" },
+  ]);
+  expect(shown.checks.map(({ id }) => id)).not.toContain("install");
+});
+
 test.each([
   ["docs", ["docs/guide.md"]],
   ["docs", ["docs/a, b.md"]],

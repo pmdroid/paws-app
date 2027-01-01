@@ -7,7 +7,10 @@
   "files": {
     "decision.schema.json": "e4cfdc8793a477ab31c17ff7b9eb8d21816022d59aacdab0194e84fbb0113504",
     "evidence.schema.json": "bb462cd970c4a0e1a5e9135825f894ca083d938e57ac4a9ad45791a9e0dc9f9e",
-    "policy.schema.json": "4c2c62d5e55930559687573e72ecdfdbaf522dc813a7992112730d5eec600474"
+    "policy.schema.json": "90a0095e9b29730a4c57bf38f144856407380937d022bf7fb03cbe57b1d5787a"
+  },
+  "pawsRemovals": {
+    "policy.setup": "Paws takes setup out of the policy. It belongs in .agents/paws.yaml, and its schema is src/repository-config/schema/paws.schema.json."
   },
   "pawsExtensions": [
     "decision.items.stage",

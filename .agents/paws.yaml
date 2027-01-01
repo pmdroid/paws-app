@@ -33,6 +33,10 @@ vm:
     - libatspi2.0-0t64
     - fonts-liberation
     - fontconfig
+setup:
+  - id: install
+    run: bun install --frozen-lockfile
+    timeout: 10m
 probes:
   - id: migrations-append-only
     summary: Shipped drizzle-kit migrations never change and new ones append to the journal.
