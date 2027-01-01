@@ -83,6 +83,11 @@ try {
     const chat = page.locator(".issue-chat");
     const card = chat.locator("#issue-questions");
     await expect(card.getByText(question.title)).toBeVisible();
+    const title = page.locator(".issue-headline .issue-title");
+    const topbar = page.locator(".ds-topbar");
+    expect((await title.boundingBox())!.y).toBeGreaterThanOrEqual(
+      (await topbar.boundingBox())!.height,
+    );
     await expect(chat.getByText("Read export.ts")).toHaveCount(0);
     await expect(chat.getByText("I checked both formats.")).toBeVisible();
     const click = (name: string) => page.getByRole("button", { name, exact: true }).click();
@@ -94,12 +99,22 @@ try {
       await click("Collapse menu");
       await expect(page.locator("#issue-rail-toggle")).toHaveCount(0);
     }
+    if (width === 390) {
+      const stages = page.getByRole("button", { name: "Issue stages" });
+      await expect(page.locator("#issue-stages")).toBeHidden();
+      await stages.press("Enter");
+      await expect(page.locator("#issue-stages")).toBeVisible();
+      await expect(stages).toBeFocused();
+      await stages.press("Space");
+      await expect(page.locator("#issue-stages")).toBeHidden();
+    }
     if (width <= 1050) await click("Details");
     await expect(page.locator("#issue-details")).toBeVisible();
     if (width <= 1050) {
       await expect(page.getByRole("dialog", { name: "Issue details" })).toBeVisible();
       await page.keyboard.press("Escape");
       await expect(page.locator("#issue-details")).toBeHidden();
+      await expect(page.getByRole("button", { name: "Details", exact: true })).toBeFocused();
     }
     await expect(page.locator("#issue-description")).toBeHidden();
     await page.locator("#issue-request-toggle").click();
@@ -128,6 +143,14 @@ try {
       await page.setViewportSize({ width, height: 640 });
       await page.evaluate(() => window.scrollTo(0, 0));
       await expect(page.locator(".issue-steer-box")).toBeInViewport({ ratio: 1 });
+      await chat.evaluate((element) => {
+        element.scrollTop = 0;
+      });
+      const issueUrl = page.url();
+      await page.getByRole("button", { name: "View question" }).press("Enter");
+      await expect(page).toHaveURL(issueUrl);
+      await expect(card).toBeFocused();
+      await expect(card.getByText(question.title)).toBeInViewport({ ratio: 1 });
       await page.setViewportSize({ width, height: 900 });
     }
     await message.fill("Include a test.");

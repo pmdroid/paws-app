@@ -17,8 +17,6 @@ export interface IssueLayoutSlots {
   details?: {
     mobile: boolean;
     rail: boolean;
-    request: string;
-    decisionHref: string;
   };
   back?: string;
   stages: string;
@@ -82,7 +80,7 @@ export function setupDisclosure(input: {
   const passed = input.counts.filter((check) => check.state === "passed").length;
   const count = input.checks ? `${passed} of ${input.counts.length} passed` : "";
   const title = input.checks ? "Setup and agent checks" : "Issue VM setup";
-  return `<details class="issue-setup"${input.expanded ? " open" : ""}><summary data-action="section-toggle" data-item="${esc(input.key)}" data-attempt="1" data-open="${input.expanded}">${issueIcon(FileText)}${title}<small>${count}</small>${issueIcon(ChevronDown)}</summary>${input.vm}${input.checks}</details>`;
+  return `<details class="issue-setup"${input.expanded ? " open" : ""}><summary id="issue-setup-toggle" data-action="section-toggle" data-item="${esc(input.key)}" data-attempt="1" data-open="${input.expanded}">${issueIcon(FileText)}${title}${count ? `<small>${count}</small>` : ""}${issueIcon(ChevronDown)}</summary>${input.vm}${input.checks}</details>`;
 }
 
 export function issueDialog(id: string, title: string, html: string): string {
@@ -100,14 +98,13 @@ export function issueLayout(slots: IssueLayoutSlots): string {
     <section class="issue-intro">
       ${slots.back ?? ""}<code class="issue-code">${esc(slots.id)}</code>
       ${details ? `<div class="issue-headline">${title}${actions}</div>` : title}
-      ${details?.decisionHref ? `<a class="sr-only focus:not-sr-only" href="${esc(details.decisionHref)}">${esc(status.label)}</a>` : ""}
       ${slots.preview ?? ""}
     </section>
     ${slot("stages", slots.stages, "div", ' class="issue-steps"')}
     ${slot("simple", simple ? `<h2>${esc(slots.current || status.label)}</h2>${slots.simple}` : "", "section", ` class="issue-simple"${simple ? "" : " hidden"}`)}
     <div class="issue-grid">
       <div class="issue-document issue-mode-document">
-        ${slot("next", (details?.request ?? "") + slots.next)}
+        ${slot("next", slots.next)}
         ${slot("main", slots.main, "div", ' class="issue-main"')}
       </div>
       ${details?.mobile ? issueDialog("issue-details", "Issue details", slots.rail) : details ? `<div id="issue-details"${details.rail ? "" : " hidden"}>${slots.rail}</div>` : slots.rail}

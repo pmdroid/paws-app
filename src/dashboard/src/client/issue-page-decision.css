@@ -313,6 +313,13 @@
 .issue-transcript .issue-ask-status:empty {
   display: none;
 }
+.issue-transcript #issue-questions:focus-visible {
+  outline-offset: -2px;
+  border-radius: var(--radius-m);
+}
+.issue-transcript .issue-ask :is(.issue-ask-reason, .issue-ask-prompt) {
+  max-width: 85ch;
+}
 .issue-transcript #issue-questions > .issue-ask {
   margin: 0;
   padding: 12px 18px;
@@ -410,7 +417,20 @@
 }
 @container issue-detail (max-width:850px) {
   .issue-transcript .issue-ask fieldset label {
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 0 var(--s-2);
+    min-height: 40px;
+    padding-inline: var(--s-2);
+  }
+  .issue-transcript .issue-ask-box .btn.primary,
+  .issue-transcript .issue-ask-context summary {
+    min-height: 40px;
+    display: inline-flex;
+    align-items: center;
+  }
+  .issue-transcript .issue-ask :is(fieldset, .issue-ask-box) textarea {
+    font-size: 16px;
   }
   .issue-transcript #issue-questions {
     margin-inline-start: 0;

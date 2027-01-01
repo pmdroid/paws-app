@@ -4,7 +4,7 @@
   display: block;
   width: 100%;
   max-width: none;
-  --t-title: clamp(21px, 1.6vw, 26px);
+  --t-title: clamp(19px, 1.45vw, 22px);
   min-height: 0;
   margin-inline: auto;
   padding: 0 clamp(var(--s-6), 2.6vw, 60px);
@@ -314,7 +314,7 @@
 }
 
 .issue-layout .issue-intro {
-  padding: 27px 0 18px;
+  padding-block: var(--s-4);
   border-bottom: 1px solid var(--g3);
 }
 .issue-headline {
@@ -489,7 +489,7 @@
 body:has(.issue-dialog[open]) {
   overflow: hidden;
 }
-@media (min-width: 801px) and (min-height: 680px) {
+@media (min-height: 560px) {
   .issue-page.issue-layout:has(.issue-conversation) {
     display: flex;
     flex-direction: column;
@@ -497,7 +497,7 @@ body:has(.issue-dialog[open]) {
   }
   .issue-layout:has(.issue-conversation) .issue-grid {
     flex: 1;
-    min-height: 420px;
+    min-height: 360px;
     grid-template-rows: minmax(0, 1fr);
     width: 100%;
   }
@@ -509,7 +509,7 @@ body:has(.issue-dialog[open]) {
   }
   .issue-document:has(.issue-conversation) .issue-main {
     flex: 1;
-    min-height: 380px;
+    min-height: 280px;
   }
   .issue-layout:has(.issue-conversation) div#issue-details {
     overflow-y: auto;
@@ -530,14 +530,13 @@ body:has(.issue-dialog[open]) {
 @media (max-width: 700px) {
   .issue-page.issue-layout {
     padding-inline: 16px;
-    --t-title: 19px;
+    --t-title: 17px;
   }
   .issue-layout .issue-intro {
-    padding: 18px 0 13px;
+    padding-block: var(--s-3);
   }
   .issue-layout .issue-headline .issue-title {
-    line-height: 1.28;
-    text-wrap: balance;
+    line-height: 1.35;
   }
   .issue-layout .issue-started {
     display: none;
@@ -573,6 +572,6 @@ body:has(.issue-dialog[open]) {
 }
 @media (min-width: 801px) and (max-height: 810px) {
   .issue-layout .issue-intro {
-    padding: 16px 0 12px;
+    padding-block: var(--s-3);
   }
 }

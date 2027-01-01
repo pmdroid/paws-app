@@ -391,7 +391,7 @@ for (const mode of ["simple", "detailed", undefined] as const) {
     expect(html.match(/id="issue-split"/g)).toHaveLength(1);
     expect(html).toContain('data-question-answer="q-split"');
     expect(html).not.toContain("The agent proposes splitting ENG-102</h2>");
-    if (mode) expect(html).toContain('href="#issue-split"');
+    if (mode) expect(html).toContain('data-issue-jump="issue-split"');
   });
 }
 

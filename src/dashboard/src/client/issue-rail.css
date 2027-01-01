@@ -5,7 +5,7 @@ div#issue-details .issue-rail:not(.issue-vm-rail) {
   border-inline-start: 1px solid var(--g3);
 }
 #issue-details .issue-rail > section {
-  padding: 22px 0 19px;
+  padding-block: var(--s-3);
 }
 #issue-details .issue-rail > section:not(:first-child) {
   border-top: 1px solid var(--g3);
@@ -14,7 +14,7 @@ div#issue-details .issue-rail:not(.issue-vm-rail) {
 .issue-rail .issue-rail-usage h2 {
   min-height: var(--control);
   line-height: 24px;
-  margin: 0 0 10px;
+  margin: 0 0 var(--s-1);
   color: var(--g9);
   letter-spacing: -0.016em;
   font-size: var(--t-head);
@@ -42,7 +42,7 @@ div#issue-details .issue-rail:not(.issue-vm-rail) {
 }
 .issue-rail .issue-stages > li,
 .issue-fact {
-  min-height: 36px;
+  min-height: 32px;
   padding-block: var(--s-1);
 }
 .issue-rail .issue-stages > li {

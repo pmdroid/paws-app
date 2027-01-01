@@ -4,8 +4,10 @@ import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server.browser";
 import {
   Archive,
+  ArrowDown,
   Bot,
   Check,
+  ChevronDown,
   CircleAlert,
   CircleCheck,
   CircleHelp,
@@ -288,7 +290,22 @@ export function progressHeader(
   return { tone: "accent", label };
 }
 
-function Tracker({ current, merge }: { current: Progress; merge: boolean }) {
+type ProgressOptions = {
+  jump?: { target: string; label: string } | undefined;
+  stagesKey: string;
+  stagesOpen: boolean;
+};
+
+function Tracker({
+  current,
+  merge,
+  options,
+}: {
+  current: Progress;
+  merge: boolean;
+  options?: ProgressOptions | undefined;
+}) {
+  const jump = options?.jump;
   const steps: Stage[] = ["queue", "setup", "agent", "checks", merge ? "merge" : "finish"];
   const index = steps.indexOf(current.at);
   const Icon = current.icon;
@@ -299,17 +316,45 @@ function Tracker({ current, merge }: { current: Progress; merge: boolean }) {
       data-phase={current.at}
       data-tone={current.tone}
     >
-      <div className="work-progress-summary" role="status" aria-atomic="true">
+      <div className="work-progress-summary">
         <span className="work-progress-icon">
           <Icon size={18} strokeWidth={1.8} aria-hidden="true" />
         </span>
-        <div className="work-progress-copy">
-          <h2>{current.title}</h2>
+        <div className="work-progress-copy" role="status" aria-atomic="true">
+          <h2>
+            {current.title}
+            {options && (
+              <button
+                type="button"
+                className="issue-link-button work-stages-toggle"
+                id="issue-stages-toggle"
+                aria-label="Issue stages"
+                aria-controls="issue-stages"
+                aria-expanded={options.stagesOpen}
+                data-action="section-toggle"
+                data-item={options.stagesKey}
+                data-attempt="1"
+                data-open={options.stagesOpen}
+              >
+                <ChevronDown size={16} aria-hidden="true" />
+              </button>
+            )}
+          </h2>
           {current.detail && <p>{current.detail}</p>}
         </div>
         {current.metric && <span className="work-progress-metric">{current.metric}</span>}
+        {jump && (
+          <button
+            type="button"
+            className="issue-link-button work-progress-jump"
+            data-issue-jump={jump.target}
+          >
+            {jump.label}
+            <ArrowDown size={14} aria-hidden="true" />
+          </button>
+        )}
       </div>
-      <ol aria-label="Issue stages">
+      <ol id="issue-stages" aria-label="Issue stages">
         {steps.map((id, i) => {
           const reached = i < index || (i === index && current.tone === "done");
           const here = i === index && !reached;
@@ -342,11 +387,12 @@ export function issueProgress(
   run: StatusRun | undefined,
   verdict: StatusVerdict | undefined,
   local: boolean,
+  options?: ProgressOptions,
 ) {
   const current = progressFor(snapshot, run, verdict);
   const merge =
     current.at === "merge" || (current.at !== "finish" && (!local || !!snapshot.issue.pr));
-  return renderToStaticMarkup(<Tracker current={current} merge={merge} />);
+  return renderToStaticMarkup(<Tracker current={current} merge={merge} options={options} />);
 }
 
 export function hasConversation(

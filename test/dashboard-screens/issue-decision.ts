@@ -157,6 +157,20 @@ function reviewRounds(): FullStatus {
 }
 
 const SCENARIOS: Record<string, { full: FullStatus; ready: string }> = {
+  export: {
+    full: withQuestions([
+      {
+        id: "Q-62",
+        title: "Should existing download links stop working when someone signs out?",
+        body: "New links expire at sign-out. Older links can still be used for up to an hour.",
+        context:
+          "Revoking every link now also interrupts downloads already in progress. Keeping the old links would give people time to finish their downloads.",
+        options: ["Revoke all links at sign-out", "Let existing links expire"],
+        recommendedOption: 0,
+      },
+    ]),
+    ready: "[data-question-answer]",
+  },
   questions: {
     full: withQuestions([
       {
@@ -268,13 +282,42 @@ const SIMPLE = new Set(["questions", "turns", "failed", "rounds"]);
 
 export default Object.entries(SCENARIOS).flatMap(([scenario, { full, ready }]) => {
   if (scenario === "reminder") full.runs.find((run) => run.id === "r-103")!.activity = [];
+  if (scenario === "export") {
+    full.items.find((item) => item.id === ITEM)!.title =
+      "Expire signed download links when a person signs out of their account";
+    full.runs.find((run) => run.id === "r-103")!.activity = [
+      "I traced how the export service creates a link.",
+      "The link was valid for an hour, even after the session ended.",
+      "I added a session check before each new download.",
+      "The sign-out tests pass for new links. I found one question about older links.",
+    ].map((text, i) => ({ text, kind: "thought", at: `2026-10-09T21:5${i}:00.000Z` }));
+  }
   const api = statusApi(full);
-  if (scenario === "rounds" || scenario === "reminder") {
+  if (scenario === "rounds" || scenario === "reminder" || scenario === "export") {
     const detail = api[`/api/issues/${ITEM}`] as IssueDetailResponse;
     detail.request = {
       description: "Expire signed export URLs when a session ends.",
       acceptanceCriteria: "A cached URL must also expire when its session ends.",
     };
+    if (scenario === "export") {
+      detail.issueVmAttempts = [
+        {
+          attempt: 1,
+          provider: "test",
+          providerLabel: "Test",
+          state: "awake",
+          runner: "export-worker",
+          host: null,
+          requestedAt: "2026-10-09T21:18:00.000Z",
+          createdAt: "2026-10-09T21:18:04.000Z",
+          packagesAt: "2026-10-09T21:18:12.000Z",
+          runnerInstallAt: "2026-10-09T21:19:12.000Z",
+          runnerOnlineAt: "2026-10-09T21:19:30.000Z",
+          endedAt: null,
+          failure: null,
+        },
+      ];
+    }
     detail.session = {
       pawsOnly: false,
       tracker: "Linear",

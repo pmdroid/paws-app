@@ -34,7 +34,7 @@ import {
 import { tickCloseoutTimes } from "./closeout-activity";
 import { readIssueViewMode, writeIssueViewMode } from "./issue-view-preference";
 import { reviewDecisionClick, holdReviewDecision } from "./review-decision-view";
-import { captureChat, restoreChat, registerChatFilters } from "./chat-view";
+import { captureChat, restoreChat, registerChatFilters, scrollToIssueSection } from "./chat-view";
 import { toggleTranscriptFilter } from "./transcript-filter";
 import { viewToggle } from "./issue-layout";
 import { captureLogs, followLog, restoreLogs } from "./log-scroll";
@@ -1322,7 +1322,8 @@ function scrollToLinkedCard(): void {
   if (card === null) return;
   linkedCard = key;
   card.querySelector<HTMLButtonElement>('#issue-closeout-toggle[aria-expanded="false"]')?.click();
-  document.getElementById(location.hash.slice(1))?.scrollIntoView({ block: "start" });
+  const section = document.getElementById(location.hash.slice(1));
+  if (section) scrollToIssueSection(section);
 }
 
 function setHtml(selector: (typeof regions)[number], html: string | ReactElement): void {

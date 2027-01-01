@@ -19,6 +19,17 @@ function openIssueDialog(dialog: HTMLDialogElement) {
   };
 }
 
+export function scrollToIssueSection(section: HTMLElement) {
+  const feed = section.closest<HTMLElement>(".issue-chat");
+  if (!feed || getComputedStyle(feed).overflowY !== "auto") {
+    section.scrollIntoView({ block: "start" });
+    return;
+  }
+  // Why: Aligning the whole page to a question can tuck the issue title under the sticky toolbar.
+  feed.scrollTop += section.getBoundingClientRect().top - feed.getBoundingClientRect().top;
+  feed.scrollIntoView({ block: "nearest" });
+}
+
 export function registerChatFilters(paint: () => void) {
   document.addEventListener("change", (event) => {
     const input = event.target;
@@ -31,6 +42,15 @@ export function registerChatFilters(paint: () => void) {
   document.addEventListener("click", (event) => {
     const target = event.target;
     if (!(target instanceof Element)) return;
+    const jump = target.closest<HTMLElement>("[data-issue-jump]")?.dataset.issueJump;
+    if (jump) {
+      const section = document.getElementById(jump);
+      if (!section) return;
+      section.tabIndex = -1;
+      section.focus({ preventScroll: true });
+      scrollToIssueSection(section);
+      return;
+    }
     const open = target.closest<HTMLElement>("[data-issue-dialog]")?.dataset.issueDialog;
     const dialog = open ? document.getElementById(open) : null;
     if (dialog instanceof HTMLDialogElement) openIssueDialog(dialog);
@@ -79,6 +99,16 @@ export function captureChat(root: Element) {
   };
 }
 
+let chatSize: ResizeObserver | undefined;
+
+function showLatest(feed: HTMLElement) {
+  const questions = feed.querySelector<HTMLElement>("#issue-questions");
+  feed.scrollTop =
+    questions && questions.offsetHeight > feed.clientHeight
+      ? questions.offsetTop
+      : feed.scrollHeight;
+}
+
 export function restoreChat(root: Element, previous: ReturnType<typeof captureChat> | null) {
   if (!previous) return;
   const feed = root.querySelector<HTMLElement>(".issue-chat");
@@ -93,12 +123,19 @@ export function restoreChat(root: Element, previous: ReturnType<typeof captureCh
       dialog.scrollTop = previous.dialogScroll;
     }
   }
+  chatSize?.disconnect();
   if (!feed) return;
   const same = sameIssue && previous.run === feed.dataset.chat;
   if (same && previous?.open) showFilters(true);
-  const questions = feed.querySelector<HTMLElement>("#issue-questions");
-  if (same && previous && !previous.atBottom) feed.scrollTop = previous.scrollTop;
-  else if (questions && questions.offsetHeight > feed.clientHeight)
-    feed.scrollTop = questions.offsetTop;
-  else feed.scrollTop = feed.scrollHeight;
+  if (same && !previous.atBottom) feed.scrollTop = previous.scrollTop;
+  else showLatest(feed);
+
+  // Why: Late execution controls can shrink the feed after it scrolled to the latest message.
+  let height = feed.clientHeight;
+  chatSize = new ResizeObserver(() => {
+    if (feed.clientHeight === height) return;
+    if (feed.scrollHeight - height - feed.scrollTop < 36) showLatest(feed);
+    height = feed.clientHeight;
+  });
+  chatSize.observe(feed);
 }

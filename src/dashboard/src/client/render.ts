@@ -763,6 +763,20 @@ function issuePage(
     const requestKey =
       "issue-request:" + item.id + (waiting ? ":waiting" : ":run:" + (run?.id ?? item.attempts));
     const requestOpen = sectionOpen(closeout, requestKey, waiting);
+    const request = full ? "" : originalRequest(snapshot.request, requestKey, requestOpen);
+    const stagesKey = `issue-stages:${item.id}`;
+    const jump =
+      (openQuestion || waitingReview) && layoutStatus.kind === "decision"
+        ? {
+            target: action.slice(1),
+            label:
+              waitingReview || openQuestion?.linkAsk
+                ? "Review"
+                : asked.length > 1
+                  ? "View questions"
+                  : "View question",
+          }
+        : undefined;
     const runEntries = run
       ? runTranscript(run.id, run.state === "done" || run.state === "stopped")
       : [];
@@ -864,9 +878,6 @@ function issuePage(
       details: {
         mobile: !railDefault,
         rail: railDefault,
-        request: full ? "" : originalRequest(snapshot.request, requestKey, requestOpen),
-        decisionHref:
-          (openQuestion || waitingReview) && layoutStatus.kind === "decision" ? action : "",
       },
       back: subIssueBackLink(snapshot),
       stages:
@@ -875,14 +886,16 @@ function issuePage(
           : "",
       simple: showProgress ? "" : simple,
       next: showProgress
-        ? issueProgress(snapshot, run, verdict, localWorkspace()) +
+        ? issueProgress(snapshot, run, verdict, localWorkspace(), {
+            jump,
+            stagesKey,
+            stagesOpen: sectionOpen(closeout, stagesKey, !run || layoutStatus.kind === "failed"),
+          }) +
           (outcome || layoutStatus.kind === "failed" ? "" : next) +
-          (setup || verdict
-            ? `<div class="work-evidence">${setup}${verdict ? checks.main : ""}</div>`
+          (request || setup || verdict
+            ? `<div class="work-evidence">${request}${setup}${verdict ? checks.main : ""}</div>`
             : "")
-        : outcome || full
-          ? ""
-          : next,
+        : request + (outcome || full ? "" : next),
       controls: settled || run?.usagePause ? "" : executionControls(item),
       main: splitParked
         ? asks
