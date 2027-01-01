@@ -81,6 +81,12 @@ export function* sessionTimelineSteps(
     startFresh: startable,
     activities: activities.map((entry) => ({
       kind: entry.kind,
+      // Why: Only the update hook carries the agent's own thought posts.
+      ...(entry.kind === "thought" &&
+      entry.sourceKey.startsWith("post:") &&
+      !entry.sourceKey.startsWith(AGENT_UPDATE)
+        ? { pawsUpdate: true }
+        : {}),
       ...(entry.sourceKey.startsWith("paws-action:message:") ||
       entry.sourceKey.startsWith("paws-action:message-queued:")
         ? { personMessage: true }

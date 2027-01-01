@@ -329,7 +329,9 @@
   right: 0;
   z-index: 15;
   padding: 6px;
-  width: 244px;
+  width: min(266px, calc(100vw - 32px));
+  max-height: min(410px, 50dvh);
+  overflow-y: auto;
   background: var(--g0);
   border: 1px solid var(--g4);
   border-radius: var(--radius-m);
@@ -679,4 +681,80 @@
 .local-change-file > .issue-meta {
   margin-left: auto;
   white-space: nowrap;
+}
+
+.issue-chat .agent-mark {
+  color: var(--g9);
+}
+.issue-chat .agent-mark[data-agent-mark="burst"],
+.issue-fact .agent-mark[data-agent-mark="burst"] {
+  color: #cf6543;
+}
+.issue-chat .issue-paws-update {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 3px var(--s-2);
+  padding: 0;
+  color: var(--g8);
+  font-size: var(--t-meta);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.issue-paws-update > b {
+  font-weight: 550;
+  color: var(--g7);
+}
+.issue-paws-update > time {
+  color: var(--g7);
+  font-variant-numeric: tabular-nums;
+}
+.issue-paws-update .issue-feed-fold {
+  grid-column: 2 / -1;
+  margin-top: 0;
+}
+.issue-paws-update code {
+  font: inherit;
+  font-family: var(--font-mono), monospace;
+}
+.issue-review-agent {
+  margin-inline-end: 5px;
+  vertical-align: bottom;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--g9);
+  font-weight: 550;
+}
+.issue-review-agent .agent-mark {
+  align-self: center;
+  width: 15px;
+  height: 15px;
+}
+.issue-chat .issue-paws-update + .issue-paws-update {
+  margin-top: var(--s-2);
+}
+.issue-paws-update + .issue-paws-update:not(:has(.issue-review-agent)) > b span {
+  position: absolute;
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+.issue-paws-update + .issue-paws-update:not(:has(.issue-review-agent)) > b::after {
+  content: "";
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--g5);
+  margin: 0 0 2px 13px;
+}
+.issue-paws-update:has(+ .issue-paws-update)::after {
+  content: "";
+  position: absolute;
+  top: 18px;
+  bottom: -8px;
+  left: 15px;
+  border-left: 1px solid var(--g4);
 }

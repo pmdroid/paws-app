@@ -99,7 +99,7 @@ const shownRows = (
   rows: StatusActivity[],
   posts: Post[] = [],
   activity: StatusActivity[] = [],
-  filters: TranscriptGroup[] = ["messages", "tools"],
+  filters: TranscriptGroup[] = ["messages", "tools", "replies"],
 ) =>
   [
     ...transcriptPreview({
@@ -164,4 +164,63 @@ test("equal tool calls with another between them stay, in the order they ran", (
 test("a message that Paws also posted shows once, whatever kind the post has", () => {
   for (const kind of ["thought", "action"] as const)
     expect(shownRows([{ ...call(1), kind: "system" }], [post(4, kind)])).toEqual([`${kind} 4`]);
+});
+
+test("Paws progress and review notices stay distinct from the coding agent's messages", () => {
+  const example = (agent: string, filters: TranscriptGroup[] = ["messages", "paws"]) =>
+    transcriptPreview({
+      run: { id: "run", agent, activity: [] as StatusActivity[] } as StatusRun,
+      disconnected: false,
+      transcriptHref: null,
+      open: () => false,
+      plain: (text) => text,
+      filters,
+      transcript: [
+        {
+          at: at(1),
+          kind: "system",
+          text: "Running codex exec review of 962c93d..f3dcbfa.",
+          pawsUpdate: true,
+        },
+        { at: at(2), kind: "system", text: "I checked Closeout." },
+      ],
+      session: {
+        pawsOnly: true,
+        mirrorQuestions: false,
+        questions: [],
+        activities: [
+          {
+            at: at(3),
+            kind: "thought",
+            body: "Running the Closeout checks for ENG-3.",
+            pawsUpdate: true,
+          },
+          {
+            at: at(4),
+            kind: "thought",
+            body: "Closeout: exhausted\nMore details",
+            pawsUpdate: true,
+          },
+          { at: at(5), kind: "thought", body: "Running codex exec review of ffffffa..f3dcbfa." },
+        ],
+      },
+    });
+  const justAgent = example("Claude", ["messages"]);
+  expect(justAgent).toContain("I checked Closeout.");
+  expect(justAgent).not.toContain('data-feed-kind="paws"');
+  expect(justAgent).not.toContain("Closeout: exhausted");
+  const justPaws = example("Claude", ["paws"]);
+  expect(justPaws).toContain("Codex review started");
+  expect(justPaws).not.toContain("I checked Closeout.");
+  const html = example("Claude");
+  expect(html.match(/data-feed-kind="paws"/g)).toHaveLength(3);
+  expect(html).toContain("Codex review started");
+  expect(html).toContain("962c93d..f3dcbfa");
+  expect(html).toContain('data-agent-mark="code"');
+  expect(html.match(/data-agent-mark="burst"/g)).toHaveLength(2);
+  expect(html).toContain("Running codex exec review of");
+  expect(html).toContain("Full update");
+  expect(example("opencode")).toContain('data-agent-mark="frame"');
+  expect(example("codex").match(/data-agent-mark="code"/g)).toHaveLength(3);
+  expect(example("external")).toContain('data-feed-icon="agent"');
 });

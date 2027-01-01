@@ -367,6 +367,7 @@ export interface StatusActivity {
 }
 
 export interface TranscriptEntry extends StatusActivity {
+  pawsUpdate?: boolean;
   session: number;
 }
 
@@ -986,6 +987,7 @@ export interface StatusSessionTimeline {
     body: string;
     at: string;
     personMessage?: boolean;
+    pawsUpdate?: boolean;
   }[];
   questions: {
     id: string;
@@ -2439,6 +2441,7 @@ function readSessionTimeline(input: unknown, path: string): StatusSessionTimelin
       return {
         kind: oneOf(string(activity, "kind", at), SESSION_ACTIVITY_KINDS, `${at}.kind`),
         ...(optionalBoolean(activity, "personMessage") ? { personMessage: true } : {}),
+        ...(optionalBoolean(activity, "pawsUpdate") ? { pawsUpdate: true } : {}),
         body: string(activity, "body", at),
         at: dateString(activity, "at", at),
       };

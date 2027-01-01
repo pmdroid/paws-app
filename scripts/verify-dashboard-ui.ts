@@ -865,7 +865,8 @@ async function verifyIssueCi() {
       });
     });
     await page.goto(`${f.origin}/dashboard/issues/PAS-1`);
-    const closeout = page.getByRole("region", { name: "Closeout" });
+    await page.getByRole("tab", { name: "Checks" }).click();
+    const closeout = page.getByRole("region", { name: /Closeout checks/ });
     await expect(closeout).toContainText("CI failed for this commit while tests are pending.");
     if (width <= 1050) await page.locator(".work-details-open").click();
     const ci = page.getByRole("region", { name: "CI", exact: true });

@@ -1199,7 +1199,7 @@ function paint(): void {
   const workFilesRoot = document.querySelector<HTMLElement>("#issue-work-files");
   workFiles.mount(
     workFilesRoot,
-    openDetail(model) && model.issue?.source === "live" ? (model.issue.costItemId ?? null) : null,
+    openDetail(model) && model.issue?.source === "live" ? model.issue : null,
   );
   issueRelations.mount(
     openDetail(model) ? document.querySelector<HTMLElement>("#issue-relations") : null,

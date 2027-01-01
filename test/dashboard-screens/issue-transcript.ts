@@ -250,6 +250,12 @@ function standalone(): Record<string, unknown> {
     questions: [],
     activities: [
       {
+        at: at("10:26"),
+        kind: "thought",
+        pawsUpdate: true,
+        body: "Running codex exec review of 6c5932f..d326fc0.",
+      },
+      {
         at: at("10:27"),
         kind: "response",
         body: "Jamie Chen sent a message: Please keep the surrounding text and formatting intact.",

@@ -1,7 +1,9 @@
 import type { ActivityKind } from "../contract";
 
 export const transcriptGroups = {
-  messages: "Messages",
+  messages: "Agent messages",
+  replies: "Human replies",
+  paws: "Paws updates",
   tools: "Tool calls",
   results: "Tool results",
   changes: "Code changes",
@@ -13,7 +15,7 @@ export type TranscriptGroup = keyof typeof transcriptGroups;
 
 export const activityGroup: Record<ActivityKind, TranscriptGroup> = {
   thought: "messages",
-  prompt: "messages",
+  prompt: "replies",
   elicitation: "messages",
   action: "tools",
   tool: "tools",
@@ -23,7 +25,8 @@ export const activityGroup: Record<ActivityKind, TranscriptGroup> = {
 };
 
 const groups = Object.keys(transcriptGroups) as TranscriptGroup[];
-let selected: readonly TranscriptGroup[] = ["messages"];
+export const conversationFilters: readonly TranscriptGroup[] = ["messages", "replies", "paws"];
+let selected: readonly TranscriptGroup[] = conversationFilters;
 
 // Why: A long run can have thousands of entries. Only build older rows when requested.
 let earlier: { run: string; count: number } | undefined;
@@ -47,7 +50,8 @@ export function setTranscriptFilters(next: readonly TranscriptGroup[]): void {
 
 export function toggleTranscriptFilter(key: string): void {
   if (key === "all") return setTranscriptFilters(groups);
-  if (key === "reset") return setTranscriptFilters(["messages"]);
+  if (key === "reset") return setTranscriptFilters(conversationFilters);
+  if (key === "agent") return setTranscriptFilters(["messages"]);
   const group = groups.find((value) => value === key);
   if (!group) return;
   setTranscriptFilters(

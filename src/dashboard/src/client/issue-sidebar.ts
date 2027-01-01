@@ -1,3 +1,4 @@
+import { agentMark } from "./agent-mark";
 import { pastAgentName } from "./agents";
 import {
   BookMarked,
@@ -49,7 +50,8 @@ export function issuePropertiesList(
         `<code>${esc(item.branch.replace(/\b[0-9A-HJKMNP-TV-Z]{26}\b/g, "…"))}</code><button type="button" class="issue-link-button" data-copy-branch="${esc(item.branch)}" aria-label="Copy branch">${issueIcon(Copy)}</button>`,
       ),
     );
-  rows.push(fact(Bot, "Agent", esc(pastAgentName(run?.agent ?? item.agent))));
+  const agent = run?.agent ?? item.agent;
+  rows.push(fact(Bot, "Agent", agentMark(agent) + esc(pastAgentName(agent))));
   rows.push(timestamp);
   if (elapsed) rows.push(fact(Clock3, "Elapsed", esc(elapsed)));
   const pr = item.pr;

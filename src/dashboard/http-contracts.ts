@@ -712,6 +712,7 @@ const activity = z.object({
   body: text,
   at: text,
   personMessage: flag.optional(),
+  pawsUpdate: flag.optional(),
 });
 const prompt = z.object({
   undeliveredTo: text.optional(),

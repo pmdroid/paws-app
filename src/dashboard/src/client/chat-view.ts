@@ -39,7 +39,7 @@ export function registerChatFilters(paint: () => void) {
     const input = event.target;
     if (!(input instanceof HTMLInputElement) || !input.dataset.transcriptGroup) return;
     toggleTranscriptFilter(input.dataset.transcriptGroup);
-    // Why: Unchecking the last category resets to Messages and may leave the markup unchanged.
+    // Why: Unchecking the last category resets to Agent only and may leave the markup unchanged.
     input.checked = transcriptFilters().some((group) => group === input.dataset.transcriptGroup);
     paint();
   });

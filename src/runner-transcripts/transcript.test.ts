@@ -105,9 +105,12 @@ test("each start line the runner backend writes begins the next session", () => 
   ).toEqual([
     [1, "Classifying"],
     [1, "Before any start"],
-    [1, "Starting on runner-a.\nFirst work"],
-    [2, "Continuing the agent's session on runner-a.\nFollow-up"],
-    [3, "Starting a new session on runner-b; runner-a is unavailable.\nFresh start"],
+    [1, "Starting on runner-a.\n"],
+    [1, "First work"],
+    [2, "Continuing the agent's session on runner-a.\n"],
+    [2, "Follow-up"],
+    [3, "Starting a new session on runner-b; runner-a is unavailable.\n"],
+    [3, "Fresh start"],
   ]);
 });
 

@@ -38,7 +38,20 @@ detail.session = {
   pawsOnly: false,
   tracker: "Linear",
   mirrorQuestions: false,
-  activities: [],
+  activities: [
+    {
+      at: snapshot.generatedAt,
+      kind: "thought",
+      pawsUpdate: true,
+      body: "Running codex exec review of 962c93d..f3dcbfa.",
+    },
+    {
+      at: snapshot.generatedAt,
+      kind: "action",
+      personMessage: true,
+      body: "Sam sent a message: Export it.",
+    },
+  ],
   questions: [],
 };
 const activity = detail.runs.find((r) => r.id === run.id)!.activity;
@@ -160,13 +173,24 @@ try {
     await expect(chat.getByText("Read export.ts")).toHaveCount(0);
     await expect(chat.getByText("I checked both formats.")).toBeVisible();
     await click("Filter transcript");
-    const messagesFilter = page.getByLabel("Messages", { exact: true });
-    await messagesFilter.click();
-    await expect(messagesFilter).toBeChecked();
+    const paws = page.getByLabel("Paws updates", { exact: true });
+    const review = chat.getByText("Codex review started");
+    await expect(review).toBeVisible();
+    await paws.uncheck();
+    await expect(review).toHaveCount(0);
+    await expect(chat.getByText("Export it.")).toBeVisible();
+    await paws.check();
+    await expect(review).toBeVisible();
     await page.getByLabel("Tool calls", { exact: true }).check();
     await expect(chat.getByText("Read export.ts")).toBeVisible();
     await click("Show all");
-    await click("Messages only");
+    await click("Agent only");
+    await expect(chat.getByText("Export it.")).toHaveCount(0);
+    await expect(review).toHaveCount(0);
+    await expect(chat.getByText("I checked both formats.")).toBeVisible();
+    await expect(chat.getByText("Read export.ts")).toHaveCount(0);
+    await click("Conversation");
+    await expect(review).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(page.locator("#transcript-options")).toBeHidden();
     await expect(chat.getByText("Read export.ts")).toHaveCount(0);
@@ -205,22 +229,9 @@ try {
     await custom.fill("Use a TSV file.");
     await artifacts.click();
     const picker = page.locator('input[type="file"][name="file"]');
-    await picker.setInputFiles({
-      name: "example.txt",
-      mimeType: "text/plain",
-      buffer: Buffer.from("sample"),
-    });
-    await expect(page.locator("[data-chosen-files]")).toHaveText("example.txt");
-    await transcript.click();
-    await click("Filter transcript");
-    await click("Show all");
-    await page.keyboard.press("Escape");
-    await artifacts.click();
-    await expect(page.locator("[data-chosen-files]")).toHaveText("example.txt");
-    await click("Attach");
-    await expect(page.locator("[data-work-files-status]")).toHaveText("Attached 1 file.");
-    expect(uploads).toHaveLength(1);
-    expect(uploads[0]).toContain("example.txt");
+    await expect(page.locator("#issue-work-files")).toHaveText("No artifacts yet.");
+    await expect(picker).toHaveCount(0);
+    expect(uploads).toHaveLength(0);
     const history = page.getByRole("tab", { name: "Run history" });
     await artifacts.press("End");
     await expect(history).toBeFocused();
@@ -253,6 +264,30 @@ try {
       true,
     );
     await page.screenshot({ path: join(out, `pending-${width}.png`) });
+    const standalone = structuredClone(detail);
+    delete standalone.issue.source;
+    delete standalone.issue.origin;
+    standalone.session = { pawsOnly: true, mirrorQuestions: false, activities: [], questions: [] };
+    await page.route("**/api/issues/ENG-103", (route) => route.fulfill({ json: standalone }));
+    await page.goto(base + "/issues/ENG-103#artifacts");
+    await page.reload();
+    await picker.setInputFiles({
+      name: "example.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("sample"),
+    });
+    await expect(page.locator("[data-chosen-files]")).toHaveText("example.txt");
+    await transcript.click();
+    await click("Filter transcript");
+    await click("Show all");
+    await page.keyboard.press("Escape");
+    await artifacts.click();
+    await expect(page.locator("[data-chosen-files]")).toHaveText("example.txt");
+    await click("Attach");
+    await expect(page.locator("[data-work-files-status]")).toHaveText("Attached 1 file.");
+    expect(uploads).toHaveLength(1);
+    expect(uploads[0]).toContain("example.txt");
+    await page.unroute("**/api/issues/ENG-103");
     await page.goto(base + checks.path);
     const mode = page.locator("#issue-view-toggle");
     await mode.waitFor();
