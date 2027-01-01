@@ -1112,7 +1112,7 @@ test("a detached step past its budget is stopped, and one that vanished says so"
   const clock = fakeClock();
   const bootstrap = createRunnerBootstrap({ ...options(exe), provider: exe, clock });
   const late = await bootstrapError(bootstrap.startRunner(VM));
-  expect(late.step).toBe("start");
+  expect(late).toMatchObject({ step: "start", timedOut: true });
   expect(late.message).toBe(
     "ada-paws: runner-start did not finish within 60 s and was stopped: Job for paws-runner.service is waiting",
   );
@@ -1121,6 +1121,7 @@ test("a detached step past its budget is stopped, and one that vanished says so"
 
   exe.scriptExec(VM, pollCommand("runner-start"), { stdout: "lost\nKilled\n" });
   const lost = await bootstrapError(bootstrap.startRunner(VM));
+  expect(lost.timedOut).toBe(false);
   expect(lost.message).toBe("ada-paws: runner-start stopped without an exit status: Killed");
 
   exe.scriptExec(VM, detachCommand("runner-start", START_RUNNER), {

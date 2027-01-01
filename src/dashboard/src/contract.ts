@@ -17,6 +17,13 @@ import {
 export { isBlockerSatisfied, TIME_STAGES } from "../../core";
 export type { LinkAskKind, TimeStage };
 
+import {
+  issueVmWaitOf,
+  mergeWaitFact,
+  slotWait,
+  type IssueVmWait,
+  type MergeWaitFact,
+} from "../../core";
 import { journalCaught } from "./journal";
 import { readTimeCost, type StatusTimeCost } from "./time-cost-contract";
 import type { z } from "zod";
@@ -736,8 +743,12 @@ export interface StatusCiWait {
   total: number;
 }
 
+/* Invariant: What the entry waits for, with its numbers. `detail` beside it is only for people, and no page reads it. */
+export type StatusMergeWait = MergeWaitFact | Readonly<{ code: "disk_full" | "runner_slot" }>;
+
 export interface StatusMergeEntry {
   ciWait?: StatusCiWait;
+  wait?: StatusMergeWait;
   waiting?: StatusPrCiWait;
   position: number | null;
   itemId: string;
@@ -908,6 +919,8 @@ export type StatusIssueVm = {
   phase?: (typeof ISSUE_VM_PHASES)[number];
   since?: string;
   detail?: string | null;
+  wait?: IssueVmWait;
+  waitText?: string;
 };
 
 export type StatusIssueVmAttempt = {
@@ -925,10 +938,17 @@ export type StatusIssueVmAttempt = {
   runnerOnlineAt: string | null;
   endedAt: string | null;
   failure: string | null;
+  timedOut?: true;
 };
 
 const readProviderLabel = (vm: Record<string, unknown>, path: string) =>
   vm.providerLabel === undefined ? {} : { providerLabel: string(vm, "providerLabel", path) };
+
+function readIssueVmWait(input: unknown, path: string): IssueVmWait {
+  const wait = issueVmWaitOf(slotWait(object(input, path)));
+  if (!wait) throw new DashboardContractError(`${path}.code is unknown`);
+  return wait;
+}
 
 function readIssueVmAttempt(input: unknown, path: string): StatusIssueVmAttempt {
   const body = object(input, path);
@@ -947,6 +967,7 @@ function readIssueVmAttempt(input: unknown, path: string): StatusIssueVmAttempt 
     runnerOnlineAt: nullableDate(body, "runnerOnlineAt", path),
     endedAt: nullableDate(body, "endedAt", path),
     failure: nullableText(body, "failure", path),
+    ...(body.timedOut === true ? { timedOut: true } : {}),
   };
 }
 
@@ -1228,6 +1249,12 @@ export function parseIssueDetailResponse(input: unknown): IssueDetailParseResult
                       ),
                       since: dateString(vm, "since", "issue.issueVm"),
                       detail: nullableText(vm, "detail", "issue.issueVm"),
+                      ...(vm.wait === undefined
+                        ? {}
+                        : { wait: readIssueVmWait(vm.wait, "issue.issueVm.wait") }),
+                      ...(vm.waitText === undefined
+                        ? {}
+                        : { waitText: string(vm, "waitText", "issue.issueVm") }),
                     }),
               },
             }),
@@ -3455,11 +3482,21 @@ function readMerge(input: unknown, index: number, repo: string): StatusMergeEntr
       readStep(entry, `${path}.steps[${step}]`),
     ),
     ...(body.ciWait === undefined ? {} : { ciWait: readLiveCiWait(body.ciWait, `${path}.ciWait`) }),
+    ...(body.wait === undefined ? {} : { wait: readMergeWait(body.wait, `${path}.wait`) }),
     ...(body.waiting === undefined
       ? {}
       : { waiting: { kind: "pr_ci", ...readCiWait(object(body.waiting, path), path) } }),
     ...(body.after === undefined ? {} : { after: readMergeAfter(body.after, `${path}.after`) }),
   };
+}
+
+function readMergeWait(input: unknown, path: string): StatusMergeWait {
+  const fact = object(input, path);
+  const { code } = fact;
+  if (code === "disk_full" || code === "runner_slot") return { code };
+  const wait = mergeWaitFact({ fact });
+  if (!wait) throw new DashboardContractError(`${path}.code is unknown`);
+  return wait;
 }
 
 function readMergeAfter(input: unknown, path: string): { itemId: string; files: string[] } {

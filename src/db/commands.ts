@@ -211,8 +211,7 @@ export function* applyCommandRowsSteps(
       notifications.ready ||= enqueued.inserted;
     }
     const sessionId = item.sessionKey ?? item.id;
-    const closed =
-      response?.startsWith("Closed:") === true || options.closePullRequest !== undefined;
+    const closed = options.issueClosed === true || options.closePullRequest !== undefined;
     const generation = !closed
       ? yield* stopOutboxSessionSteps(tx0, OUTBOX_ACTIVITY.target, sessionId, now)
       : yield* advanceOutboxSessionSteps(tx0, OUTBOX_ACTIVITY.target, sessionId, { now });
@@ -268,6 +267,8 @@ type CommandOptions = {
   keepPullRequest?: boolean;
   responseOnly?: boolean;
   closePullRequest?: { comment: string };
+  /* Why: The issue was completed outside Paws, so its session ends with a response and not with a stop. */
+  issueClosed?: true;
 };
 
 const said = (...parts: readonly (string | null | undefined)[]) => parts.filter(Boolean).join(" ");

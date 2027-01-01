@@ -56,6 +56,8 @@ How much Paws posts to the session is up to you. Under **Settings › Connection
 - **Standard**: also Closeout, CI, review and merge progress.
 - **Detailed**: also the agent's own progress notes.
 
+While work starts, Linear shows one line that changes with each step. The next message that stays replaces it. Paws keeps every step.
+
 Until you choose, the workspace default counts. An admin sets it in **Workspace › Plugins › Linear**, together with **Mirror questions to Linear** and **When Paws finishes the Linear session**: when the pull request opens, when CI is green, or when CI is green and the pull request has been quiet for a number of minutes. The level of an issue is that of the person who started it, or of its owner when nobody did.
 
 When Linear's webhooks stop arriving, the plugin says so on its page, on Workspace › Health and on the overview, with what to do.

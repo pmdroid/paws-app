@@ -507,11 +507,10 @@ function closeoutAlerts({
   holds,
   rounds,
 }: ReturnType<typeof closeoutAlertFactsSteps> extends Steps<infer Facts> ? Facts : never): Alert[] {
-  const alerts = holds.map(({ repository, checkId, failures, line, probeAt }): Alert => {
+  const alerts = holds.map(({ repository, checkId, failures, probeAt }): Alert => {
     const opening = failures.at(-1);
     const count = failures.length || 3;
-    const shown = line?.split("items: ")[1]?.split(". Paws re-checks")[0] ?? "Check failed";
-    const failure = opening?.signature ?? normalizeFailure(shown);
+    const failure = opening?.signature ?? "Check failed";
     return {
       id: `closeout_check_hold:${repository}:${checkId}`,
       severity: "critical",

@@ -105,7 +105,8 @@ const lanes = build();
 lanes.wait(AUDIT, EXPORT, {
   position: 1,
   waitingFor: "ci",
-  detail: "Branch updated onto main a1c9e07. CI 4 of 6 checks done.",
+  wait: { code: "branch_updated", main: "a1c9e07" },
+  detail: "Branch updated onto main a1c9e07, waiting for CI.",
   ciWait: {
     head: "b7e21aa",
     startedAt: ago(9),
@@ -158,6 +159,7 @@ busy.wait(AUDIT, EXPORT, {
 busy.wait(AUDIT, ["ENG-105", "CSV and JSON formatters", 484, 72], {
   position: 2,
   waitingFor: "ci",
+  wait: { code: "branch_updated", main: "a1c9e07" },
   detail:
     "Main changed src/export/csv.ts, which this pull request changes too. Branch updated onto main a1c9e07, waiting for CI.",
   ciWait: { head: "b7e21aa", startedAt: ago(9), checks: [], passed: 5, total: 7 },
@@ -180,6 +182,7 @@ busy.wait(
 );
 busy.wait(AUDIT, ["ENG-108", "Store the export format on the job", 487, 12], {
   waitingFor: "review",
+  wait: { code: "changes_requested" },
   detail: "Changes were requested on the pull request. It merges once approved.",
 });
 busy.wait(RUNNERS, ["ENG-136", "Enroll issue VMs automatically", 481, 34], {
@@ -194,6 +197,7 @@ busy.wait(RUNNERS, ["ENG-137", "Drop root before the first checkout", 489, 5], {
 busy.wait(SITE, ["ENG-120", "Landing copy", 31, 4], {
   waitingFor: "ci",
   settings: GREEN,
+  wait: { code: "no_checks" },
   detail: "Waiting for CI on the candidate commit.",
 });
 busy.finish(SEARCH, ["ENG-147", "Rank palette results by recency", 477, 26], "conflict");

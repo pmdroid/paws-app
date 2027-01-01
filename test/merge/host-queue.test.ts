@@ -260,6 +260,22 @@ describe("the merge queue on any code host", () => {
     expect(await later.pass()).toEqual({ outcome: "queued", position: 3 });
     expect(later.entered).toEqual([]);
   });
+
+  const words = [
+    "could not read the refused pull request, approving review required",
+    "Andere Worte.",
+  ];
+  test.each(words)(
+    "the code decides what a closed queue means, not the words: %s",
+    async (said) => {
+      const answer = async (entered: Awaited<ReturnType<HostMergeQueue["enter"]>>) =>
+        (await onAnyHost({ entered }).pass()).outcome;
+      expect(await answer({ known: false, reason: said })).toBe("unreadable");
+      const refused = { state: "refused", message: said, said } as const;
+      expect(await answer(known({ ...refused, why: "other" }))).toBe("blocked");
+      expect(await answer(known({ ...refused, why: "review" }))).toBe("review");
+    },
+  );
 });
 
 test("describes the queue position", () => {

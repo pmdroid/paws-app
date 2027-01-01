@@ -58,7 +58,7 @@ snapshot.mergeQueue = [
     1,
     "ci",
     50,
-    "Branch updated onto main 9f1c2ab. CI 4 of 6 checks done.",
+    "Branch updated onto main 9f1c2ab, waiting for CI.",
   ),
   entry("ENG-105", "acme/platform", 2, "ahead", 35, "Starts when #479 merges"),
   entry("ENG-107", "acme/platform", 3, "ahead", 10, "Starts when #415 merges", {

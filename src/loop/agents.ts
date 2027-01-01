@@ -285,9 +285,11 @@ function localTurns(deps: AcpAgentDeps): ReviewTurns {
         onEvent(event, origin) {
           if (event.type === "permission" && event.decision === "deny") refused = event;
           if (event.type === "progress")
-            void deps.postUpdate?.post(event.text, origin, event.visible).catch((error) => {
-              journalCaught(error, "agents.localTurns.post", request.taskId);
-            });
+            void deps.postUpdate
+              ?.post(event.text, origin, event.visible, event.temporary)
+              .catch((error) => {
+                journalCaught(error, "agents.localTurns.post", request.taskId);
+              });
           if (event.type !== "session_update") return;
           if (event.update.sessionUpdate !== "agent_message_chunk") return;
           if (event.update.content.type === "text") text += event.update.content.text ?? "";

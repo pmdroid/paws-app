@@ -98,6 +98,11 @@ export const OPEN_COLUMNS: readonly OpenColumn[] = [
   { table: "work_dependency", column: "blocker_kind", reason: "item or an issue provider id." },
   { table: "work_dependency", column: "blocked_kind", reason: "Same as blocker_kind." },
   {
+    table: "workflow_step_said",
+    column: "state",
+    reason: "The plugin of the step names its own states (src/plugins/workflow-parts.ts).",
+  },
+  {
     table: "runner_package_state",
     column: "state",
     reason: "No code uses the table and it has no list.",

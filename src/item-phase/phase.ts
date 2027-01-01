@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { OWNER_CAP_WAIT, WAIT_REASONS, type WorkItemState } from "../core";
+import { issueVmWaitKind, OWNER_CAP_WAIT, WAIT_REASONS, type WorkItemState } from "../core";
 import {
   itemPhaseSourcesSteps,
   runnerVerdictsMissingLine,
@@ -115,7 +115,7 @@ function holdPhase(audience: PhaseAudience, hold: ItemPhaseHold): Selected | nul
       `Waiting for ${issueList(audience, hold.blockers.slice(0, 1))} to merge first, then rebasing`,
     );
   if (hold.reason !== "slot") return waiting(hold.reason, HOLD_TEXT[hold.reason]);
-  return hold.blockers.length === 0 || hold.blockers[0] === "Waiting for a free runner"
+  return hold.blockers.length === 0 || hold.slot?.code === "free_runner"
     ? waiting("slot", "Waiting for a free runner")
     : null;
 }
@@ -139,23 +139,21 @@ const VM_SETUP_TEXT: Record<string, string> = {
   online: "Starting work on its issue VM",
 };
 
-/* Invariant: A VM line from the scheduler that only says the VM isn't ready yet. Any other line,
+/* Invariant: A wait from the scheduler that only says the VM isn't ready yet. Any other one,
  * such as a refusal by the VM's runner, keeps showing once the VM is ready.
  */
-function vmStartLine(line: string | undefined): boolean {
+function vmStartWait(hold: ItemPhaseHold | undefined): boolean {
   return (
-    line === undefined ||
-    line === "Waiting for a free runner" ||
-    /^Waiting for its issue VM\b/.test(line) ||
-    /^Waiting for its issue VM runner to (activate|come online)$/.test(line)
+    hold?.blockers[0] === undefined ||
+    hold.slot?.code === "free_runner" ||
+    issueVmWaitKind(hold.slot) === "starting"
   );
 }
 
 function vmSetupPhase(hold: ItemPhaseHold | undefined, vm: ItemVmPhase | null): Selected | null {
   if (!vm || !Object.hasOwn(VM_SETUP_TEXT, vm.phase)) return null;
   if (hold && hold.reason !== "slot") return null;
-  if ((vm.phase === "ready" || vm.phase === "online") && !vmStartLine(hold?.blockers[0]))
-    return null;
+  if ((vm.phase === "ready" || vm.phase === "online") && !vmStartWait(hold)) return null;
   const detail = vm.phase === "connecting" && vm.detail ? vm.detail : null;
   return {
     code: `issue_vm_${vm.phase}`,

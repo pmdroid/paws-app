@@ -1,4 +1,14 @@
-import { WORKFLOW_MACHINES, WORKFLOW_RUN_STATES, WORKFLOW_STEP_STATES } from "../../core";
+import {
+  STEP_ACTORS,
+  STEP_ACTS,
+  STEP_MEANINGS,
+  WORKFLOW_MACHINES,
+  WORKFLOW_RUN_STATES,
+  WORKFLOW_STEP_STATES,
+  type StepAct,
+  type StepActor,
+  type StepMeaning,
+} from "../../core";
 import { sql } from "drizzle-orm";
 import {
   bigint,
@@ -122,6 +132,21 @@ export const workflowRun = pgTable(
   ],
 );
 
+/* Invariant: Finished words of a step. Whoever reads them needs no plugin. */
+export type StepWords = {
+  state: string;
+  means: StepMeaning;
+  line: string;
+  detail: string | null;
+  /* Security: Only these two may leave Paws. `outsideFile` are the words of the workflow file, which an admin allows apart. */
+  outside: string | null;
+  outsideFile: string | null;
+  who: StepActor | null;
+  act: StepAct | null;
+};
+/* Invariant: `running` counts until the step says something, and `asking` while a person decides. */
+export type FixedWords = { running: StepWords | null; asking: StepWords | null };
+
 export const workflowStep = pgTable(
   "workflow_step",
   {
@@ -135,6 +160,9 @@ export const workflowStep = pgTable(
     reason: text(),
     hint: text(),
     by: text(),
+    /* Invariant: The plugin's title and its fixed words when the run began. They outlive the plugin. */
+    title: text(),
+    words: jsonb().$type<FixedWords>(),
   },
   (table) => [
     primaryKey({ columns: [table.runId, table.name] }),
@@ -143,6 +171,51 @@ export const workflowStep = pgTable(
     check(
       "workflow_step_state",
       sql`${table.state} IN ('open', 'ready', 'running', 'asking', 'done', 'skipped', 'failed', 'unclear')`,
+    ),
+  ],
+);
+
+/* Why: Apart from `workflow_step`, since saving a step moves the run's revision and then a person's press is refused. */
+export const workflowStepSaid = pgTable(
+  "workflow_step_said",
+  {
+    runId: text("run_id").notNull(),
+    step: text().notNull(),
+    /* Invariant: The words count only while this is the step's current execution. */
+    executionId: text("execution_id")
+      .notNull()
+      .references(() => execution.id),
+    state: text().notNull(),
+    means: text({ enum: STEP_MEANINGS }).notNull(),
+    facts: jsonb().$type<Record<string, string | number>>().notNull(),
+    line: text().notNull(),
+    detail: text(),
+    outside: text(),
+    outsideFile: text("outside_file"),
+    who: text({ enum: STEP_ACTORS }),
+    act: text({ enum: STEP_ACTS }),
+    until: bigint({ mode: "number" }),
+    /* Invariant: When this state began, and when the step last said something. */
+    since: bigint({ mode: "number" }).notNull(),
+    saidAt: bigint("said_at", { mode: "number" }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.runId, table.step] }),
+    /* Why: The step and not the run. Saving words would otherwise wait for the lock of the run while it holds the execution,
+     * and whoever has the run waits for the execution. */
+    foreignKey({
+      columns: [table.runId, table.step],
+      foreignColumns: [workflowStep.runId, workflowStep.name],
+    }).onDelete("cascade"),
+    index("workflow_step_said_execution").on(table.executionId),
+    check(
+      "workflow_step_said_means",
+      sql`${table.means} IN ('working', 'waiting', 'result', 'person', 'problem')`,
+    ),
+    check("workflow_step_said_who", sql`${table.who} IN ('starter', 'team', 'admin', 'outside')`),
+    check(
+      "workflow_step_said_act",
+      sql`${table.act} IN ('plugin-settings', 'connections', 'open-run')`,
     ),
   ],
 );

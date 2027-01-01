@@ -414,7 +414,19 @@ describe("overview resource", () => {
     });
     await enqueueJob(db, {
       queue: "github.merge",
-      payload: { itemId: "ENG-8", summary: "Closeout: rejected\nItems: 1", head: HEAD },
+      payload: {
+        itemId: "ENG-8",
+        summary: "Closeout: accepted",
+        result: {
+          outcome: "exhausted",
+          base: "b".repeat(40),
+          head: HEAD,
+          fixAttempts: 2,
+          evaluations: 3,
+          checks: [],
+        },
+        head: HEAD,
+      },
       now: NOW - 400,
     });
     const jobs: Job[] = [];
@@ -461,7 +473,7 @@ describe("overview resource", () => {
       expect(jobs.length).toBeLessThanOrEqual(shown.size * 2);
     }
     expect(before[2]!.issues.find((issue) => issue.id === "ENG-8")?.verdict?.decision).toBe(
-      "rejected",
+      "exhausted",
     );
     expect(before[1]!.issues.some((issue) => issue.id === "ENG-8")).toBe(false);
     expect(before[4]!.issues).toEqual([]);

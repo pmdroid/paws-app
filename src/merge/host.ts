@@ -34,7 +34,6 @@ const HEAD_MOVED: Readiness = {
   outcome: "sha_moved",
   message: "pull request head changed before merge",
 };
-const LINEAR_WAIT = /Linear GraphQL: RATELIMITED|Linear publication freshness is pending/;
 
 const publishedAt = async (lane: StateLane, head: string) =>
   (await lane.publishedAt?.(head)) ?? null;
@@ -104,17 +103,9 @@ async function readOnce(lane: StateLane, head: string): Promise<LaneRead> {
   const readiness = state
     ? readinessOf({ state, publishedAt: await publishedAt(lane, head), now: lane.now() })
     : UNREADABLE;
-  if (readiness !== UNREADABLE) return { state, readiness };
-  const noAnswer = noAnswerOf(read);
-  if (LINEAR_WAIT.test(noAnswer.message))
-    return {
-      state: null,
-      readiness: {
-        outcome: "pending",
-        message: "Waiting for Linear's rate limit to reset before reading GitHub.",
-      },
-    };
-  return { state, readiness, noAnswer };
+  return readiness === UNREADABLE
+    ? { state, readiness, noAnswer: noAnswerOf(read) }
+    : { state, readiness };
 }
 
 const behindUnread = ({ state, readiness }: LaneRead) =>
@@ -124,7 +115,10 @@ const behindUnread = ({ state, readiness }: LaneRead) =>
 export async function readState(lane: StateLane, head: string): Promise<LaneRead> {
   for (let read = 1; ; read++) {
     if (await lane.isCancelled())
-      return { state: null, readiness: { outcome: "blocked", message: "merge cancelled" } };
+      return {
+        state: null,
+        readiness: { outcome: "blocked", why: "cancelled", message: "merge cancelled" },
+      };
     const now = await readOnce(lane, head);
     const unread = now.readiness === UNREADABLE || behindUnread(now);
     if (!unread || now.noAnswer?.retryAt !== undefined || read === STATE_READS) return now;
@@ -236,6 +230,9 @@ async function readOverlap(
     : { apart: true, shared };
 }
 
+const unreadWhy = (readiness: Readiness): Pick<SerialMergeResult, "why"> =>
+  readiness.outcome === "blocked" && readiness.why === "unreadable" ? { why: "unreadable" } : {};
+
 type Expected = { head: string; base: string };
 type Checked = { stopped: SerialMergeResult } | { ready: ReadyToMerge<"merge">; onMain: boolean };
 
@@ -257,6 +254,7 @@ async function checkAgain(lane: MergeLane, expected: Expected): Promise<Checked>
     return stop({
       outcome: readiness.outcome === "sha_moved" ? "sha_moved" : "blocked",
       message: readiness.message,
+      ...unreadWhy(readiness),
       readiness: await withLogs(lane, read),
     });
   if (await lane.isCancelled()) return { stopped: cancelled(branch) };
@@ -299,6 +297,7 @@ function refusal(
     case "unreadable":
       return {
         outcome: "blocked",
+        why: "unreadable",
         message,
         ...(state.review.known
           ? { readiness: askAgain("Waiting for GitHub to show whether the branch is behind.", now) }
@@ -459,7 +458,7 @@ export async function mergeOnHost(
 async function refused(
   lane: MergeLane,
   head: string,
-  { why, message: reason }: Extract<Sent, { outcome: "refused" }>,
+  { why, checkPending, message: reason }: Extract<Sent, { outcome: "refused" }>,
   summary: string,
 ): Promise<Omit<SerialMergeResult, "merged" | "branch">> {
   if (why === "checks" || why === "behind") {
@@ -473,5 +472,7 @@ async function refused(
       };
     if (why === "behind" && state?.behindBase.known && state.behindBase.value) return behind(state);
   }
-  return { outcome: "merge_denied", why, summary, reason, message: `merge failed: ${reason}` };
+  const pending = checkPending ? { checkPending } : {};
+  const message = `merge failed: ${reason}`;
+  return { outcome: "merge_denied", why, ...pending, summary, reason, message };
 }

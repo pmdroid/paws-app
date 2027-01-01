@@ -1035,6 +1035,22 @@ export function* runnerStandingSteps(q: Q, runnerId: string) {
   return row ?? null;
 }
 
+export function* runnerStandingsSteps(q: Q, runnerIds: readonly string[]) {
+  const { runner } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({
+        id: runner.id,
+        status: runner.status,
+        revokedAt: runner.revokedAt,
+        lastSeenAt: runner.lastSeenAt,
+      })
+      .from(runner)
+      .where(inArray(runner.id, [...runnerIds])),
+  );
+  return new Map(rows.map(({ id, ...standing }) => [id, standing]));
+}
+
 export type UsableRunner = {
   workspaceId: string;
   userId: string;

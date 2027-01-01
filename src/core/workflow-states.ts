@@ -26,3 +26,14 @@ export const WORKFLOW_RUN_SHOWN_STATES = [
   "replaced",
 ] as const satisfies readonly (WorkflowRunState | "stuck")[];
 export type WorkflowRunShownState = (typeof WORKFLOW_RUN_SHOWN_STATES)[number];
+
+/* Invariant: What a step's words mean. `result` counts once the step is done, and `problem` only when it ended. */
+export const STEP_MEANINGS = ["working", "waiting", "result", "person", "problem"] as const;
+export type StepMeaning = (typeof STEP_MEANINGS)[number];
+
+export const STEP_ACTORS = ["starter", "team", "admin", "outside"] as const;
+export type StepActor = (typeof STEP_ACTORS)[number];
+
+/* Invariant: Each one names a button that Paws has. */
+export const STEP_ACTS = ["plugin-settings", "connections", "open-run"] as const;
+export type StepAct = (typeof STEP_ACTS)[number];

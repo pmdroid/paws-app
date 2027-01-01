@@ -161,6 +161,13 @@
 .wf-facts {
   color: var(--g7);
 }
+.wf-says,
+.wf-detail {
+  overflow-wrap: anywhere;
+}
+.wf-detail {
+  white-space: pre-line;
+}
 .wf-run :is(.wf-steps, .wf-shown, .wf-ask) p {
   margin: 4px 0;
 }

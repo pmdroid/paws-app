@@ -36,6 +36,7 @@ export {
   omittedFindings,
   reviewFindingLines,
   reviewFindingText,
+  savedCloseoutResult,
 } from "./summary";
 export type {
   GateResult,

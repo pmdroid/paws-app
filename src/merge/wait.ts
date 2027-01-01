@@ -1,5 +1,5 @@
 export { wakeMergesBehind } from "../db";
-import { MERGE_WAITS, type MergeReason } from "../core";
+import { checkCounts, MERGE_WAITS, type MergeReason, type MergeWaitFact } from "../core";
 import {
   emitJobReady,
   getWorkItemSteps,
@@ -59,11 +59,13 @@ export type MergeWaitReason =
 export type FlowGate = Readonly<{ at: HeldStep; head: string }>;
 export type MergeWait = {
   message: string;
+  fact?: MergeWaitFact;
   base?: string;
   head?: string;
   summary?: string;
   checks?: WaitingCiCheck[];
   missingChecks?: string[];
+  noChecks?: true;
   waitReason?: MergeReason;
   githubReview?: { link: string; said: string };
   queued?: boolean;
@@ -124,6 +126,7 @@ export async function parkMerge(
         startedAt,
         completedAt,
       }));
+  const fact = wait.fact ?? (requested === "ci" ? ciFact(wait, payload.ciWaitChecks) : undefined);
   let delay = wait.reread ? MERGE_RETRY_POLL_MS : MERGE_BACKSTOP_POLL_MS;
   if (requested === "merge_outcome" || requested === "leaving_queue") {
     const retries =
@@ -168,6 +171,7 @@ export async function parkMerge(
       runAt,
       {
         head: wait.head,
+        fact,
         manualReview: review,
         blockers: dependencies?.stopped,
         ...wait.githubReview,
@@ -206,6 +210,12 @@ export async function parkMerge(
   });
   if (letGo) emitJobReady(store);
   return parked;
+}
+
+function ciFact(wait: Partial<MergeWait>, listed: unknown): MergeWaitFact | undefined {
+  if (wait.noChecks) return { code: "no_checks" };
+  const counts = Array.isArray(listed) ? checkCounts(listed as WaitingCiCheck[]) : null;
+  return counts?.total ? { code: "checks", ...counts } : undefined;
 }
 
 export function ciWaitVerification(payload: unknown): CiWaitVerification | undefined {

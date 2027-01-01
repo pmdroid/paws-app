@@ -152,6 +152,17 @@ export function* agentListSteps(q: Q, sha256: string) {
   return row ? readAgentList(row.list) : [];
 }
 
+export function* agentListsSteps(q: Q, sha256s: readonly string[]) {
+  const { agentList: l } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({ sha256: l.sha256, list: l.list })
+      .from(l)
+      .where(inArray(l.sha256, [...new Set(sha256s)])),
+  );
+  return new Map(rows.map(({ sha256, list }) => [sha256, readAgentList(list)]));
+}
+
 export function* insertIssueVmSteps(q: Q, input: NewIssueVm) {
   const { now, hostRunnerId, id = ulid(now), ...row } = input;
   checkVmProviderState(input.providerState);
@@ -318,6 +329,22 @@ export function* latestItemIssueVmSteps(q: Q, itemId: string): Steps<IssueVmPhas
   return row ? vmOf(row) : null;
 }
 
+/* Invariant: The same VM of each item that `latestItemIssueVmSteps` gives. */
+export function* latestItemIssueVmsSteps(
+  q: Q,
+  itemIds: readonly string[],
+): Steps<IssueVmPhaseRow[]> {
+  const { issueVm: v } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .selectDistinctOn([v.itemId])
+      .from(v)
+      .where(and(inArray(v.itemId, [...itemIds]), isNull(v.releasedAt)))
+      .orderBy(v.itemId, desc(notInArray(v.state, ENDED_STATES)!), desc(v.createdAt), desc(v.id)),
+  );
+  return rows as IssueVmPhaseRow[];
+}
+
 export const DEDICATED_CHECK_RUNNER_REQUIRED = "Check plugins require this work's awake VM.";
 
 /* Invariant: Check plugins inspect a mutable checkout that belongs to this item alone, so its own awake VM must hold it. */
@@ -351,6 +378,7 @@ export type IssueVmMove = Partial<
     | "operation"
     | "deadlineAt"
     | "failure"
+    | "providerProgress"
     | "providerState"
     | "deleteFailures"
     | "releasedAt"
@@ -1189,6 +1217,7 @@ export function* itemIssueVmAttemptRowsSteps(
         packagesAt: v.packagesAt,
         tokenMintedAt: v.tokenMintedAt,
         failure: v.failure,
+        providerProgress: v.providerProgress,
         runnerName: r.name,
         runnerEnrolledAt: r.createdAt,
         hostName: host.name,
@@ -1221,6 +1250,7 @@ export type IssueVmAttemptRow = {
   packagesAt: number | null;
   tokenMintedAt: number | null;
   failure: string | null;
+  providerProgress: IssueVmProviderProgress | null;
   runnerName: string | null;
   runnerEnrolledAt: number | null;
   hostName: string | null;

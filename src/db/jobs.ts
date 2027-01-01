@@ -24,6 +24,7 @@ import {
   DEFAULT_BACKOFF_BASE_MS,
   DEFAULT_BACKOFF_CAP_MS,
   DEFAULT_LEASE_MS,
+  closeoutResult,
   errorSummary,
   isMergeWork,
   JOB_KIND,
@@ -1250,17 +1251,24 @@ export function* cancelAcceptedWorkJobsSteps(
   );
 }
 
-export function* latestMergeJobSummarySteps(q: Q, itemId: string) {
+export function* latestMergeJobCloseoutSteps(q: Q, itemId: string) {
   const { job } = q.t;
   const row = yield* q.one(
     q.orm
-      .select({ summary: jsonField(job.payload, "summary") })
+      .select({
+        summary: jsonField(job.payload, "summary"),
+        result: drizzleSql<unknown>`${job.payload}->'result'`,
+      })
       .from(job)
       .where(and(eq(job.queue, JOB_KIND.merge), eq(jobItemId(q), itemId)))
       .orderBy(desc(job.id))
       .limit(1),
   );
-  return row?.summary ?? null;
+  return { summary: row?.summary ?? null, result: closeoutResult(row?.result) };
+}
+
+export function* latestMergeJobSummarySteps(q: Q, itemId: string) {
+  return (yield* latestMergeJobCloseoutSteps(q, itemId)).summary;
 }
 
 export function* runningJobIdSteps(q: Q, queue: string, jobKey: string) {

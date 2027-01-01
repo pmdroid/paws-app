@@ -85,7 +85,14 @@ export async function closeClosedIssueTasks(
       const result =
         closed.outcome === "cancelled"
           ? yield* cancelWithPullSteps(q, command, now, context, sourceName)
-          : yield* applyWorkCommandSteps(q, command, now, response, {}, context.notifications);
+          : yield* applyWorkCommandSteps(
+              q,
+              command,
+              now,
+              response,
+              closed.outcome === "completed" ? { issueClosed: true } : {},
+              context.notifications,
+            );
       if (result.deferred) continue;
       if (!result.applied) throw new Error(`Could not close ${sourceName} task ${row.id}`);
       journal(`${label} cancelled: ${why} outside this task`);

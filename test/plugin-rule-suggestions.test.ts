@@ -7,6 +7,7 @@ import {
   createMcpGrantSteps,
   filedIssueOriginsSteps,
   followUpAccessibleSteps,
+  followUpsAccessibleSteps,
   getWorkItemSteps,
   insertMcpWorkOriginSteps,
   ITEM_DEPENDENCY,
@@ -400,11 +401,19 @@ test("Keep inherits every review source's visibility even when the selection cit
   ).toBeNull();
   await grant("member", "private");
   expect(await visible("member")).toContain(child);
+  const both = (userId: string) =>
+    db.run(function* (q) {
+      const viewer = { workspaceId: "w", userId };
+      const many = yield* followUpsAccessibleSteps(q, [itemId, "t", "private"], viewer);
+      return [yield* followUpAccessibleSteps(q, itemId, viewer), many.has(itemId)];
+    });
+  expect(await both("member")).toEqual([true, true]);
   await seed(db, (q) =>
     q.orm.delete(q.t.workspaceUserTeam).where(eq(q.t.workspaceUserTeam.userId, "ada")),
   );
   expect(await visible("ada")).not.toContain(child);
   expect(await db.run((q) => followUpAccessibleSteps(q, itemId, actor))).toBeFalse();
+  expect(await both("ada")).toEqual([false, false]);
   expect((await open().start({ ...actor, action: "read" })).status).toBe(403);
 });
 

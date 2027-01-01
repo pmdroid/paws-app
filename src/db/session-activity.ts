@@ -34,6 +34,8 @@ export function* recordSessionActivitySteps(
     body: string;
     sourceKey: string;
     pawsLinks?: boolean;
+    /* Why: Only matters until the next message. The Paws session keeps it, and a mirror may replace it. */
+    temporary?: true;
     now: number;
   } & SessionMessageFacts,
 ): Steps<void> {
@@ -60,7 +62,12 @@ export function* recordSessionActivitySteps(
       itemId: entry.itemId,
       kind: entry.kind,
       eventId: `activity:${entry.sourceKey}`,
-      payload: { body: entry.body, ...(interim && { interim }), pawsLinks: entry.pawsLinks },
+      payload: {
+        body: entry.body,
+        ...(interim && { interim }),
+        temporary: entry.temporary,
+        pawsLinks: entry.pawsLinks,
+      },
       now: entry.now,
     });
   }

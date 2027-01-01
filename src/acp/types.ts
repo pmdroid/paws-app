@@ -48,7 +48,7 @@ export const FOLLOW_UP_INTERRUPTION = "follow_up";
 export type RunOutcome = StopReason | "timeout" | "error";
 
 export type AcpEvent =
-  | { type: "progress"; text: string; visible?: boolean }
+  | { type: "progress"; text: string; visible?: boolean; temporary?: true }
   | {
       type: "auth_checked";
       role: AgentRole;

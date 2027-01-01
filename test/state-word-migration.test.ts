@@ -138,9 +138,20 @@ test("unknown words stop the update, which names all of them and changes nothing
 
 test("a column that may be empty stays empty", async () => {
   const db = await before();
+  /* Why: The schema is today's, and a later migration can bring tables that this one doesn't know. */
+  const there = new Set(
+    (
+      await db.read<{ table_name: string }>(
+        "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'",
+      )
+    ).map((row) => row.table_name),
+  );
   const tables = schemaTables
     .map((table) => getTableConfig(table))
-    .filter(({ columns }) => columns.some((column) => column.enumValues && !column.notNull));
+    .filter(
+      ({ name, columns }) =>
+        there.has(name) && columns.some((column) => column.enumValues && !column.notNull),
+    );
   expect(tables.length).toBeGreaterThan(10);
   const fill = { boolean: "false", jsonb: "'{}'", bytea: "''", ARRAY: "'{}'", text: "'x'" };
   for (const { name, columns } of tables) {

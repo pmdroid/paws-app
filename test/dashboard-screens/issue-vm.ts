@@ -88,6 +88,8 @@ function phase(index: number) {
           phase: "waiting",
           since: iso(0),
           detail: "Waiting for an issue VM: the workspace already has 4 of 4",
+          wait: { code: "workspace_limit", inUse: 4, limit: 4 },
+          waitText: "the workspace already has 4 of 4",
         }
       : {
           provider: "hetzner",
@@ -116,6 +118,7 @@ function failed() {
     state: "failed",
     endedAt: iso(ended),
     failure: "The runner did not connect within 2 minutes",
+    timedOut: true,
   });
   return { now, api: detail(now, issueVm, [vm]) };
 }

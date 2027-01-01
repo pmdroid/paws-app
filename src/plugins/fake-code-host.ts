@@ -126,7 +126,13 @@ function refusal(remote: FakeHostRepository): MergeChangeResult | null {
     checks.known ? checks.value.filter(({ state }) => state === "passed").map((c) => c.name) : [],
   );
   const missing = remote.rules.requiredChecks.find((name) => !passed.has(name));
-  return missing ? refuse("checks", `The check ${missing} hasn't passed.`) : null;
+  if (!missing) return null;
+  const found = checks.known ? checks.value.find(({ name }) => name === missing) : undefined;
+  const checkPending = found?.state === "queued" || found?.state === "running";
+  return {
+    ...refuse("checks", `The check ${missing} hasn't passed.`),
+    ...(checkPending ? { checkPending } : {}),
+  };
 }
 
 /* Why: A code host in memory, without a merge queue, check logs or review threads. */

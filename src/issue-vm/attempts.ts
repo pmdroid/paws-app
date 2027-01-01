@@ -1,5 +1,11 @@
 import type { IssueVmState } from "../core";
-import { itemIssueVmAttemptRowsSteps, type IssueVmProvider, type Q, type Steps } from "../db";
+import {
+  itemIssueVmAttemptRowsSteps,
+  type IssueVmProvider,
+  type IssueVmProviderProgress,
+  type Q,
+  type Steps,
+} from "../db";
 import { redactAgentText } from "../runner-protocol";
 import { issueVmName } from "./driver";
 
@@ -19,6 +25,7 @@ export type IssueVmAttempt = {
   runnerOnlineAt: number | null;
   endedAt: number | null;
   failure: string | null;
+  timedOut?: true;
 };
 
 export function* itemIssueVmAttemptsSteps(q: Q, itemId: string): Steps<IssueVmAttempt[]> {
@@ -45,8 +52,12 @@ export function* itemIssueVmAttemptsSteps(q: Q, itemId: string): Steps<IssueVmAt
           ? (row.deletedAt ?? row.stateAt)
           : null,
     failure: row.state === "failed" ? issueVmFailureLine(row.failure) : null,
+    ...(row.state === "failed" && timedOut(row.providerProgress) ? { timedOut: true } : {}),
   }));
 }
+
+const timedOut = (progress: IssueVmProviderProgress | null) =>
+  progress?.stage === "failed" && progress.code === "timed_out";
 
 /* Invariant: The failure's first non-empty line with secrets redacted, at most `FAILURE_SHOWN` long. */
 function issueVmFailureLine(failure: string | null): string | null {

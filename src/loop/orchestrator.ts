@@ -358,6 +358,7 @@ import {
   awaitsVisualReview,
   createCloseoutGate,
   formatStoredPullRequestCloseout,
+  savedCloseoutResult,
   formatRulecheckFindings,
   PolicyFetchError,
   bypassable,
@@ -888,6 +889,7 @@ import {
   holdForPolicyOutage,
   policyLoadFailed,
   policyLoads,
+  policyMissing,
   policyOutageNote,
   type MainPolicyError,
 } from "./policy-outage";
@@ -1645,7 +1647,11 @@ export class Orchestrator {
       if (
         parked === "ask" &&
         itemId &&
-        (await askAboutSlowCi(this.store, itemId, { checks: waiting.message, now: this.now() }))
+        (await askAboutSlowCi(this.store, itemId, {
+          checks: waiting.message,
+          neverStarted: waiting.ask === true,
+          now: this.now(),
+        }))
       ) {
         await this.flush();
         return;
@@ -4739,6 +4745,7 @@ export class Orchestrator {
           base,
           head: acceptedHead,
           summary: verdict.summary,
+          ...(verdict.result ? { result: savedCloseoutResult(verdict.result) } : {}),
           rulecheckParagraph:
             verdict.result?.head === acceptedHead
               ? monitorRulecheckParagraph(verdict.result.rulecheck, this.rulecheckItemUrl(item))
@@ -6717,9 +6724,7 @@ export class Orchestrator {
     const repository = await this.repositoryForItem(item);
     const repositoryName = repository ? repositoryIdOf(repository) : null;
     const policyFailed = repositoryName !== null && policyLoadFailed(result?.decision);
-    const missingPolicy =
-      result?.decision?.decision === "blocked" &&
-      result.decision.message?.startsWith("no Closeout policy on origin/main");
+    const missingPolicy = policyMissing(result?.decision);
     const startedAt = missingPolicy || policyFailed ? await this.rulesCommit(item.id) : undefined;
     const unreadable = startedAt
       ? null
@@ -10440,7 +10445,7 @@ export class Orchestrator {
 
   private updateHook(item: WorkItemRecord): PostUpdateHook {
     return {
-      post: async (text, origin, visible) => {
+      post: async (text, origin, visible, temporary) => {
         const posts = this.progressPostState();
         if (!(await this.store.run((q) => canReportProgressSteps(posts, q, item.id))))
           throw new Error("Progress updates are closed for this run");
@@ -10451,7 +10456,10 @@ export class Orchestrator {
           const key = origin
             ? `update:${item.id}:${origin.runId}:${origin.generation}:${origin.sequence}`
             : `update:${item.id}:${this.now()}`;
-          await this.post(item, visible ? "action" : "thought", line, key, { author: "agent" });
+          await this.post(item, visible ? "action" : "thought", line, key, {
+            author: "agent",
+            temporary,
+          });
           await this.flush();
         }
         return allowed;
