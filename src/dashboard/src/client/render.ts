@@ -37,20 +37,9 @@ import type {
   StatusUsagePause,
   StatusVerdict,
 } from "../contract";
-import {
-  ago,
-  clock,
-  clock24,
-  esc,
-  linkButtons,
-  safeHref,
-  queueHeading,
-  capLine,
-  heldLine,
-  utcClock,
-} from "./format";
+import { ago, clock, clock24, esc, linkButtons, safeHref, utcClock } from "./format";
 import { routeHref, type Route } from "./route";
-import { itemLabel, plainTask } from "./format";
+import { plainTask } from "./format";
 import { codeHostLabel } from "./running-code-host";
 import { issueVmProperty } from "./issue-vms";
 import {
@@ -89,20 +78,14 @@ import {
 } from "./evidence";
 import { PAGES } from "./navigation";
 import { renderMergeQueue } from "./merge-queue";
-import { compactIssueAge, itemAgeLine, stateTimeBar } from "./state-times";
+import { compactIssueAge, itemAgeLine, stateTimeBar, stateTitle } from "./state-times";
 import { issueTimeLine } from "./doing";
 import { LANES, MEANING, statusText, statusTime, statusTimeHtml, type Lane } from "./meaning";
 import { issueLayout, setupDisclosure, issueDialog, type IssueView } from "./issue-layout";
 import { issuePropertiesList, issueRunList, issueUsage } from "./issue-sidebar";
 import { steerFor, steerForm, transcriptPreview } from "./issue-transcript";
 import { transcriptFilters } from "./transcript-filter";
-import {
-  currentHead,
-  issueOutcome,
-  keptDecisions,
-  mergeProgress,
-  outcomeSection,
-} from "./issue-progress";
+import { currentHead, inMergeQueue, keptDecisions, mergedSection } from "./issue-progress";
 import { issueTimeCost, timeCostToggleKey } from "./issue-time-cost";
 import { deadDeliveriesSection } from "./dead-deliveries";
 import { visualReviewSection } from "./visual-review";
@@ -128,7 +111,7 @@ import { sessionSection } from "./session-section";
 import { SPLIT_ANCHOR, splitCard } from "./issue-split";
 import {
   splitBranch,
-  splitParentStatus,
+  splitFamily,
   splitRail,
   subIssueBackLink,
   subIssueSections,
@@ -432,9 +415,10 @@ function issuePage(
   if (snapshot.session?.messageItemId)
     rememberSessionMessageTarget(snapshot.session.messageItemId, { sessionId: itemSession });
   const { status } = item;
-  const familyStatus = splitParentStatus(snapshot.split);
   const splitParked =
-    familyStatus !== null && (item.state === "completed" || item.state === "merged");
+    snapshot.split !== undefined &&
+    splitFamily(snapshot.split) &&
+    (item.state === "completed" || item.state === "merged");
   const earlier = snapshot.earlierSessions;
   // Why: A queued retry still owns its previous evidence, but its previous run is not the current conversation.
   const recorded = itemRun(snapshot, item, earlier);
@@ -545,34 +529,14 @@ function issuePage(
       : null;
     const titleLink = item.pr && safeHref(item.pr.url);
     const evidence = recorded ? runEvidence(snapshot, recorded.id) : [];
-    const guidance = asked.find((question) => !isCloseoutQuestion(question));
-    const progress = mergeProgress({
+    const outcome = mergedSection(
       item,
       verdict,
-      entry: snapshot.mergeQueue.find((entry) => entry.itemId === item.id),
-      ciRounds: snapshot.ciRounds.filter(
-        (round) =>
-          round.itemId === item.id &&
-          (run === undefined || round.runId === null || inRun(run, round.runId)),
-      ),
-      outcome: snapshot.mergeHistory.findLast(
-        (outcome) => outcome.itemId === item.id && outcome.outcome === "merged",
-      ),
-      question: guidance,
-      questionHref: guidance?.linkAsk
-        ? `#${LINK_ASK_ANCHORS[guidance.linkAsk.kind]}`
-        : "#issue-questions",
-    });
-    const mergeEntry = snapshot.mergeQueue.find((entry) => entry.itemId === item.id);
-    const outcome = issueOutcome({
-      item,
-      verdict,
-      entry: mergeEntry,
-      steps: progress,
-      outcome: snapshot.mergeHistory.findLast(
+      snapshot.mergeHistory.findLast(
         (entry) => entry.itemId === item.id && entry.outcome === "merged",
       ),
-    });
+    );
+    const queued = inMergeQueue(item, verdict);
     const checks = issueChecks({
       snapshot,
       item,
@@ -586,7 +550,6 @@ function issuePage(
         decisionHref,
         decisions: keptDecisions(item, verdict ? attemptsOf(verdict).at(-1) : undefined),
       },
-      steps: progress,
       open: (key, fallback) => sectionOpen(closeout, key, fallback),
     });
     const settled = item.state === "merged" || item.state === "completed";
@@ -729,26 +692,26 @@ function issuePage(
       back: subIssueBackLink(snapshot),
       stages:
         splitParked && snapshot.split
-          ? `<strong class="issue-family-status">${esc(familyStatus)}</strong>${splitBranch(snapshot.split)}`
+          ? `<strong class="issue-family-status">${esc(statusText(status))}</strong>${splitBranch(snapshot.split)}`
           : "",
       next: showProgress
         ? issueProgress(snapshot) +
-          (outcome ? "" : next) +
+          (outcome || queued ? "" : next) +
           (setup || verdict
             ? `<div class="work-evidence">${setup}${verdict ? checks.main : ""}</div>`
             : "")
-        : outcome || full
+        : outcome || queued || full
           ? ""
           : next,
       controls: settled || run?.usagePause ? "" : executionControls(item),
       main: splitParked
         ? asks
-        : `${subIssueSections(snapshot)}${mcpStartRequestSlot(item)}${item.state === "merge_queue" && outcome?.kind === "queue" ? "" : outcomeSection(outcome)}${hostDiskFullNotice(item)}${usageWaitLine(item)}
+        : `${subIssueSections(snapshot)}${mcpStartRequestSlot(item)}${outcome}${hostDiskFullNotice(item)}
         ${issueMatchSection(verdict?.issueMatch)}
         ${conversation}
         ${untrustedFeedbackSection(snapshot.untrustedFeedback, snapshot.generatedAt)}
         <div id="issue-visual-review">${visualReviewSection(snapshot, item, engineUrl, run?.itemId)}</div>
-        ${!titleLink || item.state === "merged" || item.state === "completed" || (snapshot.followUps?.length ?? 0) ? resultsSection(snapshot, item, { pull: !outcome }) : ""}
+        ${!titleLink || item.state === "merged" || item.state === "completed" || (snapshot.followUps?.length ?? 0) ? resultsSection(snapshot, item, { pull: !outcome && !queued }) : ""}
         ${localChangeSlot(snapshot, item)}${history}${direct}${steer ? "" : session}${workFilesSlot(snapshot)}${renderIssueRelations(item.id, item.relations)}`,
       rail: issueRail(snapshot, {
         run,
@@ -807,8 +770,6 @@ function issuePage(
     ${mcpStartRequestSlot(item)}
     ${closeoutBlocked && !decisionCard ? verification : ""}
     ${hostDiskFullNotice(item)}
-    ${usageWaitLine(item)}
-    ${queueNotice(item)}
     ${issueVmSetupSection(vmSetup, false)}
     ${requestSection(snapshot.request)}${deadDeliveriesSection(snapshot, item.id)}
     ${untrustedFeedbackSection(snapshot.untrustedFeedback, snapshot.generatedAt)}
@@ -953,7 +914,7 @@ function issueVmLayout(
 ) {
   return {
     ...{ ...slots, status: item.status },
-    main: `${asks}${mcpStartRequestSlot(item)}${hostDiskFullNotice(item)}${usageWaitLine(item)}${queueNotice(item)}${slots.main}${localChangeSlot(snapshot, item)}
+    main: `${asks}${mcpStartRequestSlot(item)}${hostDiskFullNotice(item)}${slots.main}${localChangeSlot(snapshot, item)}
         ${deadDeliveriesSection(snapshot, item.id)}${untrustedFeedbackSection(snapshot.untrustedFeedback, snapshot.generatedAt)}${sessionSection(snapshot.session)}${workFilesSlot(snapshot)}`,
   };
 }
@@ -1176,7 +1137,7 @@ export function timelineGroups(entries: readonly StatusItemEvent[]): StatusItemE
 const plainWords = (value: string) => esc(value.replaceAll("_", " "));
 
 function timelineMove(event: string, to: string, extra = ""): string {
-  return `<p class="timeline-move font-mono text-xs">${plainWords(event)} <span class="text-muted-foreground"><span aria-hidden="true">→</span><span class="sr-only">to</span> ${esc(itemLabel(to as ItemState) ?? to.replaceAll("_", " "))}</span>${extra}</p>`;
+  return `<p class="timeline-move font-mono text-xs">${plainWords(event)} <span class="text-muted-foreground"><span aria-hidden="true">→</span><span class="sr-only">to</span> ${esc(stateTitle(to))}</span>${extra}</p>`;
 }
 
 function timelineTime(at: string): string {
@@ -1200,7 +1161,7 @@ function timelineLoop(group: readonly StatusItemEvent[]): string {
     timelineMove(
       first.event,
       first.to,
-      ` · ${plainWords(second.event)} <span class="text-muted-foreground"><span aria-hidden="true">→</span><span class="sr-only">to</span> ${esc(itemLabel(second.to as ItemState) ?? second.to.replaceAll("_", " "))}</span> <span class="tag">${group.length / 2} times</span>`,
+      ` · ${plainWords(second.event)} <span class="text-muted-foreground"><span aria-hidden="true">→</span><span class="sr-only">to</span> ${esc(stateTitle(second.to))}</span> <span class="tag">${group.length / 2} times</span>`,
     ),
     [`${timelineTime(first.at)}–${timelineTime(last.at)}`],
   );
@@ -1238,13 +1199,7 @@ function timelineState(state: string): ItemState {
   return ITEM_STATES.find((value) => value === state) ?? "stopped";
 }
 
-const HISTORY_ENDS: Record<string, string> = {
-  merged: "Merged",
-  completed: "Completed",
-  failed: "Stopped",
-  cancelled: "Cancelled",
-  manual: "Taken over",
-};
+const HISTORY_ENDS = new Set(["merged", "completed", "failed", "cancelled", "manual"]);
 
 function historyEvents(item: StatusItem, run: StatusRun | undefined): [string, string][] {
   const timeline = (item.timeline ?? []).filter((entry) => entry.kind !== "ci_rerun");
@@ -1286,7 +1241,7 @@ function historyEvents(item: StatusItem, run: StatusRun | undefined): [string, s
         `Opened pull request #${item.pr.number}`,
       ]);
     }
-    if (HISTORY_ENDS[entry.to]) events.push([entry.at, HISTORY_ENDS[entry.to]!]);
+    if (HISTORY_ENDS.has(entry.to)) events.push([entry.at, stateTitle(entry.to)]);
   });
   return events;
 }
@@ -1401,41 +1356,14 @@ function executionControls(item: StatusItem): string {
 function usagePauseSection(item: StatusItem, run: StatusRun, pause: StatusUsagePause): string {
   const at = utcClock(pause.resumeAt);
   return `<section class="usage-pause" aria-labelledby="usage-pause-heading">
-    <div class="between"><h2 id="usage-pause-heading">Paused</h2>${executionControls(item)}</div>
+    <div class="between"><h2 id="usage-pause-heading">Usage limit</h2>${executionControls(item)}</div>
     <div class="closeout-result usage-pause-card"><span class="result-icon" aria-hidden="true">II</span><div class="min-w-0"><p><b>${esc(pastAgentName(pause.agent))} usage limit reached; resumes at ${esc(pause.resumeAt.slice(0, 10))} ${esc(at)} UTC.</b></p><p>The work so far is kept: branch, worktree and the agent conversation. At ${esc(at)} Paws continues the item${run.runner ? ` on runner ${esc(run.runner)}` : ""}.</p></div></div>
   </section>`;
-}
-
-function usageWaitLine(item: StatusItem): string {
-  const wait = item.usageWait;
-  if (!wait) return "";
-  const until = wait.until
-    ? ` until ${new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" }).format(new Date(wait.until))} ${utcClock(wait.until)} UTC`
-    : "";
-  const checked = wait.checkedAt ? ` (checked ${utcClock(wait.checkedAt)})` : "";
-  return `<p class="sub" data-usage-wait>${esc(`Waiting for ${pastAgentName(wait.agent)}: usage limit reached${until}${checked}`)}</p>`;
 }
 
 function hostDiskFullNotice(item: StatusItem): string {
   if (!item.hostDiskFull) return "";
   return `<section class="closeout-result blocked" aria-labelledby="disk-${esc(item.id)}" data-host-disk-full><span class="result-icon" aria-hidden="true">!</span><div><h3 id="disk-${esc(item.id)}">${esc(item.hostDiskFull)}</h3><p>Paws retries when space is free.</p></div></section>`;
-}
-
-function queueNotice(item: StatusItem): string {
-  if (item.state !== "queued") return "";
-  const held = heldLine(item);
-  if (!item.queue)
-    return held
-      ? `<section class="closeout-result queue-notice" aria-labelledby="queue-${esc(item.id)}"><span class="result-icon" aria-hidden="true">II</span><div><h3 id="queue-${esc(item.id)}">${esc(held)}</h3><p>It holds no runner slot while it waits.</p></div></section>`
-      : "";
-  const kind = item.queue.waitingFor?.kind ?? "slots";
-  const detail =
-    kind === "slots"
-      ? `<p>${esc(item.queue.ownerCap ? `Waiting: ${capLine(item, item.queue.ownerCap)}. Paws starts ${item.id} when one of them finishes.` : `${held ? `${held}. ` : ""}Paws starts ${item.id} when a slot frees.`)} It holds no runner slot while it waits.</p>`
-      : kind === "quota"
-        ? `<p><a href="${esc(routeHref({ view: "settings", page: "agent-accounts" }))}">Manage agent accounts</a></p>`
-        : "";
-  return `<section class="closeout-result queue-notice" aria-labelledby="queue-${esc(item.id)}"><span class="result-icon" aria-hidden="true">${item.queue.position}</span><div><h3 id="queue-${esc(item.id)}">${esc(queueHeading(item.queue))}</h3>${detail}</div></section>`;
 }
 
 function activityActions(links: StatusLink[]): string {

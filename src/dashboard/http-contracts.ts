@@ -181,25 +181,7 @@ const overviewItem = item.extend({
   workItemId: optional,
   pr: pull,
   mergePhase,
-  mergeDetail: optional,
   ciWait,
-  mergeQueue: z
-    .object({
-      repository: text,
-      position: number,
-      total: number,
-      ahead: nullable,
-      rechecking: flag.optional(),
-    })
-    .optional(),
-  timeline: z.array(event).optional(),
-  visualReviews: z.array(review).optional(),
-  run: z
-    .object({
-      state: z.enum(view.RUN_STATES),
-      usagePause: z.object({ agent: text, resumeAt: text }).optional(),
-    })
-    .nullable(),
   verdict: z
     .object({
       decision: z.enum(view.VERDICT_DECISIONS),
@@ -264,10 +246,8 @@ const entry = z.object({
   position: number.nullable(),
   itemId: text,
   repository: nullable,
-  enqueuedAt: text,
   acceptedAt: text,
   waitingFor: z.enum(view.MERGE_WAIT_REASONS),
-  detail: nullable,
   settings,
   steps: z.array(z.object({ name: text, state: z.enum(view.STEP_STATES), detail: nullable })),
   after: z.object({ itemId: text, files: strings }).optional(),
@@ -487,7 +467,15 @@ const detailItem = issue
     links,
     workItemId: optional,
     noControls: flag.optional(),
-    mergeQueue: overviewItem.shape.mergeQueue,
+    mergeQueue: z
+      .object({
+        repository: text,
+        position: number,
+        total: number,
+        ahead: nullable,
+        rechecking: flag.optional(),
+      })
+      .optional(),
     githubQueue: z.object({ position: number.nullable(), state: text, line: text }).optional(),
     visualReviews: visualReview.array().optional(),
     riskCarryOver: z
@@ -495,7 +483,7 @@ const detailItem = issue
       .optional(),
     session: z.object({ id: text, url: nullable, shared: strings }).optional(),
     endedAt: optional,
-    timeline: overviewItem.shape.timeline,
+    timeline: z.array(event).optional(),
     stageTimes: z
       .record(z.enum(view.TIME_STAGES), z.object({ ms: number, limitMs: number }))
       .optional(),
@@ -520,7 +508,9 @@ const runRoute = z.union([
     restarted: z.object({ on: text, reason: text }).optional(),
   }),
 ]);
-const run = overviewItem.shape.run.unwrap().extend({
+const run = z.object({
+  state: z.enum(view.RUN_STATES),
+  usagePause: z.object({ agent: text, resumeAt: text }).optional(),
   runner: nullable.optional(),
   id: text,
   attempts: strings.optional(),
@@ -535,9 +525,7 @@ const run = overviewItem.shape.run.unwrap().extend({
   route: runRoute.optional(),
 });
 const checkWait = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("slot") }),
-  z.object({ kind: z.literal("usage_limit"), agent: text, resetsAt: nullable }),
-  z.object({ kind: z.literal("sign_in"), agent: text }),
+  z.object({ kind: z.literal("line"), line: text }),
   z.object({
     kind: z.literal("ci"),
     check: z.literal("test"),

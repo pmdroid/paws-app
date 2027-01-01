@@ -3,7 +3,6 @@ import type { RunnerStatus } from "../core";
 import { requireAgentId } from "./agent-id";
 import { itemKeySql } from "./item-key";
 import {
-  aliasedTable,
   and,
   asc,
   count,
@@ -24,7 +23,6 @@ import {
   type SQL,
 } from "drizzle-orm";
 import { type Db, type Q, type Steps } from "./db";
-import { jsonField } from "./json-text";
 import { auditWorkspaceAccessSteps, workspaceMemberUsableWhere } from "./workspace";
 import { endRevokedRunnerAuthoritySteps, runnerLeaseCutoff } from "./runner-lease";
 import { emitJobReady } from "./jobs";
@@ -144,12 +142,10 @@ type RunnerOverview = RunnerRecord & {
   codingAgents: RunnerAgentView[];
 };
 
-type RunnerSessionPhase = "working" | "closeout" | "fixing" | "merging";
 type RunnerSession = {
   runId: string;
   identifier: string;
   title: string;
-  phase: RunnerSessionPhase;
   startedAt: number;
   movable: boolean;
 };
@@ -162,17 +158,9 @@ function* listRunnerSessionsSteps(
   workspaceId: string,
   now: number,
 ): Steps<Map<string, RunnerSession[]>> {
-  const { closeoutProgress, run, runnerWork: work, workItem: item } = q.t;
+  const { run, runnerWork: work, workItem: item } = q.t;
   const cutoff = runnerLeaseCutoff(now);
   const liveLease = and(isNull(work.endedAt), gt(work.leaseUntil, cutoff));
-  const stage = jsonField(item.checkpoint, "phase");
-  const progress = aliasedTable(closeoutProgress, "p");
-  const latestDecision = q.orm
-    .select({ decision: progress.decision })
-    .from(progress)
-    .where(eq(progress.itemId, item.id))
-    .orderBy(desc(progress.updatedAt), desc(progress.id))
-    .limit(1);
   const rows = yield* q.all(
     q.orm
       .select({
@@ -180,12 +168,6 @@ function* listRunnerSessionsSteps(
         runId: work.runId,
         identifier: itemKeySql(item),
         title: item.title,
-        phase: sql<RunnerSessionPhase>`CASE
-          WHEN ${item.state}='verifying' OR ${stage}='verifying' THEN 'closeout'
-          WHEN ${item.state}='merge_queue' OR ${stage}='merge_queue' THEN 'merging'
-          WHEN ${latestDecision}='rejected' THEN 'fixing'
-          ELSE 'working'
-        END`,
         startedAt: run.createdAt,
         movable: flag(liveLease),
       })

@@ -134,7 +134,5 @@ test("the pages follow the open turn, not the link to a run", async () => {
     ...{ pausedAt: now, resetsAt, resumeAt: resetsAt },
   });
   expect((await getWorkItem(f.db, f.item.id))!.currentRunId).toBe(f.run.id);
-  const { issues } = (await provider.overview())!;
-  expect(issues[0]!.run!.usagePause).toMatchObject({ agent: "Claude" });
   expect((await provider.issue(f.item.id))!.issue.usageWait).toMatchObject({ agent: "Claude" });
 });

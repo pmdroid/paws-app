@@ -157,8 +157,8 @@ async function reads(count: number) {
 }
 
 const RESPONSE_DIGESTS = [
-  "641bb002a788d6a98d6cff067c0c0135144135ac5edce152db58ae2b713a9ac7",
-  "e4b0eb21b37870c65d127a2338f6a002fbd140fafa5f45508c1171f0f0f82bee",
+  "39e6f2b3edd534c8926e48238bb3e5d471f3280c776f7a233cfd9251b6ae7c0f",
+  "25d4c8d798d3a33fada1a65fc5fa260ce931549530835ad99c054809913e518f",
 ];
 
 describe("the merge queue", () => {

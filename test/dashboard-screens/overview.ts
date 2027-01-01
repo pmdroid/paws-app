@@ -62,17 +62,6 @@ const blockedBy = (...blockers: string[]): Partial<Item> => ({
 const merged = (id: string, title: string, number: number, since: number) =>
   row(id, title, "merged", since, {
     pr: pull(number),
-    timeline: [
-      {
-        at: ago(since),
-        kind: "transition",
-        from: "merge_queue",
-        to: "merged",
-        event: "merged",
-        reason: null,
-        actor: null,
-      },
-    ],
   });
 
 const recentlyMerged = [
@@ -111,7 +100,6 @@ busy.items = [
   }),
   row("ENG-106", "Enroll build runners with a narrow identity", "merge_queue", 18 * MINUTE, {
     pr: pull(481),
-    mergeQueue: { position: 2, total: 2, ahead: "ENG-101", repository: "acme/platform" },
   }),
   row("ENG-104", "Admin export UI", "queued", 3 * HOUR, blockedBy("ENG-101", "ENG-102", "ENG-103")),
   row("ENG-118", "Sign in through the https callback", "queued", 34 * MINUTE, blockedBy("ENG-115")),
@@ -227,48 +215,12 @@ for (const issue of standalone.issues) {
   issue.repository = ["PAW-286", "PAW-278", "PAW-275"].includes(issue.id) ? other : repository;
   if (issue.id === "PAW-281") {
     Object.assign(issue, { workState: "paused", workItemId: "paused", version: 1 });
-    issue.timeline = [
-      {
-        at: ago(18 * MINUTE),
-        kind: "transition",
-        from: "running",
-        to: "paused",
-        event: "pause",
-        actor: "Jamie Chen",
-        reason: null,
-      },
-    ];
-  }
-  if (issue.id === "PAW-287" || issue.id === "PAW-278") {
-    const start = issue.id === "PAW-287";
-    issue.timeline = [
-      {
-        at: ago((start ? 6 : 9) * MINUTE),
-        kind: "transition",
-        from: start ? "queued" : "verifying",
-        to: issue.state,
-        event: start ? "dispatched" : "closeout_accepted",
-        actor: null,
-        reason: null,
-      },
-    ];
   }
   if (issue.id === "PAW-279")
     Object.assign(issue, {
       workState: "failed",
       workItemId: "failed",
       version: 2,
-      timeline: [
-        {
-          at: ago(24 * MINUTE),
-          kind: "transition",
-          from: "verifying",
-          to: "failed",
-          event: "run_failed",
-          actor: null,
-          reason: "Notebook tests failed in Closeout",
-        },
-      ],
     });
   const update =
     issue.id === "PAW-287"

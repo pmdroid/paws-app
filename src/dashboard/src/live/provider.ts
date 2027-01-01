@@ -239,7 +239,6 @@ import {
 const MERGE_QUEUE = JOB_KIND.merge;
 const RESUME_QUEUE = "run.resume";
 const REVERIFY_QUEUE = "run.reverify";
-const SLOT_WAIT_DETAIL = "Waiting for a runner slot (next in line).";
 const DAY_MS = 24 * 60 * 60 * 1000;
 const BACK_WITH_AGENT_STATES = new Set<string>([
   "queued",
@@ -2325,7 +2324,7 @@ function visualReviewsOf(
   return { visualReviews };
 }
 
-export function visualReviewRounds(reviews: readonly VisualReviewRecord[]): number[] {
+function visualReviewRounds(reviews: readonly VisualReviewRecord[]): number[] {
   const rounds = new Map<string, number>();
   return reviews.map((review) => {
     const full =
@@ -2495,11 +2494,7 @@ function runRoute(
   return typeof none === "string" && none.trim() ? { none } : undefined;
 }
 
-export function usagePauseOf(
-  reads: AgentNames,
-  pause: UsagePause,
-  generatedAt: string,
-): StatusUsagePause {
+function usagePauseOf(reads: AgentNames, pause: UsagePause, generatedAt: string): StatusUsagePause {
   return { agent: reads.agentName(pause.agent), resumeAt: iso(pause.resumeAt, generatedAt) };
 }
 
@@ -3314,9 +3309,6 @@ async function mergeQueueFor(store: Db, input: MergeQueueInput) {
       ? records.find((candidate) => candidate.id === place.nextItemId)
       : undefined;
     const repository = repositoryOf(record);
-    const enqueued = place
-      ? iso(place.readyAt, generatedAt)
-      : enqueuedAt(record.id, jobs, generatedAt);
     const accepted = acceptedAt(record.id, jobs, generatedAt);
     const diskFull = hostDiskFullReason(job?.lastError ?? null);
     const needsSlot = waitsForRunnerSlot(record.id, jobs);
@@ -3327,17 +3319,6 @@ async function mergeQueueFor(store: Db, input: MergeQueueInput) {
         : reason === "ahead" || reason === "closeout" || !wait
           ? null
           : mergeWaitFact(wait.detail);
-    const detail =
-      diskFull ??
-      (needsSlot
-        ? SLOT_WAIT_DETAIL
-        : reason === "ahead"
-          ? ahead
-            ? `Starts when ${aheadLabel(ahead, items)} merges`
-            : null
-          : reason === "closeout"
-            ? "Re-checking, keeps its place."
-            : (wait?.line ?? null));
     const ciWait = mergeStatuses.get(record.id)?.ciWait;
     waiting.push({
       ...(ciWait ? { ciWait } : {}),
@@ -3345,10 +3326,8 @@ async function mergeQueueFor(store: Db, input: MergeQueueInput) {
       position: place?.position ?? null,
       itemId: publicId(record),
       repository,
-      enqueuedAt: enqueued,
       acceptedAt: accepted,
       waitingFor: reason,
-      detail,
       settings: settingsOf(record.id),
       steps: mergeSteps(job),
       ...(reason === "ahead" && ahead
@@ -3408,14 +3387,6 @@ function compareRepositories(left: string | null, right: string | null): number 
   if (left === null) return 1;
   if (right === null) return -1;
   return left.localeCompare(right);
-}
-
-function aheadLabel(
-  record: WorkItemRecord,
-  items: ReadonlyMap<string, Pick<StatusItem, "pr">>,
-): string {
-  const pr = items.get(publicId(record))?.pr;
-  return pr ? `#${pr.number}` : publicId(record);
 }
 
 function pullRepository(url: string | undefined): string | null {
@@ -3774,7 +3745,7 @@ export function itemState(state: WorkItemRecord["state"]): ItemState {
   }
 }
 
-export function runState(record: WorkItemRecord, status: string): RunState {
+function runState(record: WorkItemRecord, status: string): RunState {
   if (record.state === "awaiting_input") return "awaiting_input";
   if (record.state === "paused") return "paused";
   if (status === "lost" || record.state === "cancelled" || record.state === "failed")

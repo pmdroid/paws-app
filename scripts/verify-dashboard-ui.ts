@@ -548,10 +548,8 @@ async function verifyMergeCi() {
       itemId: `PAS-${id}`,
       repository: "acme/app",
       acceptedAt: at,
-      enqueuedAt: at,
       position: phase === "ci" ? null : phase === "merging" ? 1 : 2,
       waitingFor: phase === "ci" ? "ci" : "ahead",
-      detail: null,
       settings: { order: "queue", mainMoved: "ci", rule: null },
       steps: phase === "merging" ? [{ name: "GitHub CI", state: "done", detail: null }] : [],
       ...(phase === "ci"

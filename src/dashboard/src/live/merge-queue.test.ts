@@ -155,7 +155,6 @@ test("the merge queue reads queue facts, issue summaries and banners for the rea
     [1, "ENG-1", "ci"],
     [2, "ENG-2", "ahead"],
   ]);
-  expect(queue.entries[1]?.detail).toBe("Starts when #1 merges");
   expect(queue.entries[1]?.after).toEqual({ itemId: "ENG-1", files: [] });
   const status = expect.objectContaining({ means: "waiting" });
   expect(queue.issues).toEqual([
