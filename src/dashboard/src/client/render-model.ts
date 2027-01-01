@@ -40,6 +40,7 @@ export interface RenderModel {
   issueViewMode?: "simple" | "detailed";
   issueTab?: IssueTab;
   issueRailDefault?: boolean;
+  issueToolbar?: (actions: string) => void;
   mediaInfo?: ReadonlyMap<string, MediaInfo>;
 }
 

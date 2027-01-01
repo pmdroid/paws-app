@@ -197,6 +197,7 @@ export function render(model: RenderModel): Rendered {
                             model.issueRailDefault,
                             false,
                             model.issueTab,
+                            model.issueToolbar,
                           )
                         : model.phase !== "loading" && model.issues && route.view === "issues"
                           ? viewIssues(model.issues, route.id, model.mergeQueue, model.backlog)
@@ -489,6 +490,7 @@ function issuePage(
   railDefault = true,
   reader = false,
   tab: RenderModel["issueTab"] = "issue",
+  issueToolbar?: RenderModel["issueToolbar"],
 ): string {
   const item = snapshot.issue;
   const preview = snapshot.preview;
@@ -892,6 +894,7 @@ function issuePage(
       current,
       details: {
         mobile: !railDefault,
+        toolbar: issueToolbar,
         rail: railDefault,
       },
       back: subIssueBackLink(snapshot),

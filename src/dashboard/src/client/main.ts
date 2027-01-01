@@ -136,6 +136,7 @@ const repositoriesPage = lazyPage(
   async () => (await import("./repositories-page")).RepositoriesPage,
 );
 const issueStart = createIssueStart(reload);
+const mobileIssue = matchMedia("(max-width: 700px)");
 const wideIssue = matchMedia("(min-width: 1051px)");
 function railDefault() {
   return wideIssue.matches;
@@ -193,8 +194,8 @@ const loader = createPageLoader({ reader: workspaceReader, signedIn });
 const page = loader.data;
 let shownReader = "";
 
-const regions = ["#top", "#banner", "#page-content"] as const;
-const painted = new Map<string, string | ReactElement>();
+const regions = ["#top", "#banner", "#page-content", "#issue-toolbar"] as const;
+const painted = new WeakMap<Element, string | ReactElement>();
 
 const closeout = emptyCloseoutView();
 const logRequests = new Map<string, symbol>();
@@ -216,9 +217,10 @@ let currentIssueId: string | undefined;
 let showAllDone = false;
 
 registerChatFilters(paint);
-wideIssue.addEventListener("change", () => {
-  if (openIssue(currentRoute())) paint();
-});
+for (const breakpoint of [wideIssue, mobileIssue])
+  breakpoint.addEventListener("change", () => {
+    if (openIssue(currentRoute())) paint();
+  });
 document.addEventListener("click", onClick);
 document.addEventListener(
   "toggle",
@@ -764,7 +766,9 @@ function issueShortcut(key: string): boolean {
   const route = currentRoute();
   if (route.view !== "issues" || route.id === null) return false;
   const layout = document.querySelector(".issue-layout");
-  const actions = layout?.querySelector<HTMLDetailsElement>(".issue-actions-menu[open]");
+  const actions = document.querySelector<HTMLDetailsElement>(
+    "#issue-toolbar details[open], .issue-layout .issue-actions-menu[open]",
+  );
   if (key === "Escape" && actions) {
     actions.open = false;
     actions.querySelector("summary")?.focus();
@@ -887,6 +891,7 @@ function paint(): void {
   const settings = settingsPage.value;
   const chunkFailed =
     lazy?.failed || (browserList && issueBrowser.failed) || (!ownPage && pageRenderer.failed);
+  let toolbar = "";
   const model: RenderModel = {
     route,
     phase: chunkFailed ? "error" : phase,
@@ -913,6 +918,10 @@ function paint(): void {
     issueRailDefault: railDefault(),
     mediaInfo: evidence?.info,
   };
+  if (mobileIssue.matches)
+    model.issueToolbar = (actions) => {
+      toolbar = actions;
+    };
   const CostsPage = costsPage.value;
   const RepositoriesPage = repositoriesPage.value;
   const PluginDataPage = pluginPage.value;
@@ -1163,6 +1172,7 @@ function paint(): void {
   document.title = view.title;
   setHtml("#top", view.top);
   setHtml("#banner", view.banner);
+  setHtml("#issue-toolbar", toolbar);
   setHtml("#page-content", view.content);
   if (openDetail(model) && model.issue?.source === "live" && model.issue.costItemId)
     void needsInput.seen(currentEngine(), model.issue.costItemId, readCsrfToken(document));
@@ -1316,13 +1326,13 @@ function scrollToLinkedCard(): void {
 
 function setHtml(selector: (typeof regions)[number], html: string | ReactElement): void {
   const element = document.querySelector(selector);
-  if (!element || painted.get(selector) === html) return;
+  if (!element || painted.get(element) === html) return;
   const focus = selector === "#page-content" ? captureFocus(element) : null;
   const restoreReview = selector === "#page-content" ? holdReviewDecision(element) : null;
   const chat = selector === "#page-content" ? captureChat(element) : null;
   const logs = selector === "#page-content" ? captureLogs(element) : [];
   const scroll = selector === "#page-content" ? window.scrollY : 0;
-  painted.set(selector, html);
+  painted.set(element, html);
   if (selector === "#page-content") {
     evidencePage.value?.detach();
     workFiles.detach();
@@ -1466,6 +1476,8 @@ async function copyText(button: HTMLButtonElement, value: string) {
 function onClick(event: MouseEvent): void {
   const target = event.target;
   if (!(target instanceof Element)) return;
+  const stop = document.querySelector<HTMLDetailsElement>("#issue-toolbar details[open]");
+  if (stop && !stop.contains(target)) stop.open = false;
   const preview = target.closest<HTMLButtonElement>("[data-approve-preview]");
   if (preview?.dataset.approvePreview) {
     preview.disabled = true;

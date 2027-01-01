@@ -6,13 +6,15 @@ export function mobileDetails() {
     <button
       type="button"
       className="btn sm work-details-open"
+      aria-label="Details"
+      title="Details"
       data-issue-dialog="issue-details"
       aria-haspopup="dialog"
       aria-controls="issue-details"
       aria-expanded="false"
     >
       <PanelRight size={15} aria-hidden="true" />
-      Details
+      <span>Details</span>
     </button>,
   );
 }

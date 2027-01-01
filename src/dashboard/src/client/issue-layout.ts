@@ -50,6 +50,7 @@ export interface IssueLayoutSlots {
   current: string;
   details?: {
     mobile: boolean;
+    toolbar?: ((actions: string) => void) | undefined;
     rail: boolean;
   };
   back?: string;
@@ -99,11 +100,13 @@ export function issueLayout(slots: IssueLayoutSlots): string {
   const simple = slots.view === "simple" && slots.simple !== "";
   const { details } = slots;
   const actions = `<div class="issue-intro-actions">${slot("controls", slots.controls)}${details?.mobile ? mobileDetails() : ""}</div>`;
+  details?.toolbar?.(actions);
   const title = `<h1 class="issue-title">${esc(slots.title)}</h1>`;
   return `<article class="issue-page issue-layout" data-issue-view="${slots.view}" data-issue-status="${status.kind}">
     <section class="issue-intro">
       ${slots.back ?? ""}<code class="issue-code">${esc(slots.id)}</code>
-      ${details ? `<div class="issue-headline">${title}${actions}</div>` : title}
+      ${details ? `<div class="issue-headline">${title}${details.toolbar ? "" : actions}</div>` : title}
+      ${details?.toolbar ? '<p id="issue-control-status" class="muted" role="status"></p>' : ""}
       ${slots.preview ?? ""}
       ${slots.tab ? issueTabs(slots.tab, status.kind === "decision") : ""}
     </section>

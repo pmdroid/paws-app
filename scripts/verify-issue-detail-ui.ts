@@ -67,6 +67,8 @@ const server = Bun.serve({
   async fetch(req) {
     const path = new URL(req.url).pathname;
     if (path === "/api/auth/session") return localSessionResponse("test-only");
+    if (path === "/api/execution-controls")
+      return Response.json({ available: true, actions: ["stop"] });
     if (path === "/api/runners")
       return Response.json({ setupRequired: false, workspaceReady: true, runners: [] });
     if (path === "/api/issues/" + id) return Response.json(detail);
@@ -150,6 +152,18 @@ try {
       await expect(page.locator("#issue-rail-toggle")).toHaveCount(0);
     }
     if (width === 390) {
+      const stop = topbar.locator("#execution-controls summary");
+      await expect(stop).toHaveText("Stop agent");
+      await expect(topbar.getByRole("button", { name: "Details" })).toBeVisible();
+      await expect(page.locator(".issue-headline .issue-intro-actions")).toHaveCount(0);
+      const before = await title.boundingBox();
+      await stop.click();
+      const confirm = topbar.getByRole("button", { name: "Confirm stop" });
+      await expect(confirm).toBeVisible();
+      expect(await title.boundingBox()).toEqual(before);
+      await page.keyboard.press("Escape");
+      await expect(confirm).toBeHidden();
+      await expect(stop).toBeFocused();
       const stages = page.getByRole("button", { name: "Issue stages" });
       await expect(page.locator("#issue-stages")).toBeHidden();
       await stages.press("Enter");

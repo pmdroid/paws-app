@@ -166,58 +166,117 @@ dialog#issue-details .issue-rail > section:first-child > h2:first-child {
 #issue-details .issue-actions a svg {
   margin-inline-start: auto;
 }
+#issue-toolbar:not(:has(.issue-intro-actions)),
+#issue-toolbar [data-issue-slot="controls"]:not(:has(#execution-controls:not([hidden]))),
+#issue-control-status:empty {
+  display: none;
+}
+#issue-toolbar .issue-intro-actions,
+#issue-toolbar #execution-controls .row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: nowrap;
+}
+#issue-toolbar :is(.work-details-open, summary, [data-control]:not([data-control="stop"])) {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  width: auto;
+  min-width: 32px;
+  min-height: 30px;
+  height: 30px;
+  border: 1px solid var(--g4);
+  padding: 2px 7px;
+  font-size: var(--t-meta);
+  border-radius: var(--radius-s);
+  white-space: nowrap;
+}
+#issue-toolbar svg {
+  width: 15px;
+  height: 15px;
+}
+/* Why: Extend the compact controls' tap areas into the space above and below them. */
+#issue-toolbar :is(.work-details-open, summary, [data-control]:not([data-control="stop"]))::after {
+  content: "";
+  position: absolute;
+  inset: -5px -2px;
+}
+#issue-toolbar .stop-confirm {
+  position: absolute;
+  inset: calc(100% + 4px) 8px auto auto;
+  width: min(300px, 100vw - 16px);
+  padding: var(--s-3);
+  border: 1px solid var(--g4);
+  border-radius: var(--radius-s);
+  background: var(--g0);
+  color: var(--g9);
+  font-size: var(--t-body);
+  white-space: normal;
+  box-shadow: 0 4px 16px #0002;
+}
+#issue-toolbar .stop-confirm p {
+  margin: 0 0 var(--s-2);
+}
+#issue-toolbar [data-control="stop"] {
+  width: auto;
+  min-height: 36px;
+  padding-inline: var(--s-3);
+  border: 1px solid currentColor;
+  color: var(--bad-text);
+}
+#issue-toolbar details {
+  gap: 0;
+}
+.issue-back-link svg {
+  display: none;
+}
 @media (max-width: 700px) {
-  .issue-layout .issue-headline {
-    gap: 6px;
-  }
-  .issue-layout .issue-headline .issue-intro-actions:has(#execution-controls:not([hidden])) {
-    width: 100%;
-    justify-content: space-between;
-  }
-  .issue-layout .issue-headline .issue-intro-actions {
-    gap: 6px;
-  }
-  .issue-layout
-    .issue-headline
-    :is(
-      .work-details-open,
-      #execution-controls button:not([data-control="stop"]),
-      #execution-controls summary
-    ) {
-    position: relative;
-    height: auto;
-    min-height: 30px;
-    padding: 2px 7px;
-    gap: 5px;
-    font-size: var(--t-meta);
-  }
-  /* Why: Extend the tap area into the gap above and below each compact action. */
-  .issue-layout
-    .issue-headline
-    :is(
-      .work-details-open,
-      #execution-controls button:not([data-control="stop"]),
-      #execution-controls details:not([open]) > summary
-    )::after {
-    content: "";
-    position: absolute;
-    inset: -5px 0;
-  }
-  .issue-layout .issue-headline :is(.work-details-open, #execution-controls) svg {
-    width: 13px;
-    height: 13px;
+  [data-work-view] .ds-topbar:has(#issue-toolbar .issue-intro-actions) {
+    flex-wrap: nowrap;
+    min-height: 46px;
   }
   :is(#issue-details, #issue-history) .work-disclosure > summary,
   #issue-details .issue-actions > :is(a, button) {
     min-height: 44px;
   }
 }
-@media (max-width: 360px) {
-  .issue-layout .issue-headline .work-details-open svg {
+@media (max-width: 425px) {
+  [data-work-view]
+    .ds-topbar:has(#issue-toolbar .issue-intro-actions)
+    .issue-back-link
+    + .ds-crumb-sep,
+  .ds-topbar:has(#issue-toolbar .issue-intro-actions) .issue-back-link span {
     display: none;
   }
-  .issue-layout .issue-headline #execution-controls > div {
-    gap: 5px;
+  .ds-topbar:has(#issue-toolbar .issue-intro-actions) .issue-back-link svg {
+    display: block;
+  }
+}
+@media (max-width: 520px) {
+  #issue-toolbar .row > button span,
+  #issue-toolbar:has(.row > button) .work-details-open span {
+    display: none;
+  }
+}
+@media (max-width: 374px) {
+  #issue-toolbar .work-details-open span {
+    display: none;
+  }
+  #issue-toolbar .row:has(> button) summary span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
+@media (max-width: 349px) {
+  #issue-toolbar .row:not(:has(> button)) summary svg {
+    display: none;
   }
 }
 

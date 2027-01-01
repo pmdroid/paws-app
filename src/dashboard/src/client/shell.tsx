@@ -17,6 +17,7 @@ import {
 } from "react-router";
 import {
   ChevronsLeft,
+  ChevronLeft,
   ChevronRight,
   Copy,
   Inbox,
@@ -567,8 +568,13 @@ export function Breadcrumb({
           </>
         ) : detail && route.view === "issues" ? (
           <>
-            <Link to={routePath({ view: "issues", id: null })} className="ds-crumb shrink-0">
-              {title}
+            <Link
+              to={routePath({ view: "issues", id: null })}
+              className="ds-crumb issue-back-link shrink-0"
+              aria-label={title}
+            >
+              <ChevronLeft size={15} aria-hidden="true" />
+              <span>{title}</span>
             </Link>
             <span aria-hidden="true" className="ds-crumb-sep">
               /
@@ -982,6 +988,7 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
             )}
             {authenticated && route.view === "costs" && <MonthlySpend key={workspaceReader()} />}
             <div className="flex shrink-0 items-center gap-2 workspace-actions">
+              {authenticated && issueDetail && <div id="issue-toolbar" />}
               {authenticated && (
                 <CommandPalette onNavigate={(path) => void router.navigate(path)} />
               )}
