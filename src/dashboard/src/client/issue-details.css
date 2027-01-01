@@ -168,7 +168,7 @@ dialog#issue-details .issue-rail > section:first-child > h2:first-child {
 }
 @media (max-width: 700px) {
   .issue-layout .issue-headline {
-    gap: var(--s-2);
+    gap: 6px;
   }
   .issue-layout .issue-headline .issue-intro-actions:has(#execution-controls:not([hidden])) {
     width: 100%;
@@ -179,8 +179,33 @@ dialog#issue-details .issue-rail > section:first-child > h2:first-child {
   }
   .issue-layout
     .issue-headline
-    :is(.work-details-open, #execution-controls button, #execution-controls summary) {
-    padding-inline: 9px;
+    :is(
+      .work-details-open,
+      #execution-controls button:not([data-control="stop"]),
+      #execution-controls summary
+    ) {
+    position: relative;
+    height: auto;
+    min-height: 30px;
+    padding: 2px 7px;
+    gap: 5px;
+    font-size: var(--t-meta);
+  }
+  /* Why: Extend the tap area into the gap above and below each compact action. */
+  .issue-layout
+    .issue-headline
+    :is(
+      .work-details-open,
+      #execution-controls button:not([data-control="stop"]),
+      #execution-controls details:not([open]) > summary
+    )::after {
+    content: "";
+    position: absolute;
+    inset: -5px 0;
+  }
+  .issue-layout .issue-headline :is(.work-details-open, #execution-controls) svg {
+    width: 13px;
+    height: 13px;
   }
   :is(#issue-details, #issue-history) .work-disclosure > summary,
   #issue-details .issue-actions > :is(a, button) {

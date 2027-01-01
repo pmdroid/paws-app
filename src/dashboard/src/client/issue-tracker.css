@@ -508,7 +508,7 @@
     justify-content: space-between;
   }
   .issue-layout .issue-tabs [role="tab"] {
-    min-height: 44px;
+    min-height: 36px;
     font-size: 13px;
   }
   .issue-artifacts .evidence-more {
