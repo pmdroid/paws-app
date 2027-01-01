@@ -14,6 +14,7 @@ export {
   decodePolicyChunk,
   type AskTeamContext,
   type AskTeamHook,
+  type AskTeamOption,
   type CloseoutCarry,
   type CloseoutProgressHook,
   type PullRequestHook,

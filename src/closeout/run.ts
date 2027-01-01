@@ -550,6 +550,16 @@ export async function decideCloseoutGate(input: GateInput): Promise<GateResult> 
   const candidate = { ...input, head };
   const evaluation =
     rejectedByRulecheck(candidate) ?? recordRulecheck(candidate, await decideRecorded(candidate));
+  /* Why: The recorded round ended as failed, and its stored outcome decides whether the commit may merge. An approved
+   * bypass changes that outcome without a new round, so the result closes the round again.
+   */
+  if (
+    input.progress &&
+    evaluation.decision &&
+    evaluation.outcome === "accepted" &&
+    evaluation.bypasses?.length
+  )
+    liveIdentity.set(input.progress, progressIdentity(input.taskId, evaluation.decision));
   if (input.reportDir) {
     await appendDecisionHistory(input.reportDir, {
       evaluation: 1,

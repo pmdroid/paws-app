@@ -274,6 +274,12 @@ import type { HostTools } from "./host-tools";
 import { notebookBrief, notebookToolsFor } from "./notebook-tools";
 import { sessionSearchToolsFor } from "./session-search-tools";
 import { fileAutoSplitSteps, splitLimit, splitToolsFor } from "./issue-split";
+import {
+  bypassTools,
+  failuresOnRecordSteps,
+  refusedBypassOffer,
+  requestedBypass,
+} from "./bypass-request";
 import { joinHostTools, repositoryNote, repositoryTools } from "./repositories";
 import { pullRequestLabelTools } from "./pull-request-label-tool";
 import { suggestDecisionsSteps } from "../decisions";
@@ -4656,7 +4662,9 @@ export class Orchestrator {
           fromTurn: reusableTurn,
         })
       : fromCiFix?.carried;
-    let decide = options.decide ?? false;
+    let decide =
+      options.decide ??
+      (await this.store.run((q) => failuresOnRecordSteps(q, item.id, { base, head })));
     for (let pass = 0; ; pass++) {
       const before = (await this.store.run((q) => getWorkItemSteps(q, item.id))) ?? item;
       const since = this.now();
@@ -4770,7 +4778,12 @@ export class Orchestrator {
         continue;
       }
       if (await this.retryChangedCloseoutPolicy(owner, verdict.result, head)) return;
-      if (pass < 2 && decide && !verdict.result?.reviewerFault) {
+      if (
+        pass < 2 &&
+        decide &&
+        !verdict.result?.reviewerFault &&
+        !requestedBypass(after.checkpoint?.bypassRequest, verdict.result)
+      ) {
         decide = false;
         continue;
       }
@@ -6574,10 +6587,12 @@ export class Orchestrator {
       : undefined;
     const rounds = await this.store.run((q) => fixRoundsSteps(q, item.id));
     const limit = await this.fixRoundLimit(item);
+    const asked = requestedBypass(current.checkpoint?.bypassRequest, result);
     const fixing =
-      !stalled && (failed || unfinished) && !exhausted && !setupFailed && rounds < limit;
+      !asked && !stalled && (failed || unfinished) && !exhausted && !setupFailed && rounds < limit;
     const stop =
-      spent || checks.some((check) => check.state !== "passed" && check.state !== "skipped")
+      !asked &&
+      (spent || checks.some((check) => check.state !== "passed" && check.state !== "skipped"))
         ? await this.earlyReviewRounds(
             current,
             result,
@@ -6689,6 +6704,7 @@ export class Orchestrator {
       if (stop === null) return restartWithFindings();
     }
     if (
+      !asked &&
       ((exhausted &&
         checks.every((check) => check.state !== "exhausted" || check.kind === "review")) ||
         stop !== null) &&
@@ -6743,6 +6759,7 @@ export class Orchestrator {
       publicUrl: this.options.publicUrl ?? null,
       ...(rules.length > 0 ? { rules } : {}),
       ...(unfinishedReason ? { unfinished: unfinishedReason } : {}),
+      ...(asked ? { requested: asked } : {}),
       checks: checks.map((check) => ({
         id: check.id,
         kind: check.kind,
@@ -7147,7 +7164,11 @@ export class Orchestrator {
     }
     const candidate = await this.candidateForItem(item, { base, head });
     if (!candidate) return;
-    const decide = readBoolean(payload, "decide") === true;
+    /* Why: A job that waits for executions already judged the recorded results and then sent the checks that had none.
+     * Judging them again at each look runs the rule probes again, and the checks never end.
+     */
+    const { waitsFor = [] } = payload as { waitsFor?: string[] };
+    const decide = readBoolean(payload, "decide") === true && waitsFor.length === 0;
     const heldCheck = readString(payload, "heldCheck") ?? undefined;
     const { turn } = payload as { turn?: Turn };
     await this.evaluateHead(item, worktree, base, head, candidate, {
@@ -8571,6 +8592,13 @@ export class Orchestrator {
           await this.flush();
           return { answer: PUSH_CONFLICT_RESTARTED };
         }
+        const refused = await refusedBypassOffer(
+          this.store,
+          item.id,
+          request.options ?? [],
+          linkAskAvailable(this.options.publicUrl),
+        );
+        if (refused !== null) return { answer: refused };
         const repository = await this.repositoryForItem(item);
         const toolchain = await toolchainPullContext({
           question: request.question,
@@ -12129,6 +12157,9 @@ export class Orchestrator {
           })
         : undefined,
       working ? await this.labelTools(item, repository) : undefined,
+      working && linkAskAvailable(this.options.publicUrl)
+        ? bypassTools({ store: this.store, itemId: item.id, runId: input.runId })
+        : undefined,
     );
     const { hostTools, runSecrets, extensionNotes, externalDetails, pluginSkills } =
       await extensionInputs(working ? file : undefined, baseTools);

@@ -10,6 +10,7 @@ import {
   type PolicyBlock,
 } from "../db";
 import type { RuleApproval } from "../closeout";
+import type { BypassRequest } from "../core";
 import { shortCommit } from "../questions";
 import { askSteps } from "./operations";
 import {
@@ -66,6 +67,7 @@ export async function askCloseoutHelp(
     publicUrl?: string | null;
     unfinished?: string;
     checks?: readonly CloseoutHelpCheck[];
+    requested?: BypassRequest;
     rules?: readonly RuleApproval[];
     policyBlock?: { repository: string; unreadable: MainPolicyError; cause?: PolicyBlock["cause"] };
   },
@@ -104,7 +106,7 @@ export async function askCloseoutHelp(
             ? `${unfinished}\n\nApprove a bypass for this commit with a reason, send the agent guidance, or stop.`
             : rules.length > 0
               ? ruleDetail(rules)
-              : bypassDetail(help, input.error),
+              : bypassDetail(help, input.error, input.requested),
           publicUrl: input.publicUrl ?? null,
           now: input.now,
           ...(input.version !== undefined ? { version: input.version } : {}),
@@ -184,8 +186,17 @@ export async function askCloseoutHelp(
   if (linked) emitJobReady(store);
 }
 
-function bypassDetail(help: CloseoutHelp, error: string | undefined): string {
+function bypassDetail(
+  help: CloseoutHelp,
+  error: string | undefined,
+  requested: BypassRequest | undefined,
+): string {
   const count = help.failedChecks.length;
+  if (requested)
+    return [
+      `The agent asks to bypass ${help.failedChecks.join(", ")} on ${shortCommit(help.head)}: ${requested.reason}`,
+      "Bypass a failed check for this commit with a reason, send the agent guidance, or stop.",
+    ].join("\n\n");
   return [
     ...(error ? [error] : []),
     `Closeout stopped on ${shortCommit(help.head)}: ${count === 1 ? "1 check" : `${count} checks`} failed (${help.failedChecks.join(", ")}).`,
