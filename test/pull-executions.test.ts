@@ -338,6 +338,18 @@ describe("the pull request execution", () => {
     await w.publish();
     await w.publish({ recordedPull: 1 });
     expect(await w.call()).toMatchObject({ state: "done", number: 1 });
+    expect(w.sent).toEqual(["open"]);
+  });
+
+  test("a pass that finds the text of the last one keeps it, but a new commit gets the new text", async () => {
+    const w = await world();
+    await w.publish();
+    const kept = { title: "Add widgets", body: "the short report" };
+    w.remote.changes[0] = { ...w.remote.changes[0]!, ...kept };
+    await w.publish({ recordedPull: 1, kept });
+    expect(w.sent).toEqual(["open"]);
+    await w.publish({ head: NEXT, recordedPull: 1, kept });
+    expect(w.sent).toEqual(["open", "edit"]);
   });
 
   test("the finished one is known after an early draft, also when nothing is left to change", async () => {
