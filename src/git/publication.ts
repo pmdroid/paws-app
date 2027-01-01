@@ -366,12 +366,15 @@ export function publicationExec(
       command === "fetch" &&
       objects.length > 0 &&
       objects.every((arg) => /^[a-f0-9]{40,64}$/.test(arg));
+    const filtered = command === "fetch" && args.some((arg) => arg.startsWith("--filter="));
     const call = {
       ...{ gitExec, credential, args, options, command, remote, operation, relay },
       objects: byId,
+      filtered,
     };
     const persistent =
-      (command === "push" || (command === "fetch" && !byId)) && persistentRepository(root, remote);
+      (command === "push" || (command === "fetch" && !byId && !filtered)) &&
+      persistentRepository(root, remote);
     if (!persistent) return publish(call);
     if (
       command === "push" &&
@@ -407,6 +410,7 @@ async function publish(
     remote: string;
     operation: number;
     objects: boolean;
+    filtered: boolean;
     relay: boolean;
   },
   persistent?: { repository: string; stale: boolean },
@@ -433,6 +437,11 @@ async function publish(
   try {
     if (persistent) await openRepository(run, repository, persistent.stale);
     else if (command !== "clone") await run(["init", "--bare", "--template=", repository]);
+    if (call.filtered) {
+      // Why: Git only accepts missing files from a remote that has a name.
+      await run(["--git-dir", repository, "config", "remote.origin.url", remote]);
+      publicationArgs = publicationArgs.map((arg) => (arg === remote ? "origin" : arg));
+    }
     if (command === "push") {
       try {
         if (persistent)

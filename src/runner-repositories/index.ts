@@ -355,6 +355,15 @@ export function createRunnerRepositories(options: {
   ) {
     const origin = relayAccess(remoteUrl)?.remoteUrl ?? remoteUrl;
     await invoke(["--git-dir", mirror, "config", "remote.origin.url", origin], signal);
+    // Why: Without the mirror's own filter each refresh downloads every file of the history again.
+    const filter = wanted.objects
+      ? ""
+      : (
+          await invoke(
+            ["--git-dir", mirror, "config", "--default", "", "remote.origin.partialclonefilter"],
+            signal,
+          )
+        ).trim();
     await network({
       operation: "fetch",
       remoteUrl,
@@ -362,6 +371,7 @@ export function createRunnerRepositories(options: {
       cwd: options.root,
       dest: mirror,
       ...wanted,
+      ...(filter ? { filter } : {}),
       env,
       signal,
     });
