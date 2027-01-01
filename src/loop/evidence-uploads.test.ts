@@ -359,7 +359,7 @@ test("the last answer about a file decides whether it is uploaded", async () => 
     { file: unanswered, outcome: "stale" },
     { file: refused, outcome: "accepted" },
     { file: refused, outcome: "changes_requested" },
-  ];
+  ] as const;
   await seed(f.db, (q) =>
     q.orm.insert(q.t.visualReview).values(
       answers.map(({ file, outcome }, index) => ({

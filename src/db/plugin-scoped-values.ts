@@ -1,10 +1,13 @@
 import { and, eq, inArray } from "drizzle-orm";
 import type { Q } from "./db";
+import type { PluginValueScope } from "./schema-pg";
+
+export type { PluginValueScope };
 
 export type PluginScopedKey = {
   workspaceId: string;
   pluginId: string;
-  scope: "member" | "repository";
+  scope: PluginValueScope;
 };
 export type PluginScopedRow = { id: string; revision: number; values: Record<string, unknown> };
 

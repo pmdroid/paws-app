@@ -13,6 +13,7 @@ import {
   listOpenQuestions,
   mergeWaitsSteps,
   type Db,
+  type pgSchema,
 } from "../db";
 import { CodeHostError } from "../plugins";
 import { findOpenQuestion, getQuestion } from "../questions";
@@ -38,7 +39,7 @@ afterEach(async () => {
   for (const close of open.splice(0)) await close();
 });
 
-function setJob(db: Db, id: number, values: { status?: string; runAt?: number }) {
+function setJob(db: Db, id: number, values: { status?: pgSchema.JobStatus; runAt?: number }) {
   return db.run((q) => q.exec(q.orm.update(q.t.job).set(values).where(eq(q.t.job.id, id))));
 }
 

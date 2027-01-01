@@ -1,17 +1,12 @@
+import { storedRow } from "./stored-row";
+import type { LinkAskKind } from "../core";
 import { and, asc, eq, getTableColumns, inArray, isNull, sql } from "drizzle-orm";
 import type { RestartReason } from "../core";
 import { type Q, type Db, type Steps } from "./db";
 import { jsonText } from "./json-text";
-import type { linkAsk as linkAskTable } from "./schema-pg";
+import { linkAsk as linkAskTable } from "./schema-pg";
 
-export type LinkAskKind =
-  | "bypass"
-  | "screenshots"
-  | "risk"
-  | "question"
-  | "rounds"
-  | "rule"
-  | "spend";
+export type { LinkAskKind };
 
 export type LinkAskDecision =
   | "approve"
@@ -265,10 +260,11 @@ type LinkAskRow = Omit<typeof linkAskTable.$inferSelect, "answerers" | "rounds" 
 };
 
 function mapLinkAsk(row: LinkAskRow): LinkAsk {
+  storedRow(linkAskTable, row, row.questionId);
   return {
     questionId: row.questionId,
     itemId: row.itemId,
-    kind: row.kind as LinkAskKind,
+    kind: row.kind,
     headCommit: row.headCommit,
     link: row.link,
     title: row.title,

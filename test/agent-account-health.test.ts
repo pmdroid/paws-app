@@ -36,6 +36,7 @@ import { RUNNER_MEMORY_ACCOUNT_PROTOCOL, type RunnerResult } from "../src/runner
 import { writeAgentCredentialSteps } from "../src/credentials";
 import { copyMigratedPglite, tempStore } from "./pglite";
 import { currentRunnerHost, sealedCredentialSecret, seed as insert } from "./pglite-fixtures";
+import type { RunnerStatus } from "../src/core";
 
 const NOW = 1_800_000_000_000;
 const bindingReadiness = (db: Db, input: Parameters<typeof bindingReadinessSteps>[1]) =>
@@ -87,7 +88,7 @@ async function seed(db: Db) {
         workspaceId: "W1",
         ownerUserId: "U1",
         name: id,
-        status: "active",
+        status: "active" as const,
         createdAt: NOW,
         lastSeenAt: NOW,
       })),
@@ -143,7 +144,7 @@ async function fixture() {
 
 const setRunner = (
   db: Db,
-  values: { lastSeenAt?: number; status?: string; revokedAt?: number },
+  values: { lastSeenAt?: number; status?: RunnerStatus; revokedAt?: number },
   id?: string,
 ) =>
   write(db, (q) => {

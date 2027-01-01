@@ -1,3 +1,4 @@
+import type { CloseoutItemState } from "../core";
 import { and, asc, eq, isNull } from "drizzle-orm";
 import { type Q, type Steps, type Db } from "./db";
 
@@ -5,7 +6,7 @@ export type CloseoutBypassCheck = {
   questionId: string;
   checkId: string;
   kind: string;
-  state: string;
+  state: CloseoutItemState;
   attempt: number | null;
   message: string;
   reason: string | null;
@@ -14,10 +15,18 @@ export type CloseoutBypassCheck = {
   approvedAt: number | null;
 };
 
+export type NewCloseoutBypassCheck = {
+  id: string;
+  kind: string;
+  state: CloseoutItemState;
+  attempt?: number;
+  message: string;
+};
+
 export function* saveCloseoutBypassChecksSteps(
   q: Q,
   questionId: string,
-  checks: readonly { id: string; kind: string; state: string; attempt?: number; message: string }[],
+  checks: readonly NewCloseoutBypassCheck[],
 ) {
   for (const [ordinal, check] of checks.entries())
     yield* q.exec(
@@ -36,7 +45,7 @@ export function* saveCloseoutBypassChecksSteps(
 export async function saveCloseoutBypassChecks(
   store: Db,
   questionId: string,
-  checks: readonly { id: string; kind: string; state: string; attempt?: number; message: string }[],
+  checks: readonly NewCloseoutBypassCheck[],
 ): Promise<void> {
   await store.run((q) => saveCloseoutBypassChecksSteps(q, questionId, checks));
 }

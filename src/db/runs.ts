@@ -1,3 +1,4 @@
+import { storedRow } from "./stored-row";
 import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, notExists, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import { type Checkpoint, type GitCommitPolicy, type RunKind, type RunStatus } from "../core";
@@ -177,12 +178,13 @@ export async function saveRunResult(
 }
 
 function mapRun(q: Q, row: typeof q.t.run.$inferSelect): StoredRun {
+  storedRow(q.t.run, row, row.id);
   return {
     id: row.id,
     itemId: row.itemId,
-    kind: row.kind as RunKind,
+    kind: row.kind,
     agent: row.agent,
-    status: row.status as RunStatus,
+    status: row.status,
     checkpoint: row.checkpoint as Checkpoint | null,
     freshSession: row.freshSession === 1,
     createdAt: row.createdAt,

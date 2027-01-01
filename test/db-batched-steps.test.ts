@@ -12,6 +12,7 @@ import {
   reviewerFaultHoldsSteps,
   type Db,
   type HeldHandoff,
+  type pgSchema,
 } from "../src/db";
 import { pgliteDb, sqlRows, sqlRun, tempStore } from "./pglite";
 import { insertWorkItem, withoutForeignKeys } from "./pglite-fixtures";
@@ -36,7 +37,7 @@ async function statements(db: Db, read: () => Promise<unknown>): Promise<number>
 function insertJob(
   db: Db,
   payload: unknown,
-  status = "pending",
+  status: pgSchema.JobStatus = "pending",
   queue: string = JOB_KIND.reverify,
 ) {
   return db.run(function* (q) {

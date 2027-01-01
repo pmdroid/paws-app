@@ -7,6 +7,23 @@ export const sessionMirrorProvider = pgTable("session_mirror_provider", {
   updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
 });
 
+export const SESSION_MIRROR_EVENT_KINDS = [
+  "session_started",
+  "thought",
+  "action",
+  "response",
+  "error",
+  "plan",
+  "question_opened",
+  "question_answered",
+  "waiting_on_person",
+  "summary",
+  "session_ended",
+] as const;
+export type SessionMirrorEventKind = (typeof SESSION_MIRROR_EVENT_KINDS)[number];
+export const SESSION_MIRROR_DELIVERY_OUTCOMES = ["delivered", "failed", "skipped"] as const;
+export type SessionMirrorDeliveryOutcome = (typeof SESSION_MIRROR_DELIVERY_OUTCOMES)[number];
+
 export const sessionMirrorEvent = pgTable(
   "session_mirror_event",
   {
@@ -18,11 +35,11 @@ export const sessionMirrorEvent = pgTable(
     itemId: text("item_id").notNull(),
     issueExternalId: text("issue_external_id").notNull(),
     issueKey: text("issue_key").notNull(),
-    kind: text().notNull(),
+    kind: text({ enum: SESSION_MIRROR_EVENT_KINDS }).notNull(),
     payload: text().notNull(),
     occurredAt: bigint("occurred_at", { mode: "number" }).notNull(),
     deliveredAt: bigint("delivered_at", { mode: "number" }),
-    outcome: text(),
+    outcome: text({ enum: SESSION_MIRROR_DELIVERY_OUTCOMES }),
     attempts: integer().default(0).notNull(),
     nextAttemptAt: bigint("next_attempt_at", { mode: "number" }),
     claimedBy: text("claimed_by"),
@@ -47,6 +64,11 @@ export const sessionMirrorEvent = pgTable(
   ],
 );
 
+export const SESSION_MIRROR_INBOUND_KINDS = ["message", "answer", "stop"] as const;
+export type SessionMirrorInboundKind = (typeof SESSION_MIRROR_INBOUND_KINDS)[number];
+export const SESSION_MIRROR_INBOUND_OUTCOMES = ["applied", "refused", "failed"] as const;
+export type SessionMirrorInboundOutcome = (typeof SESSION_MIRROR_INBOUND_OUTCOMES)[number];
+
 /* Why: Verified events a source plugin sent back for a session: a message, an answer, a stop request. `dedupe_key` is the instance and the plugin's event id, so a redelivery adds nothing. */
 export const sessionMirrorInbound = pgTable(
   "session_mirror_inbound",
@@ -55,14 +77,14 @@ export const sessionMirrorInbound = pgTable(
     instance: text().notNull(),
     eventId: text("event_id").notNull(),
     sessionId: text("session_id").notNull(),
-    kind: text().notNull(),
+    kind: text({ enum: SESSION_MIRROR_INBOUND_KINDS }).notNull(),
     actorId: text("actor_id").notNull(),
     questionId: text("answers_question"),
     body: text(),
     occurredAtMs: bigint("occurred_at_ms", { mode: "number" }).notNull(),
     receivedAt: bigint("received_at", { mode: "number" }).notNull(),
     handledAt: bigint("handled_at", { mode: "number" }),
-    outcome: text(),
+    outcome: text({ enum: SESSION_MIRROR_INBOUND_OUTCOMES }),
     attempts: integer().default(0).notNull(),
     nextAttemptAt: bigint("next_attempt_at", { mode: "number" }),
     claimedBy: text("claimed_by"),

@@ -19,6 +19,7 @@ import { testInferenceProviders } from "./inference-catalogue";
 import { tempStore } from "./pglite";
 import { insertWorkItemSteps, seed, withoutForeignKeys } from "./pglite-fixtures";
 import { fakeAgent, ownAgent } from "./plugin-sources";
+import type { WorkItemState } from "../src/core";
 
 const NOW = 1_800_000_000_000;
 const ACTION = "agent-accounts.signed-out-for-workspace-pay";
@@ -124,14 +125,14 @@ async function fixture(db: Db, secretsDir: string) {
       ),
     item: async (
       id: string,
-      values: { ownerUserId: string; state: string; paidBy: "member" | "workspace" },
+      values: { ownerUserId: string; state: WorkItemState; paidBy: "member" | "workspace" },
     ) => {
       await db.run((q) => insertWorkItemSteps(q, id, NOW));
       await db.run((q) =>
         q.exec(q.orm.update(q.t.workItem).set(values).where(eq(q.t.workItem.id, id))),
       );
     },
-    move: (id: string, state: string) =>
+    move: (id: string, state: WorkItemState) =>
       db.run((q) =>
         q.exec(q.orm.update(q.t.workItem).set({ state }).where(eq(q.t.workItem.id, id))),
       ),

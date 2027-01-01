@@ -1,11 +1,12 @@
 import { ExternalLink } from "lucide-react";
 import { useEffect, useRef, type ReactNode } from "react";
-import type { WorkflowRunNow, WorkflowShown, WorkflowStepNow, WorkflowThing } from "../workflows";
+import type { WorkflowRunShownState, WorkflowStepState } from "../../../core";
+import type { WorkflowShown, WorkflowThing } from "../workflows";
 import { Time, WorkLink } from "./plugin-page-values";
 import { Button } from "./ui/button";
 import type { Failure } from "./workflow-requests";
 
-export const RUN_STATES: Record<WorkflowRunNow, string> = {
+export const RUN_STATES: Record<WorkflowRunShownState, string> = {
   waiting: "Waits for a decision",
   stuck: "Needs a look",
   running: "Running",
@@ -13,7 +14,7 @@ export const RUN_STATES: Record<WorkflowRunNow, string> = {
   stopped: "Stopped",
   replaced: "Replaced by a newer one",
 };
-export const STEP_STATES: Record<WorkflowStepNow, string> = {
+export const STEP_STATES: Record<WorkflowStepState, string> = {
   open: "Not started",
   ready: "Starts now",
   running: "Running",
@@ -23,17 +24,17 @@ export const STEP_STATES: Record<WorkflowStepNow, string> = {
   failed: "Failed",
   unclear: "Nobody knows if it worked",
 };
-type State = WorkflowRunNow | WorkflowStepNow;
+type State = WorkflowRunShownState | WorkflowStepState;
 const TONES: Partial<Record<State, string>> = {
   ...{ waiting: "wait", asking: "wait", stuck: "bad", failed: "bad", unclear: "bad" },
   ...{ running: "live", ready: "live", done: "ok" },
 };
-export const RunState = ({ state }: { state: WorkflowRunNow }) => (
+export const RunState = ({ state }: { state: WorkflowRunShownState }) => (
   <span className="wf-state" data-tone={TONES[state]}>
     {RUN_STATES[state]}
   </span>
 );
-export const StepState = ({ state }: { state: WorkflowStepNow }) => (
+export const StepState = ({ state }: { state: WorkflowStepState }) => (
   <span className="wf-state" data-tone={TONES[state]}>
     {STEP_STATES[state]}
   </span>

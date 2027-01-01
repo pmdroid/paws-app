@@ -1,5 +1,9 @@
+import { ISSUE_CLOSED_OUTCOMES } from "../../core";
 import { bigint, check, index, integer, pgTable, text } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
+
+export const ISSUE_PROVIDER_EVENT_OUTCOMES = ["handled", "refused", "stale", "failed"] as const;
+export type IssueProviderEventOutcome = (typeof ISSUE_PROVIDER_EVENT_OUTCOMES)[number];
 
 /* Why: Verified events from issue providers, one row per provider event. `dedupe_key` is the instance and the provider's event id, so a redelivery or a poll that sees the same event again adds nothing. Rows wait unhandled until the intake worker claims them; `outcome` says what core did. */
 export const issueProviderEvent = pgTable(
@@ -11,9 +15,9 @@ export const issueProviderEvent = pgTable(
     externalId: text("external_id").notNull(),
     issueKey: text("issue_key"),
     event: text().notNull(),
-    outcome: text(),
+    outcome: text({ enum: ISSUE_PROVIDER_EVENT_OUTCOMES }),
     actorId: text("actor_id"),
-    closeOutcome: text("close_outcome"),
+    closeOutcome: text("close_outcome", { enum: ISSUE_CLOSED_OUTCOMES }),
     source: text().notNull(),
     deliveryId: text("delivery_id"),
     occurredAtMs: bigint("occurred_at_ms", { mode: "number" }).notNull(),
@@ -40,6 +44,10 @@ export const issueProviderEvent = pgTable(
       sql`close_outcome IS NULL OR close_outcome IN ('completed', 'cancelled', 'withdrawn')`,
     ),
     check("issue_provider_event_handled", sql`(handled_at IS NULL) = (outcome IS NULL)`),
+    check(
+      "issue_provider_event_outcome",
+      sql`${table.outcome} IN ('handled', 'refused', 'stale', 'failed')`,
+    ),
   ],
 );
 

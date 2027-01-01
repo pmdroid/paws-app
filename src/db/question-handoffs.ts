@@ -1,3 +1,4 @@
+import type { QuestionKind } from "./schema-pg";
 import { and, asc, eq, isNull, notInArray, notExists } from "drizzle-orm";
 import { type Q } from "./db";
 import { jsonText } from "./json-text";
@@ -20,7 +21,7 @@ export function* pendingAnswerHandoffsSteps(
   q: Q,
   itemId: string,
   sessionId: string,
-  excludedKinds: readonly string[],
+  excludedKinds: readonly QuestionKind[],
 ) {
   const { question } = q.t;
   return yield* q.all(

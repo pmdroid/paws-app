@@ -4,6 +4,7 @@ import {
   beginImplementRun,
   insertLinkAsk,
   insertQueuedItem,
+  pgSchema,
   recordPullComment,
   type Db,
 } from "../../../db";
@@ -31,7 +32,7 @@ async function asking(
   id: string,
   session: string,
   question: string,
-  kind = "ask",
+  kind: pgSchema.QuestionKind = "agent",
 ): Promise<void> {
   await insertQueuedItem(db, {
     id,

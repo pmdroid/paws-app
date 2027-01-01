@@ -1,6 +1,6 @@
+import { WORKFLOW_RUN_SHOWN_STATES } from "../../../core";
 import { useState } from "react";
 import {
-  WORKFLOW_RUN_STATES,
   type WorkflowFile,
   type WorkflowRunLine,
   type WorkflowRunsResponse,
@@ -117,7 +117,7 @@ function Runs({ overview, search, show }: Show & { overview: WorkflowsResponse }
   const filters = [
     {
       ...{ name: "state", label: "State" },
-      options: WORKFLOW_RUN_STATES.map((state) => [state, RUN_STATES[state]] as const),
+      options: WORKFLOW_RUN_SHOWN_STATES.map((state) => [state, RUN_STATES[state]] as const),
     },
     { ...{ name: "team", label: "Team" }, options: teams.map((team) => [team, team] as const) },
     {

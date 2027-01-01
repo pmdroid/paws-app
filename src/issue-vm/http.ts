@@ -116,7 +116,7 @@ export async function handleIssueVmListRequest(
         generation,
         providerProgress,
         provider: vm.provider as Parameters<typeof issueVmProviderPhase>[0]["provider"],
-        state: vm.state as Parameters<typeof issueVmProviderPhase>[0]["state"],
+        state: vm.state,
         operation: vm.operation as Parameters<typeof issueVmProviderPhase>[0]["operation"],
       });
       if (personal)

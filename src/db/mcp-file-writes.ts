@@ -1,7 +1,10 @@
+import { storedRow } from "./stored-row";
+import { mcpFileWrite, type McpFileWriteStatus } from "./schema-pg";
 import { and, asc, eq } from "drizzle-orm";
 import type { Q, Steps } from "./db";
 
-export type McpFileWriteStatus = "requested" | "applied" | "refused";
+export { MCP_FILE_WRITE_STATUSES } from "./schema-pg";
+export type { McpFileWriteStatus };
 
 export type McpFileWriteRow = {
   id: string;
@@ -22,12 +25,11 @@ export type McpFileWriteRow = {
   resolvedBy: string | null;
 };
 
-type Stored = Omit<McpFileWriteRow, "action" | "status"> & { action: string; status: string };
+type Stored = Omit<McpFileWriteRow, "action"> & { action: string };
 
 const rowOf = (row: Stored): McpFileWriteRow => ({
-  ...row,
+  ...storedRow(mcpFileWrite, row, row.id),
   action: row.action as McpFileWriteRow["action"],
-  status: row.status as McpFileWriteStatus,
 });
 
 export function* mcpFileWriteSteps(q: Q, id: string): Steps<McpFileWriteRow | null> {

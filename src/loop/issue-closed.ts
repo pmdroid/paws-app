@@ -139,15 +139,13 @@ function* openIssueTasksSteps(
     q,
     { provider: issue.source, externalId: issue.externalId },
     closed.closedAtMs,
-  ))
-    .map((row) => ({ ...row, state: row.state as WorkItemState }))
-    .filter(
-      (row) =>
-        !isTerminalWorkItemState(row.state) &&
-        (issue.organizationId === null ||
-          row.organizationId === null ||
-          row.organizationId === issue.organizationId),
-    );
+  )).filter(
+    (row) =>
+      !isTerminalWorkItemState(row.state) &&
+      (issue.organizationId === null ||
+        row.organizationId === null ||
+        row.organizationId === issue.organizationId),
+  );
   if (issue.workspaceId === undefined) return open;
   const own = [];
   for (const row of open)

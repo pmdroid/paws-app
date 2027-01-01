@@ -11,6 +11,7 @@ import {
 } from "../src/questions";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
+import type { WorkItemState } from "../src/core";
 
 const NOW = 1_700_000_000_000;
 
@@ -206,7 +207,7 @@ test("recent results follow the requester, current state, visibility and latest 
   try {
     await workspace(db);
     const at = Date.now() - 10000;
-    async function end(id: string, state: string, version = 1) {
+    async function end(id: string, state: WorkItemState, version = 1) {
       await seed(
         db,
         (q) => q.orm.update(q.t.workItem).set({ state, version }).where(eq(q.t.workItem.id, id)),
@@ -221,9 +222,9 @@ test("recent results follow the requester, current state, visibility and latest 
           }),
       );
     }
-    for (const id of ["failed", "completed", "merged", "cancelled", "old", "hidden"]) {
+    for (const id of ["failed", "completed", "merged", "cancelled", "old", "hidden"] as const) {
       await item(db, id, "user-1", id === "hidden" ? "ses-private" : null);
-      await end(id, ["old", "hidden"].includes(id) ? "failed" : id);
+      await end(id, id === "old" || id === "hidden" ? "failed" : id);
     }
     const results = async (user = "user-1", sessions: string[] = []) =>
       (await list(db, user, sessions)).body?.results?.map((row) => row.itemId) ?? [];

@@ -1,4 +1,11 @@
-import { PluginChanges, PluginSwitch, ProjectEdit, ProjectOverride, SESSION_DONE } from "../db";
+import {
+  PluginChanges,
+  PluginSwitch,
+  ProjectEdit,
+  ProjectOverride,
+  SESSION_DONE,
+  VM_PROVIDER_CHECK_STATES,
+} from "../db";
 import { z } from "zod";
 import { errorBody, route, type RouteContract } from "../http-contract";
 import { MAIN_MOVED, MERGE_ORDERS, parseExperimentalSettings } from "../config";
@@ -174,7 +181,7 @@ export const facts = z.array(z.object({ name: z.string(), text: z.string() }));
 export const Result = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("status"),
-    state: z.enum(["working", "limited", "rejected", "unreachable"]),
+    state: z.enum(VM_PROVIDER_CHECK_STATES),
     facts,
   }),
   z.object({ kind: z.literal("message"), text: z.string() }),

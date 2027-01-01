@@ -1,9 +1,11 @@
+import type { VmProviderCheckState } from "./schema-pg";
 import { eq } from "drizzle-orm";
 import { type Q } from "./db";
 
-export type VmProviderKeyName = string;
+export { VM_PROVIDER_CHECK_STATES } from "./schema-pg";
+export type { VmProviderCheckState };
 
-export type VmProviderCheckState = "working" | "limited" | "rejected" | "unreachable";
+export type VmProviderKeyName = string;
 
 export type VmProviderFact = {
   name: string;

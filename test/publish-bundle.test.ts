@@ -143,7 +143,7 @@ afterEach(async () => {
 
 const setItem = (values: object) =>
   seed(db, (q) => q.orm.update(q.t.workItem).set(values).where(eq(q.t.workItem.id, itemId)));
-const expired = { state: "expired", grantHash: null, grantExpiresAt: null };
+const expired = { state: "expired", grantHash: null, grantExpiresAt: null } as const;
 const setBundle = (id: string, values: object) =>
   seed(db, (q) => q.orm.update(q.t.runBundle).set(values).where(eq(q.t.runBundle.id, id)));
 

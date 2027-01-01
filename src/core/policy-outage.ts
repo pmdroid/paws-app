@@ -1,4 +1,5 @@
-export type PolicyOutageReason = "no-answer" | "unreadable" | "folder";
+export const POLICY_OUTAGE_REASONS = ["no-answer", "unreadable", "folder"] as const;
+export type PolicyOutageReason = (typeof POLICY_OUTAGE_REASONS)[number];
 
 /* Invariant: For people only. Code decides by the reason, never by this text. */
 export function policyOutageCause(

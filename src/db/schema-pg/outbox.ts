@@ -12,6 +12,15 @@ import {
 import { jsonb } from "./types";
 import { sql } from "drizzle-orm";
 import { run } from "./items";
+import { MESSAGE_ABOUTS } from "./session-activity";
+
+export const OUTBOX_STATUSES = ["pending", "sent", "dead", "dropped"] as const;
+export type OutboxStatus = (typeof OUTBOX_STATUSES)[number];
+export const OUTBOX_DELIVERIES = ["ordered", "progress", "critical", "terminal", "stop"] as const;
+export type OutboxDelivery = (typeof OUTBOX_DELIVERIES)[number];
+/* Why: A row can also note an answer to a question. Only older rows are "kept", because a migration couldn't tell what they say. */
+export const OUTBOX_ABOUTS = [...MESSAGE_ABOUTS, "answer", "kept"] as const;
+export type OutboxAbout = (typeof OUTBOX_ABOUTS)[number];
 
 export const outbox = pgTable(
   "outbox",
@@ -25,7 +34,7 @@ export const outbox = pgTable(
     priority: bigint({ mode: "number" }).default(5).notNull(),
     notBefore: bigint("not_before", { mode: "number" }).default(0).notNull(),
     attempts: bigint({ mode: "number" }).default(0).notNull(),
-    status: text().default("pending").notNull(),
+    status: text({ enum: OUTBOX_STATUSES }).default("pending").notNull(),
     externalId: text("external_id"),
     error: text(),
     createdAt: bigint("created_at", { mode: "number" }).notNull(),
@@ -33,11 +42,11 @@ export const outbox = pgTable(
     lockedBy: text("locked_by"),
     lockedUntil: bigint("locked_until", { mode: "number" }),
     maxAttempts: bigint("max_attempts", { mode: "number" }).default(5).notNull(),
-    deliveryKind: text("delivery_kind").default("ordered").notNull(),
+    deliveryKind: text("delivery_kind", { enum: OUTBOX_DELIVERIES }).default("ordered").notNull(),
     deliveryGeneration: bigint("delivery_generation", { mode: "number" }).default(0).notNull(),
     activityRunId: text("activity_run_id").references(() => run.id),
     /* Why: What the message says happened to the work, or that it notes an answer to a question. */
-    about: text(),
+    about: text({ enum: OUTBOX_ABOUTS }),
   },
   (table) => [
     unique().on(table.idempotencyKey),
@@ -59,7 +68,11 @@ export const outbox = pgTable(
     check("outbox_check_3", sql`status IN ('pending', 'sent', 'dead', 'dropped')`),
     check(
       "outbox_check_4",
-      sql`delivery_kind IN ('ordered', 'progress', 'critical', 'terminal', 'stop', 'status')`,
+      sql`delivery_kind IN ('ordered', 'progress', 'critical', 'terminal', 'stop')`,
+    ),
+    check(
+      "outbox_about",
+      sql`about IN ('opened','announced','ready','merged','closed','failed','limit','stopped','disk_full','comments_waiting','answer','kept')`,
     ),
   ],
 );

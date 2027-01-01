@@ -15,6 +15,7 @@ import {
   saveAgentModelCatalogSteps,
   type Db,
   type Q,
+  type pgSchema,
 } from "../src/db";
 import { describeSharedPglite, seed } from "./pglite-fixtures";
 import { seedRun, seedRunner, seedWork } from "./runner-rows";
@@ -22,7 +23,7 @@ import { seedRun, seedRunner, seedWork } from "./runner-rows";
 const NOW = 1_800_000_000_000;
 const OWNER = { runnerId: "box", userId: "owner", agent: "codex" };
 const command =
-  (id: string, kind: string, expiresAt = NOW + 1_000) =>
+  (id: string, kind: pgSchema.RunnerCommandKind, expiresAt = NOW + 1_000) =>
   (q: Q) =>
     q.orm.insert(q.t.runnerCommand).values({
       id,

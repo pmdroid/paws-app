@@ -10,7 +10,6 @@ import {
   workflowRunSteps,
   workflowTeamsSteps,
   type Execution,
-  type WorkflowMachines,
 } from "../src/db";
 import { Refused, type ExecutionKinds } from "../src/executions";
 import { lookOnIssueVmSteps } from "../src/issue-vm";
@@ -32,6 +31,7 @@ import {
 import { COMMIT, lookWorld, PROVIDER } from "./execution-look-world";
 import { seed } from "./pglite-fixtures";
 import { NOW, REPOSITORY } from "./runner-slot-fixture";
+import type { WorkflowMachines } from "../src/core";
 
 const closers: (() => unknown)[] = [];
 afterEach(async () => {

@@ -1,12 +1,6 @@
 import { send as reply, readBody } from "../http-contract";
 import { messageContract as contract, MAX_REQUEST_ID } from "./http-contracts";
-import {
-  isTerminalWorkItemState,
-  journalCaught,
-  repositoryIdOf,
-  ulid,
-  type WorkItemState,
-} from "../core";
+import { isTerminalWorkItemState, journalCaught, repositoryIdOf, ulid } from "../core";
 import {
   auditWorkspaceAccess,
   auditWorkspaceAccessSteps,
@@ -256,7 +250,7 @@ function* freshWorkSteps(
   let started: StartWorkResult;
   if (issue) {
     const open = yield* issueItemsCreatedBySteps(q, issue.issue, Number.MAX_SAFE_INTEGER);
-    if (open.some(({ state }) => !isTerminalWorkItemState(state as WorkItemState)))
+    if (open.some(({ state }) => !isTerminalWorkItemState(state)))
       return { outcome: "conflict", error: START_FRESH_ISSUE_BUSY };
     const { brief } = issue;
     const text = brief.description?.trim() || brief.title.trim() || brief.key;

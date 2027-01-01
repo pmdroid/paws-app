@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { eq, sql } from "drizzle-orm";
-import { JOB_KIND } from "../src/core";
+import { JOB_KIND, type WorkItemState } from "../src/core";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -59,7 +59,7 @@ function updateItem(
   db: Db,
   id: string,
   values: {
-    state?: string;
+    state?: WorkItemState;
     ownerUserId?: string | null;
     delegatedBy?: string | null;
     sessionKey?: string | null;

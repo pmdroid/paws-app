@@ -30,6 +30,7 @@ import {
 } from "./pglite-fixtures";
 import { countingStore } from "./query-count";
 import { insertRunnerSteps } from "./runner-dialect-seed";
+import type { RunStatus } from "../src/core";
 
 const handles: PgliteTestDb[] = [];
 afterEach(async () => {
@@ -41,14 +42,14 @@ const NOW = 10_000_000;
 function* insertWorkSteps(
   q: Q,
   runId: string,
-  options: { status?: string; leaseUntil?: number; endedAt?: number; createdAt?: number } = {},
+  options: { status?: RunStatus; leaseUntil?: number; endedAt?: number; createdAt?: number } = {},
 ) {
   yield* insertWorkItemSteps(q, `item-${runId}`);
   yield* q.exec(
     q.orm.insert(q.t.run).values({
       id: runId,
       itemId: `item-${runId}`,
-      kind: "work",
+      kind: "implement",
       agent: "claude",
       status: options.status ?? "active",
       createdAt: options.createdAt ?? 5,

@@ -1,3 +1,4 @@
+import { WORKFLOW_MACHINES, WORKFLOW_RUN_STATES, WORKFLOW_STEP_STATES } from "../../core";
 import { sql } from "drizzle-orm";
 import {
   bigint,
@@ -37,7 +38,7 @@ export const workflowTeam = pgTable(
     people: jsonb().$type<string[]>().notNull(),
     repositories: jsonb().$type<string[]>().notNull(),
     /* Security: A machine costs money and runs commands, so it is off until an admin allows it. */
-    machines: text().$type<"off" | "ask" | "automatic">().notNull().default("off"),
+    machines: text({ enum: WORKFLOW_MACHINES }).notNull().default("off"),
     /* Invariant: The admin who set `machines`. A machine that starts by itself is theirs. */
     machinesBy: text("machines_by").references(() => workspaceUser.id),
   },
@@ -70,6 +71,9 @@ export const workflowFile = pgTable(
   (table) => [primaryKey({ columns: [table.workspaceId, table.workflow] })],
 );
 
+export const WORKFLOW_RUN_CLOSED = ["stopped", "replaced"] as const;
+export type WorkflowRunClosed = (typeof WORKFLOW_RUN_CLOSED)[number];
+
 export const workflowRun = pgTable(
   "workflow_run",
   {
@@ -91,8 +95,8 @@ export const workflowRun = pgTable(
     content: text().notNull(),
     itemId: text("item_id").references(() => workItem.id),
     why: text(),
-    closed: text().$type<"stopped" | "replaced">(),
-    state: text().$type<"running" | "waiting" | "stopped" | "done" | "replaced">().notNull(),
+    closed: text({ enum: WORKFLOW_RUN_CLOSED }),
+    state: text({ enum: WORKFLOW_RUN_STATES }).notNull(),
     revision: integer().notNull().default(0),
     createdAt: bigint("created_at", { mode: "number" }).notNull(),
     updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
@@ -110,6 +114,11 @@ export const workflowRun = pgTable(
       .where(sql`ended_at IS NULL`),
     index("workflow_run_item").on(table.itemId),
     index("workflow_run_newest").on(table.workspaceId, table.createdAt),
+    check("workflow_run_closed", sql`${table.closed} IN ('stopped', 'replaced')`),
+    check(
+      "workflow_run_state",
+      sql`${table.state} IN ('running', 'waiting', 'stopped', 'done', 'replaced')`,
+    ),
   ],
 );
 
@@ -118,9 +127,7 @@ export const workflowStep = pgTable(
   {
     runId: text("run_id").notNull(),
     name: text().notNull(),
-    state: text()
-      .$type<"open" | "ready" | "running" | "asking" | "done" | "skipped" | "failed" | "unclear">()
-      .notNull(),
+    state: text({ enum: WORKFLOW_STEP_STATES }).notNull(),
     executionId: text("execution_id").references(() => execution.id),
     /* Invariant: The last result. It stays readable while the step runs again. */
     gives: jsonb(),
@@ -133,5 +140,9 @@ export const workflowStep = pgTable(
     primaryKey({ columns: [table.runId, table.name] }),
     foreignKey({ columns: [table.runId], foreignColumns: [workflowRun.id] }).onDelete("cascade"),
     index("workflow_step_execution").on(table.executionId),
+    check(
+      "workflow_step_state",
+      sql`${table.state} IN ('open', 'ready', 'running', 'asking', 'done', 'skipped', 'failed', 'unclear')`,
+    ),
   ],
 );

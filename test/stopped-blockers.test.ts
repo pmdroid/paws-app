@@ -1,6 +1,6 @@
 import { expect, onTestFinished, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import { FakeClock, JOB_KIND } from "../src/core";
+import { FakeClock, JOB_KIND, type WorkItemState } from "../src/core";
 import {
   JobLoop,
   OutboxDispatcher,
@@ -40,7 +40,7 @@ async function fixture() {
     await paws.shutdown();
     await close();
   });
-  const add = async (id: string, state = "queued", source?: string) => {
+  const add = async (id: string, state: WorkItemState = "queued", source?: string) => {
     await insertQueuedItem(db, { id, sessionKey: id, now: clock.now() });
     await seed(db, (q) =>
       q.orm
@@ -92,7 +92,7 @@ async function fixture() {
 }
 
 const edge = (ref: string) => ({ kind: "item", ref });
-for (const stopped of ["failed", "cancelled", "completed"]) {
+for (const stopped of ["failed", "cancelled", "completed"] as const) {
   test("a " + stopped + " blocker asks each dependent once until a person answers", async () => {
     const { db, add, save, tick, open, answer, blockers, state, starts } = await fixture();
     await add("other");

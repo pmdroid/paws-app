@@ -1,3 +1,4 @@
+import { ISSUE_VM_STATES } from "../../core";
 import {
   bigint,
   boolean,
@@ -63,7 +64,7 @@ export const issueVm = pgTable(
     providerState: providerJson("provider_state").$type<VmProviderState>(),
     hostRunnerId: text("host_runner_id").references(() => runner.id),
     runnerId: text("runner_id").references(() => runner.id),
-    state: text().notNull(),
+    state: text({ enum: ISSUE_VM_STATES }).notNull(),
     createdAt: bigint("created_at", { mode: "number" }).notNull(),
     stateAt: bigint("state_at", { mode: "number" }).notNull(),
     deletedAt: bigint("deleted_at", { mode: "number" }),

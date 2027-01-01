@@ -3,7 +3,7 @@ import { fixtureRepositoryConfig, useFixtureAgents } from "./fixture-agents";
 import { afterEach, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { tempHome } from "./helpers";
-import { FakeClock } from "../src/core";
+import { FakeClock, type WorkItemState, type RunStatus } from "../src/core";
 import {
   JobLoop,
   OutboxDispatcher,
@@ -44,7 +44,7 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
 });
 
-type ItemValues = { state?: string; sessionKey?: string | null };
+type ItemValues = { state?: WorkItemState; sessionKey?: string | null };
 
 const setItem = (db: Db, id: string, values: ItemValues) =>
   seedRows(db, (q) => q.orm.update(q.t.workItem).set(values).where(eq(q.t.workItem.id, id)));
@@ -60,7 +60,7 @@ type StoredProfile = {
 const storedProfile = async (db: Db, runId: string) =>
   (await db.run((q) => getRunProfileSteps(q, runId))) as StoredProfile | null;
 
-const setRun = (db: Db, id: string, status: string) =>
+const setRun = (db: Db, id: string, status: RunStatus) =>
   seedRows(db, (q) => q.orm.update(q.t.run).set({ status }).where(eq(q.t.run.id, id)));
 
 async function fixture(agents?: readonly string[]) {
@@ -109,7 +109,7 @@ async function fixture(agents?: readonly string[]) {
     remoteExecution: { agentForItem: () => runner },
   });
   let n = 0;
-  const seed = async (state: string, snapshot = true) => {
+  const seed = async (state: WorkItemState, snapshot = true) => {
     const queued = await insertQueuedItem(db, { id: `item-${++n}`, now: 1000 });
     await bindFixtureRepository(db, queued.id);
     const { item, run } = await beginImplementRun(db, queued.id, 1000);

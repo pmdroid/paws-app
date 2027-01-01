@@ -1,4 +1,9 @@
-import { pluginScopedValuesSteps, savePluginScopedValueSteps, type Q } from "../db";
+import {
+  pluginScopedValuesSteps,
+  savePluginScopedValueSteps,
+  type Q,
+  type PluginValueScope,
+} from "../db";
 import {
   createPluginRegistry,
   PluginConfigError,
@@ -14,7 +19,7 @@ import { pluginIdOf, readPluginSettingsSteps, type PluginValues } from "./rows";
 type Scoped = {
   definition: PluginDefinition;
   workspaceId: string;
-  scope: "member" | "repository";
+  scope: PluginValueScope;
 };
 
 /* Why: Checking one person's or one repository's values is checking a small form of its own, whose defaults are what counts without them. */

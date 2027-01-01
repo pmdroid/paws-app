@@ -96,6 +96,8 @@ export function parseRecallRequest(
 }
 
 const closeoutText = z.string().max(256);
+export const AGENT_CLOSEOUT_STATES = ["passed", "failed", "exhausted", "cancelled"] as const;
+export type AgentCloseoutState = (typeof AGENT_CLOSEOUT_STATES)[number];
 export const CLOSEOUT_LIVE_OUTPUT_MAX_BYTES = 1024 * 1024;
 const closeoutHead = z.string().regex(/^([a-f0-9]{40}|)$/);
 const closeoutAttempt = {
@@ -163,7 +165,7 @@ export const RunnerCloseoutProgressSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("finished"),
     ...closeoutAttempt,
-    state: z.enum(["passed", "failed", "exhausted", "cancelled"]),
+    state: z.enum(AGENT_CLOSEOUT_STATES),
     exitCode: z.number().int().nullable(),
     timedOut: z.boolean(),
     durationMs: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),

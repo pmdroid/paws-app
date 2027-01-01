@@ -1,6 +1,5 @@
 import type { Delivery } from "./delivery";
 
-// Invariant: Work-item states. The `work_item.state` CHECK list must match this union.
 export const WORK_ITEM_STATES = [
   "planning",
   "proposed",

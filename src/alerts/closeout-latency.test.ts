@@ -8,7 +8,7 @@ const HOUR = 60 * MINUTE;
 const NOW = Date.UTC(2026, 11, 3, 12);
 
 function historyEvent(itemId: string, version: number, event: string, at: number) {
-  return { itemId, version, event, at, fromState: "verifying", toState: "verifying" };
+  return { itemId, version, event, at, fromState: "verifying", toState: "verifying" } as const;
 }
 
 type Check = [start: number, finish: number | null, detail?: string, test?: { files?: number }];
@@ -40,8 +40,8 @@ function checks(
           intervals.map(([start, finish, detail, selection], ordinal) => ({
             progressId: id,
             stepId: selection ? "test" : `check-${ordinal}`,
-            kind: "command",
-            state: finish === null ? "running" : "passed",
+            kind: "command" as const,
+            state: finish === null ? ("running" as const) : ("passed" as const),
             command: "test",
             detail,
             attempt: 1,

@@ -8,6 +8,7 @@ import {
   insertPluginPackageSteps,
   pluginPackagesSteps,
   type Db,
+  type pgSchema,
 } from "../src/db";
 import { startPaws } from "../src/index";
 import { groupPluginChecks, runningPlugins } from "../src/doctor";
@@ -84,7 +85,7 @@ async function store(
     package?: string;
     version?: string;
     id?: string;
-    kind?: string;
+    kind?: pgSchema.PluginPackageKind;
     apiVersion?: number;
     needs?: string[];
     label?: string;
@@ -100,7 +101,7 @@ async function store(
     package: NAME,
     version: "1.0.0",
     id: "acme-tracker",
-    kind: "issue-provider",
+    kind: "issue-provider" as const,
     label: "Acme",
     apiVersion: 1,
     needs: [],

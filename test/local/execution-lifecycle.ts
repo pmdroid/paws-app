@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { eq, sql } from "drizzle-orm";
-import { FakeClock, JOB_KIND } from "../../src/core";
+import { FakeClock, JOB_KIND, type WorkItemState } from "../../src/core";
 import {
   JobLoop,
   OutboxDispatcher,
@@ -43,7 +43,7 @@ export async function probeExecutionLifecycle(
       scheduling,
     });
   let orchestrator = create();
-  const setState = (id: string, state: string) =>
+  const setState = (id: string, state: WorkItemState) =>
     db.run((q) => q.exec(q.orm.update(q.t.workItem).set({ state }).where(eq(q.t.workItem.id, id))));
   try {
     const failed = await startTestWork(db, testIssue("FAIL-1"));

@@ -68,8 +68,8 @@ import type {
   CloseoutProgressIdentity,
   CloseoutProgressStep,
   CloseoutRoundStep,
-  CloseoutStepState,
 } from "./progress";
+import type { CloseoutStepState } from "../../core";
 import { scrubText } from "./scrub";
 import {
   failedTestFiles,

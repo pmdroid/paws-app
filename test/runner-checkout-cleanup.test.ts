@@ -21,8 +21,9 @@ import { issueWorkspaceBootstrap, workspaceTokenHash } from "../src/workspace";
 import { tempStore } from "./pglite";
 import { repositoryBinding } from "./repository-binding";
 import { CURRENT_RUNNER_RELEASE } from "./pglite-fixtures";
+import type { WorkItemState } from "../src/core";
 
-async function tornDownRun(state: string) {
+async function tornDownRun(state: WorkItemState) {
   const root = mkdtempSync(join(tmpdir(), "paws-checkout-cleanup-"));
   const { db, close } = await tempStore();
   const now = Date.now();
@@ -118,13 +119,13 @@ async function tornDownRun(state: string) {
 }
 
 describe("after a confirmed teardown", () => {
-  for (const state of ["merged", "cancelled", "failed", "completed"])
+  for (const state of ["merged", "cancelled", "failed", "completed"] as const)
     test(`a ${state} item's checkout is deleted`, async () => {
       const { kept } = await tornDownRun(state);
       expect(kept).toBe(false);
     });
 
-  for (const state of ["awaiting_input", "merge_queue", "paused"])
+  for (const state of ["awaiting_input", "merge_queue", "paused"] as const)
     test(`a checkout whose item is ${state} can still resume and is kept`, async () => {
       const { reply, kept } = await tornDownRun(state);
       expect(reply.finishedRuns).toBeUndefined();

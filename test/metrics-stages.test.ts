@@ -4,6 +4,7 @@ import { readStageTimes } from "../src/metrics";
 import { handleMetricsRequest } from "../src/settings";
 import { insertWorkItemSteps } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
+import type { WorkItemState } from "../src/core";
 
 const MINUTE = 60_000;
 const START = Date.UTC(2026, 10, 25, 8, 0, 0);
@@ -24,7 +25,7 @@ async function store(): Promise<Db> {
 async function seedItem(
   db: Db,
   id: string,
-  states: [string, number][],
+  states: [WorkItemState, number][],
   repo: string | null = "app",
 ) {
   await db.run(function* (q: Q) {
@@ -39,7 +40,7 @@ async function seedItem(
         }),
       );
     let at = START;
-    let from = "queued";
+    let from: WorkItemState = "queued";
     for (const [index, [to, minutes]] of states.entries()) {
       at += minutes * MINUTE;
       yield* q.exec(

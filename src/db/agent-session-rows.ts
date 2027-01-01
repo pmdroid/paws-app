@@ -1,6 +1,9 @@
 import { and, eq, exists, gt, inArray, ne, not, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { type Q } from "./db";
+import type { AgentSessionSnapshotStatus } from "./schema-pg";
+
+export type { AgentSessionSnapshotStatus };
 
 export type AgentSessionSnapshotRow = {
   runId: string;

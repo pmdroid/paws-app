@@ -378,7 +378,7 @@ describe("Manual merge policy", () => {
           parentIssueId: parent.linearIssueId!,
           parentIdentifier: parent.linearIdentifier!,
           drafts: [],
-          status: "filed",
+          status: "approved",
           createdAt: h.clock.now(),
         }),
       );
@@ -451,7 +451,7 @@ describe("Manual policy for work the source plugin or Paws itself started", () =
           parentIssueId: item.linearIssueId!,
           parentIdentifier: item.linearIdentifier!,
           drafts: [],
-          status: "filed",
+          status: "approved",
           createdAt: h.clock.now(),
         }),
       );

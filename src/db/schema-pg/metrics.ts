@@ -30,6 +30,9 @@ export const metricMinute = pgTable(
   ],
 );
 
+export const MERGE_WAIT_MARK_KINDS = ["review_started", "review_ended", "enqueued"] as const;
+export type MergeWaitMarkKind = (typeof MERGE_WAIT_MARK_KINDS)[number];
+
 export const mergeWaitMark = pgTable(
   "merge_wait_mark",
   {
@@ -37,7 +40,7 @@ export const mergeWaitMark = pgTable(
       .notNull()
       .references(() => workItem.id),
     head: text().notNull(),
-    kind: text().notNull(),
+    kind: text({ enum: MERGE_WAIT_MARK_KINDS }).notNull(),
     at: bigint({ mode: "number" }).notNull(),
   },
   (table) => [

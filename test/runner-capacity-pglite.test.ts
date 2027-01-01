@@ -21,6 +21,7 @@ import {
   wakeRunnerSlotWaitsSteps,
   type Db,
   type Q,
+  type pgSchema,
 } from "../src/db";
 import { describeSharedPglite, json, seed } from "./pglite-fixtures";
 import { seedCommand, seedRun, seedRunner } from "./runner-rows";
@@ -94,7 +95,7 @@ function seedJob(
   db: Db,
   id: number,
   payload: Record<string, unknown>,
-  row: { queue?: string; status?: string; lockedUntil?: number } = {},
+  row: { queue?: string; status?: pgSchema.JobStatus; lockedUntil?: number } = {},
 ) {
   return seed(db, (q) =>
     q.orm.insert(q.t.job).values({

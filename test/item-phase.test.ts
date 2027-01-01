@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { eq, sql } from "drizzle-orm";
-import { WORK_ITEM_STATES, ulid } from "../src/core";
+import { WORK_ITEM_STATES, ulid, type WorkItemState } from "../src/core";
 import { PHASE_KINDS as CONTRACT_KINDS } from "../src/dashboard/src/contract";
 import {
   beginImplementRun,
@@ -44,7 +44,7 @@ async function world() {
   return { db, ...fixture, dashboard, linear, read, phase };
 }
 
-function setState(db: Db, id: string, state: string) {
+function setState(db: Db, id: string, state: WorkItemState) {
   return seed(db, (q) => q.orm.update(q.t.workItem).set({ state }).where(eq(q.t.workItem.id, id)));
 }
 

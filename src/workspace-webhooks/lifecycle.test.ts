@@ -14,9 +14,11 @@ import {
   recordItemPullRequest,
   recordItemFiledIssueSteps,
   type WebhookDelivery,
+  type pgSchema,
 } from "../db";
 import { manageWorkspaceWebhooks } from "./admin";
 import { workspaceWebhookDeliverer } from "./delivery";
+import type { WorkItemState } from "../core";
 
 const ORIGIN = "https://paws.example.com";
 const itemFields = (entry: { id: string; key: string }) => ({
@@ -272,7 +274,7 @@ async function fixture() {
   const item = async (options: {
     project?: string | null;
     organization?: string;
-    state?: string;
+    state?: WorkItemState;
     acceptedHead?: string;
     owner?: string;
   }) => {
@@ -747,7 +749,7 @@ test("the added events fire once at their point with only their listed data and 
 const waitAs = (
   f: Awaited<ReturnType<typeof fixture>>,
   questionId: string,
-  kind: string,
+  kind: pgSchema.QuestionKind,
   reason: string,
 ) =>
   f.db.run((q) =>

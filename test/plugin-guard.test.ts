@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Db } from "../src/db";
+import type { Db, pgSchema } from "../src/db";
 import {
   beginPluginGuard,
   createPluginGuard,
@@ -152,7 +152,12 @@ async function site() {
   const { db, close } = await tempStore();
   const folder = mkdtempSync(join(tmpdir(), "paws-guard-"));
   cleanups.push(close, () => rmSync(folder, { recursive: true, force: true }));
-  const add = async (name: string, version = "1.0.0", kind = "extension", at = 1) => {
+  const add = async (
+    name: string,
+    version = "1.0.0",
+    kind: pgSchema.PluginPackageKind = "extension",
+    at = 1,
+  ) => {
     const code = codeOf(name, version, kind);
     const manifest = {
       ...{

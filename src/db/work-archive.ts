@@ -1,3 +1,4 @@
+import { storedRow } from "./stored-row";
 import { and, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { isTerminalWorkItemState, TERMINAL_WORK_ITEM_STATES, type WorkItemState } from "../core";
 import type { Q, Steps } from "./db";
@@ -64,7 +65,7 @@ export function* itemInUnfinishedGroupSteps(q: Q, itemId: string): Steps<boolean
         seen.add(row.id);
         queue.push(row.id);
       }
-      if (!isTerminalWorkItemState(row.state as WorkItemState)) return true;
+      if (!isTerminalWorkItemState(storedRow(workItem, row, row.id, ["state"]).state)) return true;
     }
   }
   return false;
@@ -132,11 +133,11 @@ export function* archiveEligibleItemIdsSteps(
     eligible.delete(row.itemId);
   if (eligible.size === 0) return eligible;
   const parentOf = new Map<string, string | null>();
-  const stateOf = new Map<string, string>();
-  const read = (rows: readonly { id: string; parent: string | null; state: string }[]) => {
+  const stateOf = new Map<string, WorkItemState>();
+  const read = (rows: readonly { id: string; parent: string | null; state: WorkItemState }[]) => {
     for (const row of rows) {
       parentOf.set(row.id, row.parent);
-      stateOf.set(row.id, row.state);
+      stateOf.set(row.id, storedRow(workItem, row, row.id, ["state"]).state);
     }
   };
   const columns = {
@@ -191,8 +192,7 @@ export function* archiveEligibleItemIdsSteps(
   const unfinished = new Set<string>();
   for (const root of roots) {
     const state = stateOf.get(root);
-    if (state !== undefined && !isTerminalWorkItemState(state as WorkItemState))
-      unfinished.add(root);
+    if (state !== undefined && !isTerminalWorkItemState(state)) unfinished.add(root);
   }
   const ownerOf = new Map<string, string>();
   let frontier: string[] = [];
@@ -211,7 +211,7 @@ export function* archiveEligibleItemIdsSteps(
       if (owner === undefined || visited.has(row.id)) continue;
       visited.add(row.id);
       ownerOf.set(row.id, owner);
-      if (!isTerminalWorkItemState(row.state as WorkItemState)) {
+      if (!isTerminalWorkItemState(storedRow(workItem, row, row.id, ["state"]).state)) {
         unfinished.add(owner);
         continue;
       }

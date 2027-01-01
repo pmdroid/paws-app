@@ -49,7 +49,7 @@ async function fixture(runners: number) {
         workspaceId: "ws-1",
         ownerUserId: "ada",
         name: `box-${index}`,
-        status: "active",
+        status: "active" as const,
         createdAt: 0,
         lastSeenAt: NOW,
       })),

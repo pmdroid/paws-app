@@ -1,4 +1,5 @@
-import { WORKFLOW_RUN_STATES, WORKFLOWS_API_PATH } from "../dashboard";
+import { WORKFLOW_RUN_SHOWN_STATES } from "../core";
+import { WORKFLOWS_API_PATH } from "../dashboard";
 import { ContractBodyError, errorBody, readBody, send, type RouteContract } from "../http-contract";
 import { JsonBodyError } from "../webhook-body";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
@@ -18,7 +19,7 @@ type Access = Readonly<{
 
 function askedIn(search: URLSearchParams): RunsAsked | null {
   const wanted = search.get("state");
-  const state = WORKFLOW_RUN_STATES.find((one) => one === wanted);
+  const state = WORKFLOW_RUN_SHOWN_STATES.find((one) => one === wanted);
   const after = search.get("after");
   const [, waits, id] = /^([01])\.([0-9A-Z]{26})$/.exec(after ?? "") ?? [];
   if ((wanted && !state) || (after && !id)) return null;

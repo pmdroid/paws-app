@@ -143,7 +143,7 @@ async function installSampleAgent(store: Db, change: object = {}, code = SAMPLE_
     package: "@acme/paws-sample-agent",
     version: "0.2.0",
     id: "sample-agent",
-    kind: "agent-provider",
+    kind: "agent-provider" as const,
     label: "Sample agent",
     apiVersion: 1,
     needs: [],

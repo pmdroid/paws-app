@@ -13,6 +13,9 @@ import { sql } from "drizzle-orm";
 import { jsonb } from "./types";
 import { workspace, workspaceMember, workspaceUser } from "./workspace";
 
+export const ISSUE_SOURCE_INSTALL_STATES = ["disconnected", "connecting", "connected"] as const;
+export type IssueSourceInstallState = (typeof ISSUE_SOURCE_INSTALL_STATES)[number];
+
 /* Invariant: One row per source plugin a workspace has settings for or has connected: at most one install of each source per workspace. `instance` names the install in its webhook address and its events. The row stays when the workspace disconnects, so its settings and its address survive. */
 export const issueSourceInstall = pgTable(
   "issue_source_install",
@@ -23,7 +26,7 @@ export const issueSourceInstall = pgTable(
       .references(() => workspace.id),
     source: text().notNull(),
     instance: text().notNull(),
-    state: text().notNull(),
+    state: text({ enum: ISSUE_SOURCE_INSTALL_STATES }).notNull(),
     config: jsonb(),
     accountId: text("account_id"),
     accountName: text("account_name"),

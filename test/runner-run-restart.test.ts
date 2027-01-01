@@ -26,6 +26,7 @@ import {
   recoverOnStartup,
   stopInstance,
   type Db,
+  type pgSchema,
 } from "../src/db";
 import { createRemoteAgentRunner } from "../src/runner-backend";
 import { createRunnerControl } from "../src/runner-control";
@@ -225,7 +226,7 @@ async function fixture(
   const until = async (ready: () => boolean | Promise<boolean>) => {
     await waitFor(ready, { timeoutMs: 10_000 });
   };
-  const commandCount = async (kind?: string) =>
+  const commandCount = async (kind?: pgSchema.RunnerCommandKind) =>
     (
       await db.run((q) =>
         q.one(

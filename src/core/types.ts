@@ -1,8 +1,10 @@
 import type { GitCommitPolicy } from "./commit-policy";
 
-export type RunKind = "plan" | "implement" | "fix" | "rebase" | "review" | "recheck";
+export const RUN_KINDS = ["plan", "implement", "fix", "rebase", "review", "recheck"] as const;
+export type RunKind = (typeof RUN_KINDS)[number];
 
-export type RunStatus = "provisioning" | "active" | "ended" | "lost";
+export const RUN_STATUSES = ["provisioning", "active", "ended", "lost"] as const;
+export type RunStatus = (typeof RUN_STATUSES)[number];
 
 export type CheckpointPhase = "running" | "verifying" | "awaiting_input" | "merge_queue";
 

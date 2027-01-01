@@ -1,5 +1,5 @@
 import { aliasedTable, and, asc, desc, eq, inArray, lt, max, ne, sql } from "drizzle-orm";
-import { JOB_KIND } from "../core";
+import { JOB_KIND, type WorkItemState } from "../core";
 import { type Q, type Steps, type Db } from "./db";
 import { jsonField } from "./json-text";
 
@@ -17,7 +17,7 @@ export type MergeQueuePosition = {
   notifiedPosition: number | null;
 };
 
-const HOLDING = ["merge_queue", "verifying"];
+const HOLDING = ["merge_queue", "verifying"] as const satisfies readonly WorkItemState[];
 
 type JoinMergeQueue = { itemId: string; repository: string; lane?: string; now: number };
 

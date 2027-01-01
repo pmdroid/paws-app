@@ -1,8 +1,10 @@
+import type { ReviewReplyOutcome } from "./schema-pg";
 import { and, eq, isNotNull, isNull, sql } from "drizzle-orm";
 import { type Q, type Steps, type Db } from "./db";
 
+export type { ReviewReplyOutcome };
+
 export type ReviewReplyTarget = "thread" | "review" | "conversation";
-export type ReviewReplyOutcome = "fixed" | "answered" | "not_changed" | "unreported";
 
 export type ReviewReplyRecord = {
   id: number;

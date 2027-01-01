@@ -1,3 +1,4 @@
+import type { QuestionKind } from "./schema-pg";
 import { mergeWaitsSteps } from "./merge-waits";
 import { itemKeySql } from "./item-key";
 import { agentAccountNameSql } from "./agent-account-name";
@@ -628,7 +629,10 @@ type OccurrenceText = Record<"itemId" | "identifier" | "text", string>;
 export type FailureOccurrence = OccurrenceText & RunTraits & { at: number };
 const NO_RUN: RunTraits = { runner: null, account: null, profile: null };
 
-const ERROR_QUESTION_KINDS = ["closeout-help", "runner-wait"];
+const ERROR_QUESTION_KINDS = [
+  "closeout-help",
+  "runner-wait",
+] as const satisfies readonly QuestionKind[];
 
 export function* failureOccurrencesSteps(q: Q, since: number): Steps<FailureOccurrence[]> {
   const { agentAccount, closeoutRecovery, outbox, question, runProfile, runner } = q.t;

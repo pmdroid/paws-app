@@ -17,11 +17,12 @@ import {
   restart,
   reenqueueJob,
   type Db,
+  type pgSchema,
 } from "./index";
 import { seed } from "../../test/pglite-fixtures";
 import { tempStore } from "../../test/pglite";
 
-type JobChange = { status: string; finishedAt?: number; lockedUntil?: number };
+type JobChange = { status: pgSchema.JobStatus; finishedAt?: number; lockedUntil?: number };
 
 function updateJob(db: Db, id: number, set: JobChange) {
   return seed(db, (q) => q.orm.update(q.t.job).set(set).where(eq(q.t.job.id, id)));

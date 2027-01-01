@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import { JOB_KIND, type Checkpoint } from "../src/core";
+import { JOB_KIND, type Checkpoint, type WorkItemState, type RunStatus } from "../src/core";
 import {
   accrueAtJobBoundarySteps,
   accrueAwake,
@@ -27,6 +27,7 @@ import {
   type Job,
   type WorkItemRecord,
   syncSteps,
+  type pgSchema,
 } from "../src/db";
 import { insertWorkItem, json, withoutForeignKeys } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
@@ -36,7 +37,7 @@ function parsed(value: unknown): Record<string, unknown> {
 }
 
 type ItemValues = {
-  state?: string;
+  state?: WorkItemState;
   sessionKey?: string | null;
   acceptedHead?: string | null;
   lastMonoMs?: number | null;
@@ -52,7 +53,7 @@ type ItemValues = {
 async function item(db: Db, id: string, values: ItemValues = {}): Promise<WorkItemRecord> {
   await withoutForeignKeys(db);
   await insertWorkItem(db, id);
-  const { checkpoint, ...columns } = { state: "running", ...values };
+  const { checkpoint, ...columns } = { state: "running" as const, ...values };
   await db.run((q) =>
     q.exec(
       q.orm
@@ -78,7 +79,7 @@ function insertJob(
   values: {
     queue: string;
     payload: unknown;
-    status?: string;
+    status?: pgSchema.JobStatus;
     lockedBy?: string;
     lockedUntil?: number;
     attempts?: number;
@@ -115,7 +116,12 @@ function outbox(db: Db) {
   });
 }
 
-function insertRun(db: Db, id: string, itemId: string, status = "active"): Promise<void> {
+function insertRun(
+  db: Db,
+  id: string,
+  itemId: string,
+  status: RunStatus = "active",
+): Promise<void> {
   return db.run((q) =>
     q.exec(
       q.orm.insert(q.t.run).values({

@@ -22,6 +22,7 @@ import {
   restart,
   saveHumanRetryWindow,
   type Db,
+  type pgSchema,
 } from "../src/db";
 import { eq } from "drizzle-orm";
 import { FakeClock, JOB_KIND } from "../src/core";
@@ -34,7 +35,7 @@ const rebaseReturns = (db: Db, itemId: string) =>
     return yield* countRebaseReturnsSteps(q, itemId, yield* latestHumanTurnSteps(q, itemId));
   });
 
-const setJobStatus = (db: Db, id: number, status: string) =>
+const setJobStatus = (db: Db, id: number, status: pgSchema.JobStatus) =>
   db.run((q) => q.exec(q.orm.update(q.t.job).set({ status }).where(eq(q.t.job.id, id))));
 
 async function fixture() {

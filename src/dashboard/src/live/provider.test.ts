@@ -588,9 +588,9 @@ describe("live status provider", () => {
         const values = {
           id: `${id}-earlier`,
           itemId: item.id,
-          kind: "implement",
+          kind: "implement" as const,
           agent: run.agent,
-          status: "ended",
+          status: "ended" as const,
           createdAt: 2,
           updatedAt: 2,
         };

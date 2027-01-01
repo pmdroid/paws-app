@@ -80,6 +80,7 @@ import {
   RecoveryBudgetExhausted,
   RunnerCapacityWait,
   usageLimitNotice,
+  type RunStatus,
 } from "../../src/core";
 import { createRunnerPlacement } from "../../src/runner-placement";
 
@@ -110,7 +111,7 @@ export async function probeRunnerBackend(
   type Runner = Partial<Q["t"]["runner"]["$inferInsert"]>;
   const setRunner = (id: string, values: Runner) =>
     seed(db, (q) => q.orm.update(q.t.runner).set(values).where(eq(q.t.runner.id, id)));
-  const setRunStatus = (id: string, status: string) =>
+  const setRunStatus = (id: string, status: RunStatus) =>
     seed(db, (q) => q.orm.update(q.t.run).set({ status }).where(eq(q.t.run.id, id)));
   const reportRunnerVersion = (runnerId: string, runnerVersion: string, reportedAt: number) =>
     seed(db, (q) =>
