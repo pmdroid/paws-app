@@ -89,6 +89,31 @@ function checks(event: string, payload: Fields): HostDeliveryDetail {
   };
 }
 
+type ChangeAction = Extract<HostDeliveryDetail, { kind: "change" }>["action"];
+
+function changeAction({ action, changes }: Fields, merged: boolean): ChangeAction {
+  switch (action) {
+    case "ready_for_review":
+      return "ready";
+    case "converted_to_draft":
+      return "draft";
+    case "synchronize":
+      return "updated";
+    case "closed":
+      return merged ? "merged" : "closed";
+    case "reopened":
+      return "reopened";
+    case "enqueued":
+    case "dequeued":
+      return "queued";
+    case "edited":
+      // Why: GitHub reports a new base branch as an edit too.
+      return fields(changes).base === undefined ? "other" : "retargeted";
+    default:
+      return "other";
+  }
+}
+
 function detailOf(event: string, payload: Fields, repository: Fields): HostDeliveryDetail {
   const defaultBranch = text(repository.default_branch);
   if (
@@ -125,16 +150,7 @@ function detailOf(event: string, payload: Fields, repository: Fields): HostDeliv
     return {
       kind: "change",
       ...target,
-      action:
-        action === "ready_for_review"
-          ? "ready"
-          : action === "converted_to_draft"
-            ? "draft"
-            : action === "synchronize"
-              ? "updated"
-              : action === "closed" && pull.merged === true
-                ? "merged"
-                : "other",
+      action: changeAction(payload, pull.merged === true),
       actor: actor(payload.sender),
       defaultBranch,
       base: text(base.ref),
