@@ -28,6 +28,7 @@ import { createFakeRunFileObjects } from "../src/run-files";
 import { pruneCloseoutLogs } from "../src/runner-work";
 import { insertWorkItem } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
+import type { WorkItemState } from "../src/core";
 
 const DAY = 86_400_000;
 const NOW = 1_700_000_000_000;
@@ -179,7 +180,7 @@ async function endedItem(
   db: Db,
   storage: EvidenceStorage,
   id: string,
-  state: string,
+  state: WorkItemState,
   endedAt: number,
 ) {
   await insertWorkItem(db, id);

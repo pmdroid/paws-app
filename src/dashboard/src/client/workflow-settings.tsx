@@ -1,7 +1,6 @@
+import { WORKFLOW_MACHINES, type WorkflowMachines } from "../../../core";
 import { useState, type FormEvent } from "react";
 import {
-  WORKFLOW_MACHINES,
-  type WorkflowMachines,
   type WorkflowSettingsResponse,
   type WorkflowTeam,
   type WorkflowTeamRequest,

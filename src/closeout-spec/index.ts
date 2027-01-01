@@ -60,8 +60,8 @@ export type {
   CloseoutProgress,
   CloseoutProgressIdentity,
   CloseoutProgressStep,
-  CloseoutStepState,
 } from "./run/progress";
+export type { CloseoutStepState } from "../core";
 export { scrubText } from "./run/scrub";
 export {
   prepareReview,

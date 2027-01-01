@@ -1,3 +1,5 @@
+import { storedRow } from "./stored-row";
+import { pullComment as pullCommentTable, type PullCommentOutcome } from "./schema-pg";
 import {
   and,
   asc,
@@ -16,8 +18,9 @@ import { type Q, type Db } from "./db";
 import { emitJobReady, enqueueJobOnceSteps } from "./jobs";
 import { jsonField } from "./json-text";
 
+export type { PullCommentOutcome };
+
 export type PullCommentSource = "review" | "inline" | "conversation";
-export type PullCommentOutcome = "restarted" | "asked" | "dropped" | "covered";
 
 export type PullCommentRecord = {
   source: PullCommentSource;
@@ -259,6 +262,7 @@ export async function settlePullComments(
 }
 
 function mapRow(row: Row): PullCommentRecord {
+  storedRow(pullCommentTable, row, row.commentId);
   return {
     source: row.source as PullCommentSource,
     commentId: row.commentId,
@@ -271,7 +275,7 @@ function mapRow(row: Row): PullCommentRecord {
     line: row.line,
     receivedAt: row.receivedAt,
     handledAt: row.handledAt,
-    outcome: row.outcome as PullCommentOutcome | null,
+    outcome: row.outcome,
   };
 }
 

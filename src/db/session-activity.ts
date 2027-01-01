@@ -1,29 +1,16 @@
+import { SESSION_ACTIVITY_KINDS, type SessionActivityKind } from "../core";
 import { and, desc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import type { Db, Q, Steps } from "./db";
 import { auditWorkspaceAccessSteps } from "./workspace";
 import { interimResponseSteps } from "./session-done";
 import { emitSessionMirrorEventSteps } from "./session-mirror";
 
-export const SESSION_ACTIVITY_KINDS = ["thought", "action", "response", "error"] as const;
-export type SessionActivityKind = (typeof SESSION_ACTIVITY_KINDS)[number];
+import type { MessageAbout, MessageAuthor } from "./schema-pg";
+
+export type { MessageAbout, MessageAuthor, SessionActivityKind };
 
 export const isSessionActivityKind = (kind: unknown): kind is SessionActivityKind =>
   (SESSION_ACTIVITY_KINDS as readonly unknown[]).includes(kind);
-
-/* Why: What a message says. Paws decides from this, so a message can change its words and its key. Only older rows are "announced": an open pull request that leaves no session to finish. Paws repeats the last two notes after a while. */
-export type MessageAbout =
-  | "opened"
-  | "announced"
-  | "ready"
-  | "merged"
-  | "closed"
-  | "failed"
-  | "limit"
-  | "stopped"
-  | "disk_full"
-  | "comments_waiting";
-
-export type MessageAuthor = "person" | "person_message" | "agent";
 
 export type SessionMessageFacts = { about?: MessageAbout; author?: MessageAuthor };
 

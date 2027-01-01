@@ -9,7 +9,7 @@ import {
   pullRequestOpenPostedSteps,
 } from "../db";
 import { journalCaught } from "../journal";
-import type { ProgressUpdate } from "../core";
+import type { ProgressUpdate, SessionActivityKind } from "../core";
 import { findOpenQuestionSteps } from "../questions";
 import { KEEPALIVE_MS } from "./activity";
 import { CLOSEOUT_KEEPALIVE_PREFIX } from "./activity-policy";
@@ -34,8 +34,6 @@ export type ProgressPostState = {
   readonly jobCurrentSteps: (q: Q, itemId: string) => Steps<boolean>;
 };
 
-export type ActivityKind = "thought" | "action" | "response" | "error";
-
 export type ActivityDetails = Pick<ProgressUpdate, "id" | "ephemeral" | "action"> &
   SessionMessageFacts & {
     /* Why: These show where other posts are kept back: once the pull request is open, or before work runs. */
@@ -56,7 +54,7 @@ export function* deferredSteps<T>(q: Q, value: Deferred<T>): Steps<T> {
 export function post(
   state: ProgressPostState,
   item: WorkItemRecord,
-  kind: ActivityKind,
+  kind: SessionActivityKind,
   body: string,
   key: Deferred<string>,
   details: Deferred<ActivityDetails> = {},
@@ -72,7 +70,7 @@ export function post(
 export async function postWhileReporting(
   state: ProgressPostState,
   item: WorkItemRecord,
-  kind: ActivityKind,
+  kind: SessionActivityKind,
   body: Deferred<string>,
   key: Deferred<string>,
   details: Pick<ProgressUpdate, "id" | "ephemeral" | "action"> = {},
@@ -89,7 +87,7 @@ function* postWhileReportingSteps(
   state: ProgressPostState,
   q: Q,
   item: WorkItemRecord,
-  kind: ActivityKind,
+  kind: SessionActivityKind,
   body: Deferred<string>,
   key: Deferred<string>,
   details: Pick<ProgressUpdate, "id" | "ephemeral" | "action">,
@@ -253,7 +251,7 @@ export function* postSteps(
   state: Pick<ProgressPostState, "jobCurrentSteps" | "now">,
   q: Q,
   item: WorkItemRecord,
-  kind: ActivityKind,
+  kind: SessionActivityKind,
   body: string,
   postKey: Deferred<string>,
   details: ActivityDetails = {},

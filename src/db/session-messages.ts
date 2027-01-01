@@ -1,9 +1,9 @@
+import { storedRow } from "./stored-row";
+import type { SessionMessageState } from "./schema-pg";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { ulid } from "../core";
 import type { Db, Q, Steps } from "./db";
-import type { sessionMessage } from "./schema-pg/session-messages";
-
-type SessionMessageState = "pending" | "delivering" | "delivered" | "refused";
+import { sessionMessage as sessionMessageTable } from "./schema-pg/session-messages";
 
 export type StoredSessionMessage = {
   id: string;
@@ -20,9 +20,10 @@ export type StoredSessionMessage = {
   updatedAt: number;
 };
 
-type SessionMessageRow = typeof sessionMessage.$inferSelect;
+type SessionMessageRow = typeof sessionMessageTable.$inferSelect;
 
 function mapSessionMessage(row: SessionMessageRow): StoredSessionMessage {
+  storedRow(sessionMessageTable, row, row.id);
   return {
     id: row.id,
     itemId: row.itemId,
@@ -32,7 +33,7 @@ function mapSessionMessage(row: SessionMessageRow): StoredSessionMessage {
     body: row.body,
     requestKey: row.requestKey,
     sequence: row.sequence,
-    state: row.state as SessionMessageState,
+    state: row.state,
     reason: row.reason,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,

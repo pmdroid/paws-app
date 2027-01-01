@@ -1,5 +1,15 @@
 import { z } from "zod";
 import { errorBody, route, type RouteContract } from "../http-contract";
+import {
+  EVIDENCE_UPLOAD_STATES,
+  ISSUE_SPLIT_STATUSES,
+  ISSUE_VM_STATES,
+  LINK_ASK_KINDS,
+  SESSION_ACTIVITY_KINDS,
+  UNTRUSTED_FEEDBACK_KINDS,
+  ITEM_CI_RUN_KINDS,
+  WORK_ITEM_EVENT_KINDS,
+} from "../core";
 import * as view from "./src/contract";
 import { ISSUE_STARTS_API_PATH } from "./src/issue-starts";
 
@@ -165,7 +175,7 @@ const overviewItem = item.extend({
     .nullable(),
 });
 const ask = z.object({
-  kind: z.enum(view.LINK_ASK_KINDS),
+  kind: z.enum(LINK_ASK_KINDS),
   title: text,
   detail: text,
   review: z.object({ failedRounds: number, openFindings: number }).optional(),
@@ -275,7 +285,7 @@ const spend = z.object({
   underBudget: flag.optional(),
 });
 const linkAsk = z.object({
-  kind: z.enum(view.LINK_ASK_KINDS),
+  kind: z.enum(LINK_ASK_KINDS),
   head: text,
   title: text,
   detail: text,
@@ -322,7 +332,7 @@ const evidence = z.object({
   upload: z
     .object({
       id: text,
-      state: z.enum(view.EVIDENCE_UPLOAD_STATES),
+      state: z.enum(EVIDENCE_UPLOAD_STATES),
       url: nullable,
       error: nullable,
     })
@@ -633,7 +643,7 @@ const failedJob = z.object({
 });
 const ciRun = z.object({
   head: text,
-  kind: z.enum(["candidate", "pull_request"]),
+  kind: z.enum(ITEM_CI_RUN_KINDS),
   runId: number,
   attempt: number,
   status: text,
@@ -646,7 +656,7 @@ const ciRun = z.object({
 const issueVm = z.object({
   provider: text,
   providerLabel: optional,
-  state: z.enum(view.ISSUE_VM_STATES),
+  state: z.enum(ISSUE_VM_STATES).exclude(["deleted"]),
   phase: z.enum(view.ISSUE_VM_PHASES).optional(),
   since: optional,
   detail: text.nullish(),
@@ -655,7 +665,7 @@ const vmAttempt = z.object({
   attempt: number,
   provider: text,
   providerLabel: optional,
-  state: z.enum(view.ISSUE_VM_ATTEMPT_STATES),
+  state: z.enum(ISSUE_VM_STATES),
   runner: nullable,
   host: nullable,
   name: text.nullish(),
@@ -699,7 +709,7 @@ const delivery = z.object({
   retryable: flag.optional(),
 });
 const feedback = z.object({
-  kind: z.enum(view.UNTRUSTED_FEEDBACK_KINDS),
+  kind: z.enum(UNTRUSTED_FEEDBACK_KINDS),
   authorLogin: nullable,
   linked: flag,
   permission: nullable,
@@ -708,7 +718,7 @@ const feedback = z.object({
   createdAt: text,
 });
 const activity = z.object({
-  kind: z.enum(view.SESSION_ACTIVITY_KINDS),
+  kind: z.enum(SESSION_ACTIVITY_KINDS),
   body: text,
   at: text,
   personMessage: flag.optional(),
@@ -756,7 +766,7 @@ const child = z.object({
 });
 const split = z.object({
   id: text,
-  status: z.enum(view.SPLIT_STATUSES),
+  status: z.enum(ISSUE_SPLIT_STATUSES),
   questionId: nullable,
   stale: flag,
   revision: number,
@@ -789,7 +799,7 @@ const interval = z.object({
   ms: number,
   entry: number,
   event: nullable,
-  kind: z.enum(["transition", "restart", "ask"]).nullable(),
+  kind: z.enum(WORK_ITEM_EVENT_KINDS).nullable(),
   reason: nullable,
   vmMs: number,
 });

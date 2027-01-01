@@ -1,3 +1,5 @@
+import type { VisualReviewOutcome } from "./schema-pg";
+import { storedRow } from "./stored-row";
 import { LINEAR_PROVIDER, type RecordedApproval, type WorkBrief } from "../core";
 import { and, asc, eq, inArray, isNull, ne, or, sql, type Column, type SQL } from "drizzle-orm";
 import { type Db, type Q, type Steps } from "./db";
@@ -14,7 +16,7 @@ export type VisualReviewRecord = {
   checkId: string;
   evidenceIds: string[];
   createdAt: number;
-  outcome: "accepted" | "changes_requested" | "stale" | null;
+  outcome: Exclude<VisualReviewOutcome, "continued"> | null;
   answeredBy: string | null;
   answeredAt: number | null;
   feedback: string | null;
@@ -63,10 +65,14 @@ export function* listVisualReviewsForItemsSteps(
   );
   const reviews = new Map<string, VisualReviewRecord[]>();
   for (const { itemId, ...row } of rows) {
+    storedRow(visualReview, row, row.questionId, ["outcome"]);
+    const { outcome } = row;
+    // Invariant: Only a row of the kind `continue` ends as continued, and those are not read here.
+    if (outcome === "continued") continue;
     const list = reviews.get(itemId) ?? [];
     list.push({
       ...row,
-      outcome: row.outcome as VisualReviewRecord["outcome"],
+      outcome,
       evidenceIds: JSON.parse(row.evidenceIds) as string[],
       carried: yield* carriedFilesSteps(q, row.carried),
       approval: row.approval ? (JSON.parse(row.approval) as RecordedApproval) : null,

@@ -1,3 +1,4 @@
+import type { VisualReviewKind, VisualReviewOutcome } from "../db";
 import {
   insertVisualReviewRowSteps,
   itemVisualReviewRowsSteps,
@@ -8,10 +9,15 @@ import {
   type Q,
   type Steps,
   type Db,
+  pgSchema,
+  storedRow,
+  type VisualReviewRow,
 } from "../db";
 import type { RecordedApproval } from "../core";
 import { askSteps } from "./lifecycle";
 import type { StoredQuestion } from "./store";
+
+export type { VisualReviewKind, VisualReviewOutcome };
 
 export const VISUAL_REVIEW_ROUNDS = 3;
 
@@ -20,10 +26,6 @@ export const VISUAL_REVIEW_CONTINUE_OPTIONS = ["Keep going"] as const;
 export function visualReviewContinueQuestion(rounds: number): string {
   return `Visual review: ${rounds} rounds of changes so far. Keep going, or stop the task. A reply other than Keep going goes to the agent with the last feedback.`;
 }
-
-export type VisualReviewKind = "review" | "continue";
-
-export type VisualReviewOutcome = "accepted" | "changes_requested" | "stale" | "continued";
 
 export type StoredVisualReview = {
   questionId: string;
@@ -39,21 +41,6 @@ export type StoredVisualReview = {
   headCommit: string | null;
   /* Invariant: What a check asked and showed. Null for a question about more rounds, and for a finished review of an older Paws. */
   approval: RecordedApproval | null;
-};
-
-type VisualReviewRow = {
-  question_id: string;
-  item_id: string;
-  check_id: string;
-  evidence_ids: string;
-  created_at: number;
-  kind: VisualReviewKind;
-  outcome: VisualReviewOutcome | null;
-  answered_by: string | null;
-  answered_at: number | null;
-  feedback: string | null;
-  head_commit: string | null;
-  approval: string | null;
 };
 
 type StepsAsk = (
@@ -88,7 +75,7 @@ export function* insertVisualReviewSteps(q: Q, input: InsertInput): Steps<Stored
 }
 
 export function* getVisualReviewSteps(q: Q, questionId: string): Steps<StoredVisualReview | null> {
-  const row = (yield* visualReviewRowSteps(q, questionId)) as VisualReviewRow | undefined;
+  const row = yield* visualReviewRowSteps(q, questionId);
   return row === undefined ? null : mapVisualReview(row);
 }
 
@@ -142,18 +129,16 @@ export function* recordVisualReviewAnswerSteps(q: Q, questionId: string, input: 
 }
 
 export function* acceptedVisualReviewsSteps(q: Q, itemId: string) {
-  return (
-    (yield* itemVisualReviewRowsSteps(q, itemId, ["accepted"], true)) as VisualReviewRow[]
-  ).map(mapVisualReview);
+  return (yield* itemVisualReviewRowsSteps(q, itemId, ["accepted"], true)).map(mapVisualReview);
 }
 
 export function* rejectedEvidenceIdsSteps(q: Q, itemId: string): Steps<Set<string>> {
-  const rows = (yield* itemVisualReviewRowsSteps(
+  const rows = yield* itemVisualReviewRowsSteps(
     q,
     itemId,
     ["changes_requested", "stale", "accepted"],
     false,
-  )) as VisualReviewRow[];
+  );
   const rejected = new Set<string>();
   // Why: The rows come in the order of their answers, and the last answer about a file counts.
   for (const { outcome, approval, evidenceIds } of rows.map(mapVisualReview)) {
@@ -234,6 +219,7 @@ export type VisualReviewMarkedFile = {
 };
 
 function mapVisualReview(row: VisualReviewRow): StoredVisualReview {
+  storedRow(pgSchema.visualReview, row, row.question_id, ["kind", "outcome"]);
   return {
     questionId: row.question_id,
     itemId: row.item_id,

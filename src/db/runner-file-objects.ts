@@ -1,3 +1,4 @@
+import type { RunnerFileKind } from "./schema-pg";
 import { and, eq, inArray, isNotNull, isNull, lt, or } from "drizzle-orm";
 import { type Q, type Db } from "./db";
 
@@ -5,7 +6,7 @@ export type RunnerFileObject = {
   key: string;
   runId: string;
   commandId: string;
-  kind: "input" | "artifact";
+  kind: RunnerFileKind;
   name: string;
   digest: string;
   sha256: string;

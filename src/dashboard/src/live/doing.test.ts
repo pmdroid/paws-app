@@ -38,7 +38,7 @@ async function database() {
         workspaceId: "workspace",
         ownerUserId: "owner",
         name,
-        status: "active",
+        status: "active" as const,
         createdAt: 0,
         lastSeenAt: START,
       })),

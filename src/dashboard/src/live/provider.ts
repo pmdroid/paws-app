@@ -143,6 +143,7 @@ import {
   repositoryIdOf,
   VERIFY_STAGE_PREFIX,
   type ApprovalItem,
+  WORK_ITEM_STATES,
 } from "../../../core";
 import { mediaKind } from "../../../evidence";
 import { linkAnswererId } from "../../../questions";
@@ -220,23 +221,6 @@ import {
   type StatusWorkRelations,
   type VerdictDecision,
 } from "../contract";
-
-export const WORK_ITEM_STATES = [
-  "planning",
-  "proposed",
-  "queued",
-  "running",
-  "paused",
-  "awaiting_input",
-  "recovering",
-  "verifying",
-  "failed",
-  "merge_queue",
-  "manual",
-  "merged",
-  "completed",
-  "cancelled",
-] as const;
 
 const MERGE_QUEUE = JOB_KIND.merge;
 const RESUME_QUEUE = "run.resume";
@@ -572,6 +556,12 @@ async function readMergeQueue(store: Db, options: LiveStatusOptions): Promise<Me
   };
 }
 
+const shownItemsSteps = (q: Q, sessionKeys: readonly string[] | undefined) =>
+  listWorkItemsByStatesSteps(q, WORK_ITEM_STATES, {
+    ...(sessionKeys ? { sessionKeys } : {}),
+    unreadable: "skip",
+  });
+
 function visibleTo(options: LiveStatusOptions, record: WorkItemRecord): boolean {
   return options.sessionIds === undefined || itemVisibleWith(record, options.sessionIds);
 }
@@ -602,9 +592,9 @@ async function readEvidenceMetadata(
   const owner = stored === null ? null : await store.run((q) => getWorkItemSteps(q, stored.itemId));
   if (owner === null || !visibleTo(options, owner)) return null;
   const issue = publicId(owner);
-  const records = (
-    await store.run((q) => listWorkItemsByStatesSteps(q, WORK_ITEM_STATES, options.sessionIds))
-  ).filter((record) => publicId(record) === issue && visibleTo(options, record));
+  const records = (await store.run((q) => shownItemsSteps(q, options.sessionIds))).filter(
+    (record) => publicId(record) === issue && visibleTo(options, record),
+  );
   const related = await evidenceFor(store, records, true);
   const evidence = related.find((entry) => entry.id === id);
   if (evidence === undefined) return null;
@@ -1080,9 +1070,9 @@ async function readCheckLog(
   request: CheckLogRequest,
   options: LiveStatusOptions,
 ): Promise<CheckOutput | null> {
-  const records = (
-    await store.run((q) => listWorkItemsByStatesSteps(q, WORK_ITEM_STATES, options.sessionIds))
-  ).filter((record) => publicId(record) === request.itemId && visibleTo(options, record));
+  const records = (await store.run((q) => shownItemsSteps(q, options.sessionIds))).filter(
+    (record) => publicId(record) === request.itemId && visibleTo(options, record),
+  );
   if (records.length === 0) return null;
   const ids = records.map((record) => record.id);
   const facts = new Map(
@@ -1270,18 +1260,16 @@ export async function visibleRecords(
   options: LiveStatusOptions,
   facts: ReadonlyMap<string, WorkItemFact>,
 ): Promise<WorkItemRecord[]> {
-  return (
-    await store.run((q) => listWorkItemsByStatesSteps(q, WORK_ITEM_STATES, options.sessionIds))
-  ).sort((left, right) => compareNewest(left, right, facts));
+  return (await store.run((q) => shownItemsSteps(q, options.sessionIds))).sort((left, right) =>
+    compareNewest(left, right, facts),
+  );
 }
 
 export async function visibleRecordsWithFacts(
   store: Db,
   options: LiveStatusOptions,
 ): Promise<{ visible: WorkItemRecord[]; facts: Map<string, WorkItemFact> }> {
-  const records = await store.run((q) =>
-    listWorkItemsByStatesSteps(q, WORK_ITEM_STATES, options.sessionIds),
-  );
+  const records = await store.run((q) => shownItemsSteps(q, options.sessionIds));
   const ids = options.sessionIds === undefined ? undefined : records.map((record) => record.id);
   const facts = new Map(
     (await store.run((q) => listWorkItemFactsSteps(q, ids))).map((fact) => [fact.itemId, fact]),

@@ -1,3 +1,10 @@
+import { storedRow } from "./stored-row";
+import type {
+  SessionMirrorEventKind,
+  SessionMirrorDeliveryOutcome,
+  SessionMirrorInboundKind,
+  SessionMirrorInboundOutcome,
+} from "./schema-pg";
 import {
   and,
   desc,
@@ -18,24 +25,14 @@ import { openQuestionFilter } from "./question-handoffs";
 import { itemTrackerSessionSteps } from "./tracker-session";
 import { ulid } from "../core";
 import { afterCommit, type Q, type Steps } from "./db";
-import type { sessionMirrorEvent, sessionMirrorInbound } from "./schema-pg";
+import { sessionMirrorEvent, sessionMirrorInbound } from "./schema-pg";
 
-export const SESSION_MIRROR_EVENT_KINDS = [
-  "session_started",
-  "thought",
-  "action",
-  "response",
-  "error",
-  "plan",
-  "question_opened",
-  "question_answered",
-  "waiting_on_person",
-  "summary",
-  "session_ended",
-] as const;
-export type SessionMirrorEventKind = (typeof SESSION_MIRROR_EVENT_KINDS)[number];
-
-export type SessionMirrorDeliveryOutcome = "delivered" | "failed" | "skipped";
+export type {
+  SessionMirrorEventKind,
+  SessionMirrorDeliveryOutcome,
+  SessionMirrorInboundKind,
+  SessionMirrorInboundOutcome,
+};
 
 export type SessionMirrorEventRecord = {
   id: number;
@@ -63,6 +60,7 @@ export function onSessionMirrorEvent(listener: () => void): () => void {
 }
 
 function eventRecord(row: typeof sessionMirrorEvent.$inferSelect): SessionMirrorEventRecord {
+  storedRow(sessionMirrorEvent, row, row.id);
   return {
     id: row.id,
     eventId: row.eventId,
@@ -71,11 +69,11 @@ function eventRecord(row: typeof sessionMirrorEvent.$inferSelect): SessionMirror
     itemId: row.itemId,
     issueExternalId: row.issueExternalId,
     issueKey: row.issueKey,
-    kind: row.kind as SessionMirrorEventKind,
+    kind: row.kind,
     payload: JSON.parse(row.payload) as Record<string, unknown>,
     occurredAt: row.occurredAt,
     attempts: row.attempts,
-    outcome: row.outcome as SessionMirrorDeliveryOutcome | null,
+    outcome: row.outcome,
     lastError: row.lastError,
   };
 }
@@ -473,10 +471,6 @@ export function* retrySessionMirrorEventSteps(
   return failed ? "failed" : "retry";
 }
 
-export type SessionMirrorInboundOutcome = "applied" | "refused" | "failed";
-
-export type SessionMirrorInboundKind = "message" | "answer" | "stop";
-
 export type SessionMirrorInboundRecord = {
   dedupeKey: string;
   instance: string;
@@ -499,19 +493,20 @@ export type SessionMirrorInboundInsert = Pick<
 >;
 
 function inboundRecord(row: typeof sessionMirrorInbound.$inferSelect): SessionMirrorInboundRecord {
+  storedRow(sessionMirrorInbound, row, row.dedupeKey);
   return {
     dedupeKey: row.dedupeKey,
     instance: row.instance,
     eventId: row.eventId,
     sessionId: row.sessionId,
-    kind: row.kind as SessionMirrorInboundKind,
+    kind: row.kind,
     actorId: row.actorId,
     questionId: row.questionId,
     body: row.body,
     occurredAtMs: row.occurredAtMs,
     receivedAt: row.receivedAt,
     attempts: row.attempts,
-    outcome: row.outcome as SessionMirrorInboundOutcome | null,
+    outcome: row.outcome,
     lastError: row.lastError,
   };
 }

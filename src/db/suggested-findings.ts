@@ -1,3 +1,4 @@
+import type { SuggestionTurnOutcome } from "./schema-pg";
 import { and, eq, isNull } from "drizzle-orm";
 import { type Q, type Steps, type Db } from "./db";
 
@@ -19,7 +20,7 @@ export type SuggestedFindingRecord = {
 
 export type SuggestionTurnRecord = {
   itemId: string;
-  outcome: "started" | "skipped";
+  outcome: SuggestionTurnOutcome;
   reason: string | null;
   head: string;
   recordedAt: number;

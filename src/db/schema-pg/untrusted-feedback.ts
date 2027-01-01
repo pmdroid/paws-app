@@ -1,3 +1,4 @@
+import { UNTRUSTED_FEEDBACK_KINDS } from "../../core";
 import { sql } from "drizzle-orm";
 import { bigint, boolean, check, index, pgTable, text, uniqueIndex } from "drizzle-orm/pg-core";
 import { workItem } from "./items";
@@ -11,7 +12,7 @@ export const untrustedPullFeedback = pgTable(
       .references(() => workItem.id),
     repository: text().notNull(),
     pullNumber: bigint("pull_number", { mode: "number" }).notNull(),
-    kind: text().notNull(),
+    kind: text({ enum: UNTRUSTED_FEEDBACK_KINDS }).notNull(),
     githubId: bigint("github_id", { mode: "number" }).notNull(),
     authorLogin: text("author_login"),
     authorGithubId: bigint("author_github_id", { mode: "number" }),

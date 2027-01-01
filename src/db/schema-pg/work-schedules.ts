@@ -3,6 +3,9 @@ import { sql } from "drizzle-orm";
 import { workItem } from "./items";
 import { workspace, workspaceUser } from "./workspace";
 
+export const WORK_SCHEDULE_STATES = ["active", "paused", "ended"] as const;
+export type WorkScheduleState = (typeof WORK_SCHEDULE_STATES)[number];
+
 export const workSchedule = pgTable(
   "work_schedule",
   {
@@ -25,7 +28,7 @@ export const workSchedule = pgTable(
     localTime: text("local_time").notNull(),
     timeZone: text("time_zone").notNull(),
     weekday: integer().notNull(),
-    state: text().notNull(),
+    state: text({ enum: WORK_SCHEDULE_STATES }).notNull(),
     nextOccurrence: bigint("next_occurrence", { mode: "number" }),
     failureReason: text("failure_reason"),
   },

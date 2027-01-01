@@ -43,7 +43,7 @@ test("costs aggregate both ledgers with workspace and member visibility", async 
       name: "Runner",
       workspaceId: "workspace",
       ownerUserId: "admin",
-      status: "active",
+      status: "active" as const,
       createdAt: 0,
     };
     const infra = {
@@ -112,7 +112,7 @@ test("costs aggregate both ledgers with workspace and member visibility", async 
                 : id === foreignItemId
                   ? "Foreign title"
                   : `Issue ${identifier}`,
-            state: id === earlierItemId ? "completed" : "queued",
+            state: id === earlierItemId ? ("completed" as const) : ("queued" as const),
             branchName: `paws/${id}`,
             position: 0,
             createdAt: observedAt + (id === earlierItemId ? -1 : id === foreignItemId ? 1 : 0),

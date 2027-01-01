@@ -4,7 +4,6 @@ import {
   appendCloseoutOutput,
   applyRunnerCloseoutStepSteps,
   CLOSEOUT_STEP_MOVES,
-  type CloseoutStepCause,
   type CloseoutStepWrite,
   getCloseoutProgress,
   type RunnerCloseoutStep,
@@ -16,6 +15,7 @@ import {
 } from "./closeout-progress";
 import { insertQueuedItem, markCloseoutAccepted, getWorkItem, recordCarriedAccept } from "./index";
 import { tempStore } from "../../test/pglite";
+import type { CloseoutStepCause } from "../core";
 
 test("each head of an item is ordered by when Closeout first evaluated it", async () => {
   const { db, close } = await tempStore();

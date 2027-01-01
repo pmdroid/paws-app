@@ -1,3 +1,4 @@
+import { storedRow } from "./stored-row";
 import { and, desc, eq, gt, gte, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
 import { DEFAULT_LEASE_MS, storable, ulid } from "../core";
 import type { Q, Steps } from "./db";
@@ -16,10 +17,10 @@ import { executionHooks } from "./execution-kinds";
 import { releaseExecutionIssueVmSteps } from "./issue-vms";
 import { jsonField, jsonFromText } from "./json-text";
 import { endExecutionHelperSteps } from "./runner-helpers";
-import type { execution } from "./schema-pg";
+import { execution, type ExecutionState } from "./schema-pg";
 
 type Row = typeof execution.$inferSelect;
-export type ExecutionState = Row["state"];
+export type { ExecutionState };
 export type ExecutionUsage = { questions: number; tokens: number };
 
 export type NewExecution = {
@@ -80,7 +81,7 @@ export function isOpenExecution(state: ExecutionState): state is Open {
 const isSent = (state: ExecutionState) => state === "away" || state === "stopping";
 
 function mapExecution(row: Row): Execution {
-  const { result, usage, ...rest } = row;
+  const { result, usage, ...rest } = storedRow(execution, row, row.id);
   return {
     ...rest,
     result: (result as { value: unknown } | null)?.value ?? null,

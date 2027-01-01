@@ -47,6 +47,9 @@ export const linearSession = pgTable("linear_session", {
   activitiesListedGeneration: bigint("activities_listed_generation", { mode: "number" }),
 });
 
+export const SESSION_TURN_STATES = ["pending", "applied", "cancelled"] as const;
+export type SessionTurnState = (typeof SESSION_TURN_STATES)[number];
+
 export const linearTurn = pgTable(
   "linear_turn",
   {
@@ -62,7 +65,7 @@ export const linearTurn = pgTable(
     createdAtMs: bigint("created_at_ms", { mode: "number" }).notNull(),
     receivedAt: bigint("received_at", { mode: "number" }).notNull(),
     itemId: text("item_id").references(() => workItem.id),
-    state: text().default("pending").notNull(),
+    state: text({ enum: SESSION_TURN_STATES }).default("pending").notNull(),
     announcedGeneration: bigint("announced_generation", { mode: "number" }),
   },
   (table) => [
@@ -87,7 +90,7 @@ export const linearArtifact = pgTable(
     sizeBytes: bigint("size_bytes", { mode: "number" }).notNull(),
     sha256: text().notNull(),
     requestVersion: bigint("request_version", { mode: "number" }).default(0).notNull(),
-    state: text().notNull(),
+    state: text({ enum: ["pending", "uploaded", "failed"] }).notNull(),
     assetUrl: text("asset_url"),
     createdAt: bigint("created_at", { mode: "number" }).notNull(),
     identityHash: text("identity_hash"),
@@ -332,7 +335,11 @@ export const linearComment = pgTable(
     source: text().notNull(),
     edited: integer().default(0).notNull(),
     removedAt: bigint("removed_at", { mode: "number" }),
-    state: text().default("received").notNull(),
+    state: text({
+      enum: ["received", "queued", "delivered", "answered", "ignored", "rejected", "removed"],
+    })
+      .default("received")
+      .notNull(),
     reason: text(),
     authority: text(),
     itemId: text("item_id"),

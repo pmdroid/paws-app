@@ -16,6 +16,7 @@ import {
   type Execution,
   type ExecutionOutcome,
   type NewExecution,
+  type pgSchema,
 } from "../src/db";
 import {
   Refused,
@@ -662,7 +663,7 @@ describe("execution", () => {
   test("the repair arms an open one, closes a job that is over and wakes the one who asked", async () => {
     const at = bench(await open());
     const { db, clock } = at;
-    const setJob = (key: string, status: string) =>
+    const setJob = (key: string, status: pgSchema.JobStatus) =>
       db.run((q) => q.exec(q.orm.update(q.t.job).set({ status }).where(eq(q.t.job.jobKey, key))));
     const drop = (key: string) =>
       db.run((q) => q.exec(q.orm.delete(q.t.job).where(eq(q.t.job.jobKey, key))));
@@ -685,7 +686,7 @@ describe("execution", () => {
 
   test("a wake-up that the queue gave up comes again, and one that came doesn't", async () => {
     const at = bench(await open());
-    const setWake = (id: string, status: string) =>
+    const setWake = (id: string, status: pgSchema.JobStatus) =>
       at.db.run((q) =>
         q.exec(
           q.orm

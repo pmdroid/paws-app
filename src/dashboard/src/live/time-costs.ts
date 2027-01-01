@@ -70,7 +70,7 @@ const iso = (at: number) => new Date(at).toISOString();
 function segmentsOf(subject: TimeCostSubject, now: number): { segments: Segment[]; end: number } {
   const segments: Segment[] = [];
   const entries = new Map<WorkItemState, number>();
-  let state = (subject.events[0]?.fromState ?? subject.state) as WorkItemState;
+  let state = subject.events[0]?.fromState ?? subject.state;
   let entered: Pick<Segment, "event" | "kind" | "reason"> = {
     event: null,
     kind: null,
@@ -87,7 +87,7 @@ function segmentsOf(subject: TimeCostSubject, now: number): { segments: Segment[
       push(change.at, false);
       cursor = change.at;
     }
-    state = change.toState as WorkItemState;
+    state = change.toState;
     entered = {
       event: change.event,
       kind:

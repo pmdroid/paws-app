@@ -3,7 +3,8 @@ import { RunnerResultSchema } from "./results";
 
 export const RUN_BUNDLE_CHUNK_BYTES = 524_288;
 export const RUN_BUNDLE_MAX_BYTES = 1_073_741_824;
-export type RunBundleKind = "candidate" | "checkpoint" | "failed_run" | "rebase";
+export const RUN_BUNDLE_KINDS = ["candidate", "checkpoint", "failed_run", "rebase"] as const;
+export type RunBundleKind = (typeof RUN_BUNDLE_KINDS)[number];
 
 const generation = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 const sequence = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
@@ -11,7 +12,7 @@ const sha256 = z.string().regex(/^[a-f0-9]{64}$/);
 const commit = z.string().regex(/^[a-f0-9]{40}$/);
 
 const runAddress = { generation, sequence };
-const runKind = z.enum(["candidate", "checkpoint", "failed_run"]);
+const runKind = z.enum(RUN_BUNDLE_KINDS).exclude(["rebase"]);
 const rebaseKind = z.literal("rebase");
 
 const RunBundleOutcomeSchema = RunnerResultSchema.omit({

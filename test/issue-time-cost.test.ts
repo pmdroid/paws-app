@@ -31,7 +31,7 @@ beforeAll(async () => {
     workspaceId,
     memberUserId: "member",
     provider: "boat",
-    state: "asleep",
+    state: "asleep" as const,
     createdAt: start,
     stateAt: start + HOUR,
   });

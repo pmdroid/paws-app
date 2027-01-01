@@ -11,6 +11,7 @@ import {
   type Db,
   type Q,
   type Steps,
+  type AgentSessionSnapshotStatus,
 } from "../db";
 import { journalCaught } from "../journal";
 import type { RunnerWork } from "../runner-work";
@@ -46,7 +47,7 @@ export type AgentSessionSnapshot = {
   sizeBytes: number;
   sealedSize: number | null;
   sha256: string | null;
-  status: "uploading" | "sealed" | "discarded";
+  status: AgentSessionSnapshotStatus;
   createdAt: number;
   sealedAt: number | null;
 };

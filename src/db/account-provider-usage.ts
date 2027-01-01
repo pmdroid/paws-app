@@ -1,3 +1,4 @@
+import type { agentAccountHealth as AgentAccountHealth } from "./schema-pg";
 import { and, eq, isNull, lt } from "drizzle-orm";
 import type { Q } from "./db";
 import { ACCOUNT_RESET_SLACK_MS, wakeUsageLimitWaitsSteps } from "./agent-account-health";
@@ -42,7 +43,7 @@ function usageRow(
   account: { id: string; workspaceId: string; agent: string; extraUsage?: boolean | number },
   limits: RunnerAgentLimit[],
   now: number,
-) {
+): typeof AgentAccountHealth.$inferInsert {
   const spent = account.extraUsage ? [] : limits.filter((limit) => limit.usedPercent >= 100);
   const resetsAt =
     spent.length === 0 || spent.some((limit) => limit.resetsAt === null)

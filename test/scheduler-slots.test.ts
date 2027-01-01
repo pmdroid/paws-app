@@ -41,7 +41,7 @@ const runnerRows = (db: Db, count: number, ownerUserId: string) =>
         workspaceId: "ws-1",
         ownerUserId,
         name: `runner-${index + 1}`,
-        status: "active",
+        status: "active" as const,
         createdAt: 0,
         lastSeenAt: NOW,
       })),

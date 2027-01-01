@@ -88,6 +88,7 @@ try {
     "inference-protocol",
     "issue-snapshot",
     "issue-source-rate-limit",
+    "plugin-kinds",
     "repository",
     "repository-access",
     "repository-permission",

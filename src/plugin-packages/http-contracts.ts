@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { PLUGIN_PACKAGE_SOURCES } from "../db";
 import { errorBody, route, type RouteContract } from "../http-contract";
 
 const install = z.union([
@@ -45,7 +46,7 @@ const plugin = manifest.extend({
   rows: z.number().optional(),
   detection: text.optional(),
   automatic: flag.optional(),
-  source: z.enum(["npm", "file", "clone"]),
+  source: z.enum(PLUGIN_PACKAGE_SOURCES),
   state: z.enum(["running", "waiting_for_restart", "failed", "turned_off", "off"]),
   problem: text.nullable(),
 });

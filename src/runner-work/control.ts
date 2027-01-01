@@ -186,6 +186,8 @@ function deliveredSignIn(
 }
 
 export { RunnerEventSchema, type RunnerEvent } from "../runner-protocol";
+/* Invariant: A helper and a repository command are sent without a row in this queue. */
+type QueuedCommand = Exclude<RunnerCommand, { type: "helper" | "rebase" }>;
 type WorkCommand = Extract<RunnerCommand, { type: "run" | "checks" | "review" }>;
 
 export class RunnerTeardownPending extends Error {
@@ -452,7 +454,7 @@ export function createRunnerWork(options: {
     if (!agent || (kind !== "probe" && kind !== "login_check")) return true;
     return (yield* issueVmItemAgentsSteps(q, runnerId))?.has(agent) ?? true;
   }
-  function* queueSteps(q: Q, command: RunnerCommand) {
+  function* queueSteps(q: Q, command: QueuedCommand) {
     const agent = runnerCommandAccount(command)?.agent;
     if (!(yield* itemUsesAgentSteps(q, command.runnerId, command.type, agent)))
       throw new RunnerWorkFencedError("The issue of this VM doesn't use this agent.");

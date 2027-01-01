@@ -1,3 +1,4 @@
+import { PLUGIN_KINDS } from "../../core";
 import { sql } from "drizzle-orm";
 import {
   bigint,
@@ -20,15 +21,20 @@ const bytes = customType<{ data: Uint8Array<ArrayBuffer>; driverData: Uint8Array
   fromDriver: (value) => new Uint8Array(value),
 });
 
+export const PLUGIN_PACKAGE_KINDS = [...PLUGIN_KINDS, "event-source"] as const;
+export type PluginPackageKind = (typeof PLUGIN_PACKAGE_KINDS)[number];
+export const PLUGIN_PACKAGE_SOURCES = ["npm", "file", "clone"] as const;
+export type PluginPackageSource = (typeof PLUGIN_PACKAGE_SOURCES)[number];
+
 export const pluginPackage = pgTable(
   "plugin_package",
   {
     package: text().notNull(),
     version: text().notNull(),
-    kind: text().notNull(),
+    kind: text({ enum: PLUGIN_PACKAGE_KINDS }).notNull(),
     pluginId: text("plugin_id").notNull(),
     /* Security: Where the package came from. A file's name proves nothing about who made it. */
-    source: text().$type<"npm" | "file" | "clone">().notNull().default("npm"),
+    source: text({ enum: PLUGIN_PACKAGE_SOURCES }).notNull().default("npm"),
     manifest: jsonb().notNull(),
     integrity: text().notNull(),
     sha256: text().notNull(),
@@ -39,6 +45,11 @@ export const pluginPackage = pgTable(
   (table) => [
     primaryKey({ columns: [table.package, table.version] }),
     index("plugin_package_plugin").on(table.kind, table.pluginId),
+    check(
+      "plugin_package_kind",
+      sql`${table.kind} IN ('stage', 'vm-provider', 'network', 'issue-provider', 'agent-provider', 'code-host', 'connected-app', 'language', 'exporter', 'agent-tool', 'secrets-provider', 'inference-provider', 'model-catalog', 'extension', 'event-source')`,
+    ),
+    check("plugin_package_source", sql`${table.source} IN ('npm', 'file', 'clone')`),
   ],
 );
 
@@ -139,7 +150,7 @@ export const pluginHelperRun = pgTable(
     /* Why: No foreign key, so a plugin can't get more runs a day by removing its rows. */
     rowId: bigint("row_id", { mode: "number" }).notNull(),
     revision: integer().notNull(),
-    state: text().$type<"queued" | "running" | "done" | "stopped">().notNull(),
+    state: text({ enum: ["queued", "running", "done", "stopped"] }).notNull(),
     reason: text(),
     tokens: integer().default(0).notNull(),
     /* Why: Null when a limit or a switch stopped the run before it began. */
@@ -194,7 +205,7 @@ export const pluginIssue = pgTable(
     contentHash: text("content_hash").notNull(),
     provider: text().notNull(),
     itemId: text("item_id").references(() => workItem.id, { onDelete: "set null" }),
-    state: text().$type<"claimed" | "created" | "uncertain">().notNull(),
+    state: text({ enum: ["claimed", "created", "uncertain"] }).notNull(),
     lockedUntil: bigint("locked_until", { mode: "number" }),
     issueKey: text("issue_key"),
     issueUrl: text("issue_url"),

@@ -1,3 +1,5 @@
+import { storedRow } from "./stored-row";
+import type { NotebookScopeKind } from "./schema-pg";
 import { itemKeySql } from "./item-key";
 import {
   and,
@@ -25,7 +27,7 @@ import type {
 } from "./schema-pg";
 import { ulid } from "../core";
 
-export type NotebookScopeKind = "repository" | "project" | "channel" | "user";
+export type { NotebookScopeKind };
 
 export type NotebookScope = {
   readonly workspaceId: string;
@@ -304,7 +306,7 @@ export function* workspaceNotebooksSteps(
     sizes.set(key, (sizes.get(key) ?? 0) + row.body.length);
   }
   return rows.map((row) => ({
-    kind: row.kind as NotebookScopeKind,
+    kind: storedRow(notebook, { scopeKind: row.kind }, row.id, ["scopeKind"]).scopeKind,
     id: row.id,
     size: sizes.get(`${row.kind}:${row.id}`) ?? 0,
   }));
@@ -347,9 +349,7 @@ export function* notebookChangeLabelsSteps(
   };
 }
 
-export type NotebookUseRow = Omit<typeof notebookUse.$inferSelect, "kind"> & {
-  kind: "brief" | "read";
-};
+export type NotebookUseRow = typeof notebookUse.$inferSelect;
 
 export function* recordNotebookUseSteps(
   q: Q,

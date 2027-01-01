@@ -3,7 +3,7 @@ import { openStoreWithAgents } from "./agent-facts";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { readAlerts } from "../src/alerts";
-import { JOB_KIND } from "../src/core";
+import { JOB_KIND, type WorkItemState } from "../src/core";
 import {
   enqueueJob,
   insertQueuedItem,
@@ -71,7 +71,7 @@ async function fail(
     );
 }
 
-const setState = (db: Db, id: string, state: string) =>
+const setState = (db: Db, id: string, state: WorkItemState) =>
   seed(db, (q) => q.orm.update(q.t.workItem).set({ state }).where(eq(q.t.workItem.id, id)));
 const start = (db: Db, itemId: string, now: number) =>
   db.transaction((q) => startupPausedSteps(q, itemId, now));

@@ -1,9 +1,11 @@
+import { storedRow } from "./stored-row";
+import type { PullCiOutcome } from "./schema-pg";
 import { and, asc, eq, isNull, ne, sql } from "drizzle-orm";
 import type { CiRoundCheck } from "./ci-rounds";
 import { type Q, type Steps, type Db } from "./db";
 import { gatherPullFeedbackSteps, type PullFeedbackWait } from "./pull-comments";
 
-export type PullCiOutcome = "restarted" | "asked" | "dropped" | "cleared";
+export type { PullCiOutcome };
 
 export type PullCiFailedCheck = {
   name: string;
@@ -46,7 +48,7 @@ export function* recordPullCiFailureSteps(
   };
   if (
     existing !== undefined &&
-    (existing.handledAt === null || TERMINAL.has(existing.outcome as PullCiOutcome))
+    (existing.handledAt === null || (existing.outcome !== null && TERMINAL.has(existing.outcome)))
   ) {
     if (existing.handledAt === null)
       yield* q.exec(
@@ -184,6 +186,7 @@ function* selectFailureSteps(q: Q, itemId: string, head: string) {
 }
 
 function mapRow(q: Q, row: Row): PullCiFailureRecord {
+  storedRow(q.t.pullCiFailure, row, `${row.itemId} ${row.head}`);
   return {
     itemId: row.itemId,
     head: row.head,
@@ -193,7 +196,7 @@ function mapRow(q: Q, row: Row): PullCiFailureRecord {
     checks: row.checks as CiRoundCheck[],
     observedAt: row.observedAt,
     handledAt: row.handledAt,
-    outcome: row.outcome as PullCiOutcome | null,
+    outcome: row.outcome,
   };
 }
 

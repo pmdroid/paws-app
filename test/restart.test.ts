@@ -77,7 +77,7 @@ async function storeTracker(db: Db, version: string, installedAt: number) {
     package: TRACKER,
     version,
     id: "acme-tracker",
-    kind: "issue-provider",
+    kind: "issue-provider" as const,
     label: "Acme",
     apiVersion: 1,
     needs: [],

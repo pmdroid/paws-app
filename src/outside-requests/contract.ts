@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { MCP_WRITE_STATUSES } from "../db";
 import type {
   MemberControlAction,
   MemberReceipt,
@@ -127,7 +128,7 @@ export type WorkControlAction = MemberControlAction;
 
 export const WorkControlReceiptSchema = z.object({
   receiptId: z.string(),
-  status: z.enum(["requested", "queued", "applied", "refused"]),
+  status: z.enum(MCP_WRITE_STATUSES),
   reason: Text.nullable(),
   action: z.enum(["pause", "resume", "stop"]),
   workId: z.string(),

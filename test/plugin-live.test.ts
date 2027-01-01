@@ -40,7 +40,7 @@ async function fixture() {
   const atWork = new Set<string>();
   const add = async (name: string, id: string, code = provider(id)) => {
     const sha256 = createHash("sha256").update(code).digest("hex");
-    const about = { package: name, version: "1.0.0", kind: "inference-provider", sha256 };
+    const about = { package: name, version: "1.0.0", kind: "inference-provider", sha256 } as const;
     const manifest = { format: 1, id, label: id, apiVersion: 1, needs: [], entry: "plugin.js" };
     await db.run((q) =>
       insertPluginPackageSteps(q, {

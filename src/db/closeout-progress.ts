@@ -1,3 +1,10 @@
+import { storedRow } from "./stored-row";
+import {
+  CLOSEOUT_STEP_STATES,
+  type CloseoutStepCause,
+  type CloseoutStepKind,
+  type CloseoutStepState,
+} from "../core";
 import {
   and,
   desc,
@@ -15,7 +22,7 @@ import {
 } from "drizzle-orm";
 import type { Q, Steps, Db } from "./db";
 import { getWorkItemSteps, recordCloseoutResultSteps } from "./items";
-import type * as pgSchema from "./schema-pg";
+import * as pgSchema from "./schema-pg";
 
 export const CLOSEOUT_OUTPUT_CAP_BYTES = 64 * 1024;
 
@@ -56,13 +63,11 @@ export function closeoutSelectedFileCount(
   return selection?.files ?? (selection?.mode === "selected" ? selection.selected : undefined);
 }
 
-export type CloseoutStepCause = "round" | "retry" | "progress" | "result";
-
 export type CloseoutStepWrite = {
   id: string;
   cause: CloseoutStepCause;
-  kind: "setup" | "command" | "review";
-  state: "pending" | "running" | "passed" | "failed" | "blocked" | "skipped" | "exhausted";
+  kind: CloseoutStepKind;
+  state: CloseoutStepState;
   command: string;
   detail: string | null;
   attempt: number;
@@ -239,7 +244,7 @@ function* leavePreviousRoundSteps(q: Q, id: string) {
   );
 }
 
-type StepState = CloseoutStepWrite["state"];
+type StepState = CloseoutStepState;
 
 const FINISHED_STATES: readonly StepState[] = [
   "passed",
@@ -248,7 +253,6 @@ const FINISHED_STATES: readonly StepState[] = [
   "skipped",
   "exhausted",
 ];
-const ANY_STATE: readonly StepState[] = ["pending", "running", ...FINISHED_STATES];
 
 /* Invariant: What a write may change within one attempt. An older attempt changes nothing, and a newer one is a start of
  * its own. Only a round and a retry start a finished attempt again. A result may replace a result, because Closeout
@@ -259,11 +263,15 @@ export const CLOSEOUT_STEP_MOVES: readonly {
   from: readonly StepState[];
   to: readonly StepState[];
 }[] = [
-  { cause: "round", from: ANY_STATE, to: ["pending", "running", "skipped", "exhausted"] },
-  { cause: "retry", from: ANY_STATE, to: ["pending", "running"] },
+  {
+    cause: "round",
+    from: CLOSEOUT_STEP_STATES,
+    to: ["pending", "running", "skipped", "exhausted"],
+  },
+  { cause: "retry", from: CLOSEOUT_STEP_STATES, to: ["pending", "running"] },
   { cause: "progress", from: ["pending"], to: ["pending", "running"] },
   { cause: "progress", from: ["running"], to: ["running"] },
-  { cause: "result", from: ANY_STATE, to: FINISHED_STATES },
+  { cause: "result", from: CLOSEOUT_STEP_STATES, to: FINISHED_STATES },
 ];
 
 function mayWriteStep(
@@ -794,7 +802,7 @@ export function* listCloseoutProgressStatesSteps(q: Q): Steps<CloseoutProgressSt
   ))
     steps.set(step.progressId, [
       ...(steps.get(step.progressId) ?? []),
-      { state: step.state as CloseoutStepRecord["state"] },
+      { state: storedRow(closeoutStep, step, step.progressId, ["state"]).state },
     ]);
   return runs.map((run) => ({ ...run, steps: steps.get(run.id) ?? [] }));
 }
@@ -837,10 +845,11 @@ function progressRecord(run: ProgressRow, steps: StepRow[]): CloseoutProgressRec
 }
 
 function mapStep(row: StepRow): CloseoutStepRecord {
+  storedRow(pgSchema.closeoutStep, row, `${row.progressId} ${row.stepId}`);
   return {
     id: row.stepId,
-    kind: row.kind as CloseoutStepRecord["kind"],
-    state: row.state as CloseoutStepRecord["state"],
+    kind: row.kind,
+    state: row.state,
     command: row.command,
     detail: row.detail,
     attempt: row.attempt,
@@ -1043,7 +1052,8 @@ export function* applyRunnerCloseoutStepSteps(
       .limit(1),
   );
   if (open === undefined) return;
-  if (step.type === "finished" && step.state === "cancelled") {
+  const ended = step.type === "finished" ? step.state : null;
+  if (ended === "cancelled") {
     yield* stopRunningCloseoutSteps(
       q,
       itemId,
@@ -1074,9 +1084,7 @@ export function* applyRunnerCloseoutStepSteps(
     return;
   }
   const item =
-    step.type === "finished" && (step.state === "passed" || step.state === "failed")
-      ? yield* getWorkItemSteps(q, itemId, true)
-      : null;
+    ended === "passed" || ended === "failed" ? yield* getWorkItemSteps(q, itemId, true) : null;
   const last = yield* q.one(
     q.orm
       .select({ ordinal: max(closeoutStep.ordinal) })
@@ -1084,9 +1092,9 @@ export function* applyRunnerCloseoutStepSteps(
       .where(eq(closeoutStep.progressId, open.id)),
   );
   const values =
-    step.type === "started"
+    step.type === "started" || ended === null
       ? {
-          state: "running",
+          state: "running" as const,
           attempt: step.attempt,
           startedAt: now,
           finishedAt: null,
@@ -1098,7 +1106,7 @@ export function* applyRunnerCloseoutStepSteps(
           testSelection: null,
         }
       : {
-          state: step.state,
+          state: ended,
           finishedAt: now,
           exitCode: step.exitCode,
           timedOut: step.timedOut ? 1 : 0,

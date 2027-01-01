@@ -11,7 +11,8 @@ import {
 } from "drizzle-orm/pg-core";
 import { tsvector } from "./types";
 
-export type NotebookTier = "core" | "episodic";
+export const NOTEBOOK_TIERS = ["core", "episodic"] as const;
+export type NotebookTier = (typeof NOTEBOOK_TIERS)[number];
 
 export type NotebookMeta = {
   readonly tier: NotebookTier;
@@ -21,11 +22,14 @@ export type NotebookMeta = {
   readonly expiresNote: string | null;
 };
 
+export const NOTEBOOK_SCOPE_KINDS = ["repository", "project", "channel", "user"] as const;
+export type NotebookScopeKind = (typeof NOTEBOOK_SCOPE_KINDS)[number];
+
 export const notebook = pgTable(
   "notebook",
   {
     workspaceId: text("workspace_id").notNull(),
-    scopeKind: text("scope_kind").notNull(),
+    scopeKind: text("scope_kind", { enum: NOTEBOOK_SCOPE_KINDS }).notNull(),
     scopeId: text("scope_id").notNull(),
     revision: integer().notNull(),
     updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
@@ -41,12 +45,12 @@ export const notebookEntry = pgTable(
   {
     id: text().primaryKey(),
     workspaceId: text("workspace_id").notNull(),
-    scopeKind: text("scope_kind").notNull(),
+    scopeKind: text("scope_kind", { enum: NOTEBOOK_SCOPE_KINDS }).notNull(),
     scopeId: text("scope_id").notNull(),
     body: text().notNull(),
     createdAt: bigint("created_at", { mode: "number" }).notNull(),
     updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
-    tier: text().$type<NotebookTier>().default("core").notNull(),
+    tier: text({ enum: NOTEBOOK_TIERS }).default("core").notNull(),
     triggers: jsonb().$type<readonly string[]>().default([]).notNull(),
     scopeGlobs: jsonb("scope_globs").$type<readonly string[]>().default([]).notNull(),
     expiresAt: bigint("expires_at", { mode: "number" }),
@@ -59,6 +63,10 @@ export const notebookEntry = pgTable(
     index("notebook_entry_scope").on(table.workspaceId, table.scopeKind, table.scopeId, table.id),
     check("notebook_entry_tier", sql`tier IN ('core', 'episodic')`),
     index("notebook_entry_search_idx").using("gin", table.search),
+    check(
+      "notebook_entry_scope_kind",
+      sql`${table.scopeKind} IN ('repository', 'project', 'channel', 'user')`,
+    ),
   ],
 );
 
@@ -67,7 +75,7 @@ export const notebookChange = pgTable(
   {
     id: text().primaryKey(),
     workspaceId: text("workspace_id").notNull(),
-    scopeKind: text("scope_kind").notNull(),
+    scopeKind: text("scope_kind", { enum: NOTEBOOK_SCOPE_KINDS }).notNull(),
     scopeId: text("scope_id").notNull(),
     entryId: text("entry_id").notNull(),
     action: text().notNull(),
@@ -82,8 +90,15 @@ export const notebookChange = pgTable(
   (table) => [
     check("notebook_change_action", sql`action IN ('add', 'patch', 'remove')`),
     index("notebook_change_scope").on(table.workspaceId, table.scopeKind, table.scopeId, table.id),
+    check(
+      "notebook_change_scope_kind",
+      sql`${table.scopeKind} IN ('repository', 'project', 'channel', 'user')`,
+    ),
   ],
 );
+
+export const NOTEBOOK_USE_KINDS = ["brief", "read"] as const;
+export type NotebookUseKind = (typeof NOTEBOOK_USE_KINDS)[number];
 
 export const notebookUse = pgTable(
   "notebook_use",
@@ -91,9 +106,9 @@ export const notebookUse = pgTable(
     id: text().primaryKey(),
     workspaceId: text("workspace_id").notNull(),
     itemId: text("item_id").notNull(),
-    scopeKind: text("scope_kind").notNull(),
+    scopeKind: text("scope_kind", { enum: NOTEBOOK_SCOPE_KINDS }).notNull(),
     scopeId: text("scope_id").notNull(),
-    kind: text().notNull(),
+    kind: text({ enum: NOTEBOOK_USE_KINDS }).notNull(),
     entryIds: jsonb("entry_ids").$type<string[]>().notNull(),
     chars: integer().notNull(),
     at: bigint({ mode: "number" }).notNull(),
@@ -102,6 +117,10 @@ export const notebookUse = pgTable(
     check("notebook_use_kind", sql`kind IN ('brief', 'read')`),
     index("notebook_use_scope").on(table.workspaceId, table.scopeKind, table.scopeId, table.at),
     index("notebook_use_item").on(table.itemId),
+    check(
+      "notebook_use_scope_kind",
+      sql`${table.scopeKind} IN ('repository', 'project', 'channel', 'user')`,
+    ),
   ],
 );
 
@@ -111,7 +130,7 @@ export const notebookMark = pgTable(
     entryId: text("entry_id").notNull(),
     itemId: text("item_id").notNull(),
     workspaceId: text("workspace_id").notNull(),
-    scopeKind: text("scope_kind").notNull(),
+    scopeKind: text("scope_kind", { enum: NOTEBOOK_SCOPE_KINDS }).notNull(),
     scopeId: text("scope_id").notNull(),
     verdict: text().notNull(),
     note: text(),
@@ -121,5 +140,9 @@ export const notebookMark = pgTable(
     primaryKey({ columns: [table.entryId, table.itemId] }),
     check("notebook_mark_verdict", sql`verdict IN ('useful', 'wrong')`),
     index("notebook_mark_scope").on(table.workspaceId, table.scopeKind, table.scopeId),
+    check(
+      "notebook_mark_scope_kind",
+      sql`${table.scopeKind} IN ('repository', 'project', 'channel', 'user')`,
+    ),
   ],
 );

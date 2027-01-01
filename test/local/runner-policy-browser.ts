@@ -106,7 +106,7 @@ export async function probeRunnerPolicyBrowser(
             purpose: "helper",
             startedAt: now,
             endedAt: now + 1000,
-            outcome: "success",
+            outcome: "success" as const,
           })),
         ),
     );

@@ -8,7 +8,6 @@ import { FakeClock } from "../src/core";
 import {
   JobLoop,
   OutboxDispatcher,
-  SESSION_MIRROR_EVENT_KINDS,
   applyWorkItemEvent,
   beginImplementRun,
   enqueueOutboxOnce,
@@ -20,6 +19,7 @@ import {
   sessionMirrorInboundSteps,
   syncWorkspaceMember,
   type Db,
+  pgSchema,
 } from "../src/db";
 import { createExecutionControls } from "../src/execution-controls";
 import { attachOrchestrator, reportIssueVmPhaseSteps } from "../src/loop";
@@ -327,8 +327,8 @@ describe("the session mirror contract", () => {
     await mirror.deliver();
     const events = shown(item.sessionId);
     const kinds = events.map((event) => event.kind);
-    expect(SESSION_MIRROR_EVENT_KINDS).toHaveLength(11);
-    for (const kind of SESSION_MIRROR_EVENT_KINDS) expect(kinds).toContain(kind);
+    expect(pgSchema.SESSION_MIRROR_EVENT_KINDS).toHaveLength(11);
+    for (const kind of pgSchema.SESSION_MIRROR_EVENT_KINDS) expect(kinds).toContain(kind);
     expect(kinds[0]).toBe("session_started");
     expect(kinds.at(-1)).toBe("session_ended");
     expect(events.at(-1)).toMatchObject({ kind: "session_ended", outcome: "cancelled" });

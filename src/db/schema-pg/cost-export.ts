@@ -1,4 +1,5 @@
-import { bigint, date, index, integer, pgTable, text } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
+import { check, bigint, date, index, integer, pgTable, text } from "drizzle-orm/pg-core";
 import { workspace } from "./workspace";
 
 export const costExportRun = pgTable(
@@ -18,5 +19,9 @@ export const costExportRun = pgTable(
     files: integer().notNull().default(0),
     rows: bigint({ mode: "number" }).notNull().default(0),
   },
-  (table) => [index("cost_export_run_recent").on(table.workspaceId, table.startedAt, table.id)],
+  (table) => [
+    index("cost_export_run_recent").on(table.workspaceId, table.startedAt, table.id),
+    check("cost_export_run_trigger", sql`${table.trigger} IN ('schedule', 'manual')`),
+    check("cost_export_run_status", sql`${table.status} IN ('running', 'ok', 'failed')`),
+  ],
 );
