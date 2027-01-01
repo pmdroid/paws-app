@@ -16,9 +16,6 @@ import type { StatusSessionTimeline } from "../contract";
 
 const QUESTION_STATUSES = new Set(["queued", "open", "answered"]);
 const TERMINAL = new Set(["completed", "merged", "cancelled"]);
-const PERSON_ACTION = "paws-action:";
-// Why: Paws stores its own notices under `post:` too, and the page would show those under the agent's name.
-const AGENT_UPDATE = "post:update:";
 const iso = (at: number) => new Date(at).toISOString();
 
 export function isPawsSession(item: Parameters<typeof sessionTimelineSteps>[1]) {
@@ -42,10 +39,8 @@ export function* sessionTimelineSteps(
   const own = yield* sessionActivitySteps(q, { itemId: item.id, sessionIds: [] });
   const activities = pawsOnly
     ? own
-    : own.filter(
-        (entry) =>
-          entry.sourceKey.startsWith(PERSON_ACTION) || entry.sourceKey.startsWith(AGENT_UPDATE),
-      );
+    : // Why: Paws' own notices have no author, and the page would show them under the agent's name.
+      own.filter((entry) => entry.author !== null);
   const finished = TERMINAL.has(item.state);
   // Invariant: A dismissed proposal is terminal but never started: it has no finished session to continue.
   const start = finished ? yield* workStartSteps(q, item.id) : null;
@@ -81,16 +76,8 @@ export function* sessionTimelineSteps(
     startFresh: startable,
     activities: activities.map((entry) => ({
       kind: entry.kind,
-      // Why: Only the update hook carries the agent's own thought posts.
-      ...(entry.kind === "thought" &&
-      entry.sourceKey.startsWith("post:") &&
-      !entry.sourceKey.startsWith(AGENT_UPDATE)
-        ? { pawsUpdate: true }
-        : {}),
-      ...(entry.sourceKey.startsWith("paws-action:message:") ||
-      entry.sourceKey.startsWith("paws-action:message-queued:")
-        ? { personMessage: true }
-        : {}),
+      ...(entry.kind === "thought" && entry.author === null ? { pawsUpdate: true } : {}),
+      ...(entry.author === "person_message" ? { personMessage: true } : {}),
       body: entry.body,
       at: iso(entry.createdAt),
     })),

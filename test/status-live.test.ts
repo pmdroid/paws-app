@@ -1,7 +1,7 @@
 import { blockIssues } from "./pglite-fixtures";
 import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import { formatEvidenceSummary } from "../src/closeout";
+import { formatEvidenceSummary, savedCloseoutResult } from "../src/closeout";
 import {
   applyWorkItemEvent,
   beginImplementRun,
@@ -106,7 +106,7 @@ test("fake e2e rows show up on the issue, question and merge queue resources as 
       payload: { sessionId: "ses_1", kind: "thought", body: "Need a product decision." },
       now: NOW,
     });
-    const summary = formatEvidenceSummary({
+    const result: Parameters<typeof formatEvidenceSummary>[0] = {
       outcome: "accepted",
       taskId: "ENG-3",
       base: BASE,
@@ -139,7 +139,8 @@ test("fake e2e rows show up on the issue, question and merge queue resources as 
         ],
         warnings: [],
       },
-    });
+    };
+    const summary = formatEvidenceSummary(result);
     await enqueueOutbox(db, {
       target: "linear",
       op: "activity",
@@ -151,7 +152,12 @@ test("fake e2e rows show up on the issue, question and merge queue resources as 
     await enqueueJob(db, {
       queue: "github.merge",
       jobKey: `merge:${merging.id}:${HEAD}`,
-      payload: { itemId: merging.id, summary: `${summary}\nCaller attempt: 2`, head: HEAD },
+      payload: {
+        itemId: merging.id,
+        summary,
+        result: savedCloseoutResult(result),
+        head: HEAD,
+      },
       now: NOW,
     });
     await enqueueOutbox(db, {
@@ -304,9 +310,9 @@ test("a merge-queue item whose re-verify waits for a runner slot says it is next
     });
     const parsed = parseMergeQueueResponse(await response?.json());
     if (!parsed.ok) throw new Error(parsed.error);
-    expect(parsed.response.entries.map((entry) => [entry.itemId, entry.detail])).toEqual([
-      ["ENG-3", "Waiting for a runner slot (next in line)."],
-    ]);
+    expect(
+      parsed.response.entries.map((entry) => [entry.itemId, entry.detail, entry.wait]),
+    ).toEqual([["ENG-3", "Waiting for a runner slot (next in line).", { code: "runner_slot" }]]);
   } finally {
     await close();
   }

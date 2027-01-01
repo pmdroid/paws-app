@@ -13,7 +13,13 @@ const reason = "Paws's host is out of disk space (/tmp, 12 MB left)";
 const snapshot = fullStatusFixture();
 snapshot.source = "live";
 snapshot.items.find((item) => item.id === "ENG-101")!.hostDiskFull = reason;
-snapshot.mergeQueue.find((entry) => entry.itemId === "ENG-101")!.detail = reason;
+Object.assign(
+  snapshot.mergeQueue.find((entry) => entry.itemId === "ENG-101")!,
+  {
+    detail: reason,
+    wait: { code: "disk_full" },
+  },
+);
 
 const server = Bun.serve({
   hostname: "127.0.0.1",

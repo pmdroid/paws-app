@@ -153,7 +153,7 @@ export function* placeAndReportIssueVmSteps(
       : {}),
   });
   if (placement && options?.create !== false)
-    yield* reportIssueVmPhaseSteps(q, itemId, now, "wait" in placement ? placement.wait : null);
+    yield* reportIssueVmPhaseSteps(q, itemId, now, "wait" in placement ? placement : null);
   return placement;
 }
 

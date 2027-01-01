@@ -114,7 +114,8 @@ test.each(placements)("placement with $name", async ({ name, runner, items, admi
     if (name === "a live asleep VM")
       await db.run(function* (q) {
         const id = yield* insertVm(q, "a");
-        yield* updateLiveIssueVmStateSteps(q, { id, state: "asleep", now: NOW });
+        yield* updateLiveIssueVmStateSteps(q, { id, generation: 0, state: "awake", now: NOW });
+        yield* updateLiveIssueVmStateSteps(q, { id, generation: 0, state: "asleep", now: NOW });
       });
     expect(await pass()).toEqual(admitted);
     const vmItems = items.filter((id) => !admitted.includes(id));
@@ -340,7 +341,8 @@ test.each(refusals)("issue VM overflow with $name", async (input) => {
           provider: "boat",
           now: NOW,
         });
-        yield* updateLiveIssueVmStateSteps(q, { id, state: "asleep", now: NOW });
+        yield* updateLiveIssueVmStateSteps(q, { id, generation: 0, state: "awake", now: NOW });
+        yield* updateLiveIssueVmStateSteps(q, { id, generation: 0, state: "asleep", now: NOW });
         yield* q.exec(
           q.orm.update(q.t.issueVm).set({ runnerId: vmRunner }).where(eq(q.t.issueVm.id, id)),
         );

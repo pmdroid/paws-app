@@ -1,14 +1,18 @@
-import { and, desc, eq, inArray, isNull, or, like, sql } from "drizzle-orm";
+import { SESSION_ACTIVITY_KINDS, type SessionActivityKind } from "../core";
+import { and, desc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import type { Db, Q, Steps } from "./db";
 import { auditWorkspaceAccessSteps } from "./workspace";
 import { interimResponseSteps } from "./session-done";
 import { emitSessionMirrorEventSteps } from "./session-mirror";
 
-export const SESSION_ACTIVITY_KINDS = ["thought", "action", "response", "error"] as const;
-export type SessionActivityKind = (typeof SESSION_ACTIVITY_KINDS)[number];
+import type { MessageAbout, MessageAuthor } from "./schema-pg";
+
+export type { MessageAbout, MessageAuthor, SessionActivityKind };
 
 export const isSessionActivityKind = (kind: unknown): kind is SessionActivityKind =>
   (SESSION_ACTIVITY_KINDS as readonly unknown[]).includes(kind);
+
+export type SessionMessageFacts = { about?: MessageAbout; author?: MessageAuthor };
 
 export type SessionActivityEntry = {
   id: number;
@@ -17,6 +21,7 @@ export type SessionActivityEntry = {
   kind: SessionActivityKind;
   body: string;
   sourceKey: string;
+  author: MessageAuthor | null;
   createdAt: number;
 };
 
@@ -28,8 +33,11 @@ export function* recordSessionActivitySteps(
     kind: SessionActivityKind;
     body: string;
     sourceKey: string;
+    pawsLinks?: boolean;
+    /* Why: Only matters until the next message. The Paws session keeps it, and a mirror may replace it. */
+    temporary?: true;
     now: number;
-  },
+  } & SessionMessageFacts,
 ): Steps<void> {
   if (entry.body.trim() === "") return;
   yield* q.exec(
@@ -41,18 +49,25 @@ export function* recordSessionActivitySteps(
         kind: entry.kind,
         body: entry.body,
         sourceKey: entry.sourceKey,
+        about: entry.about ?? null,
+        author: entry.author ?? null,
         createdAt: entry.now,
       })
       .onConflictDoNothing(),
   );
   if (entry.itemId !== null) {
     const interim =
-      entry.kind === "response" && (yield* interimResponseSteps(q, entry.itemId, entry.sourceKey));
+      entry.kind === "response" && (yield* interimResponseSteps(q, entry.itemId, entry.about));
     yield* emitSessionMirrorEventSteps(q, {
       itemId: entry.itemId,
       kind: entry.kind,
       eventId: `activity:${entry.sourceKey}`,
-      payload: { body: entry.body, ...(interim ? { interim } : {}) },
+      payload: {
+        body: entry.body,
+        ...(interim && { interim }),
+        temporary: entry.temporary,
+        pawsLinks: entry.pawsLinks,
+      },
       now: entry.now,
     });
   }
@@ -84,11 +99,7 @@ export function* latestSessionMessagesSteps(
             t.itemId,
             items.map((row) => row.id),
           ),
-          or(
-            inArray(t.itemId, native),
-            like(t.sourceKey, "paws-action:%"),
-            like(t.sourceKey, "post:update:%"),
-          ),
+          or(inArray(t.itemId, native), isNotNull(t.author)),
         ),
       )
       .orderBy(t.itemId, desc(t.createdAt), desc(t.id)),
@@ -142,6 +153,7 @@ type SessionAction = {
   body: string;
   /* Why: Unique for this action, so a replay records it once. */
   key: string;
+  message?: true;
   now: number;
 };
 
@@ -152,6 +164,7 @@ export function* recordSessionActionSteps(q: Q, input: SessionAction): Steps<voi
     kind: "action",
     body: input.body,
     sourceKey: `${SESSION_ACTION_KEY}${input.key}`,
+    author: input.message ? "person_message" : "person",
     now: input.now,
   });
   yield* auditWorkspaceAccessSteps(q, {

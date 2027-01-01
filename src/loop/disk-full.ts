@@ -1,4 +1,4 @@
-import { lastPostSequenceSteps, type Q, type Steps } from "../db";
+import { lastPostedAtSteps, type Q, type Steps } from "../db";
 
 export const HOST_DISK_FULL_THOUGHT =
   "Paused: the Paws host is out of disk space. It retries when space is free.";
@@ -9,7 +9,6 @@ export function* hostDiskFullThoughtKeySteps(
   itemId: string,
   now: number,
 ): Steps<string | null> {
-  const prefix = `disk-full:${itemId}:`;
-  const last = yield* lastPostSequenceSteps(q, itemId, prefix);
-  return last > 0 && now - last < HOUR_MS ? null : `${prefix}${now}`;
+  const last = yield* lastPostedAtSteps(q, itemId, "disk_full");
+  return last > 0 && now - last < HOUR_MS ? null : `disk-full:${itemId}:${now}`;
 }

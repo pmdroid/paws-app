@@ -36,6 +36,7 @@ async function record(db: Db, states: Record<string, "failed" | "passed">, decis
       ROUND,
       {
         id,
+        cause: "result",
         kind: "command",
         command: id,
         state,

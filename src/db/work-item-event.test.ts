@@ -9,6 +9,7 @@ import {
 } from "./index";
 import { seed } from "../../test/pglite-fixtures";
 import { tempStore } from "../../test/pglite";
+import type { WorkItemEventKind } from "../core";
 
 const closes: (() => Promise<void>)[] = [];
 
@@ -90,7 +91,7 @@ describe("work_item_event", () => {
           fromState: "running",
           toState: "queued",
           event: "restart",
-          kind,
+          kind: kind as WorkItemEventKind,
           reason,
         }),
       );

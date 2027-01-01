@@ -1,3 +1,4 @@
+import type { AccountHealthKind, AccountHealthState } from "./schema-pg";
 import { updateSettingSteps } from "./settings";
 import { enqueueRunnerSetupChecksSteps } from "./runner-setup-hold";
 import { agentAuthProblemSteps } from "./agent-auth";
@@ -9,15 +10,8 @@ import { jsonField } from "./json-text";
 import { agentCredentialCiphertextSteps } from "./agent-account-credentials";
 import type { Db, Q, Steps } from "./db";
 
-export type AccountHealthKind = "quota" | "auth" | "provider" | "model" | "runner";
-export type AccountHealthState =
-  | "ok"
-  | "low"
-  | "exhausted"
-  | "auth_required"
-  | "restricted"
-  | "unsupported_model"
-  | "runner_fault";
+export type { AccountHealthKind, AccountHealthState };
+
 export type AccountHealthSource = "result" | "login_check" | "sign_in" | "resume";
 
 export type AccountHealth = {

@@ -8,6 +8,7 @@ import {
   listRunnerRuntimes,
   type RunnerRuntimeStatus,
   putWorkspaceUser,
+  type pgSchema,
 } from "../src/db";
 import { createRunnerControl, createRunnerHttp } from "../src/runner-control";
 import { createRunnerHostSampler, sampleRunnerFilesystems } from "../src/runner-daemon";
@@ -579,7 +580,7 @@ test("first activation ignores sign-in probes and remembers work after its lease
   const runner = await fixture();
   const hasRunWork = async () => (await runner.list()).runners[0]!.hasRunWork;
   expect(await hasRunWork()).toBe(false);
-  const command = (id: string, kind: string) =>
+  const command = (id: string, kind: pgSchema.RunnerCommandKind) =>
     seed(runner.db, (q) =>
       q.orm.insert(q.t.runnerCommand).values({
         id,

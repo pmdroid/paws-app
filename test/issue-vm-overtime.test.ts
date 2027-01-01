@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import { JOB_KIND } from "../src/core";
+import { JOB_KIND, type WorkItemState } from "../src/core";
 import {
   confirmRunnerWorkTeardownSteps,
   enqueueJob,
@@ -90,7 +90,7 @@ const vms = (db: Db) =>
     IssueVm[]
   >;
 
-const setState = (db: Db, state: string) =>
+const setState = (db: Db, state: WorkItemState) =>
   seed(db, (q) => q.orm.update(q.t.workItem).set({ state }).where(eq(q.t.workItem.id, ITEM)));
 
 async function sweepUntil(w: World, until: number) {

@@ -135,7 +135,11 @@ import { splitFor, splitParentFor } from "./issue-split";
 import { pullFactsFor, pullState, withPullFacts } from "./pull-facts";
 import {
   hostAddress,
+  checkCounts,
+  closeoutResult,
+  type CloseoutResult,
   hostDiskFullReason,
+  mergeWaitFact,
   isTerminalWorkItemState,
   JOB_KIND,
   readHostAddress,
@@ -143,6 +147,7 @@ import {
   repositoryIdOf,
   VERIFY_STAGE_PREFIX,
   type ApprovalItem,
+  WORK_ITEM_STATES,
 } from "../../../core";
 import { mediaKind } from "../../../evidence";
 import { linkAnswererId } from "../../../questions";
@@ -198,6 +203,7 @@ import {
   type StatusStateTimes,
   type StatusMergeQueue,
   type StatusMergeEntry,
+  type StatusMergeWait,
   type StatusUsagePause,
   type StatusMergeOutcome,
   type StatusMergeSettings,
@@ -220,23 +226,6 @@ import {
   type StatusWorkRelations,
   type VerdictDecision,
 } from "../contract";
-
-export const WORK_ITEM_STATES = [
-  "planning",
-  "proposed",
-  "queued",
-  "running",
-  "paused",
-  "awaiting_input",
-  "recovering",
-  "verifying",
-  "failed",
-  "merge_queue",
-  "manual",
-  "merged",
-  "completed",
-  "cancelled",
-] as const;
 
 const MERGE_QUEUE = JOB_KIND.merge;
 const RESUME_QUEUE = "run.resume";
@@ -572,6 +561,12 @@ async function readMergeQueue(store: Db, options: LiveStatusOptions): Promise<Me
   };
 }
 
+const shownItemsSteps = (q: Q, sessionKeys: readonly string[] | undefined) =>
+  listWorkItemsByStatesSteps(q, WORK_ITEM_STATES, {
+    ...(sessionKeys ? { sessionKeys } : {}),
+    unreadable: "skip",
+  });
+
 function visibleTo(options: LiveStatusOptions, record: WorkItemRecord): boolean {
   return options.sessionIds === undefined || itemVisibleWith(record, options.sessionIds);
 }
@@ -602,9 +597,9 @@ async function readEvidenceMetadata(
   const owner = stored === null ? null : await store.run((q) => getWorkItemSteps(q, stored.itemId));
   if (owner === null || !visibleTo(options, owner)) return null;
   const issue = publicId(owner);
-  const records = (
-    await store.run((q) => listWorkItemsByStatesSteps(q, WORK_ITEM_STATES, options.sessionIds))
-  ).filter((record) => publicId(record) === issue && visibleTo(options, record));
+  const records = (await store.run((q) => shownItemsSteps(q, options.sessionIds))).filter(
+    (record) => publicId(record) === issue && visibleTo(options, record),
+  );
   const related = await evidenceFor(store, records, true);
   const evidence = related.find((entry) => entry.id === id);
   if (evidence === undefined) return null;
@@ -1080,9 +1075,9 @@ async function readCheckLog(
   request: CheckLogRequest,
   options: LiveStatusOptions,
 ): Promise<CheckOutput | null> {
-  const records = (
-    await store.run((q) => listWorkItemsByStatesSteps(q, WORK_ITEM_STATES, options.sessionIds))
-  ).filter((record) => publicId(record) === request.itemId && visibleTo(options, record));
+  const records = (await store.run((q) => shownItemsSteps(q, options.sessionIds))).filter(
+    (record) => publicId(record) === request.itemId && visibleTo(options, record),
+  );
   if (records.length === 0) return null;
   const ids = records.map((record) => record.id);
   const facts = new Map(
@@ -1270,18 +1265,16 @@ export async function visibleRecords(
   options: LiveStatusOptions,
   facts: ReadonlyMap<string, WorkItemFact>,
 ): Promise<WorkItemRecord[]> {
-  return (
-    await store.run((q) => listWorkItemsByStatesSteps(q, WORK_ITEM_STATES, options.sessionIds))
-  ).sort((left, right) => compareNewest(left, right, facts));
+  return (await store.run((q) => shownItemsSteps(q, options.sessionIds))).sort((left, right) =>
+    compareNewest(left, right, facts),
+  );
 }
 
 export async function visibleRecordsWithFacts(
   store: Db,
   options: LiveStatusOptions,
 ): Promise<{ visible: WorkItemRecord[]; facts: Map<string, WorkItemFact> }> {
-  const records = await store.run((q) =>
-    listWorkItemsByStatesSteps(q, WORK_ITEM_STATES, options.sessionIds),
-  );
+  const records = await store.run((q) => shownItemsSteps(q, options.sessionIds));
   const ids = options.sessionIds === undefined ? undefined : records.map((record) => record.id);
   const facts = new Map(
     (await store.run((q) => listWorkItemFactsSteps(q, ids))).map((fact) => [fact.itemId, fact]),
@@ -3110,6 +3103,7 @@ type VerdictCandidate = {
   score: number;
   decision: VerdictDecision;
   summary: string;
+  result: CloseoutResult | null;
   head: string | null;
 };
 
@@ -3123,13 +3117,14 @@ function verdictCandidates(
     const parsed = verdictKey(record.id, row.idempotencyKey);
     if (parsed) {
       const summary = readString(row.payload, "body") ?? "";
-      const decision = decisionOf(parsed.outcome) ?? decisionFromSummary(summary);
+      const decision = decisionOf(parsed.outcome);
       if (decision && summary.trim()) {
         found.push({
           at: row.createdAt,
-          score: summary.includes("Items:") ? 1 : 0,
+          score: 0,
           decision,
           summary,
+          result: null,
           head: parsed.head,
         });
       }
@@ -3142,6 +3137,7 @@ function verdictCandidates(
           score: 0,
           decision: "exhausted",
           summary,
+          result: null,
           head: null,
         });
       }
@@ -3151,11 +3147,13 @@ function verdictCandidates(
     if (!isMergeJob(job.queue) || readString(job.payload, "itemId") !== record.id) continue;
     const summary = readString(job.payload, "summary");
     if (!summary?.trim()) continue;
+    const result = isRecord(job.payload) ? closeoutResult(job.payload.result) : null;
     found.push({
       at: job.createdAt,
-      score: summary.includes("Items:") ? 1 : 0,
-      decision: decisionFromSummary(summary) ?? "accepted",
+      score: result ? 1 : 0,
+      decision: (result && decisionOf(result.outcome)) ?? "accepted",
       summary,
+      result,
       head: readString(job.payload, "head"),
     });
   }
@@ -3163,8 +3161,9 @@ function verdictCandidates(
 }
 
 function toVerdict(record: WorkItemRecord, candidate: VerdictCandidate): StatusVerdict {
-  const checks = parseChecks(candidate.summary);
-  const attempt = attemptOf(candidate.summary);
+  const { result } = candidate;
+  const checks = savedChecks(result);
+  const attempt = result?.evaluations ?? 1;
   const failing = checks.find((check) => check.state === "failed");
   return {
     itemId: publicId(record),
@@ -3173,11 +3172,8 @@ function toVerdict(record: WorkItemRecord, candidate: VerdictCandidate): StatusV
     maxAttempts: Math.max(MAX_CLOSEOUT_ATTEMPTS, attempt),
     summary: candidate.summary.trim(),
     failingCheck: candidate.decision === "accepted" ? null : (failing?.id ?? null),
-    baseSha: shaField(candidate.summary, "Base") ?? blank(record.checkpoint?.baseSha),
-    headSha:
-      shaField(candidate.summary, "Head") ??
-      blank(candidate.head) ??
-      blank(record.checkpoint?.wipCommit),
+    baseSha: blank(result?.base) ?? blank(record.checkpoint?.baseSha),
+    headSha: blank(result?.head) ?? blank(candidate.head) ?? blank(record.checkpoint?.wipCommit),
     sealed: candidate.decision !== "running",
     checks,
     links: [],
@@ -3295,9 +3291,18 @@ async function mergeQueueFor(store: Db, input: MergeQueueInput) {
       ? iso(place.readyAt, generatedAt)
       : enqueuedAt(record.id, jobs, generatedAt);
     const accepted = acceptedAt(record.id, jobs, generatedAt);
+    const diskFull = hostDiskFullReason(job?.lastError ?? null);
+    const needsSlot = waitsForRunnerSlot(record.id, jobs);
+    const code: StatusMergeWait | null = diskFull
+      ? { code: "disk_full" }
+      : needsSlot
+        ? { code: "runner_slot" }
+        : reason === "ahead" || reason === "closeout" || !wait
+          ? null
+          : mergeWaitFact(wait.detail);
     const detail =
-      hostDiskFullReason(job?.lastError ?? null) ??
-      (waitsForRunnerSlot(record.id, jobs)
+      diskFull ??
+      (needsSlot
         ? SLOT_WAIT_DETAIL
         : reason === "ahead"
           ? ahead
@@ -3309,6 +3314,7 @@ async function mergeQueueFor(store: Db, input: MergeQueueInput) {
     const ciWait = mergeStatuses.get(record.id)?.ciWait;
     waiting.push({
       ...(ciWait ? { ciWait } : {}),
+      ...(code ? { wait: code } : {}),
       position: place?.position ?? null,
       itemId: publicId(record),
       repository,
@@ -3501,14 +3507,11 @@ export function* mergeStatusesSteps(
 function ciWaitFor(input: unknown, start: number): StatusCiWait {
   const payload = isRecord(input) ? input : {};
   const checks = waitingChecks(payload.ciWaitChecks);
-  const required = checks.filter((check) => check.required);
-  const counted = required.length ? required : checks;
   return {
     head: blank(readString(payload, "ciWaitHead")),
     startedAt: typeof start === "number" ? iso(start, "") || null : null,
     checks,
-    passed: counted.filter((check) => check.state === "passed").length,
-    total: counted.length,
+    ...checkCounts(checks),
   };
 }
 
@@ -3835,26 +3838,16 @@ function parseQuestion(body: string): { title: string; body: string; context: st
   return { title, body: question || title, context };
 }
 
-function parseChecks(summary: string): StatusCheck[] {
-  const checks: StatusCheck[] = [];
-  for (const line of summary.split("\n")) {
-    const match = /^- (.+?) \(([^)]+)\): ([A-Za-z_]+)(?: attempt \d+)?\s+[—-]\s+(.*)$/.exec(
-      line.trim(),
-    );
-    const id = match?.[1]?.trim();
-    const kind = match?.[2]?.trim();
-    const state = match?.[3]?.trim();
-    if (!match || !id || !kind || !state || checkState(state) === "skipped") continue;
-    const detail = match[4]?.trim() ?? "";
-    checks.push({
+function savedChecks(result: CloseoutResult | null): StatusCheck[] {
+  return (result?.checks ?? [])
+    .map(({ id, kind, state, message }) => ({
       id,
       kind: checkKind(kind),
       state: checkState(state),
       command: id,
-      detail: detail || null,
-    });
-  }
-  return checks;
+      detail: message || null,
+    }))
+    .filter((check) => check.state !== "skipped");
 }
 
 function checkKind(kind: string): CheckKind {
@@ -3897,42 +3890,6 @@ function decisionOf(outcome: string): VerdictDecision | null {
     default:
       return null;
   }
-}
-
-function decisionFromSummary(summary: string): VerdictDecision | null {
-  const line = summary.split("\n").find((entry) => entry.startsWith("Closeout:"));
-  if (line === undefined) return null;
-  return decisionOf(line.slice("Closeout:".length).trim());
-}
-
-function attemptOf(summary: string): number {
-  const caller = intField(summary, "Caller attempt");
-  if (caller !== null) return caller;
-  const evaluations = intField(summary, "Evaluations");
-  if (evaluations !== null) return evaluations;
-  const fixes = intField(summary, "Fix attempts");
-  if (fixes !== null) return fixes + 1;
-  return 1;
-}
-
-function intField(summary: string, label: string): number | null {
-  const value = lineField(summary, label);
-  if (value === null) return null;
-  const parsed = Number(value);
-  if (!Number.isInteger(parsed) || parsed < 0) return null;
-  return parsed;
-}
-
-function shaField(summary: string, label: string): string | null {
-  return blank(lineField(summary, label) ?? undefined);
-}
-
-function lineField(summary: string, label: string): string | null {
-  const prefix = `${label}:`;
-  const line = summary.split("\n").find((entry) => entry.startsWith(prefix));
-  if (line === undefined) return null;
-  const value = line.slice(prefix.length).trim();
-  return value || null;
 }
 
 function activityKind(kind: string | null): ActivityKind {

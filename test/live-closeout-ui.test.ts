@@ -102,6 +102,7 @@ function step(
 ): CloseoutStepWrite {
   return {
     id,
+    cause: state === "pending" ? "round" : state === "running" ? "progress" : "result",
     kind: "command",
     state,
     command: "bun test",
@@ -806,7 +807,7 @@ describe("live closeout ui", () => {
     await seedVerifying(first, id, head, now);
     const current = identity(id, head, policy("1"));
     await ensureCloseoutProgress(first, id, current, now, true);
-    await upsertCloseoutStep(first, id, current, step("typecheck", "passed"), now + 1);
+    await upsertCloseoutStep(first, id, current, step("typecheck", "running"), now + 1);
     await appendCloseoutOutput(
       first,
       id,
@@ -817,6 +818,7 @@ describe("live closeout ui", () => {
       false,
       now + 2,
     );
+    await upsertCloseoutStep(first, id, current, step("typecheck", "passed"), now + 3);
     await finishCloseoutProgress(first, id, current, "accepted", now + 3);
     const before = verdictOf(await snapshotOf(first, now + 4), id);
     await close();

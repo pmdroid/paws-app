@@ -70,10 +70,15 @@ export function createHostIssueVmDriver(options: HostIssueVmDriverOptions): Issu
     wake: (id, call) => until(id, call.signal, true),
     sleep: (id, call) => until(id, call.signal, false),
     async delete(id, call) {
-      const { hostRunnerId } = await unit(id);
+      const { hostRunnerId, state } = await unit(id);
       const at = now();
       await store.transaction(function* (q) {
-        yield* updateLiveIssueVmStateSteps(q, { id, state: "deleting", now: at });
+        // Why: The sweep asks for a VM that is deleting already. A failed VM stays failed, because its item may still wait for a replacement.
+        if (!GONE.includes(state)) {
+          const set = { id, generation: call.generation, state: "deleting", now: at } as const;
+          if (!(yield* updateLiveIssueVmStateSteps(q, set)))
+            throw new Error(`Issue VM ${id} changed before its delete began`);
+        }
         yield* closeIssueVmAwakeSteps(q, { issueVmId: id, now: at });
       });
       if (await hostGone(hostRunnerId)) return;

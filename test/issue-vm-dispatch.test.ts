@@ -2,7 +2,7 @@ import { TEST_AGENTS } from "./agent-facts";
 import { rmSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
-import { FakeClock } from "../src/core";
+import { FakeClock, type WorkItemState } from "../src/core";
 import { askSteps, questionEffects } from "../src/loop";
 import { answerPg } from "./questions";
 import { runAgent } from "../src/acp";
@@ -152,7 +152,7 @@ const hold = (blocker: string) => [
   { itemId: "PAS-1", reason: "slot" as const, blockers: [blocker] },
 ];
 
-const setState = (db: Db, state: string) =>
+const setState = (db: Db, state: WorkItemState) =>
   seed(db, (q) => q.orm.update(q.t.workItem).set({ state }).where(eq(q.t.workItem.id, "PAS-1")));
 
 const exeDevAdapter = (exeDev: ReturnType<typeof createExeDev>) =>
@@ -363,7 +363,7 @@ test("an item that waits for an answer keeps its VM awake for five minutes", asy
   await db.run((q) => setIssueVmRunnerSteps(q, { id: vm!.id, runnerId: "vm-runner" }));
   await issueVmRunnersSignedOut(db, now);
   let version = 100;
-  const moved = async (fromState: string, toState: string) => {
+  const moved = async (fromState: WorkItemState, toState: WorkItemState) => {
     await seed(db, (q) =>
       q.orm.insert(q.t.workItemEvent).values({
         ...{ itemId: "PAS-1", version: version++, at: now, fromState, toState, event: "test" },
@@ -834,7 +834,7 @@ test("with every configured VM host paused, draining or offline, the item waits 
     { status: "paused" },
     { status: "draining" },
     { status: "active", lastSeenAt: 0 },
-  ]) {
+  ] as const) {
     await seed(db, (q) => q.orm.update(q.t.runner).set(set).where(eq(q.t.runner.id, "host")));
     expect(await tick(db, drivers)).toEqual([]);
     expect(await listItemHolds(db)).toEqual(hold("Waiting for a VM host to come online"));
@@ -909,7 +909,7 @@ test.each(["boat", "host"])(
         provider: provider,
         now: clock.at,
       });
-      yield* markIssueVmAwakeSteps(q, { id: vm, now: clock.at });
+      yield* markIssueVmAwakeSteps(q, { id: vm, generation: 0, now: clock.at });
       return vm;
     });
     const drivers = createIssueVmDrivers(db, undefined, cloud());
@@ -1010,7 +1010,10 @@ test.each([402, 500])(
           "payment_required: Add a payment method",
         );
       });
-    const created = { wait: "Waiting for its issue VM to be created" };
+    const created = {
+      wait: "Waiting for its issue VM to be created",
+      why: { code: "creating" as const },
+    };
     const refused = async (at: number) =>
       (await readAlerts(db, at, undefined, "ws")).filter(
         ({ id }) => alertKind(id) === "issue_vm_provider_refused",
@@ -1034,6 +1037,7 @@ test.each([402, 500])(
       clock = start + 20_000 + minutes * 60_000;
       expect(await place()).toEqual({
         wait: "Waiting for an issue VM: boat refused to create issue VMs. Paws tries again within 30 minutes",
+        why: { code: "provider_held" },
       });
       await sweep();
     }
@@ -1093,6 +1097,7 @@ test("a refused create leaves no live VM, and its item says why it waits", async
     await db.transaction((q) => issueVmPlacementSteps(q, { ...input, create: false })),
   ).toEqual({
     wait: "Waiting for an issue VM: boat refused to create issue VMs. Paws tries again within 30 minutes",
+    why: { code: "provider_held" },
   });
 });
 
@@ -1387,7 +1392,7 @@ async function installFake(db: Db, folder: string, small = false) {
     package: "@acme/paws-fake",
     version: "1.0.0",
     id: "fake",
-    kind: "vm-provider",
+    kind: "vm-provider" as const,
     label: "Fake",
     apiVersion: 1,
     needs: [],
@@ -1619,7 +1624,7 @@ test.each([true, false])("billing upgrade retires old VMs, lost reply %s", async
   const plugin = providers[0]!;
   if (lost) {
     await plugin.adapter.create(name, {}, "lost-reply");
-    const cleanup = { state: "deleting", operation: null, deadlineAt: null };
+    const cleanup = { state: "deleting", operation: null, deadlineAt: null } as const;
     await db.run((q) => q.exec(q.orm.update(q.t.issueVm).set(cleanup)));
     expect((await vms(db))[0]).toMatchObject({ providerVmId: null });
   } else {

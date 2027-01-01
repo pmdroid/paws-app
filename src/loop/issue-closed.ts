@@ -85,7 +85,14 @@ export async function closeClosedIssueTasks(
       const result =
         closed.outcome === "cancelled"
           ? yield* cancelWithPullSteps(q, command, now, context, sourceName)
-          : yield* applyWorkCommandSteps(q, command, now, response, {}, context.notifications);
+          : yield* applyWorkCommandSteps(
+              q,
+              command,
+              now,
+              response,
+              closed.outcome === "completed" ? { issueClosed: true } : {},
+              context.notifications,
+            );
       if (result.deferred) continue;
       if (!result.applied) throw new Error(`Could not close ${sourceName} task ${row.id}`);
       journal(`${label} cancelled: ${why} outside this task`);
@@ -139,15 +146,13 @@ function* openIssueTasksSteps(
     q,
     { provider: issue.source, externalId: issue.externalId },
     closed.closedAtMs,
-  ))
-    .map((row) => ({ ...row, state: row.state as WorkItemState }))
-    .filter(
-      (row) =>
-        !isTerminalWorkItemState(row.state) &&
-        (issue.organizationId === null ||
-          row.organizationId === null ||
-          row.organizationId === issue.organizationId),
-    );
+  )).filter(
+    (row) =>
+      !isTerminalWorkItemState(row.state) &&
+      (issue.organizationId === null ||
+        row.organizationId === null ||
+        row.organizationId === issue.organizationId),
+  );
   if (issue.workspaceId === undefined) return open;
   const own = [];
   for (const row of open)

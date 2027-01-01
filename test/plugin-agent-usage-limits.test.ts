@@ -376,7 +376,7 @@ test("the alert about repeated limits names a plugin agent, also after its plugi
         purpose: "work" as const,
         startedAt: NOW - 1_000,
         endedAt: NOW,
-        outcome: "quota_exhausted",
+        outcome: "quota_exhausted" as const,
       })),
     ),
   );

@@ -449,7 +449,7 @@ describePglite((connect) => {
           ["open", "ended"].map((id) => ({
             id,
             runnerId: "R1",
-            kind: "probe",
+            kind: "probe" as const,
             envelope: json(db, {}),
             expiresAt: NOW + 1000,
           })),

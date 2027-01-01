@@ -24,6 +24,7 @@ import {
 } from "drizzle-orm";
 import {
   CLOSEOUT_WAITS,
+  IN_FLIGHT_ITEM_STATES,
   type CloseoutWaitReason,
   decideStartup,
   isTransientDatabaseError,
@@ -46,7 +47,6 @@ import {
   forgetRecoveryAttemptSteps,
   getWorkItemSteps,
   itemKeySteps,
-  listInFlightItemsSteps,
   listWorkItemsByStatesSteps,
   markResumedSteps,
   saveCheckpointSteps,
@@ -186,9 +186,12 @@ function recoveryPass(now: number) {
   return { now, nextResumeAt: () => now + STARTUP_RESUME_SPACING_MS * resumes++ };
 }
 
+/* Why: One item that can't be read must not keep the others from going on. */
+const SKIP_UNREADABLE = { unreadable: "skip" } as const;
+
 function* recoveryCandidatesSteps(q: Q, others: boolean): Steps<WorkItemRecord[]> {
   const candidates: WorkItemRecord[] = [];
-  for (const item of yield* listWorkItemsByStatesSteps(q, STARTUP_STATES))
+  for (const item of yield* listWorkItemsByStatesSteps(q, STARTUP_STATES, SKIP_UNREADABLE))
     if (!others || !(yield* jobDrivesSteps(q, item))) candidates.push(item);
   return candidates;
 }
@@ -252,7 +255,7 @@ function* decideRecoverySteps(
 
 function* finishRecoverySteps(q: Q, taken: readonly WorkItemRecord[], now: number): Steps<void> {
   const takenIds = new Set(taken.map(({ id }) => id));
-  for (const item of yield* listWorkItemsByStatesSteps(q, ["awaiting_input"])) {
+  for (const item of yield* listWorkItemsByStatesSteps(q, ["awaiting_input"], SKIP_UNREADABLE)) {
     if (!takenIds.has(item.id) || item.currentRunId === null) continue;
     if (yield* lockOpenTurnSteps(q, item.currentRunId)) continue;
     yield* releaseRunCapacitySteps(q, item.currentRunId, now);
@@ -396,7 +399,11 @@ export function* onlyJobOfWorkSteps(q: Q, itemId: string, jobId: number): Steps<
 export function* prepareShutdownSteps(q: Q, now: number, instanceId: string | undefined) {
   if (instanceId !== undefined) yield* heartbeatInstanceSteps(q, instanceId, now);
   const others = instanceId !== undefined && (yield* otherPlaneWorksSteps(q, instanceId, now));
-  for (const item of yield* listWorkItemsByStatesSteps(q, ["running", "verifying"])) {
+  for (const item of yield* listWorkItemsByStatesSteps(
+    q,
+    ["running", "verifying"],
+    SKIP_UNREADABLE,
+  )) {
     if (others && (yield* jobDrivesSteps(q, item))) continue;
     if (yield* waitingForRetrySteps(q, item, now)) continue;
     if ((yield* hasParkedWorkSteps(q, item)) || (yield* runnerHoldsWorkSteps(q, item, now)))
@@ -407,7 +414,7 @@ export function* prepareShutdownSteps(q: Q, now: number, instanceId: string | un
     }
     if (!keepsVerification(item)) yield* applyWorkItemEventSteps(q, item.id, "lease_expired");
   }
-  for (const item of yield* listWorkItemsByStatesSteps(q, ["merge_queue"])) {
+  for (const item of yield* listWorkItemsByStatesSteps(q, ["merge_queue"], SKIP_UNREADABLE)) {
     if (others && (yield* jobDrivesSteps(q, item))) continue;
     if (yield* mergeCallInFlightSteps(q, item.id)) continue;
     if (yield* waitingForRetrySteps(q, item, now)) continue;
@@ -424,7 +431,9 @@ export async function prepareShutdown(
   instanceId?: string,
 ): Promise<void> {
   if (commitWip !== undefined) {
-    for (const item of await store.run(listInFlightItemsSteps)) {
+    for (const item of await store.run((q) =>
+      listWorkItemsByStatesSteps(q, IN_FLIGHT_ITEM_STATES, SKIP_UNREADABLE),
+    )) {
       try {
         await commitWip(item);
       } catch (caughtError1) {

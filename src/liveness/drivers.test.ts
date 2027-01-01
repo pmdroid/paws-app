@@ -5,7 +5,7 @@ import { tempStore } from "../../test/pglite";
 import { seed } from "../../test/pglite-fixtures";
 import { openQuestionPg } from "../../test/questions";
 import { NOW, REPOSITORY, workspaceWithRunners } from "../../test/runner-slot-fixture";
-import { JOB_KIND, WORK_ITEM_STATES } from "../core";
+import { JOB_KIND, WORK_ITEM_STATES, type WorkItemState } from "../core";
 import {
   applyWorkItemEvent,
   beginImplementRun,
@@ -34,7 +34,7 @@ async function fixture() {
       yield* q.exec(q.orm.execute(sql`SET TRANSACTION READ ONLY`));
       return yield* itemDriversSteps(q, now, options);
     });
-  const add = async (id: string, state = "queued", createdAt = NOW) => {
+  const add = async (id: string, state: WorkItemState = "queued", createdAt = NOW) => {
     await queue(id);
     await seed(db, (q) =>
       q.orm.update(q.t.workItem).set({ state, createdAt }).where(eq(q.t.workItem.id, id)),

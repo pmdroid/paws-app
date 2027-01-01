@@ -6,11 +6,12 @@ import {
   enqueueOutboxOnceSteps,
   getWorkItemSteps,
   listAgentCloseoutSteps,
-  listOutboxSteps,
-  NO_LINEAR_SESSION,
   publishSessionMetadataSteps,
+  saveSessionProgressSteps,
   sessionFenceGenerationSteps,
   sessionLinkQueuedSteps,
+  sessionProgressRowSteps,
+  type SavedSessionProgress,
   type Db,
   type CloseoutTestSelection,
   type Q,
@@ -133,26 +134,12 @@ export function* linearSessionProgressSteps(
 ) {
   const owner = itemId === undefined ? {} : { itemId };
   const generation = yield* sessionFenceGenerationSteps(read, sessionId);
-  const latestPlan = function* (q: Q) {
-    return (yield* listOutboxSteps(q, sessionId)).findLast(
-      (row) =>
-        (row.payload as SessionUpdate).plan !== undefined &&
-        row.generation === generation &&
-        (row.status !== "dropped" ||
-          row.error === NO_LINEAR_SESSION ||
-          row.error?.startsWith("Sending with outbox")) &&
-        (row.payload as { identifier?: string }).identifier === identifier,
-    );
-  };
-  const saved = (yield* latestPlan(read))?.payload as
-    | (SessionUpdate & {
-        agentSteps?: SessionPlanStep[];
-        hostPlan?: SessionPlanStep[];
-        phase?: Phase;
-        restartVersion?: number;
-        waits?: SessionPlanStep[];
-      })
-    | undefined;
+  const progressOwner = { sessionId, generation, identifier };
+  const latestPlan = (q: Q) =>
+    sessionProgressRowSteps(q, progressOwner) as Steps<
+      (SavedSessionProgress & { phase?: Phase }) | undefined
+    >;
+  const saved = yield* latestPlan(read);
   const savedHostCount =
     saved?.plan?.at(-2)?.content === CI_STEP ? HOST_STEPS.length : HOST_STEPS.length - 1;
   let steps: readonly SessionPlanStep[] =
@@ -169,7 +156,7 @@ export function* linearSessionProgressSteps(
   const afterPr = (q: Q) => pullRequestPostedSteps(q, sessionId);
 
   function* preserveHostProgress(q: Q): Steps<void> {
-    const latest = (yield* latestPlan(q))?.payload as typeof saved;
+    const latest = yield* latestPlan(q);
     if (latest?.waits)
       waits = latest.waits
         .map((step, index) => {
@@ -199,10 +186,6 @@ export function* linearSessionProgressSteps(
   }
 
   function* publish(q: Q, op: string, update: SessionUpdate, final = false): Steps<void> {
-    const metadata =
-      op === "linear.session.plan"
-        ? { agentSteps: steps, hostPlan: milestones, phase, restartVersion, waits }
-        : {};
     const field = op === "linear.session.plan" ? "plan" : "summary";
     yield* publishSessionMetadataSteps(q, {
       sessionId,
@@ -210,7 +193,7 @@ export function* linearSessionProgressSteps(
       op,
       field,
       value: update[field],
-      payload: { ...update, ...metadata, identifier, ...owner },
+      payload: { ...update, identifier, ...owner },
       final,
       idempotencyKey: `${op}:${sessionId}:${randomUUID()}`,
       intervalMs: METADATA_INTERVAL_MS,
@@ -277,6 +260,8 @@ export function* linearSessionProgressSteps(
       ),
     ];
     if (plan.length === 0) return;
+    const next = { plan, agentSteps: steps, hostPlan: milestones, phase, restartVersion, waits };
+    yield* saveSessionProgressSteps(q, progressOwner, next);
     yield* publish(q, "linear.session.plan", { sessionId, plan }, final || phase === "completed");
   }
 
@@ -303,11 +288,7 @@ export function* linearSessionProgressSteps(
     *restart(q: Q, reason: string, round: number, version: number, limit = 3): Steps<void> {
       started = true;
       yield* preserveHostProgress(q);
-      if (
-        restartVersion === version ||
-        ((yield* latestPlan(q))?.payload as typeof saved)?.restartVersion === version
-      )
-        return;
+      if (restartVersion === version || (yield* latestPlan(q))?.restartVersion === version) return;
       restartVersion = version;
       const content =
         reason === "ci"
@@ -396,14 +377,14 @@ export function* linearSessionProgressSteps(
       );
     },
     *reach(q: Q, next: "merging"): Steps<void> {
-      const current = ((yield* latestPlan(q))?.payload as typeof saved)?.phase ?? phase;
+      const current = (yield* latestPlan(q))?.phase ?? phase;
       if (current === next || current === "waiting_ci" || current === "completed") return;
       yield* this.phase(q, next);
     },
     *keepalive(q: Q, lastLine: string | null): Steps<string> {
       const running = itemId ? yield* runningCloseoutSteps(q, itemId) : null;
       if (running) return closeoutKeepaliveLine(running, now());
-      const latest = (yield* latestPlan(q))?.payload as typeof saved;
+      const latest = yield* latestPlan(q);
       const current = latest?.phase ?? phase;
       const agentSteps = latest?.agentSteps ?? steps;
       if (current === "implementing" || current === "fixing") {
@@ -424,7 +405,7 @@ export function* linearSessionProgressSteps(
       if (!(yield* afterPr(q))) yield* this.status(q, text);
       else if (reason !== undefined)
         yield* this.phase(q, reason === "ci" ? "waiting_ci" : "merging", true);
-      else if (((yield* latestPlan(q))?.payload as typeof saved)?.phase !== "waiting_ci")
+      else if ((yield* latestPlan(q))?.phase !== "waiting_ci")
         yield* this.status(q, `${identifier}: waiting to merge`);
     },
     *restartWait(q: Q, text: string): Steps<void> {

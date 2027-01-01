@@ -1,3 +1,4 @@
+import type { QuestionKind, QuestionStatus } from "../db";
 import {
   insertQuestionRowSteps,
   nextQueuedQuestionRowSteps,
@@ -5,26 +6,15 @@ import {
   questionEventConsumedSteps,
   questionRowByIdSteps,
   type Q,
+  pgSchema,
+  storedRow,
   type QuestionRow,
   type Steps,
   type Db,
 } from "../db";
 import type { QuestionOption } from "./channel";
 
-export type QuestionKind =
-  | "agent"
-  | "clarification"
-  | "repository"
-  | "runner-wait"
-  | "closeout-help"
-  | "ci-help"
-  | "time-limit"
-  | "visual-review"
-  | "github-auth"
-  | "split"
-  | "link"
-  | "push-outage"
-  | "policy-outage";
+export type { QuestionKind };
 
 export const ASK_TEAM_REASON = "agent_question";
 
@@ -38,7 +28,7 @@ export type StoredQuestion = {
   body: string;
   context: string | null;
   options: QuestionOption[];
-  status: "queued" | "open" | "answered" | "cancelled";
+  status: QuestionStatus | "cancelled";
   answer: string | null;
   answeredBy: string | null;
   answerEventKey: string | null;
@@ -121,7 +111,7 @@ export function* questionReplyConsumedSteps(q: Q, sessionId: string, eventKey: s
 }
 
 function mapQuestion(row: QuestionRow): StoredQuestion {
-  const kind = row.kind as QuestionKind;
+  const { kind } = storedRow(pgSchema.question, row, row.id);
   return {
     id: row.id,
     itemId: row.itemId,
@@ -132,7 +122,7 @@ function mapQuestion(row: QuestionRow): StoredQuestion {
     body: row.body,
     context: row.context,
     options: row.options === null ? [] : (JSON.parse(row.options) as QuestionOption[]),
-    status: row.cancelledAt === null ? (row.status as "queued" | "open" | "answered") : "cancelled",
+    status: row.cancelledAt === null ? row.status : "cancelled",
     answer: row.answer,
     answeredBy: row.answeredBy,
     answerEventKey: row.answerEventKey,

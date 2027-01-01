@@ -30,7 +30,12 @@ import {
   type Q,
   type Steps,
 } from "../db";
-import type { RepositoryBinding, VmProviderCatalogue } from "../core";
+import {
+  ISSUE_VM_WAIT,
+  type IssueVmWait,
+  type RepositoryBinding,
+  type VmProviderCatalogue,
+} from "../core";
 import { readVmProviderToken, type VmSizes } from "../config";
 import { journal, journalCaught } from "../journal";
 import {
@@ -80,7 +85,8 @@ const LIVE = ["creating", "awake", "asleep", "unknown"];
 
 const MAX_SIZED_CANDIDATES = 8;
 
-type IssueVmPlacement = { runnerId: string } | { wait: string } | { prepare: true };
+type VmWait = { wait: string; why: IssueVmWait };
+type IssueVmPlacement = { runnerId: string } | VmWait | { prepare: true };
 
 export type RepositoryVmSource = Readonly<{
   name: string;
@@ -159,10 +165,24 @@ function* freeVmHostSteps(
   return null;
 }
 
-export function refusalLine(refusal: Exclude<IssueVmAdmission, { ok: true }>): string {
-  if ("message" in refusal) return `Waiting for an issue VM: ${refusal.message}`;
-  const whose = refusal.reason === "member_limit" ? "its owner" : "the workspace";
-  return `Waiting for an issue VM: ${whose} already has ${refusal.inUse} of ${refusal.limit}`;
+const waits = (wait: string, code: Exclude<IssueVmWait, { limit: number }>["code"]): VmWait => ({
+  wait,
+  why: { code },
+});
+
+const READING = waits("Reading the repository VM requirements", "reading_requirements");
+const WAKING = waits("Waiting for its issue VM to wake", "waking");
+const REPLACING = waits("Waiting for its issue VM to be replaced", "replacing");
+const DELETING_OLD = waits("Waiting for its old issue VM to be deleted", "deleting_old");
+
+export function refusalWait(refusal: Exclude<IssueVmAdmission, { ok: true }>): VmWait {
+  if ("message" in refusal) return waits(ISSUE_VM_WAIT + refusal.message, "refused");
+  const { reason: code, inUse, limit } = refusal;
+  const whose = code === "member_limit" ? "its owner" : "the workspace";
+  return {
+    wait: `${ISSUE_VM_WAIT}${whose} already has ${inUse} of ${limit}`,
+    why: { code, inUse, limit },
+  };
 }
 
 export function* availableProvidersSteps(
@@ -198,20 +218,22 @@ function* configuredProvidersSteps(
 }
 
 /* Why: Work never falls back to another kind of machine, so an item with no VM to run in always says what it waits for. */
-export function* noIssueVmSteps(q: Q, given: IssueVmChoiceInput): Steps<{ wait: string }> {
+export function* noIssueVmSteps(q: Q, given: IssueVmChoiceInput): Steps<VmWait> {
   const { configuredHosts, cloudProviders } = yield* configuredProvidersSteps(q, given);
   if (configuredHosts.length === 0 && cloudProviders.length === 0)
-    return {
-      wait: "Waiting for an issue VM: no VM host or cloud provider is set up. An admin can add one under Workspace › Virtual machines",
-    };
+    return waits(
+      `${ISSUE_VM_WAIT}no VM host or cloud provider is set up. An admin can add one under Workspace › Virtual machines`,
+      "no_provider",
+    );
   const held = (yield* activeIssueVmProviderHoldsSteps(q, given.workspaceId, given.now)).filter(
     ({ provider }) => given.providers.includes(provider),
   );
-  return {
-    wait: held.length
-      ? `Waiting for an issue VM: ${held.map(issueVmHoldReason).join(". ")}. Paws tries again within 30 minutes`
-      : "Waiting for an issue VM: no VM provider can take this item right now",
-  };
+  return held.length
+    ? waits(
+        `${ISSUE_VM_WAIT}${held.map(issueVmHoldReason).join(". ")}. Paws tries again within 30 minutes`,
+        "provider_held",
+      )
+    : waits(`${ISSUE_VM_WAIT}no VM provider can take this item right now`, "no_free_provider");
 }
 
 export function* canCreateIssueVmSteps(
@@ -274,7 +296,7 @@ export function* chosenProviderSteps(
   repository?: string | null,
 ): Steps<
   | { provider: IssueVmProvider; hostRunnerId: string | null }
-  | { wait: string; provider?: IssueVmProvider }
+  | (VmWait & { provider?: IssueVmProvider })
   | null
 > {
   if (
@@ -308,9 +330,9 @@ export function* chosenProviderSteps(
     const largest = largestIssueVmSize([...sizes, ...choices.flatMap((p) => p.sizes)]);
     const row = { ...spec, workspaceId, repository, largest, since: now };
     if (write) yield* upsertIssueVmOversizeSteps(q, row);
-    return { wait: new IssueVmTooLargeError(spec, largest).message };
+    return waits(new IssueVmTooLargeError(spec, largest).message, "too_large");
   }
-  let hostWait: string | null = null;
+  let hostWait: VmWait | null = null;
   if (configuredHosts.length > 0) {
     const online = yield* workspaceVmHostsSteps(q, input.workspaceId, input.now);
     const candidates = online.filter(
@@ -321,14 +343,14 @@ export function* chosenProviderSteps(
     if (hostRunnerId !== null) return { provider: "host", hostRunnerId };
     hostWait =
       candidates.length === 0
-        ? "Waiting for a VM host to come online"
-        : "Waiting for room on a VM host";
+        ? waits("Waiting for a VM host to come online", "host_offline")
+        : waits("Waiting for room on a VM host", "host_full");
   }
   for (const provider of yield* providerOrderSteps(q, workspaceId))
     if (fits.has(provider)) return { provider, hostRunnerId: null };
   return hostWait === null
     ? null
-    : { wait: hostWait, ...(fittingHosts.length > 0 ? { provider: "host" as const } : {}) };
+    : { ...hostWait, ...(fittingHosts.length > 0 ? { provider: "host" as const } : {}) };
 }
 
 export function* testSizedSteps(
@@ -356,10 +378,10 @@ export function* testSizedSteps(
 
 export function* creatingWaitSteps(q: Q, vm: IssueVm) {
   const agent = vm.runnerId === null ? null : yield* issueVmAgentSteps(q, vm);
-  if (!agent) return "Waiting for its issue VM to be created";
+  if (!agent) return waits("Waiting for its issue VM to be created", "creating");
   return agent.ready
-    ? "Waiting for its issue VM to finish starting"
-    : `Waiting for its issue VM: ${agent.line}`;
+    ? waits("Waiting for its issue VM to finish starting", "finishing")
+    : waits(`Waiting for its issue VM: ${agent.line}`, "installing_agent");
 }
 
 export function* issueVmPlacementSteps(q: Q, given: IssueVmDispatchInput): Steps<IssueVmPlacement> {
@@ -374,14 +396,12 @@ export function* issueVmPlacementSteps(q: Q, given: IssueVmDispatchInput): Steps
     latest.provider !== "host" &&
     !q.vmProviders?.some((p) => p.id === latest?.provider)
   )
-    return { wait: "The plugin for this VM is missing" };
+    return waits("The plugin for this VM is missing", "plugin_missing");
   if (latest && latest.deletedAt === null && !given.providers.includes(latest.provider)) {
     const own = q.vmProviders?.find((p) => p.id === latest?.provider);
-    return {
-      wait: own?.onlyAdminServers
-        ? `Waiting for its ${own.label} VM to drain`
-        : "Waiting for its issue VM provider to be enabled",
-    };
+    return own?.onlyAdminServers
+      ? waits(`Waiting for its ${own.label} VM to drain`, "draining")
+      : waits("Waiting for its issue VM provider to be enabled", "provider_disabled");
   }
   const providers = hasLiveIssueVm(latest)
     ? given.providers
@@ -391,9 +411,10 @@ export function* issueVmPlacementSteps(q: Q, given: IssueVmDispatchInput): Steps
   const { workspaceId, itemId, memberUserId, now } = input;
   const write = input.create !== false;
   if (!hasLiveIssueVm(latest) && (yield* issueVmAllowanceSteps(q, { ...input, at: now })) === 0)
-    return {
-      wait: "Waiting for an issue VM: its owner may not use any. An admin can raise the limit under Workspace › Virtual machines",
-    };
+    return waits(
+      `${ISSUE_VM_WAIT}its owner may not use any. An admin can raise the limit under Workspace › Virtual machines`,
+      "not_allowed",
+    );
   let spec = issueVmBuild(latest?.spec ?? DEFAULT_ISSUE_VM);
   let chosen = yield* chosenProviderSteps(q, input, spec, latest);
   if (
@@ -408,7 +429,7 @@ export function* issueVmPlacementSteps(q: Q, given: IssueVmDispatchInput): Steps
     if (repository.kind === "repository") {
       const { name, read } = repository.source;
       const file = read();
-      if (!file) return { wait: "Reading the repository VM requirements" };
+      if (!file) return READING;
       spec = yield* testSizedSteps(q, input, [repository.source], [file]);
       chosen = yield* chosenProviderSteps(q, input, spec, latest, name);
     } else if (
@@ -416,7 +437,7 @@ export function* issueVmPlacementSteps(q: Q, given: IssueVmDispatchInput): Steps
       repository.candidates.length <= MAX_SIZED_CANDIDATES
     ) {
       const files = repository.candidates.map((candidate) => candidate.read());
-      if (files.includes(undefined)) return { wait: "Reading the repository VM requirements" };
+      if (files.includes(undefined)) return READING;
       const merged = yield* testSizedSteps(
         q,
         input,
@@ -438,21 +459,15 @@ export function* issueVmPlacementSteps(q: Q, given: IssueVmDispatchInput): Steps
   if (chosen === null) return yield* noIssueVmSteps(q, given);
   if (write && !hasLiveIssueVm(latest) && chosen.provider !== undefined)
     yield* fixWorkPayerSteps(q, workspaceId, itemId);
-  if ("wait" in chosen) return { wait: chosen.wait };
+  if ("wait" in chosen) return { wait: chosen.wait, why: chosen.why };
   const { provider, hostRunnerId } = chosen;
   if (input.create === false) {
-    if (latest?.state === "failed" && latest.deletedAt === null)
-      return { wait: "Waiting for its issue VM to be replaced" };
-    if (latest?.state === "deleting") return { wait: "Waiting for its old issue VM to be deleted" };
+    if (latest?.state === "failed" && latest.deletedAt === null) return REPLACING;
+    if (latest?.state === "deleting") return DELETING_OLD;
     if (latest !== null && LIVE.includes(latest.state)) {
       if (latest.state === "awake" && latest.operation === null && latest.runnerId !== null)
         return { runnerId: latest.runnerId };
-      return {
-        wait:
-          latest.state === "creating"
-            ? yield* creatingWaitSteps(q, latest)
-            : "Waiting for its issue VM to wake",
-      };
+      return latest.state === "creating" ? yield* creatingWaitSteps(q, latest) : WAKING;
     }
     const admission = yield* issueVmAdmissionSteps(q, {
       workspaceId,
@@ -461,7 +476,7 @@ export function* issueVmPlacementSteps(q: Q, given: IssueVmDispatchInput): Steps
       spec,
       at: now,
     });
-    return admission.ok ? { prepare: true } : { wait: refusalLine(admission) };
+    return admission.ok ? { prepare: true } : refusalWait(admission);
   }
   const request = { workspaceId, itemId, memberUserId, provider, now };
   const readiness = yield* requestIssueVmAwakeSteps(q, {
@@ -474,34 +489,26 @@ export function* issueVmPlacementSteps(q: Q, given: IssueVmDispatchInput): Steps
     },
   });
   if (!readiness.ok)
-    return {
-      wait:
-        readiness.reason === "failed"
-          ? "Waiting for its issue VM to be replaced"
-          : refusalLine(readiness.refusal),
-    };
+    return readiness.reason === "failed" ? REPLACING : refusalWait(readiness.refusal);
   const { vm } = readiness;
   if (!readiness.ready || vm.runnerId === null)
-    return {
-      wait:
-        vm.state === "creating"
-          ? yield* creatingWaitSteps(q, vm)
-          : vm.state === "deleting"
-            ? "Waiting for its old issue VM to be deleted"
-            : "Waiting for its issue VM to wake",
-    };
+    return vm.state === "creating"
+      ? yield* creatingWaitSteps(q, vm)
+      : vm.state === "deleting"
+        ? DELETING_OLD
+        : WAKING;
   const wait = yield* issueVmRunnerWaitSteps(q, vm.runnerId, input.now);
-  return wait === null ? { runnerId: vm.runnerId } : { wait };
+  return wait ?? { runnerId: vm.runnerId };
 }
 
-export function* issueVmRunnerWaitSteps(q: Q, runnerId: string, now: number) {
+export function* issueVmRunnerWaitSteps(q: Q, runnerId: string, now: number): Steps<VmWait | null> {
   const standing = yield* runnerStandingSteps(q, runnerId);
   if (standing === null) return null;
-  if (standing.revokedAt !== null || standing.status === "revoked")
-    return "Waiting for its issue VM to be replaced";
-  if (standing.status !== "active") return "Waiting for its issue VM runner to activate";
+  if (standing.revokedAt !== null || standing.status === "revoked") return REPLACING;
+  if (standing.status !== "active")
+    return waits("Waiting for its issue VM runner to activate", "runner_inactive");
   if (standing.lastSeenAt === null || standing.lastSeenAt <= now - RUNNER_ONLINE_MS)
-    return "Waiting for its issue VM runner to come online";
+    return waits("Waiting for its issue VM runner to come online", "runner_offline");
   return null;
 }
 

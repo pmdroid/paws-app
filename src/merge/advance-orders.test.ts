@@ -829,6 +829,7 @@ async function localPass(
       },
       {
         id,
+        cause: "result",
         kind: "command",
         state: "passed",
         command: "true",

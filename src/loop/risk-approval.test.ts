@@ -635,6 +635,7 @@ async function reviewedFixture() {
   ) =>
     progress.step(identity, {
       id,
+      cause: "result",
       kind: "review",
       state: "passed",
       command: "",
@@ -666,6 +667,7 @@ test("review snapshots use the row's resolved attempt and hide invalid envelopes
   )!;
   await f.progress.step(f.identity, {
     ...step,
+    cause: "result",
     attempt: 0,
     findings: "Current notes",
     findingSeverities: ["P3"],
@@ -709,7 +711,12 @@ test("a cached review keeps only the snapshot of its unchanged attempt", async (
     (s) => s.id === "security-review",
   )!;
   await updateStep(f.db, "security-review", { findings: '{"example":1}' });
-  await f.progress.step(f.identity, { ...cached, findings: null, findingSeverities: undefined });
+  await f.progress.step(f.identity, {
+    ...cached,
+    cause: "result",
+    findings: null,
+    findingSeverities: undefined,
+  });
   expect(
     (await getCloseoutProgress(f.db, f.itemId, heads.s))!.steps.find(
       (s) => s.id === "security-review",
@@ -719,15 +726,22 @@ test("a cached review keeps only the snapshot of its unchanged attempt", async (
   await f.progress.begin(f.identity);
   await f.progress.step(f.identity, {
     ...cached,
+    cause: "round",
     state: "pending",
     attempt: 0,
     findings: null,
     findingSeverities: undefined,
   });
-  await f.progress.step(f.identity, { ...cached, findings: null, findingSeverities: undefined });
+  await f.progress.step(f.identity, {
+    ...cached,
+    cause: "result",
+    findings: null,
+    findingSeverities: undefined,
+  });
   await f.progress.finish(f.identity, "accepted");
   await f.progress.step(f.identity, {
     ...cached,
+    cause: "result",
     attempt: 2,
     findings: null,
     findingSeverities: undefined,
@@ -1255,7 +1269,7 @@ test("a split tracker issue comes from the work that filed it or split it", asyn
           parentIssueId: "first-issue",
           parentIdentifier: "ENG-1",
           drafts: [],
-          status: "filed",
+          status: "approved",
           createdAt: NOW,
         }),
       );

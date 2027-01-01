@@ -58,13 +58,15 @@ export const githubIntegrationHold = pgTable(
     itemId: text("item_id")
       .notNull()
       .references(() => workItem.id),
-    phase: text().notNull(),
+    phase: text({ enum: ["initial", "publication"] }).notNull(),
     itemVersion: bigint("item_version", { mode: "number" }).notNull(),
     sessionGeneration: bigint("session_generation", { mode: "number" }).notNull(),
     currentRunId: text("current_run_id"),
     checkpoint: text().notNull(),
     authority: text().notNull(),
-    status: text().default("pending").notNull(),
+    status: text({ enum: ["pending", "verified", "revoked"] })
+      .default("pending")
+      .notNull(),
   },
   (table) => [
     index("github_integration_hold_pending").on(table.status, table.itemId),
@@ -131,6 +133,11 @@ export const mergeQueueEntry = pgTable(
   ],
 );
 
+export const PULL_REVIEW_STATES = ["changes_requested", "commented"] as const;
+export type PullReviewState = (typeof PULL_REVIEW_STATES)[number];
+export const PULL_REVIEW_OUTCOMES = ["restarted", "asked", "posted", "dropped"] as const;
+export type PullReviewOutcome = (typeof PULL_REVIEW_OUTCOMES)[number];
+
 export const pullReview = pgTable(
   "pull_review",
   {
@@ -138,14 +145,14 @@ export const pullReview = pgTable(
     itemId: text("item_id")
       .notNull()
       .references(() => workItem.id),
-    state: text().notNull(),
+    state: text({ enum: PULL_REVIEW_STATES }).notNull(),
     pullNumber: bigint("pull_number", { mode: "number" }).notNull(),
     head: text(),
     reviewer: text(),
     body: text().notNull(),
     receivedAt: bigint("received_at", { mode: "number" }).notNull(),
     handledAt: bigint("handled_at", { mode: "number" }),
-    outcome: text(),
+    outcome: text({ enum: PULL_REVIEW_OUTCOMES }),
   },
   (table) => [
     index("pull_review_open")
@@ -159,6 +166,9 @@ export const pullReview = pgTable(
     ),
   ],
 );
+
+export const PULL_COMMENT_OUTCOMES = ["restarted", "asked", "dropped", "covered"] as const;
+export type PullCommentOutcome = (typeof PULL_COMMENT_OUTCOMES)[number];
 
 export const pullComment = pgTable(
   "pull_comment",
@@ -176,7 +186,7 @@ export const pullComment = pgTable(
     line: bigint({ mode: "number" }),
     receivedAt: bigint("received_at", { mode: "number" }).notNull(),
     handledAt: bigint("handled_at", { mode: "number" }),
-    outcome: text(),
+    outcome: text({ enum: PULL_COMMENT_OUTCOMES }),
   },
   (table) => [
     primaryKey({
@@ -256,6 +266,9 @@ export const rebaseReturn = pgTable(
   ],
 );
 
+export const PULL_CI_OUTCOMES = ["restarted", "asked", "dropped", "cleared"] as const;
+export type PullCiOutcome = (typeof PULL_CI_OUTCOMES)[number];
+
 export const pullCiFailure = pgTable(
   "pull_ci_failure",
   {
@@ -270,7 +283,7 @@ export const pullCiFailure = pgTable(
     observedAt: bigint("observed_at", { mode: "number" }).notNull(),
     laneFirstFailureAt: bigint("lane_first_failure_at", { mode: "number" }),
     handledAt: bigint("handled_at", { mode: "number" }),
-    outcome: text(),
+    outcome: text({ enum: PULL_CI_OUTCOMES }),
   },
   (table) => [
     primaryKey({ columns: [table.itemId, table.head], name: "pull_ci_failure_item_id_head_pk" }),

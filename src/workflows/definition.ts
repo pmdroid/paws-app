@@ -1,6 +1,15 @@
 import { z } from "zod";
 import { after, before, BLOCK, FAILED, ISSUE, list, ways } from "../issue-flows";
-import { Changed, handed, Merged, type Contract, type Step, type Trigger } from "../plugins";
+import {
+  Changed,
+  handed,
+  isPlain,
+  lineProblem,
+  Merged,
+  type Contract,
+  type Step,
+  type Trigger,
+} from "../plugins";
 
 export { after, before, FAILED, list, ways };
 export const DECISION = "paws/decision";
@@ -27,6 +36,10 @@ export const Definition = z.strictObject({
       z.string().regex(ID),
       z.strictObject({
         use: Use,
+        /* Invariant: The name of this step in this workflow. */
+        title: z.string().min(1).max(80).optional(),
+        /* Invariant: Other words for states that the step declares. What a state means and who has to act stay. */
+        says: z.record(z.string().max(30), z.string().min(1).max(120)).optional(),
         with: Settings,
         /* Invariant: A port gets what an earlier step gave, or what the trigger gave. */
         takes: z
@@ -106,6 +119,13 @@ export function problems(kit: Kit, definition: Definition): string[] {
     }
     const checked = (part.settings ?? z.strictObject({})).safeParse(own.with);
     if (!checked.success) say(words(checked.error));
+    if (own.title !== undefined && !isPlain(own.title)) say("its title has to be plain text.");
+    for (const [name, line] of Object.entries(own.says ?? {})) {
+      const { states = {} } = part;
+      const wrong = Object.hasOwn(states, name) ? lineProblem(states[name]!, line) : null;
+      if (!Object.hasOwn(states, name)) say(`${own.use} has no state ${name}.`);
+      else if (wrong) say(`what it says for ${name} ${wrong}.`);
+    }
     for (const name of Object.keys(own.takes))
       if (!Object.hasOwn(part.takes, name)) say(`${own.use} has no input ${name}.`);
     for (const [name, port] of Object.entries(part.takes)) {

@@ -175,7 +175,10 @@ function createFakeGitHubRemote(scenario: HostScenario, extra: Extra) {
       return refuse(405, "Changes must be made through the merge queue");
     if (scenario.refuses === "behind") return refuse(405, "The branch must be up to date.");
     const failing = scenario.checks?.find((check) => check && check.state !== "success");
-    if (failing) return refuse(405, `Required status check "${failing.name}" is failing.`);
+    if (failing) {
+      const state = failing.state === "queued" ? "queued" : "failing";
+      return refuse(405, `Required status check "${failing.name}" is ${state}.`);
+    }
     pull.head.sha = branches.get(pull.head.ref)!;
     pull.merge_commit_sha = commit();
     branches.set(pull.base.ref, pull.merge_commit_sha);
@@ -683,7 +686,11 @@ describe("GitHub as a code host", () => {
       { route: `POST ${pulls}/1/requested_reviewers`, body: { reviewers: ["ada"] } },
     ]);
     await publish({ recordedPull: 1 });
-    expect(writes()).toEqual([{ route: `PATCH ${pulls}/1`, body: { title: "Add widgets", body } }]);
+    expect(writes()).toEqual([]);
+    await publish({ recordedPull: 1, title: "Add more widgets" });
+    expect(writes()).toEqual([
+      { route: `PATCH ${pulls}/1`, body: { title: "Add more widgets", body } },
+    ]);
     await publish({ linkedPull: 1 });
     await publish({ linkedPull: 1 });
     expect(writes()).toEqual([

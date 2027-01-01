@@ -138,9 +138,10 @@ export const RunnerRuntimeSchema = z.strictObject({
 
 export const RunnerRuntimesSchema = z.array(RunnerRuntimeSchema).max(32);
 
+export const RUNNER_RUNTIME_STATUSES = ["installed", "failed"] as const;
 export const RunnerInstalledRuntimeSchema = z.object({
   ...RunnerRuntimeSchema.shape,
-  status: z.enum(["installed", "failed"]),
+  status: z.enum(RUNNER_RUNTIME_STATUSES),
   error: z.string().min(1).max(500).optional(),
 });
 

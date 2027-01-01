@@ -413,6 +413,8 @@ export type MergeChangeResult =
   | Readonly<{
       outcome: "refused";
       why: "queue_required" | "checks" | "behind" | "not_allowed" | "other";
+      /* Why: The host names a required check that hasn't finished, so Paws waits for it instead of asking a person. */
+      checkPending?: true;
       message: string;
     }>
   /* Invariant: After `unknown` the request may have worked. Paws reads the change again before it tries once more.
@@ -473,9 +475,17 @@ export type QueueEntry =
   | Readonly<{ state: "merged"; commit: string }>
   | Readonly<{ state: "closed" }>;
 
+/* Invariant: The host said no, so asking again doesn't help. With `review` the change only misses an approval, and a later try can work. `said` is the host's own reason. */
+export type QueueRefused = Readonly<{
+  state: "refused";
+  why: "review" | "other";
+  message: string;
+  said: string;
+}>;
+
 export interface HostMergeQueue {
   read(change: ChangeRef, call?: HostCall): Promise<Known<QueueEntry>>;
-  enter(ready: ReadyToMerge<"queue">, call?: HostCall): Promise<Known<QueueEntry>>;
+  enter(ready: ReadyToMerge<"queue">, call?: HostCall): Promise<Known<QueueEntry | QueueRefused>>;
   leave(change: ChangeRef, call?: HostCall): Promise<Known<QueueEntry>>;
 }
 
@@ -578,7 +588,19 @@ export type HostDeliveryDetail =
   | Readonly<
       HostDeliveryTarget & {
         kind: "change";
-        action: "ready" | "draft" | "updated" | "merged" | "other";
+        /* Invariant: "retargeted" is a change of the base branch. "queued" is a move into or out of the host's merge
+         * queue. "other" can't change whether it merges, such as an edited text, a label or a review request.
+         */
+        action:
+          | "ready"
+          | "draft"
+          | "updated"
+          | "merged"
+          | "closed"
+          | "reopened"
+          | "retargeted"
+          | "queued"
+          | "other";
         actor: HostFeedbackActor;
         defaultBranch: string | null;
         base: string | null;

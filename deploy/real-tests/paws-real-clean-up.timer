@@ -1,0 +1,9 @@
+[Unit]
+Description=Delete left-over VMs of Paws test runs every hour
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+
+[Install]
+WantedBy=timers.target

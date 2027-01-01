@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import { JOB_KIND, type Checkpoint } from "../src/core";
+import { JOB_KIND, type Checkpoint, type WorkItemState, type RunStatus } from "../src/core";
 import {
   accrueAtJobBoundarySteps,
   accrueAwake,
@@ -27,6 +27,7 @@ import {
   type Job,
   type WorkItemRecord,
   syncSteps,
+  type pgSchema,
 } from "../src/db";
 import { insertWorkItem, json, withoutForeignKeys } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
@@ -36,7 +37,7 @@ function parsed(value: unknown): Record<string, unknown> {
 }
 
 type ItemValues = {
-  state?: string;
+  state?: WorkItemState;
   sessionKey?: string | null;
   acceptedHead?: string | null;
   lastMonoMs?: number | null;
@@ -52,7 +53,7 @@ type ItemValues = {
 async function item(db: Db, id: string, values: ItemValues = {}): Promise<WorkItemRecord> {
   await withoutForeignKeys(db);
   await insertWorkItem(db, id);
-  const { checkpoint, ...columns } = { state: "running", ...values };
+  const { checkpoint, ...columns } = { state: "running" as const, ...values };
   await db.run((q) =>
     q.exec(
       q.orm
@@ -78,7 +79,7 @@ function insertJob(
   values: {
     queue: string;
     payload: unknown;
-    status?: string;
+    status?: pgSchema.JobStatus;
     lockedBy?: string;
     lockedUntil?: number;
     attempts?: number;
@@ -115,7 +116,12 @@ function outbox(db: Db) {
   });
 }
 
-function insertRun(db: Db, id: string, itemId: string, status = "active"): Promise<void> {
+function insertRun(
+  db: Db,
+  id: string,
+  itemId: string,
+  status: RunStatus = "active",
+): Promise<void> {
   return db.run((q) =>
     q.exec(
       q.orm.insert(q.t.run).values({
@@ -222,7 +228,7 @@ describe("postgres", () => {
       expect(jobReady).toBe(false);
       expect((await db.run((q) => getRunSteps(q, "cap-run")))?.status).toBe("lost");
       const [row] = await outbox(db);
-      expect(row).toMatchObject({ idempotencyKey: "cap:cap:1:time" });
+      expect(row).toMatchObject({ idempotencyKey: "cap:cap:1:time", about: "limit" });
       expect(row!.payload).toMatchObject({ sessionId: "cap", kind: "error" });
     } finally {
       await close();
@@ -435,6 +441,7 @@ describe("postgres", () => {
       expect((await jobs(db))[0]).toMatchObject({ status: "cancelled", lastError: "boom" });
       const [row] = await outbox(db);
       expect(row).toMatchObject({ orderingKey: "sess", idempotencyKey: "fail:f:1:boom" });
+      expect(row!.about).toBe("failed");
       expect(row!.payload).toMatchObject({ kind: "error", body: "it broke" });
 
       expect(await db.transaction((q) => failWorkItemSteps(q, failing, "boom", "x", 11))).toBe(
@@ -457,6 +464,7 @@ describe("postgres", () => {
           generation: 0,
           delivery: "ordered",
           idempotencyKey: "pull-request-ready:pr",
+          about: "ready",
           payload: {
             sessionId: "pr-s",
             itemId: "pr",
@@ -484,7 +492,7 @@ describe("postgres", () => {
         "answer_stopped",
       );
       const closed = (await outbox(db))[1];
-      expect(closed).toMatchObject({ idempotencyKey: "closed:pr:v1" });
+      expect(closed).toMatchObject({ idempotencyKey: "closed:pr:v1", about: "closed" });
       expect(closed!.payload).toMatchObject({
         kind: "response",
         body: "Closed: stopped\n\nOpen: one",

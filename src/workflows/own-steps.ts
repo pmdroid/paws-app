@@ -14,6 +14,7 @@ import {
   Pull,
   step,
   trigger,
+  type StepStates,
   Work as WorkText,
   type WorkflowKit,
 } from "../plugins";
@@ -41,6 +42,11 @@ const handed = (did: Did) => {
 /* Why: These four follow the work of the issue and its executions, so nothing runs them here. */
 const followed = async (): Promise<never> => {
   throw new Refused("Paws does this on the work of the issue.");
+};
+
+/* Why: Only Paws knows that a person still has to decide, so these are words for a stop that it saved itself. */
+const DECIDING: StepStates = {
+  asking: { means: "person", line: "Somebody has to decide", who: "team", act: "open-run" },
 };
 
 export const ownParts = (work: Work) =>
@@ -83,21 +89,24 @@ export const ownParts = (work: Work) =>
       }),
     },
     steps: {
-      decision: step([], {
-        title: "Ask a person",
-        takes: { show: one({ name: Anything, schema: z.unknown() }), notes: many(Evidence) },
-        gives: Nothing,
-        settings: z.strictObject({
-          choices: z
-            .record(z.string(), z.string().min(1).max(40))
-            .refine((choices) => Object.keys(choices).length > 0, "Name at least one button.")
-            .meta({ title: "Buttons" }),
+      decision: {
+        ...step([], {
+          title: "Ask a person",
+          takes: { show: one({ name: Anything, schema: z.unknown() }), notes: many(Evidence) },
+          gives: Nothing,
+          settings: z.strictObject({
+            choices: z
+              .record(z.string(), z.string().min(1).max(40))
+              .refine((choices) => Object.keys(choices).length > 0, "Name at least one button.")
+              .meta({ title: "Buttons" }),
+          }),
+          choices: ({ choices }) => Object.keys(choices),
+          run: async () => {
+            throw new Refused("A person decides this.");
+          },
         }),
-        choices: ({ choices }) => Object.keys(choices),
-        run: async () => {
-          throw new Refused("A person decides this.");
-        },
-      }),
+        states: DECIDING,
+      },
       "save-work": step([], {
         title: "Save the work for later",
         takes: { proposal: one(approved(Proposal), { full }) },

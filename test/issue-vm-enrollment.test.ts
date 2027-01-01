@@ -138,7 +138,7 @@ test("issue VM enrollment activates the runner, sets issue_vm isolation, binds s
   const bindings = await db.run((q) => listAgentBindingsSteps(q, workspace.id));
   expect(bindings.map((row) => [row.accountId, row.runnerId])).toEqual([[claude, runnerId]]);
 
-  await db.transaction((q) => markIssueVmAwakeSteps(q, { id: vmId, now: NOW + 2 }));
+  await db.transaction((q) => markIssueVmAwakeSteps(q, { id: vmId, generation: 0, now: NOW + 2 }));
 
   const waitingOffline = await db.transaction((q) =>
     issueVmPlacementSteps(q, {
@@ -150,7 +150,10 @@ test("issue VM enrollment activates the runner, sets issue_vm isolation, binds s
       now: NOW + 3,
     }),
   );
-  expect(waitingOffline).toEqual({ wait: "Waiting for its issue VM runner to come online" });
+  expect(waitingOffline).toEqual({
+    wait: "Waiting for its issue VM runner to come online",
+    why: { code: "runner_offline" },
+  });
 
   const liveBindings = [{ bindingId: bindings[0]!.id, agent: "claude" as const }];
   await db.transaction(function* (q) {

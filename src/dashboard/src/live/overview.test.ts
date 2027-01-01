@@ -27,6 +27,7 @@ import { createLiveStatusProvider } from "./provider";
 import { seed, withoutForeignKeys } from "../../../../test/pglite-fixtures";
 import { tempStore } from "../../../../test/pglite";
 import { queriesDuring } from "../../../../test/query-log";
+import { activityFacts } from "../../../../test/message-keys";
 
 const NOW = 1_700_000_000_000;
 const HEAD = "7f65200aa1b2c3d4";
@@ -54,6 +55,7 @@ async function fixture(): Promise<Db> {
     { ...identity, policyPath: null },
     {
       id: "test",
+      cause: "result",
       kind: "command",
       state: "failed",
       command: "bun test",
@@ -357,6 +359,7 @@ describe("overview resource", () => {
           itemId,
           sessionId: "s1",
           sourceKey,
+          ...activityFacts(sourceKey),
           body,
           kind: "thought",
           now,
@@ -411,7 +414,19 @@ describe("overview resource", () => {
     });
     await enqueueJob(db, {
       queue: "github.merge",
-      payload: { itemId: "ENG-8", summary: "Closeout: rejected\nItems: 1", head: HEAD },
+      payload: {
+        itemId: "ENG-8",
+        summary: "Closeout: accepted",
+        result: {
+          outcome: "exhausted",
+          base: "b".repeat(40),
+          head: HEAD,
+          fixAttempts: 2,
+          evaluations: 3,
+          checks: [],
+        },
+        head: HEAD,
+      },
       now: NOW - 400,
     });
     const jobs: Job[] = [];
@@ -440,7 +455,7 @@ describe("overview resource", () => {
             queue: queues[(start + index) % queues.length]!,
             payload: { itemId: `GHOST-${start + index}`, summary: "Closeout: accepted" },
             runAt: NOW - 100,
-            status: "done",
+            status: "done" as const,
             createdAt: NOW - 50,
             finishedAt: NOW - 50,
           })),
@@ -458,7 +473,7 @@ describe("overview resource", () => {
       expect(jobs.length).toBeLessThanOrEqual(shown.size * 2);
     }
     expect(before[2]!.issues.find((issue) => issue.id === "ENG-8")?.verdict?.decision).toBe(
-      "rejected",
+      "exhausted",
     );
     expect(before[1]!.issues.some((issue) => issue.id === "ENG-8")).toBe(false);
     expect(before[4]!.issues).toEqual([]);
@@ -530,7 +545,12 @@ describe("overview resource", () => {
     const read = () =>
       createLiveStatusProvider(db, { now: () => new Date(NOW), env: {} }).overview();
     await withoutForeignKeys(db);
-    const runner = { workspaceId: "ws", ownerUserId: "owner", status: "active", createdAt: 0 };
+    const runner = {
+      workspaceId: "ws",
+      ownerUserId: "owner",
+      status: "active" as const,
+      createdAt: 0,
+    };
     await seed(
       db,
       (q) =>

@@ -357,7 +357,8 @@ describePglite((connect) => {
         [price, true],
       ]);
 
-      await subject.driver.delete(created.id, call);
+      const { generation } = await row(db);
+      await subject.driver.delete(created.id, { ...call, generation });
       expect(subject.stateOf(created.id)).toBeUndefined();
       expect(await subject.driver.reconcile(created.id, call)).toBe("missing");
     });

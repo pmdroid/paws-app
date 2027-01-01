@@ -275,6 +275,7 @@ export function createExecutionControls(input: {
           kind: "action",
           body: line(member.name),
           sourceKey: `paws-action:execution:${action}:${item.id}:${item.version}:${principal.userId}`,
+          author: "person",
           now: at,
         });
     };

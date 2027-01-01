@@ -194,6 +194,7 @@ test("with the mirror off a question stays out of Linear and other activity stil
       op: "activity",
       orderingKey: "ses_7",
       idempotencyKey: "paws-answer:q1",
+      about: "answer",
       payload: { kind: "response", body: "Answered in Paws by Sam: left", itemId: item.id },
       now: NOW,
     });

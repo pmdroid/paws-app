@@ -25,15 +25,17 @@ export class BootstrapError extends Error {
   join?: NetworkJoinFailure;
   /* Invariant: True only when the VM itself could not reach this Paws, so another VM would fail too. */
   unreachable = false;
+  readonly timedOut: boolean;
 
   constructor(
     step: BootstrapStep,
     message: string,
-    options?: { cause?: unknown; join?: NetworkJoinFailure | undefined },
+    options?: { cause?: unknown; join?: NetworkJoinFailure | undefined; timedOut?: true },
   ) {
     super(message, options);
     this.name = "BootstrapError";
     this.step = step;
+    this.timedOut = options?.timedOut === true;
     if (options?.join !== undefined) this.join = options.join;
   }
 }
@@ -183,9 +185,10 @@ export function createRunnerBootstrap(options: RunnerBootstrapOptions): RunnerBo
     secret?: string,
     check?: () => void,
   ): Promise<VmExecResult> {
-    const ended = (what: string, log: string) => {
+    const ended = (what: string, log: string, limit?: { timedOut: true }) => {
       const detail = logTail(log, secret);
-      return new BootstrapError(step, `${vm}: ${name} ${what}${detail ? `: ${detail}` : "."}`);
+      const message = `${vm}: ${name} ${what}${detail ? `: ${detail}` : "."}`;
+      return new BootstrapError(step, message, limit);
     };
     const deadline = clock.now() + budgetMs;
     const started = await exec(step, vm, detachCommand(name, script));
@@ -214,6 +217,7 @@ export function createRunnerBootstrap(options: RunnerBootstrapOptions): RunnerBo
         throw ended(
           `did not finish within ${Math.round(budgetMs / 1000)} s and was stopped`,
           stopped?.stdout ?? "",
+          { timedOut: true },
         );
       }
     }

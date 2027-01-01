@@ -18,9 +18,9 @@ export const workspaceMode = pgTable(
   "workspace_mode",
   {
     id: integer().primaryKey().default(1),
-    mode: text().$type<"local" | "connected">().notNull(),
+    mode: text({ enum: ["local", "connected"] }).notNull(),
     /* Invariant: Set once Paws found that people sign in with Linear. A workspace decides before it. Null means GitHub, the default. */
-    signIn: text("sign_in").$type<"linear">(),
+    signIn: text("sign_in", { enum: ["linear"] }),
   },
   () => [
     check("workspace_mode_one_row", sql`id = 1`),
@@ -102,6 +102,9 @@ export const workspaceMember = pgTable(
   ],
 );
 
+export const PLUGIN_VALUE_SCOPES = ["member", "repository"] as const;
+export type PluginValueScope = (typeof PLUGIN_VALUE_SCOPES)[number];
+
 /* Invariant: What one person or one repository set for a plugin. The workspace's own values are in the table `setting`. */
 export const pluginScopedValue = pgTable(
   "plugin_scoped_value",
@@ -110,7 +113,7 @@ export const pluginScopedValue = pgTable(
       .notNull()
       .references(() => workspace.id),
     pluginId: text("plugin_id").notNull(),
-    scope: text().$type<"member" | "repository">().notNull(),
+    scope: text({ enum: PLUGIN_VALUE_SCOPES }).notNull(),
     /* Invariant: A user's ID or a repository's, by `scope`. A repository that was removed keeps its row. */
     scopeId: text("scope_id").notNull(),
     values: jsonb().notNull(),
@@ -256,7 +259,7 @@ export const workspaceAssignment = pgTable(
     fingerprint: text().notNull(),
     event: jsonb().notNull(),
     expiresAt: bigint("expires_at", { mode: "number" }).notNull(),
-    status: text().notNull(),
+    status: text({ enum: ["pending", "ready", "accepted", "continued", "invalid"] }).notNull(),
     linkId: text("link_id"),
     linkExpiresAt: bigint("link_expires_at", { mode: "number" }),
     completedAt: bigint("completed_at", { mode: "number" }),
@@ -301,7 +304,9 @@ export const workspaceGithubOauth = pgTable(
     expectedGeneration: bigint("expected_generation", { mode: "number" }).notNull(),
     intent: text().notNull(),
     expiresAt: bigint("expires_at", { mode: "number" }).notNull(),
-    status: text().default("pending").notNull(),
+    status: text({ enum: ["pending", "claimed", "complete", "failed"] })
+      .default("pending")
+      .notNull(),
   },
   () => [
     check(

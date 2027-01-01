@@ -1,4 +1,5 @@
 import { PROFILE_KEPT_ALL_CODE } from "../closeout-spec";
+import type { CloseoutResult } from "../core";
 import { dashboardIssuePath } from "../dashboard-links";
 import type { DecisionDocument, GateResult, ReviewFindings, RulecheckEvaluation } from "./types";
 
@@ -66,6 +67,31 @@ export function formatEvidenceSummary(
     }
   }
   return lines.join("\n");
+}
+
+/* Why: The notes of Rulecheck stand beside the checks, they are not one. */
+export function savedCloseoutResult(
+  result: Pick<
+    GateResult,
+    "outcome" | "base" | "head" | "fixAttempts" | "evaluations" | "decision"
+  >,
+): CloseoutResult {
+  const { outcome, base, head, fixAttempts, evaluations, decision } = result;
+  return {
+    outcome,
+    base,
+    head,
+    fixAttempts,
+    evaluations,
+    checks: (decision?.items ?? [])
+      .filter((item) => item.kind !== "rulecheck")
+      .map(({ id, kind, state, message }) => ({
+        id,
+        kind,
+        state,
+        message: message.split("\n", 1)[0]!.trim(),
+      })),
+  };
 }
 
 type SummaryItem = Omit<DecisionDocument["items"][number], "state"> & { state: string };

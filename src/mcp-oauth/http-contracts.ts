@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { MCP_START_RESOLUTIONS } from "../db";
+import { MCP_FILE_WRITE_STATUSES, MCP_START_RESOLUTIONS } from "../db";
 import { route, errorBody, type RouteContract } from "../http-contract";
 
 const RevokeBody = z.object({ id: z.string().min(1).max(64) }).strict();
@@ -65,7 +65,7 @@ const resolution = z.object({
 });
 const fileStatus = z.object({
   id: z.string(),
-  status: z.enum(["requested", "applied", "refused"]),
+  status: z.enum(MCP_FILE_WRITE_STATUSES),
 });
 export const connectionContracts = {
   list: route({

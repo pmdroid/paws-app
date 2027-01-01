@@ -15,6 +15,7 @@ import {
   type VmExecResult,
   type VmLifecycleReporter,
   type VmNetwork,
+  VmProviderError,
   type VmRunnerBootstrap,
 } from "../../../src/plugins/api";
 
@@ -173,12 +174,18 @@ export function createExeDevVmPlugin(
   const bootstrap = {
     kind: "remote-exec",
     async install(context) {
+      const inTime = () => {
+        if (context.now() >= context.deadlineAt)
+          throw new VmProviderError(
+            "execVm",
+            "timeout",
+            `${context.name}: runner install timed out`,
+          );
+      };
       const check = async () => {
-        if (context.now() >= context.deadlineAt)
-          throw new Error(`${context.name}: runner install timed out`);
+        inTime();
         await context.assertCurrent();
-        if (context.now() >= context.deadlineAt)
-          throw new Error(`${context.name}: runner install timed out`);
+        inTime();
       };
       await check();
       await context.reporter?.report({ stage: "installing_runner" });

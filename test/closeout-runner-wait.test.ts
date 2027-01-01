@@ -140,6 +140,7 @@ test("a look while the command still runs leaves the steps alone and looks again
     f.item.id,
     { taskId: f.item.id, base: BASE, head: HEAD, policyDigest: "sha256:p", policyPath: null },
     {
+      cause: "progress",
       ...{ id: "test", kind: "command", state: "running", command: "bun test", detail: null },
       ...{ attempt: 1, timeoutSeconds: 3000, startedAt, finishedAt: null, exitCode: null },
       ...{ timedOut: false, timeoutReason: null, truncated: false, logPath: null },

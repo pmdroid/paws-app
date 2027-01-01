@@ -1,3 +1,5 @@
+import { storedRow } from "./stored-row";
+import type { JobStatus } from "./schema-pg";
 import { journalCaught } from "../journal";
 import {
   and,
@@ -22,6 +24,7 @@ import {
   DEFAULT_BACKOFF_BASE_MS,
   DEFAULT_BACKOFF_CAP_MS,
   DEFAULT_LEASE_MS,
+  closeoutResult,
   errorSummary,
   isMergeWork,
   JOB_KIND,
@@ -34,8 +37,7 @@ import { liveInstancesSteps, roleRunsJobs } from "./instances";
 import { journal } from "./journal";
 import { jsonField, jsonFromText, jsonText } from "./json-text";
 
-export const JOB_STATUSES = ["pending", "running", "done", "dead", "cancelled"] as const;
-export type JobStatus = (typeof JOB_STATUSES)[number];
+export type { JobStatus };
 
 export type NewJob = {
   queue: string;
@@ -1018,6 +1020,7 @@ function* findByKeySteps(q: Q, jobKey: string) {
 }
 
 function mapJob(q: Q, row: JobRow): Job {
+  storedRow(q.t.job, row, row.id);
   return {
     id: row.id,
     activationId: row.activationId,
@@ -1026,7 +1029,7 @@ function mapJob(q: Q, row: JobRow): Job {
     payload: row.payload,
     priority: row.priority,
     runAt: row.runAt,
-    status: row.status as JobStatus,
+    status: row.status,
     attempts: row.attempts,
     maxAttempts: row.maxAttempts,
     lockedBy: row.lockedBy,
@@ -1066,7 +1069,7 @@ export function* latestItemJobIdSteps(
   q: Q,
   itemId: string,
   queues: readonly string[],
-  statuses: readonly string[],
+  statuses: readonly JobStatus[],
 ) {
   const { job } = q.t;
   const row = yield* q.one(
@@ -1248,17 +1251,24 @@ export function* cancelAcceptedWorkJobsSteps(
   );
 }
 
-export function* latestMergeJobSummarySteps(q: Q, itemId: string) {
+export function* latestMergeJobCloseoutSteps(q: Q, itemId: string) {
   const { job } = q.t;
   const row = yield* q.one(
     q.orm
-      .select({ summary: jsonField(job.payload, "summary") })
+      .select({
+        summary: jsonField(job.payload, "summary"),
+        result: drizzleSql<unknown>`${job.payload}->'result'`,
+      })
       .from(job)
       .where(and(eq(job.queue, JOB_KIND.merge), eq(jobItemId(q), itemId)))
       .orderBy(desc(job.id))
       .limit(1),
   );
-  return row?.summary ?? null;
+  return { summary: row?.summary ?? null, result: closeoutResult(row?.result) };
+}
+
+export function* latestMergeJobSummarySteps(q: Q, itemId: string) {
+  return (yield* latestMergeJobCloseoutSteps(q, itemId)).summary;
 }
 
 export function* runningJobIdSteps(q: Q, queue: string, jobKey: string) {

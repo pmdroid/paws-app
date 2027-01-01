@@ -236,7 +236,7 @@ export function classifyRemoval(
 
 export type EnqueueResult =
   | { ok: true; position: number | null; state: MergeQueueEntryState }
-  | { ok: false; retry: boolean; message: string };
+  | { ok: false; refused?: string; message: string };
 
 export async function enqueuePullRequest(
   input: GraphQLInput & { pullRequestId: string; head: string },
@@ -250,7 +250,6 @@ export async function enqueuePullRequest(
     if (response.status !== 200 || !parsed.success)
       return {
         ok: false,
-        retry: true,
         message: `GitHub did not accept the merge queue request (status ${response.status}).`,
       };
     if (parsed.data.errors?.length) {
@@ -260,7 +259,7 @@ export async function enqueuePullRequest(
         .join("; ");
       return {
         ok: false,
-        retry: false,
+        refused: message,
         message: `GitHub refused to add the pull request to the merge queue: ${message || "unknown error"}`,
       };
     }
@@ -269,7 +268,7 @@ export async function enqueuePullRequest(
   } catch (error) {
     journalCaught(error, "merge-queue.enqueuePullRequest.graphql", null);
     input.signal?.throwIfAborted();
-    return { ok: false, retry: true, message: `merge queue request failed: ${safeMessage(error)}` };
+    return { ok: false, message: `merge queue request failed: ${safeMessage(error)}` };
   }
 }
 

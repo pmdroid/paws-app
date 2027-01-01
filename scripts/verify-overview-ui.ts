@@ -21,7 +21,7 @@ type StatusItemEvent = NonNullable<StatusItem["timeline"]>[number];
 
 const full = fullStatusFixture();
 full.source = "live";
-full.mergeQueue[0]!.detail = "CI 4 of 6 checks";
+full.mergeQueue[0]!.ciWait = { head: null, startedAt: null, checks: [], passed: 4, total: 6 };
 const minute = 60_000;
 full.mergedTimes = {
   since: new Date(Date.parse(full.generatedAt) - 24 * 60 * minute).toISOString(),

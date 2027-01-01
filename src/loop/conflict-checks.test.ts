@@ -98,6 +98,7 @@ async function setup(input: Setup = {}): Promise<Db> {
   for (const [ordinal, step] of (input.steps ?? STEPS)!.entries())
     await progress.step(identity, {
       ...step,
+      cause: "result",
       command: step.id,
       detail: null,
       attempt: 1,

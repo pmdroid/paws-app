@@ -1,18 +1,21 @@
 import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, like, type SQL } from "drizzle-orm";
 import { type Q, type Steps } from "./db";
 import { jsonText } from "./json-text";
+import type { QuestionKind, QuestionStatus } from "./schema-pg";
+
+export type { QuestionKind, QuestionStatus };
 
 export type QuestionRow = {
   id: string;
   itemId: string;
   runId: string | null;
   sessionId: string;
-  kind: string;
+  kind: QuestionKind;
   reason: string | null;
   body: string;
   context: string | null;
   options: string | null;
-  status: string;
+  status: QuestionStatus;
   answer: string | null;
   answeredBy: string | null;
   answerEventKey: string | null;
@@ -48,12 +51,12 @@ export type NewQuestionRow = {
   itemId: string;
   runId: string | null;
   sessionId: string;
-  kind: string;
+  kind: QuestionKind;
   reason: string;
   body: string;
   context: string | null;
   options: readonly unknown[] | null;
-  status: "queued" | "open";
+  status: Exclude<QuestionStatus, "answered">;
   createdAt: number;
 };
 
@@ -95,7 +98,7 @@ export function* openQuestionRowSteps(q: Q, sessionId: string): Steps<QuestionRo
 export function* askedQuestionRowSteps(
   q: Q,
   runId: string,
-  kind: string,
+  kind: QuestionKind,
 ): Steps<QuestionRow | null> {
   const { question } = q.t;
   const row = yield* q.one(
@@ -203,7 +206,12 @@ export function* questionEventConsumedSteps(q: Q, sessionId: string, eventKey: s
 
 type QueuedScope = { itemId: string } | { sessionId: string };
 
-export function* cancelQueuedQuestionsSteps(q: Q, scope: QueuedScope, kind: string, now: number) {
+export function* cancelQueuedQuestionsSteps(
+  q: Q,
+  scope: QueuedScope,
+  kind: QuestionKind,
+  now: number,
+) {
   const { question } = q.t;
   yield* q.exec(
     q.orm
@@ -274,7 +282,7 @@ export function* promoteQuestionRowSteps(q: Q, id: string, now: number) {
   );
 }
 
-export type ActiveItemQuestion = { id: string; kind: string; sessionId: string };
+export type ActiveItemQuestion = { id: string; kind: QuestionKind; sessionId: string };
 
 export function* activeItemQuestionsSteps(q: Q, itemId: string): Steps<ActiveItemQuestion[]> {
   const { question } = q.t;
@@ -294,7 +302,7 @@ export function* activeItemQuestionsSteps(q: Q, itemId: string): Steps<ActiveIte
 
 export type AnsweredReviewDecisionRow = {
   id: string;
-  kind: string;
+  kind: QuestionKind;
   reason: string | null;
   options: string | null;
   answer: string | null;

@@ -1,3 +1,4 @@
+import type { QuestionKind } from "./schema-pg";
 import { mergeWaitsSteps } from "./merge-waits";
 import { itemKeySql } from "./item-key";
 import { agentAccountNameSql } from "./agent-account-name";
@@ -628,14 +629,15 @@ type OccurrenceText = Record<"itemId" | "identifier" | "text", string>;
 export type FailureOccurrence = OccurrenceText & RunTraits & { at: number };
 const NO_RUN: RunTraits = { runner: null, account: null, profile: null };
 
-const ERROR_QUESTION_KINDS = ["closeout-help", "runner-wait"];
+const ERROR_QUESTION_KINDS = [
+  "closeout-help",
+  "runner-wait",
+] as const satisfies readonly QuestionKind[];
 
 export function* failureOccurrencesSteps(q: Q, since: number): Steps<FailureOccurrence[]> {
   const { agentAccount, closeoutRecovery, outbox, question, runProfile, runner } = q.t;
-  const { itemPullRequest, run, runnerCommandAccount, runnerWork, workItem, workItemEvent } = q.t;
+  const { run, runnerCommandAccount, runnerWork, workItem, workItemEvent } = q.t;
   const profile = sql`(${runProfile.snapshot}->'profiles'->'implementer')`;
-  const body = sql`coalesce(${outbox.payload}->>'body', '')`;
-  const line = itemPullRequest.openFindingsLine;
   const runAt = (at: AnyColumn) =>
     sql<
       string | null
@@ -671,20 +673,16 @@ export function* failureOccurrencesSteps(q: Q, since: number): Steps<FailureOccu
       .select({
         itemId: workItem.id,
         identifier: itemKeySql(workItem),
-        text: sql<string>`regexp_replace(case when ${line} <> '' and right(${body}, length(${line}) + 2) = chr(10) || chr(10) || ${line} then left(${body}, length(${body}) - length(${line}) - 2) else ${body} end, '^Closed: ', '')`,
+        text: sql<string>`coalesce(${outbox.payload}->>'failure', ${outbox.payload}->>'body', '')`,
         at: outbox.createdAt,
         runId: runAt(outbox.createdAt),
       })
       .from(outbox)
       .innerJoin(workItem, eq(workItem.id, sql`split_part(${outbox.idempotencyKey}, ':', 2)`))
-      .leftJoin(itemPullRequest, eq(itemPullRequest.itemId, workItem.id))
       .where(
         and(
           gte(outbox.createdAt, since),
-          or(
-            like(outbox.idempotencyKey, "fail:%"),
-            and(like(outbox.idempotencyKey, "closed:%"), exists(failedAt)),
-          ),
+          or(eq(outbox.about, "failed"), and(eq(outbox.about, "closed"), exists(failedAt))),
         ),
       ),
   );

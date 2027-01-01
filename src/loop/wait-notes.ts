@@ -90,7 +90,9 @@ function* noteWaitSteps(
       return;
   }
   if (wait.kind === "runner" && wait.reminderKey && wait.noRunner) {
-    yield* postSteps(state, q, item, "thought", wait.noRunner, wait.reminderKey);
+    yield* postSteps(state, q, item, "thought", wait.noRunner, wait.reminderKey, {
+      whileQueued: true,
+    });
     state.waitFaces().set(wait.itemId, face);
     if (!wait.restart) return;
   }
@@ -160,7 +162,7 @@ export async function noteQueued(state: WaitNoteState, itemIds: readonly string[
     const position = await getQueuePosition(state.store, item.id);
     const queued = position?.waitingFor;
     const reason =
-      wait && wait.line !== "Waiting for a free runner"
+      wait && wait.slot?.code !== "free_runner"
         ? { kind: "runner" as const, text: wait.line }
         : queued?.kind === "slots"
           ? null

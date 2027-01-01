@@ -1,3 +1,10 @@
+import { storedRow } from "./stored-row";
+import {
+  CLOSEOUT_STEP_STATES,
+  type CloseoutStepCause,
+  type CloseoutStepKind,
+  type CloseoutStepState,
+} from "../core";
 import {
   and,
   desc,
@@ -15,7 +22,7 @@ import {
 } from "drizzle-orm";
 import type { Q, Steps, Db } from "./db";
 import { getWorkItemSteps, recordCloseoutResultSteps } from "./items";
-import type * as pgSchema from "./schema-pg";
+import * as pgSchema from "./schema-pg";
 
 export const CLOSEOUT_OUTPUT_CAP_BYTES = 64 * 1024;
 
@@ -58,8 +65,9 @@ export function closeoutSelectedFileCount(
 
 export type CloseoutStepWrite = {
   id: string;
-  kind: "setup" | "command" | "review";
-  state: "pending" | "running" | "passed" | "failed" | "blocked" | "skipped" | "exhausted";
+  cause: CloseoutStepCause;
+  kind: CloseoutStepKind;
+  state: CloseoutStepState;
   command: string;
   detail: string | null;
   attempt: number;
@@ -87,7 +95,7 @@ export type CloseoutStepWrite = {
 
 export type CloseoutOutputPointer = { key: string; bytes: number; sha256: string };
 
-export type CloseoutStepRecord = CloseoutStepWrite & {
+export type CloseoutStepRecord = Omit<CloseoutStepWrite, "cause"> & {
   liveTail: string | null;
   liveAt: number | null;
   stdout: string;
@@ -236,6 +244,50 @@ function* leavePreviousRoundSteps(q: Q, id: string) {
   );
 }
 
+type StepState = CloseoutStepState;
+
+const FINISHED_STATES: readonly StepState[] = [
+  "passed",
+  "failed",
+  "blocked",
+  "skipped",
+  "exhausted",
+];
+
+/* Invariant: What a write may change within one attempt. An older attempt changes nothing, and a newer one is a start of
+ * its own. Only a round and a retry start a finished attempt again. A result may replace a result, because Closeout
+ * judges what a runner reported, and judges again once a person approved.
+ */
+export const CLOSEOUT_STEP_MOVES: readonly {
+  cause: CloseoutStepCause;
+  from: readonly StepState[];
+  to: readonly StepState[];
+}[] = [
+  {
+    cause: "round",
+    from: CLOSEOUT_STEP_STATES,
+    to: ["pending", "running", "skipped", "exhausted"],
+  },
+  { cause: "retry", from: CLOSEOUT_STEP_STATES, to: ["pending", "running"] },
+  { cause: "progress", from: ["pending"], to: ["pending", "running"] },
+  { cause: "progress", from: ["running"], to: ["running"] },
+  { cause: "result", from: CLOSEOUT_STEP_STATES, to: FINISHED_STATES },
+];
+
+function mayWriteStep(
+  existing: Pick<StepRow, "attempt" | "state">,
+  step: Pick<CloseoutStepWrite, "cause" | "state">,
+  attempt: number,
+): boolean {
+  if (attempt !== existing.attempt) return attempt > existing.attempt;
+  return CLOSEOUT_STEP_MOVES.some(
+    ({ cause, from, to }) =>
+      cause === step.cause &&
+      from.some((state) => state === existing.state) &&
+      to.includes(step.state),
+  );
+}
+
 export async function upsertCloseoutStep(
   store: Db,
   itemId: string,
@@ -255,8 +307,15 @@ export function* upsertCloseoutStepSteps(
 ) {
   const result = step.state === "passed" || step.state === "failed";
   const item = result ? yield* getWorkItemSteps(q, itemId, true) : null;
-  const { closeoutStep } = q.t;
-  const progressId = yield* ensureCloseoutProgressSteps(q, itemId, identity, now, false);
+  const { closeoutProgress, closeoutStep } = q.t;
+  const progressId = progressKey(itemId, identity);
+  yield* q.one(
+    q.orm
+      .select({ id: closeoutProgress.id })
+      .from(closeoutProgress)
+      .where(eq(closeoutProgress.id, progressId))
+      .for("update"),
+  );
   const key = and(eq(closeoutStep.progressId, progressId), eq(closeoutStep.stepId, step.id));
   const existing =
     (yield* q.one(
@@ -278,16 +337,19 @@ export function* upsertCloseoutStepSteps(
           outputKey: closeoutStep.outputKey,
         })
         .from(closeoutStep)
-        .where(key),
+        .where(key)
+        .for("update"),
     )) ?? null;
+  const attempt = step.attempt > 0 ? step.attempt : (existing?.attempt ?? step.attempt);
+  if (existing && !mayWriteStep(existing, step, attempt)) return null;
+  yield* ensureCloseoutProgressSteps(q, itemId, identity, now, false);
   const clearOutput =
     existing !== null &&
-    (step.state === "pending" || (step.state === "running" && existing.state !== "running"));
+    (step.state === "pending" ||
+      (step.state === "running" && (existing.state !== "running" || attempt > existing.attempt)));
   const command = step.command.length > 0 ? step.command : (existing?.command ?? step.id);
   const ordinal = step.ordinal >= 0 ? step.ordinal : (existing?.ordinal ?? 0);
   const startedAt = startedAtFor(existing, step);
-  const attempt = step.attempt > 0 ? step.attempt : (existing?.attempt ?? step.attempt);
-  if (result && existing && attempt < existing.attempt) return null;
   const replay =
     result &&
     existing?.attempt === attempt &&
@@ -295,18 +357,20 @@ export function* upsertCloseoutStepSteps(
   const finishedAt = replay ? existing.finishedAt : step.finishedAt;
   if (item && !replay && finishedAt !== null)
     yield* recordCloseoutResultSteps(q, item, identity.head, finishedAt);
-  const findings = findingsFor(existing, step);
+  // Why: What a result leaves out comes from its own attempt. An older attempt measured something else.
+  const kept = existing?.attempt === attempt ? existing : null;
+  const findings = findingsFor(kept, step);
   const rerun = step.state === "running" || step.state === "pending";
-  const durationMs = step.durationMs ?? (rerun ? null : (existing?.durationMs ?? null));
-  const tokens = step.tokens ?? (rerun ? null : (existing?.tokens ?? null));
+  const durationMs = step.durationMs ?? (rerun ? null : (kept?.durationMs ?? null));
+  const tokens = step.tokens ?? (rerun ? null : (kept?.tokens ?? null));
   const truncated = clearOutput ? step.truncated : step.truncated || existing?.truncated === 1;
-  const failOn = step.failOn ?? (rerun ? null : (existing?.reviewFailOn ?? null));
+  const failOn = step.failOn ?? (rerun ? null : (kept?.reviewFailOn ?? null));
   const preExisting =
     step.preExisting != null
       ? JSON.stringify(step.preExisting)
       : rerun
         ? null
-        : (existing?.reviewPreExisting ?? null);
+        : (kept?.reviewPreExisting ?? null);
   const values = {
     kind: step.kind,
     state: step.state,
@@ -327,7 +391,7 @@ export function* upsertCloseoutStepSteps(
     durationMs,
     tokens,
     reviewFailOn: failOn,
-    issueMatch: step.issueMatch ?? (rerun ? null : (existing?.issueMatch ?? null)),
+    issueMatch: step.issueMatch ?? (rerun ? null : (kept?.issueMatch ?? null)),
     reviewPreExisting: preExisting,
     failedTests: step.failedTests ?? null,
     testSelection: step.testSelection ?? null,
@@ -356,7 +420,11 @@ const NO_POINTER = { outputKey: null, outputBytes: null, outputSha256: null };
 
 function startedAtFor(existing: ExistingStep | null, step: CloseoutStepWrite): number | null {
   if (step.state === "pending") return null;
-  if (existing?.state === "running") return existing.startedAt ?? step.startedAt;
+  if (
+    existing?.state === "running" &&
+    !(step.attempt > existing.attempt && step.startedAt !== null)
+  )
+    return existing.startedAt ?? step.startedAt;
   if (step.state === "running") return step.startedAt;
   return step.startedAt ?? existing?.startedAt ?? null;
 }
@@ -415,7 +483,8 @@ export function* appendCloseoutOutputSteps(
         outputKey: closeoutStep.outputKey,
       })
       .from(closeoutStep)
-      .where(key),
+      .where(and(key, eq(closeoutStep.state, "running")))
+      .for("update"),
   );
   if (row === undefined || row.outputKey !== null) return;
   const column = stream === "stderr" ? "stderr" : "stdout";
@@ -733,7 +802,7 @@ export function* listCloseoutProgressStatesSteps(q: Q): Steps<CloseoutProgressSt
   ))
     steps.set(step.progressId, [
       ...(steps.get(step.progressId) ?? []),
-      { state: step.state as CloseoutStepRecord["state"] },
+      { state: storedRow(closeoutStep, step, step.progressId, ["state"]).state },
     ]);
   return runs.map((run) => ({ ...run, steps: steps.get(run.id) ?? [] }));
 }
@@ -776,10 +845,11 @@ function progressRecord(run: ProgressRow, steps: StepRow[]): CloseoutProgressRec
 }
 
 function mapStep(row: StepRow): CloseoutStepRecord {
+  storedRow(pgSchema.closeoutStep, row, `${row.progressId} ${row.stepId}`);
   return {
     id: row.stepId,
-    kind: row.kind as CloseoutStepRecord["kind"],
-    state: row.state as CloseoutStepRecord["state"],
+    kind: row.kind,
+    state: row.state,
     command: row.command,
     detail: row.detail,
     attempt: row.attempt,
@@ -982,7 +1052,8 @@ export function* applyRunnerCloseoutStepSteps(
       .limit(1),
   );
   if (open === undefined) return;
-  if (step.type === "finished" && step.state === "cancelled") {
+  const ended = step.type === "finished" ? step.state : null;
+  if (ended === "cancelled") {
     yield* stopRunningCloseoutSteps(
       q,
       itemId,
@@ -1013,9 +1084,7 @@ export function* applyRunnerCloseoutStepSteps(
     return;
   }
   const item =
-    step.type === "finished" && (step.state === "passed" || step.state === "failed")
-      ? yield* getWorkItemSteps(q, itemId, true)
-      : null;
+    ended === "passed" || ended === "failed" ? yield* getWorkItemSteps(q, itemId, true) : null;
   const last = yield* q.one(
     q.orm
       .select({ ordinal: max(closeoutStep.ordinal) })
@@ -1023,9 +1092,9 @@ export function* applyRunnerCloseoutStepSteps(
       .where(eq(closeoutStep.progressId, open.id)),
   );
   const values =
-    step.type === "started"
+    step.type === "started" || ended === null
       ? {
-          state: "running",
+          state: "running" as const,
           attempt: step.attempt,
           startedAt: now,
           finishedAt: null,
@@ -1037,7 +1106,7 @@ export function* applyRunnerCloseoutStepSteps(
           testSelection: null,
         }
       : {
-          state: step.state,
+          state: ended,
           finishedAt: now,
           exitCode: step.exitCode,
           timedOut: step.timedOut ? 1 : 0,

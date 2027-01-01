@@ -1,4 +1,12 @@
-import { workflowRunSteps, whileJobSlotReleased, type Db, type Execution } from "../db";
+import {
+  sayWorkflowStepSteps,
+  workflowRunSteps,
+  whileJobSlotReleased,
+  type Db,
+  type Execution,
+  type Q,
+  type Steps,
+} from "../db";
 import { Refused, type ExecutionKind } from "../executions";
 import { bounded, type OwnExtensions } from "../extensions";
 import { redactAgentText } from "../runner-protocol";
@@ -9,6 +17,7 @@ import { list, type Definition } from "./definition";
 import type { Offered } from "./kit";
 import { checkedResult, withoutSecrets } from "./results";
 import { callOf, type AnyCall, type Run, type StepInput } from "./runner";
+import { createSpeaker } from "./step-says";
 
 export type Doing = Readonly<{
   kit: Offered;
@@ -65,11 +74,12 @@ export function stepKind(options: {
   own: Pick<OwnExtensions, "ready" | "stepHostOf">;
   kitOf(workspaceId: string): Promise<Offered>;
   ended(execution: Execution): Promise<void>;
+  now(): number;
 }): ExecutionKind {
-  const { store, own, kitOf, ended } = options;
+  const { store, own, kitOf, ended, now } = options;
   return {
     ended,
-    async run(execution, signal) {
+    async run(execution, signal, _send, hold) {
       const { kit, run, id, step, call } = await doingOf(store, kitOf, execution);
       if (!step.run) throw new Refused("This step has nothing to run.");
       const { repositories } = run.definition;
@@ -91,16 +101,37 @@ export function stepKind(options: {
         };
         return own.stepHostOf(installed, given, secrets);
       };
-      const paws = await host();
+      const parts = await host();
+      const at = { run: run.id, step: id, execution: execution.id };
+      const speaker = createSpeaker({
+        ...{ states: step.states, file: run.definition.steps[id]!, secrets, now },
+        save: (said) =>
+          store.transaction(function* (q) {
+            yield* hold(q);
+            yield* sayWorkflowStepSteps(q, at, said, now());
+          }),
+      });
+      const { say, problem } = speaker;
+      const paws = Object.freeze({ ...parts, say, problem });
       let failure: string;
       try {
         const came = await whileJobSlotReleased(() =>
           bounded(signal, async () => step.run!(paws, call)),
         );
-        return { result: checkedResult(step, call.settings, withoutSecrets(came, secrets)) };
+        const result = checkedResult(step, call.settings, withoutSecrets(came, secrets));
+        const said = await speaker.close();
+        if (!said) return { result };
+        return {
+          result,
+          *also(q: Q, ending: number): Steps<void> {
+            yield* sayWorkflowStepSteps(q, at, said, ending);
+          },
+        };
       } catch (error) {
         if (error instanceof Refused) throw error;
         failure = redactAgentText(errorSummary(error), secrets);
+      } finally {
+        await speaker.close();
       }
       throw new Error(failure);
     },

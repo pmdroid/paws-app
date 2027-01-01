@@ -1,9 +1,10 @@
+import { readableRows, storedRow } from "./stored-row";
 import { pauseCiSteps } from "./merge-waits";
 import { clearWaitSteps } from "./wait-record";
 import { closeHoldIntervalSteps } from "./item-hold";
 import { itemVisibleSql } from "./visible-items";
 import { itemKeySql, pawsSessionIdOf } from "./item-key";
-import { type RunnerAccountLimit, hostAddress, repositoryIdOf } from "../core";
+import { type RunnerAccountLimit, hostAddress, repositoryIdOf, WORK_ITEM_STATES } from "../core";
 import { pendingRestartHandoffSteps } from "./restart";
 import { supersedeCloseoutProgressSteps } from "./closeout-progress";
 import {
@@ -90,7 +91,7 @@ import { getConfirmedRemoteMergeSteps, mergeStopRequestedSteps } from "./remote-
 import { getPullRequestDraftSteps } from "./pull-request-drafts";
 import { closeMergedSplitSteps, splitPartIdForWorkSteps } from "./issue-splits";
 import { recordSessionActivitySteps } from "./session-activity";
-import type { workItem as pgWorkItem } from "./schema-pg";
+import { workItem as pgWorkItem, workItemEvent as workItemEventTable } from "./schema-pg";
 import { runnerLeaseCutoff } from "./runner-lease";
 
 type PgWorkItem = typeof pgWorkItem.$inferSelect;
@@ -206,8 +207,9 @@ export async function listWorkItems(store: Db): Promise<WorkItemRecord[]> {
 export function* listWorkItemsByStatesSteps(
   q: Q,
   states: readonly WorkItemState[],
-  sessionKeys?: readonly string[],
+  options: { sessionKeys?: readonly string[]; unreadable?: "skip" } = {},
 ) {
+  const { sessionKeys } = options;
   if (states.length === 0 || sessionKeys?.length === 0) return [];
   const { workItem } = q.t;
   const items = selectItems(q);
@@ -215,13 +217,18 @@ export function* listWorkItemsByStatesSteps(
     items
       .where(
         and(
-          inArray(workItem.state, [...states]),
+          // Why: Without the filter, a state that isn't in the list reaches the check in `mapItem` and is reported.
+          WORK_ITEM_STATES.every((state) => states.includes(state))
+            ? undefined
+            : inArray(workItem.state, [...states]),
           sessionKeys === undefined ? undefined : itemVisibleSql(workItem, sessionKeys),
         ),
       )
       .orderBy(asc(workItem.createdAt), asc(workItem.id)),
   );
-  return rows.map(mapItem);
+  return options.unreadable === "skip"
+    ? readableRows(rows, mapItem, "listWorkItemsByStates")
+    : rows.map(mapItem);
 }
 
 export async function listWorkItemsByStates(
@@ -256,11 +263,14 @@ export function* listAwakeAccrualItemsSteps(q: Q) {
       .where(inArray(workItem.state, [...IN_FLIGHT_ITEM_STATES]))
       .orderBy(asc(workItem.createdAt), asc(workItem.id)),
   );
-  return rows.map((row) => ({
-    ...row,
-    state: row.state as WorkItemState,
-    checkpoint: row.checkpoint as Checkpoint | null,
-  }));
+  return readableRows(
+    rows,
+    (row) => ({
+      ...storedRow(workItem, row, row.id, ["state"]),
+      checkpoint: row.checkpoint as Checkpoint | null,
+    }),
+    "listAwakeAccrualItems",
+  );
 }
 
 export type WorkItemEventRecord =
@@ -522,6 +532,9 @@ export function* retriedCloseoutPolicySteps(q: Q, itemId: string, digest: string
   return seen !== undefined;
 }
 
+const eventOf = (row: typeof workItemEventTable.$inferSelect) =>
+  storedRow(workItemEventTable, row, row.id) as WorkItemEventRow;
+
 export function* listWorkItemEventRowsSteps(q: Q, itemId: string, limit = 200) {
   const { workItemEvent } = q.t;
   const rows = yield* q.all(
@@ -532,7 +545,7 @@ export function* listWorkItemEventRowsSteps(q: Q, itemId: string, limit = 200) {
       .orderBy(desc(workItemEvent.id))
       .limit(limit),
   );
-  return rows.reverse() as WorkItemEventRow[];
+  return rows.toReversed().map(eventOf);
 }
 
 export async function listWorkItemEventRows(
@@ -563,7 +576,7 @@ export function* listWorkItemEventRowsForItemsSteps(q: Q, itemIds: readonly stri
       .where(lte(ranked.rank, limit))
       .orderBy(asc(workItemEvent.id)),
   );
-  const events = rows.map((row) => row.event as WorkItemEventRow);
+  const events = readableRows(rows, (row) => eventOf(row.event), "listWorkItemEventRowsForItems");
   return Map.groupBy(events, (row) => row.itemId);
 }
 
@@ -1460,6 +1473,7 @@ export function* failWorkItemSteps(
     reason,
     text,
     now,
+    "failed",
     (version) => `fail:${item.id}:${version}:${reason}`,
     options.stoppedByAnswer === true,
   );
@@ -1502,6 +1516,7 @@ export function* completeMergedItemSteps(
     delivery: (yield* mergeStopRequestedSteps(q, current.id)) ? "stop" : "ordered",
     generation,
     idempotencyKey: `merged:${current.id}:${generation}`,
+    about: "merged",
     payload: {
       sessionId,
       itemId: current.id,
@@ -1570,6 +1585,7 @@ function* closeSplitParentSteps(q: Q, partId: string, now: number): Steps<void> 
       itemId: parent.id,
       kind: "response",
       body,
+      pawsLinks: true,
       sourceKey: `merged:split:${closed.split.id}`,
       now,
     });
@@ -1583,11 +1599,13 @@ function* closeSplitParentSteps(q: Q, partId: string, now: number): Steps<void> 
     orderingKey: sessionId,
     generation,
     idempotencyKey: `merged:split:${closed.split.id}`,
+    about: "merged",
     payload: {
       sessionId,
       itemId: parent.id,
       kind: "response",
       body,
+      pawsLinks: true,
     },
     now,
   });
@@ -1746,6 +1764,7 @@ export function* deferWorkItemSteps(q: Q, item: WorkItemRecord, input: DeferInpu
         sessionId: item.sessionKey ?? item.id,
         kind: input.usageLimitAgent ? "action" : "thought",
         body: input.message,
+        ...(fault?.reviewer === undefined ? {} : { reviewerFault: fault.reviewer }),
       },
       now: input.now,
     });
@@ -1799,10 +1818,7 @@ export function* reviewerAlertedSinceSteps(q: Q, reviewer: string, since: number
       .select({ id: outbox.id })
       .from(outbox)
       .where(
-        and(
-          ilike(outbox.idempotencyKey, `${REVIEWER_ALERT}${reviewer}:%`),
-          gte(outbox.createdAt, since),
-        ),
+        and(eq(jsonField(outbox.payload, "reviewerFault"), reviewer), gte(outbox.createdAt, since)),
       )
       .limit(1),
   );
@@ -1850,6 +1866,7 @@ function* failForCapSteps(q: Q, item: WorkItemRecord, stage: TimeStage, now: num
     "cap:time",
     capActivityText(stage, stageLimits(item), awakeBreakdown(item)),
     now,
+    "limit",
     (version) => `cap:${item.id}:${version}:time`,
   );
 }
@@ -1860,6 +1877,7 @@ function* commitFailureSteps(
   reason: string,
   text: string,
   now: number,
+  about: "failed" | "limit",
   idempotencyKey: (version: number) => string,
   stoppedByAnswer = false,
 ) {
@@ -1882,12 +1900,15 @@ function* commitFailureSteps(
     orderingKey: sessionId,
     ...(afterPr ? { delivery: "ordered" as const, generation } : {}),
     idempotencyKey: afterPr ? `closed:${item.id}:v${version}` : idempotencyKey(version),
+    about: afterPr ? "closed" : about,
     payload: {
       sessionId,
       // Why: The session page of work with no Linear session lists only the posts that name the item.
       ...(item.linearIssueId === null && item.sessionKey === null ? { itemId: item.id } : {}),
       kind: afterPr ? "response" : "error",
       body: afterPr ? yield* withOpenFindingsSteps(q, item.id, `Closed: ${text}`) : text,
+      // Why: Alerts compare this text, without the words around it.
+      ...(afterPr ? { failure: text } : {}),
     },
     now,
   });
@@ -1972,6 +1993,7 @@ function mapItem({
   continuesBranch,
   ...linked
 }: ItemRow): WorkItemRecord {
+  storedRow(pgWorkItem, row, row.id);
   return {
     id: row.id,
     taskKey: row.taskKey,
@@ -1985,7 +2007,7 @@ function mapItem({
     linearIdentifier: row.linearIdentifier,
     ...(row.teamName ? { teamName: row.teamName } : {}),
     title: row.title,
-    state: row.state as WorkItemState,
+    state: row.state,
     branchName: row.branchName,
     continuesItemId: continuesItemId ?? null,
     continuesBranch: continuesBranch ?? null,

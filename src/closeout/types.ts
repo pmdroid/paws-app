@@ -30,7 +30,7 @@ export type CloseoutMirror = { path: string; ref: string; head?: () => Promise<s
 
 export type CloseoutItem = DecisionItem;
 
-export type GateOutcome = "accepted" | "exhausted" | "blocked" | "invalid" | "fix_failed";
+export type GateOutcome = import("../core").CloseoutOutcome;
 
 export type RulecheckEvaluation = RulecheckResult & { mode: "shadow" | "enforce" };
 

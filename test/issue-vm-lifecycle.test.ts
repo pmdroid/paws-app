@@ -29,6 +29,7 @@ import {
   type PgliteTestDb,
 } from "./pglite-fixtures";
 import { waitFor } from "./wait-for";
+import type { WorkItemState } from "../src/core";
 
 const NOW = 1_000 * 86_400_000;
 
@@ -508,7 +509,7 @@ describePglite((connect) => {
     expect(await row(w.db)).toEqual(failed);
   });
 
-  const setItemState = (w: World, state: string) =>
+  const setItemState = (w: World, state: WorkItemState) =>
     w.db.run((q) =>
       q.exec(q.orm.update(q.t.workItem).set({ state }).where(eq(q.t.workItem.id, "item-1"))),
     );

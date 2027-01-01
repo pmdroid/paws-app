@@ -109,7 +109,7 @@ beforeAll(async () => {
           workspaceId: "acme",
           ownerUserId,
           name: ownerUserId,
-          status: "active",
+          status: "active" as const,
           isolation: "issue_vm",
           createdAt: NOW,
           lastSeenAt: NOW,

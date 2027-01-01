@@ -173,6 +173,8 @@ function eventOf(
         body: text("body"),
         ...(origin ? { origin } : {}),
         ...(payload["interim"] === true ? { interim: true } : {}),
+        ...(payload["temporary"] === true ? { temporary: true } : {}),
+        ...(payload["pawsLinks"] === true ? { pawsLinks: true } : {}),
       };
     }
     case "summary":

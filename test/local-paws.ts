@@ -1,4 +1,3 @@
-import { expect } from "bun:test";
 import { LOCAL_WORKSPACE_COOKIE } from "../src/workspace";
 
 export type LocalServer = { port?: number };
@@ -18,7 +17,7 @@ export const ownPage = (origin: string) => ({ origin, "sec-fetch-site": "same-or
 export async function openLocalPaws(server: LocalServer) {
   const origin = `http://127.0.0.1:${server.port}`;
   const opened = await fetch(`${origin}/api/auth/session`, { headers: ownPage(origin) });
-  expect(opened.status).toBe(200);
+  if (opened.status !== 200) throw new Error(`The local sign-in answered ${opened.status}.`);
   const cookie = opened.headers
     .getSetCookie()
     .find((value) => value.startsWith(`${LOCAL_WORKSPACE_COOKIE}=`))!

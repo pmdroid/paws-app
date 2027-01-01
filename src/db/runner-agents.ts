@@ -1,13 +1,13 @@
+import { storedRow } from "./stored-row";
+import type { RunnerAgentStatus } from "../runner-protocol";
 import { agentLabel, requireAgentId } from "./agent-id";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import type { Q, Db, Steps } from "./db";
-
-type ReportedStatus = "current" | "installing" | "failed";
 
 type RunnerAgentReport = {
   agent: string;
   version: string;
-  status: ReportedStatus;
+  status: RunnerAgentStatus;
   target?: string;
   error?: string;
 };
@@ -16,7 +16,7 @@ export type RunnerAgentView = {
   agent: string;
   name: string;
   version: string;
-  status: ReportedStatus;
+  status: RunnerAgentStatus;
   error: string | null;
   reportedAt: number;
 };
@@ -118,9 +118,8 @@ export function* listRunnerAgentsSteps(q: Q, runnerId: string): Steps<RunnerAgen
   );
   return rows
     .map((row) => ({
-      ...row,
+      ...storedRow(runnerAgent, row, `${runnerId} ${row.agent}`, ["status"]),
       name: agentLabel(q, row.agent),
-      status: row.status as ReportedStatus,
     }))
     .sort((a, b) => a.agent.localeCompare(b.agent));
 }
@@ -160,9 +159,39 @@ export function* runnerAgentReportSteps(q: Q, runnerId: string, agent: string, t
         ),
       ),
   );
-  const by = (status: ReportedStatus) => rows.find((row) => row.status === status);
+  return bestReport(rows);
+}
+
+type ReportRow = { status: RunnerAgentStatus; version: string; error: string | null };
+function bestReport(rows: readonly ReportRow[]) {
+  const by = (status: RunnerAgentStatus) => rows.find((row) => row.status === status);
   const row = by("current") ?? by("failed") ?? rows[0];
   if (!row) return null;
   const error = row.status === "failed" ? (row.error ?? "the installer gave no reason") : null;
   return { ...row, error };
+}
+
+/* Invariant: What `runnerAgentReportSteps` says, for the runners that were read here. */
+export function* runnerAgentReportsSteps(q: Q, runnerIds: readonly string[]) {
+  const { runnerAgent: a } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({
+        ...{ runnerId: a.runnerId, agent: a.agent, targetId: a.targetId },
+        ...{ status: a.status, version: a.version, error: a.error },
+      })
+      .from(a)
+      .where(inArray(a.runnerId, [...runnerIds])),
+  );
+  return (runnerId: string, agent: string, targetId?: string) =>
+    bestReport(
+      rows
+        .filter(
+          (row) =>
+            row.runnerId === runnerId &&
+            row.agent === agent &&
+            (targetId === undefined || row.targetId === targetId),
+        )
+        .map(({ status, version, error }) => ({ status, version, error })),
+    );
 }

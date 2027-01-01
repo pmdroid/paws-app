@@ -22,7 +22,7 @@ import {
   trigger,
   type WorkflowKit,
 } from "../src/plugins/api";
-import { examplePlugin } from "./workflow-plugins";
+import { deploysPlugin, examplePlugin, WATCH } from "./workflow-plugins";
 import plugin from "./fixtures/plugin-notes/src/index";
 import { installNotes, notesPlugin } from "./notes-plugin";
 import { storePlugin } from "./packaged-plugin";
@@ -316,4 +316,57 @@ test("a step that changes something outside takes something approved", () => {
     );
   expect(post({ it: one(Message) })).toContain('The step "post" changes something outside of Paws');
   expect(post({ it: one(approved(Message)) })).toBeNull();
+});
+
+test("the manifest holds what a step can say, and Paws refuses wrong words in it", async () => {
+  const given = partsOfExtension(deploysPlugin(async () => ({ text: "", things: [] })));
+  const refusal = (change: object = {}) => {
+    const [watch] = given.workflows!.steps;
+    const steps = [{ ...watch!, ...change }];
+    return extensionPartsProblem(...(["deploys", [], false, 0, undefined] as const), {
+      ...given,
+      workflows: { triggers: [], steps },
+    });
+  };
+  expect(given.workflows!.steps[0]!.states).toEqual(WATCH as never);
+  expect(refusal()).toBeNull();
+  const says = (line: object) => refusal({ states: { one: { means: "working", ...line } } });
+  expect(says({ line: "It said {text}", facts: { text: "text" } })).toBe(
+    'The step "watch" can\'t be added: the line of its state "one" can\'t show {text}, because it is a "text".',
+  );
+  expect(says({ line: "On {host}", outside: "On {host}", facts: { host: "name" } })).toContain(
+    'the outside line of its state "one" can\'t show {host}',
+  );
+  expect(says({ line: "On {host}" })).toContain("isn't one of its facts");
+  expect(refusal({ title: "Watch @here" })).toContain("has to be plain text");
+  expect(refusal({ states: { ask: { means: "person", line: "Ask", who: "team" } } })).toContain(
+    "asks a person",
+  );
+
+  const { manifest } = await notesPlugin();
+  const read = (states: object) => () =>
+    parsePluginManifest(
+      Buffer.from(
+        JSON.stringify({
+          ...manifest,
+          workflows: { triggers: [], steps: [{ ...given.workflows!.steps[0]!, states }] },
+        }),
+      ),
+    );
+  expect(read(WATCH)).not.toThrow();
+  for (const state of [
+    { means: "passed", line: "Passed" },
+    { means: "problem", line: "No", who: "boss" },
+    { means: "working", line: "On {host}", facts: { host: "secret" } },
+    { means: "working", line: "x".repeat(121) },
+  ])
+    expect(read({ state })).toThrow();
+  const shown = partsOf(read(WATCH)())!.steps[0]!;
+  expect(shown.states.map(({ name, outside }) => [name, outside])).toEqual([
+    ["queued", "The deploy has not started yet"],
+    ["rolling", "{ready} of {all} servers are updated"],
+    ["live", "All {all} servers are updated"],
+    ["refused", "The deploy server refused the key"],
+  ]);
+  expect(shown.states[1]!.facts).toContainEqual({ name: "host", kind: "name" });
 });

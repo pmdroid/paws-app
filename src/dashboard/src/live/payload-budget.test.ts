@@ -53,6 +53,7 @@ async function closeout(db: Db, item: string, attempts: number, checks: number, 
         identity,
         {
           id,
+          cause: "result",
           kind: "command",
           state: "failed",
           command: `bun run ${id}`,

@@ -95,6 +95,7 @@ test("remote session output survives result transport, persistence and the live 
       identity,
       {
         id: "output",
+        cause: "progress",
         kind: "command",
         state: "running",
         command: command.argv.join(" "),
@@ -136,6 +137,7 @@ test("remote session output survives result transport, persistence and the live 
       identity,
       {
         id: "output",
+        cause: "result",
         kind: "command",
         state: "failed",
         command: command.argv.join(" "),

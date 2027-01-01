@@ -26,6 +26,7 @@ import {
   workspaceMemberUsable,
   readSecretSteps,
   replaceSecretSteps,
+  VM_PROVIDER_CHECK_STATES,
   type Db,
   type VmProviderCheckState,
 } from "../db";
@@ -620,7 +621,7 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
           fact.text = fact.text.replaceAll(secret, "[redacted]");
         }
       }
-      const state = z.enum(["working", "limited", "rejected", "unreachable"]).parse(result.state);
+      const state = z.enum(VM_PROVIDER_CHECK_STATES).parse(result.state);
       await audit("Checked " + id);
       return send(op, 200, { state, facts });
     }

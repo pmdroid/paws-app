@@ -1,3 +1,14 @@
+import {
+  STEP_ACTORS,
+  STEP_ACTS,
+  STEP_MEANINGS,
+  WORKFLOW_MACHINES,
+  WORKFLOW_RUN_STATES,
+  WORKFLOW_STEP_STATES,
+  type StepAct,
+  type StepActor,
+  type StepMeaning,
+} from "../../core";
 import { sql } from "drizzle-orm";
 import {
   bigint,
@@ -37,7 +48,7 @@ export const workflowTeam = pgTable(
     people: jsonb().$type<string[]>().notNull(),
     repositories: jsonb().$type<string[]>().notNull(),
     /* Security: A machine costs money and runs commands, so it is off until an admin allows it. */
-    machines: text().$type<"off" | "ask" | "automatic">().notNull().default("off"),
+    machines: text({ enum: WORKFLOW_MACHINES }).notNull().default("off"),
     /* Invariant: The admin who set `machines`. A machine that starts by itself is theirs. */
     machinesBy: text("machines_by").references(() => workspaceUser.id),
   },
@@ -70,6 +81,9 @@ export const workflowFile = pgTable(
   (table) => [primaryKey({ columns: [table.workspaceId, table.workflow] })],
 );
 
+export const WORKFLOW_RUN_CLOSED = ["stopped", "replaced"] as const;
+export type WorkflowRunClosed = (typeof WORKFLOW_RUN_CLOSED)[number];
+
 export const workflowRun = pgTable(
   "workflow_run",
   {
@@ -91,8 +105,8 @@ export const workflowRun = pgTable(
     content: text().notNull(),
     itemId: text("item_id").references(() => workItem.id),
     why: text(),
-    closed: text().$type<"stopped" | "replaced">(),
-    state: text().$type<"running" | "waiting" | "stopped" | "done" | "replaced">().notNull(),
+    closed: text({ enum: WORKFLOW_RUN_CLOSED }),
+    state: text({ enum: WORKFLOW_RUN_STATES }).notNull(),
     revision: integer().notNull().default(0),
     createdAt: bigint("created_at", { mode: "number" }).notNull(),
     updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
@@ -110,17 +124,35 @@ export const workflowRun = pgTable(
       .where(sql`ended_at IS NULL`),
     index("workflow_run_item").on(table.itemId),
     index("workflow_run_newest").on(table.workspaceId, table.createdAt),
+    check("workflow_run_closed", sql`${table.closed} IN ('stopped', 'replaced')`),
+    check(
+      "workflow_run_state",
+      sql`${table.state} IN ('running', 'waiting', 'stopped', 'done', 'replaced')`,
+    ),
   ],
 );
+
+/* Invariant: Finished words of a step. Whoever reads them needs no plugin. */
+export type StepWords = {
+  state: string;
+  means: StepMeaning;
+  line: string;
+  detail: string | null;
+  /* Security: Only these two may leave Paws. `outsideFile` are the words of the workflow file, which an admin allows apart. */
+  outside: string | null;
+  outsideFile: string | null;
+  who: StepActor | null;
+  act: StepAct | null;
+};
+/* Invariant: `running` counts until the step says something, and `asking` while a person decides. */
+export type FixedWords = { running: StepWords | null; asking: StepWords | null };
 
 export const workflowStep = pgTable(
   "workflow_step",
   {
     runId: text("run_id").notNull(),
     name: text().notNull(),
-    state: text()
-      .$type<"open" | "ready" | "running" | "asking" | "done" | "skipped" | "failed" | "unclear">()
-      .notNull(),
+    state: text({ enum: WORKFLOW_STEP_STATES }).notNull(),
     executionId: text("execution_id").references(() => execution.id),
     /* Invariant: The last result. It stays readable while the step runs again. */
     gives: jsonb(),
@@ -128,10 +160,62 @@ export const workflowStep = pgTable(
     reason: text(),
     hint: text(),
     by: text(),
+    /* Invariant: The plugin's title and its fixed words when the run began. They outlive the plugin. */
+    title: text(),
+    words: jsonb().$type<FixedWords>(),
   },
   (table) => [
     primaryKey({ columns: [table.runId, table.name] }),
     foreignKey({ columns: [table.runId], foreignColumns: [workflowRun.id] }).onDelete("cascade"),
     index("workflow_step_execution").on(table.executionId),
+    check(
+      "workflow_step_state",
+      sql`${table.state} IN ('open', 'ready', 'running', 'asking', 'done', 'skipped', 'failed', 'unclear')`,
+    ),
+  ],
+);
+
+/* Why: Apart from `workflow_step`, since saving a step moves the run's revision and then a person's press is refused. */
+export const workflowStepSaid = pgTable(
+  "workflow_step_said",
+  {
+    runId: text("run_id").notNull(),
+    step: text().notNull(),
+    /* Invariant: The words count only while this is the step's current execution. */
+    executionId: text("execution_id")
+      .notNull()
+      .references(() => execution.id),
+    state: text().notNull(),
+    means: text({ enum: STEP_MEANINGS }).notNull(),
+    facts: jsonb().$type<Record<string, string | number>>().notNull(),
+    line: text().notNull(),
+    detail: text(),
+    outside: text(),
+    outsideFile: text("outside_file"),
+    who: text({ enum: STEP_ACTORS }),
+    act: text({ enum: STEP_ACTS }),
+    until: bigint({ mode: "number" }),
+    /* Invariant: When this state began, and when the step last said something. */
+    since: bigint({ mode: "number" }).notNull(),
+    saidAt: bigint("said_at", { mode: "number" }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.runId, table.step] }),
+    /* Why: The step and not the run. Saving words would otherwise wait for the lock of the run while it holds the execution,
+     * and whoever has the run waits for the execution. */
+    foreignKey({
+      columns: [table.runId, table.step],
+      foreignColumns: [workflowStep.runId, workflowStep.name],
+    }).onDelete("cascade"),
+    index("workflow_step_said_execution").on(table.executionId),
+    check(
+      "workflow_step_said_means",
+      sql`${table.means} IN ('working', 'waiting', 'result', 'person', 'problem')`,
+    ),
+    check("workflow_step_said_who", sql`${table.who} IN ('starter', 'team', 'admin', 'outside')`),
+    check(
+      "workflow_step_said_act",
+      sql`${table.act} IN ('plugin-settings', 'connections', 'open-run')`,
+    ),
   ],
 );

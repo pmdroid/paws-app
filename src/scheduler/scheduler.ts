@@ -11,7 +11,9 @@ import {
   isTerminalWorkItemState,
   policyOutageCause,
   queueLine,
+  type IssueVmWait,
   type RepositoryBinding,
+  type SlotWait,
   type WorkBrief,
   repositoryIdOf,
 } from "../core";
@@ -103,6 +105,7 @@ const RUNNER_SEEN_MS = 60_000;
 const CLOSEOUT_SLOT_WAIT_MS = 30 * 60_000;
 const SKIP_JOURNAL_MS = 60 * 60_000;
 const VM_STARTING = "Waiting for its issue VM to start.";
+const FREE_RUNNER = "Waiting for a free runner";
 const skipJournaled = new WeakMap<Db, Map<string, number>>();
 const OVERFLOW_JOURNAL_MS = 60_000;
 const overflowJournaled = new WeakMap<Db, Map<string, number>>();
@@ -113,7 +116,8 @@ type Admission = {
   itemId: string;
   repositoryKey: string;
 };
-export type IssueVmPlacement = { runnerId: string } | { wait: string } | { prepare: true };
+type VmWait = { wait: string; why?: IssueVmWait };
+export type IssueVmPlacement = { runnerId: string } | VmWait | { prepare: true };
 export type SchedulerOptions = {
   queueStartTimeoutHours?: number;
   now?: number;
@@ -1052,7 +1056,7 @@ async function admit(
         }
       }
     }
-    const vmWaits = new Map<string, string>();
+    const vmWaits = new Map<string, VmWait>();
     const vmSlots = new Set<string>();
     function countVmSlot(itemId: string, vm: IssueVmPlacement | null) {
       if (!vm || !("runnerId" in vm) || vmSlots.has(itemId) || !slots?.open.has(vm.runnerId))
@@ -1096,7 +1100,7 @@ async function admit(
       // Invariant: A new issue VM is only for an item with no usable one, never when the item is waiting briefly for its previous runner or blocked by account/policy refusals.
       const vm = yield* liveVmFor(item.id);
       if (vm && "wait" in vm) {
-        vmWaits.set(item.id, vm.wait);
+        vmWaits.set(item.id, vm);
         outcomes.set(item.id, "slot");
         continue;
       }
@@ -1151,7 +1155,7 @@ async function admit(
           placement = yield* vmFor(tx, item.id);
         }
         if (placement && "wait" in placement) {
-          vmWaits.set(item.id, placement.wait);
+          vmWaits.set(item.id, placement);
           outcomes.set(item.id, "slot");
           return null;
         }
@@ -1239,6 +1243,7 @@ async function admit(
     }
     const runnerReminders = new Map<string, string>();
     const missingVerdicts = new Map<string, RunnerVerdictsMissing>();
+    const slotWaits = new Map<string, SlotWait>();
     function* noRunnerLine(itemId: string): Steps<string | null> {
       if ((yield* openRunner(itemId)) !== null) return null;
       const outcome = yield* outcomeFor(itemId);
@@ -1254,7 +1259,10 @@ async function admit(
       const ownVm = yield* latestItemIssueVmSteps(q, itemId);
       if (ownVm && hasLiveIssueVm(ownVm) && !["failed", "deleting"].includes(ownVm.state)) {
         const own = verdicts.runners.find((runner) => runner.id === ownVm.runnerId);
-        if (ownVm.state !== "awake" || !own) return VM_STARTING;
+        if (ownVm.state !== "awake" || !own) {
+          slotWaits.set(itemId, { code: "starting" });
+          return VM_STARTING;
+        }
         if (own.rejection === null)
           return "Its issue VM is online: waiting for its slot to free up.";
         if (own.rejection === modelsNotProbedReason(verdicts.agent))
@@ -1275,8 +1283,10 @@ async function admit(
         verdicts.runners.some(
           (runner) => runner.rejection === null || runner.code === "no_free_capacity",
         )
-      )
-        return "Waiting for a free runner";
+      ) {
+        slotWaits.set(itemId, { code: "free_runner" });
+        return FREE_RUNNER;
+      }
       const quota = quotaCooldownLine(verdicts);
       if (quota) return quota;
       return runnerRejectionsLine(
@@ -1312,6 +1322,10 @@ async function admit(
           ),
         );
       }
+    const slotOf = (itemId: string) => {
+      const slot = slotWaits.get(itemId);
+      return slot ? { slot } : {};
+    };
     const holds: ItemHold[] = [];
     for (const { item, start, pause } of starts)
       if (!start.ok && start.held !== "missing" && start.held !== "cancelled")
@@ -1342,10 +1356,14 @@ async function admit(
           ? { queueReason: "usage_limit", until: waitingFor.get(item.id)?.until }
           : {}),
         blockers: noRunner === null ? [] : [noRunner],
+        ...(capped ? {} : slotOf(item.id)),
       });
     }
-    for (const [itemId, wait] of vmWaits)
-      holds.push({ itemId, reason: "slot", queueReason: "issue_vm", blockers: [wait] });
+    for (const [itemId, { wait, why: slot }] of vmWaits)
+      holds.push({
+        ...{ itemId, reason: "slot", queueReason: "issue_vm", blockers: [wait] },
+        ...(slot ? { slot } : {}),
+      });
     for (const row of saved) {
       if (row.capacityWait === null || byId.get(row.itemId)?.state !== "queued") continue;
       if (
@@ -1355,6 +1373,12 @@ async function admit(
         continue;
       const wait = runnerCapacityWait({ capacityWait: JSON.parse(row.capacityWait) });
       if (!wait) continue;
+      if (wait.runnerIds.length) slotWaits.set(row.itemId, { code: "free_runner" });
+      const blocker =
+        wait.reason ??
+        (wait.runnerIds.length
+          ? FREE_RUNNER
+          : ((yield* noRunnerLine(row.itemId)) ?? "No runner can take this item"));
       holds.push({
         itemId: row.itemId,
         reason: "slot",
@@ -1363,12 +1387,8 @@ async function admit(
           : wait.reason || wait.modelProbe
             ? "model"
             : "capacity",
-        blockers: [
-          wait.reason ??
-            (wait.runnerIds.length
-              ? "Waiting for a free runner"
-              : ((yield* noRunnerLine(row.itemId)) ?? "No runner can take this item")),
-        ],
+        blockers: [blocker],
+        ...(wait.reason ? {} : slotOf(row.itemId)),
       });
     }
     for (const wait of yield* usageLimitWaitsSteps(q)) {

@@ -567,6 +567,44 @@ describe("closeout progress backend", () => {
     }
   });
 
+  test("a review beside the checks runs again in the next round, though it ended as blocked", async () => {
+    const repo = await originRepo({
+      ".agents/closeout.yaml": `${policy([reviewItem("adversarial-review")], 3)}    parallel: true\n`,
+      ".agents/skills/adversarial-review/SKILL.md": SKILL,
+    });
+    const { db, close } = await tempStore();
+    const progress = createDbCloseoutProgress(db, "item-1");
+    const review = async () =>
+      (await listCloseoutProgress(db))[0]?.steps.find((entry) => entry.kind === "review");
+    let asked: Awaited<ReturnType<typeof review>>;
+    try {
+      await evaluateCandidate({
+        ...evalInput(repo, progress),
+        reviewer: {
+          async review() {
+            throw new Error("review broke");
+          },
+        },
+      });
+      expect(await review()).toMatchObject({ state: "blocked" });
+      const again = await evaluateCandidate({
+        ...evalInput(repo, progress),
+        reviewer: {
+          async review() {
+            asked = await review();
+            return { session: "review-session", model: "gpt-5", provider: "openai", findings: [] };
+          },
+        },
+      });
+      expect(again.outcome).toBe("accepted");
+      expect(asked).toMatchObject({ state: "running", finishedAt: null });
+      expect(await review()).toMatchObject({ state: "passed", startedAt: asked!.startedAt });
+    } finally {
+      await close();
+      await repo.cleanup();
+    }
+  });
+
   test("an exhausted review stays exhausted with its attempt and findings", async () => {
     const repo = await originRepo({
       ".agents/closeout.yaml": policy([reviewItem("adversarial-review")], 1),
@@ -816,9 +854,14 @@ function ident(patch: Partial<CloseoutProgressIdentity>): CloseoutProgressIdenti
   };
 }
 
+function cause(state: CloseoutProgressStep["state"] = "pending"): CloseoutProgressStep["cause"] {
+  return state === "pending" ? "round" : state === "running" ? "progress" : "result";
+}
+
 function progressStep(patch: Partial<CloseoutProgressStep>): CloseoutProgressStep {
   return {
     id: "probe",
+    cause: cause(patch.state),
     kind: "command",
     state: "pending",
     command: "probe",

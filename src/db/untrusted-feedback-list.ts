@@ -1,6 +1,7 @@
+import { storedRow } from "./stored-row";
 import { desc, inArray } from "drizzle-orm";
 import type { Q, Steps } from "./db";
-import type { UntrustedFeedback, UntrustedFeedbackKind } from "./untrusted-feedback";
+import type { UntrustedFeedback } from "./untrusted-feedback";
 
 export function* listUntrustedFeedbackSteps(
   q: Q,
@@ -17,8 +18,8 @@ export function* listUntrustedFeedbackSteps(
       .orderBy(desc(t.createdAt), desc(t.id))
       .limit(limit),
   );
-  return rows.map(({ noticeClaimedAt: _, ...row }) => ({
-    ...row,
-    kind: row.kind as UntrustedFeedbackKind,
-  }));
+  return rows.map((stored) => {
+    const { noticeClaimedAt: _, ...row } = storedRow(t, stored, stored.id);
+    return row;
+  });
 }

@@ -1,5 +1,29 @@
-export { isBlockerSatisfied } from "../../core";
+import {
+  EVIDENCE_UPLOAD_STATES,
+  ISSUE_SPLIT_STATUSES,
+  ISSUE_VM_STATES,
+  ITEM_CI_RUN_KINDS,
+  LINK_ASK_KINDS,
+  SESSION_ACTIVITY_KINDS,
+  UNTRUSTED_FEEDBACK_KINDS,
+  type EvidenceUploadState,
+  type IssueSplitStatus,
+  type IssueVmState,
+  type LinkAskKind,
+  type SessionActivityKind,
+  type TimeStage,
+  type UntrustedFeedbackKind,
+} from "../../core";
+export { isBlockerSatisfied, TIME_STAGES } from "../../core";
+export type { LinkAskKind, TimeStage };
 
+import {
+  issueVmWaitOf,
+  mergeWaitFact,
+  slotWait,
+  type IssueVmWait,
+  type MergeWaitFact,
+} from "../../core";
 import { journalCaught } from "./journal";
 import { readTimeCost, type StatusTimeCost } from "./time-cost-contract";
 import type { z } from "zod";
@@ -214,8 +238,6 @@ export interface StatusUsageWait {
   checkedAt: string | null;
 }
 
-export const TIME_STAGES = ["implementation", "fixes", "closeout"] as const;
-export type TimeStage = (typeof TIME_STAGES)[number];
 export type StatusStageTimes = Record<TimeStage, { ms: number; limitMs: number }>;
 
 export const DOING_KINDS = ["running", "slot", "vm", "paused", "person", "idle"] as const;
@@ -421,17 +443,6 @@ export interface StatusQuestion {
   answerable: boolean;
   linkAsk?: StatusLinkAsk;
 }
-
-export const LINK_ASK_KINDS = [
-  "bypass",
-  "screenshots",
-  "risk",
-  "question",
-  "rounds",
-  "rule",
-  "spend",
-] as const;
-export type LinkAskKind = (typeof LINK_ASK_KINDS)[number];
 
 export const LINK_ASK_DECISION_NAMES = [
   "approve",
@@ -733,8 +744,12 @@ export interface StatusCiWait {
   total: number;
 }
 
+/* Invariant: What the entry waits for, with its numbers. `detail` beside it is only for people, and no page reads it. */
+export type StatusMergeWait = MergeWaitFact | Readonly<{ code: "disk_full" | "runner_slot" }>;
+
 export interface StatusMergeEntry {
   ciWait?: StatusCiWait;
+  wait?: StatusMergeWait;
   waiting?: StatusPrCiWait;
   position: number | null;
   itemId: string;
@@ -875,16 +890,10 @@ export function issueListItem(item: StatusItem): IssueListItem {
 
 export type IssueListResponse = z.infer<(typeof dashboardContracts.issues.responses)[200]>;
 
-export {
-  ISSUE_VM_STATES,
-  ISSUE_VM_PHASES,
-  ISSUE_VM_ATTEMPT_STATES,
-  SESSION_ACTIVITY_KINDS,
-  SESSION_QUESTION_STATUSES,
-  UNTRUSTED_FEEDBACK_KINDS,
-};
+export { ISSUE_VM_PHASES, SESSION_QUESTION_STATUSES };
 
-const ISSUE_VM_STATES = ["creating", "awake", "asleep", "unknown", "deleting", "failed"] as const;
+/* Why: An issue whose VM is deleted shows none. Only its list of attempts still has it. */
+const SHOWN_ISSUE_VM_STATES = ISSUE_VM_STATES.filter((state) => state !== "deleted");
 
 const ISSUE_VM_PHASES = [
   "waiting",
@@ -907,19 +916,19 @@ const ISSUE_VM_PHASES = [
 export type StatusIssueVm = {
   provider: string;
   providerLabel?: string;
-  state: (typeof ISSUE_VM_STATES)[number];
+  state: Exclude<IssueVmState, "deleted">;
   phase?: (typeof ISSUE_VM_PHASES)[number];
   since?: string;
   detail?: string | null;
+  wait?: IssueVmWait;
+  waitText?: string;
 };
-
-const ISSUE_VM_ATTEMPT_STATES = [...ISSUE_VM_STATES, "deleted"] as const;
 
 export type StatusIssueVmAttempt = {
   attempt: number;
   provider: string;
   providerLabel?: string;
-  state: (typeof ISSUE_VM_ATTEMPT_STATES)[number];
+  state: IssueVmState;
   runner: string | null;
   host: string | null;
   name?: string | null;
@@ -930,10 +939,17 @@ export type StatusIssueVmAttempt = {
   runnerOnlineAt: string | null;
   endedAt: string | null;
   failure: string | null;
+  timedOut?: true;
 };
 
 const readProviderLabel = (vm: Record<string, unknown>, path: string) =>
   vm.providerLabel === undefined ? {} : { providerLabel: string(vm, "providerLabel", path) };
+
+function readIssueVmWait(input: unknown, path: string): IssueVmWait {
+  const wait = issueVmWaitOf(slotWait(object(input, path)));
+  if (!wait) throw new DashboardContractError(`${path}.code is unknown`);
+  return wait;
+}
 
 function readIssueVmAttempt(input: unknown, path: string): StatusIssueVmAttempt {
   const body = object(input, path);
@@ -941,7 +957,7 @@ function readIssueVmAttempt(input: unknown, path: string): StatusIssueVmAttempt 
     attempt: count(body, "attempt", path),
     provider: string(body, "provider", path),
     ...readProviderLabel(body, path),
-    state: oneOf(string(body, "state", path), ISSUE_VM_ATTEMPT_STATES, `${path}.state`),
+    state: oneOf(string(body, "state", path), ISSUE_VM_STATES, `${path}.state`),
     runner: nullableText(body, "runner", path),
     host: nullableText(body, "host", path),
     ...(body.name === undefined ? {} : { name: nullableText(body, "name", path) }),
@@ -952,6 +968,7 @@ function readIssueVmAttempt(input: unknown, path: string): StatusIssueVmAttempt 
     runnerOnlineAt: nullableDate(body, "runnerOnlineAt", path),
     endedAt: nullableDate(body, "endedAt", path),
     failure: nullableText(body, "failure", path),
+    ...(body.timedOut === true ? { timedOut: true } : {}),
   };
 }
 
@@ -972,7 +989,6 @@ export interface StatusRequest {
   acceptanceCriteria: string | null;
 }
 
-const SESSION_ACTIVITY_KINDS = ["thought", "action", "response", "error"] as const;
 const SESSION_QUESTION_STATUSES = ["queued", "open", "answered", "cancelled"] as const;
 
 export interface StatusSessionTimeline {
@@ -983,7 +999,7 @@ export interface StatusSessionTimeline {
   messageItemId?: string | null;
   startFresh?: boolean;
   activities: {
-    kind: (typeof SESSION_ACTIVITY_KINDS)[number];
+    kind: SessionActivityKind;
     body: string;
     at: string;
     personMessage?: boolean;
@@ -1001,12 +1017,9 @@ export interface StatusSessionTimeline {
   }[];
 }
 
-export const SPLIT_STATUSES = ["asked", "approved", "auto", "rejected", "edited"] as const;
-export type SplitStatus = (typeof SPLIT_STATUSES)[number];
-
 export interface StatusSplit {
   id: string;
-  status: SplitStatus;
+  status: IssueSplitStatus;
   questionId: string | null;
   stale: boolean;
   revision: number;
@@ -1050,15 +1063,8 @@ export interface StatusSplitParent {
   split?: StatusSplit;
 }
 
-const UNTRUSTED_FEEDBACK_KINDS = [
-  "review",
-  "review_comment",
-  "issue_comment",
-  "review_reply",
-] as const;
-
 export interface StatusUntrustedFeedback {
-  kind: (typeof UNTRUSTED_FEEDBACK_KINDS)[number];
+  kind: UntrustedFeedbackKind;
   authorLogin: string | null;
   linked: boolean;
   permission: string | null;
@@ -1154,7 +1160,7 @@ function readCiRun(input: unknown, path: string) {
   const body = object(input, path);
   return {
     head: string(body, "head", path),
-    kind: oneOf(string(body, "kind", path), ["candidate", "pull_request"], path),
+    kind: oneOf(string(body, "kind", path), ITEM_CI_RUN_KINDS, path),
     runId: count(body, "runId", path),
     attempt: count(body, "attempt", path),
     status: string(body, "status", path),
@@ -1232,7 +1238,7 @@ export function parseIssueDetailResponse(input: unknown): IssueDetailParseResult
                 ...readProviderLabel(vm, "issue.issueVm"),
                 state: oneOf(
                   string(vm, "state", "issue.issueVm"),
-                  ISSUE_VM_STATES,
+                  SHOWN_ISSUE_VM_STATES,
                   "issue.issueVm.state",
                 ),
                 ...(vm.phase === undefined
@@ -1245,6 +1251,12 @@ export function parseIssueDetailResponse(input: unknown): IssueDetailParseResult
                       ),
                       since: dateString(vm, "since", "issue.issueVm"),
                       detail: nullableText(vm, "detail", "issue.issueVm"),
+                      ...(vm.wait === undefined
+                        ? {}
+                        : { wait: readIssueVmWait(vm.wait, "issue.issueVm.wait") }),
+                      ...(vm.waitText === undefined
+                        ? {}
+                        : { waitText: string(vm, "waitText", "issue.issueVm") }),
                     }),
               },
             }),
@@ -2086,18 +2098,9 @@ export interface StatusTrackerAlert {
 export const EVIDENCE_KINDS = ["video", "image", "report"] as const;
 export type EvidenceKind = (typeof EVIDENCE_KINDS)[number];
 
-export const EVIDENCE_UPLOAD_STATES = [
-  "waiting",
-  "sending",
-  "confirmed",
-  "failed",
-  "unsupported",
-  "uncertain",
-] as const;
-
 export interface StatusEvidenceUpload {
   id: string;
-  state: (typeof EVIDENCE_UPLOAD_STATES)[number];
+  state: EvidenceUploadState;
   url: string | null;
   error: string | null;
 }
@@ -2350,7 +2353,7 @@ function readSplit(input: unknown, path: string): StatusSplit {
   );
   return {
     id: text(body, "id", path),
-    status: oneOf(string(body, "status", path), SPLIT_STATUSES, `${path}.status`),
+    status: oneOf(string(body, "status", path), ISSUE_SPLIT_STATUSES, `${path}.status`),
     questionId: nullableText(body, "questionId", path),
     stale: boolean(body, "stale", path),
     revision: positiveInteger(body, "revision", path),
@@ -3482,11 +3485,21 @@ function readMerge(input: unknown, index: number, repo: string): StatusMergeEntr
       readStep(entry, `${path}.steps[${step}]`),
     ),
     ...(body.ciWait === undefined ? {} : { ciWait: readLiveCiWait(body.ciWait, `${path}.ciWait`) }),
+    ...(body.wait === undefined ? {} : { wait: readMergeWait(body.wait, `${path}.wait`) }),
     ...(body.waiting === undefined
       ? {}
       : { waiting: { kind: "pr_ci", ...readCiWait(object(body.waiting, path), path) } }),
     ...(body.after === undefined ? {} : { after: readMergeAfter(body.after, `${path}.after`) }),
   };
+}
+
+function readMergeWait(input: unknown, path: string): StatusMergeWait {
+  const fact = object(input, path);
+  const { code } = fact;
+  if (code === "disk_full" || code === "runner_slot") return { code };
+  const wait = mergeWaitFact({ fact });
+  if (!wait) throw new DashboardContractError(`${path}.code is unknown`);
+  return wait;
 }
 
 function readMergeAfter(input: unknown, path: string): { itemId: string; files: string[] } {

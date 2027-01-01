@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { findOpenQuestionSteps } from "../questions";
-import { OUTBOX_ACTIVITY } from "../core";
+import { ISSUE_VM_WAIT, OUTBOX_ACTIVITY, type IssueVmWait } from "../core";
 import {
   enqueueOutboxOnceSteps,
   getWorkItemSteps,
@@ -11,12 +11,10 @@ import {
 import { itemIssueVmStatusSteps, type IssueVmPhase } from "../issue-vm";
 import { questionSession } from "./item-reads";
 
-function thought({ phase, provider, detail }: IssueVmPhase): string | null {
+function thought({ phase, provider, detail, waitText }: IssueVmPhase): string | null {
   switch (phase) {
     case "waiting":
-      return detail?.startsWith("Waiting for an issue VM:")
-        ? detail
-        : `Waiting for an issue VM: ${detail}`;
+      return `${ISSUE_VM_WAIT}${waitText}`;
     case "requested":
       return `Requested an issue VM on ${provider}.`;
     case "creating":
@@ -44,9 +42,9 @@ export function* reportIssueVmPhaseSteps(
   q: Q,
   itemId: string,
   now: number,
-  placementWait: string | null = null,
+  placement: { wait: string; why?: IssueVmWait } | null = null,
 ): Steps<void> {
-  const { vm, phase } = yield* itemIssueVmStatusSteps(q, itemId, now, placementWait);
+  const { vm, phase } = yield* itemIssueVmStatusSteps(q, itemId, now, placement);
   const body = phase && thought(phase);
   if (!phase || !body) return;
   const item = yield* getWorkItemSteps(q, itemId);
@@ -67,7 +65,14 @@ export function* reportIssueVmPhaseSteps(
     ...OUTBOX_ACTIVITY,
     orderingKey: sessionId,
     idempotencyKey: `issue-vm:${vm && phase.phase === "online" ? `${vm.id}:${itemId}` : (vm?.id ?? itemId)}:${phase.phase}${phase.phase === "online" ? `:${createHash("sha256").update(body).digest("hex").slice(0, 16)}` : ""}`,
-    payload: { sessionId, itemId, issueId: null, kind: "thought", body },
+    payload: {
+      sessionId,
+      itemId,
+      issueId: null,
+      kind: "thought",
+      body,
+      ...(phase.phase !== "failed" && { temporary: true }),
+    },
     now,
   });
 }

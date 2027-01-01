@@ -1,20 +1,6 @@
+import { PLUGIN_KINDS } from "../core";
 export const PLUGIN_API_VERSION = 1;
-export const PLUGIN_KINDS = [
-  "stage",
-  "vm-provider",
-  "network",
-  "issue-provider",
-  "agent-provider",
-  "code-host",
-  "connected-app",
-  "language",
-  "exporter",
-  "agent-tool",
-  "secrets-provider",
-  "inference-provider",
-  "model-catalog",
-  "extension",
-] as const;
+export { PLUGIN_KINDS };
 
 export type JsonValue =
   | null
@@ -632,6 +618,10 @@ export type SessionMirrorEvent = SessionMirrorEventBase &
         origin?: Readonly<{ instance: string; eventId: string }>;
         /* Invariant: Set on a response that comes before the one that finishes the session. A mirror whose system ends a session at a response shows it without ending the session. */
         interim?: true;
+        /* Why: On a thought or an action that only matters until the next message, such as a step of the start. A mirror may replace it with that message. */
+        temporary?: true;
+        /* Why: The body links to Paws pages by path, so a mirror outside of Paws adds the public address. */
+        pawsLinks?: true;
       }>
     | Readonly<{ kind: "plan"; steps: readonly SessionMirrorPlanStep[] }>
     | Readonly<{

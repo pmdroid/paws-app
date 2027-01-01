@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import { setJournalSink } from "../src/core";
+import { setJournalSink, type RunnerStatus } from "../src/core";
 import { insertRun, listItemHolds, type Q } from "../src/db";
 import { runRunnerSteps } from "../src/runner-placement";
 import { recordPlacementRace } from "../src/scheduler";
@@ -41,7 +41,7 @@ test("pinned items dispatch once their runner resumes and a race loop yields one
         await db.run((q) => runRunnerSteps(q, { itemId, runId, continuesSession: true })),
       ).toEqual({ previousRunnerId: runnerId });
     }
-    const status = (value: string) => (q: Q) =>
+    const status = (value: RunnerStatus) => (q: Q) =>
       q.orm.update(q.t.runner).set({ status: value }).where(eq(q.t.runner.id, runnerId));
     await seed(db, status("paused"));
     expect(await pass()).toEqual([]);

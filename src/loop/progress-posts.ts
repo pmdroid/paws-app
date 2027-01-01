@@ -1,6 +1,7 @@
 import {
   recordSessionActivitySteps,
   getWorkItemSteps,
+  type SessionMessageFacts,
   type Db,
   type Q,
   type Steps,
@@ -8,10 +9,10 @@ import {
   pullRequestOpenPostedSteps,
 } from "../db";
 import { journalCaught } from "../journal";
-import type { ProgressUpdate } from "../core";
+import type { ProgressUpdate, SessionActivityKind } from "../core";
 import { findOpenQuestionSteps } from "../questions";
 import { KEEPALIVE_MS } from "./activity";
-import { AFTER_PULL_REQUEST_RESPONSE, CLOSEOUT_KEEPALIVE_PREFIX } from "./activity-policy";
+import { CLOSEOUT_KEEPALIVE_PREFIX } from "./activity-policy";
 import { sessionProgressSteps, type Deferred } from "./session-activity";
 import {
   CLOSEOUT_KEEPALIVE_MS,
@@ -33,9 +34,17 @@ export type ProgressPostState = {
   readonly jobCurrentSteps: (q: Q, itemId: string) => Steps<boolean>;
 };
 
-export type ActivityKind = "thought" | "action" | "response" | "error";
+type PostDetails = Pick<ProgressUpdate, "id" | "ephemeral" | "action"> & {
+  /* Why: Only matters until the next message. An ephemeral one isn't saved at all. */
+  temporary?: true;
+};
 
-export type ActivityDetails = Pick<ProgressUpdate, "id" | "ephemeral" | "action">;
+export type ActivityDetails = PostDetails &
+  SessionMessageFacts & {
+    /* Why: These show where other posts are kept back: once the pull request is open, or before work runs. */
+    afterPullRequest?: true;
+    whileQueued?: true;
+  };
 
 export type KeepaliveOperation = {
   controller: AbortController;
@@ -50,7 +59,7 @@ export function* deferredSteps<T>(q: Q, value: Deferred<T>): Steps<T> {
 export function post(
   state: ProgressPostState,
   item: WorkItemRecord,
-  kind: ActivityKind,
+  kind: SessionActivityKind,
   body: string,
   key: Deferred<string>,
   details: Deferred<ActivityDetails> = {},
@@ -66,10 +75,10 @@ export function post(
 export async function postWhileReporting(
   state: ProgressPostState,
   item: WorkItemRecord,
-  kind: ActivityKind,
+  kind: SessionActivityKind,
   body: Deferred<string>,
   key: Deferred<string>,
-  details: Pick<ProgressUpdate, "id" | "ephemeral" | "action"> = {},
+  details: PostDetails = {},
   allowed?: () => void,
 ): Promise<boolean> {
   return (
@@ -83,10 +92,10 @@ function* postWhileReportingSteps(
   state: ProgressPostState,
   q: Q,
   item: WorkItemRecord,
-  kind: ActivityKind,
+  kind: SessionActivityKind,
   body: Deferred<string>,
   key: Deferred<string>,
-  details: Pick<ProgressUpdate, "id" | "ephemeral" | "action">,
+  details: PostDetails,
   allowed?: () => void,
 ): Steps<boolean> {
   const idempotencyKey = yield* deferredSteps(q, key);
@@ -140,7 +149,7 @@ export async function postDueKeepalive(
   const since = Math.max(keptAt, check?.startedAt ?? 0);
   if (now - since < (check ? CLOSEOUT_KEEPALIVE_MS : KEEPALIVE_MS)) return false;
   const prefix = check ? `${CLOSEOUT_KEEPALIVE_PREFIX}${key}` : `${key}:keep`;
-  const allowed = await postKeepalive(state, item, `${prefix}:${now}`, function* (q) {
+  const allowed = await postKeepalive(state, item, `${prefix}:${now}`, !!check, function* (q) {
     if (check) return [closeoutKeepaliveLine(check, now)];
     return [
       sessionProgress ? yield* sessionProgress.steps.keepalive(q, live.progress) : live.progress,
@@ -174,7 +183,7 @@ export function startKeepalive(
         const postKey = expected
           ? `${CLOSEOUT_KEEPALIVE_PREFIX}${key}:${now}`
           : `${key}:keep:${now}`;
-        void postKeepalive(state, item, postKey, function* (q) {
+        void postKeepalive(state, item, postKey, !!expected, function* (q) {
           if (expected) {
             const check = yield* runningCloseoutSteps(q, item.id);
             return check &&
@@ -218,11 +227,13 @@ async function postKeepalive(
   state: ProgressPostState,
   item: WorkItemRecord,
   key: string,
+  closeout: boolean,
   lines: Deferred<readonly (string | null | undefined)[]>,
 ): Promise<boolean> {
   return (
-    (await queuePost(state, item.id, (q) => postKeepaliveSteps(state, q, item, key, lines))) ===
-    true
+    (await queuePost(state, item.id, (q) =>
+      postKeepaliveSteps(state, q, item, key, closeout, lines),
+    )) === true
   );
 }
 
@@ -231,9 +242,9 @@ function* postKeepaliveSteps(
   q: Q,
   item: WorkItemRecord,
   key: string,
+  closeout: boolean,
   deferredLines: Deferred<readonly (string | null | undefined)[]>,
 ): Steps<boolean> {
-  const closeout = key.startsWith(CLOSEOUT_KEEPALIVE_PREFIX);
   if (!(yield* canReportProgressSteps(state, q, item.id, false, closeout))) return false;
   const lines = yield* deferredSteps(q, deferredLines);
   const line = lines.find((entry) => entry?.trim());
@@ -245,7 +256,7 @@ export function* postSteps(
   state: Pick<ProgressPostState, "jobCurrentSteps" | "now">,
   q: Q,
   item: WorkItemRecord,
-  kind: ActivityKind,
+  kind: SessionActivityKind,
   body: string,
   postKey: Deferred<string>,
   details: ActivityDetails = {},
@@ -256,21 +267,10 @@ export function* postSteps(
   if (current === null || current.state === "cancelled") return;
   const sessionId = current.sessionId;
   if (sessionId === null || body.trim() === "") return;
-  const closeout =
-    kind === "thought" && details.ephemeral === true && key.startsWith(CLOSEOUT_KEEPALIVE_PREFIX);
   if (
-    !(yield* canReportProgressSteps(
-      state,
-      q,
-      item.id,
-      key === `${item.id}:repository` ||
-        key.startsWith("paused-runner:") ||
-        key.startsWith(`${item.id}:policy-read:`),
-      closeout,
-    )) &&
+    !(yield* canReportProgressSteps(state, q, item.id, details.whileQueued)) &&
     (kind === "thought" || kind === "action" || (yield* pullRequestOpenPostedSteps(q, item.id))) &&
-    !(kind === "response" && AFTER_PULL_REQUEST_RESPONSE.test(key)) &&
-    !(kind === "thought" && key.startsWith("pull-request-opened:"))
+    !details.afterPullRequest
   )
     return;
   if (details.ephemeral !== true)
@@ -280,6 +280,9 @@ export function* postSteps(
       kind,
       body,
       sourceKey: `post:${key}`,
+      about: details.about,
+      author: details.author,
+      temporary: details.temporary,
       now: state.now(),
     });
 }
@@ -323,5 +326,6 @@ export function* postPreparingSteps(
     "thought",
     `Preparing the checkout and runtimes on ${runnerName}.`,
     `preparing:${itemId}:${runId}`,
+    { temporary: true },
   );
 }

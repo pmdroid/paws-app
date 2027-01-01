@@ -16,6 +16,7 @@ import {
   standaloneTeamId,
   type Db,
   type Q,
+  type pgSchema,
 } from "../src/db";
 import {
   createRunnerPlacement,
@@ -27,7 +28,7 @@ import {
   type PlacementRequest,
 } from "../src/runner-placement";
 import { recordIssueVmSteps } from "../src/issue-vm";
-import { RunnerCapacityWait, placementWaitMs } from "../src/core";
+import { RunnerCapacityWait, placementWaitMs, type RunnerStatus } from "../src/core";
 import { createRunnerWork } from "../src/runner-work";
 import { workspaceId } from "../src/workspace";
 import { handleWorkRequest, saveWork, startWork, WORK_API_PATH } from "../src/work-start";
@@ -86,7 +87,7 @@ function updateRunnerWork(
   return seed(db, (q) => q.orm.update(q.t.runnerWork).set(values).where(where?.(q)));
 }
 
-type RunnerValues = { status?: string; lastSeenAt?: number; revokedAt?: number };
+type RunnerValues = { status?: RunnerStatus; lastSeenAt?: number; revokedAt?: number };
 
 function setRunner(db: Db, id: string | undefined, values: RunnerValues) {
   return seed(db, (q) =>
@@ -98,7 +99,7 @@ function setRunner(db: Db, id: string | undefined, values: RunnerValues) {
 }
 
 type AgentPolicy = {
-  quotaState?: string;
+  quotaState?: pgSchema.RunnerQuotaState;
   cooldownUntil?: number;
   virtualFinish?: number;
   resolvedModel?: string;

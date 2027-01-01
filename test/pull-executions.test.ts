@@ -338,6 +338,18 @@ describe("the pull request execution", () => {
     await w.publish();
     await w.publish({ recordedPull: 1 });
     expect(await w.call()).toMatchObject({ state: "done", number: 1 });
+    expect(w.sent).toEqual(["open"]);
+  });
+
+  test("a pass that finds the text of the last one keeps it, but a new commit gets the new text", async () => {
+    const w = await world();
+    await w.publish();
+    const kept = { title: "Add widgets", body: "the short report" };
+    w.remote.changes[0] = { ...w.remote.changes[0]!, ...kept };
+    await w.publish({ recordedPull: 1, kept });
+    expect(w.sent).toEqual(["open"]);
+    await w.publish({ head: NEXT, recordedPull: 1, kept });
+    expect(w.sent).toEqual(["open", "edit"]);
   });
 
   test("the finished one is known after an early draft, also when nothing is left to change", async () => {
@@ -396,6 +408,7 @@ describe("the pull request execution", () => {
         null,
         async () => ({ readyForReview: { mode: "checks_passed" } }) as never,
         async () => false,
+        async () => null,
       );
     const lane = { head: HEAD, signal: new AbortController().signal } as MergePublication;
     await w.publish();
@@ -416,6 +429,53 @@ describe("the pull request execution", () => {
     await flow.answer("ok", "go");
     expect(await ready()).toBeNull();
     expect(draft()).toBe(false);
+  });
+
+  test("a draft that conflicts with main goes back to its agent instead of waiting for CI", async () => {
+    const w = await world();
+    let returns = true;
+    let asked = 0;
+    const ready = () =>
+      waitForReady(
+        w.db,
+        ITEM,
+        {
+          ...{ host: w.host, change: { repository: w.repository, number: 1 } },
+          ...{ head: HEAD, signal: new AbortController().signal },
+        } as MergePublication,
+        w.clock.now(),
+        null,
+        async () =>
+          ({
+            readyForReview: { mode: "green_and_quiet" },
+            ...{ ignoreCommentBots: [], reviewApps: [] },
+          }) as never,
+        async () => false,
+        async () => {
+          asked++;
+          return returns ? { kind: "returned" } : null;
+        },
+      );
+    await w.publish();
+    await w.db.transaction((q) =>
+      recordItemPullRequestSteps(q, {
+        ...{ itemId: ITEM, pullNumber: 1, pullUrl: "", draft: 1, openedAt: w.clock.now() },
+        published: { head: HEAD, line: "" },
+      }),
+    );
+    expect(await ready()).toMatchObject({
+      message: "Waiting for green CI before requesting review.",
+    });
+    expect(asked).toBe(0);
+    w.remote.conflict = true;
+    expect(await ready()).toEqual({ kind: "returned" });
+    expect(asked).toBe(1);
+    returns = false;
+    expect(await ready()).toMatchObject({
+      kind: "wait",
+      message: "The pull request conflicts with main, so its CI does not start.",
+    });
+    expect(w.remote.changes[0]!.draft).toBe(true);
   });
 
   test("a commit that the merge lane pushed is asked about, though nothing is left to publish", async () => {

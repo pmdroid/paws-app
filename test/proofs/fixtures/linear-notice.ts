@@ -10,6 +10,7 @@ type Activity = {
   id: string;
   agentSessionId: string;
   content: { type: ProgressUpdate["kind"]; body: string };
+  ephemeral?: boolean;
 };
 
 export async function linearNoticeSource() {
@@ -39,12 +40,12 @@ export async function linearNoticeSource() {
       if (failures.activity) throw new Error("Linear is down");
       const { agentSessionId: sessionId, content, ...row } = input as Activity;
       const { type: kind, body } = content;
-      await tracker.createActivity({ id: row.id, sessionId, kind, body });
+      await tracker.createActivity({ ...row, sessionId, kind, body });
       return { agentActivityCreate: { success: true, agentActivity: { id: row.id } } };
     }
     const found = tracker.progress.filter((activity) => activity.id === id);
-    const activities = found.map(({ sessionId, kind, body }) => {
-      const session = { agentSession: { id: sessionId }, ephemeral: false };
+    const activities = found.map(({ sessionId, kind, body, ephemeral = false }) => {
+      const session = { agentSession: { id: sessionId }, ephemeral };
       return { id, ...session, content: { type: kind, body } };
     });
     const none = { nodes: [], pageInfo: { hasNextPage: false } };

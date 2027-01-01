@@ -15,6 +15,7 @@ import {
   workflowRunHeadsSteps,
   workflowRunSteps,
   workflowSourceSteps,
+  workflowWordsSteps,
   workspaceMemberNamesSteps,
   workStartForKeySteps,
   type Db,
@@ -28,7 +29,7 @@ import { Evidence, type Contract, type Step, type Thing } from "../plugins";
 import { LOOK_MINUTES } from "../runner-protocol";
 import { personRefusalSteps, repositoriesSteps, seesRunSteps } from "./access";
 import { after, before, ways, type Definition, type Kit } from "./definition";
-import { BLOCK, MOST_TEXT, SHIPPED } from "../issue-flows";
+import { BLOCK, inOrder, MOST_TEXT, SHIPPED } from "../issue-flows";
 import { PLACE } from "./reading";
 import { callOf, DECISION, mayWrite, type Run, type With } from "./runner";
 import { changesOf, formOf, shownOf, workIn, type Sight } from "./shown";
@@ -53,22 +54,6 @@ export const contractOf = (kit: Kit, run: Run, id: string): Contract | undefined
   if (own?.use === DECISION) return contractOf(kit, run, own.takes.show as string);
   return kit.steps.get(own?.use ?? "")?.gives;
 };
-
-/* Why: The database sorts the steps by name, so what each one waits for says their order. */
-function inOrder({ steps }: Definition): string[] {
-  const known = new Map<string, number>();
-  const depth = (id: string): number => {
-    const at =
-      known.get(id) ??
-      Math.max(0, ...before(steps[id]!).map((one) => (one === "trigger" ? 1 : depth(one) + 1)));
-    known.set(id, at);
-    return at;
-  };
-  return Object.keys(steps)
-    .map((id) => ({ id, at: depth(id) }))
-    .toSorted((a, b) => a.at - b.at)
-    .map(({ id }) => id);
-}
 
 const GOES_ON_WITH = new Set<string>(["paws/start-work", ...BLOCK]);
 /* Why: The database sorts the choices too. The one that work goes on with comes first, and one that ends the run comes last. */
@@ -198,12 +183,19 @@ export function* pageSteps(
       Object.values(run.steps).flatMap(({ execution }) => execution ?? []),
     )).map((one) => [one.id, one]),
   );
-  const titleOf = (id: string) => kit.steps.get(definition.steps[id]!.use)?.title ?? id;
+  const words = (yield* workflowWordsSteps(q, [runId])).get(runId);
+  /* Why: A run that began before Paws saved titles has only that of the installed plugin. */
+  const titleOf = (id: string) => {
+    const { title, use } = definition.steps[id]!;
+    return title ?? words?.get(id)?.title ?? kit.steps.get(use)?.title ?? id;
+  };
   const order = inOrder(definition);
 
   const steps = order.map((id): WorkflowRunStep => {
     const step = definition.steps[id]!;
     const row = run.steps[id]!;
+    /* Why: A step that was still running when somebody stopped the run says nothing more. */
+    const says = open || row.state === "done" ? words?.get(id)?.says : null;
     const execution = row.execution ? executions.get(row.execution) : undefined;
     const contract = contractOf(kit, run, id);
     const decided = step.use === DECISION && row.state === "done";
@@ -217,6 +209,7 @@ export function* pageSteps(
     return {
       ...{ name: id, title: titleOf(id), after: before(step), state: row.state },
       ...{ optional: step.optional, tries: execution?.number ?? 0 },
+      says: says ? { line: says.line, detail: says.detail } : null,
       result: value === undefined ? null : shownOf(contract, value, sight, id),
       looked: lookedOf(execution),
       choice: row.choice ? (choices[row.choice] ?? row.choice) : null,

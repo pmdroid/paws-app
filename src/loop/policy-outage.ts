@@ -141,6 +141,10 @@ export function policyOutageQuestion(
   ].join("\n\n");
 }
 
+export function policyMissing(decision: DecisionDocument | null | undefined): boolean {
+  return decision?.decision === "blocked" && decision.policy.absent;
+}
+
 export function policyLoadFailed(decision: DecisionDocument | null | undefined): boolean {
   return (
     decision?.decision === "blocked" &&

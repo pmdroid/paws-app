@@ -1,7 +1,13 @@
 import type { CodeHostDelivery, HostDeliveryDetail } from "../plugins";
 import { liftStartupPausesSteps } from "../intake";
 import { journalCaught } from "../journal";
-import { type MergeReason, JOB_KIND, TIME_LIMIT_MERGE, repositoryIdOf } from "../core";
+import {
+  type CloseoutResult,
+  type MergeReason,
+  JOB_KIND,
+  TIME_LIMIT_MERGE,
+  repositoryIdOf,
+} from "../core";
 import {
   markedReadySteps,
   armCiWakeSteps,
@@ -38,13 +44,7 @@ import {
   type Db,
   itemWorkspaceGitHubMembersSteps,
 } from "../db";
-import {
-  MERGE_CI_ASK_AFTER_MS,
-  MergeCallError,
-  PULL_RUN_MISSING,
-  githubQueueWatch,
-  mainMovedSteps,
-} from "../merge";
+import { MERGE_CI_ASK_AFTER_MS, MergeCallError, githubQueueWatch, mainMovedSteps } from "../merge";
 import { enqueueItemCiSteps } from "./item-ci";
 import { askSteps } from "./operations";
 import {
@@ -372,7 +372,7 @@ function wakeTargets(detail: HostDeliveryDetail) {
   )
     return { head: detail.commit, branches: detail.branches };
   if (
-    (detail.kind === "change" ||
+    ((detail.kind === "change" && detail.action !== "other") ||
       (detail.kind === "feedback" && detail.source !== "conversation")) &&
     (detail.head || detail.branch)
   )
@@ -394,6 +394,7 @@ type VerifiedMerge = {
   itemId: string;
   head: string;
   summary: string;
+  result?: CloseoutResult;
   rulecheckParagraph?: string;
   now: number;
   reverifyJobId?: number;
@@ -406,6 +407,7 @@ function* enqueueVerifiedMergeSteps(q: Q, input: VerifiedMerge) {
     itemId: input.itemId,
     summary: input.summary,
     head: input.head,
+    ...(input.result ? { result: input.result } : {}),
     ...(input.rulecheckParagraph ? { rulecheckParagraph: input.rulecheckParagraph } : {}),
   };
   return yield* queueMergeSteps(q, {
@@ -476,6 +478,7 @@ export async function acceptCloseout(
     base: string;
     head: string;
     summary: string;
+    result?: CloseoutResult;
     rulecheckParagraph?: string;
     now: number;
     reverifyJobId?: number;
@@ -498,6 +501,7 @@ export async function acceptCloseout(
       itemId: input.itemId,
       head: input.head,
       summary: input.summary,
+      result: input.result,
       rulecheckParagraph: input.rulecheckParagraph,
       now: input.now,
       reverifyJobId: input.reverifyJobId,
@@ -512,7 +516,7 @@ export const SLOW_CI_REASON = "ci_slow";
 export async function askAboutSlowCi(
   store: Db,
   itemId: string,
-  input: { checks: string; now: number },
+  input: { checks: string; neverStarted?: boolean; now: number },
 ): Promise<boolean> {
   return await store.transaction(function* (q) {
     const item = yield* getWorkItemSteps(q, itemId);
@@ -523,7 +527,7 @@ export async function askAboutSlowCi(
       { itemId, runId: item.currentRunId, sessionId: item.sessionId, version: item.version },
       "time-limit",
       [
-        input.checks.startsWith(PULL_RUN_MISSING)
+        input.neverStarted
           ? "GitHub started no pull_request CI run on the accepted head within 10 minutes, so Paws hasn't merged it; merge or stop?"
           : `GitHub CI is still pending ${hours} hours after it started on the accepted head; merge or stop?`,
         input.checks,

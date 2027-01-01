@@ -86,6 +86,7 @@ export {
   issueVmSizes,
 } from "./resources";
 export { issueVmPhaseSteps, itemIssueVmStatusSteps, type IssueVmPhase } from "./phase";
+export { itemIssueVmPhasesSteps } from "./phases";
 export { itemIssueVmAttemptsSteps } from "./attempts";
 export {
   guardVmBootstrap,

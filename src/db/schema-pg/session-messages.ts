@@ -2,6 +2,9 @@ import { bigint, check, index, pgTable, text, unique } from "drizzle-orm/pg-core
 import { sql } from "drizzle-orm";
 import { workItem } from "./items";
 
+export const SESSION_MESSAGE_STATES = ["pending", "delivering", "delivered", "refused"] as const;
+export type SessionMessageState = (typeof SESSION_MESSAGE_STATES)[number];
+
 /* Invariant: A message sent to a work item's Paws session, kept until an agent can take it. `state` moves from pending through delivering to delivered or refused. `sequence` keeps one item's messages in the order they were sent. */
 export const sessionMessage = pgTable(
   "session_message",
@@ -17,7 +20,7 @@ export const sessionMessage = pgTable(
     body: text().notNull(),
     requestKey: text("request_key").notNull(),
     sequence: bigint({ mode: "number" }).notNull(),
-    state: text().default("pending").notNull(),
+    state: text({ enum: SESSION_MESSAGE_STATES }).default("pending").notNull(),
     reason: text(),
     createdAt: bigint("created_at", { mode: "number" }).notNull(),
     updatedAt: bigint("updated_at", { mode: "number" }).notNull(),

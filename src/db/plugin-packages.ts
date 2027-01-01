@@ -13,13 +13,15 @@ import {
   sql,
 } from "drizzle-orm";
 import { z } from "zod";
-import { TERMINAL_WORK_ITEM_STATES } from "../core";
+import { TERMINAL_WORK_ITEM_STATES, type PluginKind } from "../core";
 import { journalCaught } from "../journal";
 import type { Q, Steps } from "./db";
 import { githubConnectionSteps } from "./github-oauth";
 import { agentsUsingProviderSteps } from "./inference-route";
 import { readSettingsByPrefixSteps } from "./settings";
 import type { pluginPackage } from "./schema-pg";
+
+export { PLUGIN_PACKAGE_SOURCES } from "./schema-pg";
 
 export type StoredPluginPackage = typeof pluginPackage.$inferSelect;
 export type PluginPackageRow = Omit<StoredPluginPackage, "code">;
@@ -84,7 +86,7 @@ export function* newestPluginPackageSteps(q: Q, name: string) {
 /* Invariant: One package provides a plugin. Another package with the same ID can't take over its connections and accounts. An extension's ID is unique among all kinds, because a kind doesn't say what it does. */
 export function* pluginProvidedByOtherSteps(
   q: Q,
-  input: { package: string; kind: string; pluginId: string },
+  input: { package: string; kind: PluginKind; pluginId: string },
 ) {
   const p = q.t.pluginPackage;
   const row = yield* q.one(

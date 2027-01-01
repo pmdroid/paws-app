@@ -1,11 +1,13 @@
 import {
   followUpAccessibleSteps,
+  followUpsAccessibleSteps,
   workflowRunHeadsSteps,
   workflowTeamsSteps,
   waitingWorkflowRunsSteps,
   workspaceMemberSteps,
   workspaceMemberUsable,
   type Q,
+  type StatusRunHead,
   type Steps,
   type WorkflowRunFilter,
   type WorkflowRunLine,
@@ -23,20 +25,26 @@ export const decidersOf = ({ definition, steps }: Run, from: readonly string[]) 
     return real && row.by && row.by === by ? row.by : null;
   });
 
+type Used = Pick<StatusRunHead, "team" | "itemId" | "repositories" | "repository">;
+type Team = Readonly<{ name: string; people: readonly string[]; repositories: readonly string[] }>;
+function refusalOf({ team: name, itemId, repositories, repository }: Used, teams: readonly Team[]) {
+  if (name === null) return null;
+  const team = teams.find((one) => one.name === name);
+  if (!team) return `Paws has no team ${name} any more. An admin can add it.`;
+  const used = [...repositories, ...(itemId !== null && repository ? [repository] : [])];
+  const extra = used.find((one) => !team.repositories.includes(one));
+  return extra ? `The team ${name} may not use ${extra}. An admin can allow it.` : null;
+}
+
 /* Security: Asked before each step and each press, so a change to a team counts at once. */
 export function* runRefusalSteps(q: Q, run: Run): Steps<string | null> {
-  if (run.team === null) return null;
-  const team = (yield* workflowTeamsSteps(q, run.workspaceId)).find(
-    ({ name }) => name === run.team,
+  const { team, itemId, definition } = run;
+  if (team === null) return null;
+  const { repository = null } = run.input as { repository?: string };
+  return refusalOf(
+    { team, itemId, repositories: definition.repositories, repository },
+    yield* workflowTeamsSteps(q, run.workspaceId),
   );
-  if (!team) return `Paws has no team ${run.team} any more. An admin can add it.`;
-  const { repository } = run.input as { repository?: string };
-  const used = [
-    ...run.definition.repositories,
-    ...(run.itemId !== null && repository ? [repository] : []),
-  ];
-  const extra = used.find((one) => !team.repositories.includes(one));
-  return extra ? `The team ${run.team} may not use ${extra}. An admin can allow it.` : null;
 }
 
 /* Security: The teams whose runs this person may see, or null for an admin, who sees all. */
@@ -71,6 +79,38 @@ export function* seesRunSteps(
   const teams = yield* teamsOfSteps(q, workspaceId, userId);
   if (yield* seesItemSteps(q, run, userId)) return true;
   return (yield* workflowRunHeadsSteps(q, { workspaceId, teams, id, limit: 1 })).length > 0;
+}
+
+/* Security: `seesRunSteps` and `personRefusalSteps` for many runs at once. A run that isn't in the answer is not for this person.
+ * Otherwise it says why nobody can press its buttons now, or why this person can't. */
+export type RunSight = Readonly<{ stopped: string | null; presses: boolean }>;
+export function* runsSeenSteps(
+  q: Q,
+  runs: readonly StatusRunHead[],
+  userId: string,
+): Steps<Map<string, RunSight>> {
+  const seen = new Map<string, RunSight>();
+  for (const [workspaceId, rows] of Map.groupBy(runs, (run) => run.workspaceId)) {
+    const member = yield* workspaceMemberSteps(q, workspaceId, userId);
+    const teams = yield* workflowTeamsSteps(q, workspaceId);
+    const usable = member !== null && workspaceMemberUsable(member);
+    const { allowed } = canStartWork(member);
+    const ofIssues = rows.flatMap(({ team, itemId }) => (team === null && itemId ? [itemId] : []));
+    const issues =
+      allowed && ofIssues.length
+        ? yield* followUpsAccessibleSteps(q, [...new Set(ofIssues)], { workspaceId, userId })
+        : new Set<string>();
+    for (const run of rows) {
+      const inTeam = teams.some(({ name, people }) => name === run.team && people.includes(userId));
+      const sees =
+        (usable && (member.role === "admin" || inTeam)) ||
+        (run.team === null && run.itemId !== null && issues.has(run.itemId));
+      if (!sees) continue;
+      const stopped = refusalOf(run, teams);
+      seen.set(run.id, { stopped, presses: allowed && stopped === null });
+    }
+  }
+  return seen;
 }
 
 type Asked = Omit<WorkflowRunFilter, "teams" | "issues">;

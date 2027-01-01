@@ -4,6 +4,7 @@ import { insertQueuedItem, recordSessionActivitySteps, type Db } from "../src/db
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { sessionTimeline } from "./session-timeline";
+import { activityFacts } from "./message-keys";
 
 const NOW = 1_700_000_000_000;
 const SESSION = "ses_1";
@@ -30,6 +31,8 @@ async function withPosts(run: (db: Db) => Promise<void>) {
           kind,
           body,
           sourceKey,
+          ...activityFacts(sourceKey),
+          ...(sourceKey.startsWith("post:preparing:") ? { temporary: true } : {}),
           now: NOW + index,
         }),
       );
@@ -63,7 +66,7 @@ test("an item with a tracker session shows its agent's updates and people's mess
   });
 });
 
-test("an item with no tracker session still shows every post of its own", async () => {
+test("an item with no tracker session still shows every post of its own, the temporary ones too", async () => {
   await withPosts(async (db) => {
     await seed(db, (q) =>
       q.orm

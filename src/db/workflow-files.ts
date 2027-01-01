@@ -1,3 +1,4 @@
+import type { WorkflowMachines } from "../core";
 import { and, asc, eq, notInArray } from "drizzle-orm";
 import type { Q, Steps } from "./db";
 import { cancelTeamExecutionsSteps } from "./executions";
@@ -7,7 +8,6 @@ import { auditWorkspaceAccessSteps } from "./workspace";
 export type WorkflowSource = typeof workflowSource.$inferSelect;
 export type WorkflowFileRow = typeof workflowFile.$inferSelect;
 type TeamRow = typeof workflowTeam.$inferSelect;
-export type WorkflowMachines = TeamRow["machines"];
 export type WorkflowTeam = Pick<TeamRow, "name" | "people" | "repositories">;
 /* Invariant: What an admin allowed for the team, and which admin. */
 export type WorkflowTeamMachines = Pick<TeamRow, "machines" | "machinesBy">;

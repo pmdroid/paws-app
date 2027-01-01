@@ -14,7 +14,7 @@ import {
   notInArray,
   or,
 } from "drizzle-orm";
-import { LINEAR_PROVIDER } from "../core";
+import { LINEAR_PROVIDER, type WorkItemState } from "../core";
 import type { Q, Steps } from "./db";
 import { ITEM_DEPENDENCY } from "./task-blocks";
 import { itemVisibleSql } from "./visible-items";
@@ -32,7 +32,12 @@ export type NeedsInputEntry = {
   askedAt: number;
 };
 
-const ENDED = ["cancelled", "merged", "failed", "completed"];
+const ENDED = [
+  "cancelled",
+  "merged",
+  "failed",
+  "completed",
+] as const satisfies readonly WorkItemState[];
 export const START_WAIT_KIND = "start";
 const LIMIT = 200;
 
@@ -107,7 +112,7 @@ export function* needsInputSteps(q: Q, input: Reader): Steps<NeedsInputEntry[]> 
           or(isNull(question.runId), eq(question.runId, workItem.currentRunId)),
           eq(workItem.ownerUserId, input.userId),
           eq(workItem.cancelRequested, 0),
-          notInArray(workItem.state, ENDED),
+          notInArray(workItem.state, [...ENDED]),
           visible,
         ),
       )

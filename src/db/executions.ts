@@ -1,3 +1,4 @@
+import { storedRow } from "./stored-row";
 import { and, desc, eq, gt, gte, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
 import { DEFAULT_LEASE_MS, storable, ulid } from "../core";
 import type { Q, Steps } from "./db";
@@ -16,10 +17,10 @@ import { executionHooks } from "./execution-kinds";
 import { releaseExecutionIssueVmSteps } from "./issue-vms";
 import { jsonField, jsonFromText } from "./json-text";
 import { endExecutionHelperSteps } from "./runner-helpers";
-import type { execution } from "./schema-pg";
+import { execution, type ExecutionState } from "./schema-pg";
 
 type Row = typeof execution.$inferSelect;
-export type ExecutionState = Row["state"];
+export type { ExecutionState };
 export type ExecutionUsage = { questions: number; tokens: number };
 
 export type NewExecution = {
@@ -53,7 +54,8 @@ export type Execution = NewExecution & {
 };
 
 export type ExecutionOutcome =
-  | { result: unknown; usage?: ExecutionUsage }
+  /* Invariant: `also` saves what belongs to this result. It runs in the transaction that ends the execution as done. */
+  | { result: unknown; usage?: ExecutionUsage; also?(q: Q, now: number): Steps<void> }
   | { later: number; reason: string }
   /* Invariant: Nobody can say what happened, so only a person decides whether it runs again. */
   | { unclear: string }
@@ -80,7 +82,7 @@ export function isOpenExecution(state: ExecutionState): state is Open {
 const isSent = (state: ExecutionState) => state === "away" || state === "stopping";
 
 function mapExecution(row: Row): Execution {
-  const { result, usage, ...rest } = row;
+  const { result, usage, ...rest } = storedRow(execution, row, row.id);
   return {
     ...rest,
     result: (result as { value: unknown } | null)?.value ?? null,
@@ -581,6 +583,7 @@ export function* beginExecutionSteps(
     yield* tryAgainSteps(q, job, { ...row, lost }, TOO_LONG, now);
     return null;
   }
+  if (lost > row.lost) yield* againSteps(q, row);
   const starts = row.starts + 1;
   const deadlineAt = row.deadlineAt ?? now + row.limitMs;
   const begun = { state: "working" as const, lost, starts, deadlineAt };
@@ -635,10 +638,14 @@ export function* saveExecutionSteps(
     return true;
   }
   if ("result" in came) {
-    const { usage } = came;
+    const { also, ...rest } = came;
+    const { usage } = rest;
     if (isLate(row, now))
       yield* endExecutionSteps(q, row, endingOf(row, "failed"), now, { reason: TOO_LONG, usage });
-    else yield* endExecutionSteps(q, row, "done", now, came);
+    else {
+      yield* endExecutionSteps(q, row, "done", now, rest);
+      if (also) yield* also(q, now);
+    }
     return true;
   }
   if ("unclear" in came) {
@@ -683,6 +690,7 @@ function* tryAgainSteps(
     return true;
   }
   if (!(yield* parkSteps(q, job, row.id, now + RETRY_MS[errors - 1]!))) return false;
+  yield* againSteps(q, row);
   const { execution: e } = q.t;
   yield* q.exec(
     q.orm
@@ -691,6 +699,11 @@ function* tryAgainSteps(
       .where(eq(e.id, row.id)),
   );
   return true;
+}
+
+function* againSteps(q: Q, row: Execution): Steps<void> {
+  const again = executionHooks[row.kind]?.again;
+  if (again) yield* again(q, row);
 }
 
 /* Invariant: The next attempt gets a time of its own, and only a kind that looks keeps its deadline. */

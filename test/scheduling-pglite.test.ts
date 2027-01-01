@@ -215,7 +215,7 @@ describePglite((connect) => {
       workspaceId: "acme",
       ownerUserId: "owner",
       name: id,
-      status: "active",
+      status: "active" as const,
       createdAt: 0,
       lastSeenAt,
     });
@@ -232,9 +232,9 @@ describePglite((connect) => {
     const run = (id: string) => ({
       id,
       itemId: `item-${id}`,
-      kind: "work",
+      kind: "implement" as const,
       agent: "codex",
-      status: "active",
+      status: "active" as const,
       createdAt: 0,
       updatedAt: 0,
     });

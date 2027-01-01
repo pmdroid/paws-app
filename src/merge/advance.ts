@@ -678,6 +678,7 @@ async function advance(
       reason: "review",
       queued: true,
       message: "Checks passed. Waiting for a person to merge this pull request in GitHub.",
+      fact: { code: "by_hand", number: pull.number },
       manualReview: {
         pullNumber: pull.number,
         url: pullUrl(repository, pull),
@@ -806,7 +807,9 @@ async function advance(
       voice.status(q, item, step.message, `${item.id}:branch-updated:${step.head}`),
     );
     await voice.flush();
-    return { kind: "wait", reason: "ci", message: step.message, base: step.base, head: step.head };
+    const { message, base, head } = step;
+    const fact = { code: "branch_updated", main: base.slice(0, 7) } as const;
+    return { kind: "wait", reason: "ci", message, fact, base, head };
   }
   if (step.kind === "wait") return step;
   if (step.kind === "ask_conflict") {

@@ -14,6 +14,7 @@ import {
   type Db,
   type RunnerAgentSettlement,
   type RunnerExecutionStart,
+  type pgSchema,
 } from "../src/db";
 import { describeSharedPglite, seed } from "./pglite-fixtures";
 
@@ -40,7 +41,7 @@ function finish(
   db: Db,
   commandId: string,
   endedAt: number,
-  outcome = "success",
+  outcome: pgSchema.RunnerExecutionOutcome = "success",
   resolvedModel: string | null = null,
 ) {
   return db.run((q) =>
@@ -269,13 +270,13 @@ describeSharedPglite((store) => {
 
   test("a quota recheck belongs to the command and workspace that recorded it", async () => {
     const db = store();
-    const health = (kind: string, scopeId: string, workspaceId: string) => ({
+    const health = (kind: pgSchema.AccountHealthKind, scopeId: string, workspaceId: string) => ({
       kind,
       scope: "binding",
       scopeId,
       workspaceId,
       agent: "codex",
-      state: "exhausted",
+      state: "exhausted" as const,
       source: "result",
       sourceId: "command",
       bindingId: "binding",

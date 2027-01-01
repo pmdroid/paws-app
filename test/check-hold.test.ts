@@ -152,6 +152,10 @@ test("one held item re-checks every 10 minutes; its pass lifts the hold and re-r
   const alert = async () =>
     (await readAlerts(db, due)).find(({ id }) => id === `closeout_check_hold:${REPO}:rules`);
   expect(await alert()).toMatchObject({ severity: "critical", count: 3, since: NOW + 2 * MIN });
+  const shown = await alert();
+  await seed(db, (q) => q.orm.update(q.t.closeoutCheckHold).set({ line: "Zzyzx" }));
+  expect(await alert()).toEqual(shown);
+  await seed(db, (q) => q.orm.update(q.t.closeoutCheckHold).set({ line: LINE }));
   const releasedAt = due + CHECK_HOLD_RECHECK_MS + MIN;
   expect(
     await verdict(db, "a3", [["rules", "passed"]], releasedAt, undefined, probe!.id),

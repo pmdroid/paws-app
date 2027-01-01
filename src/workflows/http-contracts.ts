@@ -1,10 +1,6 @@
 import { z } from "zod";
-import {
-  PLUGIN_FIELD_KINDS,
-  WORKFLOW_MACHINES,
-  WORKFLOW_RUN_STATES,
-  WORKFLOW_STEP_STATES,
-} from "../dashboard";
+import { WORKFLOW_MACHINES, WORKFLOW_RUN_SHOWN_STATES, WORKFLOW_STEP_STATES } from "../core";
+import { PLUGIN_FIELD_KINDS } from "../dashboard";
 import { errorBody, route, type RouteContract } from "../http-contract";
 
 const text = z.string();
@@ -13,7 +9,7 @@ const number = z.number();
 const values = z.record(text, z.unknown());
 const run = z.object({
   ...{ id: text, team: maybe, workflow: text, workflowTitle: text, title: text },
-  ...{ state: z.enum(WORKFLOW_RUN_STATES), since: number, waitsForMe: z.boolean() },
+  ...{ state: z.enum(WORKFLOW_RUN_SHOWN_STATES), since: number, waitsForMe: z.boolean() },
 });
 const work = z.object({ key: text, title: text }).nullable();
 const shown = z.object({
@@ -34,6 +30,7 @@ const form = z.object({
 const step = z.object({
   ...{ name: text, title: text, after: text.array(), state: z.enum(WORKFLOW_STEP_STATES) },
   ...{ optional: z.boolean(), tries: number, result: shown.nullable() },
+  says: z.object({ line: text, detail: maybe }).nullable(),
   looked: z.object({ commands: text.array(), commit: maybe }).nullable(),
   ...{ choice: maybe, reason: maybe, hint: maybe, by: maybe, mayRetry: z.boolean() },
   ...{ write: form.nullable(), worked: form.nullable() },

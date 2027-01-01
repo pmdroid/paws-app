@@ -1,28 +1,7 @@
+import type { WorkflowMachines, WorkflowRunShownState, WorkflowStepState } from "../../core";
 import type { PluginField, PluginWork } from "./plugin-pages";
 
 export const WORKFLOWS_API_PATH = "/api/workflows";
-
-export const WORKFLOW_RUN_STATES = [
-  "waiting",
-  "stuck",
-  "running",
-  "done",
-  "stopped",
-  "replaced",
-] as const;
-/* Invariant: `waiting` has a question for a person. `stuck` has a failure that a person has to look at. */
-export type WorkflowRunNow = (typeof WORKFLOW_RUN_STATES)[number];
-export const WORKFLOW_STEP_STATES = [
-  "open",
-  "ready",
-  "running",
-  "asking",
-  "done",
-  "skipped",
-  "failed",
-  "unclear",
-] as const;
-export type WorkflowStepNow = (typeof WORKFLOW_STEP_STATES)[number];
 
 export type WorkflowRunLine = {
   id: string;
@@ -31,7 +10,7 @@ export type WorkflowRunLine = {
   workflow: string;
   workflowTitle: string;
   title: string;
-  state: WorkflowRunNow;
+  state: WorkflowRunShownState;
   since: number;
   waitsForMe: boolean;
 };
@@ -63,9 +42,11 @@ export type WorkflowRunStep = {
   name: string;
   title: string;
   after: string[];
-  state: WorkflowStepNow;
+  state: WorkflowStepState;
   optional: boolean;
   tries: number;
+  /* Invariant: What the step says about itself now, or about its result. Its state comes from Paws and not from here. */
+  says: { line: string; detail: string | null } | null;
   result: WorkflowShown | null;
   /* Invariant: What a coding agent on a virtual machine ran, and at which commit. */
   looked: { commands: string[]; commit: string | null } | null;
@@ -155,8 +136,6 @@ export type WorkflowsResponse = {
   teams: string[];
 };
 
-export const WORKFLOW_MACHINES = ["off", "ask", "automatic"] as const;
-export type WorkflowMachines = (typeof WORKFLOW_MACHINES)[number];
 export type WorkflowTeamRequest = {
   people: string[];
   repositories: string[];

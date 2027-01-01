@@ -41,7 +41,14 @@ function packaged(db: Db, extension: Extension) {
   const made = asInstalled(extension);
   const sha256 = made.build;
   const manifest = {
-    ...{ package: made.package, version, kind: "extension", id: name, sha256, label: name },
+    ...{
+      package: made.package,
+      version,
+      kind: "extension" as const,
+      id: name,
+      sha256,
+      label: name,
+    },
     ...{ apiVersion: PLUGIN_API_VERSION, needs, settings },
     ...partsOfExtension(extension),
   };

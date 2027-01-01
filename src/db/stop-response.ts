@@ -1,11 +1,12 @@
 import { wakeFlowSteps } from "./issue-flows";
-import { and, desc, eq, ilike, inArray, sql } from "drizzle-orm";
-import { hostAddress, readHostAddress } from "../core";
+import { and, eq, inArray, sql } from "drizzle-orm";
+import { hostAddress, readHostAddress, type SessionPlanStep } from "../core";
 import { type Q, type Steps, type Db } from "./db";
 import type { WorkItemRecord } from "./items";
 import { pullExecutionSteps } from "./delivery-executions";
 import { enqueueIssuePullUpdateSteps } from "./issue-source-updates";
 import { enqueueOutboxOnceSteps } from "./outbox";
+import { saveSessionProgressSteps, sessionProgressRowSteps } from "./session-progress-rows";
 import { enqueueWorkspaceWebhookSteps } from "./workspace-webhooks";
 import type { itemBranchState, itemPullRequest } from "./schema-pg";
 
@@ -259,39 +260,16 @@ type EndedSession = {
   now: number;
 };
 
-function payloadField(q: Q, key: "plan" | "identifier") {
-  const { payload } = q.t.outbox;
-  const field = sql.raw(`'${key}'`);
-  return { text: sql`(${payload}->>${field})`, type: sql`jsonb_typeof(${payload}->${field})` };
-}
-
 export function* enqueueEndedSessionFaceSteps(q: Q, input: EndedSession): Steps<void> {
-  const { outbox } = q.t;
+  const { sessionId, generation } = input;
   const identifier = input.item.key;
-  const plan = payloadField(q, "plan");
-  const previous = yield* q.one(
-    q.orm
-      .select({ plan: sql<string>`${plan.text}` })
-      .from(outbox)
-      .where(
-        and(
-          eq(outbox.target, "linear"),
-          eq(outbox.orderingKey, input.sessionId),
-          ilike(outbox.op, "linear.session.%"),
-          sql`${plan.type} = 'array'`,
-          sql`COALESCE(${payloadField(q, "identifier").text}, ${identifier}) = ${identifier}`,
-        ),
-      )
-      .orderBy(desc(outbox.id))
-      .limit(1),
-  );
-  const steps = previous
-    ? (JSON.parse(previous.plan) as { content: string; status: string }[])
-    : [];
-  const planned = steps.map((step) => ({
+  const saved = yield* sessionProgressRowSteps(q, { sessionId, identifier });
+  const planned = (saved?.cancels ?? saved?.plan ?? []).map((step): SessionPlanStep => ({
     content: step.content,
     status: step.status === "completed" ? "completed" : "canceled",
   }));
+  if (planned.length)
+    yield* saveSessionProgressSteps(q, { sessionId, generation, identifier }, { plan: planned });
   yield* enqueueOutboxOnceSteps(q, {
     target: "linear",
     op: "linear.session.plan",

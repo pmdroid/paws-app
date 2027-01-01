@@ -1,3 +1,5 @@
+import type { RunnerCommandKind } from "./schema-pg";
+import type { WorkItemState } from "../core";
 import {
   and,
   desc,
@@ -449,7 +451,8 @@ type NewRunnerCommand = {
   runnerId: string;
   runId: string | null;
   generation: number | null;
-  kind: string;
+  /* Why: Only older rows are a `task` or a `login`. */
+  kind: Exclude<RunnerCommandKind, "task" | "login">;
   envelope: unknown;
   expiresAt: number;
 };
@@ -653,7 +656,12 @@ export function* confirmRunnerWorkTeardownSteps(q: Q, input: TeardownConfirmatio
   );
 }
 
-const OVER_FOR_GOOD = ["merged", "completed", "cancelled", "failed"];
+const OVER_FOR_GOOD = [
+  "merged",
+  "completed",
+  "cancelled",
+  "failed",
+] as const satisfies readonly WorkItemState[];
 
 export function* runnerFinishedRunsSteps(q: Q, runnerId: string, limit = 64) {
   const { run, runnerWork, workItem } = q.t;

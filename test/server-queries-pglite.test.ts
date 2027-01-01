@@ -10,6 +10,7 @@ import {
   type Q,
 } from "../src/db";
 import { describePglite, insertWorkItemSteps, seed, withoutForeignKeys } from "./pglite-fixtures";
+import type { WorkItemState } from "../src/core";
 
 function workspaces(db: Db) {
   return seed(
@@ -31,7 +32,13 @@ function workspaces(db: Db) {
   );
 }
 
-function* itemSteps(q: Q, id: string, delegationId: string, sessionKey: string, state = "queued") {
+function* itemSteps(
+  q: Q,
+  id: string,
+  delegationId: string,
+  sessionKey: string,
+  state: WorkItemState = "queued",
+) {
   yield* insertWorkItemSteps(q, id);
   yield* q.exec(
     q.orm

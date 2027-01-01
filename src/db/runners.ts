@@ -1,3 +1,5 @@
+import type { RunnerExecutionOutcome, RunnerQuotaState } from "./schema-pg";
+import type { RunnerStatus } from "../core";
 import { requireAgentId } from "./agent-id";
 import { itemKeySql } from "./item-key";
 import {
@@ -52,7 +54,7 @@ export type RunnerRecord = {
   workspaceId: string;
   ownerUserId: string;
   name: string;
-  status: "active" | "paused" | "draining" | "revoked";
+  status: RunnerStatus;
   fence: number;
 };
 function runnerColumns({ t: { runner } }: Q) {
@@ -61,7 +63,7 @@ function runnerColumns({ t: { runner } }: Q) {
     workspaceId: runner.workspaceId,
     ownerUserId: runner.ownerUserId,
     name: runner.name,
-    status: sql<RunnerRecord["status"]>`${runner.status}`,
+    status: runner.status,
     fence: runner.fence,
   };
 }
@@ -1033,6 +1035,22 @@ export function* runnerStandingSteps(q: Q, runnerId: string) {
   return row ?? null;
 }
 
+export function* runnerStandingsSteps(q: Q, runnerIds: readonly string[]) {
+  const { runner } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({
+        id: runner.id,
+        status: runner.status,
+        revokedAt: runner.revokedAt,
+        lastSeenAt: runner.lastSeenAt,
+      })
+      .from(runner)
+      .where(inArray(runner.id, [...runnerIds])),
+  );
+  return new Map(rows.map(({ id, ...standing }) => [id, standing]));
+}
+
 export type UsableRunner = {
   workspaceId: string;
   userId: string;
@@ -1265,7 +1283,7 @@ export function* runnerExecutionReceiptSteps(q: Q, commandId: string, runnerId: 
 export type RunnerExecutionFinish = {
   commandId: string;
   endedAt: number;
-  outcome: string;
+  outcome: RunnerExecutionOutcome;
   resolvedModel: string | null;
   outputBytes: number;
   resetsAt: number | null;
@@ -1280,7 +1298,7 @@ export function* finishRunnerExecutionUsageSteps(q: Q, input: RunnerExecutionFin
 export type RunnerAgentSettlement = {
   runnerId: string;
   agent: string;
-  quota: { state: string; resetsAt: number | null; cooldownUntil: number } | null;
+  quota: { state: RunnerQuotaState; resetsAt: number | null; cooldownUntil: number } | null;
   clearQuota: boolean;
   model: string | null;
 };

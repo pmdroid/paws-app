@@ -1,8 +1,9 @@
+import type { UntrustedFeedbackKind } from "../core";
 import { and, eq, gt, inArray, ne, sql } from "drizzle-orm";
 import { ulid } from "../core";
 import type { Q, Steps } from "./db";
 
-export type UntrustedFeedbackKind = "review" | "review_comment" | "issue_comment" | "review_reply";
+export type { UntrustedFeedbackKind };
 
 export type UntrustedFeedback = {
   id: string;

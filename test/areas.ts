@@ -5,6 +5,9 @@ export const AREAS: Record<string, readonly string[]> = {
     "item-order-native",
     "session-mirror",
     "source-events",
+    "state-columns",
+    "state-word-*",
+    "stored-row",
     "work-start*",
   ],
   contract: [

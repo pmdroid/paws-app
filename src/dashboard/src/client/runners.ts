@@ -1,3 +1,4 @@
+import type { RunnerStatus } from "../../../core";
 import type { ViewStatus } from "./issue-tracker";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server.browser";
@@ -33,7 +34,6 @@ import type { VmProviderStatus } from "./vm-provider-catalogue";
 export const RUNNER_POLL_MS = 10_000;
 export const RUNNER_STALE_MS = 2 * RUNNER_HEARTBEAT_MS;
 
-type RunnerStatus = "active" | "paused" | "draining" | "revoked";
 export type Runner = {
   id: string;
   name: string;

@@ -1,9 +1,10 @@
 import { z } from "zod";
+import { ISSUE_SOURCE_INSTALL_STATES } from "../db";
 import { errorBody, route, type RouteContract } from "../http-contract";
 const source = z.object({
   source: z.string(),
   label: z.string(),
-  state: z.enum(["disconnected", "connecting", "connected"]),
+  state: z.enum(ISSUE_SOURCE_INSTALL_STATES),
   account: z.object({ id: z.string(), name: z.string().nullable() }).nullable(),
   problem: z.string().nullable(),
 });

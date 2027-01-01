@@ -686,6 +686,40 @@ describe("GitHub deliveries", () => {
     }
   });
 
+  async function wokenBy(payload: Record<string, unknown>) {
+    const { db, clock, id, branch } = await parked();
+    const pull = { head: { sha: head, ref: branch }, ...fields(payload.pull_request) };
+    await deliver(db, clock.now(), "pull_request", { ...payload, pull_request: pull });
+    return (await getJob(db, id))!.runAt === clock.now();
+  }
+  const fields = (value: unknown) => (value ?? {}) as Record<string, unknown>;
+
+  test.each([
+    ["edited", {}],
+    ["edited", { changes: { body: { from: "old" }, title: { from: "old" } } }],
+    ["labeled", {}],
+    ["unlabeled", {}],
+    ["assigned", {}],
+    ["review_requested", {}],
+    ["review_request_removed", {}],
+  ])("a pull request that is %s with %j leaves its merge job parked", async (action, more) => {
+    expect(await wokenBy({ action, ...more })).toBe(false);
+  });
+
+  test.each([
+    ["synchronize", {}],
+    ["ready_for_review", {}],
+    ["converted_to_draft", {}],
+    ["closed", {}],
+    ["closed", { pull_request: { merged: true } }],
+    ["reopened", {}],
+    ["edited", { changes: { base: { ref: { from: "release" } } } }],
+    ["enqueued", {}],
+    ["dequeued", {}],
+  ])("a pull request that is %s with %j wakes its merge job", async (action, more) => {
+    expect(await wokenBy({ action, ...more })).toBe(true);
+  });
+
   test("a delivery for another head or branch leaves the merge job parked", async () => {
     const { db, clock, id } = await parked();
     const runAt = (await getJob(db, id))?.runAt;
@@ -997,6 +1031,7 @@ describe("slow CI question", () => {
     expect(await parkMerge(db, job, clock.now(), { reason: "ci", ask: true })).toBe("ask");
     const input = {
       checks: "CI didn't report: GitHub started no pull_request run",
+      neverStarted: true,
       now: clock.now(),
     };
     expect(await askAboutSlowCi(db, "eng-1", input)).toBe(true);

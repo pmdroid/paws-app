@@ -3,8 +3,9 @@ import { cpSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import { citext } from "@electric-sql/pglite/contrib/citext";
-import { asc, getTableName } from "drizzle-orm";
+import { asc, getTableName, is } from "drizzle-orm";
 import { readMigrationFiles } from "drizzle-orm/migrator";
+import { PgTable } from "drizzle-orm/pg-core";
 import { drizzle } from "drizzle-orm/pglite";
 import {
   aggregateAgentCostsSteps,
@@ -413,7 +414,9 @@ describe("Postgres drizzle-kit migrations", () => {
       const tables = await client.query<{ table_name: string }>(
         "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'",
       );
-      const expected = Object.values(pgSchema).map((table) => getTableName(table));
+      const expected = Object.values(pgSchema)
+        .filter((value) => is(value, PgTable))
+        .map((table) => getTableName(table));
       expect(tables.rows.map((row) => row.table_name).sort()).toEqual(expected.sort());
       const triggers = await client.query<{ tgname: string }>(
         "SELECT tgname FROM pg_trigger WHERE tgrelid = 'work_item'::regclass AND NOT tgisinternal ORDER BY tgname",

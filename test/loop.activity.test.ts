@@ -77,6 +77,17 @@ describe("streamed activity", () => {
     expect(posted).toEqual([{ kind: "thought", body: "Reading the selected repository." }]);
   });
 
+  test("a line of the start stays temporary on its way to the session", () => {
+    const posted: ReturnType<typeof activityFromAcpEvent>[] = [];
+    const reporter = createAcpActivityReporter((activity) => posted.push(activity));
+    reporter.onEvent({ type: "progress", text: "Starting on box.\n", temporary: true });
+    reporter.onEvent({ type: "progress", text: "Preparing.\n", visible: true, temporary: true });
+    expect(posted).toEqual([
+      { kind: "thought", body: "Starting on box.", temporary: true },
+      { kind: "action", body: "Preparing.", temporary: true },
+    ]);
+  });
+
   test("agent narration stays out of the session and the final message stays the result", () => {
     const posted: Omit<ProgressUpdate, "sessionId">[] = [];
     const reporter = createAcpActivityReporter((activity) => posted.push(activity));

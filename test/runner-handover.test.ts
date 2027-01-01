@@ -22,6 +22,7 @@ import {
   saveCheckpoint,
   putWorkspaceUser,
   recordLinearInstallation,
+  type pgSchema,
 } from "../src/db";
 import { createRunnerControl } from "../src/runner-control";
 import { createRunnerHealth } from "../src/runner-health";
@@ -111,7 +112,7 @@ async function setup() {
           set: { runnerVersion: version },
         }),
     );
-  const commands = (runId: string, kind: string) =>
+  const commands = (runId: string, kind: pgSchema.RunnerCommandKind) =>
     db.run((q) =>
       q.all(
         q.orm

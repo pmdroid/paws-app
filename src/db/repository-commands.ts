@@ -1,3 +1,4 @@
+import type { RepositoryCommandState } from "./schema-pg";
 import { and, asc, eq, gt, inArray, lte, ne, sql } from "drizzle-orm";
 import { type Q, type Steps } from "./db";
 
@@ -42,7 +43,7 @@ export type RepositoryCommandRow = {
   id: string;
   runnerId: string;
   payload: string;
-  state: "pending" | "delivered" | "done" | "expired";
+  state: RepositoryCommandState;
   result: string | null;
   grantHash: string | null;
   grantExpiresAt: number | null;

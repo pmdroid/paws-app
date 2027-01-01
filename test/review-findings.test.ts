@@ -74,6 +74,7 @@ async function accept(
     identity,
     {
       id: review,
+      cause: "result",
       kind: "review",
       state: input.rejected ? "failed" : "passed",
       command: "",

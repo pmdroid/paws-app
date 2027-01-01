@@ -1,3 +1,5 @@
+import { storedRow } from "./stored-row";
+import type { IssueSourceInstallState } from "./schema-pg";
 import { and, asc, count, notInArray, eq, gt, isNull, lte, notExists, or, sql } from "drizzle-orm";
 import {
   lockLinearOrganizationSteps,
@@ -8,9 +10,10 @@ import { TERMINAL_WORK_ITEM_STATES, ulid } from "../core";
 import { jsonField } from "./json-text";
 import { ISSUE_SOURCE_TARGET } from "./issue-source-updates";
 import type { Q, Steps } from "./db";
-import type { issueSourceInstall } from "./schema-pg";
+import { issueSourceInstall } from "./schema-pg";
 
-export type IssueSourceInstallState = "disconnected" | "connecting" | "connected";
+export { ISSUE_SOURCE_INSTALL_STATES } from "./schema-pg";
+export type { IssueSourceInstallState };
 
 export type IssueSourceInstallRecord = {
   id: string;
@@ -29,12 +32,13 @@ export type IssueSourceStateArea = "cursor" | "value" | "secret";
 export type LinkedIdentityOrigin = "email" | "connect" | "plugin";
 
 function installOf(row: typeof issueSourceInstall.$inferSelect): IssueSourceInstallRecord {
+  storedRow(issueSourceInstall, row, row.id);
   return {
     id: row.id,
     workspaceId: row.workspaceId,
     source: row.source,
     instance: row.instance,
-    state: row.state as IssueSourceInstallState,
+    state: row.state,
     account: row.accountId === null ? null : { id: row.accountId, name: row.accountName },
     connectedBy: row.connectedBy,
     connectedAt: row.connectedAt,

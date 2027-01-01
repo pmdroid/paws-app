@@ -358,6 +358,7 @@ import {
   awaitsVisualReview,
   createCloseoutGate,
   formatStoredPullRequestCloseout,
+  savedCloseoutResult,
   formatRulecheckFindings,
   PolicyFetchError,
   bypassable,
@@ -458,7 +459,6 @@ import {
   isLocalRepository,
   type RepositoryAccess,
   isTerminalWorkItemState,
-  type WorkItemState,
   type Clock,
   type StageLimits,
   type RepositoryBinding,
@@ -617,6 +617,7 @@ import {
   runnerHoldsRunWorkSteps,
   runPlacementCommandSteps,
   runnerLoadSteps,
+  getPullRequestTextSteps,
   savePullRequestTextSteps,
   startCloseoutRoundSteps,
   suggestedFindingsSteps,
@@ -889,6 +890,7 @@ import {
   holdForPolicyOutage,
   policyLoadFailed,
   policyLoads,
+  policyMissing,
   policyOutageNote,
   type MainPolicyError,
 } from "./policy-outage";
@@ -1646,7 +1648,11 @@ export class Orchestrator {
       if (
         parked === "ask" &&
         itemId &&
-        (await askAboutSlowCi(this.store, itemId, { checks: waiting.message, now: this.now() }))
+        (await askAboutSlowCi(this.store, itemId, {
+          checks: waiting.message,
+          neverStarted: waiting.ask === true,
+          now: this.now(),
+        }))
       ) {
         await this.flush();
         return;
@@ -2022,28 +2028,42 @@ export class Orchestrator {
     const read = await this.readItemPull(item, pull.pullNumber, context.signal, 1);
     if (read === null || !read.open || read.merges !== "conflict") return false;
     const found = `merge attempt got ${error.message}; pull request #${pull.pullNumber} at ${read.head.slice(0, 7)}`;
-    if (await this.sendBackForConflict(item, read.head, found)) return true;
+    return (await this.returnConflict(item, read.head, found)) !== null;
+  }
+
+  /* Invariant: A conflict that may not go back to the agent any more is a question for a person. */
+  private async returnConflict(
+    item: WorkItemRecord,
+    head: string,
+    found: string,
+  ): Promise<MergeStep | null> {
+    if (await this.sendBackForConflict(item, head, found)) return { kind: "returned" };
     const base = await this.fetchUpstreamMain(item).catch(() => null);
-    const budget = await this.store.run((q) =>
-      rebaseBudgetForSteps(q, item.id, { base, files: null }, this.now()),
-    );
-    if (
-      budget.allowed ||
-      !(await askMergeHelp(this.store, {
-        itemId: item.id,
-        body: `${budget.message} Reply with guidance to continue, or stop the task.`,
-        reason: "rebase_budget_spent",
-        now: this.now(),
-        session: (current) => this.questionSession(current),
-        ask: askSteps,
-      }))
-    )
-      return false;
+    const now = this.now();
+    const [budget, returned] = await this.store.run(function* (q) {
+      const conflict = { base, files: null };
+      const left = yield* rebaseBudgetForSteps(q, item.id, conflict, now);
+      return [left, yield* rebaseReturnedForSteps(q, item.id, head)] as const;
+    });
+    const spent = !budget.allowed;
+    if (!spent && !returned) return null;
+    const why = spent
+      ? budget.message
+      : `The agent went back to rebase ${head.slice(0, 7)} and returned it unchanged. The pull request still conflicts with main.`;
+    const asked = await askMergeHelp(this.store, {
+      itemId: item.id,
+      body: `${why} Reply with guidance to continue, or stop the task.`,
+      ...(spent ? { reason: "rebase_budget_spent" } : {}),
+      now,
+      session: (current) => this.questionSession(current),
+      ask: askSteps,
+    });
+    if (!asked) return null;
     this.options.journal?.(
-      `item ${item.key} ${found}: the pull request conflicts with main and the rebase budget is spent. Asked for guidance.`,
+      `item ${item.key} ${found}: the pull request conflicts with main and ${spent ? "the rebase budget is spent" : "the last rebase changed nothing"}. Asked for guidance.`,
     );
     await this.flush();
-    return true;
+    return { kind: "asked" };
   }
 
   private async readItemPull(
@@ -3116,7 +3136,8 @@ export class Orchestrator {
     const item = await this.store.run((q) => getWorkItemSteps(q, itemId));
     const key =
       item && (await this.store.run((q) => hostDiskFullThoughtKeySteps(q, item.id, this.now())));
-    if (item && key) await this.post(item, "thought", HOST_DISK_FULL_THOUGHT, key);
+    if (item && key)
+      await this.post(item, "thought", HOST_DISK_FULL_THOUGHT, key, { about: "disk_full" });
   }
 
   private async pushWorked(repository: string): Promise<void> {
@@ -3515,6 +3536,7 @@ export class Orchestrator {
       "thought",
       waiting,
       `${item.id}:policy-read:${error.path}:${retry?.since ?? now}`,
+      { whileQueued: true },
     );
     if (
       (item.state === "verifying" && job.queue !== JOB_KIND.reverify) ||
@@ -4738,6 +4760,7 @@ export class Orchestrator {
           base,
           head: acceptedHead,
           summary: verdict.summary,
+          ...(verdict.result ? { result: savedCloseoutResult(verdict.result) } : {}),
           rulecheckParagraph:
             verdict.result?.head === acceptedHead
               ? monitorRulecheckParagraph(verdict.result.rulecheck, this.rulecheckItemUrl(item))
@@ -6716,9 +6739,7 @@ export class Orchestrator {
     const repository = await this.repositoryForItem(item);
     const repositoryName = repository ? repositoryIdOf(repository) : null;
     const policyFailed = repositoryName !== null && policyLoadFailed(result?.decision);
-    const missingPolicy =
-      result?.decision?.decision === "blocked" &&
-      result.decision.message?.startsWith("no Closeout policy on origin/main");
+    const missingPolicy = policyMissing(result?.decision);
     const startedAt = missingPolicy || policyFailed ? await this.rulesCommit(item.id) : undefined;
     const unreadable = startedAt
       ? null
@@ -7270,6 +7291,7 @@ export class Orchestrator {
                   await this.readRepositoryFile(item.id, published.repository),
                 ),
               (checks) => this.sendBackForCi(item, published.head, checks),
+              () => this.returnConflict(item, published.head, "draft"),
             );
             if (wait) return wait;
           }
@@ -7599,6 +7621,9 @@ export class Orchestrator {
         head: yield* getPublishedHeadSteps(q, item.id),
         draft: yield* getPullRequestDraftSteps(q, item.id),
         reviewer: (yield* getItemRunCommitPolicySteps(q, item.id))?.credit?.login,
+        artifacts: storedExperimental(yield* readSettingSectionsSteps(q, ["experimental"]))
+          .pullRequestArtifacts,
+        text: yield* getPullRequestTextSteps(q, item.id),
       };
     });
     if (facts === null) return { kind: "obsolete" };
@@ -7688,6 +7713,7 @@ export class Orchestrator {
       ...own,
       ...(facts.reviewer ? { reviewer: facts.reviewer } : {}),
       ...(member ? { member } : {}),
+      ...(facts.artifacts && facts.text ? { kept: facts.text } : {}),
     }).catch((error: unknown) => this.branchMoved(item, error));
     if (published === null) return { kind: "returned" };
     if (published.outcome === "foreign")
@@ -7748,12 +7774,11 @@ export class Orchestrator {
     });
     if (obsolete) return { kind: "obsolete" };
     const description = draft ? withLeftForLater(draft.body, draft.remaining ?? []) : undefined;
-    const shown = storedExperimental(
-      await this.store.run((q) => readSettingSectionsSteps(q, ["experimental"])),
-    ).pullRequestArtifacts
+    const shown = facts.artifacts
       ? await publishCloseoutArtifact({
           host,
           pull: { repository: repositoryName, number: published.pull.number },
+          live: published.pull,
           publishReport: (body) =>
             github.publishReport({
               number: published.pull.number,
@@ -7866,6 +7891,7 @@ export class Orchestrator {
         journal: this.options.journal,
       }),
       `${sessionDone === "pull_request" ? "pull-request-ready" : "pull-request-opened"}:${item.id}:${generation}`,
+      { about: sessionDone === "pull_request" ? "ready" : "opened", afterPullRequest: true },
     );
     const sessionProgress = await openSessionProgress(this.sessionActivityState(), item);
     await sessionProgress?.link("Pull request", published.pull.url);
@@ -8392,7 +8418,8 @@ export class Orchestrator {
     if (!(yield* this.jobCurrentSteps(q, item.id))) return;
     if (yield* this.stoppedSteps(q, item.id)) return;
     const state = this.progressPostState();
-    yield* postSteps(state, q, item, "response", body, key, details);
+    const shown = { ...details, afterPullRequest: true as const };
+    yield* postSteps(state, q, item, "response", body, key, shown);
   }
 
   private queueStartTimeoutHours(): number {
@@ -9103,7 +9130,7 @@ export class Orchestrator {
     if (remembered.size === 0) return;
     const states = await this.store.run((q) => workItemStatesSteps(q, [...remembered]));
     for (const itemId of remembered) {
-      const state = states.get(itemId) as WorkItemState | undefined;
+      const state = states.get(itemId);
       if (state !== undefined && state !== "failed" && !isTerminalWorkItemState(state)) continue;
       if (this.jobContexts.has(itemId) || this.liveItem(itemId)) continue;
       this.runStartHeads.delete(itemId);
@@ -10289,7 +10316,9 @@ export class Orchestrator {
       )
         await this.store.run((q) => releaseRunCapacitySteps(q, current.currentRunId!, this.now()));
     } else {
-      await this.post(current, "error", text, `fail:${current.id}:${current.version}:${reason}`);
+      await this.post(current, "error", text, `fail:${current.id}:${current.version}:${reason}`, {
+        about: "failed",
+      });
     }
     await this.dispatch();
   }
@@ -10435,7 +10464,7 @@ export class Orchestrator {
 
   private updateHook(item: WorkItemRecord): PostUpdateHook {
     return {
-      post: async (text, origin, visible) => {
+      post: async (text, origin, visible, temporary) => {
         const posts = this.progressPostState();
         if (!(await this.store.run((q) => canReportProgressSteps(posts, q, item.id))))
           throw new Error("Progress updates are closed for this run");
@@ -10446,7 +10475,10 @@ export class Orchestrator {
           const key = origin
             ? `update:${item.id}:${origin.runId}:${origin.generation}:${origin.sequence}`
             : `update:${item.id}:${this.now()}`;
-          await this.post(item, visible ? "action" : "thought", line, key);
+          await this.post(item, visible ? "action" : "thought", line, key, {
+            author: "agent",
+            temporary,
+          });
           await this.flush();
         }
         return allowed;
@@ -10466,7 +10498,7 @@ export class Orchestrator {
         const key = origin
           ? `reply:${item.id}:${origin.runId}:${origin.generation}:${origin.sequence}`
           : activityKey(this.sessionActivityState(), item.id, `reply:${item.id}`);
-        await this.post(item, "response", publicToolText(text), key);
+        await this.post(item, "response", publicToolText(text), key, { afterPullRequest: true });
         await this.flush();
         return { posted: true };
       },
@@ -13004,6 +13036,7 @@ export class Orchestrator {
               "thought",
               `Working in ${await this.store.run((q) => repositoryNameSteps(q, choice.bind))}.`,
               `${item.id}:repository`,
+              { whileQueued: true },
             );
           await this.flush();
           return true;

@@ -153,13 +153,14 @@ type VmRowName =
   | "Scheduler wait"
   | "Agent startup";
 
-const VM_ROWS: readonly VmRowName[] = [
-  "Waiting for VM",
-  "Provisioning",
-  "Installing packages",
-  "Runner setup",
-  "Scheduler wait",
-  "Agent startup",
+// Invariant: Before the VM exists there is no VM runtime to charge.
+const VM_ROWS: readonly { name: VmRowName; beforeVm: boolean; wait: boolean }[] = [
+  { name: "Waiting for VM", beforeVm: true, wait: true },
+  { name: "Provisioning", beforeVm: true, wait: false },
+  { name: "Installing packages", beforeVm: false, wait: false },
+  { name: "Runner setup", beforeVm: false, wait: false },
+  { name: "Scheduler wait", beforeVm: false, wait: false },
+  { name: "Agent startup", beforeVm: false, wait: false },
 ];
 
 /* Why: Which meter row a recorded setup step's time belongs to. A step's time runs from it to the next recorded step, so a finished "Runner online" step is the wait for the scheduler, while a current one is still the runner connecting. */
@@ -204,10 +205,9 @@ function vmSetupRows(
     if (row !== null && step.ms !== null) time.set(row, (time.get(row) ?? 0) + step.ms);
   }
   const rate = oneRate(vm);
-  return VM_ROWS.map((name): MeterRow => {
+  return VM_ROWS.map(({ name, beforeVm, wait }): MeterRow => {
     const ms = time.get(name) ?? 0;
-    // Invariant: Before the VM exists there is no VM runtime to charge.
-    const vmMs = name === "Waiting for VM" || name === "Provisioning" ? 0 : ms;
+    const vmMs = beforeVm ? 0 : ms;
     return {
       name,
       note: "",
@@ -221,7 +221,7 @@ function vmSetupRows(
             ? "Not priced"
             : money(Math.round((vmMs / HOUR_MS) * rate.hourlyMicros), rate.currency, true),
       turns: 0,
-      wait: name === "Waiting for VM",
+      wait,
     };
   });
 }

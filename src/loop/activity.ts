@@ -11,14 +11,16 @@ export const KEEPALIVE_MS = 25 * 60 * 1000;
 export const LINEAR_STALE_MS = 30 * 60 * 1000;
 
 const ACTIVITY_PART_LENGTH = 3_500;
-type AcpActivity = Omit<ProgressUpdate, "sessionId">;
+type AcpActivity = Omit<ProgressUpdate, "sessionId"> & { temporary?: true };
 
 export type ActivityOrigin = AcpEventOrigin & { part: number };
 
 export function activityFromAcpEvent(event: AcpEvent): AcpActivity | null {
   switch (event.type) {
-    case "progress":
-      return clip(event.visible ? "action" : "thought", event.text);
+    case "progress": {
+      const activity = clip(event.visible ? "action" : "thought", event.text);
+      return activity && event.temporary ? { ...activity, temporary: true } : activity;
+    }
     case "session_update":
       return null;
     case "permission":

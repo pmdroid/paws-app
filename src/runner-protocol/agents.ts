@@ -115,10 +115,12 @@ export function readAgentList(text: string): RunnerPluginAgentTarget[] {
   return AgentListSchema.parse(JSON.parse(text)).agents;
 }
 
+export const RUNNER_AGENT_STATUSES = ["current", "installing", "failed"] as const;
+export type RunnerAgentStatus = (typeof RUNNER_AGENT_STATUSES)[number];
 export const RunnerInstalledAgentSchema = z.object({
   agent: RunnerAgentIdSchema,
   version: RunnerAgentVersionSchema,
-  status: z.enum(["current", "installing", "failed"]),
+  status: z.enum(RUNNER_AGENT_STATUSES),
   target: RunnerPluginAgentTargetSchema.shape.id.optional(),
   error: z.string().min(1).max(500).optional(),
 });

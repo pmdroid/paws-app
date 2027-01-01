@@ -1,10 +1,11 @@
+import type { IssueVmState } from "../core";
 import { and, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import type { Q, Steps } from "./db";
 import type { IssueVm } from "./issue-vms";
 import { SLOT_WORK_KINDS, TEARDOWN_UNRESOLVED } from "./runner-capacity";
 
-const ON_STATES = ["awake", "unknown"];
+const ON_STATES = ["awake", "unknown"] as const satisfies readonly IssueVmState[];
 
 export type OvertimeIssueVm = {
   vm: IssueVm;

@@ -1,12 +1,13 @@
 import { insertQueuedItem } from "../src/db";
-import type { Db } from "../src/db";
+import type { Db, pgSchema } from "../src/db";
 import { json, seed } from "./pglite-fixtures";
+import type { RunnerStatus, RunStatus } from "../src/core";
 
 export function seedRunner(
   db: Db,
   id: string,
   row: {
-    status?: string;
+    status?: RunnerStatus;
     revokedAt?: number;
     lastSeenAt?: number;
     liveReportedAt?: number;
@@ -27,7 +28,7 @@ export function seedRunner(
   );
 }
 
-export function seedRun(db: Db, id: string, itemId: string, status = "active") {
+export function seedRun(db: Db, id: string, itemId: string, status: RunStatus = "active") {
   return seed(db, (q) =>
     q.orm.insert(q.t.run).values({
       id,
@@ -74,7 +75,7 @@ export function seedCommand(
   row: {
     runnerId: string;
     runId: string;
-    kind: string;
+    kind: pgSchema.RunnerCommandKind;
     generation?: number;
     expiresAt?: number;
     acknowledgedAt?: number;

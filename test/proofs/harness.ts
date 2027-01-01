@@ -148,7 +148,7 @@ export type FakeComment = {
 };
 type GitHubCall = { method: string; path: string; outcome: string; token: string };
 
-function fixtureGitHub(input: {
+export function fixtureGitHub(input: {
   pulls: FakeGitHub;
   repository: string;
   origin: string;

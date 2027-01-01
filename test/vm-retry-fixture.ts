@@ -43,7 +43,7 @@ export async function vmRetry(db: Db, legacy = false, closeout = false) {
       spec: { vcpus: 2, memoryGb: 4, diskGb: null, packages: [] },
     });
     yield* setIssueVmRunnerSteps(q, { id, runnerId });
-    yield* markIssueVmAwakeSteps(q, { id, now: NOW });
+    yield* markIssueVmAwakeSteps(q, { id, generation: 0, now: NOW });
     if (closeout) {
       yield* applyWorkItemEventSteps(q, itemId, "turn_ended", { now });
       const { body, options } = yield* runnerWaitQuestionSteps(q, itemId, 30, now + 120_000);

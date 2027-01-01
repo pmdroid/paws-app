@@ -49,7 +49,12 @@ import { actHere, ExecutionTaken } from "../executions";
 import type { ChangeRef, CodeHost } from "../plugins";
 import { LOOK_MS, PENDING_MERGE, pendingMergeOutcome, type HostOf } from "./call";
 import { readReview } from "./host";
-import { githubQueueLine, mergeThroughHostQueue, type QueueCache } from "./host-queue";
+import {
+  githubQueueLine,
+  mergeThroughHostQueue,
+  type QueueCache,
+  type QueueMergeResult,
+} from "./host-queue";
 import type { OwnComment, PullCi, PullMergeable, Readiness } from "./readiness";
 import type { StateLane } from "./result";
 import { ciFixHandoff, ciFixQuestion, ciFixRoundLine, type FailedCiCheck } from "./ci-fix";
@@ -89,6 +94,7 @@ export function reviewHold(
       return {
         kind: "wait",
         message: "A comment on the Linear issue goes to the agent before this pull request merges.",
+        fact: { code: "feedback" },
         queued: true,
         reason: "review",
       };
@@ -99,6 +105,7 @@ export function reviewHold(
       message: checks
         ? `Waiting for review checks on ${checks.head.slice(0, 7)}: ${checks.names.join(", ")}.`
         : "Requested changes go back to the agent before this pull request merges.",
+      fact: { code: "feedback" },
       queued: true,
       reason: "review",
     };
@@ -451,7 +458,12 @@ export async function mergeQueueTurn(
   if (await mergesAlongside({ store, item, caps }, place, pull, held)) return undefined;
   await observeHeldCi({ store, item, caps }, pull);
   if (await caps.stopped()) return undefined;
-  return { message: `${mergeQueueLine(place)}. ${first}`, queued: true, reason: "ahead" };
+  return {
+    message: `${mergeQueueLine(place)}. ${first}`,
+    fact: { code: "lane", ahead: place.position - 1 },
+    queued: true,
+    reason: "ahead",
+  };
 }
 
 async function reviewWait(
@@ -484,7 +496,8 @@ async function reviewWait(
   caps.voice.afterPullRequest(item, notice, key);
   await observeHeldCi(merge, pull);
   if (await caps.stopped()) return undefined;
-  return { message: body, queued: true, reason: "review" };
+  const code = review === "required" ? "approval" : "changes_requested";
+  return { message: body, fact: { code, queue: true }, queued: true, reason: "review" };
 }
 
 export async function reviewBeforeGit(
@@ -743,6 +756,7 @@ export async function mergeThroughGitHubQueue(
       return {
         kind: "wait",
         message: line,
+        fact: { code: "host_queue", position: result.position },
         head,
         reason: (result.position ?? 1) > 1 ? "ahead" : "ci",
         githubQueue: { queued: true, position: result.position, state: "queued", line },
@@ -795,20 +809,13 @@ export async function mergeThroughGitHubQueue(
     case "conflict":
       return githubQueueConflict(merge, published, `${result.message}.`);
     case "review":
-      return waitForGitHubReview(merge, published, {
-        said: result.message,
-        wait: result.message,
-      });
+      return waitForGitHubReview(merge, published, result);
     case "closed":
       return askGitHubQueueRemoval(
         merge,
         `${pull.url ?? `Pull request #${pull.number}`} was closed on GitHub while it waited for the ${name} merge queue.`,
       );
-    case "blocked": {
-      const review = reviewRefusal(result.message);
-      if (review) return waitForGitHubReview(merge, published, review);
-      return { kind: "failed", reason: "merge", message: result.message };
-    }
+    case "blocked":
     case "sha_moved":
       return { kind: "failed", reason: "merge", message: result.message };
   }
@@ -879,30 +886,17 @@ async function markMergeWait(
   }
 }
 
-const REVIEW_REFUSAL =
-  /\b(?:code owners? review|approving reviews?|reviews? (?:is |are )?required|changes (?:were |are )?requested)\b/i;
-
-function reviewRefusal(message: string): { said: string; wait: string } | null {
-  const said = message
-    .replace(/^.*?merge queue:\s*/i, "")
-    .replace(/^pull request\s+/i, "")
-    .trim();
-  if (!REVIEW_REFUSAL.test(said)) return null;
-  const owners = /waiting on (code owners? review from .+?)\.?$/i.exec(said);
-  return { said, wait: owners ? `Waiting for ${owners[1]}.` : `Waiting for a review: ${said}` };
-}
-
 async function waitForGitHubReview(
   merge: MergeContext,
   published: MergePull,
-  review: { said: string; wait: string },
+  review: Extract<QueueMergeResult, { outcome: "review" }>,
 ): Promise<MergeStep> {
   const { store, item, caps } = merge;
   const { repository, pull, head } = published;
   const name = `${repository.owner}/${repository.repo}`;
   const link = pull.url ?? `pull request #${pull.number}`;
 
-  const message = `${review.wait} Paws adds ${link} to the ${name} GitHub merge queue once it is approved.`;
+  const message = `${review.message} Paws adds ${link} to the ${name} GitHub merge queue once it is approved.`;
   await store.run((q) =>
     caps.voice.status(q, item, message, `${item.id}:github-queue:review:${head}`),
   );
@@ -911,6 +905,7 @@ async function waitForGitHubReview(
     kind: "wait",
     reason: "review",
     message,
+    fact: { code: review.changesRequested ? "changes_requested" : "approval", queue: true },
     head,
     githubQueue: { queued: false },
     githubReview: { link, said: review.said },

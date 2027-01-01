@@ -77,7 +77,7 @@ export function createWorkflows(options: WorkflowOptions) {
   const sources = () => store.run(workflowSourcesSteps);
 
   const kinds: ExecutionKinds = {
-    [STEP]: stepKind({ store, own, kitOf, ended }),
+    [STEP]: stepKind({ store, own, kitOf, ended, now }),
     [ASK]: askKind({ store, kitOf, ended, now, ...helper }),
     [LOOK]: lookStepKind({ store, kitOf, ended, machines }),
     [MERGED]: mergedKind({ store, readMerge, ended, now }),

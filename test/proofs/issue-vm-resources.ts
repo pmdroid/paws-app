@@ -136,7 +136,10 @@ export default {
     const holds = await Promise.all([pass(read, "large"), pass(read, "large")]);
     setTimeout(() => gate.resolve(), 100);
     await waitFor(read);
-    const waiting = { wait: "Reading the repository VM requirements" };
+    const waiting = {
+      ...{ wait: "Reading the repository VM requirements" },
+      why: { code: "reading_requirements" },
+    };
     proof.expect(
       "read-only placements wait for one git read",
       holds.every((result) => Bun.deepEquals(result, waiting)) &&

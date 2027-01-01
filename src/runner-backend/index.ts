@@ -1683,11 +1683,13 @@ export function createRemoteAgentRunner(options: {
               } else if (previousRunnerId && previousRunnerId !== selected.id)
                 await emit({
                   type: "progress",
+                  temporary: true,
                   text: `Starting a new session on ${where}; ${await runnerName(previousRunnerId)} is unavailable.\n`,
                 });
               else if (resumes && freshSession && preferRunnerId && profile?.provider)
                 await emit({
                   type: "progress",
+                  temporary: true,
                   text: `Starting a new session on ${where}; ${agentName(profile.agent)} can't continue an earlier one through ${providerLabel(store, profile.provider)}.\n`,
                 });
               else if (
@@ -1697,6 +1699,7 @@ export function createRemoteAgentRunner(options: {
               )
                 await emit({
                   type: "progress",
+                  temporary: true,
                   text: resumeSessionId
                     ? `Continuing the agent's session on ${where}.\n`
                     : selected.id === session.runnerId &&
@@ -1707,7 +1710,8 @@ export function createRemoteAgentRunner(options: {
                         ? `Starting a new session on ${where}; this runner version can't resume the earlier session.\n`
                         : `Starting a new session on ${where}; ${await runnerName(session.runnerId)} is ${sessionBusy ? "busy" : "unavailable"}.\n`,
                 });
-              else await emit({ type: "progress", text: `Starting on ${where}.\n` });
+              else
+                await emit({ type: "progress", text: `Starting on ${where}.\n`, temporary: true });
               const modelNote = profile && !resumeSessionId && providerModelNote(store, profile);
               if (modelNote) await emit({ type: "progress", text: `${modelNote}\n` });
               return {
@@ -1875,7 +1879,7 @@ export function createRemoteAgentRunner(options: {
                   { itemId: owner, sessionId, runId: selected.runId },
                   await store.run((q) => getWorkItemSteps(q, owner)),
                 );
-                if (stored.status === "cancelled" || stored.cancelledAt !== null)
+                if (stored.cancelledAt !== null)
                   throw new Error("Remote runner question was cancelled");
                 if (stored.status !== "answered" || stored.answer === null) {
                   openQuestion = stored.id;
@@ -2140,7 +2144,10 @@ export function createRemoteAgentRunner(options: {
               if (event.type === "progress" && event.preparation) {
                 observePreparation(event, row.receivedAt);
                 if (event.preparation !== "finished")
-                  await emit({ type: "progress", text: event.text + "\n", visible: true }, origin);
+                  await emit(
+                    { type: "progress", text: event.text + "\n", visible: true, temporary: true },
+                    origin,
+                  );
               } else if (
                 event.type === "progress" &&
                 !(event.notice && /^Installed runtimes /.test(event.text))

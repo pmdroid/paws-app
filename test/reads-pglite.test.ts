@@ -58,7 +58,7 @@ describePglite((connect) => {
     await seed(
       db,
       question("q2", 2, { options: json(db, ["Yes", { label: "No" }, { value: "Later" }, 3]) }),
-      question("q1", 1, { kind: "approval" }),
+      question("q1", 1, { kind: "repository" }),
       question("q3", 3, { cancelledAt: 4 }),
       question("q4", 4, { status: "answered" }),
     );

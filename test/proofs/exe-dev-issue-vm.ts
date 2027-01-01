@@ -3,7 +3,7 @@ import { createExeDevVmPlugin, exeDevVmDefinition } from "../../packages/plugin-
 import { TEST_VMS, testOwnVms } from "../vm-providers";
 import { eq } from "drizzle-orm";
 import { vmProviderTokenPath } from "../../src/config";
-import { FakeClock } from "../../src/core";
+import { FakeClock, type WorkItemState } from "../../src/core";
 import { writeSecretFile } from "../../src/credentials";
 import {
   issueVmProviderIdSteps,
@@ -187,7 +187,7 @@ export default {
       (await db.run((q) => issueVmProviderIdSteps(q, row.id))) === name,
     );
     const hour = 3_600_000;
-    const setState = async (itemId: string, state: string) => {
+    const setState = async (itemId: string, state: WorkItemState) => {
       await db.run((q) =>
         q.exec(q.orm.update(q.t.workItem).set({ state }).where(eq(q.t.workItem.id, itemId))),
       );

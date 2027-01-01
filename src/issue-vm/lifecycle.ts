@@ -54,7 +54,7 @@ import {
 
 import { IssueVmAgentError, issueVmAgentSteps, waitForIssueVmAgent } from "./agent-ready";
 import { IssueVmNetworkError } from "./network-check";
-import { WakeCheckError } from "./wake-error";
+import { isVmTimeout, WakeCheckError } from "./wake-error";
 import { DEFAULT_ISSUE_VM, IssueVmTooLargeError } from "./resources";
 
 export const ISSUE_VM_DEADLINE_MS: Record<IssueVmOperation, number> = {
@@ -523,6 +523,11 @@ export function createIssueVmLifecycle(
               deadlineAt: null,
             }
           : { state: "unknown" };
+      if (set.state === "failed" && isVmTimeout(error)) {
+        const { generation } = begun;
+        const failed = { stage: "failed", code: "timed_out", at: now() };
+        set.providerProgress = { generation, operation: op, ...failed };
+      }
       const hold = op === "create" ? createHold(error) : undefined;
       await stopped(begun, set, errorText(error), hold);
     } finally {
@@ -597,7 +602,7 @@ export function createIssueVmLifecycle(
               ? { state: "failed", failure: `The VM woke after its ${vm.operation} deadline` }
               : missedCreate
                 ? { state: "failed", failure: vm.failure }
-                : { state: found, failure: null };
+                : { state: found, failure: null, providerProgress: null };
     return move(vm, { ...set, operation: null, deadlineAt: null }, `found=${found}`);
   }
 
@@ -656,7 +661,9 @@ export function createIssueVmLifecycle(
     }
     const goneAt = now();
     const item = await store.transaction(function* (q) {
-      const change = yield* setIssueVmStateSteps(q, { id: vm.id, state: "deleted", now: goneAt });
+      const { id, generation } = vm;
+      const set = { id, generation, state: "deleted", now: goneAt } as const;
+      const change = yield* setIssueVmStateSteps(q, set);
       if (!change.ok) return null;
       yield* revokeIssueVmRunnerSteps(q, vm, goneAt);
       const found = vm.itemId ? yield* getWorkItemSteps(q, vm.itemId) : null;

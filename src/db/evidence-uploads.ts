@@ -1,19 +1,13 @@
+import type { EvidenceUploadState } from "../core";
 import { and, eq, inArray } from "drizzle-orm";
 import { JOB_KIND, ulid } from "../core";
 import { type Q, type Steps } from "./db";
 import { enqueueJobSteps } from "./jobs";
 import type { evidenceUpload } from "./schema-pg";
 
-export type EvidenceUploadState =
-  | "waiting"
-  | "sending"
-  | "confirmed"
-  | "failed"
-  | "unsupported"
-  | "uncertain";
-export type EvidenceUpload = Omit<typeof evidenceUpload.$inferSelect, "state"> & {
-  state: EvidenceUploadState;
-};
+export type { EvidenceUploadState };
+
+export type EvidenceUpload = typeof evidenceUpload.$inferSelect;
 export type EvidenceUploadResult =
   | { state: "confirmed"; url: string; hostId?: string }
   | { state: "failed" | "unsupported" | "uncertain"; error: string };

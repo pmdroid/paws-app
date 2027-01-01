@@ -137,7 +137,7 @@ test("a GitHub package made for another Paws doesn't run, and says so", async ()
         label: "GitHub", addresses: {}, texts: {}, connect() {}, disconnect() {}, host() {} });`,
     );
     const sha256 = new Bun.CryptoHasher("sha256").update(code).digest("hex");
-    const described = { id: "github", kind: "code-host", label: "GitHub", apiVersion: 1 };
+    const described = { id: "github", kind: "code-host", label: "GitHub", apiVersion: 1 } as const;
     const manifest = {
       format: 1,
       package: PLUGIN,
