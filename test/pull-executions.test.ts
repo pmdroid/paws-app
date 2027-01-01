@@ -340,6 +340,23 @@ describe("the pull request execution", () => {
     expect(await w.call()).toMatchObject({ state: "done", number: 1 });
   });
 
+  test("the finished one is known after an early draft, also when nothing is left to change", async () => {
+    const w = await world();
+    await w.publish({ early: true });
+    expect((await w.call())!.input.early).toBe(true);
+    await w.publish({ recordedPull: 1 });
+    await w.publish({ head: NEXT, early: true, recordedPull: 1 });
+    expect((await w.call())!.input).toMatchObject({ head: NEXT, early: true });
+    await w.publish({ head: NEXT, recordedPull: 1 });
+    const call = (await w.call())!;
+    expect(call).toMatchObject({ state: "done", result: { outcome: "published" } });
+    expect(call.input.head).toBe(NEXT);
+    expect(call.input.early).toBeUndefined();
+    await w.publish({ head: NEXT, recordedPull: 1 });
+    await w.publish({ head: NEXT, early: true, recordedPull: 1 });
+    expect((await w.call())!.id).toBe(call.id);
+  });
+
   test("a commit that its workflow holds isn't pushed, but an early draft for its CI is", async () => {
     const w = await world();
     await withFlow(w, ITEM, WHOLE);
@@ -424,7 +441,7 @@ describe("the pull request execution", () => {
     await flow.answer("land", "go");
     w.remote.branches.set(BRANCH, NEXT);
     await accept(NEXT);
-    expect((await w.call())!.input.head).toBe(HEAD);
+    expect((await w.call())!.input.head).toBe(NEXT);
     expect(await flow.states()).toMatchObject({ pr: "done", land: "asking", merge: "open" });
   });
 

@@ -8,7 +8,6 @@ import {
   getConfirmedRemoteMergeSteps,
   getItemCandidateSteps,
   getItemPullRequestSteps,
-  getPublishedHeadSteps,
   getWorkItemRepositorySteps,
   getWorkItemSteps,
   listWorkGroupChildrenSteps,
@@ -134,8 +133,8 @@ function* commitSteps(q: Q, item: WorkItemRecord, place: number): Steps<Commit |
   return commit === null ? null : { repository, base: item.checkpoint?.baseSha ?? "", commit };
 }
 
-/* Invariant: What `paws/pull-request` gives, once the pull request has the commit that may merge. The merge lane pushes a rebase
- * itself, so there isn't always an execution for the commit. */
+/* Invariant: What `paws/pull-request` gives, once the finished pull request has the commit that may merge. A draft that Paws
+ * opened early for CI isn't finished. */
 function* openedSteps(
   q: Q,
   itemId: string,
@@ -143,12 +142,8 @@ function* openedSteps(
 ): Steps<(Commit & { link: string }) | null> {
   const pull = yield* pullExecutionSteps(q, itemId);
   const merge = yield* mergeExecutionSteps(q, itemId);
-  const published = yield* getPublishedHeadSteps(q, itemId);
-  const heads = [
-    ...(published === null ? [] : [published]),
-    ...(pull?.result?.outcome === "published" ? [pull.input.head] : []),
-    ...(merge ? [merge.input.head] : []),
-  ];
+  const finished = pull?.result?.outcome === "published" && !pull.input.early;
+  const heads = [...(finished ? [pull.input.head] : []), ...(merge ? [merge.input.head] : [])];
   for (const head of heads)
     if (yield* sameWorkSteps(q, itemId, passed.commit, head)) {
       const link = (yield* getItemPullRequestSteps(q, itemId))?.pullUrl ?? pull?.result?.url ?? "";
