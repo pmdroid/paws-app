@@ -143,6 +143,8 @@ export const workflowStep = pgTable(
     reason: text(),
     hint: text(),
     by: text(),
+    /* Invariant: Since when a ready step waits for an admin to set up its plugin. It has no execution then. */
+    setupSince: bigint("setup_since", { mode: "number" }),
     /* Invariant: The plugin's title and its fixed words when the run began. They outlive the plugin. */
     title: text(),
     words: jsonb().$type<FixedWords>(),
@@ -151,6 +153,9 @@ export const workflowStep = pgTable(
     primaryKey({ columns: [table.runId, table.name] }),
     foreignKey({ columns: [table.runId], foreignColumns: [workflowRun.id] }).onDelete("cascade"),
     index("workflow_step_execution").on(table.executionId),
+    index("workflow_step_ready")
+      .on(table.runId)
+      .where(sql`state = 'ready'`),
   ],
 );
 
