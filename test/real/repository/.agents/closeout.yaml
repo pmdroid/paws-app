@@ -1,0 +1,11 @@
+specVersion: "0.1"
+retry:
+  maxFailedAttemptsPerItem: 1
+  scope: task
+items:
+  - id: run-files
+    kind: command
+    gate: beforePR
+    exec: ["sh", "check.sh"]
+    timeoutSeconds: 60
+    ci: check

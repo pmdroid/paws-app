@@ -33,7 +33,7 @@ test("a GitHub field that does not exist fails, as Commit.pushedAt did in #1550"
 test("a valid Linear query passes", () => {
   const problems = checkDocument(
     {
-      file: "src/linear/acme.ts",
+      file: "packages/plugin-linear/src/linear/acme.ts",
       line: 1,
       api: "linear",
       text: 'query AcmeIssue { issue(id: "ACME-1") { id identifier state { type } } }',
@@ -49,7 +49,7 @@ test("documents resolve string and number constants from the same file", () => {
     'const FIELDS = "id identifier";',
     "const query = `query AcmeIssues { issues(first: ${LIMIT}) { nodes { ${FIELDS} } } }`;",
   ].join("\n");
-  const found = documentsIn("src/linear/acme.ts", source);
+  const found = documentsIn("packages/plugin-linear/src/linear/acme.ts", source);
   expect(found.problems).toEqual([]);
   expect(found.documents.map((document) => document.text)).toEqual([
     "query AcmeIssues { issues(first: 50) { nodes { id identifier } } }",
@@ -58,9 +58,9 @@ test("documents resolve string and number constants from the same file", () => {
 
 test("an interpolated value that is not a constant is reported, not skipped", () => {
   const source = "const run = (name: string) => `query Acme { ${name} { id } }`;";
-  expect(documentsIn("src/linear/acme.ts", source).problems).toEqual([
+  expect(documentsIn("packages/plugin-linear/src/linear/acme.ts", source).problems).toEqual([
     {
-      file: "src/linear/acme.ts",
+      file: "packages/plugin-linear/src/linear/acme.ts",
       line: 1,
       api: "linear",
       message: "interpolates a value that is not a constant in this file",
@@ -71,8 +71,9 @@ test("an interpolated value that is not a constant is reported, not skipped", ()
 test("only GitHub and Linear modules are checked", () => {
   expect(apiForFile("packages/plugin-github/src/github/readiness.ts")).toBe("github");
   expect(apiForFile("packages/plugin-linear/src/linear/sessions.ts")).toBe("linear");
-  expect(apiForFile("src/linear/acknowledge.ts")).toBe("linear");
+  expect(apiForFile("packages/plugin-linear/src/linear/acknowledge.ts")).toBe("linear");
   expect(apiForFile("src/doctor/probe.ts")).toBe("linear");
+  expect(apiForFile("test/real/linear.ts")).toBe("linear");
   expect(apiForFile("src/merge/advance.ts")).toBeNull();
 });
 

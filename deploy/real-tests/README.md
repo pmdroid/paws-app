@@ -1,0 +1,113 @@
+# Test Paws on real services
+
+Three commands test Paws on a real Boat VM, in a real Tailscale network, and with real Linear and GitHub. They run on a test server with test accounts that hold nothing else. Ordinary tests and CI never start them.
+
+| Command                           | What it does                                                         | What it can cost                                       |
+| --------------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------ |
+| `verify:real vm`                  | Makes one VM, puts it to sleep, wakes it and deletes it              | About 1 cent: one small Boat VM for at most 30 minutes |
+| `verify:real vm --agent scripted` | The same, and checks that an agent is installed on the VM            | The same                                               |
+| `verify:real linear finished`     | Makes a Linear issue and follows it until its pull request is merged | The same                                               |
+
+The agent is a small script, so no run pays for a model. A run prints one line for each step and ends with the steps as JSON, without any key. It stops after 30 minutes or at Ctrl+C, and then deletes its VM first. If it is killed, the hourly clean-up deletes the VM after three to four hours, which costs about 7 cents.
+
+## Set up the server
+
+You need a server with Ubuntu 24.04, 2 CPUs and 4 GB, with [Tailscale](https://tailscale.com/download/linux) signed in to a test tailnet. No other Paws may run on it.
+
+1. Install [Bun](https://bun.sh/docs/installation) 1.4.4 or newer as `/usr/local/bin/bun`. Then add the user and the repository:
+
+   ```sh
+   sudo apt-get update && sudo apt-get install -y git curl jq
+   sudo useradd --system --create-home --home-dir /var/lib/paws-test --shell /bin/bash paws-test
+   sudo install -d -o paws-test -g paws-test /srv/paws-app
+   sudo install -d -m 0700 -o paws-test -g paws-test /etc/paws-real
+   sudo -iu paws-test git clone https://github.com/pmdroid/paws-app /srv/paws-app
+   sudo -iu paws-test sh -c 'cd /srv/paws-app && bun install --frozen-lockfile && bun run build:dashboard'
+   ```
+
+2. Follow [Paws reachable only on Tailscale](../../docs/create-vm.md#paws-reachable-only-on-tailscale) for the OAuth client, the tag and the policy rule. Use the test server as `paws` there.
+
+3. Save the settings as `/etc/paws-real/real.env`, owned by `paws-test` with mode `0600`. Write the keys only there:
+
+   ```sh
+   PAWS_REAL_BOAT_KEY=
+   PAWS_REAL_BOAT_ACCOUNT=
+   PAWS_REAL_TAILSCALE_SECRET=
+   ```
+
+   The Boat account needs a plan that can turn auto-stop off, and zero data retention turned off. The key needs the scopes `sandbox.create`, `sandbox.read`, `sandbox.update`, `sandbox.stop`, `sandbox.resume`, `sandbox.delete`, `exec`, `network.write` and `account.read`. Boat shows the account's ID for the key:
+
+   ```sh
+   sudo -iu paws-test sh -c '. /etc/paws-real/real.env
+   curl -fsS -H "Authorization: Bearer $PAWS_REAL_BOAT_KEY" https://boat.dev/api/v1/me | jq -r .user.id'
+   ```
+
+   Every command first checks that the key belongs to this account, and changes nothing if it doesn't.
+
+4. Start the hourly clean-up, and look at its first run. It deletes VMs of this account that Paws made and that are older than three hours:
+
+   ```sh
+   sudo cp /srv/paws-app/deploy/real-tests/paws-real-clean-up.* /etc/systemd/system/
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now paws-real-clean-up.timer
+   sudo systemctl start paws-real-clean-up.service
+   journalctl -u paws-real-clean-up.service -n 20
+   ```
+
+   `clean-up --dry` only shows what it would delete.
+
+## Run one VM's whole life
+
+Open a shell as the test user with `sudo -iu paws-test`, and run all commands below in `/srv/paws-app`:
+
+```sh
+cd /srv/paws-app
+bun --env-file=/etc/paws-real/real.env run verify:real vm
+bun --env-file=/etc/paws-real/real.env run verify:real vm --agent scripted
+```
+
+A good run shows `ok` in front of every step and ends with `"ok":true`. Otherwise the line with `failed` says what went wrong, and the first line names the file with Paws' own log.
+
+## Connect Linear and GitHub
+
+This is done once. The test Paws keeps the connections in `PAWS_REAL_HOME`.
+
+1. Make a public GitHub repository for the tests, and push the files of [`test/real/repository`](../../test/real/repository) to its `main` branch.
+2. Make a Linear workspace for the tests, with one team, and a personal API key of the person who will connect it.
+3. Add the rest of the settings. `PAWS_REAL_LINEAR_TEAM` is the team's key, such as `TEST`:
+
+   ```sh
+   PAWS_REAL_HOME=/var/lib/paws-test/paws
+   PAWS_REAL_LINEAR_KEY=
+   PAWS_REAL_LINEAR_TEAM=
+   PAWS_REAL_GITHUB_REPOSITORY=owner/name
+   PAWS_REAL_WEBHOOK_URL=https://<full-magicdns-name>
+   ```
+
+4. Make the webhook port public with `sudo tailscale funnel --bg 8790`. It answers only signed webhooks.
+5. Open the test Paws. Forward its port from your own computer with `ssh -L 8787:127.0.0.1:8787 <server>`, and open `http://127.0.0.1:8787`:
+
+   ```sh
+   bun --env-file=/etc/paws-real/real.env run verify:real paws
+   ```
+
+6. Connect Linear as in [Work from Linear](../../docs/standalone.md#work-from-linear), from step 3. Connect GitHub as in [Work with GitHub](../../docs/standalone.md#work-with-github), steps 2 to 6, and choose the test repository alone. Then add both webhooks as in [Let webhooks in](../../docs/standalone.md#let-webhooks-in), steps 3 and 4. The plugins are installed already.
+7. Stop this Paws with Ctrl+C. Only one command can use it at a time.
+
+## Run one issue to its merge
+
+```sh
+bun --env-file=/etc/paws-real/real.env run verify:real linear finished
+```
+
+The run refuses to start unless Paws is connected to the workspace of the Linear key and to the test repository alone. A good run ends with these steps, each with `ok`:
+
+- Paws used one VM, and the agent worked one turn.
+- Every check passed the first time, and nothing went back or started again.
+- GitHub merged one pull request with the commit that Paws accepted, and the new file is on `main`.
+- Linear shows the issue as done, with one answered session.
+- The VM is gone, in Paws and at Boat.
+
+The run deletes its Linear issue at the end, also after a failure. The merged pull request and its file in `runs/` stay. After a failure, close its pull request by hand.
+
+The run doesn't test reviews: Paws gives them only to the agents that come with it, and the scripted agent isn't one.

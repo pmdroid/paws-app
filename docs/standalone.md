@@ -265,6 +265,8 @@ Paws still contacts a few other addresses: the Paws and Ubuntu package repositor
 
 ## Check the installation
 
+To test Paws itself on real Boat, Linear and GitHub accounts, see [Test Paws on real services](../deploy/real-tests/README.md).
+
 Use this list on a clean computer, before you rely on an installation or after an update. Write down the Paws version (`git rev-parse --short HEAD`), the runner version (`dpkg-query -W paws-runner`), the date and the result of every step. Stop at the first step that fails and keep its message.
 
 1. **Block GitHub and Linear.** After [Install Paws](#install-paws), save this as `block.sh` and run it with `bash block.sh`. It blocks the computer and its VMs until the next restart of the computer:
