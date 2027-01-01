@@ -21,7 +21,6 @@ const named: Record<string, AgentProfiles> = {
     reviewer: { agent: "codex", model: "gpt-6.2-sol", effort: "high" },
   },
 };
-// Each run records the provider that serves the agent the file names.
 const saved = ({ implementer, reviewer }: AgentProfiles) => ({
   implementer: { ...implementer, provider: PROVIDERS[implementer.agent] },
   reviewer: { ...reviewer, provider: PROVIDERS[reviewer.agent] },
