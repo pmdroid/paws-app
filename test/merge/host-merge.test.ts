@@ -206,11 +206,15 @@ describe("a merge through a code host", () => {
 
 describe("a host that asks Paws to wait", () => {
   test("a merge refused by a rate limit ends with the time until the host takes it", async () => {
-    for (const merges of [[], [lost]]) {
+    /* Why: The host can still do a merge whose answer got lost, whatever it says to the next one. */
+    for (const { merges, NoMerge } of [
+      { merges: [], NoMerge: MergeCallError },
+      { merges: [lost], NoMerge: HostReadError },
+    ]) {
       const retryAt = START + 600_000;
       const { merge, sent, slept } = scripted({ merges: [...merges, { ...lost, retryAt }] });
       const error = await merge().catch((caught: unknown) => caught);
-      expect(error).toBeInstanceOf(MergeCallError);
+      expect(error).toBeInstanceOf(NoMerge);
       const waited = slept.reduce((sum, ms) => sum + ms, 0);
       expect(error).toMatchObject({ retryAfterMs: 600_000 - waited });
       expect(sent).toHaveLength(merges.length + 1);

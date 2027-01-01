@@ -47,7 +47,7 @@ export const mayGoOn = (itemId: string, gate: FlowGate) =>
 
 export const flowHolds = (store: Db, itemId: string, head: string | null) =>
   store.transaction(function* (q) {
-    return head !== null && (yield* flowHoldSteps(q, itemId, "pull", head)) !== null;
+    return head !== null && (yield* flowHoldSteps(q, itemId, "merge", head)) !== null;
   });
 
 /* Invariant: Null when the workflow lets this commit go on. Work that it holds must not keep the others of its repository

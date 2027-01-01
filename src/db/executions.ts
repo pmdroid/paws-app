@@ -287,7 +287,7 @@ function retriedAs(newest: Execution, input: unknown): string {
 type Ending = Exclude<ExecutionState, Open>;
 
 const TOO_LONG = "It took too long.";
-const looksOf = ({ kind }: Pick<Execution, "kind">) => executionHooks[kind]?.looks === true;
+export const looksOf = ({ kind }: Pick<Execution, "kind">) => executionHooks[kind]?.looks === true;
 
 /* Invariant: The limit of an attempt here. Another control plane that goes on with it gets no more time. The deadline of
  * a kind that looks belongs to the change outside, so it ends no look, and what a look finds counts whenever it comes.

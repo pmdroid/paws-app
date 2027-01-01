@@ -249,6 +249,32 @@ describe("a merge call that may still land", () => {
     });
   });
 
+  test.each([false, true])(
+    "a rate limit says nothing about the lost call before it, so a stop waits (it landed: %p)",
+    async (landed) => {
+      const h = await open();
+      const item = await h.addItem("ENG-1");
+      let calls = 0;
+      h.state.wrapHost = (host) => ({
+        ...host,
+        merge: async () => {
+          calls += 1;
+          if (calls === 1) return { outcome: "unknown", message: "socket hang up" };
+          if (landed) h.state.handMerged.set(item.pull, "landed-late");
+          const retryAt = h.clock.now() + 600_000;
+          return { outcome: "unknown", message: "API rate limit exceeded", retryAt };
+        },
+      });
+      await expect(h.pass(item.id)).rejects.toThrow("API rate limit exceeded");
+      expect(calls).toBe(2);
+      const command = { type: "stop", source: "dashboard", itemId: item.id } as const;
+      const stopped = await applyWorkCommand(h.db, { ...command, requestedAt: h.clock.now() });
+      expect(stopped).toMatchObject({ applied: false, deferred: true });
+      expect((await getWorkItem(h.db, item.id))?.state).toBe("merge_queue");
+      expect((await mergeOf(h.db, item.id))?.state).toBe("waiting");
+    },
+  );
+
   test("each call ends with the signal that it got", async () => {
     const h = await open();
     const item = await h.addItem("ENG-1");
