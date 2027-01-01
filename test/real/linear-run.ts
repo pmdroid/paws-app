@@ -1,12 +1,12 @@
 import { eq } from "drizzle-orm";
 import type { Db } from "../../src/db";
 import { TERMINAL_WORK_ITEM_STATES } from "../../src/core";
-import type { BoatAccount } from "./boat";
 import { pawsFacts, pawsRecords } from "./facts";
 import type { PublicRepository } from "./github";
 import type { LinearAccount } from "./linear";
 import { check, until, type Steps, type Wait } from "./steps";
-import { goneAtBoat, removeVmNow } from "./vm-life";
+import type { VmAccount } from "./vm-account";
+import { goneAtProvider, removeVmNow } from "./vm-life";
 
 const MINUTE = 60_000;
 /* Why: What the scripted agent writes once a tool of Paws answered it. */
@@ -20,7 +20,7 @@ type LinearRun = {
     start(run: Case): Promise<string>;
   };
   github: PublicRepository;
-  boat: Pick<BoatAccount, "vm" | "runnerVms" | "remove">;
+  account: Pick<VmAccount, "title" | "vmName" | "vm" | "vms" | "remove">;
   network: { remove(machine: string): Promise<void> };
   steps: Steps;
   say(line: string): void;
@@ -29,10 +29,10 @@ type LinearRun = {
 type Case = { title: string; description: string };
 
 /* Why: One issue, from Linear to its merge, with nobody helping. Paws' own records say whether it went
- * through without a second try. Linear, GitHub and Boat say whether it really happened.
+ * through without a second try. Linear, GitHub and the VM provider say whether it really happened.
  */
 export async function linearRun(run: LinearRun): Promise<void> {
-  const { store, runId, linear, github, boat, steps, say, wait } = run;
+  const { store, runId, linear, github, account, steps, say, wait } = run;
   const { step } = steps;
   const file = `runs/${runId}.txt`;
   let itemId: string | undefined;
@@ -80,14 +80,14 @@ export async function linearRun(run: LinearRun): Promise<void> {
           throw new Error(`${error.message} It shows ${JSON.stringify(seen)}.`);
         });
       });
-    await step("The VM is gone, in Paws and at Boat", async () => {
+    await step(`The VM is gone, in Paws and at ${account.title}`, async () => {
       await until(
         "Paws' delete of the VM",
         async () => (await pawsRecords(store, id)).vms.every(({ deletedAt }) => deletedAt !== null),
         { withinMs: 10 * MINUTE, wait },
       );
       for (const { providerVmId } of (await pawsRecords(store, id)).vms)
-        if (providerVmId) await goneAtBoat(boat, providerVmId, wait);
+        if (providerVmId) await goneAtProvider(account, providerVmId, wait);
       ended = true;
     });
   } finally {

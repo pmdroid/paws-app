@@ -5,7 +5,6 @@ import {
   linkedIdentityMemberSteps,
   type Db,
 } from "../../src/db";
-import { boatAccount } from "./boat";
 import { publicRepository } from "./github";
 import { linearAccount } from "./linear";
 import { linearRun } from "./linear-run";
@@ -14,6 +13,7 @@ import { scriptedAgent } from "./scripted-agent";
 import type { RealSettings } from "./settings";
 import { check, type Steps, type Wait } from "./steps";
 import { accountsReady, answersInNetwork, tailnet } from "./vm-command";
+import { vmAccount } from "./vm-account";
 
 type Options = {
   settings: RealSettings["linear"];
@@ -25,12 +25,12 @@ type Options = {
 /* Why: GitHub and Linear are connected once, in the browser, so this Paws keeps its folder. */
 export const keptPaws = (settings: RealSettings["linear"]) => ({
   home: settings.PAWS_REAL_HOME,
-  boatKey: settings.PAWS_REAL_BOAT_KEY,
+  vms: vmAccount(settings).plugin,
   tailscaleSecret: settings.PAWS_REAL_TAILSCALE_SECRET,
   plugins: [
     ownPlugin("github"),
     ownPlugin("linear"),
-    ...scriptedAgent(boatAccount(settings)).plugins,
+    ...scriptedAgent(vmAccount(settings)).plugins,
   ],
   accounts: ["scripted"],
   env: {
@@ -76,9 +76,10 @@ export async function connectedTo(
 
 export async function linearCommand({ settings, steps, say, wait }: Options): Promise<void> {
   const { step } = steps;
+  const account = vmAccount(settings);
   const repository = settings.PAWS_REAL_GITHUB_REPOSITORY;
   const linear = linearAccount(settings);
-  const workspace = await step("Boat, Tailscale and Linear are ready", async () => {
+  const workspace = await step(`${account.title}, Tailscale and Linear are ready`, async () => {
     await accountsReady(settings);
     return linear.workspace();
   });
@@ -96,7 +97,7 @@ export async function linearCommand({ settings, steps, say, wait }: Options): Pr
         start: (issue) => linear.create({ ...issue, teamId: workspace.teamId, delegateId }),
       },
       github: publicRepository(repository),
-      boat: boatAccount(settings),
+      account,
       network: tailnet(settings.PAWS_REAL_TAILSCALE_SECRET),
     });
   } finally {

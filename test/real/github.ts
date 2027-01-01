@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { Http } from "./boat";
+import type { Http } from "./vm-account";
 
 const pulls = z.array(
   z.object({

@@ -60,7 +60,13 @@ export default {
       await linearRun({
         ...{ runId: "run1", store: paws.store, steps, say: () => {} },
         ...standInServices(paws, proof),
-        boat: { vm: async () => null, runnerVms: async () => [], remove: async () => {} },
+        account: {
+          title: "Boat",
+          vmName: (id) => id,
+          vm: async () => null,
+          vms: async () => [],
+          remove: async () => {},
+        },
         network: { remove: async () => {} },
         async wait() {
           if (Date.now() > until) throw new Error("The proof's time is over.");

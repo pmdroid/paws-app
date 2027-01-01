@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { Http } from "./boat";
+import type { Http } from "./vm-account";
 import type { RealSettings } from "./settings";
 
 const nodes = <T extends z.ZodType>(node: T) => z.object({ nodes: z.array(node) });
