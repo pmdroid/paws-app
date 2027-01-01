@@ -1,4 +1,4 @@
-export { PHASE_KINDS, currentPhasesForItemsSteps, type PhaseAudience } from "./phase";
+export { currentPhasesForItemsSteps, type PhaseAudience } from "./phase";
 export {
   detailedStatusOf,
   MEANINGS,

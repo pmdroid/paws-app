@@ -14,8 +14,7 @@ import {
   type Steps,
 } from "../db";
 
-export const PHASE_KINDS = ["working", "waiting", "attention", "inactive", "unknown"] as const;
-export type PhaseKind = (typeof PHASE_KINDS)[number];
+type PhaseKind = "working" | "waiting" | "attention" | "inactive" | "unknown";
 
 export type CurrentPhase = {
   code: string;
@@ -27,15 +26,12 @@ export type CurrentPhase = {
 
 export type ItemPhase = { currentPhase: CurrentPhase; occurrence: string };
 
-export type PhaseAudience =
-  | {
-      kind: "dashboard";
-      workspaceId: string | null;
-      runnerNames: "all" | ReadonlySet<string>;
-      issues: "all" | ReadonlySet<string>;
-      accessDetail: boolean;
-    }
-  | { kind: "linear"; workspaceId: string };
+export type PhaseAudience = {
+  workspaceId: string | null;
+  runnerNames: "all" | ReadonlySet<string>;
+  issues: "all" | ReadonlySet<string>;
+  accessDetail: boolean;
+};
 
 type Selected = {
   code: string;
@@ -71,18 +67,16 @@ const HOLD_TEXT: Record<Exclude<ItemHoldReason, "blocked" | "overlap" | "slot">,
 };
 
 function seesRunner(audience: PhaseAudience, name: string | null): name is string {
-  if (audience.kind !== "dashboard" || name === null) return false;
+  if (name === null) return false;
   return audience.runnerNames === "all" || audience.runnerNames.has(name);
 }
 
 function seesIssue(audience: PhaseAudience, identifier: string): boolean {
-  return (
-    audience.kind === "dashboard" && (audience.issues === "all" || audience.issues.has(identifier))
-  );
+  return audience.issues === "all" || audience.issues.has(identifier);
 }
 
 function fullDetail(audience: PhaseAudience): boolean {
-  return audience.kind === "dashboard" && audience.accessDetail && audience.runnerNames === "all";
+  return audience.accessDetail && audience.runnerNames === "all";
 }
 
 function issueList(audience: PhaseAudience, identifiers: readonly string[]): string {
@@ -314,7 +308,7 @@ function queuedPhase(
   );
   if (observed) {
     const { vmDetail, ...rest } = observed.context as RunnerVerdictsMissing;
-    const detail = audience.kind === "dashboard" && audience.accessDetail ? { vmDetail } : {};
+    const detail = audience.accessDetail ? { vmDetail } : {};
     const text = runnerVerdictsMissingLine({ ...rest, ...detail });
     if (text)
       return {

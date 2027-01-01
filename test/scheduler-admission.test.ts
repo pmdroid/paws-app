@@ -124,7 +124,6 @@ test.each([
     assert.equal(wait?.deadlineAt, 86_400_000);
     const phases = await db.run((q) =>
       currentPhasesForItemsSteps(q, ["held"], 1000, {
-        kind: "dashboard",
         workspaceId: null,
         runnerNames: "all",
         issues: "all",

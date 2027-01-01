@@ -27,7 +27,6 @@ export async function currentPhasesFor(
         ids,
         now,
         {
-          kind: "dashboard",
           workspaceId,
           runnerNames: "all",
           issues,

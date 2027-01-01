@@ -147,7 +147,6 @@ test.each(WORDS)("the phase of work with a ready VM follows the code, not: %s", 
         ["item"],
         NOW,
         {
-          kind: "dashboard",
           workspaceId: workspace.id,
           runnerNames: "all",
           issues: "all",
