@@ -362,10 +362,10 @@ export async function runCloseoutCommands(raw: CloseoutRunInput): Promise<Closeo
       const started = new Map<string, Promise<unknown>>();
       const withhold = async (item: Runnable, message: string): Promise<CommandDisposition> => {
         const skipped = { id: item.id, kind: item.kind, state: "skipped" as const, message };
-        await input.progress?.step(
-          identity,
-          stepUpdate(item, skipped, ordinalOf(actions, item.id), null),
-        );
+        await input.progress?.step(identity, {
+          ...stepUpdate(item, skipped, ordinalOf(actions, item.id), null),
+          cause: "result",
+        });
         return skipped;
       };
       const execute = async (action: Action): Promise<CommandDisposition | undefined> => {
@@ -799,6 +799,7 @@ async function runOne(
   const running = async (startedAt: number | null) =>
     input.progress?.step(identity, {
       ...blankStep(item, ordinal),
+      cause: input.commandRunner ? "retry" : "progress",
       state: "running",
       attempt,
       startedAt,
@@ -878,6 +879,7 @@ async function runOne(
     : { startedAt: began, finishedAt: began + exec.durationMs };
   await input.progress?.step(identity, {
     ...blankStep(item, ordinal),
+    cause: "result",
     state: failed ? "failed" : "passed",
     detail: [
       execMessage(record.exec, item.kind === "setup"),
@@ -1068,6 +1070,7 @@ async function recordFromCi(
   const now = Date.now();
   await input.progress?.step(identity, {
     ...blankStep(item, ordinal),
+    cause: "result",
     state: exitCode === 0 ? "passed" : "failed",
     detail: ciMessage(ci),
     attempt,
@@ -1119,6 +1122,7 @@ async function recordCarried(
   const now = Date.now();
   await input.progress?.step(identity, {
     ...blankStep(item, ordinal),
+    cause: "result",
     state: "passed",
     detail: carriedMessage(pass.head),
     attempt,
@@ -1217,6 +1221,7 @@ async function recordFromTurn(
   records.push(record);
   await input.progress?.step(identity, {
     ...blankStep(item, ordinal),
+    cause: "result",
     state: "passed",
     detail: turnMessage(pass.at),
     attempt,
@@ -1247,6 +1252,7 @@ async function runRule(
   const startedAt = Date.now();
   await input.progress?.step(identity, {
     ...blankStep(step, ordinal),
+    cause: "progress",
     state: "running",
     attempt,
     startedAt,
@@ -1288,6 +1294,7 @@ async function runRule(
     );
     await input.progress?.step(identity, {
       ...blankStep(step, ordinal),
+      cause: "result",
       state: "blocked",
       detail,
       finishedAt: Date.now(),
@@ -1322,6 +1329,7 @@ async function runRule(
   records.push(record);
   await input.progress?.step(identity, {
     ...blankStep(step, ordinal),
+    cause: "result",
     state: executionFailed(record.exec, false) ? "failed" : "passed",
     detail: execMessage(record.exec, false),
     attempt,
@@ -1466,18 +1474,25 @@ async function publishPlan(
     if (action.kind === "deferred") {
       if (deferredDetail === undefined) continue;
       const disposition = { id: action.item.id, kind: action.item.kind, state: "skipped" as const };
-      await progress.step(
-        identity,
-        stepUpdate(action.item, { ...disposition, message: deferredDetail }, ordinal, null),
-      );
+      await progress.step(identity, {
+        ...stepUpdate(action.item, { ...disposition, message: deferredDetail }, ordinal, null),
+        cause: "round",
+      });
       continue;
     }
     if (action.kind === "skip") {
-      await progress.step(identity, stepUpdate(action.item, action.disposition, ordinal, null));
+      await progress.step(identity, {
+        ...stepUpdate(action.item, action.disposition, ordinal, null),
+        cause: "round",
+      });
       continue;
     }
     if (goesOn(action.item.id, action.kind)) continue;
-    await progress.step(identity, { ...blankStep(action.item, ordinal), state: "pending" });
+    await progress.step(identity, {
+      ...blankStep(action.item, ordinal),
+      cause: "round",
+      state: "pending",
+    });
   }
   for (const [index, item] of reviews.entries()) {
     if (goesOn(item.id, "review")) continue;
@@ -1491,6 +1506,7 @@ async function publishPlan(
         },
         actions.length + index,
       ),
+      cause: "round",
       kind: "review",
       command: item.skill,
       timeoutSeconds: null,
@@ -1517,6 +1533,7 @@ async function blockPending(
       continue;
     await progress.step(identity, {
       ...blankStep(action.item, ordinalOf(actions, action.item.id)),
+      cause: "result",
       state: "blocked",
       detail,
       finishedAt: Date.now(),
@@ -1534,7 +1551,7 @@ function stepUpdate(
   disposition: CommandDisposition,
   ordinal: number,
   attempt: number | null,
-): CloseoutProgressStep {
+): Omit<CloseoutProgressStep, "cause"> {
   const state = disposition.state === "exhausted" ? "exhausted" : "skipped";
   return {
     ...blankStep(item, ordinal),
@@ -1548,7 +1565,7 @@ function stepUpdate(
 function blankStep(
   item: { id: string; kind: string; exec?: readonly string[]; timeoutSeconds?: number },
   ordinal: number,
-): CloseoutProgressStep {
+): Omit<CloseoutProgressStep, "cause"> {
   const kind = item.kind === "setup" || item.kind === "review" ? item.kind : "command";
   return {
     id: item.id,

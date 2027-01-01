@@ -55,6 +55,7 @@ async function fixture(): Promise<Db> {
     { ...identity, policyPath: null },
     {
       id: "test",
+      cause: "result",
       kind: "command",
       state: "failed",
       command: "bun test",

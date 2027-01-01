@@ -189,8 +189,14 @@ async function stopRunning(
     await progress.step(
       identity,
       retrying
-        ? { ...step, state: "pending", detail: `Retrying: ${message}` }
-        : { ...step, state: "blocked", detail: `Stopped: ${message}`, finishedAt: Date.now() },
+        ? { ...step, cause: "retry", state: "pending", detail: `Retrying: ${message}` }
+        : {
+            ...step,
+            cause: "result",
+            state: "blocked",
+            detail: `Stopped: ${message}`,
+            finishedAt: Date.now(),
+          },
     );
   }
 }
@@ -491,6 +497,7 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
           input,
           progressIdentity(input.taskId, current),
           item.id,
+          "result",
           "blocked",
           detail,
           found ? findingText(found) : null,
@@ -1088,7 +1095,17 @@ async function addReviewEvidence(
   const waiting: string[] = [];
   let failed: Evaluation | null = null;
   for (const item of items) {
-    await noteReview(input, identity, item.id, "running", item.message, null, item.attempt ?? null);
+    // Why: A review that runs beside the checks has no step in their plan, so its start begins its round.
+    await noteReview(
+      input,
+      identity,
+      item.id,
+      "round",
+      "running",
+      item.message,
+      null,
+      item.attempt ?? null,
+    );
     const started = Date.now();
     let asked = false;
     try {
@@ -1166,6 +1183,7 @@ async function addReviewEvidence(
         input,
         identity,
         item.id,
+        "progress",
         "running",
         ANSWERED_DETAIL,
         null,
@@ -1210,6 +1228,7 @@ async function addReviewEvidence(
         input,
         identity,
         item.id,
+        "result",
         "blocked",
         detail,
         null,
@@ -1250,7 +1269,18 @@ async function reviewFailed(
     `reviewer failed for ${item.id}: ${/invalid review findings/i.test(message) ? "review output unreadable: " : ""}${message}`,
   );
   const attempt = item.attempt ?? null;
-  await noteReview(input, identity, item.id, "blocked", detail, null, attempt, null, measured);
+  await noteReview(
+    input,
+    identity,
+    item.id,
+    "result",
+    "blocked",
+    detail,
+    null,
+    attempt,
+    null,
+    measured,
+  );
   return { ...failure("blocked", null, detail, input.head), error: detail };
 }
 
@@ -1271,6 +1301,7 @@ async function noteReview(
   input: EvaluateInput,
   identity: CloseoutProgressIdentity,
   id: string,
+  cause: CloseoutProgressStep["cause"],
   state: CloseoutStepState,
   detail: string,
   findings: string | null,
@@ -1282,6 +1313,7 @@ async function noteReview(
   const running = state === "running" || state === "pending";
   await input.progress?.step(identity, {
     id,
+    cause,
     kind: "review",
     state,
     command: "",
@@ -1331,6 +1363,7 @@ async function publishReviews(
         input,
         identity,
         item.id,
+        reviewStepCause(item.state),
         reviewStepState(item.state),
         item.message,
         text || null,
@@ -1362,6 +1395,7 @@ async function publishReviews(
       input,
       identity,
       item.id,
+      reviewStepCause(item.state),
       reviewStepState(item.state),
       item.message,
       found ? findingText(found) : null,
@@ -1401,6 +1435,11 @@ function reviewStepState(state: string): CloseoutStepState {
   if (state === "missing" || state === "stale") return "pending";
   if (state === "waiting") return "skipped";
   return "blocked";
+}
+
+/* Why: Without a verdict that counts for this commit, a review has to run again, also when it once had one. */
+function reviewStepCause(state: string): CloseoutProgressStep["cause"] {
+  return reviewStepState(state) === "pending" ? "retry" : "result";
 }
 
 function findingText(review: ReviewFindings): string | null {
