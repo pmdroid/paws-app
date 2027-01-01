@@ -36,7 +36,12 @@ export type ProgressPostState = {
 
 export type ActivityKind = "thought" | "action" | "response" | "error";
 
-export type ActivityDetails = Pick<ProgressUpdate, "id" | "ephemeral" | "action"> &
+type PostDetails = Pick<ProgressUpdate, "id" | "ephemeral" | "action"> & {
+  /* Why: Only matters until the next message. An ephemeral one isn't saved at all. */
+  temporary?: true;
+};
+
+export type ActivityDetails = PostDetails &
   SessionMessageFacts & {
     /* Why: These show where other posts are kept back: once the pull request is open, or before work runs. */
     afterPullRequest?: true;
@@ -75,7 +80,7 @@ export async function postWhileReporting(
   kind: ActivityKind,
   body: Deferred<string>,
   key: Deferred<string>,
-  details: Pick<ProgressUpdate, "id" | "ephemeral" | "action"> = {},
+  details: PostDetails = {},
   allowed?: () => void,
 ): Promise<boolean> {
   return (
@@ -92,7 +97,7 @@ function* postWhileReportingSteps(
   kind: ActivityKind,
   body: Deferred<string>,
   key: Deferred<string>,
-  details: Pick<ProgressUpdate, "id" | "ephemeral" | "action">,
+  details: PostDetails,
   allowed?: () => void,
 ): Steps<boolean> {
   const idempotencyKey = yield* deferredSteps(q, key);
@@ -279,6 +284,7 @@ export function* postSteps(
       sourceKey: `post:${key}`,
       about: details.about,
       author: details.author,
+      temporary: details.temporary,
       now: state.now(),
     });
 }
@@ -322,5 +328,6 @@ export function* postPreparingSteps(
     "thought",
     `Preparing the checkout and runtimes on ${runnerName}.`,
     `preparing:${itemId}:${runId}`,
+    { temporary: true },
   );
 }

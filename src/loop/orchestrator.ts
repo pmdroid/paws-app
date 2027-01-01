@@ -10441,7 +10441,7 @@ export class Orchestrator {
 
   private updateHook(item: WorkItemRecord): PostUpdateHook {
     return {
-      post: async (text, origin, visible) => {
+      post: async (text, origin, visible, temporary) => {
         const posts = this.progressPostState();
         if (!(await this.store.run((q) => canReportProgressSteps(posts, q, item.id))))
           throw new Error("Progress updates are closed for this run");
@@ -10452,7 +10452,10 @@ export class Orchestrator {
           const key = origin
             ? `update:${item.id}:${origin.runId}:${origin.generation}:${origin.sequence}`
             : `update:${item.id}:${this.now()}`;
-          await this.post(item, visible ? "action" : "thought", line, key, { author: "agent" });
+          await this.post(item, visible ? "action" : "thought", line, key, {
+            author: "agent",
+            temporary,
+          });
           await this.flush();
         }
         return allowed;

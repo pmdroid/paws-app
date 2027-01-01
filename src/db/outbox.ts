@@ -979,6 +979,7 @@ function* recordSessionTimelineSteps(q: Q, row: NewOutbox, now: number): Steps<v
     itemId?: unknown;
     ephemeral?: unknown;
     pawsLinks?: boolean;
+    temporary?: true;
   };
   if (!isSessionActivityKind(payload.kind) || typeof payload.body !== "string") return;
   if (payload.ephemeral === true) return;
@@ -990,6 +991,7 @@ function* recordSessionTimelineSteps(q: Q, row: NewOutbox, now: number): Steps<v
     sourceKey: `outbox:${row.idempotencyKey}`,
     about: row.about === "answer" ? undefined : row.about,
     pawsLinks: payload.pawsLinks,
+    temporary: payload.temporary,
     now,
   });
 }

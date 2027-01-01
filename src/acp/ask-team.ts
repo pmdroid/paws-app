@@ -107,7 +107,12 @@ export const POST_UPDATE_INTERVAL_MS = 60_000;
 export type PostUpdateResult = { posted: true } | { posted: false; waitSeconds: number };
 
 export interface PostUpdateHook {
-  post(text: string, origin?: AcpEventOrigin, visible?: boolean): Promise<PostUpdateResult>;
+  post(
+    text: string,
+    origin?: AcpEventOrigin,
+    visible?: boolean,
+    temporary?: true,
+  ): Promise<PostUpdateResult>;
 }
 
 export function createUpdateLimiter(now: () => number = Date.now): {
