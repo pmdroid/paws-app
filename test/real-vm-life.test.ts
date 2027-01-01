@@ -32,7 +32,7 @@ const worlds = {
     api.account = keyOf;
     api.tags = [EXE_DEV_TAG];
     const settings = {
-      ...{ PAWS_REAL_VM_PROVIDER: "exe-dev" as const, PAWS_REAL_EXE_DEV_KEY: "key" },
+      ...{ provider: "exe-dev" as const, PAWS_REAL_EXE_DEV_KEY: "key" },
       PAWS_REAL_EXE_DEV_ACCOUNT: "paws@example.test",
     };
     const ask = (command: string) => api.fetch(EXE_DEV_ENDPOINT, { method: "POST", body: command });

@@ -2,7 +2,7 @@ import { boatAccount, type BoatVm } from "./real/boat";
 
 export const START = Date.parse("2026-10-01T12:00:00Z");
 export const SETTINGS = {
-  PAWS_REAL_VM_PROVIDER: "boat" as const,
+  provider: "boat" as const,
   PAWS_REAL_BOAT_KEY: "boat-test-key",
   PAWS_REAL_BOAT_ACCOUNT: "user_test",
 };

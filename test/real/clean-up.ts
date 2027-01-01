@@ -13,6 +13,25 @@ type Options = {
   wait?: (ms: number) => Promise<unknown>;
 };
 
+/* Why: A provider that doesn't answer must not keep the leftovers of another one alive. */
+export async function cleanUpAll(
+  accounts: readonly VmAccount[],
+  options: Omit<Options, "account">,
+): Promise<boolean> {
+  let ok = true;
+  for (const account of accounts) {
+    const say = (line: string) => options.say(`${account.title}: ${line}`);
+    try {
+      const { failed } = await cleanUp({ ...options, account, say });
+      if (failed > 0) ok = false;
+    } catch (error) {
+      say(`The clean-up failed: ${error instanceof Error ? error.message : String(error)}`);
+      ok = false;
+    }
+  }
+  return ok;
+}
+
 /* Why: A killed test run can't remove its own VM, and a VM costs money until it is gone. This
  * needs nothing from the run: a VM older than any run may take is a leftover.
  */

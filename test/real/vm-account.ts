@@ -34,6 +34,4 @@ export type VmAccount = {
 };
 
 export const vmAccount = (settings: ProviderSettings, http?: Http): VmAccount =>
-  settings.PAWS_REAL_VM_PROVIDER === "boat"
-    ? boatAccount(settings, http)
-    : exeDevAccount(settings, http);
+  settings.provider === "boat" ? boatAccount(settings, http) : exeDevAccount(settings, http);

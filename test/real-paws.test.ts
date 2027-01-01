@@ -19,7 +19,7 @@ import { waitFor } from "./wait-for";
 
 const TAILSCALE = "tskey-client-test-secret";
 const EXE_DEV = {
-  PAWS_REAL_VM_PROVIDER: "exe-dev" as const,
+  provider: "exe-dev" as const,
   PAWS_REAL_EXE_DEV_KEY: "exe-dev-test-key",
   PAWS_REAL_EXE_DEV_ACCOUNT: "paws@example.test",
 };
