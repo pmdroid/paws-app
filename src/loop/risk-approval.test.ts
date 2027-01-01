@@ -1269,7 +1269,7 @@ test("a split tracker issue comes from the work that filed it or split it", asyn
           parentIssueId: "first-issue",
           parentIdentifier: "ENG-1",
           drafts: [],
-          status: "filed",
+          status: "approved",
           createdAt: NOW,
         }),
       );

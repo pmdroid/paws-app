@@ -32,7 +32,7 @@ import type { FakeResult, FakeScript } from "../src/acp/testing/script";
 
 import type { Finding } from "../src/closeout-spec";
 
-import { JOB_KIND, systemClock } from "../src/core";
+import { JOB_KIND, systemClock, type WorkItemState } from "../src/core";
 
 import {
   JobLoop,
@@ -848,7 +848,7 @@ export const pendingJobs = (q: Q, queue: string) =>
 export const wakeJobs = (db: Db, queue: string) =>
   write(db, (q) => q.orm.update(q.t.job).set({ runAt: 0 }).where(pendingJobs(q, queue)));
 
-export const setState = (db: Db, id: string, state: string) =>
+export const setState = (db: Db, id: string, state: WorkItemState) =>
   write(db, (q) => q.orm.update(q.t.workItem).set({ state }).where(eq(q.t.workItem.id, id)));
 
 export const cancelPendingJobs = (db: Db) =>

@@ -1,3 +1,4 @@
+import { WORK_ITEM_EVENT_KINDS } from "../../core";
 /* Invariant: The issue page's time and cost read model, an optional part of `GET /api/issues/:id`. Figures come from Paws's own work-item history, agent usage records, issue VM records and the daily infra cost ledger, keyed by work item, never by an external issue identifier. */
 
 export const AMOUNT_STATUSES = ["none", "reported", "estimated", "partial", "unreported"] as const;
@@ -230,8 +231,6 @@ function readTotals(input: unknown, path: string): StatusTimeCostTotals {
   };
 }
 
-const INTERVAL_KINDS = ["transition", "restart", "ask"] as const;
-
 function readInterval(input: unknown, path: string): StatusStateInterval {
   const body = object(input, path);
   return {
@@ -241,7 +240,7 @@ function readInterval(input: unknown, path: string): StatusStateInterval {
     ms: count(body, "ms", path),
     entry: count(body, "entry", path),
     event: nullableText(body, "event", path),
-    kind: body.kind === null ? null : oneOf(text(body, "kind", path), INTERVAL_KINDS, path),
+    kind: body.kind === null ? null : oneOf(text(body, "kind", path), WORK_ITEM_EVENT_KINDS, path),
     reason: nullableText(body, "reason", path),
     vmMs: count(body, "vmMs", path),
   };

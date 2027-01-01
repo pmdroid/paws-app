@@ -60,7 +60,7 @@ async function storeExporter(
   );
   const sha256 = createHash("sha256").update(code).digest("hex");
   const manifest = {
-    ...{ format: 1, package: name, version, id, kind: "exporter", label: "Test export" },
+    ...{ format: 1, package: name, version, id, kind: "exporter" as const, label: "Test export" },
     ...{ apiVersion: 1, needs: [], entry: "plugin.js", sha256 },
   };
   await storePlugin(db, manifest, code, installedAt);

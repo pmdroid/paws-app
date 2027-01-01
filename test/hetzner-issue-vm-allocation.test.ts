@@ -12,6 +12,7 @@ import { issueVmSpendSteps } from "../src/issue-vm/spend";
 import { CURRENT_RUNNER_RELEASE, seed, withoutForeignKeys } from "./pglite-fixtures";
 import { hasOpenHetznerAllocationSteps, openHetznerUiSetup } from "./hetzner-setup";
 import { tempStore } from "./pglite";
+import type { IssueVmState } from "../src/core";
 
 const HOUR = 3_600_000;
 const DEC = Date.UTC(2026, 11, 1);
@@ -45,7 +46,7 @@ async function fixture(workspaceId = "synthetic") {
   const set = (
     id: string,
     changes: Partial<{
-      state: string;
+      state: IssueVmState;
       generation: number;
       deadlineAt: number | null;
       operation: string | null;

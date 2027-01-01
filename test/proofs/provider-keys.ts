@@ -55,7 +55,7 @@ export default () => ({
 });`;
 const MANIFEST = {
   ...{ format: 1, package: "@acme/paws-example", version: "1.0.0", id: "example" },
-  ...{ kind: "inference-provider", label: "Example", apiVersion: 1, needs: [] },
+  ...{ kind: "inference-provider" as const, label: "Example", apiVersion: 1, needs: [] },
   ...{ entry: "plugin.js", sha256: createHash("sha256").update(CODE).digest("hex") },
 };
 

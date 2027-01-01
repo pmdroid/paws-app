@@ -248,7 +248,7 @@ export function* cancelItemQuestionsSteps(
 ): Steps<void> {
   const questions = [];
   for (const row of yield* activeItemQuestionsSteps(q, itemId)) {
-    const question = { ...row, kind: row.kind as QuestionKind };
+    const question = row;
     if (typeof scope === "object") {
       if (question.id === scope.questionId) questions.push(question);
       continue;

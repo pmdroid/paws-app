@@ -45,7 +45,7 @@ async function sealCandidate(db: Db, runId: string, now: number) {
   });
 }
 
-async function recoveryJob(db: Db, runId: string, status: string, now: number) {
+async function recoveryJob(db: Db, runId: string, status: pgSchema.JobStatus, now: number) {
   const jobKey = `${PUBLISH_BUNDLE_JOB}:${runId}:1`;
   const id = await enqueueJob(db, {
     queue: PUBLISH_BUNDLE_JOB,
@@ -57,7 +57,7 @@ async function recoveryJob(db: Db, runId: string, status: string, now: number) {
   return id;
 }
 
-async function setJob(db: Db, id: number, status: string, now: number) {
+async function setJob(db: Db, id: number, status: pgSchema.JobStatus, now: number) {
   const finishedAt = status === "pending" || status === "running" ? null : now;
   await db.orm.update(job).set({ status, finishedAt }).where(eq(job.id, id));
 }

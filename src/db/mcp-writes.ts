@@ -1,9 +1,14 @@
+import { storedRow } from "./stored-row";
+import type { WorkItemState } from "../core";
+import type { McpWriteStatus } from "./schema-pg";
 import { and, desc, eq, isNull, or } from "drizzle-orm";
 import { itemKeySql } from "./item-key";
 import type { Q, Steps } from "./db";
-import type { mcpWriteRequest as requestTable } from "./schema-pg";
+import { mcpWriteRequest as requestTable } from "./schema-pg";
 
-export type McpWriteStatus = "requested" | "queued" | "applied" | "refused";
+export { MCP_WRITE_STATUSES } from "./schema-pg";
+export type { McpWriteStatus };
+
 export type McpWriteAction = "pause" | "resume" | "stop";
 
 export type McpWriteRequestRow = {
@@ -16,7 +21,7 @@ export type McpWriteRequestRow = {
   workId: string;
   workItemId: string | null;
   repository: string | null;
-  state: string | null;
+  state: WorkItemState | null;
   expectedVersion: number;
   runId: string | null;
   sessionGeneration: number | null;
@@ -36,9 +41,8 @@ export type McpPreApprovalRow = {
 
 function requestRow(row: typeof requestTable.$inferSelect): McpWriteRequestRow {
   return {
-    ...row,
+    ...storedRow(requestTable, row, row.id),
     action: row.action as McpWriteAction,
-    status: row.status as McpWriteStatus,
     preApproved: row.preApproved === 1,
   };
 }

@@ -1,3 +1,4 @@
+import { WORK_ITEM_STATES } from "../../core";
 import {
   bigint,
   check,
@@ -11,6 +12,9 @@ import {
 import { sql } from "drizzle-orm";
 import { mcpGrant } from "./mcp";
 import { workspace, workspaceUser } from "./workspace";
+
+export const MCP_WRITE_STATUSES = ["requested", "queued", "applied", "refused"] as const;
+export type McpWriteStatus = (typeof MCP_WRITE_STATUSES)[number];
 
 export const mcpWriteRequest = pgTable(
   "mcp_write_request",
@@ -30,11 +34,11 @@ export const mcpWriteRequest = pgTable(
     workId: text("work_id").notNull(),
     workItemId: text("work_item_id"),
     repository: text(),
-    state: text(),
+    state: text({ enum: WORK_ITEM_STATES }),
     expectedVersion: bigint("expected_version", { mode: "number" }).notNull(),
     runId: text("run_id"),
     sessionGeneration: bigint("session_generation", { mode: "number" }),
-    status: text().notNull(),
+    status: text({ enum: MCP_WRITE_STATUSES }).notNull(),
     reason: text(),
     preApproved: integer("pre_approved").default(0).notNull(),
     createdAt: bigint("created_at", { mode: "number" }).notNull(),
@@ -47,6 +51,10 @@ export const mcpWriteRequest = pgTable(
     check("mcp_write_request_action", sql`action IN ('pause','resume','stop')`),
     check("mcp_write_request_status", sql`status IN ('requested','queued','applied','refused')`),
     check("mcp_write_request_pre_approved", sql`pre_approved IN (0,1)`),
+    check(
+      "mcp_write_request_state",
+      sql`${table.state} IN ('planning', 'proposed', 'queued', 'running', 'paused', 'awaiting_input', 'recovering', 'verifying', 'failed', 'merge_queue', 'manual', 'completed', 'merged', 'cancelled')`,
+    ),
   ],
 );
 

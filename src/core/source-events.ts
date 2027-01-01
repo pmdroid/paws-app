@@ -7,7 +7,8 @@ export type SourceIssue = Readonly<{
   workspaceId?: string;
 }>;
 
-export type IssueClosedOutcome = "completed" | "cancelled" | "withdrawn";
+export const ISSUE_CLOSED_OUTCOMES = ["completed", "cancelled", "withdrawn"] as const;
+export type IssueClosedOutcome = (typeof ISSUE_CLOSED_OUTCOMES)[number];
 
 /* Invariant: The issue closed in its source, from a webhook or a catch-up read. Work started for the issue before `closedAtMs` closes with it; work started later belongs to a new start and stays. */
 export type IssueClosedEvent = Readonly<{

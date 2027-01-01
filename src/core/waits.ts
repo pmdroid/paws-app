@@ -21,7 +21,8 @@ export const QUEUE_WAITS = [
   "runner_setup",
 ] as const;
 
-export type DeadlineAction = "ask" | "retry" | "fail";
+export const DEADLINE_ACTIONS = ["ask", "retry", "fail"] as const;
+export type DeadlineAction = (typeof DEADLINE_ACTIONS)[number];
 export const WAIT_INTERVAL = 60_000;
 export const WAIT_QUESTION = "wait-deadline:";
 

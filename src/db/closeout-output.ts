@@ -1,3 +1,4 @@
+import { TERMINAL_WORK_ITEM_STATES } from "../core";
 import {
   and,
   eq,
@@ -38,7 +39,7 @@ const outputSize = (bytes: AnyColumn, stdout: AnyColumn, stderr: AnyColumn) =>
     Number,
   );
 
-const ENDED = ["merged", "cancelled", "completed"];
+const ENDED = TERMINAL_WORK_ITEM_STATES;
 const NO_OUTPUT = {
   stdout: "",
   stderr: "",

@@ -4,6 +4,9 @@ import { sql } from "drizzle-orm";
 import { workItem } from "./items";
 import { linearSession } from "./linear";
 
+export const JOB_STATUSES = ["pending", "running", "done", "dead", "cancelled"] as const;
+export type JobStatus = (typeof JOB_STATUSES)[number];
+
 export const job = pgTable(
   "job",
   {
@@ -13,7 +16,7 @@ export const job = pgTable(
     payload: jsonb().default({}).notNull(),
     priority: bigint({ mode: "number" }).default(5).notNull(),
     runAt: bigint("run_at", { mode: "number" }).notNull(),
-    status: text().default("pending").notNull(),
+    status: text({ enum: JOB_STATUSES }).default("pending").notNull(),
     attempts: bigint({ mode: "number" }).default(0).notNull(),
     maxAttempts: bigint("max_attempts", { mode: "number" }).default(10).notNull(),
     lockedBy: text("locked_by"),

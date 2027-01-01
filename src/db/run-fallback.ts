@@ -1,3 +1,4 @@
+import type { FallbackOutcome } from "./schema-pg";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { ulid } from "../core";
 import type { Q, Steps } from "./db";
@@ -8,7 +9,7 @@ import { itemOwnerScopeRowSteps } from "./runner-eligibility";
 import { getRunSteps } from "./runs";
 import { turnKey } from "./turn-executions";
 
-export type FallbackOutcome = "failed" | "handed_over" | "usage_limit";
+export type { FallbackOutcome };
 
 export type FallbackHistory = {
   excluded: string[];

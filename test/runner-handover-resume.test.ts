@@ -43,6 +43,7 @@ import {
   setCurrentRun,
   type Db,
   type Q,
+  type pgSchema,
 } from "../src/db";
 import { askSteps } from "../src/loop";
 import { createRunnerControl } from "../src/runner-control";
@@ -115,7 +116,7 @@ function insertQuestion(
     runId: string;
     sessionId: string;
     body: string;
-    status: string;
+    status: pgSchema.QuestionStatus;
     answer?: string;
   },
 ) {
@@ -1063,7 +1064,12 @@ test("a checks command moved for test capacity leaves the scheduler slot and the
       await db.run(function* (q) {
         const { runnerCommand: c, runnerWork: w } = q.t;
         const check = yield* q.one(q.orm.select().from(c).where(eq(c.id, id)));
-        const review = { ...check!, ordinal: undefined, id: `${id}-review`, kind: "review" };
+        const review = {
+          ...check!,
+          ordinal: undefined,
+          id: `${id}-review`,
+          kind: "review" as const,
+        };
         yield* q.exec(q.orm.insert(c).values(review));
         yield* q.exec(
           q.orm.update(w).set({ commandId: review.id }).where(eq(w.runId, record.runId)),

@@ -1,3 +1,5 @@
+import { storedRow } from "./stored-row";
+import { linearTurn as linearTurnTable, type LinearTurnState } from "./schema-pg";
 import { pawsSessionIdOf } from "./item-key";
 import { and, asc, count, desc, eq, inArray, isNull, lte, notInArray, or, sql } from "drizzle-orm";
 import { JOB_KIND } from "../core";
@@ -26,7 +28,7 @@ export type StoredLinearTurn = {
   createdAtMs: number;
   ordinal: number;
   itemId: string | null;
-  state: "pending" | "applied" | "cancelled";
+  state: LinearTurnState;
 };
 
 export function* getLinearSessionSteps(q: Q, sessionId: string): Steps<StoredLinearSession | null> {
@@ -333,6 +335,7 @@ export function* advanceLinearSessionGenerationSteps(
 }
 
 function mapTurn(row: Q["t"]["linearTurn"]["$inferSelect"]): StoredLinearTurn {
+  storedRow(linearTurnTable, row, row.eventKey);
   return {
     eventKey: row.eventKey,
     activityId: row.activityId,
@@ -343,7 +346,7 @@ function mapTurn(row: Q["t"]["linearTurn"]["$inferSelect"]): StoredLinearTurn {
     createdAtMs: row.createdAtMs,
     ordinal: row.ordinal,
     itemId: row.itemId,
-    state: row.state as StoredLinearTurn["state"],
+    state: row.state,
   };
 }
 

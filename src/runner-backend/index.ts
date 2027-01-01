@@ -1875,7 +1875,7 @@ export function createRemoteAgentRunner(options: {
                   { itemId: owner, sessionId, runId: selected.runId },
                   await store.run((q) => getWorkItemSteps(q, owner)),
                 );
-                if (stored.status === "cancelled" || stored.cancelledAt !== null)
+                if (stored.cancelledAt !== null)
                   throw new Error("Remote runner question was cancelled");
                 if (stored.status !== "answered" || stored.answer === null) {
                   openQuestion = stored.id;

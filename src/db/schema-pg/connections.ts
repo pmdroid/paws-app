@@ -10,12 +10,14 @@ export const connection = pgTable(
       .notNull()
       .references(() => workspace.id),
     provider: text().notNull(),
-    identityKind: text("identity_kind").notNull(),
+    identityKind: text("identity_kind", {
+      enum: ["provider_key", "app_installation", "personal_grant"],
+    }).notNull(),
     memberId: text("member_id"),
     externalInstallationId: text("external_installation_id"),
     endpoint: text().notNull(),
     secretSource: text("secret_source").notNull(),
-    state: text().notNull(),
+    state: text({ enum: ["active", "needs_secret", "disconnected", "revoked"] }).notNull(),
     health: text().notNull().default("unknown"),
     failureReason: text("failure_reason"),
     expiresAt: bigint("expires_at", { mode: "number" }),

@@ -11,6 +11,7 @@ import {
   type WorkCommand,
   type WorkBrief,
   publishedPullRequestBody,
+  type WorkItemState,
 } from "../src/core";
 import {
   applyWorkItemEvent,
@@ -483,7 +484,7 @@ test("a changed issue leaves the text of started work alone", async () => {
     q.orm.insert(q.t.run).values({
       id: "run-1",
       itemId: before.id,
-      kind: "initial",
+      kind: "implement",
       agent: "codex",
       status: "ended",
       createdAt: 1,
@@ -818,7 +819,7 @@ test("closing an issue leaves another workspace's issue with the same id alone",
   expect(await items()).toEqual(before);
 });
 
-function setState(itemId: string, state: string) {
+function setState(itemId: string, state: WorkItemState) {
   return seed(store.db, (q) =>
     q.orm.update(q.t.workItem).set({ state }).where(eq(q.t.workItem.id, itemId)),
   );

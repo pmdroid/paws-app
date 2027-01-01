@@ -1,3 +1,4 @@
+import { AGENT_CLOSEOUT_STATES } from "../../runner-protocol";
 import {
   bigint,
   check,
@@ -36,7 +37,7 @@ export const agentCloseoutEvent = pgTable(
     kind: text(),
     command: text(),
     attempt: bigint({ mode: "number" }),
-    state: text(),
+    state: text({ enum: AGENT_CLOSEOUT_STATES }),
     exitCode: bigint("exit_code", { mode: "number" }),
     timedOut: integer("timed_out").default(0).notNull(),
     durationMs: bigint("duration_ms", { mode: "number" }),
@@ -145,7 +146,7 @@ export const agentVersion = pgTable(
     version: text().notNull(),
     publishedAt: bigint("published_at", { mode: "number" }),
     integrity: text().notNull(),
-    status: text().notNull(),
+    status: text({ enum: ["eligible", "waiting", "ineligible", "refused"] }).notNull(),
     firstSeenAt: bigint("first_seen_at", { mode: "number" }).notNull(),
     reason: text(),
     nativeVersion: text("native_version"),
@@ -156,6 +157,9 @@ export const agentVersion = pgTable(
     check("agent_version_check_1", sql`status IN ('eligible','waiting','ineligible','refused')`),
   ],
 );
+
+export const AGENT_SESSION_SNAPSHOT_STATUSES = ["uploading", "sealed", "discarded"] as const;
+export type AgentSessionSnapshotStatus = (typeof AGENT_SESSION_SNAPSHOT_STATUSES)[number];
 
 export const agentSessionSnapshot = pgTable(
   "agent_session_snapshot",
@@ -183,7 +187,7 @@ export const agentSessionSnapshot = pgTable(
     sizeBytes: bigint("size_bytes", { mode: "number" }).default(0).notNull(),
     sealedSize: bigint("sealed_size", { mode: "number" }),
     sha256: text(),
-    status: text().default("uploading").notNull(),
+    status: text({ enum: AGENT_SESSION_SNAPSHOT_STATUSES }).default("uploading").notNull(),
     createdAt: bigint("created_at", { mode: "number" }).notNull(),
     sealedAt: bigint("sealed_at", { mode: "number" }),
   },

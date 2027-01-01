@@ -1,3 +1,4 @@
+import type { MergeWaitMarkKind } from "./schema-pg";
 import { itemKeySql } from "./item-key";
 import {
   and,
@@ -13,14 +14,12 @@ import {
   sql,
 } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
-import { BLOCKING_QUESTION_EVENT } from "../core";
+import { BLOCKING_QUESTION_EVENT, TERMINAL_WORK_ITEM_STATES } from "../core";
 import { type Q } from "./db";
 
-export type MergeWaitMarkKind = "review_started" | "review_ended" | "enqueued";
+export type { MergeWaitMarkKind };
 
 export type StageMarkRow = { itemId: string; head: string; kind: MergeWaitMarkKind; at: number };
-
-const DONE = ["completed", "merged", "cancelled"];
 
 export function* recordMergeWaitMarkSteps(
   q: Q,
@@ -41,7 +40,7 @@ export function* stageHistorySteps(
     q.orm
       .select({ id: w.id })
       .from(w)
-      .where(and(notInArray(w.state, DONE), lt(w.createdAt, window.to))),
+      .where(and(notInArray(w.state, [...TERMINAL_WORK_ITEM_STATES]), lt(w.createdAt, window.to))),
   );
   const ids = [...new Set([...touched, ...open].map((row) => row.id))];
   if (ids.length === 0) return { items: [], events: [], questions: [], marks: [] };

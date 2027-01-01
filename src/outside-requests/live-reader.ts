@@ -121,7 +121,10 @@ export function createLiveRuntimeReader(options: LiveRuntimeReaderOptions): Runt
 
   function bindingsOf(sessionIds: readonly string[]): Promise<Map<string, RepositoryBinding>> {
     return store.run(function* (q) {
-      const records = yield* listWorkItemsByStatesSteps(q, WORK_ITEM_STATES, sessionIds);
+      const records = yield* listWorkItemsByStatesSteps(q, WORK_ITEM_STATES, {
+        sessionKeys: sessionIds,
+        unreadable: "skip",
+      });
       const bound = yield* listWorkItemRepositoriesSteps(
         q,
         records.map((record) => record.id),

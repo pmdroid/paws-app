@@ -163,7 +163,7 @@ test("a Paws key never takes a prefix that a source key already uses", async () 
         issueExternalId: `fixture-${index}`,
         issueKey: key,
         title: "Source work",
-        state: "running",
+        state: "running" as const,
         position: 0,
         branchName: `paws/${key.toLowerCase()}`,
         createdAt: 1,

@@ -1,3 +1,5 @@
+import { storedRow } from "./stored-row";
+import type { McpClientKind, McpTokenKind } from "./schema-pg";
 import { and, desc, eq, gt, inArray, isNotNull, isNull, lt, or } from "drizzle-orm";
 import type { Q, Steps } from "./db";
 import { closeGrantStartRequestsSteps } from "./mcp-start-requests";
@@ -5,7 +7,7 @@ import { closeGrantStartRequestsSteps } from "./mcp-start-requests";
 export type McpClientRow = {
   workspaceId: string;
   clientId: string;
-  kind: "cimd" | "registered";
+  kind: McpClientKind;
   name: string;
   redirectUris: string[];
   createdAt: number;
@@ -33,7 +35,7 @@ export type McpGrantRow = {
 export type McpTokenRow = {
   tokenHash: string;
   grantId: string;
-  kind: "access" | "refresh";
+  kind: McpTokenKind;
   expiresAt: number;
   revokedAt: number | null;
   rotatedAt: number | null;
@@ -82,10 +84,11 @@ export function* mcpClientSteps(
       .where(and(eq(c.workspaceId, workspaceId), eq(c.clientId, clientId))),
   );
   if (row === undefined) return null;
+  storedRow(c, row, `${row.workspaceId} ${row.clientId}`);
   return {
     workspaceId: row.workspaceId,
     clientId: row.clientId,
-    kind: row.kind as McpClientRow["kind"],
+    kind: row.kind,
     name: row.name,
     redirectUris: row.redirectUris as string[],
     createdAt: row.createdAt,
@@ -389,7 +392,7 @@ export function* mcpTokenSteps(q: Q, tokenHash: string): Steps<McpTokenRow | nul
       .from(t)
       .where(eq(t.tokenHash, tokenHash)),
   );
-  return row === undefined ? null : { ...row, kind: row.kind as McpTokenRow["kind"] };
+  return row === undefined ? null : storedRow(t, row, row.grantId, ["kind"]);
 }
 
 /* Invariant: Swap a refresh token for a new refresh and access token. Replaying a refresh token that was already rotated revokes the whole grant. New tokens never outlive the grant. */

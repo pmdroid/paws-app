@@ -154,7 +154,7 @@ describe("issue resources", () => {
       itemId: "ENG-9",
       repository: "acme/one",
       pullNumber: 7,
-      kind: "review",
+      kind: "review" as const,
       githubId: index,
       authorLogin: "outsider",
       linked: index % 2 === 0,

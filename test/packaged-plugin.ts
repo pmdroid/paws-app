@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { gzipSync } from "node:zlib";
-import { insertPluginPackageSteps, type Db } from "../src/db";
+import { insertPluginPackageSteps, type Db, type pgSchema } from "../src/db";
 import { runPluginCli } from "../src/plugin-packages";
 import type { ConnectedApp } from "../src/plugins";
 
@@ -31,7 +31,9 @@ export function packagedPluginVersion(name: string): string {
 
 export async function storePlugin(
   db: Db,
-  manifest: Record<"package" | "version" | "kind" | "id" | "sha256", string>,
+  manifest: Record<"package" | "version" | "id" | "sha256", string> & {
+    kind: pgSchema.PluginPackageKind;
+  },
   code: Uint8Array<ArrayBuffer>,
   installedAt = 0,
 ) {

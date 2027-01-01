@@ -21,7 +21,7 @@ async function installTestnet(home: string) {
   const code = new TextEncoder().encode(PLUGIN);
   const manifest = {
     ...{ format: 1, package: "@acme/paws-plugin-testnet", version: "1.0.0", id: "testnet" },
-    ...{ kind: "network", label: "Testnet", apiVersion: 1, needs: [], entry: "plugin.js" },
+    ...{ kind: "network" as const, label: "Testnet", apiVersion: 1, needs: [], entry: "plugin.js" },
     sha256: new Bun.CryptoHasher("sha256").update(code).digest("hex"),
   };
   await withHomeStore(home, (db) => storePlugin(db, manifest, code));

@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import { JOB_KIND } from "../src/core";
+import { JOB_KIND, type RunnerStatus } from "../src/core";
 import {
   applyWorkItemEvent,
   beginImplementRun,
@@ -22,6 +22,7 @@ import {
   type RunnerCapacityWaitState,
   type Db,
   type Q,
+  type pgSchema,
 } from "../src/db";
 import {
   createRunnerHostRefusals,
@@ -81,13 +82,13 @@ function setJobRunAt(db: Db, jobId: number, runAt: number) {
   return seed(db, (q) => q.orm.update(q.t.job).set({ runAt }).where(eq(q.t.job.id, jobId)));
 }
 
-function setRunner(db: Db, id: string, values: { status?: string; lastSeenAt?: number }) {
+function setRunner(db: Db, id: string, values: { status?: RunnerStatus; lastSeenAt?: number }) {
   return seed(db, (q) => q.orm.update(q.t.runner).set(values).where(eq(q.t.runner.id, id)));
 }
 
 type AgentPolicy = {
   virtualFinish?: number;
-  quotaState?: string;
+  quotaState?: pgSchema.RunnerQuotaState;
 };
 
 function setAgentPolicy(db: Db, where: (q: Q) => ReturnType<typeof eq>, values: AgentPolicy) {

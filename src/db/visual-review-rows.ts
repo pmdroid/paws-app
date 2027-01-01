@@ -2,6 +2,9 @@ import { and, eq, inArray, isNull, sql, type SQL } from "drizzle-orm";
 import type { RecordedApproval } from "../core";
 import { type Q, type Steps } from "./db";
 import { jsonText } from "./json-text";
+import type { VisualReviewKind, VisualReviewOutcome } from "./schema-pg";
+
+export type { VisualReviewKind, VisualReviewOutcome };
 
 export type VisualReviewRow = {
   question_id: string;
@@ -9,8 +12,8 @@ export type VisualReviewRow = {
   check_id: string;
   evidence_ids: string;
   created_at: number;
-  kind: string;
-  outcome: string | null;
+  kind: VisualReviewKind;
+  outcome: VisualReviewOutcome | null;
   answered_by: string | null;
   answered_at: number | null;
   feedback: string | null;
@@ -24,7 +27,7 @@ export type NewVisualReviewRow = {
   checkId: string;
   evidenceIds: readonly string[];
   createdAt: number;
-  kind?: string;
+  kind?: VisualReviewKind;
   headCommit?: string | null;
   approval?: RecordedApproval;
 };
@@ -77,16 +80,14 @@ export function* visualReviewRowSteps(
   questionId: string,
 ): Steps<VisualReviewRow | undefined> {
   const v = q.t.visualReview;
-  return (yield* q.one(q.orm.select(rowColumns(q)).from(v).where(eq(v.questionId, questionId)))) as
-    | VisualReviewRow
-    | undefined;
+  return yield* q.one(q.orm.select(rowColumns(q)).from(v).where(eq(v.questionId, questionId)));
 }
 
 export function* recordVisualReviewAnswerRowSteps(
   q: Q,
   questionId: string,
   answer: {
-    outcome: string;
+    outcome: VisualReviewOutcome;
     answeredBy: string;
     now: number;
     feedback?: string;
@@ -111,7 +112,7 @@ export function* recordVisualReviewAnswerRowSteps(
 export function* itemVisualReviewRowsSteps(
   q: Q,
   itemId: string,
-  outcomes: readonly string[],
+  outcomes: readonly VisualReviewOutcome[],
   reviewsOnly: boolean,
 ): Steps<VisualReviewRow[]> {
   const v = q.t.visualReview;

@@ -1,7 +1,8 @@
+import type { TaskLinearReadKind } from "./schema-pg";
 import { and, eq, sql } from "drizzle-orm";
 import { type Q } from "./db";
 
-export type TaskLinearReadKind = "project_overview" | "repository_hints" | "repository_suggestions";
+export type { TaskLinearReadKind };
 
 export function* keepTaskLinearReadSteps(
   q: Q,

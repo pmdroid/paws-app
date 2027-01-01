@@ -5,10 +5,11 @@ import type { Db } from "../src/db";
 import { seed } from "./pglite-fixtures";
 import { confirmFakeMergePg, workspaceAdmission } from "./fake-workspace";
 import { tempStore } from "./pglite";
+import type { WorkItemState } from "../src/core";
 
 function item(
   db: Db,
-  input: { id: string; delegationId?: string; state?: string; position?: number },
+  input: { id: string; delegationId?: string; state?: WorkItemState; position?: number },
 ) {
   return seed(db, (q) =>
     q.orm.insert(q.t.workItem).values({
@@ -36,7 +37,7 @@ function block(db: Db, blocker: string, blocked: string) {
   );
 }
 
-function setState(db: Db, id: string, state: string) {
+function setState(db: Db, id: string, state: WorkItemState) {
   return seed(db, (q) => q.orm.update(q.t.workItem).set({ state }).where(eq(q.t.workItem.id, id)));
 }
 

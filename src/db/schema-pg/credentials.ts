@@ -4,7 +4,7 @@ import { sql } from "drizzle-orm";
 export const credential = pgTable(
   "credential",
   {
-    kind: text().notNull(),
+    kind: text({ enum: ["linear", "slack"] }).notNull(),
     workspace: text().notNull(),
     ciphertext: text().notNull(),
     updatedAt: bigint("updated_at", { mode: "number" }).notNull(),

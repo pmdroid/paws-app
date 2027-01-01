@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { count, eq } from "drizzle-orm";
-import { JOB_KIND } from "../src/core";
+import { JOB_KIND, type CloseoutItemState } from "../src/core";
 import {
   applyWorkItemEvent,
   beginImplementRun,
@@ -211,7 +211,7 @@ const blocked = {
 };
 
 async function askedAbout(
-  checks: { id: string; kind: string; state: string; message: string }[],
+  checks: { id: string; kind: string; state: CloseoutItemState; message: string }[],
   reason = "blocked_check",
 ) {
   const { db, asker } = await parked();

@@ -1,4 +1,12 @@
 import {
+  DEADLINE_ACTIONS,
+  ITEM_CI_RUN_KINDS,
+  RUN_KINDS,
+  RUN_STATUSES,
+  WORK_ITEM_EVENT_KINDS,
+  WORK_ITEM_STATES,
+} from "../../core";
+import {
   type AnyPgColumn,
   bigint,
   check,
@@ -14,7 +22,7 @@ import { jsonb } from "./types";
 import { sql } from "drizzle-orm";
 import { question } from "./asks";
 import { workspace, workspaceUser } from "./workspace";
-import type { AcceptanceSnapshot, DeadlineAction, WaitReason, WorkItemState } from "../../core";
+import type { AcceptanceSnapshot, WaitReason } from "../../core";
 import { DELIVERIES, ulid } from "../../core";
 
 export const run = pgTable(
@@ -24,9 +32,9 @@ export const run = pgTable(
     itemId: text("item_id")
       .notNull()
       .references(() => workItem.id),
-    kind: text().notNull(),
+    kind: text({ enum: RUN_KINDS }).notNull(),
     agent: text().notNull(),
-    status: text().notNull(),
+    status: text({ enum: RUN_STATUSES }).notNull(),
     checkpoint: jsonb(),
     freshSession: integer("fresh_session").default(0).notNull(),
     createdAt: bigint("created_at", { mode: "number" }).notNull(),
@@ -38,6 +46,10 @@ export const run = pgTable(
     index("run_owner_instance").on(table.ownerInstance),
     check("run_check_1", sql`status IN ('provisioning', 'active', 'ended', 'lost')`),
     check("run_check_3", sql`fresh_session IN (0, 1)`),
+    check(
+      "run_kind",
+      sql`${table.kind} IN ('plan', 'implement', 'fix', 'rebase', 'review', 'recheck')`,
+    ),
   ],
 );
 
@@ -188,7 +200,7 @@ export const itemReconciliationEffect = pgTable(
     itemId: text("item_id")
       .notNull()
       .references(() => workItem.id),
-    kind: text().notNull(),
+    kind: text({ enum: ["spec", "removed", "canceled"] }).notNull(),
     token: text().notNull(),
   },
   (table) => [
@@ -258,13 +270,20 @@ export const workItemMergeSettings = pgTable(
   ],
 );
 
+export const LINEAR_READ_KINDS = [
+  "project_overview",
+  "repository_hints",
+  "repository_suggestions",
+] as const;
+export type TaskLinearReadKind = (typeof LINEAR_READ_KINDS)[number];
+
 export const workItemLinearRead = pgTable(
   "work_item_linear_read",
   {
     itemId: text("item_id")
       .notNull()
       .references(() => workItem.id),
-    kind: text().notNull(),
+    kind: text({ enum: LINEAR_READ_KINDS }).notNull(),
     valueJson: jsonb("value_json").notNull(),
     readAt: bigint("read_at", { mode: "number" }).notNull(),
   },
@@ -366,10 +385,10 @@ export const workItemEvent = pgTable(
       .references(() => workItem.id),
     version: bigint({ mode: "number" }).notNull(),
     at: bigint({ mode: "number" }).notNull(),
-    fromState: text("from_state").notNull(),
-    toState: text("to_state").notNull(),
+    fromState: text("from_state", { enum: WORK_ITEM_STATES }).notNull(),
+    toState: text("to_state", { enum: WORK_ITEM_STATES }).notNull(),
     event: text().notNull(),
-    kind: text().default("transition").notNull(),
+    kind: text({ enum: WORK_ITEM_EVENT_KINDS }).default("transition").notNull(),
     reason: text(),
     payloadDigest: text("payload_digest"),
     actor: text(),
@@ -382,6 +401,14 @@ export const workItemEvent = pgTable(
       sql`kind<>'restart' OR reason IN ('findings','ci','review','conflict','follow_up','answer')`,
     ),
     check("work_item_event_check_3", sql`kind<>'ask' OR reason IS NOT NULL`),
+    check(
+      "work_item_event_from_state",
+      sql`${table.fromState} IN ('planning', 'proposed', 'queued', 'running', 'paused', 'awaiting_input', 'recovering', 'verifying', 'failed', 'merge_queue', 'manual', 'completed', 'merged', 'cancelled')`,
+    ),
+    check(
+      "work_item_event_to_state",
+      sql`${table.toState} IN ('planning', 'proposed', 'queued', 'running', 'paused', 'awaiting_input', 'recovering', 'verifying', 'failed', 'merge_queue', 'manual', 'completed', 'merged', 'cancelled')`,
+    ),
   ],
 );
 
@@ -403,7 +430,7 @@ export const workItem = pgTable(
     pawsKey: text("paws_key"),
     parentItemId: text("parent_item_id").references((): AnyPgColumn => workItem.id),
     title: text().notNull(),
-    state: text().notNull(),
+    state: text({ enum: WORK_ITEM_STATES }).notNull(),
     branchName: text("branch_name").notNull(),
     position: bigint({ mode: "number" }).notNull(),
     version: bigint({ mode: "number" }).default(0).notNull(),
@@ -538,13 +565,13 @@ export const waitRecord = pgTable(
       .notNull()
       .references(() => workItem.id),
     reason: text().$type<WaitReason>().notNull(),
-    itemState: text("item_state").$type<WorkItemState>().notNull(),
+    itemState: text("item_state", { enum: WORK_ITEM_STATES }).notNull(),
     line: text().notNull(),
     detail: jsonb().$type<Record<string, unknown>>().notNull(),
     since: bigint({ mode: "number" }).notNull(),
     lookAt: bigint("look_at", { mode: "number" }),
     deadlineAt: bigint("deadline_at", { mode: "number" }),
-    atDeadline: text("at_deadline").$type<DeadlineAction>(),
+    atDeadline: text("at_deadline", { enum: DEADLINE_ACTIONS }),
     questionId: text("question_id").references(() => question.id),
   },
   (table) => [
@@ -554,6 +581,11 @@ export const waitRecord = pgTable(
       "wait_record_deadline",
       sql`(deadline_at IS NULL) = (at_deadline IS NULL) AND at_deadline IN ('ask','retry','fail')`,
     ),
+    check(
+      "wait_record_item_state",
+      sql`${table.itemState} IN ('planning', 'proposed', 'queued', 'running', 'paused', 'awaiting_input', 'recovering', 'verifying', 'failed', 'merge_queue', 'manual', 'completed', 'merged', 'cancelled')`,
+    ),
+    check("wait_record_at_deadline", sql`${table.atDeadline} IN ('ask', 'retry', 'fail')`),
   ],
 );
 
@@ -563,7 +595,7 @@ export const itemWait = pgTable(
     itemId: text("item_id")
       .notNull()
       .references(() => workItem.id),
-    kind: text().notNull(),
+    kind: text({ enum: ["queue", "item"] }).notNull(),
     version: bigint({ mode: "number" }).notNull(),
     since: bigint({ mode: "number" }).notNull(),
   },
@@ -700,6 +732,9 @@ export const restartHold = pgTable("restart_hold", {
   requestedAt: bigint("requested_at", { mode: "number" }).notNull(),
 });
 
+export const FALLBACK_OUTCOMES = ["failed", "handed_over", "usage_limit"] as const;
+export type FallbackOutcome = (typeof FALLBACK_OUTCOMES)[number];
+
 export const runFallbackAttempt = pgTable(
   "run_fallback_attempt",
   {
@@ -709,7 +744,7 @@ export const runFallbackAttempt = pgTable(
     callId: text("call_id").notNull(),
     ordinal: bigint({ mode: "number" }).notNull(),
     policyKey: text("policy_key").notNull(),
-    outcome: text().notNull(),
+    outcome: text({ enum: FALLBACK_OUTCOMES }).notNull(),
     runnerId: text("runner_id").notNull(),
     generation: bigint({ mode: "number" }).notNull(),
     excludedKey: text("excluded_key").notNull(),
@@ -750,6 +785,9 @@ export const itemBlockerCheck = pgTable("item_blocker_check", {
   checkedAt: bigint("checked_at", { mode: "number" }).notNull(),
 });
 
+export const ITEM_CI_RUN_STATUSES = ["queued", "in_progress", "completed"] as const;
+export type ItemCiRunStatus = (typeof ITEM_CI_RUN_STATUSES)[number];
+
 export const itemCiRun = pgTable(
   "item_ci_run",
   {
@@ -757,17 +795,21 @@ export const itemCiRun = pgTable(
       .notNull()
       .references(() => workItem.id, { onDelete: "cascade" }),
     head: text().notNull(),
-    kind: text().$type<"candidate" | "pull_request">().notNull(),
+    kind: text({ enum: ITEM_CI_RUN_KINDS }).notNull(),
     runId: bigint("run_id", { mode: "number" }).notNull(),
     attempt: integer().notNull(),
-    status: text().notNull(),
+    status: text({ enum: ITEM_CI_RUN_STATUSES }).notNull(),
     conclusion: text(),
     updatedAt: text("updated_at").notNull(),
     completedAt: text("completed_at"),
     url: text().notNull(),
     failedJobs: jsonb("failed_jobs").$type<import("../ci-runs").CiFailedJob[]>(),
   },
-  (t) => [primaryKey({ columns: [t.itemId, t.head, t.kind] })],
+  (t) => [
+    primaryKey({ columns: [t.itemId, t.head, t.kind] }),
+    check("item_ci_run_kind", sql`${t.kind} IN ('candidate', 'pull_request')`),
+    check("item_ci_run_status", sql`${t.status} IN ('queued', 'in_progress', 'completed')`),
+  ],
 );
 
 export const workResultSeen = pgTable(

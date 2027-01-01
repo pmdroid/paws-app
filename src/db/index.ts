@@ -22,6 +22,7 @@ export * from "./tasks";
 export * from "./issue-splits";
 export * from "./link-asks";
 export * from "./items";
+export * from "./stored-row";
 export * from "./jobs";
 export * from "./execution-events";
 export * from "./executions";

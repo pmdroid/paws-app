@@ -1,3 +1,4 @@
+import { storedRow } from "./stored-row";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { repositoryIdSql } from "./repository-id";
 import type { WorkItemState } from "../core";
@@ -47,8 +48,7 @@ export function* keyedWorkItemsSteps(
   );
   for (const { bound, requested, ...row } of rows)
     found.set(row.key, {
-      ...row,
-      state: row.state as WorkItemState,
+      ...storedRow(workItem, row, row.itemId, ["state"]),
       repository: bound ?? requested?.toLowerCase() ?? null,
     });
   return found;

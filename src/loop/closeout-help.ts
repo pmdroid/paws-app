@@ -10,7 +10,7 @@ import {
   type PolicyBlock,
 } from "../db";
 import type { RuleApproval } from "../closeout";
-import type { BypassRequest } from "../core";
+import type { BypassRequest, CloseoutItemState } from "../core";
 import { shortCommit } from "../questions";
 import { askSteps } from "./operations";
 import {
@@ -50,7 +50,7 @@ export type CloseoutHelp = Omit<CloseoutRecovery, "questionId" | "answer" | "ans
 export type CloseoutHelpCheck = {
   id: string;
   kind: string;
-  state: string;
+  state: CloseoutItemState;
   attempt?: number;
   message: string;
 };

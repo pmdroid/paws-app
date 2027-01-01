@@ -43,6 +43,7 @@ import { tempHome } from "./helpers";
 import { CURRENT_RUNNER_RELEASE, seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { repositoryBinding } from "./repository-binding";
+import type { RunStatus, WorkItemState } from "../src/core";
 
 const sha = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 const repository = { id: "fixture/repository", baseSha: "a".repeat(40) };
@@ -519,9 +520,9 @@ describe("agent session snapshots", () => {
     );
     return (await chunks)!.n;
   };
-  const setRunStatus = (status: string, ...ids: string[]) =>
+  const setRunStatus = (status: RunStatus, ...ids: string[]) =>
     seed(db, (q) => q.orm.update(q.t.run).set({ status }).where(inArray(q.t.run.id, ids)));
-  const setItemState = (state: string, id: string) =>
+  const setItemState = (state: WorkItemState, id: string) =>
     seed(db, (q) => q.orm.update(q.t.workItem).set({ state }).where(eq(q.t.workItem.id, id)));
   const discard = (runId: string, generation?: number) =>
     seed(db, (q) =>

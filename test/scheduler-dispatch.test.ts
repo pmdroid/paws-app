@@ -4,7 +4,7 @@ import { eq, inArray } from "drizzle-orm";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { FakeClock } from "../src/core";
+import { FakeClock, type WorkItemState } from "../src/core";
 import {
   JobLoop,
   OutboxDispatcher,
@@ -25,7 +25,7 @@ import { confirmFakeMergePg, workspaceAdmission, workspaceDispatchPg } from "./f
 import { tempStore } from "./pglite";
 import { countSavepoints } from "./savepoints";
 
-function setState(db: Db, id: string, state: string) {
+function setState(db: Db, id: string, state: WorkItemState) {
   return seed(db, (q) => q.orm.update(q.t.workItem).set({ state }).where(eq(q.t.workItem.id, id)));
 }
 

@@ -72,7 +72,7 @@ export const slackModelUsage = pgTable(
     responseModel: text("response_model"),
     settingsRevision: bigint("settings_revision", { mode: "number" }).notNull(),
     sent: boolean().notNull(),
-    status: text().notNull(),
+    status: text({ enum: ["running", "answered", "failed"] }).notNull(),
     failure: text(),
     steps: integer().notNull().default(0),
     toolCalls: integer("tool_calls").notNull().default(0),

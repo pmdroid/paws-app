@@ -1,3 +1,5 @@
+import { storedRow } from "./stored-row";
+import type { IssueProviderEventOutcome } from "./schema-pg";
 import {
   and,
   asc,
@@ -18,9 +20,9 @@ import {
 import { alias } from "drizzle-orm/pg-core";
 import type { IssueClosedOutcome } from "../core";
 import type { Q, Steps } from "./db";
-import type { issueProviderEvent } from "./schema-pg";
+import { issueProviderEvent } from "./schema-pg";
 
-export type IssueProviderEventOutcome = "handled" | "refused" | "stale" | "failed";
+export type { IssueProviderEventOutcome };
 
 export type IssueProviderEventRecord = {
   dedupeKey: string;
@@ -57,6 +59,7 @@ export function issueProviderEventKey(instance: string, eventId: string): string
 }
 
 function recordOf(row: typeof issueProviderEvent.$inferSelect): IssueProviderEventRecord {
+  storedRow(issueProviderEvent, row, row.dedupeKey);
   return {
     dedupeKey: row.dedupeKey,
     instance: row.instance,
@@ -65,13 +68,13 @@ function recordOf(row: typeof issueProviderEvent.$inferSelect): IssueProviderEve
     key: row.issueKey,
     event: row.event as IssueProviderEventRecord["event"],
     actorId: row.actorId,
-    closeOutcome: row.closeOutcome as IssueProviderEventRecord["closeOutcome"],
+    closeOutcome: row.closeOutcome,
     source: row.source as IssueProviderEventRecord["source"],
     deliveryId: row.deliveryId,
     occurredAtMs: row.occurredAtMs,
     receivedAt: row.receivedAt,
     attempts: row.attempts,
-    outcome: row.outcome as IssueProviderEventOutcome | null,
+    outcome: row.outcome,
     lastError: row.lastError,
   };
 }

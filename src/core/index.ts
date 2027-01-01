@@ -35,6 +35,7 @@ export {
   WORK_KEY_FORMAT,
 } from "./paws-key";
 export {
+  ISSUE_CLOSED_OUTCOMES,
   type ConnectionChangedEvent,
   type IssueClosedEvent,
   type IssueClosedOutcome,
@@ -95,10 +96,27 @@ export {
   type Delivery,
   type LocalRepositoryId,
 } from "./delivery";
-export { policyOutageCause, type PolicyOutageReason } from "./policy-outage";
-export { RESTART_REASONS, type RestartReason, type WorkItemEventKind } from "./item-events";
+export { POLICY_OUTAGE_REASONS, policyOutageCause, type PolicyOutageReason } from "./policy-outage";
+export {
+  RESTART_REASONS,
+  WORK_ITEM_EVENT_KINDS,
+  type RestartReason,
+  type WorkItemEventKind,
+} from "./item-events";
+export * from "./workflow-states";
+export * from "./issue-vm-states";
+export * from "./closeout-states";
+export * from "./shown-states";
+export { PLUGIN_KINDS, type PluginKind } from "./plugin-kinds";
 export { WORK_ITEM_EDGES, transition } from "./transition";
-export type { BypassRequest, Checkpoint, RunKind, RunStatus } from "./types";
+export {
+  RUN_KINDS,
+  RUN_STATUSES,
+  type BypassRequest,
+  type Checkpoint,
+  type RunKind,
+  type RunStatus,
+} from "./types";
 export { FakeClock, systemClock, type Clock } from "./clock";
 export { sleep, untilAborted } from "./sleep";
 export { mapText, storable, storableJson } from "./storable";

@@ -3,7 +3,7 @@ import { STARTUP_PHASES } from "../../metrics";
 import { z } from "zod";
 import { parseTimeLimitSettings, parseItemLimitSettings } from "../../config";
 import { errorBody, route, type RouteContract } from "../../http-contract";
-import { RequiredAccountsChange } from "../../db";
+import { RequiredAccountsChange, VM_PROVIDER_CHECK_STATES } from "../../db";
 
 import { networkSchema } from "../../network";
 
@@ -92,7 +92,7 @@ const accounts = RequiredAccountsChange.extend({
 const fact = z.object({ name: text, text, level: z.enum(["ok", "warn", "error"]) });
 const providerCheck = z
   .object({
-    state: z.enum(["working", "limited", "rejected", "unreachable"]),
+    state: z.enum(VM_PROVIDER_CHECK_STATES),
     message: text,
     facts: fact.array(),
     checkedAt: n,

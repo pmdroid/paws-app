@@ -10,6 +10,7 @@ import {
   listOutbox,
   saveReviewFindingIssueSteps,
   type Db,
+  type pgSchema,
 } from "../src/db";
 import { startInstalledPlugins } from "../src/plugin-packages";
 import { createPluginPageRoute } from "../src/plugin-pages";
@@ -53,7 +54,8 @@ const found = (db: Db, itemId: string, texts: string[], seenAt = AT, repository 
       yield* q.exec(q.orm.insert(link).values({ findingId: row!.id, itemId, headSha, seenAt }));
     }
   });
-const decided = (db: Db, text: string, status: string, more: object = {}) =>
+type FindingStatus = typeof pgSchema.reviewFinding.$inferSelect.status;
+const decided = (db: Db, text: string, status: FindingStatus, more: object = {}) =>
   seed(db, (q) =>
     q.orm
       .update(q.t.reviewFinding)
@@ -211,7 +213,13 @@ test("a finding that can't be moved or comes out different stops the plugin, and
     const code = `export default () => ({ data: [{ name: "findings", version: 1, schema: ${JSON.stringify(schema)} }],
       definition: { kind: "extension", name: "findings", apiVersion: 1, implementationVersion: "0.0.${++at}", needs: ["data"] } });`;
     const manifest = {
-      ...{ format: 1, package: NAME, version: `0.0.${at}`, kind: "extension", id: "findings" },
+      ...{
+        format: 1,
+        package: NAME,
+        version: `0.0.${at}`,
+        kind: "extension" as const,
+        id: "findings",
+      },
       ...{ label: "Findings", apiVersion: 1, needs: ["data"], entry: "plugin.js" },
       ...{ data: [{ name: "findings", version: 1, schema }], sha256: Bun.SHA256.hash(code, "hex") },
     };
