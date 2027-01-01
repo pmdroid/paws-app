@@ -14,12 +14,12 @@ import { createCloseoutSession, workspacePolicyFiles } from "../src/closeout-spe
 import { systemClock } from "../src/core";
 import { JobLoop, listWorkItems, OutboxDispatcher, postgresDb } from "../src/db";
 import { questionEffects } from "../src/loop/question-effects";
-import { answerSteps } from "../src/questions";
 import * as h from "./e2e-harness";
 import { workspaceAdmission } from "./fake-workspace";
 import { runnerCheckout } from "./helpers";
 import { tempStore } from "./pglite";
 import { withoutForeignKeys } from "./pglite-fixtures";
+import { answerOpenSteps } from "./questions";
 
 const fakeAgent = new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
 const issue: TestIssue = { id: "issue", identifier: "ENG-9", title: "Ok" };
@@ -204,7 +204,7 @@ for (const [name, setup] of cases)
       const reply = { sessionId, deliveryId: "r", body: answer.toUpperCase() };
       const effects = questionEffects(db, { now: Date.now() });
       await db.transaction((q) =>
-        answerSteps(q, { ...reply, answeredBy: "pascal", now: Date.now() }, effects),
+        answerOpenSteps(q, { ...reply, answeredBy: "pascal", now: Date.now() }, effects),
       );
       if (setup.unsupported) {
         await until(

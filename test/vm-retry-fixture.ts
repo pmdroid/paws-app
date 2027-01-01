@@ -19,9 +19,9 @@ import { askSteps } from "../src/loop/operations";
 import { questionEffects } from "../src/loop/question-effects";
 import { runnerWaitQuestionSteps } from "../src/loop/closeout-runner-wait";
 import { vmRetryQuestionSteps } from "../src/loop/vm-retry";
-import { answerSteps } from "../src/questions";
 import { seedWork } from "./runner-rows";
 import { workspaceWithRunners, REPOSITORY, NOW } from "./runner-slot-fixture";
+import { answerOpenSteps } from "./questions";
 
 export async function vmRetry(db: Db, legacy = false, closeout = false) {
   const { pair, queue, workspace, userId } = await workspaceWithRunners(db);
@@ -62,7 +62,7 @@ export async function vmRetry(db: Db, legacy = false, closeout = false) {
   });
   const answer = (body = legacy ? "Retry on another runner" : RETRY_NEW_VM) =>
     db.transaction((q) =>
-      answerSteps(
+      answerOpenSteps(
         q,
         { sessionId, deliveryId: "delivery", answeredBy: userId, body, now },
         questionEffects(db, { now }),

@@ -51,6 +51,7 @@ export function* resumeToolchainWaitsSteps(
       q,
       {
         sessionId: open.sessionId,
+        questionId: open.id,
         deliveryId: `${TOOLCHAIN_MERGED_REASON}:${deliveryId}`,
         body: "retry",
         answeredBy: "Paws",

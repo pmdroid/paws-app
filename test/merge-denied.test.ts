@@ -2,10 +2,11 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { JOB_KIND } from "../src/core";
 import { emitJobReady, getWorkItem, listJobs, mergeCallInFlight } from "../src/db";
 import { questionEffects } from "../src/loop";
-import { answerSteps, findOpenQuestion } from "../src/questions";
+import { findOpenQuestion } from "../src/questions";
 import { mergeHarnessPg, pendingCi, type MergeHarnessPg } from "./merge/advance-harness";
 import { tempStore } from "./pglite";
 import { RETRY_MERGE } from "../src/merge";
+import { answerOpenSteps } from "./questions";
 
 const REFUSED = "At least 1 approving review is required by reviewers with write access.";
 
@@ -35,7 +36,7 @@ async function reply(h: MergeHarnessPg, id: string, body: string): Promise<void>
     now,
   };
   const effects = questionEffects(h.db, { now });
-  await h.db.transaction((q) => answerSteps(q, message, effects));
+  await h.db.transaction((q) => answerOpenSteps(q, message, effects));
   emitJobReady(h.db);
 }
 

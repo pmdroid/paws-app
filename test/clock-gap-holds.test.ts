@@ -19,21 +19,17 @@ import {
 } from "../src/db";
 import { HostSupervisor, WakeDetector } from "../src/host";
 import { askSteps, questionEffects } from "../src/loop";
-import {
-  answerSteps,
-  findOpenQuestion,
-  type AnswerEffects,
-  type QuestionReply,
-} from "../src/questions";
+import { findOpenQuestion, type AnswerEffects } from "../src/questions";
 import { tempStore } from "./pglite";
+import { answerOpenSteps, type OpenReply } from "./questions";
 
 const loopAsk = (
   db: Db,
   ...args: Parameters<typeof askSteps> extends [unknown, ...infer R] ? R : never
 ) => db.transaction((q) => askSteps(q, ...args));
 
-async function answer(db: Db, message: QuestionReply, effects: AnswerEffects = {}) {
-  const outcome = await db.transaction((q) => answerSteps(q, message, effects));
+async function answer(db: Db, message: OpenReply, effects: AnswerEffects = {}) {
+  const outcome = await db.transaction((q) => answerOpenSteps(q, message, effects));
   emitJobReady(db);
   return outcome;
 }

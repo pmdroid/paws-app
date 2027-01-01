@@ -100,7 +100,7 @@ export function* applyCommandRowsSteps(
 ): Steps<{ applied: boolean; deferred?: boolean }> {
   return yield* q.transaction(function* (tx0) {
     const { workItem, question, job: jobTable } = tx0.t;
-    const item = yield* getWorkItemSteps(tx0, command.itemId);
+    const item = yield* getWorkItemSteps(tx0, command.itemId, true);
     if (item === null) return { applied: false };
     const calling =
       !isTerminalWorkItemState(item.state) && (yield* mergeCallInFlightSteps(tx0, item.id));
