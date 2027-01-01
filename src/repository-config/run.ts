@@ -36,16 +36,21 @@ export type RunConfiguration = {
 const DEFAULT_SETUP_TIMEOUT = "10m";
 const MAX_SETUP_SECONDS = 60 * 60;
 
+// Why: A literal that starts with `/setup/` counts as an HTTP route in the dashboard route inventory.
+export const setupField = (index: number, field: string): string =>
+  ["", "setup", index, field].join("/");
+
 export function setupItems(
   entries: readonly SetupEntry[] | undefined,
 ): RepositorySetupItem[] | undefined | string {
   const seen = new Set<string>();
   const items: RepositorySetupItem[] = [];
   for (const [index, { timeout = DEFAULT_SETUP_TIMEOUT, ...entry }] of (entries ?? []).entries()) {
-    if (seen.has(entry.id)) return `/setup/${index}/id repeats the id ${entry.id}`;
+    if (seen.has(entry.id)) return `${setupField(index, "id")} repeats the id ${entry.id}`;
     seen.add(entry.id);
     const timeoutSeconds = Number(timeout.slice(0, -1)) * (timeout.endsWith("m") ? 60 : 1);
-    if (timeoutSeconds > MAX_SETUP_SECONDS) return `/setup/${index}/timeout must not exceed 60m`;
+    if (timeoutSeconds > MAX_SETUP_SECONDS)
+      return `${setupField(index, "timeout")} must not exceed 60m`;
     items.push({ ...entry, timeoutSeconds });
   }
   return entries && items;

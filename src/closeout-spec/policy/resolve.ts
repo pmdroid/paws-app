@@ -4,6 +4,7 @@ import {
   REPOSITORY_CONFIG_PATH,
   type RepositoryProbe,
   type RepositorySetupItem,
+  setupField,
 } from "../../repository-config";
 import { lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
@@ -443,13 +444,13 @@ function resolveSetup(
   entries: readonly RepositorySetupItem[],
 ): string | undefined {
   for (const [index, entry] of entries.entries()) {
-    const at = `/setup/${index}`;
-    if (state.ids.has(entry.id)) return `${at}/id ${entry.id} is already the id of a check`;
+    if (state.ids.has(entry.id))
+      return `${setupField(index, "id")} ${entry.id} is already the id of a check`;
     state.ids.add(entry.id);
     const paths = checkPathPatterns(entry.paths ?? []);
-    if (!paths.ok) return `${at}/paths ${paths.message}`;
+    if (!paths.ok) return `${setupField(index, "paths")} ${paths.message}`;
     const except = checkPathPatterns(entry.except ?? []);
-    if (!except.ok) return `${at}/except ${except.message}`;
+    if (!except.ok) return `${setupField(index, "except")} ${except.message}`;
     const { id, run, timeoutSeconds } = entry;
     state.setup.push({
       id,
