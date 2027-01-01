@@ -57,7 +57,12 @@ export async function runGitHubGit(input: {
                 return object;
               }),
             ]
-          : ["fetch", input.remoteUrl, input.refspec ?? "+refs/heads/*:refs/heads/*"];
+          : [
+              "fetch",
+              ...(input.filter ? [`--filter=${input.filter}`] : []),
+              input.remoteUrl,
+              input.refspec ?? "+refs/heads/*:refs/heads/*",
+            ];
       } else {
         if (!input.refspec) throw new Error("push needs a refspec");
         // Invariant: An empty lease is kept: Git reads `<ref>:` as "the ref must not exist yet".

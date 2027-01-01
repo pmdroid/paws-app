@@ -249,8 +249,37 @@ test.skipIf(!linux)(
 
     f.calls.length = 0;
     const again = await f.repositories.prepare({ ...f.command, id: "cmd-2" });
-    expect(f.calls).toEqual([{ operation: "fetch", token: null }]);
+    expect(f.calls).toEqual([{ operation: "fetch", token: null, filter: "blob:none" }]);
     expect(again.blobs).toBeDefined();
+    expect(f.lazyFetches()).toBe("");
+  },
+  60_000,
+);
+
+test.skipIf(!linux)(
+  "refreshing a blobless mirror asks for the new commits and for none of their files",
+  async () => {
+    const f = await fixture();
+    await f.repositories.prepare(f.command);
+    const work = join(f.root, "work");
+    const inWork = (...args: string[]) => git(["-C", work, ...args], { env });
+    await git(["clone", "-q", f.origin, work], { env });
+    writeFileSync(join(work, "other.bin"), randomBytes(1_000));
+    await inWork("add", ".");
+    await inWork("commit", "-q", "-m", "another branch");
+    await inWork("push", "-q", "origin", "HEAD:refs/heads/other");
+    const tip = (await inWork("rev-parse", "HEAD")).trim();
+    const blob = (await inWork("rev-parse", "HEAD:other.bin")).trim();
+    // Why: A source that has lost the file fails every fetch that asks for it.
+    rmSync(join(f.origin, "objects", blob.slice(0, 2), blob.slice(2)));
+
+    await f.repositories.prepare({ ...f.command, id: "cmd-2" });
+
+    expect(f.inMirror(["rev-parse", "refs/heads/other"]).stdout.toString().trim()).toBe(tip);
+    expect(f.missing()).toContain(blob);
+    expect(f.inMirror(["config", "--get-regexp", "promisor"]).stdout.toString().trim()).toBe(
+      "remote.origin.promisor true",
+    );
     expect(f.lazyFetches()).toBe("");
   },
   60_000,
