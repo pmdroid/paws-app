@@ -585,6 +585,32 @@ function finish(command: RunnerCommand) {
     chmodSync(join(resultFiles.root, id, file), 0o600);
   finished.add(id);
 }
+async function readNotebook(command: RunnerCommand) {
+  assert(command.type === "run");
+  appendFileSync(
+    join(resultFiles.root, executions.get(command.id)!, "events.jsonl"),
+    JSON.stringify({
+      ...{ type: "tool", name: "notebook", arguments: { notebook: "repository" } },
+      requestId: crypto.randomUUID(),
+    }) + "\n",
+  );
+  const answers = () =>
+    paws.store.run((q) =>
+      q.all(
+        q.orm
+          .select({ answer: q.t.runnerQuestionAnswer.answer })
+          .from(q.t.runnerQuestionAnswer)
+          .where(eq(q.t.runnerQuestionAnswer.runId, command.runId)),
+      ),
+    );
+  await until("an answer from the notebook", async () => (await answers()).length > 0);
+  const [first] = await answers();
+  const { isError = false, text } = JSON.parse(first!.answer!) as {
+    isError?: boolean;
+    text: string;
+  };
+  assert(!isError, text);
+}
 async function restartMidTurn(command: RunnerCommand) {
   assert(command.type === "run" || command.type === "review");
   const execution = executions.get(command.id)!;
@@ -727,6 +753,7 @@ try {
   } else {
     const code = await addItem("code");
     await until("implementer running", () => !!activeCommand("run"));
+    await readNotebook(activeCommand("run")!);
     await restartMidTurn(activeCommand("run")!);
     await until("reviewer running", () => !!activeCommand("review"));
     await restartMidTurn(activeCommand("review")!);
