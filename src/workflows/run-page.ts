@@ -15,6 +15,7 @@ import {
   workflowRunHeadsSteps,
   workflowRunSteps,
   workflowSourceSteps,
+  workflowWordsSteps,
   workspaceMemberNamesSteps,
   workStartForKeySteps,
   type Db,
@@ -198,12 +199,19 @@ export function* pageSteps(
       Object.values(run.steps).flatMap(({ execution }) => execution ?? []),
     )).map((one) => [one.id, one]),
   );
-  const titleOf = (id: string) => kit.steps.get(definition.steps[id]!.use)?.title ?? id;
+  const words = (yield* workflowWordsSteps(q, [runId])).get(runId);
+  /* Why: A run that began before Paws saved titles has only that of the installed plugin. */
+  const titleOf = (id: string) => {
+    const { title, use } = definition.steps[id]!;
+    return title ?? words?.get(id)?.title ?? kit.steps.get(use)?.title ?? id;
+  };
   const order = inOrder(definition);
 
   const steps = order.map((id): WorkflowRunStep => {
     const step = definition.steps[id]!;
     const row = run.steps[id]!;
+    /* Why: A step that was still running when somebody stopped the run says nothing more. */
+    const says = open || row.state === "done" ? words?.get(id)?.says : null;
     const execution = row.execution ? executions.get(row.execution) : undefined;
     const contract = contractOf(kit, run, id);
     const decided = step.use === DECISION && row.state === "done";
@@ -217,6 +225,7 @@ export function* pageSteps(
     return {
       ...{ name: id, title: titleOf(id), after: before(step), state: row.state },
       ...{ optional: step.optional, tries: execution?.number ?? 0 },
+      says: says ? { line: says.line, detail: says.detail } : null,
       result: value === undefined ? null : shownOf(contract, value, sight, id),
       looked: lookedOf(execution),
       choice: row.choice ? (choices[row.choice] ?? row.choice) : null,

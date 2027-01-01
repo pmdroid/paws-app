@@ -34,6 +34,7 @@ const form = z.object({
 const step = z.object({
   ...{ name: text, title: text, after: text.array(), state: z.enum(WORKFLOW_STEP_STATES) },
   ...{ optional: z.boolean(), tries: number, result: shown.nullable() },
+  says: z.object({ line: text, detail: maybe }).nullable(),
   looked: z.object({ commands: text.array(), commit: maybe }).nullable(),
   ...{ choice: maybe, reason: maybe, hint: maybe, by: maybe, mayRetry: z.boolean() },
   ...{ write: form.nullable(), worked: form.nullable() },

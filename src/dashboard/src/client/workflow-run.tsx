@@ -293,7 +293,7 @@ function StepActions({ step, press, busy }: Acts & { step: WorkflowRunStep }) {
 }
 
 function Step({ step, press, busy }: Acts & { step: WorkflowRunStep }) {
-  const { title, state, tries, reason, hint, by, choice, result, looked, optional } = step;
+  const { title, state, tries, says, reason, hint, by, choice, result, looked, optional } = step;
   const facts = [
     choice && `Chose “${choice}”`,
     by && (choice ? `by ${by}` : `By ${by}`),
@@ -307,6 +307,8 @@ function Step({ step, press, busy }: Acts & { step: WorkflowRunStep }) {
         <h3>{title}</h3>
         <StepState state={state} />
       </div>
+      {says && <p className="wf-says">{says.line}</p>}
+      {says?.detail && <p className="wf-facts wf-detail">{says.detail}</p>}
       {facts.length > 0 && <p className="wf-facts">{facts.join(" · ")}</p>}
       {reason && <p className="wf-reason">{reason}</p>}
       {state === "unclear" && (
