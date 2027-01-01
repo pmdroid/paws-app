@@ -139,12 +139,15 @@ async function check(version: string, needs: string[], plugin: object = {}, part
     kind,
     label,
     data,
+    words,
   } = {
-    ...{ ...tracker, data: undefined as object[] | undefined },
+    ...{ ...tracker, data: undefined as object[] | undefined, words: undefined as unknown },
     ...plugin,
   };
   answers.push(() =>
-    Response.json({ preview: { package: name, version, id, kind, label, needs, data, parts } }),
+    Response.json({
+      preview: { package: name, version, id, kind, label, needs, data, parts, words },
+    }),
   );
   type("plugin-package-name", name);
   type("plugin-package-version", version);
@@ -244,6 +247,27 @@ test("the check says what an extension does, and marks the tools that change thi
   expect(text()).toContain("It adds the page “Findings”.");
   expect(text()).toContain("It proposes or starts work from what it hears.");
   expect(text()).toContain("It gives agents tools from the MCP servers that an admin adds");
+});
+
+test("the check shows every line that a VM provider lets Paws say", async () => {
+  await open();
+  const words = {
+    stages: ["Acme makes the VM", "Acme starts the VM"],
+    failures: [
+      { line: "The VM at Acme was not ready in time", who: null },
+      { line: "Acme refused the key", who: "admin" },
+    ],
+  };
+  await check("1.0.0", ["network"], {
+    ...{ id: "acme", kind: "vm-provider", label: "Acme", words },
+  });
+  expect(text()).toContain(
+    "While it works on a VM, Paws says: “Acme makes the VM”, “Acme starts the VM”.",
+  );
+  expect(text()).toContain("When a VM fails, Paws says: “The VM at Acme was not ready in time”.");
+  expect(text()).toContain(
+    "When a VM fails, Paws says: “Acme refused the key”. An admin has to act.",
+  );
 });
 
 test("an admin installs a file, and the page says that it came from one", async () => {

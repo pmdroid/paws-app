@@ -45,6 +45,7 @@ import {
   type StepFact,
   type WorkFact,
 } from "../src/item-phase";
+import type { VmFailureWords } from "../src/plugins";
 import { dashboardPath } from "../src/dashboard-links";
 import { FLOW_RULES } from "../src/issue-flows";
 import { itemIssueVmPhasesSteps } from "../src/issue-vm";
@@ -476,55 +477,56 @@ test("a restore outcome names its reason and never claims a transfer for a missi
   }
 });
 
-test("an item whose issue VM is being set up shows the VM's step, not a runner wait", async () => {
+test("an item whose issue VM is being set up shows the line of its stage, not a runner wait", async () => {
   const { db, queue, dashboard, linear } = await world();
   await queue("booting");
   const hold = (blocker: string, slot?: SlotWait, reason: "slot" | "blocked" = "slot") =>
     saveItemHolds(db, [{ itemId: "booting", reason, blockers: [blocker], slot }], NOW - 5_000);
+  const line = "Boat starts the VM";
   const read = async (
-    vm: { phase: string; detail?: string } | null,
+    vm: { phase: string; failure?: VmFailure } | null,
     audience: PhaseAudience = dashboard,
   ) =>
     (
       await db.run((q) =>
         currentPhasesForItemsSteps(q, ["booting"], NOW, audience, () =>
-          syncSteps(() =>
-            vm ? { phase: vm.phase, since: NOW - 1_000, detail: vm.detail ?? null } : null,
-          ),
+          syncSteps(() => (vm ? { ...vm, line, since: NOW - 1_000 } : null)),
         ),
       )
     ).get("booting")?.currentPhase;
   await hold("Waiting for its issue VM to be created", { code: "creating" });
-  expect(await read({ phase: "booting" })).toEqual({
+  const booting = {
     code: "issue_vm_booting",
-    text: "Starting its issue VM",
-    kind: "working",
+    text: line,
+    kind: "working" as const,
     since: iso(NOW - 1_000),
     lastSignalAt: iso(NOW - 1_000),
-  });
-  expect((await read({ phase: "requested" }, linear))?.text).toBe("Requesting its issue VM");
-  expect((await read({ phase: "installing" }))?.text).toBe("Installing the runner on its issue VM");
-  expect((await read({ phase: "connecting", detail: "Installing Claude 2.1" }))?.text).toBe(
-    "Setting up its issue VM: installing Claude 2.1",
-  );
-  expect((await read({ phase: "connecting" }))?.text).toBe(
-    "Waiting for its issue VM's runner to connect",
-  );
+  };
+  expect(await read({ phase: "booting" })).toEqual(booting);
+  expect(await read({ phase: "booting" }, linear)).toEqual(booting);
   expect((await read(null))?.code).toBe("runner_wait");
   expect((await read({ phase: "failed" }))?.code).toBe("runner_wait");
+  for (const phase of ["booting", "failed"])
+    expect(await read({ phase, failure: {} })).toMatchObject({
+      ...{ code: "issue_vm_failed", kind: "waiting" },
+      text: "Boat starts the VM. Paws tries again.",
+    });
+  for (const phase of ["sleeping", "removing"])
+    expect((await read({ phase, failure: {} }))?.code).toBe("runner_wait");
 
   await hold("Waiting for a free runner", { code: "free_runner" });
-  expect((await read({ phase: "packages" }))?.text).toBe("Installing packages on its issue VM");
-  expect((await read({ phase: "ready" }))?.text).toBe("Starting work on its issue VM");
+  expect((await read({ phase: "packages" }))?.code).toBe("issue_vm_packages");
+  expect((await read({ phase: "ready" }))?.code).toBe("issue_vm_ready");
 
-  await hold("Its issue VM paws-iv-1 can't take it: no Claude sign-in");
-  expect((await read({ phase: "ready" }))?.text).toBe(
-    "Its issue VM paws-iv-1 can't take it: no Claude sign-in",
-  );
+  const refused = "Its issue VM paws-iv-1 can't take it: no Claude sign-in";
+  await hold(refused);
+  expect((await read({ phase: "ready" }))?.text).toBe(refused);
+  expect((await read({ phase: "failed", failure: {} }))?.text).toBe(refused);
   expect((await read({ phase: "booting" }))?.code).toBe("issue_vm_booting");
 
   await hold("PAS-1", undefined, "blocked");
   expect((await read({ phase: "booting" }))?.code).toBe("blocked");
+  expect((await read({ phase: "failed", failure: {} }))?.code).toBe("blocked");
 });
 
 test("work with no Linear session has a phase in its workspace", async () => {
@@ -831,17 +833,53 @@ test("each of the 58 reasons has its meaning, the step it holds and who has to a
   ]);
 });
 
+type VmFailure = Pick<VmFailureWords, "who" | "act">;
 test("queued work waits for its machine, and works while that is being made", async () => {
   const { db, queue } = await world();
   await queue("item");
   const line = "Waiting for its issue VM to start.";
   await saveItemHolds(db, [{ itemId: "item", reason: "slot", blockers: [line] }], NOW);
-  const read = async (vms?: StatusReads["vms"]) =>
-    (await db.run((q) => itemStatusesSteps(q, ["item"], NOW, { ...SEES_ALL, vms }))).get("item");
+  const read = async (vms?: StatusReads["vms"], admin = false) => {
+    const reads = { ...SEES_ALL, vms, viewer: { userId: null, admin } };
+    return (await db.run((q) => itemStatusesSteps(q, ["item"], NOW, reads))).get("item");
+  };
   expect(await read()).toMatchObject({ means: "waiting", line, step: { id: "implement" } });
-  const booting = new Map([["item", { phase: "booting", since: NOW, detail: null }]]);
-  expect(await read(() => syncSteps(() => booting))).toMatchObject({
-    ...{ means: "working", code: "issue_vm_booting", since: iso(NOW) },
+  const at = (phase: string, failure?: VmFailure, admin = false) => {
+    const vm = { phase, since: NOW, line: "Boat said so", ...(failure ? { failure } : {}) };
+    return read(() => syncSteps(() => new Map([["item", vm]])), admin);
+  };
+  expect(await at("booting")).toMatchObject({
+    ...{ means: "working", code: "issue_vm_booting", since: iso(NOW), line: "Boat said so" },
+    ...{ who: null, act: null },
+  });
+  /* Invariant: The provider says who has to act. Paws says who that is, what comes next and who gets the button. */
+  const failed = { means: "waiting", line: "Boat said so. Paws tries again." };
+  const replacing = { code: "replacing" } as const;
+  await saveItemHolds(
+    db,
+    [{ itemId: "item", reason: "slot", blockers: [line], slot: replacing }],
+    NOW,
+  );
+  expect(await at("failed", {})).toMatchObject({ ...failed, who: null, act: null });
+  const settings = { who: "admin", act: "plugin-settings" } as const;
+  const admin = { kind: "admin", name: null };
+  expect(await at("failed", settings)).toMatchObject({ ...failed, who: admin, act: null });
+  expect(await at("failed", settings, true)).toMatchObject({
+    ...{ ...failed, who: { kind: "you" } },
+    act: { kind: "plugin-settings", href: dashboardPath("/workspace/plugins") },
+  });
+  expect(await at("failed", { who: "admin" }, true)).toMatchObject({ ...failed, act: null });
+  expect(await at("failed", { who: "admin", act: "connections" }, true)).toMatchObject({
+    act: { kind: "connections", href: dashboardPath("/settings/connections") },
+  });
+  expect(await at("failed", { who: "outside" })).toMatchObject({
+    who: { kind: "outside", name: null },
+  });
+  expect(await at("failed", { who: "starter", act: "connections" })).toMatchObject({
+    ...{ who: { kind: "starter" }, act: null },
+  });
+  expect(await at("failed", { who: "team", act: "plugin-settings" }, true)).toMatchObject({
+    ...{ who: { kind: "team", name: null }, act: { kind: "plugin-settings" } },
   });
 });
 

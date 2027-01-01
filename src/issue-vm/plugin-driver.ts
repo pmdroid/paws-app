@@ -170,6 +170,7 @@ export function installedVmDriver(
       verifyNetwork: (name) => adapter.verifyNetwork(name),
       size: catalogue,
       namePrefix: definition.vm?.namePrefix,
+      words: plugin.words,
       canCreate: () => plugin.canPlace?.() ?? true,
     });
   }
@@ -263,6 +264,7 @@ export function installedVmDriver(
     vms,
     {
       ...options,
+      words: plugin.words,
       snapshot: () => null,
       verifyWake: verifyRemoteWake(remote),
       async getVm(name) {

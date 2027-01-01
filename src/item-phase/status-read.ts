@@ -31,6 +31,7 @@ import {
   currentPhasesForItemsSteps,
   type CurrentPhase,
   type ItemVmPhase,
+  type VmFailure,
   type PhaseAudience,
 } from "./phase";
 import {
@@ -117,6 +118,8 @@ type Work = Readonly<{
   facts: StatusItem;
   phase: CurrentPhase;
   sources: ItemPhaseSources;
+  /* Invariant: What went wrong with its virtual machine, while the phase says so. */
+  vmFailure?: VmFailure | undefined;
 }>;
 type Run = Readonly<{
   head: StatusRunHead;
@@ -153,6 +156,23 @@ function starterOf(context: Context, { item, facts }: Work) {
     who: you ? YOU : ({ kind: "starter", name: facts.starter?.name ?? null } as const),
     act: sees && (you || viewer.admin) ? act : null,
   };
+}
+
+/* Security: The provider says who has to act. Paws decides who that is and which button they get. */
+function vmFailureOf(context: Context, work: Work): Pick<Said, "who" | "act"> {
+  const { who, act } = work.vmFailure ?? {};
+  if (!who) return {};
+  const admin = adminOf(context);
+  const person: Who =
+    who === "admin"
+      ? admin.who
+      : who === "starter"
+        ? starterOf(context, work).who
+        : { kind: who, name: null };
+  const href = context.reads.path("/settings/connections");
+  const connections: Act = { kind: "connections", label: "Open your connections", href };
+  const acts = { "plugin-settings": admin.act, connections: person === YOU ? connections : null };
+  return { who: person, act: act ? acts[act] : null };
 }
 
 function numbersOf(fact: Readonly<Record<string, unknown>>): Numbers {
@@ -268,7 +288,9 @@ function workSpeaks(context: Context, work: Work, use: string): Speaks {
     if (code === "setup_workspace-key") spoken.push({ hold: { ...said, means: "waiting", who } });
     else if (setup.workspacePays || setup.reason === "no-runner")
       spoken.push({ setup: { ...said, ...adminOf(context) } });
-  } else if (code.startsWith("issue_vm_")) spoken.push({ hold: { ...said, means: "working" } });
+  } else if (code === "issue_vm_failed")
+    spoken.push({ hold: { ...said, ...vmFailureOf(context, work), means: "waiting" } });
+  else if (code.startsWith("issue_vm_")) spoken.push({ hold: { ...said, means: "working" } });
   else if (Object.hasOwn(WAIT_REASONS, code)) {
     const reason = code as WaitReason;
     const held = work.facts.waits.find((row) => row.reason === reason);
@@ -623,7 +645,8 @@ function* factsSteps(
   for (const item of sources.items) {
     const facts = items.get(item.id);
     const phase = phases.get(item.id);
-    if (facts && phase) works.set(item.id, { item, facts, phase, sources });
+    if (facts && phase)
+      works.set(item.id, { item, facts, phase, sources, vmFailure: vms.get(item.id)?.failure });
   }
   const runOf = (head: StatusRunHead | undefined): Run | null => {
     const found = head && stored.get(head.id);

@@ -15,7 +15,7 @@ import {
   type Q,
 } from "../db";
 import type { VmCatalogue } from "../core";
-import type { VmLifecycleReporter, VmProviderPlugin, VmRunnerBootstrap } from "../plugins";
+import type { VmLifecycleReporter, VmProviderPlugin, VmRunnerBootstrap, VmWords } from "../plugins";
 import { RUNNER_ONLINE_MS } from "../runner-placement";
 import { workspaceId, workspaceSecret, workspaceTokenHash } from "../workspace";
 import { IssueVmCreateAbandonedError } from "./driver";
@@ -74,6 +74,7 @@ type FirstBootOptions = {
     | readonly NonNullable<IssueVm["provisionedSize"]>[]
     | VmCatalogue;
   namePrefix?: string;
+  words?: VmWords | undefined;
   allocationLedger?: boolean;
   verifyNetwork: VmProviderPlugin["adapter"]["verifyNetwork"];
   runnerVersion: string;
@@ -92,7 +93,7 @@ export function createFirstBootIssueVmDriver(options: FirstBootOptions): IssueVm
   const now = options.now ?? Date.now;
   const wait = options.wait ?? ((ms, signal) => delay(ms, undefined, { signal }));
   const reporter = (id: string, operation: "create" | "delete", call: IssueVmCall) =>
-    createIssueVmProgressReporter(store, id, operation, call, now);
+    createIssueVmProgressReporter(store, id, operation, call, now, options.words);
 
   function* current(q: Q, id: string, call: IssueVmCall) {
     call.signal.throwIfAborted();
@@ -135,6 +136,7 @@ export function createFirstBootIssueVmDriver(options: FirstBootOptions): IssueVm
 
   return {
     retireInsteadOfSleep: true,
+    words: options.words,
     async create(id, call) {
       if (!options.canCreate()) throw new Error("New first-boot VM placement is disabled.");
       const name = issueVmName(id);

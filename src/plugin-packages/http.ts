@@ -6,7 +6,7 @@ import { localRequest, sameToken } from "../settings";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
 import { createBodyReader } from "../webhook-body";
 import { PluginInstallDenied, type PluginActor, type PluginPackages } from "./install";
-import { partsOf } from "./shown";
+import { partsOf, vmWordsOf } from "./shown";
 import { MAX_PLUGIN_BYTES, PluginPackageError, type PluginManifest } from "./manifest";
 import { pluginsNeedRestart, pluginState, type InstalledPlugins } from "./startup";
 
@@ -22,6 +22,7 @@ const shown = (manifest: PluginManifest) => {
     needs,
     ...(data ? { data: data.map((of) => ({ name: of.name, version: of.version })) } : {}),
     parts: partsOf(manifest),
+    words: vmWordsOf(manifest),
   };
 };
 

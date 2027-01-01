@@ -164,7 +164,7 @@ export function pluginBilling(
             (row.location !== expected.location || row.serverType !== expected.serverType))
         )
           throw new Error("Restore the original VM provider installation to confirm deletion.");
-        await createIssueVmProgressReporter(store, vmId, "delete", call, now).report({
+        await createIssueVmProgressReporter(store, vmId, "delete", call, now, driver.words).report({
           stage: "removing",
         });
         let ids: readonly string[];

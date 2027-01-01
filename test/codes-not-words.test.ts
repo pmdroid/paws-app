@@ -153,12 +153,12 @@ test.each(WORDS)("the phase of work with a ready VM follows the code, not: %s", 
           issues: "all",
           accessDetail: true,
         },
-        () => syncSteps(() => ({ phase: "ready", since: NOW, detail: null })),
+        () => syncSteps(() => ({ phase: "ready", since: NOW, line: "Starting work" })),
       ),
     );
     return phases.get("item")?.currentPhase.text;
   };
-  const starting = "Starting work on its issue VM";
+  const starting = "Starting work";
   expect(await text({ code: "starting" })).toBe(starting);
   expect(await text({ code: "free_runner" })).toBe(starting);
   expect(await text({ code: "draining" })).toBe(words);
@@ -224,11 +224,35 @@ test.each(WORDS)("the VM setup page reads the limit and the timeout from fields:
     endedAt: at(50),
     failure: words,
   };
+  /* Invariant: The provider can change every line of the page, and what the page shows stays the same. */
+  const made = { ...attempt, state: "creating", endedAt: null, failure: null } as const;
+  const shown = (phase: NonNullable<StatusIssueVm["phase"]>, line: string) => {
+    const { view, setup } = page({ ...none, state: "creating", phase, line }, [made]);
+    const { label, ...status } = view.status;
+    const now = setup.attempts[0]!.steps.find((step) => step.state === "current")!;
+    expect([label, now.label]).toEqual([line, line]);
+    return { ...view, status, now: now.id };
+  };
+  const stages = [
+    "requested",
+    "creating",
+    "securing",
+    "booting",
+    "packages",
+    "installing",
+  ] as const;
+  for (const phase of [...stages, "connecting"] as const)
+    expect(shown(phase, words)).toEqual(shown(phase, "Boat makes the VM"));
   const failed = { ...none, provider: "hetzner", state: "failed", phase: "failed" } as const;
   expect(page(failed, [{ ...attempt, timedOut: true }]).view).toMatchObject({
     heading: expect.stringMatching(/ timed out$/),
     facts: expect.arrayContaining([["Runner", "Timed out"]]),
   });
+  const told = page(failed, [{ ...attempt, line: "The VM at Boat was not ready in time" }]).view;
+  expect(told.message).toStartWith(
+    "The VM at Boat was not ready in time. Paws will replace the VM automatically.",
+  );
+  expect({ ...told, message: "" }).toEqual({ ...page(failed, [attempt]).view, message: "" });
   expect(page(failed, [attempt]).view).toMatchObject({
     heading: expect.stringMatching(/ failed$/),
     facts: expect.arrayContaining([["Runner", "Failed"]]),

@@ -102,8 +102,19 @@ const sayings = ({ title, states }: Parts["steps"][number]) =>
       .filter(Boolean)
       .join(" ");
   });
+/* Why: A VM provider words the stages of its VMs. Paws says what they mean and what comes next. */
+type VmWords = { stages: string[]; failures: Pick<Says, "line" | "who">[] };
+const vmSayings = ({ stages, failures }: VmWords) => [
+  ...(stages.length
+    ? [`While it works on a VM, Paws says: ${stages.map((line) => `“${line}”`).join(", ")}.`]
+    : []),
+  ...failures.map(
+    ({ line, who }) => `When a VM fails, Paws says: “${line}”.${who ? ` ${WHO[who]}` : ""}`,
+  ),
+];
 type Preview = Manifest & {
   parts?: Parts;
+  words?: VmWords;
   file?: ArrayBuffer;
   providers?: AgentProviderChoice[];
 };
@@ -859,6 +870,8 @@ function PluginPackages({
                       </p>
                       {preview.parts &&
                         abilities(preview.parts).map((line) => <p key={line}>{line}</p>)}
+                      {preview.words &&
+                        vmSayings(preview.words).map((line) => <p key={line}>{line}</p>)}
                       {current && added.length > 0 && (
                         <p>New in this version: {added.join(", ")}.</p>
                       )}

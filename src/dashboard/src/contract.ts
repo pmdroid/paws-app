@@ -919,6 +919,8 @@ export type StatusIssueVm = {
   phase?: (typeof ISSUE_VM_PHASES)[number];
   since?: string;
   detail?: string | null;
+  /* Invariant: What to show for the phase, in the provider's words or the core's. */
+  line?: string;
   wait?: IssueVmWait;
   waitText?: string;
 };
@@ -938,6 +940,8 @@ export type StatusIssueVmAttempt = {
   runnerOnlineAt: string | null;
   endedAt: string | null;
   failure: string | null;
+  /* Invariant: The failure in the provider's words or the core's. Only when one of them named it. */
+  line?: string;
   timedOut?: true;
 };
 
@@ -967,6 +971,7 @@ function readIssueVmAttempt(input: unknown, path: string): StatusIssueVmAttempt 
     runnerOnlineAt: nullableDate(body, "runnerOnlineAt", path),
     endedAt: nullableDate(body, "endedAt", path),
     failure: nullableText(body, "failure", path),
+    ...(body.line === undefined ? {} : { line: string(body, "line", path) }),
     ...(body.timedOut === true ? { timedOut: true } : {}),
   };
 }
@@ -1249,6 +1254,9 @@ export function parseIssueDetailResponse(input: unknown): IssueDetailParseResult
                       ),
                       since: dateString(vm, "since", "issue.issueVm"),
                       detail: nullableText(vm, "detail", "issue.issueVm"),
+                      ...(vm.line === undefined
+                        ? {}
+                        : { line: string(vm, "line", "issue.issueVm") }),
                       ...(vm.wait === undefined
                         ? {}
                         : { wait: readIssueVmWait(vm.wait, "issue.issueVm.wait") }),

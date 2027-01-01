@@ -685,6 +685,7 @@ const issueVm = z.object({
   phase: z.enum(view.ISSUE_VM_PHASES).optional(),
   since: optional,
   detail: text.nullish(),
+  line: optional,
   wait: issueVmWait.optional(),
   waitText: optional,
 });
@@ -703,6 +704,7 @@ const vmAttempt = z.object({
   runnerOnlineAt: nullable,
   endedAt: nullable,
   failure: nullable,
+  line: optional,
   timedOut: z.literal(true).optional(),
 });
 const agentCheck = z.object({

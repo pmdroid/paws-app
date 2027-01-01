@@ -17,16 +17,17 @@ const starts = STEP_SECONDS.map((_, i) =>
 );
 const currentFor = (i: number) => Math.ceil(STEP_SECONDS[i]! * 0.6);
 
-const PHASES = [
-  "waiting",
-  "requested",
-  "creating",
-  "packages",
-  "installing",
-  "connecting",
-  "online",
-  "ready",
-] as const;
+const LINES = {
+  waiting: "Waiting for an issue VM",
+  requested: "Requesting its issue VM",
+  creating: "Hetzner makes the server",
+  packages: "Installing packages on its issue VM",
+  installing: "Installing the runner on its issue VM",
+  connecting: "The server at Hetzner installs what the agent needs",
+  online: "Starting work on its issue VM",
+  ready: "Starting work on its issue VM",
+} as const;
+const PHASES = Object.keys(LINES) as (keyof typeof LINES)[];
 
 function attempt(index: number, change: Partial<StatusIssueVmAttempt> = {}): StatusIssueVmAttempt {
   const reached = (step: number) => (index >= step ? iso(starts[step]!) : null);
@@ -87,6 +88,7 @@ function phase(index: number) {
           state: "unknown",
           phase: "waiting",
           since: iso(0),
+          line: LINES.waiting,
           detail: "Waiting for an issue VM: the workspace already has 4 of 4",
           wait: { code: "workspace_limit", inUse: 4, limit: 4 },
           waitText: "the workspace already has 4 of 4",
@@ -95,7 +97,8 @@ function phase(index: number) {
           provider: "hetzner",
           providerLabel: "Hetzner Cloud",
           state: index >= 6 ? "awake" : "creating",
-          phase: PHASES[index],
+          phase: PHASES[index]!,
+          line: LINES[PHASES[index]!],
           since: iso(starts[index]!),
           detail: null,
         };
@@ -113,11 +116,13 @@ function failed() {
     phase: "failed",
     since: iso(ended),
     detail: null,
+    line: "The server at Hetzner was not ready in time",
   };
   const vm = attempt(5, {
     state: "failed",
     endedAt: iso(ended),
     failure: "The runner did not connect within 2 minutes",
+    line: "The server at Hetzner was not ready in time",
     timedOut: true,
   });
   return { now, api: detail(now, issueVm, [vm]) };

@@ -5,6 +5,7 @@ import type {
   VmAdapter,
   VmRunnerBootstrap,
   VmCreateSpec,
+  VmWords,
 } from "./api";
 
 import type { VmCatalogue, VmCapacity, VmProviderCatalogue } from "../core";
@@ -67,6 +68,7 @@ export interface VmProviderPlugin extends Partial<PluginActions> {
     state: "working" | "limited" | "rejected" | "unreachable";
   }>;
   capabilities: Readonly<{ sleep: boolean; exec: boolean; snapshot: boolean }>;
+  words?: VmWords;
   adapter: VmAdapter & {
     createFirstBoot?(
       name: string,

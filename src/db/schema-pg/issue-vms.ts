@@ -38,6 +38,10 @@ export type IssueVmProviderProgress = {
   stage: string;
   code?: string;
   previousStage?: string;
+  /* Why: The provider's own words, saved with the stage. They stay readable after the plugin is updated or removed. */
+  line?: string;
+  who?: "starter" | "team" | "admin" | "outside";
+  act?: "plugin-settings" | "connections";
   at: number;
 };
 
