@@ -30,7 +30,12 @@ export function* runRefusalSteps(q: Q, run: Run): Steps<string | null> {
     ({ name }) => name === run.team,
   );
   if (!team) return `Paws has no team ${run.team} any more. An admin can add it.`;
-  const extra = run.definition.repositories.find((one) => !team.repositories.includes(one));
+  const { repository } = run.input as { repository?: string };
+  const used = [
+    ...run.definition.repositories,
+    ...(run.itemId !== null && repository ? [repository] : []),
+  ];
+  const extra = used.find((one) => !team.repositories.includes(one));
   return extra ? `The team ${run.team} may not use ${extra}. An admin can allow it.` : null;
 }
 
@@ -116,4 +121,26 @@ export function* personRefusalSteps(q: Q, run: Run, userId: string): Steps<strin
       : "Only the people of this team and admins can do this.";
   const may = canStartWork(yield* workspaceMemberSteps(q, run.workspaceId, userId));
   return may.allowed ? yield* runRefusalSteps(q, run) : may.reason;
+}
+
+/* Security: A person may send work only where the file or its team allows it. An issue may also stay where it is. */
+export function* repositoriesSteps(q: Q, run: Run): Steps<readonly string[]> {
+  let { repositories } = run.definition;
+  if (!repositories.length && run.team !== null)
+    repositories =
+      (yield* workflowTeamsSteps(q, run.workspaceId)).find(({ name }) => name === run.team)
+        ?.repositories ?? [];
+  const { repository } = run.input as { repository?: string };
+  return run.itemId === null || !repository || repositories.includes(repository)
+    ? repositories
+    : [repository, ...repositories];
+}
+
+/* Security: What a person approves can name a repository. Null when this run may use it. */
+export function* repositoryRefusalSteps(q: Q, run: Run, value: unknown): Steps<string | null> {
+  const { repository } = (value ?? {}) as { repository?: unknown };
+  if (typeof repository !== "string" || !repository) return null;
+  return (yield* repositoriesSteps(q, run)).includes(repository)
+    ? null
+    : `This workflow may not use ${repository}.`;
 }

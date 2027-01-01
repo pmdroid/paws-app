@@ -9,7 +9,7 @@ import { cancelItemExecutionsSteps } from "./work-executions";
 
 export function* haltSteps(q: Q, item: WorkItemRecord, now: number) {
   const { schedulerAdmission, workItem } = q.t;
-  const current = yield* getWorkItemSteps(q, item.id);
+  const current = yield* getWorkItemSteps(q, item.id, true);
   if (!current || current.version !== item.version) return null;
   yield* q.exec(
     q.orm

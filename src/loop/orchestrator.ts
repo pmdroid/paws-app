@@ -11378,6 +11378,7 @@ export class Orchestrator {
         const outcome = await this.answerInStore(
           {
             sessionId: open.sessionId,
+            questionId: open.id,
             deliveryId: dedupeKey,
             body: input.answer,
             answeredBy: input.answeredBy,

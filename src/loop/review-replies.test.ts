@@ -28,7 +28,7 @@ import {
 } from "../db";
 import { pullCommentOutcome } from "../../test/pglite-fixtures";
 import type { CodeHost, HostThread, Known } from "../plugins";
-import { answerSteps, findOpenQuestion } from "../questions";
+import { findOpenQuestion } from "../questions";
 import { handlePullComments, type PullCommentFilter } from "./pull-comments";
 import { handlePullReview, type PullReviewCapabilities } from "./pull-reviews";
 import { questionEffects } from "./question-effects";
@@ -46,6 +46,7 @@ import { worktreeBranch } from "./sources";
 import { createFeedbackHost } from "../../test/feedback-host";
 import { tempStore } from "../../test/pglite";
 import { linkReviewers, reviewer } from "../../test/linked-reviewers";
+import { answerOpenSteps } from "../../test/questions";
 
 const THREADS: FakeReviewThread[] = [
   {
@@ -920,7 +921,7 @@ describe("comments after the fix rounds are spent get replies once the team answ
   }
   const answer = (db: Awaited<ReturnType<typeof setup>>["db"], body: string) =>
     db.transaction((q) =>
-      answerSteps(
+      answerOpenSteps(
         q,
         { sessionId: "s-1", deliveryId: "a-1", body, answeredBy: "lead", now: 1_500 },
         questionEffects(db, { now: 1_500 }),

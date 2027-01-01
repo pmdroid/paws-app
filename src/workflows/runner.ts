@@ -308,9 +308,10 @@ export function* personSteps(q: Q, context: With, who: Pressing, how: How): Step
   }
   const next = yield* how(q, run);
   if (typeof next === "string") return refused(next);
-  if (next.closed)
+  if (next.closed) {
     yield* endWorkflowRunSteps(q, run, next.closed, "Somebody stopped the run.", context.now);
-  else yield* moveSteps(q, context, run, next);
+    yield* dropWorkSteps(q, next, context.now);
+  } else yield* moveSteps(q, context, run, next);
   return { kind: "saved" };
 }
 

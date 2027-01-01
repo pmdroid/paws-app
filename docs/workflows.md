@@ -77,7 +77,7 @@ steps:
 
 ## Steps
 
-Each step has a name of your choice and says with `use` what it does. A file has up to 30 steps. `repositories` names the ones that its steps may use, and a team's file can only name repositories of that team.
+Each step has a name of your choice and says with `use` what it does. A file has up to 30 steps. `repositories` names the ones that its steps may use, and a team's file can only name repositories of that team. Without `repositories`, its steps may use all of them.
 
 - `takes` hands over what came before: `trigger`, or the name of another step. A step starts when everything that it takes is there, so the order in the file doesn't matter, and steps that don't need each other run at the same time.
 - `with` holds the settings of the step.

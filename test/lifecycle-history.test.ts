@@ -17,10 +17,11 @@ import {
   type Db,
 } from "../src/db";
 import { askSteps, questionEffects, restart } from "../src/loop";
-import { answerSteps, type AnswerEffects, type QuestionReply } from "../src/questions";
+import { type AnswerEffects } from "../src/questions";
 import { parseIssueListResponse } from "../src/dashboard";
 import { createLiveStatusProvider } from "../src/dashboard/src/live/provider";
 import { tempStore } from "./pglite";
+import { answerOpenSteps, type OpenReply } from "./questions";
 
 const MINUTE = 60_000;
 const open: (() => Promise<void>)[] = [];
@@ -33,8 +34,8 @@ const loopAsk = (
   ...args: Parameters<typeof askSteps> extends [unknown, ...infer R] ? R : never
 ) => db.transaction((q) => askSteps(q, ...args));
 
-async function answer(db: Db, message: QuestionReply, effects: AnswerEffects = {}) {
-  const outcome = await db.transaction((q) => answerSteps(q, message, effects));
+async function answer(db: Db, message: OpenReply, effects: AnswerEffects = {}) {
+  const outcome = await db.transaction((q) => answerOpenSteps(q, message, effects));
   emitJobReady(db);
   return outcome;
 }

@@ -71,23 +71,31 @@ export function waitsForFlow({ definition, steps }: IssueRun): boolean {
  * silently take another flow. */
 function doorsOf({ definition, text, workflow }: WorkflowFileRow): Pick<FlowShape, "trigger"> {
   if (definition !== null) return definition as FlowShape;
-  if (workflow.split("/").at(-1) === DEFAULT) return { trigger: [{ use: ISSUE, with: {} }] };
+  const byDefault = workflow.split("/").at(-1) === DEFAULT;
   let read: unknown;
   try {
     read = parse(text);
   } catch {
     // Why: Nobody can tell which label this file wants. The Workflows page shows what is wrong with it.
-    return { trigger: [] };
+    return { trigger: byDefault ? [{ use: ISSUE, with: {} }] : [] };
   }
   const { trigger } = (read ?? {}) as { trigger?: unknown };
   const named = (Array.isArray(trigger) ? trigger : []) as ({
     use?: unknown;
-    with?: { label?: unknown } | null;
+    with?: { label?: unknown; from?: unknown } | null;
   } | null)[];
+  const fromOf = (one: (typeof named)[number]) =>
+    typeof one?.with?.from === "string" ? { from: one.with.from } : {};
+  if (byDefault) {
+    const doors = named.filter((one) => one?.use === ISSUE);
+    return {
+      trigger: (doors.length ? doors : [null]).map((one) => ({ use: ISSUE, with: fromOf(one) })),
+    };
+  }
   return {
     trigger: named.flatMap((one) =>
       one?.use === ISSUE && typeof one.with?.label === "string"
-        ? [{ use: ISSUE, with: { label: one.with.label } }]
+        ? [{ use: ISSUE, with: { label: one.with.label, ...fromOf(one) } }]
         : [],
     ),
   };
@@ -103,13 +111,14 @@ function* chooseSteps(q: Q, { item, start }: Saved): Steps<Chosen | { refused: s
       refused: `Paws could not read the workflows of ${source.repository} yet. ${source.problem ?? "Hand the issue over again in a few minutes."}`,
     };
   const rows = yield* workflowFilesSteps(q, workspaceId);
-  const teams = Object.fromEntries(
+  const byName = new Map(
     (yield* workflowTeamsSteps(q, workspaceId)).map((team) => [team.name, team]),
   );
+  const teams = Object.fromEntries(byName);
   const scope = yield* issueScopeSteps(q, item.id);
   const picked = pickFlow(
     rows.flatMap((row) => {
-      const team = row.team === null ? null : teams[row.team];
+      const team = row.team === null ? null : byName.get(row.team);
       if (team === undefined) return [];
       const repositories = team?.repositories ?? null;
       return [{ id: row.workflow, team: row.team, repositories, definition: doorsOf(row) }];
@@ -160,10 +169,12 @@ export function* flowFrontSteps(
       : refused("The issue changed after this step. Its flow has to begin again.");
   if (open) return refused("This work waits for its flow.");
   const parent = yield* workItemParentSteps(q, item.id);
-  if (parent)
-    return parent.state === "proposed" && (yield* openFlowSteps(q, parent.id))
-      ? refused("This belongs to an issue that waits for its flow.")
-      : { kind: "none" };
+  if (parent) {
+    if (parent.state === "proposed" && (yield* openFlowSteps(q, parent.id)))
+      return refused("This belongs to an issue that waits for its flow.");
+    const begun = yield* workStartSteps(q, parent.id);
+    if (!begun || begun.startedAt !== null) return { kind: "none" };
+  }
   const chosen = yield* chooseSteps(q, saved);
   if ("refused" in chosen) return refused(chosen.refused);
   const { when, takes } = chosen.definition.steps[blockOf(chosen.definition)!.implement]!;
@@ -226,7 +237,15 @@ export function* flowElsewhereSteps(
   repository: string | null,
 ): Steps<string | null> {
   const run = yield* lockOpenFlowSteps<FlowShape>(q, itemId);
-  return run && elsewhere(run.workflow, run.definition, repository);
+  if (!run) return null;
+  const no = elsewhere(run.workflow, run.definition, repository);
+  if (no || run.team === null) return no;
+  const team = (yield* workflowTeamsSteps(q, run.workspaceId)).find(
+    ({ name }) => name === run.team,
+  );
+  return team && repository !== null && team.repositories.includes(repository)
+    ? null
+    : `The workflow ${run.workflow} is only for the repositories of the team ${run.team}.`;
 }
 
 /* Why: An issue that becomes a sub-issue of another hand-over starts with it, so a question of its own is over. */

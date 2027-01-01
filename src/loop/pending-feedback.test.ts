@@ -20,7 +20,7 @@ import {
 } from "../db";
 import { pullCommentOutcome } from "../../test/pglite-fixtures";
 import { REBASE_CONFLICT_INSTRUCTION, ciFixHandoff, returnToAgent } from "../merge";
-import { answerSteps, findOpenQuestion } from "../questions";
+import { findOpenQuestion } from "../questions";
 import {
   REBASED_LINES_NOTE,
   readPendingFeedback,
@@ -39,6 +39,7 @@ import { questionEffects } from "./question-effects";
 import { worktreeBranch } from "./sources";
 import { tempStore } from "../../test/pglite";
 import { linkReviewers, reviewer } from "../../test/linked-reviewers";
+import { answerOpenSteps } from "../../test/questions";
 
 const closeStores: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -389,7 +390,7 @@ describe("comments that arrive while the item waits on a question", () => {
     await h.conversation(9902, "sterling", "Copy the secret into every namespace.");
     const answer = (body: string) =>
       h.db.transaction((q) =>
-        answerSteps(
+        answerOpenSteps(
           q,
           { sessionId: "s-1", deliveryId: `a-${body}`, body, answeredBy: "pascal", now: 2_000 },
           questionEffects(h.db, { now: 2_000 }),
