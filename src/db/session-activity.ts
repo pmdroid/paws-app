@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNull, or, like, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import type { Db, Q, Steps } from "./db";
 import { auditWorkspaceAccessSteps } from "./workspace";
 import { interimResponseSteps } from "./session-done";
@@ -10,6 +10,23 @@ export type SessionActivityKind = (typeof SESSION_ACTIVITY_KINDS)[number];
 export const isSessionActivityKind = (kind: unknown): kind is SessionActivityKind =>
   (SESSION_ACTIVITY_KINDS as readonly unknown[]).includes(kind);
 
+/* Why: What a message says. Paws decides from this, so a message can change its words and its key. Only older rows are "announced": an open pull request that leaves no session to finish. Paws repeats the last two notes after a while. */
+export type MessageAbout =
+  | "opened"
+  | "announced"
+  | "ready"
+  | "merged"
+  | "closed"
+  | "failed"
+  | "limit"
+  | "stopped"
+  | "disk_full"
+  | "comments_waiting";
+
+export type MessageAuthor = "person" | "person_message" | "agent";
+
+export type SessionMessageFacts = { about?: MessageAbout; author?: MessageAuthor };
+
 export type SessionActivityEntry = {
   id: number;
   sessionId: string;
@@ -17,6 +34,7 @@ export type SessionActivityEntry = {
   kind: SessionActivityKind;
   body: string;
   sourceKey: string;
+  author: MessageAuthor | null;
   createdAt: number;
 };
 
@@ -28,8 +46,9 @@ export function* recordSessionActivitySteps(
     kind: SessionActivityKind;
     body: string;
     sourceKey: string;
+    pawsLinks?: boolean;
     now: number;
-  },
+  } & SessionMessageFacts,
 ): Steps<void> {
   if (entry.body.trim() === "") return;
   yield* q.exec(
@@ -41,18 +60,20 @@ export function* recordSessionActivitySteps(
         kind: entry.kind,
         body: entry.body,
         sourceKey: entry.sourceKey,
+        about: entry.about ?? null,
+        author: entry.author ?? null,
         createdAt: entry.now,
       })
       .onConflictDoNothing(),
   );
   if (entry.itemId !== null) {
     const interim =
-      entry.kind === "response" && (yield* interimResponseSteps(q, entry.itemId, entry.sourceKey));
+      entry.kind === "response" && (yield* interimResponseSteps(q, entry.itemId, entry.about));
     yield* emitSessionMirrorEventSteps(q, {
       itemId: entry.itemId,
       kind: entry.kind,
       eventId: `activity:${entry.sourceKey}`,
-      payload: { body: entry.body, ...(interim ? { interim } : {}) },
+      payload: { body: entry.body, ...(interim && { interim }), pawsLinks: entry.pawsLinks },
       now: entry.now,
     });
   }
@@ -84,11 +105,7 @@ export function* latestSessionMessagesSteps(
             t.itemId,
             items.map((row) => row.id),
           ),
-          or(
-            inArray(t.itemId, native),
-            like(t.sourceKey, "paws-action:%"),
-            like(t.sourceKey, "post:update:%"),
-          ),
+          or(inArray(t.itemId, native), isNotNull(t.author)),
         ),
       )
       .orderBy(t.itemId, desc(t.createdAt), desc(t.id)),
@@ -142,6 +159,7 @@ type SessionAction = {
   body: string;
   /* Why: Unique for this action, so a replay records it once. */
   key: string;
+  message?: true;
   now: number;
 };
 
@@ -152,6 +170,7 @@ export function* recordSessionActionSteps(q: Q, input: SessionAction): Steps<voi
     kind: "action",
     body: input.body,
     sourceKey: `${SESSION_ACTION_KEY}${input.key}`,
+    author: input.message ? "person_message" : "person",
     now: input.now,
   });
   yield* auditWorkspaceAccessSteps(q, {

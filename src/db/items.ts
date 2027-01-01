@@ -1460,6 +1460,7 @@ export function* failWorkItemSteps(
     reason,
     text,
     now,
+    "failed",
     (version) => `fail:${item.id}:${version}:${reason}`,
     options.stoppedByAnswer === true,
   );
@@ -1502,6 +1503,7 @@ export function* completeMergedItemSteps(
     delivery: (yield* mergeStopRequestedSteps(q, current.id)) ? "stop" : "ordered",
     generation,
     idempotencyKey: `merged:${current.id}:${generation}`,
+    about: "merged",
     payload: {
       sessionId,
       itemId: current.id,
@@ -1570,6 +1572,7 @@ function* closeSplitParentSteps(q: Q, partId: string, now: number): Steps<void> 
       itemId: parent.id,
       kind: "response",
       body,
+      pawsLinks: true,
       sourceKey: `merged:split:${closed.split.id}`,
       now,
     });
@@ -1583,11 +1586,13 @@ function* closeSplitParentSteps(q: Q, partId: string, now: number): Steps<void> 
     orderingKey: sessionId,
     generation,
     idempotencyKey: `merged:split:${closed.split.id}`,
+    about: "merged",
     payload: {
       sessionId,
       itemId: parent.id,
       kind: "response",
       body,
+      pawsLinks: true,
     },
     now,
   });
@@ -1746,6 +1751,7 @@ export function* deferWorkItemSteps(q: Q, item: WorkItemRecord, input: DeferInpu
         sessionId: item.sessionKey ?? item.id,
         kind: input.usageLimitAgent ? "action" : "thought",
         body: input.message,
+        ...(fault?.reviewer === undefined ? {} : { reviewerFault: fault.reviewer }),
       },
       now: input.now,
     });
@@ -1799,10 +1805,7 @@ export function* reviewerAlertedSinceSteps(q: Q, reviewer: string, since: number
       .select({ id: outbox.id })
       .from(outbox)
       .where(
-        and(
-          ilike(outbox.idempotencyKey, `${REVIEWER_ALERT}${reviewer}:%`),
-          gte(outbox.createdAt, since),
-        ),
+        and(eq(jsonField(outbox.payload, "reviewerFault"), reviewer), gte(outbox.createdAt, since)),
       )
       .limit(1),
   );
@@ -1850,6 +1853,7 @@ function* failForCapSteps(q: Q, item: WorkItemRecord, stage: TimeStage, now: num
     "cap:time",
     capActivityText(stage, stageLimits(item), awakeBreakdown(item)),
     now,
+    "limit",
     (version) => `cap:${item.id}:${version}:time`,
   );
 }
@@ -1860,6 +1864,7 @@ function* commitFailureSteps(
   reason: string,
   text: string,
   now: number,
+  about: "failed" | "limit",
   idempotencyKey: (version: number) => string,
   stoppedByAnswer = false,
 ) {
@@ -1882,6 +1887,7 @@ function* commitFailureSteps(
     orderingKey: sessionId,
     ...(afterPr ? { delivery: "ordered" as const, generation } : {}),
     idempotencyKey: afterPr ? `closed:${item.id}:v${version}` : idempotencyKey(version),
+    about: afterPr ? "closed" : about,
     payload: {
       sessionId,
       // Why: The session page of work with no Linear session lists only the posts that name the item.

@@ -1,8 +1,5 @@
 import type { TrackerSession } from "../db";
 
-export const AFTER_PULL_REQUEST_RESPONSE =
-  /^(pull-request-ready:|merged:|closed:|command:stop:|pull-review:|risk-approval:|paws-answer:|merge-review:|merge-hold:|reply:)/;
-
 const QUIET_THOUGHT = /^(turn:ack:|understood:|fresh-budget:|link-ask-reply:)|:wait:|:keep:/;
 export const CLOSEOUT_KEEPALIVE_PREFIX = "closeout-keepalive:";
 

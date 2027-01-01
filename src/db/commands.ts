@@ -249,6 +249,7 @@ export function* applyCommandRowsSteps(
       idempotencyKey: !closed
         ? `command:stop:${sessionId}:${generation}`
         : `closed:${item.id}:${generation}`,
+      about: closed ? "closed" : "stopped",
       payload: { sessionId, kind: "response", body: text, id: crypto.randomUUID() },
       now,
     });
@@ -299,6 +300,7 @@ export function* pauseFromTrackerSteps(
     delivery: "stop",
     generation,
     idempotencyKey: `command:stop:${sessionId}:${generation}`,
+    about: "stopped",
     payload: {
       sessionId,
       kind: "response",

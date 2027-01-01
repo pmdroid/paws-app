@@ -229,7 +229,7 @@ test("a keyed Linear outbox lookup reads the idempotency key index", async () =>
         prefix,
       ),
     );
-  expect(await keyed("a_b%c:")).toBe(true);
+  expect(await keyed("a_b%c:1")).toBe(true);
   expect(await keyed("aXb%c:")).toBe(false);
   expect(await keyed("a_bXc:")).toBe(false);
   const plan = await pg.$client.query<Record<string, string>>(
@@ -237,6 +237,6 @@ test("a keyed Linear outbox lookup reads the idempotency key index", async () =>
     statement.params,
   );
   expect(plan.rows.map((row) => Object.values(row)[0]).join("\n")).toContain(
-    "Index Cond: ((idempotency_key >=",
+    "Index Cond: (idempotency_key =",
   );
 });

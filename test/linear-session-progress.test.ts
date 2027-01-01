@@ -37,6 +37,7 @@ async function shown(key = "ENG-1") {
     progress: () => createLinearSessionProgress(db, item.sessionId, item.key, Date.now, item.id),
     plans,
     titles,
+    forgetOutbox: () => seed(db, (q) => q.orm.delete(q.t.outbox)),
     plan: async () => (await plans()).at(-1),
     title: async () => (await titles()).at(-1),
     openedPullRequest: () =>
@@ -46,6 +47,7 @@ async function shown(key = "ENG-1") {
         orderingKey: item.sessionId,
         delivery: "ordered",
         idempotencyKey: `pull-request-ready:${item.id}:0`,
+        about: "ready",
         payload: {
           sessionId: item.sessionId,
           itemId: item.id,
@@ -368,4 +370,20 @@ test("reconstruction reaches merging once and a stale reporter repeats nothing",
   await captured.phase("publishing");
   expect(await f.plans()).toEqual(plans);
   expect(await f.titles()).toEqual(titles);
+});
+
+test("a restart shows the same plan, also when nothing of it was sent", async () => {
+  await using f = await shown();
+  const before = await f.progress();
+  await before.wait("Wait for a runner", "ENG-1: waiting for a runner");
+  await before.plan([
+    { content: "Read export code", status: "completed" },
+    { content: "Implement CSV", status: "inProgress" },
+  ]);
+  const plan = await f.plan();
+  await f.forgetOutbox();
+  const after = await f.progress();
+  expect(await after.keepalive(null)).toBe("Step 2 of 2: Implement CSV.");
+  await after.phase("implementing");
+  expect(await f.plan()).toEqual(plan);
 });

@@ -18,6 +18,7 @@ test("an item gets at most one disk-full thought per hour", async () => {
             kind: "thought",
             body: HOST_DISK_FULL_THOUGHT,
             sourceKey: `post:${key}`,
+            about: "disk_full",
             now,
           }),
         );

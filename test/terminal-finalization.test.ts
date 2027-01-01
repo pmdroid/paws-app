@@ -263,6 +263,7 @@ test("a terminal failure after PR publication commits one ordered closed respons
     orderingKey: "session",
     delivery: "ordered",
     idempotencyKey: `pull-request-ready:${item.id}:0`,
+    about: "ready",
     payload: { sessionId: "session", itemId: item.id, kind: "response", body: "Opened PR #7" },
   });
   expect(await failWorkItem(db, item, "merge", "GitHub is unavailable.", 2)).toBe(true);

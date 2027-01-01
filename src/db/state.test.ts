@@ -942,23 +942,17 @@ describe("linear commands", () => {
     const identifier = (await getWorkItem(db, "eng-6"))!.linearIdentifier;
     await beginImplementRun(db, "eng-6", clock.now());
     await seed(db, (q) =>
-      q.orm.insert(q.t.outbox).values({
-        target: "linear",
-        op: "linear.session.plan",
-        orderingKey: "ses",
-        idempotencyKey: "plan-1",
-        payload: {
-          sessionId: "ses",
-          identifier,
+      q.orm.insert(q.t.sessionProgress).values({
+        sessionId: "ses",
+        generation: 0,
+        identifier: identifier!,
+        progress: {
           plan: [
             { content: "Read the code", status: "completed" },
             { content: "Change it", status: "inProgress" },
             { content: "Verify changes", status: "pending" },
           ],
         },
-        priority: 6,
-        createdAt: 0,
-        status: "sent",
       }),
     );
     await submitCommand(db, new CommandBus(), {
