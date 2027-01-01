@@ -88,9 +88,13 @@ async function awake(
       now: from,
     }),
   );
-  expect(await db.run((q) => markIssueVmAwakeSteps(q, { id, now: from }))).toEqual({ ok: true });
+  expect(await db.run((q) => markIssueVmAwakeSteps(q, { id, generation: 0, now: from }))).toEqual({
+    ok: true,
+  });
   if (to !== undefined)
-    expect(await db.run((q) => markIssueVmAsleepSteps(q, { id, now: to }))).toEqual({ ok: true });
+    expect(await db.run((q) => markIssueVmAsleepSteps(q, { id, generation: 0, now: to }))).toEqual({
+      ok: true,
+    });
 }
 
 function start(db: Db, provider: IssueVmProvider, at: number, memberUserId = "ada") {
@@ -129,7 +133,7 @@ describePglite((connect) => {
     expect((await spent(db, Date.UTC(2026, 11, 1) + 2 * HOUR)).spentUsd).toBe(0.072);
 
     await db.run((q) =>
-      setIssueVmStateSteps(q, { id: "box", state: "deleted", now: NOV + 12 * HOUR }),
+      setIssueVmStateSteps(q, { id: "box", generation: 0, state: "deleted", now: NOV + 12 * HOUR }),
     );
     expect((await spent(db, NOV + 14 * HOUR)).spentUsd).toBe(0.144);
   });
@@ -308,10 +312,14 @@ describePglite((connect) => {
       );
       expect((await spent(db, at)).spentUsd).toBe(priced.spentUsd);
       expect(await wake(db, provider, NOV + HOUR)).toEqual({ ok: true });
-      expect(await db.run((q) => markIssueVmAwakeSteps(q, { id: "one", now: NOV + HOUR }))).toEqual(
-        { ok: true },
-      );
-      expect(await db.run((q) => markIssueVmAsleepSteps(q, { id: "one", now: at }))).toEqual({
+      expect(
+        await db.run((q) =>
+          markIssueVmAwakeSteps(q, { id: "one", generation: 0, now: NOV + HOUR }),
+        ),
+      ).toEqual({ ok: true });
+      expect(
+        await db.run((q) => markIssueVmAsleepSteps(q, { id: "one", generation: 0, now: at })),
+      ).toEqual({
         ok: true,
       });
       expect((await spent(db, at)).spentUsd).toBeNull();
@@ -346,7 +354,7 @@ describePglite((connect) => {
     const db = await connected(connect);
     await awake(db, "gone", "boat", NOV);
     const move = (state: "deleting" | "deleted", now: number) =>
-      db.run((q) => setIssueVmStateSteps(q, { id: "gone", state, now }));
+      db.run((q) => setIssueVmStateSteps(q, { id: "gone", generation: 0, state, now }));
     expect(await move("deleting", NOV + HOUR)).toEqual({ ok: true });
     expect((await spent(db, NOV + 3 * HOUR)).spentUsd).toBe(0.108);
     await db.run(function* (q) {

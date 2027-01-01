@@ -52,7 +52,7 @@ async function resumedItem() {
         now: NOW,
       });
       yield* setIssueVmRunnerSteps(q, { id, runnerId: vmRunner });
-      yield* updateLiveIssueVmStateSteps(q, { id, state: "awake", now: NOW });
+      yield* updateLiveIssueVmStateSteps(q, { id, generation: 0, state: "awake", now: NOW });
     });
   const verdicts = () =>
     db.run((q) => itemRunnerVerdictsSteps(q, db, { itemId, agent: "claude", now: NOW }));

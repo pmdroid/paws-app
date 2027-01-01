@@ -70,7 +70,8 @@ test("a connected issue VM shows the scheduler's wait and announces the agent on
         now: NOW,
       });
       yield* setIssueVmRunnerSteps(q, { id, runnerId: vmRunner });
-      yield* updateLiveIssueVmStateSteps(q, { id, state: "asleep", now: NOW });
+      yield* updateLiveIssueVmStateSteps(q, { id, generation: 0, state: "awake", now: NOW });
+      yield* updateLiveIssueVmStateSteps(q, { id, generation: 0, state: "asleep", now: NOW });
       return id;
     });
     await seed(db, (q) =>
@@ -84,7 +85,9 @@ test("a connected issue VM shows the scheduler's wait and announces the agent on
     await seed(db, (q) =>
       q.orm.update(q.t.issueVm).set({ operation: null }).where(eq(q.t.issueVm.id, vmId)),
     );
-    await db.run((q) => updateLiveIssueVmStateSteps(q, { id: vmId, state: "awake", now: NOW }));
+    await db.run((q) =>
+      updateLiveIssueVmStateSteps(q, { id: vmId, generation: 0, state: "awake", now: NOW }),
+    );
     expect(await pass()).toEqual([]);
     expect((await poll()).phase).toMatchObject({
       phase: "online",
@@ -133,7 +136,7 @@ for (const result of [null, "model unavailable"])
           now: NOW,
         });
         yield* setIssueVmRunnerSteps(q, { id, runnerId });
-        yield* updateLiveIssueVmStateSteps(q, { id, state: "awake", now: NOW });
+        yield* updateLiveIssueVmStateSteps(q, { id, generation: 0, state: "awake", now: NOW });
       });
       let refusal: string | null = modelsNotProbedReason("codex");
       const state = {

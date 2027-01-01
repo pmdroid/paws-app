@@ -237,7 +237,8 @@ async function verified(
       const [itemId, now] = [(await state()).id, clock.now()];
       await db.run(function* (q) {
         const id = yield* insertIssueVmSteps(q, { ...owner, itemId, provider: "boat", now });
-        yield* updateLiveIssueVmStateSteps(q, { id, state: "asleep", now });
+        yield* updateLiveIssueVmStateSteps(q, { id, generation: 0, state: "awake", now });
+        yield* updateLiveIssueVmStateSteps(q, { id, generation: 0, state: "asleep", now });
         yield* q.exec(q.orm.update(q.t.issueVm).set({ want: "asleep" }));
       });
     },
