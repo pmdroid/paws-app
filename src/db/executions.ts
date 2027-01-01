@@ -752,6 +752,11 @@ export function* repairExecutionsSteps(q: Q, now: number, limit = 200): Steps<nu
       )
       .limit(limit),
   );
-  for (const { id } of silent) yield* reenqueueJobSteps(q, wakeOf(id, now));
+  /* Why: Two control planes can repair at once, and the second one would insert the same job again. */
+  for (const { id } of silent)
+    yield* q.transaction(function* (tx) {
+      yield* lockExecutionSteps(tx, id);
+      yield* reenqueueJobSteps(tx, wakeOf(id, now));
+    });
   return repaired + over.length + silent.length;
 }

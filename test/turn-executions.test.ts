@@ -190,6 +190,19 @@ test("a control plane that dies while a turn stops leaves the end to the turn's 
   expect((await work())?.endedAt).not.toBeNull();
 });
 
+test("a stop long before the limit waits only for the last commit, also when its control plane is gone", async () => {
+  const { turn, sent, started, pass, otherPlane, db, item, now } = await setup();
+  await started();
+  await db.transaction((q) => cancelItemExecutionsSteps(q, item.id, "paused", now()));
+  expect(await turn()).toMatchObject({ state: "stopping", reason: "paused" });
+  await pass(SAVE_MS - 1);
+  expect(await otherPlane()).toBe(false);
+  await pass(1);
+  expect(await otherPlane()).toBe(true);
+  expect(await turn()).toMatchObject({ state: "cancelled", reason: "paused" });
+  expect(await sent()).toEqual(["run", "checkpoint", "cancel"]);
+});
+
 test("a control plane that dies between the answer and the end leaves the answer to the next one", async () => {
   const { fixture, turn, sent, started, run, pass, otherPlane } = await setup();
   const { command, submit, result } = await started();
