@@ -10,6 +10,7 @@ import { ACME, ACME_B, type Proof } from "./harness";
 
 const initial = "a".repeat(40);
 const updated = "b".repeat(40);
+const PROVIDERS: Record<string, string> = { codex: "openai", claude: "anthropic" };
 const named: Record<string, AgentProfiles> = {
   [initial]: {
     implementer: { agent: "codex", model: "gpt-6.2-sol", effort: "high" },
@@ -20,6 +21,11 @@ const named: Record<string, AgentProfiles> = {
     reviewer: { agent: "codex", model: "gpt-6.2-sol", effort: "high" },
   },
 };
+// Each run records the provider that serves the agent the file names.
+const saved = ({ implementer, reviewer }: AgentProfiles) => ({
+  implementer: { ...implementer, provider: PROVIDERS[implementer.agent] },
+  reviewer: { ...reviewer, provider: PROVIDERS[reviewer.agent] },
+});
 let reads = 0;
 let turns = 0;
 let commit = initial;
@@ -67,7 +73,7 @@ export default {
     proof.expect(
       "both roles use the first main commit after the retry, with one read",
       reads === 1 &&
-        Bun.deepEquals(first?.profiles, named[initial]) &&
+        Bun.deepEquals(first?.profiles, saved(named[initial]!)) &&
         Bun.deepEquals(first?.sources, fromRepository) &&
         first?.mainCommit === initial &&
         proof.launches.filter((launch) => launch.profile?.model === "gpt-6.2-sol").length === 2,
@@ -79,7 +85,7 @@ export default {
     proof.expect(
       "the second issue takes both agents of the updated file",
       reads === 2 &&
-        Bun.deepEquals(second?.profiles, named[updated]) &&
+        Bun.deepEquals(second?.profiles, saved(named[updated]!)) &&
         Bun.deepEquals(second?.sources, fromRepository) &&
         second?.mainCommit === updated,
       { reads, second },

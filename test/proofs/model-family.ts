@@ -48,8 +48,8 @@ export default {
       proof.expect(
         `${issue.identifier} stores the requested families`,
         Bun.deepEquals(saved?.profiles, {
-          implementer: { agent: "codex", model, effort: "medium" },
-          reviewer: { agent: "claude", model: "opus" },
+          implementer: { agent: "codex", model, effort: "medium", provider: "openai" },
+          reviewer: { agent: "claude", model: "opus", provider: "anthropic" },
         }) &&
           Bun.deepEquals(saved?.requestedModels, {
             implementer: "sol",

@@ -12,7 +12,6 @@ export default {
   covers: ["src/loop/orchestrator.ts", "src/loop/review-checks.ts"],
   summary: "Paws waits for a configured review app before handing a human comment to the agent.",
   mergeQueue: true,
-  config: "[merge]\ncomment_quiet_seconds = 0\ncomment_max_wait_seconds = 0\n",
   readRepositoryConfig: async () =>
     parseRepositoryConfig(`${agentsYaml()}merge:\n  review_apps: [Acme-Review]\n`),
   async run(proof) {
