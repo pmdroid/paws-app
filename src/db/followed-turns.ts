@@ -17,10 +17,10 @@ const STEPS = ["activity", "plan", "permission", "checkpoint", "closeout"];
 const STOPPING_LOOK_MS = 60_000;
 const TURN_JOBS = [JOB_KIND.start, JOB_KIND.resume];
 
-const followers = (q: Q, itemId: string) =>
+const followers = (q: Q, itemId: string, states: Job["status"][]) =>
   and(
     inArray(q.t.job.queue, TURN_JOBS),
-    eq(q.t.job.status, "pending"),
+    inArray(q.t.job.status, states),
     eq(jsonField(q.t.job.payload, "itemId"), itemId),
     sql`${q.t.job.payload}->'follows' IS NOT NULL`,
   );
@@ -79,7 +79,7 @@ export function* wakeTurnJobSteps(q: Q, runId: string, type: string, now: number
     q.orm
       .update(j)
       .set({ runAt: at })
-      .where(and(followers(q, itemId), gt(j.runAt, at)))
+      .where(and(followers(q, itemId, ["pending"]), gt(j.runAt, at)))
       .returning({ id: j.id }),
   );
   return woken.length > 0 && at === now;
@@ -102,13 +102,15 @@ export function* parkPausedTurnSteps(
   });
 }
 
-/* Invariant: Another job of the item already follows its turn, and this one comes after it. */
+/* Invariant: Another job of the item already follows its turn, and this one comes after it. That one can still read as
+ * running when its control plane died.
+ */
 export function* turnFollowedElsewhereSteps(q: Q, itemId: string, jobId: number): Steps<boolean> {
   const row = yield* q.one(
     q.orm
       .select({ id: q.t.job.id })
       .from(q.t.job)
-      .where(and(followers(q, itemId), ne(q.t.job.id, jobId)))
+      .where(and(followers(q, itemId, ["pending", "running"]), ne(q.t.job.id, jobId)))
       .limit(1),
   );
   return row !== undefined;

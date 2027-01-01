@@ -169,3 +169,40 @@ test.each([
   expect(paints).toBe(1);
   expect(runTranscript(name)).toHaveLength(2);
 });
+
+test("the transcript of a run that is over is loaded until nothing new comes", async () => {
+  const load = async (run: string, ended: boolean, body: TranscriptEntry[]) => {
+    const urls = serve(body);
+    const entries = runTranscript(run, ended);
+    await syncRunTranscript(() => {});
+    return { entries, asked: urls.length };
+  };
+  const [first, late] = [row(0, "git status"), row(1, "bun test")];
+  await load("over", false, [first]);
+  await load("over", false, [first]);
+  expect(await load("over", true, [first, late])).toEqual({ entries: [first], asked: 1 });
+  expect(await load("over", true, [first, late])).toEqual({ entries: [first, late], asked: 1 });
+  expect(await load("over", true, [])).toEqual({ entries: [first, late], asked: 0 });
+  expect((await load("other", true, [row(2, "other")])).asked).toBe(1);
+  expect(await load("over", true, [first, late])).toEqual({ entries: [], asked: 1 });
+  expect((await load("over", true, [first, late])).asked).toBe(1);
+  expect((await load("over", true, [])).asked).toBe(0);
+  expect((await load("over", false, [first, late])).asked).toBe(1);
+});
+
+test("going back to a run that is over keeps a late answer for the other run away", async () => {
+  serve([row(0, "A")]);
+  for (let load = 0; load < 2; load++) {
+    runTranscript("back-A", true);
+    await syncRunTranscript(() => {});
+  }
+  const { urls, answer } = hold();
+  runTranscript("back-B");
+  const other = syncRunTranscript(() => {});
+  runTranscript("back-A", true);
+  await syncRunTranscript(() => {});
+  answer("back-B", [row(1, "B")]);
+  await other;
+  expect(runTranscript("back-A", true)).toEqual([row(0, "A")]);
+  expect(urls).toEqual(["back-B"]);
+});

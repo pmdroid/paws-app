@@ -165,6 +165,12 @@ export function* lockOpenTurnSteps(q: Q, runId: string): Steps<Execution | null>
   return turn && isOpenExecution(turn.state) ? turn : null;
 }
 
+/* Invariant: The caller has locked the item, and locks the machine after this. */
+export function* lockItemTurnSteps(q: Q, itemId: string): Steps<void> {
+  const turn = yield* itemTurnSteps(q, itemId);
+  if (turn && isOpenExecution(turn.state)) yield* lockExecutionSteps(q, turn.id);
+}
+
 /* Invariant: Called in the transaction that saves the command. The turn before it ends here, if nobody ended it. */
 export function* sendTurnSteps(
   q: Q,

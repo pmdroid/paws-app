@@ -776,6 +776,15 @@ export function extendJobLease(
   return store.run((q) => extendJobLeaseSteps(q, job, now, leaseMs));
 }
 
+/* Invariant: A pending job comes now. One that runs already sees by a later time that it has to come back at once, also
+ * when it began in this millisecond.
+ */
+export const lookAgainAt = (q: Q, now: number) => {
+  const { runAt, status } = q.t.job;
+  return drizzleSql`CASE WHEN ${status} = 'running' THEN GREATEST(${runAt} + 1, ${now})
+    ELSE LEAST(${runAt}, ${now}) END`;
+};
+
 export function* parkLeasedJobSteps(
   q: Q,
   job: Job,

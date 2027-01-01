@@ -258,7 +258,6 @@ export function* cancelItemExecutionsSteps(
       ),
     )
     .orderBy(asc(e.id));
-  if ((yield* q.all(open)).length === 0) return [];
   yield* getWorkItemSteps(q, itemId, true);
   const ended: string[] = [];
   for (const { id } of yield* q.all(open))
@@ -281,7 +280,7 @@ export function* failWorkResultsSteps(
 const standingAsks = (q: Q, itemId: string, keyPrefix: string, keepPrefix?: string) => {
   const { execution: e, workExecution: w } = q.t;
   return q.orm
-    .select({ id: e.id, state: e.state })
+    .select({ id: e.id })
     .from(e)
     .innerJoin(w, eq(w.executionId, e.id))
     .where(
@@ -308,7 +307,9 @@ export function* dropWorkResultsSteps(
   yield* getWorkItemSteps(q, itemId, true);
   const { workExecution: w } = q.t;
   const asked = yield* q.all(standingAsks(q, itemId, keyPrefix, keepPrefix));
-  for (const { id, state } of asked) {
+  for (const { id } of asked) {
+    /* Why: An answer can come without the lock of the item, also between the list and this. */
+    const state = (yield* lockExecutionSteps(q, id))!.state;
     if (isOpenExecution(state)) yield* cancelExecutionSteps(q, id, reason, now);
     else if (state === "done") yield* rejectResultSteps(q, id, reason);
     yield* q.exec(q.orm.update(w).set({ dropped: true }).where(eq(w.executionId, id)));

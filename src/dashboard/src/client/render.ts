@@ -763,7 +763,9 @@ function issuePage(
     const requestKey =
       "issue-request:" + item.id + (waiting ? ":waiting" : ":run:" + (run?.id ?? item.attempts));
     const requestOpen = sectionOpen(closeout, requestKey, waiting);
-    const runEntries = run ? runTranscript(run.id) : [];
+    const runEntries = run
+      ? runTranscript(run.id, run.state === "done" || run.state === "stopped")
+      : [];
     const transcript =
       !full && !asks && !hasConversation(snapshot, run, runEntries)
         ? ""

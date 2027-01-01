@@ -39,7 +39,7 @@ export function* openFlowSteps<D>(q: Q, itemId: string): Steps<WorkflowRunRow<D>
   return id === null ? null : yield* workflowRunSteps<D>(q, id);
 }
 
-/* Invariant: The lock order is the work item, then its run. This takes both. */
+/* Invariant: The lock order is the work item, then its run. The caller has the item, and this takes the run. */
 export function* lockOpenFlowSteps<D>(q: Q, itemId: string): Steps<WorkflowRunRow<D> | null> {
   const id = yield* openIdSteps(q, itemId);
   const run = id === null ? null : yield* lockWorkflowRunSteps<D>(q, id);
