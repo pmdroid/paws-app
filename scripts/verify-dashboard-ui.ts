@@ -1533,12 +1533,12 @@ async function verifyDashboard() {
     await page.getByRole("tab", { name: "Run history" }).click();
     const history = page.locator('#issue-history section[aria-label="History"]');
     await expect(history.locator(".history-list [role=listitem] > span:nth-child(3)")).toHaveText([
-      /Started$/,
-      /Closeout round 1: sent back for Closeout findings$/,
-      /Closeout round 2: asked a person$/,
-      /Asked: rule approval · answered \d\d:\d\d$/,
-      /Closeout round 3: accepted$/,
       /Opened pull request #15$/,
+      /Closeout round 3: accepted$/,
+      /Asked: rule approval · answered \d\d:\d\d$/,
+      /Closeout round 2: asked a person$/,
+      /Closeout round 1: sent back for Closeout findings$/,
+      /Started$/,
     ]);
     await expect(page.locator('section.issue-fold[aria-label="Timeline"]')).toHaveCount(0);
     await expect(page.locator('section.issue-fold[aria-label="Fix rounds"]')).toHaveCount(0);

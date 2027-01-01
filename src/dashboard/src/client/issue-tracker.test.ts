@@ -33,6 +33,7 @@ test("the issue brief stays visible while queued, during work and after a restar
   detail.issue.runId = null;
   const queued = draw();
   expect(queued).toContain('<section class="work-request"');
+  expect(queued).not.toContain(">Issue description<");
   expect(queued).toContain("Keep &lt;the brief&gt; visible.");
   expect(queued).toContain("<li>First</li><li>Second</li>");
   expect(queued).not.toContain("Agent transcript");
@@ -117,7 +118,9 @@ test("setup steps show immediately, then leave the issue once the agent starts",
   const preparing = draw();
   expect(preparing).toContain('data-issue-vm-setup="active"');
   expect(preparing).toContain('data-vm-step-state="current"');
-  expect(preparing.indexOf("Issue VM setup")).toBeLessThan(preparing.indexOf("Issue description"));
+  expect(preparing.indexOf("Issue VM setup")).toBeLessThan(
+    preparing.indexOf('id="issue-description"'),
+  );
   detail.issueVm = { ...detail.issueVm, state: "failed", phase: "failed" };
   detail.issueVmAttempts = [
     {

@@ -17,7 +17,9 @@ export function captureLogs(root: LogRoot): LogScroll[] {
   for (const node of root.querySelectorAll("[data-log]")) {
     const key = node.getAttribute("data-log");
     if (!key) continue;
-    const stick = node.scrollHeight - node.scrollTop - node.clientHeight <= 8;
+    const stick =
+      !node.hasAttribute("data-newest-first") &&
+      node.scrollHeight - node.scrollTop - node.clientHeight <= 8;
     logs.push({ key, top: node.scrollTop, stick });
   }
   return logs;

@@ -47,8 +47,7 @@ export function originalRequest(request: StatusRequest | undefined) {
   const criteria = request?.acceptanceCriteria?.split(/\r?\n/).filter((line) => line.trim()) ?? [];
   if (!description && !criteria.length) return "";
   return renderToStaticMarkup(
-    <section className="work-request" aria-labelledby="issue-request-heading">
-      <h2 id="issue-request-heading">Issue description</h2>
+    <section className="work-request" aria-label="Issue description">
       <div id="issue-description">
         {description && <div data-request-description="">{descriptionBlocks(description)}</div>}
         {criteria.length > 0 && (

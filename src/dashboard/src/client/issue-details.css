@@ -59,13 +59,12 @@ dialog#issue-details .issue-rail > section:first-child > h2:first-child {
 
 .issue-layout .work-request {
   margin: 0;
-  padding: 0;
+  padding-block: var(--s-4);
   min-width: 0;
 }
-.issue-layout .work-request h2 {
-  margin: 0;
-  font-size: var(--t-head);
-  color: var(--g9);
+.issue-layout .work-request [data-request-description] > :first-child,
+.work-request [data-request-acceptance]:first-child > h3 {
+  margin-top: 0;
 }
 .issue-layout .work-request #issue-description {
   font-size: 14px;

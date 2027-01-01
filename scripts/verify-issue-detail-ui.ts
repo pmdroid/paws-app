@@ -148,6 +148,7 @@ try {
       await expect(page.locator("#issue-details")).toBeHidden();
       await expect(page.getByRole("button", { name: "Details", exact: true })).toBeFocused();
     }
+    await expect(page.getByRole("heading", { name: "Issue description" })).toHaveCount(0);
     await expect(page.locator("#issue-description")).toBeVisible();
     await expect(page.locator("#issue-description")).toContainText(
       "The export must include a header.",
@@ -226,6 +227,13 @@ try {
     await expect(history).toHaveAttribute("aria-selected", "true");
     await expect(page.locator('#issue-details [data-issue-dialog="issue-history"]')).toHaveCount(0);
     await expect(page.locator("#issue-history .history-list")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "History", exact: true })).toHaveCount(0);
+    const events = page.getByRole("button", { name: /^Every event/ });
+    await events.click();
+    const log = page.locator("#issue-history [data-log]");
+    await expect(log.locator(".tx").first()).toContainText("Read export.ts");
+    await expect(log).toHaveJSProperty("scrollTop", 0);
+    await events.click();
     await expect(
       page.locator(
         "#issue-details :is(.issue-run-meta, .issue-rail-usage, .issue-meter, #issue-costs)",

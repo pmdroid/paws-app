@@ -874,7 +874,7 @@ function issuePage(
       runSummary = `<div class="issue-run-summary">${usage}${fallback}${runList}</div>`;
     }
     if (selected === "history") {
-      const events = historySection(snapshot, item, run, closeout, null);
+      const events = historySection(snapshot, item, run, closeout);
       const diagnostics = detailed
         ? riskCard(snapshot.risk) + (verdict ? reviewFindingsSection(verdict, closeout) : "")
         : "";
@@ -1003,7 +1003,7 @@ function issuePage(
     ${localChangeSlot(snapshot, item)}
     ${workFilesSlot(snapshot)}
     ${renderIssueRelations(item.id, item.relations)}
-    ${historySection(snapshot, item, run, closeout, transcriptUrl)}
+    ${historySection(snapshot, item, run, closeout, { transcriptLink: transcriptUrl })}
     ${filedFromLine(snapshot)}
     ${run?.usagePause ? usagePauseSection(item, run, run.usagePause) : executionControls(item)}
     </div>
@@ -1315,6 +1315,7 @@ function itemTimeline(item: StatusItem): string {
   if (!item.timeline?.length) return "";
   return `<section class="item-timeline" aria-labelledby="item-timeline-heading"><h3 id="item-timeline-heading">State changes</h3>
     <ol class="timeline-list" role="list">${timelineGroups(item.timeline)
+      .reverse()
       .map((group) => (group.length === 1 ? itemTimelineEntry(group[0]!) : timelineLoop(group)))
       .join("")}</ol></section>`;
 }
@@ -1460,7 +1461,8 @@ function historyEvents(item: StatusItem, run: StatusRun | undefined): [string, s
     }
     if (HISTORY_ENDS[entry.to]) events.push([entry.at, HISTORY_ENDS[entry.to]!]);
   });
-  return events;
+  // Why: Derive rounds and answers chronologically. A pull request can have its own timestamp.
+  return events.sort(([a], [b]) => Date.parse(a) - Date.parse(b)).reverse();
 }
 
 function historySection(
@@ -1468,7 +1470,7 @@ function historySection(
   item: StatusItem,
   run: StatusRun | undefined,
   view: CloseoutView,
-  transcriptLink: string | null,
+  heading?: { transcriptLink: string | null },
 ): string {
   const rounds = fixRounds(snapshot, item, run);
   const extra = runDetails(item);
@@ -1476,10 +1478,13 @@ function historySection(
   const events = historyEvents(item, run);
   const key = `history:${item.id}`;
   const open = sectionOpen(view, key, false);
-  const transcript =
-    transcriptLink === null
-      ? ""
-      : `<a class="history-transcript text-sm" href="${esc(transcriptLink)}" target="_blank" rel="noopener" aria-label="Open full agent transcript">Transcript</a>`;
+  const transcriptLink = heading?.transcriptLink;
+  const transcript = !transcriptLink
+    ? ""
+    : `<a class="history-transcript text-sm" href="${esc(transcriptLink)}" target="_blank" rel="noopener" aria-label="Open full agent transcript">Transcript</a>`;
+  const title = heading
+    ? `<div class="issue-section-heading"><h2 id="activity-heading">History</h2>${transcript}</div>`
+    : "";
   const list = events.length
     ? `<div class="issue-lines history-list" role="list">${events
         .map(([at, label]) =>
@@ -1497,7 +1502,7 @@ function historySection(
         )}${activityLog(`activity-${run.id}`, run)}`
       : ""
   }${rounds}${extra}`;
-  return `<section class="issue-line-section history-section" aria-label="History"><div class="issue-section-heading"><h2 id="activity-heading">History</h2>${transcript}</div>${list}${sectionToggle(key, open, `<b>Every event (${run?.activity.length ?? 0})</b>`, "")}${open ? `<div class="issue-fold-body">${details}</div>` : ""}</section>`;
+  return `<section class="issue-line-section history-section" aria-label="History">${title}${list}${sectionToggle(key, open, `<b>Every event (${run?.activity.length ?? 0})</b>`, "")}${open ? `<div class="issue-fold-body">${details}</div>` : ""}</section>`;
 }
 
 function fixRounds(
@@ -1518,6 +1523,7 @@ function fixRounds(
         ? "asked what to do"
         : "stopped";
   return `<section class="fix-rounds" aria-labelledby="fix-rounds-heading"><h2 id="fix-rounds-heading">Fix rounds</h2><ol class="issue-items" role="list">${rounds
+    .sort((a, b) => Date.parse(b.recordedAt) - Date.parse(a.recordedAt) || b.round - a.round)
     .map((round) => {
       const failed = round.checks.filter((check) => check.state === "failed");
       return `<li><div><b>CI round ${round.round}</b> on <span class="mono">${esc(round.head.slice(0, 7))}</span> · ${esc(next(round))} · <span class="muted">${esc(clock24(round.recordedAt))}</span></div>${failed.length ? `<div class="row wrap">${failed.map((check) => (check.url ? `<a href="${esc(check.url)}" target="_blank" rel="noopener noreferrer">${esc(check.name)}</a>` : `<span>${esc(check.name)}</span>`) + (check.logPath ? ` <a href="${esc(check.logPath)}" target="_blank" rel="noopener noreferrer">Stored log</a>` : "")).join("")}</div>` : ""}</li>`;
@@ -1526,7 +1532,8 @@ function fixRounds(
 }
 
 function activityLog(key: string, run: StatusRun): string {
-  return `<div class="log" data-log="${esc(key)}" data-follow="">${run.activity.map((line) => `<div class="ln ${esc(line.kind)}"><span class="ts">${esc(clock(line.at))}</span><span class="ty">${esc(line.kind)}</span><span class="tx">${esc(plainTask(line.text))}</span></div>`).join("")}</div>`;
+  const lines = run.activity.toSorted((a, b) => Date.parse(a.at) - Date.parse(b.at)).reverse();
+  return `<div class="log" data-log="${esc(key)}" data-newest-first>${lines.map((line) => `<div class="ln ${esc(line.kind)}"><span class="ts">${esc(clock(line.at))}</span><span class="ty">${esc(line.kind)}</span><span class="tx">${esc(plainTask(line.text))}</span></div>`).join("")}</div>`;
 }
 
 function itemRun(
