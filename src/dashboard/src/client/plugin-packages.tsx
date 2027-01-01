@@ -87,14 +87,14 @@ const stepText = ({ title, by, outside }: Parts["steps"][number]) => {
 };
 /* Security: An admin approves these words, and which facts in them may leave Paws. */
 const sayings = ({ title, states }: Parts["steps"][number]) =>
-  states.map(({ means, line, outside, detail, facts, who }) => {
+  states.map(({ means, line, outside, detail: inside, facts, who }) => {
     const leaves = namesOf(facts, ["count", "public"]);
     const stays = namesOf(facts, ["name", "text"]);
     return [
       `“${title}” says ${MEANS[means]}: “${line}”.`,
       outside === null && "Other places see no words of it.",
       outside !== null && outside !== line && `Other places see “${outside}”.`,
-      detail && `Inside Paws it adds “${detail}”.`,
+      inside && `Inside Paws it adds “${inside}”.`,
       leaves && `May leave Paws: ${leaves}.`,
       stays && `Stays in Paws: ${stays}.`,
       who && WHO[who],
@@ -175,7 +175,7 @@ function abilities(parts: Parts): string[] {
     parts.signals && "It proposes or starts work from what it hears.",
     triggers.length > 0 && `Workflows can start with: ${triggers.join(", ")}.`,
     steps.length > 0 && `Steps for workflows: ${steps.map(stepText).join(", ")}.`,
-    ...steps.flatMap(sayings),
+    ...new Set(steps.flatMap(sayings)),
   ].filter((line) => line !== false);
 }
 

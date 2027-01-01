@@ -53,7 +53,7 @@ export function partsOf(manifest: PluginManifest) {
       states: Object.entries(states).map(([name, state]) => ({
         ...{ name, means: state.means, line: state.line, detail: state.detail ?? null },
         outside: lineOutside(state as StepState),
-        facts: Object.entries(state.facts ?? {}).map(([fact, kind]) => ({ name: fact, kind })),
+        facts: Object.entries(state.facts ?? {}).map(([fact, of]) => ({ name: fact, kind: of })),
         who: "who" in state ? state.who : null,
       })),
     })),

@@ -1018,11 +1018,11 @@ const watch = step([], {
 });
 ```
 
-| `means`              | When it counts                                                                                                                 |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `working`, `waiting` | While the step runs. Only the newest line counts.                                                                              |
-| `result`             | Once Paws saved the step as done. If the step fails after it, nobody sees the line.                                            |
-| `problem`            | The code throws `paws.problem(…)`. The step fails, and the line is the reason.                                                 |
+| `means`              | When it counts                                                                                                             |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `working`, `waiting` | While the step runs. Only the newest line counts.                                                                          |
+| `result`             | Once Paws saved the step as done. If the step fails after it, nobody sees the line.                                        |
+| `problem`            | The code throws `paws.problem(…)`. The step fails, and the line is the reason.                                             |
 | `person`             | Only for steps without code of their own, such as `asks` and `works`. Paws itself knows when a person has to do something. |
 
 - `who` says who has to act on a `problem` or a `person` state: `starter`, `team`, `admin` or `outside`. `act` can name a button: `plugin-settings`, `connections` or `open-run`.

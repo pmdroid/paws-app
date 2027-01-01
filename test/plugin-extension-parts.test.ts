@@ -320,17 +320,17 @@ test("a step that changes something outside takes something approved", () => {
 
 test("the manifest holds what a step can say, and Paws refuses wrong words in it", async () => {
   const given = partsOfExtension(deploysPlugin(async () => ({ text: "", things: [] })));
-  const problem = (change: object = {}) => {
+  const refusal = (change: object = {}) => {
     const [watch] = given.workflows!.steps;
     const steps = [{ ...watch!, ...change }];
-    return extensionPartsProblem(
-      ...(["deploys", [], false, 0, undefined] as const),
-      { ...given, workflows: { triggers: [], steps } },
-    );
+    return extensionPartsProblem(...(["deploys", [], false, 0, undefined] as const), {
+      ...given,
+      workflows: { triggers: [], steps },
+    });
   };
   expect(given.workflows!.steps[0]!.states).toEqual(WATCH as never);
-  expect(problem()).toBeNull();
-  const says = (line: object) => problem({ states: { one: { means: "working", ...line } } });
+  expect(refusal()).toBeNull();
+  const says = (line: object) => refusal({ states: { one: { means: "working", ...line } } });
   expect(says({ line: "It said {text}", facts: { text: "text" } })).toBe(
     'The step "watch" can\'t be added: the line of its state "one" can\'t show {text}, because it is a "text".',
   );
@@ -338,8 +338,8 @@ test("the manifest holds what a step can say, and Paws refuses wrong words in it
     'the outside line of its state "one" can\'t show {host}',
   );
   expect(says({ line: "On {host}" })).toContain("isn't one of its facts");
-  expect(problem({ title: "Watch @here" })).toContain("has to be plain text");
-  expect(problem({ states: { ask: { means: "person", line: "Ask", who: "team" } } })).toContain(
+  expect(refusal({ title: "Watch @here" })).toContain("has to be plain text");
+  expect(refusal({ states: { ask: { means: "person", line: "Ask", who: "team" } } })).toContain(
     "asks a person",
   );
 
