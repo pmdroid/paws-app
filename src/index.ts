@@ -2616,7 +2616,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                 journalCaught(error, "index.savedTelemetry", null),
               );
           },
-          changed: issueSources.settingsChanged,
+          async changed(workspaceId, id) {
+            await issueSources.settingsChanged(workspaceId, id);
+            await workflows.setupChanged(workspaceId);
+          },
+          switched: workflows.setupChanged,
           get actions() {
             const exporter = costExport();
             const monitoring = monitoringPlugin();
