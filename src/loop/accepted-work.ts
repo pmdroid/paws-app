@@ -7,7 +7,7 @@ import {
   getRunSteps,
   getWorkItemSteps,
   hasCiRerunSteps,
-  latestMergeJobSummarySteps,
+  latestMergeJobCloseoutSteps,
   leaveMergeQueueSteps,
   markRunSteps,
   pendingRestartHandoffSteps,
@@ -85,11 +85,11 @@ export function* mergeAcceptedWorkSteps(q: Q, itemId: string, input: MergeInput)
   });
   yield* leaveMergeQueueSteps(q, itemId);
   const queued = (yield* getWorkItemSteps(q, itemId))!;
-  const summary = (yield* latestMergeJobSummarySteps(q, itemId)) ?? "Closeout accepted.";
+  const { summary, result } = yield* latestMergeJobCloseoutSteps(q, itemId);
   yield* queueMergeSteps(q, {
     itemId,
     jobKey: `merge:${itemId}:${head}:accepted:${queued.version}`,
-    payload: { summary, head },
+    payload: { summary: summary ?? "Closeout accepted.", head, ...(result ? { result } : {}) },
     now: input.now,
   });
   return true;

@@ -744,7 +744,33 @@ describe("live status provider", () => {
     await enqueueJob(db, {
       queue: "github.merge",
       jobKey: `merge:${merging.id}:${head}`,
-      payload: { itemId: merging.id, summary: `${summary}\nCaller attempt: 2`, head },
+      payload: {
+        itemId: merging.id,
+        summary,
+        result: {
+          outcome: "accepted",
+          base,
+          head,
+          fixAttempts: 1,
+          evaluations: 2,
+          checks: [
+            { id: "typecheck", kind: "command", state: "passed", message: "exited 0" },
+            {
+              id: "adversarial-review",
+              kind: "review",
+              state: "passed",
+              message: "no failing findings",
+            },
+            {
+              id: "docs-lint",
+              kind: "command",
+              state: "skipped",
+              message: "no changed path matches",
+            },
+          ],
+        },
+        head,
+      },
       now,
     });
 
@@ -782,6 +808,7 @@ describe("live status provider", () => {
     const verdict = records.verdicts.find((entry) => entry.itemId === "ENG-3");
     expect(verdict?.decision).toBe("accepted");
     expect(verdict?.headSha).toBe(head);
+    expect(verdict?.attempt).toBe(2);
     expect((await provider.issue("ENG-3"))?.verdicts[0]?.baseSha).toBe(base);
     expect(verdict?.checks.map((check) => [check.id, check.kind, check.state])).toEqual([
       ["typecheck", "command", "passed"],

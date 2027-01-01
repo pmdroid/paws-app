@@ -1,7 +1,7 @@
 import type { CodeHostDelivery, HostDeliveryDetail } from "../plugins";
 import { liftStartupPausesSteps } from "../intake";
 import { journalCaught } from "../journal";
-import { type MergeReason, JOB_KIND, TIME_LIMIT_MERGE, repositoryIdOf } from "../core";
+import { type CloseoutResult, type MergeReason, JOB_KIND, TIME_LIMIT_MERGE, repositoryIdOf } from "../core";
 import {
   markedReadySteps,
   armCiWakeSteps,
@@ -393,6 +393,7 @@ type VerifiedMerge = {
   itemId: string;
   head: string;
   summary: string;
+  result?: CloseoutResult;
   rulecheckParagraph?: string;
   now: number;
   reverifyJobId?: number;
@@ -405,6 +406,7 @@ function* enqueueVerifiedMergeSteps(q: Q, input: VerifiedMerge) {
     itemId: input.itemId,
     summary: input.summary,
     head: input.head,
+    ...(input.result ? { result: input.result } : {}),
     ...(input.rulecheckParagraph ? { rulecheckParagraph: input.rulecheckParagraph } : {}),
   };
   return yield* queueMergeSteps(q, {
@@ -475,6 +477,7 @@ export async function acceptCloseout(
     base: string;
     head: string;
     summary: string;
+    result?: CloseoutResult;
     rulecheckParagraph?: string;
     now: number;
     reverifyJobId?: number;
@@ -497,6 +500,7 @@ export async function acceptCloseout(
       itemId: input.itemId,
       head: input.head,
       summary: input.summary,
+      result: input.result,
       rulecheckParagraph: input.rulecheckParagraph,
       now: input.now,
       reverifyJobId: input.reverifyJobId,

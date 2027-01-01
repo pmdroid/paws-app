@@ -358,6 +358,7 @@ import {
   awaitsVisualReview,
   createCloseoutGate,
   formatStoredPullRequestCloseout,
+  savedCloseoutResult,
   formatRulecheckFindings,
   PolicyFetchError,
   bypassable,
@@ -4745,6 +4746,7 @@ export class Orchestrator {
           base,
           head: acceptedHead,
           summary: verdict.summary,
+          ...(verdict.result ? { result: savedCloseoutResult(verdict.result) } : {}),
           rulecheckParagraph:
             verdict.result?.head === acceptedHead
               ? monitorRulecheckParagraph(verdict.result.rulecheck, this.rulecheckItemUrl(item))
