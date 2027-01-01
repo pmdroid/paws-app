@@ -221,7 +221,15 @@ try {
     await expect(page.locator("[data-work-files-status]")).toHaveText("Attached 1 file.");
     expect(uploads).toHaveLength(1);
     expect(uploads[0]).toContain("example.txt");
-    await issue.click();
+    const history = page.getByRole("tab", { name: "Run history" });
+    await artifacts.press("End");
+    await expect(history).toBeFocused();
+    await expect(history).toHaveAttribute("aria-selected", "true");
+    await expect(page.locator('#issue-details [data-issue-dialog="issue-history"]')).toHaveCount(0);
+    await expect(page.locator("#issue-history .history-list")).toBeVisible();
+    await expect(page.locator("#issue-questions")).toHaveCount(0);
+    await page.screenshot({ path: join(out, `history-${width}.png`) });
+    await history.press("Home");
     await expect(custom).toHaveValue("Use a TSV file.");
     await click("Submit answer");
     await expect.poll(() => answers.length).toBe(1);

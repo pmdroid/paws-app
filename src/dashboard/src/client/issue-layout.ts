@@ -12,10 +12,12 @@ const SECTIONS = {
   transcript: "Transcript",
   checks: "Checks",
   artifacts: "Artifacts",
+  history: "Run history",
 };
 export type IssueTab = keyof typeof SECTIONS;
 
 export function issueTab(hash: string): IssueTab {
+  if (hash === "#history" || hash === "#issue-history") return "history";
   if (hash === "#artifacts") return "artifacts";
   if (hash === "#transcript") return "transcript";
   if (hash === "#checks" || hash === "#issue-closeout") return "checks";
@@ -24,10 +26,17 @@ export function issueTab(hash: string): IssueTab {
 
 function issueTabs(active: IssueTab, waiting: boolean): string {
   const tabs = (Object.keys(SECTIONS) as IssueTab[])
-    .map(
-      (tab) =>
-        `<button type="button" id="issue-tab-${tab}" role="tab" aria-selected="${active === tab}" aria-controls="issue-panel" tabindex="${active === tab ? 0 : -1}" data-action="issue-tab" data-tab="${tab}">${SECTIONS[tab]}${tab === "issue" && waiting && active !== tab ? '<span class="issue-attention" aria-label="Waiting for input"></span>' : ""}</button>`,
-    )
+    .map((tab) => {
+      const label =
+        tab === "history"
+          ? `<span class="history-long">${SECTIONS[tab]}</span><span class="history-short">History</span>`
+          : SECTIONS[tab];
+      const attention =
+        tab === "issue" && waiting && active !== tab
+          ? '<span class="issue-attention" aria-label="Waiting for input"></span>'
+          : "";
+      return `<button type="button" id="issue-tab-${tab}" role="tab" aria-selected="${active === tab}" aria-controls="issue-panel" tabindex="${active === tab ? 0 : -1}" data-action="issue-tab" data-tab="${tab}"${tab === "history" ? ` aria-label="${SECTIONS[tab]}"` : ""}>${label}${attention}</button>`;
+    })
     .join("");
   return `<div class="issue-tabs" role="tablist" aria-label="Issue sections">${tabs}</div>`;
 }
@@ -107,7 +116,7 @@ export function agentChecksDisclosure(input: {
   return `<details class="issue-setup"${input.expanded ? " open" : ""}><summary id="issue-setup-toggle" data-action="section-toggle" data-item="${esc(input.key)}" data-attempt="1" data-open="${input.expanded}">${issueIcon(FileText)}Agent checks<small>${count}</small>${issueIcon(ChevronDown)}</summary>${input.checks}</details>`;
 }
 
-export function issueDialog(id: string, title: string, html: string): string {
+function issueDialog(id: string, title: string, html: string): string {
   return `<dialog class="issue-dialog" id="${id}" aria-label="${title}"><header><h2>${title}</h2><button type="button" aria-label="Close" data-close-issue-dialog>${issueIcon(X)}</button></header><div>${html}</div></dialog>`;
 }
 

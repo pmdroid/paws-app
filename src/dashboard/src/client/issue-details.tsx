@@ -1,5 +1,5 @@
 import type { StatusRequest } from "../contract";
-import { ChevronDown, Clock3, History, PanelRight } from "lucide-react";
+import { ChevronDown, Clock3, PanelRight } from "lucide-react";
 import { renderToStaticMarkup } from "react-dom/server.browser";
 export function mobileDetails() {
   return renderToStaticMarkup(
@@ -65,18 +65,4 @@ export function issueTimestamp(started: string) {
         </div>,
       )
     : "";
-}
-
-export function historyButton() {
-  return renderToStaticMarkup(
-    <button
-      type="button"
-      className="issue-link-button"
-      data-issue-dialog="issue-history"
-      aria-haspopup="dialog"
-    >
-      <History size={15} aria-hidden="true" />
-      Run history
-    </button>,
-  );
 }

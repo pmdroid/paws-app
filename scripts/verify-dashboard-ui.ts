@@ -1525,8 +1525,7 @@ async function verifyDashboard() {
     ).toBeVisible();
     await expect(page.locator("[data-result-follow-ups]")).toHaveCount(0);
     await visit(page, width, "history", "/dashboard/issues/PAS-7", "Issues");
-    if (width <= 1050) await page.locator(".work-details-open").click();
-    await page.getByRole("button", { name: "Run history" }).click();
+    await page.getByRole("tab", { name: "Run history" }).click();
     const history = page.locator('#issue-history section[aria-label="History"]');
     await expect(history.locator(".history-list [role=listitem] > span:nth-child(3)")).toHaveText([
       /Started$/,

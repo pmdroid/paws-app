@@ -1,5 +1,5 @@
 import { localWorkspace } from "./workspace-identity";
-import { historyButton, issueTimestamp, originalRequest } from "./issue-details";
+import { issueTimestamp, originalRequest } from "./issue-details";
 import { issueProgress, hasConversation, progressHeader } from "./issue-tracker";
 import { runTranscript } from "./run-transcript";
 import { RULECHECK_RESULT_ID, RULECHECK_RESULT_LABEL } from "../rulecheck-report";
@@ -97,7 +97,7 @@ import { doingLabel, issueTimeLine, itemTimingDetail } from "./doing";
 import { issuePhaseTimeHtml, phaseLine } from "./current-phase";
 import { journey, journeyStepper } from "./journey";
 import { issueStatus } from "./issue-status";
-import { issueLayout, agentChecksDisclosure, issueDialog, type IssueView } from "./issue-layout";
+import { issueLayout, agentChecksDisclosure, type IssueView } from "./issue-layout";
 import { issuePropertiesList, issueRunList, issueUsage } from "./issue-sidebar";
 import { steerFor, steerForm, transcriptPreview } from "./issue-transcript";
 import { transcriptFilters } from "./transcript-filter";
@@ -712,12 +712,6 @@ function issuePage(
         transcript: !vmPage && !splitParked,
       },
     )}${splitInline}${looseSplit}`;
-    const latest = historyEvents(item, run).slice(-3).reverse();
-    const recent = latest.length
-      ? `<section class="issue-line-section issue-mode-recent" id="issue-recent" aria-label="Recent activity"><h2>Recent activity</h2>${latest
-          .map(([at, label]) => `<div>${timelineTime(at)}<span>${esc(label)}</span></div>`)
-          .join("")}</section>`
-      : "";
     const steer =
       !run && item.state === "queued" && !item.noControls && snapshot.session?.messageItemId
         ? {
@@ -841,14 +835,8 @@ function issuePage(
         setup: { view: vmSetup, phase: snapshot.issueVm?.phase ?? null },
       }) || '<div id="issue-costs" hidden></div>'
     }`;
-    const diagnostics = detailed
-      ? `${riskCard(snapshot.risk)}${verdict ? reviewFindingsSection(verdict, closeout) : ""}`
-      : "";
     const session =
       !run && !steer ? "" : sessionSection(snapshot.session, { form: !steer, history: false });
-    const events = detailed && recent ? historySection(snapshot, item, run, closeout, null) : "";
-    const historyBody = `${events || recent}${diagnostics}${steer ? session : ""}`;
-    const history = historyBody ? issueDialog("issue-history", "Run history", historyBody) : "";
     const conversation =
       !showTranscript || (!transcript && !steer)
         ? ""
@@ -862,14 +850,21 @@ function issuePage(
         ? `<div class="work-evidence">${agentChecks}${checks.main}</div>`
         : '<p class="issue-meta">No checks have run yet.</p>';
     const selected = tabbed ? tab : undefined;
-    const secondary =
-      selected === "transcript"
-        ? conversation
-        : selected === "artifacts"
-          ? artifacts
-          : selected === "checks"
-            ? checkPanel
-            : "";
+    const panels = {
+      issue: "",
+      transcript: conversation,
+      checks: checkPanel,
+      artifacts,
+      history: "",
+    };
+    if (selected === "history") {
+      const events = historySection(snapshot, item, run, closeout, null);
+      const diagnostics = detailed
+        ? riskCard(snapshot.risk) + (verdict ? reviewFindingsSection(verdict, closeout) : "")
+        : "";
+      panels.history = `<div id="issue-history">${events || '<p class="issue-meta">No run history yet.</p>'}${diagnostics}${steer ? session : ""}</div>`;
+    }
+    const secondary = selected ? panels[selected] : "";
 
     return `${pageHeading("issues")}${issueLayout({
       tab: selected,
@@ -905,7 +900,7 @@ function issuePage(
           : request + (outcome || full ? "" : next),
       controls: settled || run?.usagePause ? "" : executionControls(item),
       main: secondary
-        ? secondary + history
+        ? secondary
         : splitParked
           ? asks
           : `${subIssueSections(snapshot)}${mcpStartRequestSlot(item)}${item.state === "merge_queue" && outcome?.kind === "queue" ? "" : outcomeSection(outcome)}${hostDiskFullNotice(item)}${usageWaitLine(item)}
@@ -914,7 +909,7 @@ function issuePage(
         ${untrustedFeedbackSection(snapshot.untrustedFeedback, snapshot.generatedAt)}
         <div id="issue-visual-review">${visualReviewSection(snapshot, item, engineUrl, run?.itemId)}</div>
         ${!titleLink || item.state === "merged" || item.state === "completed" || (snapshot.followUps?.length ?? 0) ? resultsSection(snapshot, item, { pull: !outcome }) : ""}
-        ${localChangeSlot(snapshot, item)}${history}${steer ? "" : session}${renderIssueRelations(item.id, item.relations)}`,
+        ${localChangeSlot(snapshot, item)}${steer ? "" : session}${renderIssueRelations(item.id, item.relations)}`,
       rail: issueRail(snapshot, {
         run,
         timestamp: issueTimestamp(
@@ -929,11 +924,7 @@ function issuePage(
           : '<div data-issue-slot="summary">' +
             summary +
             "</div>" +
-            issueActions(
-              item,
-              visibilityControl(snapshot) +
-                (!splitParked && !vmPage && history ? historyButton() : ""),
-            ),
+            issueActions(item, visibilityControl(snapshot)),
         family: splitRail(snapshot),
         limits: issueLimits(asked),
         checks: checks.rail,
