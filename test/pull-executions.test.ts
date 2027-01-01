@@ -396,6 +396,7 @@ describe("the pull request execution", () => {
         null,
         async () => ({ readyForReview: { mode: "checks_passed" } }) as never,
         async () => false,
+        async () => null,
       );
     const lane = { head: HEAD, signal: new AbortController().signal } as MergePublication;
     await w.publish();

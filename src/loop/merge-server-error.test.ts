@@ -1,6 +1,6 @@
 import { fixtureRepositoryConfig } from "../../test/fixture-agents";
 import { type GitHubClient } from "../../test/github-fixture";
-import { CodeHostError } from "../plugins";
+import { CodeHostError, createFakeCodeHost } from "../plugins";
 import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -19,6 +19,7 @@ import {
   listJobs,
   listRebaseReturns,
   recordItemPullRequest,
+  recordItemPullRequestSteps,
   recordRebaseReturn,
   syncSteps,
 } from "../db";
@@ -110,6 +111,33 @@ async function fixture(mergeable: boolean | null) {
           : failure,
         context,
       ),
+    draftPass: async () => {
+      const { plugin, context, connection, remote, repository } = createFakeCodeHost();
+      const host = plugin.host(context, connection);
+      remote.branches.set("paws/DEP-661", HEAD);
+      const text = { title: "", body: "", base: "main", expectedHead: HEAD };
+      await host.changes.open({ repository, branch: "paws/DEP-661", draft: true, ...text });
+      remote.conflict = true;
+      const { number } = remote.changes[0]!.ref;
+      await db.transaction((q) =>
+        recordItemPullRequestSteps(q, {
+          ...{ itemId: "DEP-661", pullNumber: number, pullUrl: "", draft: 1, openedAt: 1_000 },
+          published: { head: HEAD, line: "" },
+        }),
+      );
+      const published = {
+        ...{ host, head: HEAD, change: { repository, number } },
+        repository: { owner: "acme", repo: "monorepo" },
+        signal: new AbortController().signal,
+      };
+      orchestrator["publishForMerge"] = async () => published as never;
+      const id = await enqueueJob(db, {
+        queue: JOB_KIND.merge,
+        payload: { itemId: "DEP-661" },
+        now: clock.now(),
+      });
+      return orchestrator["merge"]((await getJob(db, id))!);
+    },
     mergePass: async (error: Error) => {
       orchestrator["mergeAttempt"] = async () => {
         throw error;
@@ -172,6 +200,37 @@ test("an HTTP 500 on a conflicting pull request with the rebase budget spent ask
     expect(await findOpenQuestion(f.db, "ses-1")).toMatchObject({
       reason: "rebase_budget_spent",
     });
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("a draft that conflicts with main goes back to rebase, though no CI ran on it", async () => {
+  const f = await fixture(false);
+  try {
+    expect(await f.draftPass()).toEqual({ kind: "returned" });
+    expect((await f.resumes())[0]?.payload).toMatchObject({ reason: "conflict" });
+    expect((await getWorkItem(f.db, "DEP-661"))?.state).not.toBe("merge_queue");
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test.each([
+  ["with the rebase budget spent", 3, "earlier", "rebase_budget_spent"],
+  ["that came back from its rebase unchanged", 1, HEAD, "merge_help"],
+])("a conflicting draft %s asks", async (_, returns, candidate, reason) => {
+  const f = await fixture(false);
+  try {
+    for (let spent = 0; spent < returns; spent++)
+      await recordRebaseReturn(f.db, {
+        ...{ itemId: "DEP-661", jobId: 900 + spent, candidate, reason: "merge" },
+        ...{ base: MAIN, files: null, recordedAt: 1_000 },
+      });
+    expect(await f.draftPass()).toEqual({ kind: "asked" });
+    expect(await f.resumes()).toEqual([]);
+    expect((await getWorkItem(f.db, "DEP-661"))?.state).toBe("awaiting_input");
+    expect(await findOpenQuestion(f.db, "ses-1")).toMatchObject({ reason });
   } finally {
     await f.cleanup();
   }

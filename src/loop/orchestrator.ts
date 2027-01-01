@@ -2027,28 +2027,42 @@ export class Orchestrator {
     const read = await this.readItemPull(item, pull.pullNumber, context.signal, 1);
     if (read === null || !read.open || read.merges !== "conflict") return false;
     const found = `merge attempt got ${error.message}; pull request #${pull.pullNumber} at ${read.head.slice(0, 7)}`;
-    if (await this.sendBackForConflict(item, read.head, found)) return true;
+    return (await this.returnConflict(item, read.head, found)) !== null;
+  }
+
+  /* Invariant: A conflict that may not go back to the agent any more is a question for a person. */
+  private async returnConflict(
+    item: WorkItemRecord,
+    head: string,
+    found: string,
+  ): Promise<MergeStep | null> {
+    if (await this.sendBackForConflict(item, head, found)) return { kind: "returned" };
     const base = await this.fetchUpstreamMain(item).catch(() => null);
-    const budget = await this.store.run((q) =>
-      rebaseBudgetForSteps(q, item.id, { base, files: null }, this.now()),
-    );
-    if (
-      budget.allowed ||
-      !(await askMergeHelp(this.store, {
-        itemId: item.id,
-        body: `${budget.message} Reply with guidance to continue, or stop the task.`,
-        reason: "rebase_budget_spent",
-        now: this.now(),
-        session: (current) => this.questionSession(current),
-        ask: askSteps,
-      }))
-    )
-      return false;
+    const now = this.now();
+    const [budget, returned] = await this.store.run(function* (q) {
+      const conflict = { base, files: null };
+      const budget = yield* rebaseBudgetForSteps(q, item.id, conflict, now);
+      return [budget, yield* rebaseReturnedForSteps(q, item.id, head)] as const;
+    });
+    const spent = !budget.allowed;
+    if (!spent && !returned) return null;
+    const why = spent
+      ? budget.message
+      : `The agent went back to rebase ${head.slice(0, 7)} and returned it unchanged. The pull request still conflicts with main.`;
+    const asked = await askMergeHelp(this.store, {
+      itemId: item.id,
+      body: `${why} Reply with guidance to continue, or stop the task.`,
+      ...(spent ? { reason: "rebase_budget_spent" } : {}),
+      now,
+      session: (current) => this.questionSession(current),
+      ask: askSteps,
+    });
+    if (!asked) return null;
     this.options.journal?.(
-      `item ${item.key} ${found}: the pull request conflicts with main and the rebase budget is spent. Asked for guidance.`,
+      `item ${item.key} ${found}: the pull request conflicts with main and ${spent ? "the rebase budget is spent" : "the last rebase changed nothing"}. Asked for guidance.`,
     );
     await this.flush();
-    return true;
+    return { kind: "asked" };
   }
 
   private async readItemPull(
@@ -7276,6 +7290,7 @@ export class Orchestrator {
                   await this.readRepositoryFile(item.id, published.repository),
                 ),
               (checks) => this.sendBackForCi(item, published.head, checks),
+              () => this.returnConflict(item, published.head, "draft"),
             );
             if (wait) return wait;
           }
