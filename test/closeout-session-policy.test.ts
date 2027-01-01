@@ -370,12 +370,6 @@ test("large policies are transferred in bounded chunks and policy changes fail c
 test("retry reuse excludes command and setup paths matched by except", async () => {
   const text = [
     'specVersion: "0.1"',
-    "setup:",
-    "  - id: install",
-    '    exec: ["true"]',
-    "    timeoutSeconds: 30",
-    '    paths: ["**"]',
-    '    except: ["ignored/**"]',
     "items:",
     "  - id: unit",
     "    kind: command",
@@ -391,6 +385,10 @@ test("retry reuse excludes command and setup paths matched by except", async () 
     "    timeoutSeconds: 30",
   ].join("\n");
   const root = workspace(text);
+  writeFileSync(
+    join(root, ".agents", "paws.yaml"),
+    'version: 1\nsetup:\n  - { id: install, run: "true", paths: ["**"], except: ["ignored/**"] }\n',
+  );
   git(root, "add", ".");
   git(root, "commit", "-qm", "candidate");
   const head = git(root, "rev-parse", "HEAD");

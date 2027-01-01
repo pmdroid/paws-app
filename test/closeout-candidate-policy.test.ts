@@ -106,7 +106,6 @@ test("a candidate that breaks the policy fails policy-valid and still runs main'
   expect(check?.message).toContain(POLICY_SCHEMA_SUMMARY);
   for (const kind of ["command", "review", "evidence", "preview"])
     expect(check?.message).toContain(`kind "${kind}"`);
-  expect(check?.message).toContain("setup[]: requires id, exec, timeoutSeconds");
   expect(check?.message).not.toContain("rules[]");
 }, 20_000);
 

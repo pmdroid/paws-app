@@ -133,13 +133,16 @@ test("fetchOriginMain reads its own ref when another fetch runs before the read"
   expect(await git.fetchOriginMain(repo)).toEqual({ ok: true, commit: head });
 });
 
-function originWithPolicy(root: string, policy: string) {
+const SETUP = "version: 1\nsetup: [{ id: install, run: install, timeout: 30s }]\n";
+
+function originWithPolicy(root: string, policy: string, config?: string) {
   const repo = join(root, "repo");
   const run = (...args: string[]) => execFileSync("git", args, { stdio: "pipe" }).toString().trim();
   run("init", "-q", "--bare", "-b", "main", join(root, "origin.git"));
   run("clone", "-q", join(root, "origin.git"), repo);
   mkdirSync(join(repo, ".agents"));
   writeFileSync(join(repo, ".agents", "closeout.yaml"), policy);
+  if (config !== undefined) writeFileSync(join(repo, ".agents", "paws.yaml"), config);
   run("-C", repo, "add", ".");
   run("-C", repo, "-c", "user.name=A", "-c", "user.email=a@b.c", "commit", "-qm", "policy");
   run("-C", repo, "push", "-q", "origin", "HEAD:main");
@@ -366,10 +369,10 @@ test.each([
 ] as const)("Closeout reports turn reuse rejection %s (%s)", async (reason, detail, change) => {
   const root = mkdtempSync(join(tmpdir(), "paws-reuse-rejection-"));
   temps.push(root);
-  const setup = "setup: [{ id: install, exec: [install], timeoutSeconds: 30 }]\n";
   const { repo, head } = originWithPolicy(
     root,
-    `specVersion: "0.1"\n${reason === "setup_missing" ? setup : ""}items: [{ id: lint, kind: command, gate: beforePR, exec: [lint], timeoutSeconds: 30 }]\n`,
+    'specVersion: "0.1"\nitems: [{ id: lint, kind: command, gate: beforePR, exec: [lint], timeoutSeconds: 30 }]\n',
+    reason === "setup_missing" ? SETUP : undefined,
   );
   const commits = { head, base: head };
   const input = {
@@ -426,6 +429,42 @@ test.each([
   }
 });
 
+test("a change to setup is checked with the setup on main", async () => {
+  const root = mkdtempSync(join(tmpdir(), "paws-trusted-setup-"));
+  temps.push(root);
+  const policy =
+    'specVersion: "0.1"\nitems: [{ id: lint, kind: command, gate: beforePR, exec: [lint], timeoutSeconds: 30 }]\n';
+  const { repo, head: base } = originWithPolicy(root, policy, SETUP);
+  const commit = (config: string) => {
+    writeFileSync(join(repo, ".agents", "paws.yaml"), config);
+    const as = ["-C", repo, "-c", "user.name=A", "-c", "user.email=a@b.c"];
+    execFileSync("git", [...as, "commit", "-qam", "setup"]);
+    return execFileSync("git", ["-C", repo, "rev-parse", "HEAD"]).toString().trim();
+  };
+  const ran: string[][] = [];
+  const check = (head: string) =>
+    runChecks({
+      repo,
+      base,
+      head,
+      gate: "beforePR",
+      pawsHome: root,
+      candidate: { session: "impl", model: "model", provider: "provider" },
+      commandRunner: {
+        async runLogged({ argv }) {
+          ran.push(argv);
+          return {
+            ...{ argv, exitCode: 0, timedOut: false, dirty: false, headMoved: false },
+            ...{ durationMs: 1, truncated: false, artifacts: [] },
+          };
+        },
+      },
+    });
+  const result = await check(commit(SETUP.replace("run: install", "run: skip")));
+  expect(result.decision).toBe("accepted");
+  expect(ran).toEqual([["sh", "-c", "install"], ["lint"]]);
+});
+
 test.each([false, true])("parallel checks keep their own results (cancel: %s)", async (cancel) => {
   const root = mkdtempSync(join(tmpdir(), "paws-parallel-checks-"));
   temps.push(root);
@@ -435,7 +474,6 @@ test.each([false, true])("parallel checks keep their own results (cancel: %s)", 
     root,
     [
       'specVersion: "0.1"',
-      "setup: [{ id: install, exec: [install], timeoutSeconds: 30 }]",
       "items:",
       ...commands.map((id) =>
         [
@@ -449,6 +487,7 @@ test.each([false, true])("parallel checks keep their own results (cancel: %s)", 
         ].join("\n"),
       ),
     ].join("\n"),
+    SETUP,
   );
   const events: string[] = [];
   const controller = new AbortController();
@@ -463,7 +502,7 @@ test.each([false, true])("parallel checks keep their own results (cancel: %s)", 
     candidate: { session: "impl", model: "model", provider: "provider" },
     commandRunner: {
       async runLogged({ argv, signal }) {
-        const id = argv[0]!;
+        const id = argv[0] === "sh" ? argv[2]! : argv[0]!;
         events.push(`start ${id}`);
         const gate = release.get(id);
         const aborted = () => gate?.resolve();

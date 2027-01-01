@@ -23,15 +23,14 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
+const SETUP = (root: string) =>
+  `version: 1\nsetup:\n  - id: install\n    run: echo install >> ${path.join(root, "ran")}\n    timeout: 30s\n`;
+
 function policy(root: string): string {
   const mark = (id: string, extra = "") =>
     JSON.stringify(["sh", "-c", `${extra}echo ${id} >> ${path.join(root, "ran")}`]);
   return [
     'specVersion: "0.1"',
-    "setup:",
-    "  - id: install",
-    `    exec: ${mark("install")}`,
-    "    timeoutSeconds: 30",
     "items:",
     "  - id: lint",
     "    kind: command",
@@ -67,13 +66,14 @@ async function seed(probe = false) {
   await exec("git", ["clone", path.join(root, "origin.git"), dir]);
   await mkdir(path.join(dir, ".agents/skills/review"), { recursive: true });
   await writeFile(path.join(dir, ".agents/closeout.yaml"), policy(root));
+  await writeFile(path.join(dir, ".agents/paws.yaml"), SETUP(root));
   await writeFile(path.join(dir, ".agents/skills/review/SKILL.md"), "# Review\n");
   if (probe) {
     await mkdir(path.join(dir, ".agents/probes"));
     await writeFile(
       path.join(dir, ".agents/paws.yaml"),
       [
-        "version: 1",
+        SETUP(root).trimEnd(),
         "probes:",
         "  - id: policy-probe",
         "    summary: The widget is present.",

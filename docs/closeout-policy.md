@@ -52,7 +52,7 @@ Paws blocks verification when `origin/main` has no `.agents/closeout.yaml`, when
 
 Changing the policy or its review instructions requires fresh verification. Paired runners use the same policy, with commands executed against the candidate checkout.
 
-Checks, rules and setup steps can use `paths` to limit which changed files trigger them. The optional `except` list requires `paths` and excludes matching files from that scope. Both lists use repository-relative patterns: `*` and `?` match within a segment, `**` matches across segments, and a trailing `/` matches a prefix. For example, `paths: ["src/dashboard/**"]` with `except: ["**/*.test.ts"]` requires visual proof for dashboard source changes but skips test-only changes.
+Checks, rules and [setup items](#prepare-the-checkout) can use `paths` to limit which changed files trigger them. The optional `except` list requires `paths` and excludes matching files from that scope. Both lists use repository-relative patterns: `*` and `?` match within a segment, `**` matches across segments, and a trailing `/` matches a prefix. For example, `paths: ["src/dashboard/**"]` with `except: ["**/*.test.ts"]` requires visual proof for dashboard source changes but skips test-only changes.
 
 In a repository with several apps, each app can keep its own checks file. Give the import `paths`, `except` and `dir`, and they apply to every check in that file:
 
@@ -130,6 +130,30 @@ For `cargo` and `nextest`, the runner runs `cargo metadata` at the base and the 
 A command check can have `dir`, the folder `exec` runs in, relative to the repository root, for example `dir: apps/engine` for a Go module or Python project that has no `go.mod` or `pyproject.toml` at the root. It must be a normalized path inside the repository: an absolute path, `..`, `.` or a trailing `/` makes the policy invalid. When the folder doesn't exist at the head, the check fails with "dir <dir> does not exist at <head>" without running. Every other path in the policy stays relative to the repository root: `paths`, `except`, `select.always`, `select.full_on` and `select.package_roots`. A check with both `dir` and `select` runs its whole suite in `dir`, and its selection reason is "select with dir runs the full suite for runner <runner>", except with `select.runner: pytest` or `go`. The pytest runner selects inside `dir`: each `package_roots` entry must lie inside `dir`, or the policy is invalid, for example `dir: apps/coordinator` with `package_roots: ["apps/coordinator"]`. It reads imports and `conftest.py` files only inside `dir`, runs the selected test files relative to `dir`, and runs the whole suite for a changed `conftest.py`, `pyproject.toml`, lockfile or other config file only inside `dir`. When no changed file is inside `dir` and none matches `full_on`, it runs only the files in `always`, or nothing, and the check passes with the reason "no changed path is inside dir <dir>". The go runner also selects inside `dir`: it runs `go list` in `dir` at the base and the head, and only changed files inside `dir` select packages. `go.mod`, `go.sum`, `go.work` and `go.work.sum` run every package only inside `dir`, the generated-file and `//go:generate` rules apply only to files inside `dir`, and `full_on` still matches any changed path. It passes the selected packages as paths relative to `dir`, such as `./pkg/a`, and turns an `always` entry inside `dir`, such as `apps/engine/pkg/a`, into one too; other `always` entries, such as import paths, pass unchanged. When no changed file is inside `dir` and none matches `full_on`, it runs only the packages in `always`, or nothing, and passes with the reason "no change is inside <dir>". Failed test files from a JUnit report are listed relative to the repository root, with `dir` in front.
 
 After setup, consecutive command checks with `parallel: true` run together, up to three at a time. Unmarked commands and commands that declare `resources` run on their own in policy order. Set `parallel: true` for checks that can share a checkout without interfering with each other.
+
+### Prepare the checkout
+
+Commands that must run before the checks, such as installing packages, go into `setup` in `.agents/paws.yaml` on main:
+
+```yaml
+version: 1
+setup:
+  - id: install
+    run: bun install --frozen-lockfile
+    timeout: 10m
+  - id: generate
+    run: bun run generate
+    paths: ["schema/**"]
+```
+
+- An item can't have the id of another item or of a check. `run` is one line for the shell.
+- `timeout` is in seconds or minutes, such as `90s`. It is 10 minutes when left out and 60 minutes at most.
+- `paths` and `except` tell Closeout which changes need the item. [Browser checks](#install-packages-first) run every item.
+- Up to 32 items run in order. Closeout runs them in its own fresh copy of the change before the commands, and tries a failed one once more.
+
+Closeout reads `setup` from main, so a pull request that changes it is still checked with the version on main. A change to `setup` on main makes earlier check results invalid. Changes to other settings in the file, except `probes`, don't.
+
+`setup` in `.agents/closeout.yaml` or an imported file is an error. Move it to `.agents/paws.yaml` and write each `exec` as one `run` line, and `timeoutSeconds: 600` as `timeout: 10m`. Update Paws first, because an older version refuses `setup` in `.agents/paws.yaml`. After the update, Paws holds work in the repository until main has the new form. Closeout can't check the pull request that moves it, so merge that one yourself.
 
 ### Choose the order
 
@@ -373,12 +397,12 @@ preview:
 
 ### Install packages first
 
-`install` is one command that runs in the checkout before a browser check starts the app. Set it in `preview` or in `browser_check`. The start command has no network in a browser check, so put everything that downloads something, and a production build if the app needs one, in `install`.
+A browser check first runs every item of [`setup`](#prepare-the-checkout) in the checkout, then `install`, then starts the app. `install` is one command for what only this check needs, such as a production build. Set it in `preview` or in `browser_check`. The start command has no network in a browser check, so put everything that downloads something in `setup` or `install`.
 
-- It has a network, `bun`, and the tools that `mise.toml` pins on the default branch. It has no credentials, so private registries don't work.
-- It may run for 10 minutes, and it runs again each time a check opens the app: Page speed opens it ten times.
-- Only browser checks use it. A live preview starts the app in the checkout that the agent worked in.
-- When it fails, the check stops and shows the end of its output.
+- Both have a network, `bun`, and the tools that `mise.toml` pins on the default branch. They have no credentials, so private registries don't work.
+- `install` may run for 10 minutes and a setup item for its own `timeout`. Both run again each time a check opens the app: Page speed opens it ten times.
+- Only browser checks use `install`. A live preview starts the app in the checkout that the agent worked in.
+- When one of them fails, the check stops and shows the end of its output.
 
 Use fixtures for non-sensitive settings. For [test credentials](plugins.md#give-a-run-test-credentials), declare a `preview` target and optionally list the permitted names in `preview.secrets`. Configure the app to listen on the runner's `HOST` and `PORT`. Avoid wildcard binds. The runner checks that the app owns the port before serving it. The preview ends when the app exits, the run ends or its time limit expires. Choose 1 to 240 minutes.
 

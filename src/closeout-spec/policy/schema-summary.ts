@@ -14,19 +14,17 @@ export type PolicySchemaDocument = SchemaObject & {
   properties: { imports: { items: SchemaObject } };
   $defs: Readonly<Record<string, unknown>> & {
     item: { oneOf: readonly { $ref: string }[] };
-    setupStep: SchemaObject;
   };
 };
 
 export const POLICY_SCHEMA_SUMMARY = `Closeout policy schema (.agents/closeout.yaml). No other keys or kinds exist.
-- top level: requires specVersion="0.1"; optional description, retry, imports, items, setup, rerun, review_first, profiles
+- top level: requires specVersion="0.1"; optional description, retry, imports, items, rerun, review_first, profiles
 - imports[]: requires path, as; optional paths, except, dir
 - items[] kind "command": requires id, gate="beforePR", exec, timeoutSeconds; optional after, optional=true, except, paths, run_in="ci", ci, recheck, since, select, dir, parallel, fast, resources
 - items[] kind "review": requires id, gate="beforePR", skill, independence, failOn=P0|P1|P2|P3; optional issueMatch=inform|block|off, scope=candidate|diff, parallel, minChangedLines, after, optional=true, except, paths, recheck
 - items[] kind "evidence": requires id, gate="beforePR"; optional media, minimum, hint, approval="human", after, optional=true, except, paths, recheck
 - items[] kind "preview": requires id, gate="beforePR", approval="human"; optional hint, after, optional=true, except, paths, recheck
-- items[] kind <registered verify stage name>: requires id, gate="beforePR", config; optional approval="always", after, optional=true, except, paths, recheck
-- setup[]: requires id, exec, timeoutSeconds; optional except, paths`;
+- items[] kind <registered verify stage name>: requires id, gate="beforePR", config; optional approval="always", after, optional=true, except, paths, recheck`;
 
 export function summarizePolicySchema(schema: PolicySchemaDocument): string {
   const kinds = schema.$defs.item.oneOf.map((entry) => {
@@ -39,7 +37,6 @@ export function summarizePolicySchema(schema: PolicySchemaDocument): string {
     `- top level: ${fields(schema)}`,
     `- imports[]: ${fields(schema.properties.imports.items)}`,
     ...kinds,
-    `- setup[]: ${fields(schema.$defs.setupStep)}`,
   ].join("\n");
 }
 

@@ -38,6 +38,9 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
+const SETUP = (root: string) =>
+  `version: 1\nsetup:\n  - id: install\n    run: echo install >> ${path.join(root, "ran")}\n    timeout: 30s\n`;
+
 function policy(root: string): string {
   const mark = (id: string, extra = "") =>
     JSON.stringify(["sh", "-c", `${extra}echo ${id} >> ${path.join(root, "ran")}`]);
@@ -51,10 +54,6 @@ function policy(root: string): string {
   ];
   return [
     'specVersion: "0.1"',
-    "setup:",
-    "  - id: install",
-    `    exec: ${mark("install")}`,
-    "    timeoutSeconds: 30",
     "items:",
     ...command("lint", null),
     ...command("engine-test", "apps/engine/**", `test -f ${path.join(root, "ok")} && `),
@@ -85,6 +84,7 @@ async function seed() {
   await mkdir(path.join(dir, "apps/engine"), { recursive: true });
   await mkdir(path.join(dir, "apps/web"), { recursive: true });
   await writeFile(path.join(dir, ".agents/closeout.yaml"), policy(root));
+  await writeFile(path.join(dir, ".agents/paws.yaml"), SETUP(root));
   await writeFile(path.join(dir, ".agents/skills/review/SKILL.md"), "# Review\n");
   const base = await commit(dir, "init");
   await exec("git", ["-C", dir, "push", "origin", "HEAD:main"]);

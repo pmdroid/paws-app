@@ -21,7 +21,6 @@ import type {
   PolicyReview,
   PolicyVerify,
   PolicyRule,
-  PolicySetupStep,
   RerunPolicy,
   RetryPolicy,
   ReviewFirstPolicy,
@@ -38,7 +37,7 @@ export type ParsedPolicy =
       document: PolicyDocument;
       unknownKeys: string[];
     }
-  | { ok: false; message: string; line?: number };
+  | { ok: false; message: string; line?: number; moved?: true };
 
 export type PolicyParser = (text: string) => ParsedPolicy;
 
@@ -72,6 +71,13 @@ export function createPolicyParser(schemaDocument: AnySchema): PolicyParser {
     }
     if (isRecord(value) && "rules" in value)
       return { ok: false, message: "Move 'rules:' to 'probes:' in .agents/paws.yaml." };
+    // Security: Without this, the key would only count as unknown, and the checks would run without their setup.
+    if (isRecord(value) && "setup" in value)
+      return {
+        ok: false,
+        moved: true,
+        message: `move \`setup\` to \`${REPOSITORY_CONFIG_PATH}\`.`,
+      };
     const unknownKeys: string[] = [];
     const known = knownKeys(value, schema, schema, "", unknownKeys);
     const misplaced = unknownKeys.find((key) =>
@@ -310,7 +316,6 @@ function decodeDocument(value: unknown): PolicyDocument {
   if (value.review_first !== undefined)
     document.review_first = decodeReviewFirst(value.review_first);
   if (value.profiles !== undefined) document.profiles = decodeProfiles(value.profiles);
-  if (value.setup !== undefined) document.setup = decodeSetup(value.setup);
   return document;
 }
 
@@ -595,23 +600,6 @@ function expectApproval(value: unknown): PreviewApprovalMode {
 function expectMedia(value: string): EvidenceMedia {
   if (value === "image" || value === "video") return value;
   throw new Error("document does not match the schema");
-}
-
-function decodeSetup(value: unknown): PolicySetupStep[] {
-  if (!Array.isArray(value)) throw new Error("document does not match the schema");
-  return value.map((entry) => {
-    if (!isRecord(entry) || typeof entry.id !== "string") {
-      throw new Error("document does not match the schema");
-    }
-    const step: PolicySetupStep = {
-      id: entry.id,
-      exec: expectStrings(entry.exec),
-      timeoutSeconds: expectInt(entry.timeoutSeconds),
-    };
-    if (entry.paths !== undefined) step.paths = expectStrings(entry.paths);
-    if (entry.except !== undefined) step.except = expectStrings(entry.except);
-    return step;
-  });
 }
 
 function decodeIndependence(value: unknown): {

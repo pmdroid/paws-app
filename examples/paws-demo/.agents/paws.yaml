@@ -1,1 +1,4 @@
 version: 1
+setup:
+  - id: install
+    run: bun install --frozen-lockfile

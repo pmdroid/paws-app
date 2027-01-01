@@ -14,6 +14,16 @@ export type RepositorySecrets = {
   values: Record<string, string | { ref: string; for?: Target[] }>;
 };
 
+/* Invariant: `paths` and `except` only tell Closeout when an item is needed. Everything else runs every item. */
+export type RepositorySetupItem = {
+  id: string;
+  run: string;
+  timeoutSeconds: number;
+  paths?: string[];
+  except?: string[];
+};
+export type SetupEntry = Omit<RepositorySetupItem, "timeoutSeconds"> & { timeout?: string };
+
 export type RunConfiguration = {
   preview?: RepositoryPreview;
   secrets?: RepositorySecrets;
@@ -22,6 +32,23 @@ export type RunConfiguration = {
   // Why: Each part has the name that an event plugin declares as its `repositoryEvent`.
   events?: Record<string, { start?: "propose" | "start"; checks?: string[] } | undefined>;
 };
+
+const MAX_SETUP_SECONDS = 60 * 60;
+
+export function setupItems(
+  entries: readonly SetupEntry[] | undefined,
+): RepositorySetupItem[] | undefined | string {
+  const seen = new Set<string>();
+  const items: RepositorySetupItem[] = [];
+  for (const [index, { timeout = "10m", ...entry }] of (entries ?? []).entries()) {
+    if (seen.has(entry.id)) return `duplicate id ${entry.id} at /setup/${index}/id`;
+    seen.add(entry.id);
+    const timeoutSeconds = Number(timeout.slice(0, -1)) * (timeout.endsWith("m") ? 60 : 1);
+    if (timeoutSeconds > MAX_SETUP_SECONDS) return `more than 60m at /setup/${index}/timeout`;
+    items.push({ ...entry, timeoutSeconds });
+  }
+  return entries && items;
+}
 
 export function livePreviewFor(config: RunConfiguration): RunnerLivePreview | undefined {
   if (!config.preview) return;
