@@ -59,6 +59,8 @@ export type PullInput = Readonly<{
   number?: number;
   /* Security: The person that Paws may open it as. Paws' own bot is the other one. */
   member?: string;
+  /* Why: Closeout still looks at the commit. The draft is there only so that CI runs. */
+  early?: true;
 }>;
 export type PullCame = Readonly<{ outcome: string; number?: number; url?: string }>;
 export type PullExecution = Omit<Execution, "input" | "result"> & {

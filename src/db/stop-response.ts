@@ -3,6 +3,7 @@ import { and, desc, eq, ilike, inArray, sql } from "drizzle-orm";
 import { hostAddress, readHostAddress } from "../core";
 import { type Q, type Steps, type Db } from "./db";
 import type { WorkItemRecord } from "./items";
+import { pullExecutionSteps } from "./delivery-executions";
 import { enqueueIssuePullUpdateSteps } from "./issue-source-updates";
 import { enqueueOutboxOnceSteps } from "./outbox";
 import { enqueueWorkspaceWebhookSteps } from "./workspace-webhooks";
@@ -71,7 +72,10 @@ export function* recordItemPullRequestSteps(q: Q, pull: RecordedPullRequest): St
         },
       }),
   );
-  if (published) yield* wakeFlowSteps(q, pull.itemId, `pull:${published.head}`, pull.openedAt);
+  /* Why: The same commit can be published more than once, and each time may be the one that a workflow waits for. */
+  const call = published ? yield* pullExecutionSteps(q, pull.itemId) : null;
+  if (published && !call?.input.early)
+    yield* wakeFlowSteps(q, pull.itemId, `pull:${published.head}:${call?.id ?? ""}`, pull.openedAt);
   /* Invariant: Republishing records the same number again; only the first record of a number is
    * an event.
    */

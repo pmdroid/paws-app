@@ -90,6 +90,12 @@ const cameOf = (result: PublishChangeResult): PullCame => {
     : { outcome: result.outcome };
 };
 
+/* Why: Nothing may be left to change at the code host. A workflow still has to know that this commit has its finished pull
+ * request, and not only an early draft.
+ */
+const saysSo = (last: PullExecution | null, { head, early }: PullInput) =>
+  last?.result?.outcome === "published" && last.input.head === head && (early || !last.input.early);
+
 /* Invariant: The only way to push a finished commit and to open or update its pull request. */
 export async function publishOnce(
   around: Around,
@@ -98,12 +104,13 @@ export async function publishOnce(
 ): Promise<PublishChangeResult> {
   const { store, clock } = around;
   const { itemId, repository, head } = input;
-  await lastPullCall(around, itemId);
+  const last = await lastPullCall(around, itemId);
   const number = input.recordedPull ?? input.linkedPull;
   const ask: PullInput = {
     ...{ itemId, repository, branch, head },
     ...(number === undefined ? {} : { number }),
     ...(input.member ? { member: input.member.login } : {}),
+    ...(input.early ? { early: true } : {}),
   };
   const act = actHere(store, clock, (q) => askDeliverySteps(q, PULL_EXECUTION, ask, clock.now()));
   let signal: AbortSignal | undefined;
@@ -112,6 +119,7 @@ export async function publishOnce(
   const begin = async () => (signal = await act.begin(mayOpen));
   try {
     const result = await publishChange({ ...input, begin });
+    if (result.outcome === "published" && !signal && !saysSo(last, ask)) await act.begin();
     await act.end({ result: cameOf(result) });
     return result;
   } catch (error) {

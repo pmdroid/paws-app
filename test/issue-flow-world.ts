@@ -377,9 +377,10 @@ export async function workOn(world: IssueWorld, key: string) {
         yield* markCloseoutAcceptedSteps(q, id, sha, now());
         yield* wakeFlowSteps(q, id, `accepted:${sha}`, now());
       }),
-    publish: (head: string) =>
+    /* Invariant: `early` is the draft that only lets CI look at a commit that Closeout didn't let pass yet. */
+    publish: (head: string, how: { early?: true } = {}) =>
       world.db.transaction(function* (q) {
-        const input = { itemId: id, repository: REPOSITORY, branch: `paws/${key}`, head };
+        const input = { itemId: id, repository: REPOSITORY, branch: `paws/${key}`, head, ...how };
         const call = yield* askDeliverySteps(q, PULL_EXECUTION, input, now());
         const pullUrl = "https://example.test/7";
         const came = { outcome: "published", number: 7, url: pullUrl };
