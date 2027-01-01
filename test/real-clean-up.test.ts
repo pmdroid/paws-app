@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { createFakeExeDevApi } from "./fake-exe-dev-api";
 import { boatVm, fakeBoatAccount, START } from "./real-boat-world";
-import { cleanUp } from "./real/clean-up";
+import { cleanUp, cleanUpAll } from "./real/clean-up";
 import { exeDevAccount, EXE_DEV_TAG } from "./real/exe-dev";
 import { realSettings } from "./real/settings";
 import type { VmAccount } from "./real/vm-account";
@@ -67,28 +67,33 @@ test("a list that Boat cuts short deletes nothing", async () => {
   expect(world.held.size).toBe(1);
 });
 
+const BOAT = { PAWS_REAL_BOAT_KEY: "key", PAWS_REAL_BOAT_ACCOUNT: "user_test" };
+const EXE_DEV = {
+  PAWS_REAL_EXE_DEV_KEY: "key",
+  PAWS_REAL_EXE_DEV_ACCOUNT: "Paws@example.test",
+};
+
 test("missing test settings are all named, and no value is shown", () => {
   const read = (env: NodeJS.ProcessEnv) => () => realSettings("vm", env);
-  expect(read({ PAWS_REAL_TAILSCALE_SECRET: "private-value" })).toThrow(
-    "PAWS_REAL_BOAT_KEY is missing, PAWS_REAL_BOAT_ACCOUNT is missing, PAWS_REAL_TAILSCALE_SECRET is not a Tailscale OAuth client secret",
+  expect(read({ PAWS_REAL_BOAT_KEY: "key", PAWS_REAL_TAILSCALE_SECRET: "private-value" })).toThrow(
+    "PAWS_REAL_BOAT_ACCOUNT is missing, PAWS_REAL_TAILSCALE_SECRET is not a Tailscale OAuth client secret",
   );
   expect(read({ PAWS_HOME: "/srv/paws" })).toThrow("Unset PAWS_HOME");
 });
 
-test("a server needs the settings of its own provider alone, and that is Boat unless it says so", () => {
-  const boat = { PAWS_REAL_BOAT_KEY: "key", PAWS_REAL_BOAT_ACCOUNT: "user_test" };
-  const exeDev = {
-    ...{ PAWS_REAL_VM_PROVIDER: "exe-dev", PAWS_REAL_EXE_DEV_KEY: "key" },
-    PAWS_REAL_EXE_DEV_ACCOUNT: "paws@example.test",
-  };
-  expect(realSettings("provider", boat)).toEqual({ ...boat, PAWS_REAL_VM_PROVIDER: "boat" });
-  expect(realSettings("provider", exeDev) as object).toEqual(exeDev);
-  expect(() => realSettings("provider", { PAWS_REAL_VM_PROVIDER: "exe-dev" })).toThrow(
-    "PAWS_REAL_EXE_DEV_KEY is missing, PAWS_REAL_EXE_DEV_ACCOUNT is missing",
+test("every provider with settings is used, or the chosen one alone", () => {
+  const used = (env: NodeJS.ProcessEnv, only?: string) =>
+    realSettings("provider", env, only).map(({ provider }) => provider);
+  expect(used({ ...BOAT, PAWS_REAL_EXE_DEV_KEY: "" })).toEqual(["boat"]);
+  expect(used(EXE_DEV)).toEqual(["exe-dev"]);
+  expect(used({ ...BOAT, ...EXE_DEV })).toEqual(["boat", "exe-dev"]);
+  expect(used({ ...BOAT, ...EXE_DEV }, "exe-dev")).toEqual(["exe-dev"]);
+  expect(() => used({})).toThrow("add the key and the account of a VM provider");
+  expect(() => used(BOAT, "exe-dev")).toThrow("PAWS_REAL_EXE_DEV_KEY is missing");
+  expect(() => used({ ...BOAT, PAWS_REAL_EXE_DEV_KEY: "key" })).toThrow(
+    "PAWS_REAL_EXE_DEV_ACCOUNT is missing",
   );
-  expect(() => realSettings("provider", { ...boat, PAWS_REAL_VM_PROVIDER: "hetzner" })).toThrow(
-    "PAWS_REAL_VM_PROVIDER is not boat or exe-dev",
-  );
+  expect(() => used(BOAT, "hetzner")).toThrow('"hetzner" is not boat or exe-dev');
 });
 
 /* Why: exe.dev's own answers, with VMs of an age in hours. */
@@ -99,11 +104,7 @@ function fakeExeDevAccount(vms: Record<string, { hours?: number; tags?: string[]
     const at = hours === undefined ? undefined : new Date(START - hours * 60 * 60_000);
     api.listed.set(name, { tags, created_at: at?.toISOString() });
   }
-  const settings = {
-    ...{ PAWS_REAL_VM_PROVIDER: "exe-dev" as const, PAWS_REAL_EXE_DEV_KEY: "key" },
-    PAWS_REAL_EXE_DEV_ACCOUNT: "Paws@example.test",
-  };
-  return { api, account: exeDevAccount(settings, api.fetch) };
+  return { api, account: exeDevAccount({ provider: "exe-dev", ...EXE_DEV }, api.fetch) };
 }
 const deletes = ({ commands }: { commands: string[] }) =>
   commands.filter((command) => command.startsWith("rm"));
@@ -148,4 +149,20 @@ test("an exe.dev VM that lost its tag after the list is kept", async () => {
   expect(failed).toBe(1);
   expect(lines[0]).toContain("it changed since exe.dev listed it");
   expect(deletes(world.api)).toEqual([]);
+});
+
+test("a provider that refuses doesn't keep the leftovers of the other one alive", async () => {
+  const boat = fakeBoatAccount([boatVm("old", 4)], { account: "user_pascal" });
+  const exeDev = fakeExeDevAccount({ "paws-iv-old": { hours: 4 } });
+  const lines: string[] = [];
+  const ok = await cleanUpAll([boat.account, exeDev.account], {
+    ...{ dry: false, say: (line) => lines.push(line), now: () => START, wait: async () => {} },
+  });
+  expect(ok).toBe(false);
+  expect(boat.held.size).toBe(1);
+  expect(deletes(exeDev.api)).toEqual(["rm paws-iv-old"]);
+  expect(lines).toEqual([
+    expect.stringMatching(/^Boat: The clean-up failed: .*another account/),
+    expect.stringMatching(/^exe\.dev: Deleted paws-iv-old/),
+  ]);
 });

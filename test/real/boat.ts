@@ -36,7 +36,7 @@ export type BoatVm = z.infer<typeof sandbox>;
  * Boat plugin. Only the delete uses the plugin's own call.
  */
 export function boatAccount(
-  settings: Extract<ProviderSettings, { PAWS_REAL_VM_PROVIDER: "boat" }>,
+  settings: Extract<ProviderSettings, { provider: "boat" }>,
   http: Http = (url, init) => fetch(url, init),
 ): VmAccount {
   const key = settings.PAWS_REAL_BOAT_KEY;

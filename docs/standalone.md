@@ -265,7 +265,7 @@ Paws still contacts a few other addresses: the Paws and Ubuntu package repositor
 
 ## Check the installation
 
-To test Paws itself on real Boat or exe.dev, Linear and GitHub accounts, see [Test Paws on real services](../deploy/real-tests/README.md).
+To test Paws itself on real Boat and exe.dev, Linear and GitHub accounts, see [Test Paws on real services](../deploy/real-tests/README.md).
 
 Use this list on a clean computer, before you rely on an installation or after an update. Write down the Paws version (`git rev-parse --short HEAD`), the runner version (`dpkg-query -W paws-runner`), the date and the result of every step. Stop at the first step that fails and keep its message.
 
