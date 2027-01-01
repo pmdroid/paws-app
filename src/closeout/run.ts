@@ -4,7 +4,13 @@ import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { ZodError } from "zod";
-import { isTransient, isTransientGitError, RunnerCommandRejectedError } from "../core";
+import {
+  CloseoutWaiting,
+  isTransient,
+  isTransientGitError,
+  RunnerCommandRejectedError,
+  VERIFY_STAGE_PREFIX,
+} from "../core";
 import { applyBypasses, bypassSummary, type CloseoutBypass } from "./bypass";
 import { appendDecisionHistory, writeVerdictReport, type VerdictRecorder } from "./report";
 import type { Reviewer } from "./reviewer";
@@ -26,7 +32,8 @@ import {
 } from "./types";
 import { isSha, readHead, readRef } from "./worktree";
 import {
-  addReview,
+  prepareReview,
+  type AddReviewResult,
   createEvidenceStore,
   credentialSecrets,
   policyUnread,
@@ -49,8 +56,11 @@ import {
   type CloseoutProgressStep,
   type CloseoutStepState,
   approvalRules,
-  type EvidenceApproval,
+  type PreviewApproval,
   type PublishedEvidence,
+  DraftCiTimeout,
+  DraftConflict,
+  rulecheckRunner,
   type CiSource,
   type CiProvenance,
   type EvidenceRecord,
@@ -78,9 +88,9 @@ export type EvaluateInput = {
   commandRunner?: CloseoutCommandPort;
   retryBaseline?: readonly string[];
   bypasses?: readonly CloseoutBypass[];
-  reviewRetryDelaysMs?: readonly number[];
   published?: () => Promise<readonly PublishedEvidence[]>;
-  approvals?: () => readonly EvidenceApproval[] | Promise<readonly EvidenceApproval[]>;
+  acceptanceJudgement?: () => Promise<import("../core").AcceptanceJudgement>;
+  approvals?: () => readonly PreviewApproval[] | Promise<readonly PreviewApproval[]>;
   fromCi?: readonly CiSource[];
   fromTurn?: readonly TurnPass[];
   onTurnReused?: (ids: readonly string[]) => void;
@@ -125,9 +135,9 @@ export type GateInput = {
   commandRunner?: CloseoutCommandPort;
   retryBaseline?: readonly string[];
   bypasses?: readonly CloseoutBypass[];
-  reviewRetryDelaysMs?: readonly number[];
   published?: () => Promise<readonly PublishedEvidence[]>;
-  approvals?: () => readonly EvidenceApproval[] | Promise<readonly EvidenceApproval[]>;
+  acceptanceJudgement?: () => Promise<import("../core").AcceptanceJudgement>;
+  approvals?: () => readonly PreviewApproval[] | Promise<readonly PreviewApproval[]>;
   fromCi?: readonly CiSource[];
   fromTurn?: readonly TurnPass[];
   onTurnReused?: (ids: readonly string[]) => void;
@@ -155,6 +165,8 @@ export async function evaluateCandidate(input: EvaluateInput): Promise<Evaluatio
         : { ...input, progress: observe(input.progress, running) },
     );
   } catch (error) {
+    // Why: The checks go on without this evaluation, so their steps and the progress stay open.
+    if (error instanceof CloseoutWaiting) throw error;
     const retrying = isTransient(error);
     await stopRunning(input.progress, running, error, retrying);
     await seal(input.progress, retrying ? "running" : "blocked");
@@ -188,6 +200,7 @@ function observe(progress: CloseoutProgress, running: RunningSteps): CloseoutPro
   const text = (value: string): string => scrubText(value, secrets);
   const optional = (value: string | null): string | null => (value === null ? null : text(value));
   return {
+    round: progress.round,
     previousFailedTests: progress.previousFailedTests,
     begin(identity) {
       liveIdentity.set(progress, identity);
@@ -312,8 +325,22 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
         withheld.add(id);
       },
     });
+  /* Why: The checks that come after a review can take long, and its verdict is known before them. */
+  const publishAnswered = async (document: DecisionDocument) => {
+    const items = document.items.filter(
+      ({ kind, state }) => kind === "review" && (state === "passed" || state === "failed"),
+    );
+    if (items.length > 0)
+      await publishReviews(input, { ...document, items }, reviewFindings, reviewAttempts, metrics);
+  };
   const runFailed = (error: unknown): Evaluation => {
-    if (input.signal?.aborted || isTransient(error)) throw error;
+    if (
+      input.signal?.aborted ||
+      error instanceof DraftCiTimeout ||
+      error instanceof DraftConflict ||
+      isTransient(error)
+    )
+      throw error;
     journalCaught(error, "run.evaluateUnsealed.run", input.taskId);
     const message = error instanceof Error ? error.message : String(error);
     return failure("blocked", null, message, input.head);
@@ -328,10 +355,16 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
       });
     else ran = await runChecks();
   } catch (error) {
-    await early?.done.catch((caughtError1) => {
-      journalCaught(caughtError1, "run.evaluateUnsealed", input.taskId);
-      return null;
-    });
+    const reviews: readonly string[] = await (early?.done ?? Promise.resolve(null)).then(
+      () => [],
+      (caughtError1: unknown) => {
+        if (caughtError1 instanceof CloseoutWaiting) return caughtError1.executions;
+        journalCaught(caughtError1, "run.evaluateUnsealed", input.taskId);
+        return [];
+      },
+    );
+    if (error instanceof CloseoutWaiting)
+      throw new CloseoutWaiting([...error.executions, ...reviews]);
     return runFailed(error);
   }
   const filledEarly = await early?.done;
@@ -381,6 +414,7 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
       await publishReviews(input, held, reviewFindings, reviewAttempts, metrics);
       return stopped;
     }
+    await publishAnswered(held);
     try {
       ran = await runChecks(inTurn(order.later));
     } catch (error) {
@@ -408,6 +442,7 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
     const free =
       judgedReviews && ordered ? checksLeft(input, ordered, current, { freed, withheld }) : [];
     if (free.length > 0) {
+      await publishAnswered(current);
       try {
         ran = await runFree(free);
       } catch (error) {
@@ -515,6 +550,16 @@ export async function decideCloseoutGate(input: GateInput): Promise<GateResult> 
   const candidate = { ...input, head };
   const evaluation =
     rejectedByRulecheck(candidate) ?? recordRulecheck(candidate, await decideRecorded(candidate));
+  /* Why: The recorded round ended as failed, and its stored outcome decides whether the commit may merge. An approved
+   * bypass changes that outcome without a new round, so the result closes the round again.
+   */
+  if (
+    input.progress &&
+    evaluation.decision &&
+    evaluation.outcome === "accepted" &&
+    evaluation.bypasses?.length
+  )
+    liveIdentity.set(input.progress, progressIdentity(input.taskId, evaluation.decision));
   if (input.reportDir) {
     await appendDecisionHistory(input.reportDir, {
       evaluation: 1,
@@ -614,7 +659,12 @@ async function loadReviewFindings(
       input.head,
       record.findings,
     );
-    reviewFindings.push({ itemId: item.id, findings: record.findings, preExisting });
+    reviewFindings.push({
+      itemId: item.id,
+      findings: record.findings,
+      preExisting,
+      issueMatch: record.issueMatch,
+    });
     reviewAttempts.set(item.id, record.attempt);
   }
   return null;
@@ -627,11 +677,16 @@ async function pullRequestOf(input: EvaluateInput): Promise<{ pullRequest?: Pull
 
 async function publishedOf(input: EvaluateInput): Promise<{
   published?: readonly PublishedEvidence[];
-  approvals?: readonly EvidenceApproval[];
+  acceptanceJudgement?: import("../core").AcceptanceJudgement;
+  approvals?: readonly PreviewApproval[];
 }> {
   const published = await input.published?.();
   const approvals = await input.approvals?.();
-  return { ...(published ? { published } : {}), ...(approvals ? { approvals } : {}) };
+  return {
+    acceptanceJudgement: await input.acceptanceJudgement?.(),
+    ...(published ? { published } : {}),
+    ...(approvals ? { approvals } : {}),
+  };
 }
 
 export function snapshotRetryBaseline(taskId: string, pawsHome?: string): Promise<string[]> {
@@ -807,12 +862,7 @@ async function repairFeedback(
   }
   const check = evaluation.rulecheck;
   if (check?.outcome === "findings" && !rulecheckPasses(check, check.mode)) {
-    parts.push(
-      ...check.findings.map(
-        ({ path: file, line, column, ruleId, remediation }) =>
-          `${file}:${line}:${column} [${ruleId}] ${remediation}`,
-      ),
-    );
+    parts.push(...check.findings.map(rulecheckRunner.remediation));
     if (check.findingsOmitted) parts.push(`${check.findingsOmitted} more Rulecheck findings.`);
   }
   return parts.join("\n\n");
@@ -822,6 +872,7 @@ type ReviewMetrics = Map<string, { durationMs: number; tokens: number | null }>;
 
 const DEFERRED_DETAIL = "Runs after the reviews and fast checks pass";
 const BEHIND_DETAIL = "Runs after the checks it waits for";
+const ANSWERED_DETAIL = "Answered, and counts once the other reviews have answered too";
 
 async function uncheckedDecision(
   input: EvaluateInput,
@@ -974,6 +1025,7 @@ async function startParallelReviews(
     progressIdentity(input.taskId, before),
   );
   done.catch((caughtError4) => {
+    if (caughtError4 instanceof CloseoutWaiting) return null;
     journalCaught(caughtError4, "run.startParallelReviews", input.taskId);
     return null;
   });
@@ -985,6 +1037,7 @@ function withoutReviewPlan(
   reviews?: readonly CloseoutItem[],
 ): CloseoutProgress {
   return {
+    round: progress.round,
     previousFailedTests: progress.previousFailedTests,
     begin: (identity) => progress.begin(identity),
     async step(identity, step) {
@@ -1019,24 +1072,9 @@ export class PolicyFetchError extends Error {
   override name = "PolicyFetchError";
 }
 
-const REVIEW_RETRY_DELAYS_MS = [30_000, 120_000, 300_000];
-const TRANSIENT_REVIEW_ERROR =
-  /rate.?limit|too many requests|\b429\b|\b5\d\d\b|overloaded|temporarily unavailable|invalid review findings|review output unreadable/i;
-
-async function reviewWithRetries<T>(input: EvaluateInput, review: () => Promise<T>): Promise<T> {
-  const delays = input.reviewRetryDelaysMs ?? REVIEW_RETRY_DELAYS_MS;
-  for (let attempt = 0; ; attempt++) {
-    try {
-      return await review();
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      if (attempt >= delays.length || !TRANSIENT_REVIEW_ERROR.test(message)) throw error;
-      journalCaught(error, "run.reviewWithRetries.review", input.taskId);
-      await new Promise((resume) => setTimeout(resume, delays[attempt]));
-    }
-  }
-}
-
+/* Invariant: Every reviewer is asked before Closeout stops for one of them. What a reviewer said is recorded together
+ * with the others, so none of it is lost when Closeout starts over, or when it ends because another review failed.
+ */
 async function addReviewEvidence(
   input: EvaluateInput,
   items: CloseoutItem[],
@@ -1046,14 +1084,15 @@ async function addReviewEvidence(
   evidenceDir: string,
   identity: CloseoutProgressIdentity,
 ): Promise<Evaluation | null> {
+  const answers: { item: CloseoutItem; record(): Promise<AddReviewResult> }[] = [];
+  const waiting: string[] = [];
+  let failed: Evaluation | null = null;
   for (const item of items) {
     await noteReview(input, identity, item.id, "running", item.message, null, item.attempt ?? null);
     const started = Date.now();
-    let tokens: number | null = null;
-    let reviewerThrew = false;
-    let added;
+    let asked = false;
     try {
-      added = await addReview({
+      const prepared = await prepareReview({
         checkoutExclusions: input.checkoutExclusions,
         repo: input.worktree,
         base: input.base,
@@ -1065,66 +1104,85 @@ async function addReviewEvidence(
         candidate: input.candidate,
         evidenceDir,
         ...(input.retryBaseline !== undefined ? { retryBaseline: input.retryBaseline } : {}),
-        reviewer: {
-          async review(request) {
-            const result = await reviewWithRetries(input, async () =>
-              input.reviewer.review({
-                worktree: request.worktree,
-                taskId: input.taskId,
-                itemId: request.item.id,
-                base: request.base,
-                head: request.head,
-                candidate: {
-                  session: request.candidate.session,
-                  model: request.candidate.model,
-                  provider: request.candidate.provider,
-                },
-                ...(request.earlier?.length ? { earlier: request.earlier } : {}),
-              }),
-            ).catch((error: unknown) => {
-              reviewerThrew = true;
-              throw error;
-            });
-            tokens = result.tokens ?? null;
-            return {
-              producer: {
-                session: result.session,
-                model: result.model,
-                provider: result.provider,
-                ...(result.requestedThrough ? { requestedThrough: result.requestedThrough } : {}),
-              },
-              findings: result.findings,
-              artifacts: [],
-            };
-          },
+      });
+      if (!prepared.ok) {
+        answers.push({ item, record: async () => prepared });
+        continue;
+      }
+      const { request, record } = prepared;
+      asked = true;
+      const result = await input.reviewer.review({
+        worktree: request.worktree,
+        taskId: input.taskId,
+        itemId: request.item.id,
+        issueMatch: request.item.issueMatch,
+        base: request.base,
+        head: request.head,
+        policyDigest: request.policyDigest,
+        round: request.round,
+        candidate: {
+          session: request.candidate.session,
+          model: request.candidate.model,
+          provider: request.candidate.provider,
         },
+        ...(request.earlier?.length ? { earlier: request.earlier } : {}),
+      });
+      metrics.set(item.id, {
+        durationMs: result.durationMs ?? Date.now() - started,
+        tokens: result.tokens ?? null,
+      });
+      answers.push({
+        item,
+        record: () =>
+          record({
+            producer: {
+              session: result.session,
+              model: result.model,
+              provider: result.provider,
+              ...(result.requestedThrough ? { requestedThrough: result.requestedThrough } : {}),
+            },
+            findings: result.findings,
+            ...(request.item.issueMatch !== "off" && result.issueMatch
+              ? { issueMatch: result.issueMatch }
+              : {}),
+            artifacts: [],
+          }),
       });
     } catch (error) {
+      if (error instanceof CloseoutWaiting) {
+        waiting.push(...error.executions);
+        continue;
+      }
       if (isTransient(error)) throw error;
-      journalCaught(error, "run.addReviewEvidence.addReview", input.taskId);
-      const message = error instanceof Error ? error.message : String(error);
-      const detail = scrub(
-        `reviewer failed for ${item.id}: ${/invalid review findings/i.test(message) ? "review output unreadable: " : ""}${message}`,
-      );
+      const refused = error instanceof RunnerCommandRejectedError || error instanceof ZodError;
+      const measured = { durationMs: Date.now() - started, tokens: null };
+      const blocked = await reviewFailed(input, identity, item, error, measured);
+      failed ??= asked && !refused ? { ...blocked, reviewerFault: blocked.error } : blocked;
+    }
+  }
+  if (waiting.length > 0 && !failed) {
+    for (const { item } of answers)
       await noteReview(
         input,
         identity,
         item.id,
-        "blocked",
-        detail,
+        "running",
+        ANSWERED_DETAIL,
         null,
         item.attempt ?? null,
         null,
-        {
-          durationMs: Date.now() - started,
-          tokens,
-        },
+        metrics.get(item.id),
       );
-      const blocked = failure("blocked", null, detail, input.head);
-      const refused = error instanceof RunnerCommandRejectedError || error instanceof ZodError;
-      return reviewerThrew && !refused ? { ...blocked, reviewerFault: detail } : blocked;
+    throw new CloseoutWaiting(waiting);
+  }
+  for (const { item, record } of answers) {
+    let added;
+    try {
+      added = await record();
+    } catch (error) {
+      if (isTransient(error)) throw error;
+      return await reviewFailed(input, identity, item, error, metrics.get(item.id));
     }
-    metrics.set(item.id, { durationMs: Date.now() - started, tokens });
     if (!added.ok) {
       const detail = scrub(`${item.id}: ${added.message}`);
       const refreshed = withoutEmptyChangeReviews(
@@ -1169,13 +1227,31 @@ async function addReviewEvidence(
       findings,
     );
     reviewFindings.push({
+      issueMatch: added.record.issueMatch,
       itemId: item.id,
       findings,
       ...(preExisting.length > 0 ? { preExisting } : {}),
     });
     reviewAttempts.set(item.id, added.record.attempt);
   }
-  return null;
+  return failed;
+}
+
+async function reviewFailed(
+  input: EvaluateInput,
+  identity: CloseoutProgressIdentity,
+  item: CloseoutItem,
+  error: unknown,
+  measured?: { durationMs: number; tokens: number | null },
+): Promise<Evaluation & { error: string }> {
+  journalCaught(error, "run.addReviewEvidence", input.taskId);
+  const message = error instanceof Error ? error.message : String(error);
+  const detail = scrub(
+    `reviewer failed for ${item.id}: ${/invalid review findings/i.test(message) ? "review output unreadable: " : ""}${message}`,
+  );
+  const attempt = item.attempt ?? null;
+  await noteReview(input, identity, item.id, "blocked", detail, null, attempt, null, measured);
+  return { ...failure("blocked", null, detail, input.head), error: detail };
 }
 
 function progressIdentity(
@@ -1262,8 +1338,9 @@ async function publishReviews(
         null,
         undefined,
         {
-          command: `Verify stage · ${stage?.displayName ?? item.id}`,
-          findingSeverities: findings.map((f) => f.severity),
+          command: `${VERIFY_STAGE_PREFIX}${stage?.displayName ?? item.id}`,
+          // Why: A check without a result has no list, which is not the same as an empty one.
+          findingSeverities: stage ? findings.map((f) => f.severity) : null,
         },
       );
       continue;
@@ -1295,6 +1372,16 @@ async function publishReviews(
         ...(found ? { findingSeverities: found.findings.map((finding) => finding.severity) } : {}),
         findingLocations: found?.findings.map(({ location: at }) => (scrub(at) === at ? at : null)),
         failOn: failOn.get(item.id) ?? null,
+        ...(found?.issueMatch
+          ? {
+              issueMatch: {
+                ...found.issueMatch,
+                block:
+                  required.ok &&
+                  required.items.some((r) => r.id === item.id && r.issueMatch === "block"),
+              },
+            }
+          : {}),
         preExisting: found ? preExistingIndexes(found) : null,
       },
     );

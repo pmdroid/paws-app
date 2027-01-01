@@ -5,6 +5,7 @@ import {
   type GateResult,
   type RulecheckEvaluation,
 } from "../closeout";
+import { rulecheckRunner } from "../closeout-spec";
 import { checksStage, createPluginRegistry, type CheckResults } from "../plugins";
 import { readRulecheckResult } from "./incomplete-report";
 import { withStageContext } from "./stage-context";
@@ -14,6 +15,8 @@ type ChecksHost = {
   remote: boolean;
   reportDir: string;
   rulecheckMode?: RulecheckEvaluation["mode"];
+  /* Security: Says whether the saved report is from this work's own run on this base. Another run's findings must not decide it. */
+  ownReport(report: string): boolean;
   savedReport(head: string): Promise<string | undefined>;
   runRulecheck(): Promise<string | undefined>;
   evaluate(input: CloseoutRunInput, recorded: boolean): Promise<CloseoutVerdict>;
@@ -52,6 +55,8 @@ export async function runChecksStage(
     return observation(verdict, base, head);
   };
   const mode = host.rulecheckMode;
+  const read = (report: string) =>
+    host.ownReport(report) ? readRulecheckResult(report) : undefined;
   const stage = await withStageContext<"readCheckResults" | "runChecks">(
     definition,
     /* Why: Closeout stops its own work when the operation is aborted and still returns a verdict to record. A signal here would discard that verdict. */
@@ -62,7 +67,7 @@ export async function runChecksStage(
         const report = host.remote ? await host.savedReport(head) : undefined;
         if (host.remote && !report) return;
         if (!mode) return evaluate(true);
-        const recorded = report && readRulecheckResult(report);
+        const recorded = report && read(report);
         if (recorded) return evaluate(true, { ...recorded, mode });
         return;
       },
@@ -87,9 +92,14 @@ export async function runChecksStage(
           return observation(verdict, base, head);
         }
         const latest = await host.savedReport(head);
-        const check = latest ? readRulecheckResult(latest) : undefined;
+        const check = latest ? read(latest) : undefined;
         return evaluate(false, {
-          ...(check ?? { outcome: "unjudged", findings: [], version: null, stderrTail: "" }),
+          ...(check ??
+            rulecheckRunner.unjudged(
+              "The runner sent no Rulecheck result for this work. Update the runner to the Paws release and retry Closeout.",
+              null,
+              "",
+            )),
           mode,
         });
       },

@@ -12,7 +12,9 @@ import {
   type MetricStep,
 } from "../metrics";
 import { isWorkspaceAdmin } from "../workspace";
-import { json, localRequest } from "./handler";
+import { send, ContractResponseError } from "../http-contract";
+import { metricContracts as routes } from "./resources";
+import { localRequest } from "./handler";
 
 export const METRICS_PATH = "/api/metrics";
 export const METRICS_STAGES_PATH = "/api/metrics/stages";
@@ -38,30 +40,31 @@ export async function handleMetricsRequest(
 ): Promise<Response | null> {
   const url = new URL(request.url);
   if (url.pathname !== METRICS_PATH && url.pathname !== METRICS_STAGES_PATH) return null;
+  const op = url.pathname === METRICS_STAGES_PATH ? routes.stages : routes.metrics;
   if (!localRequest(request, options.trustedOrigin))
-    return json({ error: "Metrics are only available on the local Paws origin" }, 403);
+    return send(op, 403, { error: "Metrics are only available on the local Paws origin" });
   if (options.role !== undefined && !isWorkspaceAdmin(options.role))
-    return json({ error: "Only workspace admins can see metrics." }, 403);
-  if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
+    return send(op, 403, { error: "Only workspace admins can see metrics." });
+  if (request.method !== "GET") return send(op, 405, { error: "Method not allowed" });
   const params = url.searchParams;
   if (url.pathname === METRICS_STAGES_PATH) return stagesResponse(params, options);
   const names = [
     ...new Set((params.get("names") ?? "").split(",").map((name) => name.trim())),
   ].filter(Boolean);
   if (names.length === 0 || names.length > MAX_NAMES)
-    return json({ error: `names must list 1 to ${MAX_NAMES} metric names.` }, 400);
+    return send(op, 400, { error: `names must list 1 to ${MAX_NAMES} metric names.` });
   const step = (params.get("step") ?? "minute") as MetricStep;
   if (step !== "minute" && step !== "hour")
-    return json({ error: "step must be minute or hour." }, 400);
+    return send(op, 400, { error: "step must be minute or hour." });
   const now = options.now ?? Date.now();
   const to = instant(params.get("to"), now);
   const from = instant(params.get("from"), (to ?? now) - 60 * 60_000);
   if (from === null || to === null || from >= to)
-    return json({ error: "from and to must be times with from before to." }, 400);
+    return send(op, 400, { error: "from and to must be times with from before to." });
   if (to - from > (step === "hour" ? METRICS_RETENTION_MS : MAX_MINUTE_RANGE_MS))
-    return json({ error: "That range is too long for this step." }, 400);
+    return send(op, 400, { error: "That range is too long for this step." });
   try {
-    return json({
+    return send(op, 200, {
       step,
       from,
       to,
@@ -69,8 +72,9 @@ export async function handleMetricsRequest(
       slowestDatabaseCalls: await readSlowestDbCalls(options.store, { now }),
     });
   } catch (error) {
+    if (error instanceof ContractResponseError) throw error;
     journalCaught(error, "settings.metrics.read", null);
-    return json({ error: "Metrics could not be read" }, 503);
+    return send(op, 503, { error: "Metrics could not be read" });
   }
 }
 
@@ -82,13 +86,13 @@ async function stagesResponse(
   const to = instant(params.get("to"), now);
   const from = instant(params.get("from"), (to ?? now) - 24 * 60 * 60_000);
   if (from === null || to === null || from >= to)
-    return json({ error: "from and to must be times with from before to." }, 400);
+    return send(routes.stages, 400, { error: "from and to must be times with from before to." });
   if (to - from > STAGE_WINDOW_MAX_MS)
-    return json({ error: "The window can be at most 30 days." }, 400);
+    return send(routes.stages, 400, { error: "The window can be at most 30 days." });
   const named = params.get("repository");
   const [owner, repo = "", extra] = (named ?? "").split("/");
   if (named && (!owner || extra !== undefined || (!repo && !isLocalRepository(named))))
-    return json({ error: "repository must be owner/repo." }, 400);
+    return send(routes.stages, 400, { error: "repository must be owner/repo." });
   try {
     const window = {
       from,
@@ -101,7 +105,7 @@ async function stagesResponse(
       params.get("closeoutLatency") === "1" ? readCloseoutLatency(options.store, window) : null,
       params.get("startup") === "1" ? readStartupTimes(options.store, window) : null,
     ]);
-    return json({
+    return send(routes.stages, 200, {
       from,
       to,
       ...report,
@@ -109,7 +113,8 @@ async function stagesResponse(
       ...(startup ? { startup } : {}),
     });
   } catch (error) {
+    if (error instanceof ContractResponseError) throw error;
     journalCaught(error, "settings.metrics.stages", null);
-    return json({ error: "Stage times could not be read" }, 503);
+    return send(routes.stages, 503, { error: "Stage times could not be read" });
   }
 }

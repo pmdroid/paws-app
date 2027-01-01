@@ -12,7 +12,6 @@ export type PawsPaths = {
   runsDir: string;
   logsDir: string;
   evidenceDir: string;
-  skillsDir: string;
   tmpDir: string;
 };
 
@@ -27,7 +26,6 @@ export function pawsPaths(home: string): PawsPaths {
     runsDir: join(home, "runs"),
     logsDir: join(home, "logs"),
     evidenceDir: join(home, "evidence"),
-    skillsDir: join(home, "skills"),
     tmpDir: join(home, "tmp"),
   };
 }
@@ -42,7 +40,6 @@ export function ensureLayout(paths: PawsPaths): void {
     paths.runsDir,
     paths.logsDir,
     paths.evidenceDir,
-    paths.skillsDir,
     paths.tmpDir,
   ];
   for (const dir of dirs) {

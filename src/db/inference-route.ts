@@ -2,6 +2,7 @@ import type { InferenceProtocol } from "../core";
 import { agentFacts, agentLabel } from "./agent-id";
 import type { Q, Steps } from "./db";
 import { codingModelsSteps, hasInferenceModelsSteps, inferenceModelSteps } from "./model-prices";
+import { readSettingSteps } from "./settings";
 import { workspacePluginOffSteps } from "./workspace-plugin-switches";
 
 type ProviderUse = {
@@ -17,16 +18,99 @@ export type ProviderRoute = {
   model: string;
 };
 
-type Catalogued = Pick<Q, "inference" | "agentProviders">;
+type Catalogued = Pick<Q, "inference" | "agentProviders" | "signIns">;
 
-const providerNamed = (q: Catalogued, name: string) =>
-  q.inference?.providers.find((provider) => provider.name === name);
+/* Why: Work that is already assigned may still use a provider that is being removed. */
+const providerNamed = (q: Catalogued, name: string, assigned = false) =>
+  [...(q.inference?.providers ?? []), ...((assigned && q.inference?.leaving) || [])].find(
+    (provider) => provider.name === name,
+  );
 
-export const providerLabel = (q: Catalogued, name: string) => providerNamed(q, name)?.label ?? name;
+export const providerLabel = (q: Catalogued, name: string) =>
+  providerNamed(q, name, true)?.label ?? name;
 
-/* Why: The key of an agent's own maker works in the agent directly. Every other provider needs a route. */
+const offersPlan = (q: Catalogued, agent: string, provider: string) =>
+  !!q.signIns?.(agent)?.some((signIn) => signIn.provider === provider);
+
+const isOwnProvider = (q: Catalogued, agent: string, provider: string) =>
+  q.inference?.agent(agent)?.ownProvider === provider;
+
+/* Why: Plan logins work in the agent directly, and so does the key of the agent's own maker. Every
+ * other provider needs a route. */
 export function needsProviderRoute(q: Catalogued, { agent, provider }: ProviderUse) {
-  return provider !== undefined && q.inference?.agent(agent)?.ownProvider !== provider;
+  return (
+    provider !== undefined && !isOwnProvider(q, agent, provider) && !offersPlan(q, agent, provider)
+  );
+}
+
+/* Invariant: The logins of this provider that the agent can work with. A provider with a plan login
+ * for an agent serves that agent by key only when it is the agent's own maker. */
+export function providerLogins(q: Catalogued, agent: string, name: string, assigned = false) {
+  const provider = providerNamed(q, name, assigned);
+  if (!provider) return { plan: false, key: false };
+  const { endpoints } = provider;
+  const plan = offersPlan(q, agent, name);
+  const own = isOwnProvider(q, agent, name);
+  const shared = q.inference?.agent(agent)?.protocols.some((protocol) => endpoints[protocol]);
+  // Why: Runners know routes only for the agents that Paws ships.
+  return { plan, key: !!shared && (own || (!plan && !!agentFacts(q, agent)?.route)) };
+}
+
+export const providerServes = (q: Catalogued, agent: string, name: string, assigned = false) =>
+  Object.values(providerLogins(q, agent, name, assigned)).includes(true);
+
+export const defaultProviderKey = (agent: string) => "agent-default-provider:" + agent;
+
+/* Why: Work uses this provider where paws.yaml names none: the one picked for the agent, or else
+ * its usual one. It may be missing or unfit, because work never moves to another payer by itself. */
+export function* defaultProviderSteps(q: Q, agent: string): Steps<string | undefined> {
+  return (
+    (yield* readSettingSteps(q, defaultProviderKey(agent))) ??
+    q.inference?.agent(agent)?.usualProvider
+  );
+}
+
+/* Why: Removing the provider would leave these agents without one. */
+export function* agentsUsingProviderSteps(q: Q, provider: string) {
+  const agents: { id: string; label: string }[] = [];
+  for (const [id, { label }] of q.agentProviders?.() ?? [])
+    if ((yield* defaultProviderSteps(q, id)) === provider) agents.push({ id, label });
+  return agents;
+}
+
+/* Why: Only running providers can be picked, because Paws knows from a running one which agents it fits. */
+export function* agentProviderChoicesSteps(q: Q, agent: string) {
+  const providers = q.inference?.providers ?? [];
+  return {
+    current: (yield* defaultProviderSteps(q, agent)) ?? null,
+    choices: providers
+      .filter(({ name }) => providerServes(q, agent, name))
+      .map(({ name, label }) => ({ id: name, label })),
+  };
+}
+
+/* Why: Only accounts of these sign-ins run the model, so a runner's own model list doesn't show it. */
+export const signInsForModel = (q: Catalogued, agent: string, model: string | null | undefined) =>
+  (model && q.signIns?.(agent)?.filter(({ models }) => models?.includes(model))) || [];
+
+/* Why: Every entry of paws.yaml works through one provider, so its login, its waiting text and its
+ * route all mean the same one. */
+export function* withProviderSteps<T extends ProviderUse>(q: Q, use: T): Steps<T> {
+  if (use.provider !== undefined) return use;
+  const provider =
+    signInsForModel(q, use.agent, use.model)[0]?.provider ??
+    (yield* defaultProviderSteps(q, use.agent));
+  return provider ? { ...use, provider } : use;
+}
+
+type LoginUse = ProviderUse & { type?: "subscription" | "api_key"; workspace?: boolean };
+
+/* Why: What can end a wait for a login: a plan sign-in, the provider's key, or either. */
+export function loginsWanted(q: Catalogued, { agent, provider, type, workspace }: LoginUse) {
+  if (provider === undefined) return { plan: true, key: false };
+  const { plan, key } = providerLogins(q, agent, provider);
+  const keyOnly = workspace || type === "api_key" || !plan;
+  return { plan: !keyOnly, key: keyOnly || (key && type !== "subscription") };
 }
 
 /* Security: Without a route an agent sends its key to its own maker, so a key for anyone else never
@@ -35,9 +119,7 @@ export function keyNeedsRoute(
   q: Q,
   { agent, auth, method }: { agent: string; auth: string | null; method: string | null },
 ) {
-  return (
-    auth === "api_key" && (method === null || needsProviderRoute(q, { agent, provider: method }))
-  );
+  return auth === "api_key" && (method === null || !isOwnProvider(q, agent, method));
 }
 
 /* Why: Most agents can't continue a session through a provider, so each such turn starts a new one. */
@@ -51,10 +133,11 @@ export function* providerRouteSteps(
   workspaceId: string,
   use: ProviderUse,
   role: "implementer" | "reviewer",
+  assigned = false,
 ): Steps<{ route: ProviderRoute | null } | { problem: string }> {
   const { provider: name, model } = use;
   if (name === undefined) return { route: null };
-  const provider = providerNamed(q, name);
+  const provider = providerNamed(q, name, assigned);
   if (!provider)
     return {
       problem:
@@ -69,13 +152,11 @@ export function* providerRouteSteps(
   const agent = agentLabel(q, use.agent);
   const inference = q.inference?.agent(use.agent);
   const shared = (inference?.protocols ?? []).filter((protocol) => provider.endpoints[protocol]);
-  const routed = needsProviderRoute(q, use);
-  // Why: Runners know routes only for the agents that Paws ships.
-  if (!shared.length || (routed && !facts?.route))
+  if (!providerServes(q, use.agent, name, assigned))
     return {
       problem: `${agent} can't use it, because they share no format. Name another provider or agent in the file.`,
     };
-  if (!routed) return { route: null };
+  if (!needsProviderRoute(q, use)) return { route: null };
   const { label } = provider;
   // Why: A review command can work only with the models of the agent's maker.
   if (role === "reviewer" && facts?.review === "command" && !facts.route?.reviews)
@@ -115,7 +196,7 @@ export function* agentKeyUsesSteps(
   for (const { name, endpoints } of q.inference?.providers ?? []) {
     if (yield* workspacePluginOffSteps(q, workspaceId, "inference-provider:" + name)) continue;
     const shared = (inference?.protocols ?? []).filter((protocol) => endpoints[protocol]);
-    if (!shared.length) continue;
+    if (!providerLogins(q, agent, name).key) continue;
     if (inference?.ownProvider === name) {
       uses.unshift({ provider: name, model: null });
       continue;

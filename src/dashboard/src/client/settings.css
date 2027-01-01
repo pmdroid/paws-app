@@ -35,13 +35,6 @@
   font-weight: 600;
   letter-spacing: -0.02em;
 }
-.settings-head .settings-lede {
-  max-width: 840px;
-  margin-top: var(--s-1);
-  color: var(--g8);
-  font-size: var(--t-body);
-  line-height: 20px;
-}
 #settings-head-actions {
   flex: none;
 }
@@ -56,16 +49,6 @@
 }
 .settings-ok .ds-glyph {
   color: var(--ok);
-}
-.settings-tag {
-  display: inline-block;
-  padding-inline: var(--s-2);
-  border: 1px solid var(--g3);
-  border-radius: var(--radius-s);
-  color: var(--g8);
-  font-size: var(--t-meta);
-  line-height: 22px;
-  white-space: nowrap;
 }
 
 /* Save and discard keys only work while a page shows its save bar. */
@@ -141,30 +124,15 @@
   font-weight: 500;
   line-height: 18px;
 }
-/* A quiet line that ends in its own action, such as "Value set · Replace". */
-.settings-inline {
-  color: var(--g7);
-  font-size: var(--t-meta);
-  line-height: 18px;
-}
-.settings-inline button {
-  border-radius: var(--radius-s);
-  color: var(--accent-fg);
-  cursor: pointer;
-}
-.settings-inline button:hover {
-  text-decoration: underline;
-}
-.settings-inline button:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
 
 .settings-panel,
 .settings-panel-field {
   display: grid;
   gap: var(--s-3);
   width: 100%;
+}
+.settings-panel[role="status"]:empty {
+  display: none;
 }
 .settings-panel-field {
   gap: var(--s-1);
@@ -207,52 +175,6 @@
 }
 .settings-usage-fill {
   fill: var(--accent);
-}
-
-.settings-overview-row {
-  position: relative;
-  isolation: isolate;
-  display: grid;
-  grid-template-columns: 280px minmax(0, 1fr) auto;
-  gap: 0 var(--s-5);
-  padding-block: var(--s-2);
-  border-top: 1px solid var(--g3);
-  color: var(--g8);
-  font-size: var(--t-body);
-  line-height: 20px;
-}
-/* The whole row opens the page. */
-.settings-overview-row > a::after,
-.settings-overview-row::before {
-  content: "";
-  position: absolute;
-  inset: 0 calc(-1 * var(--s-2));
-}
-.settings-overview-row::before {
-  z-index: -1;
-}
-.settings-overview-row:hover::before {
-  background: var(--g1);
-}
-.settings-overview-row:focus-within::before {
-  background: var(--accent-bg);
-}
-.settings-overview-row > a {
-  color: var(--g9);
-  font-weight: 500;
-}
-.settings-overview-row > a:focus-visible {
-  outline: none;
-}
-.settings-overview-row > a:focus-visible::after {
-  border-inline-start: 2px solid var(--accent);
-}
-.settings-overview-state {
-  display: flex;
-  align-items: center;
-  height: 20px;
-  color: var(--g8);
-  font-size: var(--t-meta);
 }
 .settings-links {
   display: flex;
@@ -329,19 +251,6 @@
 .settings-records > * {
   min-width: 0;
 }
-.settings-records .settings-records-note {
-  margin-top: var(--s-3);
-}
-[data-members-table] .settings-table :is(td:first-child, td .ds-hint) {
-  white-space: normal;
-}
-.settings-records-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--s-2) var(--s-4);
-}
 .settings-menu-button {
   display: inline-flex;
   align-items: center;
@@ -396,7 +305,7 @@
   display: none;
 }
 
-/* Agent instructions: rows and tables of three modules under one another. */
+/* Agent instructions: the forms of the brief under one another. */
 .settings-instructions :is(form, fieldset),
 .settings-instructions > div {
   gap: 0;
@@ -406,9 +315,6 @@
 }
 .settings-instructions .ds-controls > input {
   max-width: 400px;
-}
-.settings-instructions .ds-choice .font-mono {
-  overflow-wrap: anywhere;
 }
 .settings-instructions .ds-controls > pre {
   width: 100%;
@@ -427,35 +333,10 @@
   padding-bottom: var(--s-4);
   font-size: var(--t-body);
 }
-.settings-instructions .settings-list :is(th, td) {
-  white-space: normal;
-}
-.settings-instructions .settings-list b {
-  color: var(--g9);
-  font-weight: 500;
-}
-.settings-instructions .settings-list th:nth-child(2) {
-  min-width: 200px;
-}
-.settings-instructions .settings-list th:nth-child(4):not(.settings-cell-end) {
-  min-width: 156px;
-}
-.settings-instructions .settings-list td:nth-child(2) {
-  overflow-wrap: anywhere;
-}
-.settings-instructions .settings-list .settings-cell-end {
-  white-space: nowrap;
-}
 .settings-placeholders {
   display: flex;
   flex-wrap: wrap;
   gap: var(--s-1) var(--s-3);
-}
-.settings-fold-actions {
-  display: flex;
-  gap: var(--s-2);
-  padding-block: 0 var(--s-4);
-  padding-inline-start: 304px;
 }
 
 /* Merging */
@@ -678,9 +559,6 @@ form.settings-stack {
 }
 
 @media (max-width: 767px) {
-  .settings-fold-actions {
-    padding-inline-start: 0;
-  }
   .settings-page > main {
     padding-inline: var(--s-4);
   }
@@ -695,16 +573,6 @@ form.settings-stack {
   }
 }
 @container settings (width < 704px) {
-  .settings-overview-row {
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
-  .settings-overview-row > p {
-    grid-column: 1 / -1;
-    grid-row: 2;
-    color: var(--g7);
-    font-size: var(--t-meta);
-    line-height: 18px;
-  }
   .settings-head {
     flex-wrap: wrap;
   }
@@ -805,9 +673,6 @@ form.settings-stack {
   width: 100%;
   max-width: 400px;
   margin-top: var(--s-3);
-}
-.settings-vm-pairs {
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
 }
 .settings-vm-list {
   width: 100%;

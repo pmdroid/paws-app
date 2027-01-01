@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { JOB_KIND } from "../core";
+import { JOB_KIND, type BypassRequest } from "../core";
 import {
   applyWorkItemEvent,
   beginImplementRun,
@@ -43,7 +43,13 @@ function audit(db: Db) {
   );
 }
 
-async function blocked(publicUrl: string | null = "https://paws.example") {
+type Checks = NonNullable<Parameters<typeof askCloseoutHelp>[3]["checks"]>;
+
+async function blocked(
+  publicUrl: string | null = "https://paws.example",
+  more: Checks = [],
+  requested?: BypassRequest,
+) {
   const { db, close } = await tempStore();
   open.push(close);
   const item = await insertSavedWork(db, { id: "PAS-633", title: "Signed URLs", now: NOW - 20 });
@@ -64,7 +70,7 @@ async function blocked(publicUrl: string | null = "https://paws.example") {
       base: "base",
       head: HEAD,
       policyDigest: "sha256:0eadf4c",
-      failedChecks: ["independent-review", "test"],
+      failedChecks: ["independent-review", "test", ...more.map(({ id }) => id)],
       retryBaseline: ["test:1"],
       summary: "Closeout: exhausted",
     },
@@ -81,7 +87,9 @@ async function blocked(publicUrl: string | null = "https://paws.example") {
           message: "review findings block",
         },
         { id: "test", kind: "command", state: "exhausted", attempt: 3, message: "exited 1" },
+        ...more,
       ],
+      ...(requested ? { requested } : {}),
     },
   );
   const question = (await findOpenQuestion(db, item.sessionId))!;
@@ -118,6 +126,20 @@ test("Closeout help is a bypass link ask with the failed checks of the head", as
   expect((await getWorkItem(db, itemId))?.state).toBe("awaiting_input");
 });
 
+test("a bypass an agent asked for is the same link ask, with the agent's reason", async () => {
+  const { db, question } = await blocked(undefined, [], {
+    checks: ["independent-review", "test"],
+    reason: "Both fail on main too.",
+  });
+  expect(question.kind).toBe("link");
+  expect(question.body).toContain(
+    "The agent asks to bypass independent-review, test on 7f65200: Both fail on main too.",
+  );
+  const checks = await listCloseoutBypassChecks(db, question.id);
+  expect(checks.map(({ checkId }) => checkId)).toEqual(["independent-review", "test"]);
+  expect(checks.every(({ approvedAt }) => approvedAt === null)).toBe(true);
+});
+
 test("bypassing from the page writes the rows and verifies the same head again", async () => {
   const { db, itemId, question } = await blocked();
   expect(
@@ -152,7 +174,9 @@ test("bypassing from the page writes the rows and verifies the same head again",
     approvedAt: NOW + 100,
   });
   expect((await listCloseoutBypassChecks(db, question.id))[1]?.approvedAt).toBeNull();
-  const { bypasses } = await recoveryOptions(db, itemId);
+  const { bypasses, rulesAllowedAt } = await recoveryOptions(db, itemId);
+  // Why: Runner 0.1.156 refuses checks without rules first, and the work would only wait.
+  expect(rulesAllowedAt).toEqual([]);
   expect(bypasses).toEqual([
     {
       questionId: question.id,
@@ -260,7 +284,22 @@ test("guidance from the page restarts the agent and authorizes a new round", asy
   expect(await recoveryOptions(db, itemId)).toEqual({
     retryBaseline: ["test:1"],
     bypasses: [],
+    rulesAllowedAt: [],
   });
+});
+
+test("only a rule that a person let pass counts as allowed at its commit", async () => {
+  const { db, itemId, question } = await blocked(undefined, [
+    { id: "plain-words", kind: "rule", state: "failed", attempt: 1, message: "3 findings" },
+  ]);
+  const decision = {
+    ...{ questionId: question.id, decision: "approve" as const, note: null },
+    bypasses: [{ checkId: "plain-words", reason: "Quoted text" }],
+    ...{ answeredBy: starter, actor, now: NOW + 100 },
+  };
+  expect((await recoveryOptions(db, itemId)).rulesAllowedAt).toEqual([]);
+  expect(await decideLinkAsk(db, decision, effects)).toBe("answered");
+  expect((await recoveryOptions(db, itemId)).rulesAllowedAt).toEqual([HEAD]);
 });
 
 test("without a public link, Closeout help is a question that cannot bypass", async () => {

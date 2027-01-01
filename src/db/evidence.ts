@@ -9,7 +9,8 @@ export type EvidenceMediaType =
   | "video/mp4"
   | "image/png"
   | "image/jpeg"
-  | "image/webp";
+  | "image/webp"
+  | "application/json";
 
 export type StoredEvidence = {
   id: string;
@@ -25,6 +26,7 @@ export type StoredEvidence = {
   createdAt: number;
   assetUrl?: string | null;
   baseline?: boolean;
+  copyDeletedAt?: number | null;
 };
 
 export function* saveEvidenceSteps(q: Q, row: StoredEvidence) {
@@ -115,7 +117,7 @@ export function* localEvidenceFilesSteps(q: Q) {
       .select({ id: e.id, ...columns })
       .from(e)
       .leftJoin(o, eq(o.id, e.id))
-      .where(isNull(o.id)),
+      .where(and(isNull(o.id), isNull(e.copyDeletedAt))),
   );
   const marks = yield* q.all(
     q.orm

@@ -1,3 +1,4 @@
+import { followTurn } from "./followed-turn";
 import { runnerAgentRules } from "../src/plugins";
 import { answeredCandidate } from "./published-candidate";
 import { afterAll, beforeAll, expect, test } from "bun:test";
@@ -109,7 +110,7 @@ async function setup() {
   });
   const base = "1".repeat(40);
   const head = "2".repeat(40);
-  const refs = new Map([["refs/heads/main", base]]);
+  const refs = new Map<string, string | Promise<string>>([["refs/heads/main", base]]);
   const instanceId = await runnerFixtureInstance(db, now);
   const backend = createRemoteAgentRunner({
     store: db,
@@ -144,7 +145,6 @@ async function setup() {
             runnerId,
             workspaceId: workspace.id,
             now,
-            allowedRepositories: ["fixture/repository"],
             claimCommand: (id) => !seen.has(id) && Boolean(seen.add(id)),
           });
           if (verified.ok) {
@@ -303,7 +303,10 @@ async function setup() {
     const record = await item();
     const notices: string[] = [];
     const turn = () =>
-      backend.forItem(record.id)({
+      followTurn(
+        backend,
+        record.id,
+      )({
         profile: { agent: options.agent ?? "claude", model: "model" },
         role: "implementer",
         itemId: `display-${record.id}`,
@@ -610,7 +613,10 @@ async function mergeQueueItemOnFullRunner(snapshot = false) {
   await exec(sql`UPDATE runner SET status='paused' WHERE id=${runners.b}`);
   const record = await context.item();
   const turn = (options: { checkpoint?: false } = {}) =>
-    backend.forItem(record.id)({
+    followTurn(
+      backend,
+      record.id,
+    )({
       profile: { agent: "claude", model: "model" },
       role: "implementer",
       itemId: `display-${record.id}`,
@@ -759,8 +765,11 @@ test("a held start shows its step with an unchanged since and leaves no row howe
     ),
   );
   const rows = () => db.run((q) => itemPhaseObservationsSteps(q, [record.id]));
-  const turn = (held: Promise<void>) =>
-    context.backend.forItem(record.id)({
+  const turn = () =>
+    followTurn(
+      context.backend,
+      record.id,
+    )({
       profile: { agent: "claude", model: "model" },
       role: "implementer",
       itemId: `display-${record.id}`,
@@ -769,19 +778,24 @@ test("a held start shows its step with an unchanged since and leaves no row howe
       worktreePath: join(context.root, "workspace"),
       pawsRoot: context.root,
       networkGit: async () => "",
-      testLane: () => held,
     });
+  const branch = `refs/heads/${(await getWorkItem(db, record.id))!.branchName}`;
   let refuse!: (error: Error) => void;
-  const refused = turn(new Promise((_, reject) => (refuse = reject)));
+  const held = new Promise<string>((_, reject) => (refuse = reject));
+  // Why: The start may be refused before the backend has read the held ref.
+  held.catch(() => {});
+  context.refs.set(branch, held);
+  const refused = turn();
   const preparing = await waitFor(async () => {
     const found = await context.phase(record.id);
     return found?.text === "Preparing starting commit" ? found : undefined;
   });
   expect(await context.phase(record.id, context.now + 1_953_000)).toEqual(preparing);
-  refuse(new Error("lane refused"));
-  await expect(refused).rejects.toThrow("lane refused");
+  refuse(new Error("start refused"));
+  await expect(refused).rejects.toThrow("start refused");
   expect(await rows()).toEqual([]);
-  const started = turn(Promise.resolve());
+  context.refs.delete(branch);
+  const started = turn();
   const command = (await context.next(runners.a)) as RunCommand;
   await waitFor(async () => (await rows()).length === 0, { what: "the start row to end" });
   await context.finish(command, runners.a);

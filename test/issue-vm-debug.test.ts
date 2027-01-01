@@ -11,7 +11,6 @@ import { seed } from "./pglite-fixtures";
 import { eq } from "drizzle-orm";
 import {
   claimStandaloneWorkspace,
-  hootItemState,
   linkIdentitySteps,
   memberSourceLinksSteps,
   type Q,
@@ -440,9 +439,6 @@ test("debug preflight uses an authenticated, exact scoped Linear read and report
     });
     revokedDuringRead = true;
     expect((await post({ identifier: "PAS-1" })).status).toBe(404);
-    const hoot = { ...fixtureScope, id: issue.id };
-    expect(await hootItemState(fixture.db, hoot)).toBe("running");
-    expect(await hootItemState(fixture.db, { ...hoot, organizationId: "org-none" })).toBeNull();
   } finally {
     await fixture.close();
   }

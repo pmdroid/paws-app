@@ -14,7 +14,7 @@ import {
 import { journalCaught } from "../journal";
 import { readWebhookBody } from "../webhook-body";
 import { workspaceId, workspaceSecret, workspaceTokenHash } from "../workspace";
-import { hostIssueVmSize, vmHostSlots } from "./slots";
+import { hostIssueVmSize, UNREQUESTED_VM_SIZE, VM_HOST_MAX_VMS } from "./slots";
 
 type HostVm = {
   id: string;
@@ -42,24 +42,16 @@ const VmId = z.string().regex(/^[0-7][0-9A-HJKMNP-TV-Z]{25}$/);
 
 const UnitReportSchema = z.strictObject({
   running: z.array(VmId).max(254),
-  refused: z
+  packageFailures: z
     .array(z.strictObject({ id: VmId, reason: z.string().min(1).max(300) }))
     .max(254)
     .optional(),
-  sleepCheck: z.literal(true).optional(),
   disks: z.array(VmId).max(500).optional(),
 });
 
 type UnitReport = z.infer<typeof UnitReportSchema>;
 
-function* viewSteps(
-  q: Q,
-  runnerId: string,
-  report: UnitReport,
-  now: number,
-  disks: boolean,
-  perItem: boolean,
-) {
+function* viewSteps(q: Q, runnerId: string, report: UnitReport, now: number) {
   const { running } = report;
   const runner = yield* getRunnerSteps(q, runnerId);
   const machine = runner ? yield* vmHostMachineSteps(q, runner.workspaceId, runnerId) : null;
@@ -67,56 +59,39 @@ function* viewSteps(
   yield* reportHostIssueVmUnitsSteps(q, {
     hostRunnerId: runnerId,
     running,
-    refused: report.refused,
+    packageFailures: report.packageFailures,
     now,
   });
   if (report.disks)
     yield* recordVmHostDisksSteps(q, { runnerId, disks: report.disks, reportedAt: now });
-  const { host } = machine;
-  const vms = (yield* liveHostIssueVmsSteps(q, runnerId))
-    .filter(({ spec }) => disks || !spec)
-    .map(({ id, state, want, spec, agentsSha256 }): HostVm => {
-      const size = spec && perItem ? hostIssueVmSize(spec, host) : null;
-      return {
-        id,
-        state,
-        ...(want === "asleep" && report.sleepCheck !== true ? {} : { want }),
-        ...(state === "creating" && agentsSha256 ? { agentsSha256 } : {}),
-        ...(spec && (size ? { size, packages: spec.packages } : { hold: true })),
-      };
-    });
-  const size = { vcpus: machine.host.vmVcpus, memoryGb: machine.host.vmMemoryGb };
-  if (!disks)
-    return {
-      vmHost: true,
-      slots: vmHostSlots(machine, machine.host).slots,
-      size,
-      vms,
-    } as VmHostRunnerView;
-  const tokens = yield* enrollmentTokensSteps(q, runnerId, running, now, perItem);
+  const tokens = yield* enrollmentTokensSteps(q, runnerId, running, now);
   return {
     vmHost: true,
-    slots: perItem ? (machine.host.slotCap ?? 254) : vmHostSlots(machine, machine.host).slots,
-    size: { ...size, diskGb: machine.host.vmDiskGb },
-    vms: vms.map((vm) => {
-      if (vm.hold) return vm;
-      const token = tokens.get(vm.id);
-      if (token === null) return { ...vm, hold: true };
-      return token === undefined ? vm : { ...vm, token };
-    }),
+    slots: VM_HOST_MAX_VMS,
+    size: UNREQUESTED_VM_SIZE,
+    vms: (yield* liveHostIssueVmsSteps(q, runnerId)).map(
+      ({ id, state, want, spec, agentsSha256 }): HostVm => {
+        const size = spec ? hostIssueVmSize(spec) : null;
+        const vm: HostVm = {
+          id,
+          state,
+          want,
+          ...(state === "creating" && agentsSha256 ? { agentsSha256 } : {}),
+          ...(spec && (size ? { size, packages: spec.packages } : { hold: true })),
+        };
+        if (vm.hold) return vm;
+        const token = tokens.get(id);
+        if (token === null) return { ...vm, hold: true };
+        return token === undefined ? vm : { ...vm, token };
+      },
+    ),
   } as VmHostRunnerView;
 }
 
-function* enrollmentTokensSteps(
-  q: Q,
-  hostRunnerId: string,
-  running: string[],
-  now: number,
-  perItem: boolean,
-) {
+function* enrollmentTokensSteps(q: Q, hostRunnerId: string, running: string[], now: number) {
   const tokens = new Map<string, string | null>();
   for (const vm of yield* hostIssueVmsAwaitingEnrollmentSteps(q, hostRunnerId)) {
-    if (running.includes(vm.id) || (!perItem && vm.spec)) continue;
+    if (running.includes(vm.id)) continue;
     if (!vm.memberUsable) {
       tokens.set(vm.id, null);
       continue;
@@ -152,8 +127,6 @@ export async function handleVmHostRunnerRequest(
 ): Promise<Response | null> {
   const url = new URL(request.url);
   if (url.pathname !== "/v1/issue-vms") return null;
-  const disks = url.searchParams.get("disks") === "1";
-  const perItem = disks && url.searchParams.get("resources") === "1";
   if (request.method !== "POST") return Response.json({ error: "Use POST." }, { status: 405 });
   const body = await readWebhookBody(request, 65_536);
   if (body instanceof Response) return body;
@@ -166,7 +139,5 @@ export async function handleVmHostRunnerRequest(
   const report = UnitReportSchema.safeParse(parsed);
   if (!report.success)
     return Response.json({ error: "The unit report is not valid." }, { status: 400 });
-  return Response.json(
-    await db.transaction((q) => viewSteps(q, runnerId, report.data, now(), disks, perItem)),
-  );
+  return Response.json(await db.transaction((q) => viewSteps(q, runnerId, report.data, now())));
 }

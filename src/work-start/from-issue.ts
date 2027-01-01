@@ -1,6 +1,15 @@
-import { workItemSourceLabels, workItemSourceRef, type BlockerHold, type IssueRef } from "../core";
+import { projectTargetSteps } from "./project-routes";
 import {
+  storable,
+  workItemSourceLabels,
+  workItemSourceRef,
+  type BlockerHold,
+  type IssueRef,
+} from "../core";
+import {
+  getWorkItemSteps,
   openSourceIssueWorkSteps,
+  workStartSteps,
   issueSourceInstallSteps,
   setWorkGroupParentSteps,
   workItemParentSteps,
@@ -13,15 +22,19 @@ import {
   saveUnstartedWorkTextSteps,
   startedFreshSteps,
   trackerLabel,
+  emitJobReady,
   type Db,
   type Q,
   type SourceIssueWork,
   type Steps,
 } from "../db";
+import { handedAgainSteps, issueChangedSteps, leaveFlowSteps } from "../issue-flows";
 import {
+  actorRefusalSteps,
   retryRacedWrite,
-  saveAndStartWorkSteps,
+  saveWorkSteps,
   type SaveWorkInput,
+  type StartActor,
   saveSourceBlockersSteps,
   saveSourceLeadSteps,
   startWorkSteps,
@@ -63,7 +76,12 @@ export type FreshIssue =
 
 type SourceRef = { id: string; name: string | null };
 
-export type IssueStartResult = { kind: "started" } | { kind: "refused"; reason: string };
+export type IssueStartResult =
+  | { kind: "started" }
+  /* Invariant: The work waits for a yes in Paws, and `url` is where to give it. */
+  | { kind: "waits"; url: string | null }
+  /* Invariant: `url` is there when the issue itself has to say the reason. */
+  | { kind: "refused"; reason: string; url?: string | null };
 
 const MAX_BLOCKERS = 100;
 
@@ -87,7 +105,7 @@ function issuesBlocking({
 
 function issueText(brief: IssueStart["brief"]) {
   return {
-    title: (brief.title.trim() || brief.key).slice(0, 200),
+    title: storable(brief.title.trim() || brief.key, 200),
     brief: brief.description?.trim() || brief.title.trim() || brief.key,
     acceptanceCriteria: brief.acceptanceCriteria ?? null,
   };
@@ -118,6 +136,7 @@ function* takeIssueContentSteps(
   work: SourceIssueWork,
   content: IssueContent,
   instance: string,
+  now: number,
 ): Steps<void> {
   const scope = sourceScope(content, work.workspaceId);
   yield* saveSourceIssueScopeSteps(q, work.itemId, scope);
@@ -143,6 +162,7 @@ function* takeIssueContentSteps(
       provider: content.issue.provider,
       instance,
     });
+  yield* issueChangedSteps(q, work.itemId, now);
 }
 
 export async function refreshWorkFromIssue(
@@ -152,6 +172,7 @@ export async function refreshWorkFromIssue(
     issue: IssueRef;
     read: () => Promise<IssueContent | null>;
   },
+  now: () => number = Date.now,
 ): Promise<void> {
   const target = { instance: changed.instance, externalId: changed.issue.externalId };
   if ((await store.run((q) => openSourceIssueWorkSteps(q, target))).length === 0) return;
@@ -159,7 +180,7 @@ export async function refreshWorkFromIssue(
   if (content === null) return;
   await store.transaction(function* (q) {
     for (const work of yield* openSourceIssueWorkSteps(q, target))
-      yield* takeIssueContentSteps(q, work, content, changed.instance);
+      yield* takeIssueContentSteps(q, work, content, changed.instance, now());
   });
 }
 
@@ -186,10 +207,44 @@ export async function refreshWorkBlockers(
 }
 
 /* Invariant: Thrown, so that nothing of a refused start is saved. */
-export class IssueStartRefused extends Error {}
+export class IssueStartRefused extends Error {
+  constructor(
+    message: string,
+    readonly flow = false,
+  ) {
+    super(message);
+  }
+}
 
-function* startOne(q: Q, request: IssueStart, grouped: boolean, now: number): Steps<string> {
+/* Invariant: Finds the open work of this issue or saves it. `ready` says that it has not started yet. */
+function* saveOne(
+  q: Q,
+  request: IssueStart,
+  now: number,
+): Steps<{ itemId: string; ready: boolean }> {
   const { brief } = request;
+  let repository = request.repository;
+  const { workspaceId } = request.owner;
+  if (!repository && brief.project) {
+    const install = yield* issueSourceInstallSteps(q, workspaceId, request.issue.provider, true);
+    if (install) {
+      if (
+        install.state !== "connected" ||
+        install.revokedAt !== null ||
+        install.instance !== request.instance
+      )
+        throw new IssueStartRefused("The tracker installation changed.");
+      const target = yield* projectTargetSteps(
+        q,
+        request.owner,
+        install,
+        brief.project.id,
+        brief.team?.id,
+      );
+      if (target.problem) throw new IssueStartRefused(target.problem);
+      repository = target.repository;
+    }
+  }
   const blockers = issuesBlocking(request);
   if (blockers.length > MAX_BLOCKERS)
     throw new IssueStartRefused(`More than ${MAX_BLOCKERS} open issues block this one.`);
@@ -197,22 +252,19 @@ function* startOne(q: Q, request: IssueStart, grouped: boolean, now: number): St
   for (const work of yield* openSourceIssueWorkSteps(q, target)) {
     if (work.workspaceId !== request.owner.workspaceId) continue;
     if (work.state === "proposed") {
-      yield* takeIssueContentSteps(q, work, request, request.instance);
-      const started = yield* startWorkSteps(q, { actor: request.owner, itemId: work.itemId, now });
-      if (!started.ok) throw new IssueStartRefused(started.refusal.message);
-      return work.itemId;
+      if (repository && (yield* workStartSteps(q, work.itemId))?.repository !== repository)
+        throw new IssueStartRefused(
+          "The proposed work uses a different target. Review it before starting.",
+        );
+      yield* takeIssueContentSteps(q, work, request, request.instance, now);
+      return { itemId: work.itemId, ready: true };
     }
-    if (
-      grouped ||
-      (yield* workItemParentSteps(q, work.itemId)) ||
-      (yield* listWorkGroupChildrenSteps(q, work.itemId)).length
-    )
-      return work.itemId;
+    return { itemId: work.itemId, ready: false };
   }
   const input: SaveWorkInput = {
     actor: request.owner,
     ...issueText(brief),
-    repository: request.repository ?? null,
+    repository: repository ?? null,
     source: request.issue,
     ...(request.closingLine ? { closingLine: request.closingLine } : {}),
     sourceInstance: request.instance,
@@ -222,58 +274,104 @@ function* startOne(q: Q, request: IssueStart, grouped: boolean, now: number): St
       request.freshStartKey ?? `${request.instance}:${request.eventKey}`.slice(0, 200),
     now,
   };
-  const result = yield* saveAndStartWorkSteps(q, input);
-  if (!result.ok) throw new IssueStartRefused(result.refusal.message);
-  return result.item.id;
+  const saved = yield* saveWorkSteps(q, input);
+  if (!saved.ok) throw new IssueStartRefused(saved.refusal.message);
+  return { itemId: saved.item.id, ready: saved.start.startedAt === null };
 }
 
-/* Invariant: Starts the issue and its open sub-issues, or throws IssueStartRefused. Returns the work of the issue itself. */
-export function* startIssueWorkSteps(q: Q, request: IssueStart, now: number): Steps<string> {
-  const children = request.children ?? [];
-  yield* lockWorkRelationsSteps(q, request.owner.workspaceId);
-  const install = yield* issueSourceInstallSteps(
-    q,
-    request.owner.workspaceId,
-    request.issue.provider,
-  );
+/* Invariant: Gives the run that the work waits for, or null when it has started. */
+function* startOne(q: Q, actor: StartActor, itemId: string, now: number): Steps<string | null> {
+  const usable = function* (tx: Q, userId: string): Steps<boolean> {
+    return (yield* actorRefusalSteps(tx, { ...actor, userId })) === null;
+  };
+  const waits = yield* handedAgainSteps(q, itemId, actor.userId, usable, now);
+  if (waits !== null) return waits;
+  const started = yield* startWorkSteps(q, { actor, itemId, now });
+  if (!started.ok)
+    throw new IssueStartRefused(started.refusal.message, started.refusal.reason === "flow");
+  return started.waits?.run ?? null;
+}
+
+/* Invariant: Starts the issue and its open sub-issues, or throws IssueStartRefused. Gives the work of the issue itself. When
+ * the flow of the issue asks for something first, its sub-issues wait too, and the flow starts them together. */
+export function* startIssueWorkSteps(
+  q: Q,
+  request: IssueStart,
+  now: number,
+): Steps<{ itemId: string; waits: string | null }> {
+  const { owner, children = [] } = request;
+  yield* lockWorkRelationsSteps(q, owner.workspaceId);
+  const install = yield* issueSourceInstallSteps(q, owner.workspaceId, request.issue.provider);
   if (install && (install.instance !== request.instance || install.state !== "connected"))
     throw new IssueStartRefused("The issue source changed before the work started.");
-  const parent = yield* startOne(q, request, children.length > 0, now);
-  if (!children.length || (yield* listWorkGroupChildrenSteps(q, parent)).length) return parent;
+  // Security: The work may be there already, so no start would ask who hands the issue over.
+  const refusal = yield* actorRefusalSteps(q, owner);
+  if (refusal) throw new IssueStartRefused(refusal.message);
+  const { itemId, ready } = yield* saveOne(q, request, now);
+  const added =
+    children.length > 0 && !(yield* listWorkGroupChildrenSteps(q, itemId)).length
+      ? yield* saveChildrenSteps(q, request, itemId, children, now)
+      : [];
+  const waits = ready ? yield* startOne(q, owner, itemId, now) : null;
+  if (waits === null) for (const child of added) yield* startOne(q, owner, child, now);
+  return { itemId, waits };
+}
+
+/* Invariant: Gives the sub-issues that have not started yet. */
+function* saveChildrenSteps(
+  q: Q,
+  { owner, instance }: IssueStart,
+  parent: string,
+  children: NonNullable<IssueStart["children"]>,
+  now: number,
+): Steps<string[]> {
   const dependencies = yield* listItemBlockerNodesSteps(q, { id: parent });
+  const open: string[] = [];
   for (const [index, child] of children.entries()) {
-    const id = yield* startOne(
+    const { itemId, ready } = yield* saveOne(
       q,
       {
         ...child,
-        owner: request.owner,
+        owner,
         blockedBy: child.blockedBy ?? [],
-        instance: request.instance,
+        instance,
         eventKey: "child:" + parent + ":" + index,
       },
-      true,
       now,
     );
-    if (yield* workItemParentSteps(q, id))
+    if (yield* workItemParentSteps(q, itemId))
       throw new IssueStartRefused("A sub-issue already belongs to another group.");
-    yield* setWorkGroupParentSteps(q, id, parent, index);
-    dependencies.push({ kind: ITEM_DEPENDENCY, ref: id });
+    yield* setWorkGroupParentSteps(q, itemId, parent, index);
+    yield* leaveFlowSteps(q, itemId, now);
+    dependencies.push({ kind: ITEM_DEPENDENCY, ref: itemId });
+    if (ready) open.push(itemId);
   }
   yield* saveItemDependenciesSteps(q, parent, dependencies);
-  return parent;
+  return open;
 }
 
 export async function startWorkFromIssue(
   store: Db,
   request: IssueStart,
-  options: { now?: () => number } = {},
+  options: {
+    now?: () => number;
+    workUrl?: (key: string) => string | null;
+    flowsUrl?: () => string | null;
+  } = {},
 ): Promise<IssueStartResult> {
   const now = (options.now ?? Date.now)();
   try {
-    await retryRacedWrite(store, (q) => startIssueWorkSteps(q, request, now));
-    return { kind: "started" };
+    const { key, waits } = await retryRacedWrite(store, function* (q) {
+      const done = yield* startIssueWorkSteps(q, request, now);
+      return { key: (yield* getWorkItemSteps(q, done.itemId))!.key, waits: done.waits };
+    });
+    emitJobReady(store);
+    return waits === null
+      ? { kind: "started" }
+      : { kind: "waits", url: options.workUrl?.(key) ?? null };
   } catch (error) {
-    if (error instanceof IssueStartRefused) return { kind: "refused", reason: error.message };
-    throw error;
+    if (!(error instanceof IssueStartRefused)) throw error;
+    const url = error.flow ? (options.flowsUrl?.() ?? null) : null;
+    return { kind: "refused", reason: error.message, url };
   }
 }

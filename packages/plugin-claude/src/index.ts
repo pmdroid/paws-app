@@ -24,11 +24,8 @@ const program = {
   lockfile,
 } satisfies AgentProvider["program"];
 
-export default function plugin(
-  _host?: unknown,
-  ...options: Parameters<typeof createClaudeProvider>
-): AgentProvider {
-  const claude = createClaudeProvider(...options);
+export default function plugin(): AgentProvider {
+  const claude = createClaudeProvider();
   return {
     ...claude,
     definition: { ...claude.definition, implementationVersion: version },

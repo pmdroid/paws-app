@@ -1,4 +1,10 @@
-import { livePreviewFor, type RunConfiguration } from "./run";
+import {
+  livePreviewFor,
+  setupItems,
+  type RepositorySetupItem,
+  type RunConfiguration,
+  type SetupEntry,
+} from "./run";
 import Ajv2020 from "ajv/dist/2020";
 import type { ErrorObject } from "ajv/dist/2020";
 import { parse } from "yaml";
@@ -25,14 +31,13 @@ export type RepositoryRulecheck = { mode?: "shadow" | "enforce" };
 export type RepositoryProbe = Record<string, unknown>;
 
 type RepositoryCloseout = {
-  test?: "runner" | "ci";
   check_results?: "poll" | "notify";
 };
 
 type RepositoryLimits = {
   ci_fix_attempts?: number;
   ci_reruns?: number;
-  closeout_stall_retries?: number;
+  closeout_quiet_minutes?: number;
   turn_recoveries?: number;
   stop_hook_refusals?: number;
   closeout_unavailable?: number;
@@ -41,9 +46,11 @@ type RepositoryLimits = {
 };
 
 export type RepositoryMerge = {
+  readyForReview?: NonNullable<z.infer<typeof repositoryMergeSchema>["ready_for_review"]>;
   packages?: string[];
   parallelFiles?: string[];
   highRiskPaths?: string[];
+  ruleFiles?: NonNullable<z.infer<typeof repositoryMergeSchema>["rule_files"]>;
   reviewApps?: string[];
   ignoreCommentBots?: string[];
   ignoreCommentMarkers?: string[];
@@ -58,29 +65,35 @@ export type RepositoryConfig = import("../closeout-spec").PolicyReadError &
   RunConfiguration & {
     vm: RepositoryVm;
     description?: string;
+    session_search?: boolean;
     agents?: z.infer<typeof agentsSchema>;
     rulecheck?: RepositoryRulecheck;
     probes?: RepositoryProbe[];
+    setup?: RepositorySetupItem[];
     closeout?: RepositoryCloseout;
-    browser_check?: { command: string; port: number };
+    browser_check?: { command: string; port: number; install?: string };
     limits?: RepositoryLimits;
     merge?: RepositoryMerge;
     splits?: RepositorySplits;
     mainCommit?: string;
     missing?: true;
     error?: string;
+    /* Why: Paws tried to install the plugins that the file names, and this stopped it. */
+    installProblem?: string;
   };
 
 type ConfigDocument = RunConfiguration & {
-  plugins?: Record<string, unknown>;
+  plugin_settings?: Record<string, unknown>;
   version: 1;
   description?: string;
+  session_search?: boolean;
   vm?: Partial<RepositoryVm>;
   agents?: unknown;
   rulecheck?: RepositoryRulecheck;
   probes?: RepositoryProbe[];
+  setup?: SetupEntry[];
   closeout?: RepositoryCloseout;
-  browser_check?: { command: string; port: number };
+  browser_check?: { command: string; port: number; install?: string };
   limits?: RepositoryLimits;
   merge?: unknown;
   splits?: unknown;
@@ -170,7 +183,7 @@ const validate = new Ajv2020({ allErrors: true, strict: true }).compile<ConfigDo
 
 export function parseRepositoryConfig(
   text: string,
-  scope: "all" | "probes" = "all",
+  scope: "all" | "checks" = "all",
   receivePlugins?: (value: Record<string, unknown>) => void,
 ): RepositoryConfig {
   let value: unknown;
@@ -186,10 +199,22 @@ export function parseRepositoryConfig(
     return invalidRepositoryConfig(
       "replace pipeline with items in .agents/closeout.yaml, one for each plugin check.",
     );
-  if (scope === "probes") {
-    if (!value || typeof value !== "object" || !("probes" in value))
+  if (
+    value &&
+    typeof value === "object" &&
+    "closeout" in value &&
+    value.closeout &&
+    typeof value.closeout === "object" &&
+    "test" in value.closeout
+  )
+    return invalidRepositoryConfig(
+      "Remove closeout.test. Set run_in: ci on the command in .agents/closeout.yaml to use pull request CI.",
+    );
+  if (scope === "checks") {
+    if (!value || typeof value !== "object" || !("probes" in value || "setup" in value))
       return { vm: { packages: [] } };
-    value = { version: "version" in value ? value.version : undefined, probes: value.probes };
+    const { version, probes, setup } = value as Record<string, unknown>;
+    value = { version, probes, setup };
   }
   if (
     value &&
@@ -207,7 +232,9 @@ export function parseRepositoryConfig(
     );
   if (value.preview?.secrets?.some((name) => !Object.hasOwn(value.secrets?.values ?? {}, name)))
     return invalidRepositoryConfig("preview.secrets names an undeclared secret.");
-  if (value.plugins) receivePlugins?.(value.plugins);
+  const setup = setupItems(value.setup);
+  if (typeof setup === "string") return invalidRepositoryConfig(setup);
+  if (value.plugin_settings) receivePlugins?.(value.plugin_settings);
   const { max, pinned, packages = [] } = value.vm ?? {};
   for (const key of ["cpus", "memory_gb"] as const) {
     if ((pinned?.[key] ?? 0) > (max?.[key] ?? Infinity))
@@ -230,18 +257,24 @@ export function parseRepositoryConfig(
   }
   return {
     ...(value.description === undefined ? {} : { description: value.description }),
+    ...(value.session_search === undefined ? {} : { session_search: value.session_search }),
     ...(value.rulecheck === undefined ? {} : { rulecheck: value.rulecheck }),
     ...(value.probes === undefined ? {} : { probes: value.probes }),
+    ...(setup === undefined ? {} : { setup }),
     ...(value.closeout === undefined ? {} : { closeout: value.closeout }),
     ...(value.preview
       ? {
           preview: value.preview,
-          browser_check: { command: value.preview.command, port: value.preview.port },
+          browser_check: {
+            command: value.preview.command,
+            port: value.preview.port,
+            ...(value.preview.install ? { install: value.preview.install } : {}),
+          },
         }
       : value.browser_check
         ? { browser_check: value.browser_check }
         : {}),
-    ...(value.tools ? { tools: value.tools } : {}),
+    ...(value.plugins ? { plugins: value.plugins } : {}),
     ...(value.secrets ? { secrets: value.secrets } : {}),
     ...(value.events ? { events: value.events } : {}),
     ...(value.limits === undefined ? {} : { limits: value.limits }),
@@ -254,9 +287,11 @@ export function parseRepositoryConfig(
 
 function repositoryMerge(data: z.infer<typeof repositoryMergeSchema>): RepositoryMerge {
   const keys = {
+    readyForReview: data.ready_for_review,
     packages: data.packages,
     parallelFiles: data.parallel_files,
     highRiskPaths: data.high_risk_paths,
+    ruleFiles: data.rule_files,
     reviewApps: data.review_apps,
     ignoreCommentBots: data.ignore_comment_bots,
     ignoreCommentMarkers: data.ignore_comment_markers,
@@ -265,6 +300,13 @@ function repositoryMerge(data: z.infer<typeof repositoryMergeSchema>): Repositor
     commentMaxWaitSeconds: data.comment_max_wait_seconds,
   };
   return Object.fromEntries(Object.entries(keys).filter(([, value]) => value !== undefined));
+}
+
+/* Security: The choice of who approves Paws' own rule files, in a form that two versions of the file can be compared by. Null when the file doesn't load, so a broken file never reads as unchanged. */
+export function ruleFileChoice(text: string): string | null {
+  const file = parseRepositoryConfig(text);
+  if (file.error !== undefined) return null;
+  return JSON.stringify(Object.entries(file.merge?.ruleFiles ?? {}).sort());
 }
 
 export function invalidRepositoryConfig(reason: string): RepositoryConfig {

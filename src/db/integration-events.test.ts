@@ -1,9 +1,9 @@
+import { verifiedFixture } from "../../test/github-delivery";
 import { expect, test } from "bun:test";
 import {
   latestGitHubDeliverySteps,
   pruneGitHubDeliveriesSteps,
   recordGitHubDelivery,
-  recordGitHubDeliverySteps,
 } from "./index";
 import { githubDeliveryRows } from "../../test/pglite-fixtures";
 import { tempStore } from "../../test/pglite";
@@ -98,7 +98,11 @@ test("receipts keep normalized pull metadata without retaining webhook bodies", 
     ] as const) {
       await recordGitHubDelivery(
         db,
-        { deliveryId, event: "issue_comment", payload: JSON.stringify(body) },
+        await verifiedFixture({
+          deliveryId,
+          event: "issue_comment",
+          payload: JSON.stringify(body),
+        }),
         1000,
       );
       expect((await githubDeliveryRows(db)).find((row) => row.deliveryId === deliveryId)).toEqual({
@@ -109,26 +113,6 @@ test("receipts keep normalized pull metadata without retaining webhook bodies", 
         receivedAt: 1000,
       });
     }
-  } finally {
-    await close();
-  }
-});
-
-test("delivery receipts prefer the parsed body and tolerate unreadable payloads", async () => {
-  const { db, close } = await tempStore();
-  try {
-    const body = { repository: { full_name: "Acme/App" }, pull_request: { number: 7 } };
-    const event = "pull_request";
-    await db.run((q) =>
-      recordGitHubDeliverySteps(q, { deliveryId: "parsed", event, body, payload: "invalid" }, 1),
-    );
-    await recordGitHubDelivery(db, { deliveryId: "raw", event, payload: JSON.stringify(body) }, 2);
-    await recordGitHubDelivery(db, { deliveryId: "unreadable", event, payload: "invalid" }, 3);
-    expect(await githubDeliveryRows(db)).toMatchObject([
-      { deliveryId: "parsed", repository: "acme/app", pullNumber: 7 },
-      { deliveryId: "raw", repository: "acme/app", pullNumber: 7 },
-      { deliveryId: "unreadable", repository: null, pullNumber: null },
-    ]);
   } finally {
     await close();
   }

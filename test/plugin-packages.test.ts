@@ -249,6 +249,31 @@ export default () => ({ costs: { extension: "csv", export() {} }, definition: { 
       `The ID "linear" belongs to one of Paws' own plugins.`,
     );
 
+    // Why: A Closeout file says only "accessibility", so another plugin must not take that name under any kind.
+    const extension = ["extension", ", configSchema: true", "check: { run() {} }"];
+    for (const [name, [kind, options, parts]] of [
+      ["accessibility", extension],
+      ["rulecheck", extension],
+      ["linear", extension],
+      ["claude", extension],
+      ["review", extension],
+    ] as const) {
+      writeFileSync(
+        join(reserved, "src/index.ts"),
+        `export default () => ({ definition: { kind: "${kind}", name: "${name}", apiVersion: 1, implementationVersion: "1.2.0", needs: []${options} }, ${parts} });`,
+      );
+      expect((await paws("build", reserved)).text).toContain(
+        `The ID "${name}" belongs to one of Paws' own plugins.`,
+      );
+    }
+
+    // Why: Only Paws' own steps have this kind now.
+    const old = sample();
+    write(old, "shelf", ', phase: "verify", run() {}', "stage");
+    expect((await paws("build", old)).text).toContain(
+      'A check is part of a general plugin. Give the plugin the kind "extension" and export the check as "check".',
+    );
+
     const incomplete = sample();
     write(incomplete, "half", ', label: "Half", start() {}');
     expect((await paws("build", incomplete)).text).toContain(
@@ -261,8 +286,23 @@ export default () => ({ costs: { extension: "csv", export() {} }, definition: { 
     write(incomplete, "half", ", monitoring: {}", "exporter");
     expect((await paws("build", incomplete)).text).toContain("Missing: monitoring.open.");
     write(incomplete, "half", "", "exporter");
-    expect((await paws("build", incomplete)).text).toContain("Missing: costs or monitoring.");
+    expect((await paws("build", incomplete)).text).toContain(
+      "Missing: costs, monitoring or alerts.",
+    );
 
+    write(incomplete, "half", ', alerts: { kind: "chat", services: [] }', "exporter");
+    expect((await paws("build", incomplete)).text).toContain("alert destination owner");
+    write(incomplete, "alert-email", ', alerts: { kind: "email", fields: [] }', "exporter");
+    expect((await paws("build", incomplete)).text).toContain("email settings or delivery");
+    write(
+      incomplete,
+      "alert-chat",
+      ', alerts: { kind: "chat", services: [{id:"one",label:"One"}],webhook:{label:"URL",hint:"Use HTTPS"},format(){} }',
+      "exporter",
+    );
+    expect((await paws("build", incomplete)).text).toContain(
+      'The ID "alert-chat" belongs to one of Paws',
+    );
     const outside = sample();
     edit(outside, "package.json", (value) => {
       value.paws = { label: "Outside", entry: "../plugin-package/src/index.ts" };

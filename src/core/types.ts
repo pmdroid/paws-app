@@ -6,6 +6,8 @@ export type RunStatus = "provisioning" | "active" | "ended" | "lost";
 
 export type CheckpointPhase = "running" | "verifying" | "awaiting_input" | "merge_queue";
 
+export type BypassRequest = { checks: string[]; reason: string };
+
 export type Checkpoint = {
   commitPolicy?: GitCommitPolicy;
   checkout?: { agent: string[]; checks: string[] };
@@ -20,5 +22,7 @@ export type Checkpoint = {
   hangs?: { runnerId: string; at: number }[];
   adoptedPatchIds?: string[];
   localTestHead?: string;
-  ciPublication?: { repository: string; branch: string; head: string };
+  closeoutResultAt?: number;
+  closeoutWaitMs?: number;
+  bypassRequest?: BypassRequest;
 };

@@ -15,7 +15,6 @@ import {
 import { createBudget, type CreateBudget } from "./budget";
 import type { ProviderIssueVms } from "./driver";
 import { issueVmAptCommand } from "./resources";
-import { ISSUE_VM_SLEEP_CHECK } from "./sleep-check";
 import { verifyVmNetwork } from "./network";
 
 const PACKAGES = "/tmp/paws-iv-packages";
@@ -201,7 +200,6 @@ export function createRemoteIssueVms({
       const state = await adapter.status(name);
       if (state === "missing") throw new ProvisioningError("getVm", "missing", `No VM ${name}`);
       if (state === "paused" || state === "stopped") return;
-      await exec(name, ISSUE_VM_SLEEP_CHECK, 60_000, "checking runner sign-in before pause");
       await adapter.sleep(name, reporter);
     },
     async wake(name, reporter) {

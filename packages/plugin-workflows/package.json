@@ -1,0 +1,11 @@
+{
+  "name": "@pmdroid/paws-plugin-workflows",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Steps for workflows: look for related work, plan, sum up numbers, and write a report.",
+  "type": "module",
+  "paws": {
+    "label": "Workflows",
+    "entry": "src/index.ts"
+  }
+}

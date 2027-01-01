@@ -5,9 +5,9 @@ import {
   getItemCandidateSteps,
   getRunProfileSteps,
   lastRunnerWorkEventTimeSteps,
-  openRunnerWorkCommandSteps,
   runnerEventsAfterSteps,
   type Db,
+  type ItemCommand,
   type ItemRunnerVerdicts,
   type ItemActivityFacts,
   type Steps,
@@ -15,7 +15,7 @@ import {
 } from "../../../db";
 import type { StatusCheck, StatusCheckWait, StatusVerdict } from "../contract";
 import { journalCaught } from "../journal";
-import { redactCloseoutText } from "../server/artifact";
+import { redactCloseoutText } from "../../../runner-transcripts";
 
 type EventRow =
   ReturnType<typeof runnerEventsAfterSteps> extends Steps<(infer Row)[]> ? Row : never;
@@ -39,6 +39,7 @@ export async function withCheckActivity(
   store: Db,
   item: WorkItemRecord,
   verdict: StatusVerdict,
+  commands: readonly ItemCommand[],
   progressAt: number | null,
   activity: ItemActivityFacts,
   ciUrl: (head: string) => string | null,
@@ -55,38 +56,40 @@ export async function withCheckActivity(
   if (head && !checks.some((check) => check.id === "test"))
     checks.push({ id: "test", kind: "command", state: "pending", command: "test", detail: null });
   if (!checks.some(open)) return verdict;
-  const runId = item.currentRunId;
+  const work = commands.find((command) => command.open);
   const reviewPhase =
     checks.filter(open).every(review) ||
     checks.some((check) => review(check) && check.state === "running");
-  const work = runId ? await store.run((q) => openRunnerWorkCommandSteps(q, runId)) : null;
-  const lastEvent = work ? await store.run((q) => lastRunnerWorkEventTimeSteps(q, runId!)) : null;
+  const lastEvent = work
+    ? await store.run((q) => lastRunnerWorkEventTimeSteps(q, work.runId))
+    : null;
   const slot = activity.slotWait?.runners.length ? { kind: "slot" as const } : null;
-  const reviewer = work?.kind === "review" ? work : null;
+  const reviewer = work?.purpose === "review" ? work : null;
   const pause = activity.usagePause;
   const reviewWait =
     pause && pause.resumeAt > now
       ? usageLimit(pause.agent, pause.resetsAt)
-      : runId && (reviewer || reviewPhase)
-        ? await reviewerWait(store, item.id, runId, reviewer?.commandId, now, readers)
+      : reviewer || reviewPhase
+        ? await reviewerWait(store, item, reviewer?.commandId, now, readers)
         : null;
   const lastAction =
-    reviewer && readers?.openEvent
-      ? await lastTool(store, runId!, reviewer.generation, readers.openEvent)
-      : null;
+    reviewer && readers?.openEvent ? await lastTool(store, reviewer, readers.openEvent) : null;
   const test = head && since !== null ? candidateWait(head, ciUrl(head), since) : null;
   const updated = checks.map((check): StatusCheck => {
     if (!open(check)) return check;
     const isReview = review(check);
     const ci = check.id === "test" ? test : null;
     const placed =
-      !ci && (isReview ? check.state === "running" && reviewer : work?.kind === "check" && work);
+      !ci &&
+      work !== undefined &&
+      isReview === (work.purpose === "review") &&
+      (work.check ?? check.id) === check.id;
     const progress = !ci && !isReview && check.state === "running" ? progressAt : null;
     const at = Math.max((placed ? lastEvent : null) ?? -1, progress ?? -1);
     const slotWait = isReview === reviewPhase && !placed ? slot : null;
     return {
       ...check,
-      runner: placed ? activity.pinnedRunner : null,
+      runner: placed ? work.runner : null,
       lastActivityAt: iso(at < 0 ? null : at),
       waiting: ci ?? (isReview ? reviewWait : null) ?? slotWait,
       ...(isReview ? { lastAction: placed ? lastAction : null } : {}),
@@ -96,6 +99,39 @@ export async function withCheckActivity(
   const last = attempts?.at(-1);
   if (last && (!head || last.headSha === head)) last.checks = updated;
   return { ...verdict, checks: updated, ...(attempts && { attempts }) };
+}
+
+/* Why: A review runs apart from the agent's work, so its transcript is under its own run. */
+export function withReviewRuns(
+  verdict: StatusVerdict,
+  commands: readonly ItemCommand[],
+): StatusVerdict {
+  const linked = (
+    checks: readonly StatusCheck[],
+    head: string | null,
+    policy: string | null | undefined,
+  ) =>
+    checks.map((check) => {
+      if (!review(check)) return check;
+      const found = commands.findLast(
+        (command) =>
+          command.purpose === "review" &&
+          command.check === check.id &&
+          command.head === head &&
+          (!policy || command.policyDigest === policy),
+      );
+      return found ? { ...check, runId: found.runId } : check;
+    });
+  return {
+    ...verdict,
+    checks: linked(verdict.checks, verdict.headSha, verdict.policyDigest),
+    ...(verdict.attempts && {
+      attempts: verdict.attempts.map((attempt) => ({
+        ...attempt,
+        checks: linked(attempt.checks, attempt.headSha, attempt.policyDigest),
+      })),
+    }),
+  };
 }
 
 function candidateWait(head: string, runUrl: string | null, since: number): StatusCheckWait {
@@ -108,8 +144,7 @@ function usageLimit(agent: string, resetsAt: number | null): StatusCheckWait {
 
 async function reviewerWait(
   store: Db,
-  itemId: string,
-  runId: string,
+  item: WorkItemRecord,
   commandId: string | undefined,
   now: number,
   readers?: CheckActivityReaders,
@@ -129,12 +164,13 @@ async function reviewerWait(
         ? { kind: "sign_in", agent: health.agent }
         : usageLimit(health.agent, health.resetsAt);
     });
-  if (!readers?.reviewerPlacement) return null;
+  const runId = item.currentRunId;
+  if (!runId || !readers?.reviewerPlacement) return null;
   const snapshot = (await store.run((q) => getRunProfileSteps(q, runId))) as {
     profiles?: { reviewer?: { agent: string; model?: string | null } };
   } | null;
   const profile = snapshot?.profiles?.reviewer;
-  const found = profile && (await readers.reviewerPlacement(itemId, profile, now));
+  const found = profile && (await readers.reviewerPlacement(item.id, profile, now));
   if (!found || found.runners.some((runner) => runner.rejection === null)) return null;
   const quota = found.runners.find((runner) => runner.code === "quota_cooldown");
   if (quota) return usageLimit(found.agent, quota.cooldown?.until ?? null);
@@ -147,8 +183,7 @@ async function reviewerWait(
 
 async function lastTool(
   store: Db,
-  runId: string,
-  generation: number,
+  { runId, generation }: ItemCommand,
   openEvent: NonNullable<CheckActivityReaders["openEvent"]>,
 ): Promise<string | null> {
   try {

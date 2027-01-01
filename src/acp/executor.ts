@@ -15,7 +15,7 @@ export async function executeItem({
   ...options
 }: ExecuteItemOptions): Promise<ExecuteItemResult> {
   const stored = storedCandidate === true && options.workspace !== undefined;
-  const independent = options.mirrors === false || storedCandidate === true;
+  const independent = storedCandidate === true;
   const mirror = independent
     ? { path: worktreePath(options.pawsRoot, options.itemId) }
     : await ensureBareMirror({

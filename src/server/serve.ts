@@ -1,15 +1,24 @@
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { networkFor } from "../network";
 import { manageHelpers } from "../helper-models";
 import { repositoryIdOf } from "../core";
 import type { IssueIntake } from "../issue-intake";
-import { handleIssueSourceRequest, ISSUE_SOURCES_PATH, type IssueSources } from "../issue-sources";
-import type { AgentProvider } from "../plugins";
+import {
+  handleIssueSourceRequest,
+  ISSUE_SOURCES_PATH,
+  sourceContracts,
+  type IssueSources,
+} from "../issue-sources";
+import type { AgentWithSignIns } from "../plugins";
 import { handleInstalledAgentsRequest } from "./installed-agents";
-import { sameToken, readJson } from "../settings";
+import { sameToken } from "../settings";
+import { readBody, send } from "../http-contract";
+import { collectContract } from "../probe-collector";
+import { statusContracts as contracts } from "../server-status";
 import { approvePreview, workspacePluginSwitchesSteps } from "../db";
 import { ISSUE_VM_DEBUG_PATH, type IssueVmDebug } from "./issue-vm-debug";
 import { routeApp } from "./connected-app";
-import { routeHootIntegration } from "./hoot-integration";
 import {
   manageWebhookSetup,
   manageWorkspaceWebhooks,
@@ -28,7 +37,7 @@ import {
   createLiveRuntimeReader,
   createLiveWorkWriter,
   type ReadRepositoryAccess,
-} from "../mcp";
+} from "../outside-requests";
 import {
   createMcpWorkControl,
   handleMcpWritesRequest,
@@ -47,26 +56,32 @@ import { connectCodeHost } from "./code-host-connect";
 import type { ServerCodeHost } from "./code-host-webhook";
 import { answerWebhook } from "./webhook-server";
 import type { DoctorCheck } from "../doctor";
+import type { SignedInRequests } from "../extensions";
 import { recordDuration } from "../metrics";
 import { observeRequest, type RequestMetrics } from "./request-metrics";
 import type { createRepositoryChecksHandler } from "../repository-checks";
 import { COST_BUDGET_PATH, handleCostBudgetRequest, type createCostsHandler } from "../costs";
-import { ALERTS_PATH, readAlerts, type DeployLagCheck } from "../alerts";
-import { ALERT_DESTINATIONS_PATH, handleAlertDestinationsRequest } from "../alert-destinations";
+import { runnerContracts } from "../runner-control";
+import { itemDriversSteps, stuckWorkContract } from "../liveness";
+import { ALERTS_PATH, alertsContract, readAlerts, type DeployLagCheck } from "../alerts";
+import {
+  ALERT_DESTINATIONS_PATH,
+  handleAlertDestinationsRequest,
+  type ResolveAlertAdapter,
+} from "../alert-destinations";
 import type { PublicTls } from "../deployment";
 import { DEFAULT_HOST, DEFAULT_PORT, loadRuntime, pawsPaths } from "../config";
-import { createFollowUpRoute, saveFindingGroupSteps } from "../follow-ups";
+import { sessionVisibility } from "../session-search";
+import { createFollowUpRoute } from "../follow-ups";
 import { webhookChecksNeeded } from "../config";
 import {
   AGENTS_API_PATH,
+  SESSION_VISIBILITY_PATH,
+  ACCEPTANCE_PATH,
   FINDING_ISSUE_PATH,
   FOLLOW_UP_DISMISS_PATH,
   FOLLOW_UP_START_PATH,
   fakeStatusProvider,
-  FINDINGS_API_PATH,
-  handleFindingsRequest,
-  handleFindingGroupsRequest,
-  FINDING_GROUPS_API_PATH,
   handleStatusRequest,
   dashboardResources,
   SETUP_API_PATH,
@@ -79,6 +94,8 @@ import {
 import {
   isEvidenceFilePath,
   handleEvidenceRequest,
+  evidenceUploadRetry,
+  handleEvidenceUploadRetry,
   handleVisualReviewChanges,
   VISUAL_REVIEW_CHANGES_PATH,
   closeoutEvidenceItemOf,
@@ -92,22 +109,17 @@ import {
 import {
   BRIEF_SETTINGS_PATH,
   handleBriefSettingsRequest,
-  FINDING_SETTINGS_PATH,
-  HOOK_SETTINGS_PATH,
-  SKILL_SETTINGS_PATH,
   handleQueueSettingsRequest,
   REQUIRED_ACCOUNTS_PATH,
   handleRequiredAccountsRequest,
   handleMergeSettingsRequest,
   type MergeSettingsOptions,
-  handleFindingSettingsRequest,
-  handleHookSettingsRequest,
-  handleSkillSettingsRequest,
   handleIssueVmSettingsRequest,
   ISSUE_VM_SETTINGS_PATH,
   handlePluginSettings,
   PLUGIN_PACKAGES_PATH,
   PLUGINS_SETTINGS_PATH,
+  PROJECT_SETTINGS_PATH,
   PLUGIN_ACTIONS_PATH,
   PLUGIN_VALUES_PATH,
   type PluginAdministration,
@@ -131,11 +143,9 @@ import {
   type QueueSettingsOptions,
   type BriefSettingsOptions,
   type StorageUsageSettingsOptions,
-  type SkillSettingsOptions,
   type VmPluginCatalogue,
   type OverlapHoldView,
 } from "../settings";
-import type { SkillResolver, SkillUpdates } from "../skills";
 import {
   auditWorkspaceAccess,
   auditWorkspaceAccessSteps,
@@ -181,6 +191,7 @@ import {
   isIssueVmGrantPath,
   ISSUE_VM_MEMBERS_PATH,
   ISSUE_VM_ORDER_PATH,
+  ISSUE_VM_OWN_SPEND_PATH,
   ISSUE_VM_SPEND_PATH,
 } from "../issue-vm";
 import type { IssueVmProvider, WorkspaceSession } from "../db";
@@ -189,6 +200,8 @@ import {
   createWorkRelationsRoute,
   handleWorkRequest,
   isWorkSchedulesPath,
+  type ProjectDiscovery,
+  PROJECT_ROUTES_PATH,
   WORK_API_PATH,
   WORK_ARCHIVE_PATH,
   WORK_PROPOSALS_PATH,
@@ -210,7 +223,7 @@ import {
 } from "../vm-hosts";
 
 /* Why: Starting work on a tracker's issue, for each workspace. */
-type IssueStarts = {
+type IssueStarts = { discoverProjects?: ProjectDiscovery } & {
   [Name in keyof IssueStartsOption]: (
     workspaceId: string,
     ...input: Parameters<IssueStartsOption[Name]>
@@ -236,13 +249,14 @@ export type ServerOptions = {
     "browse" | "register" | "remove" | "accept" | "change"
   >;
   runnerModels?: (request: Request, principal: WorkspacePrincipal) => Promise<Response>;
-  installedAgents?: () => readonly AgentProvider[];
+  installedAgents?: () => readonly AgentWithSignIns[];
   runnerControl?: (
     request: Request,
     principal: WorkspacePrincipal,
     sessionIds: readonly string[],
   ) => Promise<Response | null>;
   storageUsage?: StorageUsageSettingsOptions["usage"];
+  alertAdapter?: ResolveAlertAdapter | undefined;
   probeCollection?: (
     request: Request,
     context: { csrfToken: string; workspaceId: string } & {
@@ -296,16 +310,22 @@ export type ServerOptions = {
         }
       | undefined,
   ) => Promise<Response | null>;
+  pluginPages?: (
+    request: Request,
+    access: { principal: WorkspacePrincipal; sessionIds: readonly string[] },
+  ) => Promise<Response | null>;
+  workflows?: ServerOptions["pluginPages"];
   hostname?: string;
   port?: number;
   linearWebhookReady?: () => Promise<boolean>;
   codeHost?: ServerCodeHost;
   linearPath?: { route(request: Request): Promise<Response> };
   eventWebhook?: (workspace: string, name: string, request: Request) => Promise<Response>;
+  /* Invariant: The plugins that answer signed-in requests from outside. */
+  signedInRequests?: SignedInRequests;
   issueIntake?: Pick<IssueIntake, "handleWebhook">;
   issueSources?: Pick<IssueSources, "list" | "callback" | "identity" | "identities">;
   riskApproval?: (itemId: string) => Promise<{ head: string; detail: string } | null>;
-  riskSettingsChanged?: () => void;
   webhooks?: boolean | (() => boolean);
   db?: Db;
   store?: Db;
@@ -313,6 +333,7 @@ export type ServerOptions = {
   dashboardNow?: () => Date;
   issueVmDebug?: IssueVmDebug;
   issueVmProviders?: () => readonly IssueVmProvider[];
+  networkSetup?: (request: Request, workspaceId: string, personal: boolean) => Promise<Response>;
   pluginSetup?: () => Promise<NonNullable<SetupResponse["plugins"]>>;
   jobLoop?: () => JobLoopLiveness | null;
   healthDisk?: HealthOptions["disk"];
@@ -332,8 +353,7 @@ export type ServerOptions = {
   visualReviewChanges?: VisualReviewChanges;
   issueStarts?: IssueStarts;
   connectedApp?: (request: Request) => Promise<Response> | undefined;
-  hootIntegration?: (request: Request) => Promise<Response>;
-  hootInstalled?: boolean;
+  receiverHints?: () => { invite: string; issued: string }[];
   agentSettings?: Omit<QueueSettingsOptions, "csrfToken"> & {
     readRunValues?: (
       identifier: string,
@@ -351,14 +371,6 @@ export type ServerOptions = {
       context: { principal: WorkspacePrincipal; csrfToken: string; trustedOrigin?: string },
     ) => Promise<Response>;
     readRepositoryConfig?: MergeSettingsOptions["readRepositoryConfig"];
-  };
-  skillSettings?: {
-    home?: string;
-    root: string;
-    resolver: SkillResolver;
-    updates?: SkillUpdates;
-    objects?: SkillSettingsOptions["objects"];
-    limit?: number;
   };
 };
 
@@ -458,7 +470,8 @@ export function startServer(options: ServerOptions = {}): TlsServer {
   }
   let mcpEndpoint: McpEndpoint | undefined;
   function mcp(): McpEndpoint | null {
-    if (!workspaceAccess?.signIn || !store) return null;
+    const plugins = options.signedInRequests;
+    if (!workspaceAccess?.signIn || !store || !plugins) return null;
     if (mcpEndpoint === undefined) {
       const access = workspaceAccess;
       const env = options.statusEnv ?? process.env;
@@ -467,6 +480,7 @@ export function startServer(options: ServerOptions = {}): TlsServer {
       mcpEndpoint = createMcpEndpoint({
         store,
         signInPath: "/auth/github",
+        plugins,
         ...(control ? { control } : {}),
         origin: () => access.origin,
         reader: createLiveRuntimeReader({
@@ -535,19 +549,19 @@ export function startServer(options: ServerOptions = {}): TlsServer {
           ? await mcp()?.handle(request, { ip })
           : null) ??
         (await (options.connectedApp ?? routeApp)(request)) ??
-        (await routeHootIntegration(request, options.hootIntegration)) ??
         route(request, {
           health,
           ...(codeHost ? { codeHost } : {}),
           eventWebhook: options.eventWebhook,
+          ...(options.signedInRequests ? { signedInRequests: options.signedInRequests } : {}),
           ...(options.issueIntake ? { issueIntake: options.issueIntake } : {}),
           ...(options.issueSources ? { issueSources: options.issueSources } : {}),
           issueVmDebug: options.issueVmDebug,
           issueVmProviders: options.issueVmProviders,
+          networkSetup: options.networkSetup,
           pluginSetup: options.pluginSetup,
           ...(options.dashboardNow ? { dashboardNow: options.dashboardNow } : {}),
           riskApproval: options.riskApproval,
-          riskSettingsChanged: options.riskSettingsChanged,
           webhooks,
           csrfToken,
           ip,
@@ -565,8 +579,9 @@ export function startServer(options: ServerOptions = {}): TlsServer {
           ...(options.doctor ? { doctor: options.doctor } : {}),
           ...(options.costs ? { costs: options.costs } : {}),
           repositoryChecks: options.repositoryChecks,
-          hootInstalled: options.hootInstalled,
+          receiverHints: options.receiverHints,
           ...(options.deployLag ? { deployLag: options.deployLag } : {}),
+          alertAdapter: options.alertAdapter,
           ...(options.probeCollection ? { probeCollection: options.probeCollection } : {}),
           ...(options.executionControls ? { executionControls: options.executionControls } : {}),
           ...(options.readRepositoryAccess
@@ -579,11 +594,12 @@ export function startServer(options: ServerOptions = {}): TlsServer {
           ...(options.sessionMessages ? { sessionMessages: options.sessionMessages } : {}),
           ...(options.needsInput ? { needsInput: options.needsInput } : {}),
           ...(options.findingIssues ? { findingIssues: options.findingIssues } : {}),
+          ...(options.pluginPages ? { pluginPages: options.pluginPages } : {}),
+          ...(options.workflows ? { workflows: options.workflows } : {}),
           ...(options.issueStarts ? { issueStarts: options.issueStarts } : {}),
           ...(options.agentSettings
             ? { agentSettings: { ...options.agentSettings, csrfToken } }
             : {}),
-          ...(options.skillSettings ? { skillSettings: options.skillSettings } : {}),
           ...(db ? { db } : {}),
           ...(store ? { store } : {}),
           ...(statusEnv ? { statusEnv } : {}),
@@ -693,13 +709,14 @@ type Secrets = {
   installedAgents?: ServerOptions["installedAgents"];
   runnerControl?: ServerOptions["runnerControl"];
   storageUsage?: ServerOptions["storageUsage"];
+  alertAdapter?: ServerOptions["alertAdapter"];
   probeCollection?: ServerOptions["probeCollection"];
   vmPluginCatalogue?: ServerOptions["vmPluginCatalogue"];
   doctor?: ServerOptions["doctor"];
   deployLag?: ServerOptions["deployLag"];
   costs?: ServerOptions["costs"];
   repositoryChecks?: ServerOptions["repositoryChecks"];
-  hootInstalled?: ServerOptions["hootInstalled"];
+  receiverHints?: ServerOptions["receiverHints"];
   executionControls?: ServerOptions["executionControls"];
   readRepositoryAccess?: ServerOptions["readRepositoryAccess"];
   mcpWrites?: McpWorkControl | null;
@@ -709,21 +726,23 @@ type Secrets = {
   sessionMessages?: ServerOptions["sessionMessages"];
   needsInput?: ServerOptions["needsInput"];
   findingIssues?: ServerOptions["findingIssues"];
+  pluginPages?: ServerOptions["pluginPages"];
+  workflows?: ServerOptions["workflows"];
   codeHost?: ServerCodeHost;
   issueIntake?: Pick<IssueIntake, "handleWebhook">;
   issueSources?: ServerOptions["issueSources"];
   dashboardNow?: ServerOptions["dashboardNow"];
   issueVmDebug?: IssueVmDebug;
   issueVmProviders?: ServerOptions["issueVmProviders"];
+  networkSetup?: ServerOptions["networkSetup"];
   pluginSetup?: ServerOptions["pluginSetup"];
   riskApproval?: ServerOptions["riskApproval"];
-  riskSettingsChanged?: ServerOptions["riskSettingsChanged"];
   webhooks: () => boolean;
   eventWebhook?: (workspace: string, name: string, request: Request) => Promise<Response>;
+  signedInRequests?: ServerOptions["signedInRequests"];
   csrfToken: string;
   issueStarts?: IssueStarts;
   agentSettings?: ServerOptions["agentSettings"] & { csrfToken: string };
-  skillSettings?: ServerOptions["skillSettings"];
   db?: Db;
   store?: Db;
   statusEnv?: Record<string, string | undefined>;
@@ -750,9 +769,8 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
   }
   if (path === "/api/runner-enrollments" && secrets.runnerHostEnrollment !== undefined)
     return secrets.runnerHostEnrollment(request);
-  const setupHeaders = path === SETUP_API_PATH ? { "cache-control": "no-store" } : undefined;
-  if (setupHeaders && !secrets.workspaceAccess)
-    return Response.json({ error: "Sign in to Paws." }, { status: 401, headers: setupHeaders });
+  if (path === SETUP_API_PATH && !secrets.workspaceAccess)
+    return send(contracts.setup, 401, { error: "Sign in to Paws." });
   if (secrets.workspaceAccess === null && !path.startsWith("/webhooks")) {
     if (isDashboardPage(path)) {
       const page = await handleStatusRequest(request, {});
@@ -805,7 +823,9 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         return Response.json({ error: "Workspace access could not be verified." }, { status: 503 });
       }
       if (access === null || secrets.store === undefined)
-        return Response.json({ error: "Sign in to Paws." }, { status: 401, headers: setupHeaders });
+        return path === SETUP_API_PATH
+          ? send(contracts.setup, 401, { error: "Sign in to Paws." })
+          : Response.json({ error: "Sign in to Paws." }, { status: 401 });
       const { store } = secrets;
       const selected =
         new URL(request.url).searchParams.get("workspaceId") ??
@@ -821,12 +841,19 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         await store.run((q) => auditWorkspaceAccessSteps(q, denied));
         return Response.json({ error: "Workspace access denied." }, { status: 403 });
       }
-      if (path === "/api/settings/issue-sources/identities" && request.method === "GET") {
+      if (path === sourceContracts.identities.path && request.method === "GET") {
         const { workspaceId, userId } = access.principal;
         const sources = (await secrets.issueSources?.identities(workspaceId, userId)) ?? [];
-        return Response.json({ sources }, { headers: { "Cache-Control": "no-store" } });
+        return send(sourceContracts.identities, 200, { sources });
       }
+      const agentAccountsPath = "/api/runners/agent-accounts";
+      const accountRequest = path === agentAccountsPath || path.startsWith(agentAccountsPath + "/");
       const privileged =
+        path === runnerContracts.list.path ||
+        (path.startsWith(runnerContracts.list.path + "/") &&
+          path !== ISSUE_VMS_PATH &&
+          path !== "/api/runners/models" &&
+          !accountRequest) ||
         (path.startsWith("/api/settings/") &&
           !(
             (path === ISSUE_VM_MEMBERS_PATH ||
@@ -841,6 +868,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
             path.startsWith(ISSUE_SOURCES_PATH + "/") &&
             /^\/[a-z][a-z0-9-]*\/callback$/.test(path.slice(ISSUE_SOURCES_PATH.length))
           ) &&
+          path !== ISSUE_VM_OWN_SPEND_PATH &&
           path !== PLUGIN_ACTIONS_PATH &&
           path !== PLUGIN_VALUES_PATH) ||
         (path === ISSUE_STARTS_API_PATH && request.method !== "GET");
@@ -864,6 +892,12 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
           { status: 403 },
         );
       }
+      if (path === "/api/settings/network-setup" && secrets.networkSetup)
+        return secrets.networkSetup(
+          request,
+          access.principal.workspaceId,
+          workspace.mode === "local",
+        );
       if (path === "/api/settings/helpers") {
         const { home } = loadRuntime(secrets.statusEnv ?? process.env).env;
         return manageHelpers(request, access.principal, {
@@ -885,7 +919,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
           store,
           principal: access.principal,
           secretsDir: pawsPaths(runtime.env.home).secretsDir,
-          hoot: secrets.hootInstalled ?? false,
+          receiverHints: secrets.receiverHints?.(),
         });
       }
       if (path === "/api/workspaces/github-integration" && secrets.db) {
@@ -905,16 +939,15 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       const { workspaceId, userId } = access.principal;
       if (path === SETUP_API_PATH) {
         if (request.method !== "GET")
-          return Response.json(
-            { error: "Method not allowed" },
-            { status: 405, headers: setupHeaders },
-          );
+          return send(contracts.setup, 405, { error: "Method not allowed" });
         const admin = isWorkspaceAdmin(principal.role);
         const providers = secrets.issueVmProviders?.() ?? [];
         const plugins = await secrets.pluginSetup?.();
         const at = (secrets.dashboardNow?.() ?? new Date()).getTime();
+        const setupClient = await workspace.clientId();
         const setup = await store.run(function* (q): Steps<SetupResponse> {
-          const facts = yield* viewerSetupFactsSteps(q, workspaceId, userId, admin);
+          const visible = yield* workspaceSessionIdsSteps(q, workspaceId, userId, setupClient);
+          const facts = yield* viewerSetupFactsSteps(q, workspaceId, userId, admin, visible);
           const viewer = { workspaceId, memberUserId: userId, at };
           return {
             role: admin ? "admin" : "member",
@@ -929,13 +962,19 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
             issueVmAllowance: (yield* issueVmAllowanceSteps(q, viewer)) > 0,
           };
         });
-        return Response.json(setup, { headers: setupHeaders });
+        if (setup.local && admin) {
+          const folder =
+            secrets.agentSettings?.home ?? loadRuntime(secrets.statusEnv ?? process.env).env.home;
+          setup.dataFolder = folder === join(homedir(), ".paws") ? "~/.paws" : folder;
+        }
+        return send(contracts.setup, 200, setup);
       }
       if (path === MCP_CONNECTIONS_API_PATH || path.startsWith(`${MCP_CONNECTIONS_API_PATH}/`)) {
         const response = await handleMcpConnectionsRequest(request, {
           store,
           principal: access.principal,
           now: Date.now,
+          ...(secrets.signedInRequests ? { plugins: secrets.signedInRequests } : {}),
           ...(secrets.readRepositoryAccess ? { readRepository: secrets.readRepositoryAccess } : {}),
         });
         if (response !== null) return response;
@@ -963,26 +1002,14 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       if (path === "/api/questions/preview") {
         if (request.method !== "POST" || !sameToken(request.headers.get("x-paws-csrf"), csrfToken))
           return new Response(null, { status: 403 });
-        const data = await readJson(request).catch(() => null);
-        if (
-          !data ||
-          typeof data !== "object" ||
-          !("itemId" in data) ||
-          typeof data.itemId !== "string" ||
-          !("runId" in data) ||
-          typeof data.runId !== "string" ||
-          !("head" in data) ||
-          typeof data.head !== "string" ||
-          !("url" in data) ||
-          typeof data.url !== "string"
-        )
-          return new Response(null, { status: 400 });
+        const data = await readBody(contracts.preview, request, 128 * 1024).catch(() => null);
+        if (!data) return new Response(null, { status: 400 });
         const ok = await approvePreview(
           store,
           { workspaceId, userId, sessionIds },
           { itemId: data.itemId, runId: data.runId, url: data.url, head: data.head },
         );
-        return Response.json({ ok }, { status: ok ? 200 : 409 });
+        return send(contracts.preview, ok ? 200 : 409, { ok });
       }
       if (path === "/api/execution-controls" && secrets.executionControls !== undefined) {
         const response = await secrets.executionControls(request, access.principal, sessionIds);
@@ -1003,7 +1030,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
           db: store,
           principal: access.principal,
         }))!;
-      if (path.startsWith("/api/runners/agent-accounts") && secrets.agentAccounts !== undefined) {
+      if (accountRequest && secrets.agentAccounts !== undefined) {
         const response = await secrets.agentAccounts(request, access.principal);
         if (response !== null) return response;
       }
@@ -1033,6 +1060,13 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
           principal: access.principal,
           session: access.session,
         });
+      if (path === SESSION_VISIBILITY_PATH)
+        return sessionVisibility(store, request, {
+          principal: access.principal,
+          session: access.session,
+          origin: workspace.origin,
+          sessionIds,
+        });
       if (path === WORK_ARCHIVE_PATH) {
         const response = await createWorkArchiveRoute({ db: store })(request, {
           principal: access.principal,
@@ -1046,6 +1080,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         }
       }
       if (
+        path === PROJECT_ROUTES_PATH ||
         path === WORK_API_PATH ||
         path === WORK_PROPOSALS_PATH ||
         path === WORK_TEMPLATES_PATH ||
@@ -1053,6 +1088,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         isWorkSchedulesPath(path)
       )
         return (await handleWorkRequest(request, {
+          discoverProjects: secrets.issueStarts?.discoverProjects,
           store,
           principal: access.principal,
           session: access.session,
@@ -1095,7 +1131,10 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         });
         if (response !== null) return response;
       }
-      if (path === FINDING_ISSUE_PATH && secrets.findingIssues !== undefined) {
+      if (
+        (path === FINDING_ISSUE_PATH || path === ACCEPTANCE_PATH) &&
+        secrets.findingIssues !== undefined
+      ) {
         const response = await secrets.findingIssues(request, {
           principal: access.principal,
           session: access.session,
@@ -1104,6 +1143,11 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         });
         if (response !== null) return response;
       }
+      const viewer = { principal: access.principal, sessionIds };
+      const page =
+        (await secrets.pluginPages?.(request, viewer)) ??
+        (await secrets.workflows?.(request, viewer));
+      if (page) return page;
     }
   }
   if (path === "/api/link-asks" && secrets.linkAsks !== undefined) {
@@ -1137,23 +1181,13 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       submit: secrets.visualReviewChanges,
     }))!;
   }
-  if (path === FINDING_GROUPS_API_PATH) {
-    if (!secrets.store) return Response.json({ error: "Not found." }, { status: 404 });
-    return (await handleFindingGroupsRequest(request, {
-      saveGroup: saveFindingGroupSteps,
-      ...(workspace ? { clientId: await workspace.clientId() } : {}),
-      store: secrets.store,
-      ...(principal ? { principal } : {}),
-      ...(sessionIds ? { sessionIds } : {}),
-    }))!;
-  }
-  if (path === FINDINGS_API_PATH) {
-    if (secrets.store === undefined) return Response.json({ error: "Not found." }, { status: 404 });
-    return (await handleFindingsRequest(request, {
-      store: secrets.store,
-      ...(principal === undefined ? {} : { principal }),
-      ...(sessionIds === undefined ? {} : { sessionIds }),
-    }))!;
+  if (path === evidenceUploadRetry.path) {
+    if (!secrets.db) return Response.json({ error: "Not found." }, { status: 404 });
+    return handleEvidenceUploadRetry(request, {
+      store: secrets.store ?? secrets.db,
+      principal,
+      sessionIds,
+    });
   }
   if (isEvidenceFilePath(path)) {
     if (secrets.db === undefined || secrets.evidenceDir === undefined)
@@ -1165,53 +1199,12 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       sessionIds,
     }))!;
   }
-  if (path === "/api/runners" && request.method === "GET" && !secrets.runnerControl)
-    return Response.json({
+  if (path === runnerContracts.list.path && request.method === "GET" && !secrets.runnerControl)
+    return send(runnerContracts.list, 200, {
       runners: [],
       setupRequired: true,
       workspaceReady: workspace !== undefined,
     });
-  if (path === SKILL_SETTINGS_PATH && secrets.skillSettings && secrets.store) {
-    const store = secrets.store;
-    return (await handleSkillSettingsRequest(request, {
-      ...secrets.skillSettings,
-      workspaceId: principal?.workspaceId,
-      store,
-      csrfToken,
-      ...(principal === undefined ? {} : { role: principal.role }),
-      audit: (action, subject) =>
-        auditWorkspaceAccess(store, {
-          workspaceId: principal?.workspaceId ?? null,
-          userId: principal?.userId ?? null,
-          action,
-          subject,
-          now: Date.now(),
-        }),
-      ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
-    }))!;
-  }
-  if (path === FINDING_SETTINGS_PATH && secrets.store) {
-    const store = secrets.store;
-    const workspaceId = principal?.workspaceId ?? (await store.run(firstWorkspaceIdSteps));
-    if (!workspaceId) return Response.json({ error: "Set up a workspace first." }, { status: 404 });
-    const home = secrets.agentSettings?.home;
-    return (await handleFindingSettingsRequest(request, {
-      store,
-      csrfToken,
-      workspaceId,
-      ...(home === undefined ? {} : { home }),
-      ...(principal === undefined ? {} : { role: principal.role }),
-      audit: (action, subject) =>
-        auditWorkspaceAccess(store, {
-          workspaceId: principal?.workspaceId ?? null,
-          userId: principal?.userId ?? null,
-          action,
-          subject,
-          now: Date.now(),
-        }),
-      ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
-    }))!;
-  }
   if (
     (path === ISSUE_SOURCES_PATH || path.startsWith(`${ISSUE_SOURCES_PATH}/`)) &&
     secrets.issueSources &&
@@ -1255,6 +1248,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
   if (path === ALERT_DESTINATIONS_PATH && secrets.store) {
     const runtime = loadRuntime(secrets.statusEnv ?? process.env);
     return handleAlertDestinationsRequest(request, {
+      alertAdapter: secrets.alertAdapter,
       store: secrets.store,
       secretsDir: pawsPaths(runtime.env.home).secretsDir,
       origin: runtime.publicUrl ?? "http://127.0.0.1:8787",
@@ -1265,7 +1259,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
   }
   if (path === "/api/settings/probes/collect" && secrets.probeCollection && secrets.store) {
     const workspaceId = principal?.workspaceId ?? (await secrets.store.run(firstWorkspaceIdSteps));
-    if (!workspaceId) return Response.json({ error: "Set up a workspace first." }, { status: 404 });
+    if (!workspaceId) return send(collectContract, 404, { error: "Set up a workspace first." });
     return secrets.probeCollection(request, {
       csrfToken,
       workspaceId,
@@ -1296,27 +1290,39 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
   if (/^\/api\/repositories(?:\/|$)/.test(path) && secrets.repositoryChecks)
     return secrets.repositoryChecks(request, principal);
   if (path === "/api/costs" && secrets.costs) return secrets.costs(request, principal);
-  if (path === ALERTS_PATH && secrets.store) {
+  if (path === stuckWorkContract.path && secrets.store) {
     if (request.method !== "GET")
-      return Response.json({ error: "Method not allowed" }, { status: 405 });
+      return send(stuckWorkContract, 405, { error: "Method not allowed" });
+    if (!principal || !isWorkspaceAdmin(principal.role))
+      return send(stuckWorkContract, 403, { error: "Workspace admin required." });
+    const workspaceId = principal.workspaceId;
+    const report = await secrets.store.run((q) =>
+      itemDriversSteps(q, Date.now(), { workspaceId, codeHostMissing: !secrets.codeHost }),
+    );
+    return send(stuckWorkContract, 200, report);
+  }
+  if (path === ALERTS_PATH && secrets.store) {
+    if (request.method !== "GET") return send(alertsContract, 405, { error: "Method not allowed" });
     if (principal !== undefined && !isWorkspaceAdmin(principal.role))
-      return Response.json({ error: "Workspace admin required." }, { status: 403 });
-    return Response.json([
-      ...(await readAlerts(
+      return send(alertsContract, 403, { error: "Workspace admin required." });
+    return send(
+      alertsContract,
+      200,
+      await readAlerts(
         secrets.store,
         Date.now(),
         secrets.deployLag,
         principal?.workspaceId,
         secrets.codeHost?.plugin,
-      )),
-    ]);
+      ),
+    );
   }
   if (path === "/api/settings/doctor" && secrets.doctor) {
     if (request.method !== "GET")
-      return Response.json({ error: "Method not allowed" }, { status: 405 });
+      return send(contracts.doctor, 405, { error: "Method not allowed" });
     if (principal !== undefined && !isWorkspaceAdmin(principal.role))
-      return Response.json({ error: "Workspace admin required." }, { status: 403 });
-    return Response.json({
+      return send(contracts.doctor, 403, { error: "Workspace admin required." });
+    return send(contracts.doctor, 200, {
       checks: await secrets.doctor({
         workspaceId: principal?.workspaceId ?? null,
         fresh: new URL(request.url).searchParams.get("fresh") === "1",
@@ -1385,7 +1391,12 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
   }
 
   if (
-    [PLUGINS_SETTINGS_PATH, PLUGIN_ACTIONS_PATH, PLUGIN_VALUES_PATH].includes(path) &&
+    [
+      PLUGINS_SETTINGS_PATH,
+      PLUGIN_ACTIONS_PATH,
+      PLUGIN_VALUES_PATH,
+      PROJECT_SETTINGS_PATH,
+    ].includes(path) &&
     principal &&
     secrets.agentSettings &&
     secrets.store
@@ -1464,24 +1475,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
     }))!;
   }
-  if (path === HOOK_SETTINGS_PATH && secrets.store) {
-    const store = secrets.store;
-    return (await handleHookSettingsRequest(request, {
-      ...secrets.skillSettings,
-      store,
-      csrfToken,
-      ...(principal === undefined ? {} : { role: principal.role }),
-      audit: (action, subject) =>
-        auditWorkspaceAccess(store, {
-          workspaceId: principal?.workspaceId ?? null,
-          userId: principal?.userId ?? null,
-          action,
-          subject,
-          now: Date.now(),
-        }),
-      ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
-    }))!;
-  }
   if (secrets.agentSettings) {
     const { upToDateRules, riskGate, ...agentSettings } = secrets.agentSettings;
     const repositoryNames = (store: Db) =>
@@ -1521,7 +1514,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       (await handleMergeSettingsRequest(request, {
         ...shared,
         ...(principal === undefined ? {} : { role: principal.role }),
-        ...(secrets.riskSettingsChanged ? { changed: secrets.riskSettingsChanged } : {}),
         ...(secrets.store
           ? {
               hotFiles: (rule) => secrets.store!.run((q) => hotFilesSteps(q, Date.now(), rule)),
@@ -1551,7 +1543,13 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     ...(principal === undefined ? {} : { viewerId: principal.userId }),
     ...(principal === undefined
       ? {}
-      : { viewer: { workspaceId: principal.workspaceId, userId: principal.userId } }),
+      : {
+          viewer: {
+            workspaceId: principal.workspaceId,
+            userId: principal.userId,
+            admin: isWorkspaceAdmin(principal.role),
+          },
+        }),
     ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
     ...(issueStarts && startsFor !== undefined
       ? {

@@ -30,7 +30,8 @@ import {
   type PluginDefinition,
   type PluginSecretSlot,
 } from "../plugins";
-import { json } from "./handler";
+import { readBody, send, type RouteContract } from "../http-contract";
+import { pluginContracts as routes, facts, Result } from "./http-contracts";
 
 export const PLUGIN_ACTIONS_PATH = "/api/settings/plugins/actions";
 export const PLUGIN_VALUES_PATH = "/api/settings/plugins/values";
@@ -149,17 +150,7 @@ function cleaner(secrets: ReadonlyMap<string, string>) {
 }
 type Clean = ReturnType<typeof cleaner>;
 
-const facts = z.array(z.object({ name: z.string(), text: z.string() }));
 const Status = z.object({ connected: z.boolean().optional(), facts: facts.optional() });
-const Result = z.discriminatedUnion("kind", [
-  z.object({
-    kind: z.literal("status"),
-    state: z.enum(["working", "limited", "rejected", "unreachable"]),
-    facts,
-  }),
-  z.object({ kind: z.literal("message"), text: z.string() }),
-  z.object({ kind: z.literal("open"), url: z.string() }),
-]);
 const cleanFacts = (clean: Clean, list: z.infer<typeof facts>) =>
   list.slice(0, 32).map(({ name, text }) => ({
     name: clean(name).slice(0, 200),
@@ -196,8 +187,6 @@ async function ask<T>(
 }
 
 const scopeOf = ({ scope = "workspace" }: PluginAction) => scope;
-const forAdmins = (action: PluginAction) =>
-  scopeOf(action) === "workspace" && action.adminOnly !== false;
 
 async function contextOf(parts: PluginParts, id: string, scope: "workspace" | "member") {
   const { store, workspaceId, userId } = parts;
@@ -210,7 +199,7 @@ async function contextOf(parts: PluginParts, id: string, scope: "workspace" | "m
   return { workspaceId, memberId: userId, values: { ...saved, ...own?.rows[0]!.effective } };
 }
 
-/* Invariant: What the pages draw for one plugin beside the workspace's form. */
+/* Invariant: What the pages draw for one plugin beside the workspace's form. A member gets only their own part. */
 export async function readPluginParts(parts: PluginParts, id: string) {
   const { store, plugins, workspaceId, userId, admin } = parts;
   const definition = parts.definition(id)!;
@@ -244,7 +233,6 @@ export async function readPluginParts(parts: PluginParts, id: string) {
           .filter(
             (action) =>
               scopeOf(action) === scope &&
-              (admin || !forAdmins(action)) &&
               (connected === undefined ||
                 action.when === undefined ||
                 (action.when === "connected") === connected),
@@ -269,6 +257,7 @@ export async function readPluginParts(parts: PluginParts, id: string) {
       actions: buttons("member", shown?.connected),
     };
   };
+  if (!admin) return { member: await own() };
   const repositories = async () => {
     const part = settingsPart(settings, "repository");
     if (!settingNames(part).length) return;
@@ -289,19 +278,19 @@ export async function readPluginParts(parts: PluginParts, id: string) {
       fields: part.fields ?? [],
       defaults: read!.defaults,
       rows: read!.rows.map(({ revision, values }, index) => ({
-        ...(admin ? listed[index]! : { repository: listed[index]!.repository }),
+        ...listed[index]!,
         revision,
         values,
       })),
     };
   };
   const copied = async () => {
-    if (!admin || !settings.copy?.length) return [];
+    if (!settings.copy?.length) return [];
     const known = await plugins.addresses?.(workspaceId, id, parts.origin);
     return settings.copy.map((entry) => ({ ...entry, value: known?.[entry.id] ?? null }));
   };
   const [shown, member, repository, copy] = await Promise.all([
-    admin ? status("workspace") : undefined,
+    status("workspace"),
     own(),
     repositories(),
     copied(),
@@ -317,31 +306,23 @@ export async function readPluginParts(parts: PluginParts, id: string) {
   };
 }
 
-const invalid = () => json({ error: "Check the plugin settings and try again." }, 400);
-const denied = () => json({ error: "Workspace access denied." }, 403);
-const turnedOff = () => json({ error: "This plugin is turned off." }, 409);
-const record = z.record(z.string(), z.unknown());
-
-const SaveValues = z.strictObject({
-  pluginId: z.string(),
-  // Invariant: Without a repository these are the values of the person who saves.
-  repository: z.string().optional(),
-  expectedRevision: z.number().int().nonnegative(),
-  values: record,
-});
-
-export async function savePluginValues(parts: PluginParts, body: unknown): Promise<Response> {
-  const parsed = SaveValues.safeParse(body);
-  if (!parsed.success) return invalid();
-  const { pluginId, repository, expectedRevision, values } = parsed.data;
+const invalid = (op: RouteContract) =>
+  send(op, 400, { error: "Check the plugin settings and try again." });
+const denied = (op: RouteContract) => send(op, 403, { error: "Workspace access denied." });
+const turnedOff = (op: RouteContract) => send(op, 409, { error: "This plugin is turned off." });
+export async function savePluginValues(parts: PluginParts, request: Request): Promise<Response> {
+  const op = routes.values;
+  const input = await readBody(op, request, 128 * 1024).catch(() => null);
+  if (!input) return invalid(op);
+  const { pluginId, repository, expectedRevision, values } = input;
   const { store, workspaceId, userId } = parts;
   if (repository !== undefined) {
     const known = () => store.run((q) => memberRepositoriesSteps(q, workspaceId, userId));
-    if (!parts.admin || !(await known()).includes(repository)) return denied();
+    if (!parts.admin || !(await known()).includes(repository)) return denied(op);
   }
   const definition = parts.definition(pluginId);
-  if (!definition) return invalid();
-  if (parts.off.includes(pluginId)) return turnedOff();
+  if (!definition) return invalid(op);
+  if (parts.off.includes(pluginId)) return turnedOff(op);
   const scope = repository === undefined ? "member" : "repository";
   const id = repository ?? userId;
   const rows = repository === undefined ? undefined : parts.plugins.repositoryRows?.get(pluginId);
@@ -368,16 +349,8 @@ export async function savePluginValues(parts: PluginParts, body: unknown): Promi
       : `Updated settings of ${pluginId} for ${repository}`,
   );
   const row = (await rows?.list(workspaceId, [id]))?.[0];
-  return json({ saved: true, note: row?.note, checkAgain: row?.checkAgain, ...saved });
+  return send(op, 200, { saved: true, note: row?.note, checkAgain: row?.checkAgain, ...saved });
 }
-
-const Press = z.strictObject({
-  pluginId: z.string(),
-  action: z.string(),
-  // Invariant: The form as it is on the page. Left out: the saved one.
-  values: record.optional(),
-  secrets: z.record(z.string(), z.string()).optional(),
-});
 
 /* Invariant: One press at a time, also with several Paws processes. A press that Paws never ended, as after a crash, stops counting on its own. */
 async function hold(store: Db, key: string, forMs: number) {
@@ -393,6 +366,7 @@ async function hold(store: Db, key: string, forMs: number) {
 
 /* Security: A saved secret never goes to a server that the form names after it was saved. */
 export function secretStays(
+  op: RouteContract,
   slots: readonly PluginSecretSlot[],
   saved: ReadonlyMap<string, string>,
   before: Values,
@@ -400,29 +374,25 @@ export function secretStays(
 ): Response | null {
   const slot = movedSecret(slots, (id) => saved.has(id), before, next);
   const error = `Remove the saved “${slot?.label}” before you change to another server.`;
-  return slot ? json({ error }, 409) : null;
+  return slot ? send(op, 409, { error }) : null;
 }
 
-export async function pressPluginButton(parts: PluginParts, body: unknown): Promise<Response> {
-  const parsed = Press.safeParse(body);
-  if (!parsed.success) return invalid();
-  const { pluginId: id, action: wanted, values, secrets = {} } = parsed.data;
+export async function pressPluginButton(parts: PluginParts, request: Request): Promise<Response> {
+  const op = routes.actions;
+  const input = await readBody(op, request, 128 * 1024).catch(() => null);
+  if (!input) return invalid(op);
+  const { pluginId: id, action: wanted, values, secrets = {} } = input;
   const { store, plugins, workspaceId, userId } = parts;
   const definition = parts.definition(id);
   const action = definition?.settings?.actions?.find((entry) => entry.id === wanted);
   const link = action && scopeOf(action) === "member" ? parts.accountLinks.get(id) : undefined;
   const plugin = plugins.actions?.get(id);
   if (!definition || !action || !(link ?? plugin?.press ?? plugin?.runAction))
-    return json({ error: "This plugin has no such button. Reload and try again." }, 404);
+    return send(op, 404, { error: "This plugin has no such button. Reload and try again." });
   const scope = scopeOf(action);
-  // Security: Only an admin fills in the workspace's form, so nobody else can have its saved secrets used with other values.
-  if (
-    !parts.admin &&
-    (forAdmins(action) || (scope === "workspace" && (values || parsed.data.secrets)))
-  )
-    return denied();
-  if (parts.off.includes(id)) return turnedOff();
-  if (scope === "member" && Object.keys(secrets).length) return invalid();
+  if (scope === "workspace" && !parts.admin) return denied(op);
+  if (parts.off.includes(id)) return turnedOff(op);
+  if (scope === "member" && Object.keys(secrets).length) return invalid(op);
 
   const used = await parts.savedSecrets(id);
   const slots = parts.slots(id);
@@ -431,12 +401,12 @@ export async function pressPluginButton(parts: PluginParts, body: unknown): Prom
   for (const [slot, value] of Object.entries(secrets)) {
     const declared = slots.find((entry) => entry.id === slot);
     const text = declared && secretText(declared, value);
-    if (!text) return invalid();
+    if (!text) return invalid(op);
     used.set(slot, text);
   }
   const context = await contextOf(parts, id, scope);
   if (values && scope === "workspace") {
-    const refused = secretStays(slots, kept, context.values, values);
+    const refused = secretStays(op, slots, kept, context.values, values);
     if (refused) return refused;
     context.values = parts.checkValues(id, values);
   }
@@ -451,7 +421,7 @@ export async function pressPluginButton(parts: PluginParts, body: unknown): Prom
   const key = `plugin-action:${workspaceId}:${id}:${wanted}:${who}`;
   const release = await hold(store, key, timeoutMs + 10_000);
   if (!release)
-    return json({ error: `"${action.label}" is still running. Wait until it is done.` }, 409);
+    return send(op, 409, { error: `"${action.label}" is still running. Wait until it is done.` });
   try {
     await parts.audit(`Used "${action.label}" of ${id}`);
     const cookies: string[] = [];
@@ -465,17 +435,14 @@ export async function pressPluginButton(parts: PluginParts, body: unknown): Prom
     });
     if ("failed" in asked)
       return asked.failed === "late"
-        ? json(
-            {
-              error: `The plugin didn't answer in ${timeoutMs / 1000} seconds, so Paws stopped it.`,
-            },
-            504,
-          )
-        : json({ error: "The plugin couldn't do this. Try again." }, 502);
+        ? send(op, 504, {
+            error: `The plugin didn't answer in ${timeoutMs / 1000} seconds, so Paws stopped it.`,
+          })
+        : send(op, 502, { error: "The plugin couldn't do this. Try again." });
     const result = shownResult(asked.answer, action, definition, cleaner(used));
-    if ("error" in result) return json(result, 502);
+    if ("error" in result) return send(op, 502, result);
     if (scope === "workspace" && action.kind !== "check") await plugins.saved?.(id);
-    const response = json({ result });
+    const response = send(op, 200, { result });
     for (const cookie of cookies) response.headers.append("set-cookie", cookie);
     return response;
   } finally {

@@ -76,7 +76,7 @@ export function createIssueStart(reload: () => Promise<void>) {
     const source = fields.get("source") ?? trackers[0]?.source;
     button.disabled = true;
     button.textContent = "Starting…";
-    status.textContent = "";
+    renderMarkup(status, "");
     showPanelError(panel, null);
     try {
       const response = await fetch(ISSUE_STARTS_API_PATH, {

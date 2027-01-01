@@ -4,6 +4,7 @@ import type { OrchestratorOptions } from "../../src/loop";
 import { runnerCheckout } from "../helpers";
 import storedCandidate from "./mirrors-off-rulecheck";
 import { STARTER, type Proof } from "./harness";
+import { checksOf } from "../closeout-runner";
 
 type Remote = NonNullable<OrchestratorOptions["remoteExecution"]>;
 const TITLE = "This item reached its agent spend budget.";
@@ -34,7 +35,7 @@ items:
       agentForItem:
         (...[, onDispatch]: Parameters<Remote["agentForItem"]>) =>
         async (options) => {
-          if (options.role === "implementer" && !options.prepareOnly && !options.checksCommand) {
+          if (options.role === "implementer" && !options.prepareOnly && !checksOf(options)) {
             const split = options.prompt.includes("call propose_split");
             if (split && stagingFailures++ === 0) throw new Error("input staging failed");
             await store.transaction((q) => onDispatch!(q, options.runId!, "agentbox"));

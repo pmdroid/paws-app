@@ -1,8 +1,9 @@
 import { widgetAgent } from "./fixtures/widget-agent";
 import { getWorkItemSteps } from "../../src/db";
 import { askSteps } from "../../src/loop";
-import { answerSteps, findOpenQuestionSteps, getQuestionSteps } from "../../src/questions";
+import { findOpenQuestionSteps, getQuestionSteps } from "../../src/questions";
 import type { Proof } from "./harness";
+import { answerOpenSteps } from "../questions";
 
 const NATIVE_ID = "01JZNATIVE0000000000000001";
 
@@ -86,7 +87,7 @@ export default {
     );
 
     const answered = await proof.store.transaction((q) =>
-      answerSteps(q, {
+      answerOpenSteps(q, {
         sessionId: item.sessionId,
         deliveryId: "fixture-answer-1",
         body: "Yes",

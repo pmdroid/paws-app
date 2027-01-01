@@ -42,7 +42,6 @@ export const PULL_COMMENT_MAX_SETTLE_MS = 5 * 60_000;
 export type PullFeedbackWait = {
   quietMs: number;
   maxMs: number;
-  reviewMaxMs?: number;
 };
 export const DEFAULT_PULL_FEEDBACK_WAIT: PullFeedbackWait = {
   quietMs: PULL_COMMENT_SETTLE_MS,

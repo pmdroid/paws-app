@@ -1,14 +1,16 @@
+import { send, readBody } from "../http-contract";
+import { resourceContracts as routes } from "./resources";
+import { JsonBodyError } from "../webhook-body";
 import {
   loadSettings,
   maxAwakeMsFrom,
-  parseTimeLimitSettings,
   readTimeLimitSettings,
   writeTimeLimits,
   type StoredTimeLimits,
 } from "../config";
 import { journalCaught } from "../journal";
 import { isWorkspaceAdmin } from "../workspace";
-import { json, localRequest, readJson, sameToken } from "./handler";
+import { localRequest, sameToken } from "./handler";
 
 export const TIME_LIMIT_SETTINGS_PATH = "/api/settings/time-limits";
 
@@ -25,28 +27,40 @@ export async function handleTimeLimitSettingsRequest(
   options: TimeLimitSettingsOptions,
 ): Promise<Response | null> {
   if (new URL(request.url).pathname !== TIME_LIMIT_SETTINGS_PATH) return null;
+  const op = request.method === "PUT" ? routes.saveTime : routes.time;
   if (!localRequest(request, options.trustedOrigin))
-    return json({ error: "Time limit settings are only available on the local Paws origin" }, 403);
+    return send(op, 403, {
+      error: "Time limit settings are only available on the local Paws origin",
+    });
   const listing = () => {
     try {
-      return json(readTimeLimitSettings(loadSettings(options.home), maxAwakeMsFrom()));
+      return send(op, 200, readTimeLimitSettings(loadSettings(options.home), maxAwakeMsFrom()));
     } catch (error) {
       journalCaught(error, "time-limits.handleTimeLimitSettingsRequest.read", null);
-      return json({ error: "Time limit settings could not be read" }, 503);
+      return send(op, 503, { error: "Time limit settings could not be read" });
     }
   };
   if (request.method === "GET") return listing();
-  if (request.method !== "PUT") return json({ error: "Method not allowed" }, 405);
+  if (request.method !== "PUT") return send(op, 405, { error: "Method not allowed" });
   if (options.role !== undefined && !isWorkspaceAdmin(options.role))
-    return json({ error: "Only workspace admins can change time limits." }, 403);
+    return send(op, 403, { error: "Only workspace admins can change time limits." });
   if (!sameToken(request.headers.get("x-paws-csrf"), options.csrfToken))
-    return json({ error: "CSRF token missing" }, 403);
+    return send(op, 403, { error: "CSRF token missing" });
   let settings: StoredTimeLimits;
   try {
-    settings = parseTimeLimitSettings(await readJson(request));
+    settings = (await readBody(routes.saveTime, request, 128 * 1024)).default;
   } catch (error) {
+    if (error instanceof JsonBodyError)
+      return send(op, 400, {
+        error:
+          error.reason === "size"
+            ? "Body too large"
+            : error.reason === "missing"
+              ? "Missing body"
+              : "Expected JSON",
+      });
     journalCaught(error, "time-limits.handleTimeLimitSettingsRequest.parse", null);
-    return json({ error: error instanceof Error ? error.message : "Invalid time limits" }, 400);
+    return send(op, 400, { error: error instanceof Error ? error.message : "Invalid time limits" });
   }
   await writeTimeLimits(options.home, settings);
   await options.audit(

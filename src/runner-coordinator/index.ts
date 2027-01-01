@@ -10,7 +10,7 @@ import {
   type RunnerRequestLabels,
 } from "../runner-control";
 import { startEnrollmentListener, type RunnerEnrollmentListener } from "./enrollment-listener";
-import { createRunnerResults } from "../runner-results";
+import { createRunnerResults, type SettleTurnSteps } from "../runner-results";
 import { createRunnerHelpers } from "../runner-helpers";
 import { takeRejectedFields, type RunnerCommandEnvelope } from "../runner-protocol";
 import { createRunnerHealth } from "../runner-health";
@@ -71,14 +71,13 @@ export type RunnerServiceOptions = {
   providerPilot?: Parameters<typeof createRunnerWork>[0]["providerPilot"];
   agents?: Parameters<typeof createRunnerWork>[0]["agents"];
   renewSignIn?: Parameters<typeof createRunnerWork>[0]["renewSignIn"];
+  settleTurnSteps?: SettleTurnSteps;
 };
 
 export type RunnerHttpOptions = {
   root: string;
   now?: () => number;
   repositoryAccess?: RunnerRepositoryAccessOptions;
-  skillsRoot?: string;
-  skillObjects?: RunFileObjects;
   publicUrl?: string | null;
   enrollment?: { url: string; listener: RunnerEnrollmentListener } | null;
   serverCa?: string | null;
@@ -98,6 +97,7 @@ export async function openRunnerServices(options: RunnerServiceOptions) {
     agents: options.agents,
     renewSignIn: options.renewSignIn,
     onFirstHeartbeat: (runnerId) => models.refresh(runnerId),
+    onAgentsInstalled: (runnerId) => models.refresh(runnerId),
     ...(options.secretsDir ? { secretsDir: options.secretsDir } : {}),
     now: options.now,
   });
@@ -119,8 +119,15 @@ export async function openRunnerServices(options: RunnerServiceOptions) {
     credentials: (runnerId, envelopes) => work.attachCredentials(runnerId, envelopes),
     now: options.now,
   });
-  const results = createRunnerResults({ store: options.db, work, now: options.now });
-  const health = createRunnerHealth({ store: options.db, work, now: options.now });
+  const results = createRunnerResults({
+    ...{ store: options.db, work, now: options.now, settleTurnSteps: options.settleTurnSteps },
+  });
+  const health = createRunnerHealth({
+    store: options.db,
+    work,
+    now: options.now,
+    onResult: (runnerId) => models.refresh(runnerId),
+  });
   const models = createRunnerModels({
     store: options.db,
     work,
@@ -236,10 +243,7 @@ export async function startRunnerHttp(services: RunnerServices, options: RunnerH
     disconnect: (runnerId) => api?.disconnect(runnerId),
     now: options.now,
   });
-  const workHttp = createRunnerWorkHttp(work, {
-    skillsRoot: options.skillsRoot,
-    skillObjects: options.skillObjects,
-  });
+  const workHttp = createRunnerWorkHttp(work);
   const http = createRunnerHttp(control, {
     ...(options.hostWarnings ? { hostWarnings: options.hostWarnings } : {}),
     ...(options.latestRunnerVersion ? { latestRunnerVersion: options.latestRunnerVersion } : {}),
@@ -315,6 +319,7 @@ export async function startRunnerHttp(services: RunnerServices, options: RunnerH
       await runnerApi.stop();
       throw error;
     }));
+  const networkListeners = new Set<Awaited<ReturnType<typeof startEnrollmentListener>>>();
   return {
     control,
     agentRead: options.repositoryAccess?.agentRead !== undefined,
@@ -331,9 +336,24 @@ export async function startRunnerHttp(services: RunnerServices, options: RunnerH
     },
     enrollmentPort: enrollment?.port ?? null,
     hostEnrollment: http.hostEnrollment,
+    /* Security: Plain HTTP, so `hostname` must be this computer's address in a network that encrypts its own traffic. */
+    async openNetworkListener(address: { hostname: string; port: number }) {
+      const listener = await startEnrollmentListener(
+        { ...address, tls: null },
+        { enroll: http.hostEnrollment, api: runnerApi.fetch },
+      );
+      networkListeners.add(listener);
+      return {
+        port: listener.port,
+        async stop() {
+          networkListeners.delete(listener);
+          await listener.stop();
+        },
+      };
+    },
     async stop() {
       await runnerApi.stop();
-      await enrollment?.stop();
+      await Promise.all([enrollment, ...networkListeners].map((listener) => listener?.stop()));
     },
   };
 }

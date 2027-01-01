@@ -1,174 +1,211 @@
-import { createAnthropic } from "@ai-sdk/anthropic";
-import { createOpenAI } from "@ai-sdk/openai";
-import { generateText, Output, APICallError, NoObjectGeneratedError, type LanguageModel } from "ai";
+import { ContractResponseError, readBody, send } from "../http-contract";
+import { helperContracts, embeddingModel } from "./http-contracts";
+export { helperContracts, HTTP_CONTRACTS } from "./http-contracts";
 import { z } from "zod";
-import { INFERENCE_PROTOCOLS, ulid, type InferenceProtocol } from "../core";
+import { ulid, type GenerateHelper } from "../core";
 import { savedProviderKeySteps } from "../credentials";
 import * as data from "../db";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
+import {
+  capabilities,
+  embeddingRoute,
+  INDEX_DIMENSIONS,
+  invoke,
+  textRoute,
+  type Provider,
+} from "./client";
 
-const change = z.strictObject({
-  revision: z.int().nonnegative(),
-  enabled: z.boolean().optional(),
-  provider: z.string().min(1).max(200).optional(),
-  model: z
-    .string()
-    .regex(/^\S{1,200}$/)
-    .optional(),
-  limit: z.int().nonnegative().optional(),
-});
+export { keyHasCredit } from "./key-credit";
+
 /* Why: Without a chosen provider no helper runs, so a key saved for coding pays for helpers only once an admin says so. */
 const Settings = z.object({
   revision: z.int().default(0),
   enabled: z.boolean().default(true),
   provider: z.string().nullable().default(null),
   model: z.string().default(""),
+  embeddingModel: embeddingModel.default(null),
   limit: z.int().default(10000000),
 });
 type Settings = z.infer<typeof Settings>;
+
+const savedSettings = (value: string | undefined | null) =>
+  Settings.parse(JSON.parse(value ?? "{}"));
+
 type Host = {
   store: data.Db;
   secretsDir: string;
-  model?: Exclude<LanguageModel, string>;
+  model?: GenerateHelper;
   fetch?: typeof fetch;
 };
 export type HelperHost = Host;
 
-export async function helperReady(store: data.Db, workspaceId: string) {
+export async function helperStatus(store: data.Db, workspaceId: string) {
   return store.transaction(function* (q) {
-    return (yield* read(q, workspaceId)).status === "ready";
+    return (yield* read(q, workspaceId)).status;
   });
+}
+
+export async function helperReady(store: data.Db, workspaceId: string) {
+  return (await helperStatus(store, workspaceId)) === "ready";
 }
 
 const name = (id: string) => "helper-" + id;
 
 function* read(q: data.Q, id: string) {
   const { busy, used } = yield* data.helperBudgetSteps(q, id);
-  const settings = Settings.parse(JSON.parse((yield* data.readSettingSteps(q, name(id))) ?? "{}"));
+  const settings = savedSettings(yield* data.readSettingSteps(q, name(id)));
   const { provider, enabled, limit } = settings;
   if (provider === null)
     return { settings, busy, used, status: "no-provider", accountIds: [] } as const;
   const { state, accountIds } = yield* data.workspaceProviderKeySteps(q, id, provider);
   const usable = state === "ready" || state === "refused" || state === "used-up";
-  const status = usable && !enabled ? "off" : state === "ready" && used >= limit ? "limit" : state;
+  const selected = q.inference?.providers.find((p) => p.name === provider);
+  const status =
+    usable && !enabled
+      ? "off"
+      : state !== "ready"
+        ? state
+        : !selected || !capabilities(selected)
+          ? "no-helpers"
+          : !(yield* validTextModel(q, selected, settings.model))
+            ? "model-unavailable"
+            : used >= limit
+              ? "limit"
+              : state;
   return { settings, busy, used, status, accountIds } as const;
 }
-function response(body: unknown, status = 200) {
-  return Response.json(body, { status, headers: { "cache-control": "no-store" } });
-}
-
-type Provider = NonNullable<data.Q["inference"]>["providers"][number];
-
-const formatFor = ({ endpoints }: Provider, offered: readonly string[] = INFERENCE_PROTOCOLS) =>
-  INFERENCE_PROTOCOLS.find((format) => endpoints[format] && offered.includes(format));
-
 function* modelsSteps(q: data.Q, provider: Provider) {
   return (yield* data.codingModelsSteps(q, provider.name))
-    .filter(({ protocols }) => formatFor(provider, protocols))
+    .filter(({ protocols }) => textRoute(provider, protocols))
     .map(({ model }) => model);
+}
+
+function* validTextModel(q: data.Q, provider: Provider, model: string) {
+  if (!model) return false;
+  const known = yield* data.inferenceModelSteps(q, provider.name, model);
+  if (known) return known.listed && known.tools && !!textRoute(provider, known.protocols);
+  // Why: An admin can enter the ID before the provider has its first catalogue.
+  return !(yield* data.hasInferenceModelsSteps(q, provider.name));
 }
 
 function* view(q: data.Q, id: string) {
   const { settings, status, used } = yield* read(q, id);
-  const providers: { name: string; label: string; models: string[] }[] = [];
-  const withoutKey: string[] = [];
+  const providers = [];
   let label = settings.provider;
   for (const provider of q.inference?.providers ?? []) {
     if (provider.name === settings.provider) label = provider.label;
     const { state } = yield* data.workspaceProviderKeySteps(q, id, provider.name);
-    if (state === "provider-off") continue;
-    if (state === "no-key") withoutKey.push(provider.label);
-    else
-      providers.push({
-        name: provider.name,
-        label: provider.label,
-        models: yield* modelsSteps(q, provider),
-      });
+    const embeddingModels = embeddingRoute(provider)?.models ?? [];
+    providers.push({
+      name: provider.name,
+      label: provider.label,
+      // Why: A provider without an address takes only plan logins, which never pay for helpers.
+      state: !Object.keys(provider.endpoints).length
+        ? ("takes-no-key" as const)
+        : capabilities(provider)
+          ? state
+          : ("no-helpers" as const),
+      embeddings: embeddingModels.length > 0,
+      embeddingModels,
+      models: yield* modelsSteps(q, provider),
+    });
   }
-  return { ...settings, label, status, used, providers, withoutKey };
+  return {
+    ...settings,
+    label,
+    status,
+    used,
+    providers,
+    defaultProvider: q.inference?.defaultHelperProvider ?? null,
+  };
 }
+
+export type HelperView = ReturnType<typeof view> extends data.Steps<infer Value> ? Value : never;
 
 function* changeProblemSteps(q: data.Q, host: Host, id: string, next: Settings) {
   const provider = q.inference?.providers.find((entry) => entry.name === next.provider);
   if (!provider) return "no-key";
+  if (!capabilities(provider)) return "no-helpers";
+  if (next.embeddingModel && !embeddingRoute(provider)?.models.includes(next.embeddingModel))
+    return "embedding";
   const { state, accountIds } = yield* data.workspaceProviderKeySteps(q, id, provider.name);
   if (state === "no-key" || state === "provider-off") return "no-key";
-  const models = yield* modelsSteps(q, provider);
-  if (!next.model || (models.length && !models.includes(next.model))) return "model";
+  if (!(yield* validTextModel(q, provider, next.model))) return "model";
   // Security: A key pasted as the model would be saved in plain text and shown.
   const key = yield* savedProviderKeySteps(q, host.secretsDir, accountIds);
-  return key === null ? "no-key" : next.model.includes(key) ? "model" : null;
+  if (!key?.trim()) return "no-key";
+  if (next.embeddingModel?.includes(key)) return "embedding";
+  return next.model.includes(key) ? "model" : null;
 }
 
 export async function manageHelpers(request: Request, principal: WorkspacePrincipal, host: Host) {
-  if (!isWorkspaceAdmin(principal.role)) return response({ error: "forbidden" }, 403);
+  const contract = request.method === "GET" ? helperContracts.read : helperContracts.update;
+  if (!isWorkspaceAdmin(principal.role)) return send(contract, 403, { error: "forbidden" });
   const { store } = host;
   const id = principal.workspaceId;
   try {
-    if (request.method === "GET") return response(await store.transaction((q) => view(q, id)));
-    if (request.method !== "PUT") return response({ error: "method" }, 405);
-    const parsed = change.safeParse(await request.json().catch(() => null));
-    if (!parsed.success) return response({ error: "invalid" }, 400);
-    const { revision, ...patch } = parsed.data;
+    if (request.method === "GET")
+      return send(contract, 200, await store.transaction((q) => view(q, id)));
+    if (request.method !== "PUT") return send(contract, 405, { error: "method" });
+    const json = new Request(request, { headers: { "content-type": "application/json" } });
+    const parsed = await readBody(helperContracts.update, json, Number.MAX_SAFE_INTEGER).catch(
+      () => null,
+    );
+    if (!parsed) return send(contract, 400, { error: "invalid" });
+    const { revision, ...patch } = parsed;
     const result = await store.transaction(function* (q) {
       const { settings } = yield* read(q, id);
       if (settings.revision !== revision) return "conflict";
       const next = { ...settings, ...patch, revision: revision + 1 };
+      // Security: Only initial setup may choose a default. A saved key alone never starts helpers.
+      if (!next.provider && (patch.model || patch.enabled === true))
+        next.provider = q.inference?.defaultHelperProvider?.name ?? null;
       const moved = next.provider !== settings.provider;
       if (moved) next.model = patch.model ?? "";
-      if (moved || next.model !== settings.model) {
+      // Security: A provider change requires fresh permission to send session data.
+      if (moved) next.embeddingModel = patch.embeddingModel ?? null;
+      if (
+        moved ||
+        (next.enabled && !settings.enabled) ||
+        next.model !== settings.model ||
+        (next.embeddingModel && next.embeddingModel !== settings.embeddingModel)
+      ) {
         const problem = yield* changeProblemSteps(q, host, id, next);
         if (problem) return problem;
       }
+      if (settings.embeddingModel && (moved || next.embeddingModel !== settings.embeddingModel))
+        yield* data.clearSessionEmbeddingsSteps(q, id);
       yield* data.updateSettingSteps(q, name(id), () => JSON.stringify(next));
       return yield* view(q, id);
     });
-    if (typeof result !== "string") return response(result);
-    return response({ error: result }, result === "conflict" ? 409 : 400);
-  } catch {
+    if (typeof result !== "string") return send(contract, 200, result);
+    return send(contract, result === "conflict" ? 409 : 400, { error: result });
+  } catch (error) {
+    if (error instanceof ContractResponseError) throw error;
     // Security: The error may hold the key.
-    return response({ error: "unavailable" }, 503);
+    return send(contract, 503, { error: "unavailable" });
   }
 }
 
-type Route = { format: InferenceProtocol; address: string; model: string };
-
-/* Security: The key goes only to the address that the provider's plugin names, never on to where that address redirects. */
-function client({ format, address, model }: Route, apiKey: string, send = fetch) {
-  const once = (url: Parameters<typeof fetch>[0], init?: RequestInit) =>
-    send(url, { ...init, redirect: "error" });
-  if (format === "anthropic-messages") {
-    // Why: Anthropic takes a key only as `x-api-key`, and others with its format may take it only as a bearer.
-    const either = async (url: Parameters<typeof fetch>[0], init?: RequestInit) => {
-      const answer = await once(url, init);
-      if (answer.status !== 401) return answer;
-      await answer.body?.cancel();
-      const headers = new Headers(init?.headers);
-      headers.delete("x-api-key");
-      headers.set("authorization", `Bearer ${apiKey}`);
-      return once(url, { ...init, headers });
-    };
-    // Why: Claude adds `/v1` to an Anthropic address by itself, and this client doesn't.
-    return createAnthropic({ apiKey, baseURL: `${address}/v1`, fetch: either as typeof fetch })(
-      model,
-    );
-  }
-  const openai = createOpenAI({ apiKey, baseURL: address, fetch: once as typeof fetch });
-  return format === "openai-responses" ? openai.responses(model) : openai.chat(model);
-}
-
-type Purpose =
-  | "classify"
-  | "select_repository"
-  | "repository_summary"
-  | "finding_groups"
-  | "probe_distill";
-type Input = { workspaceId: string; purpose: Purpose; prompt: string; signal: AbortSignal };
+type Purpose = "classify" | "select_repository" | "probe_distill" | "workflow";
+type Input = {
+  workspaceId: string;
+  purpose: Purpose;
+  prompt: string;
+  signal: AbortSignal;
+  /* Why: A run of several steps counts what each of them used, also a step without an answer. */
+  spent?: (tokens: number) => void;
+};
+/* Why: A workflow's step reads long texts and writes long answers. */
+const LONG_STEP_MS = 60_000;
+const LONG_ANSWER_TOKENS = 8192;
 type Result<T> =
   | { answer: T }
   | {
       reason:
         | "no-provider"
+        | "no-helpers"
+        | "model-unavailable"
         | "not-installed"
         | "provider-off"
         | "no-key"
@@ -196,85 +233,212 @@ export async function callHelper(
   input: Input & { schema?: z.ZodType },
 ): Promise<Result<unknown>> {
   const { workspaceId, purpose, prompt, schema, signal } = input;
+  const long = purpose === "workflow";
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(long ? LONG_STEP_MS : 30000)]);
+  const call = await admit(host, workspaceId, purpose, signal, deadline);
+  if (call.reason) return { reason: call.reason };
+  const { key, route, usage } = call;
+  try {
+    if (!("generate" in route) || Buffer.byteLength(prompt) > 1024 * 1024)
+      return { reason: "unavailable" };
+    const generate = host.model ?? route.generate;
+    const request = {
+      model: route.model,
+      prompt,
+      maxOutputTokens: long ? LONG_ANSWER_TOKENS : 4096,
+      signal: deadline,
+      ...(schema && { schema: z.toJSONSchema(schema, { io: "input", target: "draft-7" }) }),
+    };
+    for (let attempt = 0; ; attempt++) {
+      const response = await invoke(route.url, key, deadline, host.fetch, (post) =>
+        generate(request, post),
+      );
+      deadline.throwIfAborted();
+      if ("reason" in response) {
+        if (response.reason === "retry" && !attempt) continue;
+        if (response.reason === "refused" || response.reason === "used-up") {
+          usage.refused = response.reason === "refused";
+          usage.usedUp = response.reason === "used-up";
+          return { reason: response.reason };
+        }
+        if (response.reason === "context-limit" && purpose === "probe_distill")
+          return { reason: "context-limit" };
+        return { reason: "unavailable" };
+      }
+      usage.tokens += checkedTokens(response.tokens) ?? 0;
+      if (
+        typeof response.value !== "string" ||
+        Buffer.byteLength(response.value) > 1024 * 1024 ||
+        response.value.includes(key)
+      )
+        return { reason: "invalid-answer" };
+      if (!schema) return { answer: response.value };
+      const parsed = checkedAnswer(schema, response.value);
+      if (parsed) return { answer: parsed.data };
+      if (attempt) return { reason: "invalid-answer" };
+    }
+  } catch {
+    if (deadline.aborted) return { reason: signal.aborted ? "cancelled" : "timeout" };
+    return { reason: "unavailable" };
+  } finally {
+    input.spent?.(usage.tokens);
+    await call.finish();
+  }
+}
+
+async function admit(
+  host: Host,
+  workspaceId: string,
+  purpose: Purpose | "session_embedding",
+  signal: AbortSignal,
+  deadline: AbortSignal,
+  profile?: string,
+) {
   const id = ulid();
   const startedAt = Date.now();
-  const deadline = AbortSignal.any([signal, AbortSignal.timeout(30000)]);
+
   const call = await host.store.transaction(function* (q) {
     const { settings, status, busy, accountIds } = yield* read(q, workspaceId);
     if (status !== "ready") return { reason: status } as const;
     if (busy >= 4) return { reason: "busy" } as const;
     if (deadline.aborted) return { reason: signal.aborted ? "cancelled" : "timeout" } as const;
-    const { model } = settings;
+    const model = profile ? settings.embeddingModel : settings.model;
+    if (!model || (profile && profile !== embeddingProfile(settings)))
+      return { reason: "off" } as const;
     const provider = q.inference!.providers.find((entry) => entry.name === settings.provider)!;
-    const known = yield* data.inferenceModelSteps(q, provider.name, model);
-    const format = formatFor(provider, known?.protocols);
-    if (!format) return { reason: "unavailable" } as const;
+    const known = profile ? undefined : yield* data.inferenceModelSteps(q, provider.name, model);
+    const adapter = profile ? embeddingRoute(provider) : textRoute(provider, known?.protocols);
+    if (!adapter || ("embed" in adapter && !adapter.models.includes(model)))
+      return { reason: "unavailable" } as const;
     yield* data.startHelperSteps(q, { id, workspaceId, purpose, provider: provider.name, model });
-    return { route: { format, address: provider.endpoints[format]!, model }, accountIds };
+    return { route: { ...adapter, model }, accountIds };
   });
   if (call.reason) return { reason: call.reason };
   const { route, accountIds } = call;
-  let tokens = 0,
-    refused = false;
+  const usage = { tokens: 0, refused: false, usedUp: false };
+  const finish = () =>
+    host.store.transaction(function* (q) {
+      if (usage.refused || usage.usedUp)
+        for (const accountId of accountIds)
+          yield* data.recordWorkspaceKeyFailureSteps(q, {
+            accountId,
+            usedUp: usage.usedUp,
+            startedAt,
+            now: Date.now(),
+          });
+      yield* data.finishHelperSteps(q, id, usage.tokens);
+    });
   try {
     const key = await host.store.transaction((q) =>
       savedProviderKeySteps(q, host.secretsDir, accountIds),
     );
-    if (key === null) return { reason: "no-key" };
-    const model = host.model ?? client(route, key, host.fetch);
-    for (let attempt = 0; ; attempt++) {
-      try {
-        const options = {
-          model,
-          prompt,
-          maxRetries: 0,
-          maxOutputTokens: 4096,
-          abortSignal: deadline,
-          onWarning: () => undefined,
-        };
-        const result = schema
-          ? await generateText({ ...options, output: Output.object({ schema }) })
-          : await generateText(options);
-        tokens += result.totalUsage.totalTokens ?? 0;
-        return { answer: result.output };
-      } catch (error) {
-        if (deadline.aborted) return { reason: signal.aborted ? "cancelled" : "timeout" } as const;
-        const status = APICallError.isInstance(error) ? error.statusCode : undefined;
-        if (
-          purpose === "probe_distill" &&
-          APICallError.isInstance(error) &&
-          (status === 413 ||
-            ((status === 400 || status === 422) &&
-              /context[ _](window|length)|too many tokens|prompt is too long|input token count/i.test(
-                error.message + " " + error.responseBody,
-              )))
-        )
-          return { reason: "context-limit" } as const;
-        // Why: A refused key stops the workspace's coding work too, and a 403 can be about one model or prompt.
-        if (status === 401) {
-          refused = true;
-          return { reason: "refused" } as const;
-        }
-        if (NoObjectGeneratedError.isInstance(error)) {
-          tokens += error.usage?.totalTokens ?? 0;
-          if (attempt) return { reason: "invalid-answer" } as const;
-        } else if (attempt || !(status === 429 || (status && status >= 500 && status < 600)))
-          return { reason: "unavailable" } as const;
-      }
-    }
+    if (key?.trim()) return { key, route, usage, finish };
   } catch {
+    await finish();
     return { reason: "unavailable" } as const;
+  }
+  await finish();
+  return { reason: "no-key" } as const;
+}
+
+function checkedAnswer<T>(schema: z.ZodType<T>, text: string) {
+  try {
+    const parsed = schema.safeParse(JSON.parse(text));
+    return parsed.success ? parsed : null;
+  } catch {
+    // Security: The error can include prompt or key material.
+    return null;
+  }
+}
+
+function checkedTokens(tokens: number | undefined) {
+  return tokens !== undefined &&
+    Number.isSafeInteger(tokens) &&
+    tokens > 0 &&
+    tokens <= 1_000_000_000
+    ? tokens
+    : null;
+}
+
+function embeddingProfile(settings: Settings) {
+  return settings.enabled && settings.provider && settings.embeddingModel
+    ? JSON.stringify([settings.provider, settings.embeddingModel])
+    : null;
+}
+
+export function* sessionEmbeddingWorkspacesSteps(q: data.Q) {
+  const prefix = name("");
+  const workspaces: string[] = [];
+  for (const [key, value] of yield* data.readSettingsByPrefixSteps(q, prefix)) {
+    if (embeddingProfile(savedSettings(value))) workspaces.push(key.slice(prefix.length));
+  }
+  return workspaces;
+}
+
+export function* sessionEmbeddingProfileSteps(q: data.Q, workspaceId: string) {
+  const settings = savedSettings(yield* data.readSettingSteps(q, name(workspaceId)));
+  const provider = q.inference?.providers.find(({ name: id }) => id === settings.provider);
+  if (
+    !provider ||
+    !settings.embeddingModel ||
+    !embeddingRoute(provider)?.models.includes(settings.embeddingModel)
+  )
+    return null;
+  return embeddingProfile(settings);
+}
+
+const vectors = z.array(
+  z.object({
+    index: z.int().nonnegative(),
+    vector: z.array(z.number()).length(INDEX_DIMENSIONS),
+  }),
+);
+
+export async function embedSessionText(
+  host: Host,
+  input: {
+    workspaceId: string;
+    profile: string;
+    texts: string[];
+    signal?: AbortSignal;
+    query?: boolean;
+  },
+) {
+  const { workspaceId, profile, texts, signal = new AbortController().signal } = input;
+  if (!texts.length || texts.length > 16) return null;
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(input.query ? 2500 : 30000)]);
+  const call = await admit(host, workspaceId, "session_embedding", signal, deadline, profile);
+  if (call.reason) return null;
+  const { key, route, usage } = call;
+  try {
+    // Security: The workspace key could have changed since the passages were cleaned.
+    if (texts.some((text) => text.includes(key))) return null;
+    if (!("embed" in route)) return null;
+    const estimate = texts.reduce((sum, text) => sum + Buffer.byteLength(text), 0);
+    if (estimate > 1024 * 1024) return null;
+    const response = await invoke(route.url, key, deadline, host.fetch, (post) =>
+      route.embed({ model: route.model, texts, signal: deadline }, post),
+    );
+    deadline.throwIfAborted();
+    if ("reason" in response) {
+      usage.refused = response.reason === "refused";
+      usage.usedUp = response.reason === "used-up";
+      return null;
+    }
+    usage.tokens = checkedTokens(response.tokens) ?? estimate;
+    const parsed = vectors.length(texts.length).safeParse(response.value);
+    if (!parsed.success) return null;
+    const result: number[][] = [];
+    for (const { index, vector: embedding } of parsed.data.sort((a, b) => a.index - b.index)) {
+      const norm = Math.hypot(...embedding);
+      if (index !== result.length || !norm || !Number.isFinite(norm)) return null;
+      result.push(embedding.map((value) => value / norm));
+    }
+    return result;
+  } catch {
+    // Security: Provider failures can include the key and the submitted text.
+    return null;
   } finally {
-    await host.store.transaction(function* (q) {
-      if (refused)
-        for (const accountId of accountIds)
-          yield* data.recordWorkspaceKeyFailureSteps(q, {
-            accountId,
-            usedUp: false,
-            startedAt,
-            now: Date.now(),
-          });
-      yield* data.finishHelperSteps(q, id, tokens);
-    });
+    await call.finish();
   }
 }

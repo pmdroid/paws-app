@@ -1,4 +1,9 @@
-import { ownAgent, createClaudeProvider, createCodexProvider } from "../../test/plugin-sources";
+import {
+  ownAgent,
+  createClaudeProvider,
+  createCodexProvider,
+  withUsage,
+} from "../../test/plugin-sources";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -27,7 +32,12 @@ import {
   writeAgentCredentialSteps,
 } from "../credentials";
 import { createAccountUsage, createAgentAuth } from "./index";
-import { agentSignIn, type AgentProvider, type AgentUsageResult } from "../plugins";
+import {
+  agentSignIn,
+  type AgentUsageResult,
+  type AgentWithSignIns,
+  type AgentSignIn,
+} from "../plugins";
 import { fakeCodexOAuth } from "./fake";
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
@@ -97,7 +107,7 @@ async function setup(signedIn = false, agent: "codex" | "claude" = "codex") {
 }
 function claudeTokenMethod(now: () => number) {
   const provider = createClaudeProvider(now, async () => true);
-  const method = agentSignIn(provider);
+  const method = agentSignIn(provider, "setup-token");
   if (method.kind !== "token") throw new Error("Expected a token method");
   return method;
 }
@@ -121,31 +131,29 @@ test("usage skips missing methods, and methods removed mid-read", async () => {
   const before = await raw();
   let calls = 0;
   const base = createCodexProvider(s.fake.issuer, s.now);
-  const provider: AgentProvider = {
-    ...base,
-    signIns: [],
-    async usage() {
-      calls++;
-      provider.signIns = [];
-      return { state: "sign-in-refused", retryAfterMs: 0 };
-    },
-  };
+  const provider = { ...base, signIns: [] as AgentWithSignIns["signIns"] };
+  const reading = withUsage(base, async () => {
+    calls++;
+    provider.signIns = [];
+    return { state: "sign-in-refused", retryAfterMs: 0 };
+  }).signIns;
   const options = { store: s.db, secretsDir: s.dir, now: s.now };
   const usage = createAccountUsage({ ...options, provider: () => provider });
   await usage.tick();
   expect(calls).toBe(0);
   await s.db.transaction((q) => setAgentAccountSignInMethodSteps(q, s.id, null));
-  provider.signIns = ["one", "two"].map((id) => ({ ...base.signIns[0], id }));
+  provider.signIns = ["one", "two"].map((id) => ({ ...reading[0], id }));
   await usage.tick();
   expect(calls).toBe(0);
   await s.db.transaction((q) => setAgentAccountSignInMethodSteps(q, s.id, "device"));
-  provider.signIns = base.signIns;
+  provider.signIns = reading;
   await usage.tick();
   expect(calls).toBe(1);
   expect(await raw()).toBe(before);
   expect(await s.db.run((q) => providerUsageSteps(q, s.id))).toBeUndefined();
   provider.signIns = [
     {
+      provider: "example-inference",
       id: "device",
       kind: "token",
       label: "Sample token",
@@ -468,9 +476,8 @@ test("poll latency does not skip the next five-minute read and overlapping run c
     store: s.db,
     secretsDir: s.dir,
     now: s.now,
-    provider: (name) => ({
-      ...ownAgent(name),
-      usage: async () => {
+    provider: (name) =>
+      withUsage(ownAgent(name), async () => {
         calls++;
         if (calls === 2) {
           entered.resolve();
@@ -478,8 +485,7 @@ test("poll latency does not skip the next five-minute read and overlapping run c
         }
         s.advance(1000);
         return { state: "ok", limits: [{ window: "5-hour", usedPercent: calls, resetsAt: null }] };
-      },
-    }),
+      }),
   });
   await usage.tick();
   s.advance(299000);
@@ -548,13 +554,11 @@ test.each(["claude", "codex"] as const)(
       store: s.db,
       secretsDir: s.dir,
       now: () => clock.now(),
-      provider: (name) => ({
-        ...ownAgent(name),
-        usage: async () => ({
+      provider: (name) =>
+        withUsage(ownAgent(name), async () => ({
           state: "sign-in-refused",
           retryAfterMs: agent === "codex" ? 300_000 : null,
-        }),
-      }),
+        })),
     }).tick(s.id);
     const retryAt = agent === "codex" ? start + 300_000 : undefined;
     expect(JSON.parse((await s.db.run((q) => readAgentAuthSteps(q, s.id)))!).retryAt).toBe(retryAt);
@@ -583,9 +587,8 @@ for (const refused of [true, false])
       store: s.db,
       secretsDir: s.dir,
       now: s.now,
-      provider: (name) => ({
-        ...ownAgent(name),
-        usage: async () => {
+      provider: (name) =>
+        withUsage(ownAgent(name), async () => {
           if (fail) {
             entered.resolve();
             await release.promise;
@@ -593,8 +596,7 @@ for (const refused of [true, false])
             throw new Error("provider unavailable");
           }
           return { state: "ok", limits: [] };
-        },
-      }),
+        }),
     });
     await usage.tick();
     fail = true;
@@ -652,13 +654,11 @@ test("every scheduled poll reads later accounts despite changing latency", async
     store: s.db,
     secretsDir: s.dir,
     now: s.now,
-    provider: (name) => ({
-      ...ownAgent(name),
-      usage: async () => {
+    provider: (name) =>
+      withUsage(ownAgent(name), async () => {
         if (++calls === 1) s.advance(1000);
         return { state: "ok", limits: [] };
-      },
-    }),
+      }),
   });
   await usage.tick();
   expect(calls).toBe(2);
@@ -694,9 +694,8 @@ test("a refused read stores the reason and the poll still reads the other accoun
     store: s.db,
     secretsDir: s.dir,
     now: s.now,
-    provider: (name) => ({
-      ...ownAgent(name),
-      usage: async () => {
+    provider: (name) =>
+      withUsage(ownAgent(name), async () => {
         if (++calls === 1 && refuse)
           return {
             state: "unavailable",
@@ -704,8 +703,7 @@ test("a refused read stores the reason and the poll still reads the other accoun
             message: "Usage unavailable (HTTP 429)",
           };
         return { state: "ok", limits: [{ window: "5-hour", usedPercent: 10, resetsAt: null }] };
-      },
-    }),
+      }),
   });
   await usage.tick();
   expect(calls).toBe(2);
@@ -736,12 +734,10 @@ test("a read that fails without an HTTP status still stores that usage is unavai
     store: s.db,
     secretsDir: s.dir,
     now: s.now,
-    provider: (name) => ({
-      ...ownAgent(name),
-      usage: async () => {
+    provider: (name) =>
+      withUsage(ownAgent(name), async () => {
         throw new Error("The operation timed out.");
-      },
-    }),
+      }),
   });
   await usage.tick();
   expect(
@@ -755,7 +751,7 @@ test("an expired token leaves the account ready while a refused sign-in stops it
       store: s.db,
       secretsDir: s.dir,
       now: s.now,
-      provider: (name) => ({ ...ownAgent(name), usage: async () => result }),
+      provider: (name) => withUsage(ownAgent(name), async () => result),
     }).tick();
   const usable = async () =>
     (await s.db.run((q) => centralAgentAccountsSteps(q, "workspace", "codex"))).length;
@@ -770,27 +766,28 @@ test("an expired token leaves the account ready while a refused sign-in stops it
 });
 test("a usage reader that hangs, sends bad data or is missing marks only the reading", async () => {
   const s = await setup(true);
-  const reason = async (provider: Pick<AgentProvider, "usage">) => {
+  const reason = async (usage?: AgentSignIn["usage"]) => {
     await createAccountUsage({
       store: s.db,
       secretsDir: s.dir,
       now: s.now,
-      provider: (name) => ({ ...ownAgent(name), usage: undefined, ...provider }),
+      provider: (name) => {
+        const agent = ownAgent(name);
+        return { ...agent, signIns: agent.signIns.map((method) => ({ ...method, usage })) };
+      },
       readTimeoutMs: 1,
     }).tick();
     const row = await s.db.run((q) => providerUsageSteps(q, s.id));
     return JSON.parse(row!.limitsJson!).unavailable as string;
   };
-  expect(await reason({ usage: () => new Promise(() => {}) })).toBe("Usage unavailable");
+  expect(await reason(() => new Promise(() => {}))).toBe("Usage unavailable");
   expect(
-    await reason({
-      usage: async () => ({
-        state: "ok",
-        limits: [{ window: "", usedPercent: Number.NaN, resetsAt: null }],
-      }),
-    }),
+    await reason(async () => ({
+      state: "ok",
+      limits: [{ window: "", usedPercent: Number.NaN, resetsAt: null }],
+    })),
   ).toBe("Usage unavailable");
-  expect(await reason({})).toBe("This agent does not report usage");
+  expect(await reason()).toBe("This agent does not report usage");
   expect(await s.db.run((q) => centralAgentAccountsSteps(q, "workspace", "codex"))).toHaveLength(1);
 });
 const pendingGrant = async (s: Awaited<ReturnType<typeof setup>>) => ({
@@ -866,10 +863,8 @@ test("a usage refusal cannot discard a rotating credential", async () => {
     store: s.db,
     secretsDir: s.dir,
     now: s.now,
-    provider: (name) => ({
-      ...ownAgent(name),
-      usage: async () => ({ state: "sign-in-refused", retryAfterMs: null }),
-    }),
+    provider: (name) =>
+      withUsage(ownAgent(name), async () => ({ state: "sign-in-refused", retryAfterMs: null })),
   }).tick();
   release.resolve();
   expect(await refreshed).toBe(true);

@@ -36,12 +36,7 @@ export interface AgentProvider extends Partial<PluginActions> {
   label: string;
   program?: AgentProgram;
   runnerIntegrationId: string;
-  signIns: readonly AgentSignIn[];
-  defaultSignIn: Readonly<{ subscription?: string }>;
   restoresSessions: boolean;
-  /* Why: Paws offers its skills and hooks only to agents that take them. */
-  skills: boolean;
-  hooks: boolean;
   /* Why: Reviews run through the agent's own review command or as a normal session. Without a way, the agent can't review. */
   review: "command" | "session" | null;
   /* Why: What starts a review inside a session, such as "/review". Only for `review: "session"`. */
@@ -55,13 +50,11 @@ export interface AgentProvider extends Partial<PluginActions> {
    * is listed there. Without it, Paws looks under `modelsDev.provider` with the model's own ID.
    */
   modelsDevModel?(model: string): Readonly<{ provider: string; model: string }> | null;
-  /* Invariant: "sign-in-refused" stops new work on the account. An expired token never does.
-   * On an account with extra usage on, a turn counts as "extra usage" only when a reading shows a
-   * spent limit. Without a reader or a reading it stays "included".
-   */
-  usage?(credential: AgentCredential): Promise<AgentUsageResult>;
-  /* Why: Says which providers' models the agent can use: those that speak one of its formats, the preferred one first. The key of its own maker works in the agent directly. */
-  inference?: Readonly<{
+  /* Why: An agent holds no login. It works with the providers that have a sign-in for it, and with
+   * the keys of those that speak one of its formats, the preferred one first. The key of its own
+   * maker works in the agent directly. Paws offers the usual provider first when an admin adds the agent. */
+  inference: Readonly<{
+    usualProvider: string;
     ownProvider?: string;
     protocols: readonly InferenceProtocol[];
     modelNote?(model: string): string | null;
@@ -70,6 +63,14 @@ export interface AgentProvider extends Partial<PluginActions> {
 
 /* Invariant: Each has the text that the settings page shows for it. */
 export type AgentSignIn = AgentDeviceSignIn | AgentBrowserSignIn | AgentTokenSignIn;
+
+interface SignInUsage {
+  /* Invariant: "sign-in-refused" stops new work on the account. An expired token never does.
+   * On an account with extra usage on, a turn counts as "extra usage" only when a reading shows a
+   * spent limit. Without a reader or a reading it stays "included".
+   */
+  usage?(credential: AgentCredential): Promise<AgentUsageResult>;
+}
 
 export interface AgentRenewal {
   /* Invariant: "refused" only when the vendor says that this refresh token no longer works, because
@@ -82,7 +83,7 @@ export interface AgentRenewal {
   accountName?(credential: AgentCredential): string | null;
 }
 
-export interface AgentDeviceSignIn extends AgentRenewal, OptionText {
+export interface AgentDeviceSignIn extends AgentRenewal, SignInUsage, OptionText {
   kind: "device";
   id: string;
   start(): Promise<AgentDevicePrompt>;
@@ -100,13 +101,13 @@ export type AgentDeviceResult =
   | Readonly<{ state: "denied" | "expired" }>
   | Readonly<{ state: "signed-in"; credential: AgentCredential }>;
 
-export interface AgentBrowserSignIn extends AgentRenewal, OptionText {
+export interface AgentBrowserSignIn extends AgentRenewal, SignInUsage, OptionText {
   kind: "browser";
   quotaRecheckMs?: number;
   id: string;
   /* Invariant: Accounts signed in this way run only these models, and no other account runs them. */
   models?: readonly string[];
-  /* Invariant: A boolean setting of this agent. Accounts signed in this way take a run only while it is on for the run. */
+  /* Invariant: A boolean setting of the provider's plugin. Accounts signed in this way take a run only while it is on for the run. */
   neededSetting?: string;
   /* Invariant: An admin must accept this before a member can use the sign-in. */
   notice?: Readonly<{ text: string; url: string }>;
@@ -124,7 +125,7 @@ export interface AgentBrowserSignIn extends AgentRenewal, OptionText {
 }
 
 /* Why: Its description also says how to get the token. */
-export interface AgentTokenSignIn extends OptionText {
+export interface AgentTokenSignIn extends SignInUsage, OptionText {
   kind: "token";
   id: string;
   tokenHealth?(

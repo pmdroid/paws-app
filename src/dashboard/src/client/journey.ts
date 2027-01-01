@@ -14,7 +14,6 @@ type JourneyItem = Pick<
   StatusItem,
   "state" | "timeline" | "doing" | "mergeQueue" | "mergePhase" | "session"
 > & {
-  links?: StatusItem["links"];
   visualReviews?: readonly Pick<StatusVisualReview, "round" | "state">[];
 };
 type JourneyRun = Pick<StatusRun, "usagePause">;
@@ -36,12 +35,10 @@ type Tone = "now" | "needs" | "failed" | "done";
 
 export interface Journey {
   step: JourneyStepId;
-  pill: [string, string];
   review: { round: number; state: string } | null;
   tone: Tone;
   headline: string;
   reason: string;
-  fixLabel: string | null;
   fixRounds: number;
 }
 
@@ -120,14 +117,10 @@ function journeyBase(
   item: JourneyItem,
   run: JourneyRun | undefined,
   verdict: { attempt?: number; maxAttempts?: number; decision?: string } | undefined,
-): Omit<Journey, "pill" | "review"> {
+): Omit<Journey, "review"> {
   const fix = currentFix(item);
   const rounds = fixRounds(item);
-  const last = [...(item.timeline ?? [])]
-    .reverse()
-    .find((event) => event.kind === "restart" && FIXES[event.reason ?? ""]);
-  const fixLabel = fix ? FIXES[fix]!.label : last ? FIXES[last.reason!]!.label : null;
-  const base = { fixLabel, fixRounds: rounds };
+  const base = { fixRounds: rounds };
   const doing = doingLabel(item);
   const stop = CLOSEOUT_STOPS[verdict?.decision ?? ""];
   if (stop && ["verifying", "awaiting_input", "needs_human"].includes(item.state))
@@ -162,7 +155,9 @@ function journeyBase(
         step: lastFrom(item),
         tone: "failed",
         headline: "Stopped",
-        reason: "Execution stopped with nothing to ask.",
+        reason:
+          item.timeline?.findLast(({ event }) => event === "pause" || event === "cancel")?.reason ??
+          "Execution stopped with nothing to ask.",
       };
     case "awaiting_input":
     case "needs_human":
@@ -278,31 +273,9 @@ export function journey(
       tone: "needs",
       headline: `Waiting for visual review · round ${last.round}`,
       reason: "Screenshots of the changed screens are waiting for a person to accept them.",
-      pill: ["awaiting_input", "Waiting for visual review"],
       review,
     };
-  return { ...value, pill: pillFor(value, run), review };
-}
-
-function pillFor(
-  value: Omit<Journey, "pill" | "review">,
-  run: JourneyRun | undefined,
-): [string, string] {
-  if (run?.usagePause) return ["running usage-limit", "Paused · usage limit"];
-  if (value.tone === "needs") return ["awaiting_input", value.headline];
-  if (value.tone === "failed") return ["stopped", value.headline];
-  if (value.tone === "done") return ["merged", value.headline];
-  const tones: Record<JourneyStepId, string> = {
-    queued: "queued",
-    implementing: "running",
-    checking: "verifying",
-    review: "awaiting_input",
-    fixing: "running",
-    ci: "verifying",
-    merging: "merge_queue",
-    done: "merged",
-  };
-  return [tones[value.step], value.headline];
+  return { ...value, review };
 }
 
 type BarStep = "queued" | "working" | "closeout" | "ci" | "merging" | "done";
@@ -396,7 +369,7 @@ export function journeyStepper(
   const activity =
     phase && generatedAt
       ? notes.showActivity === false
-        ? `<p class="journey-activity muted" data-current-phase="${esc(phase.kind)}"><span class="phase-time">${phaseTimeHtml(phase, generatedAt, "line")}</span></p>`
+        ? `<p class="journey-activity muted" data-current-phase="${esc(phase.kind)}"><span class="phase-time">${phaseTimeHtml(phase, generatedAt)}</span></p>`
         : phaseActivityHtml(phase, generatedAt)
       : notes.showActivity === false
         ? ""

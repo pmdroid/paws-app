@@ -53,7 +53,7 @@ test("the pinned mise release matches the one the runner package ships", () => {
 test("each missing prerequisite is named before any exe.dev call", async () => {
   const cases: [Partial<IssueVmBootstrapSource>, RegExp][] = [
     [{ publicUrl: null }, /PAWS_PUBLIC_URL/],
-    [{ runnerControl: async () => false }, /HTTPS address of this Paws/],
+    [{ runnerControl: async () => false }, /address of this Paws for runners/],
     [{ runnerRelease: async () => null }, /latest runner release/],
     [{ installer: () => null }, /install\.sh/],
   ];
@@ -74,7 +74,6 @@ test("the bootstrap points the VM at this Paws alone", async () => {
     .find((command) => command.includes("controlPlaneUrl"));
   expect(staged).toContain('"controlPlaneUrl":"https://paws.example.invalid"');
   expect(staged).not.toContain("runnerApiUrl");
-  expect(staged).not.toContain("allowedRepositories");
   expect(staged).toContain("'1.4.0'");
 });
 
@@ -327,5 +326,101 @@ test("a tailnet enrollment address without the Tailscale key names its own setti
   });
   await expect(createIssueVmBootstrap(value)("exe-dev")).rejects.toThrow(
     "PAWS_RUNNER_ENROLLMENT_URL is on your tailnet",
+  );
+});
+
+const OPEN = { ready: true, url: `http://agentbox.${testTailnet}:8791`, message: null } as const;
+const DOWN = { ready: false, url: null, message: "Tailscale is stopped." } as const;
+const CA = "-----BEGIN CERTIFICATE-----\nZml4dHVyZQ==\n-----END CERTIFICATE-----\n";
+const KEY = keys("tskey-auth-kAbCdEf1CNTRL-0123456789");
+const PRIVATE = { enrollmentUrl: "https://192.168.1.20:8789", serverCa: CA };
+const PUBLIC = "https://paws.example.invalid";
+
+test.each<[string, string, Partial<IssueVmBootstrapSource>, string | RegExp, boolean]>([
+  ["external VM", "exe-dev", PRIVATE, OPEN.url, false],
+  ["local microVM", "host", PRIVATE, PRIVATE.enrollmentUrl, true],
+  ["external VM without an admin's address", "exe-dev", { publicUrl: null }, OPEN.url, false],
+  ["external VM with a public dashboard", "exe-dev", {}, OPEN.url, false],
+  ["local microVM with a public dashboard", "host", {}, PUBLIC, false],
+  ["local microVM without its own address", "host", { publicUrl: null }, /PAWS_PUBLIC_URL/, false],
+  [
+    "external VM with an enrollment address in the network",
+    "exe-dev",
+    { enrollmentUrl: `https://box.${testTailnet}:8789`, serverCa: CA },
+    `https://box.${testTailnet}:8789`,
+    true,
+  ],
+  [
+    "external VM while the network is down",
+    "exe-dev",
+    { networkAddress: () => DOWN },
+    /stopped/,
+    false,
+  ],
+  [
+    "external VM without the network's key",
+    "exe-dev",
+    { network: keys(null) },
+    /credential/,
+    false,
+  ],
+  [
+    "external VM of a Paws that doesn't serve the network",
+    "exe-dev",
+    { ...PRIVATE, networkAddress: undefined },
+    PRIVATE.enrollmentUrl,
+    true,
+  ],
+  [
+    "external VM with Direct",
+    "exe-dev",
+    { ...PRIVATE, network: undefined, networkAddress: undefined },
+    PRIVATE.enrollmentUrl,
+    true,
+  ],
+])("%s gets its own address of this Paws", async (_kind, provider, overrides, address, ca) => {
+  const machine = createFakeExeDev();
+  machine.addVm(VM);
+  machine.scriptExec(VM, /.*/, {});
+  const { value } = source({
+    providers: [{ id: provider, execVm: machine.execVm }],
+    network: KEY,
+    networkAddress: () => OPEN,
+    ...overrides,
+  });
+  if (address instanceof RegExp) {
+    await expect(createIssueVmBootstrap(value)(provider)).rejects.toThrow(address);
+    expect(machine.calls).toHaveLength(0);
+    return;
+  }
+  const bootstrap = await createIssueVmBootstrap(value)(provider);
+  await bootstrap.startInstall(VM, "t".repeat(43)).catch(() => undefined);
+  const staged = machine.calls
+    .map((call) => (call.operation === "execVm" ? call.command : ""))
+    .find((command) => command.includes("controlPlaneUrl"));
+  expect(staged).toContain(`"controlPlaneUrl":"${address}"`);
+  expect(staged?.includes("BEGIN CERTIFICATE")).toBe(ca);
+});
+
+test("another address in the network gives saved images another key", async () => {
+  const key = async (name: string) => {
+    const url = `http://${name}.${testTailnet}:8791`;
+    const { value } = source({ network: KEY, networkAddress: () => ({ ...OPEN, url }) });
+    return (await createIssueVmBootstrap(value)("exe-dev")).installKey;
+  };
+  expect(await key("agentbox")).toBe(await key("agentbox"));
+  expect(await key("renamed")).not.toBe(await key("agentbox"));
+});
+
+test("the network's address needs no other address for runners", async () => {
+  const { value } = source({
+    network: KEY,
+    networkAddress: () => OPEN,
+    runnerControl: async () => false,
+  });
+  expect(await createIssueVmBootstrap(value)("exe-dev")).toBeDefined();
+  const local = { ...value, providers: [{ ...value.providers[0]!, id: "host" }] };
+  await expect(createIssueVmBootstrap(local)("host")).rejects.toThrow(
+    /address of this Paws for runners/,
   );
 });

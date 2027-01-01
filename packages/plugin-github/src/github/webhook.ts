@@ -21,12 +21,6 @@ export type SignatureCheck =
       reason: "missing_signature" | "missing_secret" | "invalid_signature";
     };
 
-export type GitHubDelivery = { deliveryId: string; event: string; payload: string; body?: unknown };
-
-export function deliveryBody(delivery: GitHubDelivery): unknown {
-  return delivery.body !== undefined ? delivery.body : JSON.parse(delivery.payload);
-}
-
 export function checkGitHubSignature(input: {
   signature: string | null;
   secret: string | null;

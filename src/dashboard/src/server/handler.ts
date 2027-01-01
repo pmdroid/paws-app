@@ -1,3 +1,5 @@
+import { ContractResponseError, send, type RouteContract } from "../../../http-contract";
+import { dashboardContracts as routes } from "../../http-contracts";
 import { assetPath } from "../../../assets";
 import { journalCaught } from "../journal";
 import { createHash } from "node:crypto";
@@ -5,6 +7,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, posix, sep } from "node:path";
 import type { Db } from "../../../db";
 import {
+  APPROVALS_API_PATH,
   CHECK_LOG_TAIL_BYTES,
   EVIDENCE_RESOURCE_PATH,
   GENERATED_AT_HEADER,
@@ -12,6 +15,8 @@ import {
   MERGE_QUEUE_API_PATH,
   OVERVIEW_API_PATH,
   issueCheckLogPath,
+  parseApprovalDetailResponse,
+  parseApprovalListResponse,
   parseEvidenceListResponse,
   parseEvidenceMetadataResponse,
   parseIssueCheckLogResponse,
@@ -22,6 +27,8 @@ import {
   parseQuestionDetailResponse,
   parseQuestionListResponse,
   QUESTIONS_API_PATH,
+  type ApprovalDetailResponse,
+  type ApprovalListResponse,
   type EvidenceListResponse,
   type EvidenceMetadataResponse,
   type IssueCheckLogResponse,
@@ -34,6 +41,7 @@ import {
 } from "../contract";
 import {
   createLiveStatusProvider,
+  emptyApprovals,
   emptyEvidenceList,
   emptyIssueList,
   emptyMergeQueue,
@@ -59,6 +67,8 @@ export interface StatusProvider {
   mergeQueue?(): MergeQueueResponse | Promise<MergeQueueResponse>;
   questions?(): QuestionListResponse | Promise<QuestionListResponse>;
   question?(id: string): QuestionDetailResponse | null | Promise<QuestionDetailResponse | null>;
+  approvals?(): ApprovalListResponse | Promise<ApprovalListResponse>;
+  approval?(id: string): ApprovalDetailResponse | null | Promise<ApprovalDetailResponse | null>;
   evidence?(): EvidenceListResponse | Promise<EvidenceListResponse>;
   evidenceMetadata?(
     id: string,
@@ -111,6 +121,12 @@ export function fakeStatusProvider(): StatusProvider {
     question() {
       return null;
     },
+    approvals() {
+      return emptyApprovals();
+    },
+    approval() {
+      return null;
+    },
     evidence() {
       return emptyEvidenceList();
     },
@@ -155,6 +171,8 @@ export async function handleStatusRequest(
     return issuesResponse(request, options, sizes, options.resourceCache ?? UNCACHED);
   if (pathname === QUESTIONS_API_PATH || pathname.startsWith(`${QUESTIONS_API_PATH}/`))
     return questionsResponse(request, options, sizes, options.resourceCache ?? UNCACHED);
+  if (pathname === APPROVALS_API_PATH || pathname.startsWith(`${APPROVALS_API_PATH}/`))
+    return approvalsResponse(request, options, sizes, options.resourceCache ?? UNCACHED);
   if (pathname === MERGE_QUEUE_API_PATH)
     return mergeQueueResponse(request, options, sizes, options.resourceCache ?? UNCACHED);
   if (pathname === EVIDENCE_RESOURCE_PATH || pathname.startsWith(`${EVIDENCE_RESOURCE_PATH}/`))
@@ -191,6 +209,8 @@ function liveProvider(options: StatusServerOptions): StatusProvider {
     mergeQueue: () => emptyMergeQueue(),
     questions: () => emptyQuestionList(),
     question: () => null,
+    approvals: () => emptyApprovals(),
+    approval: () => null,
     evidence: () => emptyEvidenceList(),
     evidenceMetadata: () => null,
   };
@@ -308,7 +328,7 @@ function cacheKey(
   if (perViewer)
     parts.push(
       options.viewer
-        ? [options.viewer.workspaceId, options.viewer.userId]
+        ? [options.viewer.workspaceId, options.viewer.userId, options.viewer.admin === true]
         : (options.viewerId ?? null),
     );
   return JSON.stringify(parts);
@@ -337,9 +357,10 @@ async function issuesResponse(
   const provider = liveProvider(options);
   const source = options.provider ?? options.store ?? EMPTY_SOURCE;
   const rest = new URL(request.url).pathname.slice(ISSUES_API_PATH.length + 1);
+  const contract = rest === "" ? routes.issues : routes.issue;
   try {
     if (rest === "") {
-      if (provider.issues === undefined) return json({ error: "Not found" }, 404);
+      if (provider.issues === undefined) return json({ error: "Not found" }, 404, contract);
       const read = provider.issues.bind(provider);
       const built = await cache.get<IssueListResponse>(
         source,
@@ -349,13 +370,14 @@ async function issuesResponse(
           return parsed.ok ? { value: parsed.response } : { error: parsed.error };
         },
       );
-      if ("error" in built) return json({ error: built.error }, 500);
-      return conditional(sizes, request, built.value);
+      if ("error" in built) return json({ error: built.error }, 500, contract);
+      return conditional(sizes, request, built.value, contract);
     }
     const segments = rest.split("/");
     if (segments.length > 1) return issueCheckLogResponse(request, provider, segments, sizes);
     const id = itemId(segments[0]!);
-    if (id === null || provider.issue === undefined) return json({ error: "Not found" }, 404);
+    if (id === null || provider.issue === undefined)
+      return json({ error: "Not found" }, 404, contract);
     const read = provider.issue.bind(provider);
     const built = await cache.get<IssueDetailResponse | null>(
       source,
@@ -367,12 +389,13 @@ async function issuesResponse(
         return parsed.ok ? { value: parsed.response } : { error: parsed.error };
       },
     );
-    if ("error" in built) return json({ error: built.error }, 500);
-    if (built.value === null) return json({ error: "Not found" }, 404);
-    return conditional(sizes, request, built.value);
+    if ("error" in built) return json({ error: built.error }, 500, contract);
+    if (built.value === null) return json({ error: "Not found" }, 404, contract);
+    return conditional(sizes, request, built.value, contract);
   } catch (caughtError6) {
+    if (caughtError6 instanceof ContractResponseError) throw caughtError6;
     journalCaught(caughtError6, "handler.issuesResponse", null);
-    return json({ error: "status unavailable" }, 500);
+    return json({ error: "status unavailable" }, 500, contract);
   }
 }
 
@@ -386,8 +409,9 @@ async function overviewResponse(
     return new Response(null, { status: 204, headers: { ...CORS } });
   if (request.method !== "GET" && request.method !== "HEAD")
     return json({ error: "Method not allowed" }, 405);
+  const contract = routes.overview;
   const provider = liveProvider(options);
-  if (provider.overview === undefined) return json({ error: "Not found" }, 404);
+  if (provider.overview === undefined) return json({ error: "Not found" }, 404, contract);
   const read = provider.overview.bind(provider);
   try {
     const built = await cache.get<OverviewResponse>(
@@ -398,11 +422,12 @@ async function overviewResponse(
         return parsed.ok ? { value: parsed.response } : { error: parsed.error };
       },
     );
-    if ("error" in built) return json({ error: built.error }, 500);
-    return conditional(sizes, request, built.value);
+    if ("error" in built) return json({ error: built.error }, 500, contract);
+    return conditional(sizes, request, built.value, contract);
   } catch (caught) {
+    if (caught instanceof ContractResponseError) throw caught;
     journalCaught(caught, "handler.overviewResponse", null);
-    return json({ error: "status unavailable" }, 500);
+    return json({ error: "status unavailable" }, 500, contract);
   }
 }
 
@@ -416,8 +441,9 @@ async function mergeQueueResponse(
     return new Response(null, { status: 204, headers: { ...CORS } });
   if (request.method !== "GET" && request.method !== "HEAD")
     return json({ error: "Method not allowed" }, 405);
+  const contract = routes.mergeQueue;
   const provider = liveProvider(options);
-  if (provider.mergeQueue === undefined) return json({ error: "Not found" }, 404);
+  if (provider.mergeQueue === undefined) return json({ error: "Not found" }, 404, contract);
   const read = provider.mergeQueue.bind(provider);
   try {
     const built = await cache.get<MergeQueueResponse>(
@@ -428,11 +454,12 @@ async function mergeQueueResponse(
         return parsed.ok ? { value: parsed.response } : { error: parsed.error };
       },
     );
-    if ("error" in built) return json({ error: built.error }, 500);
-    return conditional(sizes, request, built.value);
+    if ("error" in built) return json({ error: built.error }, 500, contract);
+    return conditional(sizes, request, built.value, contract);
   } catch (caughtError7) {
+    if (caughtError7 instanceof ContractResponseError) throw caughtError7;
     journalCaught(caughtError7, "handler.mergeQueueResponse", null);
-    return json({ error: "status unavailable" }, 500);
+    return json({ error: "status unavailable" }, 500, contract);
   }
 }
 
@@ -449,9 +476,10 @@ async function questionsResponse(
   const provider = liveProvider(options);
   const source = options.provider ?? options.store ?? EMPTY_SOURCE;
   const rest = new URL(request.url).pathname.slice(QUESTIONS_API_PATH.length + 1);
+  const contract = rest === "" ? routes.questions : routes.question;
   try {
     if (rest === "") {
-      if (provider.questions === undefined) return json({ error: "Not found" }, 404);
+      if (provider.questions === undefined) return json({ error: "Not found" }, 404, contract);
       const read = provider.questions.bind(provider);
       const built = await cache.get<QuestionListResponse>(
         source,
@@ -461,11 +489,12 @@ async function questionsResponse(
           return parsed.ok ? { value: parsed.response } : { error: parsed.error };
         },
       );
-      if ("error" in built) return json({ error: built.error }, 500);
-      return conditional(sizes, request, built.value);
+      if ("error" in built) return json({ error: built.error }, 500, contract);
+      return conditional(sizes, request, built.value, contract);
     }
     const id = rest.includes("/") ? null : itemId(rest);
-    if (id === null || provider.question === undefined) return json({ error: "Not found" }, 404);
+    if (id === null || provider.question === undefined)
+      return json({ error: "Not found" }, 404, contract);
     const read = provider.question.bind(provider);
     const built = await cache.get<QuestionDetailResponse | null>(
       source,
@@ -477,12 +506,66 @@ async function questionsResponse(
         return parsed.ok ? { value: parsed.response } : { error: parsed.error };
       },
     );
-    if ("error" in built) return json({ error: built.error }, 500);
-    if (built.value === null) return json({ error: "Not found" }, 404);
-    return conditional(sizes, request, built.value);
+    if ("error" in built) return json({ error: built.error }, 500, contract);
+    if (built.value === null) return json({ error: "Not found" }, 404, contract);
+    return conditional(sizes, request, built.value, contract);
   } catch (caughtError7) {
+    if (caughtError7 instanceof ContractResponseError) throw caughtError7;
     journalCaught(caughtError7, "handler.questionsResponse", null);
-    return json({ error: "status unavailable" }, 500);
+    return json({ error: "status unavailable" }, 500, contract);
+  }
+}
+
+async function approvalsResponse(
+  request: Request,
+  options: StatusServerOptions,
+  sizes: ResponseSizeJournal,
+  cache: ResourceCache,
+): Promise<Response> {
+  if (request.method === "OPTIONS")
+    return new Response(null, { status: 204, headers: { ...CORS } });
+  if (request.method !== "GET" && request.method !== "HEAD")
+    return json({ error: "Method not allowed" }, 405);
+  const provider = liveProvider(options);
+  const source = options.provider ?? options.store ?? EMPTY_SOURCE;
+  const rest = new URL(request.url).pathname.slice(APPROVALS_API_PATH.length + 1);
+  const contract = rest === "" ? routes.approvals : routes.approval;
+  try {
+    if (rest === "") {
+      if (provider.approvals === undefined) return json({ error: "Not found" }, 404, contract);
+      const read = provider.approvals.bind(provider);
+      const built = await cache.get<ApprovalListResponse>(
+        source,
+        cacheKey("approvals", "", options, true),
+        async () => {
+          const parsed = parseApprovalListResponse(await read());
+          return parsed.ok ? { value: parsed.response } : { error: parsed.error };
+        },
+      );
+      if ("error" in built) return json({ error: built.error }, 500, contract);
+      return conditional(sizes, request, built.value, contract);
+    }
+    const id = rest.includes("/") ? null : itemId(rest);
+    if (id === null || provider.approval === undefined)
+      return json({ error: "Not found" }, 404, contract);
+    const read = provider.approval.bind(provider);
+    const built = await cache.get<ApprovalDetailResponse | null>(
+      source,
+      cacheKey("approval", id, options, true),
+      async () => {
+        const detail = await read(id);
+        if (detail === null) return { value: null };
+        const parsed = parseApprovalDetailResponse(detail);
+        return parsed.ok ? { value: parsed.response } : { error: parsed.error };
+      },
+    );
+    if ("error" in built) return json({ error: built.error }, 500, contract);
+    if (built.value === null) return json({ error: "Not found" }, 404, contract);
+    return conditional(sizes, request, built.value, contract);
+  } catch (caughtError7) {
+    if (caughtError7 instanceof ContractResponseError) throw caughtError7;
+    journalCaught(caughtError7, "handler.approvalsResponse", null);
+    return json({ error: "status unavailable" }, 500, contract);
   }
 }
 
@@ -501,9 +584,10 @@ async function evidenceResponse(
   const provider = liveProvider(options);
   const source = options.provider ?? options.store ?? EMPTY_SOURCE;
   const rest = new URL(request.url).pathname.slice(EVIDENCE_RESOURCE_PATH.length);
+  const contract = rest === "" ? routes.evidence : routes.evidenceMetadata;
   try {
     if (rest === "") {
-      if (provider.evidence === undefined) return json({ error: "Not found" }, 404);
+      if (provider.evidence === undefined) return json({ error: "Not found" }, 404, contract);
       const read = provider.evidence.bind(provider);
       const built = await cache.get<EvidenceListResponse>(
         source,
@@ -513,12 +597,12 @@ async function evidenceResponse(
           return parsed.ok ? { value: parsed.response } : { error: parsed.error };
         },
       );
-      if ("error" in built) return json({ error: built.error }, 500);
-      return conditional(sizes, request, built.value);
+      if ("error" in built) return json({ error: built.error }, 500, contract);
+      return conditional(sizes, request, built.value, contract);
     }
     const id = EVIDENCE_METADATA.exec(rest)?.[1];
     if (id === undefined || provider.evidenceMetadata === undefined)
-      return json({ error: "Not found" }, 404);
+      return json({ error: "Not found" }, 404, contract);
     const read = provider.evidenceMetadata.bind(provider);
     const built = await cache.get<EvidenceMetadataResponse | null>(
       source,
@@ -530,12 +614,13 @@ async function evidenceResponse(
         return parsed.ok ? { value: parsed.response } : { error: parsed.error };
       },
     );
-    if ("error" in built) return json({ error: built.error }, 500);
-    if (built.value === null) return json({ error: "Not found" }, 404);
-    return conditional(sizes, request, built.value);
+    if ("error" in built) return json({ error: built.error }, 500, contract);
+    if (built.value === null) return json({ error: "Not found" }, 404, contract);
+    return conditional(sizes, request, built.value, contract);
   } catch (caughtError7) {
+    if (caughtError7 instanceof ContractResponseError) throw caughtError7;
     journalCaught(caughtError7, "handler.evidenceResponse", null);
-    return json({ error: "status unavailable" }, 500);
+    return json({ error: "status unavailable" }, 500, contract);
   }
 }
 
@@ -545,8 +630,9 @@ async function issueCheckLogResponse(
   segments: readonly string[],
   sizes: ResponseSizeJournal,
 ): Promise<Response> {
+  const contract = routes.checkLog;
   const read = await readCheckLog(request, provider, segments);
-  if (read === null) return json({ error: "Not found" }, 404);
+  if (read === null) return json({ error: "Not found" }, 404, contract);
   const { id, attempt, checkId, output, full, ci } = read;
   const stdout = full ? output.stdout : tail(output.stdout);
   const stderr = full ? output.stderr : tail(output.stderr);
@@ -560,8 +646,8 @@ async function issueCheckLogResponse(
     truncated,
     fullPath: truncated ? issueCheckLogPath(id, attempt, checkId, { full: true, ci }) : null,
   } satisfies IssueCheckLogResponse);
-  if (!parsed.ok) return json({ error: parsed.error }, 500);
-  return conditional(sizes, request, parsed.response);
+  if (!parsed.ok) return json({ error: parsed.error }, 500, contract);
+  return conditional(sizes, request, parsed.response, contract);
 }
 
 async function readCheckLog(
@@ -626,7 +712,11 @@ function pageResponse(request: Request, staticDir: string | null, csrfToken?: st
   if (request.method !== "GET" && request.method !== "HEAD") return text("Method not allowed", 405);
   const url = new URL(request.url);
   const relative = url.pathname === DASHBOARD_PATH ? "index.html" : relativePagePath(url.pathname);
-  if (!relative || removedPage(relative)) return text("Not found", 404);
+  if (
+    !relative ||
+    (/^projects\/.+/.test(relative) && !/^projects\/settings\/[^/]+\/?$/.test(relative))
+  )
+    return text("Not found", 404);
   if (/^runs\/[A-Za-z0-9_-]{1,128}\/transcript\/?$/.test(relative))
     return pageHtml(staticDir, "transcript.html", csrfToken);
   if (relative === "index.html" || !isPublicFile(relative)) return indexHtml(staticDir, csrfToken);
@@ -668,13 +758,6 @@ function pageResponse(request: Request, staticDir: string | null, csrfToken?: st
   return new Response(request.method === "HEAD" ? null : body, {
     headers: { ...headers, "Content-Length": String(body.size) },
   });
-}
-
-const REMOVED_PAGES = ["projects"];
-
-function removedPage(relative: string): boolean {
-  const head = relative.split("/")[0];
-  return head !== undefined && REMOVED_PAGES.includes(head);
 }
 
 function relativePagePath(pathname: string): string | null {
@@ -752,21 +835,23 @@ function conditional(
   sizes: ResponseSizeJournal,
   request: Request,
   body: { generatedAt: string },
-): Response {
+  contract: RouteContract,
+): Response | Promise<Response> {
   const etag = statusEtag(body);
   const headers = { ETag: etag, [GENERATED_AT_HEADER]: body.generatedAt };
   if (etagMatches(request.headers.get("If-None-Match"), etag))
     return new Response(null, { status: 304, headers: { ...CORS, ...JSON_HEADERS, ...headers } });
-  return served(sizes, request, body, headers);
+  const response = json(body, 200, contract);
+  if (!response.ok) return response;
+  return response.text().then((encoded) => served(sizes, request, encoded, headers));
 }
 
 function served(
   sizes: ResponseSizeJournal,
   request: Request,
-  body: unknown,
+  encoded: string,
   headers: Record<string, string> = {},
 ): Response {
-  const encoded = JSON.stringify(body);
   const bytes = Buffer.byteLength(encoded);
   sizes.record(new URL(request.url).pathname, bytes);
   if (bytes < GZIP_MIN_BYTES || !acceptsGzip(request.headers.get("Accept-Encoding")))
@@ -803,8 +888,12 @@ function encodingWeights(header: string | null): Map<string, number> {
   return weights;
 }
 
-function json(body: unknown, status: number): Response {
-  return jsonText(JSON.stringify(body), status);
+function json(body: unknown, status: number, contract?: RouteContract): Response {
+  if (!contract) return jsonText(JSON.stringify(body), status);
+  const response = send(contract, status, body);
+  for (const [name, value] of Object.entries({ ...CORS, ...JSON_HEADERS }))
+    response.headers.set(name, value);
+  return response;
 }
 
 function jsonText(body: string, status: number, headers: Record<string, string> = {}): Response {

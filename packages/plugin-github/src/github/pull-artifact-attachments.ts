@@ -2,6 +2,7 @@ import { GitHubHttpError, type GitHubResponse } from "../host-fault";
 import { acquireOperationToken } from "./auth/provider";
 import type { GitHubCredentialInput } from "./auth/types";
 import { type GitHubClient } from "./types";
+import type { AttachResult } from "../../../../src/plugins/api";
 
 const IMAGE_LIMIT_BYTES = 10 * 1024 * 1024;
 const VIDEO_LIMIT_BYTES = 100 * 1024 * 1024;
@@ -32,9 +33,7 @@ export type UploadPullRequestArtifactAttachmentInput = {
 
 export async function uploadPullRequestArtifactAttachment(
   input: UploadPullRequestArtifactAttachmentInput,
-): Promise<{ url: string }> {
-  const problem = attachmentProblem(input.name, input.contentType, input.bytes.byteLength);
-  if (problem) throw new Error(problem);
+): Promise<AttachResult> {
   input.signal?.throwIfAborted();
   const token = await acquireOperationToken(input, "pr");
   input.signal?.throwIfAborted();
@@ -53,15 +52,27 @@ export async function uploadPullRequestArtifactAttachment(
     repository_id: String(input.repositoryId),
     upload_token: uploadToken,
   });
-  const upload = await input.client.request({
-    method: "POST",
-    path: `/user-attachments/assets?${query}`,
-    token,
-    body: input.bytes,
-    uploads: true,
-    ...(input.signal ? { signal: input.signal } : {}),
-  });
-  return { url: answered(upload, "url", `uploading "${input.name}"`) };
+  try {
+    const upload = await input.client.request({
+      method: "POST",
+      path: `/user-attachments/assets?${query}`,
+      token,
+      body: input.bytes,
+      uploads: true,
+      ...(input.signal ? { signal: input.signal } : {}),
+    });
+    const url = answered(upload, "url", `uploading "${input.name}"`);
+    const { id } = upload.body as { id?: unknown };
+    return {
+      outcome: "attached",
+      url,
+      ...(typeof id === "number" || typeof id === "string" ? { id: String(id) } : {}),
+    };
+  } catch (error) {
+    // Why: GitHub has no way to look an attachment up, so without a clear answer nobody knows whether it has the file.
+    if (error instanceof GitHubHttpError && error.status < 500) throw error;
+    return { outcome: "unknown", message: error instanceof Error ? error.message : String(error) };
+  }
 }
 
 export function attachmentProblem(name: string, contentType: string, size: number): string | null {
@@ -96,6 +107,7 @@ export type FakePullRequestArtifactAttachments = {
   calls: ("grant" | "upload")[];
   grantAnswer: FakeAnswer | null;
   uploadAnswer: FakeAnswer | null;
+  assetId: number | null;
   respond(request: Parameters<GitHubClient["request"]>[0]): GitHubResponse | null;
 };
 
@@ -110,6 +122,7 @@ export function createFakePullRequestArtifactAttachments(): FakePullRequestArtif
     calls: [],
     grantAnswer: null,
     uploadAnswer: null,
+    assetId: null,
     respond(request) {
       if (request.method !== "POST") return null;
       const [path, search] = request.path.split("?");
@@ -128,7 +141,7 @@ export function createFakePullRequestArtifactAttachments(): FakePullRequestArtif
       const url = `https://github.com/user-attachments/assets/${fake.uploads.length + 1}`;
       const query = Object.fromEntries(new URLSearchParams(search ?? ""));
       fake.uploads.push({ query, bytes: request.body, url });
-      return { status: 201, body: { url } };
+      return { status: 201, body: fake.assetId === null ? { url } : { id: fake.assetId, url } };
     },
   };
   return fake;

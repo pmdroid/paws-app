@@ -1,4 +1,5 @@
-import { and, eq, inArray, isNotNull, sql, type SQL } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql, type SQL } from "drizzle-orm";
+import type { RecordedApproval } from "../core";
 import { type Q, type Steps } from "./db";
 import { jsonText } from "./json-text";
 
@@ -14,7 +15,7 @@ export type VisualReviewRow = {
   answered_at: number | null;
   feedback: string | null;
   head_commit: string | null;
-  carried: string | null;
+  approval: string | null;
 };
 
 export type NewVisualReviewRow = {
@@ -25,10 +26,7 @@ export type NewVisualReviewRow = {
   createdAt: number;
   kind?: string;
   headCommit?: string | null;
-  carried?: unknown;
-  outcome?: string;
-  answeredBy?: string;
-  answeredAt?: number;
+  approval?: RecordedApproval;
 };
 
 function rowColumns(q: Q) {
@@ -45,7 +43,7 @@ function rowColumns(q: Q) {
     answered_at: v.answeredAt,
     feedback: v.feedback,
     head_commit: v.headCommit,
-    carried: jsonText(v.carried) as SQL<string | null>,
+    approval: jsonText(v.approval) as SQL<string | null>,
   };
 }
 
@@ -69,10 +67,7 @@ export function* insertVisualReviewRowSteps(q: Q, row: NewVisualReviewRow) {
       createdAt: row.createdAt,
       ...(row.kind === undefined ? {} : { kind: row.kind }),
       headCommit: row.headCommit ?? null,
-      carried: row.carried === undefined ? null : row.carried,
-      ...(row.outcome === undefined
-        ? {}
-        : { outcome: row.outcome, answeredBy: row.answeredBy, answeredAt: row.answeredAt }),
+      approval: row.approval ?? null,
     }),
   );
 }
@@ -85,29 +80,6 @@ export function* visualReviewRowSteps(
   return (yield* q.one(q.orm.select(rowColumns(q)).from(v).where(eq(v.questionId, questionId)))) as
     | VisualReviewRow
     | undefined;
-}
-
-export function* approvedVisualReviewRowsSteps(
-  q: Q,
-  itemId: string,
-  checkId: string,
-): Steps<VisualReviewRow[]> {
-  const v = q.t.visualReview;
-  return (yield* q.all(
-    q.orm
-      .select(rowColumns(q))
-      .from(v)
-      .where(
-        and(
-          eq(v.itemId, itemId),
-          eq(v.checkId, checkId),
-          eq(v.kind, "review"),
-          inArray(v.outcome, ["accepted", "stale"]),
-          isNotNull(v.answeredBy),
-        ),
-      )
-      .orderBy(...answeredFirst(q, "ASC")),
-  )) as VisualReviewRow[];
 }
 
 export function* recordVisualReviewAnswerRowSteps(
@@ -133,16 +105,6 @@ export function* recordVisualReviewAnswerRowSteps(
         headCommit: answer.headCommit ?? null,
       })
       .where(eq(v.questionId, questionId)),
-  );
-}
-
-export function* markVisualReviewRowStaleSteps(q: Q, questionId: string) {
-  const v = q.t.visualReview;
-  yield* q.exec(
-    q.orm
-      .update(v)
-      .set({ outcome: "stale" })
-      .where(and(eq(v.questionId, questionId), eq(v.outcome, "accepted"))),
   );
 }
 
@@ -201,4 +163,26 @@ export function* lastVisualReviewFeedbackRowSteps(q: Q, itemId: string, checkId:
       .limit(1),
   );
   return row ?? null;
+}
+
+/* Why: Reviews without a saved approval come from an older Paws, which asked in another way. */
+export function* oldVisualReviewsWaitingSteps(q: Q): Steps<string[]> {
+  const v = q.t.visualReview;
+  const { question } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({ questionId: v.questionId })
+      .from(v)
+      .innerJoin(question, eq(question.id, v.questionId))
+      .where(
+        and(
+          eq(v.kind, "review"),
+          isNull(v.outcome),
+          isNull(v.approval),
+          inArray(question.status, ["open", "queued"]),
+        ),
+      )
+      .orderBy(v.createdAt, v.questionId),
+  );
+  return rows.map((row) => row.questionId);
 }

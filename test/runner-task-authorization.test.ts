@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   bindWorkItemRepository,
-  changeLinearTeamAccess,
   consumeWorkspaceBootstrap,
   insertQueuedItem,
   insertRun,
@@ -24,6 +23,7 @@ import {
   WORKSPACE_COOKIE,
   type WorkspaceAccess,
 } from "../src/workspace";
+import { setLinearTeamAccess } from "./linear-access";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 
@@ -177,8 +177,13 @@ test("GET /api/runners lists only tasks in the caller's authorized sessions", as
       .sort();
   try {
     const member = await list("member");
-    expect(member.status).toBe(200);
-    expect(identifiers(member.body)).toEqual(["AUDIT-1"]);
+    expect(member.status).toBe(403);
+    for (const suffix of ["/usage", "/" + runnerId + "/health", "/" + runnerId + "/vm-host"]) {
+      expect(
+        (await fetch(origin + "/api/runners" + suffix, { headers: sessions["member"] })).status,
+      ).toBe(403);
+    }
+    expect(member.text).not.toContain("Shared host");
     for (const hidden of ["PRIVATE-42", "Confidential acquisition plan", runIds["PRIVATE-42"]!])
       expect(member.text).not.toContain(hidden);
     expect(member.text).not.toContain(runIds["ORPHAN-7"]!);
@@ -194,25 +199,16 @@ test("GET /api/runners lists only tasks in the caller's authorized sessions", as
     expect(identifiers(administrator.body)).toEqual(["AUDIT-1", "PRIVATE-42"]);
     expect(administrator.text).not.toContain(runIds["ORPHAN-7"]!);
     const nobody = await list("nobody");
-    expect(identifiers(nobody.body)).toEqual([]);
-    for (const listed of [member, administrator, nobody])
-      expect(listed.body.runners.map(({ id, name, slots }) => ({ id, name, slots }))).toEqual([
-        { id: runnerId, name: "Shared host", slots: { used: 3, total: 1 } },
-      ]);
+    expect(nobody.status).toBe(403);
+    expect(administrator.body.runners.map(({ id, name, slots }) => ({ id, name, slots }))).toEqual([
+      { id: runnerId, name: "Shared host", slots: { used: 3, total: 1 } },
+    ]);
 
     await mapping(false);
-    expect(identifiers((await list("member")).body)).toEqual([]);
+    expect((await list("member")).status).toBe(403);
     expect(identifiers((await list("administrator")).body)).toEqual(["PRIVATE-42"]);
-    await changeLinearTeamAccess(db, {
-      eventKey: "fixture-team-b-removal",
-      organizationId: "org",
-      oauthClientId: "client",
-      appUserId: "app",
-      createdAtMs: now + 1,
-      canAccessAllPublicTeams: true,
-      addedTeamIds: [],
-      removedTeamIds: ["team-b"],
-    });
+    const app = { organizationId: "org", oauthClientId: "client", appUserId: "app" };
+    await setLinearTeamAccess(db, { ...app, teamId: "team-b" }, 0);
     expect(identifiers((await list("administrator")).body)).toEqual([]);
 
     expect((await fetch(`${origin}/api/runners`)).status).toBe(401);

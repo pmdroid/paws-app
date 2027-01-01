@@ -3,9 +3,8 @@ import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, posix, relative } from "node:path";
 import { readAt, snapshotAt, testChanges } from "./git";
-import { MAX_GO_REPORT_BYTES, parseGoJson } from "./go-json";
 import { MAX_REPORT_BYTES, parseJunit } from "./junit";
-import { adapterFor } from "./select";
+import { adapterFor, selectionUnavailable } from "./select";
 import type {
   FailedTest,
   SelectedCommand,
@@ -58,8 +57,10 @@ export async function runTestCheck<R extends TestExecuted>(input: {
       snapshot: (commit, read) => snapshotAt(cwd, commit, env, read),
     };
     const adapter = input.adapter ?? adapterFor(item.select.runner);
-    const plan =
-      item.dir === undefined || adapter.plansInDir
+    const reason = selectionUnavailable(item.select.runner, item.dir);
+    const plan: TestPlan = reason
+      ? { ...adapter.full(context), selection: { mode: "full", reasons: [reason] } }
+      : item.dir === undefined || adapter.plansInDir
         ? await planOf(adapter, context, input.retry)
         : inDir(adapter, context);
     if (plan.problem !== undefined) {
@@ -111,34 +112,8 @@ async function withFullFileCount(
     const files = await adapter.fullFiles(context);
     return files === undefined ? selection : { ...selection, files };
   } catch (error) {
-    journalCaught(error, "tests.withFullFileCount", context.item.id);
+    journalCaught(error, "tests.withFullFileCount", { check: context.item.id });
     return selection;
-  }
-}
-
-export async function planTestSelection(
-  input: Pick<TestContext, "item" | "cwd" | "base" | "head" | "env">,
-): Promise<TestSelection | null> {
-  const { cwd, base, head, env } = input;
-  const { dir } = input.item;
-  const adapter = adapterFor(input.item.select.runner);
-  if (dir !== undefined && !adapter.plansInDir)
-    return { mode: "full", reasons: [dirReason(input.item)] };
-  try {
-    const plan = await adapter.plan({
-      ...input,
-      dir: dir === undefined ? cwd : join(cwd, dir),
-      reportDir: tmpdir(),
-      deadline: Date.now() + input.item.timeoutSeconds * 1000,
-      changes: () => testChanges(cwd, base, head, env),
-      readAtBase: (path) => readAt(cwd, base, path, env),
-      readAtHead: (path) => readAt(cwd, head, path, env),
-      snapshot: (commit, read) => snapshotAt(cwd, commit, env, read),
-    });
-    return plan.problem === undefined ? plan.selection : null;
-  } catch (error) {
-    journalCaught(error, "tests.planTestSelection", input.item.id);
-    return null;
   }
 }
 
@@ -176,7 +151,7 @@ async function planOf(
     }
     return await adapter.plan(context);
   } catch (error) {
-    journalCaught(error, "tests.planOf.plan", context.item.id);
+    journalCaught(error, "tests.planOf.plan", { check: context.item.id });
     const plan = adapter.full(context);
     const why = error instanceof Error ? error.message : String(error);
     return {
@@ -186,7 +161,7 @@ async function planOf(
   }
 }
 
-function dirReason(item: SelectedCommand): string {
+function dirReason(item: TestContext["item"]): string {
   return `select with dir runs the full suite for runner ${item.select.runner}`;
 }
 
@@ -216,19 +191,19 @@ function projectPaths(
 
 function readReport(plan: TestPlan): { failures: FailedTest[]; problem?: string } {
   if (plan.report.kind === "none") return { failures: [] };
-  if (plan.report.kind === "go-json") {
+  if (plan.report.kind === "parsed") {
     const { path } = plan.report;
     let text: string;
     try {
-      if (statSync(path).size > MAX_GO_REPORT_BYTES) {
+      if (statSync(path).size > 64 * 1024 * 1024) {
         return { failures: [], problem: `test report ${path} is larger than 64 MB` };
       }
       text = readFileSync(path, "utf8");
     } catch (error) {
-      journalCaught(error, "tests.readReport.goJson", null, "the report may be absent");
+      journalCaught(error, "tests.readReport.parsed", null, "the report may be absent");
       return { failures: [], problem: `test report ${path} is missing` };
     }
-    const parsed = parseGoJson(text);
+    const parsed = plan.report.parse(text);
     if (!parsed.ok) return { failures: [], problem: `test report ${path} ${parsed.message}` };
     if (parsed.cases === 0 && !plan.intentionallyEmpty) {
       return { failures: parsed.failures, problem: "the test report lists no tests" };

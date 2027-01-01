@@ -37,14 +37,12 @@ import {
   setRunnerAgentCooldownSteps,
   setSchedulerRunnerSlotSteps,
   settleRunnerAgentSteps,
-  syncSteps,
   workspaceForOrganizationSteps,
   workspaceMemberSteps,
   workspaceMemberUsable,
   workspaceUserIdForLinearUserSteps,
   type AccountObservation,
   type Db,
-  type PlacementRefusalCode,
   type Q,
   type RunnerVerdictsMissing,
   type Steps,
@@ -65,14 +63,12 @@ import {
   eligibleReasonText,
   eligibleRefusalCode,
   eligibleRunnersSteps,
-  itemRepositoryRefusalsSteps,
   runnerSetupNeedSteps,
   startedItemScopeSteps,
 } from "./eligible";
 import { classifyAgentFailure } from "./account-health";
 import {
   accountRefusalCode,
-  repositoryRejectionSteps,
   resolveRunnerAccountSteps,
   type AccountFit,
   type AccountRefusal,
@@ -171,7 +167,6 @@ type StartedScope = { workspaceId: string; teamId: string; ownerUserId: string }
 
 export type PlacementPrecomputed = {
   eligible: readonly EligibleRunner[];
-  repositoryRefusals: ReadonlyMap<string, string | null>;
   accountFits: ReadonlyMap<string, AccountFit | AccountRefusal>;
 };
 
@@ -416,11 +411,11 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
         state: "auth_required",
         startedAt: input.startedAt,
         usedUp: input.usedUp,
+        model: input.model,
       });
     else if (kind === "quota")
       observations.push({ ...base, state: "exhausted", resetsAt: quota!.resetsAt });
     else if (kind === "provider") observations.push({ ...base, state: "restricted" });
-    else if (kind === "runner_fault") observations.push({ ...base, state: "runner_fault" });
     else if (kind === "model" && input.model)
       observations.push({ ...base, state: "unsupported_model", model: input.model });
     else if (kind === "ok")
@@ -526,7 +521,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
         })) {
       const refusal: Omit<PlacementRefusal, "runnerId"> | null = !runner.eligible
         ? {
-            code: eligibleRefusalCode(runner.reason),
+            code: eligibleRefusalCode(runner),
             detail: eligibleReasonText(runner),
             eligibilityReason: runner.reason,
           }
@@ -545,19 +540,10 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
       extra: boolean;
     }[] = [];
     for (const runner of rows) {
-      const reject = (detail: string, code: PlacementRefusalCode = "other") =>
-        input.onRejected?.({ runnerId: runner.id, code, detail });
+      const reject = (detail: string) =>
+        input.onRejected?.({ runnerId: runner.id, code: "other", detail });
       if (runner.id === input.handedOverFrom) {
         reject("handed the session over");
-        continue;
-      }
-      const repositoryRefusal =
-        current.repository &&
-        (usePrecomputed && precomputed.repositoryRefusals.has(runner.id)
-          ? (precomputed.repositoryRefusals.get(runner.id) ?? null)
-          : yield* repositoryRejectionSteps(q, runner.id, repositoryIdOf(current.repository)));
-      if (repositoryRefusal) {
-        reject(repositoryRefusal);
         continue;
       }
       if (
@@ -607,7 +593,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
                     },
                   }
                 : {}),
-              ...(refusal.until === undefined || refusal.code === "runner-fault"
+              ...(refusal.until === undefined || refusal.code === "runtime-unavailable"
                 ? {}
                 : { until: refusal.until }),
             });
@@ -941,12 +927,6 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
             })
           : false;
       }),
-    repositoryRefusals: (input: PlacementRequest) =>
-      store.run((q) =>
-        input.itemId
-          ? itemRepositoryRefusalsSteps(q, { itemId: input.itemId, now: now() })
-          : syncSteps(() => null),
-      ),
     startedSteps,
     finishedSteps,
   };

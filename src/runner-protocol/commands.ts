@@ -1,12 +1,11 @@
 import { RUNNER_ARTIFACT_LIMITS } from "./artifacts";
 import { z } from "zod";
-import { PLUGIN_AGENT_LIMIT, RunnerAgentIdSchema } from "./agents";
+import { RunnerAgentIdSchema } from "./agents";
 import { ProviderLaunchRefSchema, RunnerAccountSchema } from "./accounts";
 import { RUN_SECRET_MIME, RunnerInputFilesSchema, RunnerPromptContextSchema } from "./inputs";
 import { HostToolDefinitionsSchema } from "./host-tools";
 import { RunnerLivePreviewSchema } from "./preview";
 import { RunnerBrowserSchema } from "./browser";
-import { RunnerProbePathSchema } from "./probes";
 import { RunnerStorageCleanupFields } from "./storage";
 
 export const RUNNER_LEASE_MS = 60_000;
@@ -128,22 +127,6 @@ export const PullRequestLabelsSchema = z
   .array(oneLine(50))
   .max(10)
   .transform((labels) => [...new Set(labels)]);
-const hookEvent = z.enum(["after_edit", "before_shell", "before_tool", "stop", "session_start"]);
-
-export const RunnerHookSchema = z
-  .strictObject({
-    id,
-    event: hookEvent,
-    matcher: oneLine(256).nullable(),
-    command: oneLine(4096),
-    timeoutSeconds: z.number().int().min(1).max(600),
-    agents: z.array(agent).min(1).max(PLUGIN_AGENT_LIMIT),
-    skill: z
-      .string()
-      .regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/)
-      .nullable(),
-  })
-  .refine((hook) => hook.matcher === null || hook.event === "before_tool");
 
 export const RunnerRuntimeSchema = z.strictObject({
   tool: z
@@ -162,6 +145,20 @@ export const RunnerInstalledRuntimeSchema = z.object({
 });
 
 export const RunnerInstalledRuntimesSchema = z.array(RunnerInstalledRuntimeSchema).max(64);
+
+export const LOOK_MINUTES = { least: 5, most: 60 };
+const LOOK_MARGIN_MS = 300_000;
+
+const RunnerLookSchema = z.strictObject({
+  repository: ownerRepository,
+  commit: sha,
+  minutes: z.number().int().min(LOOK_MINUTES.least).max(LOOK_MINUTES.most),
+  /* Why: The JSON Schema of the answer's form. */
+  answer: HostToolDefinitionsSchema.element.shape.inputSchema.refine(
+    (schema) => Buffer.byteLength(JSON.stringify(schema)) <= 16_384,
+  ),
+  runtimes: RunnerRuntimesSchema.optional(),
+});
 
 const common = {
   id,
@@ -182,6 +179,16 @@ const work = {
   generation,
   repository: RunnerRepositorySchema,
   runtimes: RunnerRuntimesSchema.optional(),
+  languages: z
+    .array(
+      z.strictObject({
+        id: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/),
+        version: z.string().max(64),
+        roots: z.array(z.string().max(512)).min(1).max(128),
+      }),
+    )
+    .max(32)
+    .optional(),
 };
 
 export const RunnerSecretsSchema = z.strictObject({
@@ -326,7 +333,6 @@ export const RunnerCommandSchema = z
       ...agentWork,
       provider: ProviderLaunchRefSchema.optional(),
       skillsInputId: z.number().int().min(0).max(20).optional(),
-      hooks: z.array(RunnerHookSchema).max(20).optional(),
       checkpointBot: RunnerCommitBotSchema.optional(),
       commitPolicy: RunnerCommitPolicySchema.optional(),
       checkpoint: z.literal(false).optional(),
@@ -400,7 +406,7 @@ export const RunnerCommandSchema = z
       tool: RunnerToolSchema.optional(),
       browser: RunnerBrowserSchema.optional(),
       ...closeoutFields,
-      closeoutRulesFirst: z.literal(true),
+      closeoutRulesFirst: z.literal(true).optional(),
       rulecheckMode: z.enum(["shadow", "enforce"]),
       testRetries: z
         .array(
@@ -423,6 +429,19 @@ export const RunnerCommandSchema = z
         .strictObject({
           base: z.string().regex(/^[a-f0-9]{40}$/),
           brief: z.string().min(1).max(REVIEW_BRIEF_LIMIT).optional(),
+          acceptance: z
+            .strictObject({
+              hash: z.string().regex(/^[0-9a-f]{64}$/),
+              scenarios: z
+                .array(
+                  z.strictObject({
+                    id: z.string().regex(/^scenario-[1-9][0-9]?$/),
+                    text: z.string().min(1).max(4096),
+                  }),
+                )
+                .max(20),
+            })
+            .optional(),
           earlier: z
             .array(
               z.strictObject({
@@ -441,31 +460,14 @@ export const RunnerCommandSchema = z
     z.strictObject({
       ...common,
       type: z.literal("helper"),
-      sessionId: id,
-      sessionGeneration: generation,
-      purpose: z.enum([
-        "classify",
-        "select_repository",
-        "finding_groups",
-        "conversation",
-        "repository_summary",
-        "probe_distill",
-        "probe_write",
-        "consult",
-      ]),
+      sessionId: id.optional(),
+      sessionGeneration: generation.optional(),
+      purpose: z.enum(["classify", "select_repository", "conversation", "probe_distill", "look"]),
       profile: RunnerProfileSchema,
       prompt: z.string().min(1).max(393_216),
       account: agentWork.account,
       conversation: z.strictObject({ itemId: id, runId: id, resumeSessionId: id }).optional(),
-      summary: z.strictObject({ repository: ownerRepository }).optional(),
-      probe: z
-        .strictObject({ repository: ownerRepository, path: RunnerProbePathSchema })
-        .optional(),
-      repositories: z
-        .array(ownerRepository)
-        .max(RUNNER_HELPER_REPOSITORIES)
-        .refine((names) => new Set(names).size === names.length)
-        .optional(),
+      look: RunnerLookSchema.optional(),
     }),
     z.strictObject({
       ...common,
@@ -505,7 +507,9 @@ export const RunnerCommandSchema = z
   .refine((command) => {
     if (!("account" in command) || !command.account?.route) return true;
     const route = command.account.route;
-    if (command.type !== "run" && command.type !== "review") return false;
+    if (command.type !== "run" && command.type !== "review" && command.type !== "helper")
+      return false;
+    if (command.type === "helper" && !isLook(command)) return false;
     if (
       command.profile.agent !== route.agent ||
       command.profile.model !== route.model ||
@@ -593,7 +597,7 @@ export const RunnerCommandSchema = z
   .refine(
     (command) =>
       command.type !== "helper" ||
-      (command.purpose === "consult" || probeHelper(command.purpose)
+      (isLook(command) || command.purpose === "probe_distill"
         ? Buffer.byteLength(command.prompt) <= RUNNER_LONG_HELPER_PROMPT_BYTES
         : command.prompt.length <= 65_536),
     { path: ["prompt"], message: "prompt is too long" },
@@ -606,49 +610,38 @@ export const RunnerCommandSchema = z
   .refine(
     (command) =>
       command.type !== "helper" ||
-      (command.purpose === "repository_summary") === (command.summary !== undefined),
-    { path: ["summary"], message: "only repository_summary carries summary" },
+      !(isLook(command) || command.purpose === "probe_distill") ||
+      command.account !== undefined,
+    { path: ["account"], message: "probe and look helpers run under an agent account" },
   )
   .refine(
-    (command) =>
-      command.type !== "helper" || !probeHelper(command.purpose) || command.account !== undefined,
-    { path: ["account"], message: "probe helpers run under an agent account" },
-  )
-  .refine(
-    (command) =>
-      command.type !== "helper" ||
-      (command.purpose === "probe_write") === (command.probe !== undefined),
-    { path: ["probe"], message: "only probe_write carries probe" },
+    (command) => command.type !== "helper" || isLook(command) === (command.look !== undefined),
+    { path: ["look"], message: "only look carries look" },
   )
   .refine(
     (command) =>
       command.type !== "helper" ||
-      command.purpose === "consult" ||
-      command.repositories === undefined,
-    { path: ["repositories"], message: "only consult carries repositories" },
+      [command.sessionId, command.sessionGeneration].every(
+        (value) => (value === undefined) === isLook(command),
+      ),
+    { path: ["sessionId"], message: "every helper but look belongs to a session" },
   );
 
-type HelperPurpose =
-  | "classify"
-  | "select_repository"
-  | "finding_groups"
-  | "conversation"
-  | "repository_summary"
-  | "probe_distill"
-  | "probe_write"
-  | "consult";
+type HelperPurpose = "classify" | "select_repository" | "conversation" | "probe_distill" | "look";
 
-const probeHelper = (purpose: HelperPurpose) =>
-  purpose === "probe_distill" || purpose === "probe_write";
+const isLook = (command: { type: string; purpose?: string }) =>
+  command.type === "helper" && command.purpose === "look";
 
 export function runnerHelperLifetime(purpose: HelperPurpose): number {
   if (purpose === "conversation") return RUNNER_CONVERSATION_MS;
-  if (purpose === "repository_summary") return 120_000;
-  if (probeHelper(purpose) || purpose === "consult") return 900_000;
-  return purpose === "finding_groups" ? 600_000 : 60_000;
+  if (purpose === "look") return runnerLookLifetime(LOOK_MINUTES.most);
+  if (purpose === "probe_distill") return 900_000;
+  return 60_000;
 }
 
 export const RUNNER_CONVERSATION_MS = 900_000;
+/* Why: The minutes are the agent's own. The checkout before and the answer after it need some more. */
+export const runnerLookLifetime = (minutes: number) => minutes * 60_000 + LOOK_MARGIN_MS;
 export const RUNNER_LONG_HELPER_PROMPT_BYTES = 393_216;
 
 export type RunnerCommand = z.infer<typeof RunnerCommandSchema>;
@@ -658,8 +651,9 @@ export function isLeasedRunnerCommand(
 ): command is Extract<RunnerCommand, { type: "run" | "review" | "checks" }> {
   return ["run", "review", "checks"].includes(command.type);
 }
+export type RunnerLook = z.infer<typeof RunnerLookSchema>;
 export type RunnerProfile = z.infer<typeof RunnerProfileSchema>;
-export type RunnerRuntime = z.infer<typeof RunnerRuntimeSchema>;
+
 export type RunnerInstalledRuntime = z.infer<typeof RunnerInstalledRuntimeSchema>;
 export type RunnerRepositoryCommand = Extract<RunnerCommand, { type: "rebase" }>;
 export type RunnerRepositoryCommandResult = z.infer<typeof RunnerRepositoryCommandResultSchema>;

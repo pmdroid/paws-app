@@ -20,7 +20,6 @@ export default {
     "The runner finds the item's branch at a tip Paws didn't push, without the saved work. Paws asks once with Continue from the branch tip or Stop instead of retrying until the start times out, and the answer restarts the item into an agent turn.",
   remoteExecution: (db) => ({
     dispatchOnAssignment: true,
-    agentForSession: () => runAgent,
     agentForItem: () =>
       cloneRunnerPg(
         { owner: "acme", repo: "widgets" },
@@ -72,9 +71,9 @@ export default {
         transitions
           .map((row) => row.event)
           .join(",")
-          .startsWith("work_started,restart,dispatched,turn_ended") &&
+          .startsWith("work_started,blocking_question,restart,dispatched,turn_ended") &&
         proof.launches.some((launch) => launch.purpose === "implement") &&
-        !transitions.some((row) => row.event === "start_timed_out"),
+        !transitions.some((row) => row.event === "work_failed"),
       { transitions, launches: proof.launches.map((launch) => launch.purpose) },
     );
   },

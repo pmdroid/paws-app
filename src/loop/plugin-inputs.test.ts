@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { createOpencodeProvider } from "../../test/plugin-sources";
+import { createGoogleAiPlanPlugin } from "../../test/plugin-sources";
 import { savePluginValues } from "../../test/plugin-values";
 import { tempStore } from "../../test/pglite";
 import { createFakeGitReader } from "../closeout-spec";
@@ -15,7 +15,7 @@ import {
 } from "../plugins";
 
 const definition = definePlugin({
-  kind: "stage",
+  kind: "agent-provider",
   name: "widgets",
   apiVersion: 1,
   implementationVersion: "1",
@@ -39,7 +39,7 @@ const definition = definePlugin({
   },
 });
 const installations = [{ definition }];
-const id = "stage:widgets";
+const id = "agent-provider:widgets";
 const registry = createPluginRegistry(installations);
 
 test("plugin inputs bind exact main and replace nested structures, leaving other sources intact", async () => {
@@ -101,9 +101,7 @@ test("untrusted, forbidden or malformed plugin settings cannot pass resolution o
       { source: "trusted-main", commit: "abc", values: { [id]: { count: 1 } } },
     ),
   ).toThrow("invalid workspace");
-  expect(() => resolvePluginInputs(registry, { "agent-provider:widgets": {} })).toThrow(
-    "isn't installed",
-  );
+  expect(() => resolvePluginInputs(registry, { "stage:widgets": {} })).toThrow("isn't installed");
   for (const key of [
     "command",
     "token",
@@ -135,7 +133,8 @@ test("admin revision races, trusted main admission and live credential checks", 
     const file = await readMirrorRepositoryConfig(
       "sample",
       createFakeGitReader({
-        ".agents/paws.yaml": "version: 1\nplugins:\n  stage:widgets:\n    count: 4\n",
+        ".agents/paws.yaml":
+          "version: 1\nplugin_settings:\n  agent-provider:widgets:\n    count: 4\n",
       }),
     );
     await expect(host.update("member", id, 0, {})).rejects.toThrow("unavailable");
@@ -167,7 +166,8 @@ test("admin revision races, trusted main admission and live credential checks", 
     const bad = await readMirrorRepositoryConfig(
       "sample",
       createFakeGitReader({
-        ".agents/paws.yaml": "version: 1\nplugins:\n  stage:widgets:\n    login: marker\n",
+        ".agents/paws.yaml":
+          "version: 1\nplugin_settings:\n  agent-provider:widgets:\n    login: marker\n",
       }),
     );
     expect(JSON.stringify(bad)).not.toContain("marker");
@@ -217,13 +217,68 @@ test("a run goes on after the package of a tracker with settings is gone or upda
     });
   try {
     const inputs = await settings([tracker("1")]).prepare();
-    expect(inputs?.map(({ pluginId }) => pluginId)).toEqual([id, "issue-provider:tracker"]);
+    expect(inputs?.map(({ pluginId }) => pluginId)).toEqual([id]);
+    const earlier = [...inputs!, ...resolvePluginInputs(createPluginRegistry([tracker("1")]), {})];
+    expect(earlier).toHaveLength(2);
     for (const trackers of [[], [tracker("2")]])
-      expect(await settings(trackers).launch("task", inputs)).toEqual(inputs);
+      expect(await settings(trackers).launch("task", earlier)).toEqual(earlier);
   } finally {
     await close();
   }
 });
+
+test.each(["extension", "exporter", "issue-provider", "stage", "language"] as const)(
+  "work starts with an installed %s, never set up, half set up or without its secret",
+  async (kind) => {
+    const { db, close } = await tempStore();
+    const other = {
+      definition: definePlugin({
+        ...{ kind, name: "other", apiVersion: 1, implementationVersion: "1", needs: [] },
+        settings: {
+          schemaVersion: 1,
+          scope: "workspace",
+          schema: {
+            type: "object",
+            properties: { team: { type: "string" }, area: { type: "string" } },
+            required: ["team", "area"],
+          },
+          repoOverrideKeys: ["team"],
+          secrets: [{ id: "login", credentialKind: "service", label: "Login" }],
+        },
+      } as Parameters<typeof definePlugin>[0]),
+    };
+    const file = await readMirrorRepositoryConfig(
+      "sample",
+      createFakeGitReader({
+        ".agents/paws.yaml": `version: 1\nplugin_settings:\n  ${kind}:other:\n    team: red\n`,
+      }),
+    );
+    const settings = pluginSettings(db, async () => "team", {
+      installations: [{ definition: agent }, other],
+    });
+    try {
+      const starts = async () => {
+        for (const config of [undefined, file]) {
+          const inputs = await settings.prepare(config, "sample");
+          expect(inputs?.map(({ pluginId }) => pluginId)).toEqual([agentId]);
+          expect(await settings.launch("task", inputs, "sample")).toEqual(inputs);
+        }
+      };
+      await settings.update("admin", agentId, 0, { mode: "saved" });
+      await starts();
+      await savePluginValues(db, other.definition, "team", { team: "blue" });
+      await starts();
+      await savePluginValues(db, other.definition, "team", { team: "blue", area: "eu" });
+      await starts();
+      const earlier = resolvePluginInputs(createPluginRegistry([other]), {
+        [`${kind}:other`]: { team: "blue", area: "eu" },
+      });
+      expect(await settings.launch("task", earlier, "sample")).toEqual(earlier);
+    } finally {
+      await close();
+    }
+  },
+);
 
 test("each plugin's settings have a revision of their own, also with an installed agent", async () => {
   const { db, close } = await tempStore();
@@ -235,8 +290,9 @@ test("each plugin's settings have a revision of their own, also with an installe
     await host.update("admin", id, 0, { count: 2 });
     await host.update("admin", agentId, 0, { mode: "saved" });
     const both = await host.prepare(undefined, "sample");
-    expect(both?.map((i) => i.pluginId)).toEqual([id, agentId]);
+    expect(both?.map((i) => i.pluginId)).toEqual([agentId]);
     await host.launch("task", both, "sample");
+    expect((await host.prepare())?.map((i) => i.pluginId)).toEqual([id, agentId]);
   } finally {
     await close();
   }
@@ -270,15 +326,13 @@ test("an unrelated agent cannot hold admission or invalidate a saved run", async
     readMirrorRepositoryConfig(
       "sample",
       createFakeGitReader({
-        ".agents/paws.yaml": `version: 1\nplugins:\n  ${agentId}:\n    ${key}: updated\n`,
+        ".agents/paws.yaml": `version: 1\nplugin_settings:\n  ${agentId}:\n    ${key}: updated\n`,
       }),
     );
   try {
     const host = settings(true);
-    const preflight = await host.prepare(undefined, null);
-    expect(preflight?.map((i) => i.pluginId)).toEqual([id]);
-    const builtin = await host.prepare(undefined, "claude");
-    expect(builtin?.map((i) => i.pluginId)).toEqual([id]);
+    expect(await host.prepare(undefined, null)).toBeUndefined();
+    expect(await host.prepare(undefined, "claude")).toBeUndefined();
     await expect(host.prepare(undefined, "sample")).rejects.toThrow("invalid workspace");
     await host.update("admin", agentId, 0, { mode: "saved" });
     const allowed = await file("mode");
@@ -288,12 +342,11 @@ test("an unrelated agent cannot hold admission or invalidate a saved run", async
       mainCommit: allowed.mainCommit,
     });
     await host.launch("task", selected);
-    expect(await host.prepare(allowed, "claude")).toEqual(builtin);
+    expect(await host.prepare(allowed, "claude")).toBeUndefined();
     await expect(host.prepare(await file("restricted"), null)).rejects.toThrow("forbidden");
     await expect(host.prepare(await file("restricted"), "claude")).rejects.toThrow("forbidden");
     const removed = settings(false);
-    expect(await removed.prepare(undefined, "claude")).toEqual(builtin);
-    await removed.launch("task", builtin);
+    expect(await removed.prepare(undefined, "claude")).toBeUndefined();
     // Why: A run reads its settings back from the database, so only what was saved can count.
     const stored = JSON.parse(JSON.stringify(selected)) as NonNullable<typeof selected>;
     for (const chosen of [undefined, "sample"])
@@ -304,7 +357,6 @@ test("an unrelated agent cannot hold admission or invalidate a saved run", async
     expect(await host.launch("task", stored, "sample")).toBe(stored);
     const updated = settings(true, "2.0.0");
     expect(await updated.launch("task", stored, "sample")).toMatchObject([
-      selected![0]!,
       {
         pluginId: agentId,
         implementationVersion: "2.0.0",
@@ -345,11 +397,11 @@ test("an unrelated agent cannot hold admission or invalidate a saved run", async
       settings: { ...agent.settings, schema: roomier, defaults: { area: "eu" } },
     });
     expect(await rebuilt.launch("task", stored, "sample", true)).toBe(stored);
-    expect((await rebuilt.launch("task", stored, "sample"))?.[1]).toMatchObject({
+    expect((await rebuilt.launch("task", stored, "sample"))?.[0]).toMatchObject({
       implementationVersion: "1.0.0",
       values: { mode: "updated", area: "eu" },
     });
-    const tampered = [stored[0]!, { ...stored[1]!, values: { mode: "other" } }];
+    const tampered = [{ ...stored[0]!, values: { mode: "other" } }];
     for (const working of [false, true])
       await expect(rebuilt.launch("task", tampered, "sample", working)).rejects.toThrow(
         "new attempt",
@@ -360,7 +412,62 @@ test("an unrelated agent cannot hold admission or invalidate a saved run", async
   }
 });
 
-test("a value a VM provider no longer declares stays out of runs and survives a save", async () => {
+test("a repository's bad key is refused the same before and after the workspace's setup", async () => {
+  const { db, close } = await tempStore();
+  const extension = definePlugin({
+    ...agent,
+    kind: "extension",
+    name: "other",
+    settings: {
+      ...agent.settings,
+      schema: { ...agent.settings.schema, required: ["mode", "restricted"] },
+    },
+  });
+  const host = pluginSettings(db, async () => "team", {
+    installations: [{ definition: agent }, { definition: extension }],
+  });
+  const file = (plugin: string, key: string) =>
+    readMirrorRepositoryConfig(
+      "sample",
+      createFakeGitReader({
+        ".agents/paws.yaml": `version: 1\nplugin_settings:\n  ${plugin}:\n    ${key}: red\n`,
+      }),
+    );
+  const everyone = [null, "claude", "sample"];
+  const refuses = async () => {
+    for (const plugin of ["extension:other", agentId])
+      for (const chosen of everyone) {
+        await expect(host.prepare(await file(plugin, "restricted"), chosen)).rejects.toThrow(
+          `${plugin} forbidden repository override "restricted"`,
+        );
+        await expect(host.prepare(await file(plugin, "typo"), chosen)).rejects.toThrow(
+          `${plugin} unknown setting "typo"`,
+        );
+      }
+    for (const chosen of everyone)
+      await expect(host.prepare(await file("extension:gone", "mode"), chosen)).rejects.toThrow(
+        "extension:gone isn't installed",
+      );
+  };
+  try {
+    await refuses();
+    for (const plugin of ["extension:other", agentId])
+      expect(await host.prepare(await file(plugin, "mode"), null)).toBeUndefined();
+    // Why: The repository's value is allowed, but only an admin can finish the chosen agent.
+    await expect(host.prepare(await file(agentId, "mode"), "sample")).rejects.toThrow(
+      "invalid workspace configuration",
+    );
+    await savePluginValues(db, extension, "team", { mode: "blue" });
+    await refuses();
+    await savePluginValues(db, extension, "team", { mode: "blue", restricted: "eu" });
+    await savePluginValues(db, agent, "team", { mode: "blue" });
+    await refuses();
+  } finally {
+    await close();
+  }
+});
+
+test("a value a VM provider no longer declares is not shown and survives a save", async () => {
   const { db, close } = await tempStore();
   const cloud = definePlugin({
     ...agent,
@@ -383,12 +490,12 @@ test("a value a VM provider no longer declares stays out of runs and survives a 
     await savePluginValues(db, cloud, "team", { retired: "x" });
     const { revision, values } = (await host.read("admin"))[own]!;
     expect(values).toEqual({});
-    expect((await host.prepare())?.[0]?.values).toEqual({});
     await expect(host.update("admin", own, revision, { retired: "y" })).rejects.toThrow(
       "unknown setting",
     );
     await host.update("admin", own, revision, { mode: "fast" });
-    expect((await host.prepare())?.[0]?.values).toEqual({ mode: "fast" });
+    expect((await host.read("admin"))[own]!.values).toEqual({ mode: "fast" });
+    expect(await host.prepare()).toBeUndefined();
     const row = await db.run((q) => pluginSettingsRowSteps(q, own, "team"));
     expect(row.values).toEqual({ retired: "x", mode: "fast" });
   } finally {
@@ -396,14 +503,13 @@ test("a value a VM provider no longer declares stays out of runs and survives a 
   }
 });
 
-test("every run stores the settings of an agent whose sign-in needs one", async () => {
+test("every run stores the settings of an installed inference provider, because any agent can use its sign-in", async () => {
   const { db, close } = await tempStore();
-  const { definition: opencode } = createOpencodeProvider();
-  const plugin = "agent-provider:opencode";
+  const { definition: provider } = createGoogleAiPlanPlugin();
+  const plugin = "inference-provider:google-ai-plan";
   const settings = (installed: boolean, workspace: string | null = "team") =>
     pluginSettings(db, async () => workspace, {
-      installations: installed ? [{ definition: opencode }, { definition: agent }] : [],
-      everyRun: new Set([plugin]),
+      installations: installed ? [{ definition: provider }, { definition: agent }] : [],
     });
   const read = (yaml: string) =>
     readMirrorRepositoryConfig(
@@ -411,7 +517,7 @@ test("every run stores the settings of an agent whose sign-in needs one", async 
       createFakeGitReader({ ".agents/paws.yaml": `version: 1\n${yaml}\n` }),
     );
   const file = (value: unknown) =>
-    read(`plugins: { "${plugin}": { googleAiPlan: ${String(value)} } }`);
+    read(`plugin_settings: { "${plugin}": { googleAiPlan: ${String(value)} } }`);
   const plain = await read("description: x");
   try {
     const host = settings(true);
@@ -422,7 +528,6 @@ test("every run stores the settings of an agent whose sign-in needs one", async 
       const { values, provenanceByKey } = inputs![0]!;
       return [values["googleAiPlan"], provenanceByKey["googleAiPlan"]];
     };
-    // Why: A reviewer can run on OpenCode while another agent writes the code.
     for (const chosen of ["opencode", "claude"]) {
       expect(await used(plain, chosen)).toEqual([true, "default"]);
       for (const value of [true, false])

@@ -26,6 +26,7 @@ const STATE_RETRY_MS = 10_000;
 const LOG_READ_MS = 30_000;
 export const MERGES_UNKNOWN_RECHECK_MS = 60_000;
 const UNKNOWN_RETRY_MS = [30_000, 120_000];
+const LANDS_MS = 30_000;
 const BASE_MODIFIED_RETRIES = 3;
 const BASE_MODIFIED_RETRY_MS = 30_000;
 const PAWS_BASE_BRANCH = "main";
@@ -303,6 +304,7 @@ function refusal(
           ? { readiness: askAgain("Waiting for GitHub to show whether the branch is behind.", now) }
           : { review: "unreadable" as const }),
       };
+    case "draft":
     case "closed":
       return { outcome: "blocked", message };
   }
@@ -328,6 +330,7 @@ async function sendMerge(
   first: ReadyToMerge<"merge">,
   commit: { title: string; message: string },
   check: () => Promise<Checked>,
+  begin: () => Promise<AbortSignal>,
 ): Promise<Sent | Unconfirmed> {
   const { head } = first;
   const unconfirmed: Unconfirmed = {
@@ -341,14 +344,27 @@ async function sendMerge(
   };
   let ready = first;
   for (const [attempt, delay] of [...UNKNOWN_RETRY_MS, null].entries()) {
-    const sent = await lane.host.merge({ ready, ...commit });
+    const signal = await begin();
+    // Why: A person can stop the work up to that moment. From then on a stop waits for the outcome.
+    if (await lane.isCancelled())
+      return attempt === 0 ? { stopped: cancelled(lane.branch) } : unconfirmed;
+    const sent = await lane.host
+      .merge({ ready, ...commit }, { signal })
+      .catch((error: unknown): Extract<Sent, { outcome: "unknown" }> => {
+        if (!signal.aborted) throw error;
+        return { outcome: "unknown", message: "GitHub didn't answer in time." };
+      });
     if (sent.outcome !== "unknown")
       return attempt === 0 || sent.outcome === "merged" ? sent : unconfirmed;
-    /* Why: A host that names a time to ask again didn't take this merge. */
-    if (sent.retryAt !== undefined)
-      throw new MergeCallError(sent.message, Math.max(0, sent.retryAt - lane.now()));
+    if (sent.retryAt !== undefined) {
+      /* Why: A host that names a time to ask again didn't take this merge. That says nothing about one sent before it. */
+      const NoMerge = attempt === 0 ? MergeCallError : HostReadError;
+      throw new NoMerge(sent.message, Math.max(0, sent.retryAt - lane.now()));
+    }
     if (await lane.isCancelled()) return unconfirmed;
     if (delay === null) {
+      /* Why: GitHub can still merge for a moment after its answer got lost. */
+      await lane.sleep(LANDS_MS);
       if (await notMerged(lane)) throw new MergeCallError(sent.message);
       return unconfirmed;
     }
@@ -366,8 +382,8 @@ async function notMerged(lane: MergeLane): Promise<boolean> {
 }
 
 export type MergeCalls = {
-  /* Invariant: It runs right before the merge call and stores that one may be in flight. */
-  beforeMergeCall(head: string): Promise<void>;
+  /* Invariant: It runs right before each merge call and stores that one may be in flight. The call ends with its signal. */
+  beforeMergeCall(head: string): Promise<AbortSignal>;
   beforeSquash?(): Promise<boolean>;
 };
 
@@ -394,8 +410,8 @@ export async function mergeOnHost(
     return cancelled(branch);
   const { title, message } = commit;
   for (let retry = 0; ; retry++) {
-    await calls.beforeMergeCall(head);
-    const sent = await sendMerge(lane, checked.ready, { title, message }, check);
+    const begin = () => calls.beforeMergeCall(head);
+    const sent = await sendMerge(lane, checked.ready, { title, message }, check, begin);
     if ("stopped" in sent) return sent.stopped;
     switch (sent.outcome) {
       case "merged":

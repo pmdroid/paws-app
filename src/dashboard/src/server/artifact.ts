@@ -1,3 +1,4 @@
+import { redactCloseoutText } from "../../../runner-transcripts";
 import { journalCaught } from "../journal";
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { join, sep } from "node:path";
@@ -13,24 +14,6 @@ import {
 export const ARTIFACT_API_PATH = "/api/closeout-artifact";
 
 const CAP_BYTES = 256 * 1024;
-const REDACTED = "[redacted]";
-
-const DENY = new Set([
-  "GH_TOKEN",
-  "GITHUB_TOKEN",
-  "GH_ENTERPRISE_TOKEN",
-  "GITHUB_PAT",
-  "PAWS_GITHUB_TOKEN",
-  "OAUTH_TOKEN",
-  "SSH_AUTH_SOCK",
-  "SSH_AGENT_PID",
-  "AWS_ACCESS_KEY_ID",
-  "AWS_SECRET_ACCESS_KEY",
-  "AWS_SESSION_TOKEN",
-]);
-
-const PREFIXES = ["AWS_", "AZURE_", "CLOUDSDK_", "GH_", "GITHUB_", "GOOGLE_"];
-
 export async function readCloseoutArtifact(input: {
   store: Db;
   sessionIds?: readonly string[];
@@ -138,31 +121,4 @@ function resolveInside(evidenceRoot: string, taskId: string, portable: string): 
     journalCaught(caughtError2, "artifact.resolveInside.isDirectory", taskId);
     return null;
   }
-}
-
-export function redactCloseoutText(text: string, env: NodeJS.ProcessEnv): string {
-  const secrets = credentialValues(env).sort((left, right) => right.length - left.length);
-  let out = text;
-  for (const secret of secrets) out = out.split(secret).join(REDACTED);
-  return out.replace(
-    /github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,}|sk-[A-Za-z0-9]{20,}/g,
-    REDACTED,
-  );
-}
-
-function credentialValues(env: NodeJS.ProcessEnv): string[] {
-  const found = new Set<string>();
-  for (const [key, value] of Object.entries(env)) {
-    if (value === undefined || value.length < 8) continue;
-    if (!isCredential(key)) continue;
-    found.add(value);
-  }
-  return [...found];
-}
-
-function isCredential(key: string): boolean {
-  if (DENY.has(key)) return true;
-  if (PREFIXES.some((prefix) => key.startsWith(prefix))) return true;
-  if (key.includes("OAUTH") && key.includes("TOKEN")) return true;
-  return /API_KEY|PASSWORD|SECRET|TOKEN/i.test(key);
 }

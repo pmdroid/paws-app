@@ -12,11 +12,13 @@ const api = {
       { source: "jira", label: "Jira", linked: false },
     ],
   },
-  "/api/settings/plugins": { admin: true, entries: [linearEntry, jiraEntry, gitHubEntry()] },
+  "/api/settings/plugins": { entries: [linearEntry, jiraEntry, gitHubEntry()] },
   "/api/mcp-connections": {
+    plugins: [{ address: "/requests/mcp-access", label: "MCP access", state: "running" }],
     connections: [
       {
         id: "laptop",
+        address: "/requests/mcp-access",
         label: "Aisha's laptop",
         client: "Claude Code",
         scopes: ["paws:read", "paws:work:write"],
@@ -31,6 +33,7 @@ const api = {
       },
       {
         id: "old",
+        address: "/requests/mcp-access",
         label: "Reporting script",
         client: null,
         scopes: ["paws:read"],
@@ -48,7 +51,6 @@ const api = {
 const linked = {
   ...api,
   "/api/settings/plugins": {
-    admin: true,
     entries: [
       linearEntry,
       gitHubEntry({
@@ -69,7 +71,13 @@ const local = {
 };
 
 export default [
-  { name: "settings-connections", path: "/settings/connections", api, widths: [1440, 1024, 390] },
+  {
+    name: "settings-connections",
+    path: "/settings/connections",
+    api,
+    ready: PERSONAL,
+    widths: [1440, 1024, 390],
+  },
   {
     name: "settings-connections-credit",
     path: "/settings/connections",
@@ -78,6 +86,16 @@ export default [
     widths: [1440, 390],
     async act(page) {
       await page.getByRole("button", { name: "Unlink GitHub account" }).scrollIntoViewIfNeeded();
+    },
+  },
+  {
+    name: "settings-connections-access",
+    path: "/settings/connections",
+    api,
+    widths: [1440, 390],
+    ready: "#mcp-access-laptop",
+    async act(page) {
+      await page.locator("#mcp-access-laptop summary").click();
     },
   },
   {
@@ -108,7 +126,7 @@ export default [
       "/api/settings/issue-sources/identities": {
         sources: [{ source: "jira", label: "Jira", linked: false }],
       },
-      "/api/settings/plugins": { admin: true, entries: [jiraEntry, gitHubEntry()] },
+      "/api/settings/plugins": { entries: [jiraEntry, gitHubEntry()] },
     },
   },
   {
@@ -118,14 +136,14 @@ export default [
       ...local,
       "/api/auth/session": { ...localSession, codeHostMissing: true },
       "/api/settings/issue-sources/identities": { sources: [] },
-      "/api/settings/plugins": { admin: true, entries: [] },
+      "/api/settings/plugins": { entries: [] },
     },
     widths: [1440, 390],
   },
   {
     name: "settings-connections-plugin",
     path: "/settings/connections",
-    api: { ...api, "/api/settings/plugins": { admin: true, entries: [beacon] } },
+    api: { ...api, "/api/settings/plugins": { entries: [beacon] } },
     ready: "[data-personal-plugin] [aria-label=Language]",
     widths: [1440, 390],
   },

@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import { providerKey } from "../provider-key-fixture";
 import { boatVmDefinition } from "../../packages/plugin-boat/src/plugin";
 import { exeDevVmDefinition } from "../../packages/plugin-exe-dev/src/plugin";
 import { hetznerVmDefinition } from "../../packages/plugin-hetzner/src/plugin";
@@ -9,6 +10,8 @@ import { jiraIssueSourceDefinition } from "../../packages/plugin-jira/src/plugin
 import { linearSourceDefinition } from "../../packages/plugin-linear/src/linear/source";
 import mcp from "../../packages/plugin-mcp/src/plugin";
 import { settings as openTelemetry } from "../../packages/plugin-opentelemetry/src/settings";
+import ruleSuggestions from "../../packages/plugin-rule-suggestions/src";
+import type { Collection } from "../../src/probe-collector";
 import {
   createFakeSettingsPlugin,
   settingsPart,
@@ -28,6 +31,7 @@ const tracker = {
   label: "Acme Tracker",
   needs: ["Network access to acme.example"],
   source: "npm",
+  sha256: "0123456789abcdef".repeat(4),
   rebuildable: false,
   installedAt: 1,
   state: "running",
@@ -244,7 +248,7 @@ const server = {
 const mcpEntry = pluginEntry(
   { id: "mcp", label: "MCP servers", settings: mcp().definition.settings! },
   {
-    id: "agent-tool:mcp",
+    id: "extension:mcp",
     workspace: {
       servers: [
         { ...server, id: "notes" },
@@ -258,8 +262,59 @@ const mcpEntry = pluginEntry(
       version,
     })),
     canCheck: true,
+    servers: true,
   },
 );
+const rules = ruleSuggestions().definition;
+const suggestions = pluginEntry(
+  { id: rules.name, label: "Rule suggestions", settings: rules.settings! },
+  {
+    id: `agent-tool:${rules.name}`,
+    package: `@pmdroid/paws-plugin-${rules.name}`,
+    version: rules.implementationVersion,
+    runningVersion: rules.implementationVersion,
+    workspace: { enabled: true },
+    probeFolders: [],
+  },
+);
+const collection: Collection = {
+  id: "rules-for-platform",
+  revision: 1,
+  main: "973caefacbb8127bfbd3cab3a9e93b717ad9f6ac",
+  collectedAt: Date.parse(SCREEN_NOW) - 180_000,
+  included: 7,
+  omitted: 2,
+  candidates: [
+    {
+      id: "api",
+      summary: "Keep dashboard imports out of the API.",
+      decidable: true,
+      sources: [
+        {
+          source: "S1",
+          kind: "doc",
+          url: "docs/architecture.md#L3",
+          quote: "The API must be independent of the dashboard.",
+        },
+      ],
+      breaks: [],
+    },
+    {
+      id: "storage",
+      summary: "Limit database access to the storage module.",
+      decidable: true,
+      sources: [
+        {
+          source: "S4",
+          kind: "doc",
+          url: "AGENTS.md#L22",
+          quote: "Keep data access in one place.",
+        },
+      ],
+      breaks: [],
+    },
+  ],
+};
 const settings = createFakeSettingsPlugin("beacon").definition.settings!;
 const buttons = (scope: "workspace" | "member", hidden: "connected" | "disconnected") =>
   settings.actions!.filter(
@@ -269,7 +324,7 @@ const buttons = (scope: "workspace" | "member", hidden: "connected" | "disconnec
 export const beacon = pluginEntry(
   { id: "beacon", label: "Beacon", settings: settingsPart(settings, "workspace") },
   {
-    id: "event-source:beacon",
+    id: "extension:beacon",
     workspace: { region: "eu", team: "design" },
     status: { connected: true, facts: [{ name: "Workspace", text: "Acme" }] },
     bindings: settings.secrets!.map(({ id, label, input }, index) => ({
@@ -389,7 +444,6 @@ const entry = (id: number, action: string, subject: string, hours: number) => ({
 });
 const LIST = "/api/settings/plugins";
 const list = {
-  admin: true,
   switches: {
     revision: 4,
     entries: [
@@ -435,37 +489,8 @@ const api = {
     log: [entry(4, "plugin.installed", "paws-quill@2.0.0", 1)],
   },
 };
-const member = {
-  ...api,
-  "/api/auth/session": {
-    role: "member",
-    signIn: "github",
-    workspaceId: "workspace",
-    userId: "jonas",
-    csrfToken: "",
-    user: { name: "Jonas Weber", email: "jonas@example.com" },
-    workspaces: [{ id: "workspace", name: "Acme", role: "member" }],
-    setup: { repositories: 2, complete: true },
-  },
-  [PACKAGES]: { ...packages, canInstall: false },
-  [LIST]: {
-    ...list,
-    admin: false,
-    entries: list.entries.map((plugin) => ({
-      ...plugin,
-      canEdit: false,
-      reason: undefined,
-      ...((plugin === beacon || plugin === linearEntry || plugin === jiraEntry) && {
-        status: undefined,
-        copy: [],
-        actions:
-          plugin === beacon ? settings.actions!.filter((action) => action.adminOnly === false) : [],
-      }),
-    })),
-  },
-};
 const trackerPageOf = (name: string) => `${path}/issue-provider/${name}`;
-const beaconPage = `${path}/event-source/beacon`;
+const beaconPage = `${path}/extension/beacon`;
 const pageOf = (name: string) => `${path}/vm-provider/${name}`;
 
 const manage = async (page: Page) => {
@@ -498,6 +523,14 @@ async function checkFile(page: Page) {
   await page.locator("[data-plugin-preview]").scrollIntoViewIfNeeded();
 }
 
+const PROVIDERS = [
+  ["fern", "Fern Models", true, "clone"],
+  ["meadow", "Meadow AI", false, "clone"],
+  ["orchard", "Orchard", false, null],
+].map(([id, label, installed, source]) => ({
+  ...{ id, label, installed, source },
+  package: `@acme/paws-${String(id)}`,
+}));
 const own = [
   ["boat", "Boat", "vm-provider"],
   ["jira", "Jira", "issue-provider"],
@@ -506,7 +539,7 @@ const own = [
 ] as const;
 const local = {
   ...api,
-  [LIST]: { admin: true, entries: [] },
+  [LIST]: { entries: [] },
   [PACKAGES]: {
     canInstall: true,
     needsRestart: false,
@@ -520,6 +553,7 @@ const local = {
       id,
       kind,
       label,
+      ...(kind === "agent-provider" && { providers: PROVIDERS }),
     })),
   },
 };
@@ -530,33 +564,26 @@ export default [
     path,
     widths: [1440, 1024, 390],
     api,
-    ready: "#plugin-package-name",
+    ready: ".plugin-search",
   },
   {
     name: "workspace-plugin-manage",
-    path,
+    path: path + "#packages",
     widths: [1440, 390],
     api,
     ready: "#plugin-package-name",
     act: manage,
   },
   {
-    name: "workspace-plugin-packages-member",
-    path,
-    widths: [1440, 390],
-    api: member,
-    ready: "[data-plugin-group]",
-  },
-  {
     name: "workspace-plugin-list-error",
-    path,
+    path: path + "#packages",
     api: { ...api, [LIST]: { error: "The database didn’t answer." } },
     status: { [LIST]: 503 },
     ready: "#plugin-package-name",
   },
   {
     name: "workspace-plugin-restart",
-    path,
+    path: path + "#packages",
     widths: [1440, 390],
     api,
     ready: "#plugin-package-name",
@@ -567,21 +594,32 @@ export default [
   },
   {
     name: "workspace-plugin-packages-local",
-    path,
+    path: path + "#packages",
     widths: [1440, 390],
     api: local,
     ready: "#plugin-package-name",
   },
   {
+    name: "workspace-plugin-provider",
+    path: path + "#packages",
+    widths: [1440, 390],
+    api: local,
+    ready: "#plugin-package-name",
+    async act(tab) {
+      await tab.getByRole("button", { name: "Install Claude" }).click();
+      await tab.locator("[data-provider-picker]").scrollIntoViewIfNeeded();
+    },
+  },
+  {
     name: "workspace-plugin-update",
-    path,
+    path: path + "#packages",
     api,
     ready: "#plugin-package-name",
     act: checkUpdate,
   },
   {
     name: "workspace-plugin-file",
-    path,
+    path: path + "#packages",
     widths: [1440, 390],
     api,
     ready: "#plugin-package-file",
@@ -595,6 +633,47 @@ export default [
     api,
   },
   {
+    name: "workspace-plugin-billing",
+    path: path + "/inference-provider/anthropic",
+    widths: [1440, 390],
+    ready: "#plugin-status .provider-billing",
+    api: {
+      ...api,
+      [LIST]: {
+        entries: [
+          pluginEntry(
+            { id: "anthropic", label: "Anthropic", settings: nothing },
+            {
+              id: "inference-provider:anthropic",
+              package: "@pmdroid/paws-plugin-anthropic",
+            },
+          ),
+          pluginEntry(
+            { id: "claude", label: "Claude", settings: nothing },
+            {
+              id: "agent-provider:claude",
+              defaultProvider: {
+                current: "anthropic",
+                choices: [{ id: "anthropic", label: "Anthropic" }],
+              },
+            },
+          ),
+        ],
+      },
+      [LIST + "?log=" + encodeURIComponent("inference-provider:anthropic")]: { log: [] },
+      "/api/runners/agent-accounts/payer": {
+        payer: "member",
+        machines: true,
+        keys: [providerKey("anthropic", "missing", ["Claude"])],
+      },
+    },
+    async act(page) {
+      await page.locator(".provider-billing summary").click();
+      await page.locator(".provider-billing .ds-setting").first().waitFor();
+      await page.locator(".provider-billing").scrollIntoViewIfNeeded();
+    },
+  },
+  {
     name: "workspace-plugin-log",
     path: pageOf("sample"),
     ready: "#plugin-page [aria-label=Count]",
@@ -602,18 +681,37 @@ export default [
     act: toLog,
   },
   {
-    name: "workspace-plugin-member",
-    path: pageOf("sample"),
-    widths: [1440, 390],
-    ready: "[data-plugin-value=count]",
-    api: member,
-  },
-  {
     name: "workspace-plugin-stopped",
     path: `${path}/agent-provider/quill`,
     widths: [1440, 390],
     ready: "#plugin-page [aria-label=Folder]",
     api,
+  },
+  {
+    name: "workspace-plugin-turned-off",
+    path: `${path}/agent-provider/quill`,
+    widths: [1440, 390],
+    ready: "#plugin-page [aria-label=Folder]",
+    api: {
+      ...api,
+      [LIST]: {
+        entries: [
+          pluginEntry(
+            { id: "quill", label: "Quill", settings: FOLDER },
+            {
+              id: "agent-provider:quill",
+              package: "paws-quill",
+              version: "2.0.0",
+              state: "turned_off",
+              reason:
+                'Paws turned this version off on 2026-10-09 at 21:40 UTC, because it kept Paws from working for 30 seconds in "sessions.open". Install a fixed version, or turn this one on again.',
+              runningVersion: null,
+              canCheck: false,
+            },
+          ),
+        ],
+      },
+    },
   },
   {
     name: "workspace-plugin-cost-export",
@@ -624,10 +722,44 @@ export default [
   },
   {
     name: "workspace-plugin-mcp",
-    path: `${path}/agent-tool/mcp`,
+    path: `${path}/extension/mcp`,
     widths: [1440, 390],
     ready: "#plugin-page section[aria-label=Secrets]",
     api,
+  },
+  {
+    name: "workspace-plugin-secret-help",
+    path: `${path}/extension/mcp`,
+    widths: [1440, 390],
+    ready: '#plugin-page [data-settings-help="notes API key"]',
+    async act(page) {
+      const help = page.locator('#plugin-page [data-settings-help="notes API key"]');
+      await help.getByRole("button").hover();
+      await help.locator("[role=tooltip]:visible").waitFor();
+    },
+    api,
+  },
+  {
+    name: "workspace-plugin-rule-suggestions",
+    path: `${path}/agent-tool/${rules.name}`,
+    widths: [1440, 390],
+    ready: "#plugin-page section[aria-label=Settings]",
+    api: {
+      ...api,
+      [LIST]: { entries: [suggestions], repositories: ["acme/platform"] },
+      [`${LIST}?log=${encodeURIComponent(suggestions.id)}`]: { log: [] },
+    },
+    async act(tab) {
+      // Why: The base dashboard shows ordinary repository access in place of the collection.
+      if (await tab.locator("#plugin-page select[aria-label=Repository]").isVisible()) return;
+      await tab.route("**/api/settings/probes/collect", (route) =>
+        route.fulfill({ json: { message: "2 suggestions.", collection } }),
+      );
+      await tab.getByRole("combobox", { name: "Rules repository" }).selectOption("acme/platform");
+      await tab.getByText("Sources (1)").first().click();
+      await tab.getByRole("checkbox", { name: collection.candidates[0]!.summary }).check();
+      await tab.getByRole("button", { name: "Keep selected rules" }).scrollIntoViewIfNeeded();
+    },
   },
   {
     name: "workspace-plugin-boat",
@@ -701,7 +833,7 @@ export default [
         },
       },
     },
-    act: (tab) => tab.getByLabel("Quiet minutes").scrollIntoViewIfNeeded(),
+    act: (tab) => tab.getByRole("spinbutton", { name: "Quiet minutes" }).scrollIntoViewIfNeeded(),
   },
   {
     name: "workspace-plugin-jira",
@@ -729,12 +861,6 @@ export default [
     },
   },
   {
-    name: "workspace-plugin-linear-member",
-    path: trackerPageOf("linear"),
-    ready: "[data-plugin-value=clientId]",
-    api: member,
-  },
-  {
     name: "workspace-plugin-opentelemetry",
     path: `${path}/exporter/opentelemetry`,
     widths: [1440, 390],
@@ -754,7 +880,7 @@ export default [
     ready: "#plugin-page [aria-label=Region]",
     api,
     async act(tab) {
-      await tab.getByLabel("Fill in for …").selectOption("us");
+      await tab.getByRole("combobox", { name: "Fill in for …" }).selectOption("us");
       await tab.getByRole("button", { name: "Save settings" }).scrollIntoViewIfNeeded();
     },
   },
@@ -775,12 +901,5 @@ export default [
     ready: "#plugin-page [aria-label=Region]",
     api,
     act: (tab) => tab.getByRole("button", { name: "Disconnect" }).click(),
-  },
-  {
-    name: "workspace-plugin-parts-member",
-    path: beaconPage,
-    widths: [1440, 390],
-    ready: "[data-plugin-value=region]",
-    api: member,
   },
 ] satisfies Screen[];

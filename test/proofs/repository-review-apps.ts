@@ -1,7 +1,7 @@
+import { deliverGitHub } from "../github-delivery";
 import { agentsYaml } from "../fixture-agents";
 import { JOB_KIND } from "../../src/core";
 import { listJobs } from "../../src/db";
-import { acceptGitHubDelivery } from "../../src/loop";
 import { parseRepositoryConfig } from "../../src/repository-config";
 import { reviewer } from "../linked-reviewers";
 import { ACME, type Proof } from "./harness";
@@ -12,7 +12,6 @@ export default {
   covers: ["src/loop/orchestrator.ts", "src/loop/review-checks.ts"],
   summary: "Paws waits for a configured review app before handing a human comment to the agent.",
   mergeQueue: true,
-  config: "[merge]\ncomment_quiet_seconds = 0\ncomment_max_wait_seconds = 0\n",
   readRepositoryConfig: async () =>
     parseRepositoryConfig(`${agentsYaml()}merge:\n  review_apps: [Acme-Review]\n`),
   async run(proof) {
@@ -44,7 +43,7 @@ export default {
       return;
     }
     await proof.linkReviewers(["human"]);
-    await acceptGitHubDelivery(
+    await deliverGitHub(
       proof.store,
       {
         deliveryId: "human-comment",

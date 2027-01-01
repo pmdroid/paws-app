@@ -135,11 +135,9 @@ export function* searchDecisionRowsSteps(q: Q, search: DecisionSearch) {
   return found as DecisionRow[];
 }
 
-export function* decisionRowSteps(q: Q, id: string, options: { activeOnly?: boolean } = {}) {
+export function* decisionRowSteps(q: Q, id: string) {
   const { decisionMemory: d } = q.t;
-  const row = yield* q.one(
-    decisionRows(q).where(and(eq(d.id, id), options.activeOnly ? isNull(d.retiredAt) : undefined)),
-  );
+  const row = yield* q.one(decisionRows(q).where(eq(d.id, id)));
   return (row as DecisionRow | undefined) ?? null;
 }
 

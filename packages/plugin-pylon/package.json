@@ -1,0 +1,11 @@
+{
+  "name": "@pmdroid/paws-plugin-pylon",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Start workflows from support tickets in Pylon.",
+  "type": "module",
+  "paws": {
+    "label": "Pylon",
+    "entry": "src/index.ts"
+  }
+}

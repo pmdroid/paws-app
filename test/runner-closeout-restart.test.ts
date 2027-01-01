@@ -1,14 +1,14 @@
+import { followTurn } from "./followed-turn";
 import { waitFor } from "./wait-for";
 import { boundResultSubmissions } from "./bound-runner-account";
 import { boundHeartbeat } from "./bound-runner-account";
 import { boundPlacementAccounts } from "./bound-runner-account";
 import { NO_HOST_READ_PROMPT } from "../src/acp";
-import { createHash, randomUUID } from "node:crypto";
 import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, expect, spyOn, test } from "bun:test";
-import { and, count, eq, isNotNull } from "drizzle-orm";
+import { afterAll, expect, test } from "bun:test";
+import { count, eq } from "drizzle-orm";
 import { git, type AcpEvent, type RunAgentOptions } from "../src/acp";
 import { PawsShutdown, RunnerCapacityWait } from "../src/core";
 import {
@@ -34,11 +34,9 @@ import {
   runnerOccupancySteps,
   runnerSlotsHeldBetweenCommandsSteps,
   saveCheckpoint,
-  wakeRunWatches,
 } from "../src/db";
 import { createRemoteAgentRunner } from "../src/runner-backend";
 import { createRunnerArtifactStore } from "../src/runner-artifacts";
-import { stageToolCommand, stageToolResult } from "../src/loop/stage-tool";
 import { createRunnerControl } from "../src/runner-control";
 import { createRunnerHealth } from "../src/runner-health";
 import { createRunnerPlacement } from "../src/runner-placement";
@@ -54,6 +52,7 @@ import {
 } from "../src/runner-transcripts";
 import { createRunnerWork } from "../src/runner-work";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
+import { checksSender } from "./checks-sender";
 import { seedCandidate } from "./helpers";
 import { runnerFixtureInstance } from "./runner-instance-fixture";
 import { offerFixtureModels, seed } from "./pglite-fixtures";
@@ -69,10 +68,9 @@ const FOLDER = {
   repo: "",
   remoteUrl: "",
 };
-const REVIEW_TEXT = "[]";
 const REPORT = "Closeout report for the checks";
 
-type CloseoutCommand = Extract<RunnerCommand, { type: "run" | "checks" | "review" }>;
+type CloseoutCommand = Extract<RunnerCommand, { type: "run" | "checks" }>;
 
 let repoTemplate: Promise<{ dir: string; base: string; head: string }> | null = null;
 
@@ -239,27 +237,17 @@ async function fixture(
       if (!sim.paused) {
         sim.busy = true;
         const { work } = services;
-        await work.heartbeat(runnerId, capacity);
+        await work.heartbeat(runnerId);
         for (const envelope of await work.commands(runnerId)) {
           const command = envelope.payload as RunnerCommand;
           if (handled.has(command.id)) continue;
           handled.add(command.id);
           await work.acknowledge(runnerId, command.id);
           if (command.type === "cancel")
-            await work.heartbeat(
-              runnerId,
-              capacity,
-              {},
-              undefined,
-              undefined,
-              undefined,
-              undefined,
-              undefined,
-              undefined,
-              [{ runId: command.runId, generation: command.generation, commandId: command.id }],
-            );
-          if (command.type === "run" || command.type === "checks" || command.type === "review")
-            placed.push(command);
+            await work.heartbeat(runnerId, {}, undefined, undefined, undefined, [
+              { runId: command.runId, generation: command.generation, commandId: command.id },
+            ]);
+          if (command.type === "run" || command.type === "checks") placed.push(command);
         }
         sim.busy = false;
       }
@@ -278,22 +266,12 @@ async function fixture(
       events.push(event);
     },
   });
-  const review = (signal: AbortSignal): RunAgentOptions => ({
-    ...common(signal),
-    role: "reviewer",
-    runId: "rev-item-1",
-    profile: { agent: "claude", model: "review-model" },
-    prompt: `Review ${base}..${head} with the agent's review command.`,
-    readOnly: true,
-    mainSha: base,
-    reviewCommand: { base },
-  });
-  const checks = (signal: AbortSignal, commit = head): RunAgentOptions => ({
+  const checks = (signal: AbortSignal): RunAgentOptions => ({
     ...common(signal),
     role: "implementer",
-    runId: `checks-item-${commit.slice(0, 7)}-1`,
+    runId: `checks-item-${head.slice(0, 7)}-1`,
     profile: { agent: "claude", model: null },
-    prompt: `Run the Closeout checks at ${commit}.`,
+    prompt: `Run the Closeout checks at ${head}.`,
     mainSha: base,
     networkGit: async (args) => {
       const target = args.at(-1)!;
@@ -348,28 +326,6 @@ async function fixture(
     head,
     runnerId,
     workspaceId: workspace.id,
-    async dedicateRunner() {
-      await seed(
-        db,
-        (q) =>
-          q.orm
-            .update(q.t.runner)
-            .set({ isolation: "issue_vm" })
-            .where(eq(q.t.runner.id, runnerId)),
-        (q) =>
-          q.orm.insert(q.t.issueVm).values({
-            id: "fixture-vm",
-            workspaceId: workspace.id,
-            itemId: item.id,
-            memberUserId: userId,
-            provider: "fixture",
-            runnerId,
-            state: "awake",
-            createdAt: now,
-            stateAt: now,
-          }),
-      );
-    },
     addItem,
     grant,
     root,
@@ -377,27 +333,10 @@ async function fixture(
     run,
     placed,
     events,
-    review,
     checks,
     until,
     commandCount,
     consumed,
-    cancelAcknowledged: async () =>
-      (
-        await db.run((q) =>
-          q.all(
-            q.orm
-              .select({ id: q.t.runnerCommand.id })
-              .from(q.t.runnerCommand)
-              .where(
-                and(
-                  eq(q.t.runnerCommand.kind, "cancel"),
-                  isNotNull(q.t.runnerCommand.acknowledgedAt),
-                ),
-              ),
-          ),
-        )
-      ).length > 0,
     get db() {
       return db;
     },
@@ -426,7 +365,7 @@ async function fixture(
         result: {
           executionId: workspaceId(),
           commandId: command.id,
-          role: command.type === "review" ? "reviewer" : "implementer",
+          role: "implementer",
           stopReason: "end_turn",
           timedOut: false,
           cancelled: false,
@@ -473,12 +412,13 @@ async function shutDownMidCommand(
   check = false,
 ) {
   const shutdown = new AbortController();
-  const first = f.services.backend
-    .forItem(f.item.id)(options(shutdown.signal))
-    .then(
-      () => null,
-      (error: unknown) => error,
-    );
+  const first = followTurn(
+    f.services.backend,
+    f.item.id,
+  )(options(shutdown.signal)).then(
+    () => null,
+    (error: unknown) => error,
+  );
   await f.until(() => f.placed.length === 1);
   const command = f.placed[0]!;
   if (check)
@@ -530,15 +470,6 @@ async function restartWithRunnerHolding(f: Fixture) {
   ).toHaveLength(1);
 }
 
-const messages = (events: AcpEvent[], text: string) =>
-  events.filter(
-    (event) =>
-      event.type === "session_update" &&
-      event.update.sessionUpdate === "agent_message_chunk" &&
-      event.update.content.type === "text" &&
-      event.update.content.text === text,
-  );
-
 const results = async (f: Fixture) =>
   (
     await f.db.run((q) =>
@@ -568,32 +499,6 @@ const ended = async (f: Fixture) => {
   return row?.endedAt ?? null;
 };
 
-test("a Closeout review keeps running through a Paws restart and its result is used once", async () => {
-  const f = await fixture();
-  try {
-    const command = await shutDownMidCommand(f, f.review);
-    expect(command.type).toBe("review");
-    await restartWithRunnerHolding(f);
-
-    expect(await f.finish(command, { reviewText: REVIEW_TEXT })).toEqual({ duplicate: false });
-    const commands = await f.commandCount();
-    f.events.length = 0;
-    const result = await f.services.backend.forItem(f.item.id)(
-      f.review(new AbortController().signal),
-    );
-
-    expect(result).toMatchObject({ stopReason: "end_turn", agentExited: true, cancelled: false });
-    expect(f.placed).toHaveLength(1);
-    expect(await f.commandCount()).toBe(commands);
-    expect(messages(f.events, REVIEW_TEXT)).toHaveLength(1);
-    expect(f.events.filter((event) => event.type === "prompt_complete")).toHaveLength(1);
-    expect(await results(f)).toBe(1);
-    expect(await ended(f)).not.toBeNull();
-  } finally {
-    await f.close();
-  }
-}, 60_000);
-
 test("a Closeout check run keeps running through a Paws restart and its report is used once", async () => {
   const f = await fixture();
   try {
@@ -604,7 +509,10 @@ test("a Closeout check run keeps running through a Paws restart and its report i
     const commands = await f.commandCount();
     f.events.length = 0;
     const restored: string[] = [];
-    const resumed = f.services.backend.forItem(f.item.id)({
+    const resumed = followTurn(
+      f.services.backend,
+      f.item.id,
+    )({
       ...f.checks(new AbortController().signal),
       closeoutProgress: {
         record: async (event) => {
@@ -655,7 +563,10 @@ test("a takeover of expired work with a pending publication replays Closeout pro
     const jobKey = `${PUBLISH_BUNDLE_JOB}:${f.run.id}:1`;
     await enqueueJob(f.db, { queue: PUBLISH_BUNDLE_JOB, jobKey, payload: {} });
     const restored: string[] = [];
-    const resumed = f.services.backend.forItem(f.item.id)({
+    const resumed = followTurn(
+      f.services.backend,
+      f.item.id,
+    )({
       ...f.checks(new AbortController().signal),
       closeoutProgress: {
         record: async (event) => {
@@ -681,7 +592,6 @@ test("a takeover of expired work with a pending publication replays Closeout pro
     await f.db.transaction((q) =>
       insertRunnerResultSteps(q, { ...row, payload: JSON.stringify(result) }),
     );
-    wakeRunWatches(f.db, f.run.id);
     expect(await resumed).toMatchObject({ stopReason: "end_turn", closeoutReport: REPORT });
     expect(restored).toEqual(["long-test"]);
     expect(f.placed).toHaveLength(1);
@@ -695,31 +605,29 @@ test("a takeover of expired work with a pending publication replays Closeout pro
 test("a delivered Closeout result has only one backend importer", async () => {
   const f = await fixture();
   try {
-    const command = await shutDownMidCommand(f, f.review);
+    const command = await shutDownMidCommand(f, f.checks);
     await restartWithRunnerHolding(f);
-    await f.finish(command, { reviewText: REVIEW_TEXT });
+    await f.finish(command, { candidateSha: f.head, closeoutReport: REPORT });
     let release!: () => void;
     const held = new Promise<void>((resolve) => {
       release = resolve;
     });
     let entered = false;
-    const input = f.review(new AbortController().signal);
+    const input = f.checks(new AbortController().signal);
     input.onEvent = async () => {
       entered = true;
       await held;
     };
-    const reader = f.services.backend.forItem(f.item.id)(input);
+    const reader = followTurn(f.services.backend, f.item.id)(input);
     try {
       await f.until(() => entered);
-      expect(f.services.backend.runInProgress(f.run.id)).toBe(true);
       await expect(
-        f.services.backend.forItem(f.item.id)(f.review(new AbortController().signal)),
+        followTurn(f.services.backend, f.item.id)(f.checks(new AbortController().signal)),
       ).rejects.toBeInstanceOf(RunnerCapacityWait);
     } finally {
       release();
       await reader;
     }
-    expect(f.services.backend.runInProgress(f.run.id)).toBe(false);
     expect(await ended(f)).not.toBeNull();
     expect(f.placed).toHaveLength(1);
   } finally {
@@ -727,81 +635,10 @@ test("a delivered Closeout result has only one backend importer", async () => {
   }
 }, 60_000);
 
-test("a kept Closeout command for another head is cancelled and the checks are placed again", async () => {
+test("a candidate whose runner lease expired survives repeated rechecks", async () => {
   const f = await fixture();
   try {
-    const stale = await shutDownMidCommand(f, (signal) => f.checks(signal, "b".repeat(40)));
-    await restartWithRunnerHolding(f);
-
-    const attempt = () =>
-      f.services.backend.forItem(f.item.id)(f.checks(new AbortController().signal));
-    const resumed = attempt().catch(async (error: unknown) => {
-      if (!(error instanceof RunnerCapacityWait)) throw error;
-      await f.until(() => f.cancelAcknowledged());
-      return attempt();
-    });
-    await f.until(() => f.placed.length === 2);
-    expect(await f.commandCount("cancel")).toBe(1);
-    const placed = f.placed[1]!;
-    expect(placed.type === "run" ? placed.prompt : undefined).toBe(
-      `Run the Closeout checks at ${f.head}.`,
-    );
-    expect(placed.generation).toBe(stale.generation + 1);
-    await f.finish(placed, { candidateSha: f.head, closeoutReport: REPORT });
-    expect(await resumed).toMatchObject({ closeoutReport: REPORT });
-  } finally {
-    await f.close();
-  }
-}, 60_000);
-
-const ROUTE = {
-  name: "docs",
-  profile: "light",
-  paths: ["docs/**"],
-  maxFiles: 3,
-  maxLines: 80,
-  highRiskGlobs: ["infra/**"],
-};
-
-test("a checks command carries the route, and one kept with another route is cancelled and placed again", async () => {
-  const f = await fixture(false, true);
-  try {
-    const checks = (signal: AbortSignal, closeoutRoute?: typeof ROUTE): RunAgentOptions => {
-      const { profile: _, ...accountless } = f.checks(signal);
-      return {
-        ...accountless,
-        checksCommand: { rulecheckMode: "enforce" },
-        ...(closeoutRoute ? { closeoutRoute } : {}),
-      };
-    };
-    const stale = await shutDownMidCommand(f, (signal) => checks(signal, ROUTE));
-    expect(stale).toMatchObject({ type: "checks", closeoutRoute: ROUTE });
-    await restartWithRunnerHolding(f);
-
-    const widened = { ...ROUTE, maxFiles: 4 };
-    const attempt = () =>
-      f.services.backend.forItem(f.item.id)(checks(new AbortController().signal, widened));
-    const resumed = attempt().catch(async (error: unknown) => {
-      if (!(error instanceof RunnerCapacityWait)) throw error;
-      await f.until(() => f.cancelAcknowledged());
-      return attempt();
-    });
-    await f.until(() => f.placed.length === 2);
-    expect(await f.commandCount("cancel")).toBe(1);
-    const placed = f.placed[1]!;
-    expect(placed).toMatchObject({ type: "checks", closeoutRoute: widened });
-    expect(placed.generation).toBe(stale.generation + 1);
-    await f.finish(placed, { closeoutReport: REPORT });
-    expect(await resumed).toMatchObject({ closeoutReport: REPORT });
-  } finally {
-    await f.close();
-  }
-}, 60_000);
-
-test("a verifying item whose runner lease ran past its grace re-verifies as before", async () => {
-  const f = await fixture();
-  try {
-    await shutDownMidCommand(f, f.review);
+    await shutDownMidCommand(f, f.checks);
     expect(await f.commandCount("cancel")).toBe(0);
     const later = await f.expireRunnerLease();
     await prepareShutdown(f.db, later);
@@ -814,103 +651,28 @@ test("a verifying item whose runner lease ran past its grace re-verifies as befo
     expect(await recoverOnStartup(f.db, later)).toEqual([{ type: "reverify", resumed: true }]);
     expect(await getWorkItem(f.db, f.item.id)).toMatchObject({
       state: "verifying",
-      recoveryAttempts: 1,
+      recoveryAttempts: 0,
     });
     const open = (await listJobs(f.db)).filter((job) => job.status === "pending");
-    expect(open.map((job) => job.queue)).toEqual(["run.reverify"]);
-    expect(open[0]!.payload).toMatchObject({ itemId: f.item.id, recheckHead: true });
+    expect(open.map((job) => job.queue)).toEqual(["execution.ended", "run.reverify"]);
+    expect(open[1]!.payload).toMatchObject({ itemId: f.item.id, recheckHead: true });
     await f.restart();
-    expect(await recoverOnStartup(f.db, later + 1_000)).toEqual([{ type: "ask_restart" }]);
+    expect(await recoverOnStartup(f.db, later + 1_000)).toEqual([
+      { type: "reverify", resumed: true },
+    ]);
     expect((await listJobs(f.db)).some((job) => job.queue === "run.resume")).toBe(false);
   } finally {
     await f.close();
   }
 }, 60_000);
 
-test("a review command carries the brief and earlier findings, and no route", async () => {
-  const earlier = [
-    {
-      severity: "P1" as const,
-      location: "app.txt:1",
-      explanation: "wrong constant",
-      head: "c".repeat(40),
-      status: "open" as const,
-    },
-  ];
-  const f = await fixture();
-  try {
-    const options = f.review(new AbortController().signal);
-    const base = options.reviewCommand!.base;
-    const running = f.services.backend.forItem(f.item.id)({
-      ...options,
-      reviewCommand: { base, brief: "Issue: PAS-1", earlier },
-      closeoutRoute: ROUTE,
-    });
-    await f.until(() => f.placed.length === 1);
-    const command = f.placed[0]!;
-    expect(command.type === "review" && command.reviewCommand).toEqual({
-      base,
-      brief: "Issue: PAS-1",
-      earlier,
-    });
-    expect("closeoutRoute" in command).toBe(false);
-    await f.finish(command, { reviewText: REVIEW_TEXT });
-    expect(await running).toMatchObject({ stopReason: "end_turn" });
-  } finally {
-    await f.close();
-  }
-}, 60_000);
-
-test.each(["shadow", "enforce"] as const)(
-  "a %s checks run sends an accountless command and returns its report without a transcript",
-  async (rulecheckMode) => {
-    const f = await fixture(false, true);
-    try {
-      const checks = f.checks(new AbortController().signal);
-      const { profile: _, ...accountless } = checks;
-      const running = f.services.backend.forItem(f.item.id)({
-        profile: { agent: "claude", model: null },
-        ...accountless,
-        checksCommand: { rulecheckMode },
-        fromCi: ["test"],
-        carried: ["lint"],
-      });
-      await f.until(() => f.placed.length === 1);
-      const command = f.placed[0]!;
-      expect(command).toMatchObject({
-        type: "checks",
-        closeoutRulesFirst: true,
-        rulecheckMode,
-        fromCi: ["test"],
-        carried: ["lint"],
-      });
-      expect("profile" in command).toBe(false);
-      expect("account" in command).toBe(false);
-      expect("prompt" in command).toBe(false);
-      await f.finish(command, { closeoutReport: REPORT });
-      expect(await running).toMatchObject({ stopReason: "end_turn", closeoutReport: REPORT });
-    } finally {
-      await f.close();
-    }
-  },
-  60_000,
-);
-
 test("checks take the slot their item's finished turn left, and another item waits for it", async () => {
   const f = await fixture();
-  const stop = new AbortController();
-  const running: Promise<unknown>[] = [];
   try {
-    const start = (itemId: string) => {
-      const { profile: _, ...options } = f.checks(stop.signal);
-      return f.services.backend.forItem(itemId)({
-        profile: { agent: "claude", model: null },
-        ...options,
-        itemId,
-        runId: `${options.runId}-${itemId}`,
-        checksCommand: { rulecheckMode: "enforce" },
-      });
-    };
+    const { base, head } = f;
+    const ask = await checksSender({
+      ...{ store: f.db, work: () => f.services.work, now: () => Date.now() },
+    });
     const occupancy = () => f.db.run((q) => runnerOccupancySteps(q, f.runnerId, Date.now()));
     const held = () =>
       f.db.run((q) => runnerSlotsHeldBetweenCommandsSteps(q, f.runnerId, Date.now()));
@@ -933,41 +695,29 @@ test("checks take the slot their item's finished turn left, and another item wai
     await waitFor(() => f.placed.length === 1);
     await f.services.work.finish(f.run.id, 1);
     expect(await held()).toBe(1);
-    running.push(start(f.item.id));
+    const first = await ask(f.item.id, { base, head });
+    expect(await first.try()).toMatchObject({ state: "away" });
     await waitFor(() => f.placed.length === 2, { timeoutMs: 20_000 });
-    expect(f.placed[1]!.runId).toBe(f.run.id);
     expect(await held()).toBe(0);
     const { item: newcomer } = await f.addItem("newcomer");
     expect(await f.db.run((q) => runnerHasCapacitySteps(q, f.runnerId, Date.now()))).toBe(false);
     expect(await listRunnerOverview(f.db, f.workspaceId, Date.now())).toMatchObject([
       { id: f.runnerId, slots: { used: 1, total: 1 } },
     ]);
-    const warnings = spyOn(console, "warn");
-    try {
-      await expect(start(newcomer.id)).rejects.toBeInstanceOf(RunnerCapacityWait);
-      expect(warnings).toHaveBeenCalledWith(
-        "Runner placement failed",
-        expect.objectContaining({
-          rejected: [
-            "fixture: no free capacity (work 1, unassigned 0, between commands 0, reserved 0 of 1)",
-          ],
-        }),
-      );
-    } finally {
-      warnings.mockRestore();
-    }
+    const second = await ask(newcomer.id, { base, head });
+    expect(await second.try()).toMatchObject({
+      ...{ state: "waiting", reason: "Waiting for a free slot on runner fixture" },
+    });
     expect(await occupancy()).toEqual({ capacity: 1, occupied: 1 });
     await f.finish(f.placed[1]!, { closeoutReport: REPORT });
-    await running[0];
+    expect(await first.read()).toMatchObject({ state: "done" });
     await f.db.run((q) => markRunSteps(q, f.run.id, "ended", Date.now()));
-    running.push(start(newcomer.id));
+    expect(await second.try()).toMatchObject({ state: "away" });
     await waitFor(() => f.placed.length === 3, { timeoutMs: 20_000 });
     expect(await f.commandCount("check")).toBe(2);
     await f.finish(f.placed[2]!, { closeoutReport: REPORT });
-    await Promise.all(running);
+    expect(await second.read()).toMatchObject({ state: "done" });
   } finally {
-    stop.abort();
-    await Promise.allSettled(running);
     await f.close();
   }
 }, 60_000);
@@ -990,9 +740,10 @@ for (const [turn, agentRead, repository, told] of [
       const f = await fixture(agentRead, false, 1, repository);
       const stop = new AbortController();
       const { networkGit: _, ...work } = f.checks(stop.signal);
-      const running = f.services.backend
-        .forItem(f.item.id)({ ...work, githubRead: { prompt: READ_PROMPT } })
-        .catch((error: unknown) => error);
+      const running = followTurn(
+        f.services.backend,
+        f.item.id,
+      )({ ...work, githubRead: { prompt: READ_PROMPT } }).catch((error: unknown) => error);
       try {
         await f.until(() => f.placed.length === 1);
         const command = f.placed[0]!;
@@ -1020,7 +771,10 @@ test("a turn that Paws attaches to again after a restart keeps its command and i
     const command = await shutDownMidCommand(f, withRead);
     expect(command.type === "run" && command.githubRead).toBe(true);
     await restartWithRunnerHolding(f);
-    const resumed = f.services.backend.forItem(f.item.id)(withRead(new AbortController().signal));
+    const resumed = followTurn(
+      f.services.backend,
+      f.item.id,
+    )(withRead(new AbortController().signal));
     await f.finish(command, { candidateSha: f.head, closeoutReport: REPORT });
     expect(await resumed).toMatchObject({ stopReason: "end_turn", closeoutReport: REPORT });
     expect(f.placed).toHaveLength(1);
@@ -1035,7 +789,10 @@ test("a Closeout check fenced after restart is placed again without a setup time
     const stale = await shutDownMidCommand(f, f.checks);
     await restartWithRunnerHolding(f);
     await f.services.work.finish(stale.runId, stale.generation);
-    const resumed = f.services.backend.forItem(f.item.id)(f.checks(new AbortController().signal));
+    const resumed = followTurn(
+      f.services.backend,
+      f.item.id,
+    )(f.checks(new AbortController().signal));
     await f.until(() => f.placed.length === 2);
     const placed = f.placed[1]!;
     expect(placed.generation).toBe(stale.generation + 1);
@@ -1046,10 +803,9 @@ test("a Closeout check fenced after restart is placed again without a setup time
   }
 }, 60_000);
 
-test("a stage with its own name runs from its declared needs, and one the runner can't serve sends no command", async () => {
+test("the backend of an item refuses a read-only turn and a stage the runner can't serve", async () => {
   const setup = await fixture();
-  const controller = new AbortController();
-  const agent = setup.services.backend.forItem(setup.item.id);
+  const agent = followTurn(setup.services.backend, setup.item.id);
   const readOnly = {
     workspace: "read-only",
     tools: false,
@@ -1058,28 +814,20 @@ test("a stage with its own name runs from its declared needs, and one the runner
   } as const;
   try {
     for (const [needs, reason] of [
+      [readOnly, "A read-only turn is an execution of its own."],
       [{ ...readOnly, tools: true, resume: true }, "needs tools, resume, which a read-only turn"],
       [{ ...readOnly, workspace: "branch" }, "needs a branch workspace, not the reviewer's"],
     ] as const)
       expect(
         await agent({
-          ...setup.review(controller.signal),
+          ...setup.checks(new AbortController().signal),
+          role: "reviewer",
+          readOnly: true,
           stage: { name: "black-box", needs },
         }).catch(String),
-      ).toContain(`Stage black-box ${reason}`);
+      ).toContain(reason);
     expect(await setup.commandCount()).toBe(0);
-
-    const turn = agent({
-      ...setup.review(controller.signal),
-      stage: { name: "black-box", needs: readOnly },
-    });
-    await setup.until(() => setup.placed.length === 1);
-    expect(setup.placed[0]!.type).toBe("review");
-    await setup.say(setup.placed[0]!, 1, REVIEW_TEXT);
-    await setup.finish(setup.placed[0]!, {});
-    expect((await turn).stopReason).toBe("end_turn");
   } finally {
-    controller.abort();
     await setup.close();
   }
 }, 30_000);
@@ -1088,18 +836,19 @@ test("a branch stage gets a run command without the tools and checkpoints it doe
   const setup = await fixture();
   const controller = new AbortController();
   try {
-    const turn = setup.services.backend
-      .forItem(setup.item.id)({
-        ...setup.checks(controller.signal),
-        profile: { agent: "claude", model: "review-model" },
-        checkpoint: true,
-        fromCi: ["test"],
-        stage: {
-          name: "format",
-          needs: { workspace: "branch", tools: false, checkpoint: false, resume: false },
-        },
-      })
-      .catch((error: unknown) => error);
+    const turn = followTurn(
+      setup.services.backend,
+      setup.item.id,
+    )({
+      ...setup.checks(controller.signal),
+      profile: { agent: "claude", model: "review-model" },
+      checkpoint: true,
+      fromCi: ["test"],
+      stage: {
+        name: "format",
+        needs: { workspace: "branch", tools: false, checkpoint: false, resume: false },
+      },
+    }).catch((error: unknown) => error);
     await setup.until(() => setup.placed.length === 1);
     expect(setup.placed[0]).toMatchObject({ type: "run", checkpoint: false });
     expect(setup.placed[0]).not.toHaveProperty("fromCi");
@@ -1110,67 +859,3 @@ test("a branch stage gets a run command without the tools and checkpoints it doe
     await setup.close();
   }
 }, 30_000);
-
-test("a signed check tool returns its private output without the issue publication hook", async () => {
-  const f = await fixture();
-  try {
-    const download = { url: "https://example.com/check", sha256: "a".repeat(64) };
-    const checksCommand = stageToolCommand(
-      { name: "scan", version: "1.0.0", downloads: { x64: download, arm64: download } },
-      { tool: "scan", on: "base", args: ["--json"] },
-    );
-    const request = {
-      ...f.checks(new AbortController().signal),
-      profile: undefined,
-      checksCommand,
-      checkToolHead: f.head,
-    };
-    await expect(f.services.backend.forItem(f.item.id)(request)).rejects.toThrow(
-      "shared runners are not supported",
-    );
-    expect(f.placed).toHaveLength(0);
-    await f.dedicateRunner();
-    const completed = f.services.backend.forItem(f.item.id)(request);
-    await f.until(() => f.placed.length === 1);
-    const command = f.placed[0]!;
-    if (command.type !== "checks") throw new Error("Expected a checks command");
-    expect(command.repository).toMatchObject({ baseSha: f.head, mainSha: f.base });
-    expect(command.tool).toEqual(checksCommand.tool);
-    const bytes = Buffer.from("{}");
-    const artifact = {
-      id: randomUUID(),
-      path: "scan.out",
-      displayName: "scan.out",
-      mimeType: "application/octet-stream",
-      sizeBytes: bytes.length,
-      sha256: createHash("sha256").update(bytes).digest("hex"),
-      attachToIssue: false,
-    };
-    await f.services.artifacts.upload({
-      runnerId: f.runnerId,
-      runId: command.runId,
-      token: await f.grant(command),
-      chunk: { generation: command.generation, artifact, index: 0, data: bytes.toString("base64") },
-    });
-    await f.services.work.event({
-      runnerId: f.runnerId,
-      runId: command.runId,
-      generation: command.generation,
-      token: await f.grant(command),
-      sequence: 1,
-      event: { type: "artifact", artifact },
-    });
-    await f.finish(command, {
-      toolReport: { name: "scan", exitCode: 0, durationMs: 10, output: artifact, stderrTail: "" },
-    });
-    expect(await stageToolResult("scan", await completed)).toMatchObject({
-      stdout: "{}",
-      stderr: "",
-      exitCode: 0,
-    });
-    expect(f.placed).toHaveLength(1);
-    expect(f.events.filter((event) => event.type === "prompt_complete")).toHaveLength(1);
-  } finally {
-    await f.close();
-  }
-}, 60_000);

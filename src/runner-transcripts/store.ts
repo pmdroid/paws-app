@@ -1,5 +1,6 @@
 import {
   insertRunnerTranscriptSteps,
+  transcriptReadySteps,
   listRunnerTranscriptsSteps,
   runnerTranscriptSteps,
   sealRunnerTranscriptSteps,
@@ -125,6 +126,7 @@ export function createRunnerTranscripts(options: {
         if (value.sealedSize !== finish.sizeBytes || value.sha256 !== finish.sha256) denied();
         const uri = `paws-run-file:transcript/${transcript.prefix}`;
         yield* setRunnerTranscriptUriSteps(q, access.runId, finish.generation, uri);
+        if (!value.uri) yield* transcriptReadySteps(q, value.commandId, Date.now());
         return { uri };
       });
     },

@@ -1,9 +1,9 @@
+import { mobileDetails } from "./issue-details";
 import type { StatusAgentCheck } from "../contract";
-import { Ellipsis, Maximize2, ChevronDown, FileText, X } from "lucide-react";
+import { Maximize2, ChevronDown, FileText, X } from "lucide-react";
 import { issueIcon } from "./issue-icons";
 import { esc } from "./format";
 import type { IssueStatus } from "./issue-status";
-import { detailGlyph } from "./issue-detail";
 
 export type IssueView = "simple" | "detailed";
 
@@ -14,18 +14,13 @@ export interface IssueLayoutSlots {
   title: string;
   status: IssueStatus;
   current: string;
-  /* Invariant: "Started at 21:34 UTC", or empty before the work has a time. */
-  started: string;
-  headerActions: string;
   details?: {
     mobile: boolean;
     rail: boolean;
     request: string;
-    expanded: boolean;
     decisionHref: string;
   };
   back?: string;
-  summary: string;
   stages: string;
   simple: string;
   next: string;
@@ -36,7 +31,6 @@ export interface IssueLayoutSlots {
 }
 
 export const ISSUE_SLOTS = [
-  "status",
   "summary",
   "stages",
   "simple",
@@ -65,19 +59,13 @@ export function viewToggle(view: IssueView, full = false): IssueViewToggle {
     : { label: "Detailed view", action: "issue-mode", value: "detailed" };
 }
 
-const ARROW =
-  '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12 12 4M4 4h8v8"></path></svg>';
-
 export function transcriptHeading(input: {
   full?: boolean | undefined;
   run: boolean;
   transcriptHref: string | null;
 }): string {
-  const action = input.full
-    ? input.transcriptHref
-      ? `<a class="issue-transcript-more" href="${esc(input.transcriptHref)}" target="_blank" rel="noopener">Open full transcript ${ARROW}</a>`
-      : ""
-    : input.run
+  const action =
+    !input.full && input.run
       ? `<button type="button" class="issue-link-button issue-transcript-more" aria-label="Expand transcript" title="Expand transcript" data-action="issue-full" data-full="true">${issueIcon(Maximize2)}</button>`
       : "";
   return `<h2 id="issue-transcript-heading" class="issue-transcript-title"><span>${input.full ? "Full agent transcript" : "Agent transcript"}</span></h2>${action}`;
@@ -106,40 +94,20 @@ export function issueLayout(slots: IssueLayoutSlots): string {
   const full = slots.full === true;
   const simple = slots.view === "simple" && !full && slots.simple !== "";
   const details = full ? undefined : slots.details;
-  const description = details?.request
-    ? `<button type="button" id="issue-request-toggle" class="issue-detail-toggle" data-variant="ghost" data-action="section-toggle" data-item="issue-request:${esc(slots.id)}" data-attempt="1" data-open="${details.expanded}" aria-expanded="${details.expanded}" aria-controls="issue-description">Issue description</button>`
-    : "";
-  const sidebar = details
-    ? `<button type="button" id="issue-rail-toggle" aria-label="${details.rail ? "Hide" : "Show"} details" class="issue-detail-toggle" data-variant="ghost" ${details.mobile ? 'data-issue-dialog="issue-details" aria-haspopup="dialog"' : 'data-action="section-toggle"'} data-item="issue-rail" data-attempt="1" data-open="${details.rail}" aria-expanded="${details.rail}" aria-controls="issue-details"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.5" y="2" width="13" height="12" rx="2"/><path d="M10 2v12m-5-8 2 2-2 2"/></svg><span>${details.rail ? "Hide" : "Show"} details</span></button>`
-    : "";
-  const statusLabel = details?.decisionHref
-    ? `<a class="issue-decision-link" href="${esc(details.decisionHref)}">${esc(status.label)}</a>`
-    : `<span>${esc(status.label)}</span>`;
-  const more =
-    details && slots.headerActions
-      ? `<details class="issue-actions-menu"><summary aria-label="Issue actions">${issueIcon(Ellipsis)}</summary>${slots.headerActions}</details>`
-      : slots.headerActions;
-  const actions = `<div class="issue-intro-actions">${slot("controls", slots.controls)}${more}</div>`;
+  const actions = `<div class="issue-intro-actions">${slot("controls", slots.controls)}${details?.mobile ? mobileDetails() : ""}</div>`;
   const title = `<h1 class="issue-title">${esc(slots.title)}</h1>`;
   return `<article class="issue-page issue-layout" data-issue-view="${slots.view}"${full ? ' data-issue-full="true"' : ""} data-issue-status="${status.kind}">
     <section class="issue-intro">
       ${slots.back ?? ""}<code class="issue-code">${esc(slots.id)}</code>
       ${details ? `<div class="issue-headline">${title}${actions}</div>` : title}
-      ${slot(
-        "status",
-        `<strong class="issue-status">${detailGlyph(status.glyph)}${statusLabel}</strong>${slots.started ? `<small class="issue-started">${esc(slots.started)}</small>` : ""}${details ? description + sidebar : actions}`,
-        "div",
-        ' class="issue-status-row"',
-      )}
+      ${details?.decisionHref ? `<a class="sr-only focus:not-sr-only" href="${esc(details.decisionHref)}">${esc(status.label)}</a>` : ""}
       ${slots.preview ?? ""}
-      ${details?.request ? `<div id="issue-description"${details.expanded ? "" : " hidden"}>${details.request}</div>` : ""}
     </section>
-    ${slot("summary", slots.summary, "div", ' class="issue-summary"')}
     ${slot("stages", slots.stages, "div", ' class="issue-steps"')}
     ${slot("simple", simple ? `<h2>${esc(slots.current || status.label)}</h2>${slots.simple}` : "", "section", ` class="issue-simple"${simple ? "" : " hidden"}`)}
     <div class="issue-grid">
       <div class="issue-document issue-mode-document">
-        ${slot("next", slots.next)}
+        ${slot("next", (details?.request ?? "") + slots.next)}
         ${slot("main", slots.main, "div", ' class="issue-main"')}
       </div>
       ${details?.mobile ? issueDialog("issue-details", "Issue details", slots.rail) : details ? `<div id="issue-details"${details.rail ? "" : " hidden"}>${slots.rail}</div>` : slots.rail}

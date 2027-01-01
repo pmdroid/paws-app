@@ -1,3 +1,6 @@
+import { ContractBodyError, ContractResponseError, readBody, send } from "../http-contract";
+import { hostedPolicy } from "./repositories/policy";
+import { repositorySetupContracts as routes } from "./repositories";
 import { journalCaught } from "../journal";
 import { randomUUID } from "node:crypto";
 import {
@@ -36,12 +39,12 @@ import {
   type WorkspaceMode,
 } from "../workspace";
 import type { GitHubStatusCache } from "./github-status-cache";
-import type { CodeHostPlugin, HostRepositorySetup } from "../plugins";
+import type { CodeHostPlugin, HostRepositorySetup, CodeHost, HostConnection } from "../plugins";
 import { gitHubSetupOrigin } from "./github-setup-origin";
 import type { InstallationRepositoryCache } from "./github-installation-cache";
 import { dashboardUrl } from "../dashboard-links";
 
-const START = "/api/workspaces/repository-setup";
+const START = routes.save.path;
 const CALLBACK = GITHUB_APP_CALLBACK;
 const KIND = "repository-setup";
 type Pending = {
@@ -83,6 +86,7 @@ export function createRepositorySetup(options: {
   origin: string;
   mode?: WorkspaceMode;
   host: SetupHost;
+  policyHost?: (connection: HostConnection) => CodeHost;
   signIn: HostUserSignIn;
   /* Invariant: The dashboard page where the sign-in started. */
   page: string;
@@ -106,6 +110,16 @@ export function createRepositorySetup(options: {
   return async (request: Request): Promise<Response | null> => {
     const url = new URL(request.url);
     if (url.pathname !== START && url.pathname !== CALLBACK) return null;
+    const contract = Object.values(routes).find(
+      ({ path, method }) => path === url.pathname && method === request.method,
+    );
+    function reply(body: unknown, status = 200) {
+      const response = contract
+        ? send(contract, status, body)
+        : Response.json(body, { status, headers: { "cache-control": "no-store" } });
+      response.headers.set("referrer-policy", "no-referrer");
+      return response;
+    }
     const state = url.searchParams.get("state");
     if (
       url.pathname === CALLBACK &&
@@ -147,7 +161,7 @@ export function createRepositorySetup(options: {
     if (request.method !== "GET") options.cache?.clear(access!.principal.workspaceId);
     if (
       (url.pathname === CALLBACK && request.method !== "GET") ||
-      (url.pathname === START && !["GET", "POST", "PUT"].includes(request.method))
+      (url.pathname === START && !["GET", "POST", "PUT", "PATCH"].includes(request.method))
     )
       return reply({ error: "Method not allowed" }, 405);
     if (
@@ -191,22 +205,18 @@ export function createRepositorySetup(options: {
       teams: readonly { id: string }[],
     ) {
       if (
-        Object.keys(body).some((key) => !["installationId", "mappings", "setupId"].includes(key)) ||
+        Object.keys(body).some((key) => !Object.hasOwn(routes.save.request.shape, key)) ||
         !Array.isArray(body.mappings) ||
         body.mappings.length > 100
       )
         return reply({ error: "Choose repositories for this workspace." }, 400);
       const mappings: { repository: string; teamId: string }[] = [];
       const seen = new Set<string>();
-      for (const entry of body.mappings) {
-        if (
-          !record(entry) ||
-          Object.keys(entry).length !== 2 ||
-          typeof entry.repository !== "string" ||
-          typeof entry.teamId !== "string" ||
-          !teams.some((team) => team.id === entry.teamId)
-        )
+      for (const mapping of body.mappings) {
+        const parsed = routes.save.request.shape.mappings.element.safeParse(mapping);
+        if (!parsed.success || !teams.some((team) => team.id === parsed.data.teamId))
           return reply({ error: "Choose an available repository for this workspace." }, 400);
+        const entry = parsed.data;
         if (!available.some((repo) => repo.repository === entry.repository))
           return reply({ error: refusal("installation", entry.repository).message }, 409);
         const key = `${entry.repository}:${entry.teamId}`;
@@ -335,9 +345,13 @@ export function createRepositorySetup(options: {
         }
       }
       if (request.method === "POST") {
-        const body = await readWorkspaceJson(request);
-        if (!record(body) || Object.keys(body).length)
-          return reply({ error: "Invalid sign-in request." }, 400);
+        try {
+          await readBody(routes.connect, request, 16 * 1024);
+        } catch (error) {
+          if (error instanceof ContractBodyError && error.issues.length)
+            return reply({ error: "Invalid sign-in request." }, 400);
+          throw error;
+        }
         const app = activation.template();
         const secret = newGitHubOAuthSecret();
         await activation.save(secret.id, { app, verifier: secret.verifier });
@@ -371,6 +385,34 @@ export function createRepositorySetup(options: {
       const connected = initialRepositories.length
         ? await store.run((q) => githubConnectionSteps(q, workspaceId))
         : undefined;
+      if (request.method === "PATCH") {
+        const input = await readBody(routes.policy, request, 16 * 1024).catch(() => null);
+        if (!input) return reply({ error: "Choose a project and review its policy." }, 400);
+        if (!connected?.secret_id || !connected.installation_id || !options.policyHost)
+          return denied();
+        const repositories = initialRepositories.map((entry) => entry.repository);
+        const projectHost = options.policyHost({
+          id: workspaceId,
+          workspaceId,
+          account: null,
+          repositories,
+          generation: connected.generation,
+          details: { installationId: connected.installation_id },
+        });
+        const current = async () =>
+          !!(await permitted()) &&
+          (await generation()) === connected.generation &&
+          (await scope()) === JSON.stringify(initialRepositories);
+        const response = await hostedPolicy(
+          input,
+          projectHost,
+          connected.generation,
+          current,
+          signal,
+        );
+        if (!response.preview) return reply({ error: response.error }, 409);
+        return reply(response.preview);
+      }
       if (connected?.secret_id && connected.installation_id) {
         const installationId = connected.installation_id;
         const template = activation.template();
@@ -404,6 +446,7 @@ export function createRepositorySetup(options: {
           return reply({
             signedIn: true,
             cached: true,
+            generation: connected.generation,
             installationId,
             repositories: listing.repositories,
             teams,
@@ -413,6 +456,11 @@ export function createRepositorySetup(options: {
         const body = await readWorkspaceJson(request);
         if (!record(body) || (body.installationId ?? installationId) !== installationId)
           return reply({ error: "Choose repositories for this workspace." }, 400);
+        if (
+          body.expectedGeneration !== undefined &&
+          body.expectedGeneration !== connected.generation
+        )
+          return reply({ error: "Repository access changed. Refresh before saving." }, 409);
         const mappings = chosen(body, listing.repositories, teams);
         if (mappings instanceof Response) return mappings;
         return await activate({
@@ -461,6 +509,7 @@ export function createRepositorySetup(options: {
         return reply({
           signedIn: true,
           setupId: pending.state_hash,
+          generation: pending.expected_generation,
           login: user.login,
           ...choices,
           teams,
@@ -476,6 +525,11 @@ export function createRepositorySetup(options: {
         );
       if (!record(body) || body.setupId !== pending.state_hash || !choices.installationId)
         return reply({ error: "Choose repositories for this workspace." }, 400);
+      if (
+        body.expectedGeneration !== undefined &&
+        body.expectedGeneration !== pending.expected_generation
+      )
+        return reply({ error: "Repository access changed. Refresh before saving." }, 409);
       const mappings = chosen(body, choices.repositories, teams);
       if (mappings instanceof Response) return mappings;
       return await activate({
@@ -496,6 +550,7 @@ export function createRepositorySetup(options: {
         },
       });
     } catch (caughtError1) {
+      if (caughtError1 instanceof ContractResponseError) throw caughtError1;
       journalCaught(caughtError1, "repository-setup.createRepositorySetup.all", null);
       return reply(
         {
@@ -512,10 +567,4 @@ export function createRepositorySetup(options: {
 
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-function reply(body: unknown, status = 200) {
-  return Response.json(body, {
-    status,
-    headers: { "cache-control": "no-store", "referrer-policy": "no-referrer" },
-  });
 }

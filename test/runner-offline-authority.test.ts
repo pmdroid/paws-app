@@ -9,7 +9,6 @@ import {
   beginImplementRun,
   bindLinearSessionTask,
   bindWorkItemRepository,
-  claimRun,
   closeExpiredRunnerLeases,
   consumeWorkspaceBootstrap,
   getWorkItem,
@@ -124,7 +123,6 @@ async function fixture(options: { skewMs?: number; expiresInMs?: number } = {}) 
       now: pawsNow(),
     });
   let instance = await start();
-  await claimRun(db, run.id, instance.id);
   const open = () => {
     const work = createRunnerWork({
       store: db,
@@ -239,24 +237,20 @@ async function fixture(options: { skewMs?: number; expiresInMs?: number } = {}) 
     daemon: {
       ...acceptedBundles(),
       status: () => paired,
-      async heartbeat(_skills, _runtimes, _agents, live, terminated) {
+      async heartbeat(_runtimes, _agents, live, terminated) {
         return remote("/v1/heartbeat", () =>
           paws.work.heartbeat(
             runnerId,
-            1,
             { runnerVersion: "0.1.84" },
             undefined,
             undefined,
-            undefined,
-            undefined,
             live,
-            undefined,
             terminated,
           ),
         );
       },
       async pollCommands() {
-        return remote("/v1/commands", () => ({ commands, rejected: [], deniedRepositories: [] }));
+        return remote("/v1/commands", () => ({ commands, rejected: [] }));
       },
       pendingCommands: () => commands,
       async acknowledgeCommand(id) {
@@ -393,7 +387,7 @@ async function fixture(options: { skewMs?: number; expiresInMs?: number } = {}) 
       instance = await start();
       paws = open();
       link = "up";
-      return await recoverOnStartup(db, clock.at, RUNNER_OFFLINE_BUDGET_MS, instance.id);
+      return await recoverOnStartup(db, clock.at, { offlineBudgetMs: RUNNER_OFFLINE_BUDGET_MS });
     },
     nextGeneration: () => paws.work.assign(command(2)),
     async cleanup() {

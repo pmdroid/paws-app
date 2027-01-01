@@ -5,9 +5,8 @@ import { join } from "node:path";
 
 const CHILD_TIMEOUT_MS = 120_000;
 
-test.concurrent.skipIf(
-  process.platform !== "linux" || process.getuid!() === 0 || process.getgid!() === 0,
-)(
+// Why: Each test starts a whole Paws and runner. Side by side they starve each other on a busy CI machine.
+test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.getgid!() === 0)(
   "Paws.stop preserves a real runner mid-implementation and mid-review",
   async () => {
     const root = mkdtempSync(join(tmpdir(), "paws-restart-e2e-"));
@@ -43,9 +42,7 @@ for (const [stop, phase] of [
   ["crash", "running"],
   ["graceful", "preparing"],
 ] as const) {
-  test.concurrent.skipIf(
-    process.platform !== "linux" || process.getuid!() === 0 || process.getgid!() === 0,
-  )(
+  test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.getgid!() === 0)(
     `runner ${stop} during ${phase} recovers from its branch through the real runtime`,
     async () => {
       const root = mkdtempSync(join(tmpdir(), "paws-runner-restart-e2e-"));

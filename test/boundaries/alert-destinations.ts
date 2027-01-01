@@ -1,11 +1,13 @@
 export default [
+  "http-contract",
   "core",
   "credentials",
   "dashboard-links",
   "db",
+  "plugins",
   "public-address",
   "settings",
-  "webhook-body",
+
   "workspace",
   "workspace-webhooks",
 ];

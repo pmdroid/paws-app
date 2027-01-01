@@ -1,0 +1,54 @@
+title: Checkout bugs
+trigger:
+  - use: pylon/ticket
+    with:
+      route: checkout
+steps:
+  known:
+    use: workflows/find-work
+    takes: { report: trigger }
+  cause:
+    use: workflows/investigate
+    takes: { report: trigger }
+    with:
+      question: Look at the errors of the checkout first.
+    optional: true
+
+  # When the short look was unsure or failed, an agent tries it on a virtual machine.
+  # At first a person has to start each one.
+  try:
+    use: workflows/try
+    when: [cause.unsure, cause.failed]
+    takes: { report: trigger, notes: [known, cause] }
+    with:
+      question: Run the tests of the cart with an item that has no price.
+      minutes: 20
+    optional: true
+
+  # What was found joins here, also when "try" was skipped.
+  plan:
+    use: workflows/plan
+    takes: { report: trigger, notes: [known, cause, try] }
+    with:
+      instructions: Name the first version of the shop that shows it.
+
+  decide:
+    use: paws/decision
+    takes: { show: plan, notes: [known] }
+    with:
+      choices:
+        go: Start work
+        save: Save for later
+        known: Already known
+        nothing: Nothing to do
+
+  start:
+    use: paws/start-work
+    when: decide.go
+    takes: { proposal: decide }
+  save:
+    use: paws/save-work
+    when: decide.save
+    takes: { proposal: decide }
+repositories:
+  - acme/commerce

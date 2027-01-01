@@ -9,6 +9,16 @@ export type CheckView = {
   optional?: true;
   skippedBy: string[];
   addedBy: string[];
+  timeoutSeconds?: number;
+  executable?: string;
+  command?: string;
+  fast?: boolean;
+  runInCi?: true;
+  scope?: string;
+  failOn?: string;
+  independence?: { differentSession: boolean; differentModel: boolean };
+  attempts?: number;
+
   // Why: `hold` says why work waits for this check, such as a plugin that isn't installed.
   plugin?: { id: string; label: string; version?: string; hold?: string };
 };
@@ -26,6 +36,13 @@ export type RepositoryChecksView = {
   policyDigest: string | null;
   error?: string;
   checks: CheckView[];
+  folder?: { name: string; branch: string };
+  policy?: {
+    probes: number;
+    groups: { title: string; facts: { label: string; value: string; source: string }[] }[];
+    preparation: CheckView[];
+    profiles: string[];
+  };
   // Why: Rulecheck reads its own rules, so it isn't among the checks. Only `enforce` holds work.
   rulecheck?: "shadow" | "enforce";
   routes: { name: string; profile: string | null }[];

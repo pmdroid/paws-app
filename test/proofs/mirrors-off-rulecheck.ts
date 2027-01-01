@@ -16,6 +16,7 @@ import {
 import { runnerCheckout } from "../helpers";
 import change from "./closeout-fix-round";
 import { ACME, ACME_B, type Proof } from "./harness";
+import { checksOf } from "../closeout-runner";
 
 const scratch = (root: string) => mirrorPath(root, "acme", "widgets");
 const checks: { item: string; reused: boolean; restored: boolean }[] = [];
@@ -38,12 +39,11 @@ export default {
       })
       .map((step) => (step.type === "fs_write" ? { ...step, content: input.itemId + "\n" } : step)),
   remoteExecution: (db) => ({
-    agentForSession: () => runAgent,
     agentForItem: () => async (options) => {
       const item = (await listWorkItems(db)).find(({ key }) => options.itemId.startsWith(key))!;
       const { remoteUrl } = (await getWorkItemRepository(db, item.id))!;
       const { sha } = (await getItemCandidate(db, item.id))!;
-      const repo = options.checksCommand
+      const repo = checksOf(options)
         ? options.worktreePath
         : runnerCheckout(options.pawsRoot, options.itemId);
       const at = (...args: string[]) => git(["-C", repo, ...args]);
@@ -60,13 +60,13 @@ export default {
       const session = createCloseoutSession(repo, {
         policy: async () => ({ ...workspacePolicyFiles(repo), rulecheckMode: "enforce" }),
         basePath: [bin, dirname(Bun.which("git")!), "/bin"].join(":"),
-        builtinRulecheck: Boolean(options.checksCommand),
-        probeChecks: !options.checksCommand,
+        builtinRulecheck: Boolean(checksOf(options)),
+        probeChecks: !checksOf(options),
         carried: options.carried,
         onProgress: (progress) => events.push(progress),
       });
       const path = scratch(options.pawsRoot);
-      if (options.checksCommand) {
+      if (checksOf(options)) {
         const shallow = await git(["--git-dir", path, "rev-parse", "--is-shallow-repository"]);
         await git(["--git-dir", path, "cat-file", "-e", `${options.mainSha}^{commit}`]);
         await git(["--git-dir", path, "cat-file", "-e", `${sha}^{commit}`]);
@@ -82,7 +82,7 @@ export default {
           agentExited: true,
           cancelled: false,
           timedOut: false,
-          closeoutReport: await session.runRemaining(options.checksCommand.rulecheckMode),
+          closeoutReport: await session.runRemaining(checksOf(options)!.rulecheckMode),
         };
       }
       const result = await runAgent({ ...options, worktreePath: repo });

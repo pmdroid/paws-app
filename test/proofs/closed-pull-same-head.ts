@@ -58,8 +58,9 @@ export default {
         proof.github.opened.length === 1,
       await proof.transitions(),
     );
+    const branch = proof.github.opened[0]!.head;
     const deleted = await proof.waitFor("the Paws branch is deleted", () =>
-      proof.github.calls.some((call) => call.method === "DELETE" && call.outcome === "204"),
+      proof.github.deletedBranches.includes(`refs/heads/${branch}`),
     );
     proof.expect("the Paws branch is deleted although the PR was already closed", deleted);
     proof.expect(

@@ -9,8 +9,6 @@ export const MAX_CONFLICT_PRONE_AFTER = 20;
 export const DEFAULT_CONFLICT_PRONE_DAYS = 7;
 export const MAX_CONFLICT_PRONE_DAYS = 30;
 
-export const REVIEW_WAIT_MAX_SECONDS = 900;
-
 export const MERGE_ORDERS = ["queue", "ci-green"] as const;
 export const MAIN_MOVED = ["overlap", "green", "ci", "closeout"] as const;
 export type MergeOrder = (typeof MERGE_ORDERS)[number];
@@ -18,7 +16,6 @@ export type MainMoved = (typeof MAIN_MOVED)[number];
 export type MergeChoice = { order: MergeOrder; mainMoved: MainMoved };
 export type MergePolicy = { default: MergeChoice };
 export type MergeSettings = MergePolicy & {
-  autoApproveHighRisk: boolean;
   overlapHold: boolean;
   ciFixAttempts: number;
   parallel: number;
@@ -26,7 +23,6 @@ export type MergeSettings = MergePolicy & {
   conflictProneDays: number;
 };
 export type StoredMerge = Partial<MergeChoice> & {
-  autoApproveHighRisk?: boolean;
   overlapHold?: boolean;
   parallel?: number;
   conflictProneAfter?: number;
@@ -44,9 +40,6 @@ export function storedMerge(config: PawsConfigFile): StoredMerge {
   return {
     ...(config.mergeOrder === undefined ? {} : { order: config.mergeOrder }),
     ...(mainMoved === undefined ? {} : { mainMoved }),
-    ...(config.autoApproveHighRisk === undefined
-      ? {}
-      : { autoApproveHighRisk: config.autoApproveHighRisk }),
     ...(config.overlapHold === undefined ? {} : { overlapHold: config.overlapHold }),
     ...(config.mergeParallel === undefined ? {} : { parallel: config.mergeParallel }),
     ...(config.conflictProneAfter === undefined
@@ -65,7 +58,6 @@ export function readMergeSettings(config: PawsConfigFile): MergeSettings {
       order: stored.order ?? DEFAULT_MERGE_CHOICE.order,
       mainMoved: stored.mainMoved ?? DEFAULT_MERGE_CHOICE.mainMoved,
     },
-    autoApproveHighRisk: stored.autoApproveHighRisk ?? false,
     overlapHold: stored.overlapHold ?? true,
     ciFixAttempts: config.deploymentDefaults.ciFixAttempts,
     parallel: stored.parallel ?? 1,
@@ -97,7 +89,6 @@ export function mergeSection(settings: StoredMerge): Record<string, unknown> | u
   const section = defined({
     order: settings.order,
     main_moved: settings.mainMoved,
-    auto_approve_high_risk: settings.autoApproveHighRisk,
     overlap_hold: settings.overlapHold === false ? false : undefined,
     parallel: settings.parallel,
     conflict_prone_after:
@@ -126,9 +117,6 @@ export function writeMergePolicy(
     "merge",
     mergeSection({
       ...policy.default,
-      ...(current.autoApproveHighRisk === undefined
-        ? {}
-        : { autoApproveHighRisk: current.autoApproveHighRisk }),
       ...(current.overlapHold === undefined ? {} : { overlapHold: current.overlapHold }),
       ...(current.parallel === undefined ? {} : { parallel: current.parallel }),
       ...(current.conflictProneAfter === undefined

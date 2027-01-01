@@ -1,4 +1,6 @@
 import type {
+  ApprovalDetailResponse,
+  ApprovalListResponse,
   EvidenceListResponse,
   EvidenceMetadataResponse,
   IssueDetailResponse,
@@ -15,6 +17,7 @@ import { errorBanner } from "./page-states";
 import { routeResource, type Route } from "./route";
 
 export interface RenderModel {
+  backlog?: string;
   route: Route;
   phase: "loading" | "ready" | "error";
   overview?: OverviewResponse | null;
@@ -27,6 +30,9 @@ export interface RenderModel {
   evidenceList?: EvidenceListResponse | null;
   evidence?: EvidenceMetadataResponse | null;
   missingEvidence?: string | null;
+  approvals?: ApprovalListResponse | null;
+  approval?: ApprovalDetailResponse | null;
+  missingApproval?: string | null;
   error: string | null;
   engineUrl: string | null;
   closeout?: CloseoutView;
@@ -65,9 +71,13 @@ export function renderBanner(model: RenderModel): string {
             ? model.evidenceList
             : resource === "evidence"
               ? model.evidence
-              : resource === "issues"
-                ? model.issues
-                : resource === "issue" && openDetail(model);
+              : resource === "approvals"
+                ? model.approvals
+                : resource === "approval"
+                  ? model.approval
+                  : resource === "issues"
+                    ? model.issues
+                    : resource === "issue" && openDetail(model);
     if (!kept && resource !== null) return "";
     return errorBanner(
       kept ? `${PAGES[model.route.view].title} did not refresh.` : "This page did not load.",

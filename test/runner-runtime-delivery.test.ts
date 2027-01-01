@@ -25,7 +25,7 @@ import { sourceRepository } from "./local/source-repository";
 import { waitFor } from "./wait-for";
 
 test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.getgid!() === 0)(
-  "a queued checks command takes an available slot while another execution waits for an answer",
+  "a queued run starts only once the checks before it are delivered",
   async () => {
     const root = mkdtempSync(join(tmpdir(), "paws-runtime-delivery-"));
     let now = Date.now();
@@ -78,8 +78,7 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
       closeoutRulesFirst: true,
       rulecheckMode: "shadow",
     };
-    let pending: RunnerCommand[] = [run, checks];
-    let limit = 1;
+    let pending: RunnerCommand[] = [checks, run];
     const closeoutReport = '{"required":[],"pending":[],"blocked":null}';
     const checksReported: number[] = [];
     const progress = {
@@ -101,7 +100,6 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
       root,
       spool,
       results,
-      concurrency: () => limit,
       now: () => now,
       monotonic: () => now - startedAt,
       deliveryWaitMs: 20,
@@ -160,7 +158,7 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
       daemon: {
         ...acceptedBundles(),
         status: () => paired,
-        async heartbeat(_skills, _runtimes, _agents, live) {
+        async heartbeat(_runtimes, _agents, live) {
           const named = live?.some(
             ({ runId, generation, renew }) =>
               runId === checks.runId && generation === checks.generation && renew !== false,
@@ -178,7 +176,7 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
           };
         },
         async pollCommands() {
-          return { commands: pending, rejected: [], deniedRepositories: [] };
+          return { commands: pending, rejected: [] };
         },
         pendingCommands: () => pending,
         async acknowledgeCommand(id) {
@@ -220,26 +218,38 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
           await runtime.tick();
           return done();
         });
-      await tickUntil(() => answered.includes("run-a"));
-      expect(acknowledged).toEqual(["command-run-a"]);
-      expect(executions.has("run-b")).toBe(false);
-      limit = 2;
       await tickUntil(() => executions.has("run-b"));
+      expect(acknowledged).toEqual(["command-run-b"]);
       for (let beat = 0; beat < 14; beat++) {
         now += RUNNER_LEASE_MS / 2;
         await runtime.tick();
         expect(runtime.holds()).toContain(checks.runId);
         expect(checksReported.at(-1)).toBe(now);
       }
+      expect(executions.has("run-a")).toBe(false);
       const directory = join(results.root, executions.get("run-b")!);
       renameSync(join(directory, "held-result.json"), join(directory, "result.json"));
       await tickUntil(() => posted.length > 0);
       expect(posted[0]?.result.closeoutReport).toBe(closeoutReport);
-      expect(reportedProgress).toEqual([{ type: "closeout", progress }]);
+      expect(reportedProgress).toEqual([
+        {
+          type: "progress",
+          notice: true,
+          preparation: "started",
+          text: "Preparing the repository.",
+        },
+        {
+          type: "progress",
+          notice: true,
+          preparation: "finished",
+          text: "The repository is ready.",
+        },
+        { type: "closeout", progress },
+      ]);
       expect(posted.map((entry) => entry.runId)).toEqual(["run-b"]);
-      expect(answered.filter((runId) => runId === "run-a")).toEqual(["run-a"]);
       await tickUntil(() => !existsSync(join(spool.root, executions.get("run-b")!)));
       expect(discarded).toEqual([executions.get("run-b")!]);
+      await tickUntil(() => answered.includes("run-a"));
       expect(existsSync(join(spool.root, executions.get("run-a")!, "repository-blobs.pack"))).toBe(
         true,
       );
@@ -353,7 +363,7 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
           };
         },
         async pollCommands() {
-          return { commands: pending, rejected: [], deniedRepositories: [] };
+          return { commands: pending, rejected: [] };
         },
         pendingCommands: () => pending,
         async acknowledgeCommand(id) {

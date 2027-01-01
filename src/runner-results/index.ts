@@ -3,6 +3,12 @@ import { incrementCounter, type MetricsRecorder } from "../metrics";
 import { jsonResponse, readBoundedJson } from "../webhook-body";
 import { z } from "zod";
 import {
+  answerExecutionSteps,
+  lockRunExecutionSteps,
+  runExecutionSteps,
+  runnerAnswer,
+  runnerWorkAssignmentSteps,
+  type RunnerExecutionResult,
   drainRunnerOutOfMemorySteps,
   emitJobReady,
   finishSessionMessageSteps,
@@ -28,7 +34,6 @@ import {
   storedRunnerAnswerSteps,
   storedRunnerEventSteps,
   unansweredRunnerQuestionsSteps,
-  releaseTestPermitSteps,
   runCommitPublishedSteps,
   type Steps,
   type Q,
@@ -41,7 +46,9 @@ import {
   runnerAccountEchoed,
   withRejectedFields,
   type RunnerCommand,
+  type RunnerProfile,
   type RunnerResult,
+  withSignedOutAuth,
 } from "../runner-protocol";
 import { RunnerWorkFencedError, runnerFailureStatus, type RunnerWork } from "../runner-work";
 
@@ -63,6 +70,18 @@ function followUpsSupported(version: string | null): boolean {
   return major > 0 || minor > 1 || (minor === 1 && patch >= 12);
 }
 
+/* Invariant: Settles the account, the model and the usage of an agent's turn, in the transaction that saves its answer. */
+export type SettleTurnSteps = (
+  q: Q,
+  ended: {
+    commandId: string;
+    runnerId: string;
+    profile: RunnerProfile;
+    result: RunnerResult;
+    finishedAt: number;
+  },
+) => Steps<unknown>;
+
 const QUESTION_TYPES = RUNNER_QUESTION_EVENT_TYPES;
 
 type ResultCommand = Extract<RunnerCommand, { type: "run" | "checks" | "review" }>;
@@ -78,6 +97,7 @@ export function* recordRunnerResultSteps(
     payload: string;
     at: number;
     incrementUsage?: MetricsRecorder["incrementCounter"];
+    settleTurnSteps?: SettleTurnSteps;
   },
 ) {
   const { command, result, at } = input;
@@ -88,7 +108,6 @@ export function* recordRunnerResultSteps(
     payload: input.payload,
     receivedAt: at,
   });
-  if (command.type === "run") yield* releaseTestPermitSteps(q, input.runId, at);
   const drained =
     result.failureReason === "out_of_memory" &&
     (yield* drainRunnerOutOfMemorySteps(q, {
@@ -126,7 +145,18 @@ export function* recordRunnerResultSteps(
       ...(result.usage ? { usage: result.usage } : {}),
     });
   }
-  return { woke, drained };
+  const executionId = yield* runExecutionSteps(q, input.runId);
+  if (executionId === null) return { woke, drained };
+  // Why: The item's own job settles the turn of its agent, because the outcome decides what that job does next.
+  if (command.type === "review" && input.settleTurnSteps)
+    yield* input.settleTurnSteps(q, {
+      ...{ commandId: command.id, runnerId: input.runnerId, profile: command.profile },
+      result: command.type === "review" ? withSignedOutAuth(result) : result,
+      finishedAt: at,
+    });
+  const sent = { runId: input.runId, generation: input.generation, commandId: command.id };
+  yield* answerExecutionSteps(q, executionId, command.id, runnerAnswer(sent, result), at);
+  return { woke: true, drained };
 }
 
 export function createRunnerResults(options: {
@@ -134,6 +164,7 @@ export function createRunnerResults(options: {
   work: RunnerWork;
   now?: () => number;
   incrementUsage?: MetricsRecorder["incrementCounter"];
+  settleTurnSteps?: SettleTurnSteps;
 }) {
   const { store, work } = options;
   const now = options.now ?? Date.now;
@@ -180,6 +211,7 @@ export function createRunnerResults(options: {
       let woke = false;
       let drained = false;
       const receipt = await store.transaction(function* (q) {
+        yield* lockRunExecutionSteps(q, input.runId);
         const { command } = yield* work.authorizeSteps(q, input);
         if (
           (command.type !== "run" && command.type !== "checks" && command.type !== "review") ||
@@ -224,6 +256,7 @@ export function createRunnerResults(options: {
         ({ woke, drained } = yield* recordRunnerResultSteps(q, {
           ...{ runnerId: input.runnerId, runId: input.runId, generation: input.generation },
           ...{ command, result, payload, at: now(), incrementUsage: options.incrementUsage },
+          settleTurnSteps: options.settleTurnSteps,
         }));
         return { duplicate: false };
       });
@@ -239,6 +272,15 @@ export function createRunnerResults(options: {
       });
       return payload === null ? null : RunnerResultSchema.parse(JSON.parse(payload));
     },
+    async saved(at: RunnerExecutionResult): Promise<{ runnerId: string; result: RunnerResult }> {
+      return store.run(function* (q) {
+        const payload = yield* runnerResultForCommandSteps(q, at, at.commandId);
+        const assigned = yield* runnerWorkAssignmentSteps(q, at.runId);
+        if (payload === null || !assigned) throw new Error("The runner result is missing.");
+        const result = RunnerResultSchema.parse(JSON.parse(payload));
+        return { runnerId: assigned.runnerId, result };
+      });
+    },
     events(runId: string, generation: number, after: number) {
       integer.parse(generation);
       z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).parse(after);
@@ -246,7 +288,11 @@ export function createRunnerResults(options: {
         yield* currentSteps(q, runId, generation);
         const page = [];
         for (const row of yield* runnerEventPageSteps(q, { runId, generation }, after))
-          page.push({ sequence: row.sequence, event: yield* work.openEventSteps(q, row) });
+          page.push({
+            sequence: row.sequence,
+            receivedAt: row.receivedAt,
+            event: yield* work.openEventSteps(q, row),
+          });
         return page;
       });
     },

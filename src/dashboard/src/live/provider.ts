@@ -1,10 +1,12 @@
-import { agentLabel, isAgentId, livePreviewSteps } from "../../../db";
+import { mergeWaitsSteps, type WaitRecord } from "../../../db";
+import { searchControlSteps, agentLabel, isAgentId, livePreviewSteps } from "../../../db";
 import {
   issueVmProviderLabel,
   itemIssueVmAttemptsSteps,
   itemIssueVmStatusSteps,
 } from "../../../issue-vm";
 import { effectiveItemLimits } from "../../../config";
+import { itemFlowSteps } from "../../../issue-flows";
 import { readIssueTimeCost } from "./time-cost-reads";
 import { issueCheckLogPath } from "../contract";
 import { journalCaught } from "../journal";
@@ -44,13 +46,16 @@ import {
   listMcpWorkOriginViewsSteps,
   listConfirmedMergeShasSteps,
   listEvidenceForItemsSteps,
+  listEvidenceUploadsSteps,
   listRunsForItemsSteps,
   listLinearTurnsForItemsSteps,
   listTaskBlockersOfSteps,
   listVisualReviewMarksForQuestionsSteps,
   listVisualReviewsForItemsSteps,
+  latestPreviewSteps,
+  sourcelessItemDeciderSteps,
+  visualReviewAsksSteps,
   listWorkItemEventRowsForItemsSteps,
-  runAgentSetupsSteps,
   runnerWorkActiveForRunsSteps,
   runRunnerNamesSteps,
   runProfilesSteps,
@@ -90,7 +95,6 @@ import {
   listMergeQueuesSteps,
   listOpenQuestionsSteps,
   listOutboxForKeysSteps,
-  listOutboxSteps,
   listPullRequestTitlesSteps,
   listPushOutagesSteps,
   listQueuePositions,
@@ -105,6 +109,7 @@ import {
   listDependencyBlockerItemsSteps,
   managedRelationsSteps,
   openQuestionKindsSteps,
+  questionDeliverySteps,
   runnerCapacityWait,
   sessionRepositoriesAllowedSteps,
   type Db,
@@ -118,9 +123,12 @@ import {
   type LinkAskSpend,
   LINK_ASK_DECISIONS,
   itemVisibleWith,
+  itemWorkRunsSteps,
+  itemCommandsSteps,
+  type ItemCommand,
   isNativeWorkItem,
 } from "../../../db";
-import { withCheckActivity, type CheckActivityReaders } from "./check-activity";
+import { withCheckActivity, withReviewRuns, type CheckActivityReaders } from "./check-activity";
 import { followUpsFor } from "./follow-ups";
 import { sessionTimelineSteps } from "./session";
 import { splitFor, splitParentFor } from "./issue-split";
@@ -133,12 +141,16 @@ import {
   readHostAddress,
   riskCarryOverReason,
   repositoryIdOf,
+  VERIFY_STAGE_PREFIX,
+  type ApprovalItem,
 } from "../../../core";
-import { redactCloseoutText } from "../server/artifact";
+import { mediaKind } from "../../../evidence";
+import { linkAnswererId } from "../../../questions";
+import { redactCloseoutText } from "../../../runner-transcripts";
 import { doingOf } from "./doing";
 import { currentPhasesFor } from "./phases";
 import { readOverview } from "./overview";
-import { itemReviews } from "./reviews";
+import { issueMatchFor, itemReviews } from "./reviews";
 import { readRulecheckReport, withRulecheckCheck } from "./rulecheck";
 import { isRuleStep, skippedRules, withRuleDetail } from "./rules";
 import { mergedTimes, stateTotals, toStateTimes, type StateTotals } from "./state-times";
@@ -149,7 +161,12 @@ import {
   type ActivityKind,
   type CheckKind,
   type DoingPhase,
+  type StatusCurrentPhase,
   type CheckState,
+  type ApprovalDetailResponse,
+  type ApprovalListResponse,
+  type StatusApprovalItem,
+  type StatusApprovalRow,
   type EvidenceListResponse,
   type EvidenceMetadataResponse,
   type IssueDetailResponse,
@@ -242,7 +259,7 @@ export type LiveStatusOptions = {
   riskApproval?: (itemId: string) => Promise<{ head: string; detail: string } | null>;
   sessionIds?: readonly string[];
   viewerId?: string;
-  viewer?: { workspaceId: string; userId: string };
+  viewer?: { workspaceId: string; userId: string; admin?: boolean };
   now?: () => Date;
   pawsHome?: string;
   project?: {
@@ -276,6 +293,8 @@ export function createLiveStatusProvider(
   mergeQueue(): Promise<MergeQueueResponse>;
   questions(): Promise<QuestionListResponse>;
   question(id: string): Promise<QuestionDetailResponse | null>;
+  approvals(): Promise<ApprovalListResponse>;
+  approval(id: string): Promise<ApprovalDetailResponse | null>;
   evidence(): Promise<EvidenceListResponse>;
   evidenceMetadata(id: string): Promise<EvidenceMetadataResponse | null>;
 } {
@@ -295,6 +314,12 @@ export function createLiveStatusProvider(
       return question === undefined
         ? null
         : { source: list.source, generatedAt: list.generatedAt, question };
+    },
+    approvals() {
+      return readApprovals(store, options);
+    },
+    approval(id) {
+      return readApproval(store, id, options);
     },
     evidence() {
       return readEvidenceList(store, options);
@@ -411,14 +436,10 @@ async function readQuestionList(
   const { visible, facts } = await visibleRecordsWithFacts(store, options);
   const openQuestions = await store.run(listOpenQuestionsSteps);
   const asked = new Set(openQuestions.map((question) => question.itemId));
-  const records = (await listedRecords(store, visible, facts, now.getTime())).filter(
-    (record) => asked.has(record.id) || record.state === "awaiting_input",
+  const records = (await listedRecords(store, visible, facts, now.getTime())).filter((record) =>
+    asked.has(record.id),
   );
   if (records.length === 0) return { source: "live", generatedAt, questions: [] };
-  const unasked = records.some(
-    (record) => record.state === "awaiting_input" && !asked.has(record.id),
-  );
-  const rows = unasked ? await readerOutbox(store, options) : [];
   const relevant = new Set(records.map((record) => record.id));
   const stored = new Map<string, StoredRun[]>();
   for (const run of await store.run((q) => listRunsSteps(q)))
@@ -447,7 +468,7 @@ async function readQuestionList(
   return {
     source: "live",
     generatedAt,
-    questions: (await questionsFor(store, records, rows, runIdOf, openQuestions, only)).map(
+    questions: (await questionsFor(store, records, runIdOf, openQuestions, only)).map(
       (question) => ({
         ...question,
         issue: issues.get(question.itemId)!,
@@ -472,8 +493,8 @@ function linkAskDecisions(ask: LinkAsk): LinkAskDecisionName[] {
   return LINK_ASK_DECISIONS[ask.kind].filter((decision) => decision !== "split" || split);
 }
 
-export function emptyQuestionList(now = new Date()): QuestionListResponse {
-  return { source: "live", generatedAt: now.toISOString(), questions: [] };
+export function emptyQuestionList(): QuestionListResponse {
+  return { source: "live", generatedAt: new Date().toISOString(), questions: [] };
 }
 
 async function readMergeQueue(store: Db, options: LiveStatusOptions): Promise<MergeQueueResponse> {
@@ -596,14 +617,112 @@ async function readEvidenceMetadata(
   };
 }
 
-export function emptyEvidenceList(
-  now = new Date(),
-  project?: LiveStatusOptions["project"],
-): EvidenceListResponse {
+async function readApprovalAsks(store: Db, options: LiveStatusOptions, questionId?: string) {
+  const now = options.now?.() ?? new Date();
+  const { viewer } = options;
+  const { trail, records, asks } = await store.run(function* (q) {
+    const found = new Map<string, WorkItemRecord>();
+    const rows = yield* visualReviewAsksSteps(q, questionId);
+    for (const id of new Set(rows.map((row) => row.itemId))) {
+      const record = yield* getWorkItemSteps(q, id);
+      if (record !== null && visibleTo(options, record)) found.set(id, record);
+    }
+    const member = viewer
+      ? yield* workspaceMemberSteps(q, viewer.workspaceId, viewer.userId)
+      : null;
+    const mayAnswer = new Map<string, boolean>();
+    for (const row of rows) {
+      const record = found.get(row.itemId);
+      if (!record || !viewer || !workspaceMemberUsable(member)) continue;
+      const allowed =
+        record.issue === null
+          ? yield* sourcelessItemDeciderSteps(q, { ...viewer, itemId: record.id })
+          : member.role === "admin" || row.answerers.includes(linkAnswererId(member));
+      mayAnswer.set(row.questionId, allowed && row.open && record.state !== "paused");
+    }
+    return {
+      trail: yield* reviewTrailSteps(q, [...found.keys()], now.getTime()),
+      records: found,
+      asks: rows
+        .filter((row) => found.has(row.itemId))
+        .map((row) => ({ ...row, mayAnswer: mayAnswer.get(row.questionId) ?? false })),
+    };
+  });
+  const facts = new Map(
+    (await store.run((q) => listWorkItemFactsSteps(q, [...records.keys()]))).map((fact) => [
+      fact.itemId,
+      fact,
+    ]),
+  );
+  const requests = asks.flatMap((ask) => {
+    const record = records.get(ask.itemId)!;
+    const { visualReviews: reviews = [] } = visualReviewsOf(trail, record);
+    const review = reviews.find((entry) => entry.questionId === ask.questionId);
+    const ended = record.cancelRequested || isTerminalWorkItemState(record.state);
+    if (review === undefined || (ended && questionId === undefined)) return [];
+    const row: StatusApprovalRow = {
+      questionId: ask.questionId,
+      checkId: review.checkId,
+      question: review.approval?.question ?? ask.title,
+      items: review.approval?.items.length ?? review.evidenceIds.length,
+      round: review.round,
+      askedAt: review.askedAt,
+      itemId: publicId(record),
+      title: record.title?.trim() || publicId(record),
+      owner: ownerName(facts.get(record.id)),
+      mayAnswer: ask.mayAnswer && !ended,
+    };
+    return [{ row, record, reviews, open: ask.open && !ended }];
+  });
+  const head = {
+    source: "live" as const,
+    generatedAt: now.toISOString(),
+    project: projectOf([...records.values()], options.project),
+  };
+  return { head, requests };
+}
+
+async function readApprovals(store: Db, options: LiveStatusOptions): Promise<ApprovalListResponse> {
+  const { head, requests } = await readApprovalAsks(store, options);
+  return { ...head, approvals: requests.map((request) => request.row) };
+}
+
+async function readApproval(
+  store: Db,
+  id: string,
+  options: LiveStatusOptions,
+): Promise<ApprovalDetailResponse | null> {
+  const { head, requests } = await readApprovalAsks(store, options, id);
+  const request = requests[0];
+  if (request === undefined) return null;
+  const reviews = request.reviews.filter((review) => review.checkId === request.row.checkId);
+  const shown = new Set(reviews.flatMap((review) => review.evidenceIds));
+  const evidence = await evidenceFor(store, [request.record]);
+  return {
+    ...head,
+    approval: {
+      ...request.row,
+      open: request.open,
+      reviews,
+      evidence: evidence.filter((entry) => shown.has(entry.id)),
+    },
+  };
+}
+
+export function emptyApprovals(): ApprovalListResponse {
   return {
     source: "live",
-    generatedAt: now.toISOString(),
-    project: projectOf([], project),
+    generatedAt: new Date().toISOString(),
+    project: projectOf([], undefined),
+    approvals: [],
+  };
+}
+
+export function emptyEvidenceList(): EvidenceListResponse {
+  return {
+    source: "live",
+    generatedAt: new Date().toISOString(),
+    project: projectOf([], undefined),
     evidence: [],
   };
 }
@@ -716,7 +835,7 @@ async function readItemDetail(
       classifiedAt: null,
       paths: [],
       securityReview: null,
-      automaticApproval: "Manual approval required",
+      approval: "Manual approval required",
     };
   }
   const env = options.env ?? process.env;
@@ -734,13 +853,15 @@ async function readItemDetail(
   );
   let timeCost: StatusTimeCost | undefined;
   try {
-    timeCost = await readIssueTimeCost(store, {
-      current: current.record,
-      records,
-      visible,
-      facts,
-      now: nowMs,
-    });
+    // Security: The time meter includes all attempts and subscription estimates. Members use their paid ledger.
+    if (options.viewer === undefined || options.viewer.admin)
+      timeCost = await readIssueTimeCost(store, {
+        current: current.record,
+        records,
+        visible,
+        facts,
+        now: nowMs,
+      });
   } catch (error) {
     journalCaught(error, "provider.timeCost", current.record.id);
   }
@@ -756,7 +877,12 @@ async function readItemDetail(
   const preview = previewRun
     ? await store.run((q) => livePreviewSteps(q, records[issueIndex]!.id, previewRun, nowMs))
     : null;
+  const viewer = options.viewer;
+  const control = viewer
+    ? await store.run((q) => searchControlSteps(q, records[issueIndex]!.id, viewer))
+    : null;
   const detail = {
+    ...(control ? { sessionSearch: { itemId: control.itemId, hidden: control.hidden } } : {}),
     ...(preview?.url
       ? {
           preview: {
@@ -848,7 +974,12 @@ async function readItemDetail(
             options.sessionIds === undefined || visible.some((entry) => entry.id === source),
         )
       : [];
-    verdicts.push(reviews.length === 0 ? verdict : { ...verdict, reviews });
+    const issueMatch = record ? await issueMatchFor(store, record.id, env) : undefined;
+    verdicts.push({
+      ...verdict,
+      ...(issueMatch ? { issueMatch } : {}),
+      ...(reviews.length ? { reviews } : {}),
+    });
   }
   return {
     ...detail,
@@ -937,9 +1068,9 @@ async function itemRisk(
     paths: (stored?.paths ?? []).map((path) => ({ path, lists: lists.get(path) ?? [] })),
     securityReview,
     ...(display
-      ? { automaticApproval: display.detail }
+      ? { approval: display.detail }
       : stored?.tier === "high"
-        ? { automaticApproval: "Manual approval required" }
+        ? { approval: "Manual approval required" }
         : {}),
   };
 }
@@ -1053,14 +1184,11 @@ function summarizeEntry<T extends string | null | undefined>(value: T): T | stri
   return `${value.slice(0, 512)}… (open the check log for full text)`;
 }
 
-export function emptyMergeQueue(
-  now = new Date(),
-  project?: LiveStatusOptions["project"],
-): MergeQueueResponse {
+export function emptyMergeQueue(): MergeQueueResponse {
   return {
     source: "live",
-    generatedAt: now.toISOString(),
-    project: projectOf([], project),
+    generatedAt: new Date().toISOString(),
+    project: projectOf([], undefined),
     entries: [],
     history: [],
     issues: [],
@@ -1068,14 +1196,11 @@ export function emptyMergeQueue(
   };
 }
 
-export function emptyIssueList(
-  now = new Date(),
-  project?: LiveStatusOptions["project"],
-): IssueListResponse {
+export function emptyIssueList(): IssueListResponse {
   return {
     source: "live",
-    generatedAt: now.toISOString(),
-    project: projectOf([], project),
+    generatedAt: new Date().toISOString(),
+    project: projectOf([], undefined),
     issues: [],
   };
 }
@@ -1164,12 +1289,6 @@ export async function visibleRecordsWithFacts(
   return { visible: records.sort((left, right) => compareNewest(left, right, facts)), facts };
 }
 
-export async function readerOutbox(store: Db, options: LiveStatusOptions): Promise<OutboxRow[]> {
-  if (options.sessionIds !== undefined)
-    return store.run((q) => listOutboxForKeysSteps(q, options.sessionIds!));
-  return store.run((q) => listOutboxSteps(q));
-}
-
 async function listedOutbox(
   store: Db,
   options: LiveStatusOptions,
@@ -1256,7 +1375,7 @@ async function readIssueScope(
       ? await listedRecords(store, visible, facts, now.getTime(), listChanged, {
           includeArchived: true,
         })
-      : visible.filter((record) => publicId(record) === only);
+      : visible.filter((record) => publicId(record) === only || record.id === only);
   if (records.length === 0)
     return {
       scope: emptyScope(now, options.project),
@@ -1287,7 +1406,8 @@ async function readIssueScope(
   const storedRuns = new Map<string, StoredRun[]>();
   for (const run of listedRuns)
     storedRuns.set(run.itemId, [...(storedRuns.get(run.itemId) ?? []), run]);
-  const runs = await runsFor(records, storedRuns, rows, generatedAt, store);
+  const commands = issuesOnly ? [] : await store.run((q) => itemCommandsSteps(q, ids));
+  const runs = await runsFor(records, storedRuns, commands, rows, generatedAt, store);
   const queue = new Map((await listQueuePositions(store)).map((entry) => [entry.itemId, entry]));
   const queues = await store.run((q) => listMergeQueuesSteps(q));
   const merging = mergePlaces(queues, visible);
@@ -1309,6 +1429,7 @@ async function readIssueScope(
       options.viewer ?? null,
     ),
   );
+  const phases = await currentPhasesFor(store, records, options.sessionIds, now.getTime());
   const items: StatusItem[] = [];
   for (const record of records) {
     const item = toItem(
@@ -1332,7 +1453,7 @@ async function readIssueScope(
       reads.events.get(record.id) ?? [],
       reads.reruns.get(record.id) ?? [],
     );
-    const active = record.currentRunId === null ? undefined : reads.active.get(record.currentRunId);
+    const active = reads.active.get(reads.works.get(record.id) ?? "");
     const doing = doingFrom(
       record,
       {
@@ -1343,9 +1464,11 @@ async function readIssueScope(
       },
       reads.activity.get(record.id)!,
       record.state === "running" && active !== undefined ? (active ? "agent" : "preparing") : null,
+      phases.get(record.id),
     );
     const ownerId = facts.get(record.id)?.ownerId;
     const relations = reads.relations.get(record.id) ?? null;
+    const flow = reads.flows.get(record.id);
     items.push({
       ...item,
       ...(issuesOnly && ownerId != null ? { ownerId } : {}),
@@ -1354,10 +1477,10 @@ async function readIssueScope(
       ...history,
       ...doing,
       ...(relations === null ? {} : { relations }),
+      ...(flow ? { flow } : {}),
       stageTimes: stageTimesOf(record),
     });
   }
-  const phases = await currentPhasesFor(store, records, options.sessionIds, now.getTime());
   records.forEach((record, index) => {
     const currentPhase = phases.get(record.id);
     if (currentPhase) items[index]!.currentPhase = currentPhase;
@@ -1403,16 +1526,12 @@ async function readIssueScope(
     const runId = storedRuns.get(record.id)?.[0]?.id;
     const verdicts: StatusVerdict[] = [];
     const mergeEntry = merge.mergeQueue.find((entry) => entry.itemId === publicId(record));
-    const mergePayload = mergeJob(record.id, jobs)?.payload as {
-      mergeWait?: { reason: string; at: number };
-      ciWaitHead?: string;
-      ciWaitStartedAt?: number;
-    } | null;
-    if (mergeEntry?.waitingFor === "ci" && mergePayload?.mergeWait?.reason === "ci")
+    const ci = mergeEntry?.ciWait;
+    if (mergeEntry?.waitingFor === "ci" && ci?.startedAt)
       mergeEntry.waiting = {
         kind: "pr_ci",
-        runUrl: ciUrl(record.id, "pull_request", mergePayload.ciWaitHead ?? null),
-        since: iso(mergePayload.ciWaitStartedAt ?? mergePayload.mergeWait.at),
+        runUrl: ciUrl(record.id, "pull_request", ci.head),
+        since: ci.startedAt,
       };
     for (const found of verdictFor(
       record,
@@ -1424,19 +1543,22 @@ async function readIssueScope(
       env,
       only === undefined ? undefined : (options.pawsHome ?? env.PAWS_HOME),
     )) {
+      const own = commands.filter((command) => command.itemId === record.id);
+      const linked = withReviewRuns(found, own);
       const live =
         record.state === "verifying" || record.state === "running"
           ? await withCheckActivity(
               store,
               record,
-              found,
+              linked,
+              own,
               progressFor(record, progress)?.updatedAt ?? null,
               reads.activity.get(record.id)!,
               (head) => ciUrl(record.id, "candidate", head),
               now.getTime(),
               options.checkActivity,
             )
-          : found;
+          : linked;
       const verdict = runId === undefined ? live : { ...live, runId };
       verdicts.push(
         only === undefined
@@ -1466,7 +1588,6 @@ async function readIssueScope(
     const questions = await questionsFor(
       store,
       records,
-      rows,
       (runId) => sessionRunId(runId, runs),
       openQuestions,
     );
@@ -1619,7 +1740,7 @@ async function evidenceFor(
   withVerdicts = false,
 ): Promise<StatusEvidence[]> {
   const byId = new Map(records.map((record) => [record.id, record]));
-  const { stored, runs, decisions } = await store.run(function* (q) {
+  const { stored, runs, decisions, uploads } = await store.run(function* (q) {
     const rows = yield* listEvidenceForItemsSteps(q, [...byId.keys()]);
     const found = new Map<string, StoredRun | null>(
       (yield* listRunsForItemsSteps(q, [...rows.keys()])).map((run) => [run.id, run]),
@@ -1627,8 +1748,18 @@ async function evidenceFor(
     for (const row of [...rows.values()].flat())
       if (!found.has(row.runId)) found.set(row.runId, yield* getRunSteps(q, row.runId));
     const decided = withVerdicts ? yield* latestCloseoutDecisionsSteps(q, [...rows.keys()]) : null;
-    return { stored: rows, runs: found, decisions: decided };
+    const sent = yield* listEvidenceUploadsSteps(q, [...rows.keys()]);
+    return { stored: rows, runs: found, decisions: decided, uploads: sent };
   });
+  // Why: A file can go to more than one pull request. A deleted copy must show the link that still has it.
+  const deleted = new Set(
+    [...stored.values()].flat().flatMap((row) => (row.copyDeletedAt ? [row.id] : [])),
+  );
+  const uploadOf = new Map(
+    uploads
+      .filter(({ evidenceId, state }) => state === "confirmed" || !deleted.has(evidenceId))
+      .map(({ evidenceId, id, state, url, error }) => [evidenceId, { id, state, url, error }]),
+  );
   const verdictOf = (itemId: string, head: string) => {
     const decision = decisions?.get(`${itemId} ${head}`);
     const verdict = decision === undefined ? null : decisionOf(decision ?? "running");
@@ -1641,7 +1772,7 @@ async function evidenceFor(
       runId: row.runId,
       checkId: row.checkId,
       attempt: row.attempt,
-      kind: row.mediaType.startsWith("video/") ? "video" : "image",
+      kind: mediaKind(row.mediaType),
       mediaType: row.mediaType,
       displayName: row.displayName,
       sizeBytes: row.sizeBytes,
@@ -1649,6 +1780,8 @@ async function evidenceFor(
       publishedAt: new Date(row.createdAt).toISOString(),
       publisher: agentName(store, runs.get(row.runId)?.agent ?? "paws"),
       ...verdictOf(itemId, row.headCommit),
+      ...(uploadOf.has(row.id) ? { upload: uploadOf.get(row.id)! } : {}),
+      ...(row.copyDeletedAt ? { copyDeletedAt: new Date(row.copyDeletedAt).toISOString() } : {}),
     })),
   );
   return evidence.sort(
@@ -1666,6 +1799,28 @@ const NO_CONTROL_STATES: readonly WorkItemRecord["state"][] = [
   "failed",
 ];
 
+/* Why: The reviews of these items with the files, marks and running previews that they show. */
+function* reviewTrailSteps(q: Q, itemIds: readonly string[], now: number) {
+  const reviews = yield* listVisualReviewsForItemsSteps(q, itemIds);
+  const previews = new Map<string, string>();
+  for (const [itemId, rows] of reviews) {
+    if (!rows.some((row) => row.approval?.show.some((item) => item.kind === "preview"))) continue;
+    const url = (yield* latestPreviewSteps(q, itemId, now))?.live?.url;
+    if (url) previews.set(itemId, url);
+  }
+  return {
+    reviews,
+    previews,
+    evidence: yield* listEvidenceForItemsSteps(q, [...reviews.keys()]),
+    marks: yield* listVisualReviewMarksForQuestionsSteps(
+      q,
+      [...reviews.values()].flat().map((review) => review.questionId),
+    ),
+  };
+}
+type ReviewTrail =
+  ReturnType<typeof reviewTrailSteps> extends Generator<unknown, infer T> ? T : never;
+
 type AgentNames = Readonly<{ agentName(agent: string): string }>;
 type ItemReads = ReturnType<typeof itemReadsSteps> extends Generator<unknown, infer T> ? T : never;
 
@@ -1680,17 +1835,16 @@ function* itemReadsSteps(
   viewer: LiveStatusOptions["viewer"] | null = null,
 ) {
   const ids = records.map((record) => record.id);
-  const reviews = yield* listVisualReviewsForItemsSteps(q, ids);
-  const questions = [...reviews.values()].flat().map((review) => review.questionId);
+  const trail = yield* reviewTrailSteps(q, ids, now);
   const edges = yield* listTaskBlockersOfSteps(q, records.flatMap(dependencyRefs));
   const blockers = [...edges.values()].flat().flatMap((issue) => itemsByRef.get(issue)?.id ?? []);
-  const running = records.flatMap((record) => record.currentRunId ?? []);
+  const works = yield* itemWorkRunsSteps(q, records);
+  const running = [...works.values()].flatMap((runId) => runId ?? []);
   return {
+    works,
     agentName: (agent: string) => agentName(q, agent),
     trackerLabels: q.trackerLabels,
-    reviews,
-    evidence: yield* listEvidenceForItemsSteps(q, [...reviews.keys()]),
-    marks: yield* listVisualReviewMarksForQuestionsSteps(q, questions),
+    ...trail,
     fixes: yield* latestRiskFixesSteps(q, ids),
     risks: yield* latestCandidateRisksSteps(q, ids),
     blocked: new Set((yield* listBlockedConversationsSteps(q)).map((row) => row.itemId)),
@@ -1711,8 +1865,21 @@ function* itemReadsSteps(
     relations: withRelations
       ? yield* relationsForRecordsSteps(q, records, visibleIds, viewerId)
       : new Map<string, StatusWorkRelations>(),
+    flows: withRelations ? yield* flowsSteps(q, records) : new Map<string, StatusItem["flow"]>(),
     archiveEligible: yield* archiveEligibleItemIdsSteps(q, records, viewer ?? null),
   };
+}
+
+function* flowsSteps(
+  q: Q,
+  records: readonly WorkItemRecord[],
+): Steps<Map<string, StatusItem["flow"]>> {
+  const found = new Map<string, StatusItem["flow"]>();
+  for (const { id, issue } of records) {
+    const flow = issue ? yield* itemFlowSteps(q, id) : null;
+    if (flow) found.set(id, { ...flow, waits: flow.waits && [...flow.waits] });
+  }
+  return found;
 }
 
 const EDITABLE_RELATION_STATES = new Set(["proposed", "queued", "failed", "manual"]);
@@ -1796,7 +1963,7 @@ function usageWaitOf(
   record: WorkItemRecord,
   queue: ReadonlyMap<string, QueuePosition>,
 ): Pick<StatusItem, "usageWait"> {
-  const pause = record.currentRunId === null ? undefined : reads.pauses.get(record.currentRunId);
+  const pause = reads.pauses.get(reads.works.get(record.id) ?? "");
   const held = record.state === "queued" ? queue.get(record.id)?.waitingFor : null;
   const wait = pause
     ? { agent: pause.agent, until: pause.resetsAt ?? pause.resumeAt }
@@ -2024,8 +2191,9 @@ export function doingFrom(
   input: { hold: ItemHold | undefined; question: string | null; lastChange: number; now: number },
   facts: ItemActivityFacts,
   phase: DoingPhase | null,
+  currentPhase?: StatusCurrentPhase,
 ): Pick<StatusItem, "doing" | "activeMs"> {
-  const doing = doingOf({ ...input, state: record.state, facts, phase });
+  const doing = doingOf({ ...input, state: record.state, facts, phase, currentPhase });
   const activeMs = Math.max(0, Math.round(record.awakeMs));
   return doing === undefined ? { activeMs } : { doing, activeMs };
 }
@@ -2059,8 +2227,28 @@ export function heldOf(
     : {};
 }
 
+function approvalItems(
+  items: readonly ApprovalItem[],
+  preview: string | undefined,
+): StatusApprovalItem[] {
+  return items.map((item) => {
+    const { title } = item;
+    if (item.kind === "text") return { kind: item.kind, title, text: item.text };
+    if (item.kind === "preview")
+      return { kind: item.kind, title, ...(preview ? { url: preview } : {}) };
+    if (item.kind !== "compare") return { kind: item.kind, title, evidenceId: item.file.id };
+    return {
+      kind: item.kind,
+      title,
+      before: item.before.id,
+      after: item.after.id,
+      ...(item.difference ? { difference: item.difference.id } : {}),
+    };
+  });
+}
+
 function visualReviewsOf(
-  reads: ItemReads,
+  reads: ReviewTrail,
   record: WorkItemRecord,
 ): { visualReviews?: StatusVisualReview[] } {
   const reviews = reads.reviews.get(record.id) ?? [];
@@ -2099,6 +2287,21 @@ function visualReviewsOf(
             })),
           }
         : {}),
+      ...(review.approval
+        ? {
+            approval: {
+              question: review.approval.question,
+              draw: review.approval.draw === true,
+              ...(review.approval.changes
+                ? { files: review.approval.changes.files.map((file) => file.path) }
+                : {}),
+              items: approvalItems(
+                review.approval.show,
+                review.outcome === null ? reads.previews.get(record.id) : undefined,
+              ),
+            },
+          }
+        : {}),
     });
   }
   return { visualReviews };
@@ -2135,6 +2338,7 @@ function githubQueueOf(job: Job | undefined): StatusGitHubQueue | undefined {
 async function runsFor(
   records: readonly WorkItemRecord[],
   attempts: ReadonlyMap<string, readonly StoredRun[]>,
+  commands: readonly ItemCommand[],
   rows: readonly OutboxRow[],
   generatedAt: string,
   store: Db,
@@ -2153,7 +2357,6 @@ async function runsFor(
       agentName: (agent: string) => agentName(q, agent),
       turns: yield* listLinearTurnsForItemsSteps(q, [...attempts.keys()]),
       pauses: yield* usagePausesSteps(q, ids),
-      setups: yield* runAgentSetupsSteps(q, ids),
       runners: yield* runRunnerNamesSteps(q, ids),
       profiles: yield* runProfilesSteps(q, ids),
     };
@@ -2178,13 +2381,13 @@ async function runsFor(
       reads.turns.get(itemId) ?? [],
       record,
       stored,
+      commands.filter((command) => command.itemId === itemId && command.purpose === "review"),
       activityRows.for(record, stored),
       generatedAt,
     );
     const recent = activity.at(-1);
     const paused = record.currentRunId === current.id ? reads.pauses.get(current.id) : undefined;
     const pause = paused === undefined ? null : usagePauseOf(reads, paused, generatedAt);
-    const setup = reads.setups.get(current.id) ?? null;
     const reviewer = runReviewer(reads, reads.profiles.get(current.id));
     const runner = reads.runners.get(current.id) ?? null;
     const route = runRoute(
@@ -2208,18 +2411,6 @@ async function runsFor(
       activity,
       links: [],
       ...(pause ? { usagePause: pause } : {}),
-      ...(setup
-        ? {
-            setup: {
-              skills: setup.skills.map((skill) => ({
-                name: skill.name,
-                version: skill.version,
-                installing: skill.status === "pending",
-              })),
-              hooks: setup.hooks,
-            },
-          }
-        : {}),
       ...(route ? { route } : {}),
     });
   }
@@ -2507,53 +2698,23 @@ async function withRiskDetail(
 export async function questionsFor(
   store: Db,
   records: readonly WorkItemRecord[],
-  rows: readonly OutboxRow[],
   runIdOf: (runId: string | null) => string | null,
   openQuestions: readonly OpenQuestionRecord[],
   only?: string,
 ): Promise<StatusQuestion[]> {
   const byId = new Map(records.map((record) => [record.id, record]));
   const asked: { question: OpenQuestionRecord; record: WorkItemRecord }[] = [];
-  const waited: { id: string; session: string; record: WorkItemRecord; row: OutboxRow }[] = [];
   const seen = new Set<string>();
-  const coveredItems = new Set<string>();
   for (const question of openQuestions) {
     const record = byId.get(question.itemId);
     if (record === undefined || seen.has(question.id)) continue;
     seen.add(question.id);
-    coveredItems.add(record.id);
     if (only !== undefined && question.id !== only) continue;
     asked.push({ question, record });
   }
-  const waiting = records.filter((record) => record.state === "awaiting_input");
-  for (const record of waiting) {
-    if (coveredItems.has(record.id)) continue;
-    const session = record.sessionKey;
-    if (session === null || session.length === 0) continue;
-    const row = latest(rows, (candidate) => {
-      if (candidate.op !== "elicitation") return false;
-      if (
-        candidate.orderingKey !== session &&
-        readString(candidate.payload, "sessionId") !== session
-      )
-        return false;
-      return questionId(candidate.idempotencyKey) !== null;
-    });
-    if (row === undefined) continue;
-    const id = questionId(row.idempotencyKey);
-    if (id === null || seen.has(id)) continue;
-    seen.add(id);
-    if (only !== undefined && id !== only) continue;
-    waited.push({ id, session, record, row });
-  }
-  if (asked.length === 0 && waited.length === 0) return [];
+  if (asked.length === 0) return [];
   const ids = asked.map(({ question }) => question.id);
-  const sessions = [
-    ...new Set([
-      ...asked.map(({ question }) => question.sessionId),
-      ...waited.map(({ session }) => session),
-    ]),
-  ];
+  const sessions = [...new Set(asked.map(({ question }) => question.sessionId))];
   const reads = await store.run(function* (q) {
     const commentsWaiting = new Map<string, string | null>();
     for (const { record } of asked)
@@ -2563,6 +2724,7 @@ export async function questionsFor(
       trackerLabels: q.trackerLabels,
       asks: yield* getLinkAsksSteps(q, ids),
       kinds: yield* openQuestionKindsSteps(q, ids),
+      failed: yield* questionDeliverySteps(q, ids),
       sources: yield* getLinearConversationSourcesSteps(q, sessions),
       waiting: commentsWaiting,
     };
@@ -2578,6 +2740,9 @@ export async function questionsFor(
     const kind = reads.kinds.get(question.id);
     questions.push({
       id: question.id,
+      ...(reads.failed.has(question.id)
+        ? { undeliveredTo: reads.failed.get(question.id)!.undeliveredTo }
+        : {}),
       itemId: publicId(record),
       runId: runIdOf(question.runId) ?? runIdOf(record.currentRunId),
       title: linkAsk?.title ?? (parsed.title || question.body),
@@ -2620,26 +2785,6 @@ export async function questionsFor(
       claimedBy: null,
       links: links(question.sessionId, record),
       answerable: kind !== undefined && PAWS_ANSWER_KINDS.has(kind),
-    });
-  }
-  for (const { id, session, record, row } of waited) {
-    const parsed = parseQuestion(readString(row.payload, "body") ?? "");
-    if (parsed.title.length === 0) continue;
-    questions.push({
-      id,
-      itemId: publicId(record),
-      runId: runIdOf(record.currentRunId),
-      title: parsed.title,
-      body: parsed.body,
-      context: parsed.context,
-      kind: "decision",
-      urgency: "blocking",
-      options: stringList(row.payload, "options"),
-      recommendedOption: null,
-      askedAt: iso(row.createdAt),
-      claimedBy: null,
-      links: links(session, record),
-      answerable: false,
     });
   }
   return questions;
@@ -2809,19 +2954,11 @@ function progressFor<T extends CloseoutProgressState>(
   record: WorkItemRecord,
   progress: readonly T[],
 ): T | null {
-  const mine = progress.filter((row) => row.itemId === record.id);
-  if (mine.length === 0) return null;
+  const all = progress.filter((row) => row.itemId === record.id);
+  const mine = all.filter((row) => row.decision !== "superseded");
+  if (mine.length === 0) return latestProgress(all);
   const running = mine.filter((row) => row.steps.some((step) => step.state === "running"));
   if (running.length > 0) return latestProgress(running);
-  const open = mine.filter((row) => row.decision === null || row.finishedAt === null);
-  if (open.length > 0) return latestProgress(open);
-  const restarted = mine.filter(
-    (row) =>
-      row.finishedAt !== null &&
-      row.updatedAt > row.finishedAt &&
-      row.steps.some((step) => step.state === "pending" || step.state === "running"),
-  );
-  if (restarted.length > 0) return latestProgress(restarted);
   return latestProgress(mine);
 }
 
@@ -2834,6 +2971,7 @@ function latestProgress<T extends CloseoutProgressState>(rows: readonly T[]): T 
 }
 
 function unfinished(row: CloseoutProgressState): boolean {
+  if (row.decision === "superseded") return false;
   if (row.decision === null || row.finishedAt === null) return true;
   if (row.steps.some((step) => step.state === "running")) return true;
   return (
@@ -2913,13 +3051,14 @@ function toLiveCheck(
   row: CloseoutProgressRecord,
 ): StatusCheck {
   const end = step.finishedAt ?? nowMs;
-  const prefix = "Verify stage · ";
-  const stage = step.kind === "review" && step.command.startsWith(prefix);
+  const stage = step.kind === "review" && step.command.startsWith(VERIFY_STAGE_PREFIX);
   return {
     id: step.id,
     kind: stage ? "verify" : isRuleStep(step, row) ? "rule" : step.kind,
     state: step.state,
-    command: stage ? step.command.slice(prefix.length).trim() || step.id : step.command,
+    command: stage
+      ? step.command.slice(VERIFY_STAGE_PREFIX.length).trim() || step.id
+      : step.command,
     detail: step.detail,
     attempt: step.attempt,
     timeoutSeconds: step.timeoutSeconds,
@@ -2961,6 +3100,7 @@ function toLiveCheck(
 }
 
 function mapDecision(decision: string | null): VerdictDecision | null {
+  if (decision === "superseded") return "blocked";
   if (decision === null) return null;
   return decisionOf(decision);
 }
@@ -3102,14 +3242,14 @@ async function mergeQueueFor(store: Db, input: MergeQueueInput) {
           bound: yield* listWorkItemRepositoriesSteps(q, ids),
           kept: yield* listTaskMergeSettingsSteps(q, ids),
           merges: yield* listConfirmedRemoteMergesSteps(q, ids),
-          mergeStatuses: yield* mergeStatusesSteps(q, input.listed ?? records, jobs),
+          waits: yield* mergeWaitsSteps(q, ids),
         };
       })
     : {
         bound: new Map(),
         kept: new Map(),
         merges: new Map(),
-        mergeStatuses: new Map<string, MergeStatus>(),
+        waits: new Map<string, WaitRecord>(),
       };
   const settingsOf = (itemId: string) => mergeSettings(reads.kept.get(itemId));
   const repositoryOf = (record: WorkItemRecord): string | null => {
@@ -3123,19 +3263,30 @@ async function mergeQueueFor(store: Db, input: MergeQueueInput) {
     );
   };
   const paths = await store.run(latestCandidatePathsSteps);
+  const mergeStatuses = await store.run((q) =>
+    mergeStatusesSteps(q, input.listed ?? records, jobs, reads.waits),
+  );
   const waiting: StatusMergeEntry[] = [];
   for (const record of input.listed ?? records) {
     if (record.state !== "merge_queue" && !(record.state === "verifying" && places.has(record.id)))
       continue;
     const job = mergeJob(record.id, jobs);
     const place = places.get(record.id);
-    const wait = mergeWait(job);
+    const wait = reads.waits.get(record.id);
     const reason =
       record.state === "verifying"
         ? "closeout"
         : place?.nextItemId
           ? "ahead"
-          : (wait?.reason ?? "ci");
+          : wait?.reason === "review_unreadable" || wait?.reason === "github_review"
+            ? "review"
+            : wait?.reason === "branch_update" ||
+                wait?.reason === "review" ||
+                wait?.reason === "rate_limit" ||
+                wait?.reason === "flow" ||
+                wait?.reason === "ahead"
+              ? wait.reason
+              : "ci";
     const ahead = place?.nextItemId
       ? records.find((candidate) => candidate.id === place.nextItemId)
       : undefined;
@@ -3154,8 +3305,8 @@ async function mergeQueueFor(store: Db, input: MergeQueueInput) {
             : null
           : reason === "closeout"
             ? "Re-checking, keeps its place."
-            : (wait?.message ?? null));
-    const ciWait = reads.mergeStatuses.get(record.id)?.ciWait;
+            : (wait?.line ?? null));
+    const ciWait = mergeStatuses.get(record.id)?.ciWait;
     waiting.push({
       ...(ciWait ? { ciWait } : {}),
       position: place?.position ?? null,
@@ -3216,7 +3367,7 @@ async function mergeQueueFor(store: Db, input: MergeQueueInput) {
     });
   }
   history.sort((left, right) => right.at.localeCompare(left.at));
-  return { mergeQueue: waiting, mergeHistory: history, mergeStatuses: reads.mergeStatuses };
+  return { mergeQueue: waiting, mergeHistory: history, mergeStatuses };
 }
 
 function compareRepositories(left: string | null, right: string | null): number {
@@ -3244,24 +3395,6 @@ function mergeSettings(kept: TaskMergeSettings | undefined): StatusMergeSettings
   const rule = isRecord(kept.resolved.rule) ? readString(kept.resolved.rule, "label") : null;
   const ruled = sources.order === "rule" || sources.mainMoved === "rule";
   return { order: kept.order, mainMoved: kept.mainMoved, rule: ruled ? rule : null };
-}
-
-export function mergeWait(job: Job | undefined): {
-  reason: "ci" | "review" | "branch_update" | "ahead" | "rate_limit";
-  message: string | null;
-} | null {
-  const wait = isRecord(job?.payload) ? job.payload.mergeWait : undefined;
-  if (!isRecord(wait)) return null;
-  const reason = wait.reason;
-  if (
-    reason !== "ci" &&
-    reason !== "review" &&
-    reason !== "branch_update" &&
-    reason !== "ahead" &&
-    reason !== "rate_limit"
-  )
-    return null;
-  return { reason, message: blank(readString(wait, "message")) };
 }
 
 function backWithAgent(
@@ -3344,6 +3477,7 @@ export function* mergeStatusesSteps(
   q: Q,
   records: readonly WorkItemRecord[],
   jobs: readonly Job[],
+  waits: ReadonlyMap<string, WaitRecord>,
 ) {
   const statuses = new Map<string, MergeStatus>();
   for (const record of records) {
@@ -3356,21 +3490,19 @@ export function* mergeStatusesSteps(
       record.id,
       merging
         ? { mergePhase: "merging" }
-        : mergeWait(job)?.reason === "ci"
-          ? { mergePhase: "ci", ciWait: ciWaitFor(job?.payload) }
+        : waits.get(record.id)?.reason === "ci"
+          ? { mergePhase: "ci", ciWait: ciWaitFor(job?.payload, waits.get(record.id)!.since) }
           : { mergePhase: "queued" },
     );
   }
   return statuses;
 }
 
-function ciWaitFor(input: unknown): StatusCiWait {
+function ciWaitFor(input: unknown, start: number): StatusCiWait {
   const payload = isRecord(input) ? input : {};
-  const wait = isRecord(payload.mergeWait) ? payload.mergeWait : {};
   const checks = waitingChecks(payload.ciWaitChecks);
   const required = checks.filter((check) => check.required);
   const counted = required.length ? required : checks;
-  const start = payload.ciWaitStartedAt ?? wait.at;
   return {
     head: blank(readString(payload, "ciWaitHead")),
     startedAt: typeof start === "number" ? iso(start, "") || null : null,
@@ -3433,7 +3565,7 @@ function mergeSteps(job: Job | undefined): StatusMergeEntry["steps"] {
   return MERGE_STEPS.map((name) => ({ name, state: "done", detail: null }));
 }
 
-function indexActivityRows(rows: readonly OutboxRow[]) {
+export function indexActivityRows(rows: readonly OutboxRow[]) {
   const position = new Map<OutboxRow, number>();
   const byKeyOwner = new Map<string, OutboxRow[]>();
   const bySession = new Map<string, OutboxRow[]>();
@@ -3443,7 +3575,7 @@ function indexActivityRows(rows: readonly OutboxRow[]) {
     else index.set(key, [row]);
   };
   rows.forEach((row, at) => {
-    if (row.op !== "activity" && row.op !== "elicitation") return;
+    if (row.op !== "activity") return;
     position.set(row, at);
     const parts = row.idempotencyKey.split(":");
     add(byKeyOwner, (parts[0] === "cap" || parts[0] === "fail" ? parts[1] : parts[0]) ?? "", row);
@@ -3461,11 +3593,37 @@ function indexActivityRows(rows: readonly OutboxRow[]) {
   };
 }
 
+export function recentAgentMessage(
+  record: WorkItemRecord,
+  runs: readonly StoredRun[],
+  index: ReturnType<typeof indexActivityRows>,
+) {
+  let message: { id: number; at: string; preview: string } | undefined;
+  for (const row of index.for(record, runs)) {
+    if (
+      row.op !== "activity" ||
+      readString(row.payload, "kind") !== "thought" ||
+      (message && message.id > row.createdAt)
+    )
+      continue;
+    // Security: A shared session key alone does not identify the recipient of an update.
+    if (
+      !row.idempotencyKey.startsWith(record.id + ":") &&
+      !runs.some((run) => row.idempotencyKey.startsWith(run.id + ":"))
+    )
+      continue;
+    const text = readString(row.payload, "body")?.trim();
+    if (text) message = { id: row.createdAt, at: iso(row.createdAt), preview: text.slice(0, 240) };
+  }
+  return message;
+}
+
 function activityFor(
   reads: AgentNames,
   turns: readonly StoredLinearTurn[],
   record: WorkItemRecord,
   stored: readonly StoredRun[],
+  reviews: readonly ItemCommand[],
   rows: readonly OutboxRow[],
   generatedAt: string,
 ): StatusActivity[] {
@@ -3474,9 +3632,7 @@ function activityFor(
     if (!stored.some((run) => concerns(row, record, run.id))) continue;
     const body = readString(row.payload, "body")?.trim() ?? "";
     if (!body) continue;
-    const kind = activityKind(
-      row.op === "elicitation" ? "elicitation" : readString(row.payload, "kind"),
-    );
+    const kind = activityKind(readString(row.payload, "kind"));
     lines.push({ at: row.createdAt, line: { at: iso(row.createdAt), kind, text: body } });
   }
   for (const turn of turns)
@@ -3500,6 +3656,18 @@ function activityFor(
             : `${run.kind === "review" ? "Review" : "Implementation"} started with ${reads.agentName(run.agent)}.`,
       },
     });
+  // Why: One review can take several commands: a question again after a bad answer, or another try.
+  const rounds = new Set<string>();
+  for (const { round, check, agent, startedAt } of reviews)
+    if (rounds.size !== rounds.add(round).size)
+      lines.push({
+        at: startedAt,
+        line: {
+          at: iso(startedAt, generatedAt),
+          kind: "system",
+          text: `Review ${check} started with ${reads.agentName(agent)}.`,
+        },
+      });
   return lines.sort((left, right) => left.at - right.at).map((entry) => entry.line);
 }
 
@@ -3515,7 +3683,7 @@ function turnAuthor(payload: string): string {
 }
 
 function concerns(row: OutboxRow, record: WorkItemRecord, runId: string): boolean {
-  if (row.op !== "activity" && row.op !== "elicitation") return false;
+  if (row.op !== "activity") return false;
   const key = row.idempotencyKey;
   if (key.startsWith(`${runId}:`) || key.startsWith(`${record.id}:`)) return true;
   if (key.startsWith(`cap:${record.id}:`) || key.startsWith(`fail:${record.id}:`)) return true;
@@ -3654,13 +3822,6 @@ function verdictKey(itemId: string, key: string): { head: string; outcome: strin
   const outcome = rest.slice(split + 1);
   if (!head || !outcome) return null;
   return { head, outcome };
-}
-
-function questionId(key: string): string | null {
-  const prefix = ["ask:", "question:"].find((candidate) => key.startsWith(candidate));
-  if (prefix === undefined) return null;
-  const id = key.slice(prefix.length).trim();
-  return id || null;
 }
 
 function parseQuestion(body: string): { title: string; body: string; context: string } {
@@ -3802,18 +3963,6 @@ function latest(
     if (found === undefined || row.id > found.id) found = row;
   }
   return found;
-}
-
-function stringList(payload: unknown, key: string): string[] {
-  if (!isRecord(payload)) return [];
-  const value = payload[key];
-  if (!Array.isArray(value)) return [];
-  return value.flatMap((entry) => {
-    if (typeof entry === "string" && entry.trim()) return [entry];
-    if (!isRecord(entry)) return [];
-    const label = readString(entry, "label") ?? readString(entry, "value");
-    return label?.trim() ? [label] : [];
-  });
 }
 
 function readString(payload: unknown, key: string): string | null {

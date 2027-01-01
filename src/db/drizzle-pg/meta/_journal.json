@@ -1611,6 +1611,230 @@
       "when": 1798500371696,
       "tag": "0229_drop_runner_upgrading_to",
       "breakpoints": true
+    },
+    {
+      "idx": 230,
+      "version": "7",
+      "when": 1798505304649,
+      "tag": "0230_issue_vm_sign_ins_in_heartbeat",
+      "breakpoints": true
+    },
+    {
+      "idx": 231,
+      "version": "7",
+      "when": 1798514745204,
+      "tag": "0231_issue_vm_member_spend",
+      "breakpoints": true
+    },
+    {
+      "idx": 232,
+      "version": "7",
+      "when": 1798521075007,
+      "tag": "0232_notebook_entry_search",
+      "breakpoints": true
+    },
+    {
+      "idx": 233,
+      "version": "7",
+      "when": 1798521341896,
+      "tag": "0233_notebook_entry_scope",
+      "breakpoints": true
+    },
+    {
+      "idx": 234,
+      "version": "7",
+      "when": 1798521692685,
+      "tag": "0234_notebook_entry_tier",
+      "breakpoints": true
+    },
+    {
+      "idx": 235,
+      "version": "7",
+      "when": 1798522937802,
+      "tag": "0235_notebook_entry_expiry",
+      "breakpoints": true
+    },
+    {
+      "idx": 236,
+      "version": "7",
+      "when": 1798567452968,
+      "tag": "0236_issue_vm_member_monthly_limit",
+      "breakpoints": true
+    },
+    {
+      "idx": 237,
+      "version": "7",
+      "when": 1798573800183,
+      "tag": "0237_share_model_lists",
+      "breakpoints": true
+    },
+    {
+      "idx": 238,
+      "version": "7",
+      "when": 1798584719495,
+      "tag": "0238_work_commit",
+      "breakpoints": true
+    },
+    {
+      "idx": 239,
+      "version": "7",
+      "when": 1798584923933,
+      "tag": "0239_acceptance_decision",
+      "breakpoints": true
+    },
+    {
+      "idx": 240,
+      "version": "7",
+      "when": 1798585238478,
+      "tag": "0240_session_search",
+      "breakpoints": true
+    },
+    {
+      "idx": 241,
+      "version": "7",
+      "when": 1798589067789,
+      "tag": "0241_session_embeddings",
+      "breakpoints": true
+    },
+    {
+      "idx": 242,
+      "version": "7",
+      "when": 1798592251666,
+      "tag": "0242_session_word_count",
+      "breakpoints": true
+    },
+    {
+      "idx": 243,
+      "version": "7",
+      "when": 1798595110201,
+      "tag": "0243_release_stopped_blocker",
+      "breakpoints": true
+    },
+    {
+      "idx": 244,
+      "version": "7",
+      "when": 1798603473661,
+      "tag": "0244_draft_pull_requests",
+      "breakpoints": true
+    },
+    {
+      "idx": 245,
+      "version": "7",
+      "when": 1798606820285,
+      "tag": "0245_wait_records",
+      "breakpoints": true
+    },
+    {
+      "idx": 246,
+      "version": "7",
+      "when": 1798659912459,
+      "tag": "0246_issue_vm_delete_failures",
+      "breakpoints": true
+    },
+    {
+      "idx": 247,
+      "version": "7",
+      "when": 1798668777047,
+      "tag": "0247_approvals_and_evidence_uploads",
+      "breakpoints": true
+    },
+    {
+      "idx": 248,
+      "version": "7",
+      "when": 1798676575873,
+      "tag": "0248_plugin_building_blocks",
+      "breakpoints": true
+    },
+    {
+      "idx": 249,
+      "version": "7",
+      "when": 1798678773336,
+      "tag": "0249_evidence_json_reports",
+      "breakpoints": true
+    },
+    {
+      "idx": 250,
+      "version": "7",
+      "when": 1798682390297,
+      "tag": "0250_plugin_helper_runs",
+      "breakpoints": true
+    },
+    {
+      "idx": 251,
+      "version": "7",
+      "when": 1798686240271,
+      "tag": "0251_evidence_copy_deleted_at",
+      "breakpoints": true
+    },
+    {
+      "idx": 252,
+      "version": "7",
+      "when": 1798688849781,
+      "tag": "0252_end_finding_grouping_jobs",
+      "breakpoints": true
+    },
+    {
+      "idx": 253,
+      "version": "7",
+      "when": 1798693667557,
+      "tag": "0253_mcp_grant_address",
+      "breakpoints": true
+    },
+    {
+      "idx": 254,
+      "version": "7",
+      "when": 1798698205926,
+      "tag": "0254_execution",
+      "breakpoints": true
+    },
+    {
+      "idx": 255,
+      "version": "7",
+      "when": 1798699313308,
+      "tag": "0255_execution_starts",
+      "breakpoints": true
+    },
+    {
+      "idx": 256,
+      "version": "7",
+      "when": 1798699486713,
+      "tag": "0256_workflows",
+      "breakpoints": true
+    },
+    {
+      "idx": 257,
+      "version": "7",
+      "when": 1798700909896,
+      "tag": "0257_work_execution",
+      "breakpoints": true
+    },
+    {
+      "idx": 258,
+      "version": "7",
+      "when": 1798703834996,
+      "tag": "0258_execution_machines",
+      "breakpoints": true
+    },
+    {
+      "idx": 259,
+      "version": "7",
+      "when": 1798704817824,
+      "tag": "0259_closeout_receipts",
+      "breakpoints": true
+    },
+    {
+      "idx": 260,
+      "version": "7",
+      "when": 1798713363592,
+      "tag": "0260_execution_stopping",
+      "breakpoints": true
+    },
+    {
+      "idx": 261,
+      "version": "7",
+      "when": 1798769836000,
+      "tag": "0261_execution_lookups",
+      "breakpoints": true
     }
   ]
 }

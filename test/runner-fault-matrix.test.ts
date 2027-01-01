@@ -14,10 +14,10 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
-import { and, count, eq, gt, isNotNull, isNull } from "drizzle-orm";
+import { and, count, eq, gt, isNotNull, isNull, sql } from "drizzle-orm";
 import { mirrorPath, providerFor, type RunAgentOptions, type RunAgentResult } from "../src/acp";
 import { useGitReader } from "../src/closeout-spec";
-import { JOB_KIND, systemClock } from "../src/core";
+import { FakeClock, JOB_KIND, systemClock, TurnAway } from "../src/core";
 import {
   JobLoop,
   OutboxDispatcher,
@@ -30,11 +30,9 @@ import {
   releaseRunnerReservationSteps,
   reserveRunnerSlot,
   resumeUsagePauseNow,
-  runnerReservationHolder,
   saveRunProfileSteps,
-  runnerTurnWaitSteps,
-  takeOverGoneRuns,
-  wakeRunnerTurnWaitSteps,
+  enqueueJob,
+  recoverOnStartup,
   type Q,
 } from "../src/db";
 import { boundGitHubHost } from "../packages/plugin-github/src/host";
@@ -50,14 +48,18 @@ import { createFakeRunFileObjects } from "../src/run-files";
 import { createRunnerControl } from "../src/runner-control";
 import { createRunnerHealth } from "../src/runner-health";
 import { createRunnerPlacement } from "../src/runner-placement";
-import { RUNNER_LEASE_GRACE_MS, type RunnerCommand } from "../src/runner-protocol";
+import {
+  RUNNER_LEASE_GRACE_MS,
+  type RunnerCommand,
+  type RunnerPreparation,
+} from "../src/runner-protocol";
 import { createRunnerResults } from "../src/runner-results";
-import { createRunnerWork, RUNNER_LIVE_GRACE_MS, runnerTurnWaitHandler } from "../src/runner-work";
+import { createRunnerWork, RUNNER_LIVE_GRACE_MS } from "../src/runner-work";
 import { CHECKPOINT_COMMIT_MESSAGE } from "../src/runner-worker";
 import { restoredCheckpointNote } from "../src/runner-backend";
 import { workspaceId } from "../src/workspace";
+import { localGitRemotes } from "./local-git-remote";
 import { tempStore } from "./pglite";
-import { unownedGitExec } from "./e2e-harness";
 import { advanceRunnerFixtureInstance, runnerFixtureInstance } from "./runner-instance-fixture";
 import { offerFixtureModels } from "./pglite-fixtures";
 import { waitFor } from "./wait-for";
@@ -76,6 +78,9 @@ type Fault =
   | "restarted"
   | "restarted-again"
   | "silent-live"
+  | "silent-preparing"
+  | "preparation-failure"
+  | "silent-preparation-expired"
   | "silent-unconfirmed"
   | "silent-hung"
   | "silent-hung-checkpoint"
@@ -96,13 +101,9 @@ const HUNG_RUN_MS = 900;
 const RUN_HUNG = "The agent sent nothing for ";
 const GITHUB_URL = "https://github.com/acme/fixture.git";
 const REPOSITORY = { owner: "acme", repo: "fixture", remoteUrl: GITHUB_URL };
+const readLocally = localGitRemotes();
 test.each([
-  [
-    "no paired runner",
-    "unpaired",
-    "No available paired runner can access this task's repository",
-    1,
-  ],
+  ["no runner", "unpaired", "No available runner can access this task's repository", 1],
 ] as const)(
   "%s escapes failover, defers the task, and reaches Closeout once the runner is back",
   async (_label, fault, message, attempts) => {
@@ -186,6 +187,38 @@ test("a runner lost after a checkpoint whose hidden ref is gone restarts from it
   );
 }, 60_000);
 
+const PREPARATION_ERROR = "git fetch for acme/fixture: fatal: repository not found";
+const preparationEvent = (preparation: RunnerPreparation, text: string) => ({
+  type: "progress" as const,
+  notice: true as const,
+  preparation,
+  text,
+});
+
+test("a failed preparation shows the actual git error without calling the agent hung", async () => {
+  const result = await runRemoteFault("preparation-failure");
+  expect(result.actions.join(" "), result.detail).toContain(PREPARATION_ERROR);
+  expect(result.thoughts.join(" "), result.detail).not.toContain(RUN_HUNG);
+  expect(result.hangs, result.detail).toBe(0);
+}, 60_000);
+
+test.each(["silent-preparing", "silent-preparation-expired"] as const)(
+  "%s keeps preparation separate from the agent's silence budget",
+  async (fault) => {
+    const result = await runRemoteFault(fault);
+    expect(result.state, result.detail).toBe("merge_queue");
+    expect(result.hangs, result.detail).toBe(0);
+    expect(result.actions.join(" "), result.detail).toContain("Preparing the repository");
+    expect(result.actions.join(" "), result.detail).toContain("Temporary network issue");
+    expect(result.thoughts.join(" "), result.detail).not.toContain(RUN_HUNG);
+    expect(
+      result.thoughts.some((text) => text.includes("did not finish")),
+      result.detail,
+    ).toBe(fault === "silent-preparation-expired");
+  },
+  60_000,
+);
+
 test("a silent run that the runner still confirms is stopped as hung after the hung bound", async () => {
   const result = await runRemoteFault("silent-hung");
   expect(result.state, result.detail).toBe("merge_queue");
@@ -226,7 +259,60 @@ test("a usage limit is waited out inside failover and the task reaches Closeout 
   ).toBe(true);
 }, 60_000);
 
-async function runRemoteFault(fault: Fault) {
+const FAULT_BUDGET_MS = 45_000;
+
+type HandoffProbe = {
+  beforePush: () => Promise<void>;
+  watch: (ms: number, due: () => void) => () => void;
+  report: (line: string) => void;
+};
+
+test.each([44_999, 45_000])(
+  "a pending worker handoff reports the blocked publication at its deadline (%i ms)",
+  async (elapsed) => {
+    const clock = new FakeClock();
+    const lines: string[] = [];
+    const reached = Promise.withResolvers<true>();
+    const release = Promise.withResolvers<void>();
+    let alarm: { at: number; due: () => void } | undefined;
+    const running = runRemoteFault("sealed-restart", {
+      beforePush: () => {
+        reached.resolve(true);
+        return release.promise;
+      },
+      watch: (ms, due) => {
+        alarm = { at: clock.now() + ms, due };
+        return () => {
+          alarm = undefined;
+        };
+      },
+      report: (line) => lines.push(line),
+    });
+    const blocked = await Promise.race([reached.promise, running]);
+    clock.advance(elapsed);
+    if (alarm && clock.now() >= alarm.at) alarm.due();
+    const snapshot = [...lines];
+    release.resolve();
+    const result = await running;
+    expect(blocked).toBe(true);
+    expect(lines).toEqual(snapshot);
+    const pending =
+      "F48 deadline foreground=tick helper=before-push last=attached takeovers=1 pushes=1 updates=0";
+    expect(snapshot).toEqual(elapsed < 45_000 ? [] : [pending]);
+    expect(alarm).toBeUndefined();
+    expect(result).toMatchObject({
+      state: "merge_queue",
+      turns: 1,
+      pushes: 1,
+      branchUpdates: 1,
+      results: 1,
+      issueVmChecks: 0,
+    });
+  },
+  60_000,
+);
+
+async function runRemoteFault(fault: Fault, probe?: HandoffProbe) {
   const root = mkdtempSync(join(tmpdir(), "paws-runner-faults-"));
   const source = join(root, "source");
   const origin = join(root, "origin.git");
@@ -269,6 +355,7 @@ async function runRemoteFault(fault: Fault) {
   await git(["-C", source, "push", origin, "HEAD:refs/heads/candidate"]);
   await git(["clone", "--bare", origin, mirror]);
   await git(["--git-dir", mirror, "update-ref", "refs/remotes/origin/main", main]);
+  const localGitExec = readLocally(GITHUB_URL, origin);
   const gitRef = (name: string) =>
     git(["--git-dir", origin, "rev-parse", "--verify", "--quiet", name]).catch(() => null);
   const github: GitHubClient = {
@@ -295,6 +382,7 @@ async function runRemoteFault(fault: Fault) {
     privateKeyPem: "unused",
     client: github,
     tokenProvider: { mode: "app" as const, tokenFor: async () => "ghs_fixture" },
+    gitExec: localGitExec,
   };
 
   const { db, close } = await tempStore();
@@ -325,7 +413,8 @@ async function runRemoteFault(fault: Fault) {
     for (const agent of ["claude", "codex"])
       yield* q.exec(q.orm.insert(q.t.runnerAgentPolicy).values({ runnerId, agent }));
   });
-  const hung = fault.startsWith("silent-hung");
+  const preparing = fault.startsWith("silent-prepar");
+  const hung = fault.startsWith("silent-hung") || fault === "silent-preparation-expired";
   const clock = { held: fault.startsWith("silent") ? Date.now() : null };
   const clockNow = () => clock.held ?? Date.now();
   await boundPlacementAccounts(db);
@@ -360,11 +449,20 @@ async function runRemoteFault(fault: Fault) {
     takeOvers: 0,
     issueVmChecks: 0,
   };
+  let foreground = "start";
+  let helper = "runner";
+  let last = "none";
+  const report = (reason: string) => {
+    const line = `F48 ${reason} foreground=${foreground} helper=${helper} last=${last} takeovers=${runner.takeOvers} pushes=${runner.pushes} updates=${runner.branchUpdates}`;
+    if (probe) probe.report(line);
+    else console.error(line);
+  };
   const sealed = fault.startsWith("sealed");
   const reporting =
     fault === "restarted" ||
     fault === "restarted-again" ||
     fault === "silent-live" ||
+    preparing ||
     fault === "deadline" ||
     fault === "checkpoint-bundle" ||
     sealed ||
@@ -387,10 +485,7 @@ async function runRemoteFault(fault: Fault) {
   const heartbeat = async () =>
     await work.heartbeat(
       runnerId,
-      1,
       {},
-      undefined,
-      undefined,
       undefined,
       undefined,
       reporting
@@ -399,7 +494,6 @@ async function runRemoteFault(fault: Fault) {
             generation: command.generation,
           }))
         : undefined,
-      undefined,
       terminated,
     );
   const objects = createFakeRunFileObjects();
@@ -408,15 +502,20 @@ async function runRemoteFault(fault: Fault) {
     runner.pushes++;
     if (fault === "sealed-outage" && runner.pushes <= 2)
       throw new Error("GitHub git push failed with status 502");
-    const tip = await gitRef(`refs/heads/${ref}`);
+    const full = ref.startsWith("refs/") ? ref : `refs/heads/${ref}`;
+    const tip = await gitRef(full);
     if (tip === stored.candidateSha) return;
     if (tip === null ? !allowed.absent : !allowed.heads.includes(tip))
       throw new BranchMovedError(ref, tip);
+    helper = "before-push";
+    if (probe) await probe.beforePush();
     await beforePush({
       git: (args) => git(["-C", source, ...args]),
       ...{ directory: source, tip, main: () => gitRef("refs/heads/main") },
     });
-    await git(["--git-dir", origin, "update-ref", `refs/heads/${ref}`, stored.candidateSha!]);
+    helper = "push";
+    await git(["--git-dir", origin, "update-ref", full, stored.candidateSha!]);
+    last = "pushed";
     runner.branchUpdates++;
     if (fault === "sealed-ack-lost" && runner.branchUpdates === 1)
       throw new Error("GitHub git push: the connection closed before the server replied");
@@ -440,7 +539,9 @@ async function runRemoteFault(fault: Fault) {
     const submit = late;
     late = null;
     await submit?.();
+    helper = "publication";
     await publishLost(job, context);
+    helper = "runner";
     await db.run((q) =>
       q.exec(q.orm.update(q.t.job).set({ runAt: 0 }).where(eq(q.t.job.id, job.id))),
     );
@@ -455,12 +556,20 @@ async function runRemoteFault(fault: Fault) {
       work,
       results: {
         ...results,
+        async events(runId, generation, after) {
+          const page = await results.events(runId, generation, after);
+          for (const row of page) {
+            if (preparing && row.event.type === "progress" && row.event.preparation === "started")
+              row.receivedAt = clockNow() - 45 * 60_000 + HUNG_RUN_MS + (hung ? 0 : 1);
+          }
+          return page;
+        },
         async read(runId, generation, commandId) {
           const entry = live.get(commandId);
           if (entry?.advanced) entry.checked = true;
           if (entry?.confirmed && !entry.advanced && !entry.stuck) {
             entry.advanced = true;
-            const at = clockNow() + (entry.hung ? HUNG_RUN_MS : SILENT_RUN_MS);
+            const at = clockNow() + (entry.hung || preparing ? HUNG_RUN_MS : SILENT_RUN_MS);
             await advanceRunnerFixtureInstance(db, instanceId, at);
             clock.held = at;
           }
@@ -471,7 +580,7 @@ async function runRemoteFault(fault: Fault) {
       placement: createRunnerPlacement({ store: db, now: clockNow }),
       pollIntervalMs: 5,
       ...(fault.startsWith("silent") ? { silentRunMs: SILENT_RUN_MS } : {}),
-      ...(hung ? { hungRunMs: HUNG_RUN_MS } : {}),
+      ...(hung || preparing ? { hungRunMs: HUNG_RUN_MS } : {}),
       ...(sealed
         ? {}
         : {
@@ -557,7 +666,7 @@ async function runRemoteFault(fault: Fault) {
       home: root,
       issues,
       repositories: [REPOSITORY],
-      publicationGitExec: unownedGitExec,
+      publicationGitExec: localGitExec,
       githubMirrors: sealed,
       githubForRepository: forGitHub(() => binding),
       codeHostForRepository: () => boundGitHubHost(binding, remote),
@@ -567,22 +676,25 @@ async function runRemoteFault(fault: Fault) {
         return { command: "/forbidden-local-agent", args: [] };
       },
       remoteExecution: {
-        agentForSession() {
-          throw new Error("This fixture does not request a routing helper");
-        },
         agentForItem(itemId) {
           return async (options: RunAgentOptions): Promise<RunAgentResult> => {
             if (options.role === "implementer")
-              return backend.forItem(itemId)({
-                ...options,
-                async networkGit() {
-                  throw new Error("Runner faults use the fixture GitHub API");
-                },
-                ...((fault === "deadline" || fault === "sealed-deadline") &&
-                runner.faultedAttempts === 0
-                  ? { timeoutMs: 1_500 }
-                  : {}),
-              });
+              return backend
+                .forItem(itemId)({
+                  ...options,
+                  async networkGit() {
+                    throw new Error("Runner faults use the fixture GitHub API");
+                  },
+                  ...((fault === "deadline" || fault === "sealed-deadline") &&
+                  runner.faultedAttempts === 0
+                    ? { timeoutMs: 1_500 }
+                    : {}),
+                })
+                .catch((error: unknown) => {
+                  if (offlineIssueVm && runner.takeOvers > 0 && error instanceof TurnAway)
+                    restart.attached = true;
+                  throw error;
+                });
             const sessionId = `review-${++reviews}`;
             if (!options.prepareOnly)
               await options.onEvent?.({
@@ -590,7 +702,7 @@ async function runRemoteFault(fault: Fault) {
                 sessionId,
                 update: {
                   sessionUpdate: "agent_message_chunk",
-                  content: { type: "text", text: "[]" },
+                  content: { type: "text", text: JSON.stringify({ findings: [] }) },
                 },
               });
             return {
@@ -744,7 +856,7 @@ async function runRemoteFault(fault: Fault) {
     });
   }
   let holdRecoveryUntil = 0;
-  const restart = { stopped: false, recovering: false };
+  const restart = { stopped: false, attached: false, recovering: false };
   async function stopFirstWorker() {
     if (restart.stopped) return;
     const lost = await db.run((q) =>
@@ -753,19 +865,34 @@ async function runRemoteFault(fault: Fault) {
     if (lost.length === 0) return;
     restart.stopped = true;
     runner.stale = true;
-    await worker.orchestrator.shutdown().catch(() => undefined);
+    last = "scheduled";
+    helper = "shutdown";
+    await worker.orchestrator.shutdown().then(
+      () => {
+        last = "stopped";
+      },
+      () => report("shutdown-failed"),
+    );
+    helper = "restart";
     await heartbeatInstance(db, worker.instanceId, Date.now() - 2 * INSTANCE_DEAD_MS);
     const next = startWorker(await runnerFixtureInstance(db, clockNow()), true);
-    next.jobs.register(
-      JOB_KIND.runnerTurn,
-      runnerTurnWaitHandler(db, {
-        instanceId: next.instanceId,
-        takeOver: (only) => {
-          runner.takeOvers++;
-          return takeOverGoneRuns(db, next.instanceId, Date.now(), { role: "worker", only });
-        },
-      }),
-    );
+    next.jobs.register("fixture.start", async () => {
+      runner.takeOvers++;
+      foreground = "takeover";
+      await recoverOnStartup(db, Date.now(), { role: "worker" });
+      last = "taken-over";
+      await db.run((q) =>
+        q.exec(
+          q.orm
+            .update(q.t.job)
+            .set({ runAt: 0 })
+            .where(
+              sql`${q.t.job.status} = 'pending' AND ${q.t.job.payload}->'follows' IS NOT NULL`,
+            ),
+        ),
+      );
+      foreground = "tick";
+    });
     worker = next;
     const runId = (await listRuns(db))[0]!.id;
     await expireLease(runId, 120_000, 1 + RUNNER_LEASE_GRACE_MS);
@@ -776,14 +903,14 @@ async function runRemoteFault(fault: Fault) {
       };
       yield* saveRunProfileSteps(q, runId, snapshot, Date.now());
     });
-    const wait = (await db.run((q) => runnerTurnWaitSteps(q, runId)))!;
-    await db.transaction((q) => wakeRunnerTurnWaitSteps(q, wait, Date.now()));
+    await enqueueJob(db, { queue: "fixture.start", jobKey: "fixture.start" });
+    helper = "await-attachment";
   }
   async function recoverAfterAttach() {
-    const runId = (await listRuns(db))[0]?.id;
-    if (restart.recovering || !runId) return;
-    if ((await runnerReservationHolder(db, runId, Date.now())) !== worker.instanceId) return;
+    if (restart.recovering || !restart.attached) return;
     restart.recovering = true;
+    last = "attached";
+    helper = "publication-tick";
     worker.jobs.register(PUBLISH_BUNDLE_JOB, recovery);
   }
   const loop = (async () => {
@@ -917,6 +1044,7 @@ async function runRemoteFault(fault: Fault) {
         if (command.type !== "run") continue;
         runner.turns++;
         if (sealed && runner.faulty) {
+          helper = "seal";
           runner.faultedAttempts++;
           runner.faulty = false;
           const grant = { runnerId, runId: command.runId, commandId: command.id };
@@ -937,6 +1065,8 @@ async function runRemoteFault(fault: Fault) {
             ...{ candidateSha },
             outcome,
           });
+          last = "sealed";
+          helper = "await-loss";
           if (fault === "sealed-late-result")
             late = () =>
               results
@@ -998,7 +1128,10 @@ async function runRemoteFault(fault: Fault) {
           await waitFor(
             async () =>
               (await getWorkItem(db, command.itemId))?.checkpoint?.wipCommit ===
-              runner.checkpointSha,
+                runner.checkpointSha &&
+              (await listJobs(db)).some(
+                ({ queue, status }) => queue === PUBLISH_BUNDLE_JOB && status === "done",
+              ),
           );
           const { branchName } = (await getWorkItem(db, command.itemId))!;
           await git([
@@ -1062,6 +1195,48 @@ async function runRemoteFault(fault: Fault) {
           );
           continue;
         }
+        if ((preparing || fault === "preparation-failure") && runner.faulty) {
+          runner.faultedAttempts++;
+          runner.faulty = false;
+          const assignment = { runnerId, runId: command.runId, generation: command.generation };
+          const { token } = await work.issueGrant({ ...assignment, commandId: command.id });
+          await work.event({
+            ...assignment,
+            token,
+            sequence: 1,
+            event: preparationEvent("started", "Preparing the repository."),
+          });
+          if (fault === "preparation-failure") {
+            await work.event({
+              ...assignment,
+              token,
+              sequence: 2,
+              event: preparationEvent("finished", "Preparing the repository failed."),
+            });
+            await results.submit({
+              ...assignment,
+              token,
+              result: {
+                ...receipt(command),
+                stopReason: "error",
+                failureReason: "preparation_failed",
+                errorMessage: PREPARATION_ERROR,
+              },
+            });
+          } else {
+            await work.event({
+              ...assignment,
+              token,
+              sequence: 2,
+              event: preparationEvent(
+                "retrying",
+                "Preparing the repository, attempt 2. Temporary network issue",
+              ),
+            });
+            live.set(command.id, { command, at: command.issuedAt, hung, events: 2 });
+          }
+          continue;
+        }
         if (fault === "silent-live" && runner.faulty) {
           runner.faultedAttempts++;
           runner.faulty = false;
@@ -1107,22 +1282,36 @@ async function runRemoteFault(fault: Fault) {
       }
       await Bun.sleep(5);
     }
-  })();
+  })().catch((error: unknown) => {
+    if (fault !== "sealed-restart") throw error;
+    report("helper-failed");
+    return "helper-failed";
+  });
 
+  let disarm: (() => void) | undefined;
   try {
+    if (fault === "sealed-restart") {
+      const due = () => report("deadline");
+      if (probe) disarm = probe.watch(FAULT_BUDGET_MS, due);
+      else {
+        const timer = setTimeout(due, FAULT_BUDGET_MS);
+        disarm = () => clearTimeout(timer);
+      }
+    }
     useGitReader(
       createRepositoryReader({
         locate: (path) => (path === mirror ? { access: remote, repository: "acme/fixture" } : null),
       }),
     );
     const item = await worker.orchestrator.startIssue();
-    const deadline = Date.now() + 45_000;
+    const deadline = Date.now() + FAULT_BUDGET_MS;
     while (
       Date.now() < deadline &&
       !["merge_queue", "merged", "failed", "awaiting_input"].includes(
         (await getWorkItem(db, item.id))?.state ?? "",
       )
     ) {
+      foreground = "tick";
       const ran = await worker.jobs.tick();
       await recover();
       if (ran === null) {
@@ -1130,6 +1319,7 @@ async function runRemoteFault(fault: Fault) {
         await Bun.sleep(10);
       }
     }
+    foreground = "outbox";
     while ((await outbox.tick()).length > 0) await outbox.idle();
     const progress = async (kind: string) =>
       (await postedTexts(db)).filter((update) => update.kind === kind).map((update) => update.body);
@@ -1143,6 +1333,7 @@ async function runRemoteFault(fault: Fault) {
         .map((job) => (job.payload as { retry?: number }).retry ?? 0),
       runs: (await listRuns(db)).map((run) => `${run.kind}:${run.status}`),
       runIds: (await listRuns(db)).map((run) => run.id),
+      hangs: (await listRuns(db)).flatMap((run) => run.checkpoint?.hangs ?? []).length,
       faultedAttempts: runner.faultedAttempts,
       deferredState: runner.deferredState,
       heldSlots: runner.heldSlots,
@@ -1194,12 +1385,15 @@ async function runRemoteFault(fault: Fault) {
       }),
     };
   } finally {
+    foreground = "cleanup";
     runner.stopped = true;
-    await loop;
+    const failed = await loop;
     await worker.orchestrator.shutdown().catch(() => undefined);
     useGitReader(null);
     await close();
     rmSync(root, { recursive: true, force: true });
+    disarm?.();
+    if (fault === "sealed-restart") expect(failed).toBeUndefined();
   }
 }
 

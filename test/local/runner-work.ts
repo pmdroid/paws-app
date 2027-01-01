@@ -7,20 +7,14 @@ import { dirname, join } from "node:path";
 import { and, count, desc, eq, inArray, isNull } from "drizzle-orm";
 import {
   beginImplementRun,
-  claimRun,
   applyWorkItemEvent,
   bindLinearSessionTask,
   bindWorkItemRepository,
-  changeLinearTeamAccess,
   consumeWorkspaceBootstrap,
   getWorkItem,
   insertQueuedItem,
   putWorkspaceUser,
   recordLinearInstallation,
-  recordRunnerSkills,
-  revokeLinearInstallation,
-  runAgentSetupSteps,
-  saveSkill,
   type Db,
 } from "../../src/db";
 import { createRunnerControl } from "../../src/runner-control";
@@ -40,6 +34,7 @@ import { createRunnerResults } from "../../src/runner-results";
 import { answerQuestionSteps } from "../../src/questions";
 import { openQuestionPg } from "../questions";
 import { runnerFixtureInstance } from "../runner-instance-fixture";
+import { revokeLinearApp, setLinearTeamAccess } from "../linear-access";
 import { seed } from "../pglite-fixtures";
 import { pgliteServer } from "../pglite";
 import {
@@ -119,14 +114,10 @@ export async function probeRunnerWork(
   ) =>
     await work.heartbeat(
       runnerId,
-      1,
       {},
       undefined,
       undefined,
-      undefined,
-      undefined,
       [],
-      undefined,
       [{ runId: command.runId, generation: command.generation, commandId: command.id }],
     );
   const item = await insertQueuedItem(db, {
@@ -178,81 +169,21 @@ export async function probeRunnerWork(
       }),
       /repository or task changed/,
     );
-    const pin = {
-      source: { kind: "npm" as const, package: "impeccable" },
-      sha256: "a".repeat(64),
-      sizeBytes: 4,
-      updatedAt: now,
-    };
-    await saveSkill(db, {
-      ...pin,
-      name: "impeccable",
-      version: "2.4.1",
-      agents: ["claude", "codex"],
-    });
-    await saveSkill(db, {
-      ...pin,
-      name: "claude-only",
-      version: "1.0.0",
-      agents: ["claude"],
-    });
-    await saveSkill(db, {
-      ...pin,
-      name: "updating",
-      version: "3.0.0",
-      agents: ["codex"],
-    });
-    await recordRunnerSkills(
-      db,
-      firstRunner,
-      [
-        { name: "claude-only", version: "1.0.0", sha256: pin.sha256, status: "installed" },
-        { name: "impeccable", version: "2.4.1", sha256: pin.sha256, status: "installed" },
-        { name: "updating", version: "3.0.0", sha256: pin.sha256, status: "pending" },
-      ],
-      now,
-    );
     assert.equal(
       (await control.list(principal, [])).find((runner) => runner.id === firstRunner)?.hasRunWork,
       false,
     );
-    const assigned = await work.assign({
-      ...command,
-      hooks: [
-        {
-          id: workspaceId(),
-          event: "after_edit",
-          matcher: null,
-          command: "bun run fmt",
-          timeoutSeconds: 60,
-          agents: ["codex"],
-          skill: null,
-        },
-      ],
-    });
+    const assigned = await work.assign(command);
     assert.equal(
       (await control.list(principal, [])).find((runner) => runner.id === firstRunner)?.hasRunWork,
       true,
     );
     assert.equal(assigned.leaseUntil, now + 60_000);
-    assert.deepEqual(await db.run((q) => runAgentSetupSteps(q, run.id)), {
-      runnerId: firstRunner,
-      skills: [
-        { name: "impeccable", version: "2.4.1", status: "installed" },
-        { name: "updating", version: "3.0.0", status: "pending" },
-      ],
-      hooks: [
-        { name: "Paws Closeout", event: "stop" },
-        { name: "bun run fmt", event: "after_edit" },
-      ],
-      recordedAt: now,
-    });
     const verified = checkRunnerCommand(assigned.envelope, {
       agentRules: runnerAgentRules,
       runnerId: firstRunner,
       workspaceId: workspace.id,
       now,
-      allowedRepositories: ["fixture/repository"],
       claimCommand: () => true,
     });
     assert(verified.ok);
@@ -294,11 +225,7 @@ export async function probeRunnerWork(
     const beforeStall = now;
     now = command.expiresAt + 1000;
     const stallMs = now - beforeStall;
-    await claimRun(db, run.id, "paws-a");
-    await recoverRunnerWorkStall(db, beforeStall, stallMs, "paws-b");
-    const untouched = await db.run((q) => q.one(q.orm.select().from(q.t.runnerWorkGrant)));
-    assert.equal(untouched!.expiresAt, grant.expiresAt);
-    await recoverRunnerWorkStall(db, beforeStall, stallMs, "paws-a");
+    await recoverRunnerWorkStall(db, beforeStall, stallMs);
     const extended = await db.run((q) => q.one(q.orm.select().from(q.t.runnerWorkGrant)));
     assert.equal(extended!.expiresAt, grant.expiresAt + stallMs);
     await work.event({
@@ -408,28 +335,14 @@ export async function probeRunnerWork(
         .set({ repo: "repository", remoteUrl: "https://github.com/fixture/repository.git" })
         .where(eq(q.t.workItemRepository.itemId, item.id)),
     );
-    let linearAt = now;
-    const linearChange = () => ({
-      organizationId: "fixture-work",
-      oauthClientId: "fixture-app",
-      eventKey: workspaceId(),
-      createdAtMs: ++linearAt,
-    });
-    const teamChange = (addedTeamIds: string[], removedTeamIds: string[]) =>
-      changeLinearTeamAccess(db, {
-        ...linearChange(),
-        appUserId: "fixture-app-user",
-        canAccessAllPublicTeams: false,
-        addedTeamIds,
-        removedTeamIds,
-      });
+    const app = { organizationId: "fixture-work", oauthClientId: "fixture-app" };
+    const team = { ...app, appUserId: "fixture-app-user", teamId: "fixture-team" };
     const losses: [() => Promise<unknown>, () => Promise<unknown>][] = [
       [
-        () => revokeLinearInstallation(db, linearChange()),
-        () =>
-          seed(db, (q) => q.orm.update(q.t.linearAppRevocation).set({ restoredAfter: ++linearAt })),
+        () => revokeLinearApp(db, app),
+        () => seed(db, (q) => q.orm.update(q.t.linearAppRevocation).set({ restoredAfter: now })),
       ],
-      [() => teamChange([], ["fixture-team"]), () => teamChange(["fixture-team"], [])],
+      [() => setLinearTeamAccess(db, team, 0), () => setLinearTeamAccess(db, team, 1)],
     ];
     for (const [lose, restore] of losses) {
       await lose();
@@ -790,7 +703,7 @@ export async function probeRunnerWork(
         expiresAt: now + 60_000,
       };
       const commandsBeforeTeardown = await storedCommands(db);
-      await assert.rejects(work.assign(afterCancel), /(?:cancellation|free slot)/);
+      await assert.rejects(work.assign(afterCancel), /(?:cancellation|free runner slot)/);
       assert.equal(await storedCommands(db), commandsBeforeTeardown);
       const waitingForTeardown = await openStoreWithAgents({ url: postgres.url, pgliteDir: "" });
       try {
@@ -799,7 +712,10 @@ export async function probeRunnerWork(
           eventKey: Buffer.alloc(32, 7),
           now: () => now,
         });
-        await assert.rejects(reconstructed.assign(afterCancel), /(?:cancellation|free slot)/);
+        await assert.rejects(
+          reconstructed.assign(afterCancel),
+          /(?:cancellation|free runner slot)/,
+        );
         await reconstructed.acknowledge(firstRunner, cancellationId);
       } finally {
         await waitingForTeardown.close();
@@ -818,7 +734,7 @@ export async function probeRunnerWork(
       await work.assign({ ...released, id: workspaceId(), generation: 3 });
       await assert.rejects(work.assign(review), /occupied/);
       await work.finish(released.runId, 3);
-      await work.heartbeat(firstRunner, 1);
+      await work.heartbeat(firstRunner);
       await work.assign(review);
       const commandCount = await storedCommands(db);
       await assert.rejects(
@@ -879,7 +795,7 @@ export async function probeRunnerWork(
         assert.equal(cancellationJoined, false);
         await assert.rejects(
           work.assign({ ...review, id: workspaceId(), generation: 6 }),
-          /(?:cancellation|free slot)/,
+          /(?:cancellation|free runner slot)/,
         );
         await work.acknowledge(firstRunner, pendingCancellation.id);
         let retryJoined = false;
@@ -891,7 +807,7 @@ export async function probeRunnerWork(
         assert.equal(retryJoined, false, "a retry after receipt still waits for termination");
         await assert.rejects(
           work.assign({ ...review, id: workspaceId(), generation: 6 }),
-          /(?:cancellation|free slot)/,
+          /(?:cancellation|free runner slot)/,
         );
       } finally {
         await confirmStopped(firstRunner, { ...review, id: pendingCancellation.id, generation: 5 });
@@ -902,7 +818,7 @@ export async function probeRunnerWork(
       await work.finish(waiting.runId, 6);
       await work.assign({ ...review, id: workspaceId(), generation: 7 });
       const unacknowledged = backend.cancelItem(waiting.itemId);
-      const rejected = assert.rejects(unacknowledged, /free slot/);
+      const rejected = assert.rejects(unacknowledged, /free runner slot/);
       const latestCancel = async () => (await cancelCommands(7))[0] ?? null;
       await until(async () => (await latestCancel()) !== null);
       const expiredCancel = (await latestCancel())!;
@@ -916,7 +832,7 @@ export async function probeRunnerWork(
           issuedAt: now,
           expiresAt: now + 60_000,
         }),
-        /(?:cancellation|free slot)/,
+        /(?:cancellation|free runner slot)/,
       );
       const retriedCancel = backend.cancelItem(waiting.itemId);
       await until(async () => (await latestCancel())?.id !== expiredCancel.id);

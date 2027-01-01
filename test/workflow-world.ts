@@ -1,3 +1,4 @@
+import { pickUpWork } from "./pickup";
 import { and, eq, gt, inArray, isNull, lte, ne, or, sql } from "drizzle-orm";
 import {
   JOB_KIND,
@@ -8,7 +9,6 @@ import {
 import {
   applyWorkItemEvent,
   beginImplementRun,
-  beginMergeCall,
   bindWorkItemRepositorySteps,
   closeExpiredRunnerLeasesSteps,
   closeoutPolicyDigests,
@@ -27,7 +27,6 @@ import {
   pgSchema,
   prepareShutdownSteps,
   recoverOnStartupSteps,
-  requeueOrphanedWorkSteps,
   restartHold,
   saveCheckpoint,
   type Job,
@@ -37,6 +36,7 @@ import {
 import { askSteps } from "../src/loop";
 import { RUNNER_LEASE_GRACE_MS } from "../src/runner-protocol";
 import { tempStore } from "./pglite";
+import { beginMergeCall } from "./merge-calls";
 
 export const T0 = 1_000_000_000;
 export const MINUTE = 60_000;
@@ -365,16 +365,14 @@ export class World {
   async start(): Promise<void> {
     this.trace.push(`start@${this.now - T0}`);
     const wake = { armed: false };
-    await this.db.transaction((q) =>
-      recoverOnStartupSteps(q, this.now, undefined, undefined, wake),
-    );
+    await this.db.transaction((q) => recoverOnStartupSteps(q, this.now, undefined, wake));
   }
 
   async sweep(): Promise<void> {
     this.trace.push(`sweep@${this.now - T0}`);
     await reapFencedJobs(this.db, this.now);
-    await this.db.transaction((q) => closeExpiredRunnerLeasesSteps(q, this.now));
-    await this.db.run((q) => requeueOrphanedWorkSteps(q, this.now));
+    await this.db.run((q) => closeExpiredRunnerLeasesSteps(q, this.now));
+    await pickUpWork(this.db, this.now);
   }
 
   async settle(): Promise<void> {
@@ -526,21 +524,7 @@ export async function factsOf(db: Db, id: string): Promise<ItemFacts> {
   };
 }
 
-export const KNOWN_GAP = "known gap: ";
-export const ORPHANED_MERGE_CALL =
-  "orphan recovery re-verifies an item whose merge call outcome is unknown once its merge job ended";
-export const STARTUP_RESUME_DUPLICATE =
-  "startup adds a process_restart resume beside a resume that is already pending";
-
 export type Checks = { liveness?: boolean };
-
-export async function unexpectedViolations(
-  db: Db,
-  now: number,
-  checks: Checks = {},
-): Promise<string[]> {
-  return (await violations(db, now, checks)).filter((message) => !message.includes(KNOWN_GAP));
-}
 
 const DUMPED_TABLES = [
   "work_item",
@@ -581,13 +565,13 @@ export function injectedWriteFailure(error: unknown): boolean {
   return String((error as Error | undefined)?.cause ?? error).includes("injected write failure");
 }
 
-export async function failWrites(db: Db, point: string): Promise<void> {
+export async function failWrites(db: Db, point: string, when = ""): Promise<void> {
   await orm(db).execute(
     sql`CREATE OR REPLACE FUNCTION injected_write_failure() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'injected write failure'; END $$ LANGUAGE plpgsql`,
   );
   await orm(db).execute(
     sql.raw(
-      `CREATE TRIGGER injected_write_failure ${point} FOR EACH ROW EXECUTE FUNCTION injected_write_failure()`,
+      `CREATE TRIGGER injected_write_failure ${point} FOR EACH ROW ${when} EXECUTE FUNCTION injected_write_failure()`,
     ),
   );
 }
@@ -621,10 +605,7 @@ export async function violations(
 
     for (const queues of [AGENT_QUEUES, [JOB_KIND.reverify], [JOB_KIND.merge]]) {
       const open = progress.filter((job) => job.status === "pending" && queues.includes(job.queue));
-      const newest = open.at(-1)?.payload as { reason?: string } | undefined;
-      if (open.length > 1 && queues === AGENT_QUEUES && newest?.reason === "process_restart")
-        say(`${KNOWN_GAP}${STARTUP_RESUME_DUPLICATE}`);
-      else if (open.length > 1) say(`${open.length} live ${queues.join("/")} jobs`);
+      if (open.length > 1) say(`${open.length} live ${queues.join("/")} jobs`);
     }
     if (questions > 1) say(`${questions} actionable questions`);
 
@@ -665,12 +646,7 @@ export async function violations(
       if (progress.some((job) => AGENT_QUEUES.includes(job.queue)))
         say("merge queue item has a live agent job");
     }
-    if (merging && item.state !== "merge_queue")
-      say(
-        item.state === "verifying"
-          ? `${KNOWN_GAP}${ORPHANED_MERGE_CALL}`
-          : "merge call outcome unknown outside the lane",
-      );
+    if (merging && item.state !== "merge_queue") say("merge call outcome unknown outside the lane");
     if (
       liveness &&
       merging &&

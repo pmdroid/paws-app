@@ -1,3 +1,5 @@
+import { send, readBody, ContractBodyError } from "../http-contract";
+import { workflowContracts as routes } from "./http-contracts";
 import { journalCaught } from "../journal";
 import { createHash, timingSafeEqual } from "node:crypto";
 import {
@@ -56,27 +58,35 @@ export async function handleQueueSettingsRequest(
 ): Promise<Response | null> {
   const url = new URL(request.url);
   if (url.pathname !== SETTINGS_PATH) return null;
+  const op = request.method === "PUT" ? routes.saveQueue : routes.queue;
   if (!localRequest(request, options.trustedOrigin))
-    return json({ error: "Queue settings are only available on the local Paws origin" }, 403);
+    return send(op, 403, {
+      error: "Queue settings are only available on the local Paws origin",
+    });
   if (options.role !== undefined && !isWorkspaceAdmin(options.role))
-    return json({ error: "Only workspace admins can view and change queue settings." }, 403);
+    return send(op, 403, {
+      error: "Only workspace admins can view and change queue settings.",
+    });
   if (request.method === "GET") {
     try {
-      return json(queueView(options.home));
+      return send(op, 200, queueView(options.home));
     } catch (error) {
       journalCaught(error, "handler.handleQueueSettingsRequest.queueView", null);
-      return json({ error: "Queue settings could not be read" }, 503);
+      return send(op, 503, { error: "Queue settings could not be read" });
     }
   }
-  if (request.method !== "PUT") return json({ error: "Method not allowed" }, 405);
+  if (request.method !== "PUT") return send(op, 405, { error: "Method not allowed" });
   if (!sameToken(request.headers.get("x-paws-csrf"), options.csrfToken))
-    return json({ error: "CSRF token missing" }, 403);
+    return send(op, 403, { error: "CSRF token missing" });
   let body: unknown;
   try {
-    body = await readJson(request);
+    body = await readBody(routes.saveQueue, request, 128 * 1024);
   } catch (error) {
-    journalCaught(error, "handler.handleQueueSettingsRequest.readJson", null);
-    return json({ error: "Expected a JSON body of at most 128 KiB" }, 400);
+    if (error instanceof ContractBodyError && error.issues.length) body = null;
+    else {
+      journalCaught(error, "handler.handleQueueSettingsRequest.readJson", null);
+      return send(op, 400, { error: "Expected a JSON body of at most 128 KiB" });
+    }
   }
   let change: Partial<QueueSettings>;
   let expectedRevision: string | undefined;
@@ -92,7 +102,9 @@ export async function handleQueueSettingsRequest(
     change = parseQueueSettings(queue);
   } catch (error) {
     journalCaught(error, "handler.handleQueueSettingsRequest.parseQueueSettings", null);
-    return json({ error: error instanceof Error ? error.message : "Invalid queue settings" }, 400);
+    return send(op, 400, {
+      error: error instanceof Error ? error.message : "Invalid queue settings",
+    });
   }
   let previous: QueueSettings = {
     startTimeoutHours: DEFAULT_QUEUE_START_TIMEOUT_HOURS,
@@ -104,13 +116,10 @@ export async function handleQueueSettingsRequest(
     journalCaught(error, "handler.handleQueueSettingsRequest.loadSettings", null);
   }
   if (expectedRevision !== undefined && expectedRevision !== settingsRevision(options.home))
-    return json(
-      {
-        error: "Settings changed since they were loaded. Reload them and apply your change again.",
-        revision: settingsRevision(options.home),
-      },
-      409,
-    );
+    return send(op, 409, {
+      error: "Settings changed since they were loaded. Reload them and apply your change again.",
+      revision: settingsRevision(options.home),
+    });
   const queue = { ...previous, ...change };
   let view: ReturnType<typeof queueView>;
   try {
@@ -118,7 +127,7 @@ export async function handleQueueSettingsRequest(
     view = queueView(options.home);
   } catch (error) {
     journalCaught(error, "handler.handleQueueSettingsRequest.writeQueueSettings", null);
-    return json({ error: "Queue settings could not be saved" }, 503);
+    return send(op, 503, { error: "Queue settings could not be saved" });
   }
   if (queue.startTimeoutHours !== previous.startTimeoutHours)
     await options.audit?.(
@@ -130,7 +139,7 @@ export async function handleQueueSettingsRequest(
       "settings.queue-owner-cap",
       `Running tasks per owner ${previous.maxRunningPerOwner ?? "no cap"} → ${queue.maxRunningPerOwner ?? "no cap"}`,
     );
-  return json(view);
+  return send(op, 200, view);
 }
 
 export function localRequest(request: Request, trustedOrigin?: string): boolean {
@@ -155,37 +164,6 @@ export function sameToken(token: string | null, expected: string): boolean {
   return actual.length === correct.length && timingSafeEqual(actual, correct);
 }
 
-export async function readJson(request: Request): Promise<unknown> {
-  if (request.headers.get("content-type")?.split(";")[0]?.trim() !== "application/json")
-    throw new Error("Expected JSON");
-  const reader = request.body?.getReader();
-  if (!reader) throw new Error("Missing body");
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  try {
-    while (true) {
-      const result = await reader.read();
-      if (result.done) break;
-      size += result.value.byteLength;
-      if (size > 128 * 1024) {
-        await reader.cancel();
-        throw new Error("Body too large");
-      }
-      chunks.push(result.value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
-}
-
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-export function json(body: unknown, status = 200): Response {
-  return Response.json(body, {
-    status,
-    headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" },
-  });
 }

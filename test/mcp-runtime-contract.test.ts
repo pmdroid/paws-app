@@ -1,13 +1,10 @@
-import { describe, expect, test } from "bun:test";
 import {
   GetWorkOutput,
   ListWorkOutput,
-  STALE_AFTER_MS,
   WorkSummarySchema,
-  executionOf,
-  summaryOf,
-  waitOf,
-} from "../src/mcp";
+} from "../packages/plugin-mcp-access/src/contract";
+import { describe, expect, test } from "bun:test";
+import { STALE_AFTER_MS, executionOf, summaryOf, waitOf } from "../src/outside-requests";
 import { EXAMPLES, NOW } from "./mcp-runtime-fixtures";
 
 const now = NOW.getTime();
@@ -15,11 +12,31 @@ const now = NOW.getTime();
 describe("runtime MCP contract examples", () => {
   test("queued work waits for a slot and is not executing", () => {
     const work = summaryOf(EXAMPLES.queued, now);
-    expect(WorkSummarySchema.parse(work)).toEqual(work);
+    expect<unknown>(WorkSummarySchema.parse(work)).toEqual(work);
     expect(work.engine.state).toBe("queued");
     expect(work.execution).toMatchObject({ state: "waiting", proof: null, runner: null });
     expect(work.wait).toMatchObject({ kind: "slot" });
     expect(work.wait?.text).toContain("4 of 4 slots busy");
+  });
+
+  test("queued work whose issue VM is starting waits for that VM, not a slot", () => {
+    const work = summaryOf(
+      {
+        ...EXAMPLES.queued,
+        queue: undefined,
+        held: { reason: "slot", blockers: ["Waiting for its issue VM to be created"] },
+        doing: { kind: "vm", runners: [], since: EXAMPLES.queued.doing!.since },
+      },
+      now,
+    );
+    expect<unknown>(WorkSummarySchema.parse(work)).toEqual(work);
+    expect(work.execution).toMatchObject({ state: "waiting", proof: null });
+    expect(work.wait).toEqual({
+      kind: "runner",
+      text: "Waits for its issue VM to start.",
+      until: null,
+      blockers: ["Waiting for its issue VM to be created"],
+    });
   });
 
   test("executing work names its runner and the lease that proves it", () => {

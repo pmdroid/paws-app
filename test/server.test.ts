@@ -30,14 +30,13 @@ describe("server", () => {
       expect(api.headers.get("content-type")).toContain("application/json");
       expect(api.headers.get("access-control-allow-origin")).toBeNull();
       expect(await api.json()).toMatchObject({ source: "live", issues: [] });
-      for (const path of ["/api/status", "/api/status?slices=items", "/api/status/items/PAS-1"])
-        expect((await fetch(`${base}${path}`)).status).toBe(404);
 
       const missing = await fetch(`${base}/webhooks/linear`, { method: "POST" });
       expect(missing.status).toBe(404);
 
       const runners = await fetch(`${base}/api/runners`);
       expect(runners.status).toBe(200);
+      expect(runners.headers.get("cache-control")).toBe("no-store");
       expect(await runners.json()).toEqual({
         runners: [],
         setupRequired: true,

@@ -21,10 +21,20 @@ const TYPES = [
   "api",
   "agent-api",
   "inference-api",
+  "helper-adapter",
+  "model-catalog-api",
   "option-text",
   "maker-provider",
   "extensions",
+  "extension",
+  "extension-api",
+  "member",
+  "extension-parts",
+  "page",
+  "store",
+  "workflow-parts",
   "connected-app",
+  "language-api",
   "vm-api",
   "network-api",
   "code-host-api",
@@ -52,24 +62,21 @@ try {
   cpSync(join(root, "src/core/vm-catalogue.ts"), join(sources, "vm-catalogue.ts"));
   const vmApi = join(sources, "vm-api.ts");
   writeFileSync(vmApi, readFileSync(vmApi, "utf8").replaceAll('"../core"', '"./vm-catalogue"'));
-  // Why: Stage plugins use types from all over Paws and can't be written outside it yet.
+  // Why: Only Paws' own steps are stages, and their types come from all over Paws.
   const api = join(sources, "api.ts");
   const text = readFileSync(api, "utf8");
   const stages = 'export type * from "./stage-api";\n';
   if (!text.includes(stages)) throw new Error("api.ts no longer exports the stage types.");
-  const stageTools = '  tools?: readonly import("./stage-api").StageTool[];\n';
-  if (!text.includes(stageTools)) throw new Error("api.ts no longer declares stage tools.");
   // Why: What the runner knows of an agent comes only from the plugins that ship with it.
   const runner = [
     'export type * from "./agent-runner-api";\n',
     'export { agentLimit } from "./agent-limits";\n',
-    'export { mergeHooks } from "./agent-hooks";\n',
   ];
   if (!runner.every((line) => text.includes(line)))
     throw new Error("api.ts no longer exports the runner's side of an agent.");
   writeFileSync(
     api,
-    [stages, stageTools, ...runner].reduce((left, line) => left.replace(line, ""), text),
+    [stages, ...runner].reduce((left, line) => left.replace(line, ""), text),
   );
   // Why: Only the declarations the public plugin API references belong in the standalone SDK.
   const coreTypes = [
@@ -81,7 +88,6 @@ try {
     "inference-protocol",
     "issue-snapshot",
     "issue-source-rate-limit",
-    "models-dev",
     "repository",
     "repository-access",
     "repository-permission",

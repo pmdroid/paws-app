@@ -4,15 +4,17 @@ import { ACME_B, type Proof, type ProofContext } from "./harness";
 
 let context: ProofContext;
 let changes = 0;
-const policy = (revision: number) => `specVersion: "0.1"
+const setup = (revision: number) => `version: 1
 setup:
-  - {id: setup, exec: ["${revision === 3 ? "false" : "true"}"], timeoutSeconds: ${10 + revision}}
+  - { id: setup, run: "${revision === 3 ? "false" : "true"}", timeout: ${10 + revision}s }
 `;
 
 export default {
   covers: ["src/closeout-spec/evaluate/evaluate.ts", "test/proofs/closeout-policy-changed.ts"],
-  summary: "Each changed policy triggers one retry. A failing setup still asks for help.",
-  policy: policy(0),
+  summary:
+    "Each change to setup in paws.yaml triggers one retry. A failing setup still asks for help.",
+  policy: 'specVersion: "0.1"\n',
+  files: { ".agents/paws.yaml": setup(0) },
   agent: ({ worktree, purpose }) =>
     purpose === "implement"
       ? [
@@ -29,7 +31,7 @@ export default {
         const checked = await gate.run(input);
         if (checked.decision !== "accepted" || changes === 3) return checked;
         if (changes === 2 && input.taskLabel !== ACME_B.identifier) return checked;
-        await context.pushToMain(".agents/closeout.yaml", policy(++changes), `Policy ${changes}`);
+        await context.pushToMain(".agents/paws.yaml", setup(++changes), `Setup ${changes}`);
         return gate.decide(input);
       },
     };

@@ -468,7 +468,6 @@ describe("closeout progress backend", () => {
     try {
       const thrown = await evaluateCandidate({
         ...evalInput(repo, progress),
-        reviewRetryDelaysMs: [],
         reviewer: {
           async review() {
             await wait(20);

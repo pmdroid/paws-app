@@ -13,7 +13,6 @@ import {
   issueItemsCreatedBySteps,
   latestMergeJobSummarySteps,
   latestRunUpdateSteps,
-  linearSessionGenerationSteps,
   openItemIdForPullSteps,
   openItemIdsForRepositorySteps,
   openMergeJobsSteps,
@@ -180,28 +179,17 @@ describeSharedPglite((store) => {
     expect((await db.run((q) => getJobSteps(q, ids.elsewhere)))?.runAt).toBe(500);
   });
 
-  test("a session's generation and keyed rows", async () => {
-    await db.run(function* (q) {
-      yield* q.exec(
-        q.orm.insert(q.t.outboxSessionFence).values({
-          target: "linear",
-          orderingKey: "session",
-          generation: 3,
-          updatedAt: 1,
-        }),
-      );
-      yield* enqueueOutboxSteps(q, {
+  test("an outbox row is found by its key", async () => {
+    await db.run((q) =>
+      enqueueOutboxSteps(q, {
         target: "linear",
         op: "activity",
         orderingKey: "session",
-        generation: 3,
         idempotencyKey: "merged:item",
         payload: {},
         now: 1,
-      });
-    });
-    expect(await db.run((q) => linearSessionGenerationSteps(q, "session"))).toBe(3);
-    expect(await db.run((q) => linearSessionGenerationSteps(q, "none"))).toBe(0);
+      }),
+    );
     expect(await db.run((q) => outboxKeyExistsSteps(q, "merged:item"))).toBe(true);
     expect(await db.run((q) => outboxKeyExistsSteps(q, "merged:none"))).toBe(false);
   });

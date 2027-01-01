@@ -1,21 +1,15 @@
-import { createHmac } from "node:crypto";
+import { bindingName } from "../src/plugin-settings";
+import { DAY, reminders, subscribeToReminders, sweepLiveness } from "./input-reminders";
 import { rmSync } from "node:fs";
 import { scratchDirectory } from "./local/scratch";
-import { bindingName } from "../src/settings";
 import { sealSecret } from "../src/credentials";
 import { createProvider } from "../packages/plugin-1password/src/plugin";
-import mcp from "../packages/plugin-mcp/src/plugin";
-import sentry from "../packages/plugin-sentry/src/plugin";
-import { acceptSignal } from "../src/extensions/events";
 import { createExtensions } from "../src/extensions";
 import { pluginSettings } from "../src/loop";
-import { definePlugin, type AgentToolPlugin } from "../src/plugins";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
   replaceSecretSteps,
-  PluginSwitch,
-  setWorkspacePluginSwitchSteps,
   recordPreviewSteps,
   livePreviewSteps,
   previewApprovalsSteps,
@@ -41,6 +35,7 @@ import {
   reviseWork,
   runWorkScheduleOccurrence,
   saveAndStartWork,
+  retryRacedWrite,
   saveWork,
   startWork,
   updateWorkSchedule,
@@ -62,10 +57,16 @@ test("repository access lists names without resolving them and requests secrets 
   const dir = scratchDirectory("paws-provider-");
   try {
     const calls: string[] = [];
-    const provider = createProvider(async (_, args) => {
-      calls.push(args.at(-1)!);
-      return "synthetic-value";
-    });
+    const provider = createProvider(async () => ({
+      secrets: {
+        async resolveAll(refs) {
+          calls.push(...refs);
+          const content = { secret: "synthetic-value", itemId: "demo", vaultId: "ci" };
+          return { individualResponses: Object.fromEntries(refs.map((ref) => [ref, { content }])) };
+        },
+      },
+      vaults: { list: async () => [] },
+    }));
     const settings = pluginSettings(db, async () => "workspace", { installations: [provider] });
     const id = "secrets-provider:1password" as const;
     await settings.update("admin", id, 0, {
@@ -112,192 +113,6 @@ test("repository access lists names without resolving them and requests secrets 
   }
 }, 30000);
 
-test("signed event delivery checks the workspace binding, refuses tampering and stops when disabled", async () => {
-  const store = await openStore();
-  const dir = scratchDirectory("paws-event-");
-  try {
-    const source = sentry();
-    const settings = pluginSettings(store, async () => "workspace", { installations: [source] });
-    const id = "event-source:sentry";
-    await settings.update("admin", id, 0, {
-      organization: "acme",
-      start_as: "ada",
-      projects: { web: { repository: "acme/widgets", min_events: 2 } },
-    });
-    const name = bindingName("workspace", id, "client-secret", "sentry-client-secret");
-    const key = "synthetic-test-string";
-    await store.run((q) => replaceSecretSteps(q, name, sealSecret(dir, name, key), 0));
-    const host = createExtensions(store, dir, [source]);
-    const body = JSON.stringify({
-      action: "created",
-      data: {
-        issue: { id: "124", level: "error", title: "Broke", count: "2", project: { slug: "web" } },
-      },
-    });
-    const signature = createHmac("sha256", key).update(body).digest("hex");
-    const send = (data: string) =>
-      host.webhook(
-        "workspace",
-        "sentry",
-        new Request("https://example.test", {
-          method: "POST",
-          body: data,
-          headers: { "sentry-hook-signature": signature },
-        }),
-      );
-    expect((await send(body + " ")).status).toBe(401);
-    expect(await store.run((q) => proposedWorkSteps(q, "workspace"))).toHaveLength(0);
-    expect((await send(body)).status).toBe(200);
-    expect((await send(body)).status).toBe(200);
-    expect(await store.run((q) => proposedWorkSteps(q, "workspace"))).toHaveLength(1);
-    const disabled = PluginSwitch.parse({ id, enabled: false, expectedRevision: 0 });
-    await store.transaction((q) => setWorkspacePluginSwitchSteps(q, ADA, disabled, Date.now()));
-    expect((await send(body)).status).toBe(401);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-}, 30000);
-
-test("event intake serializes duplicate deliveries and applies the daily cap", async () => {
-  const store = await openStore();
-  const signal = {
-    source: "event-source:fake",
-    fingerprint: "failure",
-    title: "Fix",
-    repository: "acme/widgets",
-    brief: "logs",
-    links: [],
-    occurredAtMs: 1000,
-  };
-  const deliver = (fingerprint: string) =>
-    acceptSignal(
-      store,
-      "workspace",
-      { start_as: "ada", max_per_day: 1 },
-      { ...signal, fingerprint },
-      1000,
-    );
-  expect((await Promise.all([deliver("a"), deliver("a")])).sort()).toEqual(["proposed", "repeat"]);
-  expect(await deliver("b")).toBe("cap");
-  const proposals = await store.run((q) => proposedWorkSteps(q, "workspace"));
-  expect(proposals).toHaveLength(1);
-  expect((await store.run((q) => workStartSteps(q, proposals[0]!.itemId)))?.needsApproval).toBe(
-    true,
-  );
-}, 30000);
-test("MCP refresh enforces a shared six-tool budget and cancelled calls return safely", async () => {
-  const db = await openStore();
-  const tool = mcp();
-  const fake: AgentToolPlugin = {
-    ...tool,
-    async catalog(ctx) {
-      const server = (await ctx.settings()) as { tools: string[] };
-      return server.tools.map((name) => ({
-        name,
-        description: "read",
-        access: "read",
-        inputSchema: { type: "object" },
-      }));
-    },
-    async call() {
-      throw new Error("connection failed");
-    },
-  };
-  const host = createExtensions(db, "/unused", [fake]);
-  const settings = pluginSettings(db, async () => "workspace", { installations: [fake] });
-  const servers = ["one", "two"].map((id) => ({
-    id,
-    url: "https://example.test/mcp",
-    roles: ["implementer"],
-    tools: ["a", "b", "c", "d"],
-  }));
-  await settings.update("admin", "agent-tool:mcp", 0, { servers });
-  const input = {
-    workspaceId: "workspace",
-    itemId: "i",
-    role: "implementer" as const,
-    runId: "r",
-    checks: false,
-    repository: "acme/widgets",
-    file: { vm: { packages: [] }, tools: ["agent-tool:mcp/one", "agent-tool:mcp/two"] },
-  };
-  expect((await host.forRun(input)).hostTools).toBeUndefined();
-  const refresh = host.checks.get("agent-tool:mcp")!;
-  expect((await refresh("workspace", AbortSignal.abort(), new Map())).state).toBe("limited");
-  expect((await refresh("workspace", new AbortController().signal, new Map())).state).toBe(
-    "working",
-  );
-  const result = await host.forRun(input);
-  expect(result.hostTools?.definitions.map((t) => t.name)).toEqual([
-    "one__a",
-    "one__b",
-    "one__c",
-    "one__d",
-    "two__a",
-    "two__b",
-  ]);
-  expect(result.extensionNotes?.join(" ")).toContain("over budget");
-  expect((await result.hostTools?.call("one__a", {}))?.isError).toBe(true);
-  expect((await host.forRun(input)).hostTools?.definitions.map((t) => t.name)).toEqual([
-    "two__a",
-    "two__b",
-    "two__c",
-    "two__d",
-  ]);
-}, 30000);
-
-test("tools are selected by the workspace and role and limited at the host bridge", async () => {
-  const store = await openStore();
-  const definition = definePlugin({
-    kind: "agent-tool",
-    name: "docs",
-    apiVersion: 1,
-    implementationVersion: "1",
-    needs: [],
-    settings: {
-      schemaVersion: 1,
-      scope: "workspace",
-      schema: {
-        type: "object",
-        properties: { roles: { type: "array", items: { type: "string" } } },
-      },
-    },
-  });
-  const plugin: AgentToolPlugin = {
-    definition,
-    async tools() {
-      return ["search", "search", "write"].map((name) => ({
-        name,
-        description: "Search",
-        inputSchema: { type: "object" },
-        access: name === "write" ? "write" : "read",
-      }));
-    },
-    async call() {
-      return { text: "answer" };
-    },
-  };
-  const settings = pluginSettings(store, async () => "workspace", { installations: [plugin] });
-  await settings.update("admin", "agent-tool:docs", 0, { roles: ["implementer"] });
-  const extensions = createExtensions(store, "/unused", [plugin]);
-  const input = {
-    workspaceId: "workspace",
-    repository: "acme/widgets",
-    role: "implementer" as const,
-    runId: "r",
-    itemId: "i",
-    checks: false,
-    file: { vm: { packages: [] }, tools: ["agent-tool:docs", "agent-tool:unknown"] },
-  };
-  const { hostTools } = await extensions.forRun(input);
-  expect(hostTools?.definitions.map((t) => t.name)).toEqual(["docs__search"]);
-  expect((await hostTools?.call("docs__search", {}))?.text).toBe("answer");
-  expect((await hostTools?.call("docs__write", {}))?.isError).toBe(true);
-  expect((await extensions.forRun({ ...input, role: "reviewer" })).hostTools).toBeUndefined();
-  expect(
-    (await extensions.forRun({ ...input, file: { vm: { packages: [] } } })).hostTools,
-  ).toBeUndefined();
-}, 30000);
 test("preview approval needs a live URL, the current head and workspace access", async () => {
   const db = await openStore();
   const result = await saveAndStartWork(db, request());
@@ -783,6 +598,24 @@ async function scheduleFor(
   return result.schedule;
 }
 
+test("saved work and a scheduled proposal still wait silently after a week", async () => {
+  const db = await openStore();
+  const clock = new FakeClock(Date.UTC(2026, 9, 31, 12));
+  const saved = await saveWork(db, request({ actor: ADA, now: clock.now() }));
+  if (!saved.ok) throw new Error(saved.refusal.message);
+  const schedule = await scheduleFor(db, saved, { now: clock.now() });
+  clock.advance(schedule.nextOccurrence! - clock.now());
+  await runWorkScheduleOccurrence(db, { scheduleId: schedule.id, now: clock.now() });
+  await subscribeToReminders(db, ADA.workspaceId);
+  clock.advance(7 * DAY);
+  const report = await sweepLiveness(db, clock.now());
+  expect(report.items.map((row) => [row.state, row.driver])).toEqual([
+    ["proposed", "person"],
+    ["proposed", "person"],
+  ]);
+  expect(await reminders(db)).toEqual({ notes: [], events: [] });
+});
+
 test("one proposal per local occurrence", async () => {
   const db = await openStore();
   const clock = new FakeClock(Date.UTC(2026, 9, 31, 12));
@@ -922,4 +755,18 @@ test("a cancelled proposal does not start", async () => {
   await db.transaction((q) => applyWorkItemEventSteps(q, saved.item.id, "cancel"));
   const start = await startWork(db, { actor: ADA, itemId: saved.item.id });
   expect(!start.ok && start.refusal.reason).toBe("not_proposed");
+});
+
+test("a write that lost a race for a unique row is tried once more", async () => {
+  const db = await openStore();
+  let tries = 0;
+  const again = retryRacedWrite(db, function* (q) {
+    tries++;
+    if (tries === 1)
+      yield* q.exec(
+        q.orm.insert(q.t.workspace).values({ id: "workspace", name: "", createdAt: 1 }),
+      );
+    return tries;
+  });
+  expect(await again).toBe(2);
 });

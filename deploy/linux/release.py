@@ -62,13 +62,8 @@ ASSETS = {
 # Why: What a VM host needs to run issue VMs and build their base disk, without a paws-app checkout.
 VM_HOST_ASSETS = {
     "vm.sh",
-    "disk.sh",
     "paws-issue-vm@.service",
-    "paws-issue-vm-sleep-check@.service",
-    "paws-issue-vm-pool.service",
-    "paws-issue-vm-disk@.service",
     "paws-issue-vm.polkit",
-    "paws-issue-vm-disk.polkit",
     "paws-issue-vm.sysusers",
     "base-disk.sh",
     "provision.sh",
@@ -82,7 +77,6 @@ ROLES = (VM_HOST, ISSUE_VM)
 ASSET_ROLES = {
     "paws-runner.polkit": {ISSUE_VM},
     "paws-issue-vm.polkit": {VM_HOST},
-    "paws-issue-vm-disk.polkit": {VM_HOST},
     "paws-issue-vm.sysusers": {VM_HOST},
 }
 REQUIRED = {

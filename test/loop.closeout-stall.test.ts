@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, test } from "bun:test";
 import { and, eq, isNull } from "drizzle-orm";
-import { runAgent } from "../src/acp";
+import { candidateRef, git, mirrorPath, runAgent } from "../src/acp";
 import { RUNNER_LEASE_GRACE_MS } from "../src/runner-protocol";
 import { FakeClock, JOB_KIND, PawsShutdown, type Clock } from "../src/core";
 import {
@@ -28,11 +28,12 @@ import {
   getLinkAsk,
   getRun,
   getWorkItem,
+  insertRunSteps,
+  setCurrentRunSteps,
   listCloseoutRecoveries,
+  listLastWorkItemEventTimesSteps,
   listJobs,
   listWorkItems,
-  prepareShutdown,
-  recoverOnStartup,
   syncSteps,
   type Db,
   type Q,
@@ -45,13 +46,15 @@ import {
 } from "../src/closeout";
 import { type CandidateIdentity } from "../src/closeout-spec";
 import { createFakeGitHub } from "../packages/plugin-github/src/github";
-import { type AgentLaunch } from "../src/loop";
-import { recoverStalledCloseout } from "../src/loop/closeout-stall";
+import { itemPathId, type AgentLaunch } from "../src/loop";
+import { checkCloseout } from "./closeout-liveness";
 import { copySeededRepo, githubClient, unownedGitExec } from "./e2e-harness";
 import { seed } from "./pglite-fixtures";
 import { workspaceAdmission } from "./fake-workspace";
 import { tempStore } from "./pglite";
 import { seedRunnerLease } from "./runner-lease-seed";
+import { waitFor } from "./wait-for";
+import { fixtureRepositoryConfig } from "./fixture-agents";
 import { forGitHub } from "./github-repository";
 
 const fakeAgent = new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
@@ -258,6 +261,59 @@ test("a successful re-verify after one Closeout fault reaches the merge queue an
   }
 }, 90_000);
 
+test("a commit that comes while the checks of the one before run is not accepted with them", async () => {
+  const f = await verifyingWithHeldGate({ remote: true });
+  try {
+    const item = (await listWorkItems(f.db))[0]!;
+    const checked = f.gate.runs[0]!.headSha;
+    const mirror = mirrorPath(f.paws, "pmdroid", "paws-demo");
+    const ref = candidateRef(itemPathId(item));
+    const who = ["-c", "user.name=a", "-c", "user.email=a@b.c"];
+    const later = ["commit-tree", `${checked}^{tree}`, "-p", checked, "-m", "Later"];
+    const sha = (await git(["-C", mirror, ...who, ...later])).trim();
+    await git(["-C", mirror, "update-ref", ref, sha]);
+    f.release();
+    await f.turn;
+    expect(await getWorkItem(f.db, item.id)).toMatchObject({
+      ...{ state: "verifying", acceptedHead: null },
+    });
+    expect(await closeoutFaultJobs(f.db)).toHaveLength(1);
+  } finally {
+    f.release();
+    await f.turn;
+    await f.close();
+  }
+}, 90_000);
+
+for (const change of ["another run has the work", "another agent wrote it"])
+  test(`the checks don't count any more once ${change}`, async () => {
+    const f = await verifyingWithHeldGate({ remote: true });
+    try {
+      const item = (await listWorkItems(f.db))[0]!;
+      await f.db.transaction(function* (q) {
+        const { runProfile: p } = q.t;
+        const at = eq(p.runId, item.currentRunId!);
+        if (change.startsWith("another agent")) {
+          const { snapshot } = (yield* q.one(q.orm.select().from(p).where(at)))!;
+          const candidate = { ...(snapshot as { candidate: object }).candidate, model: "other" };
+          const other = { ...(snapshot as object), candidate };
+          return yield* q.exec(q.orm.update(p).set({ snapshot: other }).where(at));
+        }
+        const next = yield* insertRunSteps(q, { itemId: item.id, status: "active", now: 1 });
+        return yield* setCurrentRunSteps(q, item.id, next.id, 1);
+      });
+      f.release();
+      await f.turn;
+      expect(await getWorkItem(f.db, item.id)).toMatchObject({
+        ...{ state: change.startsWith("another run") ? "verifying" : "failed", acceptedHead: null },
+      });
+    } finally {
+      f.release();
+      await f.turn;
+      await f.close();
+    }
+  }, 90_000);
+
 test("a reverify waits beside the turn's own Closeout and survives its state change", async () => {
   const f = await verifyingWithHeldGate({ remote: true });
   try {
@@ -364,84 +420,6 @@ test("a check run whose lease lapsed keeps its claim, and a reverify waiting on 
   }
 }, 90_000);
 
-for (const lapsed of [false, true])
-  test(`a re-check run on the runner ${lapsed ? "whose lease expired is lost and checks again" : "is taken over after a Paws restart"}`, async () => {
-    const f = await verifyingWithHeldGate({ remote: true });
-    let release!: () => void;
-    try {
-      f.release();
-      await f.turn;
-      await f.restart();
-      const item = (await listWorkItems(f.db))[0]!;
-      f.gate.held = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-      await enqueueJob(f.db, {
-        queue: JOB_KIND.reverify,
-        payload: { itemId: item.id, reason: "closeout_fault", recheckHead: true },
-        now: Date.now(),
-      });
-      const checking = f.tickReverify();
-      while (f.gate.runs.length < 2) await Bun.sleep(10);
-      const runId = (await getWorkItem(f.db, item.id))!.currentRunId!;
-      expect((await getRun(f.db, runId))?.kind).toBe("recheck");
-      await setRunnerWork(f.db, item.currentRunId!, {
-        runId,
-        endedAt: null,
-        leaseUntil: Date.now() + 60_000,
-      });
-
-      f.throwFromRun(new PawsShutdown());
-      const stopping = f.orchestrator.shutdown();
-      release();
-      await stopping;
-      await checking;
-      f.throwFromRun(null);
-      expect(await runnerWorkOpen(f.db, runId)).toBe(true);
-      await setItem(f.db, item.id, {
-        checkpoint: { ...(await checkpointOf(f.db, item.id)), phase: "verifying" },
-      });
-      const later = lapsed ? Date.now() + 60_001 + RUNNER_LEASE_GRACE_MS : Date.now();
-      await prepareShutdown(f.db, later);
-      expect((await getRun(f.db, runId))?.status).toBe(lapsed ? "lost" : "active");
-      await f.restart();
-      await recoverOnStartup(f.db, later);
-      expect(await getWorkItem(f.db, item.id)).toMatchObject({ state: "verifying" });
-
-      if (!lapsed) await deliverRunnerResult(f.db, runId);
-      const verify = f.gate.run;
-      f.gate.run = async (input) => {
-        if (!lapsed) await setRunnerWork(f.db, runId, { endedAt: Date.now() });
-        return verify(input);
-      };
-      for (let round = 0; round < 5; round++) {
-        for (const job of await listJobs(f.db))
-          if (job.queue === JOB_KIND.reverify && job.status === "pending")
-            await setJob(f.db, job.id, { runAt: 0 });
-        await f.tickReverify();
-        if ((await getWorkItem(f.db, item.id))?.state === "merge_queue") break;
-      }
-      const current = (await getWorkItem(f.db, item.id))!;
-      expect(current.state).toBe("merge_queue");
-      expect(current.currentRunId === runId).toBe(!lapsed);
-      const rechecks = await f.db.run((q) =>
-        q.all(
-          q.orm
-            .select({ id: q.t.run.id })
-            .from(q.t.run)
-            .where(and(eq(q.t.run.itemId, item.id), eq(q.t.run.kind, "recheck"))),
-        ),
-      );
-      expect(rechecks).toHaveLength(lapsed ? 2 : 1);
-      expect(f.gate.runs).toHaveLength(3);
-    } finally {
-      release?.();
-      f.release();
-      await f.turn;
-      await f.close();
-    }
-  }, 90_000);
-
 for (const hold of ["sibling", "live-decide"] as const)
   test(`a ${hold} hold preserves a decide request without spending attempts`, async () => {
     const f = await verifyingWithHeldGate({ remote: true });
@@ -541,9 +519,8 @@ test("a deferred duplicate survives an aborted live Closeout with its flags", as
   }
 }, 90_000);
 
-for (const scenario of ["imported", "retry", "terminal", "mismatch", "question", "reader"] as const)
-  test(`a delivered runner result survives lease grace: ${scenario}`, async () => {
-    const importResult = scenario === "imported";
+for (const scenario of ["terminal", "mismatch"] as const)
+  test(`a delivered result of a finished turn keeps nothing open: ${scenario}`, async () => {
     const f = await verifyingWithHeldGate({ remote: true });
     try {
       f.release();
@@ -569,60 +546,24 @@ for (const scenario of ["imported", "retry", "terminal", "mismatch", "question",
           model: "different-model",
         });
       }
-      let readerBusy = scenario === "reader";
-      const runtime = f.orchestrator as unknown as {
-        options: { remoteExecution: { runInProgress?: (id: string) => Promise<boolean> } };
-      };
-      runtime.options.remoteExecution.runInProgress = async (id) => id === runId && readerBusy;
-      let imported = false;
-      const verify = f.gate.run;
-      f.gate.run = async (input) => {
+      f.gate.run = async () => {
         expect((await getWorkItem(f.db, item.id))?.currentRunId).toBe(runId);
-        expect((await getRun(f.db, runId))?.status).toBe("active");
-        expect(await runnerWorkOpen(f.db, runId)).toBe(true);
-        if (scenario === "question") {
-          await setItem(f.db, item.id, { state: "awaiting_input" });
-          throw new DOMException("fixture question", "AbortError");
-        }
-        if (!importResult) throw new Error("fixture import interrupted");
-        await setRunnerWork(f.db, runId, { endedAt: Date.now() });
-        imported = true;
-        return verify(input);
+        throw new Error("fixture Closeout interrupted");
       };
-      const jobId = await enqueueJob(f.db, {
+      await enqueueJob(f.db, {
         queue: JOB_KIND.reverify,
         payload: { itemId: item.id },
         now: Date.now(),
         maxAttempts: scenario === "terminal" ? 1 : 2,
       });
       await f.tickReverify();
-      if (scenario === "reader") {
-        expect(f.gate.runs).toHaveLength(1);
-        expect((await getRun(f.db, runId))?.status).toBe("active");
-        expect((await listJobs(f.db)).find((j) => j.id === jobId)?.status).toBe("pending");
-        readerBusy = false;
-        await setJob(f.db, jobId, { runAt: 0 });
-        await f.tickReverify();
-      }
-      expect(imported).toBe(importResult);
-      const current = (await getWorkItem(f.db, item.id))!;
-      if (scenario === "terminal") {
-        expect(current.state).toBe("failed");
-        expect((await getRun(f.db, runId))?.status).toBe("lost");
-      } else if (scenario === "question") {
-        expect(current.state).toBe("awaiting_input");
-        expect((await getRun(f.db, runId))?.status).toBe("active");
-      } else {
-        expect((await listJobs(f.db)).find((job) => job.id === jobId)?.status).toBe(
-          importResult ? "done" : "pending",
-        );
-        expect(current).toMatchObject({
-          state: importResult || scenario === "mismatch" ? "merge_queue" : "verifying",
-          currentRunId: runId,
-        });
-        expect((await getRun(f.db, runId))?.status).toBe(importResult ? "ended" : "active");
-      }
-      expect(await runnerWorkOpen(f.db, runId)).toBe(!importResult && scenario !== "terminal");
+      const ended = scenario === "terminal";
+      expect(await getWorkItem(f.db, item.id)).toMatchObject({
+        state: ended ? "failed" : "merge_queue",
+        currentRunId: runId,
+      });
+      expect((await getRun(f.db, runId))?.status).toBe(ended ? "lost" : "active");
+      expect(await runnerWorkOpen(f.db, runId)).toBe(!ended);
     } finally {
       f.release();
       await f.turn;
@@ -647,7 +588,7 @@ test("a prolonged sibling ownership hold cannot interrupt its healthy owner", as
       queue: JOB_KIND.reverify,
       now: Date.now(),
       maxAttempts: 1,
-      payload: { itemId: item.id, verificationWaitSince: Date.now() - 20 * 60_000 },
+      payload: { itemId: item.id },
     });
     await f.tickReverify();
     contexts.delete(item.id);
@@ -672,7 +613,7 @@ test("a long live Closeout finishes without a waiter opening a blocked question"
     const jobId = await enqueueJob(f.db, {
       queue: JOB_KIND.reverify,
       now: Date.now(),
-      payload: { itemId: item.id, decide: true, verificationWaitSince: Date.now() - 30 * 60_000 },
+      payload: { itemId: item.id, decide: true },
     });
     await setJob(f.db, f.jobId, { queue: "held-test-turn" });
     await f.tickReverify();
@@ -682,46 +623,6 @@ test("a long live Closeout finishes without a waiter opening a blocked question"
     f.release();
     await f.turn;
     expect((await getWorkItem(f.db, item.id))?.state).toBe("merge_queue");
-  } finally {
-    f.release();
-    await f.turn;
-    await f.close();
-  }
-}, 90_000);
-
-test("ownership acquired during preparation preserves the original wait timer", async () => {
-  const f = await verifyingWithHeldGate({ remote: true });
-  try {
-    f.release();
-    await f.turn;
-    await f.restart();
-    const item = (await listWorkItems(f.db))[0]!;
-    await setRun(f.db, item.currentRunId!, { status: "active" });
-    const port = f.orchestrator as unknown as {
-      live: Map<string, { itemId: string }>;
-      candidateForItem: (input: typeof item) => Promise<CandidateIdentity | null>;
-    };
-    const candidate = port.candidateForItem.bind(f.orchestrator);
-    port.candidateForItem = async (input) => {
-      const result = await candidate(input);
-      port.live.set(item.currentRunId!, { itemId: item.id });
-      return result;
-    };
-    const since = Date.now() - 19 * 60_000;
-    const jobId = await enqueueJob(f.db, {
-      queue: JOB_KIND.reverify,
-      now: Date.now(),
-      payload: { itemId: item.id, verificationWaitSince: since },
-    });
-    await f.tickReverify();
-    port.live.delete(item.currentRunId!);
-    expect((await listJobs(f.db)).find((j) => j.id === jobId)).toMatchObject({
-      status: "pending",
-      payload: { verificationWaitSince: since },
-      attempts: 0,
-    });
-    expect(f.gate.runs).toHaveLength(1);
-    expect(await f.openQuestion()).toBeNull();
   } finally {
     f.release();
     await f.turn;
@@ -756,7 +657,7 @@ for (const state of [
       });
       const jobId = await enqueueJob(f.db, {
         queue: JOB_KIND.reverify,
-        payload: { itemId: item.id, verificationWaitSince: Date.now() - 30 * 60_000 },
+        payload: { itemId: item.id },
         now: Date.now(),
       });
       await f.tickReverify();
@@ -773,91 +674,6 @@ for (const state of [
       await f.close();
     }
   }, 90_000);
-
-test("an ownership timer is cleared before work and a later hold starts a fresh timer", async () => {
-  const f = await verifyingWithHeldGate({ remote: true });
-  try {
-    f.release();
-    await f.turn;
-    await f.restart();
-    const item = (await listWorkItems(f.db))[0]!;
-    const contexts = (f.orchestrator as unknown as { jobContexts: Map<string, unknown> })
-      .jobContexts;
-    const jobId = await enqueueJob(f.db, {
-      queue: JOB_KIND.reverify,
-      payload: { itemId: item.id, verificationWaitSince: Date.now() - 19 * 60_000 },
-      now: Date.now(),
-    });
-    let entered = false;
-    f.gate.run = async () => {
-      entered = true;
-      expect((await listJobs(f.db)).find((job) => job.id === jobId)?.payload).not.toHaveProperty(
-        "verificationWaitSince",
-      );
-      throw new Error("fixture transport pause");
-    };
-    await f.tickReverify();
-    expect(entered).toBe(true);
-    expect((await listJobs(f.db)).find((job) => job.id === jobId)?.status).toBe("pending");
-    contexts.set(item.id, {
-      isCurrent: async () => true,
-      isCurrentSteps: () => syncSteps(() => true),
-    });
-    await setJob(f.db, jobId, { runAt: 0 });
-    await f.tickReverify();
-    contexts.delete(item.id);
-    const waiting = (await listJobs(f.db)).find((job) => job.id === jobId)!;
-    expect(waiting.status).toBe("pending");
-    expect(
-      (waiting.payload as { verificationWaitSince: number }).verificationWaitSince,
-    ).toBeGreaterThan(Date.now() - 10_000);
-    expect(await f.openQuestion()).toBeNull();
-  } finally {
-    f.release();
-    await f.turn;
-    await f.close();
-  }
-}, 90_000);
-
-test("an ownership timeout whose question can't be asked has a terminal outcome", async () => {
-  const f = await verifyingWithHeldGate({ remote: true });
-  try {
-    f.release();
-    await f.turn;
-    await f.restart();
-    const item = (await listWorkItems(f.db))[0]!;
-    const internals = f.orchestrator as unknown as {
-      jobContexts: Map<string, unknown>;
-      askCloseoutHelp: () => Promise<void>;
-    };
-    await setRun(f.db, item.currentRunId!, { status: "active" });
-    await setRunnerWork(f.db, item.currentRunId!, {
-      endedAt: null,
-      leaseUntil: Date.now() + 60_000,
-    });
-    await runnerEvent(f.db, item.currentRunId!, Date.now());
-    internals.askCloseoutHelp = async () => {
-      throw new Error("fixture notification unavailable");
-    };
-    const jobId = await enqueueJob(f.db, {
-      queue: JOB_KIND.reverify,
-      maxAttempts: 1,
-      payload: { itemId: item.id, verificationWaitSince: Date.now() - 30 * 60_000 },
-      now: Date.now(),
-    });
-    await f.tickReverify();
-    internals.jobContexts.delete(item.id);
-    expect((await getWorkItem(f.db, item.id))?.state).toBe("failed");
-    expect(["done", "cancelled"]).toContain(
-      (await listJobs(f.db)).find((job) => job.id === jobId)?.status ?? "",
-    );
-    expect(f.gate.runs).toHaveLength(1);
-  } finally {
-    f.release();
-    await f.turn;
-    await f.close();
-  }
-}, 90_000);
 
 for (const [state, lease] of [
   ["verifying", "missing"],
@@ -914,44 +730,19 @@ for (const [state, lease] of [
       });
       await f.tickReverify();
 
-      const waiting = lease === "live" || lease === "grace";
       expect((await listJobs(f.db)).find((job) => job.id === jobId)).toMatchObject({
-        status: waiting ? "pending" : "done",
-        attempts: waiting ? 0 : 1,
+        status: "done",
+        attempts: 1,
         lastError: null,
       });
-      if (waiting) {
-        expect(f.gate.runs).toHaveLength(1);
-        expect((await getRun(f.db, runId))?.status).toBe("active");
-        expect(await getWorkItem(f.db, item.id)).toMatchObject({
-          state,
-          currentRunId: runId,
-        });
-        // Invariant: The same durable request must take over promptly once the lease expires.
-        await setRunnerWork(f.db, runId, {
-          leaseUntil: Date.now() - RUNNER_LEASE_GRACE_MS - 1_000,
-        });
-        await setJob(f.db, jobId, { runAt: 0 });
-        await f.tickReverify();
-        expect((await listJobs(f.db)).find((job) => job.id === jobId)).toMatchObject({
-          status: "done",
-          attempts: 1,
-          lastError: null,
-        });
-      }
-      {
-        expect(f.gate.runs).toHaveLength(2);
-        expect(rounds).toBe(state === "merge_queue" ? 1 : 0);
-        expect((await getRun(f.db, runId))?.status).toBe("lost");
-        expect(await runnerWorkOpen(f.db, runId)).toBe(false);
-        const current = (await getWorkItem(f.db, item.id))!;
-        expect(current.state).toBe("merge_queue");
-        expect(current.currentRunId).not.toBe(runId);
-        expect(await getRun(f.db, current.currentRunId!)).toMatchObject({
-          kind: "recheck",
-          status: "ended",
-        });
-      }
+      expect(f.gate.runs).toHaveLength(2);
+      expect(rounds).toBe(state === "merge_queue" ? 1 : 0);
+      expect((await getRun(f.db, runId))?.status).toBe("lost");
+      expect(await runnerWorkOpen(f.db, runId)).toBe(false);
+      expect(await getWorkItem(f.db, item.id)).toMatchObject({
+        state: "merge_queue",
+        currentRunId: runId,
+      });
       expect(await f.openQuestion()).toBeNull();
       expect(f.stalls()).toEqual([]);
       expect(
@@ -969,50 +760,6 @@ for (const [state, lease] of [
           ),
         ),
       ).toEqual([]);
-    } finally {
-      f.release();
-      await f.turn;
-      await f.close();
-    }
-  }, 90_000);
-
-for (const owner of ["acme-b", "acme-a"])
-  test(`a reverify ${owner === "acme-b" ? "reattaches to a recheck this instance took over" : "waits on a recheck another instance runs"}`, async () => {
-    const f = await verifyingWithHeldGate({ remote: true, instanceId: "acme-b" });
-    const mine = owner === "acme-b";
-    try {
-      f.release();
-      await f.turn;
-      await f.restart();
-      const item = (await listWorkItems(f.db))[0]!;
-      const runId = item.currentRunId!;
-      await setItem(f.db, item.id, {
-        state: "verifying",
-        checkpoint: { ...(await checkpointOf(f.db, item.id)), phase: "verifying" },
-      });
-      await setRun(f.db, runId, { status: "active", kind: "recheck", ownerInstance: owner });
-      await setRunnerWork(f.db, runId, { endedAt: null, leaseUntil: Date.now() + 60_000 });
-      await runnerEvent(f.db, runId, Date.now());
-      const jobId = await enqueueJob(f.db, {
-        queue: JOB_KIND.reverify,
-        payload: { itemId: item.id },
-        maxAttempts: 1,
-        now: Date.now(),
-      });
-      await f.tickReverify();
-
-      expect((await listJobs(f.db)).find((job) => job.id === jobId)?.status).toBe(
-        mine ? "done" : "pending",
-      );
-      expect(f.gate.runs).toHaveLength(mine ? 2 : 1);
-      expect(await getWorkItem(f.db, item.id)).toMatchObject({
-        state: mine ? "merge_queue" : "verifying",
-        currentRunId: runId,
-      });
-      expect((await getRun(f.db, runId))?.status).toBe(mine ? "ended" : "active");
-      expect(
-        f.lines().filter((line) => line === `run ${runId} reattached item=${item.id}`),
-      ).toHaveLength(mine ? 1 : 0);
     } finally {
       f.release();
       await f.turn;
@@ -1270,7 +1017,13 @@ async function deliverRunnerResult(db: Db, runId: string): Promise<void> {
 }
 
 async function verifyingWithHeldGate(
-  options: { publicUrl?: string; remote?: boolean; instanceId?: string } = {},
+  options: {
+    publicUrl?: string;
+    remote?: boolean;
+    instanceId?: string;
+    clock?: Clock;
+    quietMinutes?: number;
+  } = {},
 ) {
   const layout = await repoLayout();
   const issues: TestIssue[] = [
@@ -1281,7 +1034,7 @@ async function verifyingWithHeldGate(
       description: null,
     },
   ];
-  const clock: Clock = { now: () => Date.now(), mono: () => performance.now() };
+  const clock: Clock = options.clock ?? { now: () => Date.now(), mono: () => performance.now() };
   const { db, close: closeDb } = await tempStore();
   const jobs = new JobLoop(db, clock);
   const outbox = new OutboxDispatcher(db, clock);
@@ -1336,10 +1089,16 @@ async function verifyingWithHeldGate(
         client: githubClient(layout.bare, github),
       })),
       launch,
-      ...(options.remote
-        ? { remoteExecution: { agentForItem: () => runAgent, agentForSession: () => runAgent } }
-        : {}),
+      ...(options.remote ? { remoteExecution: { agentForItem: () => runAgent } } : {}),
       closeoutGate: () => gate,
+      ...(options.quietMinutes
+        ? {
+            readRepositoryConfig: async (mirror: string, commit?: string) => ({
+              ...(await fixtureRepositoryConfig(mirror, commit)),
+              limits: { closeout_quiet_minutes: options.quietMinutes },
+            }),
+          }
+        : {}),
       journal: (line) => lines.push(line),
       ...(options.publicUrl ? { publicUrl: options.publicUrl } : {}),
       ...(options.instanceId ? { instanceId: options.instanceId } : {}),
@@ -1463,7 +1222,6 @@ test("Retry Closeout on a policy that did not load verifies the same head into t
         questionId: question.id,
         answer: "Retry Closeout",
         answeredBy: TEST_STARTER,
-        answeredByName: "Ada",
       }),
     ).toBe("answered");
     expect((await getWorkItem(f.db, item.id))?.state).toBe("verifying");
@@ -1507,29 +1265,40 @@ async function runnerEvent(db: Db, runId: string, receivedAt: number): Promise<v
   );
 }
 
-test("PAS-2017 live runner still asks after twenty minutes", async () => {
-  const f = await verifyingWithHeldGate({ remote: true });
+test("a repository quiet limit stops the live verification and asks once", async () => {
+  const clock = new FakeClock(Date.now() + 1000);
+  const f = await verifyingWithHeldGate({ clock, quietMinutes: 30 });
   try {
-    f.release();
-    await f.turn;
-    await f.restart();
     const item = (await listWorkItems(f.db))[0]!;
-    await setItem(f.db, item.id, { state: "verifying" });
-    await setRun(f.db, item.currentRunId!, { status: "active" });
     await setRunnerWork(f.db, item.currentRunId!, {
       endedAt: null,
-      leaseUntil: Date.now() + 60_000,
+      leaseUntil: clock.now() + 60 * 60_000,
     });
-    await runnerEvent(f.db, item.currentRunId!, Date.now());
-    await enqueueJob(f.db, {
+    const since = (await f.db.run((q) => listLastWorkItemEventTimesSteps(q, [item.id]))).get(
+      item.id,
+    )!;
+    const sibling = await enqueueJob(f.db, {
       queue: JOB_KIND.reverify,
-      payload: { itemId: item.id, verificationWaitSince: Date.now() - 20 * 60_000 },
-      now: Date.now(),
+      now: clock.now(),
+      payload: { itemId: item.id, decide: true },
     });
     await f.tickReverify();
+    expect((await getJob(f.db, sibling))?.status).toBe("pending");
+    clock.advance(since + 30 * 60_000 - 1 - clock.now());
+    await checkCloseout(f.db, { now: clock.now(), ...f.orchestrator.closeoutMonitor() });
+    expect((await getJob(f.db, f.jobId))?.status).toBe("running");
+    clock.advance(1);
+    const sweep = checkCloseout(f.db, { now: clock.now(), ...f.orchestrator.closeoutMonitor() });
+    await waitFor(async () => (await getJob(f.db, f.jobId))?.status === "cancelled");
+    f.throwFromRun(new PawsShutdown());
+    f.release();
+    await f.turn;
+    await sweep;
+    expect((await getJob(f.db, sibling))?.status).toBe("cancelled");
+    await checkCloseout(f.db, { now: clock.now(), ...f.orchestrator.closeoutMonitor() });
     expect((await getWorkItem(f.db, item.id))?.state).toBe("awaiting_input");
-    expect(await f.openQuestion()).not.toBeNull();
-    expect(f.gate.runs).toHaveLength(1);
+    expect((await f.openQuestion())?.reason).toBe("closeout_quiet");
+    expect(await listCloseoutRecoveries(f.db, item.id)).toHaveLength(1);
   } finally {
     f.release();
     await f.turn;
@@ -1564,8 +1333,9 @@ test.each([
       await mark();
       const cancelled: string[] = [];
       const recover = () =>
-        recoverStalledCloseout(db, {
+        checkCloseout(db, {
           now: clock.now(),
+          limits: async () => ({ closeout_quiet_minutes: 15 }),
           candidateCiMaxWaitMs: maxWaitMinutes === undefined ? undefined : maxWaitMinutes * 60_000,
           async cancel(id) {
             cancelled.push(id);

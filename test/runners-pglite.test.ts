@@ -8,19 +8,15 @@ import {
   getRunnerSteps,
   listRunnerOverviewSteps,
   listRunnersSteps,
-  recentRunnersSteps,
   recordRunnerAgentUsageSteps,
   recordRunnerHostStatusSteps,
   runnerAgentUsageSteps,
   connectableRunnersSteps,
   runnerForTokenSteps,
   runnerHostVersionSteps,
-  runnerOwnerSteps,
   runnerStandingSteps,
   runnerTargetForRestoreSteps,
   runRunnerAvailabilitySteps,
-  runRunnerNameSteps,
-  runnerRepositoryListsSteps,
   storedRunnerNameSteps,
   updateRunnerStatusSteps,
   type Db,
@@ -80,18 +76,6 @@ function* insertEnrollmentSteps(q: Q) {
     workspaceId: "acme",
     userId: "owner",
     name: "laptop",
-    expiresAt: NOW + 100,
-    now: NOW,
-  });
-}
-
-function* insertEnrollmentStepsWith(q: Q, id: string, tokenHash: string) {
-  yield* createRunnerEnrollmentSteps(q, {
-    id,
-    tokenHash,
-    workspaceId: "acme",
-    userId: "owner",
-    name: id,
     expiresAt: NOW + 100,
     now: NOW,
   });
@@ -160,27 +144,15 @@ describePglite((connect) => {
       revokedAt: null,
       lastSeenAt: 900,
     });
-    expect(await db.run((q) => runnerOwnerSteps(q, "box"))).toEqual({
-      workspaceId: "acme",
-      userId: "owner",
-    });
-    expect(await db.run((q) => runnerOwnerSteps(q, "gone"))).toBeNull();
-    expect(await db.run((q) => recentRunnersSteps(q, 800))).toEqual([
-      { id: "box", workspaceId: "acme" },
-      { id: "later", workspaceId: "acme" },
-    ]);
-    expect(await db.run((q) => recentRunnersSteps(q, 900))).toEqual([]);
   });
 
-  test("a run's runner is named and its availability reported", async () => {
+  test("the availability of a run's runner is reported", async () => {
     const db = await open();
     await db.run(function* (q) {
       yield* insertRunnerSteps(q, "box");
       yield* insertWorkSteps(q, "run-1");
     });
 
-    expect(await db.run((q) => runRunnerNameSteps(q, "run-1"))).toBe("box");
-    expect(await db.run((q) => runRunnerNameSteps(q, "gone"))).toBeNull();
     expect(await db.run((q) => runRunnerAvailabilitySteps(q, "run-1"))).toEqual({
       id: "box",
       name: "box",
@@ -204,7 +176,6 @@ describePglite((connect) => {
       version: null,
       idle: true,
       slots: { used: 0, total: 1 },
-      concurrency: null,
       conversations: null,
       running: [],
     });
@@ -264,9 +235,7 @@ describePglite((connect) => {
         50,
       );
       yield* q.exec(
-        q.orm
-          .insert(runnerCapacity)
-          .values({ runnerId: "box", capacity: 8, ceiling: 10, desired: 2, conversation: 3 }),
+        q.orm.insert(runnerCapacity).values({ runnerId: "box", capacity: 1, conversation: 3 }),
       );
       yield* insertWorkSteps(q, "run-1", { createdAt: 1 });
       yield* insertWorkSteps(q, "run-2", { createdAt: 2, leaseUntil: 0 });
@@ -337,10 +306,8 @@ describePglite((connect) => {
       },
       os: { id: "ubuntu", version: null },
       version: "0.1.84",
-      slots: { used: 4, total: 2 },
-      concurrency: { desired: 2, applied: 8, ceiling: 10 },
+      slots: { used: 4, total: 1 },
       conversations: { used: 1, total: 3 },
-      skills: [],
       runtimes: [],
       codingAgents: [],
     });
@@ -438,42 +405,6 @@ describePglite((connect) => {
     });
   });
 
-  test("an enrollment's starting repository list becomes the runner's page list", async () => {
-    const db = await open();
-    await db.run((q) => insertRunnerSteps(q, "box"));
-    await db.transaction(function* (q) {
-      yield* createRunnerEnrollmentSteps(q, {
-        id: "dashboard",
-        tokenHash: "token",
-        workspaceId: "acme",
-        userId: "owner",
-        name: "laptop",
-        expiresAt: NOW + 100,
-        now: NOW,
-        adminRepositories: [],
-      });
-      yield* insertEnrollmentStepsWith(q, "vm", "token-vm");
-    });
-    await db.transaction((q) => enrollSteps(q));
-    await db.transaction(function* (q) {
-      return yield* enrollRunnerSteps(q, {
-        tokenHash: "token-vm",
-        runnerId: "vm-runner",
-        name: "vm",
-        runnerTokenHash: "vm",
-        now: NOW,
-      });
-    });
-    expect(await db.run((q) => runnerRepositoryListsSteps(q, "paired"))).toEqual({
-      admin: [],
-      host: null,
-    });
-    expect(await db.run((q) => runnerRepositoryListsSteps(q, "vm-runner"))).toEqual({
-      admin: null,
-      host: null,
-    });
-  });
-
   test("an enrollment pairs one runner once and refuses past the pending limit", async () => {
     const db = await open();
     await db.run((q) => insertRunnerSteps(q, "box"));
@@ -484,11 +415,9 @@ describePglite((connect) => {
       userId: "owner",
       name: "laptop",
       expiresAt: NOW + 100,
-      adminRepositories: null,
       issueVmId: null,
       issueVmGeneration: null,
       kind: "personal",
-      vmHostSettings: null,
     };
     expect(await db.run((q) => findRunnerEnrollmentSteps(q, "token", NOW))).toEqual(enrollment);
     expect(await db.run((q) => findRunnerEnrollmentSteps(q, "token", NOW + 100))).toBeNull();

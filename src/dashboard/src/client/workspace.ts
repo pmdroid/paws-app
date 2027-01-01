@@ -1,10 +1,12 @@
+import { clearGuide, renderInvitation, initializeGuide, type GuideProgress } from "./onboarding";
 import { initializeAccountSettings } from "./account-settings";
+import type { ViewStatus } from "./issue-tracker";
 import { initializeConnections } from "./connections-settings";
 import { clearAllTextDrafts } from "./draft-store";
 import { setWorkspaceReader } from "./workspace-identity";
-import { initializeIssueViewPreference } from "./issue-view-preference";
+import { loadPersonalAppearance } from "./appearance";
 import { journalCaught } from "../journal";
-import { setSettingsAdmin, type SettingsPage } from "./settings-pages";
+import { setSettingsAdmin, setPersonalAgents, type SettingsPage } from "./settings-pages";
 import { renderMarkup } from "./theme";
 import type { CodeHostGuide } from "../../../plugins";
 import { setRunningCodeHost } from "./running-code-host";
@@ -14,6 +16,8 @@ import { renderSetupScreen } from "./setup-screen";
 import { errorBanner } from "./page-states";
 
 type BrowserSession = {
+  workspacePays?: boolean;
+  projects?: boolean;
   codeHostMissing?: boolean;
   userId?: string;
   role: string;
@@ -22,6 +26,8 @@ type BrowserSession = {
   csrfToken: string;
   workspaces: { id: string; name: string; role: string }[];
   setup?: { complete: boolean };
+  onboarding?: GuideProgress | null;
+  commitCredit?: string | null;
   codeHost?: CodeHostGuide;
   /* Invariant: A local Paws has one owner and no sign-in. The server stores it, so nothing here guesses it from a missing route. */
   mode?: "local" | "connected";
@@ -61,21 +67,28 @@ export function takeSignInReturn(): string | null {
   }
 }
 
-export async function initializeWorkspaceAccess(page: () => SettingsPage | null): Promise<boolean> {
+export async function initializeWorkspaceAccess(
+  page: () => SettingsPage | null,
+  summary?: (value: ViewStatus) => void,
+): Promise<boolean> {
   let ready = false;
   try {
-    ready = await loadWorkspaceAccess(page);
+    ready = await loadWorkspaceAccess(page, summary);
     return ready;
   } finally {
     if (!ready) {
       setWorkspaceReader("");
+      loadPersonalAppearance();
       signedInWorkspace = null;
       setSettingsAdmin(false);
     }
   }
 }
 
-async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boolean> {
+async function loadWorkspaceAccess(
+  page: () => SettingsPage | null,
+  summary?: (value: ViewStatus) => void,
+): Promise<boolean> {
   const root = document.querySelector<HTMLElement>("#workspace-access");
   let response: Response;
   try {
@@ -88,6 +101,7 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
     }
     return false;
   }
+  if (!response.ok) clearGuide();
   if (response.status === 401 || response.status === 403) {
     clearAllTextDrafts();
     const state = (await response.json().catch((caughtError4) => {
@@ -103,10 +117,15 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
     rememberSignInReturn();
     const evidence = /^(?:\/dashboard)?\/evidence\/[^/]+\/?$/.test(location.pathname);
     if (content !== null)
-      renderMarkup(
-        content,
-        `<section class="login-panel"><h1>${evidence ? "Sign in to view this evidence" : "Sign in to Paws"}</h1><p class="setup-lede">Use the GitHub account a workspace admin invited.</p>${configured ? '<a class="btn primary" href="/auth/github">Sign in with GitHub</a>' : '<p role="status">The Paws server needs its GitHub App credentials. Ask the server operator to configure them, then reload this page.</p>'}</section>`,
-      );
+      renderInvitation(content, {
+        configured,
+        evidence,
+        prompt: "Use the GitHub account a workspace admin invited.",
+        signIn: "Sign in with GitHub",
+        href: "/auth/github",
+        failure:
+          "The Paws server needs its GitHub App credentials. Ask the server operator to configure them, then reload this page.",
+      });
     if (root !== null) root.hidden = true;
     return false;
   }
@@ -134,15 +153,30 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
   setWorkspaceReader(
     JSON.stringify([session.userId ?? null, session.workspaceId, session.role]),
     true,
+    local,
+    session.projects === true && session.role === "admin",
   );
   signedInWorkspace =
     session.workspaces.find((workspace) => workspace.id === session.workspaceId)?.name ?? null;
   setRunningCodeHost(session.codeHost, session.mode === "local");
   setSettingsAdmin(session.role === "admin");
+  setPersonalAgents(session.workspacePays !== true, true);
+  loadPersonalAppearance();
   const named = signedInWorkspace ?? "Workspace";
   const csrf = document.querySelector('meta[name="paws-csrf"]');
   csrf?.setAttribute("content", session.csrfToken);
-  if (session.setup?.complete === false) {
+  initializeGuide(session.onboarding, {
+    role: session.role === "admin" ? "admin" : "member",
+    workspaceId: session.workspaceId,
+    name: named,
+    local,
+    user: session.user?.name || "Your account",
+    handle:
+      session.user?.email?.match(/^\d+\+([a-z0-9-]+)@users\.noreply\.github\.com$/i)?.[1] ?? null,
+    credit: session.commitCredit,
+    csrf: session.csrfToken,
+  });
+  if (session.onboarding === undefined && session.setup?.complete === false) {
     setLoginLayout(true);
     if (root !== null) root.hidden = true;
     const content = document.querySelector<HTMLElement>("#page-content");
@@ -151,6 +185,7 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
         admin: session.role === "admin",
         csrfToken: session.csrfToken,
         host: session.codeHost,
+        step: (step) => summary?.({ tone: "accent", label: "Step " + step + " of 3" }),
         signOut: () => signOut(session.csrfToken),
       });
     return false;
@@ -169,15 +204,14 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
   );
   const account = root.querySelector<HTMLElement>("#account-settings")!;
   initializeConnections(root.querySelector<HTMLElement>("#connections-settings")!, {
+    summary,
     csrfToken: session.csrfToken,
     local,
     codeHostMissing: session.codeHostMissing === true,
   });
-  if (local) initializeIssueViewPreference(account);
-  else
-    initializeAccountSettings(account, { ...session, workspace: named }, () =>
-      signOut(session.csrfToken),
-    );
+  initializeAccountSettings(account, { ...session, workspace: named, local }, () =>
+    signOut(session.csrfToken),
+  );
   showWorkspaceSettingsPage(page());
   return true;
 }
@@ -186,12 +220,7 @@ export function showWorkspaceSettingsPage(page: SettingsPage | null): void {
   for (const section of document.querySelectorAll<HTMLElement>(
     "#workspace-access [data-settings-page]",
   ))
-    section.hidden =
-      section.dataset.settingsPage !== page &&
-      !(page === "agent-accounts" && section.id === "account-settings");
-  document
-    .querySelector("#account-settings")
-    ?.classList.toggle("profile-only", page === "agent-accounts");
+    section.hidden = section.dataset.settingsPage !== page;
   settingsPageShown(page);
 }
 

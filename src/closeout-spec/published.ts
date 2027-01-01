@@ -3,13 +3,13 @@ import type { GitReader } from "./policy/git";
 import { anyPathMatches, pathMatches } from "./evaluate/paths";
 import { scrubCommandEnv } from "./run/env";
 import { DIFF_OUTPUT_BYTES, git } from "./run/exec";
-import type { EvidenceApproval, PublishedEvidence } from "./types";
+import type { PublishedEvidence } from "./types";
 
 export async function publishedAtHead(
   repo: string,
   head: string,
   published: readonly PublishedEvidence[],
-  items: readonly { id: string; paths?: readonly string[] }[],
+  items: readonly { id: string; paths?: readonly string[]; thisCommit?: true }[],
   env: Record<string, string>,
   base?: string,
   compare?: GitReader["compare"],
@@ -40,6 +40,7 @@ export async function publishedAtHead(
   for (const entry of published) {
     const paths = pathsOf(items, entry.checkId);
     if (entry.commit === head) kept.push(entry);
+    else if (items.some((item) => item.id === entry.checkId && item.thisCommit)) continue;
     else if (!COMMIT.test(entry.commit)) continue;
     else if (await isAncestor(entry.commit)) kept.push(entry);
     else if (await unchangedSince(repo, entry.commit, head, paths, env)) kept.push(entry);
@@ -48,38 +49,6 @@ export async function publishedAtHead(
       (await sameOwnChanges(repo, entry.commit, head, base, paths, env))
     )
       kept.push(entry);
-  }
-  return kept;
-}
-
-export async function approvalsAtHead(
-  repo: string,
-  head: string,
-  approvals: readonly EvidenceApproval[],
-  items: readonly { id: string; paths?: readonly string[] }[],
-  env: Record<string, string> = scrubCommandEnv(),
-  base?: string,
-): Promise<EvidenceApproval[]> {
-  const kept: EvidenceApproval[] = [];
-  for (const approval of approvals) {
-    if (approval.commit === undefined || approval.commit === head) kept.push(approval);
-    else if (!COMMIT.test(approval.commit)) continue;
-    else if (
-      await untouchedSince(repo, approval.commit, head, pathsOf(items, approval.checkId), env)
-    )
-      kept.push(approval);
-    else if (
-      base !== undefined &&
-      (await sameOwnChanges(
-        repo,
-        approval.commit,
-        head,
-        base,
-        pathsOf(items, approval.checkId),
-        env,
-      ))
-    )
-      kept.push(approval);
   }
   return kept;
 }
@@ -191,18 +160,6 @@ async function ownChanges(
   );
   if (!diff.ok) return null;
   return normalizedDiff(diff.stdout.toString("utf8"));
-}
-
-async function untouchedSince(
-  repo: string,
-  commit: string,
-  head: string,
-  patterns: readonly string[] | undefined,
-  env: Record<string, string>,
-): Promise<boolean> {
-  const changed = await changedPaths(repo, commit, head, env);
-  if (changed === null) return false;
-  return patterns?.length ? !anyPathMatches(patterns, changed) : changed.length === 0;
 }
 
 async function changedPaths(

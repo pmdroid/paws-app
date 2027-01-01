@@ -9,7 +9,6 @@ import {
   transition,
   type WorkCommand,
 } from "../core";
-import { commandInstance, forwardCommandSteps } from "./command-delivery";
 import { applyWorkItemEventSteps, getWorkItemSteps, type WorkItemRecord } from "./items";
 import {
   claimNextJobSteps,
@@ -31,7 +30,8 @@ import {
   stoppedResponseSteps,
   withOpenFindingsSteps,
 } from "./stop-response";
-import { mergeCallInFlightSteps, getConfirmedRemoteMergeSteps } from "./remote-merges";
+import { giveMergeUpSteps, mergeCallInFlightSteps } from "./delivery-executions";
+import { getConfirmedRemoteMergeSteps } from "./remote-merges";
 import { type Q, type Db, type Steps } from "./db";
 import { trackerLabel, trackerName } from "./tracker-label";
 
@@ -69,9 +69,8 @@ export async function applyWorkCommand(
   options: CommandOptions = {},
 ): Promise<{ applied: boolean; deferred?: boolean }> {
   const notifications = { ready: false };
-  const self = commandInstance(store);
   const result = await store.transaction((q) =>
-    applyWorkCommandSteps(q, command, now, response, options, self, notifications),
+    applyWorkCommandSteps(q, command, now, response, options, notifications),
   );
   if (notifications.ready) emitJobReady(store);
   return result;
@@ -83,14 +82,11 @@ export function* applyWorkCommandSteps(
   now = command.requestedAt,
   response?: string,
   options: CommandOptions = {},
-  self?: string,
   notifications = { ready: false },
 ): Steps<{ applied: boolean; deferred?: boolean }> {
   const result = yield* applyCommandRowsSteps(q, command, now, response, options, notifications);
-  if (result.applied && self !== undefined) {
-    const forwarded = yield* forwardCommandSteps(q, self, command, now);
-    notifications.ready ||= forwarded.inserted;
-  }
+  // Why: Every control plane that still works on the item then sees at once that it lost its job.
+  notifications.ready ||= result.applied;
   return result;
 }
 
@@ -104,9 +100,12 @@ export function* applyCommandRowsSteps(
 ): Steps<{ applied: boolean; deferred?: boolean }> {
   return yield* q.transaction(function* (tx0) {
     const { workItem, question, job: jobTable } = tx0.t;
-    const item = yield* getWorkItemSteps(tx0, command.itemId);
+    const item = yield* getWorkItemSteps(tx0, command.itemId, true);
     if (item === null) return { applied: false };
-    if (!isTerminalWorkItemState(item.state) && (yield* mergeCallInFlightSteps(tx0, item.id))) {
+    const calling =
+      !isTerminalWorkItemState(item.state) && (yield* mergeCallInFlightSteps(tx0, item.id));
+    const lost = calling ? yield* giveMergeUpSteps(tx0, item.id, now) : null;
+    if (calling && lost === null) {
       /* Invariant: The command row is the durable request. Do not fence the lane before it
        * records GitHub's fact.
        */
@@ -147,14 +146,14 @@ export function* applyCommandRowsSteps(
       options.keepPullRequest !== false &&
       (item.state === "paused" || transition(item.state, "pause").ok)
     )
-      return yield* pauseFromTrackerSteps(tx0, item, now);
+      return yield* pauseFromTrackerSteps(tx0, item, now, lost);
     if (!transition(item.state, "cancel").ok) return { applied: false };
     try {
       yield* tx0.transaction(function* (tx1) {
         if (!(yield* haltSteps(tx1, item, now))) throw new Error("Stop owner changed");
         yield* applyWorkItemEventSteps(tx1, item.id, "cancel", {
           now,
-          reason: options.cancelReason,
+          reason: lost || undefined,
         });
       });
     } catch (caughtError1) {
@@ -228,7 +227,7 @@ export function* applyCommandRowsSteps(
         : command.source === "dashboard"
           ? "Stopped from Paws."
           : "Stopped.");
-    const text =
+    const text = said(
       options.responseOnly && response !== undefined
         ? response
         : yield* withOpenFindingsSteps(
@@ -238,7 +237,9 @@ export function* applyCommandRowsSteps(
               reason: response !== undefined,
               pullClosing: closing,
             }),
-          );
+          ),
+      lost,
+    );
     yield* enqueueOutboxOnceSteps(tx0, {
       target: OUTBOX_ACTIVITY.target,
       op: OUTBOX_ACTIVITY.op,
@@ -263,11 +264,12 @@ export function* applyCommandRowsSteps(
 }
 
 type CommandOptions = {
-  cancelReason?: string;
   keepPullRequest?: boolean;
   responseOnly?: boolean;
   closePullRequest?: { comment: string };
 };
+
+const said = (...parts: readonly (string | null | undefined)[]) => parts.filter(Boolean).join(" ");
 
 const PAUSED_RESPONSE = "Paused. Reply here or re-delegate to continue.";
 
@@ -275,12 +277,13 @@ export function* pauseFromTrackerSteps(
   q: Q,
   item: WorkItemRecord,
   now: number,
+  lost: string | null = null,
 ): Steps<{ applied: boolean }> {
   if (item.state !== "paused") {
     try {
       yield* q.transaction(function* (tx2) {
         if (!(yield* haltSteps(tx2, item, now))) throw new Error("Stop owner changed");
-        yield* applyWorkItemEventSteps(tx2, item.id, "pause", { now });
+        yield* applyWorkItemEventSteps(tx2, item.id, "pause", { now, reason: lost ?? undefined });
       });
     } catch (caughtError) {
       journalCaught(caughtError, "commands.pauseFromTracker.applyWorkItemEvent", item.id);
@@ -296,7 +299,12 @@ export function* pauseFromTrackerSteps(
     delivery: "stop",
     generation,
     idempotencyKey: `command:stop:${sessionId}:${generation}`,
-    payload: { sessionId, kind: "response", body: PAUSED_RESPONSE, id: crypto.randomUUID() },
+    payload: {
+      sessionId,
+      kind: "response",
+      body: said(PAUSED_RESPONSE, lost),
+      id: crypto.randomUUID(),
+    },
     now,
   });
   return { applied: true };
@@ -306,7 +314,6 @@ export function* drainCommandsSteps(
   q: Q,
   delivered: (command: WorkCommand) => void,
   now = Date.now(),
-  self?: string,
   ready: () => void = () => {},
 ): Steps<number> {
   let handled = 0;
@@ -326,15 +333,7 @@ export function* drainCommandsSteps(
     const result =
       command !== null
         ? yield* q.transaction((tx) =>
-            applyWorkCommandSteps(
-              tx,
-              command,
-              now,
-              saved.response,
-              saved.options,
-              self,
-              notifications,
-            ),
+            applyWorkCommandSteps(tx, command, now, saved.response, saved.options, notifications),
           )
         : null;
     if (notifications.ready) ready();
@@ -363,18 +362,12 @@ export function* drainCommandsSteps(
   return handled;
 }
 
-export async function drainCommands(
-  store: Db,
-  bus: CommandBus,
-  now = Date.now(),
-  self = commandInstance(store),
-): Promise<number> {
+export async function drainCommands(store: Db, bus: CommandBus, now = Date.now()): Promise<number> {
   return await store.run((q) =>
     drainCommandsSteps(
       q,
       (command) => bus.emit(command),
       now,
-      self,
       () => emitJobReady(store),
     ),
   );
@@ -385,13 +378,12 @@ export function* submitCommandSteps(
   command: WorkCommand,
   delivered: (command: WorkCommand) => void,
   ready: () => void,
-  self?: string,
   options?: CommandOptions,
 ): Steps<{ applied: boolean }> {
   const before = (yield* getWorkItemSteps(q, command.itemId))?.state;
   const enqueued = yield* enqueueCommandSteps(q, command, command.requestedAt, options);
   if (enqueued.inserted) ready();
-  yield* drainCommandsSteps(q, delivered, command.requestedAt, self, ready);
+  yield* drainCommandsSteps(q, delivered, command.requestedAt, ready);
   const after = yield* getWorkItemSteps(q, command.itemId);
   return {
     applied:
@@ -403,7 +395,6 @@ export async function submitCommand(
   store: Db,
   bus: CommandBus,
   command: WorkCommand,
-  self = commandInstance(store),
 ): Promise<{ applied: boolean }> {
   return await store.run((q) =>
     submitCommandSteps(
@@ -411,7 +402,6 @@ export async function submitCommand(
       command,
       (c) => bus.emit(c),
       () => emitJobReady(store),
-      self,
     ),
   );
 }

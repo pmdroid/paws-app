@@ -239,6 +239,26 @@ test("a local Paws connects GitHub without a sign-in, and only its linked owner 
   expect(paws.session).toMatchObject({ mode: "local", signIn: null, setup: { repositories: 1 } });
   const on = { takeIssues: true };
   const change = { pluginId: ISSUES, repository: REPOSITORY, expectedRevision: 0, values: on };
+  const confirm = async (secret: string) => {
+    const body = JSON.stringify({ zen: "Paws", hook_id: 10, installation: { id: 8 } });
+    return (
+      await fetch(paws.webhooks + "/webhooks/github", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-github-event": "ping",
+          "x-github-delivery": "setup-probe",
+          "x-hub-signature-256":
+            "sha256=" + createHmac("sha256", secret).update(body).digest("hex"),
+        },
+        body,
+      })
+    ).status;
+  };
+  expect(await confirm("another-secret")).toBe(401);
+  expect((await paws.act(`${PLUGINS}/values`, change, "PUT")).status).toBe(400);
+  expect(await confirm(SECRET)).toBe(200);
+  expect(await work(paws.store)).toEqual([]);
   expect(await paws.act(`${PLUGINS}/values`, change, "PUT")).toMatchObject({
     status: 200,
     body: { note: "Starts after a restart." },
@@ -263,8 +283,9 @@ test("a local Paws connects GitHub without a sign-in, and only its linked owner 
     expect([path, (await paws.request(path, { headers })).status]).toEqual([path, 403]);
   }
 
+  const before = await githubDeliveryRows(paws.store);
   expect(await deliver(1, OWNER, "another-secret")).toBe(401);
-  expect(await githubDeliveryRows(paws.store)).toEqual([]);
+  expect(await githubDeliveryRows(paws.store)).toEqual(before);
 
   expect(await deliver(2, OWNER)).toBe(200);
   await waitFor(async () => (await outcome(paws.store, 2)) === "refused");

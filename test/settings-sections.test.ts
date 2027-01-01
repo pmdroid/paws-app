@@ -1,11 +1,12 @@
 import { afterEach, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import {
+  experimentalSettings,
   loadSettings,
   parseConfigToml,
   SETTINGS_SECTIONS,
   useSettingsStore,
-  writeFindingsGroupingTime,
+  writeExperimentalSettings,
 } from "../src/config";
 import { updateSettingSectionsSteps, type Db } from "../src/db";
 import { handleTimeLimitSettingsRequest } from "../src/settings";
@@ -19,9 +20,6 @@ parallel = 2
 
 [queue]
 start_timeout_hours = 12
-
-[findings]
-grouping_time = "07:30"
 
 [vm_sizes]
 off_providers = ["boat"]
@@ -37,9 +35,6 @@ implementation_minutes = 45
 
 [item_limits]
 turns = 20
-
-[skills.projects."acme/app"]
-root = ".agents/skills"
 
 [checkout.projects."acme/app"]
 exclude = ["node_modules"]
@@ -114,8 +109,8 @@ test("a string with a DEL character reads back after a save", async () => {
   const reopened = await open(db);
   expect(readConfigText(reopened)).toContain("\\u007f");
   expect(parseConfigToml(readConfigText(reopened)).briefTemplate).toBe("Keep\u007f short.");
-  await writeFindingsGroupingTime(reopened, "08:00");
-  expect(loadSettings(reopened).findingsGroupingTime).toBe("08:00");
+  await writeExperimentalSettings(reopened, { prLabelTool: true });
+  expect(experimentalSettings(reopened).prLabelTool).toBe(true);
   expect(JSON.parse((await rows(db))["settings.brief"]!.value)).toEqual({
     template: "Keep\u007f short.",
   });

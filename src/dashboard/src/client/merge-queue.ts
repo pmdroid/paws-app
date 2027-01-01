@@ -338,7 +338,7 @@ function openRow(
   const about = [
     ...(phase
       ? [
-          `<span data-current-phase="${esc(phase.kind)}" title="${esc(phaseLine(phase, queue.generatedAt))}"><span>${esc(phase.text)}</span> <span class="phase-time">${phaseTimeHtml(phase, queue.generatedAt, "line")}</span></span>`,
+          `<span data-current-phase="${esc(phase.kind)}" title="${esc(phaseLine(phase, queue.generatedAt))}"><span>${esc(phase.text)}</span> <span class="phase-time">${phaseTimeHtml(phase, queue.generatedAt)}</span></span>`,
         ]
       : []),
     ...(entry.waiting ? [`<span>${ciWaitLine(entry.waiting)}</span>`] : []),
@@ -365,6 +365,7 @@ const STEPS_AT: Record<MergeWaitReason, readonly [StepState, StepState, StepStat
   closeout: ["done", "run", "wait", "wait"],
   ci: ["done", "done", "run", "wait"],
   review: ["done", "done", "done", "wait"],
+  flow: ["done", "done", "wait", "wait"],
 };
 
 const COMMIT = /^[0-9a-f]{7,40}\b/;
@@ -447,6 +448,8 @@ function waitStatus(queue: MergeQueueResponse, group: Group, entry: StatusMergeE
       return { glyph: "verifying", text: "Re-checking, keeps its place" };
     case "rate_limit":
       return { glyph: "queued", text: "Waiting for the code host's rate limit" };
+    case "flow":
+      return { glyph: "awaiting_input", text: "Waiting for its workflow" };
   }
 }
 

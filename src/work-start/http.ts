@@ -1,3 +1,8 @@
+import { projectRoutesRequest, type ProjectDiscovery } from "./project-routes";
+import type { z } from "zod";
+import { ContractBodyError, readBody, send } from "../http-contract";
+import { workContracts as routes } from "./http-contracts";
+import { itemFlowSteps } from "../issue-flows";
 import { PROPOSED_PRIORITIES, ulid, type ProposedPriority, repositoryIdOf } from "../core";
 import {
   auditWorkspaceAccessSteps,
@@ -21,13 +26,12 @@ import {
   type Steps,
   type WorkItemRecord,
   type WorkStartRecord,
-  type WorkTemplateFields,
   type WorkTemplateRecord,
   type WorkspaceSession,
 } from "../db";
 import { setWorkRelationsSteps, type WorkRelationsRefusal } from "../intake";
 import { journalCaught } from "../journal";
-import { createBodyReader, jsonResponse, readBoundedJson } from "../webhook-body";
+import { createBodyReader } from "../webhook-body";
 import { canAct, validWorkspaceCsrf, type WorkspacePrincipal } from "../workspace";
 import {
   missingRepositorySteps,
@@ -48,13 +52,13 @@ import {
 } from "./schedules";
 
 /* Why: `GET /api/work`: whether the signed-in person may start work, and the repositories the New work form offers. `POST /api/work`: save and start one work item from the form, sent as JSON, or as a multipart form with the fields as JSON in `work` and the attached files in `file`. A form with files answers 429 as `POST /api/work/files` does: with `retry-after` in seconds and `{ error: "Too many uploads. Try again later." }` when its files would take the member past 120 in an hour, and with `retry-after: 5` and `{ error: "Too many uploads at once. Try again in a few seconds." }` while 4 uploads are being read. Neither saves or starts work. `/api/work/proposals` lists, saves, revises, starts and dismisses saved proposals. `/api/work/templates` lists and saves the caller's brief templates and `/api/work/templates/:id` updates and removes them. */
+export const PROJECT_ROUTES_PATH = routes.projects.path;
 export const WORK_API_PATH = "/api/work";
 export const WORK_PROPOSALS_PATH = "/api/work/proposals";
 export const WORK_TEMPLATES_PATH = "/api/work/templates";
 
 const WORK_TEMPLATE_ROUTE = /^\/api\/work\/templates\/([a-z0-9_-]+)$/i;
 const TEMPLATE_NOT_FOUND = "Paws has no such template in this workspace.";
-const MAX_NAME = 200;
 export const WORK_SCHEDULES_PATH = "/api/work/schedules";
 
 export function isWorkSchedulesPath(path: string): boolean {
@@ -78,7 +82,12 @@ export type WorkFormOptions = {
 
 export type WorkRunNeed = "agent" | "machine";
 
-export type StartedWork = { itemId: string; key: string; created: boolean };
+export type StartedWork = {
+  itemId: string;
+  key: string;
+  created: boolean;
+  admission?: "queued" | "accepted";
+};
 
 const MAX_BODY = 64 * 1024;
 const MAX_TEXT = 16_384;
@@ -109,6 +118,7 @@ export type WorkFormFiles = {
 };
 
 export type WorkRequestOptions = {
+  discoverProjects?: ProjectDiscovery;
   store: Db;
   principal: WorkspacePrincipal | undefined;
   session?: WorkspaceSession;
@@ -128,27 +138,36 @@ export async function handleWorkRequest(
   options: WorkRequestOptions,
 ): Promise<Response | null> {
   const path = new URL(request.url).pathname;
+  if (path === PROJECT_ROUTES_PATH)
+    return projectRoutesRequest(request, options, csrfAllowed(request, options));
   if (path === WORK_PROPOSALS_PATH) return handleProposalsRequest(request, options);
   if (path === WORK_TEMPLATES_PATH || path.startsWith(`${WORK_TEMPLATES_PATH}/`))
     return handleTemplatesRequest(request, options);
   if (isWorkSchedulesPath(path)) return handleSchedulesRequest(request, options);
   if (path !== WORK_API_PATH) return null;
   const { store, principal } = options;
-  if (principal === undefined) return jsonResponse({ error: "Sign in to Paws." }, 401);
+  const contract = request.method === "GET" ? routes.form : routes.start;
+  if (principal === undefined) return send(contract, 401, { error: "Sign in to Paws." });
   if (request.method === "GET")
-    return jsonResponse(
+    return send(
+      contract,
+      200,
       await store.run((q) => workFormOptionsSteps(q, principal, options.machineReady)),
     );
   if (request.method !== "POST")
     return new Response(null, { status: 405, headers: { allow: "GET, POST" } });
-  if (!csrfAllowed(request, options)) return deniedWrite();
+  if (!csrfAllowed(request, options))
+    return send(contract, 403, { error: "A valid CSRF token is required." });
   const allowed = await store.run((q) => startAllowedSteps(q, principal));
-  if (allowed !== null) return deniedWrite(allowed);
+  if (allowed !== null) return send(contract, 403, { error: allowed });
   const multipart = /^multipart\/form-data\b/i.test(request.headers.get("content-type") ?? "");
   if (multipart) return startWithFiles(request, options, principal);
-  const body = await readBoundedJson(request, MAX_BODY).catch(() => null);
-  const input = workInput(body);
-  if (typeof input === "string") return jsonResponse({ error: input }, 400);
+  const input = await readBody(routes.start, request, MAX_BODY).then(workInput, (error) =>
+    error instanceof ContractBodyError && error.issues[0]
+      ? error.issues[0].message
+      : "Send the New work form as JSON.",
+  );
+  if (typeof input === "string") return send(contract, 400, { error: input });
   const result = await saveAndStartWork(store, {
     actor: { workspaceId: principal.workspaceId, userId: principal.userId },
     ...input,
@@ -170,8 +189,9 @@ function csrfAllowed(request: Request, options: WorkRequestOptions): boolean {
   return options.session === undefined || validWorkspaceCsrf(request, options.session);
 }
 
-function deniedWrite(error = "A valid CSRF token is required."): Response {
-  return jsonResponse({ error }, 403);
+function* flowFieldSteps(q: Q, itemId: string) {
+  const flow = yield* itemFlowSteps(q, itemId);
+  return flow?.waits ? { flow } : {};
 }
 
 async function proposalView(store: Db, item: WorkItemRecord, start: WorkStartRecord) {
@@ -194,6 +214,7 @@ async function proposalView(store: Db, item: WorkItemRecord, start: WorkStartRec
     proposedBy: start.proposedBy,
     proposedAt: start.proposedAt,
     proposedByName: proposer?.name ?? null,
+    ...(await store.run((q) => flowFieldSteps(q, item.id))),
   };
 }
 
@@ -242,17 +263,18 @@ async function handleProposalsRequest(
   options: WorkRequestOptions,
 ): Promise<Response | null> {
   const { store, principal } = options;
-  if (principal === undefined) return jsonResponse({ error: "Sign in to Paws." }, 401);
   const method = request.method;
+  const contract = method === "GET" ? routes.proposals : routes.propose;
+  if (principal === undefined) return send(contract, 401, { error: "Sign in to Paws." });
   if (method !== "GET" && method !== "POST")
     return new Response(null, { status: 405, headers: { allow: "GET, POST" } });
-  if (method === "POST" && !csrfAllowed(request, options)) return deniedWrite();
+  if (method === "POST" && !csrfAllowed(request, options))
+    return send(contract, 403, { error: "A valid CSRF token is required." });
   const allowed = await store.run((q) => startAllowedSteps(q, principal));
-  if (allowed !== null)
-    return method === "POST" ? deniedWrite(allowed) : jsonResponse({ error: allowed }, 403);
+  if (allowed !== null) return send(contract, 403, { error: allowed });
   const sessionIds = options.sessionIds ?? [];
   if (method === "GET")
-    return jsonResponse({
+    return send(contract, 200, {
       proposals: await store.run(function* (q) {
         const rows = yield* proposedWorkSteps(q, principal.workspaceId);
         const names = new Map(
@@ -264,25 +286,29 @@ async function handleProposalsRequest(
         const visible = [];
         for (const row of rows)
           if (yield* proposalVisibleSteps(q, row.itemId, sessionIds))
-            visible.push({ ...row, proposedByName: names.get(row.proposedBy) ?? null });
+            visible.push({
+              ...row,
+              proposedByName: names.get(row.proposedBy) ?? null,
+              ...(yield* flowFieldSteps(q, row.itemId)),
+            });
         return visible;
       }),
     });
-  const body = await readBoundedJson(request, MAX_BODY).catch(() => null);
-  if (typeof body !== "object" || body === null || Array.isArray(body))
-    return jsonResponse({ error: "Send the proposal as JSON." }, 400);
-  const record = body as Record<string, unknown>;
-  const action = record["action"];
-  if (action !== undefined && action !== "revise" && action !== "start" && action !== "dismiss")
-    return jsonResponse({ error: "Choose revise, start or dismiss." }, 400);
-  const itemId = record["itemId"];
+  const record = await readBody(routes.propose, request, MAX_BODY).catch((error) =>
+    error instanceof ContractBodyError && error.issues[0]?.path.length
+      ? error.issues[0].message
+      : "Send the proposal as JSON.",
+  );
+  if (typeof record === "string") return send(contract, 400, { error: record });
+  const action = record.action;
+  const itemId = record.itemId;
   const actor = { workspaceId: principal.workspaceId, userId: principal.userId };
   const now = options.now?.();
   const nowField = now !== undefined ? { now } : {};
   if (itemId === undefined) {
-    if (action !== undefined) return jsonResponse({ error: "Send the proposal to change." }, 400);
-    const input = workInput(record);
-    if (typeof input === "string") return jsonResponse({ error: input }, 400);
+    if (action !== undefined) return send(contract, 400, { error: "Send the proposal to change." });
+    const input = parseWorkInput(record);
+    if (typeof input === "string") return send(contract, 400, { error: input });
     const saved = await saveWork(store, {
       actor,
       ...input,
@@ -291,31 +317,30 @@ async function handleProposalsRequest(
       ...nowField,
     });
     if (!saved.ok)
-      return jsonResponse({ error: saved.refusal.message }, refusalStatus(saved.refusal));
+      return send(contract, refusalStatus(saved.refusal), { error: saved.refusal.message });
     if (
       !saved.created &&
       !(await store.run((q) => proposalVisibleSteps(q, saved.item.id, sessionIds)))
     )
-      return jsonResponse({ error: "Paws has no such work in this workspace." }, 404);
-    return jsonResponse(
-      await proposalView(store, saved.item, saved.start),
+      return send(contract, 404, { error: "Paws has no such work in this workspace." });
+    return send(
+      contract,
       saved.created ? 201 : 200,
+      await proposalView(store, saved.item, saved.start),
     );
   }
   const version = record["version"];
-  if (typeof itemId !== "string" || itemId.length === 0)
-    return jsonResponse({ error: "Send the proposal to change." }, 400);
   if (typeof version !== "number" || !Number.isInteger(version) || version < 0)
-    return jsonResponse({ error: "Send the version you saw." }, 400);
-  if (action !== "revise" && action !== "start" && action !== "dismiss")
-    return jsonResponse({ error: "Choose revise, start or dismiss." }, 400);
+    return send(contract, 400, { error: "Send the version you saw." });
+  if (action === undefined)
+    return send(contract, 400, { error: "Choose revise, start or dismiss." });
   if (!(await store.run((q) => proposalVisibleSteps(q, itemId, sessionIds))))
-    return jsonResponse({ error: "Paws has no such work in this workspace." }, 404);
+    return send(contract, 404, { error: "Paws has no such work in this workspace." });
   const refused = (result: Extract<StartWorkResult, { ok: false }>) =>
-    jsonResponse({ error: result.refusal.message }, refusalStatus(result.refusal));
+    send(contract, refusalStatus(result.refusal), { error: result.refusal.message });
   if (action === "revise") {
     const fields = proposalFields(record["fields"] !== undefined ? record["fields"] : record);
-    if (typeof fields === "string") return jsonResponse({ error: fields }, 400);
+    if (typeof fields === "string") return send(contract, 400, { error: fields });
     const revised = await reviseWork(store, {
       actor,
       itemId,
@@ -324,7 +349,7 @@ async function handleProposalsRequest(
       ...nowField,
     });
     return revised.ok
-      ? jsonResponse(await proposalView(store, revised.item, revised.start))
+      ? send(contract, 200, await proposalView(store, revised.item, revised.start))
       : refused(revised);
   }
   if (action === "start") {
@@ -336,9 +361,10 @@ async function handleProposalsRequest(
       ...nowField,
     });
     return started.ok
-      ? jsonResponse(
-          await proposalView(store, started.item, started.start),
+      ? send(
+          contract,
           started.started ? 201 : 200,
+          await proposalView(store, started.item, started.start),
         )
       : refused(started);
   }
@@ -351,7 +377,7 @@ async function handleProposalsRequest(
   });
   if (!dismissed.ok) return refused(dismissed);
   if (options.files?.remove) await options.files.remove(itemId);
-  return jsonResponse(await proposalView(store, dismissed.item, dismissed.start));
+  return send(contract, 200, await proposalView(store, dismissed.item, dismissed.start));
 }
 
 function templateView(row: WorkTemplateRecord, connected: ReadonlySet<string>) {
@@ -368,33 +394,6 @@ function templateView(row: WorkTemplateRecord, connected: ReadonlySet<string>) {
   };
 }
 
-function templateFields(raw: unknown): WorkTemplateFields | string {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw))
-    return "Send the template as JSON.";
-  const value = raw as Record<string, unknown>;
-  const text = (key: string) =>
-    typeof value[key] === "string" ? (value[key] as string).trim() : null;
-  const name = text("name");
-  if (!name || name.length > MAX_NAME) return `Add a template name under ${MAX_NAME} characters.`;
-  const title = text("title");
-  if (!title || title.length > MAX_NAME) return `Add a title under ${MAX_NAME} characters.`;
-  const brief = text("brief");
-  if (!brief || brief.length > MAX_TEXT)
-    return `Describe the work under ${MAX_TEXT.toLocaleString("en-US")} characters.`;
-  const rawCriteria = value["acceptanceCriteria"] ?? value["criteria"] ?? null;
-  if (rawCriteria !== null && typeof rawCriteria !== "string")
-    return "The acceptance criteria must be text.";
-  const acceptanceCriteria =
-    typeof rawCriteria === "string" && rawCriteria.trim() ? rawCriteria.trim() : null;
-  if ((acceptanceCriteria ?? "").length > MAX_TEXT)
-    return `Keep the acceptance criteria under ${MAX_TEXT.toLocaleString("en-US")} characters.`;
-  const rawRepository = value["repository"] ?? null;
-  if (rawRepository !== null && typeof rawRepository !== "string")
-    return "The repository must be text.";
-  const repository = typeof rawRepository === "string" ? rawRepository.trim() || null : null;
-  return { name, title, brief, acceptanceCriteria, repository };
-}
-
 async function handleTemplatesRequest(
   request: Request,
   options: WorkRequestOptions,
@@ -403,26 +402,38 @@ async function handleTemplatesRequest(
   const collection = path === WORK_TEMPLATES_PATH;
   const match = collection ? null : WORK_TEMPLATE_ROUTE.exec(path);
   const { store, principal } = options;
-  if (principal === undefined) return jsonResponse({ error: "Sign in to Paws." }, 401);
-  if (!collection && match === null) return jsonResponse({ error: TEMPLATE_NOT_FOUND }, 404);
-  const templateId = match ? decodeURIComponent(match[1]!) : null;
   const method = request.method;
+  const contract = collection
+    ? method === "GET"
+      ? routes.templates
+      : routes.createTemplate
+    : method === "DELETE"
+      ? routes.removeTemplate
+      : routes.updateTemplate;
+  if (principal === undefined) return send(contract, 401, { error: "Sign in to Paws." });
+  if (!collection && match === null) return send(contract, 404, { error: TEMPLATE_NOT_FOUND });
+  const templateId = match ? decodeURIComponent(match[1]!) : null;
   const methods = collection ? "GET, POST" : "PUT, DELETE";
   if (collection ? method !== "GET" && method !== "POST" : method !== "PUT" && method !== "DELETE")
     return new Response(null, { status: 405, headers: { allow: methods } });
-  if (method !== "GET" && !csrfAllowed(request, options)) return deniedWrite();
+  if (method !== "GET" && !csrfAllowed(request, options))
+    return send(contract, 403, { error: "A valid CSRF token is required." });
   const actor = { workspaceId: principal.workspaceId, userId: principal.userId };
-  const body =
-    method === "POST" || method === "PUT"
-      ? await readBoundedJson(request, MAX_BODY).catch(() => null)
-      : null;
+  const fields =
+    "request" in contract
+      ? await readBody(contract, request, MAX_BODY).catch((error) =>
+          error instanceof ContractBodyError && error.issues[0]
+            ? error.issues[0].message
+            : "Send the template as JSON.",
+        )
+      : "Send the template as JSON.";
   return store.transaction(function* (q) {
     yield* lockWorkTemplateMemberSteps(q, actor.workspaceId, actor.userId);
     const allowed = yield* startAllowedSteps(q, principal);
     if (allowed !== null)
       return templateId !== null
-        ? jsonResponse({ error: TEMPLATE_NOT_FOUND }, 404)
-        : deniedWrite(allowed);
+        ? send(contract, 404, { error: TEMPLATE_NOT_FOUND })
+        : send(contract, 403, { error: allowed });
     if (method === "GET") {
       const connected = new Set(
         [
@@ -431,29 +442,27 @@ async function handleTemplatesRequest(
         ].map((name) => name.toLowerCase()),
       );
       const rows = yield* workTemplatesForUserSteps(q, actor.workspaceId, actor.userId);
-      return jsonResponse({ templates: rows.map((row) => templateView(row, connected)) });
+      return send(contract, 200, { templates: rows.map((row) => templateView(row, connected)) });
     }
     if (method === "DELETE") {
       const removed = yield* deleteWorkTemplateSteps(q, { ...actor, id: templateId! });
       return removed
-        ? jsonResponse({ ok: true })
-        : jsonResponse({ error: TEMPLATE_NOT_FOUND }, 404);
+        ? send(contract, 200, { ok: true })
+        : send(contract, 404, { error: TEMPLATE_NOT_FOUND });
     }
     if (
       templateId !== null &&
       !(yield* workTemplateExistsSteps(q, actor.workspaceId, actor.userId, templateId))
     )
-      return jsonResponse({ error: TEMPLATE_NOT_FOUND }, 404);
-    const fields = templateFields(body);
-    if (typeof fields === "string") return jsonResponse({ error: fields }, 400);
+      return send(contract, 404, { error: TEMPLATE_NOT_FOUND });
+    if (typeof fields === "string") return send(contract, 400, { error: fields });
     let repository = fields.repository;
     if (repository !== null) {
       const binding = yield* connectedRepositorySteps(q, actor.workspaceId, repository);
       if (binding === null)
-        return jsonResponse(
-          { error: `${repository} is not a repository this workspace has connected.` },
-          400,
-        );
+        return send(contract, 400, {
+          error: `${repository} is not a repository this workspace has connected.`,
+        });
       repository = repositoryIdOf(binding);
     }
     const now = options.now?.() ?? Date.now();
@@ -462,9 +471,9 @@ async function handleTemplatesRequest(
       templateId === null
         ? yield* insertWorkTemplateSteps(q, { ...input, id: ulid(now) })
         : yield* updateWorkTemplateSteps(q, { ...input, id: templateId });
-    if (row === null) return jsonResponse({ error: TEMPLATE_NOT_FOUND }, 404);
+    if (row === null) return send(contract, 404, { error: TEMPLATE_NOT_FOUND });
     const names = new Set(row.repository ? [row.repository.toLowerCase()] : []);
-    return jsonResponse(templateView(row, names), templateId === null ? 201 : 200);
+    return send(contract, templateId === null ? 201 : 200, templateView(row, names));
   });
 }
 
@@ -473,64 +482,62 @@ async function handleSchedulesRequest(
   options: WorkRequestOptions,
 ): Promise<Response | null> {
   const { store, principal } = options;
-  if (principal === undefined) return jsonResponse({ error: "Sign in to Paws." }, 401);
   const path = new URL(request.url).pathname;
   const method = request.method;
   const collection = path === WORK_SCHEDULES_PATH;
+  const contract = !collection
+    ? routes.updateSchedule
+    : method === "GET"
+      ? routes.schedules
+      : routes.createSchedule;
+  if (principal === undefined) return send(contract, 401, { error: "Sign in to Paws." });
   if (collection ? method !== "GET" && method !== "POST" : method !== "PATCH")
     return new Response(null, {
       status: 405,
       headers: { allow: collection ? "GET, POST" : "PATCH" },
     });
   const allowed = await store.run((q) => startAllowedSteps(q, principal));
-  if (allowed !== null) return deniedWrite(allowed);
+  if (allowed !== null) return send(contract, 403, { error: allowed });
   if (method === "GET")
-    return jsonResponse({
+    return send(contract, 200, {
       schedules: (await listWorkSchedules(store, principal.workspaceId, principal.userId)).map(
         scheduleView,
       ),
     });
-  if (!csrfAllowed(request, options)) return deniedWrite();
-  const body = await readBoundedJson(request, MAX_BODY).catch(() => null);
-  if (typeof body !== "object" || body === null || Array.isArray(body))
-    return jsonResponse({ error: "Send the schedule as JSON." }, 400);
-  const record = body as Record<string, unknown>;
+  if (!csrfAllowed(request, options))
+    return send(contract, 403, { error: "A valid CSRF token is required." });
   const actor = { workspaceId: principal.workspaceId, userId: principal.userId };
   const now = options.now?.();
   const timing = now === undefined ? {} : { now };
   if (collection) {
-    const { itemId, version, frequency, localTime, timeZone } = record;
-    if (
-      ![itemId, frequency, localTime, timeZone].every((value) => typeof value === "string") ||
-      typeof version !== "number"
-    )
-      return jsonResponse(
-        { error: "Send itemId, version, frequency, localTime and timeZone." },
-        400,
-      );
+    const input = await readBody(routes.createSchedule, request, MAX_BODY).catch((error) =>
+      error instanceof ContractBodyError && error.issues[0]?.path.length
+        ? "Send itemId, version, frequency, localTime and timeZone."
+        : "Send the schedule as JSON.",
+    );
+    if (typeof input === "string") return send(contract, 400, { error: input });
     const result = await createWorkSchedule(store, {
       actor,
-      itemId: itemId as string,
-      version,
-      frequency: frequency as string,
-      localTime: localTime as string,
-      timeZone: timeZone as string,
+      ...input,
       sessionIds: options.sessionIds ?? [],
       ...timing,
     });
     return result.ok
-      ? jsonResponse(scheduleView(result.schedule), 201)
-      : jsonResponse({ error: result.refusal.message }, refusalStatus(result.refusal));
+      ? send(contract, 201, scheduleView(result.schedule))
+      : send(contract, refusalStatus(result.refusal), { error: result.refusal.message });
   }
+  const body = await readBody(routes.updateSchedule, request, MAX_BODY).catch((error) =>
+    error instanceof ContractBodyError && error.issues[0]?.path.length ? "invalid" : null,
+  );
+  if (body === null) return send(contract, 400, { error: "Send the schedule as JSON." });
   const id = path.slice(WORK_SCHEDULES_PATH.length + 1);
-  if (!id || id.includes("/")) return jsonResponse({ error: "Paws has no such schedule." }, 404);
-  const action = record["action"];
-  if (action !== "pause" && action !== "resume" && action !== "end")
-    return jsonResponse({ error: "Choose pause, resume or end." }, 400);
-  const result = await updateWorkSchedule(store, { actor, id, action, ...timing });
+  if (!id || id.includes("/")) return send(contract, 404, { error: "Paws has no such schedule." });
+  if (typeof body === "string")
+    return send(contract, 400, { error: "Choose pause, resume or end." });
+  const result = await updateWorkSchedule(store, { actor, id, action: body.action, ...timing });
   return result.ok
-    ? jsonResponse(scheduleView(result.schedule))
-    : jsonResponse({ error: result.refusal.message }, refusalStatus(result.refusal));
+    ? send(contract, 200, scheduleView(result.schedule))
+    : send(contract, refusalStatus(result.refusal), { error: result.refusal.message });
 }
 
 async function startWithFiles(
@@ -548,13 +555,9 @@ async function startWithFiles(
 }
 
 function tooManyUploads(error: string, retryAfterSeconds: number): Response {
-  return Response.json(
-    { error },
-    {
-      status: 429,
-      headers: { "cache-control": "no-store", "retry-after": String(retryAfterSeconds) },
-    },
-  );
+  const response = send(routes.start, 429, { error });
+  response.headers.set("retry-after", String(retryAfterSeconds));
+  return response;
 }
 
 async function startFromForm(
@@ -564,15 +567,12 @@ async function startFromForm(
 ): Promise<Response> {
   const body = await readForm(request, MAX_FORM, 60_000);
   if (body instanceof Response)
-    return jsonResponse(
-      {
-        error:
-          body.status === 413
-            ? "The files are too large to send at once."
-            : "Send the New work form again.",
-      },
-      body.status,
-    );
+    return send(routes.start, body.status, {
+      error:
+        body.status === 413
+          ? "The files are too large to send at once."
+          : "Send the New work form again.",
+    });
   let form: Form;
   try {
     form = await new Response(body, {
@@ -580,7 +580,7 @@ async function startFromForm(
     }).formData();
   } catch (error) {
     journalCaught(error, "work-start.http.startWithFiles", null);
-    return jsonResponse({ error: "Send the New work form again." }, 400);
+    return send(routes.start, 400, { error: "Send the New work form again." });
   }
   const work = form.get("work");
   let fields: unknown = null;
@@ -589,14 +589,14 @@ async function startFromForm(
   } catch (error) {
     journalCaught(error, "work-start.http.startWithFiles.json", null);
   }
-  const input = workInput(fields);
-  if (typeof input === "string") return jsonResponse({ error: input }, 400);
+  const input = parseWorkInput(fields);
+  if (typeof input === "string") return send(routes.start, 400, { error: input });
   if (!options.files && form.getAll("file").length > 0)
-    return jsonResponse({ error: "This Paws has no place to keep files." }, 503);
+    return send(routes.start, 503, { error: "This Paws has no place to keep files." });
   const files = options.files ? await options.files.check(form, principal) : null;
   if (files && !files.ok)
     return files.retryAfterSeconds === undefined
-      ? jsonResponse({ error: files.error }, 400)
+      ? send(routes.start, 400, { error: files.error })
       : tooManyUploads(files.error, files.retryAfterSeconds);
   const actor = { workspaceId: principal.workspaceId, userId: principal.userId };
   const now = options.now?.();
@@ -608,10 +608,10 @@ async function startFromForm(
     ...(now !== undefined ? { now } : {}),
   });
   if (!saved.ok)
-    return jsonResponse({ error: saved.refusal.message }, refusalStatus(saved.refusal));
+    return send(routes.start, refusalStatus(saved.refusal), { error: saved.refusal.message });
   if (files && saved.start.startedAt === null) {
     const kept = await files.keep(saved.item.id, principal.userId, now);
-    if (kept !== null) return jsonResponse({ error: kept }, 400);
+    if (kept !== null) return send(routes.start, 400, { error: kept });
   }
   const result = await startWork(options.store, {
     actor,
@@ -624,13 +624,14 @@ async function startFromForm(
 
 function startedResponse(result: Awaited<ReturnType<typeof startWork>>): Response {
   if (!result.ok)
-    return jsonResponse({ error: result.refusal.message }, refusalStatus(result.refusal));
+    return send(routes.start, refusalStatus(result.refusal), { error: result.refusal.message });
   const started: StartedWork = {
     itemId: result.item.id,
     key: result.item.key,
     created: result.started,
+    admission: result.item.state === "queued" ? "queued" : "accepted",
   };
-  return jsonResponse(started, result.started ? 201 : 200);
+  return send(routes.start, result.started ? 201 : 200, started);
 }
 
 /* Why: Observers may follow work but not start it. The stored role allows `observer` while the typed role names only admin and member, so the check reads the stored text. */
@@ -684,26 +685,19 @@ type WorkInput = {
   proposedPriority: ProposedPriority | null;
 };
 
-function workInput(body: unknown): WorkInput | string {
-  if (typeof body !== "object" || body === null || Array.isArray(body))
-    return "Send the New work form as JSON.";
-  const field = (name: string): unknown => (body as Record<string, unknown>)[name];
-  const text = (name: string): string | null | undefined => {
-    const value = field(name);
-    if (value === undefined || value === null) return null;
-    return typeof value === "string" ? value : undefined;
-  };
-  const clientToken = text("clientToken");
-  const title = text("title");
-  const brief = text("brief");
-  const acceptanceCriteria = text("acceptanceCriteria");
-  const repository = text("repository");
-  const proposedPriority = text("proposedPriority");
-  if (!clientToken) return "Reload the dashboard and try again.";
-  if (title === undefined || brief === undefined || acceptanceCriteria === undefined)
-    return "Title, brief and acceptance criteria must be text.";
-  if (repository === undefined || proposedPriority === undefined)
-    return "Choose a repository and a priority.";
+function parseWorkInput(body: unknown): WorkInput | string {
+  const result = routes.start.request.safeParse(body);
+  return result.success ? workInput(result.data) : result.error.issues[0]!.message;
+}
+
+function workInput({
+  clientToken,
+  title,
+  brief,
+  acceptanceCriteria,
+  repository,
+  proposedPriority = null,
+}: z.infer<typeof routes.start.request>): WorkInput | string {
   if ((brief ?? "").length > MAX_TEXT)
     return `Keep the brief under ${MAX_TEXT.toLocaleString("en-US")} characters.`;
   if ((acceptanceCriteria ?? "").length > MAX_TEXT)
@@ -752,7 +746,7 @@ export function createWorkRelationsRoute(options: { db: Db; now?: () => number }
   const now = options.now ?? Date.now;
   return async (request: Request, access: WorkRelationsAccess | undefined) => {
     if (new URL(request.url).pathname !== WORK_RELATIONS_API_PATH) return null;
-    if (!access) return jsonResponse({ error: "Sign in to Paws." }, 401);
+    if (!access) return send(routes.relations, 401, { error: "Sign in to Paws." });
     if (request.method !== "PUT")
       return new Response(null, { status: 405, headers: { allow: "PUT" } });
     const { principal } = access;
@@ -769,24 +763,15 @@ export function createWorkRelationsRoute(options: { db: Db; now?: () => number }
           now: now(),
         }),
       );
-      return jsonResponse({ error: "A valid CSRF token is required." }, 403);
+      return send(routes.relations, 403, { error: "A valid CSRF token is required." });
     }
-    const ok = (v: unknown): v is string =>
-      typeof v === "string" && v.length > 0 && v.length <= 200;
-    const raw = await readBoundedJson(request, 16 * 1024).catch(() => null);
-    if (!raw || typeof raw !== "object" || Array.isArray(raw))
-      return jsonResponse({ error: "Send the relationships as JSON." }, 400);
-    const { key, version, dependsOn, parentKey } = raw as Record<string, unknown>;
-    if (
-      !ok(key) ||
-      typeof version !== "number" ||
-      !Number.isInteger(version) ||
-      version < 0 ||
-      !Array.isArray(dependsOn) ||
-      !dependsOn.every(ok) ||
-      (parentKey !== null && !ok(parentKey))
-    )
-      return jsonResponse({ error: "Send key, version, blockers and parentKey." }, 400);
+    const raw = await readBody(routes.relations, request, 16 * 1024).catch((error) =>
+      error instanceof ContractBodyError && error.issues[0]?.path.length
+        ? "Send key, version, blockers and parentKey."
+        : "Send the relationships as JSON.",
+    );
+    if (typeof raw === "string") return send(routes.relations, 400, { error: raw });
+    const { key, version, dependsOn, parentKey } = raw;
     const result = await options.db.transaction((q) =>
       setWorkRelationsSteps(q, {
         workspaceId: principal.workspaceId,
@@ -801,8 +786,8 @@ export function createWorkRelationsRoute(options: { db: Db; now?: () => number }
     );
     if (!result.ok) {
       const [status, error] = RELATION_REFUSALS[result.reason];
-      return jsonResponse({ error, reason: result.reason }, status);
+      return send(routes.relations, status, { error, reason: result.reason });
     }
-    return jsonResponse({ ...result });
+    return send(routes.relations, 200, result);
   };
 }

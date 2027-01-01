@@ -31,13 +31,13 @@ import {
   RunnerCommandSchema,
   RunnerEventSchema,
   RunnerPreviewReviewSchema,
-  RunnerTestPermitEventSchema,
   RECALL_LIMITS,
   HostToolArgumentsSchema,
   HostToolNameSchema,
   RunnerRememberOperationsSchema,
   RunnerRepositoryNameSchema,
   RunnerResultSchema,
+  type RunnerPreparation,
   type RunnerResult,
   type RunnerCommand,
   withoutJournalTime,
@@ -91,8 +91,6 @@ const policyRequest = z.strictObject({
     .regex(/^[a-f0-9]{64}$/)
     .optional(),
 });
-
-const testPermitRequest = RunnerTestPermitEventSchema.extend({ requestId: z.uuid() }).strict();
 
 const ciRerunRequest = z.strictObject({
   type: z.literal("ci_rerun"),
@@ -178,7 +176,6 @@ const ANSWERED_TYPES = [
   "artifact",
   "closeout_policy",
   "ci_rerun",
-  "test_permit",
   "remember",
   "recall",
   "tool",
@@ -713,7 +710,6 @@ export function openExecutionJournal(root: string) {
           const asked = question.safeParse(raw);
           const artifactRequest = artifact.safeParse(raw);
           const policy = policyRequest.safeParse(raw);
-          const testPermit = testPermitRequest.safeParse(raw);
           const ciRerun = ciRerunRequest.safeParse(raw);
           const remember = rememberRequest.safeParse(raw);
           const recall = recallRequest.safeParse(raw);
@@ -743,10 +739,6 @@ export function openExecutionJournal(root: string) {
           } else if (remember.success) {
             event = { type: "remember", operations: remember.data.operations };
             requestId = remember.data.requestId;
-          } else if (testPermit.success) {
-            const { requestId: association, ...request } = testPermit.data;
-            event = request;
-            requestId = association;
           } else if (ciRerun.success) {
             event = { type: "ci_rerun", reason: ciRerun.data.reason };
             requestId = ciRerun.data.requestId;
@@ -792,16 +784,6 @@ export function openExecutionJournal(root: string) {
               if (!parsed.success || parsed.data.type !== "closeout")
                 throw new Error("Invalid runner Closeout progress");
               event = parsed.data;
-            } else if (
-              raw &&
-              typeof raw === "object" &&
-              "type" in raw &&
-              raw.type === "hook_failed"
-            ) {
-              const parsed = RunnerEventSchema.safeParse(raw);
-              if (!parsed.success || parsed.data.type !== "hook_failed")
-                throw new Error("Invalid runner hook failure");
-              event = parsed.data;
             } else if (raw && typeof raw === "object" && "type" in raw && raw.type === "reply") {
               const parsed = RunnerEventSchema.safeParse(raw);
               if (!parsed.success || parsed.data.type !== "reply")
@@ -814,7 +796,11 @@ export function openExecutionJournal(root: string) {
               event = parsed.data;
             } else if (raw && typeof raw === "object" && "type" in raw && raw.type === "progress") {
               const parsed = RunnerEventSchema.safeParse(raw);
-              if (!parsed.success || parsed.data.type !== "progress")
+              if (
+                !parsed.success ||
+                parsed.data.type !== "progress" ||
+                parsed.data.preparation !== undefined
+              )
                 throw new Error("Invalid runner progress");
               event = parsed.data;
             } else if (
@@ -934,6 +920,29 @@ export function openExecutionJournal(root: string) {
             .where(eq(execution.id, id)),
         );
       });
+    },
+    preparation(id: string, preparation: RunnerPreparation, text: string) {
+      const sequence =
+        orm
+          .select({ last: sql<number>`COALESCE(MAX(${delivery.sequence}),0)` })
+          .from(delivery)
+          .where(eq(delivery.executionId, id))
+          .get()!.last + 1;
+      orm
+        .insert(delivery)
+        .values({
+          executionId: id,
+          sequence,
+          payload: JSON.stringify(
+            RunnerEventSchema.parse({
+              type: "progress",
+              notice: true,
+              text: text.slice(0, 500),
+              preparation,
+            }),
+          ),
+        })
+        .run();
     },
     pending(id: string) {
       return orm

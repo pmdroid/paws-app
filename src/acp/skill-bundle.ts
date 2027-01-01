@@ -1,18 +1,12 @@
-import {
-  lstatSync,
-  readFileSync,
-  readdirSync,
-  mkdirSync,
-  mkdtempSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { basename, dirname, join, relative } from "node:path";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { z } from "zod";
-import { loadSettings } from "../config";
-import { loadImplementationSkills } from "./skills";
+import { SENT_SKILL_LIMITS } from "./skills";
+
+export type SentSkill = Readonly<{ name: string; files: Readonly<Record<string, string>> }>;
 
 const MAX_BUNDLE_BYTES = 20 * 1024 * 1024;
+const MAX_BUNDLE_FILES = 1000;
 const bundleSchema = z
   .array(
     z.strictObject({
@@ -38,53 +32,32 @@ const bundleSchema = z
     }),
   )
   .min(1)
-  .max(1000);
+  .max(MAX_BUNDLE_FILES);
 
-export async function snapshotImplementationSkills(input: {
-  pawsRoot: string;
-  worktree: string;
-  repository: string;
-  signal?: AbortSignal;
-}): Promise<Uint8Array | undefined> {
-  const { roots } = await loadImplementationSkills({
-    pawsRoot: input.pawsRoot,
-    worktree: input.worktree,
-    repository: input.repository,
-    signal: input.signal,
-    config: loadSettings(input.pawsRoot),
-  });
-  if (!roots.length) return undefined;
-  const files: z.infer<typeof bundleSchema> = [];
-  let size = 0;
-  for (const root of roots) {
-    const visit = (directory: string) => {
-      for (const name of readdirSync(directory).sort()) {
-        input.signal?.throwIfAborted();
-        const path = join(directory, name);
-        const info = lstatSync(path);
-        if (info.isDirectory()) {
-          visit(path);
-          continue;
-        }
-        if (!info.isFile() || info.nlink !== 1)
-          throw new Error(
-            "Transferred skills require regular files without symlinks or hard links",
-          );
-        size += info.size;
-        if (size > MAX_BUNDLE_BYTES || files.length >= 1000)
-          throw new Error("Transferred skills exceed the bundle limits");
-        files.push({
-          path: `${basename(root)}/${relative(root, path)}`,
-          executable: (info.mode & 0o111) !== 0,
-          data: readFileSync(path).toString("base64"),
-        });
-      }
-    };
-    visit(root);
-  }
+/* Invariant: Null when the skills don't fit, so the turn starts without them instead of failing on the runner. */
+export function bundleImplementationSkills(
+  skills: readonly SentSkill[],
+  room = MAX_BUNDLE_BYTES,
+): Uint8Array | null {
+  const files = skills.flatMap(({ name, files: texts }) =>
+    Object.entries(texts).map(([path, text]) => ({
+      path: `${name}/${path}`,
+      executable: false,
+      data: Buffer.from(text, "utf8").toString("base64"),
+    })),
+  );
+  const instructions = skills.reduce(
+    (sum, { files: texts }) => sum + Buffer.byteLength(texts["SKILL.md"] ?? ""),
+    0,
+  );
+  if (
+    files.length > MAX_BUNDLE_FILES ||
+    skills.length > SENT_SKILL_LIMITS.skills ||
+    instructions > SENT_SKILL_LIMITS.instructionBytes
+  )
+    return null;
   const bytes = Buffer.from(JSON.stringify(bundleSchema.parse(files)));
-  if (bytes.length > MAX_BUNDLE_BYTES) throw new Error("Transferred skills exceed 20 MiB");
-  return bytes;
+  return bytes.length > Math.min(room, MAX_BUNDLE_BYTES) ? null : bytes;
 }
 
 export function materializeImplementationSkills(bytes: Uint8Array, parent: string): string {

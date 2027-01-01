@@ -12,9 +12,11 @@ Create a GitHub App under **Settings > Developer settings > GitHub Apps**. Regis
 - `https://YOUR-PAWS-HOST/auth/github-attribution/callback` for the credit link.
 - `https://YOUR-PAWS-HOST/auth/github/callback` for sign-in.
 
-Grant repository **Contents**, **Pull requests**, **Checks**, **Issues**, **Workflows** and **Actions** permissions with **Read and write** access, and **Commit statuses** and **Merge queues** with **Read-only** access. GitHub grants **Metadata** read access automatically. During a turn the agent can read the task's repository through Paws with `gh`, such as failed CI logs with `gh run view --log-failed`. Paws uses only read permissions for this: Contents, Metadata, Actions, Checks, Commit statuses, Pull requests and Issues. See [What the agent can read on GitHub](runner-enrollment.md#what-the-agent-can-read-on-github). Push, pull request and merge tokens also ask for Actions read so Paws can read failed job logs; an installation without Actions gets them without it. **Actions** write lets `rerun_ci` re-run a head commit's failed jobs once, with a token that holds Actions write and Metadata read. The same token cancels an item's older `paws-ci/` candidate run that is still queued or running when Paws pushes a newer candidate for that item; without Actions write the older run keeps going unless the CI workflow cancels it itself, for example with a concurrency group per branch. With only **Read-only** Actions, `rerun_ci` answers that the App lacks Actions write permission, so the agent asks a person instead. Grant **Workflows** only after the release key is set up as described in [Security considerations](security-considerations.md).
+Grant repository **Contents**, **Pull requests**, **Checks**, **Issues**, **Workflows** and **Actions** permissions with **Read and write** access, and **Commit statuses** and **Merge queues** with **Read-only** access. GitHub grants **Metadata** read access automatically. During a turn the agent can read the task's repository through Paws with `gh`, such as failed CI logs with `gh run view --log-failed`. Paws uses only read permissions for this: Contents, Metadata, Actions, Checks, Commit statuses, Pull requests and Issues. See [What the agent can read on GitHub](runner-enrollment.md#what-the-agent-can-read-on-github). Push, pull request and merge tokens also ask for Actions read so Paws can read failed job logs; an installation without Actions gets them without it. **Actions** write lets `rerun_ci` re-run a head commit's failed jobs once, with a token that holds Actions write and Metadata read. With only **Read-only** Actions, `rerun_ci` answers that the App lacks Actions write permission, so the agent asks a person instead. Grant **Workflows** only after the release key is set up as described in [Security considerations](security-considerations.md).
 
-Under **Webhook**, check **Active** and set the URL to your HTTPS origin followed by `/webhooks/github`. Choose a webhook secret and keep it for the Paws setup form. Subscribe to **Check runs**, **Check suites**, **Statuses**, **Pull requests**, **Pull request reviews**, **Pull request review comments**, **Issue comments**, **Merge groups**, **Pushes**, **Releases**, **Installations** and **Installation repositories**. For [GitHub Issues](setup-without-an-issue-source.md#start-work-from-github-issues), add **Issues**.
+Paws opens draft pull requests so pull request workflows can run during verification. On public repositories, code may be visible before agent reviews finish. Private repositories need GitHub Team or Enterprise Cloud for drafts. Where drafts are unavailable, Paws opens a regular pull request and still waits for the ready setting before merging.
+
+Under **Webhook**, check **Active** and set the URL to the **Webhook URL** on the GitHub plugin's page in **Workspace › Plugins**: your HTTPS origin, or `PAWS_WEBHOOK_URL` ([A public address for webhooks](webhook-address.md)), followed by `/webhooks/github`. Choose a webhook secret and keep it for the Paws setup form. Subscribe to **Check runs**, **Check suites**, **Statuses**, **Pull requests**, **Pull request reviews**, **Pull request review comments**, **Issue comments**, **Merge groups**, **Pushes**, **Releases**, **Installations** and **Installation repositories**. For [GitHub Issues](setup-without-an-issue-source.md#start-work-from-github-issues), add **Issues**.
 
 Generate a client secret and a private key. Install the App on the repositories Paws will work on.
 
@@ -76,9 +78,18 @@ The same section has **Open pull requests as me**, off by default. Turn it on an
 
 If you started the work and turned this on, Paws uses your linked account's token to open the pull request. GitHub shows you as the author and Paws skips requesting your review. If it is off, the link is missing, the token is unavailable or GitHub refuses it with 401, 403 or 404, the App opens the pull request. Pushing, title and body updates, comments, review requests, CI reruns, reviews and merging always use the App token.
 
-## Screenshots on the pull request
+## Screenshots and videos on the pull request
 
-Pull requests include the latest images counted by Closeout, up to 20 images of at most 10 MB each. Videos and larger images link back to Paws. Images stored in GitHub are visible to people with repository read access. Do not delete `refs/paws/evidence`, which older pull request images rely on.
+After Paws publishes a pull request, it uploads each picture and video of the work to GitHub, one by one: pictures up to 10 MiB and videos up to 100 MiB. Rejected and replaced files are left out. An upload never holds up the pull request or its merge. When the uploads have settled, Paws adds their links to its own section of the pull request, or to its own comment if you opened the pull request. In a private repository, only people with access to it can open these links.
+
+The dashboard's evidence list shows the state of each file under **Pull request**:
+
+- **Uploaded** links to the file on GitHub.
+- **Upload failed** gives the reason and **Try again**.
+- **Not supported** means that GitHub doesn't take the file, for example because it is too large.
+- **Upload uncertain** means that the upload broke off and GitHub can't tell whether it has the file. Paws doesn't send it again, so that the file doesn't appear twice.
+
+Until the uploads have settled, the pull request shows up to 20 of the latest images from `refs/paws/evidence`. Do not delete that ref: images without an upload rely on it.
 
 ## Webhook deliveries
 

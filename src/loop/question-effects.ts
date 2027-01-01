@@ -1,3 +1,5 @@
+import { answerWaitSteps } from "./wait-answers";
+import { answerStoppedBlockersSteps } from "./stopped-blockers";
 import { applyVmRetrySteps } from "./vm-retry";
 import { mergeAcceptedWorkSteps } from "./accepted-work";
 import { SLOW_CI_REASON } from "./merge-jobs";
@@ -22,8 +24,11 @@ import {
   enqueueJobOnceSteps,
   failWorkItemSteps,
   getPublishedHeadSteps,
+  recordLocalTestSteps,
   getWorkItemSteps,
   hasLiveJobSteps,
+  pendingItemJobSteps,
+  runPendingJobNowSteps,
   heldHandoffsSteps,
   listCloseoutRecoveriesSteps,
   listWorkItemEventRowsSteps,
@@ -32,15 +37,13 @@ import {
   pendingAnswerHandoffsSteps,
   recordReviewRepliesSteps,
   saveCheckpointSteps,
-  saveVisualReviewMarksSteps,
   setQuestionHandoffVersionSteps,
   setRetryAnswerSteps,
   unreportedReviewRepliesSteps,
-  commandInstance,
+  applyWorkCommandSteps,
   type HeldHandoff,
   type Q,
   type Steps,
-  type VisualReviewMark,
   type Db,
 } from "../db";
 import {
@@ -56,9 +59,8 @@ import {
   retriesCloseout,
   rewrittenRestart,
 } from "./closeout-recovery";
-import { retriesMerge } from "../merge";
+import { MERGE_REVIEW_REASON, retriesMerge } from "../merge";
 import { worktreeBranch } from "./sources";
-import { answerRunnerRepositorySteps } from "./runner-repository";
 import {
   CONTINUE_FROM_TIP,
   GONE_AGENT_REASON,
@@ -70,9 +72,10 @@ import {
   KEEP_FOREIGN_COMMITS,
   RESET_FOREIGN_COMMITS,
 } from "./attribution-return";
+import { askFailedChecksAgainSteps } from "./check-commands";
 import { RECOVERY_BUDGET_REASON, recoveryRetryAgent } from "./recovery-budget";
 import { AGENT_HUNG_REASON, AGENT_HUNG_STOP, MISSING_MODEL_REASON } from "./runner-wait";
-import { recordVisualReviewOutcomeSteps, visualReviewHandoffSteps } from "./visual-review";
+import { recordVisualReviewContinueSteps, visualReviewHandoffSteps } from "./visual-review";
 import { replyListSection } from "./review-replies";
 import {
   deliverFeedbackSteps,
@@ -96,14 +99,24 @@ export function* verifyAgainSteps(q: Q, question: StoredQuestion, input: VerifyI
   if ((yield* findOpenQuestionSteps(q, question.sessionId))?.itemId === question.itemId) return;
   const item = yield* getWorkItemSteps(q, question.itemId);
   if (item?.state !== "awaiting_input") return;
+  if (input.key === "runner-wait") {
+    if (item.cancelRequested || item.currentRunId !== question.runId) return;
+    yield* applyVmRetrySteps(q, question, item, input.now);
+  }
   yield* applyWorkItemEventSteps(q, item.id, "reverify_requested", { now: input.now });
   const retry = input.key === "retry-closeout";
+  if (retry) yield* askFailedChecksAgainSteps(q, item.id, input.now);
   if (item.checkpoint)
     yield* saveCheckpointSteps(q, item.id, {
       ...item.checkpoint,
       phase: "verifying",
       ...(retry ? { localTestHead: undefined } : {}),
     });
+  if (input.key === "runner-wait") {
+    if (yield* hasLiveJobSteps(q, item.id, input.now)) return;
+    const parked = yield* pendingItemJobSteps(q, JOB_KIND.reverify, item.id);
+    if (parked) return yield* runPendingJobNowSteps(q, parked.id, input.now);
+  }
   yield* enqueueJobOnceSteps(q, {
     queue: JOB_KIND.reverify,
     jobKey: `${input.key ?? "time-limit"}:${question.id}`,
@@ -125,8 +138,6 @@ export function questionEffects(
     now: number;
     maxAwakeMs?: number | undefined;
     timeLimits?: (() => StageLimits) | undefined;
-    redirect?: boolean;
-    marks?: readonly VisualReviewMark[];
   },
 ): AnswerEffects {
   function* restartWithAnswers(
@@ -143,7 +154,6 @@ export function questionEffects(
     const pending = yield* pendingAnswerHandoffsSteps(q, item.id, question.sessionId, [
       "visual-review",
       "runner-wait",
-      "runner-repository",
       "github-auth",
       "link",
       "push-outage",
@@ -219,6 +229,13 @@ export function questionEffects(
    * the item page.
    */
   function* closeoutHelp(q: Q, question: StoredQuestion): Steps<void> {
+    if (question.reason === "draft_ci") {
+      const item = yield* getWorkItemSteps(q, question.itemId);
+      if (item?.checkpoint?.wipCommit && question.answer === "Run on the VM this time")
+        yield* recordLocalTestSteps(q, item.id, item.checkpoint.wipCommit);
+      yield* verifyAgainSteps(q, question, { now: input.now, key: "draft-ci" });
+      return;
+    }
     const recovery = (yield* listCloseoutRecoveriesSteps(q, question.itemId)).find(
       (entry) => entry.questionId === question.id,
     );
@@ -268,6 +285,8 @@ export function questionEffects(
     );
   }
   function* mergeHelp(q: Q, question: StoredQuestion): Steps<void> {
+    if (question.reason !== MERGE_REVIEW_REASON && (yield* answerWaitSteps(q, question, input.now)))
+      return;
     const replies = (yield* unreportedReviewRepliesSteps(q, question.itemId)).filter(
       (reply) => reply.restartKey === `ci-help:${question.id}`,
     );
@@ -368,11 +387,10 @@ export function questionEffects(
   }
   function* visualReview(q: Q, question: StoredQuestion): Steps<void> {
     const review = yield* getVisualReviewSteps(q, question.id);
-    if (review === null) return;
-    if (input.marks) yield* saveVisualReviewMarksSteps(q, input.marks);
-    const outcome = yield* recordVisualReviewOutcomeSteps(q, question, review, input.now);
+    if (review?.kind !== "continue") return;
+    yield* recordVisualReviewContinueSteps(q, question, input.now);
     const item = yield* getWorkItemSteps(q, question.itemId);
-    if (outcome === "asked" || !item) return;
+    if (!item) return;
     yield* restartSteps(q, item, {
       reason: "review",
       body: (yield* visualReviewHandoffSteps(q, question.id)) ?? "",
@@ -389,6 +407,11 @@ export function questionEffects(
     if (item?.state === "awaiting_input")
       yield* applyWorkItemEventSteps(q, item.id, "pause", { now: input.now });
   }
+  function* askedFrom(q: Q, question: StoredQuestion) {
+    const events = yield* listWorkItemEventRowsSteps(q, question.itemId);
+    return events.find((event) => event.kind === "ask" && event.payloadDigest === question.id)
+      ?.fromState;
+  }
   function* outOfMemory(
     q: Q,
     question: StoredQuestion,
@@ -402,11 +425,22 @@ export function questionEffects(
     if (
       (question.reason === UNCHANGING_ERROR_REASON ||
         question.reason.startsWith(`${SAVED_WORK_REASON}:`)) &&
-      item?.state === "queued"
+      (yield* askedFrom(q, question)) === "queued"
     ) {
-      yield* answerRunnerRepositorySteps(q, question, input.now, commandInstance(store), {
-        ready: false,
-      });
+      if (item && !item.cancelRequested)
+        yield* applyWorkCommandSteps(
+          q,
+          {
+            type: "cancel",
+            itemId: item.id,
+            requestedAt: input.now,
+            source: item.issue?.provider ?? "dashboard",
+          },
+          input.now,
+          undefined,
+          {},
+          { ready: false },
+        );
       return;
     }
     if (item?.state !== "awaiting_input") return;
@@ -475,12 +509,8 @@ export function questionEffects(
         return;
       }
       if (question.reason.startsWith(MISSING_MODEL_REASON)) {
-        const item = yield* getWorkItemSteps(q, question.itemId);
-        if (item?.state === "queued") return;
-        const asked = (yield* listWorkItemEventRowsSteps(q, question.itemId)).find(
-          (event) => event.kind === "ask" && event.payloadDigest === question.id,
-        );
-        if (asked?.fromState === "running" || asked?.fromState === "recovering")
+        const from = yield* askedFrom(q, question);
+        if (from === "queued" || from === "running" || from === "recovering")
           yield* resume(q, question);
         else yield* verifyAgainSteps(q, question, { now: input.now, key: "missing-model" });
         return;
@@ -512,26 +542,14 @@ export function questionEffects(
           );
         return;
       }
-      if ((yield* findOpenQuestionSteps(q, question.sessionId))?.itemId === question.itemId) return;
-      const item = yield* getWorkItemSteps(q, question.itemId);
-      if (item?.state !== "awaiting_input") return;
-      yield* applyWorkItemEventSteps(q, item.id, "reverify_requested", { now: input.now });
-      if (!(yield* hasLiveJobSteps(q, item.id, input.now)))
-        yield* enqueueJobOnceSteps(q, {
-          queue: JOB_KIND.reverify,
-          jobKey: `runner-wait:${question.id}`,
-          payload: { itemId: item.id },
-          now: input.now,
-        });
+      yield* verifyAgainSteps(q, question, { now: input.now, key: "runner-wait" });
     },
     "time-limit": timeLimit,
-    "runner-repository": function* (q, question) {
-      yield* answerRunnerRepositorySteps(q, question, input.now, commandInstance(store), {
-        ready: false,
-      });
-    },
     agent: resume,
-    clarification: resume,
+    clarification: function* (q, question) {
+      if (yield* answerWaitSteps(q, question, input.now)) return;
+      if (!(yield* answerStoppedBlockersSteps(q, question, input.now))) yield* resume(q, question);
+    },
     repository: resume,
     "ci-help": mergeHelp,
     "closeout-help": closeoutHelp,

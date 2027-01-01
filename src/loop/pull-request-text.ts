@@ -67,13 +67,24 @@ export async function applyPullRequestDraft(input: {
       await store.run((q) => savePullRequestTextSteps(q, input.itemId, recovered, input.now));
       if (sameText(written, text, title, input.draft)) return "unchanged";
     }
-    const { evidence } = written;
-    const body = textBody(evidence, text, input.draft);
-    readyValue(await changes.edit(ref, { title, body }, call));
-    if (await input.stopped()) return "stopped";
-    const saved = { title, body, evidence };
-    await store.run((q) => savePullRequestTextSteps(q, input.itemId, saved, input.now));
-    return "updated";
+    for (let { evidence } = written; ;) {
+      const body = textBody(evidence, text, input.draft);
+      readyValue(await changes.edit(ref, { title, body }, call));
+      if (await input.stopped()) return "stopped";
+      // Why: Links of uploaded files can arrive during the edit. Then the text goes out once more with them.
+      const newer = await store.transaction(function* (q) {
+        const latest = yield* getPullRequestTextSteps(q, input.itemId);
+        yield* savePullRequestTextSteps(
+          q,
+          input.itemId,
+          { title, body, evidence: latest?.evidence ?? evidence },
+          input.now,
+        );
+        return latest?.evidence ?? evidence;
+      });
+      if (newer === evidence) return "updated";
+      evidence = newer;
+    }
   } catch (error) {
     if (input.signal?.aborted || (await input.stopped())) return "stopped";
     const reason = error instanceof Error ? error.message : String(error);

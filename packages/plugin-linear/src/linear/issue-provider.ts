@@ -20,11 +20,16 @@ import { sessionCreatedKey, type AcceptedLinearEvent } from "./events";
 import { LinearEntityNotFoundError } from "./graphql";
 import { projectOverviewText } from "./project-scope";
 import { isRecord, readString } from "./read";
-import type { LinearSessionMirror } from "./session-mirror";
+import type { LinearMirrorState, LinearSessionMirror } from "./session-mirror";
 import { stableUuid } from "./legacy-ids";
 import { parseAgentEvent, verifyLinearDelivery } from "./webhook";
 
 const FIRST_POLL_LOOKBACK_MS = 60 * 60_000;
+const LINK_ACCOUNT_PATH = "/settings/connections";
+
+export const linkAccountKey = (issueId: string) => `link-account:${issueId}`;
+export const linkNoticeIds = (saved: unknown): string[] =>
+  Array.isArray(saved) ? saved.filter((id) => typeof id === "string") : [];
 
 export type LinearIssueProviderOptions = {
   instance?: string;
@@ -34,6 +39,7 @@ export type LinearIssueProviderOptions = {
     | "loadEpic"
     | "listDeps"
     | "setStatus"
+    | "createIssue"
     | "createIssueAttachment"
     | "projectOverview"
     | "issueRepositoryHints"
@@ -45,6 +51,8 @@ export type LinearIssueProviderOptions = {
   users?: (linearUserId: string) => Promise<ResolvedIssueActor | null>;
   connection: () => Promise<IssueProviderConnection>;
   mirror?: LinearSessionMirror;
+  state?: Pick<LinearMirrorState, "get" | "set">;
+  takeRequestingSession?: (issueId: string) => string | null | undefined;
   deferSessionStart?: boolean;
   appUserId?: () => Promise<string | null>;
   now?: () => number;
@@ -53,6 +61,7 @@ export type LinearIssueProviderOptions = {
 export function createLinearIssueProvider(options: LinearIssueProviderOptions): IssueProvider {
   const instance = options.instance ?? LINEAR_PROVIDER;
   const now = options.now ?? Date.now;
+  const { tracker } = options;
 
   function startEvent(input: {
     sessionId: string;
@@ -345,6 +354,7 @@ export function createLinearIssueProvider(options: LinearIssueProviderOptions): 
       }
     },
 
+    recheckBlockers: true,
     async dependencies(externalId) {
       const edges = await options.tracker.listDeps(externalId);
       const blockers = new Map<string, IssueDependency>();
@@ -397,7 +407,20 @@ export function createLinearIssueProvider(options: LinearIssueProviderOptions): 
     },
 
     async postSessionLink(externalId, link) {
-      await attach(externalId, `paws-session:${externalId}:${link.url}`, link.title, link.url);
+      const linkAccount = new URL(link.url).pathname.endsWith(LINK_ACCOUNT_PATH);
+      const key = `paws-session:${externalId}:${link.url}`;
+      if (linkAccount) {
+        const sessionId = options.takeRequestingSession?.(externalId);
+        try {
+          if (sessionId !== null)
+            await options.mirror?.postLinkAccount(externalId, link.url, sessionId);
+        } catch {
+          options.log?.("Linear could not post the account link in the session.");
+        }
+        await rememberNotice(externalId, stableUuid(key));
+      }
+      const id = await attach(externalId, key, link.title, link.url);
+      if (linkAccount) await rememberNotice(externalId, id);
     },
 
     async linkPullRequest(externalId, pull) {
@@ -413,6 +436,10 @@ export function createLinearIssueProvider(options: LinearIssueProviderOptions): 
         url: pull.url,
       });
     },
+
+    ...(tracker.createIssue
+      ? { create: (issue, request) => tracker.createIssue!(issue, request) }
+      : {}),
 
     closingKeyword(issue) {
       return `Fixes ${issue.key}`;
@@ -439,10 +466,20 @@ export function createLinearIssueProvider(options: LinearIssueProviderOptions): 
     },
   };
 
+  async function rememberNotice(externalId: string, id: string) {
+    const key = linkAccountKey(externalId);
+    try {
+      const saved = linkNoticeIds(await options.state?.get(key));
+      if (!saved.includes(id)) await options.state?.set(key, [...saved, id]);
+    } catch {
+      options.log?.("Paws could not save the account link notice for removal.");
+    }
+  }
+
   async function attach(externalId: string, key: string, title: string, url: string) {
     if (!options.tracker.createIssueAttachment)
       throw new Error("This Linear connection can't add links to issues");
-    await options.tracker.createIssueAttachment({
+    return options.tracker.createIssueAttachment({
       id: stableUuid(key),
       issueId: externalId,
       title,

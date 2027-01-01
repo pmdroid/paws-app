@@ -237,9 +237,8 @@ export const openCodeSide = {
   route: openCodeRoute,
   cliLogin: null,
   limits: null,
-  skillFolder: null,
   review: null,
-  hooks: null,
+  stopHook: false,
   lateReplyMs: 250,
   limitError: null,
   async startTurn({ turnHome }): Promise<AgentTurnStart> {

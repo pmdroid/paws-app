@@ -24,8 +24,8 @@ test("an item admitted on its issue VM counts as a busy runner slot", async () =
   const { db, close } = await tempStore();
   try {
     const { pair, queue } = await workspaceWithRunners(db);
-    const shared = await pair("shared", 1, null);
-    const vm = await pair("vm", 1, null);
+    const shared = await pair("shared");
+    const vm = await pair("vm");
     for (const id of ["a-vm", "b", "c"]) await queue(id);
     const verdicts = (itemId: string): ItemRunnerVerdicts | null =>
       itemId === "a-vm"
@@ -73,7 +73,7 @@ test.each(placements)("placement with $name", async ({ name, runner, items, admi
   const { db, close } = await tempStore();
   try {
     const { pair, queue, workspace, userId } = await workspaceWithRunners(db);
-    const runnerId = runner ? await pair("owner", 1, null) : null;
+    const runnerId = runner ? await pair("owner") : null;
     const insertVm = (q: Q, itemId: string) =>
       insertIssueVmSteps(q, {
         workspaceId: workspace.id,
@@ -137,23 +137,17 @@ test("VM hosts are excluded from task runner slots", async () => {
   const { db, close } = await tempStore();
   try {
     const { pair, userId } = await workspaceWithRunners(db);
-    const worker = await pair("worker", 2, null, "none");
-    const host = await pair("vm-host", 4, null, "none");
+    const worker = await pair("worker", "none");
+    const host = await pair("vm-host", "none");
     await db.run((q) =>
       saveVmHostSteps(q, {
         runnerId: host,
-        vmVcpus: 2,
-        vmMemoryGb: 4,
-        vmDiskGb: 30,
-        reserveVcpus: 4,
-        reserveMemoryGb: 8,
-        slotCap: null,
         updatedAt: NOW,
         updatedBy: userId,
       }),
     );
     const slots = await db.run((q) => runnerTaskSlotsSteps(q, NOW, NOW - 60_000));
-    expect(slots.map((row) => [row.id, row.capacity])).toEqual([[worker, 2]]);
+    expect(slots.map((row) => [row.id, row.capacity])).toEqual([[worker, 1]]);
   } finally {
     await close();
   }
@@ -163,7 +157,7 @@ test("session grace and account limits do not overflow to issue VMs", async () =
   const { db, close } = await tempStore();
   try {
     const { pair, queue } = await workspaceWithRunners(db);
-    const runnerId = await pair("owner", 1, null);
+    const runnerId = await pair("owner");
     await queue("running-slot");
     const requested: string[] = [];
     const pass = () =>
@@ -222,7 +216,7 @@ test("read-only setup pre-pass and overlap holds do not eagerly create issue VMs
   const { db, close } = await tempStore();
   try {
     const { pair, queue, workspace, userId } = await workspaceWithRunners(db);
-    const runnerId = await pair("other-runner", 1, null);
+    const runnerId = await pair("other-runner");
     await queue("a-first");
     await queue("b-overlap");
     await saveChangedPaths(db, {
@@ -315,7 +309,6 @@ const refusals: {
     requested: ["a"],
   },
   { name: "account limit", owner: "account_concurrency_limit", admitted: [], requested: [] },
-  { name: "not yours", owner: "not_yours", admitted: [], requested: [] },
   { name: "paused", owner: "paused", admitted: [], requested: [] },
   {
     name: "full runner during session grace",
@@ -331,10 +324,10 @@ test.each(refusals)("issue VM overflow with $name", async (input) => {
   const { db, close } = await tempStore();
   try {
     const { pair, queue, workspace, userId } = await workspaceWithRunners(db);
-    const owner = await pair("owner", 1, null);
+    const owner = await pair("owner");
     const runners: ItemRunnerVerdict[] = [];
     if (input.foreignVm) {
-      const vmRunner = await pair("paws-iv-other", 1, null);
+      const vmRunner = await pair("paws-iv-other");
       await queue("other");
       await db.run(function* (q) {
         yield* q.exec(

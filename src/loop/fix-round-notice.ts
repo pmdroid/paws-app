@@ -1,5 +1,6 @@
 import { JOB_KIND } from "../core";
 import {
+  currentItemQueueWaitSteps,
   enqueueOutboxOnceSteps,
   getItemPullRequestSteps,
   getWorkItemSteps,
@@ -69,6 +70,9 @@ function* waitLineSteps(q: Q, itemId: string): Steps<string> {
   if (item?.state === "queued") {
     const blockers = yield* blockingIssuesSteps(q, itemId);
     if (blockers.length > 0) return `Waiting for ${list(blockers)} to merge first.`;
+    const wait = yield* currentItemQueueWaitSteps(q, itemId);
+    if (wait?.capped) return wait.line + ".";
+    if (wait && wait.line !== "Waiting for a free runner") return "Waiting for a runner.";
     const ahead = ((yield* queuePositionSteps(q, itemId))?.position ?? 1) - 1;
     return ahead === 0
       ? "Waiting for a runner."
@@ -182,7 +186,6 @@ export function* seenReactionSteps(
 }
 
 export const GITHUB_OUTBOX_OP = {
-  comment: "pull.comment",
   reaction: "comment.reaction",
   notice: "pull.notice",
 } as const;
@@ -220,11 +223,6 @@ export async function deliverGitHubOutbox(
     if (payload.stage !== "finished" && (await posted())) return;
     const body = payload.stage === "finished" ? payload.body : `${payload.body}\n${marker}`;
     return deliverNotice(host, change, payload.stage, body);
-  }
-  if (message.op === GITHUB_OUTBOX_OP.comment && payload.body !== undefined) {
-    if (!(await posted()))
-      readyValue(await host.changes.comment(change, `${payload.body}\n${marker}`));
-    return;
   }
   if (message.op === GITHUB_OUTBOX_OP.reaction && payload.commentId !== undefined && payload.on)
     return host.reactToComment(payload.commentId, payload.on);

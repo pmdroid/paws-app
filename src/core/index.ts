@@ -10,19 +10,24 @@ export {
   readAgentLockfile,
   type LockedPackage,
 } from "./agent-lockfile";
-export type { IssueBrief, WorkBrief } from "./brief";
+export type { IssueBrief, WorkBrief, AcceptanceSnapshot } from "./brief";
 export {
   INFERENCE_PROTOCOLS,
   isInferenceAddress,
   type InferenceProtocol,
+  type InferenceHelpers,
+  type HelperPost,
+  type HelperReply,
+  type HelperOperation,
+  type HelperFailure,
+  type GenerateHelper,
+  validInferenceHelpers,
 } from "./inference-protocol";
-export { MODELS_DEV_URL } from "./models-dev";
 export { sameModel, type ModelFamily } from "./same-model";
 export { fixesLine, publishedPullRequestBody, pullRequestBody } from "./change-text";
 export { isIssueKey, isClosingLine, LINEAR_PROVIDER, type IssueRef } from "./identity";
 export {
   closesIssue,
-  PAWS_KEY_MAX,
   PAWS_KEY_PREFIX,
   pawsKey,
   pawsKeyPrefixCandidates,
@@ -93,9 +98,10 @@ export {
 export { policyOutageCause, type PolicyOutageReason } from "./policy-outage";
 export { RESTART_REASONS, type RestartReason, type WorkItemEventKind } from "./item-events";
 export { WORK_ITEM_EDGES, transition } from "./transition";
-export type { Checkpoint, RunKind, RunStatus } from "./types";
+export type { BypassRequest, Checkpoint, RunKind, RunStatus } from "./types";
 export { FakeClock, systemClock, type Clock } from "./clock";
-export { sleep } from "./sleep";
+export { sleep, untilAborted } from "./sleep";
+export { mapText, storable, storableJson } from "./storable";
 export {
   DEFAULT_BACKOFF_BASE_MS,
   DEFAULT_BACKOFF_CAP_MS,
@@ -189,14 +195,17 @@ export {
   MAX_TRANSIENT_RETRIES,
   RUNNER_CAPACITY_WAIT_MS,
   RunnerCapacityWait,
+  CloseoutWaiting,
+  TurnAway,
+  type FollowedTurn,
+  type PausedTurn,
   RunnerModelUnavailable,
   type RunnerAccountLimit,
   ReviewerModelConflict,
   RunnerSetupRequired,
   RunnerUnavailableError,
   RunnerBlockedError,
-  RunnerRepositoryRefused,
-  type RunnerRepositoryRefusal,
+  type AgentSignInNeed,
   type RunnerSetupNeed,
   AgentServiceError,
   formatBytes,
@@ -209,6 +218,7 @@ export {
   isAgentServiceError,
   isDiskFullText,
   isHostDiskFull,
+  isFailedCall,
   isTransient,
   placementWaitMs,
   resumeRetrySpreadMs,
@@ -219,16 +229,7 @@ export {
   SavedWorkRewritten,
   transientRetryDelayMs,
 } from "./failure";
-export { mergeQueueLine, ordinal, queueLine } from "./queue-line";
-export {
-  HOOK_EVENTS,
-  HOOK_EVENT_LABELS,
-  HOOK_TIMEOUT_DEFAULT_SECONDS,
-  WORKSPACE_HOOK_LIMIT,
-  workspaceHookProblem,
-  type HookEvent,
-  type WorkspaceHook,
-} from "./hooks";
+export { mergeQueueLine, ordinal, OWNER_CAP_WAIT, queueLine } from "./queue-line";
 
 export {
   journal,
@@ -236,25 +237,31 @@ export {
   journalItemId,
   journalReason,
   journalRejection,
+  setJournalItemSource,
   setJournalSink,
 } from "./journal";
 export { errorSummary, isTransientDatabaseError, withPostgresReason } from "./error-summary";
 export { startPhaseClock } from "./start-phases";
 export {
+  BUILT_IN_HIGH_RISK_GLOBS,
+  RULE_FILE_PATHS,
+  classifyRisk,
+  loadedRuleFiles,
+  ruleFolderPaths,
   HIGH_RISK_GLOBS_MAX,
-  HIGH_RISK_PATHS_FILE,
-  HIGH_RISK_PATHS_FILE_MAX_BYTES,
-  classifyRiskByList,
+  RULE_FILE_CHOICE_CHANGED,
+  WORKFLOW_FILES,
+  classifyRuleFiles,
   highRiskGlobError,
-  parseHighRiskPathsFile,
   riskCarryOverReason,
   riskLine,
   type RiskClassification,
   type RiskMatch,
+  type RuleFileGlob,
   type RiskTier,
 } from "./risk";
 export { routeFits } from "./route";
-export { findingPlace, reviewFindingKey, type ReviewFindingStatus } from "./review-finding";
+export { reviewFindingKey, VERIFY_STAGE_PREFIX } from "./review-finding";
 
 export {
   BRIEF_PLACEHOLDERS,
@@ -265,6 +272,7 @@ export {
   renderWorkContext,
   type WorkContextInput,
 } from "./brief-template";
+export type { IssueMatch, PointAnswer, ReviewedMatch, AcceptanceJudgement } from "./issue-match";
 export { renderWorkBrief } from "./render-brief";
 
 export {
@@ -314,3 +322,8 @@ export {
 } from "./host-address";
 export { CodeHostError, isCodeHostError } from "./code-host-error";
 export { IssueSourceRateLimit, isIssueSourceRateLimit } from "./issue-source-rate-limit";
+export * from "./waits";
+export * from "./hold-line";
+export * from "./approval";
+export { inertMarkdown } from "./inert-markdown";
+export * from "./occurrence";

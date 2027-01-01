@@ -17,7 +17,7 @@ import {
   type Q,
   type Steps,
 } from "../src/db";
-import { acceptGitHubDelivery, worktreeBranch, type PullCommentFilter } from "../src/loop";
+import { acceptCodeHostDelivery, worktreeBranch, type PullCommentFilter } from "../src/loop";
 import { postGitHubWebhook } from "../test/github-host";
 import { pgliteServer, sqlRows } from "../test/pglite";
 
@@ -276,7 +276,7 @@ async function runStep(
         },
       });
       return postGitHubWebhook(request, SECRET, {
-        accept: (delivery) => acceptGitHubDelivery(store, delivery, Date.now(), comments),
+        accept: (delivery) => acceptCodeHostDelivery(store, delivery, Date.now(), comments),
       });
     },
   });

@@ -161,7 +161,7 @@ describePglite((open) => {
   test("runner disk alerts follow the latest active runner filesystem report", async () => {
     const { db } = await open();
     const { pair } = await workspaceWithRunners(db);
-    const runner = await pair("agentbox", 1, null);
+    const runner = await pair("agentbox");
     const gb = 1024 ** 3;
     const sizes = { totalBytes: 100 * gb, totalInodes: 100, freeInodes: 90 };
     const fs = { ...sizes, mount: "/tmp", freeBytes: 24 * gb };
@@ -338,7 +338,8 @@ describeSharedPglite((store) => {
   test("running alerts track lease and progress for the current run, and active slot capacity", async () => {
     const db = store();
     const { pair, workspace } = await workspaceWithRunners(db);
-    const runnerId = await pair("agentbox", 10, null, "none");
+    const runnerId = await pair("agentbox");
+    for (let i = 1; i < 10; i++) await pair(`agentbox-${i}`);
     const now = RUNNER_NOW;
     for (let i = 0; i < 11; i++) {
       const id = `PAS-${i}`;
@@ -389,7 +390,7 @@ describeSharedPglite((store) => {
   test("running no progress warns only for long-running items with quiet leased runs", async () => {
     const db = store();
     const { pair, workspace } = await workspaceWithRunners(db);
-    const runnerId = await pair("agentbox", 10, null);
+    const runnerId = await pair("agentbox");
     const now = RUNNER_NOW;
     for (const [id, runningMinutes, eventMinutes] of [
       ["PAS-quiet", 25, null],

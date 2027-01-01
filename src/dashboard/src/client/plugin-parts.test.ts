@@ -179,7 +179,7 @@ test("an admin sees every part of a plugin in one order", async () => {
   );
   expect(control("Webhook address").readOnly).toBe(true);
   expect(control("Callback address")).toBeNull();
-  expect(text()).toContain("Shows here once Paws has a public address for it.");
+  expect(text()).toContain("Shows here once Paws has a public address for webhooks.");
   expect([control("Access key").type, control("Signing key").tagName]).toEqual([
     "password",
     "TEXTAREA",
@@ -187,23 +187,12 @@ test("an admin sees every part of a plugin in one order", async () => {
   expect(control("Account file").type).toBe("file");
 });
 
-test("a member's plugin page has no form and no button of an admin", async () => {
-  await openPage("member");
-  expect(document.querySelector("form, input, select, textarea, fieldset")).toBeNull();
-  expect([...document.querySelectorAll("button")].map((entry) => entry.textContent)).toEqual([
-    "Refresh",
-  ]);
-  expect(text()).not.toContain("Webhook address");
-  expect(text()).toContain("acme/web");
-  expect(text()).not.toContain("acme/api");
-  await click("Refresh");
-  await shows("Done.");
-  expect(calls.map(({ body }) => body)).toEqual([{ pluginId: id, action: "refresh" }]);
-});
-
 test("a preset fills the form and saves nothing until Save", async () => {
   await openPage("admin");
   await fill(presets(), "us");
+  const details = document.getElementById(presets().getAttribute("aria-describedby")!);
+  expect(details?.getAttribute("role")).toBe("tooltip");
+  expect(details?.textContent).toContain("Review the values and save");
   expect(control("Team").value).toBe("core");
   expect(control("Region").value).toBe("1");
   expect(calls).toEqual([]);
@@ -390,7 +379,7 @@ for (const who of ["admin", "member"] as const)
     await openConnections(who);
     expect(own()!.querySelector("h2")!.textContent).toBe("sample");
     expect(own()!.textContent).toContain("Not connected");
-    expect(options("Language")).toEqual(["Use workspace default (de)", "en", "de"]);
+    expect(options("Language")).toEqual(["Use workspace default · de", "en", "de"]);
     for (const part of ["Region", "Test connection", "Refresh", "Access key"])
       expect(own()!.textContent).not.toContain(part);
     await fill(control("Language"), "0");

@@ -16,7 +16,7 @@ import {
 } from "../db";
 import { journal } from "../journal";
 import type { IssueVmDrivers } from "./dispatch";
-import type { IssueVmDriver, IssueVmFound } from "./lifecycle";
+import { issueVmOwner, type IssueVmDriver, type IssueVmFound } from "./lifecycle";
 import { ENDED_ITEM_STATES, retireForReplacementSteps } from "./replace";
 
 const MINUTE = 60_000;
@@ -59,14 +59,13 @@ function dueOvertime(candidate: OvertimeIssueVm, at: number): Overtime | undefin
 /* Invariant: Both limits come from what Paws itself recorded. What the VM says about its work never moves them. */
 export function createIssueVmOvertime(
   store: Db,
-  options: { drivers: IssueVmDrivers; now?: () => number; answerMs?: number },
+  options: { drivers: IssueVmDrivers; now?: () => number },
 ) {
   const now = options.now ?? Date.now;
-  const answerMs = options.answerMs ?? ANSWER_MS;
   const askedAt = new Map<string, number>();
 
   async function ask(vm: IssueVm, driver: IssueVmDriver): Promise<IssueVmFound> {
-    const signal = AbortSignal.timeout(answerMs);
+    const signal = AbortSignal.timeout(ANSWER_MS);
     const call = { generation: vm.generation, providerState: vm.providerState, signal };
     const late = Promise.withResolvers<never>();
     signal.addEventListener("abort", () =>
@@ -95,7 +94,7 @@ export function createIssueVmOvertime(
     if (due.rule !== "sleep" && vm.runnerId !== null)
       armed = (yield* wakeRunnerSlotWaitsSteps(q, vm.runnerId, at)) || armed;
     const minutes = Math.floor((at - due.since) / MINUTE);
-    const item = yield* getWorkItemSteps(q, vm.itemId);
+    const item = vm.itemId ? yield* getWorkItemSteps(q, vm.itemId) : null;
     if (item)
       yield* recordSessionActivitySteps(q, {
         sessionId: item.sessionId,
@@ -140,7 +139,7 @@ export function createIssueVmOvertime(
     if (ended === null) return;
     if (ended.armed) emitJobReady(store);
     journal(
-      `issue_vm_overtime vm=${vm.id} item=${vm.itemId} rule=${ended.rule} minutes=${ended.minutes}`,
+      `issue_vm_overtime vm=${vm.id} ${issueVmOwner(vm)} rule=${ended.rule} minutes=${ended.minutes}`,
     );
   }
 

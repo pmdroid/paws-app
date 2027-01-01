@@ -14,7 +14,6 @@ import * as closeoutSpec from "../../src/closeout-spec";
 import * as loop from "../../src/loop";
 import { startPaws } from "../../src/index";
 import {
-  commandInstance,
   getWorkItem,
   listOutbox,
   listWorkItems,
@@ -35,7 +34,7 @@ import { createAdmission } from "../../src/scheduler";
 import { saveAndStartWork } from "../../src/work-start";
 import { workspaceId } from "../../src/workspace";
 import { githubClient } from "../e2e-harness";
-import { ownAgents } from "../plugin-sources";
+import { ownAgents, ownInferenceProviders } from "../plugin-sources";
 import { waitFor } from "../wait-for";
 import { forGitHub } from "../github-repository";
 
@@ -130,7 +129,7 @@ spyOn(loop, "attachOrchestrator").mockImplementation((options) => {
   services = { work, results, health };
   const backend = createRemoteAgentRunner({
     store,
-    instanceId: commandInstance(store)!,
+    instanceId: jobs.options.instanceId!,
     work,
     results,
     health,
@@ -166,11 +165,7 @@ spyOn(loop, "attachOrchestrator").mockImplementation((options) => {
     })),
     remoteExecution: {
       agentForItem: backend.forItem,
-      agentForSession() {
-        throw new Error("Unexpected routing helper");
-      },
       cancelItem: (id) => backend.cancelItem(id),
-      runInProgress: async (id) => backend.runInProgress(id),
     },
     launch() {
       return { command: "/forbidden-local-agent", args: [] };
@@ -184,7 +179,11 @@ const paws = await startPaws(
     PAWS_HOME: home,
     PAWS_PORT: "0",
   },
-  { refreshRepositories: false, ownAgents: ownAgents() },
+  {
+    refreshRepositories: false,
+    ownAgents: ownAgents(),
+    inferenceProviders: ownInferenceProviders(),
+  },
 );
 await paws.ready;
 
@@ -358,23 +357,17 @@ const runtime = await openRunnerRuntime({
   daemon: {
     ...acceptedBundles(publishingTo(origin, "refs/heads/paws/paws-1")),
     status: () => paired,
-    async heartbeat(skills, runtimes, agents, live) {
+    async heartbeat(runtimes, agents, live) {
       await services.work.heartbeat(
         adminRunnerId,
-        1,
         { runnerVersion: "9.0.0" },
-        undefined,
-        skills,
         runtimes,
         agents,
         live,
       );
       return await services.work.heartbeat(
         runnerId,
-        1,
         { runnerVersion: "9.0.0" },
-        undefined,
-        skills,
         runtimes,
         agents,
         live,
@@ -389,7 +382,7 @@ const runtime = await openRunnerRuntime({
           await services.health.submit(runnerId, result(command, workspaceId()));
         } else if (!pending.some((c) => c.id === command.id)) pending.push(command);
       }
-      return { commands: pending, rejected: [], deniedRepositories: [] };
+      return { commands: pending, rejected: [] };
     },
     pendingCommands: () => pending,
     async acknowledgeCommand(id) {
@@ -466,7 +459,7 @@ function finish(command: RunnerCommand) {
       commandId: command.id,
       run: result(command, id),
       ...(candidate ? { candidateSha: head } : {}),
-      ...(command.type === "review" ? { reviewText: "[]" } : {}),
+      ...(command.type === "review" ? { reviewText: JSON.stringify({ findings: [] }) } : {}),
     }),
     { mode: 0o600 },
   );

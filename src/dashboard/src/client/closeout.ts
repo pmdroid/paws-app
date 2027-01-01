@@ -1,4 +1,4 @@
-import { RULECHECK_RESULT_ID } from "../rulecheck-report";
+import { RULECHECK_RESULT_ID, RULECHECK_RESULT_LABEL } from "../rulecheck-report";
 import { renderRecordedRulecheck } from "./rulecheck-result";
 import { journalCaught } from "../journal";
 import type {
@@ -8,6 +8,7 @@ import type {
   StatusCloseoutAttempt,
   StatusVerdict,
 } from "../contract";
+import { dashboardPath } from "../../../dashboard-links";
 import { parseEngineUrl } from "./format";
 import { detailGlyph } from "./issue-detail";
 import { liveCheckDetails } from "./closeout-activity";
@@ -18,6 +19,7 @@ import { durationLabel, esc } from "./format";
  * five-second poll does not fold rows back up.
  */
 export interface CloseoutView {
+  linkedChecks?: boolean;
   attempt: Record<string, number>;
   open: Record<string, boolean>;
   issueCheck?: Record<string, string>;
@@ -177,7 +179,7 @@ export function renderCloseoutChecks(
                 : "queued";
       const name =
         check.id === RULECHECK_RESULT_ID
-          ? `Rulecheck · ${check.detail ?? ""}`
+          ? `${RULECHECK_RESULT_LABEL} · ${check.detail ?? ""}`
           : check.kind === "verify"
             ? check.command || check.id
             : check.id;
@@ -202,7 +204,7 @@ export function renderCloseoutChecks(
         const stdout = log?.status === "loaded" ? log.stdout : check.stdout;
         const body = stdout
           ? renderRecordedRulecheck(stdout)
-          : `<p class="issue-meta" role="status">${log?.status === "error" ? "Could not load Rulecheck findings." : "Loading findings."}</p>`;
+          : `<p class="issue-meta" role="status">${log?.status === "error" ? `Could not load ${RULECHECK_RESULT_LABEL} findings.` : "Loading findings."}</p>`;
         return `<section class="closeout-check-panel" id="${anchor}-out" aria-labelledby="${anchor}">${body}</section>`;
       }
       return `<section class="closeout-check-panel" id="${anchor}-out" aria-labelledby="${anchor}"><div class="between"><strong class="mono">${esc(check.kind === "verify" ? check.command || check.id : check.id)}</strong><span class="issue-meta">${checkMeta(check, check.state !== "running" && check.state !== "pending")}</span></div>${checkBody(verdict, attempt, check, view, engineUrl)}</section>`;
@@ -422,6 +424,12 @@ function output(
         : `<p class="issue-meta"${hidden}>${emptyMessage}</p>`;
     })
     .join("");
+}
+
+export function transcriptHref(runId: string, engineUrl: string | null): string {
+  const path = dashboardPath(`/runs/${encodeURIComponent(runId)}/transcript`);
+  const engine = parseEngineUrl(engineUrl ?? "");
+  return engine === null ? path : new URL(path, engine).href;
 }
 
 function artifactLink(

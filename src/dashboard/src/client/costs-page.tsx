@@ -1,3 +1,4 @@
+import { localWorkspace } from "./workspace-identity";
 import { useEffect, useState } from "react";
 import { dashboardIssuePath } from "../../../dashboard-links";
 import { journalCaught } from "../journal";
@@ -68,7 +69,7 @@ function AgentAmount({
       {estimatedMicros > 0 && (
         <span
           className="costs-note costs-estimated"
-          title={`Includes ${money(estimatedMicros, currency)} estimated from token counts and models.dev prices`}
+          title={`Includes ${money(estimatedMicros, currency)} estimated from token counts and catalog prices`}
         >
           estimated
         </span>
@@ -176,7 +177,7 @@ function CostTable({
       </TableHeader>
       <TableBody>
         {rows.map((row) => {
-          const { key, label, scope, agent, runner, vm } = row;
+          const { key, label, agent, runner, vm } = row;
           const unreported = allUnreported(agent);
           const sum = costSums(row);
           const share = max ? ((sum[barCurrency ?? "USD"] ?? 0) / max) * 100 : 0;
@@ -187,16 +188,10 @@ function CostTable({
             formatCount(agent.turns),
           ];
           return (
-            <TableRow key={JSON.stringify([key, scope])}>
+            <TableRow key={JSON.stringify(key)}>
               <th scope="row">
                 <div className="costs-name" title={label ?? undefined}>
                   {costRowName(group, key, label)}
-                  {scope === "project" && (
-                    <>
-                      {" "}
-                      <span className="costs-note">Project total</span>
-                    </>
-                  )}
                 </div>
               </th>
               <TableCell data-label="Agent">
@@ -335,7 +330,6 @@ function exportCosts(rows: CostRow[], group: string) {
       "Group",
       "Key",
       "Label",
-      "Scope",
       "Currency",
       "Agent",
       "Runner",
@@ -350,7 +344,6 @@ function exportCosts(rows: CostRow[], group: string) {
         group,
         row.key ?? "",
         row.label ?? "",
-        row.scope ?? "",
         currency,
         agentMicros(row, currency) / 1e6,
         currency === "USD" ? row.runner.micros / 1e6 : "",
@@ -393,7 +386,7 @@ function Summary({
   return (
     <dl className="op-summary" aria-label="Cost totals">
       <div>
-        <dt>Total cost</dt>
+        <dt>{admin ? "Total cost" : "Your spend"}</dt>
         <dd>
           {all.map(([currency, n]) => (
             <strong key={currency}>{money(n, currency)}</strong>
@@ -453,10 +446,10 @@ type Result = { key: string; data: LoadedCosts | null };
 export function CostsPage({ admin }: { admin: boolean }) {
   const [tab, setTab] = useState("overview");
   const [days, setDays] = useState(30);
-  const [group, setGroup] = useState("repository");
+  const [group, setGroup] = useState(!admin ? "item" : localWorkspace() ? "repository" : "member");
   const [selected, pin] = useState("");
   const [paidOnly, setPaidOnly] = useState(
-    () => new URLSearchParams(window.location.search).get("billing") === "paid",
+    () => !admin || new URLSearchParams(window.location.search).get("billing") !== "all",
   );
   const [revision, setRevision] = useState(0);
   const [result, setResult] = useState<Result | null>(null);
@@ -518,11 +511,11 @@ export function CostsPage({ admin }: { admin: boolean }) {
     return () => controller.abort();
   }, [admin, days, group, key, paidOnly, selected, from, to]);
   const loading = result?.key !== key;
-  const data = result?.data;
+  const data = loading ? undefined : result?.data;
   const reload = () => setRevision((value) => value + 1);
   const togglePaid = () => {
     const url = new URL(window.location.href);
-    if (paidOnly) url.searchParams.delete("billing");
+    if (paidOnly) url.searchParams.set("billing", "all");
     else url.searchParams.set("billing", "paid");
     window.history.replaceState(window.history.state, "", url);
     setPaidOnly(!paidOnly);
@@ -535,19 +528,23 @@ export function CostsPage({ admin }: { admin: boolean }) {
       <div className="extra-heading">
         <div>
           <div className="line">
-            <h1>Costs</h1>
-            <Button
-              size="icon"
-              variant="ghost"
-              aria-label={tab === "overview" ? "Cost settings" : "Cost overview"}
-              title={tab === "overview" ? "Cost settings" : "Cost overview"}
-              onClick={() => {
-                setTab(tab === "overview" ? "settings" : "overview");
-                if (tab === "settings" && admin) reload();
-              }}
-            >
-              {tab === "overview" ? <Settings /> : <ArrowLeft />}
-            </Button>
+            <h1 className="sr-only">
+              {!admin ? "My costs" : localWorkspace() ? "Costs" : "Workspace costs"}
+            </h1>
+            {admin && (
+              <Button
+                size="icon"
+                variant="ghost"
+                aria-label={tab === "overview" ? "Cost settings" : "Cost overview"}
+                title={tab === "overview" ? "Cost settings" : "Cost overview"}
+                onClick={() => {
+                  setTab(tab === "overview" ? "settings" : "overview");
+                  if (tab === "settings" && admin) reload();
+                }}
+              >
+                {tab === "overview" ? <Settings /> : <ArrowLeft />}
+              </Button>
+            )}
           </div>
           <p>
             {tab === "overview"
@@ -576,10 +573,12 @@ export function CostsPage({ admin }: { admin: boolean }) {
                 </button>
               ))}
             </div>
-            <label className="line op-paid">
-              <input type="checkbox" checked={paidOnly} onChange={togglePaid} />
-              Paid usage only
-            </label>
+            {admin && (
+              <label className="line op-paid">
+                <input type="checkbox" checked={paidOnly} onChange={togglePaid} />
+                Paid usage only
+              </label>
+            )}
           </div>
         )}
       </div>
@@ -671,7 +670,9 @@ export function CostsPage({ admin }: { admin: boolean }) {
                 {data.paidOnly
                   ? "Plan-covered tokens are excluded."
                   : "Subscription usage is valued at the equivalent API price."}{" "}
-                Totals include the separate runner ledger.
+                {admin
+                  ? "Totals include unused runner time."
+                  : "Only work you started is included."}
               </p>
             </div>
           )}

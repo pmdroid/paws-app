@@ -1,20 +1,13 @@
 import { createHash } from "node:crypto";
-import type { RunAgentOptions, RunAgentResult } from "../acp";
+import type { RunAgentResult } from "../acp";
+import { DEDICATED_CHECK_RUNNER_REQUIRED } from "../db";
 import type { StageTool, ToolRequest, ToolResult } from "../plugins";
-import { RUNNER_TOOL_LIMITS } from "../runner-protocol";
-
-/* Invariant: Set only once a published runner release ships the isolated stage-tool protocol and
- * runner sandbox. Merely merging the code is not enough. */
-const STAGE_TOOL_RUNNER_RELEASED = false;
-
-export function stageToolCommandsEnabled() {
-  return STAGE_TOOL_RUNNER_RELEASED;
-}
+import { RUNNER_TOOL_LIMITS, type RunnerCommand } from "../runner-protocol";
 
 export function stageToolCommand(
   tool: StageTool,
   request: ToolRequest,
-): NonNullable<RunAgentOptions["checksCommand"]> {
+): Pick<Extract<RunnerCommand, { type: "checks" }>, "rulecheckMode" | "tool"> {
   const { url, sha256 } = tool.downloads.x64;
   return {
     rulecheckMode: "shadow",
@@ -42,30 +35,49 @@ export function stageToolCommand(
 
 export class StageToolBlocked extends Error {}
 
-export async function stageToolResult(name: string, result: RunAgentResult): Promise<ToolResult> {
-  const failure = result.errorMessage ?? "";
-  if (result.timedOut || /ran longer than/i.test(failure))
-    throw new StageToolBlocked("The isolated check tool timed out.");
-  if (/checksum/i.test(failure))
-    throw new StageToolBlocked("The check tool checksum did not match.");
-  if (/downloading|download|public internet/i.test(failure))
-    throw new StageToolBlocked("The runner could not download a trusted check tool.");
-  if (/larger than|wrote more|output limit/i.test(failure))
-    throw new StageToolBlocked("The check tool exceeded its size limit.");
-  if (/configuration not allowed/i.test(failure))
-    throw new StageToolBlocked("The checkout contains an unsupported scanner configuration.");
-  if (/complete candidate history/i.test(failure))
-    throw new StageToolBlocked(
-      "The trusted Git relay could not supply the required candidate history.",
-    );
-  if (/approved HTTPS destination/i.test(failure))
-    throw new StageToolBlocked("The approved HTTPS destination could not be reached.");
-  if (/declared safe JSON rows/i.test(failure))
-    throw new StageToolBlocked("The check tool output did not match its safe report format.");
-  if (/dedicated issue VM/i.test(failure))
-    throw new StageToolBlocked("The check requires a dedicated issue VM.");
-  if (/isolated environment/i.test(failure))
-    throw new StageToolBlocked("The runner does not support the required check sandbox.");
+const TOOL_FAILURES: readonly (readonly [RegExp, string])[] = [
+  [/ran longer than|took too long/i, "The isolated check tool timed out."],
+  [/checksum/i, "The check tool checksum did not match."],
+  [/downloading|download|public internet/i, "The runner could not download a trusted check tool."],
+  [/larger than|wrote more|output limit/i, "The check tool exceeded its size limit."],
+  [/configuration not allowed/i, "The checkout contains an unsupported scanner configuration."],
+  [
+    /complete candidate history/i,
+    "The trusted Git relay could not supply the required candidate history.",
+  ],
+  [/approved HTTPS destination/i, "The approved HTTPS destination could not be reached."],
+  [/declared safe JSON rows/i, "The check tool output did not match its safe report format."],
+  [/awake VM/i, DEDICATED_CHECK_RUNNER_REQUIRED],
+  [/dedicated issue VM/i, "The check requires a dedicated issue VM."],
+  [
+    /isolated environment/i,
+    "The runner could not start the check's program in its sandbox. The check needs a newer runner.",
+  ],
+];
+
+export type ToolRun = Pick<
+  RunAgentResult,
+  | "stopReason"
+  | "agentExited"
+  | "cancelled"
+  | "timedOut"
+  | "authRequired"
+  | "errorMessage"
+  | "toolReport"
+  | "checkToolOutput"
+>;
+
+/* Security: Says why in Paws' own words, since a runner's message can hold what the tool printed. */
+export function toolFailure(failure: string): StageToolBlocked {
+  const known = TOOL_FAILURES.find(([pattern]) => pattern.test(failure));
+  return new StageToolBlocked(
+    known?.[1] ?? "The runner did not return a complete isolated check tool result.",
+  );
+}
+
+export async function stageToolResult(name: string, result: ToolRun): Promise<ToolResult> {
+  if (result.timedOut) throw toolFailure("ran longer than");
+  if (result.errorMessage) throw toolFailure(result.errorMessage);
   const report = result.toolReport;
   const output = result.checkToolOutput;
   if (
@@ -74,7 +86,6 @@ export async function stageToolResult(name: string, result: RunAgentResult): Pro
     result.cancelled ||
     result.timedOut ||
     result.authRequired ||
-    result.errorMessage ||
     !report ||
     report.name !== name ||
     !output ||

@@ -1,10 +1,12 @@
 import { and, asc, desc, eq, inArray, lt, max } from "drizzle-orm";
 import { type Q, type Db, type Steps } from "./db";
-import type { githubDelivery } from "./schema-pg";
 
-export type IntegrationEvent = typeof githubDelivery.$inferSelect;
-
-type DeliveryReceipt = { deliveryId: string; event: string; payload?: string; body?: unknown };
+type DeliveryReceipt = {
+  deliveryId: string;
+  event: string;
+  repository?: string | null;
+  pullNumber?: number | null;
+};
 
 export function* recordGitHubDeliverySteps(q: Q, input: DeliveryReceipt, now = Date.now()) {
   const { githubDelivery } = q.t;
@@ -14,7 +16,8 @@ export function* recordGitHubDeliverySteps(q: Q, input: DeliveryReceipt, now = D
       .values({
         deliveryId: input.deliveryId,
         event: input.event,
-        ...deliveryPull(input.payload, input.body),
+        repository: input.repository?.toLowerCase() ?? null,
+        pullNumber: input.pullNumber ?? null,
         receivedAt: now,
       })
       .onConflictDoNothing({ target: githubDelivery.deliveryId })
@@ -71,31 +74,4 @@ export function* githubDeliveryRecordedSteps(q: Q, deliveryId: string) {
       .where(eq(githubDelivery.deliveryId, deliveryId)),
   );
   return row !== undefined;
-}
-
-function deliveryPull(
-  payload?: string,
-  parsed?: unknown,
-): { repository: string | null; pullNumber: number | null } {
-  try {
-    const body = (parsed !== undefined ? parsed : JSON.parse(payload ?? "null")) as {
-      repository?: { full_name?: unknown };
-      pull_request?: { number?: unknown };
-      issue?: { number?: unknown };
-    } | null;
-    const repository = body?.repository?.full_name;
-    const number = body?.pull_request?.number ?? body?.issue?.number;
-    return {
-      repository: typeof repository === "string" ? repository.toLowerCase() : null,
-      pullNumber:
-        typeof number === "number" &&
-        Number.isInteger(number) &&
-        number >= -2147483648 &&
-        number <= 2147483647
-          ? number
-          : null,
-    };
-  } catch {
-    return { repository: null, pullNumber: null };
-  }
 }

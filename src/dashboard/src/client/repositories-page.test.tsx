@@ -4,6 +4,7 @@ import { waitFor } from "../../../../test/wait-for";
 import type { RepositoryChecksView } from "../repository-checks";
 import { unmountReactRoots } from "./react-roots";
 import { RepositoriesPage } from "./repositories-page";
+import { ProjectsPage } from "./projects-page";
 import { settleReactWork } from "./settle-react";
 import { renderMarkup } from "./theme";
 
@@ -72,18 +73,54 @@ function open(repository: string | null, view?: Partial<RepositoryChecksView>) {
   renderMarkup(root, <RepositoriesPage repository={repository} />, { preserveEdits: false });
 }
 
-test("groups a policy's checks by the file that defines them", async () => {
+test("groups checks into stages and identifies the file that defines each one", async () => {
   open("acme/web", {});
   await shows("site/e2e");
   const sections = [...root.querySelectorAll("section[aria-label]")];
   expect(sections.map((entry) => entry.getAttribute("aria-label"))).toEqual([
     "Preview",
-    ".agents/closeout.yaml",
-    "apps/site/checks.yaml",
+    "Commands",
   ]);
   const check = (id: string) => root.querySelector(`[data-check="${id}"]`)!.textContent;
-  expect(check("test")).toBe("testcommandFilessrc/**Exceptsrc/**/*.mdSkipped by profiledocs");
-  expect(check("site/e2e")).toBe("site/e2ecommandOptionalWaits fortestAdded by profiledocs");
+  expect(check("test")).toContain("Source.agents/closeout.yaml");
+  expect(check("test")).toContain("Skipped by profiledocs");
+  expect(check("test")).toContain("Applies tosrc/**Excludessrc/**/*.md");
+  expect(check("site/e2e")).toContain("Sourceapps/site/checks.yaml");
+  expect(check("site/e2e")).toContain("Optional");
+  expect(check("site/e2e")).toContain("RequirestestAdded by profiledocs");
+});
+
+const policy = { probes: 0, preparation: [], profiles: [], groups: [] };
+
+test("the pipeline locates each command and summarizes mixed execution", async () => {
+  open("acme/web", {
+    policy: { ...policy, probes: 3 },
+    checks: [{ ...VIEW.checks[0]!, runInCi: true }, VIEW.checks[1]!],
+  });
+  await shows("Runner and CI");
+  expect(root.querySelector(".pipe-control [aria-live]")?.textContent).toBe(
+    "2 Closeout checks · 0 setup · 3 probes",
+  );
+  const ci = root.querySelector('[data-check="test"]')!;
+  expect(ci.querySelector("summary")?.textContent).toContain("CI");
+  expect(ci.textContent).toContain("ExecutionPull request CI");
+  expect(root.querySelector('[data-check="site/e2e"]')?.textContent).toContain("ExecutionRunner");
+});
+
+test("local folders always execute commands on the runner", async () => {
+  open("_local/app", {
+    policy,
+    folder: { name: "app", branch: "main" },
+    checks: [{ ...VIEW.checks[0]!, runInCi: true }],
+  });
+  await shows("Test locationRunner");
+  expect(text()).not.toContain("Pull request CI");
+  expect(root.querySelector('[data-check="test"] summary')?.textContent).not.toContain("CI");
+});
+
+test("a pipeline with only CI commands reports pull request CI", async () => {
+  open("acme/web", { policy, checks: [{ ...VIEW.checks[0]!, runInCi: true }] });
+  await shows("Test locationPull request CI");
 });
 
 test("shows an invalid policy's message, and says when there is no policy", async () => {
@@ -108,7 +145,7 @@ test("marks a check whose plugin is missing", async () => {
 test("previews a change and says why a check doesn't run", async () => {
   answer = (path) =>
     Response.json(
-      path.includes("?")
+      path.includes("?paths=")
         ? {
             ...VIEW,
             preview: {
@@ -122,17 +159,23 @@ test("previews a change and says why a check doesn't run", async () => {
     );
   open("acme/web");
   await shows("Which checks would run?");
-  expect(text()).toContain("max_lines and minChangedLines aren't checked");
+  expect(root.querySelector(".repo-preview [role=tooltip]")?.textContent).toContain(
+    "max_lines and minChangedLines aren't checked",
+  );
+  expect(root.querySelector(".repo-preview .ds-hint")?.textContent).toContain(
+    "skips checks that need line counts",
+  );
   root.querySelector("textarea")!.value = "docs/a.md\ndocs/b.md";
-  root.querySelector("select")!.value = "small-docs";
+  root.querySelector<HTMLSelectElement>("select[name=route]")!.value = "small-docs";
   root
     .querySelector("form")!
     .dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }) as never);
   await shows("skipped by profile docs of route small-docs");
   expect(calls.at(-1)).toBe(
-    "/api/repositories/acme/web/checks?paths=docs%2Fa.md&paths=docs%2Fb.md&route=small-docs",
+    "/api/repositories/acme/web/checks?paths=docs%2Fa.md&paths=docs%2Fb.md&route=small-docs&policy=1",
   );
-  expect(root.querySelector('[data-preview="site/e2e"]')!.textContent).toBe("site/e2eRuns");
+  expect(root.querySelector('[data-preview="site/e2e"]')?.getAttribute("data-active")).toBe("true");
+  expect(root.querySelector('[data-preview="test"]')?.getAttribute("data-active")).toBe("false");
 });
 
 test("lists repositories, and shows why one can't be opened", async () => {
@@ -165,6 +208,111 @@ test("a failed read can be tried again, on the first load and in the preview", a
   await shows("can't read main");
   answer = () => Response.json({ ...VIEW, preview: { checks: [{ id: "test", runs: true }] } });
   submit();
-  await shows("testRuns");
+  await waitFor(
+    () => root.querySelector('[data-preview="test"]')?.getAttribute("data-active") === "true",
+    { what: "the retried check runs" },
+  );
   expect(text()).toContain("For docs/a.md:");
+});
+
+function projects(admin: boolean, folders?: { id: string; name: string; branch: string }[]) {
+  const data: Record<string, unknown> = {
+    "/api/setup": { role: admin ? "admin" : "member", local: true },
+    "/api/repositories": { repositories: [] },
+    "/api/work": { canStart: false, reason: "No runner available" },
+    "/api/agents": { agents: [] },
+    "/api/runners/issue-vms": { allowance: null },
+    "/api/settings/vm-providers": { plugins: [] },
+    "/api/local-repositories": { folders: folders ?? [] },
+  };
+  answer = (path) => Response.json(data[path] ?? null);
+  renderMarkup(root, <ProjectsPage admin={admin} />, { preserveEdits: false });
+}
+
+test("Projects offers no workspace controls or folder discovery to members", async () => {
+  projects(false);
+  await shows("No projects yet");
+  expect(text()).toContain("Your workspace admin");
+  expect(text()).not.toContain("Add project");
+  expect(root.querySelector('a[href*="workspace"]')).toBeNull();
+  expect(calls).not.toContain("/api/local-repositories");
+  expect(calls).not.toContain("/api/settings/vm-providers");
+  expect(root.querySelector(".project-runner-button")).toBeNull();
+});
+
+test("Projects lists personal folders when a missing runner hides start options", async () => {
+  projects(true, [{ id: "local:123", name: "atlas", branch: "main" }]);
+  await shows("atlas");
+  expect(text()).toContain("main · Local folder");
+  expect(text()).toContain("No runner available");
+  expect(calls).toContain("/api/local-repositories");
+  expect(text()).not.toContain("local:123");
+});
+
+test("cancelling Add project does not change setup or register a folder", async () => {
+  projects(true);
+  await shows("No projects yet");
+  const initial = [...calls];
+  root.querySelector<HTMLButtonElement>(".project-primary")!.click();
+  await shows("Inspect project");
+  const cancel = [...root.querySelectorAll("button")].find(
+    (button) => button.textContent === "Cancel",
+  );
+  cancel!.click();
+  await shows("No projects yet");
+  expect(calls).toEqual(initial);
+});
+
+test("runner preparation loads on an admin’s explicit request without enrolling a host", async () => {
+  projects(true);
+  await shows("No projects yet");
+  expect(calls).not.toContain("/api/settings/vm-providers");
+  root.querySelector<HTMLButtonElement>(".project-runner-button")!.click();
+  await shows("This Linux machine");
+  await waitFor(() => calls.includes("/api/settings/vm-providers"), { what: "provider list" });
+  expect(calls).not.toContain("/api/runners/enrollments");
+});
+
+test("tracker projects are fetched after choosing a target, and saved with their own identity", async () => {
+  projects(true, [{ id: "local:123", name: "atlas", branch: "main" }]);
+  await shows("Issue routing");
+  expect(calls).not.toContain("/api/work/project-routes");
+  let save: unknown;
+  globalThis.fetch = (async (path: string, input: RequestInit) => {
+    calls.push(path);
+    if (input.method === "PUT") {
+      save = JSON.parse(String(input.body));
+      return Response.json({ revision: 4 });
+    }
+    return Response.json({
+      source: "source",
+      label: "Tracker",
+      installId: "install",
+      connectedAt: 12,
+      revision: 3,
+      next: null,
+      projects: [{ id: "project", name: "Platform", repository: null }],
+    });
+  }) as unknown as typeof fetch;
+  root.querySelector<HTMLButtonElement>(".project-list button")!.click();
+  await shows("Platform");
+  const select = root.querySelector("select")!;
+  select.value = "project";
+  select.dispatchEvent(new window.Event("change", { bubbles: true }) as never);
+  await shows("Link project");
+  [...root.querySelectorAll("button")]
+    .find((button) => button.textContent === "Link project")!
+    .click();
+  await shows("Project linked.");
+  expect(save).toEqual({
+    source: "source",
+    installId: "install",
+    connectedAt: 12,
+    expectedRevision: 3,
+    projectId: "project",
+    repository: "local:123",
+    enabled: true,
+    cursor: null,
+  });
+  expect(calls).not.toContain("/api/work/proposals");
 });

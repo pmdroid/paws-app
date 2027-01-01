@@ -23,12 +23,13 @@ import type { RunAgentOptions, RunAgentResult } from "../src/acp";
 import { useMemorySettings } from "../src/config";
 import { createFakeTracker } from "../packages/plugin-linear/src/linear";
 import { Orchestrator, questionEffects } from "../src/loop";
-import { findOpenQuestion, answerSteps } from "../src/questions";
+import { findOpenQuestion } from "../src/questions";
 import { bindFixtureRepository, seed as seedRows, withoutForeignKeys } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { workspaceSettings } from "./plugin-values";
 import { createFakeAgentProvider, createPluginRegistry, resolvePluginInputs } from "../src/plugins";
 import type { PluginHost } from "../src/loop/plugin-inputs";
+import { answerOpenSteps } from "./questions";
 
 const oldProfiles = {
   implementer: { agent: "claude", model: "old" },
@@ -105,7 +106,7 @@ async function fixture(agents?: readonly string[]) {
     jobs: new JobLoop(db, clock),
     outbox: new OutboxDispatcher(db, clock),
     clock,
-    remoteExecution: { agentForItem: () => runner, agentForSession: () => runner },
+    remoteExecution: { agentForItem: () => runner },
   });
   let n = 0;
   const seed = async (state: string, snapshot = true) => {
@@ -158,7 +159,10 @@ test("a new run saves the named agents and asks nothing", async () => {
   };
   const run = await gate.ensureRun(await item());
   expect(await gate.checkRunProfiles(await item(), run.id)).toBe(true);
-  expect((await storedProfile(f.db, run.id))!.profiles).toEqual(oldProfiles);
+  expect((await storedProfile(f.db, run.id))!.profiles).toMatchObject({
+    implementer: { ...oldProfiles.implementer, provider: "anthropic" },
+    reviewer: { ...oldProfiles.reviewer, provider: "openai" },
+  });
   expect(await findOpenQuestion(f.db, "acme-session")).toBeNull();
 });
 
@@ -240,7 +244,7 @@ test("a run whose agent is no longer installed asks before launch and carries th
   expect(question?.options).toEqual(["claude", "codex", "sample-agent", "Retry", "Stop"]);
   expect(f.calls).toHaveLength(0);
   await f.db.transaction((q) =>
-    answerSteps(
+    answerOpenSteps(
       q,
       {
         sessionId: "retired-session",

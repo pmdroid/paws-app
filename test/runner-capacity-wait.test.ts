@@ -13,7 +13,7 @@ import { boundPlacementAccounts } from "./bound-runner-account";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { FakeClock, JOB_KIND } from "../src/core";
 import {
@@ -37,21 +37,13 @@ import { createRunnerResults } from "../src/runner-results";
 import { createRunnerWork } from "../src/runner-work";
 import { dispatch } from "../src/scheduler";
 import { workspaceId } from "../src/workspace";
+import { localGitRemotes } from "./local-git-remote";
 import { tempStore } from "./pglite";
 import { waitFor } from "./wait-for";
 
 const GITHUB_URL = "https://github.com/acme/fixture.git";
 const REPOSITORY = { owner: "acme", repo: "fixture", remoteUrl: GITHUB_URL };
-const gitConfig = ["GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"] as const;
-const previousGitConfig = gitConfig.map((key) => process.env[key]);
-
-afterAll(() => {
-  gitConfig.forEach((key, index) => {
-    const value = previousGitConfig[index];
-    if (value === undefined) delete process.env[key];
-    else process.env[key] = value;
-  });
-});
+const readLocally = localGitRemotes();
 
 async function capacity(mixed: boolean) {
   const root = mkdtempSync(join(tmpdir(), "paws-capacity-wait-"));
@@ -83,11 +75,7 @@ async function capacity(mixed: boolean) {
   await git(["-C", source, "add", "."]);
   await git(["-C", source, "commit", "-m", "Fixture"]);
   await git(["clone", "--bare", source, origin]);
-  Object.assign(process.env, {
-    GIT_CONFIG_COUNT: "1",
-    GIT_CONFIG_KEY_0: `url.${origin}.insteadOf`,
-    GIT_CONFIG_VALUE_0: GITHUB_URL,
-  });
+  readLocally(GITHUB_URL, origin);
 
   const { db, close } = await tempStore();
   const now = Date.now();
@@ -168,10 +156,10 @@ async function capacity(mixed: boolean) {
   });
   await work.acknowledge(busyRunner, "cancel-other");
   workNow = Date.now;
-  await work.heartbeat(busyRunner, 1, {}, undefined, undefined, undefined, undefined, [
+  await work.heartbeat(busyRunner, {}, undefined, undefined, [
     { runId: otherRun.id, generation: 1 },
   ]);
-  for (const id of [freeRunner, ...spareRunners]) await work.heartbeat(id, 1);
+  for (const id of [freeRunner, ...spareRunners]) await work.heartbeat(id);
   const results = createRunnerResults({ store: db, work });
   const health = createRunnerHealth({ store: db, work });
   boundResultSubmissions(db, results, health);
@@ -243,11 +231,12 @@ async function capacity(mixed: boolean) {
       return { command: "/forbidden-local-agent", args: [] };
     },
     remoteExecution: {
-      agentForSession() {
-        throw new Error("This fixture does not request a routing helper");
-      },
       agentForItem(itemId) {
-        return (options) => backend.forItem(itemId)({ ...options, networkGit: git });
+        return (options) =>
+          backend.forItem(itemId)({
+            ...options,
+            networkGit: (args) => git(args.map((arg) => (arg === GITHUB_URL ? origin : arg))),
+          });
       },
     },
   });
@@ -259,7 +248,7 @@ async function capacity(mixed: boolean) {
   const runner = (async () => {
     while (!sim.stopped) {
       await db.run((q) => runnerRow(q, busyRunner, { lastSeenAt: Date.now() }));
-      await work.heartbeat(freeRunner, 1);
+      await work.heartbeat(freeRunner);
       for (const envelope of await work.commands(freeRunner)) {
         const command = envelope.payload as RunnerCommand;
         if (handled.has(command.id)) continue;

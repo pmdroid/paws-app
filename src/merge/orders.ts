@@ -1,9 +1,13 @@
+import { mergeWaitsSteps, clearWaitSteps } from "../db";
 import { journal, journalCaught } from "../journal";
-import { hostAddress, mergeQueueLine, sleep, type RepositoryBinding } from "../core";
+import { errorSummary, hostAddress, mergeQueueLine, sleep, type RepositoryBinding } from "../core";
 import {
+  askDeliverySteps,
+  MERGE_EXECUTION,
   clearPullCiFailuresSteps,
   emitJobReady,
   getItemPullRequestSteps,
+  getItemCandidate,
   getLinearSessionGenerationSteps,
   getWorkItemSteps,
   enqueueWorkspaceWebhookSteps,
@@ -11,6 +15,7 @@ import {
   laneCiFailureTimeSteps,
   leaveMergeQueueSteps,
   markMergeQueueNotifiedSteps,
+  mergeExecutionSteps,
   mergeQueuePositionSteps,
   mergeStopRequestedSteps,
   pendingChangeRequestsSteps,
@@ -25,6 +30,7 @@ import {
   recordPullCiFailureSteps,
   recordRebaseReturnSteps,
   resetOtherLaneCiFailuresSteps,
+  sawInHostQueueSteps,
   settlePullCiFailuresSteps,
   syncSteps,
   wakeMergesBehindSteps,
@@ -32,20 +38,22 @@ import {
   type CiRound,
   type CiRoundCheck,
   type Db,
+  type MergeCame,
   type MergeWaitMarkKind,
   type PullFeedbackWait,
   type Q,
   type Steps,
   type WorkItemRecord,
 } from "../db";
+import { actHere, ExecutionTaken } from "../executions";
 import type { ChangeRef, CodeHost } from "../plugins";
+import { LOOK_MS, PENDING_MERGE, pendingMergeOutcome, type HostOf } from "./call";
 import { readReview } from "./host";
 import { githubQueueLine, mergeThroughHostQueue, type QueueCache } from "./host-queue";
 import type { OwnComment, PullCi, PullMergeable, Readiness } from "./readiness";
 import type { StateLane } from "./result";
 import { ciFixHandoff, ciFixQuestion, ciFixRoundLine, type FailedCiCheck } from "./ci-fix";
 import type { RebaseConflict } from "./budget";
-import { MERGE_REVIEW_REASON } from "./merge-denied";
 import { mergesAlongside } from "./batch";
 import {
   askMergeHelpSteps,
@@ -55,15 +63,9 @@ import {
   type MergeRestart,
   type MergeReturnReason,
 } from "./returns";
+import type { HostPlace } from "./leave-queue";
 import type { MergeStep } from "./step";
-import {
-  GITHUB_REVIEW_ASK_AFTER_MS,
-  UNREADABLE_REVIEW,
-  ciWaitVerification,
-  githubQueueWatch,
-  type GitHubQueueWatch,
-  type MergeWait,
-} from "./wait";
+import { UNREADABLE_REVIEW, ciWaitVerification, githubQueueWatch, type MergeWait } from "./wait";
 
 export const REBASE_CONFLICT_INSTRUCTION =
   "The pull request no longer rebases cleanly onto main. Paws already fetched main into origin/main in your checkout. First squash this branch to one commit: note its commit subjects and Co-authored-by trailers, run `git reset --soft $(git merge-base HEAD origin/main)`, and commit once with the pull request title as the subject, the original subjects in the body and each distinct trailer kept once. Then rebase it onto origin/main without fetching again and without a merge commit, resolve every conflict so the change still does what the issue asks, and run the checks again.";
@@ -277,6 +279,7 @@ export type OrderCapabilities = {
   sleep?(ms: number): Promise<void>;
   countRead?: StateLane["countRead"];
   readPull(item: WorkItemRecord, pullNumber: number): Promise<PullMergeable | null>;
+  hostOf: HostOf;
   /* Invariant: Null when the task's Linear dependencies let it merge. Otherwise the identifiers
    * of the blockers it waits for, empty when none can be named. A held task takes no place in the
    * queue.
@@ -348,7 +351,6 @@ export function askHelp(
   body: string,
   reason = "merge_help",
   options?: readonly string[],
-  keepState = false,
 ): Promise<boolean> {
   return store.transaction((q) =>
     askMergeHelpSteps(q, {
@@ -356,7 +358,6 @@ export function askHelp(
       body,
       reason,
       ...(options ? { options } : {}),
-      ...(keepState ? { keepState } : {}),
       now: caps.now(),
       session: caps.session,
       ask: caps.ask,
@@ -415,6 +416,7 @@ export async function mergeQueueTurn(
   )
     return {
       message: UNREADABLE_REVIEW,
+      waitReason: "review_unreadable",
       queued: true,
       reason: "review",
     };
@@ -489,14 +491,23 @@ export async function reviewBeforeGit(
   merge: MergeContext,
   open: MergePull,
   enqueues: () => Promise<boolean>,
+  leave: HostPlace["leave"],
 ): Promise<MergeStep | null> {
   const { repository, pull, head } = open;
   const review = await readReview(open, head);
   if (await merge.caps.stopped()) return { kind: "obsolete" };
   if (review === "unreadable" && (await enqueues()))
-    return { kind: "wait", message: UNREADABLE_REVIEW, queued: true, reason: "review" };
+    return {
+      kind: "wait",
+      message: UNREADABLE_REVIEW,
+      waitReason: "review_unreadable",
+      queued: true,
+      reason: "review",
+    };
   if (review !== "required" && review !== "changes_requested") return null;
   const name = `${repository.owner}/${repository.repo}`;
+  const still = await leave({ repository: name, ...pull });
+  if (still) return still;
   const wait = await reviewWait(merge, review, name, { ...pull, head });
   if (wait === undefined) return { kind: "obsolete" };
   return "kind" in wait ? wait : { kind: "wait", ...wait };
@@ -505,7 +516,7 @@ export async function reviewBeforeGit(
 export async function waitConflict(
   merge: MergeContext,
   prNumber: number,
-  waiting: { for: "a review" | "CI"; main?: string },
+  waiting: { for: "a review" | "CI" | "its workflow"; main?: string },
 ): Promise<Extract<MergeStep, { kind: "returned" | "asked" }> | null> {
   const { store, item, caps } = merge;
   const read = await caps.readPull(item, prNumber);
@@ -591,6 +602,9 @@ export async function mergeThroughGitHubQueue(
   merge: MergeContext,
   payload: unknown,
   published: MergePull,
+  /* Security: Throws in the transaction that starts the call when the pull request may not go in any more. */
+  mayEnter: (q: Q) => Steps<void>,
+  leave: HostPlace["leave"],
   cache?: QueueCache,
 ): Promise<MergeStep | "no_queue"> {
   const { store, item, caps } = merge;
@@ -605,40 +619,94 @@ export async function mergeThroughGitHubQueue(
     ...(authorize ? { authorize } : {}),
     ...(caps.ownComment ? { ownComment: caps.ownComment(name) } : {}),
     ...(caps.countRead ? { countRead: caps.countRead } : {}),
+    publishedAt: async (commit) => {
+      const candidate = await getItemCandidate(store, item.id);
+      return candidate?.sha === commit ? candidate.recordedAt : null;
+    },
     isCancelled: () => mergeHeld(merge),
     sleep: caps.sleep ?? sleep,
     now: caps.now,
     signal,
   };
+  let sent = false;
+  const entry = {
+    ...{ itemId: item.id, repository: name, number: pull.number, url: pull.url, head },
+    queue: true as const,
+  };
+  const act = actHere(store, caps, (q) => askDeliverySteps(q, MERGE_EXECUTION, entry, caps.now()));
+  const unknown = (reason: string) => act.end({ later: caps.now() + LOOK_MS, reason });
+  const before = await store.run((q) => mergeExecutionSteps(q, item.id));
   const result = await mergeThroughHostQueue(lane, head, {
     queued: watch.queued,
     ...(cache ? { cache } : {}),
-    beforeEnqueue: () =>
-      store.transaction((q) =>
-        enqueueWorkspaceWebhookSteps(q, {
+    beforeEnqueue: async () => {
+      sent = true;
+      return act.begin(function* (q) {
+        yield* mayEnter(q);
+        yield* enqueueWorkspaceWebhookSteps(q, {
           type: "pull_request.ready",
           itemId: item.id,
           url: pullUrl(repository, pull),
           pullNumber: pull.number,
           head,
           now: caps.now(),
-        }),
-      ),
+        });
+      });
+    },
+  }).catch(async (error: unknown) => {
+    await unknown(errorSummary(error));
+    if (error instanceof ExecutionTaken) return null;
+    throw error;
   });
+  if (!result) return pendingMergeOutcome();
+  const lost = sent && result.outcome === "unreadable";
+  let late = false;
+  if (lost) await unknown(PENDING_MERGE);
+  else {
+    const { outcome } = result;
+    const merged = outcome === "merged";
+    const came: MergeCame = merged ? { merged, commit: result.sha } : { merged, outcome };
+    await act.end({ result: came });
+    if (outcome === "queued" && !sent)
+      late = !(await store.transaction((q) => sawInHostQueueSteps(q, entry, before, caps.now())));
+  }
+  if (result.outcome === "merged") {
+    await store.transaction(function* (q) {
+      const state = (yield* getWorkItemSteps(q, item.id, true))?.state;
+      if (state !== "merge_queue" && state !== "cancelled") return;
+      yield* recordConfirmedRemoteMergeSteps(q, {
+        itemId: item.id,
+        repositoryOwner: repository.owner,
+        repositoryName: repository.repo,
+        pullNumber: pull.number,
+        pullUrl: pull.url,
+        mergeSha: result.sha,
+        confirmedAt: caps.now(),
+      });
+    });
+  }
   if (await caps.stopped()) return { kind: "obsolete" };
+  if (lost || late) return pendingMergeOutcome();
   if (
-    watch.reviewSince !== undefined &&
-    (result.outcome === "queued" || result.outcome === "merged")
-  )
+    (result.outcome === "queued" || result.outcome === "merged") &&
+    (await store.run((q) => mergeWaitsSteps(q, [item.id]))).get(item.id)?.reason === "github_review"
+  ) {
     await markMergeWait(store, item.id, head, "review_ended", caps.now());
-  if (result.outcome === "queued" && !watch.queued)
+    await store.transaction((q) => clearWaitSteps(q, item.id, "github_review", caps.now()));
+  }
+  /* Why: Paws can also learn from a look that the pull request is in the queue. */
+  const joined = watch.position === undefined;
+  if (result.outcome === "queued" && joined)
     await markMergeWait(store, item.id, head, "enqueued", caps.now());
   /* Invariant: The review job may take the pull request out of GitHub's queue meanwhile; that
    * removal is the review's, not a person's or a failed check's.
    */
   if (result.outcome !== "merged") {
     const held = await reviewHold(store, item.id, caps.now(), await caps.feedbackWait(item));
-    if (held) return held;
+    if (held) {
+      const entered = result.outcome === "queued";
+      return (await leave({ repository: name, ...pull, entered })) ?? held;
+    }
   }
   switch (result.outcome) {
     case "no_queue":
@@ -652,21 +720,13 @@ export async function mergeThroughGitHubQueue(
       );
       return "no_queue";
     case "checks_pending":
-    case "unreadable":
-      return {
-        kind: "wait",
-        message: result.message,
-        head,
-        reason: "ci",
-        githubQueue: watch,
-        ...(result.outcome === "checks_pending" && result.checks ? { checks: result.checks } : {}),
-        ...(result.outcome === "checks_pending" && result.recheckAt !== undefined
-          ? { recheckAt: result.recheckAt }
-          : {}),
-      };
+    case "unreadable": {
+      const { outcome: _outcome, ...wait } = result;
+      return { kind: "wait", ...wait, head, reason: "ci", githubQueue: watch };
+    }
     case "queued": {
       const line = githubQueueLine(name, result.position);
-      if (!watch.queued)
+      if (joined)
         await store.run((q) =>
           caps.voice.status(
             q,
@@ -689,17 +749,6 @@ export async function mergeThroughGitHubQueue(
       };
     }
     case "merged":
-      await store.transaction((q) =>
-        recordConfirmedRemoteMergeSteps(q, {
-          itemId: item.id,
-          repositoryOwner: repository.owner,
-          repositoryName: repository.repo,
-          pullNumber: pull.number,
-          pullUrl: pull.url,
-          mergeSha: result.sha,
-          confirmedAt: caps.now(),
-        }),
-      );
       return { kind: "merged" };
     case "ci_failed": {
       const ci = await collectCiFailure(merge, pull.number, head, result.readiness);
@@ -746,7 +795,7 @@ export async function mergeThroughGitHubQueue(
     case "conflict":
       return githubQueueConflict(merge, published, `${result.message}.`);
     case "review":
-      return waitForGitHubReview(merge, published, watch, {
+      return waitForGitHubReview(merge, published, {
         said: result.message,
         wait: result.message,
       });
@@ -757,7 +806,7 @@ export async function mergeThroughGitHubQueue(
       );
     case "blocked": {
       const review = reviewRefusal(result.message);
-      if (review) return waitForGitHubReview(merge, published, watch, review);
+      if (review) return waitForGitHubReview(merge, published, review);
       return { kind: "failed", reason: "merge", message: result.message };
     }
     case "sha_moved":
@@ -846,39 +895,25 @@ function reviewRefusal(message: string): { said: string; wait: string } | null {
 async function waitForGitHubReview(
   merge: MergeContext,
   published: MergePull,
-  watch: GitHubQueueWatch,
   review: { said: string; wait: string },
 ): Promise<MergeStep> {
   const { store, item, caps } = merge;
   const { repository, pull, head } = published;
   const name = `${repository.owner}/${repository.repo}`;
   const link = pull.url ?? `pull request #${pull.number}`;
-  const since = watch.reviewSince ?? caps.now();
-  await markMergeWait(store, item.id, head, "review_started", since);
+
   const message = `${review.wait} Paws adds ${link} to the ${name} GitHub merge queue once it is approved.`;
   await store.run((q) =>
     caps.voice.status(q, item, message, `${item.id}:github-queue:review:${head}`),
   );
-  let asked = watch.reviewAsked === true;
-  if (!asked && caps.now() - since >= GITHUB_REVIEW_ASK_AFTER_MS)
-    asked = await askHelp(
-      merge,
-      [
-        `${link} has waited 24 hours for a review before it can join the ${name} GitHub merge queue.`,
-        `GitHub says: ${review.said}`,
-        "Paws keeps waiting and adds it to the queue once it is approved. Reply with guidance to send the task back to its agent, or stop the task.",
-      ].join("\n\n"),
-      MERGE_REVIEW_REASON,
-      undefined,
-      true,
-    );
   await caps.voice.flush();
   return {
     kind: "wait",
     reason: "review",
     message,
     head,
-    githubQueue: { queued: false, reviewSince: since, ...(asked ? { reviewAsked: true } : {}) },
+    githubQueue: { queued: false },
+    githubReview: { link, said: review.said },
   };
 }
 

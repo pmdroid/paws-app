@@ -22,7 +22,10 @@ import { runnerSignInsLeft, type RunnerJob } from "../src/runner-execution";
 import { executeRunnerCommand, type RunnerWorkerOptions } from "../src/runner-worker";
 import { agentTarget, withoutJournalTime } from "../src/runner-protocol";
 import { declaredProgram } from "./agent-package";
+import { withoutTurnTag } from "./no-turn-tag";
 import { RUNNER_ACCOUNT, signInRunnerAccount } from "./runner-account-home";
+
+withoutTurnTag();
 
 const linux = process.platform === "linux" && process.getuid!() !== 0;
 const roots: string[] = [];

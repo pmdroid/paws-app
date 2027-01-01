@@ -2,6 +2,7 @@ import { refreshStoredSecrets } from "../credentials";
 import { journalCaught } from "../journal";
 import type {
   CodeHostContext,
+  CodeHostDelivery,
   CodeHostPlugin,
   CodeHostWebhookResult,
   IssueWebhookRequest,
@@ -21,8 +22,13 @@ export type ServerCodeHost = {
   check: (repository: string, access: "read" | "write", signal: AbortSignal) => Promise<boolean>;
   inbox?: {
     /* Invariant: Called for a verified event only. The same delivery twice has the effect of one. */
-    accept: (request: IssueWebhookRequest) => Promise<unknown>;
-    issues?: (event: IssueWebhookRequest, original: Request) => Promise<Response | null>;
+    accept: (delivery: CodeHostDelivery) => Promise<unknown>;
+    confirmed?: (
+      connection: string | null,
+      deliveryId: string,
+      receivedAt: number,
+    ) => Promise<void>;
+    issues?: (body: unknown, original: Request) => Promise<Response | null>;
     checks?: (id: string, event: CodeHostEvent) => Promise<void>;
     repositoriesChanged?: (connection: string | null) => Promise<unknown>;
   };
@@ -67,16 +73,21 @@ export async function handleCodeHostWebhook(
   if (!result.verified)
     return answer(...(refused[result.reason] ?? ([result.reason, 401] as const)));
   if (!result.deliveryId) return answer("missing_delivery", 400);
-  if (!inbox) return answer("inbox_unavailable", 503);
+  if (result.ignored) return Response.json({ ok: true });
+  if (!result.delivery || !inbox) return answer("inbox_unavailable", 503);
   const has = (kind: string) => result.events.some((event) => event.kind === kind);
   try {
     if (inbox.issues && has("issues")) {
       const { url, headers } = request;
       const original = new Request(url, { method: "POST", headers, body: Buffer.from(body) });
-      const response = await inbox.issues(raw, original);
+      const response = await inbox.issues(result.issueBody, original);
       if (response && !response.ok) return response;
     }
-    await inbox.accept(raw);
+    await inbox.accept({
+      ...result.delivery,
+      deliveryId: result.deliveryId,
+      connection: result.connection,
+    });
     if (result.connection && inbox.checks)
       for (const event of result.events)
         if (event.kind === "checks") await inbox.checks(result.connection, event);
@@ -85,5 +96,10 @@ export async function handleCodeHostWebhook(
     journalCaught(error, "code-host-webhook.accept", null);
     return answer("inbox_unavailable", 503);
   }
+  // Security: Only a successful signature and durable intake can attest to this receiver.
+  if (inbox.confirmed)
+    await inbox
+      .confirmed(result.connection, result.deliveryId, shared.receivedAtMs)
+      .catch((error: unknown) => journalCaught(error, "code-host-webhook.confirmed", null));
   return Response.json({ ok: true });
 }

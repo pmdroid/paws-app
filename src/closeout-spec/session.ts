@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { checkoutPatterns } from "../worktree-checkout";
 import { delimiter, join } from "node:path";
 import { afterOrder, earlyCommands, prerequisites, waitingMessage } from "./policy/after";
-import { anyPathMatches, pathsMatch } from "./policy/paths";
+import { anyPathMatches, matchedPaths } from "./policy/paths";
 import { loadMemoryPolicy, type TreePolicy } from "./policy/resolve";
 import type { PolicyFilesLoad } from "./policy/load";
 import { changesPolicyInput } from "./policy/inputs";
@@ -31,7 +31,7 @@ import {
 } from "./run/env";
 import { scrubText } from "./run/scrub";
 import { trackCommandOutput, type LiveCommandOutput } from "./command-output";
-import { changedLines, git, highRiskGlobsAt, readHead, resolveCommit } from "./run/exec";
+import { changedLines, git, readHead, resolveCommit } from "./run/exec";
 import { applyProfile, skipReason, type CloseoutRoute } from "./evaluate/profile";
 import { executeProbe, PROBE_TIMEOUT_SECONDS } from "./run/probe";
 import { probeArgv, probeCheckId } from "./rule-result";
@@ -41,20 +41,14 @@ import {
   RULECHECK_REUSED,
   rulecheckPasses,
   runRulecheck,
-  type RulecheckResult,
 } from "./run/rulecheck";
-import {
-  countEvidence,
-  evidenceRequest,
-  previewRequest,
-  VISUAL_REVIEW_HINT,
-} from "./evaluate/evaluate";
+import { rulecheckRunner, type RulecheckResult } from "./run/rulecheck-tool";
+import { countEvidence, evidenceRequest, previewRequest } from "./evaluate/evaluate";
 import { publishedAtHead } from "./published";
 import { withSince } from "./since";
 import type {
   PublishedEvidence,
   ResolvedEvidence,
-  ResolvedItem,
   ResolvedRequirement,
   ResolvedRule,
   ResolvedSetup,
@@ -138,12 +132,6 @@ export type CloseoutSessionOptions = {
   rulecheckFallbackPath?: string;
   allowCommand?: (argv: readonly string[]) => void;
   onProgress?: (event: CloseoutSessionEvent) => void;
-  withTestPermit?: <T>(
-    check: CloseoutAttempt,
-    resources: TestResources,
-    signal: AbortSignal,
-    run: (onProgress: CloseoutSessionOptions["onProgress"]) => Promise<T>,
-  ) => Promise<T>;
   rulesFirst?: boolean;
   probeChecks?: boolean;
   fromCi?: readonly string[];
@@ -171,6 +159,7 @@ export type CloseoutSessionCheck = {
   failedAttempts: number;
 };
 
+type Alone = <T>(work: () => Promise<T>) => Promise<T>;
 type CloseoutAttempt = {
   head: string;
   id: string;
@@ -302,6 +291,13 @@ export function createCloseoutSession(
   };
   const inFlight = new Set<Promise<string>>();
   const failedOn: FailedOn = new Map();
+  // Why: The VM is sized for the largest of the checks that declare `resources`, not for two at once.
+  let sized: Promise<unknown> = Promise.resolve();
+  const alone: Alone = (work) => {
+    const run = sized.then(work, work);
+    sized = run;
+    return run;
+  };
 
   const exclusive = <T>(work: () => Promise<T>): Promise<T> => {
     const run = chain.then(work, work);
@@ -317,7 +313,7 @@ export function createCloseoutSession(
 
   const prepare = async (): Promise<Prepared> => {
     const source = await options.policy();
-    if (!source.ok) return { kind: "blocked", ...source };
+    if (!source.ok) return { ...source, kind: "blocked" };
     if (source.absent) {
       const changes = await changedPaths(workspace, false);
       return {
@@ -508,6 +504,7 @@ export function createCloseoutSession(
           failedOn,
           fingerprint: ready.fingerprint,
           busy: (check) => running.has(check),
+          alone,
         });
       })();
       inFlight.add(run);
@@ -1048,7 +1045,7 @@ async function runDetachedProbe(
       full: [ran.stdout, ran.stderr, problem].filter(Boolean).join("\n"),
     };
   } catch (error) {
-    journalCaught(error, "session.runDetachedProbe", rule.id);
+    journalCaught(error, "session.runDetachedProbe", { check: rule.id });
     const message = error instanceof Error ? error.message : String(error);
     const output = scrubText(message, credentialSecrets());
     return {
@@ -1107,18 +1104,7 @@ async function runRulecheckCheck(
     const output = options.signal?.aborted ? "" : reason;
     return { ...NOT_STARTED, cancelled: options.signal?.aborted === true, output, full: output };
   }
-  const output = [
-    result.outcome === "unjudged"
-      ? `Rulecheck couldn't judge this head (${result.reason}).`
-      : undefined,
-    ...result.findings.map(
-      (finding) =>
-        `${finding.path}:${finding.line}:${finding.column} ${finding.ruleId}: ${finding.remediation}`,
-    ),
-    result.findingsOmitted ? `${result.findingsOmitted} more findings.` : undefined,
-  ]
-    .filter(Boolean)
-    .join("\n");
+  const output = rulecheckRunner.output(result);
   return {
     code: rulecheckPasses(result, mode) ? 0 : 1,
     timedOut: false,
@@ -1226,13 +1212,8 @@ function statusOf(state: ItemMemory | undefined, max: number | null): string {
   return "missing";
 }
 
-/* Why: `pending` means the files are published and a visual review in Paws comes after this turn,
- * so the check does not hold the agent back. The session has no approvals; Paws Closeout judges
- * them.
- */
 function evidenceStatus(item: ResolvedEvidence, published: readonly PublishedEvidence[]): string {
-  if (countEvidence(item, published) < item.minimum) return "missing";
-  return item.approval === "human" ? "pending" : "passed";
+  return countEvidence(item, published) < item.minimum ? "missing" : "passed";
 }
 
 function runnable(state: ItemMemory | undefined, max: number | null): boolean {
@@ -1392,6 +1373,7 @@ async function runId(
     failedOn,
     fingerprint,
     busy,
+    alone,
   }: {
     halt: Halt;
     since: number;
@@ -1399,6 +1381,7 @@ async function runId(
     failedOn: FailedOn;
     fingerprint: string;
     busy: (id: string) => boolean;
+    alone: Alone;
   },
 ): Promise<string> {
   const { policy, required } = prepared;
@@ -1421,9 +1404,6 @@ async function runId(
   if (item.kind === "preview") return `${id} runs nothing. ${item.hint}`;
   if (item.evidence) {
     const found = countEvidence(item.evidence, prepared.published);
-    if (found >= item.evidence.minimum && item.evidence.approval === "human") {
-      return `${id} has ${found} published. ${VISUAL_REVIEW_HINT}`;
-    }
     if (found >= item.evidence.minimum) return `${id} passed. ${found} published.`;
     return `${id} runs nothing. It needs ${item.evidence.minimum - found} more of: ${item.evidence.media.join(", ")}. ${evidenceRequest(item.evidence)}`;
   }
@@ -1434,7 +1414,8 @@ async function runId(
   const digest = policy.digest;
   const tracked = (step: Listed, limit: number | null, stop?: Halt) =>
     once(step.id, async () => {
-      const result = await execute(workspace, step, memory, options, limit, digest, stop);
+      const work = () => execute(workspace, step, memory, options, limit, digest, stop);
+      const result = await (step.resources ? alone(work) : work());
       if (result.ok) failedOn.delete(step.id);
       else if (result.failed) failedOn.set(step.id, { fingerprint, text: result.text });
       return result;
@@ -1529,7 +1510,7 @@ async function execute(
   try {
     if (!checked) options.allowCommand?.(argv);
   } catch (error) {
-    journalCaught(error, "session.execute.allowCommand", item?.id);
+    journalCaught(error, "session.execute.allowCommand", { check: item.id });
     const message = error instanceof Error ? error.message : String(error);
     return { ok: false, text: message };
   }
@@ -1545,29 +1526,25 @@ async function execute(
   };
   const signals = [options.signal, stop].filter((signal) => signal !== undefined);
   const signal = AbortSignal.any(signals);
-  const run = (onProgress: CloseoutSessionOptions["onProgress"]) =>
-    executePrepared({
-      workspace,
-      item,
-      memory,
-      options: { ...options, onProgress },
-      policyDigest,
-      halt,
-      signal,
-      stop,
-      gitEnv,
-      head,
-      base,
-      probe,
-      checked,
-      argv,
-      cleanBefore,
-      covered,
-      progress,
-    });
-  if (item.resources && options.withTestPermit)
-    return options.withTestPermit(progress, item.resources, signal, run);
-  return run(options.onProgress);
+  return executePrepared({
+    workspace,
+    item,
+    memory,
+    options,
+    policyDigest,
+    halt,
+    signal,
+    stop,
+    gitEnv,
+    head,
+    base,
+    probe,
+    checked,
+    argv,
+    cleanBefore,
+    covered,
+    progress,
+  });
 }
 
 async function executePrepared({
@@ -1953,20 +1930,6 @@ function describeItem(item: ResolvedSetup | ResolvedRequirement, paths: readonly
   };
 }
 
-function matchedPaths(
-  item: Pick<ResolvedItem, "paths" | "except">,
-  paths: readonly string[],
-): string[] {
-  const patterns = item.paths;
-  const matched =
-    patterns === undefined || patterns.length === 0
-      ? paths
-      : paths.filter((path) => patterns.some((pattern) => pathsMatch(pattern, path)));
-  return [...matched]
-    .filter((path) => !item.except?.some((pattern) => pathsMatch(pattern, path)))
-    .sort();
-}
-
 async function changedPaths(
   workspace: string,
   needed: boolean,
@@ -1979,7 +1942,7 @@ async function changedPaths(
 }
 
 async function profiled(workspace: string, route: CloseoutRoute | undefined, policy: TreePolicy) {
-  const unknown = { paths: undefined, lines: undefined, baseHighRiskGlobs: undefined };
+  const unknown = { paths: undefined, lines: undefined };
   if (!route || !(await clean(workspace))) return applyProfile(policy, route, unknown);
   const base = await comparisonBase(workspace);
   if (base === undefined) return applyProfile(policy, route, unknown);
@@ -1988,7 +1951,6 @@ async function profiled(workspace: string, route: CloseoutRoute | undefined, pol
   return applyProfile(policy, route, {
     paths: listed?.paths,
     lines: await changedLines(workspace, base, "HEAD", env),
-    baseHighRiskGlobs: await highRiskGlobsAt(workspace, base, env),
   });
 }
 

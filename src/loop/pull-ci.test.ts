@@ -1,3 +1,4 @@
+import { deliverGitHub } from "../../test/github-delivery";
 import {
   type GitHubResponse,
   createFakeMergeQueue,
@@ -30,6 +31,7 @@ import {
   insertQueuedItem,
   listCiRounds,
   listJobs,
+  listOpenQuestions,
   listOutbox,
   markCloseoutAccepted,
   pendingPullCiFailures,
@@ -40,7 +42,7 @@ import {
 } from "../db";
 import { advanceMerge, type MergeCapabilities, type MergeStep } from "../merge";
 import { askSteps as rawAsk, findOpenQuestion } from "../questions";
-import { acceptGitHubDelivery, enqueueVerifiedMerge } from "./merge-jobs";
+import { enqueueVerifiedMerge } from "./merge-jobs";
 import { mergePublication, mergePull } from "./merge-host";
 import { CI_REVIEW_WAIT_SOURCE } from "./pull-ci";
 import { handlePullComments, type PullCommentFilter } from "./pull-comments";
@@ -154,8 +156,16 @@ async function setup(wait: PullFeedbackWait = { quietMs: 60_000, maxMs: 300_000 
     busy: async () => false,
     threads: (_, prNumber) =>
       readReviewThreads({ client, owner: "acme", repo: "one", prNumber, tokenProvider }),
-    leaveMergeQueue: (_, prNumber) =>
-      leaveGitHubMergeQueue({ client, owner: "acme", repo: "one", prNumber, tokenProvider }),
+    leaveMergeQueue: async (_, prNumber) => {
+      const left = await leaveGitHubMergeQueue({
+        client,
+        owner: "acme",
+        repo: "one",
+        prNumber,
+        tokenProvider,
+      });
+      return left === "left" ? "removed" : left;
+    },
     pullHead: async () => state.pullHead,
     fixRoundLimit: () => syncSteps(() => state.limit),
     closeoutFindings: async () => {
@@ -192,6 +202,7 @@ async function setup(wait: PullFeedbackWait = { quietMs: 60_000, maxMs: 300_000 
       }),
     readPull: async () => null,
     dependencyHold: () => syncSteps(() => null),
+    hostOf: unused("hostOf"),
     mergeLane: async () => "",
     voice: {
       thought: () => syncSteps(() => {}),
@@ -288,7 +299,7 @@ async function setup(wait: PullFeedbackWait = { quietMs: 60_000, maxMs: 300_000 
   };
   let delivery = 0;
   const send = (event: string, payload: Record<string, unknown>, id?: string) =>
-    acceptGitHubDelivery(
+    deliverGitHub(
       db,
       {
         deliveryId: id ?? `d-${(delivery += 1)}`,
@@ -637,7 +648,7 @@ describe("failed CI while a pull request waits for review", () => {
     await h.checkRun();
     h.tick(60_000);
     expect(await h.runDue()).toEqual([]);
-    const asks = (await listOutbox(h.db)).filter((row) => row.op === "elicitation");
+    const asks = await listOpenQuestions(h.db);
     expect(asks).toHaveLength(1);
     expect(await resumes(h.db)).toEqual([]);
   });

@@ -1,15 +1,8 @@
-import { and, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
+import { and, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { type Q, type Db } from "./db";
 import { jsonItemId } from "./jobs";
-import { jsonField } from "./json-text";
 import { journal } from "./journal";
-import {
-  DEFAULT_OUTBOX_MAX_ATTEMPTS,
-  ELICITATION_REASK_SUFFIX,
-  enqueueOutboxOnceSteps,
-  OUTBOX_ITEM_SQL,
-  type OutboxDelivery,
-} from "./outbox";
+import { DEFAULT_OUTBOX_MAX_ATTEMPTS, OUTBOX_ITEM_SQL } from "./outbox";
 
 export type DeadDelivery = {
   kind: "outbox" | "job";
@@ -187,108 +180,4 @@ export function* retryDeadDeliverySteps(
   if (changed === 0) return false;
   journal(`${ref.kind} ${ref.id} retried item=${itemId}`);
   return true;
-}
-
-function* dropDeadElicitationsSteps(q: Q, questionId: string, note: string) {
-  const { outbox } = q.t;
-  const dropped = yield* q.all(
-    q.orm
-      .update(outbox)
-      .set({ status: "dropped", error: sql`COALESCE(${outbox.error} || ' ', '') || ${note}` })
-      .where(
-        and(
-          eq(outbox.target, "linear"),
-          eq(outbox.op, "elicitation"),
-          eq(outbox.status, "dead"),
-          eq(jsonField(outbox.payload, "questionId"), questionId),
-        ),
-      )
-      .returning({ id: outbox.id }),
-  );
-  return dropped.length;
-}
-
-/* Why: Tables that tie a record to a question id. Answering such a question reads that record by
- * the question's id, so it cannot be replaced by a new question; it is delivered again instead. A
- * schema test keeps this list in step with every question id column.
- */
-export const QUESTION_LINKS = [
-  { table: "closeout_recovery", column: "question_id" },
-  { table: "work_item_repository_question", column: "question_id" },
-  { table: "github_integration_hold", column: "question_id" },
-  { table: "decision_memory", column: "question_id" },
-  { table: "decision_suggestion", column: "question_id" },
-  { table: "visual_review", column: "question_id" },
-  { table: "visual_review_mark", column: "question_id" },
-  { table: "plan_proposal", column: "question_id" },
-  { table: "issue_split", column: "question_id" },
-  { table: "link_ask", column: "question_id" },
-  { table: "closeout_bypass_check", column: "question_id" },
-  { table: "risk_fix", column: "approved_question_id" },
-  { table: "push_outage", column: "question_id" },
-  { table: "closeout_policy_outage", column: "question_id" },
-  { table: "closeout_policy_block", column: "question_id" },
-  { table: "work_item_linked_pull", column: "question_id" },
-] as const;
-
-export async function redeliverQuestion(
-  store: Db,
-  questionId: string,
-  now: number,
-): Promise<number | null> {
-  return store.transaction((q) => redeliverQuestionSteps(q, questionId, now));
-}
-
-function* redeliverQuestionSteps(q: Q, questionId: string, now: number) {
-  const { outbox } = q.t;
-  const last = yield* q.one(
-    q.orm
-      .select({
-        op: outbox.op,
-        orderingKey: outbox.orderingKey,
-        payload: outbox.payload,
-        priority: outbox.priority,
-        idempotencyKey: outbox.idempotencyKey,
-        deliveryKind: outbox.deliveryKind,
-        deliveryGeneration: outbox.deliveryGeneration,
-      })
-      .from(outbox)
-      .where(
-        and(
-          eq(outbox.target, "linear"),
-          eq(outbox.op, "elicitation"),
-          eq(jsonField(outbox.payload, "questionId"), questionId),
-        ),
-      )
-      .orderBy(desc(outbox.id))
-      .limit(1),
-  );
-  if (last === undefined || last.orderingKey === null) return null;
-  const base = last.idempotencyKey.replace(/(:redelivery|:reask)+$/, "");
-  const id = yield* enqueueOutboxOnceSteps(q, {
-    target: "linear",
-    op: last.op,
-    orderingKey: last.orderingKey,
-    idempotencyKey: `${base}${ELICITATION_REASK_SUFFIX}`,
-    payload: last.payload,
-    priority: last.priority,
-    delivery: last.deliveryKind as OutboxDelivery,
-    generation: last.deliveryGeneration,
-    now,
-  });
-  const queued = yield* q.one(
-    q.orm
-      .select({ status: outbox.status, error: outbox.error })
-      .from(outbox)
-      .where(eq(outbox.id, id)),
-  );
-  if (queued?.status !== "pending") {
-    journal(
-      `question ${questionId} could not be delivered again: ${queued?.error ?? "not queued"}; retry it from the issue page`,
-    );
-    return null;
-  }
-  yield* dropDeadElicitationsSteps(q, questionId, `Delivered again as outbox ${id}.`);
-  journal(`question ${questionId} delivered again as outbox ${id}`);
-  return id;
 }

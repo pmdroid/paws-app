@@ -1,3 +1,4 @@
+import { linkCommitSteps } from "./work-commit";
 import { and, eq, inArray, isNotNull, isNull, notInArray, or, sql } from "drizzle-orm";
 import { JOB_KIND, hostAddress } from "../core";
 import { type Q, type Db, type Steps } from "./db";
@@ -134,7 +135,16 @@ export function* recordConfirmedRemoteMergeSteps(q: Q, input: ConfirmedRemoteMer
         mergeSha: input.mergeSha,
         confirmedAt: input.confirmedAt,
       })
-      .onConflictDoNothing({ target: remoteMergeFact.itemId }),
+      .onConflictDoUpdate({
+        target: remoteMergeFact.itemId,
+        set: { mergeSha: input.mergeSha },
+        setWhere: and(
+          isNull(remoteMergeFact.mergeSha),
+          eq(remoteMergeFact.repositoryOwner, input.repositoryOwner),
+          eq(remoteMergeFact.repositoryName, input.repositoryName),
+          eq(remoteMergeFact.pullNumber, input.pullNumber),
+        ),
+      }),
   );
   const saved = yield* getConfirmedRemoteMergeSteps(q, input.itemId);
   if (
@@ -142,9 +152,11 @@ export function* recordConfirmedRemoteMergeSteps(q: Q, input: ConfirmedRemoteMer
     saved.repositoryOwner !== input.repositoryOwner ||
     saved.repositoryName !== input.repositoryName ||
     saved.pullNumber !== input.pullNumber ||
-    saved.mergeSha !== input.mergeSha
+    (input.mergeSha !== null && saved.mergeSha !== input.mergeSha)
   )
     throw new Error("The confirmed remote merge conflicts with its saved task history.");
+  if (saved.mergeSha)
+    yield* linkCommitSteps(q, input.itemId, saved.mergeSha, "merged", saved.confirmedAt);
   const repository = `${saved.repositoryOwner}/${saved.repositoryName}`;
   const number = saved.pullNumber;
   const url = saved.pullUrl ?? hostAddress("change", { repository, number });
@@ -165,55 +177,6 @@ export async function recordConfirmedRemoteMerge(
   input: ConfirmedRemoteMerge,
 ): Promise<ConfirmedRemoteMerge> {
   return store.transaction((q) => recordConfirmedRemoteMergeSteps(q, input));
-}
-
-export function* beginMergeCallSteps(q: Q, itemId: string, head: string, now: number) {
-  const { mergeCall } = q.t;
-  yield* q.exec(
-    q.orm
-      .insert(mergeCall)
-      .values({ itemId, headSha: head, startedAt: now })
-      .onConflictDoUpdate({
-        target: mergeCall.itemId,
-        set: { headSha: sql`excluded.head_sha`, startedAt: sql`excluded.started_at` },
-      }),
-  );
-}
-
-/* Why: Marks the GitHub merge call for the item's head as in flight, just before the lane makes
- * it. A marker left when Paws stops means the call may have reached GitHub, so the next start
- * asks GitHub before the item merges or re-verifies.
- */
-export async function beginMergeCall(
-  store: Db,
-  itemId: string,
-  head: string,
-  now: number,
-): Promise<void> {
-  await store.run((q) => beginMergeCallSteps(q, itemId, head, now));
-}
-
-export function* endMergeCallSteps(q: Q, itemId: string) {
-  yield* q.exec(q.orm.delete(q.t.mergeCall).where(eq(q.t.mergeCall.itemId, itemId)));
-}
-
-export async function endMergeCall(store: Db, itemId: string): Promise<void> {
-  await store.run((q) => endMergeCallSteps(q, itemId));
-}
-
-export function* mergeCallInFlightSteps(q: Q, itemId: string) {
-  const { mergeCall } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({ one: sql`1` })
-      .from(mergeCall)
-      .where(eq(mergeCall.itemId, itemId)),
-  );
-  return row !== undefined;
-}
-
-export async function mergeCallInFlight(store: Db, itemId: string): Promise<boolean> {
-  return store.run((q) => mergeCallInFlightSteps(q, itemId));
 }
 
 export function* mergeStopRequestedSteps(q: Q, itemId: string) {

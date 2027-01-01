@@ -23,6 +23,7 @@ test("implement prompts tell the agent to call list_checks", () => {
   expect(text).not.toContain("get_closeout");
   expect(text).not.toContain("run_closeout");
   expect(text).toContain("pending");
+  expect(text).toContain("To have a failed check pass anyway, call request_bypass");
   expect(text).toContain(
     "When list_checks shows a broken rule, fix it unless the break is intended. If it is intended, say so and why in the final response.",
   );
@@ -33,15 +34,12 @@ test("list_checks reports path matches and run_check runs the pending id", async
   const root = initRepo();
   writePolicy(root, [
     'specVersion: "0.1"',
-    "setup:",
-    "  - id: prepare",
-    '    exec: ["true"]',
-    "    timeoutSeconds: 30",
     "items:",
     command("engine", ["true"], "src/**"),
     command("docs", ["true"], "docs/**"),
     review("src/**"),
   ]);
+  writeSetup(root, "true");
   const session = createCloseoutSession(root, local(root));
   const policyOnly = JSON.parse(await session.report()) as Report;
   expect(policyOnly.pending).toEqual(["prepare"]);
@@ -323,17 +321,10 @@ test("an exhausted setup step is not spawned for a later command", async () => {
     "retry:",
     "  maxFailedAttemptsPerItem: 1",
     "  scope: candidate",
-    "setup:",
-    "  - id: prepare",
-    `    exec: ${JSON.stringify([
-      process.execPath,
-      "-e",
-      `require("fs").appendFileSync(${JSON.stringify(mark)}, "s"); process.exit(1)`,
-    ])}`,
-    "    timeoutSeconds: 30",
     "items:",
     command("engine", ["true"]),
   ]);
+  writeSetup(root, `printf s >> ${mark}; exit 1`);
   writeFileSync(join(root, "src", "main.ts"), "export const value = 1;\n");
   const session = createCloseoutSession(root, local(root));
   expect(await session.run("engine")).toContain("prepare failed");
@@ -393,6 +384,13 @@ function writePolicy(root: string, lines: string[]): void {
   mkdirSync(join(root, ".agents", "skills", "review"), { recursive: true });
   writeFileSync(join(root, ".agents", "skills", "review", "SKILL.md"), "# Review\n");
   writeFileSync(join(root, ".agents", "closeout.yaml"), `${lines.join("\n")}\n`);
+}
+
+function writeSetup(root: string, run: string): void {
+  writeFileSync(
+    join(root, ".agents", "paws.yaml"),
+    `version: 1\nsetup:\n  - { id: prepare, run: ${JSON.stringify(run)}, timeout: 30s }\n`,
+  );
 }
 
 function command(id: string, exec: string[], pattern?: string): string {

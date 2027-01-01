@@ -105,12 +105,8 @@ export const codexRunner = {
     read: usageLimits,
     live: () => [],
   },
-  skillFolder: ".codex/skills",
   review: codexReview,
-  hooks: {
-    editMatcher: "apply_patch|Edit|Write",
-    skillHome: { base: null, fallback: ".agents" },
-  },
+  stopHook: true,
   lateReplyMs: null,
   limitError: (data) => data.codexErrorInfo === "usageLimitExceeded",
   startTurn: startCodexTurn,

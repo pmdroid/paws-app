@@ -1,12 +1,15 @@
 import type { z } from "zod";
 import { INFERENCE_PROTOCOLS } from "../core";
 import { agentTarget, type RunnerPluginAgentTarget } from "../runner-protocol";
-import type { AgentProvider } from "./api";
-import { optionTextProblem } from "./option-text";
+import type { AgentProvider, AgentSignIn, InferenceProvider } from "./api";
 import { SHIPPED_PLUGIN_IDS } from "./shipped";
 
 /* Security: The registry refuses these IDs from any other package, so the ID proves the agent is Paws' own. */
 export const isOwnAgent = (id: string) => SHIPPED_PLUGIN_IDS["agent-provider"].includes(id);
+
+const isOwnProvider = (id: string) => SHIPPED_PLUGIN_IDS["inference-provider"].includes(id);
+
+const PROVIDER_ID = /^[a-z][a-z0-9-]{0,63}$/;
 
 const targets = new WeakMap<object, RunnerPluginAgentTarget>();
 
@@ -35,8 +38,6 @@ export function validateAgentProvider(
   const {
     definition: { name },
     runnerIntegrationId,
-    signIns,
-    defaultSignIn,
   } = provider;
   if (
     (runnerIntegrationId === "plugin"
@@ -51,62 +52,49 @@ export function validateAgentProvider(
   if (
     provider.definition.kind !== "agent-provider" ||
     !provider.label.trim() ||
-    (!signIns.length && !provider.inference) ||
     typeof provider.restoresSessions !== "boolean"
   )
     throw new Error(`Incomplete agent provider "${name}".`);
-  if (
-    typeof provider.skills !== "boolean" ||
-    typeof provider.hooks !== "boolean" ||
-    ![null, "command", "session"].includes(provider.review)
-  )
-    throw new Error(
-      `"${name}" doesn't say whether it takes skills and hooks and how it reviews. Install a version made for this Paws.`,
-    );
+  if (![null, "command", "session"].includes(provider.review))
+    throw new Error(`"${name}" doesn't say how it reviews. Install a version made for this Paws.`);
   if (provider.reviewCommand !== undefined && provider.review !== "session")
     throw new Error(`"${name}" names a review command, but it doesn't review in a session.`);
   const { inference } = provider;
+  if (!PROVIDER_ID.test(inference?.usualProvider ?? ""))
+    throw new Error(`"${name}" doesn't say which provider it usually works with.`);
   if (
-    inference &&
-    (!inference.protocols?.length ||
-      inference.protocols.some((format) => !INFERENCE_PROTOCOLS.includes(format)))
+    !Array.isArray(inference.protocols) ||
+    inference.protocols.some((format) => !INFERENCE_PROTOCOLS.includes(format))
   )
-    throw new Error(`"${name}" names no format for inference providers that Paws knows.`);
-  const ids = new Set<string>();
-  for (const method of signIns) {
-    if (!/^[a-z][a-z0-9-]{0,63}$/.test(method.id) || ids.has(method.id))
-      throw new Error(`Invalid or duplicate sign-in ID for "${name}".`);
-    const problem = optionTextProblem(method);
-    if (problem) throw new Error(`Sign-in "${method.id}" of "${name}" ${problem}.`);
-    if (
-      method.kind === "browser" &&
-      method.quotaRecheckMs !== undefined &&
-      (!Number.isSafeInteger(method.quotaRecheckMs) ||
-        method.quotaRecheckMs < 60_000 ||
-        method.quotaRecheckMs > 86_400_000)
-    )
-      throw new Error(`Invalid quota recheck interval for "${name}".`);
-    if (method.kind === "browser") {
-      const { models, neededSetting } = method;
-      if (models?.some((model) => !model.trim()))
-        throw new Error(`Incomplete sign-in "${method.id}" of "${name}".`);
-      const { properties } = provider.definition.settings?.schema ?? {};
-      const setting = (properties as Record<string, { type?: unknown }> | undefined)?.[
-        neededSetting ?? ""
-      ];
-      if (neededSetting !== undefined && setting?.type !== "boolean")
-        throw new Error(`Sign-in "${method.id}" of "${name}" needs a boolean setting.`);
-    }
-    ids.add(method.id);
-  }
-  const id = defaultSignIn.subscription;
-  if (signIns.length ? !ids.has(id ?? "") : id !== undefined)
-    throw new Error(`Invalid default sign-in for "${name}".`);
+    throw new Error(`"${name}" names a format for inference providers that Paws doesn't know.`);
 }
 
-/* Security: Only a new sign-in uses the default. Stored credentials never go to a method that didn't write them. */
-export function agentSignIn(provider: AgentProvider, storedId?: string | null) {
-  const id = storedId === undefined ? provider.defaultSignIn.subscription : storedId;
+/* Invariant: An installed agent with the sign-ins that the running providers have for it. */
+export type AgentWithSignIns = AgentProvider & {
+  readonly signIns: readonly (AgentSignIn & Readonly<{ provider: string }>)[];
+};
+
+/* Security: Only Paws' own providers sign in to Paws' own agents, so no other package gets their
+ * stored logins. Paws never signs in to an added agent through a browser address. */
+export function withSignIns(
+  agent: AgentProvider,
+  providers: readonly InferenceProvider[],
+): AgentWithSignIns {
+  const { name } = agent.definition;
+  const own = isOwnAgent(name);
+  const offered = providers
+    .filter(({ definition }) => !own || isOwnProvider(definition.name))
+    .flatMap(({ definition, signIns = [] }) =>
+      signIns
+        .filter((method) => method.agent === name && (own || method.kind !== "browser"))
+        .map((method) => ({ ...method, provider: definition.name })),
+    );
+  // Security: A stored login names only its method, so one that two providers offer goes to neither.
+  const signIns = offered.filter(({ id }) => offered.filter((m) => m.id === id).length === 1);
+  return Object.assign(Object.create(Object.getPrototypeOf(agent)), agent, { signIns });
+}
+
+export function agentSignIn(provider: AgentWithSignIns, id: string | null | undefined) {
   const method = provider.signIns.find((candidate) => candidate.id === id);
   if (!method) throw new Error("Unknown agent sign-in method.");
   return method;

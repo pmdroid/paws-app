@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { journal, journalCaught } from "../journal";
@@ -9,16 +9,16 @@ const ID = /^[0-7][0-9A-HJKMNP-TV-Z]{25}$/;
 const MAX_SLOT = 254;
 const LIVE = new Set(["active", "activating", "deactivating", "reloading", "refreshing"]);
 const KEPT_STATES = new Set(["creating", "awake", "asleep", "unknown"]);
-const SLEEP_CHECK_OUTPUT = "/run/paws-issue-vm-sleep-check";
-const MAX_REFUSAL = 300;
-
-export const ISSUE_VM_DISKS_QUERY = "disks=1&resources=1";
+const ISSUE_VM_STATE = "/var/lib/paws-issue-vm-state";
+const PACKAGE_FAILURE = "PAWS_APT_FAILURE ";
+const MAX_FAILURE_LINE = 300;
+const SERIAL_TAIL_BYTES = 65_536;
 
 export type IssueVmUnits = {
   active(): Promise<string[]>;
   start(unit: string): Promise<void>;
   stop(unit: string): Promise<void>;
-  sleepCheck(unit: string): Promise<string | null>;
+  serialTail(unit: string): Promise<string>;
 };
 
 export type IssueVmMachineSize = { vcpus: number; memoryGb: number };
@@ -32,12 +32,12 @@ export type IssueVmReconcile = {
   stopped: { machine: IssueVmMachine; reason: IssueVmStopReason }[];
   started: IssueVmMachine[];
   waiting: string[];
-  refused: { machine: IssueVmMachine; reason: string }[];
+  packageFailures: { machine: IssueVmMachine; reason: string }[];
   disksRemoved: string[];
   disks?: string[];
 };
 
-export type IssueVmSleepRefusal = { id: string; reason: string };
+export type IssueVmPackageFailure = { id: string; reason: string };
 
 export function issueVmUnit(id: string, slot: number, size: IssueVmMachineSize): string {
   return `paws-issue-vm@${id}-${slot}-${size.vcpus}-${size.memoryGb}.service`;
@@ -78,7 +78,7 @@ export async function reconcileIssueVms(
     stopped: [],
     started: [],
     waiting: [],
-    refused: [],
+    packageFailures: [],
     disksRemoved: [],
   };
   const ids = new Set<string>();
@@ -102,19 +102,13 @@ export async function reconcileIssueVms(
               : ids.size >= limit
                 ? "over_limit"
                 : null;
-    const refusal = reason === "asleep" ? await sleepRefusal(units, found) : null;
-    if (refusal !== null) {
-      journal(`issue_vm_sleep_refused vm=${found.id} slot=${found.slot}`);
-      result.refused.push({ machine: found, reason: refusal });
-    }
-    if (reason === null || refusal !== null) {
+    if (reason === null) {
       ids.add(found.id);
       used.add(found.slot);
-      if (refusal === null) result.kept.push(found);
+      result.kept.push(found);
       if (row?.state === "creating" && row.packages?.length) {
-        const failure = await sleepRefusal(units, found);
-        if (failure?.startsWith("PAWS_APT_FAILURE "))
-          result.refused.push({ machine: found, reason: failure });
+        const failure = await packageFailure(units, found);
+        if (failure !== null) result.packageFailures.push({ machine: found, reason: failure });
       }
       continue;
     }
@@ -181,21 +175,54 @@ export async function reconcileIssueVms(
   return result;
 }
 
-async function sleepRefusal(units: IssueVmUnits, found: IssueVmMachine): Promise<string | null> {
+async function packageFailure(units: IssueVmUnits, found: IssueVmMachine): Promise<string | null> {
+  let tail: string;
   try {
-    const refusal = await units.sleepCheck(found.unit);
-    return refusal === null
-      ? null
-      : refusal.trim().slice(0, MAX_REFUSAL) || "The sign-in check failed";
+    tail = await units.serialTail(found.unit);
   } catch (error) {
-    journalCaught(error, "runner-daemon.reconcileIssueVms.sleepCheck", null);
-    return "The sign-in check could not run";
+    journalCaught(error, "runner-daemon.reconcileIssueVms.serialTail", null);
+    return null;
+  }
+  // Security: The guest writes its serial log, so only the last marked line goes on, cut and without control characters.
+  const at = tail.lastIndexOf(PACKAGE_FAILURE);
+  if (at === -1) return null;
+  const line = tail.slice(at).split("\n", 1)[0]!.slice(0, MAX_FAILURE_LINE);
+  return (
+    line
+      .slice(PACKAGE_FAILURE.length)
+      .replace(/\p{Cc}/gu, " ")
+      .trim() || "the package install failed"
+  );
+}
+
+function readTail(path: string, bytes: number): string {
+  let fd: number;
+  try {
+    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return "";
+    throw error;
+  }
+  try {
+    const info = fstatSync(fd);
+    if (!info.isFile()) throw new Error(`${path} is not a file`);
+    const length = Math.min(bytes, info.size);
+    const buffer = Buffer.alloc(length);
+    let read = 0;
+    while (read < length) {
+      const got = readSync(fd, buffer, read, length - read, info.size - length + read);
+      if (got === 0) break;
+      read += got;
+    }
+    return buffer.subarray(0, read).toString("utf8");
+  } finally {
+    closeSync(fd);
   }
 }
 
 export function systemdIssueVmUnits(
   spawn: typeof Bun.spawn = Bun.spawn,
-  checks = SLEEP_CHECK_OUTPUT,
+  state = ISSUE_VM_STATE,
 ): IssueVmUnits {
   const systemctl = async (args: string[]): Promise<string> => {
     const child = spawn(["/usr/bin/systemctl", ...args], {
@@ -234,30 +261,18 @@ export function systemdIssueVmUnits(
     async stop(unit) {
       await systemctl(["stop", "--no-ask-password", unit]);
     },
-    async sleepCheck(unit) {
-      if (machine(unit) === null) throw new Error(`${unit} is not an issue VM unit`);
-      const instance = unit.slice("paws-issue-vm@".length, -".service".length);
-      const ran = await systemctl([
-        "start",
-        "--no-ask-password",
-        `paws-issue-vm-sleep-check@${instance}.service`,
-      ]).then(
-        () => true,
-        () => false,
-      );
-      if (ran) return null;
-      try {
-        return readFileSync(join(checks, `${instance}.out`), "utf8").slice(0, MAX_REFUSAL);
-      } catch {
-        return "The sign-in check in the VM failed";
-      }
+    async serialTail(unit) {
+      const found = machine(unit);
+      if (found === null) throw new Error(`${unit} is not an issue VM unit`);
+      await Promise.resolve();
+      return readTail(join(state, found.id, "serial.log"), SERIAL_TAIL_BYTES);
     },
   };
 }
 
 export function createFakeIssueVmUnits() {
   const active = new Set<string>();
-  const refusals = new Map<string, string>();
+  const serial = new Map<string, string>();
   const calls: string[] = [];
   const units: IssueVmUnits = {
     async active() {
@@ -274,13 +289,13 @@ export function createFakeIssueVmUnits() {
       await Promise.resolve();
       active.delete(unit);
     },
-    async sleepCheck(unit) {
-      calls.push(`check ${unit}`);
+    async serialTail(unit) {
+      calls.push(`serial ${unit}`);
       await Promise.resolve();
-      return refusals.get(unit) ?? null;
+      return serial.get(unit) ?? "";
     },
   };
-  return { units, active, refusals, calls };
+  return { units, active, serial, calls };
 }
 
 const VmId = z.string().regex(ID);

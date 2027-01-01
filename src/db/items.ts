@@ -1,9 +1,11 @@
+import { pauseCiSteps } from "./merge-waits";
+import { clearWaitSteps } from "./wait-record";
+import { closeHoldIntervalSteps } from "./item-hold";
 import { itemVisibleSql } from "./visible-items";
 import { itemKeySql, pawsSessionIdOf } from "./item-key";
 import { type RunnerAccountLimit, hostAddress, repositoryIdOf } from "../core";
 import { pendingRestartHandoffSteps } from "./restart";
 import { supersedeCloseoutProgressSteps } from "./closeout-progress";
-import { finishItemCommandDeliveriesSteps } from "./command-delivery";
 import {
   and,
   asc,
@@ -24,12 +26,14 @@ import {
 } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { afterCommit, type Db, type Q, type Steps } from "./db";
+import { wakeFlowSteps } from "./issue-flows";
 import { journalCaught } from "../journal";
 import { haltSteps } from "./halt";
 import { jsonField } from "./json-text";
 import { wakeMergesBehindSteps } from "./merge-queue";
 import { enqueueIssueStateUpdateSteps, finishSourceSplitSteps } from "./issue-source-updates";
 import { emitSessionMirrorTransitionSteps } from "./session-mirror";
+import { dropFailedAsksSteps } from "./work-executions";
 import { enqueueWorkspaceWebhookSteps } from "./workspace-webhooks";
 import {
   awakeCategory,
@@ -71,6 +75,10 @@ import {
   type SubIssueDraft,
 } from "../core";
 import { cancelOpenJobsSteps, emitJobReady, enqueueJobOnceSteps, type Job } from "./jobs";
+import { endMergeExecutionSteps, leaveHostQueueSteps } from "./delivery-executions";
+import { cancelItemExecutionsSteps } from "./work-executions";
+import { cancelExecutionSteps, isOpenExecution } from "./executions";
+import { itemTurnSteps, TURN_TAKEN_OVER, turnRunId } from "./turn-executions";
 import { closeFixRecordsSteps, type FixOutcome } from "./fix-records";
 import { journal } from "./journal";
 import { enqueueOutboxOnceSteps } from "./outbox";
@@ -78,11 +86,7 @@ import { getLinearSessionGenerationSteps } from "./linear-sessions";
 import { pullRequestOpenPostedSteps } from "./session-done";
 import { withOpenFindingsSteps } from "./stop-response";
 import { getRunSteps, markRunSteps, releaseRunCapacitySteps } from "./runs";
-import {
-  endMergeCallSteps,
-  getConfirmedRemoteMergeSteps,
-  mergeStopRequestedSteps,
-} from "./remote-merges";
+import { getConfirmedRemoteMergeSteps, mergeStopRequestedSteps } from "./remote-merges";
 import { getPullRequestDraftSteps } from "./pull-request-drafts";
 import { closeMergedSplitSteps, splitPartIdForWorkSteps } from "./issue-splits";
 import { recordSessionActivitySteps } from "./session-activity";
@@ -305,7 +309,9 @@ export function* applyWorkItemEventSteps(
       .set({
         state: result.to,
         version: sql`${workItem.version} + 1`,
-        ...(event === "turn_ended" ? { turnCount: sql`${workItem.turnCount} + 1` } : {}),
+        ...(event === "turn_ended"
+          ? { turnCount: sql`${workItem.turnCount} + 1`, recoveryAttempts: 0 }
+          : {}),
         ...(untracked ? { lastMonoMs: null } : {}),
       })
       .where(
@@ -328,14 +334,28 @@ export function* applyWorkItemEventSteps(
   ) {
     yield* supersedeCloseoutProgressSteps(q, id, record.now ?? Date.now());
   }
-  if (current.state !== result.to) yield* wakeMergesBehindSteps(q, record.now ?? Date.now());
+  if (current.state !== result.to) {
+    const now = record.now ?? Date.now();
+    const rechecking =
+      (current.state === "merge_queue" && result.to === "verifying") ||
+      (current.state === "verifying" && result.to === "merge_queue");
+    if (rechecking) yield* pauseCiSteps(q, id, now);
+    const stopped = result.to === "cancelled" || result.to === "paused";
+    const leaves = stopped || current.state === "merge_queue";
+    if (leaves && !(yield* getConfirmedRemoteMergeSteps(q, id)))
+      yield* leaveHostQueueSteps(q, id, now);
+    const cleared = yield* clearWaitSteps(q, id, null, now, rechecking);
+    if (current.state === "queued" && cleared.length) yield* closeHoldIntervalSteps(q, id, now);
+    yield* wakeMergesBehindSteps(q, now);
+  }
   if (result.to === "cancelled")
     yield* q.exec(
       q.orm.delete(itemReconciliationRequest).where(eq(itemReconciliationRequest.itemId, id)),
     );
+  if (event === "reverify_requested") yield* dropFailedAsksSteps(q, id);
   const next = yield* requireWorkItemSteps(q, id);
-  if (isTerminalWorkItemState(next.state) && !isTerminalWorkItemState(current.state))
-    yield* finishItemCommandDeliveriesSteps(q, id, record.now ?? Date.now());
+  if (current.state !== next.state)
+    yield* wakeFlowSteps(q, id, String(next.version), record.now ?? Date.now());
   if (
     isTerminalWorkItemState(next.state) &&
     !isTerminalWorkItemState(current.state) &&
@@ -613,25 +633,39 @@ function* setItemSteps(q: Q, id: string, values: Partial<PgWorkItem>) {
 }
 
 export function* saveCheckpointSteps(q: Q, id: string, checkpoint: Checkpoint | null) {
-  const kept = checkpoint ? (yield* getWorkItemSteps(q, id))?.checkpoint : undefined;
+  const kept = checkpoint ? (yield* getWorkItemSteps(q, id, true))?.checkpoint : undefined;
   const { adoptedPatchIds, localTestHead } = { ...kept, ...checkpoint };
-  // Security: A checkpoint from a worker cannot grant permission to overwrite or delete a branch.
   const saved = checkpoint && {
     ...checkpoint,
     adoptedPatchIds,
     localTestHead,
-    ciPublication: kept?.ciPublication,
+    closeoutWaitMs: kept?.wipCommit === checkpoint.wipCommit ? kept?.closeoutWaitMs : undefined,
+    closeoutResultAt: kept?.wipCommit === checkpoint.wipCommit ? kept?.closeoutResultAt : undefined,
   };
   yield* setItemSteps(q, id, { checkpoint: saved });
 }
 
-export function* recordCiPublicationSteps(
-  q: Q,
-  id: string,
-  ciPublication: NonNullable<Checkpoint["ciPublication"]>,
-) {
-  const checkpoint = (yield* getWorkItemSteps(q, id, true))?.checkpoint;
-  if (checkpoint) yield* setItemSteps(q, id, { checkpoint: { ...checkpoint, ciPublication } });
+export function* excludeCloseoutWaitSteps(q: Q, item: WorkItemRecord, since: number, now: number) {
+  const saved = item.checkpoint;
+  if (item.state !== "verifying" || !saved) return;
+  const spent = Math.max(0, now - Math.max(since, saved.closeoutResultAt ?? 0));
+  if (spent)
+    yield* setItemSteps(q, item.id, {
+      checkpoint: { ...saved, closeoutWaitMs: (saved.closeoutWaitMs ?? 0) + spent },
+    });
+}
+
+export function* recordCloseoutResultSteps(q: Q, item: WorkItemRecord, head: string, at: number) {
+  const saved = item.checkpoint;
+  if (
+    item.state !== "verifying" ||
+    saved?.wipCommit !== head ||
+    (saved.closeoutResultAt ?? 0) >= at
+  )
+    return;
+  yield* setItemSteps(q, item.id, {
+    checkpoint: { ...saved, closeoutResultAt: at, closeoutWaitMs: undefined },
+  });
 }
 
 export function* recordLocalTestSteps(q: Q, id: string, head: string) {
@@ -655,16 +689,21 @@ export function* markResumedSteps(q: Q, id: string, now: number) {
   yield* setItemSteps(q, id, { recoveryAttempts: 1, resumedAt: now });
 }
 
-export function* setCurrentRunSteps(q: Q, id: string, runId: string | null) {
+/* Security: Whatever another run still has on a machine ends here, so only the item's own run can act for it. */
+export function* setCurrentRunSteps(q: Q, id: string, runId: string | null, now = Date.now()) {
   yield* setItemSteps(q, id, { currentRunId: runId });
+  const turn = yield* itemTurnSteps(q, id);
+  if (turn && isOpenExecution(turn.state) && turnRunId(turn) !== runId)
+    yield* cancelExecutionSteps(q, turn.id, TURN_TAKEN_OVER, now);
 }
 
-export async function setCurrentRun(store: Db, id: string, runId: string | null): Promise<void> {
-  await store.run((q) => setCurrentRunSteps(q, id, runId));
-}
-
-export function* syncClockSteps(q: Q, id: string, mono: number) {
-  yield* setItemSteps(q, id, { lastMonoMs: mono });
+export async function setCurrentRun(
+  store: Db,
+  id: string,
+  runId: string | null,
+  now = Date.now(),
+): Promise<void> {
+  await store.run((q) => setCurrentRunSteps(q, id, runId, now));
 }
 
 export type CapOutcome = {
@@ -1108,7 +1147,7 @@ export async function endAgentWait(
 }
 
 function* awakeJobActivitySteps(q: Q, itemId: string, now: number, exceptJobId: number) {
-  const { job, workItem, runnerWork, usagePause, agentWait } = q.t;
+  const { job, workItem, runnerWork, usagePause, agentWait, workExecution } = q.t;
   const jobs = yield* q.all(
     q.orm
       .select({
@@ -1141,13 +1180,17 @@ function* awakeJobActivitySteps(q: Q, itemId: string, now: number, exceptJobId: 
     );
   });
   const cutoff = runnerLeaseCutoff(now);
-  const currentRun = and(eq(workItem.id, itemId), eq(workItem.currentRunId, runnerWork.runId));
+  const ownWork = and(
+    eq(workItem.id, itemId),
+    or(eq(workItem.currentRunId, runnerWork.runId), eq(workExecution.itemId, workItem.id)),
+  );
   const leased = and(isNull(runnerWork.endedAt), gt(runnerWork.leaseUntil, cutoff));
   const runner = yield* q.one(
     q.orm
       .select({ one: sql`1` })
       .from(runnerWork)
-      .innerJoin(workItem, currentRun)
+      .leftJoin(workExecution, eq(workExecution.executionId, runnerWork.executionId))
+      .innerJoin(workItem, ownWork)
       .where(leased)
       .limit(1),
   );
@@ -1504,7 +1547,7 @@ export function* completeMergedItemSteps(
     mergeSha: fact.mergeSha,
     now: input.now,
   });
-  yield* endMergeCallSteps(q, current.id);
+  yield* endMergeExecutionSteps(q, current.id, fact.mergeSha, input.now);
   yield* endActiveRunSteps(q, current.currentRunId, input.now);
   yield* cancelAdvancingJobsSteps(q, current.id, "merged", input.now);
   return merged;
@@ -1828,6 +1871,7 @@ function* commitFailureSteps(
     if (run && (run.status === "active" || run.status === "provisioning"))
       yield* markRunSteps(q, run.id, "lost", now);
   }
+  yield* cancelItemExecutionsSteps(q, item.id, "The work failed.", now);
   yield* cancelOpenJobsSteps(q, { itemId: item.id, reason, now });
   const sessionId = item.sessionKey ?? item.id;
   const generation = yield* getLinearSessionGenerationSteps(q, sessionId);
@@ -1873,7 +1917,6 @@ function failureEvent(state: WorkItemState): WorkItemEvent | null {
     case "recovering":
       return "crash_budget_used";
     case "queued":
-      return "start_timed_out";
     case "merge_queue":
       return "work_failed";
     default:

@@ -105,6 +105,8 @@ test("an ACP reviewer refused a terminal tool with only allow options finishes i
       itemId: "independent-review",
       base: head,
       head,
+      policyDigest: "policy",
+      round: 1,
       candidate: { session: "implementer", model: "claude", provider: "anthropic" },
     });
     expect(result.findings).toEqual([]);
@@ -165,6 +167,8 @@ test("a 1M reviewer profile without its entry reviews on the standard model with
       itemId: "independent-review",
       base: head,
       head,
+      policyDigest: "policy",
+      round: 1,
       candidate: { session: "implementer", model: "codex", provider: "openai" },
     });
     expect(result.findings).toEqual([]);
@@ -253,6 +257,7 @@ for (const sameModel of [true, false]) {
         expect(launches.find((launch) => launch.purpose === "implement")?.profile).toEqual({
           agent: "codex",
           model: "model-a",
+          provider: "openai",
         });
         expect(
           launches
@@ -260,7 +265,7 @@ for (const sameModel of [true, false]) {
             .every(
               (launch) =>
                 JSON.stringify(launch.profile) ===
-                JSON.stringify({ agent: "codex", model: "model-b" }),
+                JSON.stringify({ agent: "codex", model: "model-b", provider: "openai" }),
             ),
         ).toBe(true);
       }
@@ -369,6 +374,7 @@ for (const savedState of ["verifying", "merge_queue"] as const) {
       expect(implementerProfiles.at(-1)).toEqual({
         agent: "claude",
         model: "test-new-implementer",
+        provider: "anthropic",
       });
     } finally {
       await close();

@@ -135,12 +135,8 @@ export const claudeRunner = {
     read: usageLimits,
     live: liveLimits,
   },
-  skillFolder: ".claude/skills",
   review: claudeReview,
-  hooks: {
-    editMatcher: "Edit|Write|MultiEdit|NotebookEdit",
-    skillHome: { base: "CLAUDE_CONFIG_DIR", fallback: ".claude" },
-  },
+  stopHook: true,
   lateReplyMs: null,
   limitError: null,
   startTurn: startClaudeTurn,

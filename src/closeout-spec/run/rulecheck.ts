@@ -4,24 +4,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DIFF_OUTPUT_BYTES, git, spawnArgv } from "./exec";
-
-type RulecheckFinding = {
-  path: string;
-  line: number;
-  column: number;
-  ruleId: string;
-  remediation: string;
-};
-
-export type RulecheckResult = {
-  outcome: "clean" | "findings" | "unjudged";
-  findings: RulecheckFinding[];
-  findingsOmitted?: number;
-  baselineAllowed?: true;
-  version: string | null;
-  stderrTail: string;
-  reason?: string;
-};
+import { rulecheckRunner, type RulecheckResult } from "./rulecheck-tool";
 
 export const RULECHECK_CHECK_ID = "rulecheck";
 
@@ -60,12 +43,8 @@ export async function localRulecheckDigest(
   return rulecheckTreeDigest(blobs);
 }
 
-const RULECHECK_MISSING =
-  "Rulecheck isn't installed on this runner; update the runner or pin it in mise.toml";
 const TIMEOUT_SECONDS = 600;
 const STDERR_TAIL_CHARS = 2_000;
-const FINDINGS_KEPT = 20;
-const TEXT_KEPT = 300;
 const BASELINE_PATH = ".rulecheck/baseline.json";
 
 export async function runRulecheck(input: {
@@ -89,7 +68,7 @@ export async function runRulecheck(input: {
     const rules = await run(repo, ["ls-tree", "--full-tree", base, "--", ".rulecheck/rules"]);
     if (!rules.startsWith("040000 tree ")) return undefined;
     const asked = await spawnArgv(
-      ["rulecheck", "--version"],
+      rulecheckRunner.versionArgs(),
       repo,
       env,
       30,
@@ -98,8 +77,9 @@ export async function runRulecheck(input: {
       capture,
     );
     if (signal?.aborted) return undefined;
-    if (!asked.started) return unjudged(RULECHECK_MISSING, null, asked.stderr);
-    version = asked.stdout.trim().replace(/^rulecheck\s+/, "") || null;
+    const tool = rulecheckRunner.version(asked);
+    if (typeof tool !== "string") return tool;
+    version = tool;
     const baselineAt = (commit: string) =>
       run(repo, ["ls-tree", "--full-tree", commit, "--", BASELINE_PATH]);
     const baseline = await baselineAt(base);
@@ -117,54 +97,42 @@ export async function runRulecheck(input: {
     const scanned = await inWorktree(repo, head, run, async (worktree) => {
       await run(worktree, ["checkout", "--no-overlay", base, "--", ".rulecheck"]);
       await run(worktree, ["add", "-A", "--", ".rulecheck"]);
-      const argv = ["rulecheck", "check", "--root", worktree, "--format", "json"];
-      const check = (args: string[]) =>
-        spawnArgv(args, worktree, env, TIMEOUT_SECONDS, undefined, DIFF_OUTPUT_BYTES, capture);
-      const ran = await check(baseline ? [...argv, "--baseline", BASELINE_PATH] : argv);
-      const findings =
-        ran.exitCode === 0 || ran.exitCode === 1 ? readFindings(ran.stdout) : undefined;
-      if (input.mode === "enforce" && ran.exitCode === 1 && findings?.length) {
+      const check = async (file?: string) => {
+        const ran = await spawnArgv(
+          rulecheckRunner.args(worktree, file),
+          worktree,
+          env,
+          TIMEOUT_SECONDS,
+          undefined,
+          DIFF_OUTPUT_BYTES,
+          capture,
+        );
+        return rulecheckRunner.result(ran, tool, TIMEOUT_SECONDS);
+      };
+      const result = await check(baseline ? BASELINE_PATH : undefined);
+      if (input.mode === "enforce" && result.outcome === "findings") {
         try {
           const file = join(dirname(worktree), "baseline.json");
-          if (!signal?.aborted && (await proposedBaseline(file))) {
-            const retry = await check([...argv, "--baseline", file]);
-            if (
-              retry.exitCode === 0 &&
-              !retry.truncated &&
-              readFindings(retry.stdout)?.length === 0
-            )
-              return { ran, findings, baselineAllowed: true };
-          }
+          if (
+            !signal?.aborted &&
+            (await proposedBaseline(file)) &&
+            (await check(file)).outcome === "clean"
+          )
+            return { ...result, baselineAllowed: true as const };
         } catch (error) {
           journalCaught(error, "rulecheck.headBaseline", null);
         }
       }
-      return { ran, findings };
+      return result;
     });
-    const { ran, findings, baselineAllowed } = scanned;
-    if (signal?.aborted) return undefined;
-    if (!ran.started) return unjudged(RULECHECK_MISSING, version, ran.stderr);
-    if (ran.timedOut)
-      return unjudged(`Rulecheck ran past ${TIMEOUT_SECONDS} seconds`, version, ran.stderr);
-    if (ran.exitCode === 2)
-      return unjudged("Rulecheck couldn't judge this head", version, ran.stderr);
-    if (ran.exitCode !== 0 && ran.exitCode !== 1)
-      return unjudged(`Rulecheck stopped with exit ${ran.exitCode}`, version, ran.stderr);
-    if (findings === undefined)
-      return unjudged("Rulecheck's JSON result could not be read", version, ran.stderr);
-    return {
-      outcome: ran.exitCode === 0 ? "clean" : "findings",
-      findings: findings.slice(0, FINDINGS_KEPT),
-      ...(baselineAllowed ? { baselineAllowed: true } : {}),
-      ...(findings.length > FINDINGS_KEPT
-        ? { findingsOmitted: findings.length - FINDINGS_KEPT }
-        : {}),
-      version,
-      stderrTail: tail(ran.stderr),
-    };
+    return signal?.aborted ? undefined : scanned;
   } catch (error) {
     journalCaught(error, "rulecheck.runRulecheck", null);
-    return unjudged(error instanceof Error ? error.message : String(error), version, "");
+    return rulecheckRunner.unjudged(
+      error instanceof Error ? error.message : String(error),
+      version,
+      "",
+    );
   }
 }
 
@@ -188,29 +156,4 @@ async function inWorktree<T>(
       await rm(directory, { recursive: true, force: true });
     }
   }
-}
-
-function readFindings(stdout: string): RulecheckFinding[] | undefined {
-  try {
-    const parsed = JSON.parse(stdout) as { findings?: unknown };
-    if (!Array.isArray(parsed.findings)) return undefined;
-    return parsed.findings.map((entry: Record<string, unknown>) => ({
-      path: String(entry.path ?? "").slice(0, TEXT_KEPT),
-      line: Number(entry.line ?? 0),
-      column: Number(entry.column ?? 0),
-      ruleId: String(entry.ruleId ?? "").slice(0, TEXT_KEPT),
-      remediation: String(entry.remediation ?? "").slice(0, TEXT_KEPT),
-    }));
-  } catch (error) {
-    journalCaught(error, "rulecheck.readFindings", null);
-    return undefined;
-  }
-}
-
-function unjudged(reason: string, version: string | null, stderr: string): RulecheckResult {
-  return { outcome: "unjudged", findings: [], version, stderrTail: tail(stderr), reason };
-}
-
-function tail(text: string): string {
-  return text.trimEnd().slice(-STDERR_TAIL_CHARS);
 }

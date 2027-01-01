@@ -3,6 +3,7 @@ import { runAgent, type RunAgentOptions } from "../../src/acp";
 import { readMirrorRepositoryConfig } from "../../src/repository-config";
 import { cloneRunnerPg } from "../e2e-harness";
 import { ACME_B, type Proof } from "./harness";
+import { checksOf } from "../closeout-runner";
 
 const configPath = ".agents/paws.yaml";
 const config = (mode: "notify" | "poll") => `${agentsYaml()}closeout: { check_results: ${mode} }\n`;
@@ -14,12 +15,11 @@ export default {
   files: { [configPath]: config("notify") },
   readRepositoryConfig: (mirror) => readMirrorRepositoryConfig(mirror),
   remoteExecution: (db) => ({
-    agentForSession: () => runAgent,
     agentForItem: () =>
       cloneRunnerPg(
         { owner: "acme", repo: "widgets" },
         async (options) => {
-          if (options.role === "implementer" && !options.prepareOnly && !options.checksCommand)
+          if (options.role === "implementer" && !options.prepareOnly && !checksOf(options))
             implementerInputs.push(options);
           return runAgent(options);
         },

@@ -170,7 +170,7 @@ export function createExeDev(options: ExeDevOptions): ExeDev {
       throw new VmProviderError(
         operation,
         "unauthorized",
-        `exe.dev didn't let Paws check who can open ${vm}. Its API token must also be allowed to run "share show". Save one that is on the exe.dev page under Workspace › Plugins.`,
+        `exe.dev didn't let Paws check who can open ${vm}. Its API token must also be allowed to run "share show". An admin can save one that is on the exe.dev page under Workspace › Plugins.`,
         error.status,
       );
     }
@@ -381,7 +381,7 @@ async function bearer(
     throw new VmProviderError(
       operation,
       "no_token",
-      `exe.dev ${operation}: the exe.dev token is missing or unreadable. Save it on its page under Workspace › Plugins.`,
+      `exe.dev ${operation}: the exe.dev token is missing or unreadable. An admin can save it on the exe.dev page under Workspace › Plugins.`,
     );
   }
   return trimmed;

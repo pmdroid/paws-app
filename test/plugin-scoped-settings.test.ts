@@ -52,10 +52,7 @@ test("a plugin that uses every part shows them to an admin, and a member gets on
   ]);
 
   const member = await site.entry("member");
-  expect(member).toMatchObject({ canEdit: false, copy: [], presets: admin.presets });
-  expect(member).not.toHaveProperty("status");
-  expect(ids(member.actions)).toEqual(["refresh"]);
-  expect(member.repository.rows).toEqual([{ repository: "acme/web", revision: 0, values: {} }]);
+  expect(Object.keys(member).toSorted()).toEqual(["id", "label", "member"]);
   for (const { member: own } of [admin, member]) {
     expect(labels(own)).toEqual(["language", "nickname"]);
     expect(own).toMatchObject({
@@ -73,7 +70,7 @@ test("a default of the workspace counts until a person or repository has a value
   expect((await site.save(0, { region: "eu", language: "de", label: "ready" })).status).toBe(200);
   const before = await site.entry("member");
   expect(before.member).toMatchObject({ defaults: { language: "de" }, values: {} });
-  expect(before.repository).toMatchObject({ defaults: { label: "ready" } });
+  expect((await site.entry("admin")).repository).toMatchObject({ defaults: { label: "ready" } });
   expect((await site.save(1, { nickname: "Ada" })).status).toBe(400);
 
   const own = await site.put("member", 0, { language: "en", nickname: "" });
@@ -113,10 +110,8 @@ test("a member can't read or change another member's values or do what needs an 
   expect((await site.put("admin", 0, { branch: "x" }, { repository: "other/app" })).status).toBe(
     403,
   );
-  for (const action of ["test", "connect", "disconnect"])
+  for (const action of ["test", "connect", "disconnect", "refresh"])
     expect((await site.press("member", action)).status).toBe(403);
-  expect((await site.press("member", "refresh", { values: { region: "us" } })).status).toBe(403);
-  expect((await site.press("member", "refresh", { secrets: { access: "x" } })).status).toBe(403);
   expect((await site.press("member", "link", { secrets: { access: "x" } })).status).toBe(400);
   expect((await site.press("member", "link", { memberId: "admin" })).status).toBe(400);
   const save = { id, expectedRevision: 0, values: { region: "us" } };
@@ -131,7 +126,7 @@ test("a member can't read or change another member's values or do what needs an 
     expect((await site.call("member", method, path, body, "wrong")).status).toBe(403);
     expect((await site.call("member", "GET", path)).status).toBe(405);
   }
-  expect((await site.press("member", "refresh")).status).toBe(200);
+  expect((await site.press("admin", "refresh")).status).toBe(200);
   expect((await site.press("member", "link")).status).toBe(200);
   const [refresh, link] = site.fake.pressed.map(({ context }) => context);
   expect(refresh).not.toHaveProperty("memberId");

@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-const slotId = z.string().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/);
+export const slotId = z.string().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/);
 const text = z.string().trim().min(1);
 const scope = z.enum(["installation", "workspace"]);
 const label = text.max(80);
@@ -58,17 +58,14 @@ const declaration = z
       .optional(),
     actions: z
       .array(
-        z
-          .object({
-            id: slotId,
-            label,
-            kind: z.enum(["check", "connect", "run"]),
-            scope: z.enum(["workspace", "member"]).optional(),
-            confirm: text.max(400).optional(),
-            adminOnly: z.boolean().optional(),
-            when: z.enum(["connected", "disconnected"]).optional(),
-          })
-          .refine((action) => action.scope !== "member" || action.adminOnly !== true),
+        z.object({
+          id: slotId,
+          label,
+          kind: z.enum(["check", "connect", "run"]),
+          scope: z.enum(["workspace", "member"]).optional(),
+          confirm: text.max(400).optional(),
+          when: z.enum(["connected", "disconnected"]).optional(),
+        }),
       )
       .max(16)
       .refine(unique)

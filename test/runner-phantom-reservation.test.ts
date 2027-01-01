@@ -1,3 +1,4 @@
+import { followTurn } from "./followed-turn";
 import {
   boundPlacementAccounts,
   boundHeartbeat,
@@ -126,7 +127,7 @@ async function fixture() {
       throw new Error("This fixture does not return a candidate");
     },
   });
-  for (const id of [agentbox, goldbox]) await work.heartbeat(id, 1);
+  for (const id of [agentbox, goldbox]) await work.heartbeat(id);
   let sequence = 0;
   const item = async (held = false) => {
     const id = `acme-${++sequence}`;
@@ -165,7 +166,10 @@ async function fixture() {
           teardownConfirmedAt: clock,
         }),
       );
-    const attempt = backend.forItem(id)({
+    const attempt = followTurn(
+      backend,
+      id,
+    )({
       profile: { agent: "codex", model: "model" },
       role: "implementer",
       itemId: id,
@@ -203,7 +207,7 @@ async function fixture() {
     },
     heartbeat: async (id: string) => {
       await boundPlacementAccounts(store);
-      return work.heartbeat(id, 1);
+      return work.heartbeat(id);
     },
   };
 }
@@ -253,8 +257,11 @@ test("a run held between commands keeps its slot, and the rejection names what f
       role: "implementer",
       purpose: "prepare",
       rejected: [
-        "agentbox: offline",
-        "goldbox: no free capacity (work 0, unassigned 0, between commands 1, reserved 0 of 1)",
+        { runnerId: f.agentbox, detail: "offline" },
+        {
+          runnerId: f.goldbox,
+          detail: "no free capacity (work 0, unassigned 0, between commands 1, reserved 0 of 1)",
+        },
       ],
     });
   } finally {
@@ -315,7 +322,10 @@ test("an item with a missing issue VM binding reports sign-in and refuses anothe
   try {
     await expect(f.item()).rejects.toThrow("goldbox: agent not signed in");
     expect(warn.mock.calls[0]![1]).toMatchObject({
-      rejected: expect.arrayContaining(["agentbox: the item runs only in its own issue VM"]),
+      rejected: expect.arrayContaining([
+        { runnerId: f.agentbox, detail: "the item runs only in its own issue VM" },
+        { runnerId: f.goldbox, detail: "agent not signed in" },
+      ]),
     });
   } finally {
     warn.mockRestore();

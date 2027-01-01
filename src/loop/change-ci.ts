@@ -66,8 +66,8 @@ export function judgeChangeCi(state: ChangeState, now: number): Judged {
   const { checks, rules, baseChecks, missingRuns } = state;
   if (!checks.known) return unknown(checks.reason, checks.retryAt);
   if (!rules.known) return unknown(rules.reason, rules.retryAt);
-  const all = checks.value;
-  const required = new Set(rules.value.requiredChecks);
+  const all = checks.value.filter((check) => check.name !== "Paws");
+  const required = new Set(rules.value.requiredChecks.filter((name) => name !== "Paws"));
   const ownCi = all.some(({ thirdParty }) => !thirdParty);
   const counts = (check: HostCheck) =>
     required.has(check.name) || (required.size === 0 && !(check.thirdParty && ownCi));

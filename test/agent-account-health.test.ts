@@ -22,7 +22,6 @@ import {
   removeAgentBinding,
   resumeAccountHealthNow,
   resumeAccountHealthNowSteps,
-  setAgentAccountConcurrency,
   setAgentAccountEnabled,
   type Db,
   type Q,
@@ -36,7 +35,7 @@ import {
 import { RUNNER_MEMORY_ACCOUNT_PROTOCOL, type RunnerResult } from "../src/runner-protocol";
 import { writeAgentCredentialSteps } from "../src/credentials";
 import { copyMigratedPglite, tempStore } from "./pglite";
-import { currentRunnerHost, sealedCredentialSecret } from "./pglite-fixtures";
+import { currentRunnerHost, sealedCredentialSecret, seed as insert } from "./pglite-fixtures";
 
 const NOW = 1_800_000_000_000;
 const bindingReadiness = (db: Db, input: Parameters<typeof bindingReadinessSteps>[1]) =>
@@ -48,6 +47,11 @@ afterEach(async () => {
   for (const close of closers.splice(0)) await close();
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
+
+const limitAccount = (db: Db, id: string, concurrency: number) =>
+  insert(db, (q) =>
+    q.orm.update(q.t.agentAccount).set({ concurrency }).where(eq(q.t.agentAccount.id, id)),
+  );
 
 async function seed(db: Db) {
   await write(db, (q) =>
@@ -391,12 +395,7 @@ test("exhausted, auth-required, offline, busy, paused, restricted and unsupporte
   await setRunner(db, { lastSeenAt: NOW, status: "paused" }, "R3");
   expect(await reason(r3)).toBe("paused");
   await setRunner(db, { status: "active" }, "R3");
-  await setAgentAccountConcurrency(db, {
-    workspaceId: "W1",
-    accountId: accounts.c,
-    concurrency: 1,
-    now: NOW,
-  });
+  await limitAccount(db, accounts.c, 1);
   await attempt(db, "cmd-running", bindings.c2, NOW);
   expect(await reason(r3)).toBe("busy");
   await recordAccountObservation(db, {
@@ -991,12 +990,7 @@ test("three live runs do not block an issue VM, and a VM turn does not block the
   }
   await attempt(db, "vm-turn", bindings.a2, NOW);
   expect(await ready(bindings.a1)).toMatchObject({ ready: true });
-  await setAgentAccountConcurrency(db, {
-    workspaceId: "W1",
-    accountId: accounts.a,
-    concurrency: 4,
-    now: NOW + 1,
-  });
+  await limitAccount(db, accounts.a, 4);
   for (const binding of [bindings.a1, bindings.a2])
     expect(await ready(binding)).toMatchObject({ ready: false, reason: "busy" });
 });

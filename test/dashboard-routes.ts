@@ -10,17 +10,17 @@ import { SESSION_ROUTES } from "./dashboard-routes/session";
 import { WORK_ROUTES } from "./dashboard-routes/work";
 import { NEEDS_INPUT_ROUTES } from "./dashboard-routes/needs-input";
 import { MERGE_QUEUE_ROUTES } from "./dashboard-routes/merge-queue";
+import { APPROVAL_ROUTES } from "./dashboard-routes/approvals";
 import { EVIDENCE_ROUTES } from "./dashboard-routes/evidence";
 import { NOTEBOOKS_ROUTES } from "./dashboard-routes/notebooks";
-import { STATUS_ROUTES } from "./dashboard-routes/status";
+import { STUCK_WORK_ROUTES } from "./dashboard-routes/stuck-work";
 import { CLOSEOUT_ARTIFACT_ROUTES } from "./dashboard-routes/closeout-artifact";
 import { RUNS_ROUTES } from "./dashboard-routes/runs";
 import { LINEAR_ROUTES } from "./dashboard-routes/linear";
 import { LINK_ASKS_ROUTES } from "./dashboard-routes/link-asks";
 import { EXECUTION_CONTROLS_ROUTES } from "./dashboard-routes/execution-controls";
-import { FIX_RECORDS_ROUTES } from "./dashboard-routes/fix-records";
-import { FINDINGS_ROUTES } from "./dashboard-routes/findings";
-import { FINDING_GROUPS_ROUTES } from "./dashboard-routes/finding-groups";
+import { WORKFLOWS_ROUTES } from "./dashboard-routes/workflows";
+import { PLUGIN_PAGES_ROUTES } from "./dashboard-routes/plugin-pages";
 import { REVIEW_FINDINGS_ROUTES } from "./dashboard-routes/review-findings";
 import { FOLLOW_UPS_ROUTES } from "./dashboard-routes/follow-ups";
 import { VISUAL_REVIEW_CHANGES_ROUTES } from "./dashboard-routes/visual-review-changes";
@@ -52,16 +52,16 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
   ...NEEDS_INPUT_ROUTES,
   ...MERGE_QUEUE_ROUTES,
   ...EVIDENCE_ROUTES,
+  ...APPROVAL_ROUTES,
   ...NOTEBOOKS_ROUTES,
-  ...STATUS_ROUTES,
+  ...STUCK_WORK_ROUTES,
   ...CLOSEOUT_ARTIFACT_ROUTES,
   ...RUNS_ROUTES,
   ...LINEAR_ROUTES,
   ...LINK_ASKS_ROUTES,
   ...EXECUTION_CONTROLS_ROUTES,
-  ...FIX_RECORDS_ROUTES,
-  ...FINDINGS_ROUTES,
-  ...FINDING_GROUPS_ROUTES,
+  ...PLUGIN_PAGES_ROUTES,
+  ...WORKFLOWS_ROUTES,
   ...REVIEW_FINDINGS_ROUTES,
   ...FOLLOW_UPS_ROUTES,
   ...VISUAL_REVIEW_CHANGES_ROUTES,

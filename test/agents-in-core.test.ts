@@ -17,7 +17,7 @@ const EXEMPT = [
 
 /* Why: Repositories keep skills, hooks and instructions under these names, whichever agent reads them. */
 const REPOSITORY_FILES =
-  /\.claude\/skills|\.claude\/settings\.json|\.claude-plugin|\.codex\/skills|CLAUDE\.md|claude\.local\.md|CLAUDE_PROJECT_DIR|CLAUDE_PLUGIN_ROOT/g;
+  /\.claude\/skills|\.claude\/settings\.json|\.claude-plugin|\.codex\/skills|\.opencode\/skills?|CLAUDE\.md|claude\.local\.md|CLAUDE_PROJECT_DIR|CLAUDE_PLUGIN_ROOT/g;
 
 function isCore(path: string): boolean {
   return (

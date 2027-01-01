@@ -1,3 +1,4 @@
+import { noPlugins } from "./no-plugins";
 import { afterEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -58,7 +59,7 @@ async function paws(args: string[], store?: Db) {
     args,
     say,
     say,
-    store && (async () => ({ store, close: async () => {} })),
+    store && (async () => ({ store, close: async () => {}, secretsDir: "/unused" })),
   );
   return { code, text: out.join("\n") };
 }
@@ -315,15 +316,7 @@ test("only an admin's page installs a file, and it says that it came from one", 
       {
         store: db,
         packages,
-        installed: {
-          off: false,
-          issueSources: [],
-          agentProviders: [],
-          vmProviders: [],
-          exporters: [],
-          stages: [],
-          starts: new Map(),
-        },
+        installed: noPlugins,
         csrfToken: "token",
         principal: { workspaceId: actor.workspaceId, userId } as Parameters<
           typeof handlePluginPackages
@@ -362,21 +355,19 @@ test("a check installs from a file and starts, unless it needs what Paws can't g
     writeFileSync(
       join(folder, "index.js"),
       `export default () => ({
-        phase: "verify",
-        async run() { return { kind: "pass", evidence: [] }; },
+        check: { async run() { return { kind: "pass", evidence: [] }; } },
         definition: {
-          kind: "stage", name: "verify-shelf", apiVersion: 1,
-          implementationVersion: "1.0.0", needs: ${JSON.stringify(needs)},
+          kind: "extension", name: "verify-shelf", apiVersion: 1,
+          implementationVersion: "1.0.0", needs: ${JSON.stringify(needs)}, configSchema: true,
         },
       });`,
     );
-    expect(await paws(["pack", folder])).toMatchObject({ code: 0 });
+    const built = await paws(["pack", folder]);
+    if (built.code) throw new Error(built.text);
     const file = readdirSync(join(folder, "dist")).find((entry) => entry.endsWith(".tgz"))!;
     return readFileSync(join(folder, "dist", file));
   };
-  await expect(packages.installFile(actor, await check(["runChecks"]))).rejects.toThrow(
-    "runChecks",
-  );
+  await expect(check(["shell"])).rejects.toThrow("This one asks for shell.");
   await packages.installFile(actor, await check([]));
   const { stages } = await start();
   expect(stages.map(({ plugin }) => plugin.definition.name)).toEqual(["verify-shelf"]);

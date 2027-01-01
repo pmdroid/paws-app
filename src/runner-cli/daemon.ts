@@ -3,15 +3,16 @@ import { existsSync, lstatSync, mkdirSync, renameSync, writeFileSync } from "nod
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import {
+  fileIssueVmDiskHelper,
   isIdentityRejected,
+  ISSUE_VM_DISK_DIR,
   issueVmDisks,
   reconcileIssueVms,
   runningIssueVmIds,
-  systemdIssueVmDiskHelper,
   systemdIssueVmUnits,
   type IssueVmDisks,
   type IssueVmHostView,
-  type IssueVmSleepRefusal,
+  type IssueVmPackageFailure,
   type IssueVmUnits,
   type RunnerDaemon,
 } from "../runner-daemon";
@@ -21,7 +22,6 @@ import {
   RUNNER_WORK_SWEEP_EVERY_MS,
   RUNNER_WORK_ROOT,
   resetUnknownAgentUnits,
-  createRunnerSkillInstaller,
   createRunnerSpoolCleaner,
   createRunnerWorkCleaner,
   pruneAgentDocker,
@@ -32,7 +32,6 @@ import { createRunnerStorageCleaner } from "../storage-cleanup";
 import { createRunnerStorageReporter } from "../storage-usage";
 
 export const VM_HOST_MARKER = "/etc/paws-runner/vm-host";
-const ISSUE_VM_DISK_UNIT = "/usr/lib/systemd/system/paws-issue-vm-disk@.service";
 const ISSUE_VM_EVERY_MS = 30_000;
 const ISSUE_VM_ENROLL_DIR = "/var/lib/paws-runner/issue-vm-enroll";
 
@@ -40,7 +39,7 @@ export function issueVmReconciler(
   daemon: {
     issueVmHost(
       running: string[],
-      refused?: IssueVmSleepRefusal[],
+      packageFailures?: IssueVmPackageFailure[],
       disks?: string[],
     ): Promise<IssueVmHostView>;
   },
@@ -74,23 +73,26 @@ export function issueVmReconciler(
       const view = await daemon.issueVmHost(await running(), [], sent);
       const result = await reconcileIssueVms(units, view, stage, disks);
       held = result.disks && result.disks.length <= 500 ? result.disks.sort() : undefined;
-      const refused = result.refused.map(({ machine, reason }) => ({ id: machine.id, reason }));
+      const failures = result.packageFailures.map(({ machine, reason }) => ({
+        id: machine.id,
+        reason,
+      }));
       const changed =
         result.started.length > 0 || result.stopped.length > 0 || held?.join() !== sent?.join();
-      if (view.vmHost && (changed || refused.length > 0))
-        await daemon.issueVmHost(await running(), refused, held);
+      if (view.vmHost && (changed || failures.length > 0))
+        await daemon.issueVmHost(await running(), failures, held);
     } catch (error) {
       journalCaught(error, "runner-cli/daemon.issueVmReconciler", null);
     }
   };
 }
 
-/* Invariant: Only `vm-host init` writes the marker. The package puts the VM units on every
- * machine, so a unit file would make each issue VM manage VMs of its own.
+/* Invariant: Only `vm-host init` writes the marker and makes the disk folder. The package puts
+ * the VM units on every machine, so a unit file would make each issue VM manage VMs of its own.
  */
 export function issueVmHostRole(exists: (path: string) => boolean = existsSync) {
   const vmHost = exists(VM_HOST_MARKER);
-  return { vmHost, disks: vmHost && exists(ISSUE_VM_DISK_UNIT) };
+  return { vmHost, disks: vmHost && exists(ISSUE_VM_DISK_DIR) };
 }
 
 export async function runPairedDaemon(
@@ -106,7 +108,7 @@ export async function runPairedDaemon(
   signal.throwIfAborted();
   if (daemon.status().phase !== "paired") throw new Error("Runner must be paired");
   const root = "/var/lib/paws-runner";
-  for (const name of ["runtime", "health", "repositories", "skills"]) {
+  for (const name of ["runtime", "health", "repositories"]) {
     const path = join(root, name);
     mkdirSync(path, { recursive: true, mode: 0o700 });
     const info = lstatSync(path);
@@ -119,11 +121,6 @@ export async function runPairedDaemon(
     results: { root: "/var/lib/paws-agent-results", runnerUid },
     onError: report,
   };
-  const skills = createRunnerSkillInstaller({
-    root: join(root, "skills"),
-    download: (skill) => daemon.downloadSkill(skill),
-    onError: report,
-  });
   let cleaner: RunnerWorkCleaner | undefined;
   const release = (runIds: readonly string[]) => {
     void cleaner
@@ -137,9 +134,7 @@ export async function runPairedDaemon(
     root: join(root, "runtime"),
     repositoryRoot: join(root, "repositories"),
     home: root,
-    skills,
     agents: openRunnerAgents({ onError: report }),
-    concurrency: () => daemon.capacity(),
   });
   const storage = createRunnerStorageReporter({ root, daemon });
   let health: Awaited<ReturnType<typeof openRunnerHealthRuntime>> | undefined;
@@ -192,7 +187,7 @@ export async function runPairedDaemon(
       role.vmHost ? systemdIssueVmUnits() : null,
       Date.now,
       ISSUE_VM_ENROLL_DIR,
-      role.disks ? issueVmDisks(systemdIssueVmDiskHelper()) : null,
+      role.disks ? issueVmDisks(fileIssueVmDiskHelper()) : null,
     );
     let sweepAt = 0;
     while (!signal.aborted) {

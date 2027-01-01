@@ -7,9 +7,7 @@ import {
   noteRunnerSeenSteps,
   recordRunnerAccountCapabilitySteps,
   recordRunnerAgentsSteps,
-  recordRunnerCapacityWakingSteps,
   recordRunnerHostStatusSteps,
-  recordRunnerRepositoriesSteps,
   recordRunnerRuntimesSteps,
   type Q,
 } from "../src/db";
@@ -69,18 +67,16 @@ describePglite((connect) => {
     expect(await db.run((q) => listRunnerAgentsSteps(q, "box"))).toEqual([claude]);
   });
 
-  test("a repeated host, capacity, repository and account report leaves the stored rows", async () => {
+  test("a repeated host and account report leaves the stored rows", async () => {
     const db = await connected(connect);
     const host = (cpuPercent: number) => ({ cpuPercent, runnerVersion: "1.2.3" });
     const capability = (bindingId: string) => ({
       protocol: 1,
       bindings: [{ bindingId, agent: "claude" as const }],
     });
-    function* heartbeat(q: Q, at: number, cpu: number, repositories: string[], binding: string) {
+    function* heartbeat(q: Q, at: number, cpu: number, binding: string) {
       yield* noteRunnerSeenSteps(q, "box", at);
       yield* recordRunnerHostStatusSteps(q, "box", host(cpu), at);
-      yield* recordRunnerCapacityWakingSteps(q, "box", 2, 4, 1, at);
-      yield* recordRunnerRepositoriesSteps(q, "box", repositories, at);
       yield* recordRunnerAccountCapabilitySteps(q, "box", capability(binding), at);
     }
     const stored = (q: Q) =>
@@ -88,31 +84,23 @@ describePglite((connect) => {
         q.orm
           .select({
             host: q.t.runnerHostStatus.reportedAt,
-            repositories: q.t.runnerRepositories.reportedAt,
             accounts: q.t.runnerAccountCapability.reportedAt,
           })
           .from(q.t.runnerHostStatus)
-          .innerJoin(
-            q.t.runnerRepositories,
-            eq(q.t.runnerRepositories.runnerId, q.t.runnerHostStatus.runnerId),
-          )
           .innerJoin(
             q.t.runnerAccountCapability,
             eq(q.t.runnerAccountCapability.runnerId, q.t.runnerHostStatus.runnerId),
           ),
       );
-    await db.run((q) => heartbeat(q, 10, 5, ["acme/app"], "work"));
-    await db.run((q) => heartbeat(q, 20, 5, ["acme/app"], "work"));
-    expect(await db.run(stored)).toEqual([{ host: 10, repositories: 10, accounts: 10 }]);
+    await db.run((q) => heartbeat(q, 10, 5, "work"));
+    await db.run((q) => heartbeat(q, 20, 5, "work"));
+    expect(await db.run(stored)).toEqual([{ host: 10, accounts: 10 }]);
     const [runner] = await db.run((q) => listRunnerOverviewSteps(q, "acme", 20));
     expect(runner?.metrics?.reportedAt).toBe(20);
-    expect(runner?.concurrency).toMatchObject({ applied: 2, ceiling: 4 });
 
-    await db.run((q) => heartbeat(q, 30, 7, ["acme/app", "acme/api"], "home"));
-    expect(await db.run(stored)).toEqual([{ host: 30, repositories: 30, accounts: 30 }]);
-    await db.run((q) => recordRunnerCapacityWakingSteps(q, "box", 3, 4, 1, 40));
+    await db.run((q) => heartbeat(q, 30, 7, "home"));
+    expect(await db.run(stored)).toEqual([{ host: 30, accounts: 30 }]);
     const [after] = await db.run((q) => listRunnerOverviewSteps(q, "acme", 40));
     expect(after?.metrics?.cpuPercent).toBe(7);
-    expect(after?.concurrency).toMatchObject({ applied: 3, ceiling: 4 });
   });
 });

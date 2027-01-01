@@ -1,0 +1,2 @@
+ALTER TABLE "notebook_entry" ADD COLUMN "search" "tsvector" GENERATED ALWAYS AS (to_tsvector('simple', regexp_replace(body, '[[:punct:]]+', ' ', 'g'))) STORED;--> statement-breakpoint
+CREATE INDEX "notebook_entry_search_idx" ON "notebook_entry" USING gin ("search");

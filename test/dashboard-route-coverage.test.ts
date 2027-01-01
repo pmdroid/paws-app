@@ -26,7 +26,7 @@ describe("dashboard route coverage", () => {
     const unmapped = sourceRoutes(ROOT)
       .filter(
         ({ file, path }) =>
-          file !== "src/server/hoot-integration.ts" || path !== "/auth/paws/callback",
+          file !== "src/server/app-configuration.ts" || path !== "/auth/paws/callback",
       )
       .filter(
         (route) =>
@@ -118,8 +118,7 @@ describe("dashboard routes on the production server", () => {
     const mismatches: string[] = [];
     for (const entry of entries) {
       if (entry.unprobed !== undefined) continue;
-      const path =
-        entry.sample ?? (entry.disposition === "removed" ? undefined : sample(entry.pattern));
+      const path = entry.sample ?? sample(entry.pattern);
       if (path === undefined) continue;
       const response = await request(entry.method, path);
       await response.body?.cancel();

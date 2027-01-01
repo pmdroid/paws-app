@@ -25,7 +25,6 @@ test("without a key, new work starts without sending a command to the runner hel
   const outcome: Error = new RunnerSlotsBusyError(
     "Queued: the runner's helper lane is busy. Paws retries when it frees.",
   );
-  let intake = true;
   const helperCalls: string[] = [];
   const failing = (purpose: string) => async (_options: Parameters<typeof runAgent>[0]) => {
     helperCalls.push(purpose);
@@ -45,14 +44,11 @@ test("without a key, new work starts without sending a command to the runner hel
       throw new Error("Remote execution must not launch a local agent");
     },
     remoteExecution: {
-      slotFree: async () => !intake,
-      agentForSession: (_sessionId, purpose) => failing(purpose),
       agentForItem: () => failing("work"),
     },
   });
   try {
     await orchestrator.startIssue();
-    intake = false;
     expect(await listWorkItems(db)).toHaveLength(1);
     await jobs.tick();
     expect(helperCalls).not.toContain("classify");

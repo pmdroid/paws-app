@@ -1,9 +1,7 @@
 import {
   and,
-  count,
   desc,
   eq,
-  exists,
   gt,
   gte,
   inArray,
@@ -20,12 +18,10 @@ import { type Q, type Steps } from "./db";
 import { jsonFromText, jsonText } from "./json-text";
 import { laneHelperSql, runnerSignInWaitingSteps } from "./runner-capacity";
 import { awaitLostPublicationSteps } from "./runner-backend-reads";
-import { closeRunnerTurnWaitSteps } from "./runner-turn-waits";
 import { runnerLeaseCutoff } from "./runner-lease";
 import type { WorkItemRecord } from "./items";
 import { branchHeldByOtherItemSteps } from "./work-item-fields";
-
-export * from "./runner-turn-waits";
+import { itemWorkRunSteps } from "./turn-executions";
 
 export function* itemOpenRunnerWorkRunsSteps(q: Q, itemId: string) {
   const { run, runnerWork } = q.t;
@@ -67,6 +63,19 @@ export function* itemRunnerCancelWorkSteps(q: Q, itemId: string) {
       .innerJoin(run, eq(run.id, runnerWork.runId))
       .where(eq(run.itemId, itemId)),
   );
+}
+
+/* Invariant: Also true once the runner has confirmed it, so nobody sends a second one. */
+export function* runnerCancelSentSteps(q: Q, runId: string, generation: number): Steps<boolean> {
+  const { runnerCommand: c } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select({ id: c.id })
+      .from(c)
+      .where(and(eq(c.runId, runId), eq(c.generation, generation), eq(c.kind, "cancel")))
+      .limit(1),
+  );
+  return row !== undefined;
 }
 
 type CancelLookup = { runId: string; runnerId: string; generation: number; now: number };
@@ -157,19 +166,6 @@ export function* runnerHandoverSentSteps(q: Q, runId: string, generation: number
   return row !== undefined;
 }
 
-export function* lastRunnerEventSequenceSteps(q: Q, runId: string, generation: number) {
-  const { runnerEvent } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({
-        sequence: sql<number>`COALESCE(MAX(${runnerEvent.sequence}),0)`.mapWith(Number),
-      })
-      .from(runnerEvent)
-      .where(and(eq(runnerEvent.runId, runId), eq(runnerEvent.generation, generation))),
-  );
-  return row!.sequence;
-}
-
 export function* lastRunnerWorkEventTimeSteps(q: Q, runId: string) {
   const { runnerEvent, runnerWork } = q.t;
   const row = yield* q.one(
@@ -216,17 +212,6 @@ export function* runnerEventsAfterSteps(q: Q, input: EventsAfter) {
       )
       .orderBy(runnerEvent.sequence),
   );
-}
-
-export function* runnerResultPayloadSteps(q: Q, runId: string, generation: number) {
-  const { runnerResult } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({ payload: jsonText(runnerResult.payload) })
-      .from(runnerResult)
-      .where(and(eq(runnerResult.runId, runId), eq(runnerResult.generation, generation))),
-  );
-  return row?.payload ?? null;
 }
 
 export function* runnerWorkActiveForRunsSteps(q: Q, runIds: readonly string[]) {
@@ -306,25 +291,6 @@ export function* nextRoutineHealthCommandSteps(q: Q, runnerId: string, now: numb
   return routine[0]?.ordinal ?? null;
 }
 
-export function* runnerAgentOpenWorkCountSteps(q: Q, runnerId: string, agent: string, at: number) {
-  const { runnerWork: w, run } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({ count: count() })
-      .from(w)
-      .innerJoin(run, eq(run.id, w.runId))
-      .where(
-        and(
-          eq(w.runnerId, runnerId),
-          eq(run.agent, agent),
-          isNull(w.endedAt),
-          gt(w.leaseUntil, runnerLeaseCutoff(at)),
-        ),
-      ),
-  );
-  return row!.count;
-}
-
 export function* runnerHasOpenWorkSteps(q: Q, runnerId: string, at: number) {
   const { runnerWork: w, runnerHelper: h } = q.t;
   const work = yield* q.one(
@@ -358,6 +324,7 @@ export type RunnerAssignment = {
   lastSequence: number;
   endedAt: number | null;
   lostAt?: number | null;
+  executionId?: string | null;
 };
 
 function assignmentColumns(w: Q["t"]["runnerWork"]) {
@@ -372,6 +339,7 @@ function assignmentColumns(w: Q["t"]["runnerWork"]) {
     lastSequence: w.lastSequence,
     endedAt: w.endedAt,
     lostAt: w.lostAt,
+    executionId: w.executionId,
   };
 }
 
@@ -447,8 +415,8 @@ export function* savesFinalCheckpointSteps(
   runId: string,
   now: number,
 ): Steps<boolean> {
-  if (item.currentRunId !== runId || !(yield* runnerCheckpointPendingSteps(q, runId, now)))
-    return false;
+  if ((yield* itemWorkRunSteps(q, item)) !== runId) return false;
+  if (!(yield* runnerCheckpointPendingSteps(q, runId, now))) return false;
   if (!item.cancelRequested && item.state !== "cancelled") return true;
   return !(yield* branchHeldByOtherItemSteps(q, item.branchName, item.id));
 }
@@ -571,6 +539,7 @@ export function* assignRunnerWorkSteps(q: Q, work: NewAssignment): Steps<void> {
         target: w.runId,
         set: {
           ...assigned,
+          executionId: work.executionId ?? null,
           lastSequence: 0,
           consumedSequence: 0,
           endedAt: null,
@@ -609,11 +578,11 @@ export function* endRunnerWorkSteps(q: Q, runId: string, generation: number, at:
       .set({ endedAt: at })
       .where(and(eq(w.runId, runId), eq(w.generation, generation))),
   );
-  yield* closeRunnerTurnWaitSteps(q, runId, generation, "cancelled", "Runner work ended", at);
 }
 
+/* Invariant: False while Paws still brings the commit of this work to the host, since that can become its answer. */
 export function* loseRunnerWorkSteps(q: Q, runId: string, generation: number, at: number) {
-  if (yield* awaitLostPublicationSteps(q, runId, generation, at)) return;
+  if (yield* awaitLostPublicationSteps(q, runId, generation, at)) return false;
   const { runnerWork: w } = q.t;
   yield* q.exec(
     q.orm
@@ -621,7 +590,7 @@ export function* loseRunnerWorkSteps(q: Q, runId: string, generation: number, at
       .set({ endedAt: at, lostAt: at })
       .where(and(eq(w.runId, runId), eq(w.generation, generation))),
   );
-  yield* closeRunnerTurnWaitSteps(q, runId, generation, "cancelled", "Runner work was lost", at);
+  return true;
 }
 
 export function* finishRunnerWorkSteps(q: Q, runId: string, generation: number, at: number) {
@@ -633,7 +602,6 @@ export function* finishRunnerWorkSteps(q: Q, runId: string, generation: number, 
       .where(and(eq(w.runId, runId), eq(w.generation, generation), isNull(w.endedAt)))
       .returning({ runId: w.runId }),
   );
-  if (rows.length > 0) yield* closeRunnerTurnWaitSteps(q, runId, generation, "done", null, at);
   return rows.length;
 }
 
@@ -802,13 +770,9 @@ export function* branchRunnerWorkSteps(q: Q, branchName: string) {
   );
 }
 
-export function* extendStalledRunnerWorkSteps(
-  q: Q,
-  startedAt: number,
-  lagMs: number,
-  ownerInstance: string,
-) {
-  const { runnerWork: w, runnerWorkGrant: g, runnerCommand: c, run } = q.t;
+export function* extendStalledRunnerWorkSteps(q: Q, startedAt: number, lagMs: number) {
+  // Why: Any control plane can take what a runner sends, so whichever one stalled gives all of them the time back.
+  const { runnerWork: w, runnerWorkGrant: g, runnerCommand: c } = q.t;
   const rows = yield* q.all(
     q.orm
       .select({
@@ -818,14 +782,7 @@ export function* extendStalledRunnerWorkSteps(
         commandId: w.commandId,
       })
       .from(w)
-      .innerJoin(run, eq(run.id, w.runId))
-      .where(
-        and(
-          eq(run.ownerInstance, ownerInstance),
-          isNull(w.endedAt),
-          gt(w.leaseUntil, runnerLeaseCutoff(startedAt)),
-        ),
-      ),
+      .where(and(isNull(w.endedAt), gt(w.leaseUntil, runnerLeaseCutoff(startedAt)))),
   );
   if (rows.length === 0) return;
   const until = sql.join(
@@ -840,12 +797,6 @@ export function* extendStalledRunnerWorkSteps(
         and(
           or(...rows.map((row) => and(eq(w.runId, row.runId), eq(w.generation, row.generation)))),
           isNull(w.endedAt),
-          exists(
-            q.orm
-              .select({ one: sql`1` })
-              .from(run)
-              .where(and(eq(run.id, w.runId), eq(run.ownerInstance, ownerInstance))),
-          ),
         ),
       )
       .returning({ runId: w.runId, generation: w.generation, commandId: w.commandId }),
@@ -877,21 +828,6 @@ export function* extendStalledRunnerWorkSteps(
           gt(g.expiresAt, startedAt),
         ),
       ),
-  );
-}
-
-export function* setRunnerWorkConsumedSequenceSteps(
-  q: Q,
-  runId: string,
-  generation: number,
-  sequence: number,
-) {
-  const w = q.t.runnerWork;
-  yield* q.exec(
-    q.orm
-      .update(w)
-      .set({ consumedSequence: sql`greatest(${w.consumedSequence}, ${sequence})` })
-      .where(and(eq(w.runId, runId), eq(w.generation, generation))),
   );
 }
 

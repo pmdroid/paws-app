@@ -18,7 +18,7 @@ spec.loader.exec_module(release)
 SAFE_NAME = re.compile(r"[A-Za-z0-9@._+-]+")
 CONTROL_PLANE_ONLY = frozenset({"src/dashboard", "src/db/drizzle-pg"})
 # Why: `check_imports` fails the build when the runner needs a plugin or an npm package that is missing here.
-RUNNER_PLUGINS = ("claude", "codex", "opencode", "tailscale")
+RUNNER_PLUGINS = ("claude", "codex", "opencode", "tailscale", "language-javascript", "language-python", "language-go", "language-rust", "language-ruby")
 RUNNER_DEPENDENCIES = (
     "@agentclientprotocol/sdk",
     "@electric-sql/pglite",
@@ -239,7 +239,7 @@ def pack_with(arguments, source, bun, runtime, manifest, development, modules):
         if required_by_packed & development:
             raise ValueError("A packaged dependency needs a development dependency: " + ", ".join(sorted(required_by_packed & development)))
         for name in sorted(release.DEPLOY_FILES):
-            # Why: The VM units run vm.sh and disk.sh themselves, and a VM host runs base-disk.sh from the package.
+            # Why: The VM units run vm.sh themselves, and a VM host runs base-disk.sh from the package.
             add_content(archive, name, read_package_file(source / name, 1_048_576), name.startswith("deploy/issue-vm/") and name.endswith(".sh"))
     members = release.inspect_archive(artifact)
     if not launcher_targets <= members.keys():

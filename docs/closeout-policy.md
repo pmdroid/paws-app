@@ -52,7 +52,7 @@ Paws blocks verification when `origin/main` has no `.agents/closeout.yaml`, when
 
 Changing the policy or its review instructions requires fresh verification. Paired runners use the same policy, with commands executed against the candidate checkout.
 
-Checks, rules and setup steps can use `paths` to limit which changed files trigger them. The optional `except` list requires `paths` and excludes matching files from that scope. Both lists use repository-relative patterns: `*` and `?` match within a segment, `**` matches across segments, and a trailing `/` matches a prefix. For example, `paths: ["src/dashboard/**"]` with `except: ["**/*.test.ts"]` requires visual proof for dashboard source changes but skips test-only changes.
+Checks, rules and [setup items](#prepare-the-checkout) can use `paths` to limit which changed files trigger them. The optional `except` list requires `paths` and excludes matching files from that scope. Both lists use repository-relative patterns: `*` and `?` match within a segment, `**` matches across segments, and a trailing `/` matches a prefix. For example, `paths: ["src/dashboard/**"]` with `except: ["**/*.test.ts"]` requires visual proof for dashboard source changes but skips test-only changes.
 
 In a repository with several apps, each app can keep its own checks file. Give the import `paths`, `except` and `dir`, and they apply to every check in that file:
 
@@ -111,6 +111,8 @@ After a restart that only resolves a merge conflict, the fixed commit runs only 
 
 A command check can also have `since`, the command to run when the check only has to cover changes made after an earlier commit. It is an argv like `exec` and needs exactly one element that is `{since}`, for example `since: ["bun", "scripts/test-since.ts", "{since}"]`. Only command checks accept `since`.
 
+Paws automatically matches [language plugins](plugins.md#language-plugins) against the trusted repository tree. Each plugin can suggest missing tools and narrow an existing test check in its project. If the runner has no matching active adapter, it records why and runs the full configured suite. Required checks and reports still have to pass. Ruby commands always run in full.
+
 A command check can have `select` to let the runner read each failed test from the test report. `select.runner` names the test runner: `bun`, `vitest`, `jest`, `go`, `cargo`, `nextest` or `pytest`. With `bun`, `vitest` or `jest`, `exec` must start with `bun test`, with `vitest run` (or `npx vitest run`, `bunx vitest run`) or with `jest` (or `npx jest`, `bunx jest`), and pass only flags, written as `--flag=value`. The runner adds a JUnit reporter and a report file to `exec`: `--reporter=junit` for `bun`, `--reporter=default --reporter=junit --outputFile=…` for `vitest`, and `--reporters=default --reporters=jest-junit` with `JEST_JUNIT_OUTPUT_DIR` for `jest`, which needs the `jest-junit` package installed where the check runs; without it the check fails with "jest-junit is not installed". The check passes only when the command exits 0 and the report lists tests and no failures. A missing or unreadable report fails the check. A failed check lists up to 50 failed tests, by file and name, ahead of the end of the output. These three runners run only the test files a change affects: those whose imports reach a changed, added, deleted or renamed file at the base or at the head, plus the files in `always`. It follows relative imports, re-exports, literal dynamic `import()` and `require()`, workspace packages from the root `package.json` `workspaces` and `paths` aliases from the root `tsconfig.json`; imported JSON, CSS and assets count as files. It runs the whole suite instead when a file the tests reach has a non-literal `import()` or `require()` or an import it can't follow, when `package.json`, a lockfile, `tsconfig*.json`, `bunfig.toml` or a `preload` file from `bunfig.toml` changes, for `vitest` when `vitest.config.*` or `vite.config.*` changes, for `jest` when `jest.config.*` or `babel.config.*` changes, when a changed file inside the check's `paths` has a type it doesn't know, when a changed file matches `full_on`, when more files than `max_selected` are selected, or when no file is selected and `always` is empty. With `over_max: direct`, the reasons that only make the selection uncertain run the change's direct tests instead of the whole suite: a non-literal `import()` or `require()`, an import it can't follow, a changed file of a type it doesn't know, no file selected, and more files than `max_selected`. The direct tests are the test files that changed and the test files in the folder of a changed file or below it, plus the files in `always`; the result lists the reasons and leaves the rest to CI. A changed `package.json`, lockfile, `tsconfig*.json`, `bunfig.toml`, preload or runner config file, and a match for `full_on`, still run the whole suite, and so does a change with no direct test and an empty `always`. Only `bun`, `vitest` and `jest` accept `over_max: direct`; the default, `over_max: full`, runs the whole suite. An `always` entry that doesn't exist at the head fails the check. A check can't have both `select` and `since`, and only command checks accept `select`. Runners need version 0.1.102 or newer for `select`, 0.1.103 or newer for `over_max`, and 0.1.105 or newer for `over_max: direct` to cover the uncertain reasons besides `max_selected`.
 
 With `select.runner: go`, `exec` must be `go test` with flags written as `-flag=value` and exactly one package pattern, `./...`, without `-args`. The runner lists the packages at the base and at the head with `go list -deps -test -json ./...`, using `exec`'s `-tags`, `-mod`, `-modfile`, `-race`, `-msan`, `-asan`, `-overlay`, `-pgo` and `-compiler` and the check's environment, so `GOFLAGS`, `GOOS`, `GOARCH` and `GOWORK` apply. A changed file belongs to the package that lists it, including its tests, cgo and assembly sources and embedded files, or whose `testdata/` holds it. The runner tests each changed package and every package that depends on one or whose tests do, in either listing, plus the packages in `always`, by running `exec` with `-json` and `./...` replaced by those import paths. It runs every package instead when `go list` fails, `go.mod`, `go.sum`, `go.work` or `go.work.sum` changed, a changed file matches `full_on`, no package owns a changed file, a changed file can't be read, a changed file is generated (`// Code generated … DO NOT EDIT.`) or has a `//go:generate` line, more packages than `max_selected` are affected, or none are and `always` is empty. The check fails on a failed test, a failed build, a package without a final pass or fail, or a stream that ends early, and lists each failure by package and test name.
@@ -125,13 +127,37 @@ With `select.runner: nextest`, `exec` must start with `cargo`, `nextest`, `run` 
 
 For `cargo` and `nextest`, the runner runs `cargo metadata` at the base and the head with the features, `--target` and `--manifest-path` of `exec`. A changed file belongs to the workspace crate whose folder holds it, tests, benches and examples included. The runner adds one `-p` for each changed crate, each workspace crate that depends on it in either graph, directly or through other packages, and each crate in `always`. It runs every crate instead, adding `--workspace`, when `cargo metadata` fails, a `Cargo.toml`, `Cargo.lock`, `build.rs`, `.cargo/config.toml` or `rust-toolchain` file changed, a changed file matches `full_on`, a changed crate is a proc-macro or has a build script, no workspace crate owns a changed file, more crates than `max_selected` are selected, or nothing is selected.
 
-A command check can have `dir`, the folder `exec` runs in, relative to the repository root, for example `dir: apps/engine` for a Go module or Python project that has no `go.mod` or `pyproject.toml` at the root. It must be a normalized path inside the repository: an absolute path, `..`, `.` or a trailing `/` makes the policy invalid. When the folder doesn't exist at the head, the check fails with "dir <dir> does not exist at <head>" without running. Every other path in the policy stays relative to the repository root: `paths`, `except`, `select.always`, `select.full_on` and `select.package_roots`. A check with both `dir` and `select` runs its whole suite in `dir`, and its selection reason is "select with dir runs the full suite for runner <runner>", except with `select.runner: pytest` or `go`. The pytest runner selects inside `dir`: each `package_roots` entry must lie inside `dir`, or the policy is invalid, for example `dir: apps/coordinator` with `package_roots: ["apps/coordinator"]`. It reads imports and `conftest.py` files only inside `dir`, runs the selected test files relative to `dir`, and runs the whole suite for a changed `conftest.py`, `pyproject.toml`, lockfile or other config file only inside `dir`. When no changed file is inside `dir` and none matches `full_on`, it runs only the files in `always`, or nothing, and the check passes with the reason "no changed path is inside dir <dir>". The go runner also selects inside `dir`: it runs `go list` in `dir` at the base and the head, and only changed files inside `dir` select packages. `go.mod`, `go.sum`, `go.work` and `go.work.sum` run every package only inside `dir`, the generated-file and `//go:generate` rules apply only to files inside `dir`, and `full_on` still matches any changed path. It passes the selected packages as paths relative to `dir`, such as `./pkg/a`, and turns an `always` entry inside `dir`, such as `apps/engine/pkg/a`, into one too; other `always` entries, such as import paths, pass unchanged. When no changed file is inside `dir` and none matches `full_on`, it runs only the packages in `always`, or nothing, and passes with the reason "no change is inside <dir>". Failed test files from a JUnit report are listed relative to the repository root, with `dir` in front. A runner from before `dir` ignores the key and runs the check from the repository root.
+A command check can have `dir`, the folder `exec` runs in, relative to the repository root, for example `dir: apps/engine` for a Go module or Python project that has no `go.mod` or `pyproject.toml` at the root. It must be a normalized path inside the repository: an absolute path, `..`, `.` or a trailing `/` makes the policy invalid. When the folder doesn't exist at the head, the check fails with "dir <dir> does not exist at <head>" without running. Every other path in the policy stays relative to the repository root: `paths`, `except`, `select.always`, `select.full_on` and `select.package_roots`. A check with both `dir` and `select` runs its whole suite in `dir`, and its selection reason is "select with dir runs the full suite for runner <runner>", except with `select.runner: pytest` or `go`. The pytest runner selects inside `dir`: each `package_roots` entry must lie inside `dir`, or the policy is invalid, for example `dir: apps/coordinator` with `package_roots: ["apps/coordinator"]`. It reads imports and `conftest.py` files only inside `dir`, runs the selected test files relative to `dir`, and runs the whole suite for a changed `conftest.py`, `pyproject.toml`, lockfile or other config file only inside `dir`. When no changed file is inside `dir` and none matches `full_on`, it runs only the files in `always`, or nothing, and the check passes with the reason "no changed path is inside dir <dir>". The go runner also selects inside `dir`: it runs `go list` in `dir` at the base and the head, and only changed files inside `dir` select packages. `go.mod`, `go.sum`, `go.work` and `go.work.sum` run every package only inside `dir`, the generated-file and `//go:generate` rules apply only to files inside `dir`, and `full_on` still matches any changed path. It passes the selected packages as paths relative to `dir`, such as `./pkg/a`, and turns an `always` entry inside `dir`, such as `apps/engine/pkg/a`, into one too; other `always` entries, such as import paths, pass unchanged. When no changed file is inside `dir` and none matches `full_on`, it runs only the packages in `always`, or nothing, and passes with the reason "no change is inside <dir>". Failed test files from a JUnit report are listed relative to the repository root, with `dir` in front.
 
 After setup, consecutive command checks with `parallel: true` run together, up to three at a time. Unmarked commands and commands that declare `resources` run on their own in policy order. Set `parallel: true` for checks that can share a checkout without interfering with each other.
 
+### Prepare the checkout
+
+Commands that must run before the checks, such as installing packages, go into `setup` in `.agents/paws.yaml` on main:
+
+```yaml
+version: 1
+setup:
+  - id: install
+    run: bun install --frozen-lockfile
+    timeout: 10m
+  - id: generate
+    run: bun run generate
+    paths: ["schema/**"]
+```
+
+- An item can't have the id of another item or of a check. `run` is one line for the shell.
+- `timeout` is in seconds or minutes, such as `90s`. It is 10 minutes when left out and 60 minutes at most.
+- `paths` and `except` tell Closeout which changes need the item. [Browser checks](#install-packages-first) run every item.
+- Up to 32 items run in order. Closeout runs them in its own fresh copy of the change before the commands, and tries a failed one once more.
+
+Closeout reads `setup` from main, so a pull request that changes it is still checked with the version on main. A change to `setup` on main makes earlier check results invalid. Changes to other settings in the file, except `probes`, don't.
+
+`setup` in `.agents/closeout.yaml` or an imported file is an error. Move it to `.agents/paws.yaml` and write each `exec` as one `run` line, and `timeoutSeconds: 600` as `timeout: 10m`. Update Paws first, because an older version refuses `setup` in `.agents/paws.yaml`. After the update, Paws holds work in the repository until main has the new form. Closeout can't check the pull request that moves it, so merge that one yourself.
+
 ### Choose the order
 
-Commands and plugin checks run in the order of the file. Reviews follow them, except a review with `parallel: true`, which starts at once. Add `after` to a check that needs others to pass first:
+Commands and plugin checks run in the order of the file. Reviews follow them. A review with `parallel: true` doesn't wait for their results. It lines up together with them and also runs when one of them fails. Add `after` to a check that needs others to pass first:
 
 ```yaml
 items:
@@ -154,6 +180,15 @@ items:
 - A named check that is skipped because no changed file matches its `paths`, or whose failure someone bypassed, holds nothing back.
 - Checks with `parallel: true` still wait for the ones they name.
 - A command behind a plugin check, a review or evidence can't run during the agent's turn, so Closeout runs it afterwards. With `review_first`, a `fast` command behind one that isn't `fast` doesn't hold the turn either.
+
+### How checks and reviews run
+
+A runner gets one command of a work item at a time, because its checks and reviews share one checkout. The command checks of the repository are one command together, and each review is one of its own. The next command starts when the runner is done with the one before it, so two reviews of the same work run one after the other. While it waits for a runner, Closeout takes no slot from other work, and it goes on after Paws restarts.
+
+A review that breaks off, for example because its agent crashed, runs up to three times: again after 10 seconds, and once more after another 40 seconds. After that the review has failed, Closeout shows the reason, and the next Closeout asks for it again. Findings are a result, so they never start another try.
+
+- When an agent account reaches its usage limit, the review goes on with another account that may do it, or waits until the limit ends. That doesn't count as a try.
+- When an agent account is signed out, the next try uses another account. If the workspace pays with a key that was refused, the review waits for an admin to renew it, and that doesn't count as a try.
 
 ### Choose checks for each kind of work
 
@@ -226,9 +261,29 @@ review_first:
 
 `review_first: {}` is enough. `since_reviews` is optional and lists 1 to 128 review ids from the same policy. A policy with `review_first` needs at least one command with `fast: true`, and at least one of them without `paths` or `except`, so every change has a fast check; otherwise it fails to load. With `review_first`, `list_checks` lists as pending only setup and the fast command checks that haven't passed at the head, so the agent's turn can end once they pass, even while evidence is missing or another command failed. Running a fast check doesn't run the other commands first. `run_check` still runs any command, and `list_checks` shows `fast` for each command. An imported file that contains `review_first` does not load. A Paws or runner older than these keys ignores them and holds the turn for every check as before, so set them only once your runners are on a release that has them.
 
-A check with `select` is a test check, and Paws admits test checks onto each runner by size. `resources: { cpus: 4, memory_gb: 8 }` on the check says how many CPUs and how many GB of memory one run of it needs. Both are positive numbers, at most 512 CPUs and 4096 GB, and a test check without `resources` counts as 4 CPUs and 8 GB. A runner's test capacity is its CPU count and memory less 2 CPUs and 4 GB kept for agent turns, or 4 CPUs and 8 GB before it reports them. A test check starts when it and the test checks already running fit that capacity. Otherwise it waits its turn, in the order the checks asked, without using an attempt. A test check larger than the whole capacity waits until no other test check runs on the runner, then runs alone, and its waiting step says so.
+`resources: { cpus: 4, memory_gb: 8 }` on a check says how many CPUs and how many GB of memory one run of it needs. Both are positive numbers, at most 512 CPUs and 4096 GB, and a check with `select` counts as 4 CPUs and 8 GB without it. Paws sizes the issue's VM for the largest of them, with 2 CPUs and 4 GB more for the agent turn, unless the repository's VM settings fix or cap the size. Checks with `resources` run one at a time.
 
-Paws reads `closeout.test` from `.agents/paws.yaml` on `origin/main`. The default, `runner`, runs Closeout's `test` check on the runner using the policy's usual test selection. Set `closeout: { test: ci }` to let a broad test check use candidate CI. This requires a CI workflow that runs on pushes to `paws-ci/**`. The pull request's own CI must still pass before Paws can merge.
+### Run a check in pull request CI
+
+Commands run on the VM by default. To use an existing CI job, set `run_in: ci` and give the job's name in `ci`. For example, if your workflow runs **Unit tests** on every pull request, including drafts, add this command to `.agents/closeout.yaml` on main.
+
+```yaml
+specVersion: "0.1"
+items:
+  - id: test
+    kind: command
+    gate: beforePR
+    exec: ["bun", "test"]
+    timeoutSeconds: 600
+    run_in: ci
+    ci: "Unit tests"
+```
+
+The workflow must run on `pull_request` and include draft pull requests. The pattern matches the whole job name. Use `*` to match several jobs, for example `ci: "Unit tests (*)"`. All matching jobs must pass on the exact commit. A skipped, cancelled or missing job cannot pass the check. After 45 minutes you can keep waiting or run the command on the VM for this commit. Remove the old `closeout.test` key from `.agents/paws.yaml`.
+
+When a change needs a CI check, Paws pushes the branch and opens a draft after the agent finishes. The same CI results count for Closeout and the pull request. Fixes go to the same draft. Without a CI check, Paws opens the draft after Closeout. Repositories without draft support get a regular pull request.
+
+Set [`merge.ready_for_review`](configuration.md#pull-requests) in `.agents/paws.yaml` on main to choose when Paws marks drafts ready. By default, Paws waits for Closeout acceptance, green CI and 10 minutes without a comment or push. Drafts stay outside the merge queue. Required reviews and CI still apply after the draft becomes ready.
 
 With `rerun.ci.run: failed`, the fix after failed GitHub CI on a commit Closeout accepted runs only what the failure needs. Each command check whose `ci:` pattern matches a failed CI check runs its `since` command with `{since}` set to that commit, or its `exec` without `since`. The other command checks that passed there are carried when the fix changes none of the files in their `paths`; reviews, evidence and rules run as before. This applies only when Paws recorded the failed CI checks for that commit, every one of them matches a `ci:` pattern, main's policy is the one the commit was verified with, and the checks the turn ran used the same policy. Otherwise every check runs. GitHub CI must still pass on the fixed commit before the merge.
 
@@ -250,16 +305,54 @@ items:
 
 This is the only place to list a plugin check. Leave out `paths` to run it on every change, and use `config: {}` for a plugin without settings. `config` is stored in the repository, so keep credentials out of it. A `pipeline` list in `.agents/paws.yaml` makes that file invalid, and Paws holds the repository's work until someone removes it on main.
 
-Work whose changed files match `paths` never merges without this check. If the plugin isn't installed, didn't start or Paws runs with `PAWS_PLUGINS=off`, the work waits and says why, such as "blackbox needs the black-box-verifier plugin, which isn't installed." Install the plugin or remove that setting, restart Paws, then choose **Retry Closeout** on the work. After you update the plugin, the check runs again the next time Closeout checks the work. Work that Closeout already accepted keeps its result.
+Work whose changed files match `paths` never merges without this check. If the plugin isn't installed, is turned off for the workspace, didn't start or Paws runs with `PAWS_PLUGINS=off`, the work waits and says why, such as "blackbox needs the black-box-verifier plugin, which isn't installed." Install the plugin or remove that setting, restart Paws, then choose **Retry Closeout** on the work. After you update the plugin, the check runs again the next time Closeout checks the work. Work that Closeout already accepted keeps its result.
+
+When a plugin's check fails, **Retry Closeout** runs that check again on the same commit. A check that passed keeps its result. A check runs on the issue's own VM. While that VM is being made or wakes up, the check waits, and after 30 minutes Paws asks what to do.
+
+### Ask a person every time
+
+Some plugin checks ask a person when they need a decision. To have a person decide on every result, also when the check passes, add `approval: always`:
+
+```yaml
+- id: contrast
+  kind: accessibility
+  gate: beforePR
+  approval: always
+  config:
+    pages: ["/"]
+```
+
+The pull request waits until someone approves the files that the check saved. A check that fails goes back to the agent without asking. Leave `approval` out to let the check decide when to ask. It has no effect on other kinds of check.
+
+### High-risk files
+
+High-risk files is an optional [check from a plugin](plugins.md#write-a-check) that asks a person about the files that matter most to you, before the pull request opens. Install it under **Workspace › Plugins**, then add a check to `.agents/closeout.yaml` on main:
+
+```yaml
+- id: high-risk
+  kind: high-risk
+  gate: beforePR
+  paths: ["src/auth/**", ".agents/**"]
+  after: [security-review, independent-review]
+  config:
+    approve_when_reviews_are_clean: false
+```
+
+- `paths` lists the files to ask about. Work that changes none of them skips the check. The request lists exactly the changed files that match, including added, deleted and renamed ones.
+- An approval holds for later commits as long as the same files match with the same content. When one of them changes again or another one joins, the check asks again.
+- With `approve_when_reviews_are_clean: true`, the check passes without a person if every review under `after` ran for this commit, passed and reported nothing worse than P3. Otherwise it asks and names the review that didn't decide.
+- A rule file that a person approved here isn't asked about again before the merge. When clean reviews decided, Paws still [asks about rule files](#choose-who-approves-rule-files).
+- If the plugin is missing, turned off or fails, the pull request doesn't open and the check says why.
 
 ### Page speed
 
-Page speed is an optional Paws check plugin. Build the package with `bun src/index.ts plugin build packages/plugin-page-speed` from the Paws checkout and install it through Workspace › Plugins. A runner with the browser check capability is required.
+Page speed is an optional [check from a plugin](plugins.md#write-a-check). Install it under **Workspace › Plugins**. A version before 0.2.0 [moves to the new kind](plugins.md#move-older-checks-to-their-new-kind) once.
 
-Set the app's start command and port in `.agents/paws.yaml` on main:
+Set the app's start command and port in `.agents/paws.yaml` on main, and the command that installs its packages if it has any:
 
 ```yaml
 browser_check:
+  install: bun install --frozen-lockfile
   command: bun run start
   port: 3000
 ```
@@ -294,12 +387,22 @@ Add a preview to `.agents/paws.yaml` on the default branch. The runner starts th
 ```yaml
 version: 1
 preview:
+  install: bun install --frozen-lockfile
   command: bun run dev
   port: 3000
   path: /
   time_limit_minutes: 60
   fixtures: { NODE_ENV: development }
 ```
+
+### Install packages first
+
+A browser check first runs every item of [`setup`](#prepare-the-checkout) in the checkout, then `install`, then starts the app. `install` is one command for what only this check needs, such as a production build. Set it in `preview` or in `browser_check`. The start command has no network in a browser check, so put everything that downloads something in `setup` or `install`.
+
+- Both have a network, `bun`, and the tools that `mise.toml` pins on the default branch. They have no credentials, so private registries don't work.
+- `install` may run for 10 minutes and a setup item for its own `timeout`. Both run again each time a check opens the app: Page speed opens it ten times.
+- Only browser checks use `install`. A live preview starts the app in the checkout that the agent worked in.
+- When one of them fails, the check stops and shows the end of its output.
 
 Use fixtures for non-sensitive settings. For [test credentials](plugins.md#give-a-run-test-credentials), declare a `preview` target and optionally list the permitted names in `preview.secrets`. Configure the app to listen on the runner's `HOST` and `PORT`. Avoid wildcard binds. The runner checks that the app owns the port before serving it. The preview ends when the app exits, the run ends or its time limit expires. Choose 1 to 240 minutes.
 
@@ -362,7 +465,7 @@ rulecheck:
 limits:
   ci_fix_attempts: 3
   ci_reruns: 1
-  closeout_stall_retries: 1
+  closeout_quiet_minutes: 90
   turn_recoveries: 2
   stop_hook_refusals: 3
   closeout_unavailable: 3
@@ -372,7 +475,7 @@ limits:
 - `description` is optional and accepts 1 to 2,000 characters after trimming. It takes precedence over saved and generated descriptions. To change it, edit the file on `main`.
 - `closeout.check_results` defaults to `poll`. Set it to `notify` to deliver finished checks to the implementer after all runners for the repository support notifications.
 - `vm` is optional. Omit it to use the default VM settings.
-- `vm.resources` is optional. Each resource is an optional positive number with its own maximum. `cpus` allows up to 64, `memory_gb` up to 256 and `disk_gb` up to 1000. On exe.dev and VM hosts, `disk_gb` sets the VM's disk size, rounded up to a whole GB. The minimum sizes are 25 GB on exe.dev and 10 GB on VM hosts. VM hosts support up to 500 GB and use their configured default when `disk_gb` is omitted. Boat picks the smallest type that meets the resource request, with fixed disks of 51, 111 or 251 GB.
+- `vm.resources` is optional. Each resource is an optional positive number with its own maximum. `cpus` allows up to 64, `memory_gb` up to 256 and `disk_gb` up to 1000. On exe.dev and VM hosts, `disk_gb` sets the VM's disk size, rounded up to a whole GB. The minimum sizes are 25 GB on exe.dev and 10 GB on VM hosts. VM hosts support up to 500 GB and use 30 GB when `disk_gb` is omitted. Boat picks the smallest type that meets the resource request, with fixed disks of 51, 111 or 251 GB.
 - `vm.max` caps the requested issue VM size and `vm.pinned` sets the requested size before applying caps. Both accept optional `cpus` and `memory_gb` with the same ranges as `vm.resources`. A pin above the corresponding cap in the file invalidates the file. Omitted values leave the corresponding resource uncapped or unpinned. Workspace limits still apply.
 - `vm.packages` is optional and accepts up to 100 Debian or Ubuntu package names. Each name must match `^[a-z0-9][a-z0-9+.-]{0,99}$`. Paws installs these packages on issue VMs.
 
@@ -384,16 +487,16 @@ Every key in `limits` is optional and accepts a whole number, except `item_spend
 | ------------------------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `ci_fix_attempts`        | 1–10     | Uses [`PAWS_DEFAULT_CI_FIX_ATTEMPTS`](configuration.md#deployment-defaults), which defaults to 3.                                                                                                                                                      |
 | `ci_reruns`              | 0–3      | Paws and the agent can each re-run failed or cancelled CI once per commit. Setting this key gives them a shared limit per commit.                                                                                                                      |
-| `closeout_stall_retries` | 0–3      | Automatically retries a stalled Closeout once per head before asking.                                                                                                                                                                                  |
+| `closeout_quiet_minutes` | 15–720   | After 90 minutes without a finished check, a new CI result or a state change, Paws stops Closeout and asks whether to retry or send the work back to the agent. A step still gets its own time limit.                                                  |
 | `turn_recoveries`        | 0–5      | Allows two recoveries per turn before asking. The existing repeated-failure check can stop a turn earlier.                                                                                                                                             |
 | `stop_hook_refusals`     | 1–10     | Refuses to finish three times for the same pending checks, then lets the turn end on the next attempt.                                                                                                                                                 |
 | `closeout_unavailable`   | 1–10     | Lets the turn end on the third unavailable answer at the same commit.                                                                                                                                                                                  |
 | `item_spend_usd`         | 0–10,000 | Uses the [workspace limit](configuration.md#item-limits). When the workspace has that limit, this value replaces it: Paws asks before the next agent turn once an item spent this much, and 0 turns it off. Without a workspace limit it does nothing. |
 | `item_turns`             | 0–1,000  | Uses the [workspace limit](configuration.md#item-limits). When the workspace has that limit, this value replaces it: Paws asks before an item's next agent turn once it had this many, and 0 turns it off. Without a workspace limit it does nothing.  |
 
-Set `rulecheck.mode` to `shadow` to report findings or `enforce` to let Rulecheck gate Closeout. Paws uses `shadow` when the file omits the mode or is invalid.
+Rulecheck is part of Paws and its runner. Set `rulecheck.mode` to `shadow` to report findings or `enforce` to let Rulecheck gate Closeout. Paws uses `shadow` when the file omits the mode or is invalid.
 
-The `agents` section chooses an `implementer` and a `reviewer`, which must use different models. The same model from another agent or provider counts as the same one; two agents that name no model pass. Code work waits until the file names both. Each profile requires an `agent`: the ID of an installed coding agent, `claude`, `codex` or `opencode`. If the file names one that isn't installed, work waits with a message that names it. You can also set `model`, `effort` and [`provider`](configuration.md#choose-the-agents-in-pawsyaml), which makes the agent work with that provider's API key instead of its plan login. A `fast` key from older files is ignored: agents run with fast mode off. Omitting `model` uses the agent's default model. Paws accepts and ignores the retired `agents.reviewer_fallback` and `agents.helper` settings.
+The `agents` section chooses an `implementer` and a `reviewer`, which must use different models. The same model from another agent or provider counts as the same one; two agents that name no model pass. Code work waits until the file names both. Each profile requires an `agent`: the ID of an installed coding agent, `claude`, `codex` or `opencode`. If the file names one that isn't installed, Paws [installs it](plugins.md#plugins-that-paws-installs-itself) if it is one of ours. Otherwise work waits with a message that names it. You can also set `model`, `effort` and [`provider`](configuration.md#choose-the-agents-in-pawsyaml), which names the inference provider that runs the agent's models. A `fast` key from older files is ignored: agents run with fast mode off. Omitting `model` uses the agent's default model.
 
 Use `agents.routing` to send small, well-scoped tasks to a cheaper implementer. `agents.presets` defines the presets that the rules name. Each preset has a name (1–40 letters, digits, spaces, dots, underscores or hyphens; matching ignores case) and its own implementer and reviewer. Each rule has a `name` (lowercase letters, digits and dashes), a `preset` whose implementer the route uses, up to 50 `paths` globs, `max_files` (1–100) and `max_lines` (1–2000). A file may list up to 20 rules.
 
@@ -418,14 +521,14 @@ agents:
 
 A rule that names a preset the file doesn't define makes the file invalid, and every agent that a used preset names must be installed. Labels in an issue tracker don't choose a preset.
 
-When Paws starts a run, it compares the task's scope estimate with the rules in order, and the first rule that fits wins. A rule fits when every estimated file matches one of its `paths` globs, the file and line counts stay within its limits, and no file is high-risk. High-risk files are those under `.agents/`, `.paws/` and `.rulecheck/`, plus those matching `merge.high_risk_paths`. Paws doesn't route an item when the estimate is missing or not confident, when the delegation has other items, when the preset's implementer matches the reviewer, or when that implementer is unusable on the repository's runners. A routed run changes only the implementer; the reviewer stays as it would be. A run keeps its route for retries. Removing a rule affects only new runs.
+When Paws starts a run, it compares the task's scope estimate with the rules in order, and the first rule that fits wins. A rule fits when every estimated file matches one of its `paths` globs, the file and line counts stay within its limits, and no file is high-risk. High-risk files are those in an `.agents`, `.paws` or `.rulecheck` folder at any depth and those that the policy on main loads from elsewhere, plus those matching `merge.high_risk_paths`. Paws doesn't route an item when the estimate is missing or not confident, when the delegation has other items, when the preset's implementer matches the reviewer, or when that implementer is unusable on the repository's runners. A routed run changes only the implementer; the reviewer stays as it would be. A run keeps its route for retries. Removing a rule affects only new runs.
 
 A rule's optional `checks` names a [profile](#choose-checks-for-each-kind-of-work) in `.agents/closeout.yaml`, so this kind of work runs other checks. The profile stays when another agent does the work, such as after Paws restarts an item that outgrew its rule. If you remove the rule or its `checks`, work that starts again runs without the profile, and Paws says so in the session.
 
 The OpenCode plugin's `googleAiPlan` setting keeps the repository's work off OpenCode accounts signed in with a Google AI plan. Google logs prompts, code and responses on these accounts. With `false`, Paws never places the repository's items on such an account, even when it is the only free one. Without it, the workspace's plugin setting decides, and these accounts are allowed by default.
 
 ```yaml
-plugins:
+plugin_settings:
   agent-provider:opencode:
     googleAiPlan: false
 ```
@@ -437,6 +540,8 @@ merge:
   packages: [apps/*, packages/*]
   parallel_files: [bun.lock]
   high_risk_paths: [src/auth/**]
+  rule_files:
+    ".rulecheck/**": checks
   review_apps: [acme-review]
   ignore_comment_bots: ["codecov[bot]"]
   ignore_comment_markers: ["<!-- deploy preview -->"]
@@ -447,13 +552,32 @@ merge:
 
 - `packages` lists up to 100 package roots such as `apps/*` inside the repository. Defaults to none.
 - `parallel_files` lists exact paths, without globs, that the overlap check does not hold work for. Defaults to none.
-- `high_risk_paths` lists globs for high-risk files. Defaults to none.
+- `high_risk_paths` lists globs for high-risk files. No routing rule fits work that changes one, so the usual agents and every check run. After a conflict fix all checks run again too. It asks nobody: for that, add the [High-risk files check](#high-risk-files). Defaults to none.
+- `rule_files` says who approves changes to Paws' own rule files. See [Choose who approves rule files](#choose-who-approves-rule-files).
 - `review_apps` lists up to 100 GitHub App slugs, such as `acme-review`, whose reviews and comments Paws follows and whose checks on the head it waits for before acting on review feedback. A bot's login is its slug plus `[bot]`, so `acme-review` matches `acme-review[bot]`, in any case. Defaults to none, so no bot's feedback reaches the agent. A bot also in `ignore_comment_bots` is ignored.
 - `ignore_comment_bots` lists up to 100 bot logins whose pull request comments never restart the item. Defaults to common status bots such as `codecov[bot]` and `linear[bot]`.
 - `ignore_comment_markers` lists up to 100 one-line markers of at most 200 characters. A comment containing one never restarts the item. Defaults to none.
 - `suggested_findings` is `off`, `next_turn` (default) or `own_turn`.
 - `comment_quiet_seconds` is how long Paws waits after the latest pull request comment or changes-requested review before it sends what it collected to the agent in one fix round. Defaults to 60.
 - `comment_max_wait_seconds` sends them anyway this long after the first one, even while comments keep coming. Defaults to 300, and a value below `comment_quiet_seconds` waits the quiet time. Both are whole seconds from 0 to 3600 and apply to the next comment.
+
+#### Choose who approves rule files
+
+A person approves each change to `.agents/**`, `.paws/**` and `.rulecheck/**` before the merge, because these files decide how Paws works on the repository. This covers folders with these names at every depth, such as `apps/web/.agents/checks.yaml`. It also covers each file that `.agents/closeout.yaml` on main loads from elsewhere: an import, a probe or a skill with its whole folder. `merge.rule_files` can leave one of the three to the checks:
+
+```yaml
+merge:
+  rule_files:
+    ".agents/**": person
+    ".rulecheck/**": checks
+```
+
+- `person` is the default, also for a folder that isn't listed. With `checks`, the change merges like any other once Closeout accepts it.
+- The choice for `.agents/**` also decides about the files that the policy loads from elsewhere.
+- While Paws can't read the policy on main, every change needs a person, unless `.agents/**` is left to the checks.
+- Paws reads the choice from main, so a pull request can't change the rule for itself.
+- A change to this choice always needs a person, whatever it says.
+- Work that came in from outside still needs a person for the exact commit.
 
 An invalid value in `merge` invalidates the whole file. The error names the key. A missing or invalid file means the defaults above.
 
@@ -475,3 +599,9 @@ An invalid value in `splits` invalidates the whole file, like `merge`.
 Once a split starts, the parent's issue page shows how many sub-issues merged, each sub-issue's implementation, verification and merge progress, and which merge a waiting sub-issue needs. Open questions from sub-issues you can see are listed above them, and a reply there goes to that sub-issue's question. The parent shows as waiting, not done, until every sub-issue merges. Each sub-issue's own page links back to its parent, shows its description from the split, and names the sub-issues it depends on or that depend on it; when you can't open the parent, it shows only the parent's identifier.
 
 For the implementer, a matching route comes first. Repository profiles take precedence over service environment defaults and built-in defaults, in that order. If an implementer or reviewer profile is unusable on the repository’s runners, Paws explains the fallback in the Linear session. Paws saves the effective profiles and the trusted `main` commit with the run.
+
+### Issue match
+
+The first independent review answers up to 20 acceptance points and lists changes outside the request. Set `issueMatch: inform` on a different review to choose it instead. Only one review may enable issue match. Set `issueMatch: off` on the first review to skip the comparison.
+
+With the default `inform`, the answers appear on the work page. With `issueMatch: block`, a missing point sends the work back for changes within the usual review round limit. Unclear or unchecked points and extra changes never block. A member who can see the work can choose **Counts as met** or **Not needed** and undo the decision. A decision follows the exact text through later reviews, even if the points move.

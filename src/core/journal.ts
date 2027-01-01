@@ -1,6 +1,7 @@
 import { errorSummary, postgresReason } from "./error-summary";
 
 let sink = (line: string): void => console.error(line);
+let workingOn = (): string | undefined => undefined;
 
 export function journal(line: string): void {
   sink(redactTokens(line));
@@ -14,10 +15,17 @@ export function setJournalSink(next: (line: string) => void): () => void {
   };
 }
 
+export function setJournalItemSource(next: () => string | undefined): void {
+  workingOn = next;
+}
+
+// Why: Closeout's own code knows the check, and only the job it runs in knows the work item.
+export type JournalCheck = { readonly check: string | undefined };
+
 export function journalCaught(
   error: unknown,
   operation: string,
-  itemId: string | null | undefined = null,
+  about: string | JournalCheck | null | undefined = null,
   expected?: string,
   write: (line: string) => void = journal,
 ): void {
@@ -43,8 +51,10 @@ export function journalCaught(
   )
     expected = undefined;
   if (expected === "prerequisite may be absent" && code !== "ENOENT") expected = undefined;
+  const item = typeof about === "string" ? about : (workingOn() ?? "none");
+  const check = typeof about === "object" ? about?.check : undefined;
   write(
-    `catch item=${oneLine(itemId ?? "none")} operation=${oneLine(operation)}${expected ? ` expected=${oneLine(expected)}` : ""}${typeof code === "string" ? ` code=${oneLine(code)}` : ""} error=${message}`,
+    `catch item=${oneLine(item)}${check === undefined ? "" : ` check=${oneLine(check)}`} operation=${oneLine(operation)}${expected ? ` expected=${oneLine(expected)}` : ""}${typeof code === "string" ? ` code=${oneLine(code)}` : ""} error=${message}`,
   );
 }
 

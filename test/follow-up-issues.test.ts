@@ -4,7 +4,6 @@ import { githubIssuesDefinition, jiraIssueSourceDefinition } from "./plugin-sour
 import { FakeClock } from "../src/core";
 import {
   getWorkItem,
-  linkFollowUpIssueSteps,
   sessionActivitySteps,
   ISSUE_SOURCE_TARGET,
   OutboxDispatcher,
@@ -182,7 +181,17 @@ async function previouslyFiled(ids: string[]) {
       key: "FILED-" + (i + 1),
     };
     provider.addIssue({ ...issue, title: "Add the key" });
-    await store.db.transaction((q) => linkFollowUpIssueSteps(q, id, "fake", issue));
+    await seed(store.db, (q) =>
+      q.orm
+        .update(q.t.workItem)
+        .set({
+          issueInstance: "fake",
+          issueProvider: issue.provider,
+          issueExternalId: issue.externalId,
+          issueKey: issue.key,
+        })
+        .where(eq(q.t.workItem.id, id)),
+    );
   }
 }
 
@@ -193,15 +202,6 @@ test("delegating a filed issue starts the work Paws already keeps for it", async
   expect((await items()).length).toBe(3);
   expect((await getWorkItem(store.db, ids[0]!))?.state).toBe("queued");
   expect(await store.db.run((q) => workStartSteps(q, ids[0]!))).toMatchObject({ startedBy: "ada" });
-});
-
-test("an issue delegated before Paws links it keeps its own work", async () => {
-  const { ids } = await followUps();
-  provider.addIssue({ externalId: "filed-1", key: "FILED-1", title: "Add the key" });
-  await delegate("filed-1");
-  await previouslyFiled(ids);
-  expect((await getWorkItem(store.db, ids[0]!))?.issue).toBeNull();
-  expect((await getWorkItem(store.db, ids[1]!))?.issue?.key).toBe("FILED-2");
 });
 
 test("closing a filed issue closes the work that waits in Paws", async () => {

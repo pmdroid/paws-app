@@ -49,6 +49,7 @@ const USER = { id: "linear-user-1", name: "Sam", email: null, active: true, app:
 /* Why: The answers Linear gives, by the name of the query. A query without one fails its check. */
 function linearApi(options: { limited?: boolean; accountId?: string } = {}): typeof fetch {
   const attachments = new Map<unknown, unknown>();
+  const created = new Map<unknown, unknown>();
   const answers: Record<string, (variables: Record<string, unknown>) => unknown> = {
     PawsSourceInstallation: () => ({
       viewer: {
@@ -69,6 +70,15 @@ function linearApi(options: { limited?: boolean; accountId?: string } = {}): typ
     IssueRelations: () => ({ issue: ISSUE }),
     IssueBlockers: () => ({ issues: page() }),
     IssueStates: () => ({ issue: ISSUE }),
+    NewIssueRead: ({ id }) => ({
+      issue: created.get(id) ?? { ...ISSUE, url: "https://linear.app/acme/issue/PAS-1" },
+    }),
+    NewIssueCreate: ({ input }) => {
+      const { id } = input as { id: string };
+      const issue = { id, identifier: "PAS-2", url: "https://linear.app/acme/issue/PAS-2" };
+      created.set(id, issue);
+      return { issueCreate: { success: true, issue } };
+    },
     IssueUpdate: () => ({ issueUpdate: { success: true } }),
     ArtifactAttachment: ({ id }) => ({
       attachments: page(attachments.has(id) ? [attachments.get(id)] : []),

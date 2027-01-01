@@ -1,6 +1,6 @@
 # Connect an MCP client
 
-Paws serves an MCP endpoint at `/mcp` on your configured HTTPS address. A client such as Claude Code connects with OAuth: you sign in to Paws in the browser, choose what the client may do and for how long, and Paws gives it a short-lived token. You can disconnect a client any time under Settings › Connections › MCP connections.
+The **MCP access** plugin answers MCP clients at `/requests/mcp-access` on your configured HTTPS address. An admin installs it under **Workspace › Plugins**; without it, or with it turned off, no client can connect. A client such as Claude Code connects with OAuth: you sign in to Paws in the browser, choose what the client may do and for how long, and Paws gives it a short-lived token. You can disconnect a client any time under Settings › Connections › MCP connections, which also shows the full address to add and says when a client gets no answers.
 
 A connection sees only the work you can see, narrowed to the repositories you picked when you connected it. An admin's connection sees no more than the admin's own view.
 
@@ -33,6 +33,12 @@ Every connection can use these read-only tools:
 
 When the client also asks for `paws:work:write` and you tick the box for it on the consent page, the connection can add work, ask to start it, set its dependencies and attach files. [Workspace access](workspace-access.md) describes these tools.
 
+### Approve the merge
+
+A person approves the exact commit of work that came in through `add_work` before Paws merges it, also when high-risk approval is off. A new commit needs a new approval. A workspace admin or the member who started the item approves it on the item page. A request to start, a reply in a tracker and a passed check don't count.
+
+The same holds for work that Paws makes from it: the pieces of a split, follow-ups, continuations, scheduled runs and combined rule work. When Paws can't tell where work comes from, it asks for the approval as well. Putting items under one parent by hand adds no approval.
+
 ## Pause, resume and stop
 
 `pause_work`, `resume_work` and `stop_work` ask Paws to change work you started. A connection gets them only when the client asks for the `paws:work:control` scope and you tick **Also let it ask to pause, resume and stop work I started** on the consent page. A connection you made read-only never gains them; connect again to allow them. A read-only connection that calls one gets HTTP 403 with `insufficient_scope`.
@@ -49,7 +55,7 @@ Each call takes:
 Every call leaves a receipt with its status:
 
 - `requested`: the request waits for you to approve it in Paws.
-- `queued`: you approved it and the worker that owns the run applies it.
+- `queued`: you approved it and Paws applies it next.
 - `applied`: the work paused, resumed or stopped.
 - `refused`: nothing changed. The reason says why: you refused it, or the work changed before you approved it (`expired`).
 

@@ -70,7 +70,6 @@ async function setup() {
       questionId,
       answer: text,
       answeredBy: "human-1",
-      answeredByName: "Ada",
     });
   return { db, close, item, question, orchestrator, answer };
 }
@@ -231,8 +230,8 @@ test("a runner wait asked before a restart is answered by the next process witho
         q,
         { itemId: item.id, runId, sessionId: item.sessionId },
         "runner-wait",
-        "Move the task to another runner, or keep waiting?",
-        { options: ["Move to another runner", "Keep waiting"], now: NOW },
+        "Keep waiting?",
+        { options: ["Keep waiting"], now: NOW },
       ),
     );
     expect(wait.status).toBe("asked");
@@ -267,7 +266,6 @@ test("a reply to the review wait question restarts the item that waits in the me
         questionId: asked.question.id,
         answer: "Ada reviews it tomorrow, use shorter names until then",
         answeredBy: "human-1",
-        answeredByName: "Ada",
       }),
     ).toBe("answered");
     expect((await getQuestion(db, asked.question.id))?.status).toBe("answered");

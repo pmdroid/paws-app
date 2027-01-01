@@ -1,6 +1,15 @@
-import { lstat, mkdir, mkdtemp, readFile, readlink, rm, writeFile } from "node:fs/promises";
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readlink,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { git } from "./git";
 import { setJournalSink } from "../journal";
@@ -2411,6 +2420,8 @@ test("Claude refuses finish through a session stop hook", async () => {
         settingSources: string[];
         env: { CLAUDE_CODE_STOP_HOOK_BLOCK_CAP: string };
         settings: {
+          disableAllHooks: boolean;
+          env: { CLAUDE_CODE_STOP_HOOK_BLOCK_CAP: string };
           hooks: {
             Stop: Array<{ hooks: Array<{ command: string; args: string[]; type: string }> }>;
           };
@@ -2422,6 +2433,8 @@ test("Claude refuses finish through a session stop hook", async () => {
   const scriptPath = join(layout.pawsRoot, "runs", "claude-stop", "closeout-stop.ts");
   expect(meta.claudeCode.options.settingSources).toEqual(["user", "project"]);
   expect(meta.claudeCode.options.env.CLAUDE_CODE_STOP_HOOK_BLOCK_CAP).toBe("4");
+  expect(meta.claudeCode.options.settings.env.CLAUDE_CODE_STOP_HOOK_BLOCK_CAP).toBe("4");
+  expect(meta.claudeCode.options.settings.disableAllHooks).toBe(false);
   expect(hook).toMatchObject({ type: "command", args: [scriptPath] });
   expect(await readFile(scriptPath, "utf8")).toContain(
     join(layout.pawsRoot, "runs", "claude-stop", "ask-team.sock"),
@@ -2522,7 +2535,7 @@ test.each([
   { name: "normal turn without a stop hook", hostAccess: true, readOnly: false, stopHook: false },
   { name: "restricted helper", hostAccess: false, readOnly: false, stopHook: true },
   { name: "read-only review", hostAccess: true, readOnly: true, stopHook: false },
-])("Codex configures workspace-write network access for a $name", async (turn) => {
+])("Codex configures network access and the repository's hooks for a $name", async (turn) => {
   const layout = await layoutRepo();
   const source = join(layout.root, "codex-source");
   await mkdir(source);
@@ -2530,6 +2543,11 @@ test.each([
   await writeFile(
     join(source, "config.toml"),
     `[sandbox_workspace_write]\nexclude_tmpdir_env_var = true\nnetwork_access = ${!networkAccess}\n`,
+  );
+  await mkdir(join(layout.worktree, ".codex"));
+  await writeFile(
+    join(layout.worktree, ".codex/hooks.json"),
+    '{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"./guard.sh"}]}]}}',
   );
   const files = await writeScript(layout.root, { steps: [{ type: "end" }] });
   const result = await runAgent({
@@ -2551,92 +2569,59 @@ test.each([
   expect(result.stopReason).toBe("end_turn");
   const trace = await readResult(files.resultPath);
   expect(trace.initialAgentMode).toBe("workspace-write");
-  expect(
-    Bun.TOML.parse(await readFile(join(trace.codexHome!, "config.toml"), "utf8")),
-  ).toMatchObject({
+  const config = await readFile(join(trace.codexHome!, "config.toml"), "utf8");
+  expect(Bun.TOML.parse(config)).toMatchObject({
     approvals_reviewer: "user",
     sandbox_workspace_write: { exclude_tmpdir_env_var: true, network_access: networkAccess },
   });
+  expect(config.includes("hooks.json:pre_tool_use:0:0")).toBe(networkAccess);
 });
 
-async function versionedSkills(root: string) {
-  const claude = join(root, "skill-set");
-  const codex = join(claude, ".codex/skills");
-  await mkdir(join(codex, "impeccable"), { recursive: true });
-  await writeFile(join(codex, "impeccable/SKILL.md"), "v2");
-  return { claude, codex };
-}
-
-for (const readOnly of [false, true])
-  test(`Claude reads versioned skills from its own folder${readOnly ? " in a read-only session" : ""}`, async () => {
+for (const agent of ["claude", "codex", "opencode"] as const)
+  test(`${agent} works in a checkout that still holds the repository's own skills`, async () => {
     const layout = await layoutRepo();
-    const skills = await versionedSkills(layout.root);
-    const files = await writeScript(layout.root, { steps: [{ type: "end" }] });
-    await runAgent({
-      role: readOnly ? "reviewer" : "implementer",
-      profile: { agent: "claude", model: null },
-      itemId: "ENG-1",
-      runId: "claude-skills",
-      prompt: "implement",
-      worktreePath: layout.worktree,
-      pawsRoot: layout.pawsRoot,
-      command: process.execPath,
-      args: fakeAgentArgs(files),
-      env: agentEnv(),
-      checkpoint: false,
-      readOnly,
-      agentSkills: skills.claude,
-      updatePlan: { update: async () => undefined },
-    });
-    const trace = await readResult(files.resultPath);
-    const options = (
-      trace.sessionMeta as {
-        claudeCode: { options: { additionalDirectories: string[]; settingSources?: string[] } };
-      }
-    ).claudeCode.options;
-    expect(options.additionalDirectories).toEqual([skills.claude]);
-    if (!readOnly) expect(options.settingSources).toContain("project");
-    expect(trace.codexHome).toBe(process.env.CODEX_HOME);
-  });
-
-for (const readOnly of [false, true])
-  test(`Codex reads versioned skills next to its own${readOnly ? " in a read-only session" : ""}`, async () => {
-    const layout = await layoutRepo();
-    const skills = await versionedSkills(layout.root);
-    const source = join(layout.root, "codex-source");
-    for (const name of ["own", "impeccable"]) {
-      await mkdir(join(source, "skills", name), { recursive: true });
-      await writeFile(join(source, "skills", name, "SKILL.md"), "v1");
+    const paths = [".agents/skills/check/SKILL.md", ".claude/skills/check/SKILL.md"];
+    for (const path of paths) {
+      await mkdir(dirname(join(layout.worktree, path)), { recursive: true });
+      await writeFile(join(layout.worktree, path), `Repository skill in ${path}\n`);
     }
-    await writeFile(join(source, "auth.json"), '{"token":"keep"}\n');
-    await writeFile(join(source, "config.toml"), 'model = "gpt"\n');
-    const files = await writeScript(layout.root, { steps: [{ type: "end" }] });
+    const codexHome = join(layout.root, "codex-source");
+    await mkdir(join(codexHome, "skills/own"), { recursive: true });
+    const files = await writeScript(layout.root, {
+      steps: [
+        ...paths.map((path) => ({ type: "fs_read" as const, path: join(layout.worktree, path) })),
+        { type: "end" },
+      ],
+    });
     await runAgent({
-      role: readOnly ? "reviewer" : "implementer",
-      profile: { agent: "codex", model: null },
+      role: "implementer",
+      profile: { agent, model: null },
       itemId: "ENG-1",
-      runId: "codex-skills",
+      runId: `${agent}-repository-skills`,
       prompt: "implement",
       worktreePath: layout.worktree,
       pawsRoot: layout.pawsRoot,
       command: process.execPath,
       args: fakeAgentArgs(files),
-      env: { ...agentEnv(), CODEX_HOME: source },
+      env: { ...agentEnv(), CODEX_HOME: codexHome },
       checkpoint: false,
-      readOnly,
-      agentSkills: skills.claude,
       updatePlan: { update: async () => undefined },
     });
     const trace = await readResult(files.resultPath);
-    const overlay = join(layout.pawsRoot, "runs", "codex-skills", "codex-home");
-    expect(trace.codexHome).toBe(overlay);
-    expect(await readlink(join(overlay, "skills/impeccable"))).toBe(
-      join(skills.codex, "impeccable"),
+    expect(await realpath(trace.sessionCwd!)).toBe(await realpath(layout.worktree));
+    expect(trace.fs).toEqual(
+      paths.map((path) =>
+        expect.objectContaining({ op: "read", ok: true, content: `Repository skill in ${path}\n` }),
+      ),
     );
-    expect(await readlink(join(overlay, "skills/own"))).toBe(join(source, "skills/own"));
-    expect(await readlink(join(overlay, "auth.json"))).toBe(join(source, "auth.json"));
-    expect(await readFile(join(overlay, "config.toml"), "utf8")).toContain('model = "gpt"');
-    expect(await readFile(join(source, "skills/impeccable/SKILL.md"), "utf8")).toBe("v1");
+    expect(JSON.stringify(trace.prompts)).not.toContain("Paws local implementation skills");
+    if (agent === "claude")
+      expect(trace.sessionMeta).toHaveProperty("claudeCode.options.settingSources", [
+        "user",
+        "project",
+      ]);
+    if (agent === "codex")
+      expect(await readlink(join(trace.codexHome!, "skills"))).toBe(join(codexHome, "skills"));
   });
 
 test("a read-only session does not install a closeout stop hook", async () => {
@@ -2660,7 +2645,9 @@ test("a read-only session does not install a closeout stop hook", async () => {
   expect(result.closeoutReport).toBeUndefined();
   const trace = await readResult(files.resultPath);
   expect(trace.sessionMeta).toEqual({
-    claudeCode: { options: { settings: { attribution: { commit: "", pr: "" } } } },
+    claudeCode: {
+      options: { settings: { disableAllHooks: true, attribution: { commit: "", pr: "" } } },
+    },
   });
   const script = join(layout.pawsRoot, "runs", "readonly-stop", "closeout-stop.ts");
   await expect(lstat(script)).rejects.toThrow();

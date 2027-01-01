@@ -4,12 +4,12 @@ import { createIssueClosureReads, existingIssueIds } from "./issue-closures";
 import { createLinearProjectScopeReads } from "./project-scope";
 import { createLinearAttachmentMethods } from "./attachments";
 import { createLinearAgentIssueMethods } from "./agent-issues";
+import { createLinearNewIssueMethods } from "./new-issue";
 import type { createLinearSessionReads } from "./history";
 import type { LinearSessionAdapter } from "./sessions";
 import { createLinearSessionMethods } from "./sessions";
 import type { LinearClient } from "./graphql";
 import { linearDefaultCallers } from "./budget";
-import { takeIssueStart, type IssueStartReads } from "./issue-start";
 import { createLinearMergeReads } from "./merge-context";
 import { createLinearRepositoryMethods, type LinearRepositoryAdapter } from "./repositories";
 import { isRecord, readNumber, readString } from "./read";
@@ -88,6 +88,7 @@ type LinearTracker = LinearSessionAdapter &
   ReturnType<typeof createLinearSessionReads> &
   LinearRepositoryAdapter &
   ReturnType<typeof createLinearAgentIssueMethods> &
+  ReturnType<typeof createLinearNewIssueMethods> &
   ReturnType<typeof createLinearMergeReads> &
   Required<
     Pick<
@@ -117,6 +118,7 @@ const TRACKER_CALLERS: Record<TrackerMethod, string> = {
   issueRepositoryHints: "repository-hints",
   addRepositoryLabel: "repository-label",
   issueMergeContext: "merge-context",
+  createIssue: "issue-create",
   createIssueAttachment: "issue-attachment",
   deleteIssueAttachment: "issue-attachment",
   searchAgentIssues: "agent-issue-read",
@@ -139,11 +141,11 @@ const TRACKER_CALLERS: Record<TrackerMethod, string> = {
   setStatus: "issue-status",
 };
 
-export function createLinearTracker(client: LinearClient, starts?: IssueStartReads): LinearTracker {
-  return linearDefaultCallers(createUnlabelledTracker(client, starts), TRACKER_CALLERS);
+export function createLinearTracker(client: LinearClient): LinearTracker {
+  return linearDefaultCallers(createUnlabelledTracker(client), TRACKER_CALLERS);
 }
 
-function createUnlabelledTracker(client: LinearClient, starts?: IssueStartReads): LinearTracker {
+function createUnlabelledTracker(client: LinearClient): LinearTracker {
   const sessions = createLinearSessionMethods(client);
   const repositories = createLinearRepositoryMethods(client);
   const tracker: LinearTracker = {
@@ -167,7 +169,8 @@ function createUnlabelledTracker(client: LinearClient, starts?: IssueStartReads)
     ...createLinearProjectScopeReads(client),
     ...repositories,
     ...createLinearAgentIssueMethods(client),
-    ...createLinearMergeReads(client, starts),
+    ...createLinearNewIssueMethods(client),
+    ...createLinearMergeReads(client),
     ...createLinearAttachmentMethods(client),
     listIssuePullRequests: createIssuePullRequestReads(client),
     existingIssueIds: existingIssueIds(client),
@@ -182,9 +185,7 @@ function createUnlabelledTracker(client: LinearClient, starts?: IssueStartReads)
       for (let page = 0; ; page++) {
         if (page >= MAX_GRAPH_PAGES)
           throw new Error("Linear graph pagination exceeded its page limit");
-        const data =
-          (page === 0 ? takeIssueStart(starts, linearIssueId, "epic") : undefined) ??
-          (await client.query(CHILDREN_QUERY, { id: linearIssueId, after }));
+        const data = await client.query(CHILDREN_QUERY, { id: linearIssueId, after });
         const issue = dig(data, ["issue"]);
         if (
           issue === null ||
@@ -259,15 +260,13 @@ function createUnlabelledTracker(client: LinearClient, starts?: IssueStartReads)
       for (let page = 0; !relationsDone || !inverseDone; page++) {
         if (page >= MAX_GRAPH_PAGES)
           throw new Error("Linear graph pagination exceeded its page limit");
-        const data =
-          (page === 0 ? takeIssueStart(starts, linearIssueId, "deps") : undefined) ??
-          (await client.query(RELATIONS_QUERY, {
-            id: linearIssueId,
-            relationsAfter,
-            inverseAfter,
-            includeRelations: !relationsDone,
-            includeInverse: !inverseDone,
-          }));
+        const data = await client.query(RELATIONS_QUERY, {
+          id: linearIssueId,
+          relationsAfter,
+          inverseAfter,
+          includeRelations: !relationsDone,
+          includeInverse: !inverseDone,
+        });
         const issue = dig(data, ["issue"]);
         const id = issue === null ? null : readString(issue, "id");
         if (issue === null || id === null || (canonicalId !== null && id !== canonicalId))

@@ -1,6 +1,6 @@
 {
   "name": "@pmdroid/paws-plugin-security-scan",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Baseline-relative secrets and vulnerable dependency checks for Paws",
   "type": "module",

@@ -210,6 +210,7 @@ const NEXT: Record<StatusMergeEntry["waitingFor"], string> = {
   branch_update: "Paws updates the branch onto main, then merges automatically.",
   closeout: "Closeout re-checks the updated head, then Paws merges automatically.",
   rate_limit: "Paws merges automatically once the code host's rate limit resets.",
+  flow: "Paws goes on once the workflow of this issue lets it.",
 };
 
 function short(sha: string | null | undefined): string {

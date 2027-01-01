@@ -109,9 +109,6 @@ function orchestratorFor(db: Db, extra: Partial<Parameters<typeof attachOrchestr
 }
 
 const remoteExecution: NonNullable<Parameters<typeof attachOrchestrator>[0]["remoteExecution"]> = {
-  agentForSession: () => async () => {
-    throw new Error("unused");
-  },
   agentForItem: () => async () => {
     throw new Error("unused");
   },
@@ -204,6 +201,7 @@ test("the visual review asks on work with no issue instead of posting that it ne
       head: HEAD,
       publicUrl: PUBLIC_URL,
       now: NOW,
+      approval: { question: "Is this right?", show: [], digest: "d" },
     }),
   );
   expect(asked).toBe(true);

@@ -6,16 +6,22 @@ import {
 } from "./admission";
 import { providerCredentialSteps } from "./provider-credential";
 import { resolveProviderLaunch, type ProviderPilot } from "./provider";
-import { isOwnAgent, type AgentProvider } from "../plugins";
+import { isOwnAgent, type AgentWithSignIns } from "../plugins";
 import { expireSignInSteps, runnerSignIn } from "../agent-auth";
 import { setTimeout as delay } from "node:timers/promises";
 import type { z } from "zod";
-import { RunnerBlockedError, RunnerCapacityWait, repositoryIdOf } from "../core";
+import { errorSummary, RunnerBlockedError, RunnerCapacityWait, repositoryIdOf } from "../core";
 import { RunnerWorkFencedError } from "./failure";
 import { blockingIssuesSteps } from "../intake";
 import {
   agentFacts,
   agentAuthFailureSteps,
+  answerExecutionSteps,
+  lockExecutionSteps,
+  openRunnerExecutionsSteps,
+  queueExecutionEventSteps,
+  runExecutionSteps,
+  runHoldsItemSteps,
   recordPreviewSteps,
   activeAccountRunnerWorkSteps,
   extendStalledRunnerWorkSteps,
@@ -23,7 +29,6 @@ import {
   assignRunnerWorkSteps,
   applyWorkItemEventSteps,
   availableRunnerIdentitySteps,
-  firstWorkspaceIdSteps,
   confirmRunnerWorkSteps,
   confirmRunnerWorkTeardownSteps,
   deleteRunnerWorkGrantsSteps,
@@ -41,31 +46,26 @@ import {
   getWorkItemSteps,
   insertRunnerCommandSteps,
   issueVmItemAgentsSteps,
-  parkRunnerTurnWaitSteps,
-  wakeRunnerTurnWaitSteps,
   insertRunnerEventSteps,
+  wakeTurnJobSteps,
   insertRunnerWorkGrantSteps,
   lastInstanceHeartbeatSteps,
-  listSkillsSteps,
-  skillInUse,
   lockWorkRelationsSteps,
   loseRunnerWorkSteps,
   nextRoutineHealthCommandSteps,
   noteRunnerLiveReportSteps,
   noteRunnerSeenSteps,
   noteRunnerTerminationsSteps,
+  recordRunnerSignInsSteps,
   openRunnerAssignmentsSteps,
   recordCommandAccountSteps,
   providerAccountSteps,
   getRunProfileSteps,
-  recordRunAgentSetupSteps,
   recordRunnerAccountCapabilitySteps,
   recordRunnerAgentsSteps,
-  recordRunnerCapacityWakingSteps,
+  recordRunnerConversationsSteps,
   recordRunnerHostStatusSteps,
-  recordRunnerRepositoriesSteps,
   recordRunnerRuntimesSteps,
-  recordRunnerSkillsSteps,
   creatingIssueVmAgentListSteps,
   runnerAgentCurrentVersionSteps,
   runnerCancelPendingSteps,
@@ -98,6 +98,14 @@ import {
   getAgentAccountSteps,
   runnerSignInsOnDiskSteps,
   latestModelCatalogRowSteps,
+  applyRunnerCloseoutStepSteps,
+  lockRunExecutionSteps,
+  lockItemTurnSteps,
+  lockOpenTurnSteps,
+  endTurnSteps,
+  endStoppedTurnSteps,
+  recordTurnCheckpointSteps,
+  sendTurnSteps,
 } from "../db";
 import { agentCredentialAuth, readAgentCredentialSteps } from "../credentials";
 import { journal, journalCaught } from "../journal";
@@ -119,11 +127,10 @@ import {
   type RunnerCommand,
   type RunnerAccount,
   type RunnerAccountCapability,
+  type RunnerSignIns,
   type RunnerAgentCredentialFiles,
   type RunnerInstalledAgent,
   type RunnerInstalledRuntime,
-  type RunnerInstalledSkill,
-  type RunnerSkill,
   RunnerAgentCredentialSchema,
   type RunnerAgentCredential,
   type RunnerCommandEnvelope,
@@ -136,7 +143,6 @@ import {
   RunnerHealthResultSchema,
   runnerCommandAccount,
   RUNNER_CHECKPOINT_LIMIT_MS,
-  RUNNER_WAKE_EVENT_TYPES,
 } from "../runner-protocol";
 import { workspaceSecret, workspaceTokenHash } from "../workspace";
 import { findOpenQuestionSteps } from "../questions";
@@ -169,7 +175,7 @@ function routedKeyFiles(files: RunnerAgentCredentialFiles, provider: string) {
 }
 
 function deliveredSignIn(
-  ownAgents: readonly AgentProvider[],
+  ownAgents: readonly AgentWithSignIns[],
   stored: { agent: string; blob: string },
   method: string | null | undefined,
   account: RunnerAccount | undefined,
@@ -198,28 +204,18 @@ export function createRunnerWork(options: {
   /* Invariant: Only Paws renews a sign-in. It does so shortly before the access ends, and at most once at a time. */
   renewSignIn?: (accountId: string) => Promise<unknown>;
   /* Why: Paws' own agents. Work on a sign-in of an agent that isn't here waits. */
-  agents?: readonly AgentProvider[];
+  agents?: readonly AgentWithSignIns[];
   store: Db;
   eventKey: Buffer;
   secretsDir?: string;
   onFirstHeartbeat?: (runnerId: string) => Promise<void>;
+  onAgentsInstalled?: (runnerId: string) => Promise<void>;
   now?: () => number;
 }) {
   const { store, eventKey } = options;
   const ownAgents = options.agents ?? [];
   const now = options.now ?? Date.now;
   const undeliveredSignInAt = new Map<string, number>();
-  function* skillManifestSteps(q: Q): Steps<RunnerSkill[]> {
-    return (yield* listSkillsSteps(q))
-      .filter(skillInUse)
-      .map(({ name, version, sha256, sizeBytes, agents }) => ({
-        name,
-        version,
-        sha256,
-        sizeBytes,
-        agents,
-      }));
-  }
   function* reactivateIdleSteps(q: Q, runnerId: string | undefined) {
     if (runnerId === undefined) return null;
     return (yield* reactivateIdleDrainedRunnerSteps(q, runnerId, now())) ? runnerId : null;
@@ -238,22 +234,23 @@ export function createRunnerWork(options: {
     runId: string,
     allowPendingQuestion = false,
     allowQueued = false,
+    executionId?: string,
     retryAfterAnswer = true,
   ): Steps<{
     item: WorkItemRecord;
     sessionId: string | null;
     startedIn: string | null;
-    startedBy: string | null;
   }> {
-    const execution = yield* getRunSteps(q, runId);
-    const item = execution ? yield* getWorkItemSteps(q, execution.itemId) : null;
+    const run = yield* getRunSteps(q, runId);
+    const item = run ? yield* getWorkItemSteps(q, run.itemId) : null;
+    const workId = executionId ?? (yield* runExecutionSteps(q, runId));
     const checkpointing =
       item !== null && (yield* savesFinalCheckpointSteps(q, item, runId, now()));
     if (
       !item ||
-      item.currentRunId !== runId ||
+      !(yield* runHoldsItemSteps(q, item, runId, workId)) ||
       (!checkpointing &&
-        (!["provisioning", "active"].includes(execution!.status) ||
+        (!["provisioning", "active"].includes(run!.status) ||
           item.cancelRequested ||
           (!(allowQueued && item.state === "queued") &&
             !["running", "verifying", "awaiting_input"].includes(item.state))))
@@ -269,13 +266,21 @@ export function createRunnerWork(options: {
       throw new Error("Linear task access is unavailable.");
     if (item.state === "awaiting_input" && !allowPendingQuestion && !checkpointing) {
       const question = yield* findOpenQuestionSteps(q, item.sessionId);
-      if (question?.itemId !== item.id || question.runId !== runId) {
+      const asking = workId === null ? runId : item.currentRunId;
+      if (question?.itemId !== item.id || question.runId !== asking) {
         if (retryAfterAnswer)
-          return yield* activeTaskSteps(q, runId, allowPendingQuestion, allowQueued, false);
+          return yield* activeTaskSteps(
+            q,
+            runId,
+            allowPendingQuestion,
+            allowQueued,
+            executionId,
+            false,
+          );
         throw new Error("Run has no matching open question.");
       }
     }
-    return { item, sessionId, startedIn, startedBy: start?.startedBy ?? null };
+    return { item, sessionId, startedIn };
   }
   function* taskSteps(
     q: Q,
@@ -283,12 +288,14 @@ export function createRunnerWork(options: {
     workspaceId: string,
     allowPendingQuestion = false,
     allowQueued = false,
+    executionId?: string,
   ) {
     const { item, sessionId, startedIn } = yield* activeTaskSteps(
       q,
       runId,
       allowPendingQuestion,
       allowQueued,
+      executionId,
     );
     const repository = yield* getWorkItemRepositorySteps(q, item.id);
     if (!repository) throw new Error("Run repository is not bound.");
@@ -479,19 +486,29 @@ export function createRunnerWork(options: {
     });
     return envelope;
   }
+  /* Invariant: The item, its open turn, then the runner. A stop and a report of the runner lock them in the same order. */
+  function* lockForWorkSteps(
+    q: Q,
+    { workspaceId, itemId, runnerId }: Pick<WorkCommand, "workspaceId" | "itemId" | "runnerId">,
+  ) {
+    yield* lockWorkRelationsSteps(q, workspaceId);
+    yield* getWorkItemSteps(q, itemId, true);
+    yield* lockItemTurnSteps(q, itemId);
+    return yield* runnerSteps(q, runnerId, true);
+  }
   function* assignSteps(
     q: Q,
     input: WorkCommand,
     startQueued = false,
     beforeDispatch?: (q: Q) => Steps<void>,
     deadline?: number,
+    executionId?: string,
   ) {
     const command = RunnerCommandSchema.parse(input);
     if (command.type !== "run" && command.type !== "checks" && command.type !== "review")
       throw new Error("Work command is required.");
-    yield* lockWorkRelationsSteps(q, command.workspaceId);
+    const accepting = yield* lockForWorkSteps(q, command);
     const at = now();
-    const accepting = yield* runnerSteps(q, command.runnerId, true);
     if (
       accepting.status !== "active" ||
       accepting.workspaceId !== command.workspaceId ||
@@ -499,14 +516,19 @@ export function createRunnerWork(options: {
       command.expiresAt <= at
     )
       throw new Error("Runner is not accepting this assignment.");
+    // Why: An execution works for the run that asked, so that run's own hold on the slot is not in its way.
+    const holder = executionId
+      ? (yield* getWorkItemSteps(q, command.itemId))?.currentRunId
+      : command.runId;
     const held =
-      command.type === "checks"
-        ? yield* runnerSlotsHeldBetweenCommandsSteps(q, command.runnerId, at, command.runId)
+      command.type === "checks" || executionId
+        ? yield* runnerSlotsHeldBetweenCommandsSteps(q, command.runnerId, at, holder ?? undefined)
         : 0;
     if (!(yield* runnerHasCapacitySteps(q, command.runnerId, at, command.runId, held))) {
       if (yield* runnerCancelPendingSteps(q, command.runnerId))
         throw new RunnerTeardownPending([command.runnerId]);
-      if (command.type === "checks") throw new RunnerCapacityWait([command.runnerId]);
+      if (command.type === "checks" || executionId)
+        throw new RunnerCapacityWait([command.runnerId]);
       throw new Error("Runner is occupied by active work.");
     }
     const { item, repository } = yield* taskSteps(
@@ -515,6 +537,7 @@ export function createRunnerWork(options: {
       command.workspaceId,
       false,
       startQueued,
+      executionId,
     );
     if (item.id !== command.itemId || repositoryIdOf(repository) !== command.repository.id)
       throw new Error("Run assignment repository or task changed.");
@@ -533,6 +556,9 @@ export function createRunnerWork(options: {
     )
       throw new Error("Run assignment generation conflicts.");
     const leaseUntil = Math.min(command.expiresAt, at + RUNNER_LEASE_MS);
+    const until = deadline ?? command.expiresAt - STOP_CHECKPOINT_WINDOW_MS;
+    const execution =
+      executionId ?? (command.type === "run" ? yield* sendTurnSteps(q, command, until, at) : null);
     const envelope = yield* queueSteps(q, command);
     yield* assignRunnerWorkSteps(q, {
       runId: command.runId,
@@ -541,34 +567,10 @@ export function createRunnerWork(options: {
       generation: command.generation,
       runnerFence: accepting.fence,
       commandId: command.id,
+      ...(execution ? { executionId: execution } : {}),
       leaseUntil,
     });
-    yield* parkRunnerTurnWaitSteps(q, {
-      runId: command.runId,
-      commandId: command.id,
-      generation: command.generation,
-      deadline: deadline ?? command.expiresAt - STOP_CHECKPOINT_WINDOW_MS,
-      wakeAt: command.expiresAt,
-      now: at,
-    });
     yield* deleteRunnerWorkGrantsSteps(q, command.runId);
-    if (command.type !== "checks")
-      yield* recordRunAgentSetupSteps(q, {
-        runId: command.runId,
-        runnerId: command.runnerId,
-        agent: command.profile.agent,
-        hooks:
-          command.type === "run" && agentFacts(q, command.profile.agent)?.hooks
-            ? [
-                { name: "Paws Closeout", event: "stop" },
-                ...(command.hooks ?? []).map((hook) => ({
-                  name: hook.command,
-                  event: hook.event,
-                })),
-              ]
-            : [],
-        at,
-      });
     if (beforeDispatch) yield* beforeDispatch(q);
     if (item.state === "queued")
       yield* applyWorkItemEventSteps(q, item.id, "dispatched", { now: at });
@@ -578,6 +580,7 @@ export function createRunnerWork(options: {
     const command = RunnerCommandSchema.parse(input);
     if (isLeasedRunnerCommand(command)) throw new Error("Use work assignment for run commands.");
     if (command.type === "helper") throw new Error("Use session assignment for helper commands.");
+    if (command.type === "checkpoint") throw new Error("Stop the turn to save its work.");
     if (command.type === "rebase")
       throw new Error("Use enqueueRepositoryCommand for repository commands.");
     return command;
@@ -591,13 +594,15 @@ export function createRunnerWork(options: {
     )
       throw new Error("Command scope or lifetime is invalid.");
     if (command.type === "cancel") {
+      const turn = yield* lockOpenTurnSteps(q, command.runId);
       const work = yield* runnerWorkAssignmentSteps(q, command.runId);
       if (!work || work.runnerId !== command.runnerId || work.generation !== command.generation)
         throw new Error("Cancellation assignment changed.");
       yield* endRunnerWorkSteps(q, work.runId, work.generation, now());
       yield* deleteRunnerWorkGrantsSteps(q, work.runId);
+      yield* endTurnSteps(q, turn, { cancelled: "Paws told the runner to stop." }, now());
     }
-    if (command.type === "handover" || command.type === "checkpoint") {
+    if (command.type === "handover") {
       const work = yield* runnerWorkAssignmentSteps(q, command.runId);
       if (
         !work ||
@@ -606,11 +611,7 @@ export function createRunnerWork(options: {
         work.endedAt !== null ||
         (yield* workCommandSteps(q, work)).type !== "run"
       )
-        throw new Error(
-          command.type === "handover"
-            ? "Handover assignment changed."
-            : "Checkpoint assignment changed.",
-        );
+        throw new Error("Handover assignment changed.");
     }
     return yield* queueSteps(q, command);
   }
@@ -786,6 +787,7 @@ export function createRunnerWork(options: {
       return store.run((q) => runnerSteps(q, runnerId));
     },
     identitySteps: runnerSteps,
+    lockForWorkSteps,
     scope(runId: string, workspaceId: string, allowQueued = false) {
       return store.run((q) => taskSteps(q, runId, workspaceId, false, allowQueued));
     },
@@ -813,6 +815,7 @@ export function createRunnerWork(options: {
         providerLaunch?: boolean;
         closeoutStopLimits?: boolean;
         testRetries?: boolean;
+        languages?: boolean;
       } = {},
     ): Promise<RunnerCommandEnvelope[]> {
       const result = await store.transaction(function* (q) {
@@ -881,7 +884,10 @@ export function createRunnerWork(options: {
               payload.type === "run" && payload.closeoutStopLimits && !supports.closeoutStopLimits;
             const omitTestRetries =
               payload.type === "checks" && payload.testRetries && !supports.testRetries;
-            if (alias || omitStopLimits || omitTestRetries) {
+            // Why: Earlier runners reject unknown fields, including an empty language list.
+            const omitLanguages = "languages" in payload && !supports.languages;
+            if (alias || omitStopLimits || omitTestRetries || omitLanguages) {
+              if (omitLanguages) delete payload.languages;
               if (omitTestRetries) delete payload.testRetries;
               if (omitStopLimits) delete payload.closeoutStopLimits;
               found.push(runnerCommandEnvelope(payload));
@@ -1032,18 +1038,15 @@ export function createRunnerWork(options: {
     },
     async heartbeat(
       runnerId: string,
-      capacity = 1,
       host: RunnerHostSample = {},
-      ceiling?: number,
-      installed?: readonly RunnerInstalledSkill[],
       runtimes?: readonly RunnerInstalledRuntime[],
       agents?: readonly RunnerInstalledAgent[],
       reported?: readonly { runId: string; generation: number; renew?: false }[],
-      repositories?: readonly string[] | null,
       terminated?: readonly { runId: string; generation: number; commandId: string }[],
       liveAfter?: number,
       accounts?: RunnerAccountCapability,
       conversations?: number,
+      signIns?: RunnerSignIns,
     ) {
       const running =
         reported && new Set(reported.map(({ runId, generation }) => `${runId}:${generation}`));
@@ -1055,39 +1058,26 @@ export function createRunnerWork(options: {
       let woke = false;
       const reply = await store.transaction(function* (q) {
         yield* runnerSteps(q, runnerId);
+        // Invariant: An execution is locked before its machine. One that was sent since then waits for the next report.
+        const executions = new Set(yield* openRunnerExecutionsSteps(q, runnerId));
+        for (const id of executions) yield* lockExecutionSteps(q, id);
         const aliveAt = yield* lastInstanceHeartbeatSteps(q);
         const offlineCredit =
           aliveAt !== null ? { offlineBudgetMs: RUNNER_OFFLINE_BUDGET_MS, aliveAt } : undefined;
         const at = now();
         const lastSeenAt = (yield* runnerStandingSteps(q, runnerId))?.lastSeenAt ?? null;
         const reconnected = (lastSeenAt ?? 0) <= at - 60_000;
-        const capacityRecorded = yield* recordRunnerCapacityWakingSteps(
-          q,
-          runnerId,
-          capacity,
-          ceiling,
-          conversations,
-          at,
-        );
-        const concurrency = capacityRecorded.concurrency;
-        woke = capacityRecorded.woke;
+        yield* recordRunnerConversationsSteps(q, runnerId, conversations);
         yield* noteRunnerSeenSteps(q, runnerId, at);
         const placementChanged =
           Object.values(host).some((value) => value !== undefined) &&
           (yield* recordRunnerHostStatusSteps(q, runnerId, host, at));
-        const skills: RunnerSkill[] | undefined = installed && (yield* skillManifestSteps(q));
-        if (installed) yield* recordRunnerSkillsSteps(q, runnerId, installed, at);
         if (runtimes) yield* recordRunnerRuntimesSteps(q, runnerId, runtimes, at);
         const known = ({ agent }: { agent: string }) => agentFacts(q, agent) !== undefined;
         if (accounts) accounts = { ...accounts, bindings: accounts.bindings.filter(known) };
-        if (agents) yield* recordRunnerAgentsSteps(q, runnerId, agents.filter(known), at);
-        if (
-          repositories !== undefined &&
-          (yield* q.transaction((savepoint) =>
-            recordRunnerRepositoriesSteps(savepoint, runnerId, repositories, at),
-          ))
-        )
-          woke = true;
+        const agentsInstalled = agents
+          ? yield* recordRunnerAgentsSteps(q, runnerId, agents.filter(known), at)
+          : false;
         yield* recordRunnerAccountCapabilitySteps(q, runnerId, accounts, at);
         if ((reconnected || placementChanged) && (yield* wakeRunnerSlotWaitsSteps(q, runnerId, at)))
           woke = true;
@@ -1106,6 +1096,14 @@ export function createRunnerWork(options: {
         const sampledAfter =
           running && liveAfter !== undefined ? Math.min(liveAfter, at) : at - RUNNER_LIVE_GRACE_MS;
         for (const row of rows) {
+          const { executionId } = row;
+          if (executionId && !executions.has(executionId)) continue;
+          function* endExecutionSteps(failed: string) {
+            if (executionId)
+              woke =
+                (yield* answerExecutionSteps(q, executionId, row.commandId, { failed }, at)) ===
+                  "saved" || woke;
+          }
           try {
             const settled = yield* acceptedSteps(q, row);
             const key = `${row.runId}:${row.generation}`;
@@ -1130,8 +1128,9 @@ export function createRunnerWork(options: {
                 at,
               });
             else if (!named && running && !settled && observed) {
-              yield* loseRunnerWorkSteps(q, row.runId, row.generation, at);
+              const gone = yield* loseRunnerWorkSteps(q, row.runId, row.generation, at);
               yield* deleteRunnerWorkGrantsSteps(q, row.runId);
+              if (gone) yield* endExecutionSteps("The runner no longer has the command.");
               fenced.push({ runId: row.runId, generation: row.generation });
               continue;
             }
@@ -1147,6 +1146,7 @@ export function createRunnerWork(options: {
             journalCaught(caughtError2, "control.heartbeat.live", null);
             yield* endRunnerWorkSteps(q, row.runId, row.generation, at);
             yield* deleteRunnerWorkGrantsSteps(q, row.runId);
+            yield* endExecutionSteps(errorSummary(caughtError2));
             fenced.push({ runId: row.runId, generation: row.generation });
           }
         }
@@ -1155,6 +1155,7 @@ export function createRunnerWork(options: {
          * out.
          */
         if (reported && terminated) yield* noteRunnerTerminationsSteps(q, runnerId, at);
+        if (signIns) yield* recordRunnerSignInsSteps(q, runnerId, signIns.left, at);
         if (reported) {
           yield* noteRunnerLiveReportSteps(q, runnerId, at);
           for (const { runId, generation, renew } of reported)
@@ -1171,30 +1172,23 @@ export function createRunnerWork(options: {
           ...(liveAfter === undefined ? {} : { observedAt: at }),
           ...(terminated === undefined ? {} : { terminated: [...terminated] }),
           ...(offlineCredit === undefined ? {} : offlineCredit),
-          ...(ceiling === undefined || concurrency === undefined ? {} : { concurrency }),
-          ...(skills === undefined ? {} : { skills }),
           ...(agentsList === undefined ? {} : { agents: agentsList }),
           firstHeartbeat: lastSeenAt === null,
+          agentsInstalled,
         };
       });
-      const { firstHeartbeat, reactivated, ...heartbeat } = reply;
+      const { firstHeartbeat, agentsInstalled, reactivated, ...heartbeat } = reply;
       if (reactivated) reactivatedRunner(store, runnerId);
       else if (woke) emitJobReady(store);
       if (firstHeartbeat && accounts)
         await options.onFirstHeartbeat?.(runnerId).catch((error: unknown) => {
           journalCaught(error, "control.heartbeat.onFirstHeartbeat", null);
         });
+      if (agentsInstalled)
+        await options.onAgentsInstalled?.(runnerId).catch((error: unknown) => {
+          journalCaught(error, "control.heartbeat.onAgentsInstalled", null);
+        });
       return heartbeat;
-    },
-    skillBundle(runnerId: string, name: string, version: string, durable = false) {
-      return store.run(function* (q) {
-        const { workspaceId } = yield* runnerSteps(q, runnerId);
-        if (durable && workspaceId !== (yield* firstWorkspaceIdSteps(q)))
-          throw new Error("Skill bundle is not registered.");
-        const skill = (yield* skillManifestSteps(q)).find((entry) => entry.name === name);
-        if (!skill || skill.version !== version) throw new Error("Skill bundle is not registered.");
-        return { ...skill, workspaceId };
-      });
     },
     issueGrant(input: { runnerId: string; runId: string; commandId: string; generation: number }) {
       return store.transaction(function* (q) {
@@ -1227,6 +1221,7 @@ export function createRunnerWork(options: {
       if (!Number.isSafeInteger(input.sequence) || input.sequence < 1)
         throw new Error("Event sequence is invalid.");
       let woke = false;
+      const step = input.event.type === "closeout" ? input.event.progress : null;
       const receipt = await store.transaction(function* (q) {
         const at = now();
         const key = {
@@ -1234,11 +1229,12 @@ export function createRunnerWork(options: {
           generation: input.generation,
           sequence: input.sequence,
         };
+        const checkpoint = input.event.type === "checkpoint" ? input.event : null;
+        const executionId =
+          step || checkpoint ? yield* lockRunExecutionSteps(q, input.runId) : null;
         const saved = yield* storedRunnerEventSteps(q, key, key.sequence);
         const work = yield* authorizedSteps(q, input, saved !== null);
         const command = yield* workCommandSteps(q, work);
-        if (input.event.type === "test_permit" && command.type !== "run")
-          throw new Error("Test permit requests belong to agent runs.");
         if (saved) {
           if ((saved.payloadSha256 ?? payloadSha256(saved.payload)) !== payloadSha256(event))
             throw new Error("Event replay changed its payload.");
@@ -1247,6 +1243,17 @@ export function createRunnerWork(options: {
         if (input.sequence !== work.lastSequence + 1) throw new Error("Event sequence has a gap.");
         const sealed = sealRunnerEvent(eventKey, input, event);
         yield* insertRunnerEventSteps(q, key, sealed, at);
+        const { event: came } = input;
+        // Why: The control plane that follows a turn answers it itself. Nobody follows a review.
+        const answered =
+          command.type === "review" &&
+          (came.type === "tool" || (came.type === "progress" && came.preparation === undefined));
+        if (answered) woke = yield* queueExecutionEventSteps(q, key, at);
+        // Why: Nobody reads along while Closeout waits for an execution, so its steps are saved as they come.
+        if (step && executionId && step.type !== "report")
+          yield* applyRunnerCloseoutStepSteps(q, command.itemId, step.head, step, at);
+        if (checkpoint && command.type === "run")
+          yield* recordTurnCheckpointSteps(q, command, checkpoint, at);
         const preview =
           input.event.type === "preview"
             ? input.event
@@ -1288,12 +1295,11 @@ export function createRunnerWork(options: {
           )) !== 1
         )
           throw new RunnerWorkFencedError("Runner work is fenced or its lease expired.");
-        if (RUNNER_WAKE_EVENT_TYPES.includes(input.event.type))
-          woke = yield* wakeRunnerTurnWaitSteps(
-            q,
-            { runId: input.runId, generation: input.generation, commandId: command.id },
-            at,
-          );
+        if (command.type === "run" && (yield* wakeTurnJobSteps(q, input.runId, came.type, at)))
+          woke = true;
+        // Invariant: A turn that Paws stops ends with the commit that it saved.
+        if (checkpoint?.reason === "stop" && (yield* endStoppedTurnSteps(q, input.runId, at)))
+          woke = true;
         return { duplicate: false };
       });
       if (woke) emitJobReady(store);
@@ -1309,8 +1315,10 @@ export function createRunnerWork(options: {
     authorizeSteps,
     async finish(runId: string, generation: number, db = store) {
       const reactivated = await db.transaction(function* (q) {
+        const turn = yield* lockOpenTurnSteps(q, runId);
         if ((yield* finishRunnerWorkSteps(q, runId, generation, now())) !== 1)
           throw new Error("Run assignment changed.");
+        yield* endTurnSteps(q, turn, { cancelled: "Paws released the runner." }, now());
         yield* deleteRunnerWorkGrantsSteps(q, runId);
         return yield* reactivateIdleSteps(
           q,
@@ -1324,11 +1332,6 @@ export function createRunnerWork(options: {
 }
 export type RunnerWork = ReturnType<typeof createRunnerWork>;
 
-export function recoverRunnerWorkStall(
-  store: Db,
-  startedAt: number,
-  lagMs: number,
-  ownerInstance: string,
-): Promise<void> {
-  return store.transaction((q) => extendStalledRunnerWorkSteps(q, startedAt, lagMs, ownerInstance));
+export function recoverRunnerWorkStall(store: Db, startedAt: number, lagMs: number): Promise<void> {
+  return store.transaction((q) => extendStalledRunnerWorkSteps(q, startedAt, lagMs));
 }

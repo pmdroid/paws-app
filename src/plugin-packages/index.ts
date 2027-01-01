@@ -1,7 +1,12 @@
+export { liveAgents } from "./agents";
+export { activeCatalog } from "./catalog";
 export { packPluginPackage } from "./build";
+export { fieldKind, skillFiles } from "./extension-parts";
 export { runPluginCli } from "./cli";
 export { handlePluginPackages } from "./http";
 export { createPluginPackages } from "./install";
+export type { PluginManifest } from "./manifest";
+export { createNamedPluginInstall } from "./named";
 export {
   createFakeNpmRegistry,
   createNpmRegistry,
@@ -9,9 +14,9 @@ export {
   type NpmRegistry,
   type RegistryFetch,
 } from "./registry";
-export { shownPlugins } from "./shown";
+export { checkRow, rowHash } from "./rows";
+export { shownPlugins, storedExtensionsSteps } from "./shown";
 export {
-  takeOwnAgents,
   missingStage,
   costExporter,
   monitoringExporter,
@@ -22,4 +27,7 @@ export {
   pluginState,
   startInstalledPlugins,
   takeInstalledVms,
+  type InstalledExtension,
 } from "./startup";
+export { HTTP_CONTRACTS, packageContracts } from "./http-contracts";
+export { createLanguageSupport } from "./languages";

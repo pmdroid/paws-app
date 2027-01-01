@@ -94,7 +94,7 @@ const INPUTS: Record<string, { accepted: object[]; refused: object[] }> = {
       { other: true },
     ],
   },
-  "event-source:ci-main": {
+  "extension:ci-main": {
     accepted: [
       event,
       { ...event, start: "start", checks: [], max_per_day: 1 },
@@ -196,7 +196,7 @@ const INPUTS: Record<string, { accepted: object[]; refused: object[] }> = {
       { ...hetzner, token: "x" },
     ],
   },
-  "agent-tool:mcp": {
+  "extension:mcp": {
     accepted: [
       {},
       servers(),
@@ -238,11 +238,11 @@ const INPUTS: Record<string, { accepted: object[]; refused: object[] }> = {
       servers(...Array.from({ length: 13 }, () => server)),
     ],
   },
-  "agent-provider:opencode": {
+  "inference-provider:google-ai-plan": {
     accepted: [{}, { googleAiPlan: false }],
     refused: [{ googleAiPlan: "no" }, { googleAiPlan: null }, { model: "x" }],
   },
-  "event-source:sentry": {
+  "extension:sentry": {
     accepted: [
       sentry,
       { ...sentry, projects: {}, start: "start", max_per_day: 50 },
@@ -283,7 +283,7 @@ const INPUTS: Record<string, { accepted: object[]; refused: object[] }> = {
       { credential: "x" },
     ],
   },
-  "stage:accessibility": {
+  "extension:accessibility": {
     accepted: [
       { pages: ["/"] },
       { pages: paths(20), colorSchemes: "dark" },
@@ -299,7 +299,19 @@ const INPUTS: Record<string, { accepted: object[]; refused: object[] }> = {
       { pages: ["/"], other: 1 },
     ],
   },
-  "stage:page-speed": {
+  "extension:high-risk": {
+    accepted: [
+      {},
+      { approve_when_reviews_are_clean: true },
+      { approve_when_reviews_are_clean: false },
+    ],
+    refused: [
+      { approve_when_reviews_are_clean: "true" },
+      { approve_when_reviews_are_clean: null },
+      { other: 1 },
+    ],
+  },
+  "extension:page-speed": {
     accepted: [
       { paths: ["/"] },
       { paths: paths(16), scriptGrowthPercent: 0.5, scriptGrowthBytes: 0 },
@@ -319,7 +331,7 @@ const INPUTS: Record<string, { accepted: object[]; refused: object[] }> = {
       { paths: ["/"], other: 1 },
     ],
   },
-  "stage:screenshots": {
+  "extension:screenshots": {
     accepted: [
       { paths: ["/", "/a?b"] },
       { paths: paths(20), ignoreSelectors: [".ad", ".ad"], approval: "human" },
@@ -338,7 +350,7 @@ const INPUTS: Record<string, { accepted: object[]; refused: object[] }> = {
       { paths: ["/"], other: 1 },
     ],
   },
-  "stage:security-scan": {
+  "extension:security-scan": {
     accepted: [
       {},
       { osv: true, minimumSeverity: "low", acceptedFindings: [] },

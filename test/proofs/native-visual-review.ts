@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import agentPictures from "../../packages/plugin-agent-pictures/src/index";
 import {
   getLinkAskSteps,
   getWorkItemSteps,
@@ -26,6 +27,7 @@ export default {
     "src/loop/orchestrator.ts",
     "src/db/visual-reviews.ts",
     "src/questions/answer-route.ts",
+    "packages/plugin-agent-pictures/src/index.ts",
     "test/proofs/fixtures/standalone-workspace.ts",
   ],
   summary:
@@ -44,13 +46,19 @@ items:
     gate: beforePR
     media: [image]
     minimum: 1
-    approval: human
+  - id: look
+    kind: agent-pictures
+    gate: beforePR
+    after: [visual-proof]
+    config:
+      evidence: visual-proof
 `,
+  verifyStages: [{ plugin: agentPictures(), displayName: "Agent pictures" }],
   storeEvidence: true,
   admission: (db) => createAdmission({ db, workspace: true }),
   agent(input) {
     if (input.purpose !== "implement") return [];
-    const second = input.prompt.includes("The reviewer requested changes");
+    const second = input.prompt.includes("The person asked for changes");
     const markId = /\.\/\.paws-visual-review\/([0-9A-HJKMNP-TV-Z]{26})\.png/.exec(
       input.prompt,
     )?.[1];

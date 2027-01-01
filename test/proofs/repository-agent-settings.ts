@@ -45,7 +45,7 @@ export default {
   },
   async run(proof) {
     const { workspace, pair, userId } = await workspaceWithRunners(proof.store);
-    runnerId = await pair("test", 2, null);
+    runnerId = await pair("test");
     await seed(proof.store, (q) => q.orm.delete(q.t.workspaceRepository));
     workspaceId = workspace.id;
     await offerFixtureModels(proof.store, runnerId, "codex", ["gpt-6.1-sol", "gpt-6.2-sol"]);
@@ -82,8 +82,8 @@ export default {
     proof.expect(
       "the run records the active YAML roles and no refusal",
       Bun.deepEquals(first.profiles, {
-        implementer: { ...implementer, model: OPUS },
-        reviewer,
+        implementer: { ...implementer, model: OPUS, provider: "anthropic" },
+        reviewer: { ...reviewer, provider: "openai" },
       }) &&
         Object.values(first.sources).join() === "repository,repository" &&
         (first.profileThoughts ?? []).length === 0,
@@ -112,8 +112,11 @@ export default {
     };
     proof.expect(
       "the second issue starts with the agents that the file then names",
-      Bun.deepEquals(second.profiles.reviewer, { agent: "codex", model: "gpt-6.2-sol" }) &&
-        Bun.deepEquals(second.sources, { implementer: "repository", reviewer: "repository" }),
+      Bun.deepEquals(second.profiles.reviewer, {
+        agent: "codex",
+        model: "gpt-6.2-sol",
+        provider: "openai",
+      }) && Bun.deepEquals(second.sources, { implementer: "repository", reviewer: "repository" }),
       second,
     );
   },

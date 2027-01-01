@@ -8,10 +8,12 @@ import {
 } from "../src/db";
 import { createRunnerHealth } from "../src/runner-health";
 import { RunnerWorkFencedError } from "../src/runner-protocol";
-import { createRunnerWork } from "../src/runner-work";
+import { createRunnerWork, createRunnerWorkHttp } from "../src/runner-work";
 import { workspaceId } from "../src/workspace";
 import { tempStore } from "./pglite";
 import { bindFixtureAccounts, seed, signInFixtureRunner } from "./pglite-fixtures";
+import { probedVms } from "./issue-vm-probe-fixture";
+import { agentNotReadyMessage } from "../src/runner-protocol";
 import { NOW, workspaceWithRunners } from "./runner-slot-fixture";
 
 const closers: (() => Promise<void>)[] = [];
@@ -23,7 +25,7 @@ async function fixture(isolation: "none" | "issue_vm" = "issue_vm") {
   const { db, close } = await tempStore();
   closers.push(close);
   const { pair, queue, workspace, userId } = await workspaceWithRunners(db);
-  const runnerId = await pair("vm", 1, null, isolation);
+  const runnerId = await pair("vm", isolation);
   for (const agent of ["codex", "opencode"]) await signInFixtureRunner(db, runnerId, agent);
   await bindFixtureAccounts(db, runnerId);
   await queue("one");
@@ -176,4 +178,92 @@ test("Paws refuses a check or a probe of another agent on an issue VM", async ()
     error: "The issue of vm doesn't use opencode, so its sign-in isn't sent to that VM.",
   });
   expect(await f.checked()).toEqual([]);
+});
+
+test("an issue VM's heartbeat keeps what its runner says is left, and Paws refuses a list it can't trust", async () => {
+  const f = await fixture();
+  const http = createRunnerWorkHttp(f.work, { log: () => undefined });
+  const beat = (body: unknown) =>
+    http(
+      new Request("https://paws.test/v1/heartbeat", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+      f.runnerId,
+    );
+  const kept = () =>
+    f.db.run((q) =>
+      q.one(
+        q.orm
+          .select({ left: q.t.runner.signInsLeft, at: q.t.runner.signInsAt })
+          .from(q.t.runner)
+          .where(eq(q.t.runner.id, f.runnerId)),
+      ),
+    );
+  expect(await kept()).toEqual({ left: null, at: null });
+  expect((await beat({}))!.status).toBe(200);
+  expect(await kept()).toEqual({ left: null, at: null });
+  const left = ["binding-1/.claude/.credentials.json", "run secret cleanup is pending"];
+  expect((await beat({ signIns: { left } }))!.status).toBe(200);
+  expect(await kept()).toEqual({ left, at: NOW });
+  for (const bad of [
+    { left: [""] },
+    { left: ["x".repeat(201)] },
+    { left: Array.from({ length: 21 }, (_, n) => `binding-${n}`) },
+    { left: [], extra: true },
+    { left: "none" },
+  ])
+    expect((await beat({ signIns: bad }))!.status).toBe(403);
+  expect(await kept()).toEqual({ left, at: NOW });
+  expect((await beat({ signIns: { left: [] } }))!.status).toBe(200);
+  expect(await kept()).toEqual({ left: [], at: NOW });
+});
+
+const MINUTE = 60_000;
+async function checkedVm() {
+  const f = await probedVms();
+  closers.push(f.close);
+  const runnerId = await f.vm("one");
+  f.onResult.run = async () => undefined;
+  const pass = async (ms: number) => {
+    await f.later(ms, runnerId);
+    await f.health.refresh();
+    return (await f.names(runnerId)).length;
+  };
+  await f.health.refresh();
+  return { ...f, runnerId, pass };
+}
+
+test("an issue VM's first refused sign-in is checked once more after a minute", async () => {
+  const f = await checkedVm();
+  await f.answer(await f.next(f.runnerId), { signedIn: false });
+  expect(await f.pass(MINUTE - 1)).toBe(1);
+  expect(await f.pass(1)).toBe(2);
+  expect(await f.pass(MINUTE)).toBe(2);
+  await f.answer(await f.next(f.runnerId), { signedIn: false });
+  expect(await f.pass(MINUTE)).toBe(2);
+  expect(await f.pass(60 * MINUTE)).toBe(2);
+});
+
+test("a second check that passes clears the refusal, and a later one gets its own second check", async () => {
+  const f = await checkedVm();
+  await f.answer(await f.next(f.runnerId), { signedIn: false });
+  expect(await f.pass(MINUTE)).toBe(2);
+  await f.answer(await f.next(f.runnerId));
+  expect(await f.pass(MINUTE)).toBe(2);
+  expect(await f.pass(30 * MINUTE)).toBe(3);
+  await f.answer(await f.next(f.runnerId), { signedIn: false });
+  expect(await f.pass(MINUTE)).toBe(4);
+});
+
+test("an agent that isn't ready yet isn't taken for signed out", async () => {
+  const f = await checkedVm();
+  await f.answer(await f.next(f.runnerId), {
+    error: agentNotReadyMessage("claude"),
+    signedIn: false,
+  });
+  const health = await f.db.run((q) => q.all(q.orm.select().from(q.t.agentAccountHealth)));
+  expect(health.map((row) => row.state)).not.toContain("auth_required");
+  expect(await f.pass(5 * MINUTE)).toBe(2);
 });

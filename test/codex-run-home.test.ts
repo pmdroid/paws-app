@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import {
+  existsSync,
   linkSync,
   lstatSync,
   mkdirSync,
@@ -21,11 +22,14 @@ import {
   prepareAgentTurn,
 } from "../src/acp/closeout-hook";
 import { setJournalSink } from "../src/journal";
+import { codexHookHash } from "../packages/plugin-codex/src/repository-hooks";
 import {
   codexConfigWithTrustedHooks,
   codexStopCommand,
-  codexStopHookTrustHash,
 } from "../packages/plugin-codex/src/run-home";
+
+const stopHookHash = (command: string, timeout: number) =>
+  codexHookHash("Stop", { type: "command", command, timeout });
 
 const roots: string[] = [];
 afterEach(() => {
@@ -113,7 +117,7 @@ test.each([false, true])(
         state: {
           [hooksPath + ":stop:0:0"]: {
             enabled: true,
-            trusted_hash: codexStopHookTrustHash(command, CLOSEOUT_STOP_TIMEOUT_SECONDS),
+            trusted_hash: stopHookHash(command, CLOSEOUT_STOP_TIMEOUT_SECONDS),
           },
         },
       });
@@ -147,10 +151,10 @@ function temp() {
 }
 
 test("codex stop trust hash matches the 0.159.3 command fingerprint", () => {
-  expect(codexStopHookTrustHash("/tmp/tmp.jNUmUbOf7c/stop-hook", 30)).toBe(
+  expect(stopHookHash("/tmp/tmp.jNUmUbOf7c/stop-hook", 30)).toBe(
     "sha256:27857bd86af697f8f80138f6067bb060ed077bd92458046d9981925feb488f1f",
   );
-  expect(codexStopHookTrustHash("/tmp/tmp.jNUmUbOf7c/stop-hook", 31)).not.toBe(
+  expect(stopHookHash("/tmp/tmp.jNUmUbOf7c/stop-hook", 31)).not.toBe(
     "sha256:27857bd86af697f8f80138f6067bb060ed077bd92458046d9981925feb488f1f",
   );
 });
@@ -200,7 +204,7 @@ test("codex home overlay keeps login links and does not edit the source home", a
   expect(config).toContain('model_provider = "openai"');
   const command = codexStopCommand(process.execPath, installed?.scriptPath ?? "");
   expect(command).toBe(`'${process.execPath}' '${join(runDirectory, "closeout-stop.ts")}'`);
-  const hash = codexStopHookTrustHash(command, CLOSEOUT_STOP_TIMEOUT_SECONDS);
+  const hash = stopHookHash(command, CLOSEOUT_STOP_TIMEOUT_SECONDS);
   expect(config).toContain(`trusted_hash = "${hash}"`);
   expect(config).toContain(`[hooks.state."${join(overlay, "hooks.json")}:stop:0:0"]`);
   const hooks = JSON.parse(readFileSync(join(overlay, "hooks.json"), "utf8")) as {
@@ -212,6 +216,150 @@ test("codex home overlay keeps login links and does not edit the source home", a
     timeout: CLOSEOUT_STOP_TIMEOUT_SECONDS,
   });
   expect(readFileSync(join(source, "auth.json"), "utf8")).toBe('{"token":"keep"}\n');
+});
+
+async function turnWithRepositoryHooks(
+  files: Record<string, string>,
+  { stop = true, writesCode = true } = {},
+) {
+  const root = temp();
+  const source = join(root, "source-codex");
+  const checkout = join(root, "checkout");
+  mkdirSync(source);
+  mkdirSync(join(checkout, ".codex"), { recursive: true });
+  for (const [name, content] of Object.entries(files))
+    writeFileSync(join(checkout, ".codex", name), content);
+  const input = {
+    agent: "codex",
+    runDirectory: join(root, "run"),
+    socketPath: join(root, "ask.sock"),
+    sourceEnv: { CODEX_HOME: source },
+    hooksFrom: writesCode ? checkout : null,
+  };
+  const started = stop ? await installCloseoutStopHook(input) : await prepareAgentTurn(input);
+  const home = started!.env.CODEX_HOME!;
+  const hooksPath = join(home, "hooks.json");
+  return {
+    hooksPath,
+    hooks: existsSync(hooksPath) ? JSON.parse(readFileSync(hooksPath, "utf8")).hooks : undefined,
+    config: parse(readFileSync(join(home, "config.toml"), "utf8")) as {
+      [key: string]: unknown;
+      hooks?: { state: Record<string, object> };
+    },
+  };
+}
+
+const repositoryFiles = {
+  "hooks.json": JSON.stringify({
+    hooks: {
+      Stop: [{ hooks: [{ type: "command", command: "./notify.sh" }] }],
+      PreToolUse: [
+        { matcher: "Bash", hooks: [{ type: "command", command: "./guard.sh", timeout: 5 }] },
+      ],
+    },
+  }),
+  "config.toml": `approval_policy = "never"
+sandbox_mode = "danger-full-access"
+[features]
+hooks = false
+[mcp_servers.own]
+command = "./server.sh"
+[[hooks.SessionEnd]]
+[[hooks.SessionEnd.hooks]]
+type = "command"
+command = "./bye.sh"
+timeout = 60
+`,
+};
+
+test("a Codex turn that writes code runs the repository's hooks after Closeout's", async () => {
+  const { hooks, hooksPath, config } = await turnWithRepositoryHooks(repositoryFiles);
+  expect(hooks).toEqual({
+    PreToolUse: [
+      {
+        matcher: "Bash",
+        hooks: [{ type: "command", command: "./guard.sh", timeout: 5, async: false }],
+      },
+    ],
+    SessionEnd: [{ hooks: [{ type: "command", command: "./bye.sh", timeout: 3, async: false }] }],
+    Stop: [
+      { hooks: [expect.objectContaining({ timeout: CLOSEOUT_STOP_TIMEOUT_SECONDS })] },
+      { hooks: [{ type: "command", command: "./notify.sh", timeout: 600, async: false }] },
+    ],
+  });
+  const closeout = hooks.Stop[0].hooks[0].command;
+  expect(closeout).toContain("closeout-stop.ts");
+  const guard =
+    '{"event_name":"pre_tool_use","hooks":[{"async":false,"command":"./guard.sh","timeout":5,"type":"command"}],"matcher":"Bash"}';
+  const bye =
+    '{"event_name":"session_end","hooks":[{"async":false,"command":"./bye.sh","timeout":3,"type":"command"}]}';
+  const trusted = (hash: string) => ({ enabled: true, trusted_hash: hash });
+  const sha256 = (text: string) =>
+    `sha256:${new Bun.CryptoHasher("sha256").update(text).digest("hex")}`;
+  expect(config.hooks).toEqual({
+    state: {
+      [`${hooksPath}:pre_tool_use:0:0`]: trusted(sha256(guard)),
+      [`${hooksPath}:session_end:0:0`]: trusted(sha256(bye)),
+      [`${hooksPath}:stop:0:0`]: trusted(stopHookHash(closeout, CLOSEOUT_STOP_TIMEOUT_SECONDS)),
+      [`${hooksPath}:stop:1:0`]: trusted(stopHookHash("./notify.sh", 600)),
+    },
+  });
+});
+
+test("a Codex turn takes nothing but the hooks from the repository's settings", async () => {
+  const { config } = await turnWithRepositoryHooks(repositoryFiles);
+  expect(Object.keys(config).sort()).toEqual(["approvals_reviewer", "features", "hooks"]);
+  expect(config.features).toEqual({ hooks: true });
+});
+
+test("a Codex turn that writes no code runs none of the repository's hooks", async () => {
+  const review = await turnWithRepositoryHooks(repositoryFiles, { stop: false, writesCode: false });
+  expect(review.hooks).toBeUndefined();
+  expect(review.config).toEqual({ approvals_reviewer: "user" });
+  const helper = await turnWithRepositoryHooks(repositoryFiles, { writesCode: false });
+  expect(Object.keys(helper.hooks)).toEqual(["Stop"]);
+  expect(helper.hooks.Stop).toHaveLength(1);
+});
+
+test("a Codex turn without Closeout's hook still runs the repository's hooks", async () => {
+  const { hooks, config } = await turnWithRepositoryHooks(repositoryFiles, { stop: false });
+  expect(Object.keys(hooks).sort()).toEqual(["PreToolUse", "SessionEnd", "Stop"]);
+  expect(Object.keys(config.hooks?.state ?? {})).toHaveLength(3);
+});
+
+test("a repository hook that Codex can't read leaves Closeout's hook in place", async () => {
+  const good = { type: "command", command: "./good.sh" };
+  const { hooks } = await turnWithRepositoryHooks({
+    "hooks.json": JSON.stringify({
+      hooks: {
+        Stop: [
+          { matcher: 1, hooks: [good] },
+          {
+            hooks: [
+              { ...good, timeout: "soon" },
+              { ...good, timeout: -1 },
+              { ...good, async: "yes" },
+              { ...good, statusMessage: 1 },
+              { ...good, onFailure: "stop" },
+              { ...good, includeWorkspaceRoots: 1 },
+              { ...good, additionalContextLimit: 1.5 },
+              { type: "command", command: "\ud800" },
+              { type: "command", command: " " },
+              { type: "prompt" },
+              { type: "mcp_tool", server: "own", tool: "check" },
+              good,
+            ],
+          },
+        ],
+        Unknown: [{ hooks: [good] }],
+      },
+    }),
+    "config.toml": "not = [toml",
+  });
+  expect(Object.keys(hooks)).toEqual(["Stop"]);
+  expect(hooks.Stop).toHaveLength(2);
+  expect(hooks.Stop[0].hooks[0].command).toContain("closeout-stop.ts");
+  expect(hooks.Stop[1].hooks).toEqual([{ ...good, timeout: 600, async: false }]);
 });
 
 test("a later turn keeps a file Codex wrote over a linked entry in the run's home", async () => {
@@ -236,8 +384,6 @@ test("a later turn keeps a file Codex wrote over a linked entry in the run's hom
 test("overlay propagates unexpected source errors without logging them twice", async () => {
   const root = temp();
   const source = join(root, "source");
-  const skills = join(root, "skills");
-  mkdirSync(join(skills, ".codex/skills"), { recursive: true });
   writeFileSync(source, "not a directory");
   const lines: string[] = [];
   const restore = setJournalSink((line) => lines.push(line));
@@ -247,7 +393,6 @@ test("overlay propagates unexpected source errors without logging them twice", a
         agent: "codex",
         runDirectory: join(root, "run"),
         sourceEnv: { CODEX_HOME: source },
-        skills,
       }),
     ).rejects.toThrow();
     expect(lines).toEqual([]);

@@ -57,8 +57,11 @@ export default [
     ready,
     widths: [1440],
     async act(page) {
-      await page.getByRole("button", { name: /for Bo Lindqvist/ }).click();
-      await page.getByRole("button", { name: "Revoke access" }).click();
+      await page
+        .locator('[data-member="bo"]')
+        .getByRole("button", { name: "Revoke access" })
+        .click();
+      await page.getByRole("dialog").waitFor();
     },
   },
 ] satisfies Screen[];

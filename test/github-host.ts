@@ -3,9 +3,7 @@ import {
   createGitHubAccess,
   createGitHubCodeHost,
   createGitHubInstallationCheck,
-  gitHubDelivery,
 } from "../packages/plugin-github/src/host";
-import type { GitHubDelivery } from "../packages/plugin-github/src/github";
 import type { CodeHostContext } from "../src/plugins";
 import type { ServerOptions } from "../src/server";
 import { handleCodeHostWebhook } from "../src/server/code-host-webhook";
@@ -30,12 +28,6 @@ export const scriptedApp =
     generation: 0,
   });
 
-export const noApp = async (): Promise<never> => {
-  throw new Error("No GitHub App is scripted");
-};
-
-export const notInstalled = createGitHubInstallationCheck({ resolve: noApp });
-
 function secretContext(secrets: Secrets): CodeHostContext {
   const read = async () => (typeof secrets === "function" ? secrets() : [secrets ?? []].flat());
   const none = async () => {
@@ -54,10 +46,7 @@ function secretContext(secrets: Secrets): CodeHostContext {
   };
 }
 
-type Inbox = {
-  accept: (delivery: GitHubDelivery) => Promise<unknown>;
-  issues?: (body: unknown, request: Request) => Promise<Response | null>;
-};
+type Inbox = NonNullable<Host["inbox"]>;
 
 /* Invariant: The real GitHub plugin with scripted secrets, or with those of a Paws home. */
 export function gitHubHost(
@@ -77,14 +66,7 @@ export function gitHubHost(
     plugin: createGitHubCodeHost(),
     context,
     check: async () => false,
-    ...(inbox && {
-      inbox: {
-        accept: (raw) => inbox.accept(gitHubDelivery(raw)),
-        ...(inbox.issues && {
-          issues: (raw, original) => inbox.issues!(gitHubDelivery(raw).body, original),
-        }),
-      },
-    }),
+    inbox,
   };
 }
 

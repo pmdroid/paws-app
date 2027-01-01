@@ -92,7 +92,6 @@ async function remoteFixture(
     root: join(root, "daemon"),
     controlPlaneUrl: `https://localhost:${coordinator.enrollmentPort!}`,
     serverCa: tls.cert,
-    allowedRepositories: ["fixture/allowed"],
   });
   const abort = new AbortController();
   let execution: Promise<RunAgentResult> | undefined;
@@ -328,9 +327,6 @@ export async function probeExecutionStopStates(root: string) {
           ? {
               remoteExecution: {
                 cancelItem: remote.cancelItem,
-                agentForSession() {
-                  throw new Error("Unexpected helper dispatch");
-                },
                 agentForItem() {
                   throw new Error("Unexpected item dispatch");
                 },

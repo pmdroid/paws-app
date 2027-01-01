@@ -1,3 +1,4 @@
+import { followTurn } from "./followed-turn";
 import { openStoreWithAgents } from "./agent-facts";
 import { boundResultSubmissions } from "./bound-runner-account";
 import { boundHeartbeat } from "./bound-runner-account";
@@ -131,7 +132,7 @@ async function replicas() {
   };
   const first = await instance(db);
   const second = await instance(replica?.store ?? db);
-  await first.work.heartbeat(runnerId, 1);
+  await first.work.heartbeat(runnerId);
 
   let sequence = 0;
   const item = async () => {
@@ -167,7 +168,10 @@ async function replicas() {
   ) => {
     const worktreePath = join(root, target.id);
     mkdirSync(worktreePath, { recursive: true });
-    return on.backend.forItem(target.id)({
+    return followTurn(
+      on.backend,
+      target.id,
+    )({
       profile: { agent: "claude", model: "model" },
       role: "implementer",
       itemId: target.id,

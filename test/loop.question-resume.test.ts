@@ -13,7 +13,6 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { expect, test } from "bun:test";
 import { and, eq, isNull } from "drizzle-orm";
-import { createCloseoutGate } from "../src/closeout";
 import { systemClock, JOB_KIND } from "../src/core";
 import {
   JobLoop,
@@ -310,7 +309,7 @@ async function askOnce(
               type: "update",
               update: {
                 sessionUpdate: "agent_message_chunk",
-                content: { type: "text", text: "[]" },
+                content: { type: "text", text: JSON.stringify({ findings: [] }) },
               },
             },
             { type: "end", stopReason: "end_turn" },
@@ -559,7 +558,6 @@ test("the implementer's prompt includes the project overview with its mock links
     jobs,
     outbox,
     pawsRoot: layout.pawsRoot,
-    closeoutGate: (options) => createCloseoutGate({ ...options, reviewRetryDelaysMs: [0, 0, 0] }),
     home: layout.home,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
     githubForRepository: forGitHub(() => ({

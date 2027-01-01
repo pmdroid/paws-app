@@ -14,7 +14,6 @@ export type {
   CiCheck,
   WaitingCiCheck,
   FailedCheck,
-  PassedCheck,
   MainCi,
   PullReview,
   PullMergeable,
@@ -68,13 +67,7 @@ export function readinessOf({ state, publishedAt, now }: CiQuestion): Readiness 
   const all = checks.value;
   const required = new Set(rules.value.requiredChecks);
   const forWait = () => all.map((check) => waitingCheck(check, required));
-  const ci = judgeChecks(
-    all,
-    baseChecks.value,
-    required,
-    change.base.branch,
-    publishedAt === null ? Number.NaN : now - publishedAt,
-  );
+  const ci = judgeChecks(all, baseChecks.value, required, change.base.branch, publishedAt, now);
   if (ci.outcome === "ci_failed")
     return ci.waitingChecks ? { ...ci, checksForWait: forWait() } : ci;
   const missing = missingRuns.value;
@@ -125,7 +118,8 @@ function judgeChecks(
   baseChecks: readonly HostCheck[],
   required: ReadonlySet<string>,
   baseBranch: string,
-  publishedFor: number,
+  publishedAt: number | null,
+  now: number,
 ): Readiness {
   const checks = all.filter((check) => !optional(check, required, all));
   const reported = new Set(names(all));
@@ -158,17 +152,28 @@ function judgeChecks(
       ...(onlyCancelled(failed) ? { onlyCancelled: true as const } : {}),
     };
   }
-  if (checks.length === 0 && required.size === 0)
-    return all.length === 0 && baseChecks.length === 0 && publishedFor >= NO_CI_WAIT_MS
-      ? {
-          outcome: "ready",
-          message: `No CI on this repository: no checks on the candidate or on ${baseBranch}, and none required.`,
-        }
-      : { outcome: "pending", message: "Waiting for CI on the candidate commit." };
+  if (checks.length === 0 && required.size === 0) {
+    const dueAt =
+      all.length === 0 && baseChecks.length === 0 && publishedAt !== null && publishedAt <= now
+        ? publishedAt + NO_CI_WAIT_MS
+        : null;
+    if (dueAt !== null && now >= dueAt)
+      return {
+        outcome: "ready",
+        message: `No CI on this repository: no checks on the candidate or on ${baseBranch}, and none required.`,
+      };
+    return {
+      outcome: "pending",
+      missingChecks: ["any CI check"],
+      message: "Waiting for CI on the candidate commit.",
+      ...(dueAt === null ? {} : { recheckAt: dueAt }),
+    };
+  }
   const waiting = new Set([...unreported, ...names(checks.filter((check) => !green(check)))]);
   if (waiting.size > 0)
     return {
       outcome: "pending",
+      ...(unreported.length ? { missingChecks: unreported } : {}),
       message: `Waiting for checks: ${[...waiting].sort().join(", ")}.${notes(all, required)}`,
     };
   return { outcome: "ready", message: `CI passed.${notes(all, required)}` };

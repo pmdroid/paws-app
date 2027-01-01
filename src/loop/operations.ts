@@ -17,7 +17,7 @@ import {
   type StoredQuestion,
 } from "../questions";
 
-export { halt, restartSteps, type RestartHandoff } from "../db";
+export { restartSteps, type RestartHandoff } from "../db";
 
 type Asker = QuestionAsker & { pending?: boolean; workspace?: boolean };
 type AskArgs =
@@ -28,7 +28,7 @@ export function* askSteps(q: Q, asker: Asker, ...args: AskArgs): Steps<Asked> {
   const item = yield* getWorkItemSteps(q, owner.itemId);
   assertQuestionOwner(owner, item, pending);
   const result = yield* openQuestionSteps(q, owner, ...args);
-  if (!pending && !workspace && item.state !== "queued")
+  if (!pending && !workspace)
     yield* awaitQuestionSteps(q, item, result.question, args[2]?.now ?? Date.now());
   return result;
 }

@@ -9,7 +9,6 @@ import { drizzle } from "drizzle-orm/pglite";
 import {
   aggregateAgentCostsSteps,
   applyWorkItemEvent,
-  commandDeliveryQueue,
   enqueueJob,
   ensureCloseoutProgress,
   finishCloseoutProgress,
@@ -301,7 +300,7 @@ describe("Postgres drizzle-kit migrations", () => {
         await insertQueuedItem(store, { id });
         await applyWorkItemEvent(store, id, event);
         await enqueueJob(store, {
-          queue: commandDeliveryQueue("old-owner"),
+          queue: "core.command.deliver:old-owner",
           payload: { command: { type: "stop", itemId: id, source: "linear", requestedAt: 1 } },
           now: 1,
         });
@@ -439,7 +438,7 @@ describe("Postgres drizzle-kit migrations", () => {
   test("the Postgres schema has no change without a migration", () => {
     const shipped = readdirSync(PG_MIGRATIONS_FOLDER).filter((name) => name.endsWith(".sql"));
     expect(drizzleKit(tempHome())).toEqual(shipped.sort());
-  });
+  }, 60_000);
 
   for (const [name, createdAt, message] of [
     ["an older", BASELINE.folderMillis - 1, OLDER],

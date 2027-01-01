@@ -1,3 +1,4 @@
+import { deliverGitHub } from "./github-delivery";
 import {
   askedQuestions,
   attachTestWork,
@@ -11,7 +12,7 @@ import { execFile } from "node:child_process";
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 
 import { tmpdir } from "node:os";
 
@@ -60,7 +61,7 @@ import { findOpenQuestion } from "../src/questions";
 
 import { handleStatusRequest, parseIssueDetailResponse } from "../src/dashboard";
 
-import { acceptGitHubDelivery, itemPathId, type OrchestratorOptions } from "../src/loop";
+import { itemPathId, type OrchestratorOptions } from "../src/loop";
 
 import {
   emptyReview,
@@ -106,21 +107,13 @@ export const checksOnPush =
     const branch = args.find((arg) => arg.startsWith("HEAD:refs/heads/"))?.slice(16);
     const payload = JSON.stringify({ action: "completed", check_suite: { head_branch: branch } });
     if (branch)
-      await acceptGitHubDelivery(
+      await deliverGitHub(
         db,
         { deliveryId: `checks-${(pushes += 1)}`, event: "check_suite", payload },
         Date.now(),
       );
     return result;
   };
-
-export type DemoSeed = {
-  parent: { title: string; description: string };
-  children: Array<{ slug: string; title: string; blockedBy: string[] }>;
-};
-
-export const REBASE_INSTRUCTION =
-  "The pull request no longer rebases cleanly onto main. Paws already fetched main into origin/main in your checkout. First squash this branch to one commit: note its commit subjects and Co-authored-by trailers, run `git reset --soft $(git merge-base HEAD origin/main)`, and commit once with the pull request title as the subject, the original subjects in the body and each distinct trailer kept once. Then rebase it onto origin/main without fetching again and without a merge commit, resolve every conflict so the change still does what the issue asks, and run the checks again.";
 
 export function afterPullRequest(summaries: readonly string[]): string[] {
   return summaries.slice(summaries.findIndex((line) => line.endsWith(": publishing")) + 1);
@@ -306,8 +299,11 @@ export async function runCiFix(options: {
   profiles?: Pick<OrchestratorOptions, "readRepositoryConfig" | "repositoryProfile">;
   findings?: (round: number) => Finding[];
   publicUrl?: string;
+  /* Why: GitHub's checks of the accepted commit are still running then, so the merge comes in a later turn. */
+  whileCiRuns?: (db: Db) => Promise<void>;
   config?: string;
   repositoryConfig?: string;
+  mainFiles?: Record<string, string>;
   liveLineMs?: number;
   filed?: { identifier: string; title: string; url: string | null; started: boolean };
   implement?: (
@@ -347,6 +343,8 @@ export async function runCiFix(options: {
     await withGitIdentity(() =>
       commitOnMain(layout.bare, CLOSEOUT_POLICY_WITHOUT_REVIEW, ".agents/closeout.yaml"),
     );
+  for (const [file, text] of Object.entries(options.mainFiles ?? {}))
+    await withGitIdentity(() => commitOnMain(layout.bare, text, file));
   const issues = [testIssue("ENG-94", { id: "ci-rounds", title: "Write ok.txt" })];
   const { db, close } = await tempStore();
   const queuedSummary = await queuedSummaries(db);
@@ -364,6 +362,7 @@ export async function runCiFix(options: {
   let reviewerLaunches = 0;
   let reviews = 0;
   let movedMain = false;
+  let reads = 0;
   const orchestrator = attachTestWork({
     store: db,
     issues,
@@ -374,6 +373,7 @@ export async function runCiFix(options: {
     home: layout.home,
     ...options.profiles,
     ...(options.publicUrl ? { publicUrl: options.publicUrl } : {}),
+    ...(options.whileCiRuns ? { ciReadDebounceMs: 0 } : {}),
     ...(options.liveLineMs ? { liveLineMs: options.liveLineMs } : {}),
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
     publicationGitExec,
@@ -394,6 +394,14 @@ export async function runCiFix(options: {
             await withGitIdentity(() => commitOnMain(layout.bare, "side\n", "side.txt"));
           }
           const head = (req.body as { variables: { head: string } }).variables.head;
+          if (options.whileCiRuns && reads++ < 2) {
+            await options.whileCiRuns(db);
+            const pending = fakeMergeReadiness(head);
+            pending.data.repository.object.statusCheckRollup.contexts.nodes = [
+              { name: "ci", conclusion: null },
+            ];
+            return { status: 200, body: pending };
+          }
           if (!heads.includes(head)) heads.push(head);
           if (heads.indexOf(head) >= options.failRounds) return client.request(req);
           const body = fakeMergeReadiness(head);
@@ -487,12 +495,14 @@ export async function runCiFix(options: {
     while (Date.now() < deadline) {
       const state = (await stateOf(db, "ENG-94")) ?? "";
       if (["merged", "failed"].includes(state)) break;
+      if (options.whileCiRuns && state === "awaiting_input") break;
       if (state === "awaiting_input" && (await findOpenQuestion(db, started.sessionId!))) {
         while ((await outbox.tick()).length > 0) await outbox.idle();
         if (options.answer === undefined || answered) break;
         answered = true;
         await orchestrator.answerQuestion(options.answer);
       }
+      if (reads > 1) await wakeJobs(db, JOB_KIND.merge);
       if ((await tickWithRestarts(jobs, orchestrator, db)) === null) await Bun.sleep(25);
     }
     while ((await outbox.tick()).length > 0) await outbox.idle();
@@ -705,6 +715,7 @@ export async function commitOnMain(bare: string, content: string, file = "ok.txt
   try {
     await exec("git", ["clone", bare, dir]);
     await gitIdentity(dir);
+    await mkdir(path.dirname(path.join(dir, file)), { recursive: true });
     await writeFile(path.join(dir, file), content);
     await exec("git", ["-C", dir, "add", file]);
     await exec("git", ["-C", dir, "commit", "-m", "main moves"]);
@@ -712,70 +723,6 @@ export async function commitOnMain(bare: string, content: string, file = "ok.txt
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
-}
-
-export const EXPORT_P1: Finding = {
-  severity: "P1",
-  location: "src/export.ts",
-  explanation: "export drops every row",
-  evidence: "the seeded test fails until the fix lands",
-};
-
-export function demoScript(input: {
-  purpose: string;
-  itemId: string;
-  worktree: string;
-  prompt: string;
-}): FakeScript {
-  if (input.purpose === "review") {
-    const unfixed = !existsSync(path.join(input.worktree, "fixed.txt"));
-    return /^ENG-2(-|$)/.test(input.itemId) && unfixed
-      ? { steps: reviewReporting([EXPORT_P1]) }
-      : emptyReview();
-  }
-  if (input.purpose === "fix") {
-    return {
-      steps: [
-        { type: "fs_write", path: path.join(input.worktree, "fixed.txt"), content: "fixed\n" },
-        writeOk(input.worktree),
-        { type: "end", stopReason: "end_turn" },
-      ],
-    };
-  }
-  if (/^ENG-4(-|$)/.test(input.itemId)) {
-    if (input.prompt.includes("Handoff from the previous session.")) {
-      return {
-        steps: [
-          {
-            type: "fs_write",
-            path: path.join(input.worktree, "archived.txt"),
-            content: "yes\n",
-          },
-          { type: "end", stopReason: "end_turn" },
-        ],
-      };
-    }
-    return {
-      steps: [
-        {
-          type: "ask_team",
-          question: "Include archived rows?",
-          options: ["yes", "no"],
-        },
-        { type: "end", stopReason: "end_turn" },
-      ],
-    };
-  }
-  return {
-    steps: [
-      {
-        type: "fs_write",
-        path: path.join(input.worktree, `${input.itemId}.txt`),
-        content: "done\n",
-      },
-      { type: "end", stopReason: "end_turn" },
-    ],
-  };
 }
 
 export function scriptFor(input: {
@@ -873,7 +820,7 @@ export function reviewReporting(findings: Finding[]): FakeScript["steps"] {
       type: "update",
       update: {
         sessionUpdate: "agent_message_chunk",
-        content: { type: "text", text: JSON.stringify(findings) },
+        content: { type: "text", text: JSON.stringify({ findings }) },
       },
     },
     { type: "end", stopReason: "end_turn" },

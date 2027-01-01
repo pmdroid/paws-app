@@ -8,7 +8,7 @@ import type {
   StatusSessionTimeline,
   StatusRun,
 } from "../contract";
-import { clock24, esc } from "./format";
+import { clock24, esc, decisionNote } from "./format";
 import { feedDiff, feedEntry, feedFold, feedKind } from "./issue-feed";
 import type { IssueStatusKind } from "./issue-status";
 import {
@@ -40,6 +40,7 @@ export interface TranscriptPreviewInput {
   setupAt?: number;
   checks?: string;
   session?: StatusSessionTimeline;
+  transcript?: readonly StatusActivity[];
   filters: readonly TranscriptGroup[];
 }
 
@@ -93,6 +94,17 @@ function entryHtml(
   const time = Number.isNaN(Date.parse(entry.at))
     ? ""
     : `<time datetime="${esc(entry.at)}" title="${esc(entry.at)}">${esc(clock24(entry.at))}</time>`;
+  if (!body && key.startsWith("session:") && entry.kind === "thought") {
+    const note = decisionNote(entry.text);
+    if (note)
+      return feedEntry({
+        icon: "note",
+        title: "Note",
+        time,
+        body: `<p class="issue-feed-text">${note}</p>`,
+        kind: entry.kind,
+      });
+  }
   const title = esc(
     entry.kind === "thought" && input.run?.agent
       ? pastAgentName(input.run.agent)
@@ -154,15 +166,80 @@ function filterControls(input: TranscriptPreviewInput): string {
 
 type ChatEntry = { entry: StatusActivity; key: string; author?: string };
 
-function conversation({ run, session, questions }: TranscriptPreviewInput): ChatEntry[] {
-  const entries: ChatEntry[] = (run?.activity ?? []).map((entry, index) => ({
-    entry,
-    key: `transcript:${run!.id}:${index}`,
-  }));
-  if (!session) return entries;
-  const known = new Set(entries.map(({ entry }) => entry.at + "\n" + entry.text.trim()));
+const TURN_END = "Agent turn ended";
+
+/* Why: Paws stamps a post itself, not with the time of the agent's own line. The same text further apart is another call. */
+const MIRROR_MS = 60_000;
+
+/* Invariant: One post stands for at most one call, the nearest in time, so a repeated command keeps its other calls. */
+function mirroredCalls(
+  posts: readonly { at: string; text: string }[],
+  transcript: readonly StatusActivity[],
+): Set<StatusActivity> {
+  const calls = Map.groupBy(
+    transcript.filter((entry) => entry.kind === "tool"),
+    (entry) => entry.text.trim(),
+  );
+  const mirrored = new Set<StatusActivity>();
+  for (const post of posts) {
+    const apart = (entry: StatusActivity) => Math.abs(Date.parse(entry.at) - Date.parse(post.at));
+    const [nearest] = (calls.get(post.text.trim()) ?? [])
+      .filter((entry) => !mirrored.has(entry) && apart(entry) <= MIRROR_MS)
+      .sort((a, b) => apart(a) - apart(b));
+    if (nearest) mirrored.add(nearest);
+  }
+  return mirrored;
+}
+
+function transcriptEntries(
+  transcript: readonly StatusActivity[],
+  runId: string,
+  said: Set<string>,
+  mirrored: Set<StatusActivity>,
+): ChatEntry[] {
+  return transcript.flatMap((entry, index) =>
+    entry.kind === "elicitation" ||
+    (entry.kind === "tool" ? mirrored.has(entry) : said.has(entry.text.trim()))
+      ? []
+      : [
+          {
+            entry:
+              entry.kind === "system" && !entry.text.startsWith(TURN_END)
+                ? { ...entry, kind: "thought" as const }
+                : entry,
+            key: `run-transcript:${runId}:${index}`,
+          },
+        ],
+  );
+}
+
+function conversation({
+  run,
+  session,
+  questions,
+  transcript = [],
+}: TranscriptPreviewInput): ChatEntry[] {
+  const activity = run?.activity ?? [];
+  const known = new Set(activity.map((entry) => entry.at + "\n" + entry.text.trim()));
+  const repeats = (post: StatusSessionTimeline["activities"][number]) =>
+    known.has(post.at + "\n" + post.body.trim());
+  const said = new Set([
+    ...activity.map((entry) => entry.text.trim()),
+    ...(session?.activities ?? []).map((post) => post.body.trim()),
+  ]);
+  const calls = [
+    ...activity.filter((entry) => entry.kind === "tool" || entry.kind === "action"),
+    ...(session?.activities ?? [])
+      .filter((post) => post.kind === "action" && !post.personMessage && !repeats(post))
+      .map((post) => ({ at: post.at, text: post.body })),
+  ];
+  const entries: ChatEntry[] = [
+    ...activity.map((entry, index) => ({ entry, key: `transcript:${run!.id}:${index}` })),
+    ...transcriptEntries(transcript, run?.id ?? "", said, mirroredCalls(calls, transcript)),
+  ];
+  if (!session) return entries.sort((a, b) => Date.parse(a.entry.at) - Date.parse(b.entry.at));
   for (const [i, post] of session.activities.entries()) {
-    if (known.has(post.at + "\n" + post.body.trim())) continue;
+    if (repeats(post)) continue;
     const sender = post.personMessage
       ? /^(.+?) (sent a message|queued a message|started fresh): ([\s\S]+)$/.exec(post.body)
       : null;

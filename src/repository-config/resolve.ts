@@ -1,3 +1,4 @@
+import { BUILT_IN_HIGH_RISK_GLOBS } from "../core";
 import { DEFAULT_IGNORED_COMMENT_BOTS } from "./merge";
 import type { RepositoryConfig, RepositoryRulecheck, RepositoryVm } from "./parse";
 import type { RepositoryConfigReader } from "./read";
@@ -7,10 +8,9 @@ type SettingSource = "paws.yaml" | "default";
 
 export async function repositoryDescriptionLine(
   repository: string,
-  saved?: string,
   readConfig?: RepositoryConfigReader,
 ) {
-  const text = (await readConfig?.(repository))?.description ?? saved;
+  const text = (await readConfig?.(repository))?.description;
   return text ? `${repository}: ${text.replace(/\s*[\r\n]+\s*/g, " ")}` : repository;
 }
 
@@ -35,7 +35,7 @@ export function resolveRepositorySettings(file: RepositoryConfig | undefined) {
   const config = file?.error === undefined ? file : undefined;
   return {
     ruleMode: resolve<RuleMode>(config?.rulecheck?.mode, "shadow"),
-    closeoutTest: resolve<"runner" | "ci">(config?.closeout?.test, "runner"),
+
     agents: { reviewer: config?.agents?.reviewer ?? null },
   };
 }
@@ -43,9 +43,14 @@ export function resolveRepositorySettings(file: RepositoryConfig | undefined) {
 export function resolveRepositoryMergeSettings(file: RepositoryConfig | undefined) {
   const merge = file?.error === undefined ? file?.merge : undefined;
   return {
+    ...(merge?.readyForReview ? { readyForReview: merge.readyForReview } : {}),
     packages: merge?.packages ?? [],
     parallelFiles: merge?.parallelFiles ?? [],
     highRiskPaths: merge?.highRiskPaths ?? [],
+    // Security: A missing or unreadable file asks a person about every folder.
+    ruleFilesForPerson: BUILT_IN_HIGH_RISK_GLOBS.filter(
+      (glob) => merge?.ruleFiles?.[glob] !== "checks",
+    ),
     reviewApps: merge?.reviewApps ?? [],
     ignoreCommentBots: merge?.ignoreCommentBots ?? [...DEFAULT_IGNORED_COMMENT_BOTS],
     ignoreCommentMarkers: merge?.ignoreCommentMarkers ?? [],

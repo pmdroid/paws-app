@@ -27,6 +27,7 @@ import {
 } from "../src/plugins";
 import { tempStore } from "./pglite";
 import { seed } from "./pglite-fixtures";
+import { issueAsker, issueClock, seedWork } from "./plugin-issue-fixture";
 import { savePastSiteCheck } from "./trackers";
 import { wireSourceHost, type TestSourceHost } from "./wire-sources";
 
@@ -64,6 +65,20 @@ type FakeIssue = {
   }[];
 };
 
+type NewIssue = {
+  id: string;
+  key: string;
+  creator: string;
+  created: number;
+  fields: Record<string, unknown>;
+  properties: { key: string; value: unknown }[];
+};
+const TASK = { id: "31", name: "Task", subtask: false };
+const SUBTASK = { id: "32", name: "Sub-task", subtask: true };
+const field = (fieldId: string, name: string, required = false, hasDefaultValue = false) => ({
+  ...{ fieldId, name, required, hasDefaultValue },
+});
+
 type JiraCall = { method: string; path: string; body?: unknown };
 
 /* Invariant: Jira Cloud in memory: the REST paths the plugin uses, answered from these maps. Every request must go to the one site, with Basic auth and redirects refused. */
@@ -74,6 +89,22 @@ function fakeJira() {
   const remoteLinks = new Map<string, { issue: string; body: Record<string, unknown> }>();
   const webhooks = new Map<string, Record<string, unknown>>();
   const calls: JiraCall[] = [];
+  /* Why: What Jira does with new issues. `lose` breaks a request before Jira has it or its answer after. */
+  const newIssues = {
+    type: TASK,
+    types: [SUBTASK, TASK],
+    screen: [
+      field("summary", "Summary", true),
+      field("description", "Description"),
+      field("reporter", "Reporter", true),
+      field("priority", "Priority", true, true),
+      field("assignee", "Assignee"),
+    ],
+    made: [] as NewIssue[],
+    lose: null as "before" | "after" | null,
+    status: 201,
+    shows: () => true,
+  };
   let sequence = 100;
   let webhookAllowed = true;
   let authorized = true;
@@ -84,6 +115,7 @@ function fakeJira() {
     remoteLinks,
     webhooks,
     calls,
+    newIssues,
     denyWebhooks() {
       webhookAllowed = false;
     },
@@ -144,6 +176,26 @@ function fakeJira() {
           [side]: { id, key: other.key, fields: { status: statusOf(other) } },
         };
       };
+      const meta = path.match(/^\/rest\/api\/3\/issue\/createmeta\/20001\/issuetypes(\/31)?$/);
+      if (meta) {
+        const start = Number(parsed.searchParams.get("startAt") ?? 0);
+        const { screen, types } = newIssues;
+        // Why: Jira may give fewer rows than Paws asked for, so each answer here has three.
+        return Response.json(
+          meta[1]
+            ? { startAt: start, total: screen.length, fields: screen.slice(start, start + 3) }
+            : { startAt: 0, total: types.length, issueTypes: types },
+        );
+      }
+      if (path === "/rest/api/3/issue" && method === "POST") {
+        if (newIssues.lose === "before") throw new TypeError("socket closed");
+        if (newIssues.status !== 201) return new Response("", { status: newIssues.status });
+        const id = String(++sequence);
+        const made = { id, key: `PAS-${id}`, creator: "bot-account", created: NOW, ...body };
+        newIssues.made.unshift(made);
+        if (newIssues.lose === "after") throw new TypeError("socket closed");
+        return Response.json({ id, key: made.key }, { status: 201 });
+      }
       const issueOf = (id: string) =>
         issues.get(id) ?? [...issues.values()].find((i) => i.key === id);
 
@@ -180,6 +232,27 @@ function fakeJira() {
           : new Response("", { status: 404 });
       if (path === "/rest/api/3/search/jql" && method === "POST") {
         const jql = String(body.jql);
+        const own = jql.match(/^creator = currentUser\(\) AND created >= "-(\d+)m" ORDER BY/);
+        if (own) {
+          const start = Number(body.nextPageToken ?? 0);
+          const end = start + Number(body.maxResults);
+          const rows = newIssues.made.filter(
+            (issue) =>
+              issue.creator === "bot-account" && issue.created >= NOW - Number(own[1]) * 60_000,
+          );
+          return Response.json({
+            ...(end < rows.length ? { nextPageToken: String(end) } : {}),
+            issues: (newIssues.shows() ? rows : []).slice(start, end).map((issue) => ({
+              id: issue.id,
+              key: issue.key,
+              properties: Object.fromEntries(
+                issue.properties
+                  .filter((entry) => body.properties.includes(entry.key))
+                  .map((entry) => [entry.key, entry.value]),
+              ),
+            })),
+          });
+        }
         const label = jql.match(/labels = "([^"]+)"/)?.[1];
         const found = [...issues.values()].filter(
           (issue) => !label || issue.labels.includes(label),
@@ -214,6 +287,7 @@ function fakeJira() {
               ],
               labels: issue.labels,
               project: { id: "20001", key: "PAS", name: "Widgets" },
+              issuetype: newIssues.type,
             },
           });
         if (rest === "transitions" && method === "GET")
@@ -582,6 +656,145 @@ describe.each([
         status: { resolved: true },
       },
     ]);
+  });
+
+  async function pluginIssues() {
+    const jira = fakeJira();
+    seedIssues(jira);
+    const { intake, host, starts } = await boot(jira);
+    await connect(host);
+    await seedWork(store.db, INSTANCE, "10001");
+    const clock = issueClock(NOW);
+    const ask = issueAsker(store.db, clock, () => intake.provider(INSTANCE));
+    const page = () => host.status("workspace", "jira");
+    return { jira, intake, starts, clock, ask, page, news: jira.newIssues };
+  }
+
+  test("a plugin's issue lands in the original one's project, links back and notifies nobody", async () => {
+    const { ask, news, jira, intake, starts } = await pluginIssues();
+    const answer = await ask({ title: "Tell @sam", body: "Ask @sam.\nThen\n\ngo on." });
+    const [made] = news.made;
+    expect(answer).toEqual({
+      ...{ kind: "created", key: made!.key, url: `https://${HOST}/browse/${made!.key}` },
+    });
+    const link = (text: string, href: string) => ({
+      ...{ type: "text", text, marks: [{ type: "link", attrs: { href } }] },
+    });
+    const said = (text: string) => ({ type: "text", text });
+    expect(made).toMatchObject({
+      fields: {
+        project: { id: "20001" },
+        issuetype: { id: "31" },
+        summary: "Tell @\u200bsam",
+        description: {
+          version: 1,
+          type: "doc",
+          content: [
+            {
+              type: "paragraph",
+              content: [said("Ask @\u200bsam."), { type: "hardBreak" }, said("Then")],
+            },
+            { type: "paragraph", content: [said("go on.")] },
+            {
+              type: "paragraph",
+              content: [
+                link("From PAS-7", `https://${HOST}/browse/PAS-7`),
+                said(" · "),
+                link("Work in Paws", "https://paws.example.test/issues/work"),
+              ],
+            },
+          ],
+        },
+        assignee: null,
+      },
+      properties: [{ key: "paws-id", value: { id: expect.any(String) } }],
+    });
+    expect(Object.keys(made!.fields)).not.toContain("labels");
+
+    const issue = { id: made!.id, key: made!.key, fields: { labels: [] } };
+    const created = { webhookEvent: "jira:issue_created", timestamp: NOW, issue };
+    const { request } = delivery(jira.secret(), created, "delivery-new");
+    expect((await intake.handleWebhook(INSTANCE, request)).status).toBe(200);
+    await intake.drain();
+    expect(starts).toEqual([]);
+  });
+
+  test("a subtask as the original gives an ordinary issue", async () => {
+    const { ask, news } = await pluginIssues();
+    news.type = SUBTASK;
+    news.screen = news.screen.filter(({ fieldId }) => fieldId !== "assignee");
+    expect(await ask({ body: "" })).toMatchObject({ kind: "created" });
+    expect(news.made[0]!.fields).toMatchObject({ issuetype: { id: TASK.id } });
+    expect(news.made[0]!.fields).not.toHaveProperty("assignee");
+  });
+
+  test("a lost answer from Jira finds the issue, also when it shows up late, and never makes a second one", async () => {
+    const { ask, news, clock } = await pluginIssues();
+    news.lose = "after";
+    expect(await ask()).toMatchObject({ kind: "created", key: news.made[0]!.key });
+    expect(clock.waits).toEqual([]);
+
+    const visible = clock.at + 20_000;
+    news.shows = () => clock.at >= visible;
+    expect(await ask({ key: "late" })).toMatchObject({ kind: "created" });
+    expect(clock.waits).toEqual([30_000]);
+
+    news.lose = "before";
+    expect(await ask({ key: "never" })).toMatchObject({ kind: "uncertain" });
+    news.lose = null;
+    expect(await ask({ key: "never" })).toMatchObject({ kind: "uncertain" });
+    expect(news.made).toHaveLength(2);
+  });
+
+  test("only the connected account's issue counts, and more than 300 new ones leave the answer uncertain", async () => {
+    const { ask, news } = await pluginIssues();
+    news.lose = "after";
+    const other = { id: "1", key: "PAS-1", creator: "bot-account", created: NOW, fields: {} };
+    for (const [key, crowd, creator, kind] of [
+      ["copied", 0, "sam-account", "uncertain"],
+      ["crowd", 299, "bot-account", "created"],
+      ["too-many", 300, "bot-account", "uncertain"],
+    ] as const) {
+      news.made = Array(crowd).fill({ ...other, properties: [] });
+      // Why: The other issues are newer than this one.
+      news.made.unshift = (made) => news.made.push({ ...made!, creator });
+      expect(await ask({ key })).toMatchObject({ kind });
+      expect(news.made).toHaveLength(crowd + 1);
+    }
+  });
+
+  test("the tracker's page names the fields that Jira asks for, until an issue can be made", async () => {
+    const { ask, news, page } = await pluginIssues();
+    const screen = [...news.screen];
+    news.screen.push(field("customfield_1", "Severity", true), field("components", "Team", true));
+    const problem =
+      "Jira asks for Severity, Team in a new Task of project PAS, and Paws can't fill that in.";
+    const refused = { kind: "refused" as const, why: "unavailable" as const, reason: problem };
+    expect(await ask()).toEqual(refused);
+    expect((await page()).facts).toContainEqual({ name: "New issues", text: problem });
+    expect(news.made).toEqual([]);
+    news.screen = screen;
+    expect(await ask()).toMatchObject({ kind: "created" });
+    expect((await page()).facts.map(({ name }) => name)).toEqual(["Account"]);
+  });
+
+  test("a refusal or a rate limit from Jira keeps the request for the next ask", async () => {
+    const { ask, news, jira } = await pluginIssues();
+    const refused = { kind: "refused", why: "unavailable" };
+    news.status = 429;
+    expect(await ask()).toMatchObject({ ...refused, reason: "Jira asked Paws to slow down." });
+    news.status = 400;
+    expect(await ask()).toMatchObject({
+      ...refused,
+      reason: "Jira refused the new issue. Jira answered with status 400.",
+    });
+    news.status = 201;
+    const original = jira.issues.get("10001")!;
+    jira.issues.clear();
+    expect(await ask()).toMatchObject({ ...refused, reason: expect.stringContaining("gone") });
+    jira.issues.set("10001", original);
+    expect(await ask()).toMatchObject({ kind: "created" });
+    expect(news.made).toHaveLength(1);
   });
 
   test("a label a member adds starts work, then shows the session link, the status and the pull request", async () => {

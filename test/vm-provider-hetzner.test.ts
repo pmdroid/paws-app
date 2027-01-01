@@ -20,7 +20,6 @@ import {
   openVmAllocationsSteps,
   readSettingSteps,
   recordRunnerHostStatusSteps,
-  releaseIssueVmSteps,
   updateSettingSteps,
   vmAllocationForUpdateSteps,
 } from "../src/db";
@@ -572,7 +571,7 @@ describe.each(["source", "package"] as const)("Hetzner / %s", (kind) => {
     agentsSha256: "c".repeat(64),
   };
 
-  // Why: Skill hooks run scripts from the account homes, and noexec refuses them.
+  // Why: Agents run scripts and tools from their account homes, and noexec refuses them.
   test("all issue VM setup paths give account homes 256 MiB of temporary storage that can run scripts", () => {
     const { runnerBootstrap } = fixture().open(options, bootstrapConfig);
     for (const script of [
@@ -1124,7 +1123,15 @@ async function switching(fail: FixtureOptions = {}, saved: string | null = saved
             q.orm.delete(q.t.setting).where(eq(q.t.setting.key, "vm-provider.hetzner.setup")),
           )
         : db.transaction((q) => updateSettingSteps(q, "vm-provider.hetzner.setup", () => text)),
-    release: () => db.transaction((q) => releaseIssueVmSteps(q, { id: vmId, now: Date.now() })),
+    release: () => {
+      const now = Date.now();
+      return seed(db, (q) =>
+        q.orm
+          .update(q.t.issueVm)
+          .set({ want: "asleep", wantAt: now, releasedAt: now })
+          .where(eq(q.t.issueVm.id, vmId)),
+      );
+    },
   };
 }
 
@@ -1151,7 +1158,7 @@ test("a server stays known and keeps its cost record without the package, which 
   const calls = w.api.calls.length;
   const without = await w.start("missing");
   await without.sweep();
-  expect(await w.release()).toBe(true);
+  await w.release();
   for (let pass = 1; pass < 4; pass++) await without.sweep(() => Date.now() + pass * 600_000);
   expect(await w.row()).toMatchObject({ deletedAt: null });
   expect(await w.bill()).toEqual(open);
@@ -1201,7 +1208,7 @@ test("the key saved on Hetzner's page makes the next server, which is booked unt
   expect((await page.save(id, { ...form, placement: false })).status).toBe(200);
   const off = await w.start();
   expect(off.plugin.canPlace()).toBe(false);
-  expect(await w.release()).toBe(true);
+  await w.release();
   for (let pass = 1; pass < 4; pass++) await off.sweep(() => Date.now() + pass * 600_000);
   expect((await w.row())?.state).toBe("deleted");
   expect(await w.bill()).toMatchObject({ cleanup: "deleted", endedAt: expect.any(Number) });
@@ -1283,7 +1290,7 @@ test.each([
     await w.install();
     await (await w.start()).sweep();
     const open = await w.bill();
-    expect(await w.release()).toBe(true);
+    await w.release();
 
     await w.install(changed(statement));
     const { sweep } = await w.start(state);
@@ -1324,7 +1331,7 @@ test.each([
     const early = await page.save(id, form, { token: "other-token" });
     expect(await early.json()).toEqual({ error: expect.stringContaining("still open") });
 
-    expect(await w.release()).toBe(true);
+    await w.release();
     for (let pass = 1; pass < 4; pass++) await after.sweep(() => Date.now() + pass * 600_000);
     expect((await w.row())?.state).toBe("deleted");
     expect(await w.bill()).toMatchObject({
@@ -1347,7 +1354,7 @@ test("settings that a newer version extended still work, so its server can be de
   const { plugin, sweep } = await w.start();
   expect(plugin.setup.ready).toBe(true);
   await sweep();
-  expect(await w.release()).toBe(true);
+  await w.release();
   await sweep();
   await sweep();
   expect(await w.bill()).toMatchObject({ serverId: "75", cleanup: "deleted" });
@@ -1357,7 +1364,7 @@ test("a version that can read the saved settings again deletes the server", asyn
   const w = await switching();
   await w.install();
   await (await w.start()).sweep();
-  expect(await w.release()).toBe(true);
+  await w.release();
   await w.save(savedSetup.replace('"architecture"', '"arch"'));
   expect((await w.start()).plugin.setup.ready).toBe(false);
   await w.install((code) =>
@@ -1377,7 +1384,7 @@ test("a server that is still open when its settings can't be read is named, and 
   await w.install();
   await (await w.start()).sweep();
   const open = await w.bill();
-  expect(await w.release()).toBe(true);
+  await w.release();
   await w.save("not JSON");
   const { plugin, sweep } = await w.start();
   expect(plugin.setup.note()).toContain("still open and costs money");

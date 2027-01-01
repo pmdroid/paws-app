@@ -1,6 +1,6 @@
 import { type GitHubResponse, GitHubHttpError } from "../packages/plugin-github/src/host-fault";
 import { describe, expect, test } from "bun:test";
-import { generateKeyPairSync } from "node:crypto";
+import { createHmac, generateKeyPairSync } from "node:crypto";
 import { createGitHubCodeHost } from "../packages/plugin-github/src/host";
 import { packagedPlugin } from "./packaged-plugin";
 import {
@@ -324,12 +324,36 @@ function gitHubFixture(scenario: HostScenario = {}, extra: Extra = {}) {
     generation: 1,
     details: { installationId: "5" },
   };
+  const commit = "b".repeat(40);
+  const secret = "contract-secret";
+  const body = Buffer.from(
+    JSON.stringify({
+      installation: { id: 5 },
+      repository: { full_name: "acme/widgets" },
+      action: "completed",
+      check_suite: { id: 9, head_sha: commit },
+    }),
+  );
   return {
     remote,
+    completedSuite: {
+      deliveryId: "contract-suite",
+      commit,
+      request: {
+        receivedAtMs: 1,
+        body,
+        headers: {
+          "x-github-event": "check_suite",
+          "x-github-delivery": "contract-suite",
+          "x-hub-signature-256":
+            "sha256=" + createHmac("sha256", secret).update(body).digest("hex"),
+        },
+      },
+    },
     plugin: createGitHubCodeHost({ client: remote.client, sleep: async () => {} }),
     context: fakeCodeHostContext([connection], {
       settings: { appId: "7" },
-      secrets: { "private-key": privateKey },
+      secrets: { "private-key": privateKey, "webhook-secret": secret },
     }),
     connection,
     repository: "acme/widgets",
@@ -587,6 +611,43 @@ describe("GitHub as a code host", () => {
     expect(result).toMatchObject({ outcome: "opened", change: { ref: { number: 1 } } });
   });
 
+  test("only a draft-specific GitHub refusal retries as a regular PR", async () => {
+    for (const unsupported of [false, true]) {
+      const attempts: boolean[] = [];
+      const { plugin, context, connection, remote } = gitHubFixture(
+        {},
+        {
+          answer(req) {
+            if (req.method !== "POST" || !req.path.endsWith("/pulls")) return null;
+            const draft = (req.body as { draft?: boolean }).draft === true;
+            attempts.push(draft);
+            return draft
+              ? refuse(
+                  422,
+                  unsupported
+                    ? "Draft pull requests are not supported in this repository."
+                    : "Validation Failed",
+                )
+              : null;
+          },
+        },
+      );
+      const result = await plugin.host(context, connection).changes.open({
+        repository: "acme/widgets",
+        branch: "paws/contract",
+        base: "main",
+        expectedHead: remote.branches.get("paws/contract")!,
+        title: "Test",
+        body: "",
+        draft: true,
+      });
+      expect(attempts).toEqual(unsupported ? [true, false] : [true]);
+      expect(result).toMatchObject(
+        unsupported ? { outcome: "opened", change: { draft: false } } : { outcome: "refused" },
+      );
+    }
+  });
+
   test("publishing opens, updates and comments with GitHub's own requests", async () => {
     const { plugin, context, connection, remote } = gitHubFixture();
     const { changes, requestReviewers } = plugin.host(context, connection);
@@ -602,6 +663,7 @@ describe("GitHub as a code host", () => {
         head,
         expected: head,
         changed: null,
+        begin: async () => new AbortController().signal,
         push: async () => ({ branch: "paws/contract", head }),
         ...more,
       });
@@ -616,7 +678,7 @@ describe("GitHub as a code host", () => {
     expect(writes()).toEqual([
       {
         route: `POST ${pulls}`,
-        body: { title: "Add widgets", head: "paws/contract", base: "main", body },
+        body: { title: "Add widgets", head: "paws/contract", base: "main", draft: true, body },
       },
       { route: `POST ${pulls}/1/requested_reviewers`, body: { reviewers: ["ada"] } },
     ]);
@@ -884,7 +946,7 @@ describe("GitHub's optional parts", () => {
     expect(await host.threads!.list(change.ref)).toMatchObject({ known: false });
   });
 
-  test("it adds labels, asks reviewers and attaches a picture", async () => {
+  test("it adds labels, asks reviewers and attaches a picture, and says when it can't or doesn't know", async () => {
     const attachments = createFakePullRequestArtifactAttachments();
     const added: unknown[] = [];
     const { host, change, remote } = await opened(
@@ -917,12 +979,32 @@ describe("GitHub's optional parts", () => {
     const file = { name: "a.png", contentType: "image/png", bytes: new Uint8Array([1]) };
     expect(await host.attach!(change.ref, file)).toEqual({
       state: "ready",
-      value: { url: "https://github.com/user-attachments/assets/1" },
+      value: { outcome: "attached", url: "https://github.com/user-attachments/assets/1" },
     });
     expect(attachments.grants[0]?.path).toContain("/repositories/42/pulls/1/");
     expect(
       await host.attach!(change.ref, { ...file, name: "a.txt", contentType: "text/plain" }),
-    ).toMatchObject({ state: "refused" });
+    ).toMatchObject({ state: "ready", value: { outcome: "unsupported" } });
+    const huge = { ...file, bytes: new Uint8Array(10 * 1024 * 1024 + 1) };
+    expect(await host.attach!(change.ref, huge)).toMatchObject({
+      state: "ready",
+      value: { outcome: "unsupported", message: expect.stringContaining("over GitHub's limit") },
+    });
+    expect(attachments.calls).toEqual(["grant", "upload"]);
+    attachments.assetId = 7;
+    expect(await host.attach!(change.ref, file)).toMatchObject({ value: { id: "7" } });
+    attachments.uploadAnswer = { status: 422, message: "Not an image" };
+    expect(await host.attach!(change.ref, file)).toMatchObject({
+      state: "refused",
+      message: expect.stringContaining("Not an image"),
+    });
+    attachments.uploadAnswer = { status: 502 };
+    expect(await host.attach!(change.ref, file)).toMatchObject({
+      state: "ready",
+      value: { outcome: "unknown" },
+    });
+    attachments.grantAnswer = { status: 502 };
+    expect(await host.attach!(change.ref, file)).toMatchObject({ state: "unavailable" });
   });
 
   test("it reads code owners and who may push", async () => {
@@ -1117,7 +1199,7 @@ test("the installed GitHub package opens a pull request, reads its checks and re
     }) as typeof fetch;
     const checks = await runCodeHostContract({ ...fixture, plugin: parts.plugin({}) });
     expect(checks.filter((check) => !check.ok)).toEqual([]);
-    expect(checks).toHaveLength(12);
+    expect(checks).toHaveLength(13);
     expect(fixture.remote.pulls.some((pull) => pull.merged_at !== null)).toBe(true);
   } finally {
     globalThis.fetch = previous;

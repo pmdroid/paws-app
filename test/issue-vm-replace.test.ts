@@ -1,10 +1,10 @@
+import { deadlineClock } from "./deadline-clock";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
   discardStaleAgentSessionsSteps,
   insertRunSteps,
   moveIssueVmSteps,
-  runnerOnlineSteps,
   runnerStandingSteps,
   saveIssueVmSpendSettingsSteps,
   updateSettingSteps,
@@ -21,7 +21,8 @@ import {
   recordIssueVmSteps,
   type FakeIssueVmDriver,
 } from "../src/issue-vm";
-import { planSessionRestoreSteps, sessionMoveNotice } from "../src/runner-backend/session-restore";
+import { planSessionRestoreSteps } from "../src/executions";
+import { sessionMoveNotice } from "../src/runner-backend/session-restore";
 import {
   describePglite,
   insertWorkItem,
@@ -260,6 +261,36 @@ describePglite((connect) => {
     expect(note).toContain("existing child sessions");
     expect(note).not.toContain("Moved");
   });
+  test.each([true, false])(
+    "replacement stops waiting for deletion at five minutes (hung=%s)",
+    async (hung) => {
+      const w = await world(connect, "host");
+      const old = await failedVm(w);
+      const timer = deadlineClock(300_000);
+      const entered = Promise.withResolvers<AbortSignal>();
+      const done = Promise.withResolvers<void>();
+      w.driver.delete = async (_, call) => {
+        entered.resolve(call.signal);
+        await done.promise;
+      };
+      const sweep = createIssueVmReplacer(w.db, options(w)).sweep();
+      const signal = await entered.promise;
+      try {
+        timer.advance(299_999);
+        expect(signal.aborted).toBe(false);
+        if (hung) timer.advance(1);
+        else done.resolve();
+        expect(signal.aborted).toBe(hung);
+        expect(await sweep).toMatchObject([
+          { failed: old, outcome: "replaced", oldDeleted: !hung },
+        ]);
+        expect((await rows(w.db))[0]!.deletedAt === null).toBe(hung);
+      } finally {
+        done.resolve();
+        await sweep;
+      }
+    },
+  );
   test.each(["network", "tmpfs"])(
     "a failed %s check after resume replaces the VM",
     async (check) => {
@@ -301,7 +332,6 @@ describePglite((connect) => {
     expect(w.driver.vms.has(old)).toBe(false);
     expect(w.driver.calls.at(-1)).toMatchObject({ op: "delete", name: old });
     expect((await w.db.run((q) => runnerStandingSteps(q, "runner-old")))?.revokedAt).not.toBeNull();
-    expect(await w.db.run((q) => runnerOnlineSteps(q, "runner-old", 0))).toBe(false);
 
     await createIssueVmLifecycle(w.db, options(w)).sweep();
     expect((await rows(w.db))[1]).toMatchObject({ state: "awake" });
@@ -340,9 +370,7 @@ describePglite((connect) => {
         refusal: {
           ok: false,
           reason: "spend_limit",
-          spentUsd: expect.any(Number),
-          limitUsd: 0,
-          message: expect.stringContaining("Monthly issue VM spend limit reached"),
+          message: expect.stringContaining("The workspace has reached its monthly cloud VM limit"),
         },
         oldDeleted: true,
       },

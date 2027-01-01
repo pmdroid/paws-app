@@ -375,7 +375,9 @@ export function createBoat(options: BoatOptions): BoatTransport & { id: "boat" }
           vm,
           { method: "GET", path: `/sandboxes/${id}/network?include=inboundAllow` },
           Math.max(1, Math.min(timeout.closeInbound, deadline - now())),
-        );
+        ).catch((error: unknown) => {
+          throw inboundError(vm, error, "verify");
+        });
         const policy = record(record(body)?.["network"]);
         if (
           policy?.["inbound"] !== "boat-only" ||
@@ -443,7 +445,7 @@ export function createBoat(options: BoatOptions): BoatTransport & { id: "boat" }
           status = policy(await network("GET"));
         }
       } catch (error) {
-        throw inboundError(vm, error);
+        throw inboundError(vm, error, "close");
       }
     },
 
@@ -557,7 +559,7 @@ function assertSnapshot(operation: VmOperation, name: string): string {
   );
 }
 
-function inboundError(vm: string, error: unknown): unknown {
+function inboundError(vm: string, error: unknown, action: "close" | "verify"): unknown {
   if (!isVmProviderError(error)) return error;
   const boatCode = error.detail?.split(":")[0] ?? null;
   const said = boatCode === null ? "" : ` (${boatCode})`;
@@ -567,14 +569,16 @@ function inboundError(vm: string, error: unknown): unknown {
       : error.status === 401
         ? `the boat key is missing, invalid or expired${said}`
         : error.status === 403
-          ? `the boat key may lack network.write${said}`
+          ? action === "verify"
+            ? `the boat key may lack permission to read the network policy${said}`
+            : `the boat key may lack network.write${said}`
           : null;
   return new VmProviderError(
     "closeInbound",
     error.code,
     refused === null
-      ? `boat could not close inbound access for ${vm}: ${error.message}`
-      : `boat refused to close inbound access for ${vm}: ${refused}.`,
+      ? `boat could not ${action} inbound access for ${vm}: ${error.message}`
+      : `boat refused to ${action} inbound access for ${vm}: ${refused}.`,
     error.status,
     error.detail,
     error.retryAfterMs,
@@ -598,7 +602,7 @@ async function bearer(
     throw new VmProviderError(
       operation,
       "no_token",
-      `boat ${operation}: the boat key is missing or unreadable. Save it on its page under Workspace › Plugins.`,
+      `boat ${operation}: the boat key is missing or unreadable. An admin can save it on the Boat page under Workspace › Plugins.`,
     );
   return trimmed;
 }

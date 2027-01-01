@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import { type Q, type Db } from "./db";
+import { type Q } from "./db";
 
 export type TaskScopeEstimate = {
   paths: string[];
@@ -47,12 +47,4 @@ export function* saveTaskClassificationSteps(
       .values({ taskKey, classification: stored(q, classification) })
       .onConflictDoNothing(),
   );
-}
-
-export async function saveTaskClassification(
-  store: Db,
-  taskKey: string,
-  classification: StoredTaskClassification,
-): Promise<void> {
-  await store.run((q) => saveTaskClassificationSteps(q, taskKey, classification));
 }

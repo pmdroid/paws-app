@@ -1,3 +1,4 @@
+import { deadlineClock } from "../../../../test/deadline-clock";
 import { GitHubTokenError } from "../host-fault";
 import { createVerify, generateKeyPairSync } from "node:crypto";
 import { describe, expect, test } from "bun:test";
@@ -315,3 +316,31 @@ describe("GitHub App tokens", () => {
     }
   });
 });
+
+test.each([true, false])(
+  "token minting respects a caller's cancellation and its deadline (cancel=%s)",
+  async (cancel) => {
+    const timer = deadlineClock(60_000);
+    const controller = new AbortController();
+    const client = createFetchGitHubClient(
+      async (_, init) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+        }),
+    );
+    const input = {
+      client,
+      appId: "123",
+      installationId: "123",
+      privateKeyPem: PRIVATE_KEY,
+      owner: "pmdroid",
+      repo: "paws-demo",
+      signal: controller.signal,
+    };
+    const pending = mintInstallationToken(input);
+    expect(timer.pending()).toBeGreaterThan(0);
+    if (cancel) controller.abort(new Error("stopped"));
+    else timer.advance(60_000);
+    await expect(pending).rejects.toThrow(cancel ? "stopped" : "Timed out");
+  },
+);

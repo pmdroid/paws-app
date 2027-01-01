@@ -117,18 +117,22 @@ const LAUNCH_PATHS: Record<string, (agent: Agent) => Record<string, unknown> & {
   review: (agent) => ({ type: "review", ...work(agent) }),
   "helper classify": helper("classify"),
   "helper select_repository": helper("select_repository"),
-  "helper finding_groups": helper("finding_groups"),
   "helper conversation": helper("conversation", {
     conversation: { itemId: "item", runId: "run", resumeSessionId: "session" },
   }),
-  "helper repository_summary": helper("repository_summary", {
-    summary: { repository: "acme/app" },
+  "helper look": (agent) => ({
+    type: "helper",
+    purpose: "look",
+    profile: { agent, model: null },
+    prompt: "Look at this.",
+    look: {
+      repository: "acme/app",
+      commit: "a".repeat(40),
+      minutes: 20,
+      answer: { type: "object", properties: {} },
+    },
   }),
-  "helper consult": helper("consult", { repositories: ["acme/app"] }),
   "probe collection probe_distill": helper("probe_distill"),
-  "probe collection probe_write": helper("probe_write", {
-    probe: { repository: "acme/app", path: ".agents/probes/no-raw-sql.ts" },
-  }),
   probe: (agent) => ({ type: "probe", profile: { agent, model: null } }),
   login_check: (agent) => ({ type: "login_check", agent }),
 };
@@ -319,7 +323,7 @@ describePglite((connect) => {
         const named = runnerCommandAccount(command as unknown as RunnerCommand);
         expect(named, cell).toEqual({ account, agent });
         expect(verify(envelope), cell).toEqual({ ok: false, reason: "account_unavailable" });
-        if (!path.startsWith("probe collection")) {
+        if (!path.startsWith("probe collection") && path !== "helper look") {
           const [bare] = await host.attachCredentials("runner", [sign(unsigned)]);
           expect(bare?.credential, cell).toBeUndefined();
         }

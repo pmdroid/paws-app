@@ -1,9 +1,11 @@
 import { expect, test } from "bun:test";
+import { z } from "zod";
 import {
   createFakeSettingsPlugin,
   createPluginRegistry,
   definePlugin,
   PLUGIN_API_VERSION,
+  PluginNotSetUp,
   resolvePluginInputs,
   runSettingsOf,
   settingNames,
@@ -12,6 +14,7 @@ import {
   type PluginDefinition,
   type PluginSettingsDeclaration,
 } from ".";
+import { pluginSettings } from "./settings-schema";
 
 const base = {
   kind: "agent-provider",
@@ -110,7 +113,6 @@ test("a declaration that doesn't fit its own schema is refused", () => {
     { fields: [{ id: "effort", scope: "member" }] },
     { fields: [{ id: "model", workspaceDefault: true }] },
     { actions: [{ id: "go", label: "Go", kind: "script" }] },
-    { actions: [{ id: "go", label: "Go", kind: "run", scope: "member", adminOnly: true }] },
     {
       actions: [
         { id: "go", label: "Go", kind: "run" },
@@ -189,9 +191,61 @@ test("each form gets only its own settings, and runs get the workspace's", () =>
   expect(part("member")).toEqual(["language", "nickname"]);
   expect(part("repository")).toEqual(["label", "branch"]);
   const run = (values: Record<string, unknown>) =>
-    resolvePluginInputs(createPluginRegistry([{ definition }]), { "event-source:sample": values });
+    resolvePluginInputs(createPluginRegistry([{ definition }]), { "extension:sample": values });
   expect(run({ team: "core" })[0]!.values).toMatchObject({ team: "core", language: "en" });
   expect(() => run({ nickname: "Ada" })).toThrow("unknown setting");
+});
+
+test("an extension's form opens, and work starts, before its first required value is saved", () => {
+  const required = pluginSettings({
+    schemaVersion: 1,
+    scope: "workspace",
+    values: z.strictObject({ team: z.string().min(1).meta({ title: "Team" }) }),
+  });
+  const { definition } = createFakeSettingsPlugin();
+  const registry = createPluginRegistry([{ definition: { ...definition, settings: required } }]);
+  const read = (saved: Record<string, unknown>, mode: "run" | "settings" = "settings") =>
+    resolvePluginInputs(registry, saved, undefined, mode);
+  expect(read({})).toEqual([]);
+  expect(() => read({ "extension:sample": {} })).toThrow('Check "Team"');
+  expect(read({}, "run")).toEqual([]);
+  expect(() => read({ "extension:sample": {} }, "run")).toThrow("invalid workspace configuration");
+});
+
+test("a repository's keys are checked without the workspace's values and never fill them in", () => {
+  const required = { ...schema, required: ["model", "effort"] };
+  const definition = definePlugin({
+    ...base,
+    kind: "extension",
+    settings: { ...settings, defaults: undefined, schema: required },
+  });
+  const read = (workspace: Record<string, unknown>, values: Record<string, unknown>) =>
+    resolvePluginInputs(
+      createPluginRegistry([{ definition }]),
+      { "extension:sample": workspace },
+      { source: "trusted-main", commit: "abc", values: { "extension:sample": values } },
+    );
+  for (const workspace of [{}, { model: "large" }, { model: "large", effort: "low" }]) {
+    expect(() => read(workspace, { model: "x" })).toThrow('forbidden repository override "model"');
+    expect(() => read(workspace, { typo: "x" })).toThrow('unknown setting "typo"');
+    for (const key of ["ghp_marker", "sk-marker", "a [marker](x)", "x".repeat(65)])
+      expect(() => read(workspace, { [key]: "x" })).toThrow(
+        new Error("extension:sample unknown setting"),
+      );
+  }
+  expect(() => read({ model: "large" }, { effort: "high" })).toThrow(PluginNotSetUp);
+  expect(read({ model: "large", effort: "low" }, { effort: "high" })[0]?.values).toEqual({
+    model: "large",
+    effort: "high",
+  });
+});
+
+test("work leaves out an extension nobody saved, even one that needs no values", () => {
+  const extension = definePlugin({ ...base, kind: "extension", settings });
+  const registry = createPluginRegistry([{ definition: extension }]);
+  expect(resolvePluginInputs(registry, {})).toEqual([]);
+  expect(resolvePluginInputs(registry, {}, undefined, "settings")).toHaveLength(1);
+  expect(resolvePluginInputs(registry, { "extension:sample": {} })).toHaveLength(1);
 });
 
 test("a check with settings still has its own rules for what the Closeout policy passes to it", () => {

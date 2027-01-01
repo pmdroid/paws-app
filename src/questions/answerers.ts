@@ -7,7 +7,6 @@ export type AnswerableQuestion =
   | { kind: "clarification" }
   | { kind: "repository" }
   | { kind: "runner-wait" }
-  | { kind: "runner-repository" }
   | { kind: "time-limit" }
   | { kind: "closeout-help" }
   | { kind: "ci-help" }

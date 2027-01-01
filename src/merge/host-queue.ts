@@ -12,7 +12,14 @@ export type QueueCache = {
 export type QueueMergeResult =
   | { outcome: "merged"; sha: string }
   | { outcome: "no_queue" | "review" | "conflict"; message: string }
-  | { outcome: "checks_pending"; message: string; checks?: WaitingCiCheck[]; recheckAt?: number }
+  | {
+      outcome: "checks_pending";
+      message: string;
+      checks?: WaitingCiCheck[];
+      missingChecks?: string[];
+      recheckAt?: number;
+      ask?: true;
+    }
   | { outcome: "queued"; position: number | null }
   | { outcome: "ci_failed"; message: string; failedChecks: FailedCheck[]; readiness: Readiness }
   | { outcome: "removed"; removal: Extract<QueueEntry, { state: "removed" }> }
@@ -35,7 +42,8 @@ function settled(entry: QueueEntry): QueueMergeResult | null {
 export async function mergeThroughHostQueue(
   lane: StateLane,
   head: string,
-  options: { queued: boolean; cache?: QueueCache; beforeEnqueue(): Promise<void> },
+  /* Security: `queued` means that the pull request went into the queue and the code host didn't say that it is out. */
+  options: { queued: boolean; cache?: QueueCache; beforeEnqueue(): Promise<AbortSignal> },
 ): Promise<QueueMergeResult> {
   if (await lane.isCancelled()) return CANCELLED;
   await lane.authorize?.();
@@ -48,7 +56,7 @@ export async function mergeThroughHostQueue(
     if (done) return done;
     if (options.queued && entry.value.state === "removed")
       return { outcome: "removed", removal: entry.value };
-  }
+  } else if (options.queued) return UNREAD;
   const read = await readState(lane, head);
   const { state, readiness } = read;
   if (readiness.outcome === "sha_moved")
@@ -76,8 +84,17 @@ export async function mergeThroughHostQueue(
       readiness: failed,
     };
   }
-  if (readiness.outcome === "pending")
-    return { outcome: "checks_pending", message: readiness.message, checks: readiness.checks };
+  if (readiness.outcome === "pending") {
+    const { message, checks, missingChecks, pullRunDueAt, recheckAt = pullRunDueAt } = readiness;
+    return {
+      outcome: "checks_pending",
+      message,
+      ...(checks ? { checks } : {}),
+      ...(missingChecks ? { missingChecks } : {}),
+      ...(recheckAt === undefined ? {} : { recheckAt }),
+      ...(readiness.pullRunMissing ? { ask: true } : {}),
+    };
+  }
   if (readiness.outcome !== "ready" || !state || !queue)
     return {
       outcome: readiness.message.startsWith("could not read") ? "unreadable" : "blocked",
@@ -90,9 +107,10 @@ async function enter(
   lane: StateLane,
   state: ChangeState,
   queue: HostMergeQueue,
-  beforeEnqueue: () => Promise<void>,
+  beforeEnqueue: () => Promise<AbortSignal>,
 ): Promise<QueueMergeResult> {
-  const decision = decideMerge({ way: "queue", state, publishedAt: null, now: lane.now() });
+  const publishedAt = (await lane.publishedAt?.(state.change.head.commit)) ?? null;
+  const decision = decideMerge({ way: "queue", state, publishedAt, now: lane.now() });
   if (decision.outcome === "blocked") {
     const { why, message } = decision;
     if (why === "review" || why === "conflict" || why === "unreadable")
@@ -106,9 +124,13 @@ async function enter(
       recheckAt: lane.now() + MERGES_UNKNOWN_RECHECK_MS,
     };
   if (await lane.isCancelled()) return CANCELLED;
-  await beforeEnqueue();
+  const call = await beforeEnqueue();
   if (await lane.isCancelled()) return CANCELLED;
-  const entered = await queue.enter(decision.ready, { signal: lane.signal });
+  const signal = AbortSignal.any([lane.signal, call]);
+  const entered = await queue.enter(decision.ready, { signal }).catch((error: unknown) => {
+    if (lane.signal.aborted || !call.aborted) throw error;
+    return { known: false, reason: "GitHub didn't answer in time." } as const;
+  });
   if (!entered.known) {
     const message = entered.reason.replace(/^GitHub didn't show the merge queue: /, "");
     return { outcome: /refused to add/i.test(message) ? "blocked" : "unreadable", message };

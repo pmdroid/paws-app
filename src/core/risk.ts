@@ -4,9 +4,14 @@ export type RiskClassification = {
   paths: string[];
 };
 
-export const HIGH_RISK_PATHS_FILE = ".paws/high-risk-paths";
+/* Invariant: The folders with Paws' own rules. Routing, a skipped check and the short check after a conflict fix never apply to them, whoever has to approve them. */
 export const BUILT_IN_HIGH_RISK_GLOBS = [".agents/**", ".paws/**", ".rulecheck/**"] as const;
-export const HIGH_RISK_PATHS_FILE_MAX_BYTES = 65_536;
+export type RuleFileGlob = (typeof BUILT_IN_HIGH_RISK_GLOBS)[number];
+/* Security: In a configuration repository these files say who may start an agent, so `merge.rule_files` can't leave them to the checks. */
+export const WORKFLOW_FILES = ".paws/workflows/**";
+/* Security: These folders count at every depth, because a policy can import `apps/web/.agents/checks.yaml`. */
+export const ruleFolderPaths = (folders: readonly string[]) => folders.map((glob) => `**/${glob}`);
+export const RULE_FILE_PATHS: readonly string[] = ruleFolderPaths(BUILT_IN_HIGH_RISK_GLOBS);
 export const HIGH_RISK_GLOB_MAX = 300;
 export const HIGH_RISK_GLOBS_MAX = 200;
 
@@ -27,17 +32,16 @@ export function highRiskGlobError(glob: string): string | null {
   return null;
 }
 
-export function parseHighRiskPathsFile(text: string): string[] {
-  const globs: string[] = [];
-  for (const line of text.split(/\r?\n/)) {
-    const glob = line.trim();
-    if (glob === "" || glob.startsWith("#")) continue;
-    if (highRiskGlobError(glob) !== null) continue;
-    if (!globs.includes(glob)) globs.push(glob);
-  }
-  return globs;
+/* Security: What main's policy loads from outside the rule folders. A skill is its whole folder, so a file that a change adds there counts too. */
+export function loadedRuleFiles(loaded: Iterable<string>): string[] {
+  const outside = classifyRisk([...loaded], ["**"]).paths.filter(
+    (path) => classifyRisk([path], RULE_FILE_PATHS).tier === "normal",
+  );
+  const skills = outside.filter((path) => path.endsWith("/SKILL.md"));
+  return [...outside, ...skills.map((path) => path.replace(/SKILL\.md$/, "**"))];
 }
 
+/* Why: A listed path can hold characters that mean something else in a glob, such as `app/[id]/checks.yaml`. */
 export function classifyRisk(
   changed: readonly string[],
   globs: readonly string[],
@@ -46,38 +50,39 @@ export function classifyRisk(
     .filter((glob) => highRiskGlobError(glob) === null)
     .map((glob) => new Bun.Glob(glob));
   const paths = [...new Set(changed)]
-    .filter((path) => matchers.some((matcher) => matcher.match(path)))
+    .filter((path) => globs.includes(path) || matchers.some((matcher) => matcher.match(path)))
     .sort();
   return { tier: paths.length > 0 ? "high" : "normal", paths };
 }
 
-export type RiskList = "settings" | "file" | "built-in";
+/* Why: An older Paws also saved "settings" and "file" for paths that no longer need a person before the merge. */
+export type RiskList = "settings" | "file" | "built-in" | "rule-files";
 export type RiskMatch = { path: string; lists: RiskList[] };
 
-export function classifyRiskByList(
+/* Security: Which of the changed files need a person before the merge: the rule folders that main
+ * asks a person about, and the file with that choice when the change edits the choice itself. */
+export function classifyRuleFiles(
   changed: readonly string[],
-  globs: { settings: readonly string[]; file: readonly string[] },
+  person: readonly string[],
+  choiceChangedIn: string | null,
 ): RiskClassification & { matches: RiskMatch[] } {
-  const risk = classifyRisk(changed, [
-    ...BUILT_IN_HIGH_RISK_GLOBS,
-    ...globs.settings,
-    ...globs.file,
-  ]);
-  const builtIn = classifyRisk(risk.paths, BUILT_IN_HIGH_RISK_GLOBS).paths;
-  const settings = classifyRisk(risk.paths, globs.settings).paths;
-  const file = classifyRisk(risk.paths, globs.file).paths;
+  const asked = classifyRisk(changed, person).paths;
+  const paths = [...new Set([...asked, ...(choiceChangedIn === null ? [] : [choiceChangedIn])])];
+  paths.sort();
   return {
-    ...risk,
-    matches: risk.paths.map((path) => ({
+    tier: paths.length > 0 ? "high" : "normal",
+    paths,
+    matches: paths.map((path) => ({
       path,
       lists: [
-        ...(builtIn.includes(path) ? (["built-in"] as const) : []),
-        ...(settings.includes(path) ? (["settings"] as const) : []),
-        ...(file.includes(path) ? (["file"] as const) : []),
+        ...(asked.includes(path) ? (["built-in"] as const) : []),
+        ...(path === choiceChangedIn ? (["rule-files"] as const) : []),
       ],
     })),
   };
 }
+
+export const RULE_FILE_CHOICE_CHANGED = "changes who approves Paws' rule files";
 
 const LISTED_PATHS = 20;
 

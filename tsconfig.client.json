@@ -1,0 +1,4 @@
+{
+  "extends": "./src/dashboard/tsconfig.client.json",
+  "include": ["src/dashboard/src/client", "scripts/check-*-contracts.ts"]
+}

@@ -3,10 +3,11 @@ import {
   agentAccountOverviewSteps,
   agentAccountProblemsSteps,
   usageAccountsSteps,
+  workspacePayerSteps,
   type Db,
 } from "../db";
 import { readAgentCredentialSteps } from "../credentials";
-import type { AgentProvider } from "../plugins";
+import type { AgentWithSignIns } from "../plugins";
 
 export type AgentAccountCheck = {
   name: string;
@@ -37,10 +38,13 @@ export async function agentAccountChecks(options: {
   secretsDir: string | null;
   workspaceId: string;
   now: number;
-  agents: readonly { id: string; label: string; provider: AgentProvider | null }[];
+  agents: readonly { id: string; label: string; provider: AgentWithSignIns | null }[];
 }): Promise<AgentAccountCheck[]> {
   const { store, workspaceId, now } = options;
-  const accounts = await store.run((q) => agentAccountOverviewSteps(q, workspaceId, now));
+  const payer = await store.run((q) => workspacePayerSteps(q, workspaceId));
+  const accounts = await store.run((q) =>
+    agentAccountOverviewSteps(q, workspaceId, now, payer === "workspace" ? null : undefined),
+  );
   const problems = await store.run((q) => agentAccountProblemsSteps(q, workspaceId, now));
   const holders = await store.run((q) => agentAccountHoldersSteps(q, workspaceId));
   const usage = new Map(
@@ -54,7 +58,7 @@ export async function agentAccountChecks(options: {
     const owner = `agent-provider:${agent}`;
     const mine = accounts.filter((account) => account.agent === agent && account.enabled);
     const signedIn = mine.filter((account) => account.credential !== null);
-    if (mine.length === 0)
+    if (mine.length === 0 && payer === "member")
       rows.push({
         name: `${agent}-accounts`,
         label: "Accounts",
@@ -64,7 +68,7 @@ export async function agentAccountChecks(options: {
           : { ok: true, note: true }),
         detail: `no ${label} account yet; work that names ${label} waits until a member signs in`,
       });
-    else
+    else if (mine.length > 0)
       rows.push({
         name: `${agent}-accounts`,
         label: "Accounts",
@@ -138,7 +142,7 @@ async function tokenExpiry(
   store: Db,
   secretsDir: string,
   live: Readonly<{ id: string; agent: string; auth: string | null; signInMethod: string | null }>,
-  provider: AgentProvider,
+  provider: AgentWithSignIns,
   now: number,
 ): Promise<{ expiresAt: number } | null> {
   if (live.auth === "api_key") return null;

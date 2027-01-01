@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
+import { join } from "node:path";
+import agentPictures from "../../../packages/plugin-agent-pictures/src/index";
 import { candidateRef, git, mirrorPath } from "../../../src/acp";
 import type { FakeStep } from "../../../src/acp/testing/script";
 import {
@@ -15,6 +17,10 @@ import { agentsYaml } from "../../fixture-agents";
 import { runnerCheckout } from "../../helpers";
 import candidateCi, { checks } from "../candidate-ci-shards";
 import { ACME, type LaunchInput, type Proof } from "../harness";
+import { checksOf } from "../../closeout-runner";
+
+/* Why: A change here needs a person before the merge, whatever the repository's settings say. */
+const RULE_FILE = ".agents/notes.md";
 
 /* Why: Commits the change, then publishes the screenshot the visual review asks about. */
 function publishScreenshot(input: LaunchInput): FakeStep[] {
@@ -52,21 +58,23 @@ export function runnerApproval(mode: "risk" | "visual" | "missing" | "moved"): P
     publicUrl: "https://paws.example",
     storeEvidence: visualReview,
     files: { ".gitignore": "*.png\n", ".rulecheck/rules/proof.yaml": "proof\n" },
-    readRepositoryConfig: async () =>
-      parseRepositoryConfig(
-        `${agentsYaml()}closeout: { test: runner }\n${visualReview ? "" : "merge: { high_risk_paths: [widgets.txt] }\n"}`,
-      ),
+    readRepositoryConfig: async () => parseRepositoryConfig(agentsYaml()),
     policy: `specVersion: "0.1"
 items:
   - { id: test, kind: command, gate: beforePR, exec: ["true"], timeoutSeconds: 10 }
-${visualReview ? "  - { id: visual-review, kind: evidence, gate: beforePR, media: [image], minimum: 1, approval: human }\n" : ""}`,
+${visualReview ? "  - { id: visual-review, kind: evidence, gate: beforePR, media: [image], minimum: 1 }\n  - { id: look, kind: agent-pictures, gate: beforePR, after: [visual-review], config: { evidence: visual-review } }\n" : ""}`,
+    ...(visualReview
+      ? { verifyStages: [{ plugin: agentPictures(), displayName: "Agent pictures" }] }
+      : {}),
     agent(input) {
-      return visualReview && input.purpose === "implement"
-        ? publishScreenshot({
-            ...input,
-            worktree: runnerCheckout(process.env.PAWS_HOME!, input.itemId),
-          })
-        : candidateCi.agent(input);
+      if (input.purpose !== "implement") return candidateCi.agent(input);
+      const worktree = runnerCheckout(process.env.PAWS_HOME!, input.itemId);
+      if (visualReview) return publishScreenshot({ ...input, worktree });
+      return [
+        { type: "fs_write", path: join(worktree, RULE_FILE), content: "One shelf.\n" },
+        { type: "terminal", command: "git", args: ["add", RULE_FILE], cwd: worktree },
+        ...candidateCi.agent(input),
+      ];
     },
     closeoutGate(options) {
       const gate = createCloseoutGate(options);
@@ -86,7 +94,7 @@ ${visualReview ? "  - { id: visual-review, kind: evidence, gate: beforePR, media
           const run = remote.agentForItem();
           return async (options) => {
             const result = await run(options);
-            if (!options.checksCommand || !result.closeoutReport) return result;
+            if (!checksOf(options) || !result.closeoutReport) return result;
             taskId = options.itemId;
             const report = JSON.parse(result.closeoutReport);
             report.rulecheck = { outcome: "clean", findings: [], version: "proof", stderrTail: "" };
@@ -118,7 +126,7 @@ ${visualReview ? "  - { id: visual-review, kind: evidence, gate: beforePR, media
         let head = ask.headCommit;
         if (mode === "moved") {
           const tree = runnerCheckout(pawsRoot, taskId);
-          await Bun.write(`${tree}/widgets.txt`, "13\n");
+          await Bun.write(join(tree, RULE_FILE), "Two shelves.\n");
           await gitIdentity(tree);
           await git(["-C", tree, "commit", "-qa", "--amend", "--no-edit"]);
           head = (await git(["-C", tree, "rev-parse", "HEAD"])).trim();

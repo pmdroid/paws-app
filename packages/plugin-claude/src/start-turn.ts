@@ -1,26 +1,33 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { mergeHooks, type AgentTurnInput, type AgentTurnStart } from "../../../src/plugins/api";
+import type { AgentTurnInput, AgentTurnStart } from "../../../src/plugins/api";
 
-function hookOptions({ stop, hooks, route }: AgentTurnInput) {
+function hookOptions({ stop, route }: AgentTurnInput) {
   if (!stop) return undefined;
   const { bunPath, scriptPath } = stop;
+  const env = { CLAUDE_CODE_STOP_HOOK_BLOCK_CAP: String(stop.blocks) };
   return {
     settings: {
-      hooks: mergeHooks(
-        {
-          type: "command",
-          command: route ? "/usr/bin/env" : bunPath,
-          args: route
-            ? ["-u", "ANTHROPIC_AUTH_TOKEN", bunPath, "--no-env-file", scriptPath]
-            : [scriptPath],
-          timeout: stop.timeout,
-        },
-        hooks,
-        (hook) => ({ command: hook.interpreter, args: [hook.scriptPath] }),
-      ),
+      // Security: The repository's settings could name a lower number. These win over them.
+      env,
+      hooks: {
+        Stop: [
+          {
+            hooks: [
+              {
+                type: "command",
+                command: route ? "/usr/bin/env" : bunPath,
+                args: route
+                  ? ["-u", "ANTHROPIC_AUTH_TOKEN", bunPath, "--no-env-file", scriptPath]
+                  : [scriptPath],
+                timeout: stop.timeout,
+              },
+            ],
+          },
+        ],
+      },
     },
-    env: { CLAUDE_CODE_STOP_HOOK_BLOCK_CAP: String(stop.blocks) },
+    env,
   };
 }
 
@@ -40,8 +47,12 @@ export async function startClaudeTurn(input: AgentTurnInput): Promise<AgentTurnS
           ...(input.route
             ? { settingSources: [] }
             : options && { settingSources: ["user", "project"] }),
-          settings: { ...options?.settings, attribution: { commit: "", pr: "" } },
-          ...(input.skills ? { additionalDirectories: [input.skills] } : {}),
+          settings: {
+            ...options?.settings,
+            // Security: Always set, because the repository's settings could turn off Closeout's hook too.
+            disableAllHooks: !input.hooksFrom && !input.stop,
+            attribution: { commit: "", pr: "" },
+          },
         },
       },
     },

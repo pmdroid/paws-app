@@ -7,11 +7,13 @@ export const PLUGIN_KINDS = [
   "agent-provider",
   "code-host",
   "connected-app",
+  "language",
   "exporter",
   "agent-tool",
-  "event-source",
   "secrets-provider",
   "inference-provider",
+  "model-catalog",
+  "extension",
 ] as const;
 
 export type JsonValue =
@@ -55,10 +57,9 @@ export type PluginAction = Readonly<{
   label: string;
   // Invariant: Only "connect" may answer with a page to open.
   kind: "check" | "connect" | "run";
+  // Security: Only admins press a "workspace" button. A "member" button acts for the person who presses it.
   scope?: "workspace" | "member";
   confirm?: string;
-  // Security: True unless the plugin says otherwise. A "member" button acts only for the person who presses it, so it is never for admins only.
-  adminOnly?: boolean;
   // Why: Shows only Connect or only Disconnect, going by `connected` in the plugin's `settingsStatus`.
   when?: "connected" | "disconnected";
 }>;
@@ -136,7 +137,24 @@ export type PluginDefinition = Readonly<{
   // Security: The only sites that the plugin's links and its "connect" buttons may open, as "example.com" or "example.com:8443". A subdomain needs its own entry.
   hosts?: readonly string[];
   settings?: PluginSettingsDeclaration;
-  tools?: readonly import("./stage-api").StageTool[];
+  // Why: The other plugins and settings that this one is useful with. Admins see them as a checklist on its page.
+  /* Security: Its part under `events` in a repository's paws.yaml. A repository only narrows there what the workspace allows. */
+  repositoryEvent?: string;
+  worksWith?: readonly Readonly<{
+    // Why: Another plugin is "kind:name".
+    with: "background-helpers" | `${string}:${string}`;
+    label: string;
+    for: string;
+    optional?: true;
+    // Why: A ready-made entry for the other plugin's list, such as one MCP server.
+    entry?: Readonly<{
+      // Security: Never a key. The build refuses a field for one.
+      value: Readonly<{ id: string; [key: string]: JsonValue }>;
+      // Invariant: What an entry with this `id` has to contain before it counts.
+      must?: Readonly<Record<string, JsonValue>>;
+    }>;
+  }>[];
+  tools?: readonly import("./extension-api").StageTool[];
   vm?: import("./vm-api").VmLifecyclePolicy &
     Readonly<{
       label: string;
@@ -482,6 +500,26 @@ export type IssueProviderHealthRow = Readonly<{
 
 export type IssueRequestOptions = Readonly<{ signal?: AbortSignal }>;
 
+/* Invariant: `id` stays the same in every try for one issue, so a provider can find that issue again. */
+export type IssueCreateRequest = Readonly<{
+  id: string;
+  /* Why: The issue that the work came from. The new one goes next to it and links back to it. */
+  sourceId: string;
+  title: string;
+  body: string;
+  /* Why: The work's page in Paws, or null when Paws has no public address. */
+  workUrl: string | null;
+  /* Invariant: Set when an earlier try may have made the issue. It can't be older than this time. Look for it first. */
+  checkSince?: number;
+}>;
+
+/* Invariant: `refused` means that this try made no issue. `missing` answers a check that found none. A provider that can't tell throws. */
+export type IssueCreateResult = Readonly<
+  | { kind: "created"; key: string; url: string }
+  | { kind: "refused"; reason: string }
+  | { kind: "missing" }
+>;
+
 export interface IssueProvider {
   /* Invariant: Verify a delivery, then normalise it. Never returns events for an unverified body. */
   webhook(request: IssueWebhookRequest): Promise<IssueWebhookResult>;
@@ -496,6 +534,14 @@ export interface IssueProvider {
   /* Invariant: Whether an issue that loads could still ask Paws for work, by the rule its own starts follow. Without it, every issue that loads could. */
   accepts?(issue: IssueProviderBrief, options?: IssueRequestOptions): Promise<boolean>;
   canReadTeam?(teamId: string, options?: IssueRequestOptions): Promise<boolean>;
+  /* Invariant: A project can be shared across teams. Its id belongs to this installation. */
+  projects?(
+    cursor: string | null,
+    options?: IssueRequestOptions,
+  ): Promise<{
+    items: { id: string; name: string }[];
+    next: string | null;
+  }>;
   dependencies?(
     externalId: string,
     options?: IssueRequestOptions,
@@ -543,6 +589,10 @@ export interface IssueProvider {
     pull: IssuePullRequestLink,
     options?: IssueRequestOptions,
   ): Promise<void>;
+  /* Invariant: The new issue has no assignee and asks Paws for no work. */
+  create?(request: IssueCreateRequest, options?: IssueRequestOptions): Promise<IssueCreateResult>;
+  /* Invariant: What stops new issues, in words for an admin, or null. It reads only what is saved, because the tracker's page waits for it. */
+  createProblem?(): Promise<string | null>;
   closingKeyword(issue: Readonly<{ externalId: string; key: string }>): string;
   connection(): Promise<IssueProviderConnection>;
   health?(): Promise<readonly IssueProviderHealthRow[]>;
@@ -843,16 +893,40 @@ export type * from "./agent-api";
 export type { OptionText } from "./option-text";
 export type * from "./agent-runner-api";
 export { agentLimit } from "./agent-limits";
-export { mergeHooks } from "./agent-hooks";
 export type * from "./inference-api";
+export { floatEmbeddings, helperText } from "./helper-adapter";
+export type * from "./model-catalog-api";
 export { makerProvider } from "./maker-provider";
 export type * from "./code-host-api";
 export type * from "./code-host-parts";
 export type * from "./connected-app";
+export type * from "./language-api";
 export { credentialJson, usageHttpError, usageTokenExpired } from "./usage-response";
 export type * from "./vm-api";
 
 export type * from "./stage-api";
+export type * from "./extension-api";
+export type * from "./extension-parts";
+export type * from "./member";
+export { extension } from "./extension";
+export {
+  button,
+  page,
+  type ExtensionPage,
+  type PageButton,
+  type PageIcon,
+  type Press,
+  type Pressed,
+} from "./page";
+export * from "./workflow-parts";
+export {
+  collection,
+  type Collection,
+  type DataPart,
+  type Removed,
+  type Row,
+  type Saved,
+} from "./store";
 
 export type * from "./exporter-api";
 export type * from "./repository-tracker";

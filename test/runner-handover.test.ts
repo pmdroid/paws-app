@@ -1,3 +1,4 @@
+import { followTurn } from "./followed-turn";
 import { runnerAgentRules } from "../src/plugins";
 import { answeredCandidate } from "./published-candidate";
 import { afterAll, beforeAll, expect, test } from "bun:test";
@@ -184,25 +185,15 @@ async function setup() {
           runnerId,
           workspaceId: workspace.id,
           now: now(),
-          allowedRepositories: ["fixture/repository"],
           claimCommand: (id) => !seen.has(id) && Boolean(seen.add(id)),
         });
         if (verified.ok) {
           await work.acknowledge(runnerId, verified.command.id);
           const command = verified.command;
           if (command.type === "cancel")
-            await work.heartbeat(
-              runnerId,
-              1,
-              {},
-              undefined,
-              undefined,
-              undefined,
-              undefined,
-              undefined,
-              undefined,
-              [{ runId: command.runId, generation: command.generation, commandId: command.id }],
-            );
+            await work.heartbeat(runnerId, {}, undefined, undefined, undefined, [
+              { runId: command.runId, generation: command.generation, commandId: command.id },
+            ]);
           return command;
         }
       }
@@ -252,7 +243,10 @@ async function setup() {
     stopped = false,
   ) {
     const notices: string[] = [];
-    const running = backend.forItem(record.id)({
+    const running = followTurn(
+      backend,
+      record.id,
+    )({
       profile: { agent: "claude", model: "model" },
       role: "implementer",
       itemId: `display-${record.id}`,
@@ -653,7 +647,10 @@ test("a restarted turn whose saved work cannot be fetched fails instead of start
     baseSha: context.base,
     wipCommit: lost,
   });
-  const running = context.backend.forItem(record.id)({
+  const running = followTurn(
+    context.backend,
+    record.id,
+  )({
     profile: { agent: "claude", model: "model" },
     role: "implementer",
     itemId: `display-${record.id}`,

@@ -1,12 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
 import { JOB_KIND } from "../core";
 import {
-  createMcpGrantSteps,
   getWorkItem,
-  insertMcpWorkOriginSteps,
+  ITEM_DEPENDENCY,
+  recordItemFiledIssueSteps,
   listJobs,
   mergeQueuePosition,
-  upsertMcpClientSteps,
 } from "../db";
 import {
   createFakeMergeQueue,
@@ -15,8 +14,9 @@ import {
   pendingCi,
   type MergeHarnessPg,
 } from "../../test/merge/advance-harness";
+import { addedThroughMcp } from "../../test/mcp-origin";
 import { tempStore } from "../../test/pglite";
-import { seed } from "../../test/pglite-fixtures";
+import { insertWorkItem } from "../../test/pglite-fixtures";
 import { mergeable, type MergeFacts } from "./mergeable";
 
 let harness: MergeHarnessPg | undefined;
@@ -181,66 +181,43 @@ test("under ci, a high-risk head nobody approved is rebased and asked about once
   expect(h.github.merged).toEqual([]);
 });
 
-async function addedThroughMcp(h: MergeHarnessPg) {
-  await seed(
-    h.db,
-    (q) =>
-      q.orm
-        .insert(q.t.workspace)
-        .values({ id: "ws-mcp", linearOrganizationId: "org-mcp", name: "Acme", createdAt: 1 }),
-    (q) =>
-      q.orm
-        .insert(q.t.workspaceUser)
-        .values({ id: "user-agent", linearUserId: "agent", name: "Al", email: "al@example.test" }),
-  );
-  await h.db.run(function* (q) {
-    yield* upsertMcpClientSteps(q, {
-      workspaceId: "ws-mcp",
-      clientId: "https://agent.example/metadata.json",
-      kind: "cimd",
-      name: "Example agent",
-      redirectUris: ["https://agent.example/callback"],
-      createdAt: 0,
-      metadataFetchedAt: 0,
-    });
-    yield* createMcpGrantSteps(q, {
-      id: "G1",
-      workspaceId: "ws-mcp",
-      userId: "user-agent",
-      clientId: "https://agent.example/metadata.json",
-      label: "Connection",
-      scopes: ["paws:work:write"],
-      repositories: null,
-      expiresAt: Number.MAX_SAFE_INTEGER,
-      now: 0,
-    });
-    yield* insertMcpWorkOriginSteps(q, {
-      itemId: "ENG-1",
-      workspaceId: "ws-mcp",
-      grantId: "G1",
-      requestDigest: "digest",
-      createdAt: 0,
-    });
-  });
-}
-
-test("under ci, MCP-added work rebased onto main waits for a person to approve the new head", async () => {
-  const h = (harness = await mergeHarnessPg(await tempStore(), { settings: { mainMoved: "ci" } }));
-  const item = await h.addItem("ENG-1");
-  await addedThroughMcp(h);
-  const approved = new Set([item.accepted]);
-  h.state.risk = (head) => (approved.has(head) ? "approved" : "missing");
-  await h.moveMain("side.txt", "side\n");
-  expect(await h.pass("ENG-1")).toMatchObject({ kind: "wait", reason: "ci" });
-  const rebased = await h.remoteHead("ENG-1");
-  expect(rebased).not.toBe(item.accepted);
-  expect(await h.pass("ENG-1")).toEqual({ kind: "asked" });
-  expect(h.state.riskAsked).toEqual([rebased]);
-  expect(h.github.merged).toEqual([]);
-  approved.add(rebased);
-  expect(await h.pass("ENG-1")).toEqual({ kind: "merged" });
-  expect(h.github.merged.map((merge) => merge.expectedHeadSha)).toEqual([rebased]);
-});
+test.each(["ENG-1", "ENG-2"])(
+  "under ci, work from MCP-added %s rebased onto main waits for a person to approve the new head",
+  async (first) => {
+    const h = (harness = await mergeHarnessPg(await tempStore(), {
+      settings: { mainMoved: "ci" },
+    }));
+    const item = await h.addItem("ENG-1");
+    if (first !== "ENG-1") await insertWorkItem(h.db, first);
+    await addedThroughMcp(h.db, first);
+    if (first !== "ENG-1")
+      await h.db.run((q) =>
+        recordItemFiledIssueSteps(q, {
+          itemId: first,
+          sourceKind: ITEM_DEPENDENCY,
+          sourceRef: "ENG-1",
+          identifier: "ENG-1",
+          title: "A piece",
+          url: null,
+          started: true,
+          runId: null,
+          filedAt: 0,
+        }),
+      );
+    const approved = new Set([item.accepted]);
+    h.state.risk = (head) => (approved.has(head) ? "approved" : "missing");
+    await h.moveMain("side.txt", "side\n");
+    expect(await h.pass("ENG-1")).toMatchObject({ kind: "wait", reason: "ci" });
+    const rebased = await h.remoteHead("ENG-1");
+    expect(rebased).not.toBe(item.accepted);
+    expect(await h.pass("ENG-1")).toEqual({ kind: "asked" });
+    expect(h.state.riskAsked).toEqual([rebased]);
+    expect(h.github.merged).toEqual([]);
+    approved.add(rebased);
+    expect(await h.pass("ENG-1")).toEqual({ kind: "merged" });
+    expect(h.github.merged.map((merge) => merge.expectedHeadSha)).toEqual([rebased]);
+  },
+);
 
 test("under ci, work without an MCP origin still carries the approval to the rebased head", async () => {
   const h = (harness = await mergeHarnessPg(await tempStore(), { settings: { mainMoved: "ci" } }));

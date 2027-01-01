@@ -97,31 +97,6 @@ export function parseLinearAdministration(event: AcceptedLinearEvent): LinearAdm
   };
 }
 
-export function parseLinearSessionInstallation(
-  event: AcceptedLinearEvent,
-): (LinearInstallation & { sessionId: string; teamId: string | null }) | null {
-  const payload = verifiedPayload(event);
-  if (payload === null || readString(payload, "type") !== "AgentSessionEvent") return null;
-  const session = child(payload, "agentSession");
-  if (session === null) return null;
-  const sessionId = id(session, "id");
-  const organizationId = id(payload, "organizationId");
-  const oauthClientId = id(payload, "oauthClientId");
-  const appUserId = id(payload, "appUserId");
-  if (sessionId === null || organizationId === null || oauthClientId === null || appUserId === null)
-    return null;
-  if (event.sessionId !== sessionId) return null;
-  if (id(session, "organizationId") !== null && id(session, "organizationId") !== organizationId)
-    return null;
-  if (id(session, "appUserId") !== null && id(session, "appUserId") !== appUserId) return null;
-  const issue = child(session, "issue");
-  const teamId = issue === null ? null : reference(issue, "teamId", child(issue, "team"));
-  const issueId = reference(session, "issueId", issue);
-  if (issue !== null && (issueId === null || teamId === null)) return null;
-  if (event.issueId !== issueId) return null;
-  return { sessionId, organizationId, oauthClientId, appUserId, teamId };
-}
-
 export function parseLinearUndelegation(
   event: AcceptedLinearEvent,
   appUserId: string | null,
@@ -145,29 +120,6 @@ export function parseLinearUndelegation(
   )
     return null;
   return { organizationId, appUserId, issueId, createdAtMs };
-}
-
-export const UNDELEGATED_ISSUE_EVENT = "undelegated";
-
-export function parsePolledUndelegation(
-  event: AcceptedLinearEvent,
-  appUserId: string | null,
-  organizationId: string | null,
-): {
-  organizationId: string | null;
-  appUserId: string;
-  issueId: string;
-  createdAtMs: number;
-} | null {
-  if (event.source !== "poll" || event.issueId === null || appUserId === null) return null;
-  let payload: unknown;
-  try {
-    payload = JSON.parse(event.payload);
-  } catch {
-    return null;
-  }
-  if (!isRecord(payload) || readString(payload, "kind") !== UNDELEGATED_ISSUE_EVENT) return null;
-  return { organizationId, appUserId, issueId: event.issueId, createdAtMs: event.updatedAtMs };
 }
 
 export type LinearIssueClosedState = "completed" | "canceled";
@@ -215,65 +167,6 @@ export function parseLinearIssueClosed(event: AcceptedLinearEvent): LinearIssueC
     stateType,
     closedAtMs,
   };
-}
-
-export type LinearIssueProjectChange = {
-  issueId: string;
-  organizationId: string;
-  project: { id: string; name: string | null } | null;
-};
-
-export function parseLinearIssueProjectChange(
-  event: AcceptedLinearEvent,
-): LinearIssueProjectChange | null {
-  const payload = verifiedPayload(event);
-  if (payload === null || readString(payload, "type") !== "Issue") return null;
-  if (readString(payload, "action") !== "update") return null;
-  const data = child(payload, "data");
-  const previous = child(payload, "updatedFrom");
-  const organizationId = id(payload, "organizationId");
-  const issueId = data === null ? null : id(data, "id");
-  if (data === null || previous === null || organizationId === null || issueId === null)
-    return null;
-  if (!("projectId" in previous)) return null;
-  const nested = child(data, "project");
-  if (data["projectId"] === null || (!("projectId" in data) && data["project"] === null))
-    return { issueId, organizationId, project: null };
-  const projectId = reference(data, "projectId", nested);
-  if (projectId === null) return null;
-  const name = nested === null ? null : readString(nested, "name");
-  return { issueId, organizationId, project: { id: projectId, name: name?.trim() || null } };
-}
-
-export type LinearIssueLabelsChange = {
-  issueId: string;
-  organizationId: string;
-  labels: string[];
-};
-
-/* Why: Reads only what the event delivered: an issue update whose `updatedFrom` names `labelIds`. The names come from the payload's `labels`; without them the change is not read, so the stored labels stay until intake reads the issue again. */
-export function parseLinearIssueLabelsChange(
-  event: AcceptedLinearEvent,
-): LinearIssueLabelsChange | null {
-  const payload = verifiedPayload(event);
-  if (payload === null || readString(payload, "type") !== "Issue") return null;
-  if (readString(payload, "action") !== "update") return null;
-  const data = child(payload, "data");
-  const previous = child(payload, "updatedFrom");
-  const organizationId = id(payload, "organizationId");
-  const issueId = data === null ? null : id(data, "id");
-  if (data === null || previous === null || organizationId === null || issueId === null)
-    return null;
-  if (!("labelIds" in previous)) return null;
-  const labels = data["labels"];
-  if (!Array.isArray(labels)) return null;
-  const names: string[] = [];
-  for (const label of labels) {
-    const name = isRecord(label) ? readString(label, "name")?.trim() : null;
-    if (!name) return null;
-    names.push(name);
-  }
-  return { issueId, organizationId, labels: names };
 }
 
 function polledIssueClosed(event: AcceptedLinearEvent): LinearIssueClosed | null {

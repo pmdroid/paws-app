@@ -23,9 +23,14 @@ export function initializeWorkspaceGitHub(
     root,
     csrfToken,
     (hasWebhookSecret) => {
-      appSection(root, host);
+      const setup = root.matches("[data-setup-github]");
+      if (!setup) appSection(root, host);
       initializeCodeHostRepositories(root, csrfToken, host, localOwner);
-      if (root.matches("[data-setup-github]") || !hasWebhookSecret) return;
+      if (setup) {
+        appSection(root.querySelector<HTMLElement>("[data-host-credentials]")!, host);
+        return;
+      }
+      if (!hasWebhookSecret) return;
       mountSecretRotations(root.querySelector("[data-github-secrets]"), csrfToken, [
         {
           id: "github-webhook",

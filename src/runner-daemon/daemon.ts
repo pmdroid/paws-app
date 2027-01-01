@@ -1,4 +1,4 @@
-import { journal, journalCaught } from "../journal";
+import { journalCaught } from "../journal";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { chmodSync, writeSync } from "node:fs";
@@ -14,10 +14,9 @@ import { createCommandStore } from "./commands-ddl";
 import { createCodeHostRelay } from "./code-host-relay";
 import { createGitRelay, type GitRelay, type PawsConnection } from "./git-relay";
 import {
-  ISSUE_VM_DISKS_QUERY,
   IssueVmHostViewSchema,
   type IssueVmHostView,
-  type IssueVmSleepRefusal,
+  type IssueVmPackageFailure,
 } from "./issue-vm-machines";
 import { commandReceipt, pendingCommand, pendingRetroCommand } from "./commands-schema";
 import {
@@ -60,14 +59,10 @@ import {
   type RunnerRepositoryCommandResult,
   type RunnerInstalledAgent,
   type RunnerInstalledRuntime,
-  type RunnerInstalledSkill,
   type RunnerResult,
-  type RunnerSkill,
-  RUNNER_SKILL_BUNDLE_LIMIT,
   RunnerInstalledAgentsSchema,
   RunnerInstalledRuntimesSchema,
-  RunnerInstalledSkillsSchema,
-  RunnerSkillSchema,
+  RunnerSignInsSchema,
 } from "../runner-protocol";
 import {
   RunnerTranscriptChunkSchema,
@@ -88,9 +83,8 @@ import {
 import { forgetState, identifier, readState, writeState, type RunnerState } from "./state";
 import { downloadRunnerInputs } from "./inputs";
 import {
-  httpsOrigin,
+  runnerOrigin,
   isIdentityRejected,
-  requestBytes,
   requestJson,
   requestStream,
   RunnerRequestError,
@@ -136,22 +130,11 @@ const JoinedSchema = z.strictObject({
 const RETIRED_RECEIPT_RETENTION_MS = 24 * 60 * 60_000;
 const RETIRED_PRUNE_INTERVAL_MS = 10 * 60_000;
 const IDENTITY_REJECTED_RETRY_MS = 60_000;
-const HEARTBEAT_SHAPE_RETRY_MS = 10 * 60_000;
-
-function heartbeatFields(attempt: unknown): Set<string> {
-  const entries = Object.entries(attempt as Record<string, unknown>);
-  const fields = new Set(entries.filter(([, value]) => value !== undefined).map(([key]) => key));
-  const skills = (attempt as { skills?: { waiting?: unknown }[] }).skills;
-  if (skills?.some((skill) => skill.waiting !== undefined)) fields.add("skills.waiting");
-  return fields;
-}
 
 export type RunnerDaemonOptions = {
   root: string;
   controlPlaneUrl: string;
   serverCa?: string;
-  allowedRepositories?: readonly string[];
-  concurrency?: number;
   conversationConcurrency?: number;
   manageSystemPackages?: boolean;
   now?: () => number;
@@ -161,29 +144,21 @@ export type RunnerDaemonOptions = {
   programReady?: (agent: string) => boolean;
   agentCredentials?: RunnerAgentCredentialStore;
   memorySignIns?: () => boolean;
+  signInsLeft?: () => string[];
   log?: (line: string) => void;
 };
 
 export function openRunnerDaemon(options: RunnerDaemonOptions) {
-  const ceiling = z
-    .number()
-    .int()
-    .min(1)
-    .max(16)
-    .parse(options.concurrency ?? 1);
-  let applied = ceiling;
   const conversations =
     options.conversationConcurrency === undefined
       ? undefined
       : z.number().int().min(0).max(16).parse(options.conversationConcurrency);
-  const controlPlaneUrl = httpsOrigin(options.controlPlaneUrl);
+  const controlPlaneUrl = runnerOrigin(options.controlPlaneUrl, options.serverCa);
   const now = options.now ?? Date.now;
   let state = readState(options.root);
   let closed = false;
   let observedAt = 0;
   let rejection: { error: RunnerRequestError; attemptAt: number } | null = null;
-  let refusedFields: string[][] = [];
-  let refusedAt = 0;
   if (state && state.controlPlaneUrl !== controlPlaneUrl)
     throw new Error("Runner endpoint origin does not match the paired state.");
   const dbPath = join(options.root, "commands.db");
@@ -431,6 +406,17 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       ? `/v1/runs/${encodeURIComponent(identifier.parse(owner.runId))}/bundles/${action}`
       : repositoryCommandPath(identifier.parse(owner.commandId), `bundles/${action}`);
   let installedPrograms: RunnerInstalledAgent[] = [];
+  function signInsLeft(): string[] {
+    try {
+      return options.signInsLeft!()
+        .map((left) => left.slice(0, 200))
+        .slice(0, 20);
+    } catch (error) {
+      // Invariant: A check that can't run keeps the VM awake.
+      journalCaught(error, "daemon.signInsLeft", null);
+      return ["the sign-in check could not run"];
+    }
+  }
   function heldBindings(): RunnerAccountCapability["bindings"] {
     try {
       return options.accountBindings?.() ?? [];
@@ -504,7 +490,6 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
           (row) => row.status !== "current" || options.programReady?.(row.agent) !== false,
         );
     const rejected: RunnerCommandRejection[] = [];
-    const deniedRepositories = new Set<string>();
     for (const envelope of response.commands) {
       const result = await store.transaction(function* (tx) {
         const verified = checkRunnerCommand(envelope, {
@@ -512,7 +497,6 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
           runnerId: identity.runnerId,
           workspaceId: identity.workspaceId,
           now: now(),
-          allowedRepositories: options.allowedRepositories,
           accountBindings,
           providerBindings,
           installedPrograms: ready,
@@ -534,9 +518,8 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       if (result.ok && envelope.credential)
         credentials.receive(result.command.id, envelope.credential);
       if (!result.ok) rejected.push(result.reason);
-      if (!result.ok && result.repository) deniedRepositories.add(result.repository);
     }
-    return { commands: pendingCommands(), rejected, deniedRepositories: [...deniedRepositories] };
+    return { commands: pendingCommands(), rejected };
   }
   async function forgetCommands() {
     await store.transaction(function* (tx) {
@@ -569,9 +552,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       const stored = readState(options.root);
       return stored !== null && stored.token !== state.token;
     },
-    capacity: () => applied,
     filesystems: () => options.sampleFilesystems?.() ?? [],
-    ceiling: () => ceiling,
     conversationCapacity: () => conversations ?? 0,
     pendingCommands,
     pruneRetired,
@@ -607,140 +588,47 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       return status();
     },
     async heartbeat(
-      skills?: readonly RunnerInstalledSkill[],
       runtimes?: readonly RunnerInstalledRuntime[],
       agents?: readonly RunnerInstalledAgent[],
       live?: readonly { runId: string; generation: number; renew?: false }[],
       terminated?: readonly import("../runner-protocol").RunnerTermination[],
     ) {
+      // Invariant: Sampled with this heartbeat, so Paws can tell it from one sent before a turn ended.
+      const signIns = options.signInsLeft && RunnerSignInsSchema.parse({ left: signInsLeft() });
       const body = {
         ...options.sampleHost?.(),
-        ...(options.concurrency === undefined ? {} : { capacity: applied, ceiling }),
+        ...(signIns === undefined ? {} : { signIns }),
       };
-      const reported = skills && RunnerInstalledSkillsSchema.parse(skills);
       const installed = runtimes?.length
         ? RunnerInstalledRuntimesSchema.parse(runtimes)
         : undefined;
       const coding = agents && RunnerInstalledAgentsSchema.parse(agents);
       // Invariant: A health pulse names no agents, so it changes nothing that is known about them.
       if (coding !== undefined) installedPrograms = coding;
-      const withSkills = reported === undefined ? body : { ...body, skills: reported };
-      const withRuntimes =
-        installed === undefined ? withSkills : { ...withSkills, runtimes: installed };
-      /* Why: A Paws release without agents, runtimes or skills refuses the unknown field with
-       * 403. Drop the newest fields one at a time so the leases still renew.
-       */
-      const withAgents = coding === undefined ? withRuntimes : { ...withRuntimes, agents: coding };
-      const withLive = live === undefined ? withAgents : { ...withAgents, live };
-      const liveAfter = observedAt;
-      const attempts: unknown[] = [
-        ...(live === undefined
-          ? []
-          : [
-              {
-                ...withLive,
-                repositories: options.allowedRepositories ?? null,
-                ...(terminated === undefined ? {} : { terminated }),
-                liveAfter,
-              },
-            ]),
-        ...(terminated === undefined
-          ? []
-          : [{ ...withLive, repositories: options.allowedRepositories ?? null, terminated }]),
-        { ...withLive, repositories: options.allowedRepositories ?? null },
-        ...(live === undefined ? [] : [withLive]),
-        ...(live?.some(({ renew }) => renew === false)
-          ? [{ ...withAgents, live: live.filter(({ renew }) => renew !== false) }]
-          : []),
-        withAgents,
-        ...(coding === undefined ? [] : [withRuntimes]),
-        ...(installed === undefined ? [] : [withSkills]),
-        ...(reported?.some((skill) => skill.waiting)
-          ? [{ ...body, skills: reported.map(({ waiting: _, ...skill }) => skill) }]
-          : []),
-        ...(reported === undefined ? [] : [body]),
-      ];
-      attempts.unshift({
-        ...(attempts[0] as object),
+      const filesystems = options.sampleFilesystems?.();
+      const packages = options.manageSystemPackages ? readPackageStatus(options.root) : undefined;
+      const reply = await authenticated("/v1/heartbeat", "POST", {
+        ...body,
+        ...(installed === undefined ? {} : { runtimes: installed }),
+        ...(coding === undefined ? {} : { agents: coding }),
+        ...(live === undefined ? {} : { live, liveAfter: observedAt }),
+        ...(terminated === undefined ? {} : { terminated }),
         accounts: RunnerAccountCapabilitySchema.parse({
           protocol: options.memorySignIns?.()
             ? RUNNER_MEMORY_ACCOUNT_PROTOCOL
             : RUNNER_ACCOUNT_PROTOCOL,
           bindings: heldBindings(),
         }),
+        ...(conversations === undefined ? {} : { conversationConcurrency: conversations }),
+        ...(filesystems?.length ? { filesystems } : {}),
+        ...(packages === undefined ? {} : { packages }),
       });
-      if (conversations !== undefined)
-        attempts.unshift({ ...(attempts[0] as object), conversationConcurrency: conversations });
-      if (body.healthFailure !== undefined)
-        attempts.splice(
-          0,
-          attempts.length,
-          ...attempts.flatMap((attempt) => {
-            const { healthFailure: _, ...rest } = attempt as { healthFailure?: unknown };
-            return [attempt, rest];
-          }),
-        );
-      const filesystems = options.sampleFilesystems?.();
-      if (filesystems?.length) attempts.unshift({ ...(attempts[0] as object), filesystems });
-      const packages = options.manageSystemPackages ? readPackageStatus(options.root) : undefined;
-      if (packages !== undefined) attempts.unshift({ ...(attempts[0] as object), packages });
-      if (refusedFields.length && now() - refusedAt >= HEARTBEAT_SHAPE_RETRY_MS) refusedFields = [];
-      const shapes = attempts.filter(
-        (attempt, index) =>
-          index === attempts.length - 1 ||
-          !refusedFields.some((fields) =>
-            fields.every((field) => heartbeatFields(attempt).has(field)),
-          ),
-      );
-      const tried: Set<string>[] = [];
-      let reply: unknown;
-      for (const [index, attempt] of shapes.entries()) {
-        try {
-          reply = await authenticated("/v1/heartbeat", "POST", attempt);
-          const accepted = heartbeatFields(attempt);
-          const learned = tried
-            .map((fields) => [...fields].filter((field) => !accepted.has(field)))
-            .filter((fields) => fields.length > 0);
-          if (learned.length && !refusedFields.length) refusedAt = now();
-          refusedFields.push(...learned);
-          break;
-        } catch (error) {
-          if (
-            index === shapes.length - 1 ||
-            isIdentityRejected(error) ||
-            !(error instanceof RunnerRequestError) ||
-            error.status !== 403 ||
-            /\bfenced\b/i.test(error.reason ?? "")
-          )
-            throw error;
-          journalCaught(error, "daemon.heartbeat.authenticated", null);
-          tried.push(heartbeatFields(attempt));
-        }
-      }
       const response = RunnerHeartbeatSchema.parse(reply);
       if (options.manageSystemPackages && response.packages !== undefined)
         writePackageRequests(options.root, response.packages);
       if (response.observedAt !== undefined) observedAt = Math.max(observedAt, response.observedAt);
-      if (options.concurrency !== undefined && response.concurrency !== undefined)
-        applied = Math.min(response.concurrency, ceiling);
       if (live) tidyCredentials(live);
       return response;
-    },
-    async downloadSkill(skill: RunnerSkill): Promise<Uint8Array> {
-      const { name, version, sizeBytes } = RunnerSkillSchema.parse(skill);
-      const identity = paired();
-      const bytes = await requestBytes(
-        {
-          ...connection(identity),
-          path: `/v1/skills/${encodeURIComponent(name)}/${encodeURIComponent(version)}`,
-          method: "GET",
-        },
-        "application/gzip",
-        Math.min(sizeBytes, RUNNER_SKILL_BUNDLE_LIMIT),
-        5 * 60_000,
-      );
-      unchangedIdentity(identity);
-      return bytes;
     },
     async postHealth(result: RunnerHealthResult) {
       const body = RunnerHealthResultSchema.parse(result);
@@ -754,27 +642,16 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
     },
     async issueVmHost(
       running: string[],
-      refused: IssueVmSleepRefusal[] = [],
+      packageFailures: IssueVmPackageFailure[] = [],
       disks?: string[],
     ): Promise<IssueVmHostView> {
-      const checked = { running, sleepCheck: true, ...(refused.length > 0 ? { refused } : {}) };
-      const bodies: object[] = [
-        ...(disks === undefined ? [] : [{ ...checked, disks }]),
-        checked,
-        { running },
-      ];
-      for (const [index, body] of bodies.entries()) {
-        try {
-          return IssueVmHostViewSchema.parse(
-            await authenticated(`/v1/issue-vms?${ISSUE_VM_DISKS_QUERY}`, "POST", body),
-          );
-        } catch (error) {
-          const refusedBody = error instanceof RunnerRequestError && error.status === 400;
-          if (!refusedBody || index === bodies.length - 1) throw error;
-          if ("disks" in body) journal(`issue_vm_disks_refused count=${disks?.length ?? 0}`);
-        }
-      }
-      throw new Error("The unit report was not sent.");
+      return IssueVmHostViewSchema.parse(
+        await authenticated("/v1/issue-vms", "POST", {
+          running,
+          ...(packageFailures.length > 0 ? { packageFailures } : {}),
+          ...(disks === undefined ? {} : { disks }),
+        }),
+      );
     },
     async postStorageCleanup(result: RunnerStorageCleanupResult) {
       const body = RunnerStorageCleanupResultSchema.parse(result);
@@ -1090,7 +967,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       );
     },
     pollCommands: () =>
-      pollCommands("/v1/commands?closeoutStopLimits=1&testRetries=1&providerLaunch=1"),
+      pollCommands("/v1/commands?closeoutStopLimits=1&testRetries=1&providerLaunch=1&languages=1"),
     pollHelperCommands: () => pollCommands("/v1/helper-commands"),
     async helperLease(id: string) {
       helperCommand(id, true);

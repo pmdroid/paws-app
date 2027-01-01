@@ -93,12 +93,12 @@ describe("critical Linear delivery", () => {
     },
   );
 
-  test("an elicitation replaces retrying progress and terminal output replaces the obsolete question", async () => {
+  test("critical activity replaces retrying progress and terminal output replaces obsolete activity", async () => {
     const { db, dispatcher, enqueue } = await setup();
     const progress = await enqueue("progress");
-    const question = await enqueue("question", {
-      op: "elicitation",
-      payload: { sessionId: "A", body: "Which?" },
+    const critical = await enqueue("critical", {
+      delivery: "critical",
+      payload: { sessionId: "A", kind: "action", body: "Running checks" },
     });
     expect((await db.run((q) => getOutboxSteps(q, progress)))?.status).toBe("dropped");
     const final = await enqueue("final", {
@@ -106,7 +106,7 @@ describe("critical Linear delivery", () => {
     });
     dispatcher.setHandler(() => {});
     await flush(dispatcher);
-    expect((await db.run((q) => getOutboxSteps(q, question)))?.status).toBe("dropped");
+    expect((await db.run((q) => getOutboxSteps(q, critical)))?.status).toBe("dropped");
     expect((await db.run((q) => getOutboxSteps(q, final)))?.status).toBe("sent");
   });
 
@@ -269,7 +269,7 @@ describe("ephemeral progress coalescing", () => {
     expect(delivered).toEqual(["milestone", "other", "latest"]);
   });
 
-  test("a claimed update remains serialized and questions and results retain their fences", async () => {
+  test("a claimed update remains serialized and critical updates and results retain their fences", async () => {
     const { db, dispatcher, enqueue } = await setup();
     const first = await enqueue("first", {
       payload: { kind: "thought", body: "Starting", ephemeral: true },
@@ -280,14 +280,14 @@ describe("ephemeral progress coalescing", () => {
       payload: { kind: "action", body: "Testing", ephemeral: true },
     });
     expect((await db.run((q) => getOutboxSteps(q, first)))?.status).toBe("pending");
-    const question = await enqueue("question", {
-      op: "elicitation",
-      payload: { sessionId: "A", body: "Which?" },
+    const critical = await enqueue("critical", {
+      delivery: "critical",
+      payload: { sessionId: "A", kind: "action", body: "Running checks" },
     });
     expect((await db.run((q) => getOutboxSteps(q, later)))?.status).toBe("dropped");
-    expect((await db.run((q) => getOutboxSteps(q, question)))?.status).toBe("pending");
+    expect((await db.run((q) => getOutboxSteps(q, critical)))?.status).toBe("pending");
     const final = await enqueue("final", { payload: { kind: "response", body: "Done" } });
-    expect((await db.run((q) => getOutboxSteps(q, question)))?.status).toBe("dropped");
+    expect((await db.run((q) => getOutboxSteps(q, critical)))?.status).toBe("dropped");
     const stale = await enqueue("stale", {
       payload: { kind: "thought", body: "Late", ephemeral: true },
     });
@@ -317,18 +317,19 @@ describe("persisted Stop fences", () => {
   test("a claimed row cannot start a call after Stop and exactly one acknowledgement survives", async () => {
     const { db, clock, dispatcher, enqueue } = await setup();
     const gate = deferred();
+    const started = deferred();
     const calls: string[] = [];
     await enqueue("progress");
     dispatcher.setHandler(async (row, context) => {
-      if (row.idempotencyKey === "progress") await gate.promise;
+      if (row.idempotencyKey === "progress") {
+        started.resolve();
+        await gate.promise;
+      }
       if (await context.isCurrent()) calls.push(row.idempotencyKey);
     });
     await dispatcher.tick();
-    const completed = await enqueue("completed-status", {
-      op: "status",
-      payload: { linearIssueId: "done", stateType: "completed" },
-    });
-    await enqueue("question", { op: "elicitation" });
+    await started.promise;
+    await enqueue("critical", { delivery: "critical" });
     const generation = await stopOutboxSession(db, "linear", "A", clock.now());
     expect(await stopOutboxSession(db, "linear", "A", clock.now() + 1)).toBe(generation);
     for (let attempt = 0; attempt < 2; attempt += 1)
@@ -349,11 +350,6 @@ describe("persisted Stop fences", () => {
     await flush(dispatcher);
     expect(calls).toEqual(["other", `stop:A:${generation}`]);
     expect((await db.run((q) => getOutboxSteps(q, stale)))?.status).toBe("dropped");
-    expect((await db.run((q) => getOutboxSteps(q, completed)))?.payload).toEqual({
-      linearIssueId: "done",
-      stateType: "completed",
-    });
-    expect((await db.run((q) => getOutboxSteps(q, completed)))?.status).toBe("dropped");
   });
 
   test("restart retains Stop and an accepted new generation fences old callbacks", async () => {

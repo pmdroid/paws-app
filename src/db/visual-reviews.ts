@@ -1,9 +1,8 @@
-import { LINEAR_PROVIDER, type WorkBrief } from "../core";
-import { and, asc, eq, inArray, isNull, ne, or, sql, type Column } from "drizzle-orm";
+import { LINEAR_PROVIDER, type RecordedApproval, type WorkBrief } from "../core";
+import { and, asc, eq, inArray, isNull, ne, or, sql, type Column, type SQL } from "drizzle-orm";
 import { type Db, type Q, type Steps } from "./db";
 import { jsonText } from "./json-text";
 import { trackerLabel } from "./tracker-label";
-import { getLinearConversationSourceSteps } from "./linear-session-url";
 
 // Invariant: an answerer is stored as "paws:<workspace user id>" or as the issue tracker's user id.
 function answeredByUser(user: Q["t"]["workspaceUser"], answeredBy: Column | string) {
@@ -21,6 +20,7 @@ export type VisualReviewRecord = {
   feedback: string | null;
   headCommit: string | null;
   carried: VisualReviewCarriedFile[];
+  approval: RecordedApproval | null;
 };
 
 export type VisualReviewCarriedFile = {
@@ -29,7 +29,6 @@ export type VisualReviewCarriedFile = {
   approvalId: string;
   approvedBy: string;
   approvedAt: number;
-  match: "identical" | "similar";
 };
 
 export function* listVisualReviewsSteps(q: Q, itemId: string): Steps<VisualReviewRecord[]> {
@@ -55,6 +54,7 @@ export function* listVisualReviewsForItemsSteps(
         feedback: visualReview.feedback,
         headCommit: visualReview.headCommit,
         carried: jsonText(visualReview.carried),
+        approval: jsonText(visualReview.approval) as SQL<string | null>,
       })
       .from(visualReview)
       .leftJoin(workspaceUser, answeredByUser(workspaceUser, visualReview.answeredBy))
@@ -69,6 +69,7 @@ export function* listVisualReviewsForItemsSteps(
       outcome: row.outcome as VisualReviewRecord["outcome"],
       evidenceIds: JSON.parse(row.evidenceIds) as string[],
       carried: yield* carriedFilesSteps(q, row.carried),
+      approval: row.approval ? (JSON.parse(row.approval) as RecordedApproval) : null,
     });
     reviews.set(itemId, list);
   }
@@ -83,14 +84,22 @@ function* carriedFilesSteps(q: Q, value: string | null) {
   if (!value) return [];
   const { workspaceUser } = q.t;
   const files: VisualReviewCarriedFile[] = [];
-  for (const entry of JSON.parse(value) as VisualReviewCarriedFile[]) {
+  for (const { evidenceId, fromEvidenceId, approvalId, approvedAt, ...entry } of JSON.parse(
+    value,
+  ) as VisualReviewCarriedFile[]) {
     const user = yield* q.one(
       q.orm
         .select({ name: workspaceUser.name })
         .from(workspaceUser)
         .where(and(answeredByUser(workspaceUser, entry.approvedBy), ne(workspaceUser.name, ""))),
     );
-    files.push({ ...entry, approvedBy: user?.name ?? entry.approvedBy });
+    files.push({
+      evidenceId,
+      fromEvidenceId,
+      approvalId,
+      approvedBy: user?.name ?? entry.approvedBy,
+      approvedAt,
+    });
   }
   return files;
 }
@@ -129,12 +138,6 @@ export function itemSource(
     label: trackerLabel(q, { issue, brief: item.brief }) ?? "the tracker",
     url: sameSite ? session : own,
   };
-}
-
-export function* itemSourceSteps(q: Q, item: SourcedItem & { sessionKey: string | null }) {
-  const saved =
-    item.sessionKey === null ? null : yield* getLinearConversationSourceSteps(q, item.sessionKey);
-  return itemSource(q, item, saved);
 }
 
 export type VisualReviewMark = {
@@ -205,6 +208,38 @@ export function* getVisualReviewMarkSteps(q: Q, id: string) {
   return row ?? null;
 }
 
+/* Why: Every open request, oldest first, or the one request with this ID whether it is open or not. */
+export function* visualReviewAsksSteps(q: Q, questionId?: string) {
+  const { linkAsk, question, visualReview } = q.t;
+  const open = and(
+    isNull(visualReview.outcome),
+    isNull(linkAsk.closedAt),
+    eq(question.status, "open"),
+    isNull(question.cancelledAt),
+  );
+  const rows = yield* q.all(
+    q.orm
+      .select({
+        questionId: visualReview.questionId,
+        itemId: visualReview.itemId,
+        title: linkAsk.title,
+        answerers: jsonText(linkAsk.answerers),
+        open: sql<boolean>`(${open})`,
+      })
+      .from(visualReview)
+      .innerJoin(linkAsk, eq(linkAsk.questionId, visualReview.questionId))
+      .innerJoin(question, eq(question.id, visualReview.questionId))
+      .where(
+        and(
+          eq(visualReview.kind, "review"),
+          questionId === undefined ? open : eq(visualReview.questionId, questionId),
+        ),
+      )
+      .orderBy(asc(visualReview.createdAt), asc(visualReview.questionId)),
+  );
+  return rows.map((row) => ({ ...row, answerers: JSON.parse(row.answerers) as string[] }));
+}
+
 export function* openVisualReviewFilesSteps(q: Q, questionId: string) {
   const { question, visualReview } = q.t;
   const row = yield* q.one(
@@ -213,8 +248,8 @@ export function* openVisualReviewFilesSteps(q: Q, questionId: string) {
         itemId: visualReview.itemId,
         checkId: visualReview.checkId,
         evidenceIds: jsonText(visualReview.evidenceIds),
-        carried: jsonText(visualReview.carried),
         headCommit: visualReview.headCommit,
+        approval: jsonText(visualReview.approval) as SQL<string | null>,
       })
       .from(visualReview)
       .innerJoin(question, eq(question.id, visualReview.questionId))
@@ -229,15 +264,13 @@ export function* openVisualReviewFilesSteps(q: Q, questionId: string) {
         ),
       ),
   );
-  if (row === undefined) return null;
-  const carried = new Set(
-    (JSON.parse(row.carried ?? "[]") as { evidenceId: string }[]).map((entry) => entry.evidenceId),
-  );
+  if (!row?.approval) return null;
   return {
     itemId: row.itemId,
     checkId: row.checkId,
     headCommit: row.headCommit,
-    evidenceIds: (JSON.parse(row.evidenceIds) as string[]).filter((id) => !carried.has(id)),
+    evidenceIds: JSON.parse(row.evidenceIds) as string[],
+    approval: JSON.parse(row.approval) as RecordedApproval,
   };
 }
 
@@ -249,6 +282,7 @@ export async function openVisualReviewFiles(
   checkId: string;
   headCommit: string | null;
   evidenceIds: string[];
+  approval: RecordedApproval;
 } | null> {
   return store.run((q) => openVisualReviewFilesSteps(q, questionId));
 }

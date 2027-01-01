@@ -1,12 +1,4 @@
-import type {
-  PluginActions,
-  PluginDefinition,
-  JsonValue,
-  IssueWebhookRequest,
-  IssueWebhookResult,
-  CodeHostEvent,
-  HostCheck,
-} from "./api";
+import type { PluginActions, PluginDefinition, JsonValue, ChangeComment, HostThread } from "./api";
 
 export type ExtensionContext = Readonly<{
   settings(): Promise<JsonValue>;
@@ -46,56 +38,84 @@ export type AgentToolDefinition = Readonly<{
   inputSchema: Readonly<Record<string, JsonValue>>;
   access: "read" | "write";
 }>;
-export type AgentToolCall = Readonly<{
-  tool: string;
-  args: Readonly<Record<string, JsonValue>>;
-  itemId: string;
-  repository: string;
-  role: "implementer" | "reviewer";
-}>;
+/* Why: An agent calls for one piece of work. A helper model calls for a plugin and has no work. */
+export type AgentToolCaller =
+  | Readonly<{ role: "implementer" | "reviewer"; itemId: string; repository: string }>
+  | Readonly<{ role: "helper"; runId: string; plugin: string }>;
+export type AgentToolCall = AgentToolCaller &
+  Readonly<{ tool: string; args: Readonly<Record<string, JsonValue>> }>;
+/* Why: Only for rule suggestions, which read and write through Paws' own code. Tools for agents come from a general plugin. */
 export interface AgentToolPlugin extends Partial<PluginActions> {
   readonly definition: PluginDefinition & { kind: "agent-tool" };
-  tools(
-    context: ExtensionContext,
-    scope: Pick<AgentToolCall, "repository" | "role">,
-  ): Promise<readonly AgentToolDefinition[]>;
-  call(
-    context: ExtensionContext,
-    call: AgentToolCall,
-  ): Promise<{ text: string; isError?: boolean }>;
-  catalog?(context: ExtensionContext): Promise<readonly AgentToolDefinition[]>;
+  readonly events: readonly ReviewCompletedEvent["name"][];
+  readonly ruleSuggestions: RuleSuggestions;
 }
-export type WorkSignal = Readonly<{
-  source: string;
-  fingerprint: string;
+
+export type ReviewCompletedEvent = Readonly<{
+  name: "review.completed";
+  id: string;
+  repository: string;
+  itemId: string;
+  head: string;
   occurredAtMs: number;
-  title: string;
-  brief: string;
-  repository?: string;
-  severity?: "low" | "medium" | "high";
-  links: readonly { label: string; url: string }[];
+  truncated?: boolean;
+  findings: readonly {
+    key: string;
+    review: string;
+    severity: "P0" | "P1" | "P2" | "P3";
+    location: string;
+    explanation: string;
+    why: "pre-existing" | "below failOn";
+  }[];
 }>;
-export type EventWebhookResult =
-  | Extract<IssueWebhookResult, { verified: false }>
-  | { verified: true; deliveryId: string | null; signals: readonly WorkSignal[] };
-export interface EventSource extends Partial<PluginActions> {
-  readonly definition: PluginDefinition & { kind: "event-source" };
-  // Security: Its part under `events` in a repository's paws.yaml. A repository only narrows there what the workspace allows.
-  readonly repositoryEvent?: string;
-  webhook?(context: ExtensionContext, request: IssueWebhookRequest): Promise<EventWebhookResult>;
-  poll?(
-    context: ExtensionContext,
-    cursor: string | null,
-  ): Promise<{ cursor: string | null; signals: readonly WorkSignal[] }>;
-  details?(context: ExtensionContext, fingerprint: string): Promise<string | null>;
-  check?(context: ExtensionContext): Promise<readonly ExtensionCheck[]>;
-  codeHostEvent?(
-    context: ExtensionContext,
-    event: CodeHostEvent,
-    facts: {
-      defaultBranch: string;
-      defaultBranchHead: string | null;
-      checks?: readonly HostCheck[];
-    },
-  ): Promise<readonly WorkSignal[]>;
+
+export type ReviewExample = ReviewCompletedEvent["findings"][number] & {
+  items: { itemId: string; deliveryId: string; head: string; at: number }[];
+};
+export type ReviewExamples = { rows: ReviewExample[]; full: boolean };
+export type RuleSource = {
+  id: string;
+  kind: "review_thread" | "pull_comment" | "closeout_finding" | "doc";
+  url: string;
+  title: string;
+  text: string;
+  pull?: number;
+  itemIds?: string[];
+};
+export type RuleCandidate = {
+  id: string;
+  summary: string;
+  decidable: boolean;
+  reason?: string;
+  sources: { source: string; kind: RuleSource["kind"]; url: string; quote: string }[];
+  breaks: ({ commit: string } | { pull: number })[];
+};
+export type RuleReply = {
+  candidates: (Omit<RuleCandidate, "sources" | "breaks"> & {
+    sources: { source: string; line?: number; quote?: string }[];
+    breaks?: RuleCandidate["breaks"];
+  })[];
+};
+export interface RuleSuggestions {
+  onEvent(previous: ReviewExamples, event: ReviewCompletedEvent): ReviewExamples;
+  pulls(input: {
+    number: number;
+    title: string;
+    url: string;
+    comments: readonly ChangeComment[];
+    threads: readonly HostThread[];
+  }): Omit<RuleSource, "id">[];
+  document(path: string, url: string, text: string): Omit<RuleSource, "id"> | null;
+  sources(
+    pulls: Omit<RuleSource, "id">[],
+    examples: ReviewExample[],
+    documents: Omit<RuleSource, "id">[],
+  ): RuleSource[];
+  prompt(
+    repository: string,
+    sources: readonly RuleSource[],
+    take: number,
+  ): { prompt: string; included: readonly RuleSource[]; omitted: number };
+  candidates(reply: RuleReply, sources: readonly RuleSource[]): RuleCandidate[];
+  brief(main: string, rules: RuleCandidate[]): string;
 }

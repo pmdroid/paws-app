@@ -1,5 +1,5 @@
 export { createMcpWorkControl } from "./control";
-export type { McpDecision, McpRequestView, McpWorkControl, McpWorkControlOptions } from "./control";
+export type { McpRequestView, McpWorkControl } from "./control";
 export {
   handleMcpWritesRequest,
   isMcpWritesPath,
@@ -7,3 +7,4 @@ export {
   MCP_REQUESTS_PATH,
 } from "./http";
 export type { ExecutionControlCore } from "../execution-controls";
+export { writeContracts, HTTP_CONTRACTS } from "./http-contracts";

@@ -66,6 +66,12 @@ snapshot.evidence = [
   shot("shot-old", "Settings › Audit · 390px", BEFORE),
 ];
 images.set("shot-old", images.get("shot-narrow")!);
+const QUESTION = "Do the changed screens look right?";
+const asked = (screens: { id: string; name: string }[]) => ({
+  question: QUESTION,
+  draw: true,
+  items: screens.map(({ id, name }) => ({ kind: "image" as const, title: name, evidenceId: id })),
+});
 item.visualReviews = [
   {
     questionId: "Q-40",
@@ -82,6 +88,7 @@ item.visualReviews = [
       { id: "shot-old", evidenceId: "shot-old" },
       { id: "shot-old", evidenceId: "shot-old" },
     ],
+    approval: asked([{ id: "shot-old", name: "Settings › Audit · 390px" }]),
   },
   {
     questionId: "Q-41",
@@ -94,11 +101,11 @@ item.visualReviews = [
     answeredBy: null,
     answeredAt: null,
     feedback: null,
+    approval: asked(SCREENS),
   },
 ];
-const title = "The screens of 4b317d5 need your visual review.";
-const detail =
-  "3 changed screens for visual-proof: Settings › Audit · 1440px, Settings › Audit · 390px, Issue page · warnings.";
+const title = QUESTION;
+const detail = "3 screenshots for visual-proof.";
 snapshot.questions = [
   {
     ...snapshot.questions[0]!,
@@ -149,12 +156,12 @@ try {
       page.on("pageerror", (error) => errors.push(error.message));
       await page.emulateMedia({ colorScheme: scheme });
       await page.goto(`http://127.0.0.1:${server.port}/dashboard/`);
-      await page.getByRole("link", { name: /^Review screenshots/ }).click();
+      await page.getByRole("link", { name: /^Review and decide/ }).click();
       await expect(page).toHaveURL(/\/dashboard\/issues\/ENG-103#visual-review$/);
       const card = page.locator("#visual-review");
-      await expect(card.getByRole("heading", { name: "Visual review" })).toBeVisible();
-      await expect(card.locator(".visual-review-frame img")).toHaveCount(3);
-      await expect(card.getByText("Changes requested by Pascal · 2 marks")).toBeVisible();
+      await expect(card.getByRole("heading", { name: "Approval", exact: true })).toBeVisible();
+      await expect(card.locator("[data-review-shot] img")).toHaveCount(3);
+      await expect(card.getByText("Pascal requested changes")).toBeVisible();
 
       await card.locator('[data-evidence-id="shot-narrow"]').click();
       const canvas = page.locator("dialog.review-draw canvas");

@@ -7,7 +7,7 @@ import { haltSteps } from "./halt";
 import { spendSplitGrantedSteps } from "./link-asks";
 import { applyWorkItemEventSteps, saveCheckpointSteps, type WorkItemRecord } from "./items";
 import { emitJobReady, reenqueueJobSteps } from "./jobs";
-import { mergeCallInFlightSteps } from "./remote-merges";
+import { mergeCallInFlightSteps } from "./delivery-executions";
 import { markRunSteps } from "./runs";
 
 export type RestartHandoff = {
@@ -39,7 +39,7 @@ export function* restartSteps(
   item: WorkItemRecord,
   handoff: RestartHandoff,
 ): Steps<{ id: number; armed: boolean } | null> {
-  const { workItem } = q.t;
+  const { workItem, restartHold } = q.t;
   if (yield* mergeCallInFlightSteps(q, item.id)) return null;
   if (!(yield* haltSteps(q, item, handoff.now))) return null;
   if (item.currentRunId) yield* markRunSteps(q, item.currentRunId, "ended", handoff.now);
@@ -57,8 +57,11 @@ export function* restartSteps(
     now: handoff.now,
   };
   const queued = yield* applyWorkItemEventSteps(q, item.id, "restart", record);
-  if (item.checkpoint)
-    yield* saveCheckpointSteps(q, item.id, { ...item.checkpoint, phase: "running" });
+  yield* q.exec(q.orm.delete(restartHold).where(eq(restartHold.itemId, item.id)));
+  if (item.checkpoint) {
+    const { bypassRequest: _answered, ...checkpoint } = item.checkpoint;
+    yield* saveCheckpointSteps(q, item.id, { ...checkpoint, phase: "running" });
+  }
   const fixReason = handoff.fix?.reason ?? (handoff.reason === "answer" ? null : handoff.reason);
   if (fixReason !== null && !handoff.carried)
     yield* fixRecordSteps(q, item, {

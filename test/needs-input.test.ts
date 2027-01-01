@@ -119,6 +119,23 @@ test("Needs your input lists the actionable waits on work the person started, on
     await link(bypass, "bypass");
     const rounds = await link(other, "rounds");
 
+    await seed(db, (q) =>
+      q.orm.insert(q.t.sessionMirrorEvent).values({
+        eventId: `question:${asked.question.id}:opened`,
+        provider: "tracker",
+        itemId: linear.itemId,
+        sessionId: linear.sessionId,
+        issueExternalId: "external",
+        issueKey: "issue",
+        kind: "question_opened",
+        payload: JSON.stringify({ questionId: asked.question.id }),
+        occurredAt: NOW + 2,
+        attempts: 10,
+        deliveredAt: NOW + 5,
+        outcome: "failed",
+        lastError: "Offline",
+      }),
+    );
     const pat = await list(db, "user-2");
     expect(pat.body).toEqual({
       count: 1,
@@ -135,6 +152,8 @@ test("Needs your input lists the actionable waits on work the person started, on
     });
     const withLinear = await list(db, "user-2", ["ses-linear"]);
     expect(withLinear.body?.count).toBe(2);
+    expect(withLinear.body?.items[1]?.undeliveredTo).toBe("tracker");
+    expect(JSON.stringify(withLinear.body)).not.toContain("Offline");
     expect(withLinear.body?.items.map((entry) => [entry.questionId, entry.wait])).toEqual([
       [help.question.id, "closeout"],
       [asked.question.id, "question"],

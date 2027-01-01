@@ -21,6 +21,7 @@ import {
 import type { AgentCloseoutEvent } from "../src/db";
 import { reusableRulecheck, withRulecheck } from "../src/loop/incomplete-report";
 import { turnPasses } from "../src/loop/turn-passes";
+import { supportedLanguages } from "../src/plugins";
 import * as probes from "../src/closeout-spec/run/probe";
 import { runRulecheck } from "../src/closeout-spec/run/rulecheck";
 import { ulid } from "../src/core";
@@ -144,6 +145,17 @@ function commitChange(git: (...args: string[]) => string, repo: string) {
   git("commit", "-m", "change");
   return [git("rev-parse", "origin/main"), git("rev-parse", "HEAD")] as const;
 }
+
+test("a cancelled Rulecheck run cannot return a clean receipt", async () => {
+  const { repo, git, bin, order } = setup("base-rule");
+  const [base, head] = commitChange(git, repo);
+  const env = {
+    PATH: [bin("system", "0.4.0"), dirname(Bun.which("git")!), "/bin"].join(delimiter),
+  };
+  const result = await runRulecheck({ repo, base, head, env, signal: AbortSignal.abort() });
+  expect(result?.outcome).not.toBe("clean");
+  expect(order()).toEqual([]);
+});
 
 test("Rulecheck skips the base before spawning and runs once the head changes", async () => {
   const { root, repo, git, bin } = setup("base-rule");
@@ -591,6 +603,7 @@ test.each([
         runtimes: [{ tool: "rulecheck", version: "0.2.1" }],
         closeoutRulesFirst: true,
         rulecheckMode: scenario.mode,
+        languages: supportedLanguages.scan(["package.json"]).matches,
         fromCi: ["ci"],
         carried: ["lint"],
         closeoutFocus: {

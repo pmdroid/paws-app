@@ -8,8 +8,6 @@ import {
   applyDecision,
   applyWorkItemEvent,
   beginImplementRun,
-  beginMergeCall,
-  endMergeCall,
   listMergeQueues,
   bindWorkItemRepository,
   claimNextJob,
@@ -46,6 +44,7 @@ import { answerPg, askPg } from "./questions";
 import { seed } from "./pglite-fixtures";
 import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
+import { beginMergeCall, endMergeCall } from "./merge-calls";
 
 const opened: (() => Promise<void>)[] = [];
 
@@ -120,13 +119,43 @@ describe("restart and ask", () => {
     },
   );
 
+  test("a question that offers to bypass a check goes back to the agent and is never posted", async () => {
+    const { db, item } = await fixture();
+    const clock = new FakeClock(2);
+    const paws = attachOrchestrator({
+      readRepositoryConfig: fixtureRepositoryConfig,
+      store: db,
+      jobs: new JobLoop(db, clock),
+      outbox: new OutboxDispatcher(db, clock),
+      pawsRoot: tempHome(),
+      admission: createAdmission({ db }),
+      publicUrl: "https://paws.example",
+    });
+    const runId = item.currentRunId!;
+    try {
+      const { answer } = await paws["askHook"](item, runId).ask(
+        {
+          question: "The proof check fails on main too.",
+          options: ["Bypass the check", "Fix main first"],
+        },
+        { itemId: item.id, runId, role: "implementer", signal: new AbortController().signal },
+      );
+      expect(answer).toContain("an answer to it can't bypass a check");
+      expect(answer).toContain("Call request_bypass");
+      expect(await questions(db)).toEqual([]);
+      expect((await getWorkItem(db, "item"))?.state).toBe("running");
+    } finally {
+      await paws.shutdown();
+    }
+  });
+
   test("a durable merge marker fences restart until the lane settles the merge call", async () => {
     const { db } = await fixture();
     await setItem(db, { state: "merge_queue" });
     await joinMergeQueue(db, { itemId: "item", repository: "owner/repo", now: 2 });
-    const jobs = (await listJobs(db)).length;
     const queue = await listMergeQueues(db);
     await beginMergeCall(db, "item", "head", 3);
+    const jobs = (await listJobs(db)).length;
     expect(
       await restart(db, (await getWorkItem(db, "item"))!, {
         reason: "review",

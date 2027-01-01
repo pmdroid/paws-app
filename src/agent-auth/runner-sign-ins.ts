@@ -1,7 +1,7 @@
 import type { RunnerAgentSignIn } from "../runner-protocol";
-import type { AgentProvider } from "../plugins";
+import type { AgentWithSignIns } from "../plugins";
 
-export function runnerAgentSignIns(provider: AgentProvider): RunnerAgentSignIn[] {
+export function runnerAgentSignIns(provider: AgentWithSignIns): RunnerAgentSignIn[] {
   return [
     ...new Set(
       provider.signIns.map((m): RunnerAgentSignIn =>
@@ -18,7 +18,7 @@ const SIGN_IN_NAMES: Record<RunnerAgentSignIn, string> = {
 };
 
 export function runnerAgentSignInRefusal(
-  provider: AgentProvider,
+  provider: AgentWithSignIns,
   signIn: RunnerAgentSignIn,
 ): string | null {
   const supported = runnerAgentSignIns(provider);

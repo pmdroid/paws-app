@@ -1,3 +1,4 @@
+import { fakeAgent } from "./plugin-sources";
 import { factsOf } from "./agent-facts";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
@@ -19,10 +20,14 @@ import {
   placeAndReportIssueVmSteps,
   type IssueVmPlacementState,
 } from "../src/loop/issue-vm-placement";
+import { JOB_KIND } from "../src/core";
 import {
+  enqueueJob,
   latestItemIssueVmSteps,
+  listJobs,
   postgresDb,
   recordRunnerAgentsSteps,
+  recordRunnerSignInsSteps,
   setIssueVmRunnerSteps,
   setIssueVmWantSteps,
   syncSteps,
@@ -31,6 +36,7 @@ import {
 import { setJournalSink } from "../src/journal";
 import { createFakeAgentProvider } from "../src/plugins";
 import { readAgentList, type RunnerInstalledAgent } from "../src/runner-protocol";
+import { itemRunnerVerdictsSteps } from "../src/runner-placement";
 import { createRunnerWork, providerProgramPin } from "../src/runner-work";
 import { tempStore } from "./pglite";
 import { CURRENT_RUNNER_RELEASE, seed, withoutForeignKeys } from "./pglite-fixtures";
@@ -49,9 +55,9 @@ async function world(agent: string = AGENT) {
   const opened = await tempStore();
   closers.push(opened.close);
   const { pair, queue, workspace, userId } = await workspaceWithRunners(opened.db);
-  const runnerId = await pair("vm", 1, null);
+  const runnerId = await pair("vm");
   await queue("item");
-  const provider = createFakeAgentProvider(AGENT, "plugin");
+  const provider = fakeAgent(AGENT, "plugin");
   provider.definition = {
     ...provider.definition,
     settings: workspaceSettings(),
@@ -130,6 +136,7 @@ async function world(agent: string = AGENT) {
   const sleep = async () => {
     const { id } = await vm();
     await db.transaction((q) => setIssueVmWantSteps(q, { id, want: "asleep", now: clock.t }));
+    await db.run((q) => recordRunnerSignInsSteps(q, runnerId, [], clock.t));
   };
   const replace = () =>
     createIssueVmReplacer(db, { drivers: { host: driver }, now: () => clock.t }).sweep();
@@ -147,7 +154,7 @@ async function world(agent: string = AGENT) {
   });
   const no = undefined;
   const beat = async (agents: RunnerInstalledAgent[]) =>
-    (await work.heartbeat(runnerId, 1, {}, no, no, no, agents)).agents;
+    (await work.heartbeat(runnerId, {}, no, agents)).agents;
   const nextTurn = (implementer: string, reviewer = implementer, runner?: NewVmRunner) =>
     db.transaction((q) =>
       placeAndReportIssueVmSteps(
@@ -182,6 +189,21 @@ async function world(agent: string = AGENT) {
         .values({ ...row, generation: 1, runnerFence: 0, commandId: "command" }),
     );
   };
+  const scheduler = async (runAt?: number) => {
+    if (runAt !== undefined)
+      await enqueueJob(opened.db, {
+        queue: JOB_KIND.schedulerTick,
+        payload: {},
+        runAt,
+        now: clock.t,
+      });
+    return (await listJobs(opened.db)).find((job) => job.queue === JOB_KIND.schedulerTick)?.runAt;
+  };
+  const verdict = async () => {
+    const asked = { itemId: "item", agent: AGENT, now: clock.t };
+    const found = await db.run((q) => itemRunnerVerdictsSteps(q, db, asked));
+    return found?.runners.find(({ id }) => id === runnerId);
+  };
   const finish = () =>
     seed(opened.db, (q) =>
       q.orm.update(q.t.workItem).set({ state: "cancelled" }).where(eq(q.t.workItem.id, "item")),
@@ -190,6 +212,8 @@ async function world(agent: string = AGENT) {
     ...{
       nextTurn,
       finish,
+      verdict,
+      scheduler,
       occupy,
       deleter,
       runnerId,
@@ -245,6 +269,24 @@ test.each([
   ]);
 });
 
+test("a starting VM's wait never goes back, and work starts as soon as the VM is awake", async () => {
+  const w = await world();
+  const tick = w.clock.t + 60 * 60_000;
+  const seen: unknown[] = [];
+  await w.scheduler(tick);
+  await w.start(async (poll) => {
+    if (poll === 2) await w.report([installed(w.target)]);
+    seen.push(await w.place());
+    expect(await w.scheduler()).toBe(tick);
+  });
+  expect(seen).toEqual([
+    "Waiting for its issue VM: installing Sample agent 2.0.0",
+    "Waiting for its issue VM to finish starting",
+  ]);
+  expect((await w.vm()).state).toBe("awake");
+  expect(await w.scheduler()).toBe(w.clock.t);
+});
+
 test("the runner of a VM that is being made gets the VM's own list, and none after that", async () => {
   const w = await world();
   const lists: (string | undefined)[] = [];
@@ -288,6 +330,19 @@ test("an agent that can't be installed fails the VM at its start limit with the 
   });
   expect((await w.paid())[0]).toBeGreaterThan(14 * 60_000);
   expect(await w.replace()).toMatchObject([{ outcome: "not_needed", oldDeleted: true }]);
+});
+
+test("a runner still installing the agent is worth waiting for, one that failed isn't", async () => {
+  const w = await world();
+  const refused = async (rows: RunnerInstalledAgent[]) => {
+    await w.report(rows);
+    return w.verdict();
+  };
+  expect(await refused([])).toMatchObject({
+    ...{ code: "installing", rejection: "Installing Sample agent 2.0.0" },
+  });
+  expect(await refused([failed(w.target)])).toMatchObject({ code: "other" });
+  expect((await refused([installed(w.target)]))?.code).toBe("not_signed_in");
 });
 
 test.each([

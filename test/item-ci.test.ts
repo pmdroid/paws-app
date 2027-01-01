@@ -1,3 +1,4 @@
+import { deliverGitHub, type GitHubFixture } from "./github-delivery";
 import type { GitHubResponse } from "../packages/plugin-github/src/host-fault";
 import { generateKeyPairSync } from "node:crypto";
 import { join } from "node:path";
@@ -15,6 +16,7 @@ import {
   JobLoop,
   listItemCiRunsSteps,
   listJobs,
+  recordGitHubDelivery,
   type Db,
 } from "../src/db";
 import {
@@ -22,10 +24,9 @@ import {
   createFakeCiRuns,
   type GitHubBinding,
   type GitHubClient,
-  type GitHubDelivery,
 } from "../packages/plugin-github/src/github";
 import { setJournalSink } from "../src/journal";
-import { acceptGitHubDelivery, itemCiJob } from "../src/loop";
+import { acceptCodeHostDelivery, itemCiJob } from "../src/loop";
 import { gitHubHost } from "./ci-host";
 import { pgliteServer, tempStore } from "./pglite";
 import { waitFor } from "./wait-for";
@@ -48,7 +49,7 @@ function suiteDelivery(
   deliveryId: string,
   check_suite: { id: number; head_sha: string; head_branch?: string },
   action = "completed",
-): GitHubDelivery {
+): GitHubFixture {
   return {
     deliveryId,
     event: "check_suite",
@@ -70,10 +71,10 @@ function candidateRun(id: number, suiteId: number, head_sha: string) {
   return {
     id,
     head_sha,
-    head_branch: "paws-ci/eng-1",
+    head_branch: "paws/eng-1",
     head_repository: repository,
     check_suite_id: suiteId,
-    event: "push",
+    event: "pull_request",
     run_attempt: 1,
     status: "in_progress",
     conclusion: null as string | null,
@@ -90,7 +91,7 @@ async function drain(worker: JobLoop) {
   while (await worker.tick([JOB_KIND.ciHistory]));
 }
 
-test("GitHub deliveries expose candidate and PR CI before Closeout", async () => {
+test("GitHub deliveries expose draft PR CI before Closeout", async () => {
   const { db, close } = await tempStore();
   try {
     await seed(db);
@@ -173,7 +174,7 @@ test("GitHub deliveries expose candidate and PR CI before Closeout", async () =>
           ? { check_suite: suite }
           : { check_run: { head_sha, check_suite: { id } } }),
       });
-      return acceptGitHubDelivery(db, { deliveryId: key, event, payload }, 2);
+      return deliverGitHub(db, { deliveryId: key, event, payload }, 2);
     };
     const read = async () => {
       const request = new Request("http://127.0.0.1/api/issues/eng-1");
@@ -198,7 +199,7 @@ test("GitHub deliveries expose candidate and PR CI before Closeout", async () =>
     expect(jobReads).toBe(2);
     const tests = [{ name: "rejects invalid updates", location: "test/a.test.ts:124" }];
     expect(await read()).toMatchObject([
-      { kind: "candidate", attempt: 1, failedJobs: [{ name: "test (2/6)", tests }] },
+      { kind: "pull_request", attempt: 1, failedJobs: [{ name: "test (2/6)", tests }] },
     ]);
     expect(logReads).toBe(1);
     expect(await deliver("candidate", 17)).toBe(false);
@@ -215,6 +216,10 @@ test("GitHub deliveries expose candidate and PR CI before Closeout", async () =>
       updated_at: "2026-12-04T00:18:30Z",
     });
     await deliver("rerun", 17, "check_suite", "in_progress");
+    await drain(worker);
+    expect(await read()).toMatchObject([
+      { kind: "pull_request", runId: 7, attempt: 2, updatedAt: started, failedJobs: [] },
+    ]);
     const pull = {
       ...candidate,
       id: 8,
@@ -228,10 +233,7 @@ test("GitHub deliveries expose candidate and PR CI before Closeout", async () =>
     fake.runs.push(pull);
     await deliver("pull", 18, "check_suite", "requested");
     await drain(worker);
-    expect(await read()).toMatchObject([
-      { kind: "pull_request", runId: 8, attempt: 1 },
-      { kind: "candidate", runId: 7, attempt: 2, updatedAt: started, failedJobs: [] },
-    ]);
+    expect(await read()).toMatchObject([{ kind: "pull_request", runId: 8, attempt: 1 }]);
   } finally {
     await close();
   }
@@ -250,11 +252,9 @@ test("a delivery that rolls back leaves no CI history job", async () => {
           throw new Error("died before commit");
         }),
     } as Db;
-    await expect(acceptGitHubDelivery(dying, delivery, 1_000)).rejects.toThrow(
-      "died before commit",
-    );
+    await expect(deliverGitHub(dying, delivery, 1_000)).rejects.toThrow("died before commit");
     expect(await ciJobs(db)).toEqual([]);
-    expect(await acceptGitHubDelivery(db, delivery, 1_000)).toBe(true);
+    expect(await deliverGitHub(db, delivery, 1_000)).toBe(true);
     expect((await ciJobs(db)).map((job) => job.status)).toEqual(["pending"]);
   } finally {
     await close();
@@ -273,9 +273,9 @@ test("a worker records the history after the web process that acknowledged it is
         "bun",
         "-e",
         `import { openPawsStore } from ${JSON.stringify(join(root, "src/db"))};
-import { acceptGitHubDelivery } from ${JSON.stringify(join(root, "src/loop"))};
+import { deliverGitHub } from ${JSON.stringify(join(root, "test/github-delivery"))};
 const { store } = await openPawsStore({ url: process.env.PAWS_TEST_URL, pgliteDir: "" });
-const accepted = await acceptGitHubDelivery(store, JSON.parse(process.env.PAWS_TEST_DELIVERY), 1000);
+const accepted = await deliverGitHub(store, JSON.parse(process.env.PAWS_TEST_DELIVERY), 1000);
 console.log(accepted ? "acknowledged" : "refused");
 process.kill(process.pid, "SIGKILL");`,
       ],
@@ -314,7 +314,7 @@ process.kill(process.pid, "SIGKILL");`,
     );
     await drain(worker);
     expect(await history(server.store)).toMatchObject([
-      { kind: "candidate", runId: 31, head: head_sha, status: "completed" },
+      { kind: "pull_request", runId: 31, head: head_sha, status: "completed" },
     ]);
     expect((await ciJobs(server.store)).map((job) => job.status)).toEqual(["done"]);
   } finally {
@@ -349,20 +349,16 @@ test("a replay and a newer state during an active read converge on the latest st
       return worker;
     };
     const suite = { id: 17, head_sha };
-    expect(await acceptGitHubDelivery(db, suiteDelivery("first", suite, "requested"), 1_000)).toBe(
-      true,
-    );
+    expect(await deliverGitHub(db, suiteDelivery("first", suite, "requested"), 1_000)).toBe(true);
     const first = loop("worker-1").tick([JOB_KIND.ciHistory]);
     await firstRead.promise;
-    expect(await acceptGitHubDelivery(db, suiteDelivery("first", suite, "requested"), 1_000)).toBe(
-      false,
-    );
+    expect(await deliverGitHub(db, suiteDelivery("first", suite, "requested"), 1_000)).toBe(false);
     Object.assign(run, {
       status: "completed",
       conclusion: "success",
       updated_at: "2026-12-04T00:25:00Z",
     });
-    expect(await acceptGitHubDelivery(db, suiteDelivery("newer", suite), 1_000)).toBe(true);
+    expect(await deliverGitHub(db, suiteDelivery("newer", suite), 1_000)).toBe(true);
     expect((await ciJobs(db)).map((job) => [job.status, job.jobKey !== null])).toEqual([
       ["running", false],
       ["pending", true],
@@ -404,11 +400,7 @@ test("a burst beyond the old in-memory limit is recorded with bounded GitHub rea
     });
     for (const [i, head] of heads.entries())
       expect(
-        await acceptGitHubDelivery(
-          db,
-          suiteDelivery(`burst-${i}`, { id: 2_000 + i, head_sha: head }),
-          1,
-        ),
+        await deliverGitHub(db, suiteDelivery(`burst-${i}`, { id: 2_000 + i, head_sha: head }), 1),
       ).toBe(true);
     expect((await ciJobs(db)).filter((job) => job.status === "pending")).toHaveLength(count);
     const worker = new JobLoop(db, new FakeClock(2), { concurrency: 6, pollMs: 20 });
@@ -451,13 +443,13 @@ test("transient GitHub errors are retried and exhausted retries leave a dead job
       JOB_KIND.ciHistory,
       itemCiJob(db, () => gitHubHost(binding)),
     );
-    await acceptGitHubDelivery(db, suiteDelivery("flaky", { id: 17, head_sha }), 1);
+    await deliverGitHub(db, suiteDelivery("flaky", { id: 17, head_sha }), 1);
     await drain(worker);
     expect((await ciJobs(db)).map((job) => [job.status, job.attempts])).toEqual([["done", 3]]);
     expect(await history(db)).toMatchObject([{ runId: 51, status: "completed" }]);
 
     failures = Number.POSITIVE_INFINITY;
-    await acceptGitHubDelivery(db, suiteDelivery("down", { id: 17, head_sha }), 1);
+    await deliverGitHub(db, suiteDelivery("down", { id: 17, head_sha }), 1);
     await drain(worker);
     const dead = (await ciJobs(db)).find((job) => job.status === "dead");
     expect(dead).toMatchObject({ attempts: 6, maxAttempts: 6 });
@@ -467,6 +459,78 @@ test("transient GitHub errors are retried and exhausted retries leave a dead job
     );
   } finally {
     restore();
+    await close();
+  }
+});
+
+test("a repeated receipt repairs missing CI history", async () => {
+  const { db, close } = await tempStore();
+  try {
+    await seed(db);
+    const deliveryId = "repeated";
+    const event = "check_suite";
+    const head = "e".repeat(40);
+    expect(await recordGitHubDelivery(db, { deliveryId, event }, 1)).toBe(true);
+    expect(await deliverGitHub(db, suiteDelivery(deliveryId, { id: 17, head_sha: head }), 2)).toBe(
+      false,
+    );
+    expect(
+      await acceptCodeHostDelivery(
+        db,
+        {
+          deliveryId,
+          connection: "other-host",
+          event: "build",
+          repository: full_name,
+          pullNumber: null,
+          detail: {
+            kind: "checks",
+            source: "suite",
+            commit: head,
+            branches: [],
+            suiteId: 17,
+            origin: "native",
+            completed: true,
+            failed: false,
+          },
+        },
+        3,
+      ),
+    ).toBe(false);
+    expect(await recordGitHubDelivery(db, { deliveryId, event }, 4)).toBe(false);
+    const jobs = await ciJobs(db);
+    expect(jobs).toHaveLength(1);
+    expect(jobs[0]?.jobKey).toBe("ci-history:acme/app:17:" + head);
+    expect(jobs[0]?.payload).toEqual({ repository: full_name, head, suiteId: 17, branch: null });
+  } finally {
+    await close();
+  }
+});
+
+test("history ignores incomplete or conflicting suites and keeps the run's native suite identity", async () => {
+  const { db, close } = await tempStore();
+  try {
+    await seed(db);
+    const head = "a".repeat(40);
+    const send = (deliveryId: string, check_run: unknown) =>
+      deliverGitHub(
+        db,
+        {
+          deliveryId,
+          event: "check_run",
+          payload: JSON.stringify({ repository, action: "completed", check_run }),
+        },
+        10,
+      );
+    await send("missing", { check_suite: { id: 1 } });
+    await send("conflict", { head_sha: head, check_suite: { id: 2, head_sha: "b".repeat(40) } });
+    await send("external", { head_sha: head, app: { slug: "other" }, check_suite: { id: 3 } });
+    expect(await ciJobs(db)).toHaveLength(0);
+    await send("nested", {
+      check_suite: { id: 4, head_sha: head, app: { slug: "github-actions" } },
+    });
+    expect((await ciJobs(db)).map((job) => job.jobKey)).toEqual(["ci-history:acme/app:4:" + head]);
+  } finally {
     await close();
   }
 });

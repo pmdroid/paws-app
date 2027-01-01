@@ -1,10 +1,5 @@
 import { createHash } from "node:crypto";
-import type { WorkBrief } from "../core";
-
-export type AcceptanceSnapshot = {
-  scenarios: readonly { id: string; text: string }[];
-  hash: string;
-};
+import type { WorkBrief, AcceptanceSnapshot } from "../core";
 
 function section(description: string): string {
   const lines: string[] = [];

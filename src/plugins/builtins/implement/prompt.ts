@@ -12,6 +12,7 @@ export function closeoutPrompt(): string {
     "When list_checks shows a broken rule, fix it unless the break is intended. If it is intended, say so and why in the final response.",
     "If a required check fails, fix it and call run_check again.",
     "If you cannot fix it, call ask_team with the error and what you tried.",
+    "To have a failed check pass anyway, call request_bypass, when you have it, with the id and your reason. Only a person can approve that, and an ask_team answer never bypasses a check.",
     "Reviews stay in required and are not pending. An independent reviewer runs those.",
     "When CI failed and `gh` is signed in, read the failed jobs' logs with `gh run view <run-id> --log-failed` before changing code.",
     "Decide per failed job: if it is unrelated to your change, call rerun_ci once with your evidence; otherwise fix it. If you only re-run CI, don't change any file; Paws waits for CI without another Closeout.",

@@ -1,11 +1,12 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { parse, stringify } from "yaml";
 import { loadHomePolicy } from "../src/closeout-spec/policy/resolve";
-import { bunTestAdapter, type TestAdapter, type TestPlan } from "../src/closeout-spec/tests";
+import { adapterFor, type TestAdapter, type TestPlan } from "../src/closeout-spec/tests";
 import { snapshotAt, testChanges } from "../src/closeout-spec/tests/git";
-import { testFilesOf } from "../src/closeout-spec/tests/graph";
+import { testFilesOf } from "../packages/plugin-language-javascript/src/graph";
 import type { SelectedCommand, Snapshot, TestSelection } from "../src/closeout-spec/tests/types";
 
 const GROWTH = 3;
@@ -64,11 +65,31 @@ async function mainAdapter(
   try {
     const module = (await import(join(dir, "src/closeout-spec/tests/index.ts"))) as {
       bunTestAdapter: TestAdapter;
+      adapterFor?: typeof adapterFor;
     };
-    return { adapter: module.bunTestAdapter, done };
+    return { adapter: module.adapterFor?.("bun") ?? module.bunTestAdapter, done };
   } catch (error) {
     done();
     throw error;
+  }
+}
+
+/* Why: This repository keeps `setup` in closeout.yaml until the released Paws reads it from paws.yaml, and this
+ * Paws refuses it there. The selector needs none of it.
+ */
+function policyWithoutSetup(root: string) {
+  const dir = mkdtempSync(join(tmpdir(), "paws-replay-policy-"));
+  try {
+    cpSync(join(root, ".agents"), join(dir, ".agents"), { recursive: true });
+    const file = join(dir, ".agents/closeout.yaml");
+    const { setup: _setup, ...policy } = parse(readFileSync(file, "utf8"));
+    writeFileSync(file, stringify(policy));
+    const outcome = loadHomePolicy(dir);
+    if (!outcome.ok) throw new Error(`cannot load the policy: ${outcome.message}`);
+    if (outcome.absent) throw new Error("the repository has no policy");
+    return outcome.policy;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 }
 
@@ -76,9 +97,7 @@ async function replay(args: string[]): Promise<number> {
   const root = process.cwd();
   const count = Number(option(args, "count", "20"));
   const mainRef = option(args, "main", "origin/main");
-  const outcome = loadHomePolicy(root);
-  if (!outcome.ok || outcome.absent) throw new Error("cannot load the policy");
-  const item = outcome.policy.items.find(
+  const item = policyWithoutSetup(root).items.find(
     (entry): entry is SelectedCommand => entry.kind === "command" && "select" in entry,
   );
   if (!item) throw new Error("the policy has no command with select");
@@ -111,7 +130,7 @@ async function replay(args: string[]): Promise<number> {
     for (const commit of commits) {
       const base = git(root, "rev-parse", `${commit}^`);
       const headSnapshot = await snapshot(commit);
-      const current = await plan(bunTestAdapter, base, commit);
+      const current = await plan(adapterFor("bun"), base, commit);
       const before = await plan(main.adapter, base, commit);
       const [now, was] = [current, before].map((entry) => selectedCount(entry, headSnapshot));
       const subject = git(root, "log", "-1", "--format=%s", commit);

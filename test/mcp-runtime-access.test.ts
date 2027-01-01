@@ -4,7 +4,7 @@ import {
   RUNTIME_READ_SCOPE,
   type McpGrant,
   type McpMember,
-} from "../src/mcp";
+} from "../src/outside-requests";
 
 const now = new Date("2026-12-21T16:00:00.000Z");
 const grant: McpGrant = {

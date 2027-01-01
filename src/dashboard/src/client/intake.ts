@@ -2,6 +2,7 @@ import type { StatusTrackerAlert } from "../contract";
 import { ago, esc } from "./format";
 import { ChevronDown } from "lucide-react";
 import { routeHref } from "./route";
+import { settingsAreEditable } from "./settings-pages";
 import { icon } from "./work-pages";
 
 export function renderIntakeAlerts(data: {
@@ -17,8 +18,10 @@ export function renderIntakeAlerts(data: {
 
 function trackerNotice({ id, label, text, fix, lastOkAt }: StatusTrackerAlert, now: string) {
   const last = lastOkAt === null ? "" : `Last confirmed delivery was ${ago(lastOkAt, now)}.`;
-  const href = routeHref({ view: "workspace", page: "plugins", plugin: id });
+  const toDo = settingsAreEditable()
+    ? `${esc(fix ?? "")} <a href="${routeHref({ view: "workspace", page: "plugins", plugin: id })}">Open ${esc(label)}</a>`
+    : `An admin has to check ${esc(label)}.`;
   return `<details data-tracker-alert="${esc(id)}"><summary>${icon(ChevronDown)}${esc(text)}</summary>
-    <p>${esc([last, fix].filter(Boolean).join(" "))} <a href="${href}">Open ${esc(label)}</a></p>
+    <p>${esc(last)} ${toDo}</p>
   </details>`;
 }

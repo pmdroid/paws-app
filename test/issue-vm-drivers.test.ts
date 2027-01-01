@@ -8,6 +8,7 @@ import {
   enrollRunnerSteps,
   liveHostIssueVmsSteps,
   recordRunnerHostStatusSteps,
+  recordRunnerSignInsSteps,
   saveVmHostSteps,
   type Db,
   type IssueVm,
@@ -18,7 +19,6 @@ import {
   createHostIssueVmDriver,
   createIssueVmLifecycle,
   createStartQueue,
-  ISSUE_VM_SLEEP_CHECK,
   issueVmName,
   requestIssueVmAsleepSteps,
   requestIssueVmAwakeSteps,
@@ -110,12 +110,6 @@ async function hostSubject(store: Db): Promise<Subject> {
   await store.run((q) =>
     saveVmHostSteps(q, {
       runnerId: HOST,
-      vmVcpus: 2,
-      vmMemoryGb: 4,
-      vmDiskGb: 30,
-      reserveVcpus: 4,
-      reserveMemoryGb: 8,
-      slotCap: 3,
       updatedAt: 1,
       updatedBy: "ada",
     }),
@@ -154,10 +148,10 @@ async function hostSubject(store: Db): Promise<Subject> {
     }
   };
   const daemon = {
-    async issueVmHost(running?: string[], _refused?: unknown, disks?: string[]) {
-      const request = new Request("https://runner.paws.test/v1/issue-vms?disks=1&resources=1", {
+    async issueVmHost(running?: string[], _failures?: unknown, disks?: string[]) {
+      const request = new Request("https://runner.paws.test/v1/issue-vms", {
         method: "POST",
-        body: JSON.stringify({ running, sleepCheck: true, disks }),
+        body: JSON.stringify({ running, disks }),
       });
       const response = await handleVmHostRunnerRequest(request, HOST, store);
       return (await response!.json()) as IssueVmHostView;
@@ -196,7 +190,6 @@ const SUBJECTS: Record<
     make: (store: Db) => Subject | Promise<Subject>;
     size: object;
     runner: (name: string) => string | null;
-    sleepCheck: boolean;
     price: number | null;
   }
 > = {
@@ -204,14 +197,12 @@ const SUBJECTS: Record<
     make: boatSubject,
     size: { cpu: 4, memoryGb: 8 },
     runner: (name) => `runner-${name}`,
-    sleepCheck: true,
     price: 0.036,
   },
   host: {
     make: hostSubject,
     size: { vcpus: 4, memoryGb: 8 },
     runner: () => GUEST,
-    sleepCheck: false,
     price: null,
   },
 };
@@ -221,6 +212,25 @@ async function open(connect: () => Promise<PgliteTestDb>) {
   opened.push(handle);
   await withoutForeignKeys(handle.db);
   return handle.db;
+}
+
+async function signedOut(db: Db, runnerId: string, at: number) {
+  await db.run((q) =>
+    q.exec(
+      q.orm
+        .insert(q.t.runner)
+        .values({
+          id: runnerId,
+          workspaceId: "acme",
+          ownerUserId: "ada",
+          name: runnerId,
+          status: "active",
+          createdAt: 0,
+        })
+        .onConflictDoNothing(),
+    ),
+  );
+  await db.run((q) => recordRunnerSignInsSteps(q, runnerId, [], at));
 }
 
 async function row(db: Db): Promise<IssueVm> {
@@ -266,6 +276,7 @@ describePglite((connect) => {
     await awake();
     await lifecycle.sweep();
     const created = await row(db);
+    await signedOut(db, GUEST, Date.now());
     await db.transaction((q) =>
       requestIssueVmAsleepSteps(q, { itemId: "item-1", now: Date.now() }),
     );
@@ -320,10 +331,15 @@ describePglite((connect) => {
         );
       expect(await subject.driver.reconcile(created.id, call)).toBe("awake");
 
+      const running = subject.stateOf(created.id);
       await want(false);
       await lifecycle.sweep();
+      expect(await row(db)).toMatchObject({ state: "awake", want: "asleep", operation: null });
+      expect(subject.stateOf(created.id)).toBe(running);
+      await signedOut(db, runnerId!, t);
+      await lifecycle.sweep();
       expect(await row(db)).toMatchObject({ state: "asleep", failure: null });
-      if (SUBJECTS[provider].sleepCheck) expect(subject.commands()).toContain(ISSUE_VM_SLEEP_CHECK);
+      expect(subject.commands().join("\n")).not.toContain("sleep-check");
       expect(subject.stateOf(created.id)).not.toBe("running");
       expect(await subject.driver.reconcile(created.id, call)).toBe("asleep");
 

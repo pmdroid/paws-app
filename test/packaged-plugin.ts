@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { gzipSync } from "node:zlib";
@@ -16,11 +17,16 @@ export async function packagedPlugin(name: string): Promise<{ default: unknown }
 }
 
 /* Why: Stores the package's build the way an installation does, without npm. */
-export async function installPackagedPlugin(db: Db, name: string) {
+export async function installPackagedPlugin(db: Db, name: string, installedAt = 0) {
   await packagedPlugin(name);
   const dist = join(import.meta.dir, `../packages/plugin-${name}/dist`);
   const manifest = await Bun.file(join(dist, "paws-plugin.json")).json();
-  await storePlugin(db, manifest, await Bun.file(join(dist, "plugin.js")).bytes());
+  await storePlugin(db, manifest, await Bun.file(join(dist, "plugin.js")).bytes(), installedAt);
+}
+
+export function packagedPluginVersion(name: string): string {
+  const manifest = join(import.meta.dir, `../packages/plugin-${name}/package.json`);
+  return (JSON.parse(readFileSync(manifest, "utf8")) as { version: string }).version;
 }
 
 export async function storePlugin(

@@ -1,8 +1,9 @@
 import { settingsPage, spa, type RouteEntry } from "./entry";
 
-const USER_SETTINGS_PAGE_IDS = ["account", "agent-accounts", "connections"];
+const USER_SETTINGS_PAGE_IDS = ["account", "agent-accounts", "connections", "vm-costs"];
 
 const WORKSPACE_PAGE_IDS = [
+  "onboarding",
   "helpers",
   "merging",
   "storage",
@@ -26,15 +27,23 @@ export const PAGE_ROUTES: RouteEntry[] = [
   spa("/issues/:id", "issues", "canonical", "PAS-901"),
   spa("/questions/:id", "question", "canonical", "PAS-904"),
   spa("/notebooks", "notebooks", "canonical", "PAS-2293"),
+  spa("/onboarding", "onboarding", "canonical", "src/dashboard"),
   spa("/costs", "costs", "canonical", "PAS-3098"),
+  spa("/projects", "projects", "canonical", "PAS-5011"),
+  spa("/projects/settings/:id", "projects", "canonical", "src/settings"),
   spa("/repositories", "repositories", "canonical", "src/repository-checks"),
   spa("/repositories/:owner/:repo", "repositories", "canonical", "src/repository-checks"),
   spa("/merge-queue", "mergeQueue", "canonical", "PAS-905"),
   spa("/evidence", "evidence", "canonical", "PAS-906"),
   spa("/evidence/:id", "evidence", "canonical", "PAS-906"),
+  spa("/approvals", "approvals", "canonical", "PAS-4914"),
+  spa("/approvals/:id", "approvals", "canonical", "PAS-4914"),
   spa("/runners", "runners", "preserved", "src/runner-control"),
   spa("/runners/:id", "runners", "preserved", "src/runner-control"),
-  spa("/findings", "findings", "preserved", "src/dashboard"),
+  spa("/pages/:plugin", "page", "canonical", "PAS-4906"),
+  spa("/workflows", "workflows", "canonical", "src/workflows"),
+  spa("/workflows/:tab", "workflows", "canonical", "src/workflows"),
+  spa("/workflows/runs/:id", "workflowRun", "canonical", "src/workflows"),
   spa("/settings", "settings", "preserved", "src/settings"),
   ...USER_SETTINGS_PAGE_IDS.map((id) => settingsPage("settings", id, "preserved", "src/settings")),
   spa("/workspace", "workspace", "canonical", "PAS-2086"),

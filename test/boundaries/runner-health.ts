@@ -6,4 +6,5 @@ export default [
   "runner-work",
   "runner-protocol",
   "webhook-body",
+  "http-contract",
 ];

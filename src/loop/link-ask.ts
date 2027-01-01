@@ -2,12 +2,10 @@ import { askSteps, restartSteps } from "./operations";
 import { JOB_KIND } from "../core";
 import {
   setQuestionHandoffVersionSteps,
-  applyLinearTurnsSteps,
   applyWorkItemEventSteps,
   approveCloseoutBypassChecksSteps,
   auditWorkspaceAccessSteps,
   closeLinkAskSteps,
-  commandInstance,
   delegatedLinearUserIdSteps,
   emitJobReady,
   enqueueJobOnceSteps,
@@ -18,7 +16,7 @@ import {
   itemWorkspaceIdsSteps,
   listCloseoutBypassChecksSteps,
   listCloseoutRecoveriesSteps,
-  mcpWorkOriginSteps,
+  outsideOriginSteps,
   LINK_ASK_DECISIONS,
   LINK_ASK_NOTE_REQUIRED,
   openFixRecordsSteps,
@@ -55,7 +53,7 @@ import {
 import type { VisualReviewBinding } from "../evidence";
 import { worktreeBranch } from "./sources";
 import {
-  approveRiskSteps,
+  reverifyRiskSteps,
   mayDecideMcpRiskSteps,
   postRiskActivitySteps,
   riskDecidedNote,
@@ -89,6 +87,7 @@ type AskWithLink = {
   head: string;
   title?: string;
   detail: string;
+  plain?: boolean;
   publicUrl: string | null;
   now: number;
   pending?: boolean;
@@ -129,6 +128,7 @@ export function* askWithLinkSteps(
     link: linkAskAvailable(input.publicUrl) ? linkAskUrl(input.publicUrl, item, input.kind) : "",
     ...(input.title === undefined ? {} : { title: input.title }),
     detail: input.detail,
+    ...(input.plain ? { plain: true } : {}),
     answerers,
     ...(input.rounds === undefined ? {} : { rounds: input.rounds }),
     ...(input.findings ? { findings: input.findings } : {}),
@@ -172,7 +172,6 @@ export async function decideLinkAsk(
     note: string | null;
     bypasses?: readonly LinkAskBypass[];
     answeredBy: string;
-    eventKey?: string;
     actor: { workspaceId: string; userId: string; name: string };
     workspaceAdmin?: boolean;
     marks?: readonly VisualReviewMark[];
@@ -191,15 +190,10 @@ export async function decideLinkAsk(
       return "rejected";
     const item = yield* getWorkItemSteps(q, linkAsk.itemId);
     if (item === null || item.cancelRequested || ENDED.has(item.state)) return "rejected";
-    if (input.eventKey && (item.sessionId !== question.sessionId || item.state === "paused"))
-      return "rejected";
-    const origin =
-      linkAsk.kind === "risk" && input.eventKey === undefined
-        ? yield* mcpWorkOriginSteps(q, item.id)
-        : null;
+    const outside = linkAsk.kind === "risk" ? yield* outsideOriginSteps(q, item.id) : null;
     const boundNativeReview = input.binding !== undefined && item.issue === null;
-    const allowed = origin
-      ? yield* mayDecideMcpRiskSteps(q, origin, input.actor)
+    const allowed = outside
+      ? yield* mayDecideMcpRiskSteps(q, item.id, input.actor)
       : boundNativeReview
         ? yield* sourcelessItemDeciderSteps(q, {
             itemId: item.id,
@@ -209,7 +203,6 @@ export async function decideLinkAsk(
         : linkAskAnswerAllowed(linkAsk, input.answeredBy) ||
           input.workspaceAdmin === true ||
           (item.issue === null &&
-            input.eventKey === undefined &&
             (yield* sourcelessItemDeciderSteps(q, {
               itemId: item.id,
               workspaceId: input.actor.workspaceId,
@@ -232,14 +225,12 @@ export async function decideLinkAsk(
       )
         return "rejected";
     }
-    const linearStop = input.eventKey !== undefined && input.decision === "stop";
-    if (!linearStop && !LINK_ASK_DECISIONS[linkAsk.kind].includes(input.decision))
-      return "rejected";
+    if (!LINK_ASK_DECISIONS[linkAsk.kind].includes(input.decision)) return "rejected";
     if (LINK_ASK_NOTE_REQUIRED.has(input.decision) && !input.note) return "rejected";
     if (input.decision === "split" && !(linkAsk.rounds?.split || linkAsk.spend?.split))
       return "rejected";
     if (input.decision === "stop" && linkAsk.kind === "risk")
-      return yield* stopRiskAskSteps(q, store, linkAsk, item, input, notifications);
+      return yield* stopRiskAskSteps(q, linkAsk, item, input, notifications);
     const bypassing = linkAsk.kind === "bypass" && input.decision === "approve";
     const approvingRule = linkAsk.kind === "rule" && input.decision === "approve";
     if (approvingRule && !input.note?.trim()) return "rejected";
@@ -261,12 +252,10 @@ export async function decideLinkAsk(
     const answered = yield* answerQuestionSteps(q, question.id, {
       answer: note ? `${input.decision}: ${note}` : input.decision,
       answeredBy: input.answeredBy,
-      eventKey: input.eventKey ?? `dashboard:${crypto.randomUUID()}`,
+      eventKey: `dashboard:${crypto.randomUUID()}`,
       now,
     });
     if (answered === null) return "rejected";
-    if (input.eventKey)
-      yield* applyLinearTurnsSteps(q, question.sessionId, [input.eventKey], item.id);
     yield* recordLinkAskDecisionSteps(q, linkAsk.questionId, {
       decision: input.decision,
       note,
@@ -331,7 +320,7 @@ export async function decideLinkAsk(
     const current = (yield* getWorkItemSteps(q, item.id))!;
     // Security: The approval binds to the ask's head; it never goes to the agent.
     if (input.decision === "approve" && linkAsk.kind === "risk") {
-      jobReady = (yield* approveRiskSteps(q, linkAsk, current, now)).jobReady;
+      jobReady = (yield* reverifyRiskSteps(q, linkAsk, current, now)).jobReady;
       return "answered";
     }
     const effect = input.decision === "approve" ? effects[linkAsk.kind] : undefined;
@@ -398,14 +387,12 @@ function* ruleFindingsSteps(q: Q, linkAsk: LinkAsk): Steps<{ findings?: string }
 
 function* stopRiskAskSteps(
   q: Q,
-  store: Db,
   linkAsk: LinkAsk,
   item: WorkItemRecord,
   input: {
     questionId: string;
     note: string | null;
     answeredBy: string;
-    eventKey?: string;
     actor: { workspaceId: string; userId: string; name: string };
     now: number;
   },
@@ -415,12 +402,10 @@ function* stopRiskAskSteps(
   const answered = yield* answerQuestionSteps(q, linkAsk.questionId, {
     answer: input.note ? `stop: ${input.note}` : "stop",
     answeredBy: input.answeredBy,
-    eventKey: input.eventKey ?? `dashboard:${crypto.randomUUID()}`,
+    eventKey: `dashboard:${crypto.randomUUID()}`,
     now,
   });
   if (answered === null) return "rejected";
-  if (input.eventKey)
-    yield* applyLinearTurnsSteps(q, answered.sessionId, [input.eventKey], item.id);
   yield* closeLinkAskSteps(q, linkAsk.questionId, {
     reason: "cancelled",
     ...(input.note ? { note: input.note } : {}),
@@ -443,7 +428,6 @@ function* stopRiskAskSteps(
       (yield* getWorkItemSteps(q, item.id))!,
       input.actor.name,
       now,
-      commandInstance(store),
       notifications,
     ))
   )
@@ -493,13 +477,39 @@ export function* reverifyBypassedSteps(
     baseSha: recovery.base,
     wipCommit: recovery.head,
   });
+  // Why: A broken rule stops a round before its checks, so nothing that could decide is on record yet.
+  const recorded = linkAsk.kind === "bypass";
   const { inserted } = yield* enqueueJobOnceSteps(q, {
     queue: JOB_KIND.reverify,
     jobKey: `closeout-bypass:${linkAsk.questionId}`,
-    payload: { itemId: item.id },
+    payload: { itemId: item.id, ...(recorded ? { decide: true } : {}) },
     now,
   });
   return { applied: true, jobReady: inserted };
+}
+
+export function* closeMovedLinkAskSteps(
+  q: Q,
+  item: WorkItemRecord | null,
+  linkAsk: LinkAsk,
+  head: string,
+  now: number,
+) {
+  if (!(yield* closeLinkAskSteps(q, linkAsk.questionId, { reason: "head_moved", now })))
+    return false;
+  const question = yield* getQuestionSteps(q, linkAsk.questionId);
+  if (question?.status === "open" || question?.status === "queued")
+    yield* cancelQuestionSteps(q, linkAsk.questionId, now);
+  if (item !== null && question !== null && question.status === "open")
+    yield* postNoteSteps(
+      q,
+      question.sessionId,
+      item,
+      `The decision on ${shortCommit(linkAsk.headCommit)} is closed: the branch moved to ${shortCommit(head)}.`,
+      `link-ask-moved:${linkAsk.questionId}`,
+      now,
+    );
+  return true;
 }
 
 export async function closeLinkAsksOnHead(
@@ -507,28 +517,13 @@ export async function closeLinkAsksOnHead(
   itemId: string,
   head: string,
   now: number,
-  keep: readonly string[] = [],
 ): Promise<number> {
   return await store.transaction(function* (q) {
     const moved = (yield* openLinkAsksSteps(q, itemId)).filter(
-      (entry) => entry.headCommit !== head && !keep.includes(entry.questionId),
+      (entry) => entry.headCommit !== head,
     );
     const item = yield* getWorkItemSteps(q, itemId);
-    for (const linkAsk of moved) {
-      yield* closeLinkAskSteps(q, linkAsk.questionId, { reason: "head_moved", now });
-      const question = yield* getQuestionSteps(q, linkAsk.questionId);
-      if (question?.status === "open" || question?.status === "queued")
-        yield* cancelQuestionSteps(q, linkAsk.questionId, now);
-      if (item !== null && question !== null && question.status === "open")
-        yield* postNoteSteps(
-          q,
-          question.sessionId,
-          item,
-          `The decision on ${shortCommit(linkAsk.headCommit)} is closed: the branch moved to ${shortCommit(head)}.`,
-          `link-ask-moved:${linkAsk.questionId}`,
-          now,
-        );
-    }
+    for (const linkAsk of moved) yield* closeMovedLinkAskSteps(q, item, linkAsk, head, now);
     return moved.length;
   });
 }

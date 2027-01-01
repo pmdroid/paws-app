@@ -93,7 +93,7 @@ test("Scheduler dispatch orders, retracts and recurs durably", async () => {
     (_root, observe) => probeSchedulerRest(observe),
     [
       "A waiting task without live work releases capacity for two independent tasks",
-      "Failure after job insertion rolls back the whole dispatch",
+      "Each failed admission rolls back its own start job",
       "Critical path wins before age with deterministic ties",
       "A blocker added later retracts the queued start of the work it holds",
       "Pending reconciliation effects prevent and retract queued admissions",

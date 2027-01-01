@@ -8,4 +8,5 @@ preload = [
   "./test/base-ui-effects.ts",
   "./test/github-runtime.ts",
   "./test/host-addresses.ts",
+  "./test/issue-vm-marker.ts",
 ]

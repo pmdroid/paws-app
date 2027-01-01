@@ -1,8 +1,6 @@
 [Unit]
 Description=Paws issue VM %i
 ConditionPathExists=/etc/paws-runner/vm-host
-After=paws-issue-vm-pool.service
-Requires=paws-issue-vm-pool.service
 CollectMode=inactive-or-failed
 
 [Service]
@@ -22,6 +20,6 @@ TimeoutStartSec=120s
 TimeoutStopSec=30s
 UMask=0077
 ProtectSystem=strict
-ReadWritePaths=/var/lib/paws-issue-vm-state -/var/lib/paws-runner/issue-vm-enroll
+ReadWritePaths=/var/lib/paws-issue-vm-state /var/lib/paws-issue-vm-disks -/var/lib/paws-runner/issue-vm-enroll
 ProtectHome=yes
 PrivateTmp=yes

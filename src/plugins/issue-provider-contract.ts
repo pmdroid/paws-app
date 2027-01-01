@@ -234,6 +234,25 @@ export async function runIssueProviderContract(
     await provider.linkPullRequest(fixture.issue.externalId, { ...pull, state: "merged" });
   });
 
+  if (provider.create)
+    await check("a new issue is found again by its request", async () => {
+      const request = {
+        id: crypto.randomUUID(),
+        sourceId: fixture.issue.externalId,
+        title: "Contract issue",
+        body: "Made by the contract.",
+        workUrl: "https://paws.example.test/dashboard/issues/contract",
+      };
+      const checkSince = Date.now() - 60 * 60_000;
+      const made = await provider.create!(request);
+      if (made.kind !== "created") return `the answer is ${made.kind}`;
+      if (!made.key || !URL.canParse(made.url)) return "the new issue has no key or address";
+      const found = await provider.create!({ ...request, checkSince });
+      return found.kind === "created" && found.key === made.key && found.url === made.url
+        ? null
+        : `a check answers ${JSON.stringify(found)}`;
+    });
+
   await check("the closing keyword names the issue", async () => {
     const line = provider.closingKeyword(fixture.issue);
     return line.includes(fixture.issue.key) || line.includes(fixture.issue.externalId)

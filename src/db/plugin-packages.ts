@@ -1,9 +1,23 @@
-import { and, asc, eq, isNotNull, isNull, lt, ne, notInArray, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  ne,
+  notInArray,
+  or,
+  sql,
+} from "drizzle-orm";
 import { z } from "zod";
 import { TERMINAL_WORK_ITEM_STATES } from "../core";
 import { journalCaught } from "../journal";
 import type { Q, Steps } from "./db";
 import { githubConnectionSteps } from "./github-oauth";
+import { agentsUsingProviderSteps } from "./inference-route";
 import { readSettingsByPrefixSteps } from "./settings";
 import type { pluginPackage } from "./schema-pg";
 
@@ -52,7 +66,22 @@ export function* pluginPackageSteps(q: Q, name: string, version: string) {
   );
 }
 
-/* Invariant: One package provides a plugin. Another package with the same ID can't take over its connections and accounts. */
+/* Why: The version that runs or starts next. A stored version before it never writes again. */
+export function* newestPluginPackageSteps(q: Q, name: string) {
+  const p = q.t.pluginPackage;
+  return (
+    (yield* q.one(
+      q.orm
+        .select({ manifest: p.manifest, sha256: p.sha256 })
+        .from(p)
+        .where(eq(p.package, name))
+        .orderBy(desc(p.installedAt))
+        .limit(1),
+    )) ?? null
+  );
+}
+
+/* Invariant: One package provides a plugin. Another package with the same ID can't take over its connections and accounts. An extension's ID is unique among all kinds, because a kind doesn't say what it does. */
 export function* pluginProvidedByOtherSteps(
   q: Q,
   input: { package: string; kind: string; pluginId: string },
@@ -63,7 +92,11 @@ export function* pluginProvidedByOtherSteps(
       .select({ package: p.package })
       .from(p)
       .where(
-        and(eq(p.kind, input.kind), eq(p.pluginId, input.pluginId), ne(p.package, input.package)),
+        and(
+          input.kind === "extension" ? undefined : inArray(p.kind, [input.kind, "extension"]),
+          eq(p.pluginId, input.pluginId),
+          ne(p.package, input.package),
+        ),
       )
       .limit(1),
   );
@@ -91,6 +124,11 @@ export function* deleteOlderPluginPackagesSteps(q: Q, name: string, installedAt:
 }
 
 /* Security: The only workspace's admin runs the installation. With more than one, no workspace admin speaks for the others. */
+export function* allWorkspacesSteps(q: Q) {
+  const w = q.t.workspace;
+  return (yield* q.all(q.orm.select({ id: w.id }).from(w))).map(({ id }) => id);
+}
+
 export function* onlyWorkspaceSteps(q: Q) {
   const w = q.t.workspace;
   const rows = yield* q.all(q.orm.select({ id: w.id }).from(w).limit(2));
@@ -137,11 +175,12 @@ function* gitHubIssuesInUseSteps(q: Q): Steps<boolean> {
   return false;
 }
 
-export function* pluginInUseSteps(q: Q, kind: string, pluginId: string) {
-  const { issueSourceInstall: s, issueVm: v, agentAccount: a } = q.t;
+export function* pluginInUseSteps(q: Q, kind: string, pluginId: string): Steps<boolean> {
+  const { issueSourceInstall: s, issueVm: v } = q.t;
   const { workspaceGithubConnection: g } = q.t;
   // Why: An export can always be removed. Nothing is exported until it is installed again.
-  if (kind === "connected-app" || kind === "exporter") return false;
+  if (kind === "language" || kind === "connected-app" || kind === "exporter") return false;
+  if (kind === "model-catalog") return false;
   if (kind === "issue-provider" && pluginId === "github-issues")
     return yield* gitHubIssuesInUseSteps(q);
   if (kind === "issue-provider")
@@ -174,7 +213,7 @@ export function* pluginInUseSteps(q: Q, kind: string, pluginId: string) {
           .limit(1),
       )) !== undefined
     );
-  if (kind === "stage") {
+  if (kind === "extension") {
     const { workItem: w, workItemRepository: b, closeoutPolicySummary: c } = q.t;
     return (
       (yield* q.one(
@@ -193,7 +232,19 @@ export function* pluginInUseSteps(q: Q, kind: string, pluginId: string) {
       )) !== undefined
     );
   }
-  // Why: A provider's key belongs to every agent that takes that provider, so it keeps none of them.
+  if (kind === "inference-provider") {
+    if ((yield* agentsUsingProviderSteps(q, pluginId)).length) return true;
+    for (const [agent] of q.agentProviders?.() ?? [])
+      for (const { id, provider } of q.signIns?.(agent) ?? [])
+        if (provider === pluginId && (yield* planAccountSteps(q, agent, id))) return true;
+    return false;
+  }
+  return yield* planAccountSteps(q, pluginId);
+}
+
+/* Why: A provider's key belongs to every agent that takes that provider, so it keeps none of them. */
+function* planAccountSteps(q: Q, agent: string, signIn?: string): Steps<boolean> {
+  const a = q.t.agentAccount;
   return (
     (yield* q.one(
       q.orm
@@ -201,7 +252,10 @@ export function* pluginInUseSteps(q: Q, kind: string, pluginId: string) {
         .from(a)
         .where(
           and(
-            eq(a.agent, pluginId),
+            eq(a.agent, agent),
+            signIn === undefined
+              ? undefined
+              : or(eq(a.signInMethod, signIn), isNull(a.signInMethod)),
             isNull(a.removedAt),
             sql`${a.auth} IS DISTINCT FROM 'api_key'`,
           ),

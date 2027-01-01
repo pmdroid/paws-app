@@ -2,7 +2,7 @@ import type { MemberGitHubIdentity, RepositoryPermission } from "../core";
 import type { GitExec } from "../git";
 import type { CiRerunClaims, CiRerunResult, LaneGit, PullCi, PullMergeable } from "./merge-api";
 export type * from "./merge-api";
-import type { CodeHost } from "./code-host-api";
+import type { CodeHost, HostFeedback } from "./code-host-api";
 type Call = { signal?: AbortSignal };
 type OnBranch = Call & { branch: string };
 type OnPull = Call & { number: number };
@@ -59,7 +59,6 @@ export interface RepositoryHost {
     issue: string;
     branchKey?: string;
     branch?: string;
-    ci?: boolean;
     gitExec?: GitExec;
   }): Promise<{ branch: string; head: string }>;
   fetchUpstreamMain(worktree: string): Promise<string>;
@@ -90,7 +89,6 @@ export interface RepositoryHost {
     input: OnPull,
   ): Promise<{ merged: false } | { merged: true; sha: string | null; url: string | null }>;
   pullMergeable(input: OnPull & { reads?: number }): Promise<PullMergeable | null>;
-  leaveMergeQueue(input: OnPull): Promise<"left" | "not_queued" | "merged" | "closed">;
   reviewThreads(number: number): Promise<ReviewThread[]>;
   recentFeedback(input: OnPull): Promise<FeedbackBatch[]>;
   react(input: { commentId: number; on: "review" | "conversation" }): Promise<void>;
@@ -113,9 +111,6 @@ export interface RepositoryHost {
     pushedAt: number | null;
   } | null>;
   rerunFailedCi(input: Call & CiRerunTarget & CiRerunClaims): Promise<CiRerunResult>;
-  cancelSupersededCi(
-    input: OnBranch & { sha: string; previous: string | null },
-  ): Promise<{ cancelled: number[]; refused?: string }>;
 }
 
 export type ReviewThreadComment = {
@@ -148,5 +143,5 @@ export type PublicationGuard = Readonly<{
 
 export type FeedbackBatch = {
   source: "review" | "inline" | "conversation";
-  entries: readonly unknown[];
+  entries: readonly HostFeedback[];
 };

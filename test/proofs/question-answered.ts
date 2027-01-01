@@ -1,15 +1,8 @@
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { git } from "../../src/acp";
 import { executeRunnerCommand } from "../../src/runner-worker";
+import { supportedLanguages } from "../../src/plugins";
+import { scratchDirectory } from "../local/scratch";
 import { RUNNER_ACCOUNT, signInRunnerAccount } from "../runner-account-home";
 import type { RunnerJob } from "../../src/runner-execution";
 import { join } from "node:path";
@@ -80,7 +73,7 @@ export default {
       new Response(replay.stdout).text(),
       new Response(replay.stderr).text(),
     ]);
-    const root = mkdtempSync(join(tmpdir(), "acme-toolchain-proof-"));
+    const root = scratchDirectory("acme-toolchain-proof-");
     const source = join(root, "source");
     const bin = join(root, "bin");
     const home = join(root, "home");
@@ -120,6 +113,7 @@ export default {
         profile: { agent: "claude", model: "fixture-model" },
         account: RUNNER_ACCOUNT,
         prompt: "Implement acme",
+        languages: supportedLanguages.detect(["Cargo.toml"]),
         repository: { id: "acme/widgets", baseSha },
         checkpointBot: {
           login: "paws-test[bot]",

@@ -2,6 +2,8 @@ import { and, eq, inArray, isNotNull, isNull, notInArray, sql } from "drizzle-or
 import { alias } from "drizzle-orm/pg-core";
 import { TERMINAL_WORK_ITEM_STATES } from "../core";
 import type { Q, Steps } from "./db";
+import { traceWorkSteps } from "./person-merge";
+import { claimSettingSteps, readSettingSteps } from "./settings";
 
 export type McpWorkOriginInsert = {
   itemId: string;
@@ -52,6 +54,33 @@ export function* mcpWorkOriginSteps(q: Q, itemId: string): Steps<McpWorkOrigin |
       .where(eq(o.itemId, itemId)),
   );
   return row ?? null;
+}
+
+/* Security: Work from a plugin's page or from its reports. Its text can come from people outside. */
+export type PluginWorkOrigin = { itemId: string; plugin: string };
+const pluginWorkKey = (itemId: string) => `plugin-work:${itemId}`;
+
+export function* markPluginWorkSteps(
+  q: Q,
+  { itemId, plugin, now }: PluginWorkOrigin & { now: number },
+): Steps<void> {
+  yield* claimSettingSteps(q, pluginWorkKey(itemId), plugin, now);
+}
+
+function* pluginWorkSteps(q: Q, itemId: string): Steps<PluginWorkOrigin | null> {
+  const plugin = yield* readSettingSteps(q, pluginWorkKey(itemId));
+  return plugin === null ? null : { itemId, plugin };
+}
+
+/* Security: The MCP or plugin origin whose approval rule this item keeps: its own, or that of the work Paws made it from. "unknown" means Paws can't tell, and it holds the merge like an origin does. */
+export type OutsideOrigin = McpWorkOrigin | PluginWorkOrigin | "unknown";
+
+export function* outsideOriginSteps(q: Q, itemId: string): Steps<OutsideOrigin | null> {
+  return yield* traceWorkSteps(q, itemId, {
+    *mark(id): Steps<McpWorkOrigin | PluginWorkOrigin | null> {
+      return (yield* mcpWorkOriginSteps(q, id)) ?? (yield* pluginWorkSteps(q, id));
+    },
+  });
 }
 
 export type McpWorkOriginView = {

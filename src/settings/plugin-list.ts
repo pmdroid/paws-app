@@ -6,11 +6,12 @@ type InstalledPackage = Readonly<{
   package: string;
   label: string;
   version: string;
-  state: "running" | "waiting_for_restart" | "failed" | "off";
+  state: "running" | "waiting_for_restart" | "failed" | "turned_off" | "off";
   problem: string | null;
   runningVersion: string | null;
   definition: PluginDefinition;
   ownSettings: boolean;
+  changingTools?: readonly string[];
 }>;
 export type InstalledPackages = Readonly<{
   plugins: readonly InstalledPackage[];
@@ -34,13 +35,17 @@ export function pluginList(
     gone: (id: string) => gone.has(id),
     labelOf: (id: string) => packages.get(id)?.label,
     packageOf: (id: string) => packages.get(id)?.package ?? null,
+    changingTools: (id: string) => packages.get(id)?.changingTools ?? [],
+    /* Why: The newest package says what it works with, also while it waits for a restart. */
+    worksWith: (id: string, running: PluginDefinition) =>
+      (packages.get(id)?.definition ?? running).worksWith,
+    stateOf: (id: string) => packages.get(id)?.state ?? "running",
     ownSettings: (id: string) => packages.get(id)?.ownSettings === true && !known.has(id),
-    about(id: string, admin: boolean) {
+    about(id: string) {
       const plugin = packages.get(id);
       if (!plugin) return {};
       const { package: name, version, state, problem, runningVersion } = plugin;
-      // Security: The reason can quote a plugin's own text, so only admins get it.
-      const reason = admin && problem ? { reason: problem } : {};
+      const reason = problem ? { reason: problem } : {};
       return { package: name, version, state, runningVersion, ...reason };
     },
   };
@@ -55,8 +60,8 @@ export type PluginCheck = Readonly<{
 }>;
 export type PluginHealth = "working" | "attention" | "failing";
 
-/* Why: The Health page already checks every running plugin, so the list shows the worst of those results. Members get the word without the details. */
-export function pluginHealth(checks: readonly PluginCheck[], admin: boolean) {
+/* Why: The Health page already checks every running plugin, so the list shows the worst of those results. */
+export function pluginHealth(checks: readonly PluginCheck[]) {
   const health: Record<
     string,
     { state: PluginHealth; checkedAt: number | null; text?: string; fix?: string }
@@ -67,8 +72,7 @@ export function pluginHealth(checks: readonly PluginCheck[], admin: boolean) {
     const state = !ok ? "failing" : warn ? "attention" : "working";
     const known = health[plugin.id];
     if (known && rank[known.state] >= rank[state]) continue;
-    const text =
-      admin && state !== "working" ? { text: detail, ...(fix === undefined ? {} : { fix }) } : {};
+    const text = state === "working" ? {} : { text: detail, ...(fix === undefined ? {} : { fix }) };
     health[plugin.id] = { state, checkedAt: plugin.checkedAt, ...text };
   }
   return health;

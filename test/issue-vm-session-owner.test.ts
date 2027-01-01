@@ -79,7 +79,7 @@ test("a preview for a session uses the session creator", async () => {
   const { db, close } = await tempStore();
   try {
     const { pair, preview, queueIntake } = await fixture(db);
-    const runner = await pair("owner", 2, null);
+    const runner = await pair("owner");
     await queueIntake("item", "owner");
     expect((await preview("item")).map((candidate) => candidate.id)).toEqual([runner]);
   } finally {
@@ -91,7 +91,7 @@ test("an issue-VM item whose session has no actor does not stop another item's a
   const { db, close } = await tempStore();
   try {
     const { pair, queue, pass, queueIntake } = await fixture(db);
-    await pair("owner", 2, null);
+    await pair("owner");
     await queueIntake("stuck", "app");
     await queue("other");
     expect(await pass()).toEqual(["other"]);

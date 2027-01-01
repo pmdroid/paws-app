@@ -10,10 +10,13 @@ const PLAIN_WORDS = new Set([
   "accessibility",
   "ci-main",
   "cost-export",
+  "findings",
+  "high-risk",
   "mcp",
   "page-speed",
   "screenshots",
   "security-scan",
+  "workflows",
 ]);
 
 /* Invariant: `names` are what code calls a plugin ("opentelemetry"), `labels` what a person reads ("Honeycomb"). */
@@ -28,7 +31,6 @@ const CLIENT = "src/dashboard/src/client";
 const GITHUB_APP =
   "The GitHub App form. Paws signs people in with it, also without the GitHub plugin.";
 const SIGN_IN = "People sign in to Paws with GitHub, whichever code host they use.";
-const HOOT = "The guided setup with Hoot. Hoot can't declare steps of its own yet.";
 
 /* Invariant: An entry with nothing to allow fails the check, so this list only gets shorter. */
 export const ALLOWED: readonly AllowedName[] = [
@@ -41,18 +43,10 @@ export const ALLOWED: readonly AllowedName[] = [
   { path: `${CLIENT}/setup-screen.ts`, name: "GitHub", reason: SIGN_IN },
   { path: `${CLIENT}/workspace.ts`, name: "GitHub", reason: SIGN_IN },
   {
-    path: `${CLIENT}/skills.ts`,
-    name: "GitHub",
-    reason: "A skill is read from a public GitHub address, without the plugin.",
-  },
-  {
     path: `${CLIENT}/mcp-connections-settings.ts`,
     name: "Claude",
     reason: "The example command of a client that connects to Paws.",
   },
-  { path: `${CLIENT}/webhook-settings.ts`, name: "hoot", reason: HOOT },
-  { path: `${CLIENT}/webhook-setup.ts`, name: "hoot", reason: HOOT },
-  { path: `${CLIENT}/webhook-setup.ts`, name: "Hoot", reason: HOOT },
 ];
 
 const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

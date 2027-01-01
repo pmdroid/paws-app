@@ -6,6 +6,7 @@ import {
   insertQueuedItem,
   setCurrentRun,
 } from "../db";
+import type { AcceptedEvidence } from "../closeout-spec";
 import { tempStore } from "../../test/pglite";
 import { attempt, stage } from "../../test/stage-fixture";
 import { BUILTIN_VERIFY_STAGES, closeoutStages, verifyRegistrations } from "./verify-stages";
@@ -59,12 +60,15 @@ test("verify registration pins trusted inputs and refuses invalid configuration,
       head: attempt.head,
       policyDigest: attempt.policyDigest,
       itemId: "widget-check",
+      binding: "e".repeat(64),
     };
+    const none = () => ({ state: "skipped" as const });
+    const facts = { changes: async () => [], reviews: () => [] };
     const resolved = await usable(stages, name, { count: 7 });
     expect(resolved.displayName).toBe("Widget audit");
     expect(resolved.inputDigests.scenario).toBe(scenario);
-    expect((await resolved.run(candidate)).kind).toBe("pass");
-    await expect(resolved.run({ ...candidate, head: "c".repeat(40) })).rejects.toThrow(
+    expect((await resolved.run(candidate, none, facts)).kind).toBe("pass");
+    await expect(resolved.run({ ...candidate, head: "c".repeat(40) }, none, facts)).rejects.toThrow(
       "Obsolete verifier candidate",
     );
     scenario = "2".repeat(64);
@@ -91,7 +95,7 @@ test("verify registration pins trusted inputs and refuses invalid configuration,
         },
       },
     });
-    expect(await (await usable(withEvidence, name)).run(candidate)).toMatchObject({
+    expect(await (await usable(withEvidence, name)).run(candidate, none, facts)).toMatchObject({
       kind: "pass",
       evidence: [{ id: "ev" }],
     });
@@ -142,6 +146,84 @@ test("a check whose plugin can't run says which plugin it needs and why", async 
     ).toMatchObject({ hold: expect.stringContaining("saves evidence") });
     expect(await closeoutStages(stages, host).resolve(name, { count: "two" }, "shelves")).toEqual({
       hold: "shelves needs the verify-widgets plugin, which doesn't accept this check's settings. Correct them on main.",
+    });
+  } finally {
+    await close();
+  }
+});
+
+test("a check reads only the agent's files of its own work item and commit, in the recorded order", async () => {
+  const { db, close } = await tempStore();
+  try {
+    const row = await insertQueuedItem(db, { id: attempt.itemId, branchName: attempt.branch });
+    await insertQueuedItem(db, { id: "other", branchName: "paws/other" });
+    const { item, run } = await beginImplementRun(db, row.id, 1);
+    const files = {
+      second: {},
+      first: { mediaType: "video/webm" as const },
+      foreign: { itemId: "other" },
+      older: { headCommit: "c".repeat(40) },
+    };
+    for (const [index, [id, of]] of Object.entries(files).entries())
+      await saveEvidence(db, {
+        id,
+        itemId: item.id,
+        runId: run.id,
+        checkId: "visual-proof",
+        attempt: 1,
+        displayName: `${id} file`,
+        headCommit: attempt.head,
+        mediaType: "image/png",
+        sizeBytes: 1,
+        sha256: String(index).repeat(64),
+        createdAt: index,
+        ...of,
+      });
+    const seen: unknown[] = [];
+    const plugin = stage(["readAgentEvidence"], async (_input, context) => {
+      seen.push(await context.readAgentEvidence("visual-proof"));
+      return { kind: "pass", evidence: [] };
+    });
+    const stages = closeoutStages([{ plugin }], {
+      store: db,
+      item,
+      repository: attempt.repository,
+      base: attempt.base,
+      head: attempt.head,
+      async assertCurrent() {},
+    });
+    const read = async (accepted: AcceptedEvidence) => {
+      const { base, head, policyDigest } = attempt;
+      const check = await usable(stages, plugin.definition.name);
+      await check.run(
+        { base, head, policyDigest, itemId: "look", binding: "e".repeat(64) },
+        (id) => {
+          expect(id).toBe("visual-proof");
+          return accepted;
+        },
+        { changes: async () => [], reviews: () => [] },
+      );
+      return seen.pop();
+    };
+    const ready = (...ids: string[]) => read({ state: "ready", ids });
+
+    expect(await read({ state: "skipped" })).toEqual({ state: "skipped" });
+    const missing = { state: "unavailable" as const, reason: "0 of 1 screenshot published" };
+    expect(await read(missing)).toEqual(missing);
+    expect(await ready()).toEqual({ state: "ready", files: [] });
+    expect(await ready("second", "first")).toEqual({
+      state: "ready",
+      files: [
+        { id: "second", name: "second file", mediaType: "image/png", sha256: "0".repeat(64) },
+        { id: "first", name: "first file", mediaType: "video/webm", sha256: "1".repeat(64) },
+      ],
+    });
+    const gone = { state: "unavailable", reason: "Paws no longer has one of the files" };
+    expect(await ready("second", "foreign")).toEqual(gone);
+    expect(await ready("second", "deleted")).toEqual(gone);
+    expect(await ready("second", "older")).toEqual({
+      state: "unavailable",
+      reason: "one of the files is from another commit",
     });
   } finally {
     await close();

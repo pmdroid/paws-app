@@ -1,12 +1,11 @@
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { z } from "zod";
 import {
-  definePlugin,
+  extension,
   PLUGIN_API_VERSION,
   pluginSettings,
-  type AgentToolPlugin,
   type AgentToolDefinition,
-  type ExtensionContext,
+  type Paws,
 } from "../../../src/plugins/api";
 
 const names = z.array(z.string().regex(/^[a-z][a-z0-9_-]{0,38}$/)).max(6);
@@ -25,9 +24,13 @@ const serverValues = z.strictObject({
   tools: names.meta({ title: "Tools", uniqueItems: true }),
   read_only_confirmed: names.optional().meta({ title: "Read only confirmed", uniqueItems: true }),
   roles: z
-    .array(z.enum(["implementer", "reviewer"]))
-    .max(2)
-    .meta({ title: "Roles", uniqueItems: true }),
+    .array(z.enum(["implementer", "reviewer", "helper"]))
+    .max(3)
+    .meta({
+      title: "Roles",
+      description: "Helper means the background helper in the steps of workflows.",
+      uniqueItems: true,
+    }),
   data_may_leave_item: z.boolean().optional().meta({ title: "Data may leave item" }),
   enabled: z.boolean().optional().meta({ title: "Enabled" }),
   default_for_repositories: z.boolean().optional().meta({ title: "Default for repositories" }),
@@ -44,28 +47,20 @@ const secrets = z.strictObject({
     per: "servers",
   }),
 });
-const definition = definePlugin({
-  kind: "agent-tool",
-  name: "mcp",
-  apiVersion: PLUGIN_API_VERSION,
-  implementationVersion: "0.1.0",
-  needs: [],
-  settings: pluginSettings({ schemaVersion: 1, scope: "workspace", values, secrets }),
-});
 type Server = z.output<typeof serverValues>;
 async function connected<T>(
-  context: ExtensionContext,
-  action: (client: Client, server: Server) => Promise<T>,
+  paws: Paws<[]>,
+  server: Server,
+  action: (client: Client) => Promise<T>,
 ) {
-  const server = (await context.settings()) as Server;
-  const key = await context.secret("server");
+  const key = await paws.secret("server");
   if (!key) throw new Error("Missing API key");
   // Security: An address that no secrets plugin read is never sent to the server as if it were the key.
   if (/^[a-z][a-z0-9+.-]*:\/\//.test(key)) throw new Error("The API key is a reference");
   const url = new URL(server.url);
   if (url.protocol !== "https:" || url.username || url.password)
     throw new Error("Only HTTPS servers are supported");
-  const client = new Client({ name: "paws", version: "0.1.0" });
+  const client = new Client({ name: "paws", version: "0.2.0" });
   const transport = new StreamableHTTPClientTransport(url, {
     requestInit: {
       headers: {
@@ -77,12 +72,12 @@ async function connected<T>(
       fetch(target, {
         ...init,
         redirect: "error",
-        signal: AbortSignal.any([context.signal, ...(init?.signal ? [init.signal] : [])]),
+        signal: AbortSignal.any([paws.signal, ...(init?.signal ? [init.signal] : [])]),
       }),
   });
   try {
-    await client.connect(transport, { signal: context.signal });
-    return await action(client, server);
+    await client.connect(transport, { signal: paws.signal });
+    return await action(client);
   } finally {
     await client.close();
   }
@@ -96,54 +91,63 @@ export function allowed(
     ? confirmed
     : annotations.readOnlyHint === true && annotations.destructiveHint !== true;
 }
-export default function plugin(): AgentToolPlugin {
-  return {
-    definition,
-    async catalog(context) {
-      return connected(context, async (client, server) => {
-        const catalog = new Map<string, AgentToolDefinition>();
-        let cursor: string | undefined;
-        for (let page = 0; page < 10; page++) {
-          const response = await client.listTools({ cursor }, { signal: context.signal });
-          for (const t of response.tools) {
-            if (!server.tools.includes(t.name)) continue;
-            if (
-              !allowed(t.annotations, server.read_only_confirmed?.includes(t.name) ?? false) ||
-              catalog.has(t.name)
-            )
-              throw new Error("Only read-only tools can be enabled");
-            catalog.set(t.name, {
-              name: t.name,
-              description: t.description ?? t.name,
-              inputSchema: t.inputSchema as AgentToolDefinition["inputSchema"],
-              access: "read",
-            });
-          }
-          cursor = response.nextCursor;
-          if (!cursor) break;
-        }
-        if (catalog.size !== server.tools.length) throw new Error("Unknown tool");
-        return server.tools.map((name) => catalog.get(name)!);
-      });
+export default () =>
+  extension({
+    definition: {
+      kind: "extension",
+      name: "mcp",
+      apiVersion: PLUGIN_API_VERSION,
+      implementationVersion: "0.2.0",
+      needs: [],
+      settings: pluginSettings({ schemaVersion: 1, scope: "workspace", values, secrets }),
     },
-    async tools(context) {
-      return ((await context.settings()) as { catalog: AgentToolDefinition[] }).catalog ?? [];
+    agent: {
+      servers: {
+        async catalog(paws, entry) {
+          const server = entry as Server;
+          return connected(paws, server, async (client) => {
+            const catalog = new Map<string, AgentToolDefinition>();
+            let cursor: string | undefined;
+            for (let page = 0; page < 10; page++) {
+              const response = await client.listTools({ cursor }, { signal: paws.signal });
+              for (const t of response.tools) {
+                if (!server.tools.includes(t.name)) continue;
+                if (
+                  !allowed(t.annotations, server.read_only_confirmed?.includes(t.name) ?? false) ||
+                  catalog.has(t.name)
+                )
+                  throw new Error("Only read-only tools can be enabled");
+                catalog.set(t.name, {
+                  name: t.name,
+                  description: t.description ?? t.name,
+                  inputSchema: t.inputSchema as AgentToolDefinition["inputSchema"],
+                  access: "read",
+                });
+              }
+              cursor = response.nextCursor;
+              if (!cursor) break;
+            }
+            if (catalog.size !== server.tools.length) throw new Error("Unknown tool");
+            return server.tools.map((name) => catalog.get(name)!);
+          });
+        },
+        async call(paws, entry, call) {
+          const server = entry as Server;
+          return connected(paws, server, async (client) => {
+            if (!server.tools.includes(call.tool)) throw new Error("Tool is not enabled");
+            const result = await client.callTool(
+              { name: call.tool, arguments: { ...call.args } },
+              { signal: paws.signal },
+            );
+            return {
+              text:
+                result.content
+                  .flatMap((part) => (part.type === "text" ? [part.text] : []))
+                  .join("\n") || JSON.stringify(result.structuredContent ?? {}),
+              isError: result.isError === true,
+            };
+          });
+        },
+      },
     },
-    async call(context, call) {
-      return connected(context, async (client, server) => {
-        if (!server.tools.includes(call.tool)) throw new Error("Tool is not enabled");
-        const result = await client.callTool(
-          { name: call.tool, arguments: { ...call.args } },
-          { signal: context.signal },
-        );
-        return {
-          text:
-            result.content
-              .flatMap((entry) => (entry.type === "text" ? [entry.text] : []))
-              .join("\n") || JSON.stringify(result.structuredContent ?? {}),
-          isError: result.isError === true,
-        };
-      });
-    },
-  };
-}
+  });

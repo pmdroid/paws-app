@@ -1,4 +1,4 @@
-import { lockVmAllocationBudgetSteps } from "./vm-allocations";
+import { lockVmAllocationBudgetSteps, memberIssueVmWhere } from "./vm-allocations";
 import { itemVisibleSql } from "./visible-items";
 import { itemKeySql } from "./item-key";
 import { itemStateSinceSql } from "./item-state-since";
@@ -17,7 +17,6 @@ import {
   lte,
   max,
   ne,
-  notExists,
   notInArray,
   or,
   sql,
@@ -46,13 +45,17 @@ const ENDED_STATES: IssueVmState[] = ["deleted", "failed"];
 export const ISSUE_VM_KEEP_ITEM_STATES = ["running", "verifying", "recovering", "queued"];
 // Why: A quick answer then costs no sleep and wake.
 export const ISSUE_VM_ANSWER_GRACE_MS = 5 * 60_000;
+/* Invariant: After this many failed provider deletes, a VM stops blocking its item and its budget place. */
+export const ISSUE_VM_DELETE_MAX_FAILURES = 3;
 
 export type { IssueVmProviderProgress, IssueVmSpec, ProbeProfile } from "./schema-pg/issue-vms";
 
 export type IssueVm = {
   id: string;
   workspaceId: string;
-  itemId: string;
+  /* Invariant: Null for a VM that belongs to an execution. */
+  itemId: string | null;
+  executionId: string | null;
   memberUserId: string;
   provider: IssueVmProvider;
   providerState?: VmProviderState | null;
@@ -69,6 +72,7 @@ export type IssueVm = {
   deadlineAt: number | null;
   generation: number;
   failure: string | null;
+  deleteFailures: number;
   providerProgress?: IssueVmProviderProgress | null;
   releasedAt?: number | null;
   spec?: IssueVmSpec | null;
@@ -78,11 +82,14 @@ export type IssueVm = {
 
 export type IssueVmOperation = "create" | "wake" | "sleep";
 
-export type NewIssueVm = {
+type NewIssueVmOwner =
+  | { itemId: string; executionId?: undefined }
+  | { executionId: string; itemId?: undefined };
+
+export type NewIssueVm = NewIssueVmOwner & {
   providerState?: VmProviderState;
   id?: string;
   workspaceId: string;
-  itemId: string;
   memberUserId: string;
   provider: IssueVmProvider;
   hostRunnerId?: string | null;
@@ -91,7 +98,10 @@ export type NewIssueVm = {
 };
 
 /* Invariant: The runner installs in this order: the implementer's agent, the reviewer's, then the others. */
-function* saveAgentListSteps(q: Q, { workspaceId, spec }: NewIssueVm) {
+function* saveAgentListSteps(
+  q: Q,
+  { workspaceId, spec }: Pick<NewIssueVm, "workspaceId" | "spec">,
+) {
   const programs = (q.workspaceAgents?.(workspaceId) ?? []).flatMap(({ program }) => program ?? []);
   if (!programs.length) return null;
   const order = [spec?.probeAgent, ...(spec?.probeProfiles ?? []).map(({ agent }) => agent)];
@@ -147,8 +157,9 @@ export function* listIssueVmsSteps(
   workspaceId: string,
   failedSince: number,
   sessionIds: readonly string[] | undefined,
+  owner?: string,
 ) {
-  const { issueVm: vm, workItem: item, workspaceUser: member, runner } = q.t;
+  const { issueVm: vm, workItem: item, workspaceUser: member, runner, execution } = q.t;
   const host = alias(runner, "host_runner");
   return yield* q.all(
     q.orm
@@ -164,21 +175,25 @@ export function* listIssueVmsSteps(
         operation: vm.operation,
         spec: vm.spec,
         failure: vm.failure,
-        identifier: itemKeySql(item),
-        title: item.title,
+        /* Invariant: Null for a VM that belongs to an execution. Its title is the step it works for. */
+        identifier: sql<string | null>`${itemKeySql(item)}`,
+        title: sql<string>`coalesce(${item.title}, ${execution.input}->>'step', ${execution.kind}, '')`,
+        memberUserId: vm.memberUserId,
         memberName: member.name,
         hostRunnerName: host.name,
         runnerName: runner.name,
         runnerId: runner.id,
       })
       .from(vm)
-      .innerJoin(item, eq(item.id, vm.itemId))
+      .leftJoin(item, eq(item.id, vm.itemId))
+      .leftJoin(execution, eq(execution.id, vm.executionId))
       .innerJoin(member, eq(member.id, vm.memberUserId))
       .leftJoin(host, eq(host.id, vm.hostRunnerId))
       .leftJoin(runner, eq(runner.id, vm.runnerId))
       .where(
         and(
           eq(vm.workspaceId, workspaceId),
+          owner === undefined ? undefined : memberIssueVmWhere(q, owner),
           ne(vm.state, "deleted"),
           or(
             ne(vm.state, "failed"),
@@ -266,11 +281,9 @@ export function* latestItemIssueVmSteps(q: Q, itemId: string): Steps<IssueVmPhas
   return (row ?? null) as IssueVmPhaseRow | null;
 }
 
-export const DEDICATED_CHECK_RUNNER_REQUIRED =
-  "Check plugins require this work's awake dedicated VM; shared runners are not supported.";
+export const DEDICATED_CHECK_RUNNER_REQUIRED = "Check plugins require this work's awake VM.";
 
-/* Invariant: Check plugins inspect a mutable checkout owned exclusively by this
- * item. The existing issue-VM slot capacity is one, unlike shared runners. */
+/* Invariant: Check plugins inspect a mutable checkout that belongs to this item alone, so its own awake VM must hold it. */
 export function* dedicatedCheckRunnerSteps(q: Q, itemId: string, runnerId: string) {
   const vm = yield* latestItemIssueVmSteps(q, itemId);
   if (!vm || vm.state !== "awake" || vm.runnerId !== runnerId || vm.releasedAt !== null)
@@ -295,7 +308,16 @@ export function issueVmBuild({ vcpus, memoryGb, diskGb, packages }: IssueVmSpec)
 }
 
 export type IssueVmMove = Partial<
-  Pick<IssueVm, "state" | "operation" | "deadlineAt" | "failure" | "providerState">
+  Pick<
+    IssueVm,
+    | "state"
+    | "operation"
+    | "deadlineAt"
+    | "failure"
+    | "providerState"
+    | "deleteFailures"
+    | "releasedAt"
+  >
 >;
 
 export function* moveIssueVmSteps(
@@ -390,44 +412,6 @@ export function* claimIssueVmCreateSteps(
   return { outcome: "claimed" };
 }
 
-export function* releaseIssueVmSteps(q: Q, input: { id: string; now: number }) {
-  const { issueVm: v, runnerWork: w, runnerHelper: h, runnerReservation: r } = q.t;
-  const { runnerCommand: c, runnerRepositoryCommand: rc } = q.t;
-  const { agentSessionSnapshot: snap } = q.t;
-  const used = [
-    q.orm
-      .select({ id: c.id })
-      .from(c)
-      .where(and(eq(c.runnerId, v.runnerId), isNotNull(c.runId))),
-    q.orm.select({ id: rc.id }).from(rc).where(eq(rc.runnerId, v.runnerId)),
-    q.orm.select({ id: snap.runId }).from(snap).where(eq(snap.runnerId, v.runnerId)),
-    q.orm.select({ id: w.runId }).from(w).where(eq(w.runnerId, v.runnerId)),
-    q.orm.select({ id: h.id }).from(h).where(eq(h.runnerId, v.runnerId)),
-    q.orm.select({ id: r.runId }).from(r).where(eq(r.runnerId, v.runnerId)),
-  ].map((rows) => notExists(rows));
-  const rows = yield* q.all(
-    q.orm
-      .update(v)
-      .set({
-        want: "asleep",
-        wantAt: sql`CASE WHEN ${v.want} = 'asleep' THEN ${v.wantAt} ELSE ${input.now}::bigint END`,
-        releasedAt: input.now,
-      })
-      .where(
-        and(
-          eq(v.id, input.id),
-          isNull(v.releasedAt),
-          or(
-            and(eq(v.state, "creating"), isNull(v.runnerId)),
-            and(eq(v.state, "awake"), isNotNull(v.runnerId), ...used),
-          ),
-        ),
-      )
-      .returning({ id: v.id }),
-  );
-  return rows.length > 0;
-}
-
 /* Invariant: The agents that a live VM's item needs now. The rest of its spec stays as it was made. */
 export function* setIssueVmProbesSteps(
   q: Q,
@@ -465,18 +449,6 @@ export function* sweptIssueVmIdsSteps(q: Q) {
   return rows.map((row) => row.id);
 }
 
-export function* deletingHostIssueVmIdsSteps(q: Q, hostRunnerId: string) {
-  const { issueVm: v } = q.t;
-  const rows = yield* q.all(
-    q.orm
-      .select({ id: v.id })
-      .from(v)
-      .where(and(eq(v.hostRunnerId, hostRunnerId), eq(v.state, "deleting")))
-      .orderBy(v.id),
-  );
-  return rows.map((row) => row.id);
-}
-
 export function* liveHostIssueVmsSteps(q: Q, hostRunnerId: string) {
   const { issueVm: v } = q.t;
   const rows = yield* q.all(
@@ -498,9 +470,10 @@ export function* liveHostIssueVmsSteps(q: Q, hostRunnerId: string) {
     spec: row.spec,
     agentsSha256: row.agentsSha256,
     state: row.state as IssueVmState,
-    want: (row.state === "awake" && row.operation === "sleep"
+    // Security: The host stops a unit it is told is asleep, so that waits for a claimed sleep, which waits for the guest's clean answer.
+    want: (row.operation === "sleep" || (row.state === "asleep" && row.want === "asleep")
       ? "asleep"
-      : row.want) as IssueVm["want"],
+      : "awake") as IssueVm["want"],
   }));
 }
 
@@ -509,7 +482,7 @@ export function* reportHostIssueVmUnitsSteps(
   input: {
     hostRunnerId: string;
     running: string[];
-    refused?: { id: string; reason: string }[];
+    packageFailures?: { id: string; reason: string }[];
     now: number;
   },
 ) {
@@ -524,24 +497,12 @@ export function* reportHostIssueVmUnitsSteps(
       })
       .where(live),
   );
-  for (const { id, reason } of input.refused ?? [])
+  for (const { id, reason } of input.packageFailures ?? [])
     yield* q.exec(
       q.orm
         .update(v)
-        .set(
-          reason.startsWith("PAWS_APT_FAILURE ")
-            ? {
-                failure: `Installing issue VM packages failed: ${reason.slice("PAWS_APT_FAILURE ".length)}`,
-              }
-            : { sleepRefusal: reason, sleepRefusedAt: input.now },
-        )
-        .where(
-          and(
-            live,
-            eq(v.id, id),
-            reason.startsWith("PAWS_APT_FAILURE ") ? eq(v.state, "creating") : undefined,
-          ),
-        ),
+        .set({ failure: `Installing issue VM packages failed: ${reason}` })
+        .where(and(live, eq(v.id, id), eq(v.state, "creating"))),
     );
 }
 
@@ -588,9 +549,6 @@ export type HostIssueVmUnit = {
   deletedAt: number | null;
   unitRunning: boolean | null;
   unitSeenAt: number | null;
-  sleepRefusal: string | null;
-  sleepRefusedAt: number | null;
-  tokenMintedAt: number | null;
 };
 
 export function* hostIssueVmUnitSteps(q: Q, id: string) {
@@ -605,9 +563,6 @@ export function* hostIssueVmUnitSteps(q: Q, id: string) {
         deletedAt: v.deletedAt,
         unitRunning: v.unitRunning,
         unitSeenAt: v.unitSeenAt,
-        sleepRefusal: v.sleepRefusal,
-        sleepRefusedAt: v.sleepRefusedAt,
-        tokenMintedAt: v.tokenMintedAt,
       })
       .from(v)
       .where(eq(v.id, id)),
@@ -615,6 +570,7 @@ export function* hostIssueVmUnitSteps(q: Q, id: string) {
   return (row ?? null) as HostIssueVmUnit | null;
 }
 
+/* Why: A released VM is no longer the item's, so it holds no budget place and its item may get a new one. */
 export function* issueVmsInUseSteps(q: Q, input: { workspaceId: string; memberUserId?: string }) {
   const { issueVm: v, workItem: i } = q.t;
   const row = yield* q.one(
@@ -626,8 +582,9 @@ export function* issueVmsInUseSteps(q: Q, input: { workspaceId: string; memberUs
         and(
           eq(v.workspaceId, input.workspaceId),
           notInArray(v.state, ENDED_STATES),
+          isNull(v.releasedAt),
           or(ne(v.state, "asleep"), isNull(i.state), notInArray(i.state, FINISHED_ITEM_STATES)),
-          input.memberUserId === undefined ? undefined : eq(v.memberUserId, input.memberUserId),
+          input.memberUserId === undefined ? undefined : memberIssueVmWhere(q, input.memberUserId),
         ),
       ),
   );
@@ -700,7 +657,13 @@ export function* issueVmStateCountsSteps(q: Q, workspaceId: string) {
     q.orm
       .select({ memberUserId: v.memberUserId, state: v.state, vms: count() })
       .from(v)
-      .where(and(eq(v.workspaceId, workspaceId), notInArray(v.state, ENDED_STATES)))
+      .where(
+        and(
+          eq(v.workspaceId, workspaceId),
+          notInArray(v.state, ENDED_STATES),
+          isNull(v.releasedAt),
+        ),
+      )
       .groupBy(v.memberUserId, v.state),
   );
   return rows.map((row) => ({ ...row, state: row.state as IssueVmState, vms: Number(row.vms) }));
@@ -755,7 +718,7 @@ export function* closeIssueVmAwakeSteps(q: Q, input: { issueVmId: string; now: n
 
 export function* issueVmAwakeIntervalsSteps(
   q: Q,
-  input: { workspaceId: string; from: number; to: number },
+  input: { workspaceId: string; memberUserId?: string; from: number; to: number },
 ) {
   const { issueVmAwake: a, issueVm: v } = q.t;
   const rows = yield* q.all(
@@ -775,6 +738,7 @@ export function* issueVmAwakeIntervalsSteps(
         and(
           isNull(q.t.hetznerAllocation.vmId),
           eq(v.workspaceId, input.workspaceId),
+          input.memberUserId === undefined ? undefined : memberIssueVmWhere(q, input.memberUserId),
           lt(a.startedAt, input.to),
           or(isNull(a.endedAt), gt(a.endedAt, input.from)),
         ),
@@ -783,14 +747,17 @@ export function* issueVmAwakeIntervalsSteps(
   return rows.map((row) => ({ ...row, provider: row.provider as IssueVmProvider }));
 }
 
-export type IssueVmSpendSettings = { monthlyLimitUsd: number };
+export type IssueVmSpendSettings = { monthlyLimitUsd: number; memberMonthlyLimitUsd: number };
 
 export function* issueVmSpendSettingsSteps(q: Q, workspaceId: string) {
   const { issueVmSpend: s } = q.t;
   return (
     (yield* q.one(
       q.orm
-        .select({ monthlyLimitUsd: s.monthlyLimitUsd })
+        .select({
+          monthlyLimitUsd: s.monthlyLimitUsd,
+          memberMonthlyLimitUsd: s.memberMonthlyLimitUsd,
+        })
         .from(s)
         .where(eq(s.workspaceId, workspaceId)),
     )) ?? null
@@ -849,6 +816,53 @@ export function* setIssueVmRunnerSteps(
   return rows.length === 1;
 }
 
+export function* executionIssueVmSteps(q: Q, executionId: string): Steps<IssueVm | null> {
+  const { issueVm: v } = q.t;
+  const row = yield* q.one(q.orm.select().from(v).where(eq(v.executionId, executionId)));
+  return (row ?? null) as IssueVm | null;
+}
+
+/* Invariant: Counts the VMs of executions under a lock of the workspace, so two control planes never both take the last place. One that its provider won't delete stops counting, as in `issueVmsInUseSteps`. */
+export function* countExecutionIssueVmsSteps(
+  q: Q,
+  input: { workspaceId: string; since: number },
+): Steps<{ on: number; made: number }> {
+  const { issueVm: v } = q.t;
+  yield* lockWorkspaceExecutionVmsSteps(q, input.workspaceId);
+  const on = sql<number>`count(*) FILTER (WHERE ${and(
+    or(notInArray(v.state, ENDED_STATES), and(eq(v.state, "failed"), isNull(v.deletedAt))),
+    lt(v.deleteFailures, ISSUE_VM_DELETE_MAX_FAILURES),
+  )})::int`;
+  const made = sql<number>`count(*) FILTER (WHERE ${gte(v.createdAt, input.since)})::int`;
+  const row = yield* q.one(
+    q.orm
+      .select({ on, made })
+      .from(v)
+      .where(and(eq(v.workspaceId, input.workspaceId), isNotNull(v.executionId))),
+  );
+  return row ?? { on: 0, made: 0 };
+}
+
+function* lockWorkspaceExecutionVmsSteps(q: Q, workspaceId: string) {
+  const key = JSON.stringify(["execution-vms", workspaceId]);
+  yield* q.exec(
+    q.orm
+      .select({ lock: sql`pg_advisory_xact_lock(hashtextextended(${key}, 0))` })
+      .from(sql`(SELECT 1) AS lock_scope`),
+  );
+}
+
+/* Invariant: Called where an execution ends, in the same transaction. The sweep deletes the VM, also one that its provider still makes. */
+export function* releaseExecutionIssueVmSteps(q: Q, executionId: string, now: number) {
+  const { issueVm: v } = q.t;
+  yield* q.exec(
+    q.orm
+      .update(v)
+      .set({ want: "asleep", wantAt: now, releasedAt: now })
+      .where(and(eq(v.executionId, executionId), isNull(v.releasedAt))),
+  );
+}
+
 export function* setIssueVmProvisionedSizeSteps(
   q: Q,
   {
@@ -878,7 +892,7 @@ export function* markIssueVmPackagesSteps(
       .where(and(eq(v.id, id), eq(v.generation, generation), eq(v.operation, "create")))
       .returning({ itemId: v.itemId }),
   );
-  return row?.itemId;
+  return row?.itemId ?? null;
 }
 
 export function* setIssueVmProviderIdSteps(
@@ -944,13 +958,50 @@ export function* moveFailedIssueVmToDeletingSteps(
   return rows.length === 1;
 }
 
-export function* markFailedIssueVmGoneSteps(q: Q, input: { id: string; now: number }) {
+/* Why: A provider can finish making a VM after Paws deleted it. That one costs money, so it is deleted once more. */
+export function* deleteLateIssueVmSteps(q: Q, input: { id: string; now: number }) {
   const { issueVm: v } = q.t;
+  const { id, now } = input;
+  const generation = sql`${v.generation} + 1`;
+  const deleted = yield* q.one(
+    q.orm
+      .update(v)
+      .set({
+        ...{ state: "deleting", stateAt: now, deletedAt: null, operation: null, deadlineAt: null },
+        releasedAt: sql`coalesce(${v.releasedAt}, ${now}::bigint)`,
+        generation,
+      })
+      .where(and(eq(v.id, id), inArray(v.state, ENDED_STATES), isNotNull(v.deletedAt)))
+      .returning({ id: v.id }),
+  );
+  if (deleted) return true;
+  /* Why: A delete that is on its way may not have seen the VM. Without its generation it can't end the row. */
+  const again = yield* q.one(
+    q.orm
+      .update(v)
+      .set({ generation, deadlineAt: null })
+      .where(and(eq(v.id, id), inArray(v.state, ["deleting", "failed"]), isNull(v.deletedAt)))
+      .returning({ id: v.id }),
+  );
+  return Boolean(again);
+}
+
+export function* markFailedIssueVmGoneSteps(
+  q: Q,
+  input: { id: string; generation: number; now: number },
+) {
+  const { issueVm: v } = q.t;
+  const { id, generation, now } = input;
   yield* q.exec(
     q.orm
       .update(v)
-      .set({ deletedAt: input.now })
-      .where(and(eq(v.id, input.id), eq(v.state, "failed"), isNull(v.deletedAt))),
+      .set({ deletedAt: now })
+      .where(
+        and(
+          ...[eq(v.id, id), eq(v.generation, generation)],
+          ...[eq(v.state, "failed"), isNull(v.deletedAt)],
+        ),
+      ),
   );
 }
 
@@ -964,10 +1015,10 @@ export function* liveIssueVmItemsSteps(q: Q) {
       .where(and(notInArray(v.state, [...ENDED_STATES, "deleting"]), isNull(v.releasedAt)))
       .orderBy(v.id),
   );
-  return rows.map((row) => ({ ...row, vm: row.vm as IssueVm }));
+  return rows.map((row) => ({ ...row, vm: row.vm as IssueVm & { itemId: string } }));
 }
 
-/* Why: The runner of every issue VM that may still be running, with the item that owns it ("" once released). A failed VM counts until it is deleted, because Paws can mark a VM failed while its machine is awake and its runner still connected. */
+/* Why: The runner of every issue VM that may still be running, with the item that owns it ("" once released, or when an execution owns it). A failed VM counts until it is deleted, because Paws can mark a VM failed while its machine is awake and its runner still connected. */
 export function* issueVmRunnersSteps(q: Q) {
   const { issueVm: v } = q.t;
   const rows = yield* q.all(
@@ -982,7 +1033,7 @@ export function* issueVmRunnersSteps(q: Q) {
       ),
   );
   return rows.map(({ itemId, runnerId, releasedAt }) => ({
-    itemId: releasedAt === null ? itemId : "",
+    itemId: releasedAt === null ? (itemId ?? "") : "",
     runnerId: runnerId!,
   }));
 }
@@ -1033,6 +1084,34 @@ export function* failingIssueVmDeletesSteps(q: Q, workspaceId: string) {
       })
       .from(v)
       .where(and(eq(v.workspaceId, workspaceId), eq(v.state, "deleting"), isNotNull(v.failure)))
+      .orderBy(v.id),
+  );
+}
+
+/* Invariant: A VM past the failed-delete limit is left at its provider: its item and budget place are free, and Paws keeps retrying its delete. */
+export function* stuckIssueVmDeletesSteps(q: Q, workspaceId: string) {
+  const { issueVm: v } = q.t;
+  return yield* q.all(
+    q.orm
+      .select({
+        id: v.id,
+        itemId: v.itemId,
+        memberUserId: v.memberUserId,
+        provider: v.provider,
+        failure: v.failure,
+        deleteFailures: v.deleteFailures,
+        releasedAt: v.releasedAt,
+        stateAt: v.stateAt,
+        retryAt: v.deadlineAt,
+      })
+      .from(v)
+      .where(
+        and(
+          eq(v.workspaceId, workspaceId),
+          eq(v.state, "deleting"),
+          gte(v.deleteFailures, ISSUE_VM_DELETE_MAX_FAILURES),
+        ),
+      )
       .orderBy(v.id),
   );
 }
@@ -1124,7 +1203,7 @@ export function* listItemIssueVmRuntimeSteps(
     q.orm
       .select({
         id: vm.id,
-        itemId: vm.itemId,
+        itemId: sql<string>`${vm.itemId}`,
         workspaceId: vm.workspaceId,
         provider: vm.provider,
         state: vm.state,

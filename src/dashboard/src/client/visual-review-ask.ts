@@ -81,10 +81,12 @@ export function clickVisualReviewAsk(
   event.preventDefault();
   const card = frame.closest("#visual-review");
   if (!card) return true;
-  openReviewDraw(frame.dataset["reviewDraw"] ?? "", cardShots(card), reload, {
-    collect: true,
-    start: Number(frame.dataset["reviewShot"] ?? 0),
-  });
+  openReviewDraw(
+    frame.dataset["reviewDraw"] ?? "",
+    cardShots(card),
+    reload,
+    Number(frame.dataset["reviewShot"] ?? 0),
+  );
   return true;
 }
 

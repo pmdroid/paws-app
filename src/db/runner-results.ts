@@ -3,7 +3,6 @@ import { and, eq, gt, inArray, isNull, notExists, sql } from "drizzle-orm";
 import { type Q, type Steps } from "./db";
 import { jsonField, jsonFromText, jsonText } from "./json-text";
 import { JOB_KIND } from "../core";
-import { wakeRunnerTurnWaitSteps } from "./runner-turn-waits";
 
 export type StoredRunnerEventRow = {
   runId: string;
@@ -53,8 +52,7 @@ export function* insertRunnerResultSteps(q: Q, row: NewRunnerResult): Steps<bool
   yield* q.exec(
     q.orm.insert(q.t.runnerResult).values({ ...row, payload: jsonFromText(row.payload) }),
   );
-  const turn = yield* wakeRunnerTurnWaitSteps(q, row, row.receivedAt);
-  return (yield* wakeVerificationWaitsSteps(q, row.runId, row.receivedAt)) || turn;
+  return yield* wakeVerificationWaitsSteps(q, row.runId, row.receivedAt);
 }
 
 export function* wakeVerificationWaitsSteps(q: Q, runId: string, now: number): Steps<boolean> {
@@ -96,11 +94,11 @@ export function* runnerEventPageSteps(
   q: Q,
   key: RunKey,
   after: number,
-): Steps<StoredRunnerEventRow[]> {
+): Steps<(StoredRunnerEventRow & { receivedAt: number })[]> {
   const { runnerEvent } = q.t;
   return yield* q.all(
     q.orm
-      .select(eventColumns(q))
+      .select({ ...eventColumns(q), receivedAt: runnerEvent.receivedAt })
       .from(runnerEvent)
       .where(
         and(
@@ -417,7 +415,7 @@ export function* pruneRunnerEventsSteps(
     ${endedRunsBefore(cutoff)}
       AND NOT EXISTS(SELECT 1 FROM runner_event q
         WHERE q.run_id=r.id
-          AND (q.type IN ('question','artifact','closeout_policy','ci_rerun','test_permit','remember','recall','tool') OR (q.type IS NULL AND q.key_id IS NULL))
+          AND (q.type IN ('question','artifact','closeout_policy','ci_rerun','remember','recall','tool') OR (q.type IS NULL AND q.key_id IS NULL))
           AND NOT EXISTS(SELECT 1 FROM runner_question_answer a
             WHERE a.run_id=q.run_id AND a.generation=q.generation AND a.sequence=q.sequence))`;
   // Why: Looking each row up again by its key can use an index without the sequence, which reads the whole run per row.

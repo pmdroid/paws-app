@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { ZodError } from "zod";
+import { addReview } from "../../test/add-review";
+import { memoryReceipts } from "../../test/verify-receipts";
 import { RunnerCommandRejectedError } from "../core";
 import { createCloseoutGate } from "./gate";
 import {
@@ -15,10 +17,10 @@ import {
 } from "./run";
 import type { Reviewer, ReviewRequest } from "./reviewer";
 import {
-  addReview,
   reviewRecordsSince,
   reviewRequirements,
   type CloseoutProgressStep,
+  type CloseoutProgress,
 } from "../closeout-spec";
 
 const exec = promisify(execFile);
@@ -81,6 +83,7 @@ describe("closeout gate", () => {
             id: "adversarial-review",
             gate: "beforePR",
             independence: { differentSession: true, differentModel: true },
+            issueMatch: "inform",
             parallel: false,
             failOn: "P1",
           },
@@ -417,14 +420,12 @@ describe("closeout gate", () => {
     }
   });
 
-  for (const [failures, message, outcome, calls] of [
-    [2, "Rate limited", "accepted", 3],
-    [2, "Invalid review findings: acme JSON Parse error", "accepted", 3],
-    [9, "Rate limited", "blocked", 4],
-    [9, "Invalid review findings: acme JSON Parse error", "blocked", 4],
-    [9, "ACP connection closed", "blocked", 1],
-  ] as const) {
-    test(`a reviewer that fails ${failures} times with "${message}" ends ${outcome} after ${calls} calls`, async () => {
+  for (const message of [
+    "Rate limited",
+    "Invalid review findings: acme JSON Parse error",
+    "ACP connection closed",
+  ])
+    test(`a reviewer that fails with "${message}" is a fault of the reviewer`, async () => {
       const repo = await originRepo({
         ".agents/closeout.yaml": policy([reviewItem("adversarial-review")], 5),
         ".agents/skills/adversarial-review/SKILL.md": SKILL,
@@ -437,25 +438,20 @@ describe("closeout gate", () => {
         head: repo.head,
         candidate: candidate(),
         pawsHome: repo.pawsHome,
-        reviewRetryDelaysMs: [0, 0, 0],
         reviewer: {
           async review() {
             reviews += 1;
-            if (reviews <= failures) throw new Error(message);
-            return { session: "codex-session", model: "codex", provider: "openai", findings: [] };
+            throw new Error(message);
           },
         },
       });
-      expect(result.outcome).toBe(outcome);
-      expect(reviews).toBe(calls);
+      expect(result.outcome).toBe("blocked");
+      expect(reviews).toBe(1);
       expect(result.reviewerFault).toBe(
-        outcome === "blocked"
-          ? `reviewer failed for adversarial-review: ${message.startsWith("Invalid review findings") ? "review output unreadable: " : ""}${message}`
-          : undefined,
+        `reviewer failed for adversarial-review: ${message.startsWith("Invalid review findings") ? "review output unreadable: " : ""}${message}`,
       );
       await repo.cleanup();
     });
-  }
 
   test("a head with no commits beyond its base accepts without running the review", async () => {
     const repo = await originRepo({
@@ -514,7 +510,6 @@ describe("closeout gate", () => {
           head: repo.head,
           candidate: candidate(),
           pawsHome: repo.pawsHome,
-          reviewRetryDelaysMs: [0, 0, 0],
           reviewer: {
             async review() {
               reviews += 1;
@@ -764,14 +759,69 @@ describe("closeout gate", () => {
     }
   });
 
+  test("an approved bypass closes the recorded round as accepted without running a check", async () => {
+    const repo = await originRepo({
+      ".agents/closeout.yaml": policy([alwaysFail("first"), alwaysFail("second")], 1),
+    });
+    try {
+      const closed: string[] = [];
+      const ran: string[] = [];
+      const input = {
+        worktree: repo.dir,
+        taskId: TASK,
+        base: repo.base,
+        candidate: candidate(),
+        pawsHome: repo.pawsHome,
+        reviewer: throwingReviewer(),
+      };
+      const progress = (): CloseoutProgress => ({
+        async begin() {},
+        async step(_identity, step) {
+          if (step.state === "running") ran.push(step.id);
+        },
+        async output() {},
+        async finish(identity, decision) {
+          closed.push(`${identity.head} ${decision}`);
+        },
+      });
+      const failed = await runCloseoutGate({ ...input, progress: progress() });
+      expect(closed.at(-1)).toBe(`${repo.head} exhausted`);
+      closed.length = 0;
+      expect(ran.toSorted()).toEqual(["first", "second"]);
+      const bypass = (...checkIds: string[]) => ({
+        ...input,
+        progress: progress(),
+        bypasses: [
+          {
+            questionId: "question-1",
+            taskId: TASK,
+            base: repo.base,
+            head: repo.head,
+            policyDigest: failed.decision!.policy.digest!,
+            checkIds,
+            actor: "pascal",
+            reason: "Approved known failure for this candidate",
+          },
+        ],
+      });
+      expect((await decideCloseoutGate(bypass("first"))).outcome).toBe("exhausted");
+      expect(closed).toEqual([]);
+      expect((await decideCloseoutGate(bypass("first", "second"))).outcome).toBe("accepted");
+      expect(closed).toEqual([`${repo.head} accepted`]);
+      expect(ran).toHaveLength(2);
+    } finally {
+      await repo.cleanup();
+    }
+  });
+
   test("setup faults retry once, then stop without spending fix rounds", async () => {
     const repo = await originRepo({
       ".agents/closeout.yaml": JSON.stringify({
         specVersion: "0.1",
         retry: { attempts_per_check: 5, fix_rounds_per_item: 3 },
-        setup: [{ id: "install", exec: ["sh", "-c", "exit 1"], timeoutSeconds: 30 }],
         items: [alwaysPass("test")],
       }),
+      ".agents/paws.yaml": "version: 1\nsetup: [{ id: install, run: exit 1, timeout: 30s }]\n",
     });
     try {
       const result = await runCloseoutGate({
@@ -797,9 +847,9 @@ describe("closeout gate", () => {
       ".agents/closeout.yaml": JSON.stringify({
         specVersion: "0.1",
         retry: { maxFailedAttemptsPerItem: 1, scope: "task" },
-        setup: [{ id: "install", exec: ["sh", "-c", "exit 1"], timeoutSeconds: 30 }],
         items: [alwaysPass("test")],
       }),
+      ".agents/paws.yaml": "version: 1\nsetup: [{ id: install, run: exit 1, timeout: 30s }]\n",
     });
     try {
       const input = {
@@ -1273,6 +1323,7 @@ test("verify receipts bind the candidate, stage version and current scenario, ev
     let version = "1";
     let edit = false;
     const registry: import("../closeout-spec").VerifyStages = {
+      receipts: memoryReceipts(),
       async resolve(id, config) {
         expect(id).toBe("flow");
         expect(config).toEqual({ browser: "web" });
@@ -1339,6 +1390,7 @@ test("a passing verify stage cannot override a failing required command", async 
       pawsHome: repo.pawsHome,
       reviewer: throwingReviewer(),
       verifyStages: {
+        receipts: memoryReceipts(),
         async resolve() {
           return {
             displayName: "Flow",
@@ -1353,6 +1405,61 @@ test("a passing verify stage cannot override a failing required command", async 
     });
     expect(result.decision?.items.map((item) => item.state)).toEqual(["passed", "failed"]);
     expect(result.outcome).toBe("rejected");
+  } finally {
+    await repo.cleanup();
+  }
+});
+
+test("a missing point reaches the fix handoff and settling rejudges the stored review", async () => {
+  const repo = await originRepo({
+    ".agents/closeout.yaml": policy([{ ...reviewItem("review"), extra: ["issueMatch: block"] }]),
+    ".agents/skills/adversarial-review/SKILL.md": SKILL,
+  });
+  try {
+    const hash = "a".repeat(64);
+    let settled = false;
+    const input = {
+      worktree: repo.dir,
+      taskId: TASK,
+      base: repo.base,
+      head: repo.head,
+      candidate: candidate(),
+      pawsHome: repo.pawsHome,
+      acceptanceJudgement: async () => ({
+        hash,
+        points: [{ id: "p", text: "Retry after a timeout", settled }],
+      }),
+      reviewer: {
+        async review() {
+          return {
+            ...candidate(),
+            model: "gpt-other",
+            provider: "openai",
+            session: "review-session",
+            findings: [],
+            issueMatch: {
+              hash,
+              points: [
+                { id: "p", verdict: "missing" as const, reason: "The timeout aborts immediately." },
+              ],
+              notChecked: 0,
+              notAskedFor: [],
+            },
+          };
+        },
+      },
+    };
+    const result = await runCloseoutGate(input);
+    expect(result.handoff).toContain("Retry after a timeout");
+    expect(result.handoff).toContain("The timeout aborts immediately.");
+    settled = true;
+    expect((await decideCloseoutGate({ ...input, reviewer: throwingReviewer() })).outcome).toBe(
+      "accepted",
+    );
+    settled = false;
+    expect(
+      (await decideCloseoutGate({ ...input, reviewer: throwingReviewer() })).decision?.decision,
+    ).toBe("rejected");
   } finally {
     await repo.cleanup();
   }

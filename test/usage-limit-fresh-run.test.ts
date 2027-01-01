@@ -24,7 +24,7 @@ import {
 } from "../src/db";
 import { useMemorySettings } from "../src/config";
 import { Orchestrator } from "../src/loop";
-import { UsageLimitPause } from "../src/runner-backend";
+import { UsageLimitPause } from "../src/executions";
 import { quotaOnlyRefusal } from "../src/runner-placement";
 import { dispatch } from "../src/scheduler";
 import { bindFixtureRepository, seed as seedRows } from "./pglite-fixtures";
@@ -101,7 +101,7 @@ async function fixture(frozen: object = codex, agent = "codex", agents?: typeof 
   );
   const item = async () => (await getWorkItem(db, queued.id))!;
   const pause = (ms: number, quotaOnly = true) =>
-    new UsageLimitPause(agent, clock.now() + ms, clock.now() + ms, null, undefined, quotaOnly);
+    new UsageLimitPause(agent, clock.now() + ms, clock.now() + ms, null, quotaOnly);
   const job = { id: 1, queue: JOB_KIND.resume, payload: { itemId: queued.id, runId: run.id } };
   return {
     db,
@@ -147,7 +147,10 @@ test("a frozen Codex run in a 3-day cooldown starts a fresh Claude run, ends the
   const next = await f.internals.ensureRun(await f.item(), true);
   expect(next.id).not.toBe(f.run.id);
   expect((await f.item()).currentRunId).toBe(next.id);
-  expect((await f.internals.readProfileSnapshot(next.id))!.profiles).toEqual(claude);
+  expect((await f.internals.readProfileSnapshot(next.id))!.profiles).toMatchObject({
+    implementer: { ...claude.implementer, provider: "anthropic" },
+    reviewer: { ...claude.reviewer, provider: "anthropic" },
+  });
   const runs = new Map((await listRuns(f.db)).map((run) => [run.id, run.status]));
   expect(runs.get(f.run.id)).toBe("ended");
   expect(runs.get(next.id)).toBe("active");

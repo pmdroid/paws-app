@@ -1,5 +1,8 @@
+import { untilAborted } from "../core";
+import { issueVmOwner, type IssueVmDriver } from "./lifecycle";
 import { configFromSections, issueVmSettings } from "../config";
 import {
+  ISSUE_VM_DELETE_MAX_FAILURES,
   agentListSteps,
   closeIssueVmAwakeSteps,
   deletingIssueVmsSteps,
@@ -20,6 +23,7 @@ import { revokeIssueVmRunnerSteps } from "./records";
 
 const ISSUE_VM_DELETE_MS = 5 * 60_000;
 export const ISSUE_VM_DELETE_RETRY_MS = 60_000;
+export const ISSUE_VM_DELETE_SLOW_RETRY_MS = 60 * 60_000;
 const HOUR = 3_600_000;
 const MAX_FAILURE = 500;
 
@@ -42,13 +46,27 @@ function* outdatedAgentSteps(q: Q, vm: IssueVm): Steps<Outdated> {
   return null;
 }
 
+export async function deleteWithDeadline(driver: IssueVmDriver, vm: IssueVm) {
+  const signal = AbortSignal.timeout(ISSUE_VM_DELETE_MS);
+  try {
+    await untilAborted(signal, () =>
+      driver.delete(vm.id, { generation: vm.generation, providerState: vm.providerState, signal }),
+    );
+  } catch (error) {
+    if (signal.aborted)
+      throw new Error("The VM was not deleted before its deadline", { cause: error });
+    throw error;
+  }
+}
+
 export function createIssueVmDeleter(
   store: Db,
-  options: { drivers: IssueVmDrivers; now?: () => number; deleteMs?: number; retryMs?: number },
+  options: {
+    drivers: IssueVmDrivers;
+    now?: () => number;
+  },
 ): IssueVmDeleter {
   const now = options.now ?? Date.now;
-  const deleteMs = options.deleteMs ?? ISSUE_VM_DELETE_MS;
-  const retryMs = options.retryMs ?? ISSUE_VM_DELETE_RETRY_MS;
 
   const move = (vm: IssueVm, set: IssueVmMove, at: number) =>
     store.transaction(function* (q) {
@@ -65,39 +83,42 @@ export function createIssueVmDeleter(
   async function attempt(vm: IssueVm) {
     const driver = driverFor(vm);
     if (!driver) {
-      await move(vm, { failure: missing(vm), deadlineAt: now() + retryMs }, now());
+      await move(vm, { failure: missing(vm), deadlineAt: now() + ISSUE_VM_DELETE_RETRY_MS }, now());
       return;
     }
-    if (!(await move(vm, { deadlineAt: now() + deleteMs + retryMs }, now()))) return;
+    if (
+      !(await move(
+        vm,
+        { deadlineAt: now() + ISSUE_VM_DELETE_MS + ISSUE_VM_DELETE_RETRY_MS },
+        now(),
+      ))
+    )
+      return;
     const begun = { ...vm, generation: vm.generation + 1 };
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), deleteMs);
-    const running = driver.delete(vm.id, {
-      generation: begun.generation,
-      providerState: vm.providerState,
-      signal: controller.signal,
-    });
-    running.catch(() => undefined);
     try {
-      await Promise.race([
-        running,
-        new Promise((_, reject) =>
-          controller.signal.addEventListener("abort", () =>
-            reject(new Error("The VM was not deleted before its deadline")),
-          ),
-        ),
-      ]);
+      await deleteWithDeadline(driver, begun);
     } catch (error) {
       const failure = errorText(error).slice(0, MAX_FAILURE);
       const at = now();
-      if (await move(begun, { failure, deadlineAt: at + retryMs }, at))
-        journal(`issue_vm_delete_failed vm=${vm.id} error=${JSON.stringify(failure)}`);
+      const deleteFailures = vm.deleteFailures + 1;
+      /* Why: A delete that keeps failing must stop holding its item and its budget place.
+       * The VM may still exist at its provider, so Paws keeps retrying with a longer interval.
+       */
+      const stuck = deleteFailures >= ISSUE_VM_DELETE_MAX_FAILURES;
+      const set: IssueVmMove = {
+        failure,
+        deleteFailures,
+        deadlineAt: at + (stuck ? ISSUE_VM_DELETE_SLOW_RETRY_MS : ISSUE_VM_DELETE_RETRY_MS),
+        ...(stuck && (vm.releasedAt ?? null) === null ? { releasedAt: at } : {}),
+      };
+      if (await move(begun, set, at))
+        journal(
+          `issue_vm_delete_failed vm=${vm.id} error=${JSON.stringify(failure)} failures=${deleteFailures}`,
+        );
       return;
-    } finally {
-      clearTimeout(timer);
     }
     if (await move(begun, { state: "deleted", failure: null, deadlineAt: null }, now()))
-      journal(`issue_vm_deleted vm=${vm.id} item=${vm.itemId}`);
+      journal(`issue_vm_deleted vm=${vm.id} ${issueVmOwner(vm)}`);
   }
 
   return {
@@ -134,7 +155,7 @@ export function createIssueVmDeleter(
         return moved;
       });
       for (const { vm, old } of claimed) {
-        journal(`issue_vm_deleting vm=${vm.id} item=${vm.itemId} from=${vm.state}`);
+        journal(`issue_vm_deleting vm=${vm.id} ${issueVmOwner(vm)} from=${vm.state}`);
         if (old)
           journal(
             `issue_vm_recycled vm=${vm.id} reason=agent agent=${old.agent} had=${old.had} current=${old.current}`,

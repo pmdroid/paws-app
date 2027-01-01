@@ -9,7 +9,12 @@ import {
 import { createRunnerModels } from "../../src/runner-models";
 import { RUNNER_MEMORY_ACCOUNT_PROTOCOL } from "../../src/runner-protocol";
 import { createRunnerWork, createRunnerWorkHttp } from "../../src/runner-work";
-import { offerFixtureModels, seed, signInFixtureRunner } from "../pglite-fixtures";
+import {
+  offerFixtureModels,
+  seed,
+  shareIssueVmRunners,
+  signInFixtureRunner,
+} from "../pglite-fixtures";
 import { NOW, workspaceWithRunners } from "../runner-slot-fixture";
 import type { Proof } from "./harness";
 
@@ -30,7 +35,7 @@ export default {
     });
     const models = createRunnerModels({ store: db, work, now });
     const probes = () => db.run((q) => q.all(q.orm.select().from(q.t.agentModelProbe)));
-    const a = await pair("waiting-for-claude", 1, null);
+    const a = await pair("waiting-for-claude");
     await signInFixtureRunner(db, a, "codex");
     await queue("model-wait");
     await seed(db, (q) =>
@@ -49,10 +54,11 @@ export default {
         },
       }),
     );
-    const b = await pair("codex-due", 1, null);
+    const b = await pair("codex-due");
     await signInFixtureRunner(db, b, "codex");
     await offerFixtureModels(db, b, "claude", ["sonnet"], NOW);
-    for (let i = 2; i < 5; i++) await pair(`batch-${i}`, 1, null);
+    for (let i = 2; i < 5; i++) await pair(`batch-${i}`);
+    await shareIssueVmRunners(db);
     await models.refresh();
     const first = await probes();
     proof.expect(
@@ -63,14 +69,21 @@ export default {
         first.some((p) => p.runnerId === b && p.agent === "codex"),
       first.map((p) => [p.runnerId, p.agent]),
     );
-    for (let i = 0; i < 15; i++) await pair(`cap-${i}`, 1, null);
+    for (let i = 0; i < 15; i++) await pair(`cap-${i}`);
+    await shareIssueVmRunners(db);
     await models.refresh();
     proof.expect("the next tick adds exactly ten probes", (await probes()).length === 15);
 
-    const vm = await pair("issue-vm", 1, null);
+    const vm = await pair("issue-vm");
     await signInFixtureRunner(db, vm, "codex");
     await queue("vm-item");
-    const spec = { vcpus: 4, memoryGb: 8, diskGb: null, packages: [], probeAgent: "claude" };
+    const spec = {
+      vcpus: 4,
+      memoryGb: 8,
+      diskGb: null,
+      packages: [],
+      probeProfiles: ["claude", "codex"].map((agent) => ({ agent, model: null })),
+    };
     await db.transaction(function* (q) {
       const id = yield* insertIssueVmSteps(q, {
         workspaceId: workspace.id,

@@ -1,3 +1,12 @@
+import { runner as javascriptLanguage } from "../../packages/plugin-language-javascript/src/runner";
+import { runner as pythonLanguage } from "../../packages/plugin-language-python/src/runner";
+import { runner as goLanguage, parseGoJson } from "../../packages/plugin-language-go/src/runner";
+import {
+  runner as rustLanguage,
+  rust,
+  type CargoMetadata,
+} from "../../packages/plugin-language-rust/src/runner";
+import { runner as rubyLanguage } from "../../packages/plugin-language-ruby/src/runner";
 import { claudeRunner } from "../../packages/plugin-claude/src/runner";
 import { codexRunner } from "../../packages/plugin-codex/src/runner";
 import { openCodeSide } from "../../packages/plugin-opencode/src/runner";
@@ -13,6 +22,7 @@ import { PLUGIN_API_VERSION, PLUGIN_KINDS, type JsonValue, type PluginDefinition
 import { isPluginHost, pluginAddress } from "./plugin-host";
 import { misplacedConfigSchema, settingsPart, VM_KEY_SLOT, vmKeyOf } from "./settings";
 import { validSettings } from "./settings-check";
+import { worksWithProblem } from "./works-with";
 
 export { isPluginHost, pluginAddress } from "./plugin-host";
 export {
@@ -33,6 +43,7 @@ export {
 export { vmSettingsOf, vmSettingValues, wrongSetting } from "./vm-settings";
 export { isPluginSettingsError } from "./settings-schema";
 export { validSettings } from "./settings-check";
+export { BACKGROUND_HELPERS, workLineKey, worksWithProblem, type WorksWith } from "./works-with";
 
 export {
   PLUGIN_API_VERSION,
@@ -69,6 +80,8 @@ export {
   type IssueLifecycleEvent,
   type IssuePollResult,
   type IssueConnectionChange,
+  type IssueCreateRequest,
+  type IssueCreateResult,
   type IssueProvider,
   type IssueProviderActor,
   type IssueDependency,
@@ -138,8 +151,10 @@ export function createPluginRegistry(installations: readonly PluginInstallation[
       );
     if (definition.settings !== undefined && !validSettings(definition.settings))
       throw new Error(`Plugin "${name}" has invalid settings.`);
-    if (definition.kind !== "agent-tool" && definition.settings?.secrets?.some(({ per }) => per))
-      throw new Error(`Plugin "${name}" isn't an agent tool, so it can't have a secret per entry.`);
+    const unfit = worksWithProblem(definition.kind, definition.worksWith);
+    if (unfit) throw new Error(`Plugin "${name}": ${unfit}`);
+    if (definition.kind !== "extension" && definition.settings?.secrets?.some(({ per }) => per))
+      throw new Error(`Plugin "${name}" isn't an extension, so it can't have a secret per entry.`);
     const stray = definition.settings?.links?.find(
       ({ url }) => !pluginAddress(url, definition.hosts),
     );
@@ -248,12 +263,19 @@ export type * from "./agent-api";
 export type { OptionText } from "./option-text";
 export type * from "./agent-runner-api";
 export type * from "./inference-api";
-export { inferenceProviderProblem } from "./inference-provider";
+export type * from "./model-catalog-api";
+export { inferenceProviderProblem, takesKey } from "./inference-provider";
 export { fakeInferenceProvider } from "./fake-inference-provider";
 export type * from "./code-host-api";
 export type * from "./code-host-parts";
 export { codeHostGuide, type CodeHostGuide, type CodeHostSetupGuide } from "./code-host-guide";
-export { agentProgramTarget, agentSignIn, isOwnAgent } from "./agent-provider";
+export {
+  agentProgramTarget,
+  agentSignIn,
+  isOwnAgent,
+  withSignIns,
+  type AgentWithSignIns,
+} from "./agent-provider";
 export { signInFiles, signInModes } from "./agent-sign-in";
 export { createFakeAgentProvider } from "./fake-agent-provider";
 export { createFakeExporter, type FakeExporter } from "./fake-exporter";
@@ -292,13 +314,11 @@ export const validateAgentProvider = (provider: AgentProvider) =>
 
 /* Invariant: All that the rest of Paws knows of an installed agent is what its plugin declares. */
 export function agentFacts(provider: AgentProvider) {
-  const { definition, label, skills, hooks, review, reviewCommand, modelFamily } = provider;
+  const { definition, label, review, reviewCommand, modelFamily } = provider;
   const rules = runnerAgentRules(definition.name);
   return {
     label,
     own: isOwnAgent(definition.name),
-    skills,
-    hooks,
     review,
     // Why: The runner side of a route ships with the runner, so only Paws' own agents have one.
     route: rules ? { full: rules.fullRoute, reviews: rules.routedReviews } : null,
@@ -341,18 +361,28 @@ export function createAgentProviderRegistry(options: {
   };
 }
 
-/* Why: Only the runner uses it, to renew the sign-in of the one agent whose access it can renew. */
-export { createCodexProvider } from "../../packages/plugin-codex/src/plugin";
-
 export {
   runVmProviderContract,
   vmCapabilityProblem,
   type VmProviderContract,
   type VmProviderContractFixture,
 } from "./vm-provider-contract";
-export { MOVED_PLUGINS, shippedPluginLabel, SHIPPED_PLUGIN_IDS } from "./shipped";
+export {
+  SETUP_PROVIDERS,
+  DEFAULT_HELPER_PROVIDER,
+  MOVED_PLUGINS,
+  shippedPluginLabel,
+  SHIPPED_PLUGIN_IDS,
+  usualAgentOf,
+} from "./shipped";
 export type { MovedPlugin } from "./shipped";
 export type * from "./stage-api";
+export type * from "./extension-api";
+export type * from "./extension-parts";
+export type * from "./member";
+export { PAGE_ICONS, type ExtensionPage, type PageButton, type Press, type Pressed } from "./page";
+export type { Collection, DataPart, Removed, Row, Saved } from "./store";
+export * from "./workflow-parts";
 export { KNOWN_VMS, knownVm } from "./known-vms";
 export { missingStageNeeds } from "./stage-needs";
 export type { SetupVmPlugin, VmProviderPlugin, VmSnapshots } from "./vm-api";
@@ -362,6 +392,7 @@ export {
   validatePluginInput,
   resolvePluginInputs,
   PluginConfigError,
+  PluginNotSetUp,
   type PluginInputs,
 } from "./configuration";
 
@@ -369,3 +400,17 @@ export type { RepositoryTracker, RepositoryTrackerOptions } from "./api";
 
 export type * from "./extensions";
 export type * from "./network-api";
+
+export type * from "./language-api";
+export { rust, type CargoMetadata, parseGoJson };
+export const languageRunners: readonly import("./api").LanguageRunner[] = [
+  javascriptLanguage,
+  pythonLanguage,
+  goLanguage,
+  rustLanguage,
+  rubyLanguage,
+];
+
+import { languageCatalog } from "./languages";
+export { languagePath } from "./languages";
+export const supportedLanguages = languageCatalog(languageRunners.map(({ language }) => language));

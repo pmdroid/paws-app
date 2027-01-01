@@ -9,7 +9,7 @@ import {
 import { itemRunnerVerdictsSteps } from "../src/runner-placement";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
-import { NOW, REPOSITORY, workspaceWithRunners } from "./runner-slot-fixture";
+import { NOW, workspaceWithRunners } from "./runner-slot-fixture";
 
 const closers: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -20,8 +20,8 @@ async function resumedItem() {
   const { db, close } = await tempStore();
   closers.push(close);
   const { pair, queue, workspace, userId } = await workspaceWithRunners(db);
-  const home = await pair("home", 2, [REPOSITORY]);
-  const vmRunner = await pair("own-vm", 1, null);
+  const home = await pair("home");
+  const vmRunner = await pair("own-vm");
   const itemId = `item-${Bun.randomUUIDv7()}`;
   await queue(itemId);
   const run = await insertRun(db, { itemId, now: NOW, status: "ended" });

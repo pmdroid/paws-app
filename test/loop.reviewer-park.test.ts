@@ -14,6 +14,7 @@ import { runAgent, type RunAgentOptions, type RunAgentResult } from "../src/acp"
 import { createCloseoutSession, workspacePolicyFiles } from "../src/closeout-spec";
 import { JOB_KIND, systemClock } from "../src/core";
 import {
+  applyWorkItemEvent,
   createAgentAccount,
   enqueueJob,
   getRunProfileSteps,
@@ -22,8 +23,8 @@ import {
   JobLoop,
   latestItemIssueVmSteps,
   listJobs,
+  listWaitsSteps,
   listOutbox,
-  listRuns,
   listWorkItems,
   OutboxDispatcher,
   updateLiveIssueVmStateSteps,
@@ -35,6 +36,7 @@ import {
   fixRoundsSteps,
 } from "../src/db";
 import { issueVmPlacementSteps } from "../src/issue-vm";
+import { sweepLiveness } from "../src/liveness";
 import { itemPathId } from "../src/loop";
 import { parseRepositoryConfig } from "../src/repository-config";
 import type { RuntimeList } from "../src/runtimes";
@@ -44,6 +46,7 @@ import { runnerCheckout } from "./helpers";
 import { tempStore } from "./pglite";
 import { answerQuestionPg, openQuestionPg } from "./questions";
 import { seedCredential, withoutForeignKeys } from "./pglite-fixtures";
+import { checksOf, countedVerdicts } from "./closeout-runner";
 
 const fakeAgent = new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
 const issue: TestIssue = { id: "issue", identifier: "ENG-9", title: "Ok" };
@@ -110,6 +113,7 @@ async function verified(
   const reviewed: (string | null | undefined)[] = [];
   const reviewerRuntimes: (RuntimeList | undefined)[] = [];
   const verification: string[] = [];
+  const verdicts = countedVerdicts();
   const runner = h.cloneRunnerPg(
     repository,
     async (input) => {
@@ -119,8 +123,8 @@ async function verified(
         reviewed.push(input.profile?.model);
         verification.push("review");
       }
-      if (input.checksCommand && rulecheck) {
-        expect(input.checksCommand.rulecheckMode).toBe(mode);
+      if (checksOf(input) && rulecheck) {
+        expect(checksOf(input)!.rulecheckMode).toBe(mode);
         verification.push("rulecheck");
         const ran = await checksRun(input);
         return {
@@ -146,7 +150,7 @@ async function verified(
     },
     db,
   );
-  const offered: { refusal: Refusal } = { refusal: null };
+  const offered: { refusal: Refusal; until?: number } = { refusal: null };
   const owner = { workspaceId: TEST_WORKSPACE, memberUserId: TEST_STARTER };
   const vm = { requests: 0, providers: ["boat"] as ("boat" | "host")[] };
   const attach = (itemRunners: boolean, issueVms = false) =>
@@ -168,7 +172,8 @@ async function verified(
             reviewer,
           }) + (mode === "enforce" ? "rulecheck: { mode: enforce }\n" : ""),
         ),
-      remoteExecution: { agentForSession: () => runAgent, agentForItem: () => runner },
+      remoteExecution: { agentForItem: () => runner },
+      closeoutGate: verdicts.closeoutGate,
       ...(itemRunners
         ? {
             // oxlint-disable-next-line require-yield
@@ -176,7 +181,14 @@ async function verified(
               const code = offered.refusal === "empty" ? "offline" : (offered.refusal ?? "other");
               const rejection =
                 profile.model === "gpt-other" && offered.refusal ? `no: ${code}` : null;
-              const box = { id: "box", name: "box", rejection, code, hostConfig: null };
+              const box = {
+                id: "box",
+                name: "box",
+                rejection,
+                code,
+                hostConfig: null,
+                ...(offered.until ? { cooldown: { account: "review", until: offered.until } } : {}),
+              };
               const runners = offered.refusal === "empty" ? [] : [box];
               return { repository: null, agent: profile.agent, agentLabel: profile.agent, runners };
             },
@@ -255,8 +267,7 @@ async function verified(
     now: clock.now,
     advance: (ms: number) => (elapsed += ms),
     state,
-    rechecks: async () =>
-      (await listRuns(db, (await state()).id)).filter((run) => run.kind === "recheck").length,
+    rechecks: verdicts.count,
     reverifyJobs: async () => (await listJobs(db)).filter((j) => j.queue === JOB_KIND.reverify),
     async enqueueReverify(extra = {}) {
       const payload = { itemId: (await state()).id, ...extra };
@@ -268,6 +279,8 @@ async function verified(
       await db.run((q) => q.exec(q.orm.update(q.t.run).set({ status: "ended" })));
       await db.run((q) => q.exec(q.orm.insert(q.t.runnerWork).values({ ...work, ...lease })));
     },
+    waits: () => db.run((q) => listWaitsSteps(q)),
+    sweep: () => sweepLiveness(db, clock.now(), { pickup: ["verifying"] }),
     tickReverify: () => jobs.tick([JOB_KIND.reverify]),
     async drainReverify() {
       while ((await jobs.tick([JOB_KIND.reverify])) !== null);
@@ -315,7 +328,7 @@ async function verified(
 }
 
 const cases =
-  "model_not_offered model_not_offered:changed model_not_offered:unnamed model_not_offered:implementer no_free_capacity no_free_capacity:held";
+  "model_not_offered model_not_offered:changed model_not_offered:unnamed model_not_offered:implementer no_free_capacity no_free_capacity:held installing";
 for (const name of [...cases.split(" "), "empty", "not_signed_in"])
   test(`a recheck no runner can review (${name}) parks without a run, then starts`, async () => {
     const [refusal, variant] = name.split(":") as [Refusal, string?];
@@ -333,14 +346,17 @@ for (const name of [...cases.split(" "), "empty", "not_signed_in"])
         const { agents: _agents, ...repositoryConfig } = saved.repositoryConfig ?? {};
         yield* saveRunProfileSteps(q, runId, { ...saved, repositoryConfig }, f.now());
       });
-    const before = await f.rechecks();
+    const before = f.rechecks();
     const jobId = await f.enqueueReverify();
     await f.drainReverify();
     const parked = (await f.reverifyJobs()).find((job) => job.id === jobId)!;
-    const why = refusal === "empty" ? "offline" : refusal;
-    expect(parked).toMatchObject({ status: "pending", payload: { verificationWaitReason: why } });
+    const why = refusal === "empty" ? "no_runner" : refusal;
+    expect(parked.status).toBe("pending");
+    expect(parked.payload).not.toHaveProperty("verificationWaitReason");
+    expect(parked.payload).not.toHaveProperty("verificationWaitSince");
+    expect(await f.waits()).toMatchObject([{ reason: why, atDeadline: "ask" }]);
     expect(parked.runAt).toBeGreaterThan(Date.now() + 4 * 60_000);
-    expect([await f.rechecks(), f.reviewed.length]).toEqual([before, 1]);
+    expect([f.rechecks(), f.reviewed.length]).toEqual([before, 1]);
     expect(await listOpenQuestions(f.db)).toEqual([]);
     if (variant === "changed") {
       const { id: itemId } = await f.state();
@@ -358,7 +374,8 @@ for (const name of [...cases.split(" "), "empty", "not_signed_in"])
     if (variant === "implementer") f.swapAgents();
     await wakeRunnerSlotWaits(f.db, "box", f.now());
     await f.drainReverify();
-    expect(await f.rechecks()).toBe(before + 1);
+    expect(f.rechecks()).toBe(before + 1);
+    expect(await f.waits()).toEqual([]);
     expect(await listOpenQuestions(f.db)).toEqual([]);
     expect((await f.reverifyJobs()).find((job) => job.id === jobId)!.status).toBe("done");
     if (variant === "implementer")
@@ -375,14 +392,23 @@ for (const name of [...cases.split(" "), "empty", "not_signed_in"])
     );
   });
 
+test("a Closeout that goes on after its checks doesn't look for a reviewer first", async () => {
+  await using f = await verified();
+  f.offered.refusal = "other";
+  await f.reattach();
+  const waitsFor = ["ended"];
+  const jobId = await f.enqueueReverify({ waitsFor });
+  await f.drainReverify();
+  expect((await f.reverifyJobs()).find((job) => job.id === jobId)!.status).toBe("done");
+  expect(await listOpenQuestions(f.db)).toEqual([]);
+});
+
 test("a recheck with no runner and no issue VM asks for the item's issue VM", async () => {
   await using f = await verified();
   const parked = await f.reverifyWithIssueVms("empty");
   expect(await f.issueVm()).toMatchObject({ state: "creating", want: "awake" });
-  expect(parked).toMatchObject({
-    status: "pending",
-    payload: { verificationWaitReason: "offline" },
-  });
+  expect(parked.status).toBe("pending");
+  expect(await f.waits()).toMatchObject([{ reason: "offline" }]);
   expect(await f.thoughts()).toContain("Requested an issue VM on boat.");
   expect(await listOpenQuestions(f.db)).toEqual([]);
 });
@@ -396,50 +422,99 @@ test("a recheck with no runner wakes the item's sleeping issue VM", async () => 
 
 test("a recheck a connected runner can review asks for no issue VM", async () => {
   await using f = await verified();
-  const before = await f.rechecks();
+  const before = f.rechecks();
   expect((await f.reverifyWithIssueVms(null)).status).toBe("done");
-  expect([await f.rechecks(), f.vm.requests, await f.issueVm()]).toEqual([before + 1, 0, null]);
+  expect([f.rechecks(), f.vm.requests, await f.issueVm()]).toEqual([before + 1, 0, null]);
 });
 
 test("a recheck no issue VM can serve asks once after 20 minutes", async () => {
   await using f = await verified();
   f.vm.providers = [];
   await f.reverifyWithIssueVms("empty");
+  const [first] = await f.waits();
+  expect(first?.reason).toBe("no_runner");
+  expect(first!.deadlineAt! - first!.since).toBe(20 * 60_000);
+  await f.reattach(true);
   f.advance(19 * 60_000);
   await f.drainReverify();
+  await f.sweep();
+  expect(await f.waits()).toMatchObject([{ since: first!.since, deadlineAt: first!.deadlineAt }]);
   expect(await listOpenQuestions(f.db)).toEqual([]);
-  for (let poll = 0; poll < 3; poll++) {
-    f.advance(5 * 60_000);
-    await f.drainReverify();
-  }
+  f.advance(60_000);
+  await f.sweep();
+  await f.sweep();
   const questions = await listOpenQuestions(f.db);
   expect(questions).toHaveLength(1);
-  expect(questions[0]).toMatchObject({ options: ["Retry Closeout"] });
+  expect(questions[0]).toMatchObject({ options: ["Keep waiting", "Stop"] });
   expect(JSON.stringify(questions)).toContain("No runner is available for this item's Closeout");
   expect(await f.issueVm()).toBeNull();
 });
 
 test("a recheck waiting for a reviewer's usage limit asks for no issue VM", async () => {
   await using f = await verified();
+  const until = f.now() + 2 * 60 * 60_000;
+  f.offered.until = until;
   const parked = await f.reverifyWithIssueVms("quota_cooldown");
-  expect(parked.payload).toMatchObject({ verificationWaitReason: "quota_cooldown" });
+  expect(await f.waits()).toMatchObject([
+    { reason: "quota_cooldown", deadlineAt: until, atDeadline: "retry" },
+  ]);
+  expect(parked.runAt).toBe(until);
   expect([f.vm.requests, await f.issueVm()]).toEqual([0, null]);
+  f.advance(119 * 60_000);
+  await f.sweep();
+  expect(await f.tickReverify()).toBeNull();
+  expect(await listOpenQuestions(f.db)).toEqual([]);
+  f.offered.refusal = null;
+  f.advance(60_000);
+  await f.sweep();
+  expect((await f.tickReverify())?.id).toBe(parked.id);
+  expect(await f.waits()).toEqual([]);
+  expect(await listOpenQuestions(f.db)).toEqual([]);
 });
 
 test("a reverify job parked for an old head or policy ends without a recheck", async () => {
   await using f = await verified();
-  const before = await f.rechecks();
+  const before = f.rechecks();
   const old = await f.enqueueReverify({ reverifyTarget: { head: "1".repeat(40), policy: "old" } });
-  expect([(await f.tickReverify())?.id, await f.rechecks()]).toEqual([old, before]);
+  expect([(await f.tickReverify())?.id, f.rechecks()]).toEqual([old, before]);
 });
+
+for (const stale of ["version", "target", "version with successor"]) {
+  test(`discarding a stale reverify (${stale}) leaves one current check`, async () => {
+    await using f = await verified();
+    const { id } = await f.state();
+    const before = f.rechecks();
+    if (stale === "target") await applyWorkItemEvent(f.db, id, "reverify_requested");
+    const old = await f.enqueueReverify(
+      stale === "target" ? { reverifyTarget: { head: "1".repeat(40), policy: "old" } } : {},
+    );
+    if (stale !== "target") await applyWorkItemEvent(f.db, id, "reverify_requested");
+    const current = await f.state();
+    const successor = stale === "version with successor" ? await f.enqueueReverify() : null;
+    expect((await f.tickReverify())?.id).toBe(old);
+    const pending = (await f.reverifyJobs()).filter((j) => j.status === "pending");
+    expect(pending).toHaveLength(1);
+    if (successor) expect(pending[0]?.id).toBe(successor);
+    else
+      expect(pending[0]?.payload).toMatchObject({
+        itemId: id,
+        runId: current.currentRunId,
+        recheckHead: true,
+        failClosed: true,
+      });
+    expect(f.rechecks()).toBe(before);
+    await f.drainReverify();
+    expect(f.rechecks()).toBe(before + 1);
+  });
+}
 
 test("two queued reverify jobs for the same head run once", async () => {
   await using f = await verified();
-  const before = await f.rechecks();
+  const before = f.rechecks();
   const [older, newer] = [await f.enqueueReverify(), await f.enqueueReverify()];
   const status = async (id: number) =>
     (await f.reverifyJobs()).find((job) => job.id === id)!.status;
-  const seen = async () => [await status(older), await status(newer), await f.rechecks()];
+  const seen = async () => [await status(older), await status(newer), f.rechecks()];
   expect((await f.tickReverify())?.id).toBe(older);
   expect(await seen()).toEqual(["done", "pending", before]);
   await f.drainReverify();
@@ -448,11 +523,11 @@ test("two queued reverify jobs for the same head run once", async () => {
 
 test("a newer reverify job for another head does not supersede an older one", async () => {
   await using f = await verified();
-  const before = await f.rechecks();
+  const before = f.rechecks();
   const older = await f.enqueueReverify();
   await f.enqueueReverify({ reverifyTarget: { head: "0".repeat(40), policy: "other" } });
   expect((await f.tickReverify())?.id).toBe(older);
-  expect(await f.rechecks()).toBe(before + 1);
+  expect(f.rechecks()).toBe(before + 1);
 });
 
 test("Closeout schedules runner Rulecheck before review with no policy commands", async () => {

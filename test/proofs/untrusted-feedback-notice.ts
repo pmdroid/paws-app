@@ -1,5 +1,5 @@
+import { deliverGitHub } from "../github-delivery";
 import { listOutbox } from "../../src/db";
-import { acceptGitHubDelivery } from "../../src/loop";
 import { reviewer } from "../linked-reviewers";
 import { type Proof } from "./harness";
 import mainMoved from "./main-moved";
@@ -21,7 +21,7 @@ export default {
     if (!queued) throw new Error(`The pull request did not reach the merge queue.`);
     const launches = proof.launches.length;
     const review = async (id: number) =>
-      acceptGitHubDelivery(
+      deliverGitHub(
         proof.store,
         {
           deliveryId: `outsider-review-${id}`,

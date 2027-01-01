@@ -1,3 +1,5 @@
+import { send, readBody, type RouteContract } from "../http-contract";
+import { resourceContracts as routes } from "./resources";
 import { loadSettings, writeMemberVmProviderOff, savedVmProviderKeys } from "../config";
 import { refreshStoredSecrets } from "../credentials";
 import {
@@ -12,7 +14,7 @@ import { journalCaught } from "../journal";
 import { shippedPluginLabel } from "../plugins";
 import { networkFor, networkCheck, networkSchema } from "../network";
 import { isWorkspaceAdmin } from "../workspace";
-import { json, localRequest, readJson, sameToken } from "./handler";
+import { localRequest, sameToken } from "./handler";
 
 export const VM_PROVIDERS_SETTINGS_PATH = "/api/settings/vm-providers";
 
@@ -46,27 +48,30 @@ export async function handleVmProvidersSettingsRequest(
   options: VmProvidersSettingsOptions,
 ): Promise<Response | null> {
   if (new URL(request.url).pathname !== VM_PROVIDERS_SETTINGS_PATH) return null;
+  const op = request.method === "PUT" ? routes.saveProviders : routes.providers;
   if (!localRequest(request, options.trustedOrigin))
-    return json({ error: "VM providers are only available on the local Paws origin" }, 403);
+    return send(op, 403, { error: "VM providers are only available on the local Paws origin" });
   if (options.role !== undefined && !isWorkspaceAdmin(options.role))
-    return json({ error: "Only workspace admins can manage VM providers." }, 403);
-  if (request.method === "GET") return status(options);
-  if (request.method !== "PUT") return json({ error: "Method not allowed" }, 405);
+    return send(op, 403, { error: "Only workspace admins can manage VM providers." });
+  if (request.method === "GET") return status(options, op);
+  if (request.method !== "PUT") return send(op, 405, { error: "Method not allowed" });
   if (!sameToken(request.headers.get("x-paws-csrf"), options.csrfToken))
-    return json({ error: "CSRF token missing" }, 403);
-  const body = (await readJson(request).catch(() => null)) as Record<string, unknown> | null;
+    return send(op, 403, { error: "CSRF token missing" });
+  const body = (await readBody(routes.saveProviders, request, 128 * 1024).catch(
+    () => null,
+  )) as Record<string, unknown> | null;
   const provider = body?.provider;
   if (body?.network !== undefined) {
     const active = networkFor(options.store);
     const parsed = networkSchema.safeParse(body);
-    if (!parsed.success || !active?.choices.includes(parsed.data.network))
-      return json(
-        {
-          error:
-            "Choose an installed network and enter valid CIDRs, *.suffix names and a preview host.",
-        },
-        400,
-      );
+    const raw = await options.store.run((q) => readSettingSteps(q, "network.v1"));
+    // Why: A choice whose plugin is gone stays saved while an admin changes something else.
+    const known = [...(active?.choices ?? []), savedNetwork(raw).network];
+    if (!parsed.success || !known.includes(parsed.data.network))
+      return send(op, 400, {
+        error:
+          "Choose an installed network and enter valid CIDRs, *.suffix names and a preview host.",
+      });
     await options.store.transaction((q) =>
       updateSettingSteps(
         q,
@@ -76,31 +81,33 @@ export async function handleVmProvidersSettingsRequest(
       ),
     );
     await options.audit("settings.vm_providers", "Selected network " + parsed.data.network);
-    return status(options);
+    return status(options, op);
   }
   if (
     typeof provider !== "string" ||
     !options.pluginCatalogue?.()?.some((p) => p.id === provider && !p.operatorStatus) ||
     typeof body?.off !== "boolean"
   )
-    return json({ error: "Name a provider and whether it is off." }, 400);
+    return send(op, 400, { error: "Name a provider and whether it is off." });
   try {
     await writeMemberVmProviderOff(options.home, provider, body.off);
   } catch (error) {
     journalCaught(error, "vm-providers.handleVmProvidersSettingsRequest.write", null);
-    return json({ error: "VM provider settings could not be saved" }, 503);
+    return send(op, 503, { error: "VM provider settings could not be saved" });
   }
   await options.audit("settings.vm_providers", `Turned ${provider} ${body.off ? "off" : "on"}`);
-  return status(options);
+  return status(options, op);
 }
 
-async function status(options: VmProvidersSettingsOptions): Promise<Response> {
+const savedNetwork = (raw: string | null) => networkSchema.parse(raw ? JSON.parse(raw) : {});
+
+async function status(options: VmProvidersSettingsOptions, op: RouteContract): Promise<Response> {
   let off: string[];
   try {
     off = loadSettings(options.home).vmSizes?.offProviders ?? [];
   } catch (error) {
     journalCaught(error, "vm-providers.status", null);
-    return json({ error: "VM provider settings could not be read" }, 503);
+    return send(op, 503, { error: "VM provider settings could not be read" });
   }
   const catalogue = options.pluginCatalogue?.() ?? null;
   await refreshStoredSecrets();
@@ -133,16 +140,22 @@ async function status(options: VmProvidersSettingsOptions): Promise<Response> {
     }),
   );
   const active = networkFor(options.store);
+  const rawNetwork = await options.store.run((q) => readSettingSteps(q, "network.v1"));
+  const settings = savedNetwork(rawNetwork);
+  const planned = active && {
+    next: await active.choose(settings),
+    automatic: (await active.choose({ ...settings, network: "auto" })).network,
+  };
   const network = active
     ? await options.store.run(function* (q) {
-        const raw = yield* readSettingSteps(q, "network.v1");
         const reach = yield* readSettingSteps(q, "network-reach.v1");
         const preview = yield* readSettingSteps(q, "network-preview.v1");
         const check = yield* vmProviderCheckSteps(q, "network:" + active.settings.network);
         return {
           active: active.settings.network,
           choices: active.choices,
-          settings: raw ? networkSchema.parse(JSON.parse(raw)) : active.settings,
+          settings,
+          ...planned,
           check: networkCheck(active),
           setup: check ? publicCheck(check) : null,
           reach: reach ? JSON.parse(reach) : null,
@@ -151,7 +164,7 @@ async function status(options: VmProvidersSettingsOptions): Promise<Response> {
       })
     : undefined;
 
-  return json({ network, plugins });
+  return send(op, 200, { network, plugins });
 }
 
 function publicCheck({ state, message, facts, checkedAt, lastWorkingAt }: VmProviderCheckRow) {

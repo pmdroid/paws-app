@@ -15,6 +15,7 @@ export const AREAS: Record<string, readonly string[]> = {
     "issue-provider-contract",
     "issue-provider-github",
     "issue-sources",
+    "plugin-1password-package",
     "plugin-administration",
     "plugin-agent-member-run",
     "plugin-agent-update",
@@ -26,6 +27,7 @@ export const AREAS: Record<string, readonly string[]> = {
     "plugin-declared-parts",
     "code-host-missing-jobs",
     "github-missing",
+    "plugin-guard*",
     "plugin-github-package",
     "plugin-opentelemetry-package",
     "plugin-packages",
@@ -34,6 +36,7 @@ export const AREAS: Record<string, readonly string[]> = {
     "plugin-clone-install",
     "plugin-package-startup",
     "plugin-release",
+    "plugin-rule-suggestions",
     "removed-plugins",
     "plugin-scoped-settings",
     "plugin-sdk",
@@ -64,25 +67,7 @@ export const AREAS: Record<string, readonly string[]> = {
   "standalone-slow": ["native-work-*"],
 };
 
-const PLUGIN_TEST =
-  /^(agent-provider|issue-(provider|source)|linear-plugin|plugin-|vm-provider).*\.test\.ts$/;
-
 const matches = (pattern: string, file: string) => new Bun.Glob(`${pattern}.test.ts`).match(file);
 
 export const filesOf = (patterns: readonly string[], files: readonly string[]) =>
   files.filter((file) => patterns.some((pattern) => matches(pattern, file)));
-
-export function areaProblems(
-  areas: Readonly<Record<string, readonly string[]>>,
-  files: readonly string[],
-): string[] {
-  const patterns = Object.values(areas).flat();
-  return [
-    ...files
-      .filter((file) => PLUGIN_TEST.test(file) && !patterns.some((p) => matches(p, file)))
-      .map((file) => `${file} belongs to no area`),
-    ...patterns
-      .filter((pattern) => !files.some((file) => matches(pattern, file)))
-      .map((pattern) => `${pattern} matches no test file`),
-  ];
-}

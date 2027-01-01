@@ -1,17 +1,13 @@
 import { ciPattern } from "../closeout-spec";
 import { expect, test } from "bun:test";
-import { isTransient } from "../core";
-import { RepositoryUnavailableError } from "../git";
 import type { ChangeState, HostCheck, Known } from "../plugins";
-import { createCiHost, hostCheck, hostRun } from "../../test/ci-host";
-import { CI_TEST_SHARDS, type CandidateCiResult } from "./candidate-ci";
+import { createCiHost, hostCheck } from "../../test/ci-host";
 import { readChangeCi } from "./change-ci";
 import {
   CI_RECHECK_BACKSTOP_MS,
   CI_RECHECK_WAIT_MS,
   ciForRecheck,
   fromGreenCi,
-  testFromCandidateCi,
   type CiMapping,
 } from "./ci-recheck";
 
@@ -22,7 +18,6 @@ const MAPPINGS: CiMapping[] = [
   { id: "lint", ci: CHECK_JOB },
   { id: "test", ci: "test (*)" },
 ];
-const run = (id: number, attempt = 1) => hostRun({ id, attempt, commit: HEAD });
 
 const job = (name: string, state: HostCheck["state"], id: number): HostCheck =>
   hostCheck(name, state, {
@@ -284,124 +279,4 @@ test("a ci pattern matches the whole name, with * as any text", () => {
   expect(ciPattern("test (*)").test("e2e test (2/4)")).toBe(false);
   expect(ciPattern(CHECK_JOB).test(CHECK_JOB)).toBe(true);
   expect(ciPattern("lint").test("lint, format")).toBe(false);
-});
-
-test("candidate CI passes or fails test, or leaves it to run locally when unusable or late", async () => {
-  const sleeps: number[] = [];
-  const wait = (...results: CandidateCiResult[]) =>
-    testFromCandidateCi({
-      id: "test",
-      head: "5d3f8c73",
-      read: async () => results.shift() ?? { state: "pending" },
-      sleep: async (ms) => void sleeps.push(ms),
-      now: () => sleeps.reduce((sum, ms) => sum + ms, 0),
-    });
-  const passed = await wait({ state: "pending" }, { state: "passed", run: run(9) });
-  expect(passed).toMatchObject({ kind: "ci", ci: { id: "test", run: `${RUNS}/9/attempts/1` } });
-  expect(passed.kind === "ci" && passed.ci.checks.length).toBe(CI_TEST_SHARDS.length);
-  expect(await wait({ state: "failed", run: run(9, 2), jobs: ["test (1/6)"] })).toEqual({
-    kind: "ci",
-    ci: {
-      id: "test",
-      run: `${RUNS}/9/attempts/2`,
-      checks: [{ name: "test (1/6)", conclusion: "failure", url: `${RUNS}/9/attempts/2` }],
-    },
-  });
-  const unusable = { state: "unusable" as const, reason: "CI run 9 was cancelled" };
-  expect(await wait(unusable)).toEqual({ kind: "local", reason: unusable.reason });
-  sleeps.length = 0;
-  expect(await wait()).toEqual({ kind: "local", reason: "CI did not finish in time" });
-  expect(sleeps.length * 30_000).toBe(CI_RECHECK_WAIT_MS);
-});
-
-test("a transient read error waits for CI, and a deferring runner asks instead of running test locally", async () => {
-  const sleeps: number[] = [];
-  let currentChecks = 0;
-  const wait = (deferred: boolean, ...reads: (CandidateCiResult | Error)[]) =>
-    testFromCandidateCi({
-      id: "test",
-      head: "5d3f8c73",
-      deferred,
-      assertCurrent: async () => void currentChecks++,
-      read: async () => {
-        const next = reads.shift() ?? { state: "pending" };
-        if (next instanceof Error) throw next;
-        return next;
-      },
-      sleep: async (ms) => void sleeps.push(ms),
-      now: () => sleeps.reduce((sum, ms) => sum + ms, 0),
-    });
-  const limited = Object.assign(new Error("Connection reset"), { code: "ECONNRESET" });
-  for (const deferred of [false, true])
-    expect(await wait(deferred, limited, { state: "passed", run: run(9) })).toMatchObject({
-      kind: "ci",
-      ci: { id: "test", run: `${RUNS}/9/attempts/1` },
-    });
-  expect(currentChecks).toBe(4);
-  sleeps.length = 0;
-  expect(await wait(false, ...Array.from({ length: 91 }, () => limited))).toEqual({
-    kind: "local",
-    reason: `CI could not be read: ${limited.message}`,
-    unread: true,
-  });
-  expect(await wait(false, new Error("Bad credentials"))).toEqual({
-    kind: "local",
-    reason: "Bad credentials",
-  });
-  const unreported = {
-    kind: "unreported" as const,
-    reason: "CI didn't report test for 5d3f8c7 within 45 min; push again or retry",
-  };
-  sleeps.length = 0;
-  expect(await wait(true)).toEqual(unreported);
-  expect(sleeps.length * 30_000).toBe(CI_RECHECK_WAIT_MS);
-  const outage = new RepositoryUnavailableError("The host is down.");
-  const failure = await wait(true, outage).catch((error: unknown) => error);
-  expect(failure).toBe(outage);
-  expect(isTransient(failure)).toBe(true);
-});
-
-test("candidate CI polling waits until the host answers again instead of polling every 30 s", async () => {
-  const sleeps: number[] = [];
-  let now = 1_000;
-  let calls = 0;
-  const result = await testFromCandidateCi({
-    id: "test",
-    head: "5d3f8c73",
-    read: async () => {
-      calls += 1;
-      if (calls === 1)
-        throw new RepositoryUnavailableError("Too many requests.", now + 10 * 60_000);
-      return { state: "passed", run: run(9) };
-    },
-    sleep: async (ms) => {
-      sleeps.push(ms);
-      now += ms;
-    },
-    now: () => now,
-  });
-  expect(result).toMatchObject({ kind: "ci", ci: { id: "test", run: `${RUNS}/9/attempts/1` } });
-  expect(sleeps).toEqual([10 * 60_000]);
-
-  sleeps.length = 0;
-  now = 1_000;
-  const capped = await testFromCandidateCi({
-    id: "test",
-    head: "5d3f8c73",
-    maxWaitMs: 5 * 60_000,
-    read: async () => {
-      throw new RepositoryUnavailableError("Too many requests.", now + 20 * 60_000);
-    },
-    sleep: async (ms) => {
-      sleeps.push(ms);
-      now += ms;
-    },
-    now: () => now,
-  });
-  expect(capped).toEqual({
-    kind: "local",
-    reason: "CI could not be read: Too many requests.",
-    unread: true,
-  });
-  expect(sleeps).toEqual([5 * 60_000]);
 });

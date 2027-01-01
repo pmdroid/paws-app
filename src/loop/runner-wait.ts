@@ -1,17 +1,7 @@
 import { sameModel } from "../core";
 import type { AgentProfiles } from "../config";
-import {
-  answeredItemQuestionSteps,
-  runnerTestCapacitySteps,
-  type Q,
-  type RunnerAvailability,
-} from "../db";
+import { answeredItemQuestionSteps, type Q } from "../db";
 
-export const RUNNER_OFFLINE_MS = 60_000;
-export const RUNNER_WAIT_ASK_MS = 30 * 60_000;
-export const RUNNER_WAIT_POLL_MS = 5_000;
-export const MOVE_TO_ANOTHER_RUNNER = "Move to another runner";
-export const KEEP_WAITING = "Keep waiting";
 export const AGENT_HUNG_REASON = "agent_hung";
 export const AGENT_HUNG_RETRY = "Retry";
 export const AGENT_HUNG_STOP = "Stop";
@@ -55,82 +45,4 @@ export function reviewerModelAlternatives(
       if (!["default", "auto"].includes(id) && !sameModel(implementation, id))
         choices.add(`${agent} ${id}`);
   return [...choices].filter((choice) => !refused.has(choice));
-}
-
-export function runnerWaitReason(runner: RunnerAvailability | null, now: number): string | null {
-  if (runner === null) return null;
-  if (runner.revoked || runner.status === "revoked")
-    return `Waiting: runner ${runner.name} is revoked. Pair it again on the Runners page.`;
-  if (runner.status === "paused")
-    return `Waiting: runner ${runner.name} is paused. Resume it on the Runners page.`;
-  if (runner.lastSeenAt === null || runner.lastSeenAt <= now - RUNNER_OFFLINE_MS)
-    return `Waiting: runner ${runner.name} is offline. Start it again so it reconnects.`;
-  return null;
-}
-
-export function* checksFitElsewhereSteps(
-  q: Q,
-  runnerId: string,
-  need: { cpus: number; memoryGb: number },
-  candidates: readonly { id: string }[],
-) {
-  function* fits(id: string) {
-    const capacity = yield* runnerTestCapacitySteps(q, id);
-    return need.cpus <= capacity.cpus && need.memoryGb <= capacity.memoryGb;
-  }
-  if (yield* fits(runnerId)) return false;
-  for (const { id } of candidates) if (id !== runnerId && (yield* fits(id))) return true;
-  return false;
-}
-
-export function movesToAnotherRunner(answer: string): boolean {
-  return /\b(move|another runner)\b/i.test(answer);
-}
-
-export type RunnerWaitQuestion = {
-  answer(): string | null | Promise<string | null>;
-  cancel(): void | Promise<void>;
-};
-
-export async function waitForRunner(input: {
-  runner(): RunnerAvailability | null | Promise<RunnerAvailability | null>;
-  now(): number;
-  sleep(ms: number): Promise<void>;
-  waiting(reason: string | null): unknown;
-  notify(reason: string): void;
-  ask(runner: RunnerAvailability, reason: string): RunnerWaitQuestion | Promise<RunnerWaitQuestion>;
-  asked?(): Promise<RunnerWaitQuestion | null>;
-  askAfterMs?: number;
-  pollMs?: number;
-}): Promise<"available" | "move"> {
-  const askAfterMs = input.askAfterMs ?? RUNNER_WAIT_ASK_MS;
-  const pollMs = input.pollMs ?? RUNNER_WAIT_POLL_MS;
-  let shown: string | null = null;
-  let since = 0;
-  let question = (await input.asked?.()) ?? undefined;
-  try {
-    for (;;) {
-      const runner = await input.runner();
-      const reason = runnerWaitReason(runner, input.now());
-      if (runner === null || reason === null) return "available";
-      if (shown === null) since = input.now();
-      if (reason !== shown) {
-        shown = reason;
-        await input.waiting(reason);
-        input.notify(reason);
-      }
-      const answer = (await question?.answer()) ?? null;
-      if (answer !== null) {
-        if (movesToAnotherRunner(answer)) return "move";
-        question = undefined;
-        since = input.now();
-      }
-      if (question === undefined && input.now() - since >= askAfterMs)
-        question = await input.ask(runner, reason);
-      await input.sleep(pollMs);
-    }
-  } finally {
-    if (shown !== null) await input.waiting(null);
-    if (question !== undefined && (await question.answer()) === null) await question.cancel();
-  }
 }

@@ -228,10 +228,22 @@ test("a local Paws connects Linear, and only its linked owner starts work throug
   const deliver = async (session: string, creator: string, secret?: string) =>
     (await fetch(`${paws.webhooks}${webhookPath}`, delegation(session, creator, secret))).status;
 
+  const trackerStatus = async () => {
+    const status = (await (await paws.request("/api/settings/network-setup")).json()) as {
+      routes: { path: string; verifiedAt: number | null }[];
+    };
+    return status.routes.find((row) => row.path === webhookPath)?.verifiedAt;
+  };
+  expect(await trackerStatus()).toBeNull();
+  expect(
+    (await fetch(paws.webhooks + webhookPath + "-other", delegation("other", person.id))).status,
+  ).toBe(404);
   expect(await deliver("forged", person.id, "ignored-env-secret")).toBe(401);
+  expect(await trackerStatus()).toBeNull();
   expect(await outcome(paws.store, "forged")).toBeUndefined();
 
   expect(await deliver("unlinked", person.id)).toBe(200);
+  expect(typeof (await trackerStatus())).toBe("number");
   await waitFor(async () => (await outcome(paws.store, "unlinked")) === "refused");
   await waitFor(async () =>
     said.some((text) => text.includes(`${paws.origin}/dashboard/settings/connections`)),
@@ -266,7 +278,7 @@ test("the webhook port has the signed webhooks and nothing else, and the dashboa
     ["/api/runners/register", { method: "POST" }],
     ["/api/local-repositories", { method: "POST", body: "{}" }],
     [`${SOURCES}/linear/callback?state=x&code=y`],
-    ["/mcp", { method: "POST", body: "{}" }],
+    ["/requests/mcp-access", { method: "POST", body: "{}" }],
     ["/webhooks/issues/linear"],
     ["/webhooks/linear", signed],
     ["/webhooks/github", { method: "POST", headers: { "x-hub-signature-256": "sha256=0" } }],
@@ -313,6 +325,19 @@ test("the webhook port has the signed webhooks and nothing else, and the dashboa
     }
   await paws.stop();
   await expect(fetch(paws.webhooks)).rejects.toThrow();
+}, 60_000);
+
+test("a plugin that takes messages shows its address on the webhook port", async () => {
+  outside();
+  const home = await migratedHome();
+  await installPackage(home, "pylon");
+  const paws = await start(home);
+  const settings = await (await paws.request("/api/settings/plugins")).json();
+  const { workspaceId } = paws.session as { workspaceId: string };
+  const { entries } = settings as { entries: { id: string; copy: unknown }[] };
+  expect(entries.find(({ id }) => id === "extension:pylon")?.copy).toMatchObject([
+    { id: "webhook-url", value: `${PUBLIC}/webhooks/events/${workspaceId}/pylon` },
+  ]);
 }, 60_000);
 
 test("without a webhook address a local Paws has no webhook port and shows no webhook address", async () => {

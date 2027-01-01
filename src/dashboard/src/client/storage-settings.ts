@@ -4,7 +4,7 @@ import { esc } from "./format";
 import { settingsNumber, settingsStatus } from "./settings-markup";
 import { paintSaveBar } from "./settings-save-bar";
 import { renderMarkup } from "./theme";
-import { settingsRow, settingsSection } from "./ui/design-markup";
+import { settingsChoice, settingsRow, settingsSection } from "./ui/design-markup";
 
 type Storage = {
   kind: "local" | "s3";
@@ -17,6 +17,7 @@ type Storage = {
   hasSessionToken: boolean;
   sources?: FieldSources;
   closeoutLogRetentionDays?: number;
+  deleteUploadedEvidence?: boolean;
   restartRequired?: boolean;
 };
 
@@ -95,7 +96,7 @@ export function createStorageSettings() {
     return settingsRow(
       {
         label: "Credentials",
-        hint: "Stored encrypted. The secret is never shown again.",
+        help: "Stored encrypted. The secret is never shown again.",
       },
       `${summary}${fields}<div class="row">${toggle}<button class="btn compact" type="button" id="storage-check" data-storage="check">Check connection</button></div>${result}`,
     );
@@ -105,11 +106,18 @@ export function createStorageSettings() {
     settingsRow({ label: "Bucket", controlId: "storage-bucket" }, input("bucket")) +
     settingsRow(
       {
-        label: "Endpoint and region",
+        label: "Endpoint",
         controlId: "storage-endpoint",
-        hint: "Paws addresses objects as endpoint/bucket/object. Use https, or http on localhost or a private network you listed.",
+        help: "Paws addresses objects as endpoint/bucket/object. Use https, or http on localhost or a private network you listed.",
       },
-      `${input("endpoint", ' aria-describedby="storage-endpoint-hint" placeholder="https://s3.example.com"')}${input("region", ' aria-label="Region" placeholder="us-east-1"')}`,
+      input(
+        "endpoint",
+        ' aria-describedby="storage-endpoint-hint" placeholder="https://s3.example.com"',
+      ),
+    ) +
+    settingsRow(
+      { label: "Region", controlId: "storage-region" },
+      input("region", ' placeholder="us-east-1"'),
     ) +
     credentials();
 
@@ -121,13 +129,14 @@ export function createStorageSettings() {
       ["s3", "S3-compatible bucket"],
     ] as const;
     const days = data?.closeoutLogRetentionDays;
-    return `<form id="storage-settings-form"><fieldset${busy ? " disabled" : ""}><div>
+    const storage = data?.kind === "s3" ? "S3 storage" : "Local disk";
+    return `<form id="storage-settings-form" data-workspace-status="${storage}" data-workspace-detail="${restart ? "Restart required" : data?.kind === "s3" ? esc(data.bucket ?? "") : ""}" data-workspace-tone="${restart ? "warn" : "mute"}"><fieldset${busy ? " disabled" : ""}><div>
       ${settingsSection("Destination")}
       ${settingsRow(
         {
           label: "Storage",
           controlId: "storage-kind",
-          hint: "Local disk or an S3-compatible bucket.",
+          help: "Local disk or an S3-compatible bucket.",
         },
         `<select id="storage-kind" name="kind" aria-describedby="storage-kind-hint"${locked ? " disabled" : ""}>${kinds.map(([value, label]) => `<option value="${value}"${draft.kind === value ? " selected" : ""}>${label}</option>`).join("")}</select>${restart ? `<div role="status">${settingsStatus("attention", "Restart Paws to apply the storage settings.")}</div>` : ""}`,
       )}
@@ -152,7 +161,13 @@ export function createStorageSettings() {
                 hint: "Default 14",
                 required: true,
               }),
-            )}`
+            )}${settingsChoice({
+              kind: "toggle",
+              name: "deleteUploadedEvidence",
+              label: "Delete copies that are on the pull request",
+              hint: "Once a day, for finished issues whose pull request is merged or closed. Drawings stay in Paws.",
+              defaultChecked: draft.deleteUploadedEvidence === "true",
+            })}`
       }
     </div></fieldset></form>`;
   };
@@ -178,7 +193,10 @@ export function createStorageSettings() {
     for (const field of root.querySelectorAll<HTMLInputElement | HTMLSelectElement>(
       "input, select",
     ))
-      draft[field.name] = field.value;
+      draft[field.name] =
+        field instanceof HTMLInputElement && field.type === "checkbox"
+          ? String(field.checked)
+          : field.value;
   };
   const body = (retention: boolean) => ({
     kind: draft.kind,
@@ -190,7 +208,10 @@ export function createStorageSettings() {
         )
       : {}),
     ...(retention && data?.closeoutLogRetentionDays !== undefined
-      ? { closeoutLogRetentionDays: Number(draft.days) }
+      ? {
+          closeoutLogRetentionDays: Number(draft.days),
+          deleteUploadedEvidence: draft.deleteUploadedEvidence === "true",
+        }
       : {}),
   });
   const clear = () => {
@@ -201,7 +222,11 @@ export function createStorageSettings() {
   const reset = () => {
     if (!data) return;
     replacing = false;
-    draft = { kind: data.kind, days: String(data.closeoutLogRetentionDays ?? 0) };
+    draft = {
+      kind: data.kind,
+      days: String(data.closeoutLogRetentionDays ?? 0),
+      deleteUploadedEvidence: String(data.deleteUploadedEvidence ?? false),
+    };
     for (const key of PLAIN) draft[key] = data[key] ?? "";
     for (const key of SECRET) draft[key] = "";
   };

@@ -1,4 +1,4 @@
-import { pluginHref } from "./route";
+import { pluginHref, routeHref } from "./route";
 import { useEffect, useState, type FormEvent } from "react";
 import { readCsrfToken } from "./csrf";
 import { Button } from "./ui/button";
@@ -9,7 +9,7 @@ import { NativeSelect } from "./ui/native-select";
 const BUDGET = "/api/settings/cost-budget";
 const DESTINATIONS = "/api/settings/alert-destinations";
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, init);
   const result = await response.json().catch(() => null);
   if (!response.ok) throw new Error(result?.error ?? `Request failed (${response.status}).`);
@@ -17,7 +17,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return result as T;
 }
 
-function write(method: "PUT" | "POST", body?: object): RequestInit {
+export function write(method: "PUT" | "POST", body?: object): RequestInit {
   return {
     method,
     headers: {
@@ -28,13 +28,13 @@ function write(method: "PUT" | "POST", body?: object): RequestInit {
   };
 }
 
-type Message = { text: string; error?: boolean };
-const failure = (cause: unknown): Message => ({
+export type Message = { text: string; error?: boolean };
+export const failure = (cause: unknown): Message => ({
   text: String((cause as Error).message),
   error: true,
 });
 
-function Feedback({ message }: { message: Message | null }) {
+export function Feedback({ message }: { message: Message | null }) {
   return (
     message && (
       <p className="ds-hint break-words" role={message.error ? "alert" : "status"}>
@@ -44,7 +44,7 @@ function Feedback({ message }: { message: Message | null }) {
   );
 }
 
-function useResource<T>(load: (signal: AbortSignal) => Promise<T>) {
+export function useResource<T>(load: (signal: AbortSignal) => Promise<T>) {
   const [data, setData] = useState<T>();
   const [message, setMessage] = useState<Message | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -71,7 +71,13 @@ function useResource<T>(load: (signal: AbortSignal) => Promise<T>) {
   };
 }
 
-function ResourceFeedback({ message, retry }: { message: Message | null; retry: () => void }) {
+export function ResourceFeedback({
+  message,
+  retry,
+}: {
+  message: Message | null;
+  retry: () => void;
+}) {
   return message ? (
     <div className="flex flex-wrap items-center gap-2">
       <Feedback message={message} />
@@ -87,7 +93,7 @@ function ResourceFeedback({ message, retry }: { message: Message | null; retry: 
 }
 
 type Budget = { monthlyUsd: number | null };
-const loadBudget = (signal: AbortSignal) => request<Budget>(BUDGET, { signal });
+export const loadBudget = (signal: AbortSignal) => request<Budget>(BUDGET, { signal });
 
 function BudgetForm({ initial }: { initial: Budget }) {
   const [budget, setBudget] = useState(initial.monthlyUsd?.toString() ?? "");
@@ -142,20 +148,28 @@ function MonthlyBudget() {
   const { data, message, retry } = useResource(loadBudget);
   return (
     <section aria-label="Monthly budget" className="mb-4">
-      <SettingsSection>Monthly budget</SettingsSection>
-      <p className="ds-hint mb-3">
-        Paws warns admins at 50%, 80% and 100% of the budget each UTC month. It counts paid agent
-        usage and VM costs. Usage that a subscription includes, or that Paws only estimates from
-        models.dev prices, doesn't count. VM costs are added after each UTC day ends. Paws never
-        stops work over it. Leave the field blank for no budget.
-      </p>
+      <SettingsSection help="The budget counts paid agent usage and VM costs each UTC month. Subscription usage and estimates from catalog prices are excluded. VM costs update after each UTC day. Leave the field blank for no budget.">
+        Monthly budget
+      </SettingsSection>
+      <p className="ds-hint mb-3">Admins get warnings at 50%, 80% and 100%. Work continues.</p>
       {data ? <BudgetForm initial={data} /> : <ResourceFeedback message={message} retry={retry} />}
     </section>
   );
 }
 
-const chatServices = { slack: "Slack", discord: "Discord", teams: "Microsoft Teams" };
-type ChatService = keyof typeof chatServices;
+type ChatAdapter = {
+  services: { id: string; label: string }[];
+  webhook: { label: string; hint: string };
+};
+type EmailAdapter = {
+  fields: {
+    name: keyof MailServer | "password";
+    label: string;
+    type: "text" | "number" | "email" | "password";
+    hint?: string | undefined;
+  }[];
+};
+type Destination = "chat" | "email";
 type LastAlert = { status: string; error: string | null; at: number } | null;
 type AlertState = { enabled: boolean; last: LastAlert };
 type MailServer = {
@@ -165,13 +179,14 @@ type MailServer = {
   sender: string;
   recipients: string[];
 };
-type Destinations = {
-  chat: (AlertState & { service: ChatService }) | null;
+export type Destinations = {
+  adapters: { chat: ChatAdapter | null; email: EmailAdapter | null };
+  chat: (AlertState & { service: string }) | null;
   email: (AlertState & MailServer) | null;
 };
 const loadDestinations = (signal: AbortSignal) => request<Destinations>(DESTINATIONS, { signal });
 
-function useDestination<K extends keyof Destinations>(kind: K, initial: Destinations) {
+function useDestination<K extends Destination>(kind: K, initial: Destinations) {
   const [saved, setSaved] = useState(initial[kind]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<Message | null>(null);
@@ -199,7 +214,7 @@ function AlertActions({
   onTest,
   onRemove,
 }: {
-  kind: keyof Destinations;
+  kind: Destination;
   saved: AlertState | null;
   changed: boolean;
   onTest: () => void;
@@ -235,9 +250,9 @@ function LastDelivery({ saved }: { saved: AlertState | null }) {
   );
 }
 
-function ChatAlertsForm({ initial }: { initial: Destinations }) {
+function ChatAlertsForm({ initial, adapter }: { initial: Destinations; adapter: ChatAdapter }) {
   const { saved: chat, busy, message, act } = useDestination("chat", initial);
-  const [service, setService] = useState<ChatService>(chat?.service ?? "slack");
+  const [service, setService] = useState(chat?.service ?? adapter.services[0]!.id);
   const [enabled, setEnabled] = useState(chat?.enabled ?? false);
   const [url, setUrl] = useState("");
   const stored = chat?.service === service;
@@ -257,7 +272,7 @@ function ChatAlertsForm({ initial }: { initial: Destinations }) {
       <fieldset disabled={busy}>
         <SettingsRow
           label="Send to chat"
-          hint="Sends each budget level once a month, even if the budget changes."
+          help="Sends each budget level once a month, even if the budget changes."
         >
           <SettingsChoice
             kind="toggle"
@@ -270,9 +285,9 @@ function ChatAlertsForm({ initial }: { initial: Destinations }) {
           <NativeSelect
             id="alert-chat-service"
             value={service}
-            onChange={(event) => setService(event.target.value as ChatService)}
+            onChange={(event) => setService(event.target.value)}
           >
-            {Object.entries(chatServices).map(([value, label]) => (
+            {adapter.services.map(({ id: value, label }) => (
               <option key={value} value={value}>
                 {label}
               </option>
@@ -280,8 +295,8 @@ function ChatAlertsForm({ initial }: { initial: Destinations }) {
           </NativeSelect>
         </SettingsRow>
         <SettingsRow
-          label="Webhook address"
-          hint="Create an incoming webhook in the chat service. Paws never shows the address again."
+          label={adapter.webhook.label}
+          help={adapter.webhook.hint}
           controlId="alert-chat-url"
         >
           <Input
@@ -309,16 +324,8 @@ function ChatAlertsForm({ initial }: { initial: Destinations }) {
   );
 }
 
-const mailFields = [
-  { name: "host", label: "Mail server", hint: "Paws only sends over TLS.", type: "text" },
-  { name: "port", label: "Port", hint: "Usually 587 or 465.", type: "number" },
-  { name: "user", label: "User name", type: "text" },
-  { name: "password", label: "Password", hint: "Paws never shows it again.", type: "password" },
-  { name: "sender", label: "Sender address", type: "email" },
-  { name: "recipients", label: "Send to", hint: "Separate addresses with commas.", type: "text" },
-] as const;
-
-function EmailAlertsForm({ initial }: { initial: Destinations }) {
+function EmailAlertsForm({ initial, adapter }: { initial: Destinations; adapter: EmailAdapter }) {
+  const mailFields = adapter.fields;
   const { saved: email, busy, message, act } = useDestination("email", initial);
   const [changed, setChanged] = useState(false);
   const [version, setVersion] = useState(0);
@@ -357,7 +364,7 @@ function EmailAlertsForm({ initial }: { initial: Destinations }) {
       onInput={() => setChanged(true)}
     >
       <fieldset key={version} disabled={busy}>
-        <SettingsRow label="Send by email" hint="Uses your own mail server.">
+        <SettingsRow label="Send by email" help="Uses your own mail server.">
           <SettingsChoice
             kind="toggle"
             label="Enabled"
@@ -365,8 +372,8 @@ function EmailAlertsForm({ initial }: { initial: Destinations }) {
             defaultChecked={email?.enabled}
           />
         </SettingsRow>
-        {mailFields.map(({ name, label, type, ...field }) => (
-          <SettingsRow key={name} label={label} controlId={`alert-email-${name}`} {...field}>
+        {mailFields.map(({ name, label, type, hint }) => (
+          <SettingsRow key={name} label={label} controlId={`alert-email-${name}`} help={hint}>
             <Input
               id={`alert-email-${name}`}
               name={name}
@@ -375,7 +382,7 @@ function EmailAlertsForm({ initial }: { initial: Destinations }) {
               placeholder={name === "password" && email ? "Saved" : undefined}
               required={name !== "password" || !email}
               defaultValue={shown(name)}
-              aria-describedby={"hint" in field ? `alert-email-${name}-hint` : undefined}
+              aria-describedby={hint ? `alert-email-${name}-hint` : undefined}
             />
           </SettingsRow>
         ))}
@@ -393,19 +400,62 @@ function EmailAlertsForm({ initial }: { initial: Destinations }) {
   );
 }
 
+function MissingAlerts({ kind, initial }: { kind: Destination; initial: Destinations }) {
+  const { saved, busy, message, act } = useDestination(kind, initial);
+  const label = kind === "chat" ? "Chat alerts" : "Email alerts";
+  return (
+    <div className="mb-3">
+      <SettingsRow
+        label={label}
+        hint={
+          saved?.enabled
+            ? "Delivery is paused. Queued alerts will resume when the plugin is available."
+            : "Install and enable this plugin to send budget warnings."
+        }
+      >
+        <a
+          className="text-[var(--accent)] underline"
+          href={routeHref({ view: "workspace", page: "plugins" })}
+        >
+          Open Plugins
+        </a>
+        {saved?.enabled && (
+          <Button
+            type="button"
+            variant="neutral"
+            size="sm"
+            disabled={busy}
+            onClick={() => act("Alerts turned off.", write("PUT", { disable: kind }))}
+          >
+            Turn off
+          </Button>
+        )}
+      </SettingsRow>
+      <Feedback message={message} />
+      <LastDelivery saved={saved} />
+    </div>
+  );
+}
+
 function BudgetAlerts() {
   const { data, message, retry } = useResource(loadDestinations);
   return (
     <section aria-label="Budget alerts" className="mb-4">
-      <SettingsSection>Budget alerts</SettingsSection>
-      <p className="ds-hint mb-3">
-        Budget warnings always show on the Alerts page. Paws can also send them to a chat channel
-        and by email, with the workspace name, the amount and the budget.
-      </p>
+      <SettingsSection help="Warnings always appear on the Alerts page. Chat and email alerts include the workspace name, amount and budget.">
+        Budget alerts
+      </SettingsSection>
       {data ? (
         <>
-          <ChatAlertsForm initial={data} />
-          <EmailAlertsForm initial={data} />
+          {data.adapters.chat ? (
+            <ChatAlertsForm initial={data} adapter={data.adapters.chat} />
+          ) : (
+            <MissingAlerts kind="chat" initial={data} />
+          )}
+          {data.adapters.email ? (
+            <EmailAlertsForm initial={data} adapter={data.adapters.email} />
+          ) : (
+            <MissingAlerts kind="email" initial={data} />
+          )}
         </>
       ) : (
         <ResourceFeedback message={message} retry={retry} />
@@ -417,12 +467,12 @@ function BudgetAlerts() {
 function Prices() {
   return (
     <section aria-label="Prices" className="mt-4">
-      <SettingsSection>Prices</SettingsSection>
-      <p className="ds-hint">
-        Agent costs are what the agent reports with each turn. When a turn reports no cost, Paws
-        estimates it from the token prices on models.dev. A model that models.dev doesn't list shows
-        an unknown cost. VM costs come from each VM plugin. There is nothing to set here.
-      </p>
+      <SettingsRow
+        label="Prices"
+        help="Paws uses the cost reported by the agent. If a turn has no cost, Paws estimates it from token prices in the model catalog. Unlisted models have an unknown cost. Each VM plugin supplies its rates."
+      >
+        Reported or estimated
+      </SettingsRow>
     </section>
   );
 }
@@ -430,15 +480,14 @@ function Prices() {
 function CostExport() {
   return (
     <section aria-label="Cost export" className="mt-4">
-      <SettingsSection>Cost export</SettingsSection>
-      <p className="ds-hint">
-        Paws can copy each day's costs to your S3 storage. Turn that on, check it and see the latest
-        runs on the page of the{" "}
+      <SettingsRow
+        label="Cost export"
+        help="Copy daily costs to S3. Open the plugin to enable exports, test storage and review recent runs."
+      >
         <a className="text-[var(--accent)] underline" href={pluginHref("exporter:parquet")}>
-          Cost export
-        </a>{" "}
-        plugin.
-      </p>
+          Open export plugin
+        </a>
+      </SettingsRow>
     </section>
   );
 }

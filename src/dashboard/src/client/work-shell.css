@@ -134,21 +134,6 @@
 .workspace-home:hover b {
   color: var(--accent);
 }
-.copy-key {
-  margin-left: -5px;
-  display: grid;
-  place-items: center;
-  height: 22px;
-  width: 22px;
-  flex: none;
-  color: var(--g7);
-  cursor: pointer;
-}
-.copy-key svg {
-  width: 13px;
-  height: 13px;
-  stroke-width: 1.7;
-}
 [data-copied] svg {
   display: none;
 }
@@ -159,28 +144,6 @@
 [data-copied="false"]::before {
   content: "!";
   color: var(--bad-text);
-}
-.workspace-badge {
-  display: flex;
-  align-items: center;
-  gap: var(--s-2);
-  border-radius: var(--radius-m);
-  padding: 4px 8px;
-  font-size: var(--t-meta);
-  color: var(--g7);
-  max-width: 22vw;
-  overflow: hidden;
-  white-space: nowrap;
-}
-.workspace-badge:hover {
-  background: var(--g2);
-}
-.workspace-badge span {
-  flex: none;
-  width: 7px;
-  height: 7px;
-  background: var(--ok);
-  border-radius: 50%;
 }
 .workspace-divider {
   height: 18px;
@@ -258,15 +221,6 @@
   [data-work-view] .ds-topbar #issue-view-toggle svg {
     display: none;
   }
-  .workspace-badge {
-    max-width: 28vw;
-    padding-inline: 2px;
-  }
-}
-@media (max-width: 375px) {
-  .workspace-badge {
-    display: none;
-  }
 }
 
 [data-work-view] .ds-crumbs .ds-crumb-sep {
@@ -291,4 +245,31 @@
     --t-head: 16px;
     font-size: 14px;
   }
+}
+
+[data-work-view] .personal-settings #content {
+  width: min(100%, 820px);
+  margin-inline: auto;
+}
+[data-work-view] .extra-heading {
+  margin-block: var(--s-4);
+}
+[data-work-view] .extra-heading > div:first-child:has(> h1),
+[data-work-view] .settings-head > div:first-child:has(h1),
+[data-work-view] .extra-heading:has(> div:only-child > h1),
+[data-work-view] .extra-heading:has(> div:first-child > h1):has(> .extra-buttons:empty) {
+  position: absolute;
+  height: 1px;
+  width: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+[data-work-view] .op-costs .extra-heading > div:first-child {
+  display: flex;
+  flex-direction: row-reverse;
+  align-items: center;
+  gap: var(--s-2);
+}
+[data-work-view] .op-costs .extra-heading p {
+  margin: 0;
 }

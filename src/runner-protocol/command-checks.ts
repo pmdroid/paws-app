@@ -18,20 +18,19 @@ export type RunnerCommandRejection =
   | "identity_mismatch"
   | "not_yet_valid"
   | "expired"
-  | "repository_denied"
   | "account_unavailable"
   | "replayed"
   | "replay_unavailable";
 
 export type RunnerCommandVerification =
   | { ok: true; command: RunnerCommand }
-  | { ok: false; reason: RunnerCommandRejection; repository?: string };
+  | { ok: false; reason: RunnerCommandRejection };
 
 /* Security: What the runner's own part for an agent can do. Paws can't change it. */
 export type RunnerAgentRules = Readonly<{
   /* Why: The inference protocols that the agent speaks. */
   protocols: readonly string[];
-  /* Why: Whether a turn at another inference provider can also run hooks, resume a session and review. */
+  /* Why: Whether a turn at another inference provider can also resume a session and review. */
   fullRoute: boolean;
   /* Why: Whether the agent has a review command, and whether that can use another inference provider. */
   reviews: boolean;
@@ -44,7 +43,6 @@ export type RunnerCommandVerifier = {
   runnerId: string;
   workspaceId: string;
   now: number;
-  allowedRepositories?: readonly string[];
   accountBindings?: ReadonlySet<string>;
   installedPrograms?: readonly import("./agents").RunnerInstalledAgent[];
   providerBindings?: RunnerAccountCapability["bindings"];
@@ -61,10 +59,7 @@ function agentCan(rules: RunnerAgentRules, command: RunnerCommand): boolean {
   if (review) return rules.routedReviews;
   return (
     rules.fullRoute ||
-    (command.type === "run" &&
-      !command.hooks?.length &&
-      !command.resumeSessionId &&
-      !command.restoreSession)
+    (command.type === "run" && !command.resumeSessionId && !command.restoreSession)
   );
 }
 
@@ -97,21 +92,6 @@ export function checkRunnerCommand(
     return { ok: false, reason: "not_yet_valid" };
   }
   if (command.expiresAt <= context.now) return { ok: false, reason: "expired" };
-  const target = "repository" in command ? command.repository : undefined;
-  const repository =
-    command.type === "helper"
-      ? command.probe?.repository
-      : typeof target === "string"
-        ? target
-        : target?.id;
-  if (
-    repository &&
-    context.allowedRepositories &&
-    !context.allowedRepositories.some(
-      (allowed) => allowed.toLowerCase() === repository.toLowerCase(),
-    )
-  )
-    return { ok: false, reason: "repository_denied", repository };
   const agent = commandAgent(command);
   const rules = agent ? context.agentRules(agent) : undefined;
   if (rules && externalProvider(command)) return { ok: false, reason: "unknown_agent" };

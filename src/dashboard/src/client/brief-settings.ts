@@ -1,6 +1,5 @@
 import { esc } from "./format";
 import { readCsrfToken } from "./csrf";
-import { instructionsLoading } from "./instructions-markup";
 import { settingsStatus, settingsTable } from "./settings-markup";
 import { paintSaveBar } from "./settings-save-bar";
 import { renderMarkup } from "./theme";
@@ -33,6 +32,14 @@ function previewMarkup(preview: Preview): string {
   })}<pre>${esc(preview.text)}</pre>`;
 }
 
+function loadingMarkup(error: string): string {
+  return `<div class="settings-list">${
+    error
+      ? `<div role="alert">${settingsStatus("bad", error)}</div><button class="btn" type="button" data-brief="reload">Try again</button>`
+      : `<div class="settings-empty" role="status">${BUSY.load}</div>`
+  }</div>`;
+}
+
 export function createBriefSettings() {
   let root: HTMLElement | null = null;
   let engine: string | null = null;
@@ -58,19 +65,19 @@ export function createBriefSettings() {
     renderMarkup(
       root,
       data
-        ? `<section>${heading}<form id="brief-settings-form"><fieldset${disabled}>${settingsRow(
+        ? `<section data-workspace-status="Brief configured"><form id="brief-settings-form"><fieldset${disabled}>${settingsRow(
             {
               label: "Template",
               controlId: "brief-template",
-              hint: "Every coding agent starts from this text.",
+              help: "Every coding agent starts from this text.",
             },
-            `<textarea id="brief-template" name="brief-template" rows="14" spellcheck="false" aria-describedby="brief-template-hint">${esc(template)}</textarea><p class="ds-hint">${custom ? "Customized for this workspace" : "Built-in default"}</p>${custom ? '<button class="btn" type="button" data-brief="reset">Reset to built-in</button>' : ""}`,
+            `<textarea id="brief-template" name="brief-template" rows="2" spellcheck="false" aria-describedby="brief-template-hint">${esc(template)}</textarea><p class="ds-hint">${custom ? "Customized for this workspace" : "Built-in default"}</p>${custom ? '<button class="btn" type="button" data-brief="reset">Reset to built-in</button>' : ""}`,
           )}${
             data.placeholders.length
               ? settingsRow(
                   {
-                    label: "Placeholders",
-                    hint: "Paws replaces each one when it writes the brief.",
+                    label: "Insert a placeholder",
+                    help: "Paws replaces each one when it writes the brief.",
                   },
                   `<div class="settings-placeholders">${data.placeholders.map((name) => `<button type="button" class="mono" data-brief-placeholder="${esc(name)}">${esc(`{{${name}}}`)}</button>`).join(" ")}</div>`,
                 )
@@ -78,11 +85,11 @@ export function createBriefSettings() {
           }</fieldset></form><form id="brief-preview-form"><fieldset${disabled}>${settingsRow(
             {
               label: "Preview",
-              hint: "Uses the text above, saved or not, with the values of one work item.",
+              help: "Uses the text above, saved or not, with the values of one work item.",
             },
             `<input name="brief-identifier" aria-label="Work item" value="${esc(identifier)}" placeholder="Work item, such as PAS-864"><button class="btn" type="submit">Preview</button>${previewError ? `<div role="alert">${settingsStatus("bad", previewError)}</div>` : ""}${preview ? previewMarkup(preview) : ""}`,
           )}</fieldset></form></section>`
-        : `<section>${heading}${instructionsLoading(error || null, BUSY.load, "data-brief")}</section>`,
+        : `<section>${heading}${loadingMarkup(error)}</section>`,
       { preserveEdits },
     );
     paintBar();

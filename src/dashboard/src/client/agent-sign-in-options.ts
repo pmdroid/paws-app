@@ -1,6 +1,7 @@
 import type { AgentSignInView } from "../agents";
 import { esc, httpsHref } from "./format";
-import { optionRow } from "./ui/design-markup";
+import { settingsStatus } from "./settings-markup";
+import { optionHint, optionRow, settingsRow } from "./ui/design-markup";
 
 export function secretForm(
   field: { id: string; name: string; placeholder: string; save: string },
@@ -49,7 +50,7 @@ function browserControls(
 export function signInOption(
   agent: { id: string; label: string },
   method: AgentSignInView,
-  state: { busy: boolean; signedIn?: boolean; browser?: OpenBrowser | null },
+  state: { busy: boolean; personal?: boolean; signedIn?: boolean; browser?: OpenBrowser | null },
 ): string {
   const busy = state.busy ? " disabled" : "";
   const field = `sign-in-${agent.id}-${method.id}`;
@@ -67,6 +68,18 @@ export function signInOption(
   } else if (method.kind === "browser" && state.browser) {
     if (!method.notice || state.browser.accepted) controlId = field;
     controls = browserControls(method, state.browser, field, busy);
+  }
+  if (method.kind === "token" && state.personal && !state.signedIn) {
+    const identity = settingsRow(
+      { label: "Sign in with", help: method.description },
+      esc(method.label),
+    );
+    const editor = `<details id="${esc(field)}-edit" class="personal-token"><summary><span>Add</span><span>Cancel</span></summary>${controls}</details>`;
+    const token = settingsRow(
+      { label: "Setup token", controlId: field, hint: optionHint(method.link, method.label) },
+      `<div class="personal-token-actions">${settingsStatus("off", "Not set")}${editor}</div>`,
+    );
+    return `<div data-sign-in-option="${esc(method.id)}"> ${identity}${token}</div>`;
   }
   return `<div data-sign-in-option="${esc(method.id)}"${method.kind === "browser" && state.browser ? " data-browser-sign-in" : ""}>${optionRow(method, controls, { controlId })}</div>`;
 }

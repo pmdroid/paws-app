@@ -6,18 +6,19 @@ export const JOB_KIND = {
   merge: "github.merge",
   queueConflicts: "github.queue_conflicts",
   closeStoppedPull: "github.close_stopped",
+  leaveMergeQueue: "github.leave_merge_queue",
   /* Why: One per GitHub review id; the payload names the review, not the item, so a restart keeps
    * it.
    */
   pullReview: "github.pull_review",
   pullComments: "github.pull_comments",
   ciHistory: "github.ci_history",
+  evidenceUpload: "evidence.upload",
   itemLimitsSaved: "item.limits_saved",
   workSchedule: "work.schedule",
+  workLiveness: "work.liveness",
   runnerSetupCheck: "runner_setup.check",
-  runnerRepositoryCheck: "runner_repository.check",
   schedulerTick: "scheduler.tick",
-  runnerTurn: "runner.turn",
   // Invariant: The job is stored under the name of the first provider that had snapshots.
   vmSnapshots: "issue-vm.boat-snapshot",
 } as const;

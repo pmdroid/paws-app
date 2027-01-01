@@ -1,3 +1,5 @@
+import { send } from "../http-contract";
+import { visualReviewChanges } from "./http-contracts";
 import {
   auditWorkspaceAccessSteps,
   workspaceMemberUsable,
@@ -25,11 +27,10 @@ import {
 import { EVIDENCE_LIMITS } from "./store";
 import { ulid } from "../core";
 
-export const VISUAL_REVIEW_CHANGES_PATH = "/api/visual-review-changes";
+export const VISUAL_REVIEW_CHANGES_PATH = visualReviewChanges.path;
 
 const MAX_NOTE = 10_000;
 const MAX_MARKS = 20;
-const NO_NOTE = "See the marks on the screenshots.";
 
 export type VisualReviewBinding = {
   itemId: string;
@@ -65,26 +66,26 @@ export async function handleVisualReviewChanges(
   if (new URL(request.url).pathname !== VISUAL_REVIEW_CHANGES_PATH) return null;
   const { store, principal, sessionIds } = options;
   if (principal === undefined || sessionIds === undefined)
-    return Response.json({ error: "Sign in to Paws." }, { status: 401 });
+    return send(visualReviewChanges, 401, { error: "Sign in to Paws." });
   if (request.method !== "POST")
     return new Response(null, { status: 405, headers: { allow: "POST" } });
   const length = Number(request.headers.get("content-length") ?? NaN);
   if (!Number.isSafeInteger(length) || length > MAX_MARKS * EVIDENCE_LIMITS.image)
-    return Response.json({ error: "The marked screenshots are too large." }, { status: 413 });
+    return send(visualReviewChanges, 413, { error: "The marked screenshots are too large." });
   let form: Awaited<ReturnType<Request["formData"]>>;
   try {
     form = await request.formData();
   } catch (caughtError1) {
     journalCaught(caughtError1, "review-marks.handleVisualReviewChanges.formData", null);
-    return Response.json({ error: "Send the review as a form." }, { status: 400 });
+    return send(visualReviewChanges, 400, { error: "Send the review as a form." });
   }
   const questionId = form.get("questionId");
   const note = form.get("note") ?? "";
   if (typeof questionId !== "string" || typeof note !== "string" || note.length > MAX_NOTE)
-    return Response.json({ error: "Send a question and a note." }, { status: 400 });
+    return send(visualReviewChanges, 400, { error: "Send a question and a note." });
   const member = await workspaceMember(store, principal.workspaceId, principal.userId);
   if (!workspaceMemberUsable(member))
-    return Response.json({ error: "Your membership can't answer reviews." }, { status: 403 });
+    return send(visualReviewChanges, 403, { error: "Your membership can't answer reviews." });
   const review = await openVisualReviewFiles(store, questionId);
   const item = review ? await getWorkItem(store, review.itemId) : null;
   const headCommit = review?.headCommit?.toLowerCase() ?? null;
@@ -96,19 +97,18 @@ export async function handleVisualReviewChanges(
       workspaceReachesItemSteps(q, item, { workspaceId: principal.workspaceId, sessionIds }),
     ))
   )
-    return Response.json(
-      { error: "This review is no longer waiting. Refresh the run." },
-      { status: 409 },
-    );
+    return send(visualReviewChanges, 409, {
+      error: "This review is no longer waiting. Refresh the run.",
+    });
   const ask = await store.run((q) => getLinkAskSteps(q, questionId));
   if (
-    ask !== null &&
-    (ask.closedAt !== null || ask.itemId !== item.id || ask.headCommit.toLowerCase() !== headCommit)
+    ask?.closedAt !== null ||
+    ask.itemId !== item.id ||
+    ask.headCommit.toLowerCase() !== headCommit
   )
-    return Response.json(
-      { error: "This review is no longer waiting. Refresh the run." },
-      { status: 409 },
-    );
+    return send(visualReviewChanges, 409, {
+      error: "This review is no longer waiting. Refresh the run.",
+    });
   const linearUserId = member.linearUserId?.trim() || null;
   const answeredBy = linearUserId ?? pawsAnswererId(principal.userId);
   const now = (options.now ?? Date.now)();
@@ -122,10 +122,10 @@ export async function handleVisualReviewChanges(
         now,
       }),
     );
-    return Response.json({ error }, { status: 403 });
+    return send(visualReviewChanges, 403, { error });
   };
   if (!answeredBy)
-    return Response.json({ error: "Your membership can't answer reviews." }, { status: 403 });
+    return send(visualReviewChanges, 403, { error: "Your membership can't answer reviews." });
   if (
     item.issue === null &&
     !(await store.run((q) =>
@@ -145,33 +145,28 @@ export async function handleVisualReviewChanges(
     if (
       typeof value === "string" ||
       files.length >= MAX_MARKS ||
+      !review.approval.draw ||
       !review.evidenceIds.includes(evidenceId) ||
       files.some((file) => file.evidence.id === evidenceId) ||
       evidence === null ||
       evidence.itemId !== item.id ||
-      evidence.checkId !== review.checkId ||
       !evidence.mediaType.startsWith("image/") ||
       value.size > EVIDENCE_LIMITS.image
     )
-      return Response.json({ error: "A mark doesn't match a screenshot." }, { status: 400 });
+      return send(visualReviewChanges, 400, { error: "A mark doesn't match a screenshot." });
     const bytes = new Uint8Array(await value.arrayBuffer());
     if (sniffMedia(bytes.subarray(0, 64)) !== "image/png")
-      return Response.json({ error: "Marked screenshots must be PNG." }, { status: 400 });
+      return send(visualReviewChanges, 400, { error: "Marked screenshots must be PNG." });
     files.push({ evidence, bytes });
   }
   for (const evidenceId of review.evidenceIds) {
     const evidence = await getEvidence(store, evidenceId);
-    if (evidence === null || evidence.itemId !== item.id || evidence.checkId !== review.checkId)
-      return Response.json(
-        { error: "This review is no longer waiting. Refresh the run." },
-        { status: 409 },
-      );
+    if (evidence?.itemId !== item.id)
+      return send(visualReviewChanges, 409, {
+        error: "This review is no longer waiting. Refresh the run.",
+      });
   }
-  if (files.length === 0 && note.trim() === "")
-    return Response.json(
-      { error: "Draw on a screenshot or write what to change." },
-      { status: 400 },
-    );
+  if (note.trim() === "") return send(visualReviewChanges, 400, { error: "Write what to change." });
   const marks: VisualReviewMark[] = [];
   try {
     for (const file of files) {
@@ -189,7 +184,7 @@ export async function handleVisualReviewChanges(
     const result = await options.submit({
       questionId,
       answeredBy,
-      note: note.trim() || NO_NOTE,
+      note: note.trim(),
       marks,
       actor: { workspaceId: principal.workspaceId, userId: principal.userId, name: member.name },
       ...(member.role === "admin" ? { workspaceAdmin: true } : {}),
@@ -200,14 +195,14 @@ export async function handleVisualReviewChanges(
         evidenceIds: review.evidenceIds,
       },
     });
-    if (result === "answered") return Response.json({ ok: true, marks: marks.length });
+    if (result === "answered")
+      return send(visualReviewChanges, 200, { ok: true, marks: marks.length });
     await removeMarks(store, options, marks);
     if (result === "forbidden")
       return refuse("Only the people who may decide on this work can request changes.");
-    return Response.json(
-      { error: "This review is no longer waiting. Refresh the run." },
-      { status: 409 },
-    );
+    return send(visualReviewChanges, 409, {
+      error: "This review is no longer waiting. Refresh the run.",
+    });
   } catch (error) {
     await removeMarks(store, options, marks);
     throw error;

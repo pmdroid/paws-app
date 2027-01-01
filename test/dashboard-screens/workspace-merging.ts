@@ -8,7 +8,6 @@ const settings: MergeSettingsView = {
   default: { order: "queue", mainMoved: "ci" },
   parallel: 3,
   riskGate: { on: true },
-  autoApproveHighRisk: false,
   ciFixAttempts: 3,
   overlapHold: true,
   conflictProneAfter: 2,
@@ -71,7 +70,6 @@ const open =
   };
 
 export default [
-  { name: "workspace-merging-rules", path, api, ready, act: open("#rule-suggestions") },
   { name: "workspace-merging", path, api, ready },
   {
     name: "workspace-merging-more",

@@ -1,3 +1,4 @@
+import { followTurn } from "./followed-turn";
 import { runnerFixtureInstance } from "./runner-instance-fixture";
 import {
   boundPlacementAccounts,
@@ -7,9 +8,9 @@ import {
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { and, eq, sql, type SQL } from "drizzle-orm";
-import { PawsShutdown, usageLimitNotice } from "../src/core";
+import { PawsShutdown, usageLimitNotice, type RunnerSetupRequired } from "../src/core";
 import {
   resumeAccountHealthNow,
   beginImplementRun,
@@ -22,6 +23,7 @@ import {
   putWorkspaceUser,
   recordLinearInstallation,
   resumeUsagePauseNow,
+  setWorkspacePayerSteps,
   syncWorkspaceMember,
 } from "../src/db";
 import { createRemoteAgentRunner } from "../src/runner-backend";
@@ -34,20 +36,12 @@ import { createRunnerResults } from "../src/runner-results";
 import { createRunnerWork } from "../src/runner-work";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
 import { seedCandidate } from "./helpers";
+import { localGitRemotes } from "./local-git-remote";
 import { tempStore } from "./pglite";
 
 const GITHUB_URL = "https://github.com/acme/fixture.git";
 const LIMIT = "You've hit your session limit. Retry-After: 120";
-const gitConfig = ["GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"] as const;
-const previousGitConfig = gitConfig.map((key) => process.env[key]);
-
-afterAll(() => {
-  gitConfig.forEach((key, index) => {
-    const value = previousGitConfig[index];
-    if (value === undefined) delete process.env[key];
-    else process.env[key] = value;
-  });
-});
+const readLocally = localGitRemotes();
 
 test("an uninterrupted usage-limit result with a candidate pauses until a resume", async () => {
   const result = await usageLimitScenario(false);
@@ -143,6 +137,24 @@ test("a used-up workspace key holds the work for an admin instead of pausing or 
   });
 }, 60_000);
 
+test("a used-up workspace key moves the work to the member's account once members pay", async () => {
+  const failure = usageLimitScenario(
+    false,
+    "handed-over-key",
+    "Your credit balance is too low to access the Anthropic API.",
+  );
+  const error = await failure.then(
+    () => null,
+    (caught: unknown) => caught,
+  );
+  expect(error).toMatchObject({ name: "RunnerSetupRequired" });
+  expect((error as RunnerSetupRequired).need).toEqual({
+    reason: "no-agent-account",
+    agent: "claude",
+    provider: "anthropic",
+  });
+}, 60_000);
+
 async function usageLimitScenario(
   restart: boolean,
   wake:
@@ -152,10 +164,12 @@ async function usageLimitScenario(
     | "foreign-workspace"
     | "foreign-owner"
     | "before-pause"
-    | "workspace-key" = "resume",
+    | "workspace-key"
+    | "handed-over-key" = "resume",
   limitMessage = LIMIT,
 ) {
   const switchProfiles = wake === "profiles";
+  const workspaceKey = wake === "workspace-key" || wake === "handed-over-key";
   const root = mkdtempSync(join(tmpdir(), "paws-usage-restart-"));
   const source = join(root, "source");
   const origin = join(root, "origin.git");
@@ -192,11 +206,7 @@ async function usageLimitScenario(
   await git(["-C", source, "push", origin, "HEAD:refs/heads/candidate"]);
   await git(["clone", origin, worktree]);
   const seeded = seedCandidate(root, "item", worktree, { owner: "acme", repo: "fixture" });
-  Object.assign(process.env, {
-    GIT_CONFIG_COUNT: "1",
-    GIT_CONFIG_KEY_0: `url.${origin}.insteadOf`,
-    GIT_CONFIG_VALUE_0: GITHUB_URL,
-  });
+  readLocally(GITHUB_URL, origin);
 
   const { db, close } = await tempStore();
   type Rows = Record<string, unknown>[];
@@ -318,7 +328,15 @@ async function usageLimitScenario(
   let recoveredBeforePause = false;
   let limitedPlacementReads = 0;
   await boundPlacementAccounts(db);
-  if (wake === "workspace-key") {
+  if (workspaceKey) {
+    await db.transaction((q) =>
+      setWorkspacePayerSteps(q, {
+        workspaceId: workspace.id,
+        userId,
+        payer: wake === "workspace-key" ? "workspace" : "member",
+        now,
+      }),
+    );
     await exec(
       sql`UPDATE agent_account SET owner_user_id=NULL, auth='api_key', sign_in_method='anthropic'`,
     );
@@ -497,7 +515,7 @@ async function usageLimitScenario(
     profile: {
       agent: "claude" as const,
       model: null,
-      ...(wake === "workspace-key" ? { provider: "anthropic" } : {}),
+      ...(workspaceKey ? { provider: "anthropic" } : {}),
     },
     resolveProfile: async () => ({ agent: selectedAgent, model: null }),
     onEvent: (event: { type: string; text?: string }) => {
@@ -516,12 +534,13 @@ async function usageLimitScenario(
   try {
     let finished;
     if (restart) {
-      shutdownError = await services.backend
-        .forItem(item.id)(options(shutdown.signal))
-        .then(
-          () => null,
-          (error: unknown) => error,
-        );
+      shutdownError = await followTurn(
+        services.backend,
+        item.id,
+      )(options(shutdown.signal)).then(
+        () => null,
+        (error: unknown) => error,
+      );
       sim.paused = true;
       receiptBeforeRestart = await receipt(limitedCommand);
       policyBeforeRestart = await policy();
@@ -531,7 +550,7 @@ async function usageLimitScenario(
       services = await open();
       sim.paused = false;
     }
-    finished = await services.backend.forItem(item.id)(options(new AbortController().signal));
+    finished = await followTurn(services.backend, item.id)(options(new AbortController().signal));
     const [cancel] = await rows(
       sql`SELECT acknowledged_at AS acknowledged FROM runner_command WHERE kind='cancel' AND generation=(SELECT generation FROM runner_command WHERE id=${limitedCommand})`,
     );

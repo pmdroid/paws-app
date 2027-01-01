@@ -142,18 +142,18 @@ describe("reconstructStartup", () => {
     const cancelled = reconstructStartup(
       record({ state: "cancelled", events: [{ at: at(9), event: "cancel" }] }),
     );
-    const timedOut = reconstructStartup(
+    const failed = reconstructStartup(
       record({
         state: "failed",
         vms: [vm({ state: "failed", failure: "boom" })],
-        events: [{ at: at(9), event: "start_timed_out" }],
+        events: [{ at: at(9), event: "work_failed" }],
       }),
     );
     expect(cancelled.outcome).toBe("cancelled");
     expect(cancelled.totalMs).toBeNull();
     expect(Object.values(cancelled.phasesMs).every((ms) => ms === null)).toBe(true);
-    expect(timedOut.outcome).toBe("timed_out");
-    expect(timedOut.failedInstalls).toBe(1);
+    expect(failed.outcome).toBe("failed");
+    expect(failed.failedInstalls).toBe(1);
   });
 });
 

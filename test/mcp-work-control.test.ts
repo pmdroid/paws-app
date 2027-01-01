@@ -17,11 +17,12 @@ import {
   WORK_CONTROL_SCOPE,
   type RuntimeReadScope,
   type WorkControlAction,
-} from "../src/mcp";
+} from "../src/outside-requests";
 import { createMcpWorkControl, handleMcpWritesRequest } from "../src/mcp-writes";
 import type { WorkspacePrincipal } from "../src/workspace";
 import { seed } from "./pglite-fixtures";
 import { createExecutionControlsFixturePg } from "./local/execution-controls";
+import { MCP_ADDRESS } from "./signed-in-plugins";
 
 const ALLOWED = "fixture/allowed";
 const OTHER = "fixture/other";
@@ -75,6 +76,7 @@ async function world(options: { queue?: boolean } = {}) {
         metadataFetchedAt: now,
       });
       yield* createMcpGrantSteps(q, {
+        address: MCP_ADDRESS,
         id,
         workspaceId: "workspace",
         userId,
@@ -143,7 +145,8 @@ function audits(db: Db, pattern: string) {
             eq(q.t.workspaceAccessAudit.workspaceId, "workspace"),
             like(q.t.workspaceAccessAudit.action, pattern),
           ),
-        ),
+        )
+        .orderBy(q.t.workspaceAccessAudit.id),
     ),
   );
 }

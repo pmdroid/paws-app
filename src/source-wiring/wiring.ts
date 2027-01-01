@@ -20,6 +20,7 @@ import {
 import {
   authorizeWorkspaceMemberByEmail,
   createIssueIntake,
+  issueWebhookInstance,
   type IssueIntake,
   type IssueIntakeHandlers,
 } from "../issue-intake";
@@ -33,7 +34,7 @@ import type { RunnerReleases, RunningDeploy } from "../intake";
 import { createSourceWebhookRoute } from "./webhook";
 import { defaultRecorder } from "../metrics";
 import type { IssueSourceHost } from "../plugins";
-import { dashboardUrl } from "../dashboard-links";
+import { dashboardIssuePath, dashboardUrl } from "../dashboard-links";
 import type { IssueProviderInstance, IssueSource, RepositoryTracker } from "../plugins";
 import { createSessionMirror, type SessionMirrorActs } from "../session-mirror";
 import { createBlockerHolds } from "./blocker-holds";
@@ -48,6 +49,8 @@ export type SourceWiringOptions = {
   paths: Pick<PawsPaths, "home" | "secretsDir">;
   env: EnvSource;
   publicUrl: string | null;
+  /* Why: PAWS_WEBHOOK_URL, the public address for webhooks when it differs from the dashboard's. */
+  webhookUrl?: string | null;
   local?: Parameters<typeof createIssueSources>[0]["local"];
   runsJobs: boolean;
   acts: SessionMirrorActs;
@@ -117,7 +120,13 @@ export async function createSourceWiring(options: SourceWiringOptions) {
       return source !== "github-issues" || !runningTrackers.has(source);
     },
     handlers: {
-      start: (request) => startWorkFromIssue(store, request),
+      start: (request) =>
+        startWorkFromIssue(store, request, {
+          workUrl: (key) =>
+            options.publicUrl &&
+            `${options.publicUrl.replace(/\/+$/, "")}${dashboardIssuePath(key)}`,
+          flowsUrl: () => options.publicUrl && dashboardUrl(options.publicUrl, "/workflows"),
+        }),
       changed: (changed) => refreshWorkFromIssue(store, changed),
       closed: async ({ instance, issue, install, outcome, closedAtMs }) => {
         await options.closeIssue({
@@ -213,6 +222,7 @@ export async function createSourceWiring(options: SourceWiringOptions) {
     mirror: sessionMirror,
     secrets: installSecrets,
     publicUrl: options.publicUrl,
+    ...(options.webhookUrl ? { webhookUrl: options.webhookUrl } : {}),
     ...(options.local ? { local: options.local } : {}),
     now,
   });
@@ -239,6 +249,10 @@ export async function createSourceWiring(options: SourceWiringOptions) {
             plugin: async (request, workspaceId) => {
               const active = trackerInstall(workspaceId);
               if (!active || !(await active.provider.connection()).connected) return null;
+              // Security: A signed event sent to another instance cannot attest to that receiver.
+              const target = issueWebhookInstance(new URL(request.url).pathname);
+              if (target !== null && target !== active.install.instance)
+                return new Response(null, { status: 404 });
               return issueIntake.handleWebhook(active.install.instance, request);
             },
             setCursor: (name, cursorMs) => setSyncCursor(store, name, cursorMs),

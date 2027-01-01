@@ -1,6 +1,14 @@
 import type { CloseoutFocus, Finding } from "../closeout-spec";
 import type { IssueBrief } from "../core";
 import type { JsonValue, PluginActions, PluginDefinition } from "./api";
+import type {
+  AgentEvidence,
+  ApprovalItem,
+  FileChange,
+  ReviewOutcome,
+  ToolRequest,
+  ToolResult,
+} from "./extension-api";
 
 export type EvidenceRef = Readonly<{ id: string; sha256: string }>;
 export type EvidenceDraft = Readonly<{ displayName: string; source: Blob }>;
@@ -17,7 +25,7 @@ export type VerifierObservation = Readonly<{ findings: readonly Finding[] }>;
 
 export type VerifyVerdict =
   | { kind: "pass"; evidence: readonly EvidenceRef[] }
-  | { kind: "visual_review"; evidence: readonly EvidenceRef[] }
+  | { kind: "needs_approval"; question: string; show: readonly ApprovalItem[]; draw?: true }
   | { kind: "send_back"; findings: readonly Finding[]; evidence: readonly EvidenceRef[] }
   | { kind: "fail"; code: string }
   | { kind: "needs_input"; question: QuestionDraft }
@@ -67,29 +75,6 @@ export type ImplementerTurn =
   | Readonly<{ ended: "stopped"; code: string }>;
 
 export type CandidateSide = "head" | "base";
-export type StageToolDownload = Readonly<{ url: string; sha256: string; archiveMember?: string }>;
-export type StageTool = Readonly<{
-  name: string;
-  version: string;
-  downloads: Readonly<{ x64: StageToolDownload; arm64: StageToolDownload }>;
-  trustedFiles?: readonly Readonly<{ path: string; content: string }>[];
-  discardStderr?: boolean;
-  outputJsonFields?: readonly Readonly<{ name: string; type: "string" | "integer" }>[];
-  httpsHosts?: readonly string[];
-  requiresFullHistory?: boolean;
-  refuseCandidateFiles?: readonly string[];
-}>;
-export type ToolRequest = Readonly<{
-  tool: string;
-  args: readonly string[];
-  on: CandidateSide;
-}>;
-export type ToolResult = Readonly<{
-  exitCode: number;
-  stdout: string;
-  stderr: string;
-  files: readonly Readonly<{ path: string; source: Blob }>[];
-}>;
 export type VisitPagesRequest = Readonly<{
   handle: ObservationHandle;
   paths: readonly string[];
@@ -105,6 +90,8 @@ export type PageObservation = Readonly<{
   status: number;
   result: JsonValue;
   screenshot: Blob;
+  /* Why: Name and version, so a report says what measured the page. */
+  browser: string;
 }>;
 
 export interface VerifyContext {
@@ -125,6 +112,9 @@ export interface VerifyContext {
   ): Promise<Readonly<{ same: boolean; changed: number; total: number; difference?: Blob }> | null>;
   storeEvidence(artifact: EvidenceDraft): Promise<EvidenceRef>;
   reportProgress(note: string): Promise<void>;
+  readAgentEvidence(checkId: string): Promise<AgentEvidence>;
+  readChanges(): Promise<readonly FileChange[]>;
+  readReviews(): Promise<readonly ReviewOutcome[]>;
 }
 
 export type StageNeed = keyof VerifyContext;

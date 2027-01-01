@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, Check, Download, Image, Play } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, Download, FileText, Image, Play } from "lucide-react";
 import { actionStyle, heading, icon } from "./work-pages";
 import type {
   EvidenceKind,
@@ -6,6 +6,7 @@ import type {
   EvidenceMetadataResponse,
   ItemState,
   StatusEvidence,
+  StatusEvidenceUpload,
   StatusRun,
   VerdictDecision,
 } from "../contract";
@@ -27,13 +28,23 @@ export interface MediaInfo {
   height?: number;
 }
 
-export type EvidenceFilter = "all" | "video" | "image";
+export type EvidenceFilter = "all" | EvidenceKind;
 
 export const EVIDENCE_FILTERS: readonly { id: EvidenceFilter; label: string }[] = [
   { id: "all", label: "All" },
   { id: "video", label: "Videos" },
   { id: "image", label: "Images" },
+  { id: "report", label: "Reports" },
 ];
+
+export const evidenceFilterOf = (id: string | null | undefined): EvidenceFilter | null =>
+  EVIDENCE_FILTERS.find((filter) => filter.id === id)?.id ?? null;
+
+const KINDS: Record<EvidenceKind, { label: string; image: typeof Image }> = {
+  video: { label: "Video", image: Play },
+  image: { label: "Image", image: Image },
+  report: { label: "Report", image: FileText },
+};
 
 export function runEvidence(data: RunEvidenceSource, runId: string): StatusEvidence[] {
   const attempts = data.runs.find((run) => run.id === runId)?.attempts ?? [runId];
@@ -104,7 +115,7 @@ export function measureLabel(kind: EvidenceKind, info: MediaInfo | undefined): s
 }
 
 export function kindLabel(kind: EvidenceKind): string {
-  return kind === "video" ? "Video" : "Image";
+  return KINDS[kind].label;
 }
 
 /* Invariant: "Video 0:42", or just "Video" until the browser has read the file. */
@@ -113,11 +124,26 @@ export function mediaSummary(kind: EvidenceKind, info: MediaInfo | undefined): s
   return measure ? `${kindLabel(kind)} ${measure}` : kindLabel(kind);
 }
 
+const uploadedHref = ({ upload }: StatusEvidence): string | null =>
+  upload?.url && /^https?:\/\//.test(upload.url) ? upload.url : null;
+
+/* Why: Paws has no copy of this file any more, so nothing may try to load it from Paws. */
+export function deletedCopyNote(evidence: StatusEvidence): string {
+  if (!evidence.copyDeletedAt) return "";
+  const href = uploadedHref(evidence);
+  const place = href
+    ? `<a href="${esc(href)}" target="_blank" rel="noreferrer">on the pull request</a>`
+    : "on the pull request";
+  return `<p class="evidence-note">Paws deleted its copy on ${esc(new Date(evidence.copyDeletedAt).toLocaleDateString())}. The file is ${place}.</p>`;
+}
+
 export function thumbnailMedia(evidence: StatusEvidence, engineUrl: string | null): string {
+  if (evidence.copyDeletedAt) return `${icon(KINDS[evidence.kind].image)}On the pull request`;
   const src = esc(evidenceFileUrl(evidence.id, engineUrl));
   const fit = "block h-full w-full object-cover";
   if (evidence.kind === "image")
     return `<img src="${src}" alt="${esc(evidence.displayName)}" loading="lazy" decoding="async" class="${fit}" data-evidence-media="${esc(evidence.id)}" />`;
+  if (evidence.kind === "report") return `${icon(FileText)}Report`;
   return `<video src="${src}#t=0.1" preload="metadata" muted playsinline tabindex="-1" aria-hidden="true" class="${fit}" data-evidence-media="${esc(evidence.id)}"></video>`;
 }
 
@@ -142,6 +168,33 @@ function verdictGlyph(evidence: StatusEvidence): string {
   return statusGlyph({ state, label });
 }
 
+const UPLOADS: Record<StatusEvidenceUpload["state"], [ItemState, string]> = {
+  waiting: ["queued", "Waiting to upload"],
+  sending: ["running", "Uploading"],
+  confirmed: ["merged", "Uploaded"],
+  failed: ["needs_human", "Upload failed"],
+  unsupported: ["stopped", "Not supported"],
+  uncertain: ["needs_human", "Upload uncertain"],
+};
+
+export function uploadStatus(evidence: StatusEvidence): string {
+  const { upload } = evidence;
+  if (!upload) return "";
+  const [state, label] = UPLOADS[upload.state];
+  const glyph = statusGlyph({ state, label });
+  const href = uploadedHref(evidence);
+  if (href)
+    return `<a href="${esc(href)}" target="_blank" rel="noreferrer" title="In a private repository, only people with access to it can open this link.">${glyph}</a>`;
+  const retry =
+    upload.state === "failed"
+      ? ` <button type="button" class="evidence-copy" data-action="evidence-upload-retry" data-upload="${esc(upload.id)}">Try again</button>`
+      : "";
+  return `<span title="${esc(upload.error ?? "")}">${glyph}</span>${retry}`;
+}
+
+export const uploadProblem = ({ upload }: StatusEvidence): string =>
+  upload?.error ? `<p class="evidence-note">${esc(upload.error)}</p>` : "";
+
 function issueLink(evidence: StatusEvidence): string {
   return `<a class="evidence-mono" data-issue-link href="${esc(routeHref({ view: "issues", id: evidence.itemId }))}">${esc(evidence.itemId)}</a>`;
 }
@@ -158,7 +211,17 @@ function publishedAge(evidence: StatusEvidence, generatedAt: string): string {
   return `<time datetime="${esc(evidence.publishedAt)}" title="${esc(new Date(evidence.publishedAt).toLocaleString())}">${esc(compactAge(Date.parse(generatedAt) - Date.parse(evidence.publishedAt)))}</time>`;
 }
 
-const EVIDENCE_COLUMNS = ["Issue", "File", "Kind", "Check", "Attempt", "Commit", "Verdict", "Age"];
+const EVIDENCE_COLUMNS = [
+  "Issue",
+  "File",
+  "Kind",
+  "Check",
+  "Attempt",
+  "Commit",
+  "Verdict",
+  "Pull request",
+  "Age",
+];
 
 function evidenceRow(entry: StatusEvidence, generatedAt: string): string {
   const cells = [
@@ -169,6 +232,7 @@ function evidenceRow(entry: StatusEvidence, generatedAt: string): string {
     String(entry.attempt),
     commitLabel(entry),
     verdictGlyph(entry),
+    uploadStatus(entry),
     publishedAge(entry, generatedAt),
   ];
   return gridRow(
@@ -184,6 +248,7 @@ function evidenceRow(entry: StatusEvidence, generatedAt: string): string {
           entry.checkId,
           entry.headCommit,
           entry.verdict ? VERDICTS[entry.verdict][1] : "",
+          entry.upload ? UPLOADS[entry.upload.state][1] : "",
         ]
           .join(" ")
           .toLowerCase(),
@@ -216,7 +281,7 @@ export function renderEvidenceGallery(list: EvidenceListResponse): string {
   const table = entries.length
     ? `<div class="evidence-table" role="table" aria-label="Evidence">${gridRow({ className: "evidence-row", columnHead: true, role: "row" }, columns)}${entries.map((entry) => evidenceRow(entry, list.generatedAt)).join("")}</div>`
     : "";
-  return `<div data-design-primitive><div class="proof-list">${heading("Evidence", "Screenshots and videos published by Closeout.", "")}</div></div><div class="evidence-list"><div data-design-primitive><div class="ov-top"><div class="line ov-tabs"><div class="ds-markup-slot">${tabs}</div></div><div class="ds-markup-slot">${search}</div></div></div>${table}<p class="evidence-note" data-evidence-empty${entries.length ? " hidden" : ""}>${entries.length ? "No evidence matches this filter." : "No evidence yet. Screenshots and videos appear here when Closeout publishes them."}</p></div>`;
+  return `<div data-design-primitive><div class="proof-list">${heading("Evidence", "Screenshots, videos and reports published by Closeout.", "")}</div></div><div class="evidence-list"><div data-design-primitive><div class="ov-top"><div class="line ov-tabs"><div class="ds-markup-slot">${tabs}</div></div><div class="ds-markup-slot">${search}</div></div></div>${table}<p class="evidence-note" data-evidence-empty${entries.length ? " hidden" : ""}>${entries.length ? "No evidence matches this filter." : "No evidence yet. Screenshots, videos and reports appear here when Closeout publishes them."}</p></div>`;
 }
 
 export function renderEvidencePage(
@@ -228,19 +293,20 @@ export function renderEvidencePage(
   const evidence = page.evidence;
   const files = page.related.toReversed();
   if (!files.some((entry) => entry.id === evidence.id)) files.unshift(evidence);
-  const tabs = (["all", "image", "video"] as const)
-    .map((filter) => {
-      const count = filterEvidence(files, filter).length;
-      return `<button type="button" data-proof-filter="${filter}" aria-pressed="${filter === "all"}"${count ? "" : " disabled"}>${filter === "all" ? "All" : filter === "image" ? "Images" : "Videos"}<span>${count}</span></button>`;
-    })
-    .join("");
+  const tabs = EVIDENCE_FILTERS.map(({ id, label }) => {
+    const count = filterEvidence(files, id).length;
+    return `<button type="button" data-proof-filter="${id}" aria-pressed="${id === "all"}"${count ? "" : " disabled"}>${label}<span>${count}</span></button>`;
+  }).join("");
   const issue = esc(routeHref({ view: "issues", id: evidence.itemId }));
+  const download = evidence.copyDeletedAt
+    ? ""
+    : `<a class="line ml-auto" href="${esc(evidenceFileUrl(evidence.id, engineUrl))}" download="${esc(evidence.displayName)}">${icon(Download)}Download</a>`;
   const title = (file: StatusEvidence) => esc(file.displayName.replace(/\.\w+$/, ""));
   const related = files
     .map((file) => {
       const current = file.id === evidence.id;
       const tag = current ? "div" : "a";
-      return `<${tag} class="line proof-thumb" data-proof-file="${esc(file.id)}" data-kind="${file.kind}" ${current ? 'aria-current="page"' : `data-issue-link href="${esc(evidencePageHref(file.id))}"`}>${icon(file.kind === "image" ? Image : Play)}<span>${title(file)}<small>${esc(file.displayName)}</small></span><span class="ml-auto good" hidden data-mark>${icon(Check)}</span></${tag}>`;
+      return `<${tag} class="line proof-thumb" data-proof-file="${esc(file.id)}" data-kind="${file.kind}" ${current ? 'aria-current="page"' : `data-issue-link href="${esc(evidencePageHref(file.id))}"`}>${icon(KINDS[file.kind].image)}<span>${title(file)}<small>${esc(file.displayName)}</small></span><span class="ml-auto good" hidden data-mark>${icon(Check)}</span></${tag}>`;
     })
     .join("");
   const facts = [
@@ -252,13 +318,14 @@ export function renderEvidencePage(
     `<span data-evidence-measure="${esc(evidence.id)}" data-evidence-kind="${evidence.kind}">${esc(mediaSummary(evidence.kind, info.get(evidence.id)))}</span>`,
     `<span title="${esc(evidence.mediaType)}">${esc(sizeLabel(evidence.sizeBytes))}</span>`,
     publishedAge(evidence, page.generatedAt),
+    ...(evidence.upload ? [uploadStatus(evidence)] : []),
   ];
   return `<div data-design-primitive><article class="proof-page" data-proof-item="${esc(evidence.itemId)}">
   ${heading("Evidence", evidence.itemId + " · " + page.project.repo, `<a ${actionStyle("outline")} data-issue-link href="${issue}">${icon(ArrowLeft)}Back to issue</a>`)}
   <div class="ov-top"><div class="line ov-tabs">${tabs}</div><small data-review-count role="status"></small></div>
   <div class="proof-body"><div>
-   <div class="line proof-head"><h2>${title(evidence)}</h2><a class="line ml-auto" href="${esc(evidenceFileUrl(evidence.id, engineUrl))}" download="${esc(evidence.displayName)}">${icon(Download)}Download</a></div>
-   <details id="proof-details" class="proof-details"><summary>File details</summary><div class="evidence-status">${facts.map((fact) => `<span>${fact}</span>`).join("")}</div><p>Published by ${esc(evidence.publisher)} from ${esc(page.project.repo)}. Anyone signed in to Paws with access to that repository can see it.</p>
+   <div class="line proof-head"><h2>${title(evidence)}</h2>${download}</div>
+   <details id="proof-details" class="proof-details"><summary>File details</summary><div class="evidence-status">${facts.map((fact) => `<span>${fact}</span>`).join("")}</div>${uploadProblem(evidence)}<p>Published by ${esc(evidence.publisher)} from ${esc(page.project.repo)}. Anyone signed in to Paws with access to that repository can see it.</p>
    <div class="line"><button ${actionStyle("outline")} type="button" data-action="evidence-copy" data-evidence="${esc(evidence.id)}">Copy link</button><a ${actionStyle("outline")} href="${esc(closeoutOutputHref(evidence))}">Closeout output</a></div></details>
    <figure class="proof-media"><div id="evidence-player" data-evidence="${esc(evidence.id)}"></div></figure>
    <div class="line proof-foot"><small>${esc(evidence.displayName)} · <span data-evidence-measure="${esc(evidence.id)}" data-evidence-kind="${evidence.kind}">${esc(mediaSummary(evidence.kind, info.get(evidence.id)))}</span></small>

@@ -1,6 +1,6 @@
 import { PGlite } from "@electric-sql/pglite";
 import { TEST_VMS } from "./vm-providers";
-import { TEST_AGENTS } from "./agent-facts";
+import { TEST_AGENTS, TEST_SIGN_INS } from "./agent-facts";
 import { TEST_INFERENCE } from "./inference-catalogue";
 import { citext } from "@electric-sql/pglite/contrib/citext";
 import { PGLiteSocketServer } from "@electric-sql/pglite-socket";
@@ -420,8 +420,25 @@ async function acquirePglite(): Promise<PgliteDb> {
   return pg ?? (await pgliteDb());
 }
 
+let prepare: ((db: Db) => Promise<void>) | null = null;
+/* Why: The tests of a file run a second time on stores that begin with something else in them. */
+export function beginStoresWith(work: (db: Db) => Promise<void>): void {
+  prepare = work;
+  afterAll(() => {
+    prepare = null;
+  });
+}
+
 export async function tempStore(
   env: Record<string, string | undefined> = process.env,
+): Promise<{ db: Db; close(): Promise<void> }> {
+  const opened = await openTempStore(env);
+  await prepare?.(opened.db);
+  return opened;
+}
+
+async function openTempStore(
+  env: Record<string, string | undefined>,
 ): Promise<{ db: Db; close(): Promise<void> }> {
   closingStores = false;
   const base = env.PAWS_TEST_DATABASE_URL;
@@ -432,7 +449,7 @@ export async function tempStore(
   const store = await acquirePglite();
   let released = false;
   return {
-    db: postgresDb(store, TEST_AGENTS, TEST_VMS, undefined, undefined, TEST_INFERENCE),
+    db: postgresDb(store, TEST_AGENTS, TEST_VMS, TEST_SIGN_INS, undefined, TEST_INFERENCE),
     async close() {
       if (released) return;
       released = true;
@@ -567,7 +584,7 @@ function openPool(base: string, name: string, max?: number): PooledPostgres {
     name,
     url: url.toString(),
     pg,
-    store: postgresDb(pg, TEST_AGENTS, TEST_VMS, undefined, undefined, TEST_INFERENCE),
+    store: postgresDb(pg, TEST_AGENTS, TEST_VMS, TEST_SIGN_INS, undefined, TEST_INFERENCE),
     max,
   };
 }
@@ -587,7 +604,7 @@ async function resetPooled(
   if (result.ok)
     return {
       ...pooled,
-      store: postgresDb(pooled.pg, TEST_AGENTS, TEST_VMS, undefined, undefined, TEST_INFERENCE),
+      store: postgresDb(pooled.pg, TEST_AGENTS, TEST_VMS, TEST_SIGN_INS, undefined, TEST_INFERENCE),
     };
   const name = pooled.name;
   await pooled.pg.$client.close().catch(() => {});
@@ -652,7 +669,7 @@ export async function pgliteServer(
   let released = false;
   return {
     url,
-    store: postgresDb(database, TEST_AGENTS, TEST_VMS, undefined, undefined, TEST_INFERENCE),
+    store: postgresDb(database, TEST_AGENTS, TEST_VMS, TEST_SIGN_INS, undefined, TEST_INFERENCE),
     async close() {
       if (released) return;
       released = true;

@@ -1,10 +1,9 @@
-import { and, asc, eq, like, or } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   auditWorkspaceAccess,
   consumeWorkspaceBootstrap,
-  changeLinearTeamAccess,
   bindWorkItemRepository,
   insertQueuedItem,
   putWorkspaceUser,
@@ -15,7 +14,6 @@ import {
 } from "../../src/db";
 import { useMemorySettings } from "../../src/config";
 import { startServer } from "../../src/server";
-import { fakeSkillResolver } from "../../src/skills";
 import {
   createWorkspaceAccess,
   issueWorkspaceBootstrap,
@@ -25,6 +23,7 @@ import {
   WORKSPACE_COOKIE,
   type WorkspaceAccess,
 } from "../../src/workspace";
+import { setLinearTeamAccess } from "../linear-access";
 import { tempStore } from "../pglite";
 
 export async function probeWorkspaceAuthorization(
@@ -172,7 +171,6 @@ export async function probeWorkspaceAuthorization(
     agentSettings: {
       home: root,
     },
-    skillSettings: { root: join(root, "skills"), resolver: fakeSkillResolver() },
   });
   const origin = `http://127.0.0.1:${server.port}`;
   const access = createWorkspaceAccess({
@@ -278,16 +276,6 @@ export async function probeWorkspaceAuthorization(
         memberItems: memberIssues.issues.map((item) => item.id),
       },
     );
-    const retired = await Promise.all(
-      ["/api/status", "/api/status?slices=items", "/api/status/items/own"].map(
-        async (path) => (await fetch(`${origin}${path}`, { headers: headers(owner) })).status,
-      ),
-    );
-    observe(
-      "the retired status snapshot API answers 404 for a signed-in owner",
-      retired.every((status) => status === 404),
-      { retired },
-    );
     observe(
       "authenticated dashboard data has no public CORS grant",
       ownerResponse.headers.get("access-control-allow-origin") === null,
@@ -309,64 +297,8 @@ export async function probeWorkspaceAuthorization(
     observe("members cannot read queue settings", settings.status === 403, {
       settings: settings.status,
     });
-    const skills = (session: typeof owner, body?: unknown) =>
-      fetch(`${origin}/api/settings/skills`, {
-        headers: headers(session),
-        ...(body === undefined ? {} : { method: "POST", body: JSON.stringify(body) }),
-      });
-    const impeccable = { kind: "npm", package: "impeccable" };
-    const skillStatuses = [
-      (await skills(member)).status,
-      (await skills(member, { action: "add", source: impeccable })).status,
-      (await skills(admin, { action: "add", source: impeccable, name: "impeccable" })).status,
-      (await skills(admin, { action: "update", name: "impeccable" })).status,
-      (await skills(owner, { action: "remove", name: "impeccable" })).status,
-      (await fetch(`${origin}/api/settings/queue`, { headers: headers(admin) })).status,
-    ];
-    const skillAudit = await db.run((q) => {
-      const audit = q.t.workspaceAccessAudit;
-      return q.all(
-        q.orm
-          .select({ userId: audit.userId, action: audit.action, subject: audit.subject })
-          .from(audit)
-          .where(
-            and(
-              eq(audit.workspaceId, workspace.id),
-              or(like(audit.action, "settings.skill.%"), eq(audit.subject, "/api/settings/skills")),
-            ),
-          )
-          .orderBy(asc(audit.id)),
-      );
-    });
-    observe(
-      "only admins change skills, and every skill change is audited",
-      JSON.stringify(skillStatuses) === JSON.stringify([403, 403, 200, 200, 200, 200]) &&
-        JSON.stringify(skillAudit) ===
-          JSON.stringify([
-            { userId: memberId, action: "access.denied", subject: "/api/settings/skills" },
-            { userId: memberId, action: "access.denied", subject: "/api/settings/skills" },
-            {
-              userId: adminId,
-              action: "settings.skill.add",
-              subject: "Added skill impeccable 1.0.0 from npm impeccable for Claude, Codex",
-            },
-            {
-              userId: adminId,
-              action: "settings.skill.update",
-              subject: "Updated skill impeccable 1.0.0 → 1.1.0",
-            },
-            {
-              userId: ownerId,
-              action: "settings.skill.remove",
-              subject: "Removed skill impeccable 1.1.0",
-            },
-          ]),
-      { skillStatuses, skillAudit },
-    );
     const adminRoutes = [
       "/api/settings/merging",
-      "/api/settings/hooks",
-      "/api/settings/skills",
       "/api/settings/checkout",
       "/api/workspaces/members",
       "/api/workspaces/audit",
@@ -606,16 +538,8 @@ export async function probeWorkspaceAuthorization(
       { status: demotedWrite.status },
     );
     await updateMember(ownerId, { role: "admin" });
-    await changeLinearTeamAccess(db, {
-      eventKey: "fixture-team-removal",
-      organizationId: "org",
-      oauthClientId: "client",
-      appUserId: "app",
-      createdAtMs: now + 1,
-      canAccessAllPublicTeams: true,
-      addedTeamIds: [],
-      removedTeamIds: ["team-a"],
-    });
+    const app = { organizationId: "org", oauthClientId: "client", appUserId: "app" };
+    await setLinearTeamAccess(db, { ...app, teamId: "team-a" }, 0);
     const withdrawn = (await (
       await fetch(`${origin}/api/issues`, { headers: headers(owner) })
     ).json()) as typeof ownerIssues;

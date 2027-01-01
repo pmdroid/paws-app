@@ -18,9 +18,12 @@ import { type Q, type Db } from "./db";
 import { clearAbandonedRunnerReservationsSteps } from "./runner-reservations";
 import { jsonItemId } from "./jobs";
 import { jsonField, jsonText } from "./json-text";
-import { runnerSlotOccupancySql } from "./runner-capacity";
+import { RUNNER_SLOTS, runnerSlotOccupancySql } from "./runner-capacity";
 import { runnerLeaseCutoff } from "./runner-lease";
-import { runnerSlotCapacitySql } from "./runner-slot-capacity";
+
+const runnerReserved = (itemId: SQL, now: number) =>
+  sql`EXISTS(SELECT 1 FROM runner_reservation v JOIN run held ON held.id=v.run_id
+    WHERE held.item_id=${itemId} AND v.expires_at>${now})`;
 
 export type SchedulerItem = {
   id: string;
@@ -240,7 +243,7 @@ export function* schedulerItemsSteps(q: Q, now: number) {
         placing: num(sql`EXISTS(SELECT 1 FROM job start WHERE ${startItem}=i.id
           AND start.status='running' AND (start.locked_until IS NULL OR start.locked_until>${now})
           AND start.queue IN (${sql.raw(`'${JOB_KIND.start}','${JOB_KIND.resume}','${JOB_KIND.reverify}'`)}))
-          AND NOT EXISTS(SELECT 1 FROM runner_reservation v WHERE v.run_id=i.current_run_id AND v.expires_at>${now})`),
+          AND NOT ${runnerReserved(sql`i.id`, now)}`),
         setupHeld: num(sql`EXISTS(SELECT 1 FROM runner_setup_hold h WHERE h.item_id=i.id)`),
         sessionId: i.sessionId,
         priority: c.priority,
@@ -276,18 +279,16 @@ export function* schedulerItemsSteps(q: Q, now: number) {
 export function* runnerTaskSlotsSteps(q: Q, now: number, seenAfter: number) {
   yield* clearAbandonedRunnerReservationsSteps(q, now);
   const r = alias(q.t.runner, "r");
-  const { vmHost, runnerCapacity: c } = q.t;
-  return yield* q.all(
+  const { vmHost } = q.t;
+  const rows = yield* q.all(
     q.orm
       .select({
         id: r.id,
-        capacity: runnerSlotCapacitySql(r.isolation, c.capacity, c.desired),
         used: num(sql`${runnerSlotOccupancySql(sql`r.id`, now)} +
           (SELECT count(*) FROM runner_reservation v WHERE v.runner_id=r.id AND v.expires_at>${now}
             AND NOT EXISTS(SELECT 1 FROM runner_work w WHERE w.run_id=v.run_id AND w.runner_id=v.runner_id))`),
       })
       .from(r)
-      .leftJoin(c, eq(c.runnerId, r.id))
       .where(
         and(
           eq(r.status, "active"),
@@ -299,6 +300,7 @@ export function* runnerTaskSlotsSteps(q: Q, now: number, seenAfter: number) {
         ),
       ),
   );
+  return rows.map((row) => ({ ...row, capacity: RUNNER_SLOTS }));
 }
 
 export async function runnerTaskSlots(store: Db, now: number, seenAfter: number) {
@@ -349,8 +351,9 @@ export function* schedulerRunnerSlotsSteps(q: Q, now: number) {
             eq(job.status, "pending"),
             and(eq(job.status, "running"), or(isNull(job.lockedUntil), gt(job.lockedUntil, now))),
           ),
-          sql`(${item.state}='queued' OR NOT EXISTS(SELECT 1 FROM runner_work w WHERE w.run_id=${item.currentRunId} AND w.ended_at IS NULL AND w.lease_until>${runnerLeaseCutoff(now)}))`,
-          sql`NOT EXISTS(SELECT 1 FROM runner_reservation v WHERE v.run_id=${item.currentRunId} AND v.expires_at>${now})`,
+          sql`(${item.state}='queued' OR NOT EXISTS(SELECT 1 FROM runner_work w JOIN run mine ON mine.id=w.run_id
+            WHERE mine.item_id=${item.id} AND w.ended_at IS NULL AND w.lease_until>${runnerLeaseCutoff(now)}))`,
+          sql`NOT ${runnerReserved(sql`${item.id}`, now)}`,
         ),
       ),
   );

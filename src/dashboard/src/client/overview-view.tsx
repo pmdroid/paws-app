@@ -7,11 +7,11 @@ import { LINK_ASK_ACTIONS, LINK_ASK_ANCHORS } from "./link-ask";
 import { renderPushOutages } from "./push-outage";
 import { ArrowRight, BookMarked, ChevronDown, Plus, Search } from "lucide-react";
 import { NEW_WORK_PANEL } from "./work-panel";
-import { OverviewRail, workContext, type OverviewTools } from "./overview-rail";
+import { OverviewRail, workContext } from "./overview-rail";
 import { routeHref } from "./route";
 import { renderSetupChecklist } from "./setup-checklist";
 import { compactDuration, itemAgeLine, mergedTimesSection } from "./state-times";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { FilterTab, GridRow, StatusGlyph, Toolbar } from "./ui/design";
 
 type NeedsYou = {
@@ -35,14 +35,16 @@ function questionNeed(question: OverviewQuestion, title: string): NeedsYou {
   return {
     itemId,
     title,
-    reason,
+    reason: question.undeliveredTo
+      ? `Not delivered to ${question.undeliveredTo} · ${reason}`
+      : reason,
     searchDetail: linkAsk?.detail,
     action: linkAsk ? LINK_ASK_ACTIONS[linkAsk.kind] : "Answer question",
     href: `${routeHref({ view: "issues", id: itemId })}#${anchor}`,
   };
 }
 
-function needsYou(overview: OverviewResponse): Map<string, NeedsYou> {
+export function needsYou(overview: OverviewResponse): Map<string, NeedsYou> {
   const attention = overview.issues.flatMap((item): NeedsYou[] => {
     const run = item.run;
     const question = overview.questions.find((entry) => entry.itemId === item.id);
@@ -118,8 +120,8 @@ function needsYou(overview: OverviewResponse): Map<string, NeedsYou> {
   return needs;
 }
 
-const DONE_STATES: readonly string[] = ["merged", "completed", "stopped"];
-function statusDetail(item: OverviewIssue): string {
+export const DONE_STATES: readonly string[] = ["merged", "completed", "stopped"];
+export function statusDetail(item: OverviewIssue): string {
   const pr = item.pr ? `#${item.pr.number}` : "";
   if (item.state === "merged") return pr ? `Merged ${pr}` : "Merged";
   if (item.state === "merge_queue") {
@@ -145,7 +147,7 @@ function statusDetail(item: OverviewIssue): string {
   return waitReason(item) ?? doingLabel(item) ?? itemLabel(item.state);
 }
 
-function finishedAt(item: OverviewIssue): string {
+export function finishedAt(item: OverviewIssue): string {
   return (
     item.timeline?.findLast((event) => event.to === item.state || event.to === "cancelled")?.at ??
     item.stateTimes?.until ??
@@ -158,7 +160,6 @@ export function viewOverview(
   setup: SetupResponse | null | undefined,
   markup: (html: string) => ReactNode,
   selection?: string,
-  tools?: OverviewTools,
 ) {
   const warnings = `${renderSetupChecklist(setup)}${renderPushOutages(overview)}${renderIntakeAlerts(overview)}`;
   return (
@@ -186,55 +187,18 @@ export function viewOverview(
         }
       />
       {warnings && <div className="overview-warnings">{markup(warnings)}</div>}
-      <OverviewWork overview={overview} selection={selection} tools={tools} />
+      <OverviewWork overview={overview} selection={selection} />
       {markup(mergedTimesSection(overview.mergedTimes ?? undefined))}
     </div>
   );
 }
 
-function OverviewWork({
-  overview,
-  selection,
-  tools,
-}: {
-  overview: OverviewResponse;
-  selection?: string;
-  tools?: OverviewTools;
-}) {
-  const [pending, setPending] = useState("");
-  const [notice, notify] = useState("");
+function OverviewWork({ overview, selection }: { overview: OverviewResponse; selection?: string }) {
   const [focused, focus] = useState("");
-  async function control(item: OverviewIssue) {
-    if (!tools?.control || !item.workItemId || item.version === undefined || pending) return;
-    setPending(item.id);
-    notify("");
-    try {
-      const retry = item.workState === "failed";
-      const queued = await tools.control(
-        retry ? "restart_failed" : "resume",
-        item.workItemId,
-        item.version,
-      );
-      notify(
-        queued
-          ? `${retry ? "Retry" : "Resume"} requested for ${item.id}.`
-          : retry
-            ? `${item.id} queued for retry.`
-            : `${item.id} resumed.`,
-      );
-    } catch (error) {
-      notify(error instanceof Error ? error.message : "Could not restart the item. Try again.");
-    } finally {
-      setPending("");
-    }
-  }
   const [filter, setFilter] = useState("all");
   const [query, search] = useState("");
   const [repo, scope] = useState("");
   const [closed, fold] = useState<string[]>([]);
-  const input = useRef<HTMLInputElement>(null);
-  const focusSearch = tools?.focusSearch;
-  useEffect(() => focusSearch?.(input.current), [focusSearch]);
   const needs = needsYou(overview);
   const items = new Map(overview.issues.map((item) => [item.id, item]));
   const open = overview.issues.filter((item) => !needs.has(item.id));
@@ -331,7 +295,6 @@ function OverviewWork({
               placeholder="Search work…"
               aria-label="Search work"
               value={query}
-              ref={input}
               onChange={(event) => {
                 if ("value" in event.target) search(String(event.target.value));
                 fold([]);
@@ -357,14 +320,6 @@ function OverviewWork({
           </label>
         </div>
       </div>
-      {notice && (
-        <div className="overview-notice" role="status">
-          {notice}
-          <button type="button" onClick={() => notify("")}>
-            Dismiss
-          </button>
-        </div>
-      )}
       <div className="overview-layout">
         <div className="overview-work">
           {empty ? (
@@ -420,15 +375,15 @@ function OverviewWork({
                       key === selected,
                       overview.generatedAt,
                       focus,
-                      tools?.control ? control : undefined,
-                      pending,
+                      undefined,
+                      "",
                     ),
                   )}
               </section>
             );
           })}
         </div>
-        <OverviewRail overview={overview} tools={tools} />
+        <OverviewRail overview={overview} />
       </div>
     </>
   );
@@ -440,7 +395,7 @@ function specificPhase(item: OverviewIssue): string | null {
   return !phase || phase.code === item.state || item.state === "merged" ? null : phase.text;
 }
 
-function overviewRow(
+export function overviewRow(
   id: string,
   item: OverviewIssue | undefined,
   need: NeedsYou | undefined,

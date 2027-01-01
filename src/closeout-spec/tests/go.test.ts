@@ -11,7 +11,8 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { goExecError, parseGoJson, runTestCheck } from "./index";
+import { selectExecError, runTestCheck } from "./index";
+import { parseGoJson } from "../../plugins";
 
 const roots: string[] = [];
 
@@ -389,13 +390,13 @@ test("the go-json reader fails a package without a final action and a stream tha
     cases: 2,
     failures: [{ file: "p", name: "TestA/sub", message: "failed", kind: "failed" }],
   });
-  expect(goExecError(["go", "test", "-race", "./..."])).toBeUndefined();
+  expect(selectExecError("go", ["go", "test", "-race", "./..."])).toBeUndefined();
   for (const exec of [
     ["go", "test", "./pkg/..."],
     ["go", "test", "-run", "TestA", "./..."],
     ["go", "vet", "./..."],
     ["go", "test", "-args", "./..."],
   ]) {
-    expect(goExecError(exec)).toContain("exactly one package pattern");
+    expect(selectExecError("go", exec)).toContain("exactly one package pattern");
   }
 });

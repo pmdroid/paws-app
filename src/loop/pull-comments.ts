@@ -1,4 +1,4 @@
-import type { FeedbackBatch } from "../plugins";
+import type { CodeHostDelivery, FeedbackBatch, HostFeedback, HostFeedbackActor } from "../plugins";
 import {
   emitJobReady,
   openItemIdForPullSteps,
@@ -153,16 +153,16 @@ export const UNTRUSTED: FeedbackTrust = {
 
 export async function prepareFeedbackTrust(
   name: string,
-  users: readonly unknown[],
+  users: readonly HostFeedbackActor[],
   filter: PullCommentFilter,
   members: () => Promise<readonly { id: number }[]>,
 ): Promise<FeedbackTrust> {
   const ignored = await filter.ignoredComments(name);
   const bots = ignored.bots.map((bot) => bot.toLowerCase());
   const permissions = new Map<number, RepositoryPermission>();
-  const people = users
-    .map(record)
-    .filter((user) => user.type !== "Bot" && !bots.includes(String(user.login).toLowerCase()));
+  const people = users.filter(
+    (user) => !user.bot && !bots.includes(String(user.login).toLowerCase()),
+  );
   const linked = people.length > 0 ? new Set((await members()).map(({ id }) => id)) : new Set();
   for (const { id, login } of people)
     if (
@@ -181,7 +181,7 @@ export async function prepareFeedbackTrust(
 }
 
 export function trustedFeedbackAuthor(
-  value: unknown,
+  value: HostFeedbackActor,
   trust: FeedbackTrust,
   linked: readonly { id: number }[],
   at: { itemId: string; pullNumber: number },
@@ -196,33 +196,33 @@ export function trustedFeedbackAuthor(
 }
 
 function feedbackAuthor(
-  value: unknown,
+  value: HostFeedbackActor,
   trust: FeedbackTrust,
   linked: readonly { id: number }[],
 ): DroppedAuthor | null {
-  const user = record(value);
-  const login = typeof user.login === "string" ? user.login : null;
-  const id = typeof user.id === "number" ? user.id : null;
-  const bot = user.type === "Bot";
+  const { login, id, bot } = value;
   const slug = (login ?? "").toLowerCase().replace(/\[bot\]$/, "");
   const ignoredBot = bot && trust.bots.some((ignored) => ignored.replace(/\[bot\]$/, "") === slug);
   const isLinked = id !== null && linked.some((member) => member.id === id);
   const permission = id === null ? null : (trust.permissions.get(id) ?? null);
-  if (!ignoredBot && (bot ? trust.reviewApps.includes(slug) : isLinked && permission === "write"))
+  if (
+    login &&
+    !ignoredBot &&
+    (bot ? trust.reviewApps.includes(slug) : isLinked && permission === "write")
+  )
     return null;
   return { login, id, bot, ignoredBot, linked: isLinked, permission };
 }
 
 export function* trustedFeedbackSteps(
   q: Q,
-  user: unknown,
+  user: HostFeedbackActor,
   trust: FeedbackTrust,
   at: { itemId: string; pullNumber: number },
   drop?: DroppedFeedback,
 ): Steps<boolean> {
-  const linked =
-    record(user).type === "Bot" ? [] : yield* itemWorkspaceGitHubMembersSteps(q, at.itemId);
-  if (trustedFeedbackAuthor(user, trust, linked, at)) return true;
+  const linked = user.bot ? [] : yield* itemWorkspaceGitHubMembersSteps(q, at.itemId);
+  if (user.id !== null && trustedFeedbackAuthor(user, trust, linked, at)) return true;
   const author = feedbackAuthor(user, trust, linked);
   if (drop && author) yield* recordDroppedFeedbackSteps(q, author, drop, at);
   return false;
@@ -232,39 +232,25 @@ async function commentRules(name: string, filter: PullCommentFilter, trust: Feed
   const appId = await filter.appId(name);
   const appLogin = filter.appLogin(name)?.toLowerCase();
   const { bots, markers } = trust;
-  return (comment: Record<string, unknown>, source: PullCommentRecord["source"]) => {
-    if (
-      source === "review" &&
-      (typeof comment.state !== "string" || comment.state.toLowerCase() !== "commented")
-    )
-      return null;
-    const commentId = comment.id;
-    if (typeof commentId !== "number") return null;
-    const body = typeof comment.body === "string" ? comment.body : "";
+  return (comment: HostFeedback, source: PullCommentRecord["source"]) => {
+    if (source === "review" && comment.state !== "commented") return null;
+    const { body, viaApp, id: commentId } = comment;
     if (body.includes(REVIEW_REPLY_MARKER)) return null;
-    const user = record(comment.user);
-    const author = typeof user.login === "string" ? user.login : null;
+    const author = comment.actor.login;
     const login = author?.toLowerCase();
-    const viaApp = record(comment.performed_via_github_app).id;
-    if (appId !== null && viaApp !== undefined && String(viaApp) === appId) return null;
+    if (appId !== null && viaApp === appId) return null;
     if (login !== undefined && (login === appLogin || bots.includes(login))) return null;
-    const isBot = login?.endsWith("[bot]") || viaApp !== undefined;
+    const isBot = comment.actor.bot || login?.endsWith("[bot]") || viaApp !== null;
     if (isBot && markers.some((marker) => marker !== "" && body.includes(marker))) return null;
     const inline = source === "inline";
-    const reviewId = {
-      inline: comment.pull_request_review_id,
-      review: commentId,
-      conversation: null,
-    }[source];
-    const line = comment.line ?? comment.original_line;
     return {
       source,
       commentId,
       author,
       body,
-      reviewId: typeof reviewId === "number" ? reviewId : null,
-      path: inline && typeof comment.path === "string" ? comment.path : null,
-      line: inline && typeof line === "number" ? line : null,
+      reviewId: inline ? comment.reviewId : source === "review" ? commentId : null,
+      path: inline ? comment.path : null,
+      line: inline ? comment.line : null,
     };
   };
 }
@@ -288,7 +274,7 @@ export async function preparePullCommentSync(
   });
   if (batches.every(({ entries }) => entries.length === 0)) return null;
   const name = `${input.owner}/${input.repo}`;
-  const users = batches.flatMap(({ entries }) => entries.map((entry) => record(entry).user));
+  const users = batches.flatMap(({ entries }) => entries.map((entry) => entry.actor));
   const trust = await prepareFeedbackTrust(name, users, filter, members);
   const accept = await commentRules(name, filter, trust);
   const wait = await filter.commentWait?.(name);
@@ -303,8 +289,13 @@ export async function preparePullCommentSync(
     const at = { itemId: item.id, pullNumber: input.number };
     for (const { source, entries } of batches) {
       for (const entry of entries) {
-        const accepted = accept(record(entry), source);
-        if (!accepted || !trustedFeedbackAuthor(record(entry).user, trust, linked, at)) continue;
+        const accepted = accept(entry, source);
+        if (
+          !accepted ||
+          entry.actor.id === null ||
+          !trustedFeedbackAuthor(entry.actor, trust, linked, at)
+        )
+          continue;
         const receipt = yield* recordAndReactSteps(
           q,
           { ...accepted, itemId: item.id, pullNumber: input.number, receivedAt },
@@ -317,104 +308,93 @@ export async function preparePullCommentSync(
   };
 }
 
+export type FeedbackDelivery = {
+  repository: string;
+  owner: string;
+  repo: string;
+  pullNumber: number;
+  branch: string | null;
+  source: PullCommentRecord["source"];
+  feedback: HostFeedback;
+};
+
+export function feedbackDelivery({
+  repository,
+  pullNumber,
+  detail,
+}: CodeHostDelivery): FeedbackDelivery | null {
+  if (
+    !repository ||
+    !pullNumber ||
+    detail.kind !== "feedback" ||
+    detail.action !== "published" ||
+    !detail.feedback
+  )
+    return null;
+  const [owner, repo, extra] = repository.split("/");
+  if (!owner || !repo || extra !== undefined) return null;
+  const { source, feedback } = detail;
+  const branch = source === "conversation" ? null : detail.branch;
+  // Security: A fork can reuse the name of the branch Paws pushed to the base repository.
+  if (
+    source !== "conversation" &&
+    (!branch || detail.headRepositoryId === null || detail.headRepositoryId !== detail.repositoryId)
+  )
+    return null;
+  return { repository, owner, repo, pullNumber, branch, source, feedback };
+}
+
+export function* feedbackItemSteps(
+  q: Q,
+  { owner, repo, branch, pullNumber }: FeedbackDelivery,
+): Steps<WorkItemRecord | null> {
+  if (branch === null) return yield* itemForPullSteps(q, owner, repo, pullNumber);
+  const item = yield* itemForBranchSteps(q, owner, repo, branch);
+  if (!item) return null;
+  const opened = yield* getItemPullRequestSteps(q, item.id);
+  return opened !== null && opened.pullNumber !== pullNumber ? null : item;
+}
+
 export async function prepareCommentDelivery(
-  event: string,
-  body: unknown,
+  delivery: FeedbackDelivery,
   now: number,
   filter: PullCommentFilter = NO_FILTER,
-  options?: {
-    owned(target: CommentTarget): Promise<boolean>;
-    wait?: PullFeedbackWait;
-    trust?: FeedbackTrust | null;
-  },
+  trust: FeedbackTrust = UNTRUSTED,
+  wait?: PullFeedbackWait,
 ): Promise<((q: Q) => Steps<CommentReceipt>) | null> {
-  const payload = record(body);
-  const repository = record(payload.repository);
-  const owner = record(repository.owner).login;
-  const repo = repository.name;
-  if (typeof owner !== "string" || typeof repo !== "string") return null;
-  const name = `${owner}/${repo}`;
-  const comment =
-    event === "pull_request_review"
-      ? record(payload.review)
-      : event === "pull_request_review_comment" || event === "issue_comment"
-        ? record(payload.comment)
-        : null;
-  if (comment === null) return null;
-  const expected = event === "pull_request_review" ? "submitted" : "created";
-  if (payload.action !== expected) return null;
-  const source =
-    event === "issue_comment" ? "conversation" : expected === "submitted" ? "review" : "inline";
-  const issue = record(payload.issue);
-  const pull = record(payload.pull_request);
-  const head = record(pull.head);
-  const pullNumber = source === "conversation" ? issue.number : pull.number;
-  if (typeof pullNumber !== "number") return null;
-  const branch = head.ref;
-  const headRepositoryId = record(head.repo).id;
-  let target: CommentTarget;
-  if (source === "conversation") {
-    if (issue.pull_request === undefined) return null;
-    target = { owner, repo, pullNumber };
-  } else {
-    if (
-      typeof branch !== "string" ||
-      typeof headRepositoryId !== "number" ||
-      headRepositoryId !== repository.id
-    )
-      return null;
-    if (
-      source === "review" &&
-      (typeof comment.state !== "string" || comment.state.toLowerCase() !== "commented")
-    )
-      return null;
-    target = { owner, repo, branch };
-  }
-  if (options && !(await options.owned(target))) return null;
-  const trust = options?.trust ?? UNTRUSTED;
-  const accept = await commentRules(name, filter, trust);
+  const { repository, pullNumber, source, feedback: comment } = delivery;
+  if (source === "review" && comment.state !== "commented") return null;
+  const accept = await commentRules(repository, filter, trust);
   const accepted = accept(comment, source);
   if (!accepted) return null;
-  const wait = options && "wait" in options ? options.wait : await filter.commentWait?.(name);
+  const quiet = source === "review" ? wait : await filter.commentWait?.(repository);
   return function* (q: Q): Steps<CommentReceipt> {
-    const item =
-      "branch" in target
-        ? yield* itemForBranchSteps(q, owner, repo, target.branch)
-        : yield* itemForPullSteps(q, owner, repo, target.pullNumber);
+    const item = yield* feedbackItemSteps(q, delivery);
     if (item === null) return NOT_RECORDED;
-    if ("branch" in target) {
-      const opened = yield* getItemPullRequestSteps(q, item.id);
-      if (opened !== null && opened.pullNumber !== pullNumber) return NOT_RECORDED;
-    }
     const drop: DroppedFeedback = {
-      repository: name,
+      repository,
       kind:
         source === "conversation"
           ? "issue_comment"
           : source === "review"
             ? "review"
-            : comment.in_reply_to_id === undefined
+            : comment.replyTo === null
               ? "review_comment"
               : "review_reply",
       githubId: comment.id,
-      url: comment.html_url,
+      url: comment.url,
       body: comment.body,
       now,
     };
     const at = { itemId: item.id, pullNumber };
-    if (!(yield* trustedFeedbackSteps(q, comment.user, trust, at, drop))) return NOT_RECORDED;
+    if (!(yield* trustedFeedbackSteps(q, comment.actor, trust, at, drop))) return NOT_RECORDED;
     return yield* recordAndReactSteps(
       q,
       { ...accepted, itemId: item.id, pullNumber, receivedAt: now },
-      wait,
+      quiet,
     );
   };
 }
-
-type CommentTarget = { owner: string; repo: string } & (
-  | { pullNumber: number }
-  | { branch: string }
-);
 
 export type CommentReceipt = { recorded: boolean; enqueued: boolean };
 
@@ -468,6 +448,7 @@ export async function handlePullComments(
   const pullNumber = open.at(-1)?.pullNumber ?? ci!.pullNumber;
   if (item.state === "merge_queue") {
     const queue = await caps.leaveMergeQueue(item, pullNumber);
+    if (queue === "queued") return "wait";
     if (queue === "merged" || queue === "closed") {
       await store.run(function* (q) {
         const comments = yield* pendingPullCommentsSteps(q, itemId);
@@ -647,10 +628,4 @@ function indent(text: string): string {
     .split("\n")
     .map((line) => `   ${line}`)
     .join("\n");
-}
-
-function record(value: unknown): Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
 }

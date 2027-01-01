@@ -1,3 +1,4 @@
+import { deliverGitHub } from "./github-delivery";
 import { describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { JOB_KIND } from "../src/core";
@@ -7,6 +8,7 @@ import {
   beginImplementRun,
   bindLinearSessionTask,
   claimNextJob,
+  completeJob,
   completeMergedItem,
   consumeWorkspaceBootstrap,
   deferWorkItem,
@@ -30,7 +32,7 @@ import {
   pgSchema,
   type Job,
 } from "../src/db";
-import { acceptGitHubDelivery, worktreeBranch } from "../src/loop";
+import { worktreeBranch } from "../src/loop";
 import { mergeAcceptedWork } from "../src/loop/accepted-work";
 import type { RunnerCommand } from "../src/runner-protocol";
 import { RUNNER_LEASE_GRACE_MS } from "../src/runner-protocol";
@@ -41,12 +43,11 @@ import { linkReviewers, permissionCalls, reviewer } from "./linked-reviewers";
 import {
   EXECUTION_QUEUES,
   HOUR,
-  JOB_LEASE_MS,
   MINUTE,
   World,
   leaseRunnerWork,
   factsOf,
-  unexpectedViolations,
+  violations,
 } from "./workflow-world";
 import { repositoryBinding } from "./repository-binding";
 import { CURRENT_RUNNER_RELEASE } from "./pglite-fixtures";
@@ -103,7 +104,7 @@ describe("combined recovery scenarios", () => {
           jobKey,
           now: w.now,
         });
-      expect((await getJob(w.db, first))?.status).toBe("running");
+      expect((await getJob(w.db, first))?.status).toBe("cancelled");
       expect(await second()).toBe(first);
       expect(await getJob(w.db, first)).toMatchObject({
         status: "pending",
@@ -118,7 +119,7 @@ describe("combined recovery scenarios", () => {
       expect(await pendingRestartHandoff(w.db, id)).toEqual({
         handoff: "second failure",
       });
-      expect(await unexpectedViolations(w.db, w.now)).toEqual([]);
+      expect(await violations(w.db, w.now)).toEqual([]);
     } finally {
       await w.close();
     }
@@ -146,7 +147,7 @@ describe("combined recovery scenarios", () => {
       await w.settle();
       expect((await factsOf(w.db, id)).state).not.toBe("merge_queue");
       expect((await itemJobs(w, id)).some((job) => job.queue === JOB_KIND.merge)).toBe(false);
-      expect(await unexpectedViolations(w.db, w.now)).toEqual([]);
+      expect(await violations(w.db, w.now)).toEqual([]);
     } finally {
       await w.close();
     }
@@ -212,7 +213,7 @@ describe("combined recovery scenarios", () => {
       await w.settle();
       expect(await factsOf(w.db, id)).toMatchObject({ state: "merged", version: merged.version });
       expect(await liveExecution(w, id)).toEqual([]);
-      expect(await unexpectedViolations(w.db, w.now)).toEqual([]);
+      expect(await violations(w.db, w.now)).toEqual([]);
     } finally {
       await w.close();
     }
@@ -264,7 +265,7 @@ describe("combined recovery scenarios", () => {
         ignoredComments: () => ({ bots: [], markers: [] }),
         ...permissionCalls(),
       };
-      expect(await acceptGitHubDelivery(w.db, delivery, w.now, filter)).toBe(true);
+      expect(await deliverGitHub(w.db, delivery, w.now, filter)).toBe(true);
       const reviews = async () =>
         (await pendingChangeRequests(w.db, id)).map((review) => review.reviewId);
       expect(await reviews()).toEqual([42]);
@@ -275,16 +276,16 @@ describe("combined recovery scenarios", () => {
 
       await w.crash();
       await w.start();
-      expect(await acceptGitHubDelivery(w.db, delivery, w.now, filter)).toBe(false);
+      expect(await deliverGitHub(w.db, delivery, w.now, filter)).toBe(false);
       await w.crash();
       w.advance(1_000);
       await w.start();
-      expect(await acceptGitHubDelivery(w.db, delivery, w.now, filter)).toBe(false);
+      expect(await deliverGitHub(w.db, delivery, w.now, filter)).toBe(false);
       expect(await reviews()).toEqual([42]);
       expect(await jobs()).toEqual(effects);
       expect((await liveExecution(w, id)).map((job) => job.id)).toEqual(merge);
       expect((await factsOf(w.db, "merge_active_run")).state).toBe("verifying");
-      expect(await unexpectedViolations(w.db, w.now)).toEqual([]);
+      expect(await violations(w.db, w.now)).toEqual([]);
     } finally {
       await w.close();
     }
@@ -314,7 +315,7 @@ describe("combined recovery scenarios", () => {
             restartHold: false,
             runStatus: "lost",
           });
-        expect(await unexpectedViolations(w.db, w.now)).toEqual([]);
+        expect(await violations(w.db, w.now)).toEqual([]);
       };
       await check();
       await w.crash();
@@ -331,20 +332,21 @@ describe("combined recovery scenarios", () => {
     }
   });
 
-  test("clock discontinuity: a dead job's lease that looks live after the clock steps back never runs a second agent", async () => {
+  test("clock discontinuity: a dead job whose lease looks live after the clock steps back gives way to one agent", async () => {
     const w = await World.seeded(["running"]);
     try {
+      const dead = (await itemJobs(w, "running")).find((job) => job.status === "running")!;
       await w.crash();
       w.advance(-HOUR);
+      expect(dead.lockedUntil).toBeGreaterThan(w.now);
       await w.start();
+      expect((await getJob(w.db, dead.id))?.status).toBe("cancelled");
+      expect(await completeJob(w.db, dead, w.now)).toBe(false);
       const execution = [JOB_KIND.start, JOB_KIND.resume, JOB_KIND.reverify];
-      expect(await claimNextJob(w.db, { now: w.now, queues: execution })).toBeNull();
-      await w.settle();
-      expect(await claimNextJob(w.db, { now: w.now, queues: execution })).toBeNull();
-      w.advance(HOUR + JOB_LEASE_MS);
-      const claimed = await claimNextJob(w.db, { now: w.now, queues: execution });
-      expect(claimed?.queue).toBe(JOB_KIND.resume);
-      expect(await claimNextJob(w.db, { now: w.now, queues: execution })).toBeNull();
+      const claim = () => claimNextJob(w.db, { now: w.now, queues: execution });
+      expect((await claim())?.queue).toBe(JOB_KIND.resume);
+      expect(await claim()).toBeNull();
+      expect(await liveExecution(w, "running")).toHaveLength(1);
       expect((await factsOf(w.db, "running")).recoveryAttempts).toBe(1);
     } finally {
       await w.close();
@@ -418,18 +420,7 @@ async function runnerWorld() {
   const work = controller();
   await work.assign(command);
   await work.acknowledge("box", command.id);
-  await work.heartbeat(
-    "box",
-    1,
-    host,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    [{ runId: run.id, generation: 1 }],
-    undefined,
-    [],
-  );
+  await work.heartbeat("box", host, undefined, undefined, [{ runId: run.id, generation: 1 }], []);
   return { w, controller, run, command, host, workspaceId: workspace.id };
 }
 
@@ -463,7 +454,7 @@ describe("runner control across Paws restarts", () => {
         expect(await factsOf(w.db, "item")).toMatchObject({ state: "paused", liveJobs: [] });
         expect((await runnerOccupancy(w.db, "box", w.now)).occupied).toBe(1);
         expect(await runnerCancelPending(w.db, "box")).toBe(true);
-        expect(await unexpectedViolations(w.db, w.now)).toEqual([]);
+        expect(await violations(w.db, w.now)).toEqual([]);
       };
       await held();
       await w.crash();
@@ -471,7 +462,7 @@ describe("runner control across Paws restarts", () => {
       await held();
       await controller().acknowledge("box", cancel.id);
       w.advance(cancel.expiresAt - w.now + RUNNER_LEASE_GRACE_MS + 1);
-      await controller().heartbeat("box", 1, host, undefined, undefined, undefined, undefined, [
+      await controller().heartbeat("box", host, undefined, undefined, [
         { runId: run.id, generation: 1 },
       ]);
       await w.stop();
@@ -484,14 +475,10 @@ describe("runner control across Paws restarts", () => {
 
       await controller().heartbeat(
         "box",
-        1,
         host,
         undefined,
         undefined,
-        undefined,
-        undefined,
         [],
-        undefined,
         [{ runId: run.id, generation: 1, commandId: command.id }],
       );
       expect(await runnerCancelPending(w.db, "box")).toBe(false);
@@ -519,7 +506,7 @@ describe("runner control across Paws restarts", () => {
         else await w.stop();
         await w.start();
         await expect(controller().currentAsync(run.id, 1)).rejects.toThrow(RunnerWorkFencedError);
-        await controller().heartbeat("box", 1, {}, undefined, undefined, undefined, undefined, [
+        await controller().heartbeat("box", {}, undefined, undefined, [
           { runId: run.id, generation: 1 },
         ]);
         await expect(controller().currentAsync(run.id, 1)).rejects.toThrow(RunnerWorkFencedError);
@@ -532,7 +519,7 @@ describe("runner control across Paws restarts", () => {
         liveJobs: ["run.resume:pending"],
       });
       expect((await liveExecution(w, "item")).map((job) => job.status)).toEqual(["pending"]);
-      expect(await unexpectedViolations(w.db, w.now)).toEqual([]);
+      expect(await violations(w.db, w.now)).toEqual([]);
     } finally {
       await w.close();
     }

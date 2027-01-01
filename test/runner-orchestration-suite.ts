@@ -7,7 +7,7 @@ import { probeRunnerOrchestration } from "./local/runner-orchestration";
 
 export const RUNNER_ORCHESTRATION_PARTS = [
   { scenarios: ["success", "error", "cancelled"], observations: 7 },
-  { scenarios: ["reassigned", "stale", "merge"], observations: 6 },
+  { scenarios: ["merge"], observations: 2 },
   {
     scenarios: [
       "unavailable",
@@ -18,7 +18,7 @@ export const RUNNER_ORCHESTRATION_PARTS = [
     ],
     observations: 7,
   },
-  { scenarios: ["reverify-lease", "rebase"], observations: 4 },
+  { scenarios: ["rebase"], observations: 2 },
   { scenarios: ["rebase-failing"], observations: 2 },
   { scenarios: ["rebase-unreachable", "rebase-empty-report"], observations: 4 },
   { scenarios: ["rebase-missing-check"], observations: 2 },

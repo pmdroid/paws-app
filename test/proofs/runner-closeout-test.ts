@@ -14,6 +14,7 @@ import { seed } from "../pglite-fixtures";
 import { RUNNER_LEASE_MS, RunnerResultSchema } from "../../src/runner-protocol";
 import candidateCi, { checks } from "./candidate-ci-shards";
 import { ACME, type Proof } from "./harness";
+import { checksOf } from "../closeout-runner";
 
 let pendingAtTurnEnd = false;
 let checksElapsed = 0;
@@ -31,7 +32,9 @@ export default {
   ],
   summary:
     "Closeout accepts a checks command that takes longer than one lease before pull request CI.",
-  policy: candidateCi.policy.replace('full_on: ["widgets.txt"]', 'always: ["widgets.test.ts"]'),
+  policy: candidateCi.policy
+    .replace("    run_in: ci\n", "")
+    .replace('full_on: ["widgets.txt"]', 'always: ["widgets.test.ts"]'),
   agent: candidateCi.agent,
   remoteExecution(db) {
     const remote = candidateCi.remoteExecution(db);
@@ -40,9 +43,11 @@ export default {
       agentForItem() {
         const run = remote.agentForItem();
         return async (options) => {
-          if (options.checksCommand) {
+          if (checksOf(options)) {
             const [item] = await listWorkItems(db);
             const runId = item!.currentRunId!;
+            const setRun = (status: "active" | "ended") =>
+              seed(db, (q) => q.orm.update(q.t.run).set({ status }).where(eq(q.t.run.id, runId)));
             const repo = (await getWorkItemRepository(db, item!.id))!;
             const setRemote = (remoteUrl: string) =>
               seed(db, (q) =>
@@ -72,6 +77,7 @@ export default {
               expiresAt: start + 10 * RUNNER_LEASE_MS,
             };
             await setRemote(remoteUrl);
+            await setRun("active");
             try {
               await work.assign({
                 ...identity,
@@ -88,22 +94,15 @@ export default {
                 id: "checks",
                 generation: 2,
                 closeoutRulesFirst: true,
-                rulecheckMode: options.checksCommand.rulecheckMode,
+                rulecheckMode: checksOf(options)!.rulecheckMode,
               });
               await work.acknowledge(paired.runnerId, "checks");
               await assert.rejects(work.currentAsync(runId, 1), /fenced/);
               for (let beat = 0; beat < 3; beat++) {
                 now += RUNNER_LEASE_MS;
-                const reply = await work.heartbeat(
-                  paired.runnerId,
-                  1,
-                  {},
-                  undefined,
-                  undefined,
-                  undefined,
-                  undefined,
-                  [{ runId, generation: 2 }],
-                );
+                const reply = await work.heartbeat(paired.runnerId, {}, undefined, undefined, [
+                  { runId, generation: 2 },
+                ]);
                 assert.equal(reply.leases[0]?.expiresAt, now + RUNNER_LEASE_MS);
               }
               const result = await run(options);
@@ -122,6 +121,7 @@ export default {
               checksElapsed = now - start;
               return result;
             } finally {
+              await setRun("ended");
               await setRemote(repo.remoteUrl);
             }
           }
@@ -143,7 +143,7 @@ export default {
   },
   async run(proof) {
     const { workspace, userId, pair } = await workspaceWithRunners(proof.store, ACME.repository);
-    paired = { workspaceId: workspace.id, runnerId: await pair("checks-proof", 1, null) };
+    paired = { workspaceId: workspace.id, runnerId: await pair("checks-proof") };
     await proof.start(ACME, { actor: { workspaceId: workspace.id, userId } });
     const opened = await proof.waitFor(
       "Closeout accepts the candidate and opens the pull request while CI is pending",

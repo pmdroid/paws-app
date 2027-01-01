@@ -7,7 +7,7 @@ import type {
 } from "./api";
 
 type Schema = Readonly<Record<string, JsonValue>>;
-type Place = "form" | "setting" | "secret" | "field" | "choice" | "part";
+type Place = "form" | "setting" | "secret" | "field" | "choice" | "part" | "row" | "value";
 type Meta = Readonly<Record<string, unknown>>;
 
 /* Why: A package brings its own copy of this class, so instanceof can't recognise its errors. */
@@ -37,7 +37,17 @@ const META: Readonly<Record<Place, readonly string[]>> = {
   field: WORDS,
   choice: WORDS,
   part: WORDS,
+  row: WORDS,
+  value: [...WORDS, "shows"],
 };
+/* Invariant: What a page may show a value as, with the only type that fits. A choice, a switch, a number and a text need no word for it. */
+const SHOWS: Readonly<Record<string, string>> = {
+  time: "number",
+  link: "string",
+  work: "string",
+};
+const UNTITLED: readonly Place[] = ["form", "part", "row", "value"];
+const CHILD: Partial<Record<Place, Place>> = { form: "setting", row: "value" };
 const SCOPES = ["installation", "workspace", "member", "repository"];
 const LIMITS = [
   "min_length",
@@ -101,6 +111,8 @@ function checkType(
     if ("id" in own) refuse(at, ".meta({ id }) isn't possible here.");
     meta = { ...own, ...meta };
     const def = definitionOf(type);
+    if (def.type === "default" && place === "value")
+      refuse(at, "Paws keeps a value as it was written, so it can't have a default.");
     if (def.type !== "optional" && def.type !== "default") break;
     type = def.innerType as z.core.$ZodTypes;
   }
@@ -108,7 +120,9 @@ function checkType(
   const known = [...META[place], ...(def.type === "array" ? ["uniqueItems"] : [])];
   const unknown = Object.keys(meta).find((key) => !known.includes(key));
   if (unknown !== undefined) refuse(at, `Paws doesn't know "${unknown}" in .meta() here.`);
-  if (place !== "form" && place !== "part" && !text(meta.title))
+  if (meta.shows !== undefined && SHOWS[String(meta.shows)] !== def.type)
+    refuse(at, `it can't be shown as "${String(meta.shows)}".`);
+  if (!UNTITLED.includes(place) && !text(meta.title))
     refuse(at, `give ${place === "choice" ? "each choice" : "it"} a title with .meta().`);
   const inside = (child: z.core.$ZodType, name: string, as: Place = "part") =>
     checkType(child, name, as, [...parents, type]);
@@ -138,7 +152,7 @@ function checkType(
     case "object":
       if (!isStrict(def)) refuse(at, "use z.strictObject().");
       for (const [key, child] of Object.entries(def.shape))
-        inside(child, at === "" ? key : `${at}.${key}`, place === "form" ? "setting" : "field");
+        inside(child, at === "" ? key : `${at}.${key}`, CHILD[place] ?? "field");
       break;
     case "transform":
     case "pipe":
@@ -176,6 +190,12 @@ function toSchema(form: z.ZodObject): Schema {
 export function optionsSchema(options: z.ZodObject): Schema {
   checkType(options, "", "part");
   return toSchema(options);
+}
+
+/* Why: A plugin's rows and its buttons' forms are checked and drawn by Paws, which gets plain JSON and no Zod object. */
+export function valueSchema(values: z.ZodObject): Schema {
+  checkType(values, "", "row");
+  return toSchema(values);
 }
 
 function secretSlot([id, type]: [string, z.core.$ZodType]): PluginSecretSlot {

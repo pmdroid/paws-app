@@ -1,3 +1,13 @@
+import type { RecordedApproval } from "../core";
+
+export type {
+  Approval,
+  ApprovalFile,
+  ApprovalItem,
+  ChangedContent,
+  RecordedApproval,
+} from "../core";
+
 export const SPEC_VERSION = "0.1" as const;
 
 export const SPEC_COMMIT = "4d0b6d8" as const;
@@ -51,6 +61,7 @@ export type PolicyCommand = {
   after?: string[];
   optional?: boolean;
   ci?: string;
+  run_in?: "ci";
   recheck?: boolean;
   since?: string[];
   select?: TestSelect;
@@ -65,16 +76,13 @@ export type TestResources = { cpus: number; memory_gb: number };
 export type { FailedTest } from "./tests/types";
 import type { FailedTest, StoredTestSelection } from "./tests/types";
 
-export type TestSelect = {
-  runner: "bun" | "vitest" | "jest" | "go" | "cargo" | "nextest" | "pytest";
-  always?: string[];
-  full_on?: string[];
-  ci_only?: string[];
-  max_selected?: number;
-  over_max?: "full" | "direct";
-  package_roots?: string[];
-};
+import type { TestSelect } from "../plugins";
+export type { TestSelect };
 
+import type { IssueMatch } from "../core";
+export type IssueMatchMode = "inform" | "block" | "off";
+
+export type { PointAnswer, IssueMatch } from "../core";
 export type PolicyReview = {
   id: string;
   kind: "review";
@@ -82,6 +90,7 @@ export type PolicyReview = {
   skill: string;
   independence: Independence;
   failOn: Severity;
+  issueMatch?: IssueMatchMode;
   scope?: ReviewScope;
   parallel?: boolean;
   minChangedLines?: number;
@@ -96,7 +105,7 @@ export type ReviewScope = "candidate" | "diff";
 
 export type EvidenceMedia = "image" | "video";
 
-export type EvidenceApprovalMode = "human";
+export type PreviewApprovalMode = "human";
 
 export type PolicyEvidence = {
   id: string;
@@ -105,7 +114,6 @@ export type PolicyEvidence = {
   media?: EvidenceMedia[];
   minimum?: number;
   hint?: string;
-  approval?: EvidenceApprovalMode;
   paths?: PolicyPaths;
   except?: PolicyPaths;
   after?: string[];
@@ -117,7 +125,7 @@ export type PolicyPreview = {
   id: string;
   kind: "preview";
   gate: Gate;
-  approval: EvidenceApprovalMode;
+  approval: PreviewApprovalMode;
   hint?: string;
   paths?: PolicyPaths;
   except?: PolicyPaths;
@@ -139,6 +147,8 @@ export type PolicyVerify = {
   gate: Gate;
   stageId: string;
   config: VerifyConfig;
+  /* Why: A person decides even when the check passes. */
+  approval?: "always";
   paths?: PolicyPaths;
   except?: PolicyPaths;
   after?: string[];
@@ -170,14 +180,6 @@ export type PolicyItem =
   | PolicyPreview
   | PolicyVerify;
 
-export type PolicySetupStep = {
-  id: string;
-  exec: string[];
-  timeoutSeconds: number;
-  paths?: PolicyPaths;
-  except?: PolicyPaths;
-};
-
 export type PolicyProfile = { skip?: string[]; add?: string[] };
 
 export type PolicyProfiles = Record<string, PolicyProfile>;
@@ -199,15 +201,12 @@ export type PolicyDocument = {
   profiles?: PolicyProfiles;
   imports?: PolicyImport[];
   items?: PolicyItem[];
-  setup?: PolicySetupStep[];
 };
 
 export type PolicyFile = {
   path: string;
   sha256: string;
 };
-
-export type PolicySource = "repo" | "none";
 
 export type RerunCiMode = "all" | "failed";
 
@@ -228,6 +227,7 @@ export type ResolvedCommand = ProfileMarks & {
   except?: string[];
   after?: string[];
   ci?: string;
+  run_in?: "ci";
   recheck?: boolean;
   since?: string[];
   select?: TestSelect;
@@ -244,6 +244,7 @@ export type ResolvedReview = ProfileMarks & {
   skill: string;
   independence: Independence;
   failOn: Severity;
+  issueMatch?: IssueMatchMode;
   scope?: ReviewScope;
   parallel?: boolean;
   minChangedLines?: number;
@@ -260,18 +261,19 @@ export type ResolvedEvidence = ProfileMarks & {
   media: EvidenceMedia[];
   minimum: number;
   hint?: string;
-  approval?: EvidenceApprovalMode;
   paths?: string[];
   except?: string[];
   after?: string[];
   recheck?: boolean;
+  /* Why: Another check shows these files to a person, so only files of the commit being checked count. */
+  thisCommit?: true;
 };
 
 export type ResolvedPreview = ProfileMarks & {
   id: string;
   kind: "preview";
   gate: Gate;
-  approval: EvidenceApprovalMode;
+  approval: PreviewApprovalMode;
   hint?: string;
   paths?: string[];
   except?: string[];
@@ -286,14 +288,13 @@ export type PublishedEvidence = {
   commit: string;
 };
 
-export type EvidenceApproval = {
+export type PreviewApproval = {
   task: string;
   checkId: string;
-  evidenceIds: string[];
+  commit: string;
+  url: string;
   approvedBy: string;
   approvedAt: string;
-  commit?: string;
-  url?: string;
 };
 
 export type ResolvedSetup = {
@@ -369,19 +370,6 @@ export type ResolvedPolicyAbsent = {
 
 export type ResolvedPolicy = ResolvedPolicyPresent | ResolvedPolicyAbsent;
 
-export type PolicyIdentity = {
-  specVersion: SpecVersion;
-  files: PolicyFile[];
-  items: ResolvedRequirement[];
-  setup?: ResolvedSetup[];
-  // Why: Omitted when there are no rules, so a policy without rules keeps its digest.
-  rules?: ResolvedRule[];
-  retry?: RetryPolicy;
-  rerun?: RerunPolicy;
-  review_first?: ReviewFirstPolicy;
-  profiles?: PolicyProfiles;
-};
-
 export type PolicyLoadResult =
   | { ok: true; policy: ResolvedPolicy }
   | {
@@ -449,6 +437,7 @@ export type CommandRecord = {
 };
 
 export type CiProvenance = {
+  log?: string;
   run: string | null;
   checks: CiCheckConclusion[];
 };
@@ -457,6 +446,8 @@ export type CiCheckConclusion = { name: string; conclusion: string; url: string 
 
 export type CiResult = CiProvenance & { id: string };
 
+export class DraftCiTimeout extends Error {}
+export class DraftConflict extends Error {}
 export type CiSource = CiResult | { id: string; later: () => Promise<CiResult | null> };
 
 export type CarriedPass = { id: string; head: string };
@@ -487,6 +478,7 @@ export type ReviewRecord = {
   evaluator: ProducerIdentity;
   producer: ReviewProducer;
   findings: Finding[];
+  issueMatch?: IssueMatch;
   artifacts: Artifact[];
   carried?: { head: string };
 };
@@ -522,6 +514,7 @@ export type DecisionItem = {
     displayName: string;
     stageId: string;
     visualReview?: true;
+    approval?: RecordedApproval;
     findings: Finding[];
     evidence: { id: string; sha256: string }[];
   };
@@ -596,6 +589,8 @@ export type ReviewRequest = {
   base: string;
   head: string;
   policyDigest: string;
+  /* Invariant: The number that this review gets when it is recorded, so the same round asks only once. */
+  round: number;
   worktree: string;
   earlier?: readonly EarlierFinding[];
 };
@@ -611,6 +606,7 @@ export type EarlierFinding = {
 export type ReviewResult = {
   producer: ReviewProducer;
   findings: Finding[];
+  issueMatch?: IssueMatch;
   artifacts: Artifact[];
 };
 

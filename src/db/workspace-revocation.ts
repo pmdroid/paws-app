@@ -2,10 +2,10 @@ import { and, asc, count, eq, isNull, max, notInArray, or, sql } from "drizzle-o
 import { alias } from "drizzle-orm/pg-core";
 import { TERMINAL_WORK_ITEM_STATES } from "../core";
 import { applyWorkCommandSteps } from "./commands";
-import { commandInstance } from "./command-delivery";
 import { emitJobReady } from "./jobs";
 import type { Q, Steps, Db } from "./db";
 import { delegatedLinearUserIdSql } from "./linear-sessions";
+import { revokeMemberMcpGrantsSteps } from "./mcp-connections";
 import { deleteMemberPluginValuesSteps } from "./plugin-scoped-values";
 import {
   auditWorkspaceAccessSteps,
@@ -26,7 +26,6 @@ type RevocationChange = {
 export function* changeWorkspaceRevocationSteps(
   q: Q,
   input: RevocationChange,
-  self: string | undefined,
   notifications: { ready: boolean },
 ) {
   yield* holdMembershipAdminSteps(q, input.workspaceId, input.actorId);
@@ -54,7 +53,6 @@ export function* changeWorkspaceRevocationSteps(
         input.now,
         WORKSPACE_REVOKED_RESPONSE,
         { responseOnly: true, keepPullRequest: true },
-        self,
         notifications,
       );
       if (result.deferred) continue;
@@ -78,7 +76,7 @@ export async function changeWorkspaceRevocation(
 ): Promise<string[]> {
   const notifications = { ready: false };
   const stopped = await store.transaction((q) =>
-    changeWorkspaceRevocationSteps(q, input, commandInstance(store), notifications),
+    changeWorkspaceRevocationSteps(q, input, notifications),
   );
   if (notifications.ready) emitJobReady(store);
   return stopped;
@@ -95,6 +93,10 @@ export function* recordWorkspaceRevocationSteps(q: Q, input: RevocationChange): 
       })
       .where(and(eq(m.workspaceId, input.workspaceId), eq(m.userId, input.userId))),
   );
+  /* Security: Restoring ends them too: a connection approved while the member was being removed, or
+   * left over from an earlier removal, must not come back.
+   */
+  yield* revokeMemberMcpGrantsSteps(q, { ...input, reason: "member_removed" });
   if (!input.revoked) return;
   yield* deleteMemberPluginValuesSteps(q, input.workspaceId, input.userId);
   const owned = and(

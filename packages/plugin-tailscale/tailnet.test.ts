@@ -204,7 +204,7 @@ test("the policy reading finds tag owners and rules in acls and grants", () => {
     readPolicy({
       tagOwners: { [PAWS_RUNNER_TAG]: [] },
       acls: [
-        { action: "accept", src: [PAWS_RUNNER_TAG], dst: ["100.64.0.1:8787"] },
+        { action: "accept", src: [PAWS_RUNNER_TAG], dst: ["100.64.0.1:8791"] },
         { action: "accept", src: ["group:dev"], dst: [`${PAWS_RUNNER_TAG}:*`] },
       ],
     }),

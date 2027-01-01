@@ -3,7 +3,6 @@ import { runner } from "./candidate-ci-shards";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { createAccountManagement } from "../../src/account-management";
-import { runAgent } from "../../src/acp";
 import * as data from "../../src/db";
 import {
   createFakeIssueVmDriver,
@@ -55,7 +54,6 @@ export default {
     },
   }),
   remoteExecution: (db) => ({
-    agentForSession: () => runAgent,
     agentForItem: (itemId) =>
       cloneRunnerPg(
         { owner: "acme", repo: "widgets" },
@@ -126,7 +124,7 @@ export default {
         now,
       }),
     );
-    const enrolling = enrollingVmDriver(db, driver, { workspaceId, userId }, [repository]);
+    const enrolling = enrollingVmDriver(db, driver, { workspaceId, userId });
     const sweep = createIssueVmSweep(db, {
       drivers: { "exe-dev": enrolling.driver },
       now: Date.now,
@@ -168,7 +166,6 @@ export default {
         questionId: open.id,
         answer: "No",
         answeredBy: "paws:" + userId,
-        answeredByName: "first-admin",
       }),
       "answered",
     );

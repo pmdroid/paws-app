@@ -1,7 +1,11 @@
 import { resolve, sep } from "node:path";
+import { checkStage } from "./check-extension";
 import { compareStageScreenshots } from "./stage-image";
 import type { RunAgentOptions, RunAgentResult } from "../acp";
 import {
+  approvalFiles,
+  ApprovalRefused,
+  parseApproval,
   parseFindings,
   reviewIndependenceFailure,
   type CandidateIdentity,
@@ -13,12 +17,16 @@ import {
   createPluginRegistry,
   type JsonValue,
   type CandidateSide,
+  type AgentEvidence,
+  type FileChange,
+  type ReviewOutcome,
   type StageTool,
   type ToolRequest,
   type ToolResult,
   type VisitPagesRequest,
   type PageObservation,
   type ObservationHandle,
+  type CheckExtension,
   type StageNeed,
   type StagePlugin,
   type VerifyContext,
@@ -31,6 +39,8 @@ type Attempt = Omit<VerifyInput, "config">;
 // Security: A checkout reviewer has access to the candidate source. Require an isolated host instead.
 export type StageHost = {
   signal: AbortSignal;
+  /* Why: The check's name in the Closeout file, which may differ from the plugin's. */
+  checkId?: string;
   assertCurrent(): Promise<void>;
   candidate?: {
     commands: CloseoutCommandPort;
@@ -58,6 +68,9 @@ export type StageHost = {
   };
   evidence?: Pick<EvidenceStore, "save">;
   reportProgress?(note: string): Promise<void>;
+  agentEvidence?(checkId: string): Promise<AgentEvidence>;
+  changes?(): Promise<readonly FileChange[]>;
+  reviews?(): Promise<readonly ReviewOutcome[]>;
 };
 
 // Security: Spreading a work item could leak private fields into the plugin.
@@ -151,13 +164,16 @@ async function untilStopped<T>(work: Promise<T>, signal: AbortSignal): Promise<T
   }
 }
 
-export function installStage<N extends StageNeed>(plugin: StagePlugin<N>, config: JsonValue = {}) {
+export function installStage<N extends StageNeed>(
+  installed: StagePlugin<N> | CheckExtension,
+  config: JsonValue = {},
+) {
+  const plugin = checkStage(installed as StagePlugin<StageNeed> | CheckExtension);
   if (plugin.phase !== "verify" && plugin.phase !== "work") throw new Error("Invalid stage phase");
   const registry = createPluginRegistry([{ definition: plugin.definition, config }]);
   const definition = registry.resolveInstalled("stage", plugin.definition.name)!;
   const needs = definition.needs;
   const pinned = structuredClone(config);
-  const run = plugin.run.bind(plugin);
   return async (input: Attempt, host: StageHost): Promise<VerifyVerdict> => {
     if (needs.includes("runIndependentVerifier") && host.isolatedVerifier && host.candidate) {
       const workspace = resolve(host.isolatedVerifier.workspace) + sep;
@@ -253,6 +269,7 @@ export function installStage<N extends StageNeed>(plugin: StagePlugin<N>, config
           attempt: input.round,
           headCommit: input.head,
           displayName,
+          ...(source.type.startsWith("application/json") ? { json: true } : {}),
           source,
         });
         saved.add(id + ":" + sha256);
@@ -261,6 +278,16 @@ export function installStage<N extends StageNeed>(plugin: StagePlugin<N>, config
       async reportProgress(note) {
         await host.reportProgress!(note);
       },
+      async readAgentEvidence(checkId) {
+        if (typeof checkId !== "string" || !checkId || checkId.length > 200)
+          throw new Error("Invalid evidence check");
+        const found = await host.agentEvidence!(checkId);
+        if (found.state === "ready")
+          for (const { id, sha256 } of found.files) saved.add(id + ":" + sha256);
+        return structuredClone(found);
+      },
+      readChanges: async () => structuredClone(await host.changes!()),
+      readReviews: async () => structuredClone(await host.reviews!()),
     };
     if (!host.candidate && !host.pages) delete capabilities.launchTrustedCandidate;
     if (!host.tools) delete capabilities.runTool;
@@ -269,12 +296,17 @@ export function installStage<N extends StageNeed>(plugin: StagePlugin<N>, config
       delete capabilities.runIndependentVerifier;
     if (!host.evidence) delete capabilities.storeEvidence;
     if (!host.reportProgress) delete capabilities.reportProgress;
+    if (!host.agentEvidence) delete capabilities.readAgentEvidence;
+    if (!host.changes) delete capabilities.readChanges;
+    if (!host.reviews) delete capabilities.readReviews;
     try {
-      return await withStageContext<N>(
+      const turn = { signal: host.signal, checkId: host.checkId ?? definition.name };
+      return await withStageContext<StageNeed>(
         definition,
         host,
         capabilities,
-        (context) => untilStopped(run(stageInput(input, pinned), context), host.signal),
+        (context) =>
+          untilStopped(plugin.run(stageInput(input, pinned), context, turn), host.signal),
         saved,
       );
     } finally {
@@ -327,6 +359,13 @@ export async function withStageContext<N extends StageNeed>(
     });
     if (failure) throw failure.error;
     await current();
+    if (verdict.kind === "needs_approval") {
+      const approval = parseApproval(verdict);
+      for (const entry of approval.show)
+        if (approvalFiles([entry]).some((ref) => !saved.has(ref.id + ":" + ref.sha256)))
+          throw new ApprovalRefused(`"${entry.title}" shows a file that this run didn't save`);
+      return { kind: "needs_approval" as const, ...approval };
+    }
     if (
       "evidence" in verdict &&
       verdict.evidence.some((ref) => !saved.has(ref.id + ":" + ref.sha256))

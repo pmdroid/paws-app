@@ -10,12 +10,13 @@ import {
   saveRunResult,
   type Db,
 } from "../db";
-import { answerSteps, findOpenQuestion } from "../questions";
+import { findOpenQuestion } from "../questions";
 import { askSteps } from "./operations";
 import { questionEffects } from "./question-effects";
 import { AGENT_HUNG_REASON, AGENT_HUNG_RETRY, AGENT_HUNG_STOP } from "./runner-wait";
 import { seed } from "../../test/pglite-fixtures";
 import { tempStore } from "../../test/pglite";
+import { answerOpenSteps } from "../../test/questions";
 
 const open: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -79,7 +80,7 @@ async function askHung(answer: string, reason = AGENT_HUNG_REASON) {
   expect((await listJobs(db)).filter((job) => job.status === "pending")).toEqual([]);
   clock.advance(60_000);
   const outcome = await db.transaction((q) =>
-    answerSteps(
+    answerOpenSteps(
       q,
       {
         sessionId: "ses",

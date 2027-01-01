@@ -22,7 +22,7 @@ import {
   type SQL,
 } from "drizzle-orm";
 import { type Db, type Q, type Steps } from "./db";
-import { jsonField, jsonFromText, jsonText } from "./json-text";
+import { jsonField } from "./json-text";
 import { auditWorkspaceAccessSteps, workspaceMemberUsableWhere } from "./workspace";
 import { endRevokedRunnerAuthoritySteps, runnerLeaseCutoff } from "./runner-lease";
 import { emitJobReady } from "./jobs";
@@ -36,6 +36,7 @@ import {
 import { enqueueRunnerSetupChecksSteps } from "./runner-setup-hold";
 import { bindPayerAccountsToRunnerSteps } from "./payer-bindings";
 import {
+  RUNNER_SLOTS,
   conversationsInUseSteps,
   runnerOccupancySteps,
   runnerSlotOccupancySql,
@@ -43,12 +44,8 @@ import {
   wakeRunnerSlotWaitsSteps,
 } from "./runner-capacity";
 import type { RunnerFilesystem } from "../runner-protocol";
-import type { VmHostSettings } from "./vm-hosts";
-import { listSkillsSteps, runnerSkillStatesSteps, type RunnerSkillView } from "./skills";
 import { listRunnerRuntimesSteps, type RunnerRuntimeStatus } from "./runner-runtimes";
 import { listRunnerAgentsSteps, type RunnerAgentView } from "./runner-agents";
-import { runnerRepositoryListsSteps, type RunnerRepositoryLists } from "./runner-repositories";
-import { runnerSlotCapacitySql } from "./runner-slot-capacity";
 
 export type RunnerRecord = {
   id: string;
@@ -79,22 +76,13 @@ export function* getRunnerSteps(q: Q, id: string): Steps<RunnerRecord | null> {
   return row ?? null;
 }
 
-export function* listRunnersSteps(
-  q: Q,
-  workspaceId: string,
-  createdSince?: number,
-): Steps<RunnerRecord[]> {
+export function* listRunnersSteps(q: Q, workspaceId: string): Steps<RunnerRecord[]> {
   const { runner } = q.t;
   return yield* q.all(
     q.orm
       .select(runnerColumns(q))
       .from(runner)
-      .where(
-        and(
-          eq(runner.workspaceId, workspaceId),
-          createdSince === undefined ? undefined : gte(runner.createdAt, createdSince),
-        ),
-      )
+      .where(eq(runner.workspaceId, workspaceId))
       .orderBy(runner.createdAt, runner.id),
   );
 }
@@ -148,13 +136,10 @@ type RunnerOverview = RunnerRecord & {
   idle: boolean;
   helpersUndelivered: boolean;
   slots: { used: number; total: number };
-  concurrency: { desired: number | null; applied: number; ceiling: number | null } | null;
   conversations: { used: number; total: number } | null;
   running: RunnerSession[];
-  skills: RunnerSkillView[];
   runtimes: RunnerRuntimeStatus[];
   codingAgents: RunnerAgentView[];
-  repositories: RunnerRepositoryLists;
 };
 
 type RunnerSessionPhase = "working" | "closeout" | "fixing" | "merging";
@@ -360,7 +345,6 @@ export function* listRunnerOverviewSteps(
     workspaceUser: owner,
   } = q.t;
   const sessions = yield* listRunnerSessionsSteps(q, workspaceId, now);
-  const pins = yield* listSkillsSteps(q);
   const conversations = yield* conversationsInUseSteps(
     q,
     (yield* listRunnersSteps(q, workspaceId)).map((entry) => entry.id),
@@ -424,10 +408,6 @@ export function* listRunnerOverviewSteps(
           ),
         ),
         used: runnerSlotOccupancySql(sql`${runner.id}`, now),
-        total: runnerSlotCapacitySql(runner.isolation, capacity.capacity, capacity.desired),
-        applied: capacity.capacity,
-        ceiling: capacity.ceiling,
-        desired: capacity.desired,
         conversation: capacity.conversation,
         ownerName: owner.name,
       })
@@ -477,20 +457,14 @@ export function* listRunnerOverviewSteps(
       unhealthy: row.healthFailure,
       idle: row.busy === 0,
       helpersUndelivered: yield* undeliveredHelperStreakSteps(q, row.id, now, 3),
-      slots: { used: row.used, total: row.total },
+      slots: { used: row.used, total: RUNNER_SLOTS },
       conversations:
         row.conversation === null
           ? null
           : { used: conversations.get(row.id) ?? 0, total: row.conversation },
-      concurrency:
-        row.applied === null
-          ? null
-          : { desired: row.desired, applied: row.applied, ceiling: row.ceiling },
       running: sessions.get(row.id) ?? [],
-      skills: yield* runnerSkillStatesSteps(q, row.id, pins),
       runtimes: yield* listRunnerRuntimesSteps(q, row.id),
       codingAgents: yield* listRunnerAgentsSteps(q, row.id),
-      repositories: yield* runnerRepositoryListsSteps(q, row.id),
     });
   return overview;
 }
@@ -554,14 +528,10 @@ type RunnerEnrollmentRequest = {
   name: string;
   expiresAt: number;
   now: number;
-  adminRepositories?: readonly string[];
   issueVmId?: string;
   issueVmGeneration?: number;
-  kind?: RunnerEnrollmentKind;
-  vmHostSettings?: VmHostSettings;
+  kind?: "vm_host";
 };
-
-export type RunnerEnrollmentKind = "personal" | "vm_host";
 
 export function* createRunnerEnrollmentSteps(q: Q, input: RunnerEnrollmentRequest) {
   const { runnerEnrollment: enrollment } = q.t;
@@ -614,11 +584,9 @@ export function* createRunnerEnrollmentSteps(q: Q, input: RunnerEnrollmentReques
       userId: input.userId,
       name: input.name,
       expiresAt: input.expiresAt,
-      adminRepositories: input.adminRepositories === undefined ? null : input.adminRepositories,
       issueVmId: input.issueVmId ?? null,
       issueVmGeneration: input.issueVmGeneration ?? null,
-      kind: input.kind ?? "personal",
-      vmHostSettings: input.vmHostSettings === undefined ? null : input.vmHostSettings,
+      kind: input.kind,
     }),
   );
 }
@@ -677,11 +645,9 @@ type RunnerEnrollment = {
   userId: string;
   name: string;
   expiresAt: number;
-  adminRepositories: string | null;
   issueVmId: string | null;
   issueVmGeneration: number | null;
   kind: string;
-  vmHostSettings: string | null;
 };
 
 export function* findRunnerEnrollmentSteps(
@@ -698,11 +664,9 @@ export function* findRunnerEnrollmentSteps(
         userId: enrollment.userId,
         name: enrollment.name,
         expiresAt: enrollment.expiresAt,
-        adminRepositories: jsonText(enrollment.adminRepositories),
         issueVmId: enrollment.issueVmId,
         issueVmGeneration: enrollment.issueVmGeneration,
         kind: enrollment.kind,
-        vmHostSettings: jsonText(enrollment.vmHostSettings),
       })
       .from(enrollment)
       .innerJoin(
@@ -736,7 +700,7 @@ export async function enrollRunner(store: Db, input: RunnerEnrollInput): Promise
 }
 
 export function* enrollRunnerSteps(q: Q, input: RunnerEnrollInput): Steps<RunnerEnrollment> {
-  const { runner, runnerEnrollment, runnerRepositories } = q.t;
+  const { runner, runnerEnrollment } = q.t;
   const enrollment = yield* findRunnerEnrollmentSteps(q, input.tokenHash, input.now);
   if (!enrollment) throw new Error("Runner enrollment is invalid or expired.");
   const issueVm =
@@ -777,15 +741,6 @@ export function* enrollRunnerSteps(q: Q, input: RunnerEnrollInput): Steps<Runner
       tokenHash: input.runnerTokenHash,
     }),
   );
-  if (enrollment.adminRepositories !== null)
-    yield* q.exec(
-      q.orm.insert(runnerRepositories).values({
-        runnerId: input.runnerId,
-        repositories: null,
-        reportedAt: 0,
-        adminRepositories: jsonFromText(enrollment.adminRepositories),
-      }),
-    );
   yield* enqueueRunnerSetupChecksSteps(q, input.now, { runnerId: input.runnerId });
   const used = yield* q.all(
     q.orm
@@ -810,9 +765,6 @@ export function* enrollRunnerSteps(q: Q, input: RunnerEnrollInput): Steps<Runner
   if (enrollment.kind === "vm_host")
     yield* q.exec(
       q.orm.insert(q.t.vmHost).values({
-        ...(enrollment.vmHostSettings === null
-          ? {}
-          : (JSON.parse(enrollment.vmHostSettings) as VmHostSettings)),
         runnerId: input.runnerId,
         updatedAt: input.now,
         updatedBy: enrollment.userId,
@@ -938,18 +890,6 @@ export function* reactivateIdleDrainedRunnerSteps(
   return true;
 }
 
-export function* runRunnerNameSteps(q: Q, runId: string) {
-  const { runner, runnerWork } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({ name: runner.name })
-      .from(runnerWork)
-      .innerJoin(runner, eq(runner.id, runnerWork.runnerId))
-      .where(eq(runnerWork.runId, runId)),
-  );
-  return row?.name ?? null;
-}
-
 export function* runRunnerNamesSteps(q: Q, runIds: readonly string[]) {
   const { runner, runnerWork } = q.t;
   const rows = yield* q.all(
@@ -978,7 +918,18 @@ export async function runRunnerAvailability(
 }
 
 export function* runRunnerAvailabilitySteps(q: Q, runId: string): Steps<RunnerAvailability | null> {
-  const { runner, runnerWork } = q.t;
+  const { runnerWork } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select({ runnerId: runnerWork.runnerId })
+      .from(runnerWork)
+      .where(eq(runnerWork.runId, runId)),
+  );
+  return row ? yield* runnerAvailabilitySteps(q, row.runnerId) : null;
+}
+
+export function* runnerAvailabilitySteps(q: Q, runnerId: string): Steps<RunnerAvailability | null> {
+  const { runner } = q.t;
   const row = yield* q.one(
     q.orm
       .select({
@@ -988,9 +939,8 @@ export function* runRunnerAvailabilitySteps(q: Q, runId: string): Steps<RunnerAv
         revokedAt: runner.revokedAt,
         lastSeenAt: runner.lastSeenAt,
       })
-      .from(runnerWork)
-      .innerJoin(runner, eq(runner.id, runnerWork.runnerId))
-      .where(eq(runnerWork.runId, runId)),
+      .from(runner)
+      .where(eq(runner.id, runnerId)),
   );
   if (!row) return null;
   const { revokedAt, ...availability } = row;
@@ -1083,34 +1033,6 @@ export function* runnerStandingSteps(q: Q, runnerId: string) {
   return row ?? null;
 }
 
-export function* runnerOwnerSteps(q: Q, runnerId: string) {
-  const { runner } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({ workspaceId: runner.workspaceId, userId: runner.ownerUserId })
-      .from(runner)
-      .where(eq(runner.id, runnerId)),
-  );
-  return row ?? null;
-}
-
-export function* recentRunnersSteps(q: Q, seenAfter: number) {
-  const { runner } = q.t;
-  return yield* q.all(
-    q.orm
-      .select({ id: runner.id, workspaceId: runner.workspaceId })
-      .from(runner)
-      .where(
-        and(
-          eq(runner.status, "active"),
-          isNull(runner.revokedAt),
-          gt(runner.lastSeenAt, seenAfter),
-        ),
-      )
-      .orderBy(desc(runner.lastSeenAt), runner.id),
-  );
-}
-
 export type UsableRunner = {
   workspaceId: string;
   userId: string;
@@ -1175,7 +1097,7 @@ export function* runnerIdentitySteps(q: Q, runnerId: string): Steps<RunnerIdenti
 const usageNewest = (q: Q) => desc(q.t.runnerExecutionUsage.commandId);
 
 export function* runnerPlacementPolicySteps(q: Q, runnerId: string, agent?: string) {
-  const { runner, runnerAgentPolicy, runnerCapacity, workspaceMember, workspaceUserTeam } = q.t;
+  const { runner, runnerAgentPolicy, workspaceMember, workspaceUserTeam } = q.t;
   const identity = yield* q.one(
     q.orm
       .select({
@@ -1189,16 +1111,6 @@ export function* runnerPlacementPolicySteps(q: Q, runnerId: string, agent?: stri
       })
       .from(runner)
       .where(eq(runner.id, runnerId)),
-  );
-  const capacity = yield* q.one(
-    q.orm
-      .select({
-        capacity: runnerCapacity.capacity,
-        ceiling: runnerCapacity.ceiling,
-        desired: runnerCapacity.desired,
-      })
-      .from(runnerCapacity)
-      .where(eq(runnerCapacity.runnerId, runnerId)),
   );
   const {
     lastUsedAt: _lastUsedAt,
@@ -1242,7 +1154,6 @@ export function* runnerPlacementPolicySteps(q: Q, runnerId: string, agent?: stri
   );
   return {
     runner: identity ?? null,
-    capacity: capacity ?? null,
     agent: agentPolicy ?? null,
     membership: membership ?? null,
     teams,
@@ -1280,17 +1191,6 @@ export function* lastSuccessfulImplementationSteps(q: Q, itemId: string) {
       )
       .orderBy(desc(u.endedAt), usageNewest(q))
       .limit(1),
-  );
-  return row ?? null;
-}
-
-export function* runnerAgentQuotaSteps(q: Q, runnerId: string, agent: string) {
-  const { runnerAgentPolicy: p } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({ cooldownUntil: p.cooldownUntil, quotaState: p.quotaState })
-      .from(p)
-      .where(and(eq(p.runnerId, runnerId), eq(p.agent, agent))),
   );
   return row ?? null;
 }
@@ -1484,24 +1384,17 @@ export function* noteRunnerTerminationsSteps(q: Q, runnerId: string, at: number)
   );
 }
 
-export function* runnerNameAndOwnerSteps(q: Q, id: string) {
-  const { runner: r, workspaceUser: u } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({ name: r.name, ownerName: u.name })
-      .from(r)
-      .leftJoin(u, eq(u.id, r.ownerUserId))
-      .where(eq(r.id, id)),
-  );
-  return row ?? null;
-}
-
-export function* enabledRunnerIdsSteps(q: Q) {
+export function* recordRunnerSignInsSteps(
+  q: Q,
+  runnerId: string,
+  left: readonly string[],
+  at: number,
+): Steps<void> {
   const { runner: r } = q.t;
-  return yield* q.all(
+  yield* q.exec(
     q.orm
-      .select({ id: r.id })
-      .from(r)
-      .where(and(eq(r.status, "active"), isNull(r.revokedAt))),
+      .update(r)
+      .set({ signInsLeft: [...left], signInsAt: at })
+      .where(eq(r.id, runnerId)),
   );
 }

@@ -1,12 +1,7 @@
-import {
-  createFetchGitHubClient,
-  GITHUB_APP_EVENTS,
-  INSTALLATION_PERMISSIONS,
-  signAppJwt,
-  type GitHubClient,
-} from "../github";
+import { GITHUB_APP_EVENTS, INSTALLATION_PERMISSIONS, signAppJwt } from "../github";
 import type { InstalledApp } from "./github-installation";
 import { createGitHubInstallationCheck } from "./github-installation-check";
+import { setupClient } from "./github-provider";
 import { parsed } from "./github-api";
 import { z } from "zod";
 
@@ -17,8 +12,6 @@ const registrationSchema = z.object({
 
 /* Invariant: What the form for the GitHub App asks GitHub. Paws keeps the sign-in and what it stores. */
 export function createGitHubSetupCalls(http: typeof fetch = fetch) {
-  const within = (signal: AbortSignal): GitHubClient =>
-    createFetchGitHubClient((url, request) => http(String(url), { ...request, signal }));
   const jwt = (app: Pick<InstalledApp, "appId" | "privateKeyPem">) =>
     signAppJwt(app.appId, app.privateKeyPem);
   return {
@@ -26,11 +19,15 @@ export function createGitHubSetupCalls(http: typeof fetch = fetch) {
     events: GITHUB_APP_EVENTS,
     async registration(app: Pick<InstalledApp, "appId" | "privateKeyPem">, signal: AbortSignal) {
       const request = { method: "GET" as const, path: "/app", token: jwt(app) };
-      const found = parsed(await within(signal).request(request), registrationSchema, "the app");
+      const found = parsed(
+        await setupClient(http, signal).request(request),
+        registrationSchema,
+        "the app",
+      );
       return { appId: String(found.id), clientId: found.client_id ?? null };
     },
     async saveWebhookSecret(app: InstalledApp, secret: string, signal: AbortSignal) {
-      const answer = await within(signal).request({
+      const answer = await setupClient(http, signal).request({
         method: "PATCH",
         path: "/app/hook/config",
         token: jwt(app),
@@ -42,4 +39,3 @@ export function createGitHubSetupCalls(http: typeof fetch = fetch) {
       createGitHubInstallationCheck({ fetch: http, resolve }),
   };
 }
-export type GitHubSetupCalls = ReturnType<typeof createGitHubSetupCalls>;

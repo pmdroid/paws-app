@@ -7,7 +7,7 @@ import overview from "./overview";
 import transcript from "./issue-transcript";
 import type { Screen } from "./screen";
 
-const base: Record<string, unknown> = overview.find((s) => s.name === "overview-standalone")!.api!;
+const base: Record<string, unknown> = overview.find((s) => s.name === "issues-board")!.api!;
 const example = transcript.find((s) => s.name === "issue-transcript-standalone")!.api!;
 const overviewData = base["/api/overview"] as OverviewResponse;
 const detail = example["/api/issues/PAW-284"] as IssueDetailResponse;
@@ -55,7 +55,7 @@ const issues: IssueListItem[] = rows.map((row, index) => {
 export default [
   {
     name: "issues-standalone",
-    path: "/issues",
+    path: "/issues?view=list",
     widths: [1440, 1920, 1024, 390],
     api: {
       ...base,

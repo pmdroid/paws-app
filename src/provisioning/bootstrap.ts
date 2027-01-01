@@ -23,6 +23,8 @@ export type BootstrapStep =
 export class BootstrapError extends Error {
   readonly step: BootstrapStep;
   join?: NetworkJoinFailure;
+  /* Invariant: True only when the VM itself could not reach this Paws, so another VM would fail too. */
+  unreachable = false;
 
   constructor(
     step: BootstrapStep,
@@ -278,7 +280,7 @@ export function createRunnerBootstrap(options: RunnerBootstrapOptions): RunnerBo
           stage,
           vm +
             (refused === "rejected"
-              ? ": network credential rejected. Replace it on Workspace › Plugins."
+              ? ": network credential rejected. An admin can replace it under Workspace › Plugins."
               : ": the VM is waiting for network approval."),
           { join: refused },
         );
@@ -393,13 +395,10 @@ export function createRunnerBootstrap(options: RunnerBootstrapOptions): RunnerBo
         reachCommand(pinned.controlPlaneUrl, pinned.serverCa),
         NETWORK_REACH_TIMEOUT_MS,
       );
-      if (reached.exitCode !== 0)
-        throw failure(
-          "network",
-          vm,
-          "network: the VM cannot reach this Paws at " + pinned.controlPlaneUrl,
-          reached,
-        );
+      if (reached.exitCode !== 0) {
+        const what = "network: the VM cannot reach this Paws at " + pinned.controlPlaneUrl;
+        throw Object.assign(failure("network", vm, what, reached), { unreachable: true });
+      }
       const resolved = await exec("network", vm, resolveCommand(pinned.controlPlaneUrl));
       if (resolved.exitCode !== 0)
         throw failure("network", vm, "network: the VM cannot resolve *.localhost names", resolved);
@@ -559,8 +558,10 @@ function validate(options: RunnerBootstrapOptions): Pinned {
   )
     refuse("The runner installer must be the install.sh script.");
   const controlPlaneUrl =
-    origin(options.controlPlaneUrl) ?? refuse("The control plane URL must be https.");
+    origin(options.controlPlaneUrl) ?? refuse("The control plane URL must be http or https.");
   const serverCa = options.serverCa;
+  if (serverCa !== null && controlPlaneUrl.startsWith("http:"))
+    refuse("The server CA needs an https control plane URL.");
   if (
     serverCa !== null &&
     (typeof serverCa !== "string" ||
@@ -617,7 +618,7 @@ function origin(value: unknown): string | null {
   if (typeof value !== "string" || value.length > 2048) return null;
   try {
     const url = new URL(value);
-    return url.protocol === "https:" ? url.origin : null;
+    return url.protocol === "https:" || url.protocol === "http:" ? url.origin : null;
   } catch (caughtError1) {
     journalCaught(caughtError1, "bootstrap.origin", null);
     return null;
@@ -928,6 +929,7 @@ function reachCommand(controlPlaneUrl: string, serverCa: string | null): string 
   const url = new URL(controlPlaneUrl);
   const health = `${url.origin}/health`;
   const trust = serverCa === null ? "" : '--cacert "$ca" ';
+  const transport = url.protocol === "http:" ? "--proto '=http' " : "--proto '=https' --tlsv1.2 ";
   return [
     `host=${shellQuote(url.hostname)}`,
     `url=${shellQuote(health)}`,
@@ -940,7 +942,7 @@ function reachCommand(controlPlaneUrl: string, serverCa: string | null): string 
           `printf '%s\\n' ${shellQuote(serverCa)} > "$ca"`,
         ]),
     "i=0",
-    `until getent hosts "$host" >/dev/null 2>&1 && curl --proto '=https' --tlsv1.2 ${trust}-sS --max-time 5 -o "$body" "$url" 2>/dev/null && grep -q '"service":"paws"' "$body"; do i=$((i+1)); if [ "$i" -ge 30 ]; then if getent hosts "$host" >/dev/null 2>&1; then echo "$url did not answer" >&2; exit 3; fi; echo "cannot resolve $host" >&2; exit 2; fi; sleep 2; done`,
+    `until getent hosts "$host" >/dev/null 2>&1 && curl ${transport}${trust}-sS --max-time 5 -o "$body" "$url" 2>/dev/null && grep -q '"service":"paws"' "$body"; do i=$((i+1)); if [ "$i" -ge 30 ]; then if getent hosts "$host" >/dev/null 2>&1; then echo "$url did not answer" >&2; exit 3; fi; echo "cannot resolve $host" >&2; exit 2; fi; sleep 2; done`,
   ].join("; ");
 }
 

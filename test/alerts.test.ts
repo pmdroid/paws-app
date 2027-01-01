@@ -1,17 +1,20 @@
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import {
-  agentQuotaExhausted,
-  orphanedBlockers,
-  readAlerts,
-  sharedCheckFailures,
-} from "../src/alerts";
+import { agentQuotaExhausted, readAlerts, sharedCheckFailures } from "../src/alerts";
 import { codeHostCallsLow } from "../src/alerts/alerts";
-import { insertMetricMinutesSteps, setWorkspacePayerSteps, type Db, type Q } from "../src/db";
+import { FakeClock, JOB_KIND } from "../src/core";
+import {
+  enqueueJob,
+  insertMetricMinutesSteps,
+  setWorkspacePayerSteps,
+  type Db,
+  type Q,
+} from "../src/db";
 import { createGitHubCodeHost } from "../packages/plugin-github/src/host/github";
 import { createFakeCodeHost, type CodeHostPlugin } from "../src/plugins";
 import { insertWorkItemSteps, seed, withoutForeignKeys } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
+import { NOW as RUNNER_NOW, workspaceWithRunners } from "./runner-slot-fixture";
 
 const MINUTE = 60_000;
 const NOW = Date.UTC(2026, 10, 26, 6, 0, 0);
@@ -32,6 +35,60 @@ async function store(): Promise<Db> {
 async function ids(db: Db) {
   return (await readAlerts(db, NOW)).map((alert) => alert.id);
 }
+
+test("work_without_driver warns in the owning workspace after one quiet minute and clears when work resumes", async () => {
+  const { db, close } = await tempStore();
+  closers.push(close);
+  const { workspace, queue } = await workspaceWithRunners(db);
+  const clock = new FakeClock(RUNNER_NOW);
+  const host = createFakeCodeHost().plugin;
+  const warnings = async (workspaceId = workspace.id) =>
+    (await readAlerts(db, clock.now(), undefined, workspaceId, host)).filter(({ id }) =>
+      id.startsWith("work_without_driver:"),
+    );
+  await queue("stuck");
+  await queue("healthy");
+  await enqueueJob(db, {
+    queue: JOB_KIND.start,
+    payload: { itemId: "healthy" },
+    now: clock.now(),
+    runAt: clock.now() + 10 * MINUTE,
+  });
+  clock.advance(MINUTE - 1);
+  expect(await warnings()).toEqual([]);
+  clock.advance(1);
+  expect(await warnings()).toMatchObject([
+    {
+      id: "work_without_driver:stuck",
+      severity: "warning",
+      since: RUNNER_NOW,
+      title: expect.stringContaining("stuck"),
+    },
+  ]);
+  expect(await warnings("other")).toEqual([]);
+  expect(
+    (await readAlerts(db, clock.now(), undefined, workspace.id)).map(({ id }) => id),
+  ).not.toContain("work_without_driver:stuck");
+  await seed(db, (q) =>
+    q.orm.insert(q.t.workItemEvent).values({
+      itemId: "stuck",
+      version: 1,
+      at: clock.now(),
+      fromState: "queued",
+      toState: "queued",
+      event: "progress",
+    }),
+  );
+  clock.advance(MINUTE - 1);
+  expect(await warnings()).toEqual([]);
+  clock.advance(1);
+  expect(await warnings()).toMatchObject([
+    { id: "work_without_driver:stuck", since: RUNNER_NOW + MINUTE },
+  ]);
+  await enqueueJob(db, { queue: JOB_KIND.start, payload: { itemId: "stuck" }, now: clock.now() });
+  clock.advance(MINUTE);
+  expect(await warnings()).toEqual([]);
+});
 
 function requests(db: Db, route: string, status_class: string, counts: number[]) {
   return db.run((q) =>
@@ -171,20 +228,21 @@ function deadOutbox(db: Db, key: string, createdAt: number) {
   );
 }
 
-async function idleRunner(db: Db, capacity: number, queuedAt: number) {
+async function idleRunners(db: Db, count: number, queuedAt: number) {
   await seed(
     db,
     (q) =>
-      q.orm.insert(q.t.runner).values({
-        id: "runner-1",
-        workspaceId: "ws-1",
-        ownerUserId: "user-1",
-        name: "Runner",
-        status: "active",
-        createdAt: NOW - 24 * 60 * MINUTE,
-        lastSeenAt: NOW - 1_000,
-      }),
-    (q) => q.orm.insert(q.t.runnerCapacity).values({ runnerId: "runner-1", capacity }),
+      q.orm.insert(q.t.runner).values(
+        Array.from({ length: count }, (_, index) => ({
+          id: `runner-${index + 1}`,
+          workspaceId: "ws-1",
+          ownerUserId: "user-1",
+          name: `Runner ${index + 1}`,
+          status: "active",
+          createdAt: NOW - 24 * 60 * MINUTE,
+          lastSeenAt: NOW - 1_000,
+        })),
+      ),
     (q) =>
       q.orm.insert(q.t.workItemEvent).values({
         itemId: "item-a",
@@ -260,21 +318,10 @@ test("dead_outbox names the op and the error of a row that died in the last hour
   expect(alerts[0]!.title).toContain("plan");
 });
 
-test("idle_capacity fires on 2 free slots and no queued item for 30 minutes", async () => {
+test("free slots in a quiet workspace need no alert", async () => {
   const db = await store();
-  await idleRunner(db, 2, NOW - 31 * MINUTE);
-  expect(await readAlerts(db, NOW)).toEqual([
-    expect.objectContaining({ id: "idle_capacity", severity: "info", count: 2 }),
-  ]);
-});
-
-test("idle_capacity stays quiet with one free slot or a recent queue", async () => {
-  const one = await store();
-  await idleRunner(one, 1, NOW - 31 * MINUTE);
-  expect(await ids(one)).toEqual([]);
-  const recent = await store();
-  await idleRunner(recent, 2, NOW - 29 * MINUTE);
-  expect(await ids(recent)).toEqual([]);
+  await idleRunners(db, 2, NOW - 31 * MINUTE);
+  expect(await readAlerts(db, NOW)).toEqual([]);
 });
 
 test("alerts are listed newest first", async () => {
@@ -283,96 +330,6 @@ test("alerts are listed newest first", async () => {
   await requests(db, "/v1/heartbeat", "4xx", [0, 0, 0, 0, 0, 0, 0, 40]);
   const alerts = await readAlerts(db, NOW);
   expect(alerts.map((alert) => alert.since)).toEqual([NOW - 5 * MINUTE, NOW - 8 * MINUTE]);
-});
-
-const CANCELLED_AT = Date.UTC(2026, 10, 26, 4, 56, 0);
-
-function orphan(blocked: string, heldMinutes: number) {
-  return {
-    blocker: "PAS-2609",
-    state: "cancelled",
-    endedAt: CANCELLED_AT,
-    blocked,
-    heldSince: NOW - heldMinutes * MINUTE,
-  };
-}
-
-test("orphaned_blocker fires after 30 minutes held by a blocker whose latest item is cancelled", () => {
-  expect(orphanedBlockers([orphan("PAS-2610", 31)], NOW)).toEqual([
-    expect.objectContaining({
-      id: "orphaned_blocker:PAS-2609",
-      severity: "warning",
-      title: "PAS-2609 has no live Paws item (cancelled 04:56) and blocks PAS-2610",
-      count: 1,
-    }),
-  ]);
-  expect(orphanedBlockers([orphan("PAS-2610", 29)], NOW)).toEqual([]);
-});
-
-test("orphaned_blocker sends one alert per blocker and lists at most 5 blocked items", () => {
-  const two = orphanedBlockers([orphan("PAS-2610", 40), orphan("PAS-2611", 35)], NOW);
-  expect(two.map((alert) => alert.title)).toEqual([
-    "PAS-2609 has no live Paws item (cancelled 04:56) and blocks PAS-2610, PAS-2611",
-  ]);
-  const seven = orphanedBlockers(
-    [1, 2, 3, 4, 5, 6, 7].map((n) => orphan(`PAS-270${n}`, 40)),
-    NOW,
-  );
-  expect(seven[0]!.title).toEndWith("PAS-2704, PAS-2705 and 2 more");
-});
-
-async function blockedBy(db: Db, blockerState: string) {
-  const item = (id: string, issue: string, state: string, createdAt: number) =>
-    seed(db, (q) =>
-      q.orm.insert(q.t.workItem).values({
-        id,
-        delegationId: "delegation",
-        linearIssueId: issue,
-        linearIdentifier: issue.toUpperCase(),
-        title: issue,
-        state,
-        branchName: `paws/${id}`,
-        position: 0,
-        createdAt,
-      }),
-    );
-  await item("item-old", "pas-2609", "cancelled", NOW - 300 * MINUTE);
-  await item("item-new", "pas-2609", blockerState, NOW - 200 * MINUTE);
-  await item("item-held", "pas-2610", "queued", NOW - 100 * MINUTE);
-  await seed(
-    db,
-    (q) =>
-      q.orm.insert(q.t.workItemEvent).values({
-        itemId: "item-new",
-        version: 1,
-        at: CANCELLED_AT,
-        fromState: "running",
-        toState: blockerState,
-        event: "cancelled",
-      }),
-    (q) =>
-      q.orm.insert(q.t.workDependency).values({
-        blockerKind: "linear",
-        blockerRef: "pas-2609",
-        blockedKind: "linear",
-        blockedRef: "pas-2610",
-      }),
-    (q) =>
-      q.orm
-        .insert(q.t.itemHold)
-        .values({ itemId: "item-held", reason: "blocked", blockers: ["PAS-2609"] }),
-  );
-}
-
-test("readAlerts raises orphaned_blocker only while the blocker's latest item is not open", async () => {
-  for (const [state, expected] of [
-    ["cancelled", ["orphaned_blocker:PAS-2609"]],
-    ["verifying", []],
-  ]) {
-    const db = await store();
-    await blockedBy(db, state as string);
-    expect(await ids(db)).toEqual(expected as string[]);
-  }
 });
 
 const BUDGET_TEST = { file: "test/linear-lifecycle-budget.test.ts", name: "spends the budget" };

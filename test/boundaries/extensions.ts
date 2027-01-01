@@ -4,6 +4,7 @@ export default [
   "credentials",
   "acp",
   "journal",
+  "plugin-packages",
   "plugin-settings",
   "plugins",
   "repository-config",

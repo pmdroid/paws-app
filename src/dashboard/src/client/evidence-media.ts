@@ -3,7 +3,9 @@ import { journalCaught } from "../journal";
 import type { StatusEvidence } from "../contract";
 import {
   EVIDENCE_FILTERS,
+  deletedCopyNote,
   evidenceFileUrl,
+  evidenceFilterOf,
   evidenceVersions,
   evidencePageHref,
   filterEvidence,
@@ -12,6 +14,8 @@ import {
   sizeLabel,
   runEvidence,
   thumbnailMedia,
+  uploadProblem,
+  uploadStatus,
   type EvidenceFilter,
   type MediaInfo,
   type RunEvidenceSource,
@@ -43,6 +47,7 @@ export interface EvidenceMedia {
     shown?: StatusEvidence | null,
   ): void;
   copyLink(id: string, button: HTMLButtonElement | null): void;
+  play(evidence: StatusEvidence, engineUrl: string | null): void;
 }
 
 type Gallery = { key: string; root: HTMLElement; list: StatusEvidence[]; filter: EvidenceFilter };
@@ -90,6 +95,7 @@ export function createEvidenceMedia(changed: () => void): EvidenceMedia {
   return {
     info,
     copyLink,
+    play: (evidence, engineUrl) => lightbox.open([evidence], 0, engineUrl),
     detach() {
       gallery?.root.remove();
       player?.root.remove();
@@ -100,10 +106,10 @@ export function createEvidenceMedia(changed: () => void): EvidenceMedia {
       const runId = slot?.dataset.run;
       if (slot && runId && data) {
         const list = runEvidence(data, runId);
-        const key = `${engineUrl ?? ""}\n${runId}\n${list.map((entry) => entry.id).join(",")}`;
+        const key = `${engineUrl ?? ""}\n${runId}\n${list.map(({ id, upload, copyDeletedAt }) => `${id} ${upload?.id} ${upload?.state} ${copyDeletedAt}`).join(",")}`;
         if (gallery?.key !== key) gallery = buildGallery(key, list, engineUrl);
         if (gallery.root.parentElement !== slot) slot.append(gallery.root);
-      } else if (!slot) {
+      } else if (!slot && !document.querySelector("[data-review-video]")) {
         lightbox.close();
       }
       const stage = document.querySelector<HTMLElement>("#evidence-player[data-evidence]");
@@ -136,13 +142,16 @@ export function createEvidenceMedia(changed: () => void): EvidenceMedia {
       const filter = target
         ?.closest("[data-evidence-filter]")
         ?.getAttribute("data-evidence-filter");
-      if (filter === "all" || filter === "video" || filter === "image") {
-        built.filter = filter;
+      const kind = evidenceFilterOf(filter);
+      if (kind) {
+        built.filter = kind;
         applyFilter(built);
       }
       const open = target?.closest("[data-evidence-open]")?.getAttribute("data-evidence-open");
       if (open) {
-        const shown = filterEvidence(built.list, built.filter);
+        const shown = filterEvidence(built.list, built.filter).filter(
+          (entry) => entry.kind !== "report",
+        );
         lightbox.open(
           shown,
           shown.findIndex((entry) => entry.id === open),
@@ -176,13 +185,23 @@ export function galleryHtml(
     .map(
       ({ latest: entry, earlier }) =>
         `<li data-evidence-tile="${esc(entry.id)}" data-evidence-kind="${entry.kind}">
-          <button type="button" class="evidence-thumb" data-evidence-open="${esc(entry.id)}" aria-label="${esc(`Open ${kindLabel(entry.kind).toLowerCase()} ${entry.displayName}`)}">${thumbnailMedia(entry, engineUrl)}</button>
+          ${thumbnail(entry, engineUrl)}
           <span class="evidence-caption" title="${esc(entry.displayName)}">${esc(entry.displayName)}</span>
-          <span class="evidence-meta"><span data-evidence-measure="${esc(entry.id)}" data-evidence-kind="${entry.kind}">${esc(mediaSummary(entry.kind, info.get(entry.id)))}</span><span>${esc(entry.checkId)}</span><span>Attempt ${entry.attempt}</span><button type="button" class="evidence-copy" data-evidence-copy="${esc(entry.id)}">Copy link</button></span>${earlierVersions(earlier)}
+          <span class="evidence-meta"><span data-evidence-measure="${esc(entry.id)}" data-evidence-kind="${entry.kind}">${esc(mediaSummary(entry.kind, info.get(entry.id)))}</span><span>${esc(entry.checkId)}</span><span>Attempt ${entry.attempt}</span><button type="button" class="evidence-copy" data-evidence-copy="${esc(entry.id)}">Copy link</button>${uploadStatus(entry)}</span>${uploadProblem(entry)}${earlierVersions(earlier)}
         </li>`,
     )
     .join("");
-  return `<div class="evidence-gallery-head"><h2>Evidence</h2><div class="ds-tabs" role="group" aria-label="Filter evidence">${filters}</div></div><p class="evidence-note">Videos and screenshots the agent published with Closeout. Visible to signed-in members with repository access.</p><ul class="evidence-more">${tiles}</ul>`;
+  return `<div class="evidence-gallery-head"><h2>Evidence</h2><div class="ds-tabs" role="group" aria-label="Filter evidence">${filters}</div></div><p class="evidence-note">Videos, screenshots and reports published with Closeout. Visible to signed-in members with repository access.</p><ul class="evidence-more">${tiles}</ul>`;
+}
+
+function thumbnail(entry: StatusEvidence, engineUrl: string | null): string {
+  const label = esc(`Open ${kindLabel(entry.kind).toLowerCase()} ${entry.displayName}`);
+  const media = thumbnailMedia(entry, engineUrl);
+  if (entry.copyDeletedAt)
+    return `<a class="evidence-thumb evidence-report" data-issue-link href="${esc(evidencePageHref(entry.id))}" aria-label="${label}">${media}</a>`;
+  return entry.kind === "report"
+    ? `<a class="evidence-thumb evidence-report" href="${esc(evidenceFileUrl(entry.id, engineUrl))}" target="_blank" rel="noopener" aria-label="${label}">${media}</a>`
+    : `<button type="button" class="evidence-thumb" data-evidence-open="${esc(entry.id)}" aria-label="${label}">${media}</button>`;
 }
 
 function earlierVersions(earlier: readonly StatusEvidence[]): string {
@@ -232,9 +251,10 @@ export function createEvidenceList(): { apply(): void } {
   });
   document.addEventListener("click", (event) => {
     const target = event.target instanceof Element ? event.target : null;
-    const next = target?.closest<HTMLElement>("[data-evidence-list-filter]")?.dataset
-      .evidenceListFilter;
-    if (next !== "all" && next !== "video" && next !== "image") return;
+    const next = evidenceFilterOf(
+      target?.closest<HTMLElement>("[data-evidence-list-filter]")?.dataset.evidenceListFilter,
+    );
+    if (!next) return;
     kind = next;
     apply();
   });
@@ -274,7 +294,21 @@ function showMedia(evidence: StatusEvidence, engineUrl: string | null): Shown {
   const root = document.createElement("div");
   root.className = "evidence-media";
   root.dataset.evidenceMedia = evidence.id;
+  if (evidence.copyDeletedAt) {
+    root.innerHTML = deletedCopyNote(evidence);
+    return { id: evidence.id, root, dispose: () => root.remove() };
+  }
   const src = evidenceFileUrl(evidence.id, engineUrl);
+  if (evidence.kind === "report") {
+    const link = document.createElement("a");
+    link.className = BUTTON;
+    link.href = src;
+    link.target = "_blank";
+    link.rel = "noopener";
+    link.textContent = "Open report";
+    root.append(link);
+    return { id: evidence.id, root, dispose: () => root.remove() };
+  }
   if (evidence.kind === "image") {
     const image = document.createElement("img");
     image.src = src;
@@ -329,6 +363,9 @@ function createLightbox(info: ReadonlyMap<string, MediaInfo>): Lightbox {
     shown?.dispose();
     const evidence = list[index];
     if (!evidence) return;
+    const download = evidence.copyDeletedAt
+      ? ""
+      : `<a class="${BUTTON}" href="${esc(evidenceFileUrl(evidence.id, engine))}" download="${esc(evidence.displayName)}">Download</a>`;
     dialog.innerHTML = `<header class="evidence-head"><h2>${esc(evidence.displayName)}</h2><div class="evidence-actions">
         <span class="evidence-meta" aria-live="polite">${index + 1} of ${list.length}</span>
         <button type="button" class="${BUTTON}" data-lightbox-step="-1"${index === 0 ? " disabled" : ""}>Previous</button>
@@ -338,7 +375,7 @@ function createLightbox(info: ReadonlyMap<string, MediaInfo>): Lightbox {
       </div></header>
       <div class="evidence-status"><span>${esc(evidence.checkId)}</span><span>Attempt ${evidence.attempt}</span><span>${esc(mediaSummary(evidence.kind, info.get(evidence.id)))}</span><span>${esc(evidence.mediaType)}</span><span>${esc(sizeLabel(evidence.sizeBytes))}</span><span>Published by ${esc(evidence.publisher)}</span></div>
       <div class="evidence-frame" data-lightbox-stage></div>
-      <div class="evidence-actions"><input id="evidence-link" aria-label="Evidence link" readonly value="${esc(new URL(evidencePageHref(evidence.id), location.href).href)}"><button type="button" class="${PRESSED}" data-lightbox-copy>Copy link</button><a class="${BUTTON}" href="${esc(evidenceFileUrl(evidence.id, engine))}" download="${esc(evidence.displayName)}">Download</a></div>`;
+      <div class="evidence-actions"><input id="evidence-link" aria-label="Evidence link" readonly value="${esc(new URL(evidencePageHref(evidence.id), location.href).href)}"><button type="button" class="${PRESSED}" data-lightbox-copy>Copy link</button>${download}</div>`;
     shown = showMedia(evidence, engine);
     dialog.querySelector("[data-lightbox-stage]")?.append(shown.root);
   }

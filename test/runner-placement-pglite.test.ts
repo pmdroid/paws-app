@@ -7,7 +7,6 @@ import {
   lastSuccessfulImplementationSteps,
   linearSessionInstallationSteps,
   quotaRecheckAtSteps,
-  runnerAgentQuotaSteps,
   runnerExecutionReceiptSteps,
   runnerPlacementPolicySteps,
   setRunnerAgentCooldownSteps,
@@ -86,7 +85,6 @@ describeSharedPglite((store) => {
     const db = store();
     expect(await db.run((q) => runnerPlacementPolicySteps(q, "box", "codex"))).toEqual({
       runner: null,
-      capacity: null,
       agent: null,
       membership: null,
       teams: [],
@@ -104,7 +102,6 @@ describeSharedPglite((store) => {
           createdAt: 0,
           isolation: "issue_vm",
         }),
-      (q) => q.orm.insert(q.t.runnerCapacity).values({ runnerId: "box", capacity: 2, ceiling: 4 }),
       (q) =>
         q.orm.insert(q.t.workspaceMember).values({
           workspaceId: "acme",
@@ -133,7 +130,6 @@ describeSharedPglite((store) => {
       revokedAt: null,
       isolation: "issue_vm",
     });
-    expect(policy.capacity).toEqual({ capacity: 2, ceiling: 4, desired: null });
     expect(policy.agent).toMatchObject({ runnerId: "box", agent: "codex", quotaState: "ok" });
     expect(policy.agent).not.toHaveProperty("virtualFinish");
     expect(policy.agent).not.toHaveProperty("lastUsedAt");
@@ -191,7 +187,6 @@ describeSharedPglite((store) => {
 
   test("charging an agent creates its row and weighs a low quota five times", async () => {
     const db = store();
-    expect(await db.run((q) => runnerAgentQuotaSteps(q, "box", "codex"))).toBeNull();
     await db.run((q) => chargeRunnerAgentSteps(q, { runnerId: "box", agent: "codex", at: 11 }));
     expect(await readPolicy(db)).toMatchObject({ virtualFinish: 1, lastUsedAt: 11 });
     await db.run(function* (q) {
@@ -200,10 +195,6 @@ describeSharedPglite((store) => {
     });
     await db.run((q) => chargeRunnerAgentSteps(q, { runnerId: "box", agent: "codex", at: 22 }));
     expect(await readPolicy(db)).toMatchObject({ virtualFinish: 6, lastUsedAt: 22 });
-    expect(await db.run((q) => runnerAgentQuotaSteps(q, "box", "codex"))).toEqual({
-      cooldownUntil: 0,
-      quotaState: "low",
-    });
   });
 
   test("a turn that shows nothing leaves the agent as it was", async () => {

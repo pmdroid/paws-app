@@ -8,15 +8,16 @@ import { createCloseoutSession, type CloseoutSessionEvent } from "../session";
 import type { TestSelect } from "../types";
 import { snapshotAt, testChanges } from "./git";
 import {
-  bunTestAdapter,
-  jestTestAdapter,
+  adapterFor,
   runTestCheck,
-  vitestTestAdapter,
   type TestAdapter,
   type TestContext,
   type TestPlan,
 } from "./index";
 
+const bunTestAdapter = adapterFor("bun");
+const jestTestAdapter = adapterFor("jest");
+const vitestTestAdapter = adapterFor("vitest");
 const roots: string[] = [];
 
 afterEach(() => {

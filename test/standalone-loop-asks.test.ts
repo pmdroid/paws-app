@@ -1,6 +1,8 @@
+import { deliverGitHub } from "./github-delivery";
 import { afterEach, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { eq } from "drizzle-orm";
+import { FakeClock, JOB_KIND } from "../src/core";
 import {
   accrueAwake,
   applyWorkItemEvent,
@@ -16,8 +18,8 @@ import {
   sessionActivitySteps,
   type Db,
 } from "../src/db";
-import { recoverStalledCloseout } from "../src/loop/closeout-stall";
-import { acceptGitHubDelivery, askAboutSlowCi } from "../src/loop/merge-jobs";
+import { checkCloseout } from "./closeout-liveness";
+import { askAboutSlowCi } from "../src/loop/merge-jobs";
 import { findOpenQuestion } from "../src/questions";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
@@ -53,27 +55,30 @@ test("slow CI asks a person", async () => {
   expect(await asked(db)).toBe("time-limit");
 });
 
-test("a stalled Closeout is run again, then asks a person", async () => {
+test("a quiet Closeout asks in the standalone session", async () => {
   const db = await work();
-  await applyWorkItemEvent(db, "eng-1", "turn_ended", { now: NOW });
+  const clock = new FakeClock(Date.now());
+  await applyWorkItemEvent(db, "eng-1", "turn_ended", { now: clock.now() });
   await saveCheckpoint(db, "eng-1", { phase: "verifying", baseSha: "b", wipCommit: "h" });
   const cancelled: string[] = [];
-  const recover = (at: number) =>
-    recoverStalledCloseout(db, {
-      now: at,
+  const recover = () =>
+    checkCloseout(db, {
+      now: clock.now(),
       cancel: async (id) => {
         cancelled.push(id);
       },
       journal: () => {},
     });
-  const later = Date.now() + 24 * 60 * 60_000;
-  await recover(later);
+  clock.advance(90 * 60_000);
+  await recover();
   expect(cancelled).toEqual(["eng-1"]);
-  expect((await getWorkItem(db, "eng-1"))?.state).toBe("verifying");
-  await recover(later + 24 * 60 * 60_000);
-  expect(await asked(db)).toBe("closeout-help");
+  const retries = (await listJobs(db)).filter((job) => job.queue === JOB_KIND.reverify);
+  expect(retries).toHaveLength(0);
+  expect(await findOpenQuestion(db, "eng-1")).toMatchObject({
+    kind: "closeout-help",
+    reason: "closeout_quiet",
+  });
 });
-
 test("reaching the time limit asks a person instead of failing the work", async () => {
   const db = await work();
   await configureWorkItem(db, "eng-1", { maxAwakeMs: 60_000 });
@@ -99,7 +104,7 @@ test("the agent hears of someone else's push once", async () => {
   });
   const told: string[] = [];
   for (const deliveryId of ["d-1", "d-2"])
-    await acceptGitHubDelivery(
+    await deliverGitHub(
       db,
       {
         deliveryId,

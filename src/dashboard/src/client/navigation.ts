@@ -1,14 +1,21 @@
+import { settingsAreEditable } from "./settings-pages";
+import { hasProjects, localWorkspace } from "./workspace-identity";
 import type { Route } from "./route";
 
 export const PAGES = {
   overview: { title: "Overview" },
+  onboarding: { title: "Onboarding" },
   issues: { title: "Issues" },
   question: { title: "Issues" },
   mergeQueue: { title: "Merge queue" },
   costs: { title: "Costs" },
   repositories: { title: "Repositories" },
-  findings: { title: "Findings" },
+  projects: { title: "Projects" },
+  page: { title: "Plugin page" },
+  workflows: { title: "Workflows" },
+  workflowRun: { title: "Workflows" },
   evidence: { title: "Evidence" },
+  approvals: { title: "Approvals" },
   notebooks: {
     title: "Notebooks",
     description:
@@ -22,7 +29,29 @@ export const PAGES = {
 export const NAVIGATION = [
   {
     label: "Work",
-    views: ["overview", "issues", "notebooks", "mergeQueue", "findings"],
+    views: [
+      "overview",
+      "issues",
+      "notebooks",
+      "workflows",
+      "approvals",
+      "mergeQueue",
+      "repositories",
+      "projects",
+    ],
   },
-  { label: "Manage", views: ["costs", "repositories", "runners"] },
+  { label: "Manage", views: ["costs", "runners"] },
 ] as const;
+
+export function visiblePage(view: Route["view"]) {
+  if (view === "projects") return settingsAreEditable() && hasProjects();
+  return view !== "runners" || settingsAreEditable();
+}
+
+export function pageTitle(view: Route["view"]) {
+  if (view === "costs" && !localWorkspace())
+    return settingsAreEditable() ? "Workspace costs" : "My costs";
+  if (view === "settings") return "My settings";
+  if (view === "workspace") return "Workspace settings";
+  return PAGES[view].title;
+}

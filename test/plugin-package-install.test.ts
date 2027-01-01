@@ -1,3 +1,4 @@
+import { noPlugins } from "./no-plugins";
 import { afterEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { eq } from "drizzle-orm";
@@ -26,6 +27,7 @@ import { refreshCloseoutPolicySummary } from "../src/loop";
 import { archive, type Entry } from "./packaged-plugin";
 import { tempStore } from "./pglite";
 import { seed, withoutForeignKeys } from "./pglite-fixtures";
+import { fillRows, rowsOf } from "./plugin-rows-fixture";
 import { vmAllocationChecks } from "../src/issue-vm";
 import { NOW, REPOSITORY, workspaceWithRunners } from "./runner-slot-fixture";
 
@@ -278,12 +280,18 @@ test("a plugin in use can't be removed", async () => {
 test("a check installs like other plugins, and stays while open work needs it", async () => {
   const { db, actor, packages, publish } = await fixture();
   const check = (version: string, needs: string[]) =>
-    packageFiles({ manifest: { version, kind: "stage", id: "acme-check", needs } });
-  publish(check("1.0.0", ["runChecks", "storeEvidence"]));
-  await expect(packages.install(actor, wanted)).rejects.toThrow(
-    "This plugin needs runChecks. Paws can't give a check that yet.",
-  );
-  publish(check("1.1.0", ["storeEvidence"]), NAME, "1.1.0");
+    packageFiles({
+      manifest: {
+        version,
+        kind: "extension",
+        id: "acme-check",
+        needs,
+        check: { configSchema: true },
+      },
+    });
+  publish(check("1.0.0", ["shell", "evidence"]));
+  await expect(packages.install(actor, wanted)).rejects.toThrow("This one asks for shell.");
+  publish(check("1.1.0", ["evidence"]), NAME, "1.1.0");
   const install = () => packages.install(actor, { package: NAME, version: "1.1.0" });
   await install();
 
@@ -350,15 +358,7 @@ test("the API is for admins, and with two workspaces for nobody", async () => {
       {
         store: db,
         packages,
-        installed: {
-          off: false,
-          issueSources: [],
-          agentProviders: [],
-          vmProviders: [],
-          exporters: [],
-          stages: [],
-          starts: new Map(),
-        },
+        installed: noPlugins,
         csrfToken: "token",
         principal: {
           workspaceId: actor.workspaceId,
@@ -382,14 +382,8 @@ test("the API is for admins, and with two workspaces for nobody", async () => {
       checkedAt: NOW,
     }),
   );
-  const list = async (userId?: string) =>
-    (await call("GET", undefined, userId ? { userId } : {})).json();
-  expect(await list(member)).toMatchObject({
-    canInstall: false,
-    plugins: [],
-    moved: [],
-    available: [],
-  });
+  const list = async () => (await (await call("GET")).json()) as { plugins: object[] };
+  expect((await call("GET", undefined, { userId: member })).status).toBe(403);
   expect(await list()).toMatchObject({ canInstall: true });
   expect((await call("POST", wanted, { userId: member })).status).toBe(403);
   await expect(packages.install({ ...actor, userId: member }, wanted)).rejects.toThrow(
@@ -409,6 +403,8 @@ test("the API is for admins, and with two workspaces for nobody", async () => {
   });
   expect(await packages.list()).toEqual([]);
   expect((await call("POST", wanted)).status).toBe(200);
+  await fillRows(db, 2, { workspaceId: actor.workspaceId, package: NAME, plugin: "acme-tracker" });
+  expect((await list()).plugins).toMatchObject([{ rows: 2 }]);
   expect(await (await call("GET")).json()).toMatchObject({
     plugins: [
       { package: NAME, version: "1.0.0", id: "acme-tracker", state: "waiting_for_restart" },
@@ -419,6 +415,7 @@ test("the API is for admins, and with two workspaces for nobody", async () => {
     q.orm.insert(q.t.workspace).values({ id: workspaceId(), name: "Second", createdAt: NOW }),
   );
   expect(await list()).toMatchObject({ canInstall: false });
+  expect((await list()).plugins[0]).not.toHaveProperty("rows");
   const refused = await call("DELETE", { package: NAME });
   expect(refused.status).toBe(403);
   expect(await refused.text()).toContain("more than one workspace");
@@ -669,4 +666,51 @@ test("an open charge outlives the VM row's live state and keeps the plugin insta
   );
   expect(await vmAllocationChecks(db, [])).toEqual([]);
   expect(await packages.remove(actor, NAME)).toBe(true);
+});
+
+test("a removed plugin's rows stay, unless the admin deletes them too", async () => {
+  const { db, actor, packages, publish } = await fixture();
+  publish(packageFiles());
+  const mine = { workspaceId: actor.workspaceId, package: NAME, plugin: "acme-tracker" };
+  await packages.install(actor, wanted);
+  await fillRows(db, 3, mine);
+  await fillRows(db, 2, { ...mine, package: "@other/paws-tracker" });
+  expect(await packages.rowCounts()).toEqual(
+    new Map([
+      [NAME, 3],
+      ["@other/paws-tracker", 2],
+    ]),
+  );
+
+  expect(await packages.remove(actor, NAME)).toBe(true);
+  await packages.install(actor, wanted);
+  expect((await packages.rowCounts()).get(NAME)).toBe(3);
+
+  await db.run((q) =>
+    q.exec(
+      q.orm
+        .update(q.t.workspaceMember)
+        .set({ role: "member" })
+        .where(eq(q.t.workspaceMember.userId, actor.userId)),
+    ),
+  );
+  await expect(packages.remove(actor, NAME, true)).rejects.toThrow(
+    "Only an admin can install or remove plugins.",
+  );
+  expect(await rowsOf(db, "findings")).toHaveLength(5);
+  await db.run((q) =>
+    q.exec(
+      q.orm
+        .update(q.t.workspaceMember)
+        .set({ role: "admin" })
+        .where(eq(q.t.workspaceMember.userId, actor.userId)),
+    ),
+  );
+
+  expect(await packages.remove(actor, NAME, true)).toBe(true);
+  expect(await packages.rowCounts()).toEqual(new Map([["@other/paws-tracker", 2]]));
+  expect((await audits(db)).filter(({ action }) => action === "plugin.removed")).toEqual([
+    { action: "plugin.removed", subject: NAME },
+    { action: "plugin.removed", subject: `${NAME} with 3 rows of its data` },
+  ]);
 });

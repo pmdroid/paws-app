@@ -39,30 +39,39 @@ function Facts({ facts }: { facts: Fact[] }) {
 }
 
 /* Invariant: Null is a plugin that didn't answer, and undefined one that has nothing to say. */
-export function PluginFacts({ status }: { status: PluginStatus | undefined }) {
-  if (status === undefined) return null;
-  if (status && status.connected === undefined && !status.facts.length) return null;
+export function PluginFacts({
+  status,
+  children,
+}: {
+  status: PluginStatus | undefined;
+  children?: ReactNode;
+}) {
+  if (status === undefined || (status && status.connected === undefined && !status.facts.length))
+    return children ?? null;
   return (
-    <SettingsRow label="Connection">
+    <SettingsRow label={children ? "Your connection" : "Connection"}>
       {status === null ? (
         <p className="ds-hint">The plugin didn’t answer. Reload the page to try again.</p>
       ) : (
         <>
-          {status.connected !== undefined && (
-            <StatusGlyph
-              state={status.connected ? "completed" : "queued"}
-              label={status.connected ? "Connected" : "Not connected"}
-            />
-          )}
+          {status.connected !== undefined &&
+            (status.connected ? (
+              <span className="settings-ok">
+                <StatusGlyph state="awaiting_input" label="Connected" />
+              </span>
+            ) : (
+              <StatusGlyph state="queued" label="Not connected" />
+            ))}
           <Facts facts={status.facts} />
         </>
       )}
+      {children}
     </SettingsRow>
   );
 }
 
 /* Security: The server checks the address against the plugin's sites. This stops a `javascript:` address even if that check has a mistake. */
-function isWebPage(address: string): boolean {
+export function isWebPage(address: string): boolean {
   return URL.canParse(address) && new URL(address).protocol === "https:";
 }
 
@@ -172,7 +181,7 @@ export function PluginActionBar({
           ))}
         </div>
       )}
-      <div role="status" className="settings-panel empty:hidden">
+      <div role="status" className="settings-panel">
         {running && <p className="ds-hint">{running.label}: waiting for the plugin…</p>}
         {result?.kind === "message" && <p>{result.text}</p>}
         {result?.kind === "status" && (

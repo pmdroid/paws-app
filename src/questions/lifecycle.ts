@@ -1,16 +1,18 @@
+import { WAIT_QUESTION } from "../core";
 import { emitSessionMirrorEventSteps, enqueueWorkspaceWebhookSteps, isActionableWait } from "../db";
 import {
   activeItemQuestionsSteps,
+  RISK_WAIT_REASON,
+  recordWaitSteps,
+  questionWaitsSteps,
+  updateWaitSteps,
   amendQuestionRowSteps,
   cancelQueuedQuestionsSteps,
   closeLinkAskSteps,
-  dropQuestionElicitationsSteps,
-  enqueueOutboxOnceSteps,
   getLinkAskSteps,
   getWorkItemSteps,
   journal,
   latestCloseoutIdentitySteps,
-  linearSessionForQuestionSteps,
   listCloseoutRecoveriesSteps,
   markQuestionAnsweredSteps,
   promoteQuestionRowSteps,
@@ -22,8 +24,6 @@ import {
 } from "../db";
 import { isPawsAnswerKind } from "./answer-route";
 import type { QuestionOption } from "./channel";
-import { elicitationBody } from "./note";
-import type { VisualReviewShown } from "./visual-review";
 import {
   findOpenQuestionSteps,
   getQuestionSteps,
@@ -45,7 +45,7 @@ export type Asked = { status: "asked" | "queued"; question: StoredQuestion };
 
 export type QuestionReply = {
   sessionId: string;
-  expectedQuestionId?: string;
+  questionId: string;
   deliveryId: string;
   body: string;
   answeredBy: string;
@@ -66,7 +66,6 @@ const SUPERSEDES: Record<QuestionKind, "session" | "item" | null> = {
   clarification: null,
   repository: null,
   "runner-wait": "session",
-  "runner-repository": "item",
   "closeout-help": "item",
   "ci-help": "item",
   "time-limit": null,
@@ -99,7 +98,15 @@ export function* askSteps(
   input: AskInput = {},
 ): Steps<Asked> {
   const now = input.now ?? Date.now();
-  const waits = (yield* findOpenQuestionSteps(q, asker.sessionId)) !== null;
+  const current = yield* findOpenQuestionSteps(q, asker.sessionId);
+  const supersede =
+    current?.reason.startsWith(WAIT_QUESTION) && !input.reason?.startsWith(WAIT_QUESTION);
+  if (current && supersede) {
+    for (const wait of yield* questionWaitsSteps(q, current.id))
+      yield* updateWaitSteps(q, wait, { questionId: null });
+    yield* setQuestionCancelledSteps(q, current.id, now);
+  }
+  const waits = current !== null && !supersede;
   const scope = SUPERSEDES[kind];
   if (waits && scope !== null)
     yield* cancelQueuedQuestionsSteps(
@@ -134,11 +141,8 @@ export function* answerSteps(
   if (yield* questionReplyConsumedSteps(q, reply.sessionId, reply.deliveryId))
     return { status: "duplicate" };
   const open = yield* findOpenQuestionSteps(q, reply.sessionId);
-  if (
-    open === null ||
-    (reply.expectedQuestionId !== undefined && open.id !== reply.expectedQuestionId)
-  )
-    return { status: "unasked" };
+  /* Invariant: The answer counts for the question that the person saw, never for the next one. */
+  if (open?.id !== reply.questionId) return { status: "unasked" };
   const answered = yield* answerQuestionSteps(q, open.id, {
     answer: selectedOption(open.options, reply.body) ?? reply.body,
     answeredBy: reply.answeredBy,
@@ -182,7 +186,6 @@ export function* answerQuestionSteps(
     answerEventKey: input.eventKey ?? null,
   });
   if (!updated) return null;
-  yield* dropQuestionElicitationsSteps(q, id, "Question already answered.");
   const answered = yield* getQuestionSteps(q, id);
   if (answered !== null && isActionableWait(answered))
     yield* enqueueWorkspaceWebhookSteps(q, {
@@ -207,7 +210,6 @@ export function* cancelQuestionSteps(q: Q, id: string, now = Date.now()): Steps<
   const question = yield* getQuestionSteps(q, id);
   if (question?.status !== "open" && question?.status !== "queued") return;
   yield* setQuestionCancelledSteps(q, id, now);
-  yield* dropQuestionElicitationsSteps(q, id, "Question cancelled.");
   if (question.kind === "link") yield* closeLinkAskSteps(q, id, { reason: "cancelled", now });
   yield* promoteNextSteps(q, question.sessionId, now);
 }
@@ -217,7 +219,6 @@ const CRITERIA_QUESTIONS: Record<QuestionKind, boolean> = {
   clarification: false,
   repository: false,
   "runner-wait": false,
-  "runner-repository": false,
   "closeout-help": true,
   "ci-help": true,
   "time-limit": false,
@@ -243,11 +244,15 @@ export function* cancelItemQuestionsSteps(
   q: Q,
   itemId: string,
   now = Date.now(),
-  scope: "all" | "criteria" = "all",
+  scope: "all" | "criteria" | { questionId: string } = "all",
 ): Steps<void> {
   const questions = [];
   for (const row of yield* activeItemQuestionsSteps(q, itemId)) {
     const question = { ...row, kind: row.kind as QuestionKind };
+    if (typeof scope === "object") {
+      if (question.id === scope.questionId) questions.push(question);
+      continue;
+    }
     if (scope === "all" || CRITERIA_QUESTIONS[question.kind]) {
       questions.push(question);
       continue;
@@ -257,7 +262,6 @@ export function* cancelItemQuestionsSteps(
   }
   for (const question of questions) {
     yield* setQuestionCancelledSteps(q, question.id, now);
-    yield* dropQuestionElicitationsSteps(q, question.id, "Question cancelled.");
     if (question.kind === "link")
       yield* closeLinkAskSteps(q, question.id, { reason: "cancelled", now });
   }
@@ -272,11 +276,16 @@ function* promoteNextSteps(q: Q, sessionId: string, now: number): Steps<void> {
     const stale = yield* staleReasonSteps(q, next);
     if (stale === null) {
       yield* promoteQuestionRowSteps(q, next.id, now);
+      if (next.reason === RISK_WAIT_REASON)
+        yield* recordWaitSteps(
+          q,
+          { itemId: next.itemId, reason: "head_approval", questionId: next.id, lookAt: null },
+          now,
+        );
       yield* deliverSteps(q, next, now);
       return;
     }
     yield* setQuestionCancelledSteps(q, next.id, now);
-    yield* dropQuestionElicitationsSteps(q, next.id, "Question cancelled.");
     if (next.kind === "link") yield* closeLinkAskSteps(q, next.id, { reason: "cancelled", now });
     journal(`question ${next.id} dropped from the queue: ${stale}`);
     next = yield* nextQueuedQuestionSteps(q, sessionId);
@@ -339,28 +348,4 @@ function* deliverSteps(q: Q, question: StoredQuestion, now: number): Steps<void>
       now,
     });
   }
-  const linearSessionId = yield* linearSessionForQuestionSteps(q, question);
-  if (linearSessionId === null) return;
-  yield* enqueueOutboxOnceSteps(q, {
-    target: "linear",
-    op: "elicitation",
-    orderingKey: linearSessionId,
-    delivery: "ordered",
-    idempotencyKey: `question:${question.id}`,
-    payload: {
-      id: question.id,
-      sessionId: linearSessionId,
-      questionId: question.id,
-      options: question.options,
-      ...(question.kind === "visual-review"
-        ? { body: question.body, ...(JSON.parse(question.context ?? "{}") as VisualReviewShown) }
-        : question.kind === "link"
-          ? // Why: The Markdown body carries the link; the context only feeds the session link.
-            { body: question.body }
-          : {
-              body: elicitationBody(question.body, question.context ?? undefined, question.options),
-            }),
-    },
-    now,
-  });
 }

@@ -33,7 +33,7 @@ type View = {
   projects: { id: string; name: string }[];
   eventTypes: string[];
   setup?: WebhookSetupInvite | null;
-  hoot?: boolean;
+  receiverHints?: { invite: string; issued: string }[];
 };
 type Action = "test" | "enable" | "disable" | "rotate" | "remove";
 type Feedback = { text: string; failed?: boolean; id?: string };
@@ -41,6 +41,7 @@ type Feedback = { text: string; failed?: boolean; id?: string };
 const EVENT_LABELS: ReadonlyMap<string, string> = new Map([
   ["question.opened", "Blocking question opened"],
   ["question.answered", "Blocking question answered"],
+  ["needs_input.reminder", "Start or approval reminder"],
   ["pull_request.opened", "Pull request opened"],
   ["pull_request.ready", "Pull request ready for review"],
   ["pull_request.merged", "Pull request merged"],
@@ -218,6 +219,7 @@ export function createWebhookSettings() {
 
   const paint = () => {
     if (!root) return;
+    const enabled = view?.subscriptions.filter((sub) => sub.enabled).length ?? 0;
     const deliveries = view?.subscriptions.flatMap((sub) => sub.deliveries ?? []) ?? [];
     workspaceContext(
       root,
@@ -228,7 +230,7 @@ export function createWebhookSettings() {
               contextFacts([
                 ["Delivered", deliveries.filter((d) => d.status === "delivered").length],
                 ["Failed", deliveries.filter((d) => d.status === "failed").length],
-                ["Active subscriptions", view.subscriptions.filter((sub) => sub.enabled).length],
+                ["Active subscriptions", enabled],
               ]),
           )
         : "",
@@ -248,12 +250,12 @@ export function createWebhookSettings() {
             revealed: setupReveal,
             blocked: busy || secret !== null || setupReveal !== null,
             note: notice(setupMessage),
-            hoot: view?.hoot ?? false,
+            receiverHints: view?.receiverHints ?? [],
           })
         : "";
     renderMarkup(
       root,
-      `<div>${setup}${settingsSection("Subscriptions")}${subscriptionsMarkup()}</div>`,
+      `<div ${view ? `data-workspace-status="${enabled ? "Delivery enabled" : "Delivery off"}" data-workspace-tone="${enabled ? "ok" : "mute"}" data-workspace-detail="${enabled} active ${enabled === 1 ? "subscription" : "subscriptions"}"` : ""}>${setup}${settingsSection("Subscriptions")}${subscriptionsMarkup()}</div>`,
     );
     // Invariant: The token is set on the field and never written into the markup.
     const field = root.querySelector<HTMLInputElement>("#webhook-setup-token");

@@ -7,13 +7,14 @@ import {
   PLUGIN_API_VERSION,
   PLUGIN_KINDS,
   MOVED_PLUGINS,
-  missingStageNeeds,
   validSettings,
+  worksWithProblem,
   SHIPPED_PLUGIN_IDS,
   isPluginHost,
   type PluginDefinition,
   type PluginSettingsDeclaration,
 } from "../plugins";
+import { ExtensionManifest, extensionPartNames, extensionPartsProblem } from "./extension-parts";
 
 export const PLUGIN_MANIFEST = "paws-plugin.json";
 export const MAX_PLUGIN_BYTES = 10 * 1024 * 1024;
@@ -96,11 +97,19 @@ const Manifest = z.strictObject({
   label: pluginLabel,
   apiVersion: z.literal(PLUGIN_API_VERSION),
   needs: z.array(z.string().trim().min(1).max(64)).max(32),
+  /* Invariant: What an extension holds. Its options schema is here so that installing never runs the package. */
+  check: z
+    .strictObject({
+      configSchema: z.union([z.boolean(), z.record(z.string(), z.json())]),
+    })
+    .optional(),
+  ...ExtensionManifest,
   tools: StageTools.optional(),
   /* Why: A plugin that is off or can't start still has a settings page, and its code doesn't run to say what is on it. */
   settings: z.custom<PluginSettingsDeclaration>(validSettings).optional(),
   /* Security: The only sites that the plugin's links and its "connect" buttons may open. */
   hosts: z.array(z.string().refine(isPluginHost)).max(16).optional(),
+  worksWith: z.custom<NonNullable<PluginDefinition["worksWith"]>>(Array.isArray).optional(),
   /* Security: A plain file name, so it can't point outside the package. */
   entry: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.js$/),
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
@@ -121,9 +130,12 @@ export function isOwnPackage(kind: PluginDefinition["kind"], id: string, name: s
 }
 
 export function refuseReserved(kind: PluginDefinition["kind"], id: string, name: string) {
+  const reserved = new PluginPackageError(`The ID "${id}" belongs to one of Paws' own plugins.`);
   if (isOwnPackage(kind, id, name)) return;
-  if (SHIPPED_PLUGIN_IDS[kind].includes(id))
-    throw new PluginPackageError(`The ID "${id}" belongs to one of Paws' own plugins.`);
+  // Invariant: An extension shares its name with every kind, so it can't take the name of any plugin or built-in check of ours.
+  if (kind === "extension" && Object.values(SHIPPED_PLUGIN_IDS).some((ids) => ids.includes(id)))
+    throw reserved;
+  if (SHIPPED_PLUGIN_IDS[kind].includes(id)) throw reserved;
 }
 
 export function problems(error: z.ZodError): string {
@@ -147,20 +159,31 @@ export function parsePluginManifest(bytes: Uint8Array): PluginManifest {
   const parsed = Manifest.safeParse(raw);
   if (!parsed.success)
     throw new PluginPackageError(`${PLUGIN_MANIFEST} is invalid: ${problems(parsed.error)}.`);
-  if (parsed.data.tools && parsed.data.kind !== "stage")
-    throw new PluginPackageError("Only check stages can declare tools.");
+  if (parsed.data.kind === "stage")
+    throw new PluginPackageError(
+      'A check is part of a general plugin. Give the plugin the kind "extension" and export the check as "check".',
+    );
+  requireExtensionParts(parsed.data);
+  const unfit = worksWithProblem(parsed.data.kind, parsed.data.worksWith);
+  if (unfit) throw new PluginPackageError(unfit);
   refuseReserved(parsed.data.kind, parsed.data.id, parsed.data.package);
   return parsed.data;
 }
 
-/* Why: Without this the check would block every Closeout that needs it. */
-export function requireStageNeeds(needs: readonly string[]): void {
-  const planned = new Set(["runTool", "launchTrustedCandidate", "visitPages"]);
-  const lacking = missingStageNeeds(needs).filter((need) => !planned.has(need));
-  if (lacking.length)
-    throw new PluginPackageError(
-      `This plugin needs ${lacking.join(" and ")}. Paws can't give a check that yet.`,
-    );
+/* Security: An admin approves what this manifest says, so it can't be silent about a part that Paws doesn't know. */
+function requireExtensionParts(manifest: PluginManifest) {
+  const { kind, id, needs, check, tools, settings } = manifest;
+  const parts = Object.fromEntries(extensionPartNames.map((name) => [name, manifest[name]]));
+  if (kind !== "extension") {
+    if (check || tools || extensionPartNames.some((name) => manifest[name] !== undefined))
+      throw new PluginPackageError(
+        "Only an extension can declare a check, programs, events or other parts.",
+      );
+    return;
+  }
+  const programs = tools?.length ?? 0;
+  const problem = extensionPartsProblem(id, needs, check !== undefined, programs, settings, parts);
+  if (problem) throw new PluginPackageError(problem);
 }
 
 /* Security: Check everything about a package without running any of its code. */

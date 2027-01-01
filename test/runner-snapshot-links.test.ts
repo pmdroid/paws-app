@@ -43,16 +43,19 @@ function fixture() {
       workspaceId: "workspace",
       issuedAt: 1,
       expiresAt: 2,
-      type: "helper",
-      sessionId: "session",
-      sessionGeneration: 1,
-      purpose: "consult",
-      repositories: ["fixture/repository"],
+      type: "run",
+      runId: "run",
+      itemId: "item",
+      generation: 1,
+      repository: { id: "acme/app", baseSha: "a".repeat(40) },
+      addRepositories: true,
       profile: { agent: "claude", model: null },
       prompt: "Read the repository",
     },
   };
-  publishRunnerJob(spool, job);
+  const repositoryBundle = join(root, "repository.bundle");
+  writeFileSync(repositoryBundle, "bundle", { mode: 0o600 });
+  publishRunnerJob(spool, job, { repositoryBundle });
   const input = { repository: "fixture/repository", commit: "a".repeat(40), snapshot: source };
   return {
     root,

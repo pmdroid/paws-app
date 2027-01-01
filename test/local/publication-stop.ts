@@ -157,9 +157,6 @@ export async function probePublicationStop(
       },
       scheduling,
       remoteExecution: {
-        agentForSession: () => {
-          throw new Error("No helper may launch");
-        },
         agentForItem: () => async () => {
           throw new Error("No agent may launch");
         },
@@ -400,6 +397,7 @@ export async function probePublicationStop(
       wipCommit: head,
       baseSha: base,
     });
+    await setItem(owned.id, { acceptedHead: head });
     const snapshot = {
       candidate: { session: "producer", model: "scripted", provider: "fake" },
       profiles: { implementer: { agent: "codex" }, reviewer: { agent: "codex" } },

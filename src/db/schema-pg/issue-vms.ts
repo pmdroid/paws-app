@@ -15,6 +15,7 @@ import { jsonb as providerJson } from "./types";
 import type { VmProviderState } from "../vm-provider";
 import { sql } from "drizzle-orm";
 import { workspace, workspaceUser } from "./workspace";
+import { execution } from "./executions";
 import { workItem } from "./items";
 import { runner } from "./runners";
 
@@ -52,9 +53,9 @@ export const issueVm = pgTable(
     workspaceId: text("workspace_id")
       .notNull()
       .references(() => workspace.id),
-    itemId: text("item_id")
-      .notNull()
-      .references(() => workItem.id),
+    /* Invariant: A VM belongs to a work item or to an execution, never to both. */
+    itemId: text("item_id").references(() => workItem.id),
+    executionId: text("execution_id").references(() => execution.id),
     memberUserId: text("member_user_id")
       .notNull()
       .references(() => workspaceUser.id),
@@ -75,11 +76,11 @@ export const issueVm = pgTable(
     deadlineAt: bigint("deadline_at", { mode: "number" }),
     generation: integer().notNull().default(0),
     failure: text(),
+    // Why: Counts failed provider deletes. After a few the VM stops blocking its item and its budget place.
+    deleteFailures: integer("delete_failures").notNull().default(0),
     providerProgress: jsonb("provider_progress").$type<IssueVmProviderProgress>(),
     unitRunning: boolean("unit_running"),
     unitSeenAt: bigint("unit_seen_at", { mode: "number" }),
-    sleepRefusal: text("sleep_refusal"),
-    sleepRefusedAt: bigint("sleep_refused_at", { mode: "number" }),
     packagesAt: bigint("packages_at", { mode: "number" }),
     tokenMintedAt: bigint("token_minted_at", { mode: "number" }),
     spec: jsonb().$type<IssueVmSpec>(),
@@ -97,7 +98,10 @@ export const issueVm = pgTable(
     uniqueIndex("issue_vm_item_live")
       .on(table.itemId)
       .where(sql`state NOT IN ('deleted','failed') AND released_at IS NULL`),
+    // Invariant: Deleted VMs count too, so an execution never gets a second one.
+    uniqueIndex("issue_vm_execution").on(table.executionId),
     index("issue_vm_workspace_member").on(table.workspaceId, table.memberUserId),
+    check("issue_vm_owner", sql`num_nonnulls(item_id, execution_id) = 1`),
     check(
       "issue_vm_state",
       sql`state IN ('creating','awake','asleep','unknown','deleting','deleted','failed')`,
@@ -155,6 +159,7 @@ export const issueVmSpend = pgTable("issue_vm_spend", {
     .primaryKey()
     .references(() => workspace.id),
   monthlyLimitUsd: doublePrecision("monthly_limit_usd").notNull(),
+  memberMonthlyLimitUsd: doublePrecision("member_monthly_limit_usd"),
   snapshots: providerJson("snapshots").$type<Record<string, string | null>>().notNull().default({}),
   // Invariant: Older processes still read these columns during rolling upgrades.
   boatSnapshot: text("boat_snapshot"),
@@ -162,6 +167,22 @@ export const issueVmSpend = pgTable("issue_vm_spend", {
   updatedBy: text("updated_by").references(() => workspaceUser.id),
   updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
 });
+
+// Why: Unused since admins set one limit for each member. Dropping the table needs a decision of its own.
+export const issueVmMemberSpend = pgTable(
+  "issue_vm_member_spend",
+  {
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspace.id),
+    memberUserId: text("member_user_id")
+      .notNull()
+      .references(() => workspaceUser.id),
+    monthlyLimitUsd: doublePrecision("monthly_limit_usd").notNull(),
+    updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.workspaceId, table.memberUserId] })],
+);
 
 export const issueVmOversize = pgTable(
   "issue_vm_oversize",

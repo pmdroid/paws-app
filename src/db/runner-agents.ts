@@ -21,12 +21,13 @@ export type RunnerAgentView = {
   reportedAt: number;
 };
 
+/* Invariant: True when the runner first reports an agent, or another version of it, as installed. */
 export function* recordRunnerAgentsSteps(
   q: Q,
   runnerId: string,
   agents: readonly RunnerAgentReport[],
   reportedAt: number,
-) {
+): Steps<boolean> {
   const { runnerAgent } = q.t;
   for (const row of agents) requireAgentId(q, row.agent);
   const key = (agent: string, status: string) => JSON.stringify([agent, status]);
@@ -69,8 +70,14 @@ export function* recordRunnerAgentsSteps(
             ),
           ),
       );
+  let installed = false;
   for (const [id, values] of reported) {
     const before = stored.get(id);
+    if (
+      values.status === "current" &&
+      (before?.version !== values.version || before.targetId !== values.targetId)
+    )
+      installed = true;
     if (!before)
       yield* q.exec(q.orm.insert(runnerAgent).values({ runnerId, ...values, reportedAt }));
     else if (!Bun.deepEquals(before, values))
@@ -87,6 +94,7 @@ export function* recordRunnerAgentsSteps(
           ),
       );
   }
+  return installed;
 }
 
 export async function listRunnerAgents(store: Db, runnerId: string): Promise<RunnerAgentView[]> {

@@ -7,11 +7,10 @@ import { createRunnerHostSampler, EnrollmentTokenSchema, openRunnerDaemon } from
 import { sampleRunnerFilesystems } from "../runner-daemon";
 import {
   ExecutionIdSchema,
-  ISSUE_VM_MARKER,
+  onIssueVm,
   onTmpfs,
   RUNNER_ACCOUNT_HOMES,
   RUNNER_WORK_ROOT,
-  RUNNER_SKILLS_ENV,
   runnerAccountBindings,
   runnerAgentCredentials,
 } from "../runner-execution";
@@ -22,7 +21,6 @@ import { installedAgent } from "../runner-runtime";
 import { heartbeatHealthFailure, helperSandboxFailure } from "../runner-health-runtime";
 import { describeRunnerFailure, RunnerCliFailure, journalRunnerFailure } from "../runner-failure";
 import { runPairedDaemon, VM_HOST_MARKER } from "./daemon";
-import { hostResources, runnerConcurrency } from "./slots";
 import { runnerSleepLeftovers } from "./sleep-check";
 
 export {
@@ -33,7 +31,6 @@ export {
   runnerFailureLine,
   journalRunnerFailure,
 } from "../runner-failure";
-export { hostSlots, runnerConcurrency, type HostResources } from "./slots";
 export { runnerSleepLeftovers } from "./sleep-check";
 
 const PRIVATE_UMASK = 0o077;
@@ -41,12 +38,7 @@ const VM_HOST_SETUP = "/usr/lib/paws-runner-package/vm-host.py";
 
 const configuration = z.strictObject({
   controlPlaneUrl: z.string().max(2048),
-  allowedRepositories: z
-    .array(z.string().regex(/^(?:[A-Za-z0-9-]+\/[A-Za-z0-9._-]+|local:[0-9A-HJKMNP-TV-Z]{26})$/))
-    .max(256)
-    .optional(),
   serverCa: z.string().max(32768).optional(),
-  concurrency: z.number().int().min(1).max(16).optional(),
   conversationConcurrency: z.number().int().min(0).max(16).default(2),
 });
 
@@ -153,17 +145,6 @@ export function loadConfig(path: string, runnerUid: number) {
   }
 }
 
-/* Why: Enrollment refuses an empty list, which pairs a runner that takes no work. The daemon
- * still accepts one, so a host already enrolled keeps its behaviour.
- */
-function refuseEmptyAllowList(path: string, runnerUid: number): void {
-  if (loadConfig(path, runnerUid).allowedRepositories?.length === 0)
-    throw new RunnerCliFailure(
-      "config",
-      `${path} has an empty allowedRepositories list, so this runner would refuse all work. Add at least one owner/repo to it.`,
-    );
-}
-
 export function readTokenFile(path: string): string | null {
   if (!isAbsolute(path))
     throw new RunnerCliFailure("token", "Enrollment token must use an absolute path.");
@@ -259,7 +240,6 @@ export async function runRunnerCli(
         home: process.env.HOME ?? "/var/lib/paws-agent",
         signal: abort.signal,
         resume: args[2] === "--resume",
-        ...(process.env[RUNNER_SKILLS_ENV] ? { skills: process.env[RUNNER_SKILLS_ENV] } : {}),
       });
       abort.signal.throwIfAborted();
       return 0;
@@ -277,7 +257,6 @@ export async function runRunnerCli(
         throw new RunnerCliFailure("usage", "Invalid enrollment command.");
       if (process.getuid?.() !== 0)
         throw new RunnerCliFailure("identity", "Enrollment must start as root.");
-      refuseEmptyAllowList(args[1], ids.runnerUid);
       const token = readTokenFile(args[5]);
       if (token !== null) secrets.push(token);
       dropToRunner(ids);
@@ -317,24 +296,12 @@ export async function runRunnerCli(
       });
       return setup.status ?? 1;
     }
-    if (operation === "sleep-check") {
-      if (args.length !== 0) throw new RunnerCliFailure("usage", "Invalid sleep check command.");
-      if (process.getuid?.() !== ids.runnerUid)
-        throw new RunnerCliFailure("identity", "Runner service identity is invalid.");
-      const left = runnerSleepLeftovers("/var/lib/paws-agent", existsSync(ISSUE_VM_MARKER));
-      if (left.length === 0) {
-        write("No agent sign-ins remain.");
-        return 0;
-      }
-      error(`Agent sign-ins remain: ${left.slice(0, 20).join(", ")}`);
-      return 1;
-    }
     if (operation !== "daemon" || args.length !== 2 || args[0] !== "--config" || !args[1])
       throw new RunnerCliFailure("usage", "Invalid daemon command.");
     if (process.getuid?.() !== ids.runnerUid)
       throw new RunnerCliFailure("identity", "Runner service identity is invalid.");
     const config = loadConfig(args[1]!, ids.runnerUid);
-    const issueVm = existsSync(ISSUE_VM_MARKER);
+    const issueVm = onIssueVm();
     // Why: The package gives a VM host no linger and no user namespaces, because it runs no helper turns.
     const vmHost = existsSync(VM_HOST_MARKER);
     const accountHomes = join("/var/lib/paws-agent", RUNNER_ACCOUNT_HOMES);
@@ -343,7 +310,6 @@ export async function runRunnerCli(
     const daemon = openRunnerDaemon({
       root: "/var/lib/paws-runner",
       ...config,
-      concurrency: runnerConcurrency(config.concurrency, hostResources, error),
       manageSystemPackages: !issueVm,
       log: error,
       sampleFilesystems: () =>
@@ -358,7 +324,10 @@ export async function runRunnerCli(
       programReady: (agent) => installedAgent(agent) !== null,
       agentCredentials: runnerAgentCredentials("/var/lib/paws-agent", issueVm),
       ...(issueVm
-        ? { memorySignIns: () => existsSync(accountHomes) && onTmpfs(accountHomes) }
+        ? {
+            memorySignIns: () => existsSync(accountHomes) && onTmpfs(accountHomes),
+            signInsLeft: () => runnerSleepLeftovers("/var/lib/paws-agent", true),
+          }
         : {}),
     });
     try {

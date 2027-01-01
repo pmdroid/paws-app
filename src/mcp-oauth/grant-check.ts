@@ -6,7 +6,11 @@ import {
   type Db,
   type McpGrantRow,
 } from "../db";
-import { authorizeRuntimeRead, type McpGrant, type RuntimeAuthorization } from "../mcp";
+import {
+  authorizeRuntimeRead,
+  type McpGrant,
+  type RuntimeAuthorization,
+} from "../outside-requests";
 
 export function grantFacts(row: McpGrantRow): McpGrant {
   return {
@@ -27,10 +31,12 @@ export async function authorizeMcpGrant(
   store: Db,
   grantId: string,
   at: number,
+  /* Security: Where the token was sent. A connection made for one plugin says nothing at another one's address. */
+  address?: string,
 ): Promise<RuntimeAuthorization> {
   const facts = await store.run(function* (q) {
     const grant = yield* mcpGrantSteps(q, grantId);
-    if (grant === null) return null;
+    if (grant === null || (address !== undefined && grant.address !== address)) return null;
     const member = yield* workspaceMemberSteps(q, grant.workspaceId, grant.userId);
     const usable = workspaceMemberUsable(member);
     const repositories = usable

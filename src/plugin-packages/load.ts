@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -12,23 +13,25 @@ import {
   TRACKER_BUTTONS,
   type AgentProvider,
   type AgentToolPlugin,
-  type EventSource,
+  type Extension,
   type SecretsProvider,
   type InferenceProvider,
+  type ModelCatalog,
   type CodeHostPlugin,
   type ConnectedApp,
+  supportedLanguages,
+  type LanguagePlugin,
   type Exporter,
   type IssueSource,
   type PluginDefinition,
   type RepositoryTracker,
-  type StagePlugin,
-  type StageNeed,
   type PluginHost,
   type VmPluginHost,
   type NetworkPluginHost,
   type NetworkPlugin,
   type VmProviderPlugin,
 } from "../plugins";
+import { extensionPartNames, extensionShapeProblem, partsOfExtension } from "./extension-parts";
 import { PluginPackageError, type PluginManifest, type PluginPackage } from "./manifest";
 
 /* Why: Building and checking a package needs no key. */
@@ -40,7 +43,7 @@ const NO_VMS: VmPluginHost = Object.freeze({
 export type LoadedPlugin =
   | SecretsProvider
   | InferenceProvider
-  | EventSource
+  | ModelCatalog
   | AgentToolPlugin
   | IssueSource
   | RepositoryTracker
@@ -48,13 +51,14 @@ export type LoadedPlugin =
   | VmProviderPlugin
   | NetworkPlugin
   | ConnectedApp
+  | LanguagePlugin
   | CodeHostPlugin
-  | StagePlugin<StageNeed>
+  | Extension
   | Exporter;
 
 type PluginSummary = Pick<
   PluginDefinition,
-  "kind" | "name" | "apiVersion" | "needs" | "tools" | "hosts"
+  "kind" | "name" | "apiVersion" | "needs" | "tools" | "hosts" | "configSchema"
 > & {
   implementationVersion: string;
 };
@@ -65,32 +69,49 @@ const METHODS: Readonly<Record<PluginDefinition["kind"], readonly string[]>> = {
   exporter: [],
   "vm-provider": [],
   "connected-app": ["handle"],
+  language: [],
   "code-host": ["connect", "disconnect", "host"],
-  stage: ["run"],
-  "agent-tool": ["tools", "call"],
+  stage: [],
+  "agent-tool": [],
   "secrets-provider": ["resolve"],
-  "inference-provider": ["checkKey", "models"],
-  "event-source": [],
+  "inference-provider": [],
+  "model-catalog": ["read"],
   network: [],
+  extension: [],
 };
 const FIELDS: Readonly<Record<PluginDefinition["kind"], readonly string[]>> = {
   "issue-provider": ["label"],
-  "agent-provider": ["label", "signIns", "defaultSignIn"],
+  "agent-provider": ["label", "inference"],
   exporter: [],
   "vm-provider": ["capabilities", "adapter", "catalogue"],
   "connected-app": [],
+  language: ["language"],
   "code-host": ["label", "addresses", "texts"],
-  stage: ["phase"],
-  "agent-tool": [],
+  stage: [],
+  "agent-tool": ["events", "ruleSuggestions"],
   "secrets-provider": [],
-  "inference-provider": ["label", "key", "endpoints"],
-  "event-source": [],
+  "inference-provider": ["label"],
+  "model-catalog": [],
   network: [],
+  extension: [],
 };
 
 /* Security: Only a whole scheme. A shorter start would make Paws hand ordinary keys to the plugin. */
 const isReferenceStart = (start: unknown) =>
   typeof start === "string" && /^[a-z][a-z0-9+.-]{0,31}:\/\/$/.test(start);
+
+const setupHelp = z
+  .string()
+  .trim()
+  .min(1)
+  .max(512)
+  .regex(/^[^<>\p{Cc}]+$/u);
+const appSetup = z.strictObject({
+  route: z.string(),
+  configurationHelp: setupHelp,
+  webhook: z.strictObject({ invite: setupHelp, issued: setupHelp }).optional(),
+  revocationHelp: setupHelp.optional(),
+});
 
 export async function startPlugin(
   path: string,
@@ -144,8 +165,31 @@ export async function startPlugin(
     missing.push("runAction");
   if (members.settingsStatus !== undefined && typeof members.settingsStatus !== "function")
     missing.push("settingsStatus");
+  if (definition.kind === "language") {
+    const descriptor = supportedLanguages.byId.get(definition.name);
+    if (
+      !descriptor ||
+      descriptor.version !== definition.implementationVersion ||
+      !Bun.deepEquals(descriptor, members.language)
+    )
+      throw new PluginPackageError(
+        "This language plugin needs the matching Paws and runner release.",
+      );
+  }
+  if (definition.kind === "connected-app") {
+    const id = definition.name;
+    if (!/^[a-z][a-z0-9-]{0,63}$/.test(id))
+      throw new PluginPackageError("A connected app needs a valid route ID.");
+    if (members.setup !== undefined) {
+      const setup = appSetup.safeParse(members.setup);
+      if (!setup.success || setup.data.route !== `/api/integrations/${id}/v1`)
+        throw new PluginPackageError(
+          "Invalid connected app setup. Use the app's own route and plain text instructions.",
+        );
+    }
+  }
   if (definition.kind === "network") {
-    for (const key of ["check", "forgetMachine", "preview", "acceptsSecret"])
+    for (const key of ["check", "forgetMachine", "preview", "acceptsSecret", "computer"])
       if (members[key] !== undefined && typeof members[key] !== "function") missing.push(key);
     const hook = members.join as Record<string, unknown> | undefined;
     if (hook !== undefined)
@@ -157,26 +201,58 @@ export async function startPlugin(
     for (const method of ["sizes", "smallest", "price"])
       if (typeof catalogue?.[method] !== "function") missing.push("catalogue." + method);
   }
-  if (
-    definition.kind === "event-source" &&
-    !["webhook", "poll", "codeHostEvent"].some((k) => typeof members[k] === "function")
-  )
-    missing.push("webhook, poll or codeHostEvent");
-  const { references, repositoryEvent } = members;
+  const { references } = members;
   if (
     references !== undefined &&
     !(Array.isArray(references) && references.length && references.every(isReferenceStart))
   )
     missing.push("references");
-  if (
-    repositoryEvent !== undefined &&
-    !(typeof repositoryEvent === "string" && /^[a-z][a-z0-9_]{0,63}$/.test(repositoryEvent))
-  )
-    missing.push("repositoryEvent");
   if (definition.kind === "exporter") {
     const costs = members.costs as Record<string, unknown> | undefined;
     const monitoring = members.monitoring as Record<string, unknown> | undefined;
-    if (!costs && !monitoring) missing.push("costs or monitoring");
+    const alerts = (plugin as Exporter).alerts;
+    if (!costs && !monitoring && !alerts) missing.push("costs, monitoring or alerts");
+    if (alerts) {
+      if (definition.name !== `alert-${alerts.kind}`) missing.push("alert destination owner");
+      if (alerts.kind === "chat") {
+        const services = z
+          .array(
+            z.object({
+              id: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/),
+              label: z.string().min(1).max(80),
+            }),
+          )
+          .min(1)
+          .max(40);
+        if (
+          !services.safeParse(alerts.services).success ||
+          typeof alerts.format !== "function" ||
+          typeof alerts.webhook?.label !== "string" ||
+          typeof alerts.webhook?.hint !== "string"
+        )
+          missing.push("chat settings or formatter");
+      } else if (alerts.kind === "email") {
+        const names = ["host", "port", "user", "password", "sender", "recipients"];
+        if (
+          !Array.isArray(alerts.fields) ||
+          alerts.fields.length !== names.length ||
+          !names.every((name) =>
+            alerts.fields.some(
+              (f) =>
+                f.name === name &&
+                typeof f.label === "string" &&
+                (f.hint === undefined || typeof f.hint === "string") &&
+                (name === "password"
+                  ? f.type === "password"
+                  : ["text", "email", "number"].includes(f.type)),
+            ),
+          ) ||
+          typeof alerts.invalidAddress !== "function" ||
+          typeof alerts.send !== "function"
+        )
+          missing.push("email settings or delivery");
+      } else missing.push("alert destination");
+    }
     if (costs && typeof costs.export !== "function") missing.push("costs.export");
     // Security: The extension becomes part of the storage key.
     if (costs && !/^[a-z0-9]{1,20}$/.test(String(costs.extension ?? "")))
@@ -184,6 +260,10 @@ export async function startPlugin(
     if (costs && !settingNames(definition.settings).includes("enabled"))
       missing.push('the setting "enabled"');
     if (monitoring && typeof monitoring.open !== "function") missing.push("monitoring.open");
+  }
+  if (definition.kind === "extension") {
+    const problem = extensionShapeProblem(members);
+    if (problem) throw new PluginPackageError(problem);
   }
   if (missing.length)
     throw new PluginPackageError(`The plugin is incomplete. Missing: ${missing.join(", ")}.`);
@@ -219,9 +299,19 @@ export function definitionProblem(
     definition.apiVersion !== manifest.apiVersion && "API version",
     definition.implementationVersion !== manifest.version && "version",
     !sameNames(definition.needs, manifest.needs) && "needs",
+    manifest.kind === "extension" &&
+      !Bun.deepEquals(definition.configSchema, manifest.check?.configSchema) &&
+      "options",
     !Bun.deepEquals(definition.tools ?? [], manifest.tools ?? []) && "tools",
     !sameNames(definition.hosts ?? [], manifest.hosts ?? []) && "hosts",
   ].filter((name) => name !== false);
+  return wrong.length ? `The plugin's code and its manifest differ in: ${wrong.join(", ")}.` : null;
+}
+
+/* Security: An admin approved the parts in the manifest, so the code holds exactly these. */
+function partsProblem(plugin: Extension, manifest: PluginManifest) {
+  const parts = partsOfExtension(plugin);
+  const wrong = extensionPartNames.filter((part) => !Bun.deepEquals(parts[part], manifest[part]));
   return wrong.length ? `The plugin's code and its manifest differ in: ${wrong.join(", ")}.` : null;
 }
 
@@ -239,7 +329,9 @@ export async function loadPluginPackage(
     manifest.kind === "vm-provider" ? vm : null,
     manifest.kind === "network" ? network : undefined,
   );
-  const problem = definitionProblem(plugin.definition, manifest);
+  const problem =
+    definitionProblem(plugin.definition, manifest) ??
+    (manifest.kind === "extension" ? partsProblem(plugin as Extension, manifest) : null);
   if (problem) throw new PluginPackageError(problem);
   return plugin;
 }

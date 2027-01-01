@@ -49,6 +49,7 @@ export function seedWork(
     workspaceId?: string;
     generation?: number;
     commandId?: string;
+    executionId?: string;
     leaseUntil?: number;
     endedAt?: number;
   } = {},

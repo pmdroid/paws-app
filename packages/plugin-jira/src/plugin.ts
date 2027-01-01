@@ -25,6 +25,7 @@ import {
   type JiraClient,
   type JiraFetch,
 } from "./client";
+import { jiraNewIssues } from "./new-issue";
 import { jiraSignedInAccount, jiraSignInUrl } from "./identify";
 
 const NAME = "jira";
@@ -584,6 +585,8 @@ export function createJiraIssueSource(options: JiraIssueSourceOptions = {}): Iss
       }
 
       return {
+        ...jiraNewIssues({ client, context, browse }),
+
         async webhook(request) {
           const refused = await verify(context, request.headers, request.body);
           if (refused) return refused;
@@ -750,7 +753,7 @@ export function createJiraIssueSource(options: JiraIssueSourceOptions = {}): Iss
         async postSessionLink(externalId, link) {
           const jira = client();
           const comments = `/rest/api/3/issue/${encodeURIComponent(externalId)}/comment`;
-          const body = adfParagraph("Paws is working on this: ", link);
+          const body = adfParagraph("Paws: ", link);
           const key = `comment:${externalId}:${createHash("sha256").update(link.url).digest("hex").slice(0, 32)}`;
           const saved = text(await context.state.get(key));
           if (saved !== null) {

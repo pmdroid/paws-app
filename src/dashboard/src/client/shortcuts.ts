@@ -1,11 +1,12 @@
+import { visiblePage } from "./navigation";
 import { routePath, type Route } from "./route";
 
 export const PAGE_SHORTCUTS: { keys: string; label: string; route: Route }[] = [
   { keys: "g o", label: "Overview", route: { view: "overview" } },
   { keys: "g i", label: "Issues", route: { view: "issues", id: null } },
+  { keys: "g a", label: "Approvals", route: { view: "approvals", id: null } },
   { keys: "g m", label: "Merge queue", route: { view: "mergeQueue" } },
   { keys: "g r", label: "Runners", route: { view: "runners", id: null } },
-  { keys: "g f", label: "Findings", route: { view: "findings" } },
 ];
 
 export const ISSUE_LIST_SHORTCUTS = [
@@ -21,7 +22,11 @@ const SEQUENCE_WINDOW_MS = 1000;
 
 export function shortcutFor(sequence: string): Route | "help" | null {
   if (sequence === "?") return "help";
-  return PAGE_SHORTCUTS.find((shortcut) => shortcut.keys === sequence)?.route ?? null;
+  return (
+    PAGE_SHORTCUTS.find(
+      (shortcut) => shortcut.keys === sequence && visiblePage(shortcut.route.view),
+    )?.route ?? null
+  );
 }
 
 export function typing(target: EventTarget | null): boolean {

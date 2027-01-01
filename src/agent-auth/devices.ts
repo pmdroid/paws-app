@@ -2,10 +2,9 @@ import {
   accessCredentialExpiry,
   agentRunner,
   agentSignIn,
-  createAgentProviderRegistry,
   isOwnAgent,
   unrenewableAccess,
-  type AgentProvider,
+  type AgentWithSignIns,
 } from "../plugins";
 import {
   RunnerAgentCredentialFilesSchema,
@@ -14,16 +13,15 @@ import {
 import { API_KEY_FILE } from "../credentials";
 import { guardedProvider } from "./plugin-calls";
 
-export type PluginAgents = (agent: string) => AgentProvider | undefined;
+export type PluginAgents = (agent: string) => AgentWithSignIns | undefined;
 
-export function agentRegistry(providers: readonly AgentProvider[], plugins?: PluginAgents) {
-  const registry = createAgentProviderRegistry({
-    builtins: providers,
-    allowed: new Set(),
-  });
+export function agentRegistry(providers: readonly AgentWithSignIns[], plugins?: PluginAgents) {
   const resolve = (agent: string) => {
     const plugin = isOwnAgent(agent) ? undefined : plugins?.(agent);
-    return plugin ? guardedProvider(plugin) : registry.resolve(agent);
+    if (plugin) return guardedProvider(plugin);
+    const own = providers.find(({ definition }) => definition.name === agent);
+    if (!own) throw new Error("Unknown or disallowed agent provider.");
+    return own;
   };
   function renewal(agent: string, storedId?: string | null) {
     const method = agentSignIn(resolve(agent), storedId);
@@ -35,8 +33,8 @@ export function agentRegistry(providers: readonly AgentProvider[], plugins?: Plu
     resolve,
     renewal,
     device(agent: string) {
-      const method = renewal(agent);
-      if (method.kind !== "device") throw new Error("Device sign-in is unavailable");
+      const method = resolve(agent).signIns.find(({ kind }) => kind === "device");
+      if (method?.kind !== "device") throw new Error("Device sign-in is unavailable");
       return method;
     },
   };
@@ -44,7 +42,7 @@ export function agentRegistry(providers: readonly AgentProvider[], plugins?: Plu
 
 /* Security: The token that renews a sign-in stays in Paws. A runner gets only what a turn needs. An `expiresAt` of null means that the sign-in is an API key or a setup token. */
 export function runnerSignIn(
-  providers: readonly AgentProvider[],
+  providers: readonly AgentWithSignIns[],
   agent: string,
   blob: string,
   storedId?: string | null,

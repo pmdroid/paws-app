@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
+import { CloseoutWaiting } from "../src/core";
 import { runCloseoutGate } from "../src/closeout/run";
 import { loggedSessionCloseout } from "../src/closeout/session-report";
 import { incompleteReport } from "../src/loop/incomplete-report";
@@ -16,6 +17,7 @@ import type {
   Finding,
   VerifyStages,
 } from "../src/closeout-spec";
+import { memoryReceipts } from "./verify-receipts";
 
 const exec = promisify(execFile);
 const TASK = "PAS-4707";
@@ -40,11 +42,15 @@ type Scenario = {
   bypass?: string[];
   verdicts?: Record<string, "pass" | "blocked">;
   top?: string;
+  config?: string;
   remote?: boolean;
   // Why: What fails in one more gate at the same commit, without and with the bypass.
   retry?: string[];
   bypassRetry?: string[];
   laterCi?: string[];
+  // Why: A set of commands is an execution. Closeout stops for it the first time, and starts over when it ended.
+  waits?: boolean;
+  reviews?(id: string): void;
 };
 
 async function scenario(items: string[], options: Scenario = {}) {
@@ -75,11 +81,16 @@ async function scenario(items: string[], options: Scenario = {}) {
     return report;
   };
   const reports = new Map<string, Promise<string>>();
+  const waited: string[] = [];
   const commandRunner: CloseoutCommandPort = {
     async runLogged(request) {
       if (options.remote) {
         const carried = request.deferred ?? [];
         const key = carried.join();
+        if (options.waits && !waited.includes(key)) {
+          waited.push(key);
+          throw new CloseoutWaiting([key]);
+        }
         const report = reports.get(key) ?? remoteSession(carried);
         reports.set(key, report);
         return loggedSessionCloseout(await report, request);
@@ -99,6 +110,7 @@ async function scenario(items: string[], options: Scenario = {}) {
     },
   };
   const verifyStages: VerifyStages = {
+    receipts: memoryReceipts(),
     async resolve(_stage, _config, checkId) {
       return {
         displayName: "Flow",
@@ -114,8 +126,9 @@ async function scenario(items: string[], options: Scenario = {}) {
     },
   };
   const reviewer: Reviewer = {
-    async review() {
+    async review(request) {
       events.push("review");
+      options.reviews?.(request.itemId);
       return {
         session: "review-session",
         model: "codex",
@@ -150,6 +163,7 @@ async function scenario(items: string[], options: Scenario = {}) {
         "",
       ].join("\n"),
     );
+    if (options.config) await writeFile(path.join(dir, ".agents/paws.yaml"), options.config);
     await writeFile(path.join(dir, ".agents/skills/review/SKILL.md"), "# Review\n");
     await git("add", ".");
     await git("commit", "-m", "init");
@@ -160,7 +174,7 @@ async function scenario(items: string[], options: Scenario = {}) {
     await git("add", ".");
     await git("commit", "-m", "task");
     const head = (await git("rev-parse", "HEAD")).stdout.trim();
-    const gate = (bypasses: CloseoutBypass[] = []) =>
+    const gate = (bypasses: CloseoutBypass[] = []): ReturnType<typeof runCloseoutGate> =>
       runCloseoutGate({
         worktree: dir,
         taskId: TASK,
@@ -192,6 +206,9 @@ async function scenario(items: string[], options: Scenario = {}) {
               })),
             }
           : {}),
+      }).catch((error: unknown) => {
+        if (error instanceof CloseoutWaiting) return gate(bypasses);
+        throw error;
       });
     await fail(options.failing ?? []);
     let result = await gate();
@@ -227,7 +244,7 @@ async function scenario(items: string[], options: Scenario = {}) {
     const rows = Object.fromEntries(
       (result.decision?.items ?? []).map((item) => [item.id, [item.state, item.message]]),
     );
-    return { result, events, steps, placed, rows };
+    return { result, events, steps, placed, rows, waited };
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -252,6 +269,61 @@ describe("after", () => {
     expect(held.rows.smoke).toEqual(["waiting", "waiting for flow"]);
     expect(held.result.outcome).not.toBe("accepted");
   }, 30_000);
+
+  test("on a remote runner, Closeout stops for each set of commands and goes on with its answer", async () => {
+    const { result, events, waited } = await scenario(
+      [
+        command("test"),
+        plugin("flow", ", after: [test]"),
+        command("smoke", ", after: [flow]"),
+        review("review"),
+        command("publish", ", after: [review]"),
+      ],
+      { remote: true, waits: true },
+    );
+    expect(waited.length).toBeGreaterThan(1);
+    expect(new Set(events)).toEqual(new Set(["test", "flow", "smoke", "review", "publish"]));
+    expect(result.outcome).toBe("accepted");
+  }, 30_000);
+
+  test.each([
+    {
+      name: "one behind a plugin check, one behind a review",
+      behind: [command("smoke", ", after: [flow]"), command("publish", ", after: [review]")],
+    },
+    { name: "one behind both", behind: [command("publish", ", after: [flow, review]")] },
+    {
+      name: "one behind a command and a review",
+      behind: [
+        command("site", ", after: [flow, review]"),
+        command("publish", ", after: [smoke, review]"),
+        command("smoke", ", after: [flow]"),
+      ],
+    },
+    {
+      name: "one behind a plugin check that waits for a review",
+      behind: [plugin("page", ", after: [review]"), command("publish", ", after: [page]")],
+    },
+  ])(
+    "on a remote runner, no command runs twice when Closeout starts over: $name",
+    async ({ behind }) => {
+      const own = ["test", "lint", "smoke", "site", "publish"];
+      for (const top of ["", "review_first: {}"])
+        for (const extra of ["", ", parallel: true"]) {
+          const { result, events } = await scenario(
+            [
+              ...[command("test"), command("lint", ", fast: true")],
+              ...[plugin("flow", ", after: [test]"), review("review", extra), ...behind],
+            ],
+            { remote: true, waits: true, ...(top ? { top } : {}) },
+          );
+          const ran = events.filter((one) => own.includes(one)).toSorted();
+          expect(ran).toEqual([...new Set(ran)]);
+          expect(result.outcome).toBe("accepted");
+        }
+    },
+    60_000,
+  );
 
   test("on a remote runner, an approved bypass frees the checks behind the failed one", async () => {
     const { result, events, rows } = await scenario(
@@ -315,6 +387,21 @@ describe("after", () => {
     );
     expect(events).toEqual(["test", "smoke"]);
     expect(rows.smoke?.[0]).toBe("passed");
+    expect(result.outcome).toBe("accepted");
+  }, 30_000);
+
+  test("a failed review doesn't lose the answer of another one while a third still runs", async () => {
+    const calls: string[] = [];
+    const { result } = await scenario([review("good"), review("broken"), review("slow")], {
+      retry: [],
+      reviews(id) {
+        calls.push(id);
+        if (calls.length > 3) return;
+        if (id === "broken") throw new Error("It crashed");
+        if (id === "slow") throw new CloseoutWaiting(["slow"]);
+      },
+    });
+    expect(calls).toEqual(["good", "broken", "slow", "broken", "slow"]);
     expect(result.outcome).toBe("accepted");
   }, 30_000);
 
@@ -393,7 +480,7 @@ describe("after", () => {
         review("review"),
         plugin("last", ", after: [review]"),
       ],
-      { top: 'setup: [{ id: install, gate: beforePR, exec: ["install"], timeoutSeconds: 30 }]' },
+      { config: "version: 1\nsetup: [{ id: install, run: install, timeout: 30s }]\n" },
     );
     expect(events).toEqual(["install", "test", "flow", "check", "review", "last"]);
     expect(result.outcome).toBe("accepted");

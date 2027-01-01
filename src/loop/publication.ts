@@ -52,10 +52,7 @@ export function publicationGuard(input: {
   };
 }
 
-export type PublishingHost = Pick<
-  CodeHost,
-  "changes" | "codeOwners" | "requestReviewers" | "attach"
->;
+export type PublishingHost = Pick<CodeHost, "changes" | "codeOwners" | "requestReviewers">;
 
 /* Invariant: Every write checks again that this publication may go on. */
 export function guardCodeHost(host: PublishingHost, guard: PublicationGuard): PublishingHost {
@@ -69,11 +66,12 @@ export function guardCodeHost(host: PublishingHost, guard: PublicationGuard): Pu
     await guard.check("pr", false, true);
     return read(call, run);
   };
-  const { changes, codeOwners, requestReviewers, attach } = host;
+  const { changes, codeOwners, requestReviewers } = host;
   return {
     changes: {
       read: (ref, call) => read(call, (on) => changes.read(ref, on)),
       find: (repository, branch, call) => read(call, (on) => changes.find(repository, branch, on)),
+      markReady: (ref, call) => write(call, (on) => changes.markReady(ref, on)),
       open: (input, call) => write(call, (on) => changes.open(input, on)),
       edit: (ref, text, call) => write(call, (on) => changes.edit(ref, text, on)),
       close: (ref, call) => write(call, (on) => changes.close(ref, on)),
@@ -89,9 +87,6 @@ export function guardCodeHost(host: PublishingHost, guard: PublicationGuard): Pu
     ...(requestReviewers && {
       requestReviewers: (ref, logins, call) =>
         write(call, (on) => requestReviewers(ref, logins, on)),
-    }),
-    ...(attach && {
-      attach: (ref, file, call) => write(call, (on) => attach(ref, file, on)),
     }),
   };
 }

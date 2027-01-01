@@ -27,7 +27,7 @@ type Edge<State extends string, Event extends string> = {
 export const WORK_ITEM_EDGES: readonly Edge<WorkItemState, WorkItemEvent>[] = [
   { from: "proposed", event: "work_started", to: "queued" },
   { from: "queued", event: "dispatched", to: "running" },
-  { from: "queued", event: "start_timed_out", to: "failed" },
+  { from: "queued", event: "work_failed", to: "failed" },
   { from: "queued", event: "blocking_question", to: "awaiting_input" },
   { from: "awaiting_input", event: "blocking_question", to: "awaiting_input" },
   { from: "running", event: "blocking_question", to: "awaiting_input" },

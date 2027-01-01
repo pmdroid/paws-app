@@ -7,12 +7,11 @@ import {
   failoverCallId,
   RetryableRunnerError,
   runWithFailover,
-  UsageLimitPause,
   MAX_RECOVERIES,
   type FailoverAttempt,
   type FailoverLedger,
-  type UsageLimit,
 } from "./failover";
+import { UsageLimitPause, type UsageLimit } from "../executions";
 
 const RESET = Date.parse("2026-10-21T18:00:00.000Z");
 
@@ -310,7 +309,7 @@ test("a review whose agent is limited everywhere waits for the reset and stays w
     async () => undefined,
     {
       now: () => RESET - 3 * 3_600_000,
-      async pause(limit) {
+      async pause(limit: UsageLimitPause) {
         pauses.push(limit.resumeAt);
       },
     },
@@ -400,37 +399,6 @@ test("a failed named account binding is excluded on its own, not its whole runne
     async () => {},
   );
   expect(excluded).toEqual([[], ["binding-a"], ["binding-a", "runner-2"]]);
-});
-
-test("skills faults on two runners neither exclude them nor spend the budget before a healthy third", async () => {
-  const excluded: string[][] = [];
-  const ledger = memoryLedger();
-  const fault = (runnerId: string, bindingId: string) =>
-    new RetryableRunnerError(
-      runnerId,
-      "runner can't read the agent account's skills folder",
-      undefined,
-      false,
-      undefined,
-      false,
-      false,
-      bindingId,
-      true,
-    );
-  await runWithFailover(
-    { ...input(), turnRecoveries: 1 },
-    async (_options, avoid) => {
-      excluded.push([...avoid]);
-      if (excluded.length === 1) throw fault("gcp", "binding-gcp");
-      if (excluded.length === 2) throw fault("upcloud", "binding-upcloud");
-      return done();
-    },
-    async () => {},
-    undefined,
-    ledger.ledger,
-  );
-  expect(excluded).toEqual([[], [], []]);
-  expect(ledger.rows).toEqual([]);
 });
 
 function memoryLedger() {
@@ -693,11 +661,7 @@ test("switching to saved settings keeps that configuration's spent failures and 
   ]);
 });
 
-test("a reviewer call keeps its fallback identity across a restart that renumbers its run id", () => {
-  const review = (runId: string, prompt = "Review base..head") =>
-    failoverCallId({ ...input(), role: "reviewer", readOnly: true, runId, prompt });
-  expect(review("rev-task-1")).toBe(review("rev-task-7"));
-  expect(review("rev-task-1")).not.toBe(review("rev-task-1", "Review another head"));
+test("the turns of a run keep their fallback identity across a restart", () => {
   expect(failoverCallId({ ...input(), runId: "run-1" })).toBe("implementer:work:run-1");
   expect(failoverCallId({ ...input(), runId: "run-1", prepareOnly: true })).toBe(
     "implementer:prepare:run-1",

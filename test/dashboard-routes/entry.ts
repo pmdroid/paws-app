@@ -1,6 +1,6 @@
 export type Surface = "spa" | "settings" | "html" | "http";
 
-export type Disposition = "canonical" | "alias" | "preserved" | "delegated" | "removed";
+export type Disposition = "canonical" | "alias" | "preserved" | "delegated";
 
 export interface RouteEntry {
   surface: Surface;

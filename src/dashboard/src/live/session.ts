@@ -2,6 +2,7 @@ import type { WorkBrief } from "../../../core";
 import {
   itemMirroredSteps,
   itemQuestionRowsSteps,
+  questionDeliverySteps,
   itemTrackerSessionSteps,
   sessionActivitySteps,
   trackerLabel,
@@ -16,7 +17,13 @@ import type { StatusSessionTimeline } from "../contract";
 const QUESTION_STATUSES = new Set(["queued", "open", "answered"]);
 const TERMINAL = new Set(["completed", "merged", "cancelled"]);
 const PERSON_ACTION = "paws-action:";
+// Why: Paws stores its own notices under `post:` too, and the page would show those under the agent's name.
+const AGENT_UPDATE = "post:update:";
 const iso = (at: number) => new Date(at).toISOString();
+
+export function isPawsSession(item: Parameters<typeof sessionTimelineSteps>[1]) {
+  return item.linearIssueId === null && item.sessionKey === null;
+}
 
 export function* sessionTimelineSteps(
   q: Q,
@@ -29,13 +36,16 @@ export function* sessionTimelineSteps(
     brief?: WorkBrief | null;
   },
 ): Steps<StatusSessionTimeline> {
-  const pawsOnly = item.linearIssueId === null && item.sessionKey === null;
+  const pawsOnly = isPawsSession(item);
   const issue = item.issue ?? null;
   // Why: Sibling items can share one Linear session, so the page reads only this item's own posts. History lists the Linear posts of other work; what people did from Paws shows here too.
   const own = yield* sessionActivitySteps(q, { itemId: item.id, sessionIds: [] });
   const activities = pawsOnly
     ? own
-    : own.filter((entry) => entry.sourceKey.startsWith(PERSON_ACTION));
+    : own.filter(
+        (entry) =>
+          entry.sourceKey.startsWith(PERSON_ACTION) || entry.sourceKey.startsWith(AGENT_UPDATE),
+      );
   const finished = TERMINAL.has(item.state);
   // Invariant: A dismissed proposal is terminal but never started: it has no finished session to continue.
   const start = finished ? yield* workStartSteps(q, item.id) : null;
@@ -45,6 +55,10 @@ export function* sessionTimelineSteps(
     (start === null || start.startedAt !== null) &&
     (item.state !== "merged" || issue === null);
   const questions = yield* itemQuestionRowsSteps(q, item.id);
+  const delivery = yield* questionDeliverySteps(
+    q,
+    questions.filter((question) => question.status === "open").map((question) => question.id),
+  );
   const members = questions.some((question) => question.answeredBy !== null)
     ? yield* workspaceMemberNamesSteps(q, null)
     : [];
@@ -57,7 +71,7 @@ export function* sessionTimelineSteps(
       : (members.find((member) =>
           answeredBy.startsWith("paws:")
             ? `paws:${member.id}` === answeredBy
-            : member.linearUserId === answeredBy,
+            : member.trackerId === answeredBy,
         )?.name ?? null);
   return {
     pawsOnly,
@@ -76,6 +90,9 @@ export function* sessionTimelineSteps(
     })),
     questions: questions.map((question) => ({
       id: question.id,
+      ...(delivery.has(question.id)
+        ? { undeliveredTo: delivery.get(question.id)!.undeliveredTo }
+        : {}),
       body: question.body,
       status:
         question.cancelledAt !== null || !QUESTION_STATUSES.has(question.status)

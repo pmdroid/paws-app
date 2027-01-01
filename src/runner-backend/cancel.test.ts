@@ -1,9 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
-import { confirmRunnerWorkSteps } from "../db";
+import { and, eq, ne } from "drizzle-orm";
+import { confirmRunnerWorkSteps, sendExecutionSteps } from "../db";
 import { RunnerCapacityWait } from "../core";
 import type { RunnerWork } from "../runner-work";
-import { createRemoteCheckpoint } from "./checkpoint";
 import { createRemoteCancellation } from "./cancel";
+import { createTurnStop } from "./stop";
 import { describePglite, withoutForeignKeys, type PgliteTestDb } from "../../test/pglite-fixtures";
 import { seedCommand, seedRun, seedRunner, seedWork } from "../../test/runner-rows";
 
@@ -33,52 +34,109 @@ describePglite((connect) => {
     await seedRun(db, "ended", "item");
     await seedWork(db, "ended", "box", { endedAt: 1 });
     await seedRun(db, "open", "item");
-    await seedWork(db, "open", "box", { generation: 1 });
+    await seedWork(db, "open", "box", { generation: 1, leaseUntil: 500_000 });
     return db;
   }
 
   test("Stop only requests a checkpoint once the runner has acknowledged or reported the turn", async () => {
     const db = await fixture({ lastSeenAt: 1 });
-    const { work, enqueued } = recordingWork();
-    const run = {
-      runnerId: "box",
-      kind: "run",
-      envelope: { payload: { type: "run", generation: 1 } },
-    };
-    await seedCommand(db, "command-open", { ...run, runId: "open" });
-    const request = createRemoteCheckpoint({
-      store: db,
-      work,
-      now: () => (enqueued.length ? 500_000 : 4),
-    });
-    await request("open");
-    expect(enqueued).toEqual([]);
-    await db.run((q) => confirmRunnerWorkSteps(q, { runId: "open", generation: 1, at: 3 }));
-    await request("open");
-    expect(enqueued).toMatchObject([{ type: "checkpoint", runId: "open" }]);
-    await seedRun(db, "admitted", "item");
-    await seedWork(db, "admitted", "box");
-    await seedCommand(db, "command-admitted", { ...run, runId: "admitted", acknowledgedAt: 1 });
-    enqueued.length = 0;
-    await request("admitted");
-    expect(enqueued.at(-1)).toMatchObject({ type: "checkpoint", runId: "admitted" });
+    const expiresAt = 1_000_000;
+    async function turn(runId: string, more: { acknowledgedAt?: number } = {}) {
+      const id = `command-${runId}`;
+      const command = { type: "run", itemId: runId, runId, generation: 1, id };
+      await seedCommand(db, id, {
+        ...{ runnerId: "box", kind: "run", runId, expiresAt, ...more },
+        envelope: { payload: command },
+      });
+      await db.run(function* (q) {
+        yield* q.exec(
+          q.orm.insert(q.t.workItem).values({
+            ...{
+              id: runId,
+              delegationId: runId,
+              sessionId: runId,
+              branchName: runId,
+              title: runId,
+            },
+            ...{ currentRunId: runId, position: 1 },
+            ...{ state: "running" as const, createdAt: 1, updatedAt: 1 },
+          }),
+        );
+        const sent = { dispatchId: id, until: 900_000 };
+        const executionId = yield* sendExecutionSteps(
+          q,
+          {
+            ...{ workspaceId: "w", team: null, kind: "runner", key: runId, changes: false },
+            ...{ input: { runId }, allowedBy: null, limitMs: 900_000 },
+          },
+          sent,
+          1,
+        );
+        yield* q.exec(
+          q.orm
+            .insert(q.t.workExecution)
+            .values({ executionId, itemId: runId, purpose: "implement", base: "a" }),
+        );
+        yield* q.exec(
+          q.orm
+            .update(q.t.runnerWork)
+            .set({ executionId, commandId: id })
+            .where(eq(q.t.runnerWork.runId, runId)),
+        );
+      });
+    }
+    const asked = (runId: string) =>
+      db.run((q) =>
+        q.all(
+          q.orm
+            .select({ kind: q.t.runnerCommand.kind })
+            .from(q.t.runnerCommand)
+            .where(and(eq(q.t.runnerCommand.runId, runId), ne(q.t.runnerCommand.kind, "run"))),
+        ),
+      );
+    let clock = 0;
+    const stop = createTurnStop({ store: db, now: () => (clock += 200_000), pollIntervalMs: 1 });
+    await turn("open");
+    await stop("open", "stopped");
+    expect(await asked("open")).toEqual([{ kind: "cancel" }]);
+    for (const [runId, more] of [["reported"], ["admitted", { acknowledgedAt: 1 }]] as const) {
+      clock = -199_000;
+      await seedRun(db, runId, "item");
+      await seedWork(db, runId, "box", { generation: 1, leaseUntil: 500_000 });
+      await turn(runId, more);
+      if (runId === "reported")
+        await db.run((q) => confirmRunnerWorkSteps(q, { runId, generation: 1, at: 3 }));
+      await stop(runId, "stopped");
+      expect((await asked(runId)).map(({ kind }) => kind)).toEqual(["checkpoint", "cancel"]);
+    }
   });
 
   test("cancelling an item on a revoked runner resolves at once without a cancel", async () => {
     const db = await fixture({ status: "revoked", revokedAt: 5 });
     const { work, enqueued } = recordingWork();
-    const checkpoints: string[] = [];
+    const stopped: string[] = [];
     const cancelItem = createRemoteCancellation({
       store: db,
       work,
-      checkpoint: (runId) => {
-        checkpoints.push(runId);
-        return null;
+      stopTurn: async (runId) => {
+        stopped.push(runId);
       },
     });
     await cancelItem("item");
     expect(enqueued).toEqual([]);
-    expect(checkpoints).toEqual([]);
+    expect(stopped).toEqual([]);
+  });
+
+  test("whoever closes while a turn still saves its work doesn't cancel it", async () => {
+    const db = await fixture({ lastSeenAt: 1 });
+    const { work, enqueued } = recordingWork();
+    const closing = new AbortController();
+    const cancelItem = createRemoteCancellation({
+      ...{ store: db, work, pollIntervalMs: 1 },
+      stopTurn: async () => closing.abort(),
+    });
+    await expect(cancelItem("item", closing.signal)).rejects.toThrow("aborted");
+    expect(enqueued).toEqual([]);
   });
 
   test("cancelling an item on a paused runner still asks it and waits", async () => {

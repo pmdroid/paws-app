@@ -5,14 +5,14 @@
     "": {
       "name": "paws-agent-opencode",
       "optionalDependencies": {
-        "@opencode/cli-linux-arm64": "2.6.4",
-        "@opencode/cli-linux-x64-baseline": "2.6.4",
+        "@opencode/cli-linux-arm64": "2.6.7",
+        "@opencode/cli-linux-x64-baseline": "2.6.7",
       },
     },
   },
   "packages": {
-    "@opencode/cli-linux-arm64": ["@opencode/cli-linux-arm64@2.6.4", "", { "os": "linux", "cpu": "arm64" }, "sha512-gczTqSyEcYVUOcY/GaDTH8p5s7sYrRCyiUMyShKNMKAyRnoWQ0QHGxXM3RG/126NmY6NyKlTtW9aksWbeIQZMA=="],
+    "@opencode/cli-linux-arm64": ["@opencode/cli-linux-arm64@2.6.7", "", { "os": "linux", "cpu": "arm64" }, "sha512-AorHS/AjYMOe28JI/EWBVpNLf7eQSMpU8sGf8rK8SENixtiKGtYxPRGdwPvNUVtyf+5tuVgiwmmOiZdiS4K1Ug=="],
 
-    "@opencode/cli-linux-x64-baseline": ["@opencode/cli-linux-x64-baseline@2.6.4", "", { "os": "linux", "cpu": "x64" }, "sha512-hyWnzCoX4SX7GqF2SjYr5Wmk1GP9dF7IXTL/gnBTnlkLw+5xIT6R46/QXTdj6kNYVRBL+Bd2aiwrmfBn4F9fjQ=="],
+    "@opencode/cli-linux-x64-baseline": ["@opencode/cli-linux-x64-baseline@2.6.7", "", { "os": "linux", "cpu": "x64" }, "sha512-Eyx9g0Exkm1EukCL8FWOSwBVfuNxOUHBJz/hsJjizjj+oBD86utXfJ8cs9ucGoJ+vippZe3UfqFSaQS6+39RmA=="],
   }
 }

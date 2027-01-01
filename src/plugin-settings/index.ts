@@ -1,5 +1,7 @@
 export {
   pluginIdOf,
+  pluginSettingsKey,
+  pluginSettingsOwner,
   pluginSettingsRowSteps,
   readPluginSettingsSteps,
   savePluginSettingsSteps,
@@ -7,11 +9,11 @@ export {
   vmPluginValuesSteps,
   type PluginValues,
   type StartupPluginSettings,
-  type StoredPluginSettings,
 } from "./rows";
 export {
   checkScopedPluginSettingsSteps,
   readScopedPluginSettingsSteps,
   saveScopedPluginSettingsSteps,
 } from "./scoped";
-export { trackerSessionReader } from "./tracker-session";
+export { bindingName, pluginSetUpSteps } from "./set-up";
+export { sessionOf, trackerSessionReader } from "./tracker-session";

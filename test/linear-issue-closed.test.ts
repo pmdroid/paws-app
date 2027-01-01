@@ -2,8 +2,6 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { CommandBus, JOB_KIND } from "../src/core";
 import {
   applyWorkItemEvent,
-  beginMergeCall,
-  endMergeCall,
   drainCommands,
   getWorkItem,
   listJobs,
@@ -19,6 +17,7 @@ import { closeClosedIssueTasks, issueClosedResponse } from "../src/loop";
 import { saveAndStartWork } from "../src/work-start";
 import { tempStore } from "./pglite";
 import { TEST_STARTER, TEST_WORKSPACE, postedTexts, seedTestWorkspace } from "./start-work";
+import { beginMergeCall, endMergeCall } from "./merge-calls";
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
@@ -87,7 +86,7 @@ test("an issue moved to Canceled cancels a queued task", async () => {
 
 test("a failed task whose issue moves to Duplicate is cancelled with the canceled response", async () => {
   const f = await fixture();
-  await applyWorkItemEvent(f.db, f.item.id, "start_timed_out");
+  await applyWorkItemEvent(f.db, f.item.id, "work_failed");
   expect((await getWorkItem(f.db, f.item.id))?.state).toBe("failed");
   const closed = parseLinearIssueClosed(
     parseAgentEvent(JSON.stringify(issueUpdate("duplicate")), "issue-duplicate", Date.now())!,

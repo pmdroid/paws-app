@@ -167,7 +167,7 @@ function executionSql(alias: string): string {
   return `(${alias}.queue IN (${EXCLUSIVE_QUEUES.map(sqlLiteral).join(", ")}))`;
 }
 
-function claimWhere(
+export function claimWhere(
   q: Q,
   now: number,
   queues?: readonly string[],
@@ -177,9 +177,8 @@ function claimWhere(
   const raw = drizzleSql.raw;
   const itemId = `COALESCE(${jsonTextSql("candidate.payload", "itemId")}, '')`;
   const heldItemId = `COALESCE(${jsonTextSql("held.payload", "itemId")},'')`;
-  const needsReservation = `((candidate.queue = ${sqlLiteral(JOB_KIND.start)}
-  AND (${jsonTextSql("candidate.payload", "capacityWait")} IS NULL OR EXISTS
-    (SELECT 1 FROM work_item mine WHERE mine.id=${itemId} AND mine.state='queued'))) OR
+  const needsReservation = `((candidate.queue = ${sqlLiteral(JOB_KIND.start)} AND NOT EXISTS
+    (SELECT 1 FROM work_item mine WHERE mine.id=${itemId} AND mine.state<>'queued')) OR
   (candidate.queue = ${sqlLiteral(JOB_KIND.resume)} AND EXISTS
     (SELECT 1 FROM work_item mine WHERE mine.id=${itemId} AND mine.state='queued')))`;
   const reservation = `EXISTS (SELECT 1 FROM scheduler_admission a JOIN work_item mine ON mine.id=a.item_id
@@ -227,6 +226,14 @@ export function* actionableDueSteps(q: Q, now: number) {
   return { count: row?.count ?? 0, oldestRunAt: row?.oldest ?? null };
 }
 
+function isDelivery(queue: string) {
+  return queue === "item.ask" || queue === JOB_KIND.command;
+}
+
+function attemptLimit(input: NewJob) {
+  return input.maxAttempts ?? (isDelivery(input.queue) ? 20 : 10);
+}
+
 function* insertJobRowSteps(q: Q, input: NewJob, skipDuplicateKey: boolean) {
   const { job } = q.t;
   const now = input.now ?? Date.now();
@@ -237,7 +244,7 @@ function* insertJobRowSteps(q: Q, input: NewJob, skipDuplicateKey: boolean) {
     payload,
     priority: input.priority ?? 5,
     runAt: input.runAt ?? now,
-    maxAttempts: input.maxAttempts ?? 10,
+    maxAttempts: attemptLimit(input),
     createdAt: now,
     recurringEveryMs: input.recurringEveryMs ?? null,
     itemVersion: itemVersionOf(jsonFromText(JSON.stringify(payload))),
@@ -332,7 +339,7 @@ export function* reenqueueJobSteps(
         itemVersion: itemVersionOf(jsonFromText(JSON.stringify(next))),
         activationId: drizzleSql`nextval('job_activation_seq')`,
         priority: input.priority ?? 5,
-        maxAttempts: input.maxAttempts ?? 10,
+        maxAttempts: attemptLimit(input),
         recurringEveryMs: input.recurringEveryMs ?? null,
         lockedBy: null,
         lockedUntil: null,
@@ -369,8 +376,9 @@ export async function enqueueCommandJob(store: Db, job: NewJob & { jobKey: strin
   if (armed) emitJobReady(store);
 }
 
-export function* getJobSteps(q: Q, id: number) {
-  const row = yield* q.one(q.orm.select().from(q.t.job).where(eq(q.t.job.id, id)));
+export function* getJobSteps(q: Q, id: number, lock = false) {
+  const jobs = q.orm.select().from(q.t.job).where(eq(q.t.job.id, id));
+  const row = yield* q.one(lock ? jobs.for("update") : jobs);
   return row === undefined ? null : mapJob(q, row);
 }
 
@@ -469,6 +477,9 @@ function claimJobQuery(q: Q, options: ClaimOptions) {
       lockedBy: workerId,
       lockedUntil: now + leaseMs,
       attempts: drizzleSql`${job.attempts} + 1`,
+      // Why: A job whose control plane died goes on where that one left the item, like a job that failed.
+      itemVersion: drizzleSql`CASE WHEN ${job.status} = 'running'
+        THEN ${itemVersionOf(drizzleSql`${job.payload}`)} ELSE ${job.itemVersion} END`,
     })
     .where(
       and(
@@ -592,7 +603,7 @@ export function* failJobSteps(
       retryBackoffMs(
         job.attempts,
         options.baseMs ?? DEFAULT_BACKOFF_BASE_MS,
-        options.capMs ?? DEFAULT_BACKOFF_CAP_MS,
+        options.capMs ?? (isDelivery(job.queue) ? 600_000 : DEFAULT_BACKOFF_CAP_MS),
       ),
       retryAfterMs(error) ?? 0,
     );
@@ -641,10 +652,12 @@ export function* releaseJobKeySteps(q: Q, job: Job) {
   return (yield* updateLeasedSteps(q, job, { jobKey: null })) > 0;
 }
 
-export function* isJobCurrentSteps(q: Q, job: Job) {
-  const current = yield* getJobSteps(q, job.id);
+/* Invariant: With `lock` nobody else claims the job before this transaction is over. Lock the item first. */
+export function* isJobCurrentSteps(q: Q, job: Job, now?: number, lock = false) {
+  const current = yield* getJobSteps(q, job.id, lock);
   return (
     current?.status === "running" &&
+    (now === undefined || (current.lockedUntil ?? 0) > now) &&
     current.lockedBy === job.lockedBy &&
     current.activationId === job.activationId
   );
@@ -763,10 +776,29 @@ export function extendJobLease(
   return store.run((q) => extendJobLeaseSteps(q, job, now, leaseMs));
 }
 
+/* Invariant: A pending job comes now. One that runs already sees by a later time that it has to come back at once, also
+ * when it began in this millisecond.
+ */
+export const lookAgainAt = (q: Q, now: number) => {
+  const { runAt, status } = q.t.job;
+  return drizzleSql`CASE WHEN ${status} = 'running' THEN GREATEST(${runAt} + 1, ${now})
+    ELSE LEAST(${runAt}, ${now}) END`;
+};
+
 export function* parkLeasedJobSteps(
   q: Q,
   job: Job,
-  input: { runAt: number; payload: unknown; attempts: number; now: number },
+  input: {
+    runAt: number;
+    payload: unknown;
+    attempts: number;
+  } & (
+    | { now: number }
+    /* Why: The next claim can come before this handler has returned, and it must not look like the same one.
+     * Invariant: The caller has locked what the job works on, so a lease that ran out is good until somebody takes it.
+     */
+    | { renew: true }
+  ),
 ) {
   const { runAt } = q.t.job;
   const earlier = drizzleSql`LEAST(${runAt}, ${input.runAt})`;
@@ -778,14 +810,81 @@ export function* parkLeasedJobSteps(
         status: "pending",
         runAt: drizzleSql`CASE WHEN ${runAt} > ${job.runAt} THEN ${earlier} ELSE ${input.runAt} END`,
         attempts: Math.max(0, input.attempts),
+        ...("renew" in input ? { activationId: drizzleSql`nextval('job_activation_seq')` } : {}),
         lockedBy: null,
         lockedUntil: null,
         payload: input.payload,
         itemVersion: itemVersionOf(drizzleSql`${q.t.job.payload}`),
       },
-      gt(q.t.job.lockedUntil, input.now),
+      "now" in input ? gt(q.t.job.lockedUntil, input.now) : undefined,
     )) > 0
   );
+}
+
+/* Invariant: The holder goes on with another payload, also when it dies right after this. */
+export function* saveLeasedPayloadSteps(q: Q, job: Job, payload: unknown): Steps<boolean> {
+  return (yield* updateLeasedSteps(q, job, { payload })) > 0;
+}
+
+/* Invariant: Closes the job of one execution that the caller has locked, whoever holds the job. It needs no lease,
+ * because the end of an execution and the end of its job are one transaction.
+ */
+export function* closeExecutionJobSteps(q: Q, executionId: string, now: number) {
+  const { job } = q.t;
+  yield* q.exec(
+    q.orm
+      .update(job)
+      .set({ status: "done", finishedAt: now, lockedBy: null, lockedUntil: null })
+      .where(
+        and(
+          eq(job.jobKey, executionJobKey(executionId)),
+          inArray(job.status, ["pending", "running"]),
+        ),
+      ),
+  );
+}
+
+/* Invariant: The caller has locked the execution. A control plane that already has the job sees the new time itself. */
+export function* moveExecutionJobSteps(q: Q, executionId: string, runAt: number) {
+  const { job } = q.t;
+  yield* q.exec(
+    q.orm
+      .update(job)
+      .set({ runAt })
+      .where(and(eq(job.jobKey, executionJobKey(executionId)), eq(job.status, "pending"))),
+  );
+}
+
+/* Invariant: Takes this one job now, also before its time. Null while another control plane has it. */
+export function* claimExecutionJobSteps(
+  q: Q,
+  executionId: string,
+  now: number,
+  leaseMs = DEFAULT_LEASE_MS,
+): Steps<Job | null> {
+  const { job } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .update(job)
+      .set({
+        status: "running",
+        lockedBy: `paws:${randomUUID()}`,
+        lockedUntil: now + leaseMs,
+        attempts: drizzleSql`${job.attempts} + 1`,
+      })
+      .where(
+        and(
+          eq(job.jobKey, executionJobKey(executionId)),
+          or(eq(job.status, "pending"), and(eq(job.status, "running"), lte(job.lockedUntil, now))),
+        ),
+      )
+      .returning(),
+  );
+  return row === undefined ? null : mapJob(q, row);
+}
+
+export function executionJobKey(executionId: string): string {
+  return `execution:${executionId}`;
 }
 
 export async function parkLeasedJob(
@@ -827,10 +926,32 @@ export function* noteJobErrorSteps(q: Q, id: number, error: unknown) {
   );
 }
 
+/* Why: A resume takes the place of what a control plane that is gone had claimed. */
+export function* cancelLostTurnJobsSteps(q: Q, itemId: string, now: number) {
+  const { job } = q.t;
+  yield* q.exec(
+    q.orm
+      .update(job)
+      .set({
+        status: "cancelled",
+        lastError: "control_plane_gone",
+        lockedBy: null,
+        lockedUntil: null,
+        finishedAt: now,
+      })
+      .where(
+        and(
+          inArray(job.queue, [JOB_KIND.start, JOB_KIND.resume]),
+          eq(job.status, "running"),
+          eq(jobItemId(q), itemId),
+        ),
+      ),
+  );
+}
+
 type CancelOpenJobsInput = {
   reason: string;
   now?: number;
-  exceptId?: number;
   itemId?: string;
   mergeLane?: boolean;
 };
@@ -840,7 +961,6 @@ export function* cancelOpenJobsSteps(q: Q, input: CancelOpenJobsInput) {
   const now = input.now ?? Date.now();
   const itemId = input.itemId ?? null;
   const merge = input.mergeLane === true ? 1 : 0;
-  const exceptId = input.exceptId ?? null;
   if (itemId === null && merge === 0) return 0;
   const rows = yield* q.all(
     q.orm
@@ -856,7 +976,6 @@ export function* cancelOpenJobsSteps(q: Q, input: CancelOpenJobsInput) {
         and(
           inArray(job.status, ["pending", "running"]),
           ne(job.queue, "core.command"),
-          exceptId === null ? undefined : ne(job.id, exceptId),
           or(
             itemId === null ? undefined : eq(jobItemId(q), itemId),
             merge === 1 ? drizzleSql.raw(mergeLaneSql("job")) : undefined,

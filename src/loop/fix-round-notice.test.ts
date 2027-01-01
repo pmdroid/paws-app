@@ -1,3 +1,4 @@
+import { deliverGitHub } from "../../test/github-delivery";
 import { expect, test } from "bun:test";
 import { FakeClock, JOB_KIND, type RestartReason } from "../core";
 import {
@@ -22,7 +23,6 @@ import {
   fixRoundNoticeSteps,
   queuedNoticeSteps,
 } from "./fix-round-notice";
-import { acceptGitHubDelivery } from "./merge-jobs";
 import { restart } from "./operations";
 import { recordReplyTargets } from "./review-replies";
 import { worktreeBranch } from "./sources";
@@ -146,22 +146,6 @@ test("a working-on-it comment sent once whose record is lost is not posted again
   expect(firstLines(github)).toEqual(["🐾 Paws is working on this: a merge conflict with main."]);
 });
 
-test("a first send posts without reading comments; a retry posts only without its marker", async () => {
-  const { host, comments, reads, reactToComment } = createFeedbackHost();
-  const writes = { changes: host.changes, repository: "acme/one", reactToComment };
-  const row = { id: 41, op: "pull.comment", payload: { pullNumber: 7, body: "Hi." } };
-
-  await deliverGitHubOutbox({ ...row, attempts: 1 }, writes);
-  await deliverGitHubOutbox({ ...row, attempts: 2 }, writes);
-  await deliverGitHubOutbox({ ...row, id: 42, attempts: 2 }, writes);
-
-  expect(reads()).toBe(2);
-  expect(comments).toEqual([
-    { prNumber: 7, body: "Hi.\n<!-- paws-outbox:41 -->" },
-    { prNumber: 7, body: "Hi.\n<!-- paws-outbox:42 -->" },
-  ]);
-});
-
 test("a conflict restart names the merge conflict and reacts to nothing", async () => {
   const { github, startRestart, turnStarts } = await setup();
   await startRestart("conflict", REBASE_CONFLICT_INSTRUCTION, "conflict:eng-1:recheck:h");
@@ -180,7 +164,7 @@ test("Paws does not read its own working-on-it comment back as a new comment", a
   await turnStarts();
 
   const comment = (id: number, body: string) =>
-    acceptGitHubDelivery(
+    deliverGitHub(
       db,
       {
         deliveryId: `d-${id}`,
@@ -226,7 +210,7 @@ async function inlineComment(
   input: { id: number; author: string; body: string; app?: number },
 ) {
   const branch = worktreeBranch((await getWorkItem(db, "eng-1"))!);
-  return acceptGitHubDelivery(
+  return deliverGitHub(
     db,
     {
       deliveryId: `inline-${input.id}`,

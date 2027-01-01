@@ -1,4 +1,4 @@
-import { asc, eq, inArray } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { createHash } from "node:crypto";
 import { reviewFindingKey as coreFindingKey } from "../core";
 import { type Q, type Steps, type Db } from "./db";
@@ -85,7 +85,7 @@ type ReviewFindingIssueClaimInput = {
   now: number;
 };
 
-/* Why: Records that this finding's issue is being filed, so the Findings page shows it as claimed. */
+/* Why: Records that this finding's issue is being filed, so two people can't file it twice. */
 export function* claimReviewFindingIssueSteps(
   q: Q,
   input: ReviewFindingIssueClaimInput,
@@ -113,25 +113,14 @@ export function* claimReviewFindingIssueSteps(
   );
 }
 
-export type ReviewFindingIssueClaim = { findingKey: string; issue: ReviewFindingIssue | null };
-
-// Invariant: Both routes lock matching findings in one order before saving work. A claim alone does not mean a filing finished.
+// Invariant: A claim alone does not mean a filing finished.
 export function* alreadyFiledFindingSteps(
   q: Q,
   findings: readonly ReviewFindingIssueClaimInput["finding"][],
 ): Steps<boolean> {
-  const { reviewFinding, reviewFindingIssue: issue, reviewFindingIssueClaim: claim } = q.t;
+  const { reviewFindingIssue: issue, reviewFindingIssueClaim: claim } = q.t;
   const keys = findings.map(coreFindingKey);
   if (!keys.length) return false;
-  const records = yield* q.all(
-    q.orm
-      .select({ status: reviewFinding.status })
-      .from(reviewFinding)
-      .where(inArray(reviewFinding.dedupeKey, keys))
-      .orderBy(asc(reviewFinding.id))
-      .for("update"),
-  );
-  if (records.some((row) => row.status === "filed")) return true;
   const linked = yield* q.one(
     q.orm
       .select({ key: claim.key })

@@ -6,7 +6,7 @@ import {
   type ReviewFindings,
 } from "../closeout";
 import { type Finding } from "../closeout-spec";
-import { riskLine, type RiskClassification } from "../core";
+import { inertMarkdown, riskLine, type RiskClassification } from "../core";
 import {
   acceptedCloseoutReviewsSteps,
   failedCloseoutReviewsSteps,
@@ -32,6 +32,9 @@ export type OpenFinding = {
 };
 
 export type OpenItems = {
+  match?: {
+    points: readonly { verdict: string; choice?: { decision: string } | undefined }[];
+  } | null;
   findings: readonly OpenFinding[];
   risk: RiskClassification | null;
   link: string | null;
@@ -136,6 +139,24 @@ export function pawsIssueUrl(
 }
 
 export function openFindingsLine(open: OpenItems): string {
+  const points = open.match?.points;
+  const line = findingsLine(open);
+  if (!points?.length) return line;
+  const count = (v: string) =>
+    points.filter(
+      (p) =>
+        (p.choice ? (p.choice.decision === "counts_as_met" ? "met" : "settled") : p.verdict) === v,
+    ).length;
+  const counts = [
+    `${count("met")} met`,
+    `${count("missing")} missing`,
+    `${count("not_checked")} not checked`,
+  ];
+  for (const name of ["unclear", "settled"]) if (count(name)) counts.push(`${count(name)} ${name}`);
+  return [line, `Acceptance points: ${counts.join(", ")}.`].filter(Boolean).join(" ");
+}
+
+function findingsLine(open: OpenItems): string {
   const high = open.risk?.tier === "high";
   if (open.findings.length === 0 && !high) return "";
   const risk = high ? `risk high (${riskLine(open.risk).replace(/^Risk: high — /, "")})` : "";
@@ -177,15 +198,6 @@ function decisionNote(decision: OpenFinding["decision"]): string {
   return `; fixed${decision.head ? ` in ${decision.head.slice(0, 7)}` : ""}, pending verification`;
 }
 
-export function inertMarkdown(text: string): string {
-  return text
-    .replace(/[\\`*_[\]<>|~&!]/g, "\\$&")
-    .replace(/@/g, "@⁠")
-    .replace(/#(?=\w)/g, "#⁠")
-    .replace(/:\/\//g, ":⁠//")
-    .replace(/\bwww\./gi, (match) => `${match.slice(0, 3)}⁠.`);
-}
-
 function oneLine(text: string): string {
   const flat = text.replace(/\s+/g, " ").trim();
   return flat.length > TEXT_LIMIT ? `${flat.slice(0, TEXT_LIMIT - 1).trimEnd()}…` : flat;
@@ -198,7 +210,7 @@ function codeSpan(text: string): string {
   return `${fence}${pad}${text}${pad}${fence}`;
 }
 
-function sorted(findings: readonly OpenFinding[]): OpenFinding[] {
+export function sorted(findings: readonly OpenFinding[]): OpenFinding[] {
   return [...findings].sort(
     (left, right) =>
       SEVERITIES.indexOf(left.severity) - SEVERITIES.indexOf(right.severity) ||

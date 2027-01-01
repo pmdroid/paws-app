@@ -12,7 +12,7 @@ import {
   type DecisionItem,
   type DecisionName,
   type DecisionWarning,
-  type EvidenceApproval,
+  type PreviewApproval,
   type EvidenceRecord,
   type Finding,
   type Gate,
@@ -66,7 +66,8 @@ export type EvaluateRequest = {
   policyUnread?: true;
   candidatePolicyError?: string;
   published?: readonly PublishedEvidence[];
-  approvals?: readonly EvidenceApproval[];
+  acceptanceJudgement?: import("../../core").AcceptanceJudgement;
+  approvals?: readonly PreviewApproval[];
 };
 
 export const POLICY_VALID_ID = "policy-valid";
@@ -235,7 +236,7 @@ function judgeItem(
   if (item.kind === "verify")
     return row(item, "unsupported", `Verify stage ${item.stageId} is not registered`);
   if (item.kind === "evidence") {
-    return judgeEvidence(item, request.published ?? [], request.approvals ?? [], taskOf(request));
+    return judgeEvidence(item, request.published ?? []);
   }
   if (item.kind === "preview") {
     const accept = previewAcceptFor(item, request.approvals ?? [], taskOf(request), request.head);
@@ -243,7 +244,7 @@ function judgeItem(
     return row(
       item,
       "passed",
-      `accepted by ${accept.approvedBy} at ${accept.approvedAt}${accept.url ? ` on ${accept.url}` : ""}`,
+      `accepted by ${accept.approvedBy} at ${accept.approvedAt} on ${accept.url}`,
     );
   }
   const retry = policy.source === "none" ? undefined : policy.retry;
@@ -446,8 +447,6 @@ function judgeRecord(
 function judgeEvidence(
   item: ResolvedEvidence,
   published: readonly PublishedEvidence[],
-  approvals: readonly EvidenceApproval[],
-  task: string,
 ): DecisionItem {
   const found = countEvidence(item, published);
   if (found < item.minimum) {
@@ -457,20 +456,10 @@ function judgeEvidence(
       `${found} of ${item.minimum} ${mediaNoun(item, item.minimum)} published. ${evidenceRequest(item)}`,
     );
   }
-  const counted = `${found} ${mediaNoun(item, found)}`;
-  if (item.approval !== "human") return row(item, "passed", `${counted} published`);
-  const approval = approvalFor(item, published, approvals, task);
-  if (approval === undefined) {
-    return row(item, "missing", `${counted} published, waiting for a visual review in Paws`);
-  }
-  return row(
-    item,
-    "passed",
-    `${counted} approved by ${approval.approvedBy} at ${approval.approvedAt}`,
-  );
+  return row(item, "passed", `${found} ${mediaNoun(item, found)} published`);
 }
 
-function countedEvidence(
+export function countedEvidence(
   item: ResolvedEvidence,
   published: readonly PublishedEvidence[],
 ): PublishedEvidence[] {
@@ -484,23 +473,6 @@ export function countEvidence(
   return countedEvidence(item, published).length;
 }
 
-export function approvalFor(
-  item: ResolvedEvidence,
-  published: readonly PublishedEvidence[],
-  approvals: readonly EvidenceApproval[],
-  task: string,
-): EvidenceApproval | undefined {
-  const ids = countedEvidence(item, published).map((entry) => entry.id);
-  if (ids.length === 0) return undefined;
-  let latest: EvidenceApproval | undefined;
-  for (const approval of approvals) {
-    if (approval.task !== task || approval.checkId !== item.id) continue;
-    if (!ids.every((id) => id !== undefined && approval.evidenceIds.includes(id))) continue;
-    if (latest === undefined || approval.approvedAt > latest.approvedAt) latest = approval;
-  }
-  return latest;
-}
-
 export const PREVIEW_WAITING =
   "waiting for a person to accept the live preview of this head in Paws";
 
@@ -511,18 +483,17 @@ export function previewRequest(item: ResolvedPreview): string {
 
 export function previewAcceptFor(
   item: ResolvedPreview,
-  approvals: readonly EvidenceApproval[],
+  approvals: readonly PreviewApproval[],
   task: string,
   head: string,
-): EvidenceApproval | undefined {
-  let latest: EvidenceApproval | undefined;
+): PreviewApproval | undefined {
+  let latest: PreviewApproval | undefined;
   for (const approval of approvals) {
     if (
       approval.task !== task ||
       approval.checkId !== item.id ||
       approval.commit !== head ||
-      !approval.url ||
-      approval.evidenceIds.length
+      !approval.url
     )
       continue;
     if (latest === undefined || approval.approvedAt > latest.approvedAt) latest = approval;
@@ -530,13 +501,13 @@ export function previewAcceptFor(
   return latest;
 }
 
-export const VISUAL_REVIEW_HINT = "Publish the screenshots, then a person reviews them in Paws.";
-
 export function evidenceRequest(item: ResolvedEvidence): string {
   const parts = [
     item.hint,
     `Call publish_artifact with checkId "${item.id}" for each file.`,
-    item.approval === "human" ? VISUAL_REVIEW_HINT : undefined,
+    item.thisCommit
+      ? "Commit your work first: only files published at the commit being checked count."
+      : undefined,
   ];
   return parts.filter((part) => part !== undefined).join(" ");
 }
@@ -591,7 +562,7 @@ export function turnMessage(at: number): string {
 
 export function ciMessage(ci: CiProvenance): string {
   const checks = ci.checks.map((check) => `\`${check.name}\` ${check.conclusion}`).join(", ");
-  return `from CI run ${ci.run ?? "(no link)"}: ${checks}`;
+  return `from CI run ${ci.run ?? "(no link)"}: ${checks}${ci.log ? "\n" + ci.log : ""}`;
 }
 
 function judgeRule(
@@ -650,14 +621,29 @@ function judgeReview(
   const blocking = blockingFindings(record, request);
   const preExisting = preExistingNote(record.findings.length - blocking.length);
   const finding = record.carried ? undefined : failingFinding(blocking, item.failOn);
-  if (finding) {
+  const acceptance = request.acceptanceJudgement;
+  const match = record.issueMatch;
+  const missing =
+    item.issueMatch === "block" && acceptance && match?.hash === acceptance.hash
+      ? acceptance.points.flatMap((point) => {
+          const answer = match.points.find((entry) => entry.id === point.id);
+          return !point.settled && answer?.verdict === "missing"
+            ? [`Missing acceptance point ${JSON.stringify(point.text)} — ${answer.reason}`]
+            : [];
+        })
+      : [];
+  if (finding || missing.length)
     return row(
       item,
       "failed",
-      `finding at ${finding.severity} meets failOn ${item.failOn}${preExisting}`,
+      [
+        ...(finding
+          ? [`finding at ${finding.severity} meets failOn ${item.failOn}${preExisting}`]
+          : []),
+        ...missing,
+      ].join("\n"),
       attempt,
     );
-  }
   const failure = reviewIndependenceFailure(item.independence, request.candidate, record.producer);
   if (failure) return row(item, "independence", `reviewer does not satisfy ${failure}`, attempt);
   const { model, requestedThrough } = record.producer;

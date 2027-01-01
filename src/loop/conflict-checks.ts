@@ -1,6 +1,7 @@
 import type { CarriedPass, CiResult, RerunPolicy, TurnPass } from "../closeout-spec";
+import { classifyRisk, RULE_FILE_PATHS } from "../core";
 import {
-  getCandidateRiskSteps,
+  getCandidatePathsSteps,
   getCloseoutProgressSteps,
   getTaskMergeSettingsSteps,
   getWorkItemSteps,
@@ -24,12 +25,14 @@ export async function conflictChecksFor(
     reason: string | undefined;
     policy: { digest: string; rerun?: RerunPolicy } | null;
     briefs: boolean;
+    highRiskGlobs: () => Promise<readonly string[]>;
   },
 ): Promise<ConflictChecks | undefined> {
   const policy = input.policy;
   const run = policy?.rerun?.conflict?.run ?? [];
   if (!policy || run.length === 0 || input.reason !== "conflict" || input.briefs) return undefined;
   try {
+    const globs = [...RULE_FILE_PATHS, ...(await input.highRiskGlobs())];
     return await store.run(function* (q) {
       const item = yield* getWorkItemSteps(q, input.itemId);
       const records = yield* openFixRecordsSteps(q, input.itemId);
@@ -44,8 +47,8 @@ export async function conflictChecksFor(
       const accepted = yield* getCloseoutProgressSteps(q, item.id, item.acceptedHead);
       if (accepted?.decision !== "accepted" || accepted.finishedAt === null) return;
       if (accepted.policyDigest !== policy.digest) return;
-      const risk = yield* getCandidateRiskSteps(q, item.id, item.acceptedHead);
-      if (!risk || risk.tier === "high") return;
+      const paths = yield* getCandidatePathsSteps(q, item.id, item.acceptedHead);
+      if (paths === null || classifyRisk(paths, globs).tier === "high") return;
       const kept = yield* getTaskMergeSettingsSteps(q, item.id);
       if (!kept || kept.mainMoved === "closeout") return;
       const ids = new Set(accepted.steps.map((step) => step.id));

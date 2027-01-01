@@ -4,7 +4,6 @@ import { MemoryRouter } from "react-router";
 import { waitFor } from "../../../../test/wait-for";
 import { searchPlugins } from "./plugin-search";
 import { unmountReactRoots } from "./react-roots";
-import { createSettingsOverview } from "./settings-overview";
 import { setSettingsAdmin } from "./settings-pages";
 import { SettingsSubmenu } from "./settings-search";
 import { settleReactWork } from "./settle-react";
@@ -124,22 +123,14 @@ test("the phone menu links it too, but only where it lists the Plugins page", as
   expect(own.textContent).toContain("No settings match this search.");
 });
 
-test("the settings overview shows it below its pages while someone searches", async () => {
-  const field = document.body.appendChild(document.createElement("input"));
-  field.id = "workspace-query";
+test("the overview shares plugin field search with the settings menu", async () => {
   const root = add("overview");
-  createSettingsOverview(() => "").mount(root, "https://paws.example.test");
-  await settleReactWork();
-  expect(root.querySelector("[data-overview-plugins]")).toBeNull();
-  const type = async (value: string) => {
-    field.value = value;
-    field.dispatchEvent(new window.Event("input") as never);
-    await settleReactWork();
-  };
-  await type("machine image");
-  const link = root.querySelector('[data-overview-plugin="vm-provider:harbor"]');
-  expect(link?.textContent).toBe("Harbor CloudMachine image");
-  expect(root.querySelector<HTMLElement>('p[role="status"]')?.hidden).toBe(true);
-  await type("");
-  expect(root.querySelector("[data-overview-plugins]")).toBeNull();
+  renderMarkup(
+    root,
+    <MemoryRouter initialEntries={["/workspace/overview?q=machine%20image"]}>
+      <WorkspaceNavigation page="overview" />
+    </MemoryRouter>,
+  );
+  expect((await linkTo(root))?.textContent).toBe("Harbor Cloud · Machine image");
+  expect(root.textContent).not.toContain("No matching settings");
 });

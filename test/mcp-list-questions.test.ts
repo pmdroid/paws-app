@@ -1,3 +1,4 @@
+import { ListQuestionsOutput } from "../packages/plugin-mcp-access/src/contract";
 import { afterEach, expect, test } from "bun:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import {
@@ -9,21 +10,18 @@ import {
 } from "../src/db";
 import {
   createLiveRuntimeReader,
-  createRuntimeMcpHandler,
   fakeRuntimeReader,
-  ListQuestionsOutput,
-  MCP_PATH,
   RUNTIME_LIMITS,
   repositoryOf,
-  runtimeAuthInfo,
   type QuestionFacts,
   type RuntimeReader,
   type RuntimeReadScope,
-} from "../src/mcp";
+} from "../src/outside-requests";
 import { newPawsToken } from "../src/mcp-oauth/tokens";
 import { ALL_ITEMS, NOW, REPO } from "./mcp-runtime-fixtures";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
+import { MCP_ADDRESS, mcpToolsFor } from "./signed-in-plugins";
 
 const closes: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -40,22 +38,18 @@ const scope = (repositories: string[]): RuntimeReadScope => ({
 });
 
 async function connect(reader: RuntimeReader, within: RuntimeReadScope) {
-  const handler = createRuntimeMcpHandler({ reader, now: () => NOW });
+  const answer = mcpToolsFor(within, { reader, now: () => NOW });
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
-    fetch: (request) =>
-      handler.fetch(request, {
-        authInfo: runtimeAuthInfo(within, new Date(NOW.getTime() + 3_600_000)),
-      }),
+    fetch: answer,
   });
   const client = new Client({ name: "paws-test", version: "0.0.1" });
   await client.connect(
-    new StreamableHTTPClientTransport(new URL(MCP_PATH, `http://127.0.0.1:${server.port}`)),
+    new StreamableHTTPClientTransport(new URL(MCP_ADDRESS, `http://127.0.0.1:${server.port}`)),
   );
   closes.push(async () => {
     await client.close();
-    await handler.close();
     await server.stop(true);
   });
   return async (args: Record<string, unknown> = {}) => {

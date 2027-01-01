@@ -2,12 +2,10 @@ import { journalCaught } from "../journal";
 import { constants } from "node:fs";
 import { access, chmod, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { TurnHook } from "./types";
 import type { InferenceRoute } from "../runner-protocol";
 import { routeFits } from "./env";
 import type { RunAgentOptions } from "./types";
 import { agentRunner, type AgentTurnStart } from "../plugins";
-import { installWorkspaceHooks } from "./workspace-hooks";
 
 export const DEFAULT_STOP_HOOK_REFUSALS = 3;
 export const DEFAULT_CLOSEOUT_UNAVAILABLE = 3;
@@ -29,10 +27,9 @@ type AgentTurn = {
   agent: string;
   runDirectory: string;
   sourceEnv: NodeJS.ProcessEnv;
-  // Why: The folder that holds each agent's versioned skill folder.
-  skills?: string;
   turnHome?: string;
   networkAccess?: boolean;
+  hooksFrom?: string | null;
   route?: InferenceRoute;
 };
 
@@ -160,22 +157,15 @@ try {
 `;
 }
 
-function turnInput({
-  agent,
-  runDirectory,
-  sourceEnv,
-  skills,
-  turnHome,
-  networkAccess,
-  route,
-}: AgentTurn) {
+function turnInput(turn: AgentTurn) {
+  const { agent, runDirectory, sourceEnv, turnHome, networkAccess, hooksFrom, route } = turn;
   if (route && !routeFits(agent, route)) throw new Error("This agent can't use this route.");
   return {
     runDirectory,
     sourceEnv,
-    skills,
     turnHome,
     networkAccess: networkAccess ?? false,
+    hooksFrom: hooksFrom ?? null,
     route,
   };
 }
@@ -183,20 +173,18 @@ function turnInput({
 export async function prepareAgentTurn(input: AgentTurn): Promise<AgentTurnStart> {
   const side = agentRunner(input.agent);
   if (!side) return { env: {} };
-  return side.startTurn({ ...turnInput(input), stop: null, hooks: [] });
+  return side.startTurn({ ...turnInput(input), stop: null });
 }
 
 export async function installCloseoutStopHook(
   input: AgentTurn & {
     socketPath: string;
-    // Invariant: Registered workspace hooks. Each one runs after Closeout's, never in its place.
-    workspaceHooks?: readonly TurnHook[];
     closeoutStopLimits?: RunAgentOptions["closeoutStopLimits"];
     waitMs?: number;
   },
 ): Promise<(AgentTurnStart & { scriptPath: string }) | undefined> {
   const side = agentRunner(input.agent);
-  if (!side?.hooks) return undefined;
+  if (!side?.stopHook) return undefined;
   const bunPath = process.execPath;
   try {
     await access(bunPath, constants.X_OK);
@@ -211,13 +199,6 @@ export async function installCloseoutStopHook(
     mode: 0o700,
   });
   await chmod(scriptPath, 0o700);
-  const hooks = await installWorkspaceHooks({
-    agent: input.agent,
-    side: side.hooks,
-    hooks: input.workspaceHooks ?? [],
-    runDirectory: input.runDirectory,
-    ...(input.skills && side.skillFolder ? { skills: join(input.skills, side.skillFolder) } : {}),
-  });
   const limits = input.closeoutStopLimits;
   const stop = {
     bunPath,
@@ -228,7 +209,7 @@ export async function installCloseoutStopHook(
       limits?.unavailable ?? DEFAULT_CLOSEOUT_UNAVAILABLE,
     ),
   };
-  return { scriptPath, ...(await side.startTurn({ ...turnInput(input), stop, hooks })) };
+  return { scriptPath, ...(await side.startTurn({ ...turnInput(input), stop })) };
 }
 
 function block(reason: string): string {

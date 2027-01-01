@@ -1,6 +1,5 @@
-import { JOB_KIND } from "../../src/core";
-import { listJobs } from "../../src/db";
-import { acceptGitHubDelivery } from "../../src/loop";
+import { deliverGitHub } from "../github-delivery";
+import { listWorkItems, mergeWaitsSteps } from "../../src/db";
 import defaultOrder from "./github-queue-default-order";
 import { type Proof } from "./harness";
 
@@ -17,11 +16,7 @@ export default {
   async run(proof) {
     const queue = proof.github.queue!;
     const deliver = (deliveryId: string, event: string, body: unknown) =>
-      acceptGitHubDelivery(
-        proof.store,
-        { deliveryId, event, payload: JSON.stringify(body) },
-        Date.now(),
-      );
+      deliverGitHub(proof.store, { deliveryId, event, payload: JSON.stringify(body) }, Date.now());
     queue.refusal = "Pull request Waiting on code owner review from acme/widget-owners.";
     await proof.start();
     const refused = await proof.waitFor(
@@ -31,14 +26,15 @@ export default {
     );
     const waiting = await proof.waitFor(
       "the item shows the review wait",
-      async () =>
-        (await listJobs(proof.store)).some(
-          (job) =>
-            job.queue === JOB_KIND.merge &&
-            JSON.stringify(job.payload).includes(
-              "Waiting for code owner review from acme/widget-owners.",
-            ),
-        ),
+      async () => {
+        const [item] = await listWorkItems(proof.store);
+        if (!item) return false;
+        const wait = (await proof.store.run((q) => mergeWaitsSteps(q, [item.id]))).get(item.id);
+        return (
+          wait?.reason === "github_review" &&
+          wait.line?.startsWith("Waiting for code owner review from acme/widget-owners.") === true
+        );
+      },
       30_000,
     );
     const transitions = await proof.transitions();

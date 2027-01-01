@@ -48,8 +48,7 @@ case "$1" in
     if command -v systemctl >/dev/null 2>&1; then
       systemctl disable --now -- paws-runner.service paws-runner-agents.path paws-runner-packages.path || true
       systemctl stop -- paws-runner-agents.service paws-runner-packages.service 'paws-agent@*.service' || true
-      systemctl stop -- 'paws-issue-vm@*.service' 'paws-issue-vm-sleep-check@*.service' 'paws-issue-vm-disk@*.service' || true
-      systemctl disable --now -- paws-issue-vm-pool.service || true
+      systemctl stop -- 'paws-issue-vm@*.service' || true
     fi
     ;;
 esac
@@ -85,10 +84,10 @@ esac
 if [ "$1" = purge ]; then
   rm -f -- {root}/etc/paws-runner/config.json {root}{installer.VM_HOST}
   rm -rf -- {root}{deb_control.vm_host.HOST_FILES}
-  rm -rf -- {root}/var/lib/paws-runner-install {root}/var/lib/paws-runner-docker {root}/var/lib/paws-agent-docker
+  rm -rf -- {root}/var/lib/paws-runner-install {root}/var/lib/paws-runner-docker
 {control().apt_source_purge(root, "/usr/lib/paws/paws")}  for file in {root}/etc/subuid {root}/etc/subgid; do
-    if [ -f "$file" ] && grep -Eq '^paws-(runner|agent):' "$file"; then
-      sed -i -E '/^paws-(runner|agent):/d' "$file"
+    if [ -f "$file" ] && grep -q '^paws-runner:' "$file"; then
+      sed -i '/^paws-runner:/d' "$file"
     fi
   done
 fi
@@ -142,6 +141,10 @@ def stage_runner(package, artifact, manifest, launcher):
     (helpers / "dockerd-rootless.sh").chmod(0o755)
 
 
+# Why: What a browser needs to start a page check, whether the VM brings it or the runner downloads it.
+BROWSER_PACKAGES = "libnspr4, libnss3, libatk1.0-0t64 | libatk1.0-0, libatk-bridge2.0-0t64 | libatk-bridge2.0-0, libx11-6, libxext6, libxcb1, libxcomposite1, libxdamage1, libxfixes3, libxrandr2, libgbm1, libxkbcommon0, libasound2t64 | libasound2, libcups2t64 | libcups2, libpango-1.0-0, libcairo2, libatspi2.0-0t64 | libatspi2.0-0, fonts-liberation, fontconfig"
+
+
 def build(arguments):
     launcher = verified_launcher()
     output = pathlib.Path(arguments.output).resolve()
@@ -154,7 +157,7 @@ def build(arguments):
         stage_runner(package, artifact, manifest, launcher)
         stage_keyring(package)
         size = sum(path.stat().st_size for path in package.rglob("*") if path.is_file())
-        write(package / "DEBIAN/control", f"Package: paws-runner\nVersion: {manifest['version']}\nArchitecture: {architecture}\nMaintainer: pmdroid <pmdroid@users.noreply.github.com>\nSection: devel\nPriority: optional\nDepends: git, openssl (>= 3), python3, util-linux, coreutils (>= 8.28), systemd, bubblewrap, tar\nInstalled-Size: {(size + 1023) // 1024}\nHomepage: https://github.com/pmdroid/paws-app\nDescription: Paws remote Linux runner\n Runs paired coding agents and isolated verification for Paws.\n")
+        write(package / "DEBIAN/control", f"Package: paws-runner\nVersion: {manifest['version']}\nArchitecture: {architecture}\nMaintainer: pmdroid <pmdroid@users.noreply.github.com>\nSection: devel\nPriority: optional\nDepends: git, openssl (>= 3), python3, util-linux, coreutils (>= 8.28), systemd, bubblewrap, tar, {BROWSER_PACKAGES}\nInstalled-Size: {(size + 1023) // 1024}\nHomepage: https://github.com/pmdroid/paws-app\nDescription: Paws remote Linux runner\n Runs paired coding agents and isolated verification for Paws.\n")
         write(package / "DEBIAN/postinst", postinst(), 0o755)
         write(package / "DEBIAN/prerm", prerm(), 0o755)
         write(package / "DEBIAN/postrm", postrm(), 0o755)

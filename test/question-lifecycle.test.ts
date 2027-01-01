@@ -4,7 +4,7 @@ import {
   beginImplementRun,
   ensureCloseoutProgress,
   insertQueuedItem,
-  listOutbox,
+  listOpenQuestions,
   saveCheckpoint,
   saveCloseoutRecovery,
   setCurrentRun,
@@ -42,10 +42,7 @@ async function setup() {
   return { db, asker: { itemId: item.id, runId: run.id, sessionId: "ses_1" } };
 }
 
-const elicitations = async (db: Db) =>
-  (await listOutbox(db))
-    .filter((row) => row.op === "elicitation")
-    .map((row) => (row.payload as { questionId: string }).questionId);
+const opened = async (db: Db) => (await listOpenQuestions(db)).map((question) => question.id);
 
 const reply = (deliveryId: string, body: string, now = NOW + 100) => ({
   sessionId: "ses_1",
@@ -57,16 +54,17 @@ const reply = (deliveryId: string, body: string, now = NOW + 100) => ({
 
 test("a question asks at once when the session waits on nothing", async () => {
   const { db, asker } = await setup();
-  const asked = await ask(db, asker, "runner-wait", "Move or keep waiting?", {
-    options: ["Move to another runner", "Keep waiting"],
+  const asked = await ask(db, asker, "runner-wait", "Keep waiting?", {
+    options: ["Keep waiting"],
     context: "Waiting: runner goldbox is paused.",
     now: NOW,
   });
   expect(asked.status).toBe("asked");
   expect(asked.question).toMatchObject({ kind: "runner-wait", status: "open" });
-  expect(await elicitations(db)).toEqual([asked.question.id]);
-  const payload = (await listOutbox(db))[0]?.payload as { body: string };
-  expect(payload.body).toContain("Waiting: runner goldbox is paused.");
+  expect(await opened(db)).toEqual([asked.question.id]);
+  expect((await getQuestion(db, asked.question.id))?.context).toContain(
+    "Waiting: runner goldbox is paused.",
+  );
 });
 
 test("a second ask is queued and delivered in order once the open one is answered", async () => {
@@ -80,7 +78,7 @@ test("a second ask is queued and delivered in order once the open one is answere
   const third = await ask(db, asker, "agent", "Which delimiter?", { now: NOW + 2 });
   expect(second.status).toBe("queued");
   expect(third.status).toBe("queued");
-  expect(await elicitations(db)).toEqual([]);
+  expect(await opened(db)).toEqual([first.id]);
 
   const outcome = await answer(db, reply("answer-1", "Yes"));
   expect(outcome).toMatchObject({ status: "answered", question: { id: first.id } });
@@ -90,14 +88,14 @@ test("a second ask is queued and delivered in order once the open one is answere
     createdAt: NOW + 100,
   });
   expect((await getQuestion(db, third.question.id))?.status).toBe("queued");
-  expect(await elicitations(db)).toEqual([second.question.id]);
+  expect(await opened(db)).toEqual([second.question.id]);
 });
 
 test("a newer runner wait replaces a queued one of the same kind", async () => {
   const { db, asker } = await setup();
   await openQuestionPg(db, { ...asker, body: "Include archived rows?", now: NOW });
-  const older = await ask(db, asker, "runner-wait", "Move or keep waiting?", { now: NOW + 1 });
-  const newer = await ask(db, asker, "runner-wait", "Move or keep waiting?", { now: NOW + 2 });
+  const older = await ask(db, asker, "runner-wait", "Keep waiting?", { now: NOW + 1 });
+  const newer = await ask(db, asker, "runner-wait", "Keep waiting?", { now: NOW + 2 });
   expect((await getQuestion(db, older.question.id))?.status).toBe("cancelled");
   expect((await getQuestion(db, newer.question.id))?.status).toBe("queued");
 });
@@ -171,7 +169,7 @@ test("a queued Closeout help for the same candidate and policy is delivered", as
   const { db, help } = await queuedCloseoutHelp();
   expect(await promote(db)).toEqual([]);
   expect((await findOpenQuestion(db, "ses_1"))?.id).toBe(help.id);
-  expect(await elicitations(db)).toEqual([help.id]);
+  expect(await opened(db)).toEqual([help.id]);
 });
 
 test("a queued Closeout help is dropped once its candidate moved", async () => {
@@ -185,7 +183,7 @@ test("a queued Closeout help is dropped once its candidate moved", async () => {
     `question ${help.id} dropped from the queue: its candidate moved`,
   ]);
   expect((await getQuestion(db, help.id))?.status).toBe("cancelled");
-  expect(await elicitations(db)).toEqual([]);
+  expect(await opened(db)).toEqual([]);
 });
 
 test("a queued Closeout help is dropped once the Closeout policy changed", async () => {
@@ -200,12 +198,12 @@ test("a queued Closeout help is dropped once the Closeout policy changed", async
   expect(await promote(db)).toEqual([
     `question ${help.id} dropped from the queue: its Closeout policy changed`,
   ]);
-  expect(await elicitations(db)).toEqual([]);
+  expect(await opened(db)).toEqual([]);
 });
 
 test("the answer is idempotent on the delivery id and runs its kind's effect once", async () => {
   const { db, asker } = await setup();
-  const asked = await ask(db, asker, "runner-wait", "Move or keep waiting?", { now: NOW });
+  const asked = await ask(db, asker, "runner-wait", "Keep waiting?", { now: NOW });
   const resumed: string[] = [];
   const effects = {
     "runner-wait": (_q: Q, question: { id: string }) =>
@@ -227,7 +225,7 @@ test("the answer is idempotent on the delivery id and runs its kind's effect onc
 test("replying with an option's label records its full value", async () => {
   const { db, asker } = await setup();
   const value = "d".repeat(100);
-  const asked = await ask(db, asker, "runner-wait", "Move or keep waiting?", {
+  const asked = await ask(db, asker, "runner-wait", "Keep waiting?", {
     options: [{ label: "Defer to PAS-3681", value }],
     now: NOW,
   });
@@ -241,7 +239,7 @@ test("replying with an option's label records its full value", async () => {
 test("a queued question for a run that is no longer current is dropped with a journal entry", async () => {
   const { db, asker } = await setup();
   await openQuestionPg(db, { ...asker, body: "Include archived rows?", now: NOW });
-  const stale = await ask(db, asker, "runner-wait", "Move or keep waiting?", { now: NOW + 1 });
+  const stale = await ask(db, asker, "runner-wait", "Keep waiting?", { now: NOW + 1 });
   await setCurrentRun(db, asker.itemId, null);
   const lines: string[] = [];
   const restore = setJournalSink((line) => lines.push(line));
@@ -255,7 +253,7 @@ test("a queued question for a run that is no longer current is dropped with a jo
   expect(lines).toEqual([
     `question ${stale.question.id} dropped from the queue: its run is no longer current`,
   ]);
-  expect(await elicitations(db)).toEqual([]);
+  expect(await opened(db)).toEqual([]);
 });
 
 test("cancelling the task cancels its open and queued questions", async () => {
@@ -265,11 +263,11 @@ test("cancelling the task cancels its open and queued questions", async () => {
     body: "Include archived rows?",
     now: NOW,
   });
-  const queued = await ask(db, asker, "runner-wait", "Move or keep waiting?", { now: NOW + 1 });
+  const queued = await ask(db, asker, "runner-wait", "Keep waiting?", { now: NOW + 1 });
   await cancelItemQuestions(db, asker.itemId, NOW + 2);
   expect((await getQuestion(db, open.id))?.status).toBe("cancelled");
   expect((await getQuestion(db, queued.question.id))?.status).toBe("cancelled");
-  expect(await elicitations(db)).toEqual([]);
+  expect(await opened(db)).toEqual([]);
 });
 
 for (const stale of [false, true]) {
@@ -292,9 +290,7 @@ for (const stale of [false, true]) {
       await db.transaction((q) => cancelQuestionSteps(q, question.id, NOW + 2));
     }
     expect((await getQuestion(db, question.id))?.status).toBe("cancelled");
+    expect(await opened(db)).toEqual([]);
     expect((await db.run((q) => getLinkAskSteps(q, question.id)))?.closedAt).toBe(NOW + 2);
-    expect(
-      (await listOutbox(db)).filter((row) => row.op === "elicitation" && row.status === "pending"),
-    ).toEqual([]);
   });
 }

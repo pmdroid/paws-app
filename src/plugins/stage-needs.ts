@@ -5,6 +5,9 @@ const GIVEN: ReadonlySet<StageNeed> = new Set([
   "storeEvidence",
   "reportProgress",
   "compareScreenshots",
+  "readAgentEvidence",
+  "readChanges",
+  "readReviews",
 ]);
 
 export function missingStageNeeds(needs: readonly string[]): string[] {

@@ -77,7 +77,7 @@ try {
       if (response.status() >= 400) errors.push(response.status() + " " + response.url());
     });
     const root = "http://127.0.0.1:" + server.port + "/dashboard/issues";
-    await page.goto(root);
+    await page.goto(root + "?view=list");
     try {
       const rows = page.locator(".il-row");
       const pick = (key: string) => page.locator("#row-" + key + " .il-grid").click();
@@ -117,7 +117,7 @@ try {
       await expect(page.locator(".issue-ask")).toHaveCount(0);
       await expect(page.getByRole("button", { name: "Resume", exact: true })).toBeVisible();
       if (width < 981) await page.keyboard.press("Escape");
-      await tab("Saved");
+      await tab("Backlog");
       await expect(rows).toHaveCount(2);
       await tab("All");
       await click("Filter issues");

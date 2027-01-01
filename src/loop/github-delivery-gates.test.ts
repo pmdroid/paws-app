@@ -1,3 +1,6 @@
+import { acceptCodeHostDelivery } from "./merge-jobs";
+import type { CodeHostDelivery } from "../plugins";
+import { deliverGitHub, verifiedFixture } from "../../test/github-delivery";
 import { afterEach, beforeEach, expect, mock, test } from "bun:test";
 import { faultyStore } from "../../test/db-faults";
 import { tempStore } from "../../test/pglite";
@@ -10,7 +13,6 @@ import {
   pendingPullComments,
   recordItemPullRequest,
 } from "../db";
-import { acceptGitHubDelivery } from "./merge-jobs";
 
 const repository = { id: 1, owner: { login: "acme" }, name: "one" };
 const comment = { id: 42, body: "Feedback", user: reviewer("rev") };
@@ -64,7 +66,7 @@ test("an in-progress check run records the delivery without reading settings or 
     action: "created",
     check_run: { status: "in_progress", head_sha: "head" },
   });
-  expect(await acceptGitHubDelivery(store, check, 100, comments)).toBe(true);
+  expect(await deliverGitHub(store, check, 100, comments)).toBe(true);
   expect(store.matched).toBe(0);
   expect(comments.commentWait).not.toHaveBeenCalled();
   expect(await githubDeliveryRows(db)).toHaveLength(1);
@@ -94,7 +96,7 @@ test.each([
   };
   await ownPull();
 
-  expect(await acceptGitHubDelivery(db, makeDelivery(false), 100, comments)).toBe(true);
+  expect(await deliverGitHub(db, makeDelivery(false), 100, comments)).toBe(true);
   expect(comments.appId).not.toHaveBeenCalled();
   expect(comments.ignoredComments).not.toHaveBeenCalled();
   expect(comments.repositoryPermission).not.toHaveBeenCalled();
@@ -102,7 +104,7 @@ test.each([
   expect(comments.commentWait).toHaveBeenCalledTimes(source === "review" ? 1 : 0);
 
   comments.commentWait.mockClear();
-  expect(await acceptGitHubDelivery(db, makeDelivery(true), 101, comments)).toBe(true);
+  expect(await deliverGitHub(db, makeDelivery(true), 101, comments)).toBe(true);
   expect(comments.appId).toHaveBeenCalledTimes(1);
   expect(comments.ignoredComments).toHaveBeenCalledTimes(1);
   expect(comments.repositoryPermission).toHaveBeenCalledTimes(1);
@@ -119,7 +121,7 @@ test("changes requested read the wait and author trust, and record a review with
     review: { ...comment, state: "changes_requested" },
     pull_request: { number: 7, head: { ref: "paws-branch", repo: { id: 1 } } },
   });
-  expect(await acceptGitHubDelivery(db, review, 100, comments)).toBe(true);
+  expect(await deliverGitHub(db, review, 100, comments)).toBe(true);
   expect(comments.commentWait).toHaveBeenCalledTimes(1);
   expect(comments.appId).not.toHaveBeenCalled();
   expect(comments.ignoredComments).toHaveBeenCalledTimes(1);
@@ -137,8 +139,126 @@ test("a failed ownership read leaves no receipt and resolves no comment rules", 
     comment,
     issue: { number: 7, pull_request: {} },
   });
-  await expect(acceptGitHubDelivery(store, input, 100, comments)).rejects.toThrow(error.message);
+  await expect(deliverGitHub(store, input, 100, comments)).rejects.toThrow(error.message);
   expect(comments.appId).not.toHaveBeenCalled();
   expect(comments.ignoredComments).not.toHaveBeenCalled();
   expect(await githubDeliveryRows(db)).toEqual([]);
+});
+
+test("typed feedback uses the same ownership and trust checks on a second host", async () => {
+  const { db } = fixture;
+  await ownPull();
+  const actor = reviewer("rev");
+  const comments = filter();
+  const base = {
+    deliveryId: "first",
+    connection: "second",
+    event: "review-posted",
+    repository: "acme/one",
+    pullNumber: 7,
+    detail: {
+      kind: "feedback",
+      source: "review",
+      action: "published",
+      branch: "paws-branch",
+      head: "exact",
+      repositoryId: 4,
+      headRepositoryId: 4,
+      feedback: {
+        id: 91,
+        actor: { id: actor.id, login: actor.login, bot: false },
+        state: "changes_requested",
+        viaApp: null,
+        reviewId: null,
+        replyTo: null,
+        commit: "exact",
+        body: "Please fix this",
+        path: null,
+        line: null,
+        url: null,
+      },
+    },
+  } as const satisfies CodeHostDelivery;
+  const { detail } = base;
+  for (const [index, changes] of [
+    { repository: "other/one" },
+    { pullNumber: 8 },
+    { detail: { ...detail, headRepositoryId: 5 } },
+    { detail: { ...detail, headRepositoryId: null } },
+    {
+      detail: {
+        ...detail,
+        feedback: { ...detail.feedback, actor: { id: null, login: "rev", bot: false } },
+      },
+    },
+  ].entries()) {
+    await acceptCodeHostDelivery(
+      db,
+      { ...base, ...changes, deliveryId: "wrong-" + index },
+      100,
+      comments,
+    );
+  }
+  expect(await pendingChangeRequests(db, "item")).toEqual([]);
+  await acceptCodeHostDelivery(db, base, 101, comments);
+  await acceptCodeHostDelivery(db, { ...base, deliveryId: "second" }, 102, comments);
+  expect(await pendingChangeRequests(db, "item")).toMatchObject([
+    { reviewId: 91, head: "exact", reviewer: "rev", body: "Please fix this" },
+  ]);
+});
+
+test("the signed delivery and subsequent read keep the same thread, actor, line and review", async () => {
+  const raw = delivery("pull_request_review_comment", {
+    action: "created",
+    pull_request: { number: 7, head: { ref: "paws-branch", sha: "head", repo: { id: 1 } } },
+    comment: {
+      ...comment,
+      in_reply_to_id: 13,
+      pull_request_review_id: 23,
+      original_line: 42,
+      path: "src/a.ts",
+      commit_id: "comment-head",
+    },
+  });
+  const { detail } = await verifiedFixture(raw);
+  expect(detail).toMatchObject({
+    kind: "feedback",
+    action: "published",
+    head: "head",
+    feedback: {
+      actor: { id: comment.user.id, login: "rev", bot: false },
+      replyTo: 13,
+      reviewId: 23,
+      line: 42,
+      path: "src/a.ts",
+      commit: "comment-head",
+    },
+  });
+  const { db } = fixture;
+  await ownPull();
+  await deliverGitHub(db, raw, 101, filter());
+  expect(await pendingPullComments(db, "item")).toMatchObject([
+    { commentId: 42, author: "rev", line: 42, path: "src/a.ts", reviewId: 23 },
+  ]);
+});
+
+test("ordinary issues and conflicting repository identities cannot feed an owned change", async () => {
+  const { db } = fixture;
+  await ownPull();
+  const comments = filter();
+  const send = (id: string, fields: object) =>
+    deliverGitHub(
+      db,
+      delivery("issue_comment", { action: "created", comment, ...fields }, id),
+      100,
+      comments,
+    );
+  await send("normal", { issue: { number: 7 } });
+  await send("invalid", { issue: { number: 7, pull_request: false } });
+  await send("conflict", {
+    issue: { number: 7, pull_request: {} },
+    repository: { ...repository, full_name: "another/one" },
+  });
+  expect(await pendingPullComments(db, "item")).toEqual([]);
+  expect(comments.repositoryPermission).not.toHaveBeenCalled();
 });

@@ -3,13 +3,14 @@ import { type Db, type Q, type Steps } from "./db";
 import { JOB_KIND, type Checkpoint, type StartupDecision } from "../core";
 import {
   applyWorkItemEventSteps,
-  failWorkItemSteps,
   getWorkItemSteps,
   saveCheckpointSteps,
   markResumedSteps,
   type WorkItemRecord,
 } from "./items";
 import { emitJobReady, cancelOpenJobsSteps, enqueueJobOnceSteps } from "./jobs";
+import { cancelItemExecutionsSteps } from "./work-executions";
+import { itemWorkRunSteps } from "./turn-executions";
 import {
   ensureRestartQuestionSteps,
   holdRestartSteps,
@@ -75,8 +76,9 @@ function* applyResumeSteps(
   }
   if (!reattach) yield* markResumedSteps(q, item.id, now);
   const current = (yield* getWorkItemSteps(q, item.id)) ?? item;
-  if (current.currentRunId !== null) {
-    const run = yield* getRunSteps(q, current.currentRunId);
+  const runId = yield* itemWorkRunSteps(q, current);
+  if (runId !== null) {
+    const run = yield* getRunSteps(q, runId);
     if (run && run.status === "lost") yield* markRunSteps(q, run.id, "active", now);
   }
   const restartHandoff =
@@ -88,7 +90,7 @@ function* applyResumeSteps(
     jobKey: `resume:${item.id}:${current.version}:${now}`,
     payload: {
       itemId: item.id,
-      runId: current.currentRunId,
+      runId,
       freshSession: true,
       checkpoint,
       ...(restartHandoff === null ? {} : { handoff: restartHandoff }),
@@ -101,23 +103,15 @@ function* applyResumeSteps(
 }
 
 function* applyAskRestartSteps(q: Q, item: WorkItemRecord, now: number): Steps<boolean> {
-  if (item.sessionKey === null) {
-    yield* failWorkItemSteps(
-      q,
-      item,
-      "resume_already_attempted",
-      "Stopped after a restart because this run was already resumed once.",
-      now,
-    );
-    return false;
-  }
   if (item.state === "running" || item.state === "verifying")
     yield* applyWorkItemEventSteps(q, item.id, "lease_expired");
   const held = (yield* getWorkItemSteps(q, item.id)) ?? item;
   yield* holdRestartSteps(q, held, now);
   if (yield* restartQuestionStandsSteps(q, held)) return false;
+  const runId = yield* itemWorkRunSteps(q, held);
+  yield* cancelItemExecutionsSteps(q, item.id, "The work waits for an answer.", now);
   yield* cancelOpenJobsSteps(q, { itemId: item.id, reason: "restart_question", now });
-  if (held.currentRunId) yield* releaseRunCapacitySteps(q, held.currentRunId, now);
+  if (runId) yield* releaseRunCapacitySteps(q, runId, now);
   return (yield* ensureRestartQuestionSteps(q, held, now)).armed;
 }
 
@@ -132,7 +126,6 @@ function* applyReverifySteps(
     reason: resumed ? "interrupted_verification" : "sleep_interrupted_merge",
     now,
   });
-  if (resumed) yield* markResumedSteps(q, item.id, now);
   if (item.checkpoint?.phase === "merge_queue") {
     yield* saveCheckpointSteps(q, item.id, { ...item.checkpoint, phase: "verifying" });
   }

@@ -34,7 +34,7 @@ export type AgentRouteSupport = Readonly<{
   protocols: readonly InferenceProtocol[];
   /* Security: Files of the repository that could send the provider's key somewhere else. A turn that finds one doesn't start. */
   refusedSettings: readonly string[];
-  /* Why: Whether such a turn can also resume a session, run workspace hooks and review. */
+  /* Why: Whether such a turn can also resume a session and review. */
   full: boolean;
   env(route: AgentRoute, key: string): Record<string, string>;
   /* Security: For an agent that hands its environment to each command. It gets the key in a private folder instead. */
@@ -50,33 +50,14 @@ export type AgentRouteSupport = Readonly<{
   modelName(route: Readonly<{ model: string }>): string;
 }>;
 
-export type AgentHookEvent = Readonly<{
-  name: "PreToolUse" | "PostToolUse" | "Stop" | "SessionStart";
-  key: string;
-  matcher?: string;
-}>;
-type HookGroup = { matcher?: string; hooks: Record<string, unknown>[] };
-export type AgentHooks = Partial<Record<AgentHookEvent["name"], HookGroup[]>>;
-export type InstalledAgentHook = Readonly<{
-  event: AgentHookEvent;
-  scriptPath: string;
-  interpreter: string;
-  timeout: number;
-}>;
-
-export type AgentHookSupport = Readonly<{
-  editMatcher: string;
-  /* Why: Where a hook finds its skill when Paws brought no versioned skills. */
-  skillHome: Readonly<{ base: string | null; fallback: string }>;
-}>;
-
 export type AgentTurnInput = Readonly<{
   runDirectory: string;
   /* Why: A private folder that the runner made for this turn. */
   turnHome: string | undefined;
   sourceEnv: Readonly<Record<string, string | undefined>>;
-  skills: string | undefined;
   networkAccess: boolean;
+  /* Why: The checkout whose own hooks this turn runs. `null` for a turn that writes no code, such as a review. */
+  hooksFrom: string | null;
   route: AgentRoute | undefined;
   /* Why: Closeout's check at the end of a turn. `blocks` is how often it may hold the turn. */
   stop: Readonly<{
@@ -85,7 +66,6 @@ export type AgentTurnInput = Readonly<{
     timeout: number;
     blocks: number;
   }> | null;
-  hooks: readonly InstalledAgentHook[];
 }>;
 export type AgentTurnStart = Readonly<{
   env: Record<string, string>;
@@ -163,10 +143,9 @@ export interface AgentRunnerSide {
   route: AgentRouteSupport;
   cliLogin: AgentCliLogin | null;
   limits: AgentCliLimits | null;
-  /* Why: Where the agent reads its skills, inside its home and inside the versioned skills. */
-  skillFolder: string | null;
   review: ReviewProgram | null;
-  hooks: AgentHookSupport | null;
+  /* Why: Whether the agent runs Closeout's check at the end of a turn. */
+  stopHook: boolean;
   /* Why: How long the rest of a reply can come after the agent ended its turn. */
   lateReplyMs: number | null;
   /* Why: Whether the data of a failed request says that the account's limit is spent. */

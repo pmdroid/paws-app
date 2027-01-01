@@ -8,8 +8,6 @@ import {
   limitText,
   showLimitProblems,
 } from "./limit-fields";
-import { paintSettingsActions, settingsTag } from "./settings-markup";
-import { settingsAreEditable } from "./settings-pages";
 import { paintSaveBar, type SaveBarState } from "./settings-save-bar";
 import { renderMarkup } from "./theme";
 import { settingsSection } from "./ui/design-markup";
@@ -63,7 +61,7 @@ function itemLimitProblems(draft: Record<Field, string>): Record<string, string 
   );
 }
 
-function renderItemLimitSettings(view: ItemLimitView, admin: boolean): string {
+function renderItemLimitSettings(view: ItemLimitView): string {
   if (!view.data)
     return view.loadError === null
       ? '<p class="settings-empty" role="status">Loading item limits…</p>'
@@ -76,11 +74,10 @@ function renderItemLimitSettings(view: ItemLimitView, admin: boolean): string {
       unit,
       min: 0,
       step: 1,
-      disabled: !admin,
       hint: "Default no limit (empty or 0)",
     }),
   ).join("");
-  return `<form id="item-limits-settings-form" class="settings-limits" novalidate>${settingsSection("Limits per issue")}${rows}<p class="ds-hint">While a limit is on, a value in a repository's <span class="mono">.agents/paws.yaml</span> wins for that repository.${admin ? "" : " Only workspace admins can change item limits."}</p></form>`;
+  return `<form id="item-limits-settings-form" class="settings-limits" novalidate>${settingsSection("Limits per issue", "While a limit is on, a value in a repository's .agents/paws.yaml wins for that repository.")}${rows}</form>`;
 }
 
 export function createItemLimitSettings(): {
@@ -98,14 +95,11 @@ export function createItemLimitSettings(): {
     saved: null,
   });
   let view = fresh();
-  const paintBar = () =>
-    paintSaveBar("item-limits", view.data && settingsAreEditable() ? view : null);
+  const paintBar = () => paintSaveBar("item-limits", view.data ? view : null);
   const paint = () => {
     if (!root) return;
-    const admin = settingsAreEditable();
-    paintSettingsActions(admin ? "" : settingsTag("View only"));
     // Why: The draft holds every edit, so the markup never has to be patched from the old inputs.
-    renderMarkup(root, renderItemLimitSettings(view, admin), { preserveEdits: false });
+    renderMarkup(root, renderItemLimitSettings(view), { preserveEdits: false });
     showLimitProblems(root, itemLimitProblems(view.draft));
     paintBar();
   };
@@ -153,7 +147,7 @@ export function createItemLimitSettings(): {
   };
   const submit = (event: Event) => {
     event.preventDefault();
-    if (!root || !view.data || view.busy || !settingsAreEditable()) return;
+    if (!root || !view.data || view.busy) return;
     const problems = itemLimitProblems(view.draft);
     if (Object.values(problems).some(Boolean)) {
       Object.assign(view, { error: "Not saved. Fix the marked field.", saved: null });

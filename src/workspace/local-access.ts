@@ -1,3 +1,5 @@
+import { send } from "../http-contract";
+import { HTTP_CONTRACTS } from "./http-contracts";
 import { isPrivateAddress } from "../network";
 import type { CodeHostGuide, NetworkAddresses } from "../plugins";
 import { localOwnerSteps, type Db } from "../db";
@@ -213,7 +215,12 @@ export function startLocalWorkspaceAccess(options: {
     const path = new URL(request.url).pathname;
     if (SIGN_IN_PATH.test(path) && !CODE_HOST_CALLBACKS.includes(path))
       return refusal("A local Paws has no sign-in.", 404);
-    if (under(INVITES_PATH, path)) return refusal(NO_INVITES, 409);
+    if (under(INVITES_PATH, path)) {
+      const contract = HTTP_CONTRACTS.find(
+        (route) => route.path === path && route.method === request.method,
+      );
+      return contract ? send(contract, 409, { error: NO_INVITES }) : refusal(NO_INVITES, 409);
+    }
     const reopened = reopenedCallback(request);
     if (reopened !== null) return reopened;
     if (path !== "/api/auth/session" || request.method !== "GET")

@@ -9,7 +9,6 @@ import {
   runnerQuestionAnswersAfterSteps,
   lastRunCommandAccountSteps,
   lastRunResultSteps,
-  runnerResultPayloadSteps,
   type Db,
   type Q,
 } from "../src/db";
@@ -423,7 +422,6 @@ describePglite((open) => {
       runner_result: 1,
     });
     expect(await generations()).toEqual([2, 3, 4]);
-    expect(await db.run((q) => runnerResultPayloadSteps(q, "run", 4))).not.toBeNull();
     expect(JSON.parse((await db.run((q) => lastRunResultSteps(q, "item-run")))!.payload)).toEqual({
       generation: 4,
     });

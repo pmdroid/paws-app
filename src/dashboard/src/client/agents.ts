@@ -1,7 +1,6 @@
 import { AGENTS_API_PATH, type InstalledAgent, type InstalledAgentsResponse } from "../agents";
 import { journalCaught } from "../journal";
 import { routeHref } from "./route";
-import { settingsChoice } from "./ui/design-markup";
 
 let lastLoaded: readonly InstalledAgent[] = [];
 
@@ -14,7 +13,7 @@ export const pastAgentName = (id: string): string => agentName(lastLoaded, id);
 
 /* Why: Any agent can write the code, and only one that can review can be the reviewer. */
 export function agentsExample(): string {
-  const reviewers = agentsWith(lastLoaded, "review");
+  const reviewers = lastLoaded.filter((agent) => agent.supports.review).map(({ id }) => id);
   const implementer = lastLoaded[0]?.id ?? "<agent>";
   const reviewer = reviewers.find((id) => id !== implementer) ?? reviewers[0] ?? "<agent>";
   return `version: 1
@@ -32,43 +31,6 @@ export function addAgentNotice(admin: boolean): string {
       ? `<a href="${routeHref({ view: "workspace", page: "plugins" })}">Add a coding agent</a>.`
       : "An admin has to add one."
   }</p>`;
-}
-
-export const agentsWith = (
-  agents: readonly InstalledAgent[] | null | undefined,
-  feature: keyof InstalledAgent["supports"],
-): string[] => (agents ?? []).filter((agent) => agent.supports[feature]).map(({ id }) => id);
-
-export function agentChoices(
-  agents: readonly InstalledAgent[] | null | undefined,
-  feature: "skills" | "hooks",
-  chosen: readonly string[],
-): string {
-  const name = feature === "skills" ? "skill" : "hook";
-  return `<div role="group" aria-label="Agents">${agentsWith(agents, feature)
-    .map((id) =>
-      settingsChoice({
-        kind: "checkbox",
-        name: `${name}-agent`,
-        value: id,
-        defaultChecked: chosen.includes(id),
-        label: agentName(agents ?? [], id),
-      }),
-    )
-    .join("")}</div>`;
-}
-
-/* Why: Empty when an installed agent can take the skill or hook, and otherwise says why none can be added. */
-export function noAgentFor(
-  agents: readonly InstalledAgent[] | null | undefined,
-  feature: "skills" | "hooks",
-): string {
-  if (!agents)
-    return `<p class="settings-empty" role="status">The installed agents could not be loaded. Reload to add ${feature}.</p>`;
-  if (!agents.length) return addAgentNotice(true);
-  return agentsWith(agents, feature).length
-    ? ""
-    : `<p class="settings-empty" data-no-agent>No installed agent can use ${feature}.</p>`;
 }
 
 /* Why: Null when the list cannot be read. A page then keeps its saved choices and never calls them removed. */

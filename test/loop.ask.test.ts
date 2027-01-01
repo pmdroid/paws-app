@@ -7,22 +7,13 @@ import {
   insertQueuedItem,
   listJobs,
   listOpenQuestions,
-  listOutbox,
   emitJobReady,
   syncSteps,
   type Db,
 } from "../src/db";
 import { questionEffects } from "../src/loop";
-import {
-  answerSteps,
-  askSteps,
-  elicitationBody,
-  handoffNote,
-  getQuestion,
-  type AnswerEffects,
-  type QuestionReply,
-} from "../src/questions";
-import { openQuestionPg } from "./questions";
+import { askSteps, handoffNote, getQuestion, type AnswerEffects } from "../src/questions";
+import { answerOpenSteps, openQuestionPg, type OpenReply } from "./questions";
 import { tempStore } from "./pglite";
 
 const open: (() => Promise<void>)[] = [];
@@ -36,36 +27,13 @@ const ask = (
   ...args: Parameters<typeof askSteps> extends [unknown, ...infer R] ? R : never
 ) => db.transaction((q) => askSteps(q, ...args));
 
-async function answer(db: Db, message: QuestionReply, effects: AnswerEffects = {}) {
-  const outcome = await db.transaction((q) => answerSteps(q, message, effects));
+async function answer(db: Db, message: OpenReply, effects: AnswerEffects = {}) {
+  const outcome = await db.transaction((q) => answerOpenSteps(q, message, effects));
   emitJobReady(db);
   return outcome;
 }
 
-test("elicitation keeps select options and a free-text reply", () => {
-  const body = elicitationBody("Include archived rows?", "The export is empty today.", ["yes"]);
-  expect(body).toContain("Include archived rows?");
-  expect(body).toContain("answer in your own words");
-  expect(body).not.toContain("- yes");
-});
-
 const NOW = 1_700_000_000_000;
-
-test.each([
-  [[], "Which outcome?\n\nContext."],
-  [
-    ["Code"],
-    "Which outcome?\n\nContext.\n\nReply with one of the options, or answer in your own words.",
-  ],
-])("only a question with options asks to reply with one of them", async (options, body) => {
-  const { db, asker } = await parked();
-  await ask(db, asker, "clarification", "Which outcome?", {
-    options,
-    context: "Context.",
-    now: NOW,
-  });
-  expect((await listOutbox(db))[0]?.payload).toMatchObject({ body });
-});
 
 async function parked() {
   const { db, close } = await tempStore();
@@ -91,29 +59,16 @@ const reply = (body: string, deliveryId = "activity:ans") => ({
 const resumes = async (db: Db) =>
   (await listJobs(db)).filter((job) => job.queue === JOB_KIND.resume);
 
-test("a reply pinned to the previous question never answers its replacement", async () => {
+test("a reply sent twice never answers the next question", async () => {
   const { db, asker } = await parked();
-  const first = await ask(db, asker, "agent", "First question", { now: NOW });
+  await ask(db, asker, "agent", "First question", { now: NOW });
   const second = await ask(db, asker, "agent", "Next question", { now: NOW + 1 });
-  const firstReply = {
-    ...reply("yes", "activity:first"),
-    expectedQuestionId: first.question.id,
-  };
+  const firstReply = reply("yes", "activity:first");
 
   expect((await answer(db, firstReply)).status).toBe("answered");
   expect((await answer(db, firstReply)).status).toBe("duplicate");
-  expect((await answer(db, { ...firstReply, deliveryId: "activity:stale" })).status).toBe(
-    "unasked",
-  );
   expect((await getQuestion(db, second.question.id))?.status).toBe("open");
-  expect(
-    (
-      await answer(db, {
-        ...reply("second answer", "activity:second"),
-        expectedQuestionId: second.question.id,
-      })
-    ).status,
-  ).toBe("answered");
+  expect((await answer(db, reply("second answer", "activity:second"))).status).toBe("answered");
 });
 
 test("an answered agent question restarts the same run with the handoff", async () => {
@@ -122,9 +77,7 @@ test("an answered agent question restarts the same run with the handoff", async 
     options: ["yes", "no"],
     now: NOW,
   });
-  expect((await listOutbox(db)).map((row) => row.idempotencyKey)).toEqual([
-    `question:${asked.question.id}`,
-  ]);
+  expect((await listOpenQuestions(db)).map((row) => row.id)).toEqual([asked.question.id]);
 
   const outcome = await answer(
     db,
@@ -172,7 +125,7 @@ test.each(["clarification", "repository"] as const)(
 test("a redirecting answer resumes the task without a handoff job", async () => {
   const { db, asker } = await parked();
   await ask(db, asker, "agent", "Include archived rows?", { now: NOW });
-  const effects = questionEffects(db, { now: NOW + 100, redirect: true });
+  const effects = questionEffects(db, { now: NOW + 100 });
   expect((await answer(db, reply("parquet"), effects)).status).toBe("answered");
   expect((await getWorkItem(db, asker.itemId))?.state).toBe("queued");
   expect(await resumes(db)).toHaveLength(1);
@@ -201,10 +154,7 @@ test("an agent question queued behind another is delivered once that one is answ
   });
   expect((await getWorkItem(db, asker.itemId))?.state).toBe("awaiting_input");
   expect(await resumes(db)).toEqual([]);
-  expect((await listOutbox(db)).map((row) => row.idempotencyKey)).toEqual([
-    `question:${waiting.question.id}`,
-    `question:${queued.question.id}`,
-  ]);
+  expect((await listOpenQuestions(db)).map((row) => row.id)).toEqual([queued.question.id]);
 });
 
 test("an amended question delivers and keeps the added context and options", async () => {
@@ -220,12 +170,6 @@ test("an amended question delivers and keeps the added context and options", asy
   });
   expect(asked.question).toMatchObject({
     context: "Saved decision: archive rows stay out",
-    options: ["yes", { label: "Use saved decision", value: "/paws decision 1" }],
-  });
-  expect((await listOutbox(db))[0]?.payload).toMatchObject({
-    body: elicitationBody("Include archived rows?", "Saved decision: archive rows stay out", [
-      "yes",
-    ]),
     options: ["yes", { label: "Use saved decision", value: "/paws decision 1" }],
   });
 });

@@ -5,6 +5,9 @@ import {
   TEST_STARTER,
   TEST_WORKSPACE,
 } from "./start-work";
+import { checkCloseout } from "./closeout-liveness";
+import { answerPg } from "./questions";
+import { questionEffects } from "../src/loop";
 import { execFile } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -13,6 +16,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
 import { runAgent, type RunAgentOptions, type RunAgentResult } from "../src/acp";
 import { createCloseoutSession, workspacePolicyFiles } from "../src/closeout-spec";
 import { JOB_KIND, type Clock } from "../src/core";
@@ -22,6 +26,7 @@ import {
   OutboxDispatcher,
   getLinkAsk,
   getRun,
+  EXECUTION_QUEUE,
   getWorkItem,
   listCloseoutProgress,
   listWorkItems,
@@ -38,6 +43,7 @@ import { runnerCheckout } from "./helpers";
 import { seed as seedRows } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { forGitHub } from "./github-repository";
+import { checksOf } from "./closeout-runner";
 
 const exec = promisify(execFile);
 const THIRTEEN = Array.from({ length: 13 }, (_, index) => `check-${index + 1}`);
@@ -49,7 +55,19 @@ const { privateKey } = generateKeyPairSync("rsa", {
   privateKeyEncoding: { type: "pkcs8", format: "pem" },
 });
 
-test("a checks run whose rule breaks asks the rule question before the checks, and they run after approval", async () => {
+test(
+  "a checks run whose rule breaks asks the rule question before the checks, and they run after approval",
+  () => approvedRule({ judgedFirst: false }),
+  90_000,
+);
+
+test(
+  "the checks run once after a rule approval that judges the recorded results first",
+  () => approvedRule({ judgedFirst: true }),
+  90_000,
+);
+
+async function approvedRule({ judgedFirst }: { judgedFirst: boolean }) {
   const root = await mkdtemp(path.join(tmpdir(), "paws-rules-first-"));
   const checkMark = path.join(root, "check-ran");
   const bare = await originWithPolicy(root, checkMark);
@@ -130,7 +148,7 @@ test("a checks run whose rule breaks asks the rule question before the checks, a
       client: githubClient(bare, github),
     })),
     launch,
-    remoteExecution: { agentForItem: () => runner, agentForSession: () => runAgent },
+    remoteExecution: { agentForItem: () => runner },
   });
   const flush = async () => {
     for (let round = 0; round < 20; round++) {
@@ -164,6 +182,13 @@ test("a checks run whose rule breaks asks the rule question before the checks, a
         workspaceAdmin: true,
       }),
     ).toBe("answered");
+    if (judgedFirst)
+      await seedRows(db, (q) =>
+        q.orm
+          .update(q.t.job)
+          .set({ payload: { itemId: item.id, decide: true } })
+          .where(eq(q.t.job.queue, JOB_KIND.reverify)),
+      );
     while ((await jobs.tick([JOB_KIND.reverify])) !== null);
     await flush();
 
@@ -176,9 +201,9 @@ test("a checks run whose rule breaks asks the rule question before the checks, a
     await close();
     await rm(root, { recursive: true, force: true });
   }
-}, 90_000);
+}
 
-test("idle checks resume once at fifteen minutes and a twenty-minute command keeps running", async () => {
+test("idle checks ask once at the quiet limit and a twenty-minute command keeps running", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "paws-remote-steps-"));
   const bare = await originWithChecks(root);
   const pawsRoot = path.join(root, "paws");
@@ -218,13 +243,13 @@ test("idle checks resume once at fifteen minutes and a twenty-minute command kee
     repository,
     async (options: RunAgentOptions): Promise<RunAgentResult> => {
       if (options.checkpoint !== false) return runAgent(options);
-      expect(options.checksCommand).toBeDefined();
+      expect(checksOf(options)).toBeDefined();
       checksCommands++;
       if (checksCommands === 1) {
         for (let activity = 0; activity < 2; activity++) {
           elapsed += 10 * 60_000;
           await options.onEvent?.({ type: "progress", text: "Still checking" });
-          await orchestrator.recoverStalledCloseout();
+          await checkCloseout(db, { now: clock.now(), ...orchestrator.closeoutMonitor() });
           expect(ended).toBe(0);
         }
         await options.closeoutProgress?.record({
@@ -289,7 +314,7 @@ test("idle checks resume once at fifteen minutes and a twenty-minute command kee
               expect(steps.find((step) => step.id === "test")?.liveTail === tail).toBe(true);
               midRun.push(Object.fromEntries(steps.map((step) => [step.id, step.state])));
               elapsed += 20 * 60_000;
-              await orchestrator.recoverStalledCloseout();
+              await checkCloseout(db, { now: clock.now(), ...orchestrator.closeoutMonitor() });
               expect(ended).toBe(1);
               expect(await openQuestion(db)).toBeNull();
             }
@@ -340,6 +365,27 @@ test("idle checks resume once at fifteen minutes and a twenty-minute command kee
     return { command: process.execPath, args: [fakeAgent, "", scriptPath], env: process.env };
   };
   const github = createFakeGitHub();
+  let waited = false;
+  const waitForRunner = async () => {
+    if (waited) return;
+    waited = true;
+    elapsed += 14 * 60_000;
+    await checkCloseout(db, { now: clock.now(), ...orchestrator.closeoutMonitor() });
+    expect(checksCommands).toBe(0);
+    expect(await openQuestion(db)).toBeNull();
+    elapsed -= 14 * 60_000;
+  };
+  const register = jobs.register.bind(jobs);
+  jobs.register = (queue, handler) =>
+    register(
+      queue,
+      queue === EXECUTION_QUEUE
+        ? async (job, context) => {
+            await waitForRunner();
+            await handler(job, context);
+          }
+        : handler,
+    );
   const orchestrator = attachTestWork({
     store: db,
     issues,
@@ -358,21 +404,8 @@ test("idle checks resume once at fifteen minutes and a twenty-minute command kee
       client: githubClient(bare, github),
     })),
     launch,
-    remoteExecution: { agentForItem: () => runner, agentForSession: () => runAgent },
-  });
-  const wait = Reflect.get(orchestrator, "waitForTaskRunner").bind(orchestrator);
-  let waited = false;
-  Object.defineProperty(orchestrator, "waitForTaskRunner", {
-    value: async (...args: unknown[]) => {
-      await seedRows(db, (q) => q.orm.update(q.t.runner).set({ lastSeenAt: clock.now() }));
-      await wait(...args);
-      if (waited) return;
-      waited = true;
-      elapsed += 14 * 60_000;
-      await orchestrator.recoverStalledCloseout();
-      expect(checksCommands).toBe(0);
-      expect(await openQuestion(db)).toBeNull();
-      elapsed -= 14 * 60_000;
+    remoteExecution: {
+      agentForItem: () => runner,
     },
   });
   const flush = async () => {
@@ -387,14 +420,27 @@ test("idle checks resume once at fifteen minutes and a twenty-minute command kee
     const turn = jobs.tick();
     await attachRunnerLease(db);
     await idle;
-    elapsed += 15 * 60_000;
-    await orchestrator.recoverStalledCloseout();
+    elapsed += 70 * 60_000;
+    await checkCloseout(db, { now: clock.now(), ...orchestrator.closeoutMonitor() });
     await turn;
     expect(ended).toBe(1);
-    expect(await openQuestion(db)).toBeNull();
+    const question = (await openQuestion(db))!;
+    expect(question.reason).toBe("closeout_quiet");
+    await answerPg(
+      db,
+      {
+        sessionId: question.sessionId,
+        deliveryId: "retry",
+        body: "Retry Closeout",
+        answeredBy: TEST_STARTER,
+        now: clock.now(),
+      },
+      questionEffects(db, { now: clock.now() }),
+    );
     await jobs.tick([JOB_KIND.reverify]);
     await flush();
     expect(checksCommands).toBe(2);
+    expect(waited).toBe(true);
 
     expect(midRun).toMatchObject([{ install: "passed", test: "running" }]);
     const item = (await listWorkItems(db))[0]!;
@@ -587,7 +633,7 @@ async function runnerChecks(
       client: githubClient(bare, github),
     })),
     launch,
-    remoteExecution: { agentForItem: () => runner, agentForSession: () => runAgent },
+    remoteExecution: { agentForItem: () => runner },
   });
   try {
     await orchestrator.startIssue();

@@ -1,10 +1,10 @@
 # Follow work in Linear
 
-Delegate an issue to the Paws app after [setting up your workspace](workspace-access.md). Use [repository selection](repository-selection.md) to choose where it runs.
+Delegate an issue to the Paws app after [setting up your workspace](workspace-access.md). Use [repository selection](repository-selection.md) to choose where it runs, and an [issue flow](issue-flows.md) to choose what happens with it, such as asking a person before the agent starts.
 
 Each issue has its own agent session. A parent issue's sub-issues run in dependency order, with a session for each one. Follow the session for progress, questions, results and the pull request link. The dashboard's issue page shows the work history and current run.
 
-An issue blocked by another one starts once the blocker's pull request merges. Label the blocker `needs runner release` when its change ships in the runner: the blocked issue then also waits for a GitHub release of the blocker's repository that contains the merge, and for a runner that may work on the blocked issue's repository to report that version or newer. Until then it shows `waiting for a runner release with` and the blocker's identifier.
+An issue blocked by another one starts once the blocker's pull request merges. Every two minutes Paws checks the blockers of waiting issues again, so work can start even if a Linear update was missed. Label the blocker `needs runner release` when its change ships in the runner: the blocked issue then also waits for a GitHub release of the blocker's repository that contains the merge, and for a runner that may work on the blocked issue's repository to report that version or newer. Until then it shows `waiting for a runner release with` and the blocker's identifier.
 
 Label the blocker `needs deploy` when its change is a fix to Paws itself: the blocked issue then waits until the running Paws contains the blocker's merge commit, and shows `waiting for the` identifier `fix to be deployed`. Paws checks again each time it starts and whenever it rereads the dependencies. For a workspace on the Linear plugin it checks every two minutes. When Paws can't read its own revision or repository, the issue keeps waiting and the message says why the deploy can't be checked. This only holds and releases blocked issues: a failed issue doesn't restart by itself.
 
@@ -18,7 +18,7 @@ When Paws needs your decision, it asks in the session. Reply there or open the q
 
 Every item also has a Paws session, which keeps its activity, each question and who answered it. You can answer any question in Paws, and the run continues as if you had replied in Linear. An administrator can turn off **Mirror questions to Linear** in **Workspace › Plugins › Linear**: questions, their reminders and the note that someone answered in Paws then stay in Paws, while progress and the final result still go to the Linear session. Work that has no Linear issue keeps its whole session in Paws. Any workspace member answers its questions, and an administrator decides its approvals.
 
-After opening a pull request, Paws uses the session for questions and its final result. Follow the pull request and dashboard for checks and merge progress.
+Opening an early draft for CI keeps the session active through verification. Once Closeout accepts the work, the workspace setting determines when the session finishes. After publishing the accepted pull request, Paws uses the session for questions and its final result. Follow the pull request and dashboard for checks and merge progress.
 
 ## Send a message from Paws
 
@@ -44,7 +44,7 @@ Use Stop in Paws or stop the agent session in Linear. Removing Paws as the issue
 
 ## When work is waiting
 
-Check the issue page for the reason. It may need a dependency to finish, a runner with repository access, an answer, or passing verification. For verification questions, see [Review checks and evidence](closeout.md). For access, see [Workspace access](workspace-access.md) and [GitHub App setup](github-app.md).
+Check the issue page for the reason. It may need a dependency to finish, a VM, an answer, or passing verification. For verification questions, see [Review checks and evidence](closeout.md). For access, see [Workspace access](workspace-access.md) and [GitHub App setup](github-app.md).
 
 ## The Linear plugin
 

@@ -1,8 +1,11 @@
 import { z } from "zod";
 import {
   definePlugin,
+  isCodeHostError,
   PLUGIN_API_VERSION,
   pluginSettings,
+  type IssueCreateRequest,
+  type IssueCreateResult,
   type IssueProvider,
   type IssueProviderInstance,
   type IssueRequestOptions,
@@ -69,6 +72,20 @@ const comment = z.object({
   body: z.string().nullable(),
   performed_via_github_app: z.object({ id }).nullish(),
 });
+const listed = z.object({
+  number: id,
+  body: z.string(),
+  created_at: z.string(),
+  pull_request: z.never().optional(),
+  user: z.object({ type: z.literal("Bot") }),
+  performed_via_github_app: z.object({ id }),
+});
+/* Why: A zero-width space keeps the name readable, and GitHub notifies nobody. */
+const quiet = (text: string) => text.replaceAll("@", "@\u200b");
+const linkText = (text: string) => quiet(text).replace(/[\\[\]<`]/g, "\\$&");
+const refused = (reason: string): IssueCreateResult => ({ kind: "refused", reason });
+const LIMITED = refused("GitHub takes no more requests right now. Ask again later.");
+const limited = (error: unknown) => isCodeHostError(error) && error.code === "rate_limited";
 
 function createGitHubIssuesProvider(options: RepositoryTrackerOptions): IssueProviderInstance {
   const { instance, repository, repositoryId, installationId, appId } = options;
@@ -129,7 +146,79 @@ function createGitHubIssuesProvider(options: RepositoryTrackerOptions): IssuePro
     const found = issue.safeParse(body);
     return found.success && found.data.number === n ? found.data : null;
   }
+  const address = (n: number) => "https://github.com/" + repository + "/issues/" + n;
+  const created = (n: number): IssueCreateResult => ({
+    kind: "created",
+    key: external(n),
+    url: address(n),
+  });
+  const markOf = (requestId: string) => "<!-- paws-id: " + requestId + " -->";
+  /* Invariant: It reads the newest 300 issues at most. With more of them, the answer stays open. */
+  async function find(
+    requestId: string,
+    since: number,
+    opts?: IssueRequestOptions,
+  ): Promise<IssueCreateResult> {
+    await check(opts);
+    const query =
+      "/issues?state=all&sort=created&direction=desc&since=" + new Date(since).toISOString();
+    for (let page = 1; page <= 3; page++) {
+      const rows = z
+        .array(z.unknown())
+        .parse(await call(root + query + "&per_page=100&page=" + page, opts));
+      for (const row of rows) {
+        const found = listed.safeParse(row);
+        // Security: Anyone can copy the mark, so only an issue that this App made counts.
+        if (
+          found.success &&
+          found.data.performed_via_github_app.id === appId &&
+          Date.parse(found.data.created_at) >= since &&
+          found.data.body.includes(markOf(requestId))
+        )
+          return created(found.data.number);
+      }
+      if (rows.length < 100) break;
+    }
+    return { kind: "missing" };
+  }
+  async function send(request: IssueCreateRequest, opts?: IssueRequestOptions) {
+    const n = numberOf(request.sourceId);
+    let source;
+    try {
+      source = await read(n, opts);
+    } catch (error) {
+      return limited(error) ? LIMITED : refused("GitHub didn't answer. Ask again later.");
+    }
+    if (!source) return refused("The original issue is gone on GitHub.");
+    if (!(await ready())) return refused("GitHub Issues is disabled or lacks access.");
+    const links = [
+      "From [" + external(n) + "](" + address(n) + ").",
+      ...(request.workUrl ? ["[Work in Paws](" + request.workUrl + ")."] : []),
+    ].join(" ");
+    const result = await options.request({
+      method: "POST",
+      path: root + "/issues",
+      body: {
+        title: quiet(request.title).slice(0, 256),
+        body: [links, quiet(request.body), markOf(request.id)].filter(Boolean).join("\n\n"),
+      },
+      signal: opts?.signal ?? AbortSignal.timeout(10000),
+    });
+    if (result.status >= 400 && result.status < 500)
+      return refused("GitHub refused the new issue (" + result.status + ").");
+    return created(z.object({ number: id }).parse(result.body).number);
+  }
   const provider: IssueProvider = {
+    async create(request, opts) {
+      try {
+        return request.checkSince === undefined
+          ? await send(request, opts)
+          : await find(request.id, request.checkSince, opts);
+      } catch (error) {
+        if (limited(error)) return LIMITED;
+        throw error;
+      }
+    },
     async connection() {
       return (await ready())
         ? { connected: true }
@@ -247,7 +336,7 @@ function createGitHubIssuesProvider(options: RepositoryTrackerOptions): IssuePro
           .map((label) => label.name)
           .filter((name) => name.trim() && name.length <= 200)
           .slice(0, 100),
-        url: "https://github.com/" + repository + "/issues/" + n,
+        url: address(n),
       };
     },
     async setStatus(externalId, status, opts) {
@@ -289,7 +378,7 @@ function createGitHubIssuesProvider(options: RepositoryTrackerOptions): IssuePro
           return;
         if (rows.length < 100) {
           await call(path, opts, "POST", {
-            body: "[Open the Paws session](" + link.url + ")\n\n" + marker,
+            body: "Paws: [" + linkText(link.title) + "](" + link.url + ")\n\n" + marker,
           });
           return;
         }

@@ -1,6 +1,17 @@
 import { describe, expect, test } from "bun:test";
 import { Window } from "happy-dom";
-import { finishCloseoutProgress, insertQueuedItem, insertRun, saveEvidence } from "../src/db";
+import {
+  addEvidenceUploadsSteps,
+  finishCloseoutProgress,
+  finishEvidenceUploadSteps,
+  insertQueuedItem,
+  insertRun,
+  listEvidenceUploadsSteps,
+  recordCopyDeletedSteps,
+  saveEvidence,
+  startEvidenceUploadSteps,
+  type EvidenceUploadResult,
+} from "../src/db";
 import type { EvidenceMediaType } from "../src/db";
 import { handleStatusRequest } from "../src/dashboard";
 import {
@@ -15,6 +26,7 @@ import { render, type RenderModel } from "../src/dashboard/src/client/render";
 import {
   filterEvidence,
   mediaSummary,
+  renderEvidenceGallery,
   sizeLabel,
   timeLabel,
 } from "../src/dashboard/src/client/evidence";
@@ -221,6 +233,107 @@ describe("live evidence", () => {
     expect((await galleryFor(db)).evidence[0]!.verdict).toBeUndefined();
   });
 
+  test("every file shows its upload to the pull request, more than 20 of them", async () => {
+    const { db, run } = await seeded();
+    const files = [VIDEO, IMAGE, OTHER_RUN];
+    for (let index = 0; index < 22; index++) {
+      const id = `01JB${String(index).padStart(22, "0")}`;
+      files.push(id);
+      await saveEvidence(db, {
+        id,
+        itemId: "item",
+        runId: run.id,
+        checkId: "visual-proof",
+        attempt: 1,
+        mediaType: "image/png",
+        sizeBytes: 1,
+        sha256: "e".repeat(64),
+        displayName: `screen-${index}.png`,
+        headCommit: HEAD,
+        createdAt: 1_700_000_003_000 + index,
+      });
+    }
+    await db.transaction((q) =>
+      addEvidenceUploadsSteps(q, {
+        itemId: "item",
+        destination: "acme/widgets",
+        pullRequest: 1,
+        files: files.map((id) => ({ id, sha256: "f".repeat(64) })),
+        now: 1,
+      }),
+    );
+    const results = new Map<string, EvidenceUploadResult>([
+      [VIDEO, { state: "failed", error: "GitHub answered <422>" }],
+      [IMAGE, { state: "confirmed", url: "https://files.example/1" }],
+      [OTHER_RUN, { state: "uncertain", error: "The upload broke off" }],
+      [files[3]!, { state: "unsupported", error: "over the limit" }],
+    ]);
+    const uploads = await db.run((q) => listEvidenceUploadsSteps(q, ["item"]));
+    for (const { id: uploadId, evidenceId } of uploads) {
+      const result = results.get(evidenceId);
+      if (!result) continue;
+      await db.transaction(function* (q) {
+        yield* startEvidenceUploadSteps(q, { uploadId, attempt: 1 }, 2);
+        yield* finishEvidenceUploadSteps(q, { uploadId, attempt: 1 }, result, 3);
+      });
+    }
+
+    const content = new Window().document
+      .createRange()
+      .createContextualFragment(renderEvidenceGallery(await galleryFor(db)));
+    const cell = (id: string) =>
+      content.querySelectorAll(`[data-evidence-row="${id}"] [role="cell"]`)[7]!;
+    expect(cell(VIDEO).textContent).toBe("Upload failed Try again");
+    expect(cell(VIDEO).querySelector("span")?.title).toBe("GitHub answered <422>");
+    expect(cell(IMAGE).textContent).toBe("Uploaded");
+    const link = cell(IMAGE).querySelector("a");
+    expect(link?.getAttribute("href")).toBe("https://files.example/1");
+    expect(link?.title).toContain("only people with access to it can open this link");
+    expect(cell(OTHER_RUN).textContent).toBe("Upload uncertain");
+    expect(cell(files[3]!).textContent).toBe("Not supported");
+    for (const id of files.slice(4)) expect(cell(id).textContent).toBe("Waiting to upload");
+    const retries = content.querySelectorAll('[data-action="evidence-upload-retry"]');
+    expect(retries).toHaveLength(1);
+    expect(retries[0]!.getAttribute("data-upload")).toBe(
+      uploads.find(({ evidenceId }) => evidenceId === VIDEO)!.id,
+    );
+
+    const file = await evidencePage(db, VIDEO);
+    expect(file).toContain("GitHub answered &lt;422&gt;");
+    expect(file).toContain('data-action="evidence-upload-retry"');
+  });
+
+  test("a deleted copy keeps its details and shows the link that the pull request confirmed", async () => {
+    const { db } = await seeded();
+    await db.run(function* (q) {
+      const files = [{ id: IMAGE, sha256: "f".repeat(64) }];
+      const pull = { itemId: "item", destination: "acme/web", files };
+      yield* addEvidenceUploadsSteps(q, { ...pull, pullRequest: 1, now: 1 });
+      yield* addEvidenceUploadsSteps(q, { ...pull, pullRequest: 2, now: 2 });
+      const [first, second] = yield* listEvidenceUploadsSteps(q, ["item"]);
+      const url = "https://files.example/1";
+      yield* startEvidenceUploadSteps(q, { uploadId: first!.id, attempt: 1 }, 3);
+      const confirmed = { state: "confirmed", url } as const;
+      yield* finishEvidenceUploadSteps(q, { uploadId: first!.id, attempt: 1 }, confirmed, 3);
+      yield* startEvidenceUploadSteps(q, { uploadId: second!.id, attempt: 1 }, 4);
+      const failed = { state: "failed", error: "Refused" } as const;
+      yield* finishEvidenceUploadSteps(q, { uploadId: second!.id, attempt: 1 }, failed, 4);
+      yield* recordCopyDeletedSteps(q, IMAGE, 1_700_000_005_000);
+    });
+    const entry = (await galleryFor(db)).evidence.find(({ id }) => id === IMAGE)!;
+    expect(entry).toMatchObject({
+      displayName: "Cart <total>.png",
+      sizeBytes: 3 * 1024 * 1024,
+      headCommit: HEAD,
+      checkId: "e2e",
+      copyDeletedAt: new Date(1_700_000_005_000).toISOString(),
+      upload: { state: "confirmed", url: "https://files.example/1" },
+    });
+    const html = await evidencePage(db, IMAGE);
+    expect(html).toContain("https://files.example/1");
+    expect(html).not.toContain(`/api/evidence/${IMAGE}`);
+  });
+
   test("evidence the reader cannot see shows the no-access state and nothing about it", async () => {
     const { db } = await seeded();
     for (const id of [HIDDEN, "01JAZZZZZZZZZZZZZZZZZZZZZZ"]) {
@@ -261,6 +374,10 @@ describe("live evidence", () => {
     raw.evidence[0].kind = "audio";
     expect(parseEvidenceListResponse(raw).ok).toBe(false);
     raw.evidence[0].kind = "video";
+    raw.evidence[0].upload = { id: "up-1", state: "lost", url: null, error: null };
+    expect(parseEvidenceListResponse(raw).ok).toBe(false);
+    raw.evidence[0].upload.state = "failed";
+    expect(parseEvidenceListResponse(raw).ok).toBe(true);
     raw.evidence[0].attempt = 0;
     expect(parseEvidenceListResponse(raw).ok).toBe(false);
   });

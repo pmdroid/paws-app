@@ -7,6 +7,8 @@ import {
   applyDecisionSteps,
   applyWorkCommand,
   bindWorkItemRepository,
+  driveItemSteps,
+  markRun,
   endedCheckpointRefItemsSteps,
   getWorkItem,
   insertQueuedItem,
@@ -117,6 +119,17 @@ const PATHS: Record<string, MergePath> = {
         state: { after: null, journaled: new Map() },
         journal: () => {},
       });
+    },
+  },
+  "src/db/recovery.ts: liveness picks up accepted work after its merge job is lost": {
+    from: "merge_queue",
+    localEnds: "verifying",
+    run: async (db) => {
+      const item = (await getWorkItem(db, "item"))!;
+      await markRun(db, item.currentRunId!, "ended", 6);
+      await markCloseoutAccepted(db, "item", HEAD, 7);
+      await saveCheckpoint(db, "item", { phase: "merge_queue", baseSha: BASE, wipCommit: HEAD });
+      return db.transaction((q) => driveItemSteps(q, "item", 10 * 60_000));
     },
   },
   "src/db/decisions.ts: a restart finds the item in the merge queue": {

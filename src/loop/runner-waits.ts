@@ -36,6 +36,7 @@ export async function nextRunnerWait(
   state: RunnerWaitState,
   job: Job,
   caught: unknown,
+  queued = false,
 ): Promise<RunnerCapacityWaitState | null> {
   const error = capacityWaitIn(caught);
   if (!error) return null;
@@ -47,6 +48,7 @@ export async function nextRunnerWait(
     Boolean(previous.runnerFault) === error.runnerFault;
   const waited = kept ? previous : null;
   if (
+    !queued &&
     !busy &&
     !error.modelWait &&
     !error.runnerFault &&
@@ -90,7 +92,8 @@ export async function waitingForRunnerSlot(
     item.cancelRequested ||
     !["queued", "running", "recovering", "verifying", "merge_queue"].includes(item.state) ||
     state.shuttingDown() ||
-    (waited.runnerIds.length === 0 &&
+    (item.state !== "queued" &&
+      waited.runnerIds.length === 0 &&
       !waited.runnerFault &&
       state.now() - waited.since >= RUNNER_CAPACITY_WAIT_MS) ||
     state.now() - waited.since >= (waited.holdMs ?? Infinity)
@@ -98,7 +101,8 @@ export async function waitingForRunnerSlot(
     return false;
   const runId = item.currentRunId ?? "";
   const now = state.now();
-  if (await state.store.run((q) => capacityWaitReadySteps(q, runId, waited, now))) return false;
+  if (await state.store.run((q) => capacityWaitReadySteps(q, runId, waited, now, item.id)))
+    return false;
   const next = { ...waited, attempt: waited.attempt + 1 };
   job = (await beforePark?.()) ?? job;
   const delayMs = runnerWaitMs(state, next, job.queue === JOB_KIND.resume);
@@ -116,7 +120,7 @@ export async function waitWithoutAwake(
   state: RunnerWaitState,
 
   itemId: string,
-  reason: "ci" | "runner" | "backoff",
+  reason: "ci" | "backoff",
   ms: number,
   signal?: AbortSignal,
   sleep?: (ms: number) => Promise<void>,

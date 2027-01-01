@@ -1,5 +1,6 @@
 import { SettingsChoice } from "./ui/design";
 import { Button } from "./ui/button";
+import { Textarea } from "./ui/textarea";
 
 export type Values = Record<string, unknown>;
 export type Schema = {
@@ -16,7 +17,14 @@ export type Schema = {
   items?: Schema;
   maxItems?: number;
   minItems?: number;
+  /* Why: How a plugin wants the value shown, such as a number that is a time. */
+  shows?: string;
 };
+
+const MINUTE = 60_000;
+/* Why: The date field of a browser knows no time zone, so it holds the clock of the person. */
+const localTime = (at: number) =>
+  new Date(at - new Date(at).getTimezoneOffset() * MINUTE).toISOString().slice(0, 16);
 export type FormPart = {
   schema: Schema | false;
   scope?: "installation" | "workspace";
@@ -31,7 +39,7 @@ export type FormPart = {
 };
 const unsupported =
   "Paws can’t show this setting in a form. A value that is already saved stays as it is.";
-const labelFor = (key: string, schema: Schema) =>
+export const labelFor = (key: string, schema: Schema) =>
   typeof schema?.title === "string"
     ? schema.title
     : key.replace(/[-_]/g, " ").replace(/^./, (c) => c.toUpperCase());
@@ -43,6 +51,7 @@ export function Field({
   label,
   level = 0,
   unset,
+  lines,
 }: {
   schema: Schema;
   value: unknown;
@@ -51,6 +60,8 @@ export function Field({
   level?: number;
   /* Invariant: Names what counts without a value here, and lets a person choose that again. */
   unset?: string;
+  /* Why: A text with several lines would lose its line breaks in a one-line field. */
+  lines?: boolean;
 }) {
   if (level > 5 || !s || typeof s !== "object") return <p>{unsupported}</p>;
   const choices =
@@ -82,6 +93,8 @@ export function Field({
         ))}
       </select>
     );
+  if (s.shows === "repository")
+    return <p>You can’t start work in any repository. An admin connects one in the settings.</p>;
   if (s.type === "boolean")
     return (
       <SettingsChoice
@@ -90,6 +103,25 @@ export function Field({
         label={value === true ? "On" : "Off"}
         checked={value === true}
         onChange={(e) => set(e.target.checked)}
+      />
+    );
+  if (s.shows === "time")
+    return (
+      <input
+        aria-label={label}
+        type="datetime-local"
+        value={typeof value === "number" ? localTime(value) : ""}
+        onChange={(e) => set(e.target.value ? new Date(e.target.value).getTime() : undefined)}
+      />
+    );
+  if (s.type === "string" && lines)
+    return (
+      <Textarea
+        aria-label={label}
+        minLength={s.minLength}
+        maxLength={s.maxLength}
+        value={String(value ?? "")}
+        onChange={(e) => set(e.target.value)}
       />
     );
   if (s.type === "string")

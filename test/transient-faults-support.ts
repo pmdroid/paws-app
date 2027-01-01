@@ -39,7 +39,7 @@ import { LinearRateLimitError } from "../packages/plugin-linear/src/linear";
 
 import { createFakeGitHub, type GitHubClient } from "../packages/plugin-github/src/github";
 
-import { UsageLimitPause } from "../src/runner-backend";
+import { UsageLimitPause } from "../src/executions";
 
 import { and, eq, inArray } from "drizzle-orm";
 
@@ -99,7 +99,7 @@ export type Row = {
 };
 
 export const signedOut =
-  "No paired runner can run claude for this issue right now: box: agent not signed in. Check runner availability and usage limits, then retry.";
+  "No runner can run claude for this issue right now: box: agent not signed in. Check runner availability and usage limits, then retry.";
 
 export const errorRows: [string, Row][] = [
   [

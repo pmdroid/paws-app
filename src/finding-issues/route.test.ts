@@ -2,16 +2,11 @@ import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
   bindWorkItemRepository,
+  latestMatchSteps,
+  acceptanceJudgementSteps,
   claimReviewFindingIssueSteps,
   getWorkItem,
   saveReviewFindingIssue,
-  recordReviewFindings,
-  listReviewFindings,
-  markReviewFindingFiled,
-  insertFindingGroupRunSteps,
-  insertFindingGroupSteps,
-  listFindingGroups,
-  listWorkItemsSteps,
   reviewFindingKey,
   workspaceSessionIds,
   insertQueuedItem,
@@ -19,8 +14,6 @@ import {
   syncWorkspaceMember,
   type WorkspaceRole,
 } from "../db";
-import { saveFindingGroupSteps } from "../follow-ups";
-import { handleFindingGroupsRequest } from "../dashboard";
 import type { StatusReview, StatusReviewFinding } from "../dashboard";
 import { issueWorkspaceSession } from "../workspace";
 import { createFindingIssueRoute } from "./route";
@@ -347,89 +340,89 @@ test("signed out is 401, and other paths are not this route's", async () => {
   expect(await handle(new Request(`${ORIGIN}/api/other`), undefined)).toBeNull();
 });
 
-async function bothRoutes() {
-  const f = await setup("admin");
-  const { db, access } = f;
-  const id = crypto.randomUUID();
-  const runId = crypto.randomUUID();
-  await recordReviewFindings(db, {
-    itemId: "PAS-633",
-    repository: finding.repository,
-    head: "b".repeat(40),
-    seenAt: NOW,
-    reviewed: [],
-    findings: [
-      {
-        review: "independent",
-        severity: "P2",
-        location: finding.location,
-        text: finding.text,
-        bugClass: "null",
-        why: "pre-existing",
-      },
-    ],
-  });
-  const [row] = await listReviewFindings(db);
-  await db.transaction(function* (q) {
-    yield* insertFindingGroupRunSteps(q, {
-      id: runId,
-      workspaceId: "ws",
-      day: "2026-12-26",
-      startedAt: NOW,
-      status: "running",
-      fingerprint: "a",
-    });
-    yield* insertFindingGroupSteps(q, {
-      id,
-      runId,
-      workspaceId: "ws",
-      repository: finding.repository,
-      teamId: "PAS-633",
-      title: "Guard the reader",
-      summary: "Handle missing values",
-      scope: "retention",
-      suggestedIssue: null,
-      memberIds: [row!.id],
-      createdAt: NOW,
-    });
-  });
-  const group = () =>
-    handleFindingGroupsRequest(
-      new Request(ORIGIN + "/api/finding-groups", {
-        method: "POST",
-        body: JSON.stringify({ action: "file", id }),
-      }),
-      {
-        store: db,
-        principal: access.principal,
-        sessionIds: access.sessionIds,
-        saveGroup: saveFindingGroupSteps,
-      },
+test("acceptance decisions follow text, reject a stale answer and require a visible item and active member", async () => {
+  const { db, access } = await setup();
+  const itemId = "PAS-633";
+  const snapshot = (text: string, id = "p") =>
+    db.run((q) =>
+      q.exec(
+        q.orm
+          .update(q.t.workItem)
+          .set({ acceptanceSnapshot: { hash: text, scenarios: [{ id, text }] } })
+          .where(eq(q.t.workItem.id, itemId)),
+      ),
     );
-  const proposals = async () =>
-    (await db.run(listWorkItemsSteps)).filter((item) => item.state === "proposed");
-  return { ...f, group, proposals, row: row! };
-}
-
-test("an existing group filing cannot be duplicated from a review", async () => {
-  const { db, row, post, proposals } = await bothRoutes();
-  await markReviewFindingFiled(db, { key: row.key, issue: "PAS-77", by: "Sam", now: NOW });
-  const blocked = await post(fileOld());
-  expect(blocked?.status).toBe(409);
-  expect(await blocked?.text()).not.toContain("PAS-77");
-  expect(await proposals()).toHaveLength(0);
+  await snapshot("Retry");
+  await seed(
+    db,
+    (q) =>
+      q.orm.insert(q.t.closeoutProgress).values({
+        id: "progress",
+        itemId,
+        taskId: itemId,
+        base: "b",
+        head: "h",
+        policyDigest: "p",
+        startedAt: NOW,
+        updatedAt: NOW,
+        decision: "rejected",
+      }),
+    (q) =>
+      q.orm.insert(q.t.closeoutStep).values({
+        progressId: "progress",
+        stepId: "review",
+        kind: "review",
+        state: "failed",
+        command: "review",
+        attempt: 1,
+        ordinal: 0,
+        issueMatch: {
+          block: true,
+          hash: "Retry",
+          points: [{ id: "p", verdict: "missing", reason: "No retry" }],
+          notAskedFor: [],
+          notChecked: 0,
+        },
+      }),
+  );
+  const latest = () => db.run((q) => latestMatchSteps(q, itemId));
+  const current = (await latest())!;
+  const handle = createFindingIssueRoute({ db, reviews: async () => [] });
+  const post = async (decision: string, token = current.review, scope = access, origin = ORIGIN) =>
+    (
+      await handle(
+        new Request(ORIGIN + "/api/review-findings/acceptance", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            origin,
+            "x-paws-csrf": access.session.csrfToken,
+          },
+          body: JSON.stringify({ itemId, review: token, decision, point: "p" }),
+        }),
+        scope,
+      )
+    )?.status;
+  expect(await post("not_needed", "stale")).toBe(409);
+  expect(await post("not_needed", current.review, { ...access, sessionIds: [] })).toBe(404);
+  expect(await post("not_needed", current.review, access, "https://other.example")).toBe(403);
+  await seed(db, (q) =>
+    q.orm.update(q.t.workItem).set({ state: "verifying" }).where(eq(q.t.workItem.id, itemId)),
+  );
+  expect(await post("not_needed")).toBe(200);
+  const jobs = await db.run((q) => q.all(q.orm.select({ payload: q.t.job.payload }).from(q.t.job)));
+  expect(jobs).toContainEqual({ payload: { itemId, decide: true } });
+  expect((await latest())?.points[0]?.choice?.by).toBe("Sam");
+  expect(await post("undo")).toBe(200);
+  expect((await latest())?.points[0]?.choice).toBeUndefined();
+  expect(await post("counts_as_met")).toBe(200);
+  const settled = async () =>
+    (await db.run((q) => acceptanceJudgementSteps(q, itemId))).points[0]?.settled;
+  await snapshot("Retry", "moved");
+  expect(await settled()).toBe(true);
+  await snapshot("Retry again");
+  expect(await settled()).toBe(false);
+  expect(await latest()).toBeNull();
+  await db.run((q) => q.exec(q.orm.update(q.t.workspaceMember).set({ active: 0 })));
+  expect(await post("undo")).toBe(403);
 });
-
-test.each(["group", "review"])(
-  "a %s click racing the other route saves one proposal",
-  async (first) => {
-    const { db, group, post, proposals, stored } = await bothRoutes();
-    const reviewClick = () => post(fileOld());
-    const calls = first === "group" ? [group, reviewClick] : [reviewClick, group];
-    const responses = await Promise.all(calls.map((call) => call()));
-    expect(responses.map((r) => r?.status).sort()).toEqual([200, 409]);
-    expect(await proposals()).toHaveLength(1);
-    const saved = (await listFindingGroups(db, "ws")).filter((g) => g.status === "filed");
-    expect(saved.length + (await stored()).length).toBe(1);
-  },
-);

@@ -17,6 +17,9 @@ import {
   RUNNER_ACCOUNT_HOMES,
 } from "../runner-execution";
 import { fullMessage, prepareTurnStorage, SessionStorageFull } from "./turn-storage";
+import { withoutTurnTag } from "../../test/no-turn-tag";
+
+withoutTurnTag();
 
 const uid = process.getuid?.() ?? 0;
 const check = test.skipIf(!uid || process.platform !== "linux" || !existsSync("/dev/shm"));
@@ -113,7 +116,10 @@ for (const boundary of ["prepare", "import", "agent", "export", "handoff"])
  await pause("export");
  await Bun.write(job.env.OPENCODE_DB+"-journal","temporary");
  await pause("handoff");`;
-      const worker = Bun.spawn([process.execPath, "-e", program], { stdout: "pipe" });
+      const worker = Bun.spawn([process.execPath, "-e", program], {
+        env: process.env,
+        stdout: "pipe",
+      });
       try {
         expect(new TextDecoder().decode((await worker.stdout.getReader().read()).value)).toBe(
           "ready\n",

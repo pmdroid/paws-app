@@ -84,7 +84,6 @@ function runner(id: string, name: string, cpuPercent: number) {
     os: { id: "ubuntu", version: "24.04" },
     version: "1.2.0",
     idle: false,
-    agents: [{ agent: "claude", state: "signed-in" }],
   };
 }
 

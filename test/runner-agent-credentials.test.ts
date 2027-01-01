@@ -192,7 +192,12 @@ async function withRunner(
         options.pluginBinding
           ? [{ bindingId: account.bindingId, agent: plugin.providerId, provider: plugin }]
           : [{ bindingId: account.bindingId, agent: "claude" }],
-      ...(issueVm ? { memorySignIns: () => onTmpfs(home) } : {}),
+      ...(issueVm
+        ? {
+            memorySignIns: () => onTmpfs(home),
+            signInsLeft: () => runnerSleepLeftovers(home, true, home),
+          }
+        : {}),
       now: () => plane.now,
     });
   let daemon = open();
@@ -212,7 +217,7 @@ async function withRunner(
 }
 
 const beat = (daemon: ReturnType<typeof openRunnerDaemon>) =>
-  daemon.heartbeat(undefined, undefined, undefined, []);
+  daemon.heartbeat(undefined, undefined, []);
 
 const command = (id: string, agent: "claude" | "codex" | "opencode" = "claude"): RunnerCommand => ({
   id,
@@ -717,15 +722,24 @@ test.skipIf(!shmTmpfs)(
         await daemon.pollCommands();
         await daemon.prepareCredentials("check-vm");
         const accountHome = openRunnerAccountHome(home, account, "claude");
-        expect(runnerSleepLeftovers(home, true)).toEqual(["binding-1/.claude/.credentials.json"]);
+        expect(runnerSleepLeftovers(home, true, home)).toEqual([
+          "binding-1/.claude/.credentials.json",
+        ]);
+        const signIns = () =>
+          plane.bodies
+            .filter((body) => body.includes('"signIns"'))
+            .map((body) => (JSON.parse(body) as { signIns: unknown }).signIns);
+        await beat(daemon);
+        expect(signIns().at(-1)).toEqual({ left: ["binding-1/.claude/.credentials.json"] });
         const disk = runnerAccountCache(root, accountHome, true)!;
         expect(disk.cache).toBe(join(root, ".paws-account-caches", account.bindingId));
         expect(accountHomeEnv(accountHome, disk)).toMatchObject({ XDG_CACHE_HOME: disk.cache });
         hold(accountHome);
         removeRunnerSignIn(accountHome, "claude", EXECUTION);
         expect(existsSync(at(stored[0]!.path))).toBe(false);
-        expect(runnerSleepLeftovers(home, true)).toEqual([]);
+        expect(runnerSleepLeftovers(home, true, home)).toEqual([]);
         await beat(daemon);
+        expect(signIns().at(-1)).toEqual({ left: [] });
         expect(plane.protocols).toContain(3);
         expect(plane.protocols).not.toContain(1);
         const kept = readdirSync(join(root, "daemon"), { recursive: true, withFileTypes: true });
@@ -770,11 +784,13 @@ test("an issue VM refuses OpenCode sign-ins on persistent storage", () => {
 });
 
 test.skipIf(!shmTmpfs)(
-  "sleep-check fails closed and keeps staged sign-ins while their writer runs",
+  "the sign-in check fails closed and keeps staged sign-ins while their writer runs",
   () => {
     const agentHome = mkdtempSync("/dev/shm/paws-sleep-check-");
     try {
-      expect(runnerSleepLeftovers(agentHome, true)).toEqual(["account homes are not on a tmpfs"]);
+      expect(runnerSleepLeftovers(agentHome, true, agentHome)).toEqual([
+        "account homes are not on a tmpfs",
+      ]);
       const claudeFolder = join(agentHome, ".paws-accounts/binding-1/.claude");
       mkdirSync(claudeFolder, { recursive: true });
       const id = "00000000-0000-0000-0000-000000000000";
@@ -784,9 +800,11 @@ test.skipIf(!shmTmpfs)(
         join(claudeFolder, `.credentials.json.${Bun.spawnSync(["true"]).pid}-${id}.tmp`),
         "t",
       );
-      expect(runnerSleepLeftovers(agentHome, true)).toEqual([`binding-1/.claude/${live}`]);
+      expect(runnerSleepLeftovers(agentHome, true, agentHome)).toEqual([
+        `binding-1/.claude/${live}`,
+      ]);
       rmSync(join(claudeFolder, live));
-      expect(runnerSleepLeftovers(agentHome, true)).toEqual([]);
+      expect(runnerSleepLeftovers(agentHome, true, agentHome)).toEqual([]);
       expect(readdirSync(claudeFolder)).toEqual([]);
       const staged = join(agentHome, EXECUTION + ".secrets");
       mkdirSync(staged);

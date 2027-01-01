@@ -82,12 +82,30 @@ describe("profiles in closeout.yaml", () => {
     const applied = applyProfile(
       policy,
       { ...route, highRiskGlobs: [] },
-      { paths: ["a"], lines: 1, baseHighRiskGlobs: [] },
+      { paths: ["a"], lines: 1 },
     );
     if (!applied.ok) throw new Error(applied.message);
     expect(applied.policy.items[1]).not.toHaveProperty("optional");
     expect(policyCanonicalJson(applied.policy)).toBe(policyCanonicalJson(policy));
     expect(recheckDigest(applied.policy)).toBe(recheckDigest(policy));
+  });
+
+  test("a change to a file that the policy loads skips no check", () => {
+    const policy = loaded(
+      checks(
+        ITEMS,
+        `imports:\n  - as: ci\n    path: ci/checks.yaml\n${profile("{ skip: [test] }")}`,
+      ),
+      { "ci/checks.yaml": checks(command("e2e")) },
+    );
+    const route = { name: "r", profile: "infra", paths: ["**"], maxFiles: 9, maxLines: 9 };
+    const note = (path: string) => {
+      const change = { paths: [path], lines: 1 };
+      const applied = applyProfile(policy, { ...route, highRiskGlobs: [] }, change);
+      return applied.ok ? applied.note : applied.message;
+    };
+    expect(note("ci/checks.yaml")).toContain("ci/checks.yaml is a high-risk path.");
+    expect(note("ci/notes.md")).toBeUndefined();
   });
 
   test("a profile or optional on a `recheck: true` check sends accepted work back, others don't", () => {
@@ -114,7 +132,7 @@ describe("profiles in closeout.yaml", () => {
       highRiskGlobs: [],
     };
     const applied = (paths: string[] | null, name = "infra") =>
-      applyProfile(policy, { ...route, profile: name }, { paths, lines: 1, baseHighRiskGlobs: [] });
+      applyProfile(policy, { ...route, profile: name }, { paths, lines: 1 });
     const fits = applied(["terraform/main.tf"]);
     if (!fits.ok) throw new Error(fits.message);
     expect(fits.note).toBeUndefined();

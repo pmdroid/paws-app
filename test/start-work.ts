@@ -11,6 +11,7 @@ import {
 import { attachOrchestrator, type OrchestratorOptions } from "../src/loop";
 import { findOpenQuestion } from "../src/questions";
 import { saveAndStartWork } from "../src/work-start";
+import { withCloseoutRunner } from "./closeout-runner";
 import { seed } from "./pglite-fixtures";
 
 export const TEST_WORKSPACE = "ws";
@@ -147,7 +148,6 @@ export async function answerOpenQuestion(
     questionId: open.id,
     answer,
     answeredBy: TEST_STARTER,
-    answeredByName: "Ada",
   });
 }
 
@@ -194,7 +194,7 @@ export function attachTestWork(
   const orchestrator = attachOrchestrator({
     intakeHelper: async () => null,
     readRepositoryConfig: fixtureRepositoryConfig,
-    ...attached,
+    ...withCloseoutRunner(attached),
   });
   return Object.assign(orchestrator, {
     async startIssue(id?: string) {

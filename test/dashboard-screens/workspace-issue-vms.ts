@@ -76,15 +76,8 @@ const session = (role: string) => ({
 const host = (runnerId: string, vmHost: boolean) => ({
   runnerId,
   vmHost,
-  settings: {
-    vmVcpus: 2,
-    vmMemoryGb: 4,
-    vmDiskGb: 30,
-    reserveVcpus: 4,
-    reserveMemoryGb: 8,
-    slotCap: null,
-  },
-  slots: { slots: 4, reason: "cpu" },
+  cpuCount: 12,
+  memoryTotalBytes: 32 * 1024 ** 3,
 });
 const plugin = (id: string, label: string, status: object, canPlace = true) => ({
   id,
@@ -93,20 +86,22 @@ const plugin = (id: string, label: string, status: object, canPlace = true) => (
   status,
 });
 
-const shared = {
+const prices = {
+  prices: { "exe-dev": 0.21, boat: 0.036 },
+  catalog: issueVmCatalog(TEST_VMS),
+};
+const admin = {
   ...statusApi(),
+  "/api/settings/restart": { refusal: null, instance: "one", live: ["one"], working: 2 },
   "/api/settings/issue-vm/provider-order": ["exe-dev", "boat", "hetzner"],
+  "/api/auth/session": session("admin"),
   "/api/settings/issue-vm/spend": {
     month: "2026-12",
     spentUsd: 128.4,
     monthlyLimitUsd: 500,
-    prices: { "exe-dev": 0.21, boat: 0.036 },
-    catalog: issueVmCatalog(TEST_VMS),
+    memberMonthlyLimitUsd: 100,
+    ...prices,
   },
-};
-const admin = {
-  ...shared,
-  "/api/auth/session": session("admin"),
   "/api/settings/issue-vm": limits,
   "/api/settings/issue-vm/members": members([
     aisha,
@@ -138,9 +133,11 @@ const admin = {
     ],
     network: {
       active: "direct",
-      choices: ["direct", "tailscale"],
+      choices: ["auto", "direct", "tailscale"],
+      next: { network: "tailscale", reason: "Tailscale is installed and has its key." },
+      automatic: "tailscale",
       settings: {
-        network: "direct",
+        network: "auto",
         direct: { private: ["10.8.0.0/24", "*.wg.example"], preview_host: null },
       },
       check: { ok: true, detail: "Direct" },
@@ -152,13 +149,6 @@ const admin = {
 };
 const path = "/workspace/virtual-machines";
 const ready = "#issue-vm-settings .ds-setting";
-
-const memberApi = {
-  ...shared,
-  "/api/auth/session": session("member"),
-  "/api/settings/issue-vm/members": members([{ ...aisha, role: "member" }]),
-  "/api/runners/issue-vms": { vms: own },
-};
 
 export default [
   { name: "workspace-issue-vms", path, now, ready, api: admin },
@@ -176,7 +166,15 @@ export default [
     now,
     ready,
     api: admin,
-    act: (page) => page.locator("#vm-sizes > :last-child").scrollIntoViewIfNeeded(),
+    act: (page) => page.locator('[data-vm-tab="vm-hosts"]').click(),
+  },
+  {
+    name: "workspace-issue-vms-providers",
+    path,
+    now,
+    ready,
+    api: admin,
+    act: (page) => page.locator('[data-vm-tab="vm-providers"]').click(),
   },
   {
     name: "workspace-issue-vms-network",
@@ -184,7 +182,10 @@ export default [
     now,
     ready,
     api: admin,
-    act: (page) => page.locator("#issue-vm-network-preview").scrollIntoViewIfNeeded(),
+    act: async (page) => {
+      await page.locator('[data-vm-tab="vm-providers"]').click();
+      await page.locator("#issue-vm-network-preview").scrollIntoViewIfNeeded();
+    },
   },
   {
     name: "workspace-issue-vms-editing",
@@ -194,17 +195,7 @@ export default [
     api: admin,
     act: async (page) => {
       await page.locator("#issue-vm-grant-add > summary").click();
-      await page.locator(`#vm-host-edit-${HOST} > summary`).click();
-      await page.locator(`#vm-host-${HOST}-slotCap`).scrollIntoViewIfNeeded();
+      await page.locator("#issue-vm-grant-limit").scrollIntoViewIfNeeded();
     },
-  },
-  { name: "workspace-issue-vms-member", path, now, ready, api: memberApi },
-  {
-    name: "workspace-issue-vms-member-sizes",
-    path,
-    now,
-    ready,
-    api: memberApi,
-    act: (page) => page.locator("#issue-vm-settings .ds-setting").last().scrollIntoViewIfNeeded(),
   },
 ] satisfies Screen[];

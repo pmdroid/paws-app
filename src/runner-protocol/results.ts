@@ -2,7 +2,7 @@ import { z } from "zod";
 import { RunnerAccountSchema } from "./accounts";
 import { RunnerArtifactSchema } from "./artifacts";
 import { RUNNER_HANDOVER_FAILURES } from "./commands";
-import { RunnerProbeResultSchema } from "./probes";
+import { HostToolArgumentsSchema } from "./host-tools";
 
 export const RUNNER_RESULT_BODY_LIMIT = 1_048_576;
 const resultMetadataBudget = 131_072;
@@ -29,7 +29,7 @@ export const RunnerResultSchema = z.strictObject({
   sessionId: z.string().max(512).optional(),
   account: RunnerAccountSchema.optional(),
   errorMessage: z.string().max(16384).optional(),
-  failureReason: z.enum(["out_of_memory", "worker_stalled"]).optional(),
+  failureReason: z.enum(["out_of_memory", "worker_stalled", "preparation_failed"]).optional(),
   identity: z
     .strictObject({
       session: z.string().max(512),
@@ -114,6 +114,13 @@ export type RunnerResult = z.infer<typeof RunnerResultSchema>;
 
 export const AGENT_SIGNED_OUT = /(?:Not logged in|Invalid API key) · Please run \/login/;
 
+export const agentNotReadyMessage = (agent: string) =>
+  `The installed ${agent} program is not ready, or asks for more than Paws allows.`;
+
+export function agentNotReady(agent: string, message: string | undefined): boolean {
+  return message === agentNotReadyMessage(agent);
+}
+
 export function withSignedOutAuth<T extends { authRequired: boolean; errorMessage?: string }>(
   result: T,
 ): T {
@@ -121,6 +128,15 @@ export function withSignedOutAuth<T extends { authRequired: boolean; errorMessag
     ? { ...result, authRequired: true }
     : result;
 }
+
+export const LOOK_COMMANDS = { most: 100, length: 500 };
+
+const RunnerLookResultSchema = z.strictObject({
+  answer: HostToolArgumentsSchema,
+  /* Invariant: The runner writes these two. The agent can't say that it ran something else, or somewhere else. */
+  commands: z.array(z.string().min(1).max(LOOK_COMMANDS.length)).max(LOOK_COMMANDS.most),
+  commit: z.string().regex(/^[a-f0-9]{40}$/),
+});
 
 export const RunnerHelperResultSchema = RunnerResultSchema.omit({
   candidateSha: true,
@@ -141,7 +157,8 @@ export const RunnerHelperResultSchema = RunnerResultSchema.omit({
     ),
   replies: z.array(z.string().min(1).max(4000)).min(1).max(5).optional(),
   startWork: z.string().min(1).max(4000).optional(),
-  probe: RunnerProbeResultSchema.optional(),
+  look: RunnerLookResultSchema.optional(),
 });
 
+export type RunnerLookResult = z.infer<typeof RunnerLookResultSchema>;
 export type RunnerHelperResult = z.infer<typeof RunnerHelperResultSchema>;

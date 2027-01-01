@@ -6,6 +6,7 @@ import type {
   HostAnswer,
   HostCheck,
   HostConnection,
+  IssueWebhookRequest,
   Known,
   OpenChange,
   ReadyToMerge,
@@ -21,6 +22,8 @@ export type CodeHostFixture = Readonly<{
   context: CodeHostContext;
   connection: HostConnection;
   repository: RepositoryId;
+  /* Invariant: A host's own signed, completed suite, for the fixture connection. */
+  completedSuite?: Readonly<{ request: IssueWebhookRequest; deliveryId: string; commit: string }>;
   /* Why: Moves the head behind Paws' back, to prove that nothing old is merged. */
   pushSomethingElse(change: ChangeRef): Promise<void>;
 }>;
@@ -96,6 +99,7 @@ export const runCodeHostContract: RunCodeHostContract = async (fixture) => {
     branch: CONTRACT_BRANCH,
     expectedHead: await branchHead(CONTRACT_BRANCH),
     base: await defaultBranch(),
+    draft: true,
     title: "Contract change",
     body: "Opened by the shared test.",
   });
@@ -163,6 +167,14 @@ export const runCodeHostContract: RunCodeHostContract = async (fixture) => {
     if (first.outcome !== "opened") return `the first gave ${first.outcome}`;
     if (second.outcome !== "found") return `the second gave ${second.outcome}`;
     if (second.change.ref.number !== first.change.ref.number) return "the second is another change";
+    if (first.change.draft) {
+      if (!second.change.draft) return "opening twice changed the draft";
+      if (ready(await host.changes.markReady(first.change.ref)) !== "ready")
+        return "draft not ready";
+      if (ready(await host.changes.read(first.change.ref))?.draft) return "still a draft";
+    }
+    if (ready(await host.changes.markReady(first.change.ref)) !== "ready")
+      return "marking ready twice failed";
     const found = ready(await host.changes.find(repository, CONTRACT_BRANCH));
     return found.some(({ ref }) => ref.number === first.change.ref.number)
       ? null
@@ -238,5 +250,32 @@ export const runCodeHostContract: RunCodeHostContract = async (fixture) => {
     return verified ? "an unsigned webhook was accepted" : null;
   });
 
+  if (fixture.completedSuite) {
+    const { request, deliveryId, commit } = fixture.completedSuite;
+    await check("a signed suite names the exact commit and connection", async () => {
+      const result = await plugin.webhook?.(context, request);
+      if (!result?.verified || result.ignored) return "a verified suite was refused";
+      const { detail } = result.delivery;
+      if (
+        result.deliveryId !== deliveryId ||
+        result.connection !== connection.id ||
+        result.delivery.repository !== repository
+      )
+        return "delivery identity changed";
+      if (
+        detail.kind !== "checks" ||
+        detail.source !== "suite" ||
+        !detail.completed ||
+        detail.commit !== commit
+      )
+        return "the completed suite lost its commit";
+      return result.events.some(
+        (event) =>
+          event.kind === "checks" && event.repository === repository && event.commit === commit,
+      )
+        ? null
+        : "missing checks event";
+    });
+  }
   return checks;
 };

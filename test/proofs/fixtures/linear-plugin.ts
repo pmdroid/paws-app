@@ -164,7 +164,6 @@ export function linearPluginProof(mirrorOn: boolean, file: string): Proof {
           questionId: open.id,
           answer: ANSWER,
           answeredBy: "paws:" + ADMIN,
-          answeredByName: "Ada",
         });
         proof.expect("Paws accepts the answer", result === "answered", result);
         await proof.waitFor(

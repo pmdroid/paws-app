@@ -180,7 +180,7 @@ try {
       page.on("pageerror", (error) => errors.push(error.message));
       await page.emulateMedia({ colorScheme: scheme });
       await page.goto(`http://127.0.0.1:${server.port}/dashboard/`);
-      for (const name of ["Review bypass", "Review screenshots", "Review risk", "Answer question"])
+      for (const name of ["Review bypass", "Review and decide", "Review risk", "Answer question"])
         await expect(page.getByRole("link", { name: new RegExp(`^${name}`) })).toBeVisible();
       await expect
         .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
@@ -286,7 +286,7 @@ try {
       });
       await page.goto(`http://127.0.0.1:${server.port}/dashboard/workspace/merging`);
       const gate = page.locator("#merge-risk-gate");
-      await expect(gate.getByRole("heading", { name: "High-risk approval" })).toBeVisible();
+      await expect(gate.getByRole("heading", { name: "Changes to rule files" })).toBeVisible();
       await expect(gate).toContainText("Set PAWS_PUBLIC_URL to an https address.");
       await expect
         .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))

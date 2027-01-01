@@ -70,7 +70,7 @@ export function* infraUsageSteps(q: Q, from: number, to: number) {
       .from(awake)
       .innerJoin(vm, eq(vm.id, awake.issueVmId))
       .leftJoin(allocation, eq(allocation.vmId, vm.id))
-      .innerJoin(workItem, eq(workItem.id, vm.itemId))
+      .leftJoin(workItem, eq(workItem.id, vm.itemId))
       .leftJoin(workItemRepository, eq(workItemRepository.itemId, workItem.id))
       .where(
         and(
@@ -97,7 +97,7 @@ export function* infraUsageSteps(q: Q, from: number, to: number) {
       })
       .from(allocation)
       .innerJoin(vm, eq(vm.id, allocation.vmId))
-      .innerJoin(workItem, eq(workItem.id, vm.itemId))
+      .leftJoin(workItem, eq(workItem.id, vm.itemId))
       .leftJoin(workItemRepository, eq(workItemRepository.itemId, workItem.id))
       .where(
         and(
@@ -186,6 +186,7 @@ export function* aggregateInfraCostsSteps(q: Q, query: CostQuery) {
       .where(
         and(
           or(eq(runner.workspaceId, query.workspaceId), eq(vm.workspaceId, query.workspaceId)),
+          query.excludeSystem ? isNotNull(cost.itemId) : undefined,
           gte(cost.day, query.from),
           lte(cost.day, query.to),
           ...costConditions(query, dimensions),

@@ -94,16 +94,20 @@ async function send(event: "submit" | "reset") {
   await settled();
 }
 
-test("Queue and limits follows Storage and has one form with a Queue and a Time limits section", async () => {
+test("Queue and limits follows Storage and has one form with Scheduling and Time limits sections", async () => {
   const ids = SETTINGS_PAGES.map((page) => page.id);
   expect(ids.indexOf("limits")).toBe(ids.indexOf("storage") + 1);
   await mounted();
   expect(window.document.querySelectorAll("form")).toHaveLength(1);
+  expect(find("#time-default-implementation-hint")?.getAttribute("role")).toBe("tooltip");
+  expect(find("#time-default-implementation-hint")?.getAttribute("popover")).toBe("auto");
+  expect(find("#queue-start-timeout-hint")?.getAttribute("role")).toBe("tooltip");
+  expect(find("#queue-start-timeout-default")?.hasAttribute("popover")).toBe(false);
   expect(text("#time-default-implementation-hint")).toContain(
     "Closeout, including verify stages, and fix rounds run outside this limit.",
   );
   expect([...window.document.querySelectorAll("h2")].map((title) => title.textContent)).toEqual([
-    "Queue",
+    "Scheduling",
     "Time limits",
   ]);
   expect(
@@ -113,7 +117,7 @@ test("Queue and limits follows Storage and has one form with a Queue and a Time 
     ]),
   ).toEqual([
     ["Start timeout", "queue-start-timeout"],
-    ["Running at once per person or project", "queue-owner-cap"],
+    ["Running issues per person", "queue-owner-cap"],
     ["Implementation", "time-default-implementation"],
   ]);
 });

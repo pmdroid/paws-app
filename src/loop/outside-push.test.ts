@@ -1,13 +1,23 @@
+import { deliverGitHub, verifiedFixture } from "../../test/github-delivery";
 import { expect, test } from "bun:test";
 import {
+  applyWorkItemEvent,
   beginImplementRun,
+  getItemCandidate,
+  getLinkAsk,
+  getWorkItem,
+  listJobs,
+  listWaitsSteps,
+  saveCheckpoint,
   bindWorkItemRepository,
   insertQueuedItem,
   listOutbox,
   recordItemCandidate,
 } from "../db";
+import { findOpenQuestion } from "../questions";
+import { JOB_KIND } from "../core";
+import { askRiskApproval } from "./risk-approval";
 import { tempStore } from "../../test/pglite";
-import { acceptGitHubDelivery } from "./merge-jobs";
 import { outsidePushDelivery } from "./outside-push";
 import type { PullCommentFilter } from "./pull-comments";
 
@@ -61,9 +71,9 @@ test.each([
   ["missing head repository ID", {}],
   ["string head repository ID", { id: "1" }],
   ["different head repository ID", { id: 2 }],
-] as const)("outside-push delivery refuses a %s", (_label, headRepo) => {
-  const { event, payload } = delivery("d-1", "their-head", undefined, undefined, headRepo);
-  expect(outsidePushDelivery(event, JSON.parse(payload))).toBeNull();
+] as const)("outside-push delivery refuses a %s", async (_label, headRepo) => {
+  const fixture = delivery("d-1", "their-head", undefined, undefined, headRepo);
+  expect(outsidePushDelivery(await verifiedFixture(fixture))).toBeNull();
 });
 
 async function thoughts(store: Awaited<ReturnType<typeof setup>>) {
@@ -80,9 +90,9 @@ test("an outside push posts one thought and one follow-up to a running item, als
     return true;
   };
   try {
-    await acceptGitHubDelivery(store.db, delivery("d-1", "their-head"), 2_000, filter, followUp);
-    await acceptGitHubDelivery(store.db, delivery("d-1", "their-head"), 2_100, filter, followUp);
-    await acceptGitHubDelivery(store.db, delivery("d-2", "their-head"), 2_200, filter, followUp);
+    await deliverGitHub(store.db, delivery("d-1", "their-head"), 2_000, filter, followUp);
+    await deliverGitHub(store.db, delivery("d-1", "their-head"), 2_100, filter, followUp);
+    await deliverGitHub(store.db, delivery("d-2", "their-head"), 2_200, filter, followUp);
     const rows = await thoughts(store);
     expect(rows.map((row) => row.idempotencyKey)).toEqual(["outside-push:eng-1:their-head"]);
     expect(rows[0]!.payload).toMatchObject({
@@ -105,7 +115,7 @@ test("an outside push to an item that is not running posts only the thought", as
   const store = await setup(false);
   const followUps: string[] = [];
   try {
-    await acceptGitHubDelivery(store.db, delivery("d-1", "their-head"), 2_000, filter, (id) => {
+    await deliverGitHub(store.db, delivery("d-1", "their-head"), 2_000, filter, (id) => {
       followUps.push(id);
       return true;
     });
@@ -124,15 +134,15 @@ test("the candidate head, the Paws app's own push and other actions are not outs
     return true;
   };
   try {
-    await acceptGitHubDelivery(store.db, delivery("d-1", "paws-head"), 2_000, filter, followUp);
-    await acceptGitHubDelivery(
+    await deliverGitHub(store.db, delivery("d-1", "paws-head"), 2_000, filter, followUp);
+    await deliverGitHub(
       store.db,
       delivery("d-2", "app-head", { login: "paws-app[bot]", type: "Bot" }),
       2_000,
       filter,
       followUp,
     );
-    await acceptGitHubDelivery(
+    await deliverGitHub(
       store.db,
       delivery("d-3", "other-head", undefined, "opened"),
       2_000,
@@ -143,5 +153,63 @@ test("the candidate head, the Paws app's own push and other actions are not outs
     expect(followUps).toEqual([]);
   } finally {
     await store.close();
+  }
+});
+
+test("a person moving the head closes approval and checks their commit before asking again", async () => {
+  const { db, close } = await setup(true);
+  try {
+    const itemId = "eng-1";
+    const old = "a".repeat(40);
+    const head = "b".repeat(40);
+    await recordItemCandidate(db, { itemId, sha: old, branch: "paws/eng-1", recordedAt: 1001 });
+    await applyWorkItemEvent(db, itemId, "turn_ended");
+    await saveCheckpoint(db, itemId, { phase: "merge_queue", baseSha: "base", wipCommit: old });
+    const acceptAndAsk = async (now: number) => {
+      const item = await applyWorkItemEvent(db, itemId, "closeout_accepted");
+      const candidate = (await getItemCandidate(db, itemId))!;
+      expect(
+        await askRiskApproval(db, {
+          item,
+          head: candidate.sha,
+          publicUrl: "https://paws.example",
+          now,
+        }),
+      ).toBe("asked");
+      return (await findOpenQuestion(db, item.sessionId))!;
+    };
+    const first = await acceptAndAsk(2000);
+    const push = (id: string, sender?: { login: string; type: string }) =>
+      deliverGitHub(db, delivery(id, head, sender), 3000, filter);
+    await push("bot", { login: "paws-app[bot]", type: "Bot" });
+    expect((await findOpenQuestion(db, first.sessionId))?.id).toBe(first.id);
+    await push("other");
+    await push("other");
+    expect(await getLinkAsk(db, first.id)).toMatchObject({
+      closedReason: "head_moved",
+      decision: null,
+    });
+    expect(await findOpenQuestion(db, first.sessionId)).toBeNull();
+    expect(await db.run((q) => listWaitsSteps(q, [itemId]))).toEqual([]);
+    expect(await getWorkItem(db, itemId)).toMatchObject({
+      state: "verifying",
+      checkpoint: { phase: "verifying", wipCommit: head },
+    });
+    expect((await listJobs(db)).filter((job) => job.queue === JOB_KIND.reverify)).toMatchObject([
+      {
+        status: "pending",
+        payload: { itemId, runId: first.runId, recheckHead: true, failClosed: true },
+      },
+    ]);
+    expect(
+      (await listOutbox(db)).filter((row) => row.idempotencyKey === `link-ask-moved:${first.id}`),
+    ).toHaveLength(1);
+    const next = await acceptAndAsk(4000);
+    expect(next.body).toContain(head.slice(0, 7));
+    expect((await getLinkAsk(db, next.id))?.headCommit).toBe(head);
+    await push("repeat");
+    expect((await findOpenQuestion(db, next.sessionId))?.id).toBe(next.id);
+  } finally {
+    await close();
   }
 });

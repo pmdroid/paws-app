@@ -1,5 +1,4 @@
-import { and, eq, inArray, isNull, notInArray } from "drizzle-orm";
-import { TERMINAL_WORK_ITEM_STATES, type IssueRef } from "../core";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 import type { Db, Q, Steps } from "./db";
 import { issuesClosedSinceSteps } from "./issue-provider-events";
 import { enqueueOutboxOnceSteps } from "./outbox";
@@ -85,60 +84,6 @@ function* enqueueSteps(
       now,
     });
   }
-}
-
-export function* linkFollowUpIssueSteps(
-  q: Q,
-  itemId: string,
-  instance: string,
-  issue: IssueRef,
-  split = false,
-): Steps<boolean> {
-  const { workItem } = q.t;
-  // Invariant: Someone may delegate the new issue before Paws ties it to the work it was filed for.
-  const taken = yield* q.one(
-    q.orm
-      .select({ id: workItem.id })
-      .from(workItem)
-      .where(
-        and(
-          eq(workItem.issueProvider, issue.provider),
-          eq(workItem.issueExternalId, issue.externalId),
-          notInArray(workItem.state, [...TERMINAL_WORK_ITEM_STATES]),
-        ),
-      )
-      .limit(1),
-  );
-  if (taken) return false;
-  const row = yield* q.one(
-    q.orm
-      .update(workItem)
-      .set({
-        issueInstance: instance,
-        issueProvider: issue.provider,
-        issueExternalId: issue.externalId,
-        issueKey: issue.key,
-        issueUrl: issue.url ?? null,
-      })
-      .where(
-        and(
-          eq(workItem.id, itemId),
-          split ? undefined : eq(workItem.state, "proposed"),
-          isNull(workItem.issueExternalId),
-        ),
-      )
-      .returning({ state: workItem.state, version: workItem.version, title: workItem.title }),
-  );
-  if (split && row && ["completed", "merged", "cancelled"].includes(row.state))
-    yield* enqueueIssueStateUpdateSteps(q, {
-      itemId,
-      title: row.title,
-      from: "queued",
-      to: row.state,
-      version: row.version,
-      now: Date.now(),
-    });
-  return row !== undefined;
 }
 
 type IssueStateChange = {

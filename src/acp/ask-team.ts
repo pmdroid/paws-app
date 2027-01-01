@@ -110,17 +110,19 @@ export interface PostUpdateHook {
   post(text: string, origin?: AcpEventOrigin, visible?: boolean): Promise<PostUpdateResult>;
 }
 
-export function createUpdateLimiter(
-  now: () => number = Date.now,
-  intervalMs: number = POST_UPDATE_INTERVAL_MS,
-): { take(key: string): PostUpdateResult } {
+export function createUpdateLimiter(now: () => number = Date.now): {
+  take(key: string): PostUpdateResult;
+} {
   const last = new Map<string, number>();
   return {
     take(key) {
       const at = now();
       const previous = last.get(key);
-      if (previous !== undefined && at - previous < intervalMs)
-        return { posted: false, waitSeconds: Math.ceil((previous + intervalMs - at) / 1000) };
+      if (previous !== undefined && at - previous < POST_UPDATE_INTERVAL_MS)
+        return {
+          posted: false,
+          waitSeconds: Math.ceil((previous + POST_UPDATE_INTERVAL_MS - at) / 1000),
+        };
       last.set(key, at);
       return { posted: true };
     },
@@ -206,7 +208,6 @@ interface HostToolBridgeOptions {
   startWork?: StartWorkHook;
   publishArtifact?: PublishArtifactHook;
   closeoutProgress?: CloseoutProgressHook;
-  withTestPermit?: RunAgentOptions["withTestPermit"];
   artifactLimits?: ArtifactLimits;
   context: { itemId: string; runId: string; role: AgentRole; worktreePath?: string };
   closeout?: CloseoutSession;
@@ -335,7 +336,6 @@ export async function startAskTeamBridge(options: HostToolBridgeOptions): Promis
     ? reused.session
     : worktreePath
       ? createCloseoutSession(worktreePath, {
-          withTestPermit: options.withTestPermit,
           policy: options.closeoutPolicy ?? (async () => workspacePolicyFiles(worktreePath)),
           signal: sessionAbort?.signal ?? closeoutSignal,
           probeChecks: allowCloseoutRun && options.closeoutPolicy !== undefined,

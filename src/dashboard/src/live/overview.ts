@@ -1,8 +1,11 @@
+import { mergeWaitsSteps } from "../../../db";
 import {
   isNativeWorkItem,
   itemRepositoryNamesSteps,
+  itemWorkRunsSteps,
   itemActivityFactsForItemsSteps,
   listCiRerunsForItemsSteps,
+  latestSessionMessagesSteps,
   listCloseoutProgressStatesSteps,
   listConfirmedMergeShasSteps,
   listItemHoldsSteps,
@@ -34,6 +37,7 @@ import type {
   StatusCurrentPhase,
   StatusMergeQueue,
 } from "../contract";
+import { isPawsSession } from "./session";
 import { overviewQuestion } from "../contract";
 import { currentPhasesFor } from "./phases";
 import {
@@ -49,9 +53,7 @@ import {
   latestByDependencyRef,
   listedRecords,
   mergePlaces,
-  mergeJob,
   mergeStatusesSteps,
-  mergeWait,
   mergedTimesFor,
   publicId,
   pullRequest,
@@ -59,6 +61,8 @@ import {
   questionsFor,
   queueOf,
   outboxForRecords,
+  indexActivityRows,
+  recentAgentMessage,
   iso,
   readPushOutages,
   runState,
@@ -88,7 +92,7 @@ export async function readOverview(
   });
   const rows = await outboxForRecords(store, listed);
   const openQuestions = await store.run(listOpenQuestionsSteps);
-  const questions = (await questionsFor(store, listed, rows, () => null, openQuestions)).map(
+  const questions = (await questionsFor(store, listed, () => null, openQuestions)).map(
     overviewQuestion,
   );
   const asked = new Set(questions.map((question) => question.itemId));
@@ -119,9 +123,7 @@ export async function readOverview(
     storedRuns.set(run.itemId, [...(storedRuns.get(run.itemId) ?? []), run]);
   const itemsByRef = latestByDependencyRef(visible, facts);
   const jobs = await store.run((q) => listMergeJobsForItemsSteps(q, shownIds));
-  const reads = await store.run((q) =>
-    overviewReadsSteps(q, shown, itemsByRef, storedRuns, nowMs, jobs),
-  );
+  const reads = await store.run((q) => overviewReadsSteps(q, shown, itemsByRef, nowMs, jobs));
   const context: IssueContext = {
     reads,
     options,
@@ -129,6 +131,7 @@ export async function readOverview(
     generatedAt,
     facts,
     rows,
+    activityIndex: indexActivityRows(rows),
     changed,
     jobs,
     progress: await store.run(listCloseoutProgressStatesSteps),
@@ -163,10 +166,10 @@ async function readTrackerAlerts({ viewer, trackerAlerts }: LiveStatusOptions) {
   }));
 }
 
-export function emptyOverview(now = new Date()): OverviewResponse {
+export function emptyOverview(): OverviewResponse {
   return {
     source: "live",
-    generatedAt: now.toISOString(),
+    generatedAt: new Date().toISOString(),
     issues: [],
     questions: [],
     mergedTimes: null,
@@ -183,20 +186,26 @@ function* overviewReadsSteps(
   q: Q,
   records: readonly WorkItemRecord[],
   itemsByRef: ReadonlyMap<string, WorkItemRecord>,
-  storedRuns: ReadonlyMap<string, readonly StoredRun[]>,
   now: number,
   jobs: readonly Job[],
 ) {
   const ids = records.map((record) => record.id);
-  const currents = records.flatMap(
-    (record) => storedRuns.get(record.id)?.find((run) => run.id === record.currentRunId)?.id ?? [],
-  );
+  const works = yield* itemWorkRunsSteps(q, records);
   const edges = yield* listTaskBlockersOfSteps(q, records.flatMap(dependencyRefs));
   const blockers = [...edges.values()].flat().flatMap((issue) => itemsByRef.get(issue)?.id ?? []);
+  const waits = yield* mergeWaitsSteps(
+    q,
+    records.map((row) => row.id),
+  );
   return {
+    works,
     agentName: (agent: string) => agentName(q, agent),
-    mergeStatuses: yield* mergeStatusesSteps(q, records, jobs),
-    pauses: yield* usagePausesSteps(q, currents),
+    waits,
+    mergeStatuses: yield* mergeStatusesSteps(q, records, jobs, waits),
+    pauses: yield* usagePausesSteps(
+      q,
+      [...works.values()].flatMap((runId) => runId ?? []),
+    ),
     reviews: yield* listVisualReviewsForItemsSteps(q, ids),
     edges,
     items: itemsByRef,
@@ -205,9 +214,13 @@ function* overviewReadsSteps(
     events: yield* listWorkItemEventRowsForItemsSteps(q, ids, HISTORY_LIMIT),
     reruns: yield* listCiRerunsForItemsSteps(q, ids),
     activity: yield* itemActivityFactsForItemsSteps(q, records, now),
+    messages: yield* latestSessionMessagesSteps(
+      q,
+      records.map((record) => ({ id: record.id, pawsOnly: isPawsSession(record) })),
+    ),
     active: yield* runnerWorkActiveForRunsSteps(
       q,
-      records.flatMap((record) => (record.state === "running" ? (record.currentRunId ?? []) : [])),
+      records.flatMap((record) => (record.state === "running" ? (works.get(record.id) ?? []) : [])),
     ),
   };
 }
@@ -219,6 +232,7 @@ type IssueContext = {
   generatedAt: string;
   facts: ReadonlyMap<string, WorkItemFact>;
   rows: readonly OutboxRow[];
+  activityIndex: ReturnType<typeof indexActivityRows>;
   changed: ReadonlyMap<string, number>;
   jobs: readonly Job[];
   progress: readonly CloseoutProgressState[];
@@ -236,8 +250,9 @@ function overviewIssue(
 ): OverviewIssue {
   const { reads, nowMs } = context;
   const id = publicId(record);
-  const current = context.storedRuns.get(record.id)?.find((run) => run.id === record.currentRunId);
-  const paused = current ? reads.pauses.get(current.id) : undefined;
+  const work = reads.works.get(record.id) ?? "";
+  const current = context.storedRuns.get(record.id)?.find((run) => run.id === work);
+  const paused = reads.pauses.get(work);
   const pause = paused ? usagePauseOf(reads, paused, context.generatedAt) : null;
   const reviews = reads.reviews.get(record.id) ?? [];
   const last = reviews.at(-1);
@@ -245,9 +260,11 @@ function overviewIssue(
     record.state === "merge_queue" || record.state === "verifying"
       ? context.places.get(record.id)
       : undefined;
-  const mergeDetail =
-    record.state === "merge_queue" ? mergeWait(mergeJob(record.id, context.jobs))?.message : null;
+  const mergeDetail = record.state === "merge_queue" ? reads.waits.get(record.id)?.line : null;
   const blockers = blockersFrom(reads, record);
+  const message =
+    reads.messages.get(record.id) ??
+    recentAgentMessage(record, context.storedRuns.get(record.id) ?? [], context.activityIndex);
   const held = heldOf(record, context.holds);
   const history = historyFrom(
     record,
@@ -256,7 +273,7 @@ function overviewIssue(
     reads.events.get(record.id) ?? [],
     reads.reruns.get(record.id) ?? [],
   );
-  const active = record.currentRunId === null ? undefined : reads.active.get(record.currentRunId);
+  const active = reads.active.get(work);
   const doing = doingFrom(
     record,
     {
@@ -268,12 +285,14 @@ function overviewIssue(
     },
     reads.activity.get(record.id)!,
     record.state === "running" && active !== undefined ? (active ? "agent" : "preparing") : null,
+    currentPhase,
   );
   return {
     id,
     title: textOr(record.title, id),
+    ...(message ? { message } : {}),
     repository: reads.names.get(record.id) ?? place?.repository,
-    ...(record.state === "paused" ||
+    ...(["paused", "running", "queued", "verifying"].includes(record.state) ||
     (record.state === "failed" && isNativeWorkItem(record) && record.archivedAt === null)
       ? { workItemId: record.id, version: record.version }
       : {}),

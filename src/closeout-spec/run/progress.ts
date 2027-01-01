@@ -48,12 +48,20 @@ export type CloseoutProgressStep = {
   durationMs?: number | null;
   tokens?: number | null;
   failOn?: "P0" | "P1" | "P2" | "P3" | null;
+  issueMatch?: import("../../core").ReviewedMatch;
   preExisting?: readonly number[] | null;
   failedTests?: StoredFailedTests | null;
   testSelection?: StoredTestSelection | null;
 };
 
+/* Why: A Closeout that waited for a command starts over from its plan. These are the steps its round has already. */
+export type CloseoutRoundStep = Pick<
+  CloseoutProgressStep,
+  "state" | "attempt" | "startedAt" | "finishedAt" | "evidencePath"
+>;
+
 export interface CloseoutProgress {
+  round?(identity: CloseoutProgressIdentity): Promise<ReadonlyMap<string, CloseoutRoundStep>>;
   previousFailedTests?(
     identity: CloseoutProgressIdentity,
   ): Promise<ReadonlyMap<string, { attempt: number; failures: StoredFailedTests }>>;

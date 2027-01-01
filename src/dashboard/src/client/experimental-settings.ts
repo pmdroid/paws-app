@@ -2,8 +2,7 @@ import { contextMeter, contextSection, contextTotal, workspaceContext } from "./
 import { journalCaught } from "../journal";
 import { readCsrfToken } from "./csrf";
 import { esc } from "./format";
-import { settingsAreEditable } from "./settings-pages";
-import { paintSettingsActions, settingsStatus, settingsTag } from "./settings-markup";
+import { settingsStatus } from "./settings-markup";
 import { renderMarkup } from "./theme";
 import { settingsChoice, settingsRow, settingsSection } from "./ui/design-markup";
 
@@ -32,7 +31,7 @@ const SWITCHES: readonly Switch[] = [
     id: "experimental-pull-request-artifacts",
     key: "pullRequestArtifacts",
     label: "Pull request artifacts",
-    hint: "Puts the Closeout report, checks and evidence on the pull request's Artifacts tab. The description keeps a one-line result with a link. Artifacts are still in public preview at the code host.",
+    hint: "Puts the Closeout report and its checks on the pull request's Artifacts tab. The description keeps a one-line result with a link. Artifacts are still in public preview at the code host.",
     choice: "Publish the Closeout report as an artifact",
   },
 ];
@@ -76,19 +75,18 @@ export function createExperimentalSettings() {
       : `<p class="settings-empty" role="status">${esc(text)}</p>`;
   const row = ({ id, key, label, hint, choice }: Switch, values: Flags) =>
     settingsRow(
-      { label, hint, controlId: id },
+      { label, help: hint, controlId: id },
       `${settingsChoice({
         kind: "toggle",
         id,
         label: choice,
         defaultChecked: values[key] === true,
-        disabled: !settingsAreEditable() || busy,
+        disabled: busy,
         "aria-describedby": `${id}-hint`,
       })}${note?.id === id ? noteMarkup(note) : ""}`,
     );
   const paint = () => {
     if (!root) return;
-    paintSettingsActions(settingsAreEditable() ? "" : settingsTag("View only"));
     const values = flags;
     const enabled = SWITCHES.filter((feature) => values?.[feature.key] === true);
     workspaceContext(
@@ -113,9 +111,9 @@ export function createExperimentalSettings() {
     }
     renderMarkup(
       root,
-      `<div>${settingsSection("Pull requests")}${SWITCHES.map((entry) => row(entry, values)).join(
-        "",
-      )}</div>${settingsAreEditable() ? "" : '<p class="settings-empty" id="experimental-admin">Only a workspace admin can change this.</p>'}`,
+      `<div>${settingsSection("Agents and pull requests")}${SWITCHES.map((entry) =>
+        row(entry, values),
+      ).join("")}</div>`,
     );
     if (!busy)
       for (const entry of SWITCHES) {
@@ -137,7 +135,7 @@ export function createExperimentalSettings() {
   const change = (event: Event) => {
     const input = event.target as HTMLInputElement;
     const entry = SWITCHES.find(({ id }) => id === input.id);
-    if (!entry || !engine || busy || !settingsAreEditable()) return;
+    if (!entry || !engine || busy) return;
     const { id, key } = entry;
     busy = true;
     note = { id, text: "Saving…" };

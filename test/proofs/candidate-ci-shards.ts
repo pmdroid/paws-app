@@ -2,8 +2,8 @@ import { join } from "node:path";
 import { runAgent, type RunAgentOptions, type RunAgentResult } from "../../src/acp";
 import { createCloseoutSession, workspacePolicyFiles } from "../../src/closeout-spec";
 import { getCloseoutProgress, listWorkItems } from "../../src/db";
-import { createFakeCiRuns, type FakeCiRun } from "../../packages/plugin-github/src/github";
-import { CI_TEST_SHARDS } from "../../src/loop/candidate-ci";
+import { fakeMergeReadiness } from "../../packages/plugin-github/src/github";
+import { CI_TEST_SHARDS } from "../ci-shards";
 import { cloneRunnerPg } from "../e2e-harness";
 import { runnerCheckout } from "../helpers";
 import type { Proof } from "./harness";
@@ -34,13 +34,13 @@ export async function runner(options: RunAgentOptions): Promise<RunAgentResult> 
 export default {
   covers: [
     "packages/plugin-github/src/host/github-runs.ts",
-    "src/loop/candidate-ci.ts",
+    "test/ci-shards.ts",
     "src/loop/orchestrator.ts",
     "src/repository-config/**",
     "src/runner-backend/index.ts",
   ],
-  files: { ".agents/paws.yaml": "version: 1\ncloseout: { test: ci }\n" },
-  summary: "Closeout takes the successful candidate test shards while packaging is still running.",
+  files: { ".agents/paws.yaml": "version: 1\n" },
+  summary: "Closeout uses the test shards from the pull request.",
   policy: `specVersion: "0.1"
 items:
   - id: lint
@@ -53,13 +53,13 @@ items:
     gate: beforePR
     exec: ["bun", "test"]
     timeoutSeconds: 10
+    run_in: ci
     ci: "test (*)"
     select:
       runner: bun
       full_on: ["widgets.txt"]
 `,
   remoteExecution: (db) => ({
-    agentForSession: () => runAgent,
     agentForItem: () => cloneRunnerPg({ owner: "acme", repo: "widgets" }, runner, db),
   }),
   agent: ({ purpose, itemId }) => {
@@ -77,32 +77,27 @@ items:
     ];
   },
   async run(proof) {
-    const runs: FakeCiRun[] = [];
-    const ci = createFakeCiRuns(runs);
     const request = proof.github.client.request.bind(proof.github.client);
     let jobReads = 0;
-    let artifactReads = 0;
     proof.github.client.request = async (input) => {
-      const sha = /head_sha=(\w+)/.exec(input.path)?.[1];
-      if (sha && runs.length === 0) {
-        runs.push({
-          id: 41,
-          head_sha: sha,
-          head_branch: "paws-ci/PAS-1",
-          status: "in_progress",
-          jobs: [
-            ...CI_TEST_SHARDS.map((name) => ({ name, status: "completed", conclusion: "success" })),
-            { name: "rpm", status: "in_progress", conclusion: null },
-          ],
-        });
+      const response = await request(input);
+      if (input.path === "/graphql") {
+        const body = response.body as ReturnType<typeof fakeMergeReadiness>;
+        const rollup = body?.data?.repository?.object?.statusCheckRollup;
+        if (rollup) {
+          jobReads++;
+          rollup.contexts.nodes = CI_TEST_SHARDS.map((name) => ({
+            name,
+            conclusion: "SUCCESS",
+            detailsUrl: "https://github.com/acme/widgets/actions/runs/41/job/99",
+          }));
+        }
       }
-      if (input.path.includes("/actions/runs/41/attempts/1/jobs?")) jobReads++;
-      if (input.path.includes("/actions/runs/41/artifacts")) artifactReads++;
-      return ci.respond(input) ?? request(input);
+      return response;
     };
     await proof.start();
     const settled = await proof.waitFor(
-      "the item merges with candidate packaging still running",
+      "the item merges after its pull request checks pass",
       async () => ["merged", "failed", "awaiting_input"].includes((await proof.itemState()) ?? ""),
     );
     const transitions = await proof.transitions();
@@ -115,7 +110,7 @@ items:
     const test = runnerReport.required?.find((entry: { id: string }) => entry.id === "test");
     const testProgress = progress?.steps.find((step) => step.id === "test");
     proof.expect(
-      "The runner skips test and Closeout records the candidate CI result",
+      "The runner skips test and Closeout records the pull request CI result",
       checks.length === 1 &&
         JSON.stringify(checks[0]?.fromCi) === '["test"]' &&
         test?.status === "from_ci" &&
@@ -125,19 +120,14 @@ items:
       { checks, testProgress },
     );
     proof.expect(
-      "Closeout takes the candidate CI result and publishes the change without the artifact",
+      "Closeout takes the pull request CI result and publishes the change without the artifact",
       settled &&
         (await proof.itemState()) === "merged" &&
         proof.github.opened.length === 1 &&
-        proof.github.git.calls.some((args) =>
-          args.some((arg) => arg.includes("refs/heads/paws-ci/")),
-        ) &&
-        runs[0]?.status === "in_progress" &&
         jobReads > 0 &&
-        artifactReads === 0 &&
         transitions.some((row) => row.event === "closeout_accepted") &&
         files.includes("widgets.txt"),
-      { state: await proof.itemState(), runs, jobReads, artifactReads, transitions, files },
+      { state: await proof.itemState(), jobReads, transitions, files },
     );
   },
 } satisfies Proof;

@@ -25,7 +25,7 @@ export function stressMatrix(root: string, base: string) {
   const files = [...new Set(diff.stdout.split("\0").filter((path) => existing.has(path)))].sort();
   const classifier = new RegExp(
     process.env.DATABASE_TESTS ??
-      "tempStore|serverPostgres|describePglite|pgliteServer|decision-memory-fixture",
+      "tempStore|serverPostgres|turnPlanes|describePglite|pgliteServer|decision-memory-fixture|execution-bench|execution-look-world|issue-flow-world|issue-to-merge-world|work-execution-fixture|workflow-files-world",
   );
   const exclusions = join(root, "test/postgres-known-failures.txt");
   const excluded = new Set(

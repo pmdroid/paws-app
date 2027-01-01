@@ -2,10 +2,25 @@ import { and, eq, gt, inArray } from "drizzle-orm";
 import { systemClock } from "../core";
 import { resumeAccountHealthNowSteps } from "./agent-account-health";
 import { type Db, type Q, type Steps } from "./db";
-import { accrueAwakeSteps } from "./items";
+import {
+  accrueAwakeSteps,
+  getWorkItemSteps,
+  excludeCloseoutWaitSteps,
+  type WorkItemRecord,
+} from "./items";
+import { emitJobReady } from "./jobs";
+import { wakePausedTurnsSteps } from "./paused-turns";
+import { clearWaitSteps, recordWaitSteps } from "./wait-record";
+import { itemWorkRunSteps } from "./turn-executions";
 import { usagePause as usagePauseTable } from "./schema-pg";
 
 export type UsagePause = typeof usagePauseTable.$inferSelect;
+
+export function* clearUsageWaitSteps(q: Q, item: WorkItemRecord, now: number) {
+  const [row] = yield* clearWaitSteps(q, item.id, "usage_pause", now);
+  if (row && row.detail.runId === (yield* itemWorkRunSteps(q, item)))
+    yield* excludeCloseoutWaitSteps(q, item, row.since, Math.min(now, row.deadlineAt ?? now));
+}
 
 export async function startUsagePause(
   store: Db,
@@ -21,7 +36,11 @@ export function* startUsagePauseSteps(
   mono = systemClock.mono(),
 ): Steps<void> {
   const usagePauseTable = q.t.usagePause;
-  yield* accrueAwakeSteps(q, pause.itemId, mono, pause.pausedAt);
+  const {
+    outcome: { item },
+  } = yield* accrueAwakeSteps(q, pause.itemId, mono, pause.pausedAt);
+  const works = yield* itemWorkRunSteps(q, item);
+  if (works !== null && works !== pause.runId) return;
   yield* q.exec(
     q.orm
       .insert(usagePauseTable)
@@ -44,6 +63,24 @@ export function* startUsagePauseSteps(
           pausedAt: pause.pausedAt,
         },
       }),
+  );
+  if (
+    works !== pause.runId ||
+    item.cancelRequested ||
+    !["running", "recovering", "verifying", "merge_queue"].includes(item.state)
+  )
+    return;
+  yield* clearUsageWaitSteps(q, item, pause.pausedAt);
+  yield* recordWaitSteps(
+    q,
+    {
+      itemId: item.id,
+      reason: "usage_pause",
+      detail: { runId: pause.runId },
+      deadlineAt: pause.resumeAt,
+      lookAt: pause.resumeAt,
+    },
+    pause.pausedAt,
   );
 }
 
@@ -90,7 +127,21 @@ export function* endUsagePauseSteps(
   now = systemClock.now(),
 ): Steps<void> {
   const pause = yield* usagePauseSteps(q, runId);
-  if (pause) yield* accrueAwakeSteps(q, pause.itemId, mono, now);
+  if (!pause) return;
+  const {
+    outcome: { item },
+  } = yield* accrueAwakeSteps(q, pause.itemId, mono, now);
+  if ((yield* itemWorkRunSteps(q, item)) === runId) yield* clearUsageWaitSteps(q, item, now);
+  yield* q.exec(q.orm.delete(q.t.usagePause).where(eq(q.t.usagePause.runId, runId)));
+}
+
+/* Invariant: A run that is over waits for nothing. */
+export function* dropUsagePauseSteps(q: Q, runId: string, now: number): Steps<void> {
+  const pause = yield* usagePauseSteps(q, runId);
+  if (!pause) return;
+  const item = yield* getWorkItemSteps(q, pause.itemId, true);
+  if (item && (yield* itemWorkRunSteps(q, item)) === runId)
+    yield* clearUsageWaitSteps(q, item, now);
   yield* q.exec(q.orm.delete(q.t.usagePause).where(eq(q.t.usagePause.runId, runId)));
 }
 
@@ -98,6 +149,9 @@ export function* resumeUsagePauseNowSteps(q: Q, runId: string, now: number): Ste
   const { usagePause: pauses, runnerAgentPolicy } = q.t;
   const pause = yield* usagePauseSteps(q, runId);
   if (!pause) return false;
+  const item = yield* getWorkItemSteps(q, pause.itemId, true);
+  if (!item || (yield* itemWorkRunSteps(q, item)) !== runId) return false;
+  yield* clearUsageWaitSteps(q, item, now);
   yield* q.exec(q.orm.update(pauses).set({ resumeAt: now }).where(eq(pauses.runId, runId)));
   yield* q.exec(
     q.orm
@@ -112,14 +166,13 @@ export function* resumeUsagePauseNowSteps(q: Q, runId: string, now: number): Ste
       ),
   );
   yield* resumeAccountHealthNowSteps(q, pause.agent, pause.runnerId, now);
+  yield* wakePausedTurnsSteps(q, now, item.id);
   return true;
 }
 
 // Why: Resume now: end the wait and lift the agent's cooldown so placement can try it again.
 export async function resumeUsagePauseNow(store: Db, runId: string, now: number): Promise<boolean> {
-  return store.transaction((q) => resumeUsagePauseNowSteps(q, runId, now));
-}
-
-export function* clearUsagePausesSteps(q: Q): Steps<void> {
-  yield* q.exec(q.orm.delete(q.t.usagePause));
+  const resumed = await store.transaction((q) => resumeUsagePauseNowSteps(q, runId, now));
+  if (resumed) emitJobReady(store);
+  return resumed;
 }

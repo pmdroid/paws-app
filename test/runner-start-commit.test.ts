@@ -1,3 +1,4 @@
+import { followTurn } from "./followed-turn";
 import {
   boundPlacementAccounts,
   boundHeartbeat,
@@ -10,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
 import { sql, type SQL } from "drizzle-orm";
-import type { AcpEvent } from "../src/acp";
+import type { AcpEvent, RunAgentOptions } from "../src/acp";
 import type { CloseoutFocus } from "../src/closeout-spec";
 import {
   beginImplementRun,
@@ -39,6 +40,7 @@ import { createRunnerHealth } from "../src/runner-health";
 import { createRunnerPlacement } from "../src/runner-placement";
 import type { RunnerCommand } from "../src/runner-protocol";
 import { createRunnerResults } from "../src/runner-results";
+import { createRunnerInputStore } from "../src/runner-inputs";
 import { createRunnerWork } from "../src/runner-work";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
 import { tempStore } from "./pglite";
@@ -84,6 +86,30 @@ test("the run command carries the Closeout focus, route and skip lists", async (
 test("a run without a route carries none", async () => {
   const result = await startScenario({ local: [], push: "works" });
   expect(result.offersRoute, result.detail).toBe(false);
+});
+
+test("a turn's skills from plugins travel as one file, and too large ones are left out", async () => {
+  const skill = (text: string) => [{ name: "notes-keep", files: { "SKILL.md": text } }];
+  const sent = await startScenario({ local: [], push: "works", pluginSkills: skill("Keep notes") });
+  expect(sent.skillsInputId, sent.detail).toBe(1);
+  expect(sent.staged.map(({ mimeType }) => mimeType)).toEqual([
+    "text/plain",
+    "application/vnd.paws.skills+json",
+  ]);
+  expect(JSON.parse(Buffer.from(sent.staged[1]!.bytes).toString())).toEqual([
+    {
+      ...{ path: "notes-keep/SKILL.md", executable: false },
+      data: Buffer.from("Keep notes").toString("base64"),
+    },
+  ]);
+  expect(sent.thoughts).toEqual([]);
+  const large = await startScenario({
+    ...{ local: [], push: "works" },
+    pluginSkills: skill("x".repeat(1024 * 1024 + 1)),
+  });
+  expect(large.skillsInputId, large.detail).toBeUndefined();
+  expect(large.staged).toHaveLength(1);
+  expect(large.thoughts).toEqual(["Skipped plugin skills: they are too large together.\n"]);
 });
 
 const ROUTE = {
@@ -518,6 +544,7 @@ async function startScenario(input: {
   stoppedBeforeReset?: true;
   closeoutFocus?: CloseoutFocus;
   closeoutRoute?: typeof ROUTE;
+  pluginSkills?: RunAgentOptions["pluginSkills"];
   skips?: Pick<Extract<RunnerCommand, { type: "run" }>, "fromCi" | "carried">;
   hiddenCheckpoint?: {
     rebasedOnEarlierMain?: true;
@@ -801,8 +828,21 @@ async function startScenario(input: {
   const results = createRunnerResults({ store: db, work });
   const health = createRunnerHealth({ store: db, work });
   boundResultSubmissions(db, results, health);
+  const inputs = createRunnerInputStore({ root: join(root, "inputs"), work });
+  let staged: { mimeType: string; bytes: Uint8Array }[] = [];
   const backend = createRemoteAgentRunner({
     store: db,
+    ...(input.pluginSkills
+      ? {
+          inputs: {
+            ...inputs,
+            stage: (...given: Parameters<typeof inputs.stage>) => {
+              staged = [...given[1]];
+              return inputs.stage(...given);
+            },
+          },
+        }
+      : {}),
     instanceId: await runnerFixtureInstance(db),
     work,
     results,
@@ -902,39 +942,49 @@ async function startScenario(input: {
         if (input.localAfterCancel) await adopt();
       }
       error = undefined;
-      await backend
-        .forItem(item.id)({
-          ...(input.failFirstDispatch && !retried
-            ? {
-                async prepareInputFiles() {
-                  retried = true;
-                  throw new Error("Paws stopped before dispatch");
+      await followTurn(
+        backend,
+        item.id,
+      )({
+        ...(input.failFirstDispatch && !retried
+          ? {
+              async prepareInputFiles() {
+                retried = true;
+                throw new Error("Paws stopped before dispatch");
+              },
+            }
+          : {}),
+        role: "implementer",
+        itemId: item.id,
+        runId: run.id,
+        prompt: "Write output",
+        ...(input.closeoutFocus ? { closeoutFocus: input.closeoutFocus } : {}),
+        ...(input.closeoutRoute ? { closeoutRoute: input.closeoutRoute } : {}),
+        ...input.skips,
+        ...(input.pluginSkills
+          ? {
+              pluginSkills: input.pluginSkills,
+              inputFiles: [
+                {
+                  path: join(root, "workspace", "notes.txt"),
+                  mimeType: "text/plain",
+                  bytes: Buffer.from("Notes"),
                 },
-              }
-            : {}),
-          role: "implementer",
-          itemId: item.id,
-          runId: run.id,
-          prompt: "Write output",
-          ...(input.closeoutFocus ? { closeoutFocus: input.closeoutFocus } : {}),
-          ...(input.closeoutRoute ? { closeoutRoute: input.closeoutRoute } : {}),
-          ...input.skips,
-          worktreePath: join(root, "workspace"),
-          pawsRoot: root,
-          profile: { agent: "claude", model: null },
-          networkGit,
-          signal: new AbortController().signal,
-          onEvent(event: AcpEvent) {
-            if (
-              event.type === "progress" &&
-              (event.text.includes("GitHub") || event.text.includes("saved work"))
-            )
-              thoughts.push(event.text);
-          },
-        })
-        .catch((caught: unknown) => {
-          error = caught;
-        });
+              ],
+            }
+          : {}),
+        worktreePath: join(root, "workspace"),
+        pawsRoot: root,
+        profile: { agent: "claude", model: null },
+        networkGit,
+        signal: new AbortController().signal,
+        onEvent(event: AcpEvent) {
+          if (event.type === "progress" && /GitHub|saved work|Skipped/.test(event.text))
+            thoughts.push(event.text);
+        },
+      }).catch((caught: unknown) => {
+        error = caught;
+      });
     }
     const stored = await getWorkItem(db, item.id);
     return {
@@ -973,6 +1023,8 @@ async function startScenario(input: {
       offersRoute: assigned ? "closeoutRoute" in assigned : undefined,
       fromCi: assigned?.fromCi,
       carried: assigned?.carried,
+      skillsInputId: assigned?.skillsInputId,
+      staged,
       account: assigned?.account,
       received: [...received],
       remoteBranch: await git(["--git-dir", origin, "rev-parse", `refs/heads/${BRANCH}`]).catch(

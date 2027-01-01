@@ -239,14 +239,14 @@ function vmScript(active: string[] = []) {
   cleanups.push(() => rmSync(root, { recursive: true, force: true }));
   const bin = join(root, "bin");
   const lib = join(root, "lib");
-  const dev = join(root, "dev");
+  const disks = join(root, "disks");
   const state = join(root, "state");
   const log = join(root, "log");
   const copied = join(root, "copied");
   const enroll = join(root, "enroll");
   const config = join(root, "config.json");
-  for (const dir of [bin, lib, dev, copied]) mkdirSync(dir);
-  writeFileSync(join(dev, A), "");
+  for (const dir of [bin, lib, disks, copied]) mkdirSync(dir);
+  writeFileSync(join(disks, `${A}-30-4.qcow2`), "");
   const stub = (dir: string, name: string, body = "") => {
     writeFileSync(join(dir, name), `#!/bin/bash\necho "${name} $*" >>${log}\n${body}\n`);
     chmodSync(join(dir, name), 0o755);
@@ -268,35 +268,26 @@ true`,
   chmodSync(join(bin, "awk"), 0o755);
   stub(lib, "cloud-hypervisor");
   const proc = join(root, "proc");
-  const checks = join(root, "checks");
   const env = (extra: Record<string, string>) => ({
     ...extra,
-    PAWS_ISSUE_VM_CHECKS: checks,
     PAWS_ISSUE_VM_PROC: proc,
     PATH: `${bin}:/usr/bin:/bin`,
     PAWS_ISSUE_VM_LIB: lib,
     PAWS_ISSUE_VM_STATE: state,
-    PAWS_ISSUE_VM_DEV: dev,
+    PAWS_ISSUE_VM_DISKS: disks,
     PAWS_ISSUE_VM_ENROLL: enroll,
     PAWS_ISSUE_VM_CONFIG: config,
   });
   const script = join(import.meta.dir, "../deploy/issue-vm/vm.sh");
   const run = (operation: string, instance: string, extra: Record<string, string> = {}) =>
     Bun.spawnSync([script, operation, instance], { env: env(extra) });
-  const runAsync = async (operation: string, instance: string) => {
-    const child = Bun.spawn([script, operation, instance], { env: env({}), stderr: "pipe" });
-    const [code, stderr] = await Promise.all([
-      child.exited,
-      new Response(child.stderr as ReadableStream).text(),
-    ]);
-    return { code, stderr };
-  };
   const calls = () => readFileSync(log, "utf8");
-  return { run, runAsync, calls, lib, dev, state, copied, enroll, config, proc, checks };
+  return { run, calls, lib, disks, state, copied, enroll, config, proc };
 }
 
-test("vm.sh seeds the VM and runs Cloud Hypervisor with its disk, TAP and size, and sets up no host network rules", () => {
-  const { run, calls, lib, dev, state, copied } = vmScript();
+test("vm.sh seeds the VM and runs Cloud Hypervisor with its qcow2 disk, TAP and size, and sets up no host network rules", () => {
+  const { run, calls, lib, disks, state, copied } = vmScript();
+  const disk = join(disks, `${A}-30-4.qcow2`);
   expect(run("prepare", `${A}-7-2-4`).exitCode).toBe(0);
   const network = readFileSync(join(copied, "network-config"), "utf8");
   expect(network).toContain('addresses: [ "10.199.7.2/24" ]');
@@ -305,28 +296,31 @@ test("vm.sh seeds the VM and runs Cloud Hypervisor with its disk, TAP and size, 
   expect(readFileSync(join(copied, "meta-data"), "utf8")).toContain(`instance-id: ${A}-7`);
   expect(readFileSync(join(copied, "user-data"), "utf8")).toBe("#cloud-config\n{}\n");
   expect(existsSync(join(state, `seed-${A}`))).toBe(false);
-  expect(calls()).toContain(`chown paws-issue-vm ${dev}/${A}`);
+  expect(calls()).toContain(`chown -h paws-issue-vm ${disk}`);
+  expect(calls()).toContain(`chown paws-issue-vm:paws-runner ${state}/${A}\n`);
+  expect(calls()).toContain(`chown paws-issue-vm:paws-runner ${state}/${A}/serial.log\n`);
+  expect(statSync(join(state, A)).mode & 0o777).toBe(0o710);
+  expect(statSync(join(state, A, "serial.log")).mode & 0o777).toBe(0o640);
   expect(calls()).not.toContain("systemctl start");
   expect(run("run", `${A}-7-2-4`).exitCode).toBe(0);
   expect(calls()).toContain(
     [
       `cloud-hypervisor --kernel ${lib}/firmware.fd`,
-      `--disk path=${dev}/${A},image_type=raw path=${state}/seed-${A}.img,readonly=on,image_type=raw`,
+      `--disk path=${disk},image_type=qcow2,backing_files=on path=${state}/seed-${A}.img,readonly=on,image_type=raw`,
       "--cpus boot=2 --memory size=4G",
       "--net tap=pawsvm7,ip=10.199.7.1,mask=255.255.255.0,mac=52:54:00:c7:00:07",
-      `--vsock cid=3,socket=${state}/${A}/vsock.sock`,
       `--serial file=${state}/${A}/serial.log --console off --api-socket path=${state}/${A}/api.sock`,
     ].join(" "),
   );
   expect(run("clean", `${A}-7-2-4`).exitCode).toBe(0);
-  expect(calls()).toContain(`chown root ${dev}/${A}`);
+  expect(calls()).toContain(`chown -h root ${disk}`);
   expect(calls()).not.toContain("systemctl stop");
   for (const bad of [`${A}-0-2-4`, `${A}-255-2-4`, `${A}-7-33-4`, `${A}-7-2-129`, `${A}-7-2`, "x"])
     expect(run("prepare", bad).exitCode).toBe(2);
   expect(run("prepare", `${B}-8-2-4`).exitCode).toBe(2);
 });
 
-test("vm.sh moves a staged bootstrap token into the seed once and deletes the seed once Cloud Hypervisor holds it", () => {
+test("vm.sh seeds a staged bootstrap token and deletes the token and the seed once Cloud Hypervisor holds it", () => {
   const { run, copied, enroll, config, state, proc } = vmScript();
   mkdirSync(enroll);
   writeFileSync(join(enroll, A), "bootstrap-token-0123456789\nbinutils libc6-dev");
@@ -352,16 +346,18 @@ test("vm.sh moves a staged bootstrap token into the seed once and deletes the se
     "/var/lib/paws-bootstrap/enrollment-token",
   ]);
   expect(userData).not.toContain("/etc/hosts");
-  expect(existsSync(join(enroll, A))).toBe(false);
   const seed = join(state, `seed-${A}.img`);
   expect(existsSync(seed)).toBe(true);
+  expect(existsSync(join(enroll, A))).toBe(true);
   mkdirSync(join(proc, "4242", "fd"), { recursive: true });
   symlinkSync(join(state, "other.img"), join(proc, "4242", "fd", "3"));
   expect(run("unseed", `${A}-7-2-4`, { MAINPID: "4243" }).exitCode).toBe(0);
   expect(existsSync(seed)).toBe(true);
+  expect(existsSync(join(enroll, A))).toBe(true);
   symlinkSync(seed, join(proc, "4242", "fd", "4"));
   expect(run("unseed", `${A}-7-2-4`, { MAINPID: "4242" }).exitCode).toBe(0);
   expect(existsSync(seed)).toBe(false);
+  expect(existsSync(join(enroll, A))).toBe(false);
   expect(run("prepare", `${A}-7-2-4`).exitCode).toBe(0);
   expect(existsSync(seed)).toBe(true);
   expect(run("clean", `${A}-7-2-4`).exitCode).toBe(0);
@@ -370,6 +366,21 @@ test("vm.sh moves a staged bootstrap token into the seed once and deletes the se
   expect(run("prepare", `${A}-7-2-4`).exitCode).toBe(0);
   expect(readFileSync(join(copied, "user-data"), "utf8")).toBe("#cloud-config\n{}\n");
   expect(existsSync(join(enroll, A))).toBe(false);
+});
+
+test("vm.sh keeps a staged bootstrap token for the next start when Cloud Hypervisor never held the seed", () => {
+  const { run, copied, enroll, config, state } = vmScript();
+  mkdirSync(enroll);
+  writeFileSync(join(enroll, A), "bootstrap-token-0123456789");
+  writeFileSync(config, '{"controlPlaneUrl":"https://paws.test:8787"}\n');
+  expect(run("prepare", `${A}-7-2-4`).exitCode).toBe(0);
+  expect(run("unseed", `${A}-7-2-4`, { MAINPID: "4242" }).exitCode).toBe(0);
+  expect(run("clean", `${A}-7-2-4`).exitCode).toBe(0);
+  expect(existsSync(join(state, `seed-${A}.img`))).toBe(false);
+  expect(run("prepare", `${A}-7-2-4`).exitCode).toBe(0);
+  expect(readFileSync(join(copied, "user-data"), "utf8")).toContain(
+    `content: ${Buffer.from("bootstrap-token-0123456789").toString("base64")}`,
+  );
 });
 
 test("vm.sh has root write the checksum of the VM's agent list, and refuses anything else there", () => {
@@ -408,10 +419,40 @@ test("vm.sh refuses a second unit for the same VM or the same slot", () => {
 });
 
 test("vm.sh cleaning a rejected second unit for a running VM keeps its socket and disk", () => {
-  const { run, calls, dev } = vmScript([`paws-issue-vm@${A}-3-2-4.service`]);
+  const { run, calls } = vmScript([`paws-issue-vm@${A}-3-2-4.service`]);
   expect(run("prepare", `${A}-7-2-4`).exitCode).toBe(2);
   expect(run("clean", `${A}-7-2-4`).exitCode).toBe(0);
-  expect(calls()).not.toContain(`chown root ${dev}/${A}`);
+  expect(calls()).not.toContain("chown -h root");
+});
+
+test.skipIf(process.getuid?.() === 0)(
+  "vm.sh runs the disk that prepare found when the VM's account can't list the disk folder",
+  () => {
+    const { run, calls, disks } = vmScript();
+    expect(run("prepare", `${A}-7-2-4`).exitCode).toBe(0);
+    chmodSync(disks, 0o311);
+    try {
+      expect(run("run", `${A}-7-2-4`).exitCode).toBe(0);
+    } finally {
+      chmodSync(disks, 0o755);
+    }
+    expect(calls()).toContain(`--disk path=${join(disks, `${A}-30-4.qcow2`)},image_type=qcow2`);
+  },
+);
+
+test("vm.sh takes only the one disk file named for the VM, and never a link", () => {
+  const { run, calls, disks } = vmScript();
+  writeFileSync(join(disks, `${B}-30-4.qcow2.part`), "");
+  writeFileSync(join(disks, `${B}-x-4.qcow2`), "");
+  expect(run("prepare", `${B}-8-2-4`).exitCode).toBe(2);
+  writeFileSync(join(disks, `${A}-40-4.qcow2`), "");
+  expect(run("prepare", `${A}-7-2-4`).exitCode).toBe(2);
+  rmSync(join(disks, `${A}-40-4.qcow2`));
+  rmSync(join(disks, `${A}-30-4.qcow2`));
+  symlinkSync("/etc/passwd", join(disks, `${A}-30-4.qcow2`));
+  expect(run("prepare", `${A}-7-2-4`).exitCode).toBe(2);
+  expect(run("clean", `${A}-7-2-4`).exitCode).toBe(0);
+  expect(calls()).not.toContain("chown");
 });
 
 async function host(db: Db) {
@@ -432,7 +473,7 @@ async function host(db: Db) {
 const request = (path: string, method = "GET") =>
   new Request(`https://runner.paws.test${path}`, { method });
 
-test("Paws gives a VM host its slots, VM size and live issue VMs", async () => {
+test("Paws gives a VM host its slots, VM size and live issue VMs, and holds a creating VM it can't give a token", async () => {
   const db = await store();
   await host(db);
   const read = async () =>
@@ -452,12 +493,6 @@ test("Paws gives a VM host its slots, VM size and live issue VMs", async () => {
   await db.run((q) =>
     saveVmHostSteps(q, {
       runnerId: HOST,
-      vmVcpus: 2,
-      vmMemoryGb: 4,
-      vmDiskGb: 30,
-      reserveVcpus: 4,
-      reserveMemoryGb: 8,
-      slotCap: 3,
       updatedAt: 1,
       updatedBy: "ada",
     }),
@@ -468,11 +503,11 @@ test("Paws gives a VM host its slots, VM size and live issue VMs", async () => {
   await vm(db, D, "creating");
   expect(await read()).toEqual({
     vmHost: true,
-    slots: 3,
-    size: { vcpus: 2, memoryGb: 4 },
+    slots: 254,
+    size: { vcpus: 2, memoryGb: 4, diskGb: 30 },
     vms: [
       { id: A, state: "awake", want: "awake" },
-      { id: D, state: "creating", want: "awake" },
+      { id: D, state: "creating", want: "awake", hold: true },
     ],
   });
   expect(await handleVmHostRunnerRequest(request("/v1/other"), HOST, db)).toBeNull();
@@ -495,11 +530,11 @@ test("Paws gives a VM host its slots, VM size and live issue VMs", async () => {
   expect((await report({ running: [A], extra: true }))!.status).toBe(400);
   expect(await (await report({ running: [A, E] }))!.json()).toEqual({
     vmHost: true,
-    slots: 3,
-    size: { vcpus: 2, memoryGb: 4 },
+    slots: 254,
+    size: { vcpus: 2, memoryGb: 4, diskGb: 30 },
     vms: [
       { id: A, state: "awake", want: "awake" },
-      { id: D, state: "creating", want: "awake" },
+      { id: D, state: "creating", want: "awake", hold: true },
     ],
   });
 
@@ -580,47 +615,17 @@ test("the daemon reports its running units before and after a pass that changed 
   expect(reports).toEqual([[A], [B], [B]]);
 });
 
-test("vm.sh asks the running VM over its vsock for the sign-in check and keeps the answer for the runner", async () => {
-  const { runAsync, state, checks } = vmScript([
-    `paws-issue-vm@${A}-7-2-4.service`,
-    `paws-issue-vm@${B}-8-2-4.service`,
-  ]);
+test("vm.sh empties the serial log at each start, so an earlier boot's failure doesn't count", () => {
+  const { run, state } = vmScript();
   mkdirSync(join(state, A), { recursive: true });
-  let answer = "";
-  const asked: string[] = [];
-  const server = Bun.listen({
-    unix: join(state, A, "vsock.sock"),
-    socket: {
-      data(socket, data) {
-        asked.push(data.toString());
-        socket.end(answer);
-      },
-    },
-  });
-  cleanups.push(() => server.stop(true));
-  const check = async (instance: string) => {
-    const { code } = await runAsync("sleep-check", instance);
-    return [code, readFileSync(join(checks, `${instance}.out`), "utf8")];
-  };
-
-  answer = "OK 1073741824\nNo agent sign-ins remain.\npaws-sleep-check-exit=0\n";
-  expect(await check(`${A}-7-2-4`)).toEqual([0, "No agent sign-ins remain.\n"]);
-  expect(asked).toEqual(["CONNECT 7101\n"]);
-  answer = "OK 1073741824\nAgent sign-ins remain: 1 sign-in file\npaws-sleep-check-exit=1\n";
-  expect(await check(`${A}-7-2-4`)).toEqual([1, "Agent sign-ins remain: 1 sign-in file\n"]);
-  answer = "OK 1073741824\nAgent sign-ins remain: 1 sign-in file\n";
-  expect(await check(`${A}-7-2-4`)).toEqual([1, "Agent sign-ins remain: 1 sign-in file\n"]);
-  answer = "";
-  expect(await check(`${A}-7-2-4`)).toEqual([1, "The VM did not answer the sign-in check\n"]);
-
-  const [code, missing] = await check(`${B}-8-2-4`);
-  expect(code).toBe(1);
-  expect(missing).toStartWith("The VM did not answer the sign-in check: ");
-  expect(await check(`${C}-9-2-4`)).toEqual([1, `Issue VM ${C}-9-2-4 is not running\n`]);
-  expect(statSync(join(checks, `${C}-9-2-4.out`)).mode & 0o777).toBe(0o644);
+  writeFileSync(join(state, A, "serial.log"), "PAWS_APT_FAILURE E: old\n");
+  symlinkSync("/etc/hostname", join(state, A, "api.sock"));
+  expect(run("prepare", `${A}-7-2-4`).exitCode).toBe(0);
+  expect(readFileSync(join(state, A, "serial.log"), "utf8")).toBe("");
+  expect(existsSync(join(state, A, "api.sock"))).toBe(false);
 });
 
-test("the polkit rule lets paws-runner start and stop issue VM units and only start their sign-in check", () => {
+test("the polkit rule lets paws-runner start and stop issue VM units and nothing else", () => {
   const rules: ((
     action: { id: string; lookup(name: string): string | undefined },
     subject: { user: string },
@@ -636,57 +641,41 @@ test("the polkit rule lets paws-runner start and stop issue VM units and only st
     );
   for (const verb of ["start", "stop"])
     expect(decide(verb, `paws-issue-vm@${A}-254-32-128.service`)).toBe("yes");
-  expect(decide("start", `paws-issue-vm-sleep-check@${A}-1-2-4.service`)).toBe("yes");
-  expect(decide("stop", `paws-issue-vm-sleep-check@${A}-1-2-4.service`)).toBeUndefined();
   expect(decide("restart", `paws-issue-vm@${A}-1-2-4.service`)).toBeUndefined();
   for (const unit of [
     `paws-issue-vm@${A}-255-2-4.service`,
-    `paws-issue-vm-sleep-check@${A}-0-2-4.service`,
-    `paws-issue-vm-sleep-check@${A}-1-2-4.service x`,
+    `paws-issue-vm@${A}-1-2-4.service x`,
+    `paws-issue-vm-sleep-check@${A}-1-2-4.service`,
     `paws-issue-vm-other@${A}-1-2-4.service`,
   ])
     expect(decide("start", unit)).toBeUndefined();
   expect(decide("start", `paws-issue-vm@${A}-1-2-4.service`, "nobody")).toBeUndefined();
 });
 
-test("the systemd sign-in check starts the VM's check unit and reads why it failed", async () => {
-  const checks = mkdtempSync(join(tmpdir(), "issue-vm-checks-"));
-  cleanups.push(() => rmSync(checks, { recursive: true, force: true }));
-  writeFileSync(join(checks, `${B}-2-2-4.out`), "Agent sign-ins remain: 1 sign-in file\n");
-  const started: string[][] = [];
-  const spawn = ((argv: string[]) => {
-    started.push(argv);
-    const failed = argv.some((arg) => arg.includes(B) || arg.includes(C));
-    return {
-      exited: Promise.resolve(failed ? 3 : 0),
-      stdout: new Response("").body,
-      stderr: new Response("").body,
-    };
+test("the systemd units read only the tail of a VM's serial log, and never through a link", async () => {
+  const state = mkdtempSync(join(tmpdir(), "issue-vm-state-"));
+  cleanups.push(() => rmSync(state, { recursive: true, force: true }));
+  for (const id of [A, B, C]) mkdirSync(join(state, id));
+  writeFileSync(join(state, A, "serial.log"), "x".repeat(70_000) + "PAWS_APT_FAILURE E: gone\n");
+  symlinkSync("/etc/hostname", join(state, B, "serial.log"));
+  const spawn = (() => {
+    throw new Error("no systemctl for a serial log");
   }) as unknown as typeof Bun.spawn;
-  const units = systemdIssueVmUnits(spawn, checks);
-  expect(await units.sleepCheck(issueVmUnit(A, 1, SIZE))).toBeNull();
-  expect(await units.sleepCheck(issueVmUnit(B, 2, SIZE))).toBe(
-    "Agent sign-ins remain: 1 sign-in file\n",
-  );
-  expect(await units.sleepCheck(issueVmUnit(C, 3, SIZE))).toBe(
-    "The sign-in check in the VM failed",
-  );
-  await expect(units.sleepCheck("paws-issue-vm@x.service")).rejects.toThrow("not an issue VM");
-  expect(started[0]).toEqual([
-    "/usr/bin/systemctl",
-    "start",
-    "--no-ask-password",
-    `paws-issue-vm-sleep-check@${A}-1-2-4.service`,
-  ]);
+  const units = systemdIssueVmUnits(spawn, state);
+  const tail = await units.serialTail(issueVmUnit(A, 1, SIZE));
+  expect(tail).toHaveLength(65_536);
+  expect(tail).toEndWith("PAWS_APT_FAILURE E: gone\n");
+  await expect(units.serialTail(issueVmUnit(B, 2, SIZE))).rejects.toThrow();
+  expect(await units.serialTail(issueVmUnit(C, 3, SIZE))).toBe("");
+  await expect(units.serialTail("paws-issue-vm@x.service")).rejects.toThrow("not an issue VM");
 });
 
-test("the host stops a VM that wants asleep only after its sign-in check passes", async () => {
+test("the host stops a VM that Paws wants asleep without asking the guest", async () => {
   const fake = createFakeIssueVmUnits();
   const a = issueVmUnit(A, 1, SIZE);
   fake.active.add(a);
   fake.active.add(issueVmUnit(C, 2, SIZE));
-  fake.refusals.set(a, "  Agent sign-ins remain: 1 sign-in file\n");
-  const wanted: IssueVmHostView = {
+  const result = await reconcileIssueVms(fake.units, {
     vmHost: true,
     slots: 2,
     size: SIZE,
@@ -695,35 +684,67 @@ test("the host stops a VM that wants asleep only after its sign-in check passes"
       { id: B, state: "creating", want: "awake" },
       { id: C, state: "deleting", want: "asleep" },
     ],
-  };
-  const refused = await reconcileIssueVms(fake.units, wanted);
-  expect(refused.refused).toEqual([
-    {
-      machine: { id: A, slot: 1, ...SIZE, unit: a },
-      reason: "Agent sign-ins remain: 1 sign-in file",
-    },
-  ]);
-  expect(refused.stopped.map(({ machine, reason }) => [machine.id, reason])).toEqual([
+  });
+  expect(result.stopped.map(({ machine, reason }) => [machine.id, reason])).toEqual([
+    [A, "asleep"],
     [C, "deleting"],
   ]);
-  expect(refused.started.map((found) => [found.id, found.slot])).toEqual([[B, 2]]);
-  expect(fake.calls.slice(0, 2)).toEqual([`check ${a}`, `stop ${issueVmUnit(C, 2, SIZE)}`]);
-  expect(fake.active.has(a)).toBe(true);
-
-  fake.refusals.delete(a);
-  const slept = await reconcileIssueVms(fake.units, wanted);
-  expect(slept.refused).toEqual([]);
-  expect(slept.stopped.map(({ machine, reason }) => [machine.id, reason])).toEqual([[A, "asleep"]]);
-  expect(fake.calls.slice(-2)).toEqual([`check ${a}`, `stop ${a}`]);
-
-  fake.active.add(a);
-  const broken = { ...fake.units, sleepCheck: () => Promise.reject(new Error("no polkit")) };
-  const failed = await reconcileIssueVms(broken, wanted);
-  expect(failed.refused.map(({ reason }) => reason)).toEqual(["The sign-in check could not run"]);
-  expect(fake.active.has(a)).toBe(true);
+  expect(fake.calls).toEqual([
+    `stop ${a}`,
+    `stop ${issueVmUnit(C, 2, SIZE)}`,
+    `start ${issueVmUnit(B, 1, SIZE)}`,
+  ]);
 });
 
-test("a refused sleep reaches Paws, which fails the host VM's sleep with the reason", async () => {
+test("the host reads a creating VM's failed package install from its serial log, and only that line", async () => {
+  const fake = createFakeIssueVmUnits();
+  const units = [A, B, C, D].map((id, slot) => issueVmUnit(id, slot + 1, SIZE));
+  for (const unit of units) fake.active.add(unit);
+  const control = `\u0007${"y".repeat(400)}`;
+  fake.serial.set(
+    units[0]!,
+    "boot\nPAWS_APT_FAILURE E: first\nPAWS_APT_FAILURE E: Unable to locate package nope\nlogin:",
+  );
+  fake.serial.set(units[1]!, `noise PAWS_APT_FAILURE ${control}\n`);
+  fake.serial.set(units[2]!, "PAWS_APT_FAILURE E: not asked\n");
+  fake.serial.set(units[3]!, "booted\n");
+  const packages = ["binutils"];
+  const result = await reconcileIssueVms(fake.units, {
+    vmHost: true,
+    slots: 4,
+    size: SIZE,
+    vms: [
+      { id: A, state: "creating", want: "awake", packages },
+      { id: B, state: "creating", want: "awake", packages },
+      { id: C, state: "awake", want: "awake", packages },
+      { id: D, state: "creating", want: "awake", packages },
+    ],
+  });
+  expect(result.packageFailures.map(({ machine, reason }) => [machine.id, reason])).toEqual([
+    [A, "E: Unable to locate package nope"],
+    [B, ` ${"y".repeat(282)}`.trim()],
+  ]);
+  expect(result.kept.map((found) => found.id)).toEqual([A, B, C, D]);
+  expect(fake.calls.filter((call) => call.startsWith("serial"))).toEqual([
+    `serial ${units[0]}`,
+    `serial ${units[1]}`,
+    `serial ${units[3]}`,
+  ]);
+  const broken = {
+    ...fake.units,
+    serialTail: () => Promise.reject(new Error("Permission denied")),
+  };
+  const unread = await reconcileIssueVms(broken, {
+    vmHost: true,
+    slots: 4,
+    size: SIZE,
+    vms: [{ id: A, state: "creating", want: "awake", packages }],
+  });
+  expect(unread.packageFailures).toEqual([]);
+  expect(unread.kept.map((found) => found.id)).toEqual([A]);
+});
+
+test("a failed package install reaches Paws, which fails the creating VM, and the host stops a VM only once its sleep is claimed", async () => {
   const db = await store();
   await host(db);
   await db.run((q) =>
@@ -732,83 +753,69 @@ test("a refused sleep reaches Paws, which fails the host VM's sleep with the rea
   await db.run((q) =>
     saveVmHostSteps(q, {
       runnerId: HOST,
-      vmVcpus: 2,
-      vmMemoryGb: 4,
-      vmDiskGb: 30,
-      reserveVcpus: 4,
-      reserveMemoryGb: 8,
-      slotCap: 3,
       updatedAt: 1,
       updatedBy: "ada",
     }),
   );
-  await vm(db, A, "awake");
-  await db.run((q) => setIssueVmWantSteps(q, { id: A, want: "asleep", now: 100 }));
-  let clock = 100;
-  const bodies: unknown[] = [];
-  const daemon = {
-    async issueVmHost(running?: string[], refused?: { id: string; reason: string }[]) {
-      const body =
-        refused === undefined || refused.length === 0
-          ? { running, sleepCheck: true }
-          : { running, refused, sleepCheck: true };
-      bodies.push(body);
-      const posted = new Request("https://runner.paws.test/v1/issue-vms", {
-        method: "POST",
-        body: JSON.stringify(body),
-      });
-      const response = await handleVmHostRunnerRequest(posted, HOST, db, () => clock);
-      return (await response!.json()) as IssueVmHostView;
-    },
-  };
-  const fake = createFakeIssueVmUnits();
-  const a = issueVmUnit(A, 1, SIZE);
-  fake.active.add(a);
-  fake.refusals.set(a, "Agent sign-ins remain: 1 sign-in file");
-  const tick = issueVmReconciler(daemon, fake.units, () => (clock += 30_000));
-  const driver = createHostIssueVmDriver({ store: db, now: () => clock, wait: () => tick() });
-  await expect(
-    driver.sleep(A, { generation: 0, signal: new AbortController().signal }),
-  ).rejects.toThrow(`Issue VM ${A} can't sleep yet: Agent sign-ins remain: 1 sign-in file`);
-  expect(bodies).toEqual([
-    { running: [A], sleepCheck: true },
-    {
-      running: [A],
-      refused: [{ id: A, reason: "Agent sign-ins remain: 1 sign-in file" }],
-      sleepCheck: true,
-    },
-  ]);
-  expect(fake.active.has(a)).toBe(true);
-
-  const bad = (refused: unknown) =>
+  await vm(db, A, "creating");
+  await vm(db, B, "awake");
+  await vm(db, C, "awake");
+  await db.run((q) => setIssueVmWantSteps(q, { id: C, want: "asleep", now: 100 }));
+  const post = (body: unknown) =>
     handleVmHostRunnerRequest(
       new Request("https://runner.paws.test/v1/issue-vms", {
         method: "POST",
-        body: JSON.stringify({ running: [A], refused }),
+        body: JSON.stringify(body),
       }),
       HOST,
       db,
+      () => 200,
     );
-  expect((await bad([{ id: A, reason: "" }]))!.status).toBe(400);
-  expect((await bad([{ id: A, reason: "x", extra: 1 }]))!.status).toBe(400);
-  expect((await bad([{ id: "nope", reason: "x" }]))!.status).toBe(400);
-
-  const unchecked = await handleVmHostRunnerRequest(
-    new Request("https://runner.paws.test/v1/issue-vms", {
-      method: "POST",
-      body: JSON.stringify({ running: [A] }),
-    }),
-    HOST,
-    db,
+  const reason = "E: Unable to locate package nope";
+  const answered = await post({
+    running: [A, B, C],
+    packageFailures: [
+      { id: A, reason },
+      { id: B, reason },
+    ],
+  });
+  expect(answered!.status).toBe(200);
+  expect(((await answered!.json()) as VmHostRunnerView & { vmHost: true }).vms).toEqual([
+    { id: A, state: "creating", want: "awake" },
+    { id: B, state: "awake", want: "awake" },
+    { id: C, state: "awake", want: "awake" },
+  ]);
+  await db.run((q) =>
+    q.exec(q.orm.update(q.t.issueVm).set({ operation: "sleep" }).where(eq(q.t.issueVm.id, C))),
   );
-  expect(((await unchecked!.json()) as IssueVmHostView & { vmHost: true }).vms).toEqual([
-    { id: A, state: "awake" },
+  const claimed = await post({ running: [A, B, C] });
+  expect(((await claimed!.json()) as VmHostRunnerView & { vmHost: true }).vms.at(-1)).toEqual({
+    id: C,
+    state: "awake",
+    want: "asleep",
+  });
+  const failures = await db.run((q) =>
+    q.all(
+      q.orm
+        .select({ id: q.t.issueVm.id, failure: q.t.issueVm.failure })
+        .from(q.t.issueVm)
+        .orderBy(q.t.issueVm.id),
+    ),
+  );
+  expect(failures).toEqual([
+    { id: A, failure: `Installing issue VM packages failed: ${reason}` },
+    { id: B, failure: null },
+    { id: C, failure: null },
   ]);
 
-  fake.refusals.delete(a);
-  clock += 1;
-  await driver.sleep(A, { generation: 0, signal: new AbortController().signal });
-  expect(fake.active.has(a)).toBe(false);
+  for (const bad of [
+    [{ id: A, reason: "" }],
+    [{ id: A, reason: "x", extra: 1 }],
+    [{ id: "nope", reason: "x" }],
+    [{ id: A, reason: "x".repeat(301) }],
+  ])
+    expect((await post({ running: [A], packageFailures: bad }))!.status).toBe(400);
+  expect((await post({ running: [A], refused: [{ id: A, reason: "x" }] }))!.status).toBe(400);
 });
 
 const GIB = 1024 ** 3;
@@ -909,12 +916,6 @@ test("Paws mints one live bootstrap token for a creating host VM whose unit isn'
   await db.run((q) =>
     saveVmHostSteps(q, {
       runnerId: HOST,
-      vmVcpus: 2,
-      vmMemoryGb: 4,
-      vmDiskGb: 30,
-      reserveVcpus: 4,
-      reserveMemoryGb: 8,
-      slotCap: 3,
       updatedAt: 1,
       updatedBy: "ada",
     }),
@@ -949,7 +950,7 @@ test("Paws mints one live bootstrap token for a creating host VM whose unit isn'
   );
   const report = async (running: string[]) =>
     (await (await handleVmHostRunnerRequest(
-      new Request("https://runner.paws.test/v1/issue-vms?disks=1", {
+      new Request("https://runner.paws.test/v1/issue-vms", {
         method: "POST",
         body: JSON.stringify({ running }),
       }),
@@ -1039,7 +1040,7 @@ test("the host holds a creating VM Paws couldn't give a token rather than boot i
   expect([...disk.volumes.keys()]).toEqual([B]);
 });
 
-test("host create waits for enrollment only for a VM Paws gave a token, so older host runners still create", async () => {
+test("host create waits until the VM's runner enrolled with the token Paws gave its host", async () => {
   const db = await store();
   await host(db);
   await db.run((q) =>
@@ -1048,12 +1049,6 @@ test("host create waits for enrollment only for a VM Paws gave a token, so older
   await db.run((q) =>
     saveVmHostSteps(q, {
       runnerId: HOST,
-      vmVcpus: 2,
-      vmMemoryGb: 4,
-      vmDiskGb: 30,
-      reserveVcpus: 4,
-      reserveMemoryGb: 8,
-      slotCap: 3,
       updatedAt: 1,
       updatedBy: "ada",
     }),
@@ -1073,9 +1068,9 @@ test("host create waits for enrollment only for a VM Paws gave a token, so older
   await vm(db, A, "creating");
   await vm(db, B, "creating");
   let clock = 100;
-  const report = async (running: string[], disks: boolean) =>
+  const report = async (running: string[]) =>
     (await (await handleVmHostRunnerRequest(
-      new Request(`https://runner.paws.test/v1/issue-vms${disks ? "?disks=1" : ""}`, {
+      new Request("https://runner.paws.test/v1/issue-vms", {
         method: "POST",
         body: JSON.stringify({ running }),
       }),
@@ -1085,29 +1080,16 @@ test("host create waits for enrollment only for a VM Paws gave a token, so older
     ))!.json()) as Extract<VmHostRunnerView, { vmHost: true }>;
   const call = { generation: 0, signal: new AbortController().signal };
 
-  let polls = 0;
-  const older = createHostIssueVmDriver({
-    store: db,
-    now: () => clock,
-    wait: async () => {
-      polls += 1;
-      clock += 1;
-      await report([A], false);
-    },
-  });
-  await older.create(A, call);
-  expect(polls).toBe(1);
-
-  const token = (await report([], true)).vms.find((row) => row.id === B)?.token;
+  const token = (await report([])).vms.find((row) => row.id === B)?.token;
   expect(token).toBeDefined();
-  polls = 0;
-  const newer = createHostIssueVmDriver({
+  let polls = 0;
+  const driver = createHostIssueVmDriver({
     store: db,
     now: () => clock,
     wait: async () => {
       polls += 1;
       clock += 1;
-      await report([A, B], true);
+      await report([A, B]);
       if (polls === 3)
         await db.transaction((q) =>
           enrollRunnerSteps(q, {
@@ -1120,7 +1102,7 @@ test("host create waits for enrollment only for a VM Paws gave a token, so older
         );
     },
   });
-  await newer.create(B, call);
+  await driver.create(B, call);
   expect(polls).toBe(3);
 });
 
@@ -1133,12 +1115,6 @@ test("the host sends the disks it still holds, and Paws keeps the newest list wi
   await db.run((q) =>
     saveVmHostSteps(q, {
       runnerId: HOST,
-      vmVcpus: 2,
-      vmMemoryGb: 4,
-      vmDiskGb: 30,
-      reserveVcpus: 4,
-      reserveMemoryGb: 8,
-      slotCap: 3,
       updatedAt: 1,
       updatedBy: "ada",
     }),
@@ -1146,7 +1122,7 @@ test("the host sends the disks it still holds, and Paws keeps the newest list wi
   await vm(db, A, "awake");
   const report = (at: number, body: unknown) =>
     handleVmHostRunnerRequest(
-      new Request("https://runner.paws.test/v1/issue-vms?disks=1", {
+      new Request("https://runner.paws.test/v1/issue-vms", {
         method: "POST",
         body: JSON.stringify(body),
       }),
@@ -1157,9 +1133,9 @@ test("the host sends the disks it still holds, and Paws keeps the newest list wi
   const held = () => db.run((q) => vmHostDisksSteps(q, HOST));
   const sent: (string[] | undefined)[] = [];
   const daemon = {
-    async issueVmHost(running: string[], refused?: unknown[], disks?: string[]) {
+    async issueVmHost(running: string[], _failures?: unknown[], disks?: string[]) {
       sent.push(disks);
-      const body = { running, sleepCheck: true, ...(disks ? { disks } : {}) };
+      const body = { running, ...(disks ? { disks } : {}) };
       return (await (await report(100 + sent.length, body))!.json()) as IssueVmHostView;
     },
   };

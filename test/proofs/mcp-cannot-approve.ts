@@ -10,12 +10,9 @@ import {
 } from "../../src/db";
 import {
   createLiveRuntimeReader,
-  MCP_PATH,
   RUNTIME_READ_SCOPE,
-  RUNTIME_TOOL_NAMES,
   WORK_CONTROL_SCOPE,
-  WORK_CONTROL_TOOLS,
-} from "../../src/mcp";
+} from "../../src/outside-requests";
 import { createMcpEndpoint } from "../../src/mcp-oauth";
 import {
   createMcpWorkControl,
@@ -31,6 +28,7 @@ import {
 } from "../../src/workspace";
 import { TEST_STARTER, TEST_WORKSPACE, testWorkItem } from "../start-work";
 import { ACME, type Proof } from "./harness";
+import { LISTED_TOOLS, MCP_ADDRESS, signedInPlugins } from "../signed-in-plugins";
 
 const ORIGIN = "https://paws.proof";
 const CLIENT_ID = "https://proof-client.example/meta.json";
@@ -42,7 +40,9 @@ const hash = (value: string) => createHash("sha256").update(value).digest("hex")
 
 export default {
   covers: [
-    "src/mcp/**",
+    "packages/plugin-mcp-access/**",
+    "src/outside-requests/**",
+    "src/extensions/signed-in.ts",
     "src/mcp-oauth/**",
     "src/mcp-writes/**",
     "src/execution-controls/**",
@@ -80,6 +80,7 @@ export default {
     const refresh = randomBytes(32).toString("base64url");
     await connect(store, facts.workspaceId, access, refresh);
     const endpoint = createMcpEndpoint({
+      plugins: signedInPlugins(),
       signInPath: "/auth/github",
       store,
       origin: () => ORIGIN,
@@ -92,7 +93,7 @@ export default {
       new Response("Not an MCP path", { status: 404 });
     const client = new Client({ name: "Proof client", version: "0.0.1" });
     await client.connect(
-      new StreamableHTTPClientTransport(new URL(`${ORIGIN}${MCP_PATH}`), {
+      new StreamableHTTPClientTransport(new URL(`${ORIGIN}${MCP_ADDRESS}`), {
         requestInit: { headers: { authorization: `Bearer ${access}` } },
         fetch: (input, init) => send(new Request(input.toString(), init)),
       }),
@@ -103,8 +104,7 @@ export default {
       const acting = tools.filter((tool) => tool.annotations?.readOnlyHint !== true);
       expect(
         "tools/list offers only the read tools and pause, resume and stop; none approves or answers",
-        JSON.stringify(names) ===
-          JSON.stringify([...RUNTIME_TOOL_NAMES, ...Object.keys(WORK_CONTROL_TOOLS)].sort()) &&
+        JSON.stringify(names) === JSON.stringify(LISTED_TOOLS) &&
           !acting.some((tool) => DECIDING.test(tool.name)),
         names,
       );
@@ -206,7 +206,6 @@ export default {
       );
     } finally {
       await client.close();
-      await endpoint.close();
     }
     expect(
       "nothing merges",
@@ -260,6 +259,7 @@ async function connect(store: Db, workspaceId: string, access: string, refresh: 
       metadataFetchedAt: now,
     });
     yield* createMcpGrantSteps(q, {
+      address: MCP_ADDRESS,
       id: "proof-grant",
       workspaceId,
       userId: OWNER,

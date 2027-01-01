@@ -126,6 +126,30 @@ test("the next rounded server plus IPv4 hour must fit under the monthly limit", 
   expect(await spent(DEC)).toBe(0.015);
 });
 
+test("the next server hour must fit under the limit of the member it is for", async () => {
+  const { db, create } = await fixture();
+  const limit = (memberMonthlyLimitUsd: number) =>
+    db.run((q) =>
+      saveIssueVmSpendSettingsSteps(q, {
+        workspaceId: "synthetic",
+        defaultLimitUsd: 50,
+        changes: { memberMonthlyLimitUsd },
+        updatedBy: "owner",
+        now: DEC,
+      }),
+    );
+  await create("vm");
+  await create("other");
+  await limit(0.014);
+  expect(await reserve(db, "vm")).toEqual({ ok: false, reason: "member_monthly_limit" });
+  await limit(0.015);
+  expect(await reserve(db, "vm")).toEqual({ ok: true });
+  expect(await reserve(db, "other", { installationId: "also-configured" })).toEqual({
+    ok: false,
+    reason: "member_monthly_limit",
+  });
+});
+
 test("un-enrolled, stopped, and deleting VMs accrue at the persisted rate until exact cleanup", async () => {
   const { db, create, set, deleting, spend: spent } = await fixture();
   await create("vm");

@@ -9,7 +9,6 @@ import {
   parseNewWorkOptions,
   parseProposals,
   renderChosenFiles,
-  renderProposalList,
   renderNewWork,
   createNewWork,
   type NewWorkFields,
@@ -107,10 +106,6 @@ describe("New work form", () => {
       ],
     });
     expect(proposals.map((proposal) => proposal.itemId)).toEqual(["01A", "01B", "01C"]);
-    const rendered = renderProposalList(proposals);
-    expect(rendered).toContain("Proposed by Ada");
-    expect(rendered.indexOf("01A")).toBeLessThan(rendered.indexOf("01B"));
-    expect(rendered.indexOf("01B")).toBeLessThan(rendered.indexOf("01C"));
   });
 
   test("a double submit sends one request with the CSRF header and the client token", async () => {
@@ -548,17 +543,6 @@ describe("New work panel", () => {
       expect(choices(root, "repository").options).toEqual(["Choose later"]);
     });
 
-    test("saved work shows its folder's name, also after the folder was removed", () => {
-      const shownFor = (repository: string) =>
-        renderProposalList(
-          [{ ...fields, itemId: "1", key: "PAWS-1", version: 0, repository }] as never,
-          [WIDGETS],
-        );
-      expect(shownFor(WIDGETS.id)).toContain("widgets");
-      expect(shownFor("local:01GONE")).toContain("A folder that was removed");
-      expect(shownFor("local:01GONE")).not.toContain("local:01GONE");
-    });
-
     const missing = (root: HTMLElement) =>
       root.querySelector<HTMLElement>("[data-new-work-missing]")!;
 
@@ -594,7 +578,7 @@ describe("New work panel", () => {
       const status = root.querySelector<HTMLElement>("[data-panel-status]")!;
       await until(() => status.textContent !== "");
       expect(status.textContent).toBe(
-        "Saved for later. It can start once Paws has what it needs to run.",
+        "Added to backlog. It can start once Paws has what it needs to run.",
       );
       local = { ...local, missing: [] };
       const toggle = Object.assign(new Event("toggle"), { newState: "open" });
@@ -675,6 +659,7 @@ describe("New work panel", () => {
       proposal.version = 1;
       form.mount(root, ENGINE, "live");
       await until(() => form.saved?.[0]?.version === 1);
+      form.openProposal(proposal.itemId, "edit");
       root.querySelector<HTMLButtonElement>('[data-proposal-action="dismiss"]')!.click();
       await until(() => versions.length > 0);
       expect(versions).toEqual([1]);
@@ -746,9 +731,9 @@ describe("New work panel", () => {
         return Response.json({ canStart: true, repositories: ["acme/web"] });
       return Response.json({ key: "PAWS-1" }, { status: 201 });
     }) as unknown as typeof fetch;
-    const { root } = await mounted();
-    await until(() => root.querySelector("[data-proposal-item]") !== null);
-    root.querySelector<HTMLButtonElement>('[data-proposal-action="edit"]')!.click();
+    const { root, form } = await mounted();
+    await until(() => form.saved?.length === 1);
+    form.openProposal(proposal.itemId, "edit");
     const select = root.querySelector<HTMLSelectElement>('[name="repository"]')!;
     expect(select.value).toBe("gone/repo");
     expect(
@@ -861,9 +846,9 @@ describe("New work panel", () => {
         return Response.json({ canStart: true, repositories: ["acme/web"] });
       return Response.json({ key: "PAWS-2" }, { status: 201 });
     }) as unknown as typeof fetch;
-    const { root } = await mounted();
-    await until(() => root.querySelector("[data-proposal-item]") !== null);
-    root.querySelector<HTMLButtonElement>('[data-proposal-action="edit"]')!.click();
+    const { root, form } = await mounted();
+    await until(() => form.saved?.length === 1);
+    form.openProposal(proposal.itemId, "edit");
     expect(root.querySelector<HTMLInputElement>('[name="title"]')!.value).toBe("Old title");
     const panel = root.querySelector<HTMLElement>(".work-panel")!;
     const closed = new Event("toggle") as Event & { newState?: string };
@@ -917,13 +902,13 @@ describe("New work panel", () => {
         return Response.json({ canStart: true, repositories: ["acme/web"] });
       return Response.json({ key: "PAWS-1" }, { status: 201 });
     }) as unknown as typeof fetch;
-    const { root } = await mounted();
-    await until(() => root.querySelector("[data-proposal-item]") !== null);
-    root.querySelector<HTMLButtonElement>('[data-proposal-action="edit"]')!.click();
+    const { root, form } = await mounted();
+    await until(() => form.saved?.length === 1);
+    form.openProposal(proposal.itemId, "edit");
     const priority = root.querySelector<HTMLSelectElement>('[name="proposedPriority"]')!;
     expect(priority.value).toBe("low");
     priority.value = "high";
-    root.querySelector<HTMLButtonElement>('[data-proposal-action="start"]')!.click();
+    form.openProposal(proposal.itemId, "start");
     await until(() => calls.length > 0);
     await until(() => root.querySelector<HTMLElement>("[data-panel-error]")!.hidden === false);
     expect(priority.value).toBe("high");
@@ -935,7 +920,7 @@ describe("New work panel", () => {
     });
 
     allowRevision = true;
-    root.querySelector<HTMLButtonElement>('[data-proposal-action="start"]')!.click();
+    form.openProposal(proposal.itemId, "start");
     await until(() => opened.length === 1);
     expect(calls).toHaveLength(3);
     expect(calls[1]).toMatchObject({ action: "revise", version: 0 });
@@ -1078,4 +1063,18 @@ describe("New work panel", () => {
     await until(() => root.querySelector<HTMLInputElement>('[name="title"]')!.value === "");
     expect(root.querySelector<HTMLInputElement>('[name="title"]')!.disabled).toBe(false);
   });
+});
+
+test("new work exposes the server's queued admission separately from a refusal", async () => {
+  const { send } = stubFetch([
+    json({ error: "Missing repository" }, 400),
+    json({ key: "PAWS-1", created: true, admission: "queued" }, 201),
+  ]);
+  const submit = createNewWorkSubmit(
+    send,
+    () => "csrf",
+    () => "token",
+  );
+  expect(await submit(fields)).toEqual({ ok: false, error: "Missing repository" });
+  expect(await submit(fields)).toEqual({ ok: true, key: "PAWS-1", admission: "queued" });
 });

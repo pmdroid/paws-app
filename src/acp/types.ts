@@ -1,11 +1,16 @@
 import type { AccountRedaction } from "./account-redaction";
-import type { GitCommitIdentity, GitCommitPolicy, HookEvent, WorkspaceHook } from "../core";
+import type {
+  AcceptanceSnapshot,
+  FollowedTurn,
+  GitCommitIdentity,
+  GitCommitPolicy,
+  PausedTurn,
+} from "../core";
 import type { InferenceRoute, RunnerCommand, RunnerResult } from "../runner-protocol";
 import type { AgentInputFile } from "./input-files";
 import type {
   CloseoutFocus,
   CloseoutRoute,
-  CloseoutSessionOptions,
   EarlierFinding,
   PolicyFilesLoad,
   PullRequestDraft,
@@ -14,6 +19,7 @@ import { DEFAULT_MAX_AWAKE_MS } from "../core";
 import type { SessionUpdate, StopReason } from "@agentclientprotocol/sdk";
 import type { CheckpointResult } from "./checkpoint";
 import type { AgentRole } from "./adapters";
+import type { SentSkill } from "./skill-bundle";
 import type { TurnStage } from "./turn-needs";
 import type { AuthCheckResult } from "./auth";
 import type {
@@ -28,7 +34,6 @@ import type {
 } from "./ask-team";
 import type { ArtifactLimits, PublishArtifactHook } from "./artifacts";
 
-export type TurnHook = Omit<WorkspaceHook, "agents"> & { agents: readonly string[] };
 export type TurnProfile = {
   agent: string;
   provider?: string;
@@ -44,7 +49,6 @@ export type RunOutcome = StopReason | "timeout" | "error";
 
 export type AcpEvent =
   | { type: "progress"; text: string; visible?: boolean }
-  | { type: "hook_failed"; hookId: string; hookEvent: HookEvent; command: string; reason: string }
   | {
       type: "auth_checked";
       role: AgentRole;
@@ -107,13 +111,14 @@ export interface RunAgentOptions {
   // Why: A private folder that the runner made for this turn.
   turnHome?: string;
   turnRecoveries?: number | undefined;
+  /* Invariant: The turn that this job already sent. It is looked at, and not sent again. */
+  follows?: FollowedTurn | PausedTurn;
+  /* Invariant: The turn it follows ended badly, and what comes next no longer reads its end. */
+  turnOver?(): Promise<void>;
   beforeRecovery?: () => Promise<void>;
   onAgentProcessState?: (state: "running" | "closeout" | "exited") => void;
   repository?: string;
   skillsRoot?: string;
-  // Why: The folder that holds each agent's versioned skill folder.
-  agentSkills?: string;
-  workspaceHooks?: readonly TurnHook[];
   checkoutExclusions?: readonly string[];
   networkGit?: (args: string[]) => Promise<string>;
   requireProviderSession?: boolean;
@@ -121,12 +126,6 @@ export interface RunAgentOptions {
   resolveProfile?: () => Promise<TurnProfile | undefined>;
   readOnly?: boolean;
   sandbox?: { writable?: string };
-  checkToolHead?: string;
-  checkRunnerId?: string;
-  checksCommand?: Pick<
-    Extract<RunnerCommand, { type: "checks" }>,
-    "rulecheckMode" | "testRetries" | "tool" | "browser"
-  >;
   closeoutChecks?: Extract<RunnerCommand, { type: "run" }>["closeoutChecks"];
   closeoutStopLimits?: Extract<RunnerCommand, { type: "run" }>["closeoutStopLimits"];
   closeoutCheckResults?: Extract<RunnerCommand, { type: "run" }>["closeoutCheckResults"];
@@ -134,14 +133,6 @@ export interface RunAgentOptions {
   closeoutRulesFirst?: boolean;
   fromCi?: readonly string[];
   carried?: readonly string[];
-  testLane?: (placed: {
-    runId: string;
-    runnerId: string;
-    runner: string;
-    attached?: boolean;
-    hold(): Promise<void>;
-  }) => Promise<void>;
-  testNeed?: () => Promise<{ checks: readonly string[]; cpus: number; memoryGb: number } | null>;
   closeoutFocus?: CloseoutFocus;
   closeoutRoute?: CloseoutRoute;
   pullRequestDraft?: PullRequestDraft;
@@ -173,7 +164,6 @@ export interface RunAgentOptions {
   checkpointEnv?: NodeJS.ProcessEnv;
   checkpointIdentity?: GitCommitIdentity;
   commitPolicy?: GitCommitPolicy;
-  withTestPermit?: CloseoutSessionOptions["withTestPermit"];
   closeoutPolicy?: () => Promise<PolicyFilesLoad>;
   githubRead?: { prompt: string };
   accountRedaction?: AccountRedaction;
@@ -184,6 +174,8 @@ export interface RunAgentOptions {
   recall?: (request: unknown) => Promise<string>;
   hostTools?: HostTools;
   extensionNotes?: string[];
+  /* Why: What plugins bring. The repository's own skills are in the checkout. */
+  pluginSkills?: readonly SentSkill[];
   externalDetails?: string;
   livePreview?: import("../runner-protocol").RunnerLivePreview;
   agentSecretEnv?: Record<string, string>;
@@ -193,6 +185,7 @@ export interface RunAgentOptions {
   };
   addRepository?: (repository: unknown) => Promise<HostToolResult>;
   addRepositories?: true;
+  languages?: import("../plugins").LanguageMatch[];
   runtimes?: () => Promise<{
     runtimes: Array<{ tool: string; version: string }>;
     notices: string[];
@@ -217,7 +210,12 @@ export interface RunAgentOptions {
   mainSha?: string;
   commitIdentityAtPublish?: boolean;
   resume?: { sessionId: string; replayPrompt: string };
-  reviewCommand?: { base: string; brief?: string; earlier?: readonly EarlierFinding[] };
+  reviewCommand?: {
+    base: string;
+    acceptance?: AcceptanceSnapshot;
+    brief?: string;
+    earlier?: readonly EarlierFinding[];
+  };
 }
 
 export interface RunAgentResult {
@@ -237,7 +235,7 @@ export interface RunAgentResult {
   interrupted?: boolean;
   handedOver?: boolean;
   handoverFailure?: "commit" | "snapshot" | "publication";
-  failureReason?: "out_of_memory" | "worker_stalled";
+  failureReason?: RunnerResult["failureReason"];
   missingObjects?: { commit: string; objects: string[] };
   transcriptPath?: string;
   authRequired: boolean;
@@ -272,7 +270,6 @@ export interface ExecuteItemOptions extends Omit<RunAgentOptions, "worktreePath"
   startRef?: string;
   workspace?: string;
   storedCandidate?: boolean;
-  mirrors?: boolean;
   promptRunner?: (options: RunAgentOptions) => Promise<RunAgentResult>;
 }
 

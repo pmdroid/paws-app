@@ -62,54 +62,55 @@ const request = {
   purpose: "work" as const,
 };
 
-test("reviewer and implementer turns refuse an unoffered Codex model", async () => {
-  const { db, pair, queue } = await fixture();
-  const runnerId = await pair("runner", 2, null);
-  await signInFixtureRunner(db, runnerId, "codex");
-  await offerFixtureModels(db, runnerId, "codex", ["gpt-6.1-sol"]);
-  await queue("item");
-  const placement = createRunnerPlacement({ store: db, now: () => NOW });
-  for (const role of ["reviewer", "implementer"] as const) {
-    const rejections: unknown[] = [];
-    expect(
-      await placement.candidates({
-        ...request,
-        role,
-        profile: { agent: "codex", model: MODEL },
-        onRejected: (refusal) => void rejections.push(refusal),
-      }),
-    ).toEqual([]);
-    expect(rejections).toContainEqual({
-      runnerId,
+test.each([
+  ["claude", "fable", "sonnet"],
+  ["codex", MODEL, "gpt-6.1-sol"],
+] as const)(
+  "%s placement rejects an unavailable model and refreshes after an agent update",
+  async (agent, model, alternative) => {
+    const { db, pair, queue } = await fixture();
+    const runnerId = await pair("runner");
+    if (agent === "codex") await signInFixtureRunner(db, runnerId, agent);
+    await queue("item");
+    const placement = createRunnerPlacement({ store: db, now: () => NOW });
+    const report = (version: string) =>
+      db.run((q) =>
+        recordRunnerAgentsSteps(q, runnerId, [{ agent, status: "current", version }], NOW),
+      );
+    const check = async (refusal?: object) => {
+      for (const role of ["reviewer", "implementer"] as const) {
+        const rejections: unknown[] = [];
+        const candidates = await placement.candidates({
+          ...request,
+          role,
+          profile: { agent, model },
+          onRejected: (reason) => void rejections.push(reason),
+        });
+        expect(candidates.map((r) => r.id)).toEqual(refusal ? [] : [runnerId]);
+        expect(rejections).toEqual(
+          refusal ? [expect.objectContaining({ runnerId, ...refusal })] : [],
+        );
+      }
+    };
+    await offerFixtureModels(db, runnerId, agent, [alternative]);
+    await check({
       code: "model_not_offered",
-      detail: `codex doesn't offer ${MODEL}`,
-      models: ["gpt-6.1-sol"],
+      detail: `${agent} doesn't offer ${model}`,
+      models: [alternative],
     });
-  }
-  const report = (version: string) =>
-    db.run((q) =>
-      recordRunnerAgentsSteps(q, runnerId, [{ agent: "codex", status: "current", version }], NOW),
-    );
-  await report("2.1.1");
-  await offerFixtureModels(db, runnerId, "codex", [MODEL]);
-  const reasons: string[] = [];
-  const reviewer = {
-    ...request,
-    role: "reviewer",
-    profile: { agent: "codex", model: MODEL },
-    onRejected: ({ detail }: { detail: string }) => void reasons.push(detail),
-  } as const;
-  expect(await placement.candidates(reviewer)).toHaveLength(1);
-  await report("2.13.0");
-  expect(await placement.candidates(reviewer)).toEqual([]);
-  expect(reasons).toEqual(["codex models are not probed yet on this runner"]);
-  await offerFixtureModels(db, runnerId, "codex", [MODEL]);
-  expect(await placement.candidates(reviewer)).toHaveLength(1);
-});
+    await report("2.1.1");
+    await offerFixtureModels(db, runnerId, agent, [model]);
+    await check();
+    await report("2.13.0");
+    await check({ detail: `${agent} models are not probed yet on this runner` });
+    await offerFixtureModels(db, runnerId, agent, [model]);
+    await check();
+  },
+);
 
 test("a catalog probed under an older version counts as not probed", async () => {
   const { db, pair, queue } = await fixture();
-  const runnerId = await pair("jose", 2, null);
+  const runnerId = await pair("jose");
   const report = (version: string) =>
     db.run((q) =>
       recordRunnerAgentsSteps(q, runnerId, [{ agent: "claude", status: "current", version }], NOW),
@@ -133,9 +134,9 @@ test("a catalog probed under an older version counts as not probed", async () =>
 
 test("a turn goes only to the runner whose catalog lists the selected model", async () => {
   const { db, pair, queue } = await fixture();
-  const lagging = await pair("lagging", 2, null);
-  const current = await pair("current", 2, null);
-  const empty = await pair("empty", 2, null);
+  const lagging = await pair("lagging");
+  const current = await pair("current");
+  const empty = await pair("empty");
   await offer(db, lagging, ["gpt-6.1-sol"]);
   await offer(db, current, ["gpt-6.1-sol", MODEL]);
   await queue("item");
@@ -161,7 +162,7 @@ test("a turn goes only to the runner whose catalog lists the selected model", as
 
 test("with no runner offering the model the item waits queued, then starts once a catalog lists it", async () => {
   const { db, pair, queue } = await fixture();
-  const runner = await pair("runner", 2, null);
+  const runner = await pair("runner");
   await offer(db, runner, ["gpt-6.1-sol"]);
   await queue("item");
   const pass = (now: number, role: "implementer" | "reviewer" = "implementer") =>
@@ -189,8 +190,8 @@ test("with no runner offering the model the item waits queued, then starts once 
 
 test("a turn whose agent does not advertise the model drops it from that runner's catalog", async () => {
   const { db, pair, queue, userId } = await fixture();
-  const stale = await pair("stale", 2, null);
-  const other = await pair("other", 2, null);
+  const stale = await pair("stale");
+  const other = await pair("other");
   await offer(db, stale, [MODEL]);
   await offer(db, other, [MODEL]);
   await queue("item");
@@ -287,7 +288,7 @@ test("a quota cooldown names the usage limit and its reset ahead of an unoffered
 
 test("repository profiles need a signed-in runner with the model and effort probes", async () => {
   const { db, pair, queue, userId } = await fixture();
-  const runnerId = await pair("runner", 2, null);
+  const runnerId = await pair("runner");
   await queue("item");
   const placement = createRunnerPlacement({ store: db, now: () => NOW });
   const model = "claude-opus-5-5";
@@ -312,7 +313,7 @@ test("repository profiles need a signed-in runner with the model and effort prob
 
 test("a file's entry with a provider needs that provider's key, never a model a runner lists", async () => {
   const { db, workspace, pair, queue } = await fixture();
-  const runnerId = await pair("runner", 2, null);
+  const runnerId = await pair("runner");
   await signInFixtureRunner(db, runnerId, "opencode");
   await queue("item");
   const model = "maker/one";
@@ -339,7 +340,7 @@ test("a file's entry with a provider needs that provider's key, never a model a 
 
 test("full Claude ids select and place against a catalog of aliases", async () => {
   const { db, pair, queue, userId, workspace } = await fixture();
-  const runnerId = await pair("runner", 2, null);
+  const runnerId = await pair("runner");
   await queue("item");
   await offer(db, runnerId, []);
   const header = JSON.parse((await db.run((q) => latestModelCatalogSteps(q, runnerId, "claude")))!);
@@ -436,7 +437,7 @@ test.each(PROVIDER_CASES)(
   "the file alone decides whether $agent works with its plan login or a provider's key",
   async ({ agent, own, routes }) => {
     const { db, workspace, userId, pair, queue } = await fixture();
-    const runnerId = await pair("runner", 2, null);
+    const runnerId = await pair("runner");
     if (agent !== "claude") await signInFixtureRunner(db, runnerId, agent);
     await queue("item");
     const workspaceId = workspace.id;
@@ -496,7 +497,17 @@ test.each(PROVIDER_CASES)(
       account: { accountId: native.accountId, bindingId: native.id, named: true },
       low: false,
     });
+    const usePlan = (enabled: 0 | 1) =>
+      seed(db, (q) =>
+        q.orm
+          .update(q.t.agentAccount)
+          .set({ enabled })
+          .where(eq(q.t.agentAccount.id, native.accountId)),
+      );
     if (own) {
+      expect(await fit(own)).toMatchObject({ account: { accountId: native.accountId } });
+      // Why: The key of the agent's own maker pays only while no plan login of the owner does.
+      await usePlan(0);
       const found = await fit(own);
       expect(found).toMatchObject({ account: { accountId: keys.get(own) } });
       expect(found).not.toHaveProperty("account.route");
@@ -539,23 +550,25 @@ test.each(PROVIDER_CASES)(
       });
     for (const [provider, id] of keys) {
       await observe("exhausted", id, NOW);
-      expect(await fit(provider)).toMatchObject({ code: "exhausted" });
+      // Why: The plan login that is off is refused too, so the key's own reason can come second.
+      expect(JSON.stringify(await fit(provider))).toContain('"code":"exhausted"');
       await observe("ok", id, NOW + 1);
       await observe("auth_required", id, NOW + 2);
       expect(await fit(provider)).toHaveProperty("reason");
       await seed(db, (q) =>
         q.orm.update(q.t.agentAccount).set({ removedAt: NOW }).where(eq(q.t.agentAccount.id, id)),
       );
-      expect(await fit(provider)).toMatchObject({ code: "removed" });
+      expect(JSON.stringify(await fit(provider))).toContain('"code":"removed"');
       if (provider !== own) expect(await placed(provider)).toBeUndefined();
     }
+    await usePlan(1);
     expect(await fit()).toMatchObject({ account: { accountId: native.accountId } });
   },
 );
 
 test("the file check, the choice of runner and the final check agree on which models are the same", async () => {
   const { db, pair, queue, userId } = await fixture();
-  const runnerId = await pair("runner", 2, null);
+  const runnerId = await pair("runner");
   await queue("item");
   const placement = createRunnerPlacement({ store: db, now: () => NOW });
   const usage = {

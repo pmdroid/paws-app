@@ -2,8 +2,8 @@ import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
 import { createHash } from "node:crypto";
 import {
   applyWorkItemEvent,
+  recordWaitSteps,
   beginImplementRun,
-  beginMergeCall,
   claimNextJob,
   completeJob,
   bindWorkItemRepository,
@@ -17,6 +17,7 @@ import {
 } from "../../../db";
 import { createLiveStatusProvider } from "./provider";
 import { tempStore } from "../../../../test/pglite";
+import { beginMergeCall } from "../../../../test/merge-calls";
 
 const T0 = Date.parse("2026-11-01T10:00:00.000Z");
 
@@ -46,7 +47,8 @@ async function waiting(
   db: Db,
   id: string,
   at: number,
-  payload: Record<string, unknown> = { mergeWait: { reason: "ci", message: "CI is running" } },
+  payload: Record<string, unknown> = {},
+  reason: "ci" | "ahead" = "ci",
 ) {
   await insertQueuedItem(db, {
     id,
@@ -72,6 +74,9 @@ async function waiting(
       resolved: { sources: { order: "rule" }, rule: { label: "hotfix" } },
     },
     at + 3,
+  );
+  await db.transaction((q) =>
+    recordWaitSteps(q, { itemId: id, reason, line: "CI is running" }, at),
   );
   await enqueueJob(db, {
     queue: "github.merge",
@@ -152,8 +157,8 @@ async function reads(count: number) {
 }
 
 const RESPONSE_DIGESTS = [
-  "938d7386e98f5dd36b11cf09b6f8e775c0fd735b83779bbfe1aa0ca683fa1855",
-  "645f992371671f1ffaf0c9fcc6038b19df350be38fd5ee809dd5a4bf4f69be58",
+  "bd233761aefa3406aea7609fb376306c47bee0aa4de2a818efa926d13e2d6096",
+  "e52f8f253d10490a8950b403946fb4f953effebe35b42f57e8f25a8527d24252",
 ];
 
 describe("the merge queue", () => {
@@ -179,18 +184,16 @@ test("reports the merge phase and current CI checks across dashboard reads", asy
     completedAt: null,
   }));
   const payload = {
-    mergeWait: { reason: "ci", at: T0 + 500 },
     ciWaitHead: head,
-    ciWaitStartedAt: T0,
     ciWaitChecks: checks,
   };
   await waiting(db, "PAS-1", T0, payload);
   await completeJob(db, (await claimNextJob(db, { now: T0 + 4 }))!, T0 + 5);
   await waiting(db, "PAS-2", T0, payload);
   await beginMergeCall(db, "PAS-2", head, T0 + 5);
-  await waiting(db, "PAS-3", T0, { ...payload, mergeWait: { reason: "ahead" } });
+  await waiting(db, "PAS-3", T0, payload, "ahead");
   await waiting(db, "PAS-4", T0, payload);
-  await waiting(db, "PAS-5", T0, { mergeWait: payload.mergeWait });
+  await waiting(db, "PAS-5", T0, {});
   await waiting(db, "PAS-6", T0, { ...payload, ciWaitChecks: [...checks, null] });
   await waiting(db, "PAS-7", T0, { ...payload, ciWaitChecks: [{ ...checks[0], required: false }] });
   const provider = createLiveStatusProvider(db, { now: () => new Date(T0 + 60_000), env: {} });

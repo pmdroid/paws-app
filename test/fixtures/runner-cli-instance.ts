@@ -115,7 +115,6 @@ if (process.argv[2] === "job") {
   const config = {
     controlPlaneUrl: `https://localhost:${browser.port}`,
     serverCa: tls.cert,
-    allowedRepositories: ["local/fixture"],
     enrollmentToken: (
       await coordinator.control.createEnrollment(principal, { name: "CLI fixture" })
     ).token,

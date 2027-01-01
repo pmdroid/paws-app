@@ -1,3 +1,4 @@
+import { createElement } from "react";
 import {
   contextFacts,
   contextMeter,
@@ -6,38 +7,19 @@ import {
   contextTotal,
   workspaceContext,
 } from "./workspace-context";
-import type { ItemState } from "../contract";
 import { ISSUE_VM_DEFAULTS } from "../issue-vm-settings";
 import { journalCaught } from "../journal";
 import { readCsrfToken } from "./csrf";
 import { clock, esc } from "./format";
-import {
-  recoveryNote,
-  issueVmPhaseLabel,
-  issueVmProviderLabel,
-  type IssueVmRow,
-} from "./issue-vms";
+import { issueVmTable } from "./issue-vm-table";
+import type { IssueVmRow } from "./issue-vms";
 import { pluginLink } from "./plugin-requests";
-import { routeHref } from "./route";
-import {
-  paintSettingsActions,
-  settingsFacts,
-  settingsNumber,
-  settingsStatus,
-  settingsTable,
-  settingsTag,
-  settingsUsage,
-} from "./settings-markup";
-import { settingsAreEditable } from "./settings-pages";
+import { RestartPaws } from "./restart-paws";
+import { settingsFacts, settingsStatus, settingsTable } from "./settings-markup";
 import { paintSaveBar } from "./settings-save-bar";
 import { renderMarkup } from "./theme";
-import {
-  settingsChoice,
-  settingsFold,
-  settingsRow,
-  settingsSection,
-  statusGlyph,
-} from "./ui/design-markup";
+import { settingsChoice, settingsFold, settingsRow, settingsSection } from "./ui/design-markup";
+import { usd, vmSpendUsage, type VmSpend } from "./vm-spend";
 import type { VmPluginStatus, VmProviderStatus } from "./vm-provider-catalogue";
 
 type Limits = { perMember: number; workspaceMax: number; deleteAfterHours: number };
@@ -50,22 +32,24 @@ type Member = {
   limit: number;
   grant: Grant | null;
 };
-type FailingDelete = { id: string; itemId: string; memberUserId: string; failure: string | null };
-type HostSize = Record<string, number | null>;
+type FailingDelete = {
+  id: string;
+  itemId: string | null;
+  memberUserId: string;
+  failure: string | null;
+};
 type Host = {
   runnerId: string;
   vmHost: boolean;
-  settings: HostSize;
-  slots: { slots: number; reason: string };
+  cpuCount: number | null;
+  memoryTotalBytes: number | null;
 };
 const PROVIDERS_PATH = "/api/settings/vm-providers";
 const ORDER_PATH = "/api/settings/issue-vm/provider-order";
 type Note = { text: string; failed: boolean };
 type CatalogSize = { vcpus: number; memoryGb: number; diskGb: number; hourlyUsd: number | null };
-type Spend = {
-  month: string;
-  spentUsd: number | null;
-  monthlyLimitUsd: number;
+type Spend = VmSpend & {
+  memberMonthlyLimitUsd: number;
   prices?: Record<string, number | null>;
   catalog?: {
     checkedAt: string;
@@ -115,47 +99,24 @@ const LIMITS: LimitField[] = [
     fallback: `Default ${asleep(ISSUE_VM_DEFAULTS.deleteAfterHours)}`,
   },
 ];
-const SIZE = [
-  { key: "vmVcpus", label: "CPUs per VM", unit: "vCPU", min: 1, max: 32 },
-  { key: "vmMemoryGb", label: "Memory per VM", unit: "GB", min: 1, max: 128 },
-  { key: "vmDiskGb", label: "Disk per VM", unit: "GB", min: 10, max: 500 },
-  { key: "reserveVcpus", label: "CPUs kept for the host", unit: "vCPU", min: 0, max: 64 },
-  { key: "reserveMemoryGb", label: "Memory kept for the host", unit: "GB", min: 0, max: 256 },
-  { key: "slotCap", label: "Most VMs at once", unit: "optional", min: 1, max: 64 },
-] as const;
-const HOST_SIZES = [
-  "2/4/30",
-  "2/8/30",
-  "4/8/30",
-  "4/8/60",
-  "4/16/60",
-  "8/16/60",
-  "8/16/100",
-  "8/32/100",
-  "16/32/100",
-  "16/64/200",
-];
-const REASON: Record<string, string> = {
-  cpu: "limited by vCPU",
-  memory: "limited by memory",
-  disk: "limited by disk",
-  cap: "limited by the most VMs at once",
-  unknown: "the runner has not reported its CPUs and memory yet",
-};
-const VM_STATES: Record<IssueVmRow["state"], [ItemState, string]> = {
-  creating: ["awaiting_input", "Creating"],
-  awake: ["running", "Running"],
-  asleep: ["queued", "Asleep"],
-  unknown: ["stopped", "Status unknown"],
-  deleting: ["verifying", "Removing"],
-  failed: ["needs_human", "Failed"],
-};
-const MEMBER_LEDE =
-  "An issue VM is a machine of its own for one delegated issue. A workspace admin sets who may use them, where they run, and what they cost.";
 const GRANT_FORM = "issue-vm-grant-form";
 const HOST_FORM = "vm-host-add-form";
-const SPEND_LIMIT = "issue-vm-spend-limit";
+const SPEND_LIMITS = [
+  {
+    key: "monthlyLimitUsd",
+    id: "issue-vm-spend-limit",
+    label: "Monthly limit for everyone",
+    hint: "Paws holds new cloud issue VMs when everyone's spend together reaches this. VMs on your own hosts aren't counted.",
+  },
+  {
+    key: "memberMonthlyLimitUsd",
+    id: "issue-vm-member-spend-limit",
+    label: "Monthly limit for each member",
+    hint: "Paws holds a member's work that needs a cloud VM when their own spend reaches this. Each member sees their spend in Settings › VM costs.",
+  },
+] as const;
 const NETWORK = "issue-vm-network";
+const NETWORK_RESTART = "issue-vm-network-restart";
 const PRIVATE_NETWORKS = "issue-vm-network-private";
 const PREVIEW_HOST = "issue-vm-network-preview";
 const FACT: Record<string, string> = {
@@ -170,7 +131,6 @@ const FACT: Record<string, string> = {
   https: "HTTPS",
 };
 const DAY = 86_400_000;
-const usd = (value: number) => `$${value.toFixed(2)}`;
 const hourlyUsd = new Intl.NumberFormat("en-US", {
   style: "currency",
   currency: "USD",
@@ -178,28 +138,10 @@ const hourlyUsd = new Intl.NumberFormat("en-US", {
 });
 const perHour = (value: number) => `<strong>${hourlyUsd.format(value)}/hr</strong>`;
 const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
-const machine = (size: string) => {
-  const [vcpus, memory, disk] = size.split("/");
-  return `${vcpus} vCPU / ${memory} GB / ${disk} GB disk`;
-};
 const catalogSize = ({ vcpus, memoryGb, diskGb }: CatalogSize) =>
-  machine(`${vcpus}/${memoryGb}/${diskGb}`);
-const hostField = (id: string, key: string) => `vm-host-${id}-${key}`;
+  `${vcpus} vCPU / ${memoryGb} GB / ${diskGb} GB disk`;
 const list = (items: string) => `<div class="settings-lines">${items}</div>`;
 const networkName = (id: string) => id.charAt(0).toUpperCase() + id.slice(1);
-
-function monthName(month: string) {
-  const date = new Date(`${month}-01T00:00:00Z`);
-  return Number.isNaN(date.getTime())
-    ? month
-    : date.toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
-}
-
-function since(ms: number) {
-  const minutes = Math.max(0, Math.floor(ms / 60_000));
-  if (minutes < 60) return `${minutes}m`;
-  return minutes < 2880 ? `${Math.floor(minutes / 60)}h` : `${Math.floor(minutes / 1440)}d`;
-}
 
 function usualSize({ catalog, prices }: Spend, provider: string) {
   return catalog?.sizes[provider]?.find((size) => size.hourlyUsd === prices?.[provider]);
@@ -213,32 +155,6 @@ function providerState({ installed, canPlace, status }: VmPluginStatus): string 
   if (status.check?.state === "rejected") return settingsStatus("bad", "Key rejected");
   if (status.check?.state === "unreachable") return settingsStatus("bad", "Can't be reached");
   return settingsStatus("ok", "On for new VMs");
-}
-
-function vmRow(vm: IssueVmRow, now: number) {
-  const [glyph, name] =
-    vm.installed === false
-      ? (["needs_human", "Plugin not installed"] as const)
-      : VM_STATES[vm.state];
-  const label =
-    vm.installed === false || vm.phase === undefined ? name : issueVmPhaseLabel(vm.phase);
-  const href = esc(routeHref({ view: "issues", id: vm.identifier }));
-  const failure =
-    vm.installed === false
-      ? recoveryNote(vm)
-      : vm.state === "failed"
-        ? (vm.detail ?? vm.failure?.split(/\r?\n/, 1)[0])
-        : null;
-  return {
-    cells: [
-      `<span title="${esc(label)}">${statusGlyph({ state: glyph, label, glyphOnly: true })}</span>`,
-      `<a href="${href}" data-issue-link>${esc(vm.identifier)}</a>`,
-      `<span title="${esc(vm.title)}">${esc(vm.title)}</span>${failure ? `<small title="${esc(failure)}">${esc(failure)}</small>` : ""}`,
-      esc(vm.hostRunnerName ?? issueVmProviderLabel(vm)),
-      vm.spec ? `${vm.spec.vcpus} vCPU / ${vm.spec.memoryGb} GB` : "Not known",
-      since(now - vm.stateSince),
-    ],
-  };
 }
 
 async function request<T>(engine: string, path: string, method = "GET", body?: unknown) {
@@ -264,11 +180,43 @@ async function request<T>(engine: string, path: string, method = "GET", body?: u
   return data as T;
 }
 
+const machineTabs = [
+  ["vm-capacity", "Capacity"],
+  ["vm-providers", "Providers"],
+  ["vm-hosts", "VM hosts"],
+  ["test-vm", "Diagnostics"],
+] as const;
+
 export function createIssueVmSettings() {
   let root: HTMLElement | undefined;
   let engine: string | null = null;
   let loaded = false;
-  let limits: Partial<Limits> | null = null;
+  let selectedPanel = "vm-capacity";
+  // Why: Keep all settings in one form so edits survive switching sections and Save still checks every field.
+  const selectPanel = (id: string) => {
+    if (!root) return;
+    selectedPanel = id;
+    for (const button of root.querySelectorAll<HTMLElement>("[data-vm-tab]")) {
+      if (button.dataset.vmTab === id) button.setAttribute("aria-current", "page");
+      else button.removeAttribute("aria-current");
+    }
+    const body = root.closest(".settings-body") ?? root;
+    for (const [key] of machineTabs) {
+      const panel = body.querySelector<HTMLElement>("#" + key);
+      if (panel) panel.hidden = key !== id;
+    }
+  };
+  const revealInvalid = (event: Event) => {
+    const panel = (event.target as HTMLElement).closest("[data-vm-panel]");
+    if (
+      panel?.id &&
+      root
+        ?.querySelector("#issue-vm-settings-form :is(input,select,textarea):invalid")
+        ?.closest("[data-vm-panel]") === panel
+    )
+      selectPanel(panel.id);
+  };
+  let limits: Limits | null = null;
   let spend: Spend | null = null;
   let order: string[] = [];
   let providers: VmProviderStatus | null = null;
@@ -285,7 +233,6 @@ export function createIssueVmSettings() {
   let recipient = "";
   let draft = new Map<string, string>();
 
-  const admin = () => settingsAreEditable();
   const off = () => (busy ? " disabled" : "");
   const hostName = (id: string) => runners.find((runner) => runner.id === id)?.name ?? id;
   const note = (key: string) => {
@@ -304,17 +251,6 @@ export function createIssueVmSettings() {
     const rows = LIMITS.flatMap(({ key, label, hint, choices, name, fallback }) => {
       const value = limits?.[key];
       if (value === undefined) return [];
-      if (!admin())
-        return [
-          settingsRow(
-            {
-              label,
-              hint:
-                key === "perMember" ? "How many issue VMs one member may run at once." : undefined,
-            },
-            name(value),
-          ),
-        ];
       const id = limitId(key);
       const selected = Number(shown(id, String(value)));
       const options = [...new Set([...choices, value, selected])]
@@ -325,16 +261,8 @@ export function createIssueVmSettings() {
         )
         .join("");
       const select = `<select id="${id}" name="${key}" data-saved="${value}" aria-describedby="${id}-hint ${id}-default">${options}</select>`;
-      return [settingsRow({ label, controlId: id, hint }, defaulted(id, select, fallback))];
+      return [settingsRow({ label, controlId: id, help: hint }, defaulted(id, select, fallback))];
     });
-    const own = admin() ? undefined : members[0];
-    if (own?.grant)
-      rows.push(
-        settingsRow(
-          { label: "Your grant", hint: "Replaces the limit for each member until it ends." },
-          `${own.grant.limit} at once until ${day(own.grant.endsAt)}`,
-        ),
-      );
     if (notes.limits) rows.push(settingsRow({ label: "Limits" }, note("limits")));
     return rows.length ? `${settingsSection("Who may use them")}${rows.join("")}` : "";
   };
@@ -378,11 +306,9 @@ export function createIssueVmSettings() {
         ? [`<p>${esc(label)}</p><p data-usual-price="${esc(id)}">${perHour(price)}</p>`]
         : [];
     });
-    const hint = admin()
-      ? "What the ledger charges for cloud issue VMs of the usual size."
-      : undefined;
+    const hint = "What the ledger charges for cloud issue VMs of the usual size.";
     const hourly = usual.length
-      ? settingsRow({ label: "Hourly prices", hint }, usual.map(list).join(""))
+      ? settingsRow({ label: "Hourly prices", help: hint }, usual.map(list).join(""))
       : "";
     if (rows.length === 0) return `${hourly}${unlisted}`;
     return `${hourly}${settingsFold(
@@ -411,75 +337,39 @@ export function createIssueVmSettings() {
         ? `${settingsSection("Cost")}${settingsRow({ label: "This month" }, note("spend"))}`
         : "";
     const { spentUsd, monthlyLimitUsd: limit, month } = spend;
-    const exhausted =
-      spentUsd === null
-        ? `<div role="alert" data-spend-unknown>${settingsStatus("attention", "Some VM costs are unknown. New cloud issue VMs are on hold until Paws can check the monthly limit.")}</div>`
-        : spentUsd >= limit
-          ? `<div role="alert" data-spend-exhausted>${settingsStatus("bad", "The monthly limit is reached: no new cloud issue VMs start this month.")}</div>`
-          : "";
     const unavailable =
       providers !== null &&
       !providers.plugins.some(({ canPlace, status }) => canPlace && status.set && !status.off)
         ? `<div data-spend-unavailable>${settingsStatus("attention", "No VM provider plugin is enabled for new cloud issue VMs.")}</div>`
         : "";
-    const usage =
-      spentUsd === null
-        ? `<p>Unknown spend against a ${usd(limit)} limit</p>`
-        : settingsUsage({
-            label: monthName(month),
-            value: `${usd(spentUsd)} of ${usd(limit)}`,
-            used: limit > 0 ? spentUsd : 1,
-            limit: limit > 0 ? limit : 1,
-          });
-    const field = admin()
-      ? settingsRow(
-          {
-            label: "Monthly limit",
-            controlId: SPEND_LIMIT,
-            hint: "Paws holds new cloud issue VMs when spend reaches this. VMs on your own hosts aren't counted.",
-          },
-          defaulted(
-            SPEND_LIMIT,
-            `<div class="settings-number"><input id="${SPEND_LIMIT}" name="monthlyLimitUsd" type="number" inputmode="decimal" min="0" max="1000000" step="0.01" required value="${esc(shown(SPEND_LIMIT, limit.toFixed(2)))}" data-saved="${limit.toFixed(2)}" aria-describedby="${SPEND_LIMIT}-hint ${SPEND_LIMIT}-default"><span class="settings-unit">USD / month</span></div>`,
-            `Default ${ISSUE_VM_DEFAULTS.monthlyLimitUsd}`,
-          ),
-        )
-      : "";
+    const fields = SPEND_LIMITS.map(({ key, id, label, hint }) => {
+      const value = spend![key].toFixed(2);
+      return settingsRow(
+        { label, controlId: id, help: hint },
+        defaulted(
+          id,
+          `<div class="settings-number"><input id="${id}" name="${key}" type="number" inputmode="decimal" min="0" max="1000000" step="0.01" required value="${esc(shown(id, value))}" data-saved="${value}" aria-describedby="${id}-hint ${id}-default"><span class="settings-unit">USD / month</span></div>`,
+          `Default ${ISSUE_VM_DEFAULTS.monthlyLimitUsd}`,
+        ),
+      );
+    }).join("");
     return `${settingsSection("Cost")}${settingsRow(
       {
-        label: "This month",
-        hint: `Spend from the VM cost ledger for ${month}${admin() ? ", against the monthly limit" : ""}.`,
+        label: "Everyone this month",
+        help: `What the cloud issue VMs of all members cost in ${month}, against the workspace's monthly limit.`,
       },
-      `${usage}${exhausted}${unavailable}`,
-    )}${field}${pricesRow(spend)}`;
+      `${vmSpendUsage({ month, spentUsd, monthlyLimitUsd: limit }, "The workspace's monthly limit is reached: no new cloud issue VMs start this month.")}${unavailable}`,
+    )}${fields}${pricesRow(spend)}`;
   };
 
   const vmsSection = () => {
     if (vms === null && !notes.vms) return "";
-    const table =
-      vms === null
-        ? note("vms")
-        : settingsTable({
-            label: "Live and recent issue VMs",
-            columns: [
-              { label: "State", hidden: true },
-              { label: "Issue" },
-              { label: "Title" },
-              { label: "Where" },
-              { label: "Size" },
-              { label: "Since", end: true },
-            ],
-            rows: vms.map((vm) => vmRow(vm, Date.now())),
-            empty: "No issue VMs right now.",
-          });
-    return `${settingsSection(admin() ? "Issue VMs in use" : "Your issue VMs")}${settingsRow(
+    return `${settingsSection("Issue VMs in use")}${settingsRow(
       {
         label: "Live and recent",
-        hint: admin()
-          ? "Every issue VM still creating, awake, or asleep, plus failures from the last day. Members only see their own."
-          : "Members only see their own issue VMs.",
+        help: "Every issue VM still creating, awake, or asleep, plus failures from the last day. Members see their own in Settings › VM costs.",
       },
-      `<div class="settings-vm-list">${table}</div>`,
+      vms === null ? note("vms") : issueVmTable(vms, "Live and recent issue VMs"),
     )}`;
   };
 
@@ -504,7 +394,6 @@ export function createIssueVmSettings() {
     </div></details>`;
   };
   const grantsSection = () => {
-    if (!admin()) return "";
     const granted = members.filter((member) => member.grant !== null);
     const busiest = members
       .filter((member) => member.inUse.total > 0)
@@ -547,7 +436,7 @@ export function createIssueVmSettings() {
     return `${settingsSection("Extra usage")}${settingsRow(
       {
         label: "Grants",
-        hint: "Give one member a higher limit until a date. A grant replaces the default until it ends.",
+        help: "Give one member a higher limit until a date. A grant replaces the default until it ends.",
       },
       `${active}${grantForm()}${note("grants")}`,
     )}${usage}`;
@@ -559,7 +448,7 @@ export function createIssueVmSettings() {
     const rows = failingDeletes
       .map(
         (row) =>
-          `<li data-vm-delete-failing="${esc(row.id)}"><span class="mono">${esc(row.id)}</span> for ${esc(row.itemId)} (${esc(owner(row.memberUserId))}): ${esc(row.failure ?? "The delete failed.")}</li>`,
+          `<li data-vm-delete-failing="${esc(row.id)}"><span class="mono">${esc(row.id)}</span> for ${esc(row.itemId ?? "a workflow")} (${esc(owner(row.memberUserId))}): ${esc(row.failure ?? "The delete failed.")}</li>`,
       )
       .join("");
     return `${settingsSection("Failing deletes")}${settingsRow(
@@ -568,57 +457,29 @@ export function createIssueVmSettings() {
     )}`;
   };
 
-  const hostValue = (host: Host, key: string) => {
-    const value = host.settings[key];
-    return value === null || value === undefined ? "" : String(value);
-  };
-  const vmSize = (value: (key: string) => string) =>
-    [value("vmVcpus"), value("vmMemoryGb"), value("vmDiskGb")].join("/");
-  const hostRow = (host: Host) => {
-    const id = host.runnerId;
-    const size = host.settings;
-    const current = vmSize((key) => hostValue(host, key));
-    const chosen = vmSize((key) => shown(hostField(id, key), hostValue(host, key)));
-    const sizes = [...new Set([current, ...HOST_SIZES])].sort((a, b) => {
-      const [x, y] = [a.split("/").map(Number), b.split("/").map(Number)];
-      return x[0]! - y[0]! || x[1]! - y[1]! || x[2]! - y[2]!;
-    });
-    const known = sizes.includes(chosen);
-    const options = sizes
-      .map(
-        (value) =>
-          `<option value="${value}"${value === chosen ? " selected" : ""}>${machine(value)}</option>`,
-      )
-      .join("");
-    const fields = SIZE.map(({ key, label, unit, min, max }) => {
-      const field = hostField(id, key);
-      return `<div data-saved-field="${esc(hostValue(host, key))}"><label for="${field}">${label}</label>${settingsNumber(
-        {
-          id: field,
-          name: field,
-          value: shown(field, hostValue(host, key)),
-          unit,
-          min,
-          max,
-          step: 1,
-          required: key !== "slotCap",
-        },
-      )}</div>`;
-    }).join("");
+  const hostRow = ({ runnerId: id, cpuCount, memoryTotalBytes }: Host) => {
+    const facts: [string, string][] = [
+      [
+        "Machine",
+        cpuCount === null || memoryTotalBytes === null
+          ? "The runner has not reported its CPUs and memory yet"
+          : `${cpuCount} vCPU / ${Math.round(memoryTotalBytes / 1024 ** 3)} GB memory`,
+      ],
+    ];
+    if (vms)
+      facts.push([
+        "Issue VMs",
+        `${vms.filter((vm) => vm.hostRunnerName === hostName(id) && vm.state !== "failed").length} in use`,
+      ]);
     return settingsRow(
       {
         label: hostName(id),
-        controlId: `vm-host-size-${id}`,
-        hint: "A Linux runner shared as a workspace host. This size sets its slots, and the disk of VMs whose repository asks for none. Reserves stay free for the host itself.",
+        help: "A Linux runner shared as a workspace host. Each repository asks for the size of its VMs in .agents/paws.yaml. Paws keeps 4 vCPU and 8 GB of the machine free for the host itself.",
       },
-      `<div class="settings-lines"><p data-slots="${id}">${plural(host.slots.slots, "slot")}, ${REASON[host.slots.reason] ?? esc(host.slots.reason)} · each VM ${machine(current)}</p></div>
-      <p class="settings-unit">Keeps ${plural(size.reserveVcpus ?? 0, "vCPU")} and ${size.reserveMemoryGb} GB for the host${size.slotCap ? `, at most ${plural(size.slotCap, "VM")}` : ""}.</p>
-      <select id="vm-host-size-${id}" data-host-size="${id}">${options}<option value="custom"${known ? "" : " selected"}>Custom size</option></select>
-      <details id="vm-host-edit-${id}"><summary>Custom size, reserves and most VMs</summary><div class="settings-vm-fields settings-vm-pairs">${fields}</div></details>`,
+      `<div data-vm-host="${esc(id)}">${settingsFacts(facts)}</div>`,
     );
   };
   const hostsSection = () => {
-    if (!admin()) return "";
     const shownHosts = [...hosts.values()].filter((host) => host.vmHost);
     const others = runners.filter(
       (runner) => runner.ownerUserId === viewer && hosts.get(runner.id)?.vmHost === false,
@@ -635,7 +496,7 @@ export function createIssueVmSettings() {
         ? settingsRow(
             {
               label: shownHosts.length ? "Another host" : "Hosts",
-              hint: "Run issue VMs on one of your own idle Linux runners.",
+              help: "Run issue VMs on one of your own idle Linux runners.",
             },
             more,
           )
@@ -643,10 +504,10 @@ export function createIssueVmSettings() {
     }`;
   };
 
-  const vmSizeLines = (id: string, label = "") => {
+  const vmSizeLines = (id: string) => {
     const size = spend && usualSize(spend, id);
     return size && size.hourlyUsd !== null
-      ? `<p>${label ? `${esc(label)} ` : ""}${catalogSize(size)}</p><p>${perHour(size.hourlyUsd)}</p>`
+      ? `<p>${catalogSize(size)}</p><p>${perHour(size.hourlyUsd)}</p>`
       : "";
   };
   const orderRow = () => {
@@ -654,17 +515,12 @@ export function createIssueVmSettings() {
       const name = esc(providerName(provider));
       const move = (direction: string, offset: number) =>
         `<button class="btn compact" data-variant="ghost" type="button" data-move="${offset}" data-index="${index}" aria-label="Move ${name} ${direction}"${off()}>Move ${direction}</button>`;
-      const actions = admin()
-        ? `<span class="settings-buttons">${index ? move("up", -1) : ""}${index < order.length - 1 ? move("down", 1) : ""}</span>`
-        : "";
-      return `<li><span>${index + 1}. ${name}</span>${actions}</li>`;
+      return `<li><span>${index + 1}. ${name}</span><span class="settings-buttons">${index ? move("up", -1) : ""}${index < order.length - 1 ? move("down", 1) : ""}</span></li>`;
     });
     return settingsRow(
       {
         label: "Placement order",
-        hint:
-          "After checking VM hosts, Paws tries available providers in this order for new issue VMs." +
-          (admin() ? " Changes apply immediately." : ""),
+        help: "After checking VM hosts, Paws tries available providers in this order for new issue VMs. Changes apply immediately.",
       },
       `<ol class="settings-grants" aria-label="Cloud provider order">${rows.join("")}</ol>${note("order")}`,
     );
@@ -700,7 +556,10 @@ export function createIssueVmSettings() {
     const net = providers?.network;
     if (!net) return "";
     const { direct, network } = net.settings;
-    const facts: [string, string][] = [];
+    const restart = net.next.network !== net.active;
+    const facts: [string, string][] = [["Runs now", esc(networkName(net.active))]];
+    if (restart) facts.push(["After a restart", esc(networkName(net.next.network))]);
+    facts.push(["Why", esc(net.next.reason)]);
     if (!net.check.ok) facts.push(["Addresses", esc(net.check.detail)]);
     if (net.reach) {
       const reached = net.reach.ok ? "reached Paws" : "could not reach Paws";
@@ -720,10 +579,14 @@ export function createIssueVmSettings() {
         ]),
       );
     const chosen = shown(NETWORK, network);
-    const options = net.choices
+    const choiceName = (id: string) => {
+      if (id === "auto") return `Automatic (${networkName(net.automatic)})`;
+      return net.choices.includes(id) ? networkName(id) : `${networkName(id)} (not installed)`;
+    };
+    const options = [...new Set([...net.choices, network])]
       .map(
         (id) =>
-          `<option value="${esc(id)}"${id === chosen ? " selected" : ""}>${esc(networkName(id))}</option>`,
+          `<option value="${esc(id)}"${id === chosen ? " selected" : ""}>${esc(choiceName(id))}</option>`,
       )
       .join("");
     const ranges = direct.private.join(", ");
@@ -736,10 +599,10 @@ export function createIssueVmSettings() {
       {
         label: "Network",
         controlId: NETWORK,
-        hint: "How issue VMs reach Paws. Restart Paws after changing it.",
+        help: "How cloud issue VMs reach Paws. Automatic uses the network plugin that is installed and has its key. MicroVMs on your own VM hosts keep the address that Paws already has.",
       },
-      `<select id="${NETWORK}" name="network" data-saved="${esc(network)}" aria-describedby="${NETWORK}-hint">${options}</select>${page}${facts.length ? settingsFacts(facts) : ""}`,
-    )}${settingsRow(
+      `<select id="${NETWORK}" name="network" data-saved="${esc(network)}" aria-describedby="${NETWORK}-hint">${options}</select>${page}${settingsFacts(facts)}`,
+    )}${restart ? `<div id="${NETWORK_RESTART}"></div>` : ""}${settingsRow(
       {
         label: "Private networks",
         controlId: PRIVATE_NETWORKS,
@@ -750,7 +613,7 @@ export function createIssueVmSettings() {
       {
         label: "Preview host",
         controlId: PREVIEW_HOST,
-        hint: "The host name in links to a live preview. Empty uses the runner's address.",
+        help: "The host name in links to a live preview. Empty uses the runner's address.",
       },
       `<input id="${PREVIEW_HOST}" name="preview_host" value="${esc(shown(PREVIEW_HOST, preview))}" data-saved="${esc(preview)}" placeholder="Runner address" aria-describedby="${PREVIEW_HOST}-hint">`,
     )}`;
@@ -773,29 +636,12 @@ export function createIssueVmSettings() {
     });
     return `<section id="vm-sizes" class="scroll-mt-28">${settingsSection("Cloud providers")}${orderRow()}${rows.join("")}${notes.plugins ? settingsRow({ label: "Providers" }, note("plugins")) : ""}</section>`;
   };
-  const memberSizesSection = () => {
-    const lines = providerNames().map(([id, label]) => vmSizeLines(id, label));
-    if (!lines.some(Boolean)) return "";
-    return `${settingsSection("VM sizes")}${settingsRow(
-      {
-        label: "Workspace defaults",
-        hint: "What a cloud issue VM gets unless its repository asks for more. A repository cap or pin can tighten or fix the size for that repository.",
-      },
-      lines.filter(Boolean).map(list).join(""),
-    )}`;
-  };
 
-  const editable = () =>
-    limits !== null || spend !== null || hosts.size > 0 || providers?.network !== undefined;
+  const editable = () => limits !== null || spend !== null || providers?.network !== undefined;
   const fields = () =>
-    [...(root?.querySelectorAll<HTMLInputElement | HTMLSelectElement>("[data-saved]") ?? [])]
-      .map((field) => [field, field.dataset.saved!] as const)
-      .concat(
-        [...(root?.querySelectorAll<HTMLElement>("[data-saved-field]") ?? [])].map((wrap) => [
-          wrap.querySelector("input")!,
-          wrap.dataset.savedField!,
-        ]),
-      );
+    [...(root?.querySelectorAll<HTMLInputElement | HTMLSelectElement>("[data-saved]") ?? [])].map(
+      (field) => [field, field.dataset.saved!] as const,
+    );
   const collect = () => {
     for (const [field, value] of fields())
       if (field.value === value) draft.delete(field.id);
@@ -807,39 +653,55 @@ export function createIssueVmSettings() {
       renderMarkup(root, '<p class="settings-empty" role="status">Loading issue VM settings…</p>');
       return;
     }
+    const { spentUsd = null, monthlyLimitUsd = 0 } = spend ?? {};
     const allowance =
-      spend?.spentUsd != null
-        ? contextTotal(usd(spend.spentUsd), "of " + usd(spend.monthlyLimitUsd)) +
-          contextMeter("Month to date", spend.spentUsd, spend.monthlyLimitUsd)
-        : "";
+      spentUsd === null
+        ? ""
+        : contextTotal(usd(spentUsd), "of " + usd(monthlyLimitUsd)) +
+          contextMeter("Month to date", spentUsd, monthlyLimitUsd);
     const capacity = limits
       ? contextFacts([
-          ["Workspace maximum", limits.workspaceMax ?? "—"],
-          ["Per member", limits.perMember ?? "—"],
+          ["Workspace maximum", limits.workspaceMax],
+          ["Per member", limits.perMember],
         ])
       : "";
     workspaceContext(
       root,
       contextSection(
         "VM allowance",
-        allowance + capacity + (admin() ? contextLink("View costs", { view: "costs" }) : ""),
+        allowance + capacity + contextLink("View costs", { view: "costs" }),
       ),
     );
-    const intro = `${deletesSection()}${limitsSection()}${spendSection()}${vmsSection()}`;
-    if (!admin()) {
-      paintSettingsActions(settingsTag("View only"));
-      const lede = document.querySelector(".settings-lede");
-      if (lede) lede.textContent = MEMBER_LEDE;
-      renderMarkup(
-        root,
-        `<div>${intro}${settingsSection("Cloud providers")}${orderRow()}${memberSizesSection()}</div>`,
-      );
-      return;
+    if (limits && vms) {
+      const inUse = vms.filter(
+        ({ state }) => state === "creating" || state === "awake" || state === "asleep",
+      ).length;
+      root.dataset.workspaceTone = inUse >= limits.workspaceMax ? "warn" : "ok";
+      root.dataset.workspaceStatus =
+        inUse < limits.workspaceMax ? "Capacity available" : "At capacity";
+      root.dataset.workspaceDetail = `${inUse} of ${limits.workspaceMax} VMs in use`;
+    } else {
+      delete root.dataset.workspaceTone;
+      delete root.dataset.workspaceStatus;
+      delete root.dataset.workspaceDetail;
     }
+    const intro = `${deletesSection()}${limitsSection()}${spendSection()}${vmsSection()}`;
     renderMarkup(
       root,
-      `<form id="issue-vm-settings-form">${intro}${grantsSection()}${hostsSection()}${providersSection()}${networkSection()}</form><form id="${GRANT_FORM}" data-grant novalidate></form><form id="${HOST_FORM}" data-add-host></form>`,
+      `<nav class="inner-tabs workspace-tabs" aria-label="Machine settings">${machineTabs.map(([id, label]) => `<button type="button" data-vm-tab="${id}" aria-controls="${id}">${label}</button>`).join("")}</nav>
+      <form id="issue-vm-settings-form">
+        <section data-vm-panel id="vm-capacity">${intro}${grantsSection()}</section>
+        <section data-vm-panel id="vm-hosts">${hostsSection()}</section>
+        <section data-vm-panel id="vm-providers">${providersSection()}${networkSection()}</section>
+      </form><form id="${GRANT_FORM}" data-grant novalidate></form><form id="${HOST_FORM}" data-add-host></form>`,
     );
+    selectPanel(selectedPanel);
+    const restart = root.querySelector(`#${NETWORK_RESTART}`);
+    if (restart && engine !== null)
+      renderMarkup(
+        restart,
+        createElement(RestartPaws, { engine, hint: "The network changes at the next start." }),
+      );
     paintSaveBar("issue-vm", editable() ? { busy, error, saved } : null);
   };
   const repaint = () => {
@@ -857,21 +719,12 @@ export function createIssueVmSettings() {
     }
   };
   const fetchMembers = async () => {
-    const read = await request<{
-      members: Member[];
-      failingDeletes?: FailingDelete[];
-      defaultLimit?: number;
-      workspaceMax?: number;
-      deleteAfterHours?: number;
-    }>(engine!, "/api/settings/issue-vm/members");
+    const read = await request<{ members: Member[]; failingDeletes?: FailingDelete[] }>(
+      engine!,
+      "/api/settings/issue-vm/members",
+    );
     members = read.members;
     failingDeletes = read.failingDeletes ?? [];
-    if (!admin())
-      limits = {
-        perMember: read.defaultLimit,
-        workspaceMax: read.workspaceMax,
-        deleteAfterHours: read.deleteAfterHours,
-      };
   };
   const refreshMembers = async (done: string) => {
     try {
@@ -908,36 +761,22 @@ export function createIssueVmSettings() {
     });
   const load = async () => {
     if (!engine) return;
-    const spendLoad = async () => {
-      try {
-        spend = await request<Spend>(engine!, "/api/settings/issue-vm/spend");
-      } catch (caught) {
-        journalCaught(caught, "issue-vm-settings.spend", null);
-        if (admin())
-          notes.spend = {
-            text: caught instanceof Error ? caught.message : "Try again.",
-            failed: true,
-          };
-      }
-    };
     await Promise.all([
-      spendLoad(),
+      attempt("spend", async () => {
+        spend = await request<Spend>(engine!, "/api/settings/issue-vm/spend");
+      }),
       attempt("order", async () => {
         order = await request<string[]>(engine!, ORDER_PATH);
       }),
       loadVms(),
-      attempt(admin() ? "grants" : "limits", fetchMembers),
-      ...(admin()
-        ? [
-            attempt("limits", async () => {
-              limits = await request<Limits>(engine!, "/api/settings/issue-vm");
-            }),
-            attempt("plugins", async () => {
-              providers = await request<VmProviderStatus>(engine!, PROVIDERS_PATH);
-            }),
-            loadHosts(),
-          ]
-        : []),
+      attempt("grants", fetchMembers),
+      attempt("limits", async () => {
+        limits = await request<Limits>(engine!, "/api/settings/issue-vm");
+      }),
+      attempt("plugins", async () => {
+        providers = await request<VmProviderStatus>(engine!, PROVIDERS_PATH);
+      }),
+      loadHosts(),
     ]);
     loaded = true;
     paint();
@@ -968,18 +807,21 @@ export function createIssueVmSettings() {
         },
       });
     }
-    if (changed([SPEND_LIMIT])) {
-      const input = root!.querySelector<HTMLInputElement>(`#${SPEND_LIMIT}`)!;
-      const monthlyLimitUsd = Number(input.value);
-      if (input.value === "" || input.validity?.badInput || !Number.isFinite(monthlyLimitUsd))
-        throw new Error("Enter the monthly limit in US dollars.");
+    const spendLimits = SPEND_LIMITS.filter(({ id }) => changed([id]));
+    if (spendLimits.length > 0) {
+      const body: Record<string, number> = {};
+      for (const { key, id } of spendLimits) {
+        const input = root!.querySelector<HTMLInputElement>(`#${id}`)!;
+        const limit = Number(input.value);
+        if (input.value === "" || input.validity?.badInput || !Number.isFinite(limit))
+          throw new Error("Enter the monthly limit in US dollars.");
+        body[key] = limit;
+      }
       found.push({
-        fields: [SPEND_LIMIT],
+        fields: spendLimits.map(({ id }) => id),
         done: "Monthly limit saved.",
         save: async () => {
-          spend = await request<Spend>(engine!, "/api/settings/issue-vm/spend", "PUT", {
-            monthlyLimitUsd,
-          });
+          spend = await request<Spend>(engine!, "/api/settings/issue-vm/spend", "PUT", body);
         },
       });
     }
@@ -1000,28 +842,6 @@ export function createIssueVmSettings() {
         done: "Network saved. Restart Paws to apply it.",
         save: async () => {
           providers = await request<VmProviderStatus>(engine!, PROVIDERS_PATH, "PUT", body);
-        },
-      });
-    }
-    for (const { runnerId: id, vmHost } of hosts.values()) {
-      const ids = SIZE.map(({ key }) => hostField(id, key));
-      if (!vmHost || !changed(ids)) continue;
-      const body: Record<string, number> = {};
-      for (const { key, label, min, max } of SIZE) {
-        const text = value(hostField(id, key)).trim();
-        if (key === "slotCap" && text === "") continue;
-        const number = Number(text);
-        if (text === "" || !Number.isInteger(number) || number < min || number > max)
-          throw new Error(
-            `${label} on ${hostName(id)} must be a whole number from ${min} to ${max}.`,
-          );
-        body[key] = number;
-      }
-      found.push({
-        fields: ids,
-        done: `${hostName(id)} saved.`,
-        save: async () => {
-          hosts.set(id, await request<Host>(engine!, `/api/runners/${id}/vm-host`, "PUT", body));
         },
       });
     }
@@ -1083,7 +903,7 @@ export function createIssueVmSettings() {
     } else if (form.matches("[data-add-host]")) {
       const id = input("vm-host-add").value;
       void run("hosts", "Runner now hosts microVMs.", async () => {
-        hosts.set(id, await request<Host>(engine!, `/api/runners/${id}/vm-host`, "PUT", {}));
+        hosts.set(id, await request<Host>(engine!, `/api/runners/${id}/vm-host`, "PUT"));
       });
     }
   };
@@ -1126,26 +946,6 @@ export function createIssueVmSettings() {
     if (target.id === "issue-vm-grant-member") recipient = target.value;
     const provider = target.dataset.providerOn;
     if (provider) return switchProvider(target as unknown as HTMLInputElement, provider);
-    const id = target.dataset.hostSize;
-    if (!id) return;
-    if (target.value === "custom") {
-      root!.querySelector(`#vm-host-edit-${id}`)?.setAttribute("open", "");
-      root!.querySelector<HTMLElement>(`#${hostField(id, "vmVcpus")}`)?.focus();
-      return;
-    }
-    const size = target.value.split("/");
-    for (const [index, key] of ["vmVcpus", "vmMemoryGb", "vmDiskGb"].entries())
-      root!.querySelector<HTMLInputElement>(`#${hostField(id, key)}`)!.value = size[index]!;
-  };
-  /* Invariant: Keeps a host's size list in step with its number fields without a repaint while typing. */
-  const input = (event: Event) => {
-    const id = /^vm-host-(.+)-vm(?:Vcpus|MemoryGb|DiskGb)$/.exec((event.target as Element).id)?.[1];
-    if (!id) return;
-    const select = root!.querySelector<HTMLSelectElement>(`#vm-host-size-${id}`)!;
-    const size = vmSize(
-      (key) => root!.querySelector<HTMLInputElement>(`#${hostField(id, key)}`)!.value,
-    );
-    select.value = [...select.options].some(({ value }) => value === size) ? size : "custom";
   };
   const clearGrant = () => {
     recipient = "";
@@ -1156,6 +956,8 @@ export function createIssueVmSettings() {
   };
   const click = (event: Event) => {
     const target = event.target as HTMLElement;
+    const tab = target.closest<HTMLElement>("[data-vm-tab]")?.dataset.vmTab;
+    if (tab) return selectPanel(tab);
     if (target.closest("[data-grant-cancel]")) {
       delete notes.grants;
       clearGrant();
@@ -1163,7 +965,7 @@ export function createIssueVmSettings() {
       return;
     }
     const move = target.closest<HTMLElement>("[data-move]");
-    if (move && admin() && engine && !busy) {
+    if (move && engine && !busy) {
       const from = Number(move.dataset.index);
       const to = from + Number(move.dataset.move);
       const next = order.slice();
@@ -1189,13 +991,16 @@ export function createIssueVmSettings() {
       await refreshMembers("Grant revoked.");
     });
   };
-  const listeners = { submit, reset, click, change, input };
+  const listeners = { submit, reset, click, change };
   return {
     mount(next: HTMLElement, nextEngine: string | null) {
       if (root === next && engine === nextEngine) return;
       for (const [name, listener] of Object.entries(listeners))
         root?.removeEventListener(name, listener);
+      root?.removeEventListener("invalid", revealInvalid, true);
       root = next;
+      root.addEventListener("invalid", revealInvalid, true);
+      selectedPanel = "vm-capacity";
       engine = nextEngine;
       loaded = false;
       limits = null;

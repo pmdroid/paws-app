@@ -1,3 +1,4 @@
+import { gitHubFeedback } from "./github-delivery";
 import {
   type MemberGitHubIdentity,
   type RepositoryAccess,
@@ -10,7 +11,6 @@ import {
   adoptRunnerRebase,
   branchContains,
   canPushToRepository,
-  cancelSupersededCiRuns,
   classifyCiFailure,
   createAppTokenProvider,
   deleteHiddenRef,
@@ -18,7 +18,6 @@ import {
   failedRunJobs,
   fetchUpstreamMain,
   hasOpenPullOnPrefix,
-  leaveGitHubMergeQueue,
   mergeCheckoutDirty,
   mergedPullHeads,
   mintInstallationToken,
@@ -155,11 +154,12 @@ function repositoryCalls(
     pullMerge: (input: Input<typeof readPullMerge>) => readPullMerge({ ...at, ...input }),
     pullMergeable: ({ number, ...input }: Numbered<Input<typeof readPullMergeable>>) =>
       readPullMergeable({ ...at, ...input, prNumber: number }),
-    leaveMergeQueue: ({ number, ...input }: Numbered<Input<typeof leaveGitHubMergeQueue>>) =>
-      leaveGitHubMergeQueue({ ...at, ...input, prNumber: number }),
     reviewThreads: (number: number) => readReviewThreads({ ...at, prNumber: number }),
-    recentFeedback: (input: Input<typeof readRecentPullFeedback>) =>
-      readRecentPullFeedback({ ...at, ...input }),
+    recentFeedback: async (input: Input<typeof readRecentPullFeedback>) =>
+      (await readRecentPullFeedback({ ...at, ...input })).map(({ source, entries }) => ({
+        source,
+        entries: entries.map(gitHubFeedback).filter((value) => value !== null),
+      })),
     react: (input: Input<typeof reactToComment>) => reactToComment({ ...at, ...input }),
     addLabels: (input: Input<typeof addPullRequestLabels>) =>
       addPullRequestLabels({ ...at, ...input }),
@@ -173,8 +173,6 @@ function repositoryCalls(
       readPullCi({ ...at, ...input, prNumber: number }),
     headChecks: (input: Input<typeof readHeadCheckRuns>) => readHeadCheckRuns({ ...at, ...input }),
     rerunFailedCi: (input: Input<typeof rerunFailedCi>) => rerunFailedCi({ ...at, ...input }),
-    cancelSupersededCi: (input: Input<typeof cancelSupersededCiRuns>) =>
-      cancelSupersededCiRuns({ ...at, ...input }),
   };
 }
 
@@ -226,10 +224,10 @@ export function guardedGitHub(
     gitExec: guard.gitExec,
     tokenProvider: {
       mode: provider.mode,
-      async tokenFor(purpose) {
+      async tokenFor(purpose, signal) {
         await guard.check(purpose);
         await guard.current();
-        const token = await provider.tokenFor(purpose);
+        const token = await provider.tokenFor(purpose, guard.within(signal));
         await guard.check(purpose, false, true);
         await guard.current();
         return token;

@@ -1,4 +1,5 @@
 import { acceptedBundles } from "./run-bundle-fake";
+import { waitFor } from "./wait-for";
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -49,6 +50,7 @@ async function fixture(
   let releasePost: (() => void) | undefined;
   let postGate: Promise<void> | undefined;
   const reports: string[][] = [];
+  let reportsBeforeResult: number | undefined;
   let renewed = false;
   const events: unknown[] = [];
   let down = false;
@@ -138,7 +140,7 @@ async function fixture(
     daemon: {
       ...acceptedBundles(),
       status: () => paired,
-      async heartbeat(_skills, _runtimes, _agents, live) {
+      async heartbeat(_runtimes, _agents, live) {
         await reachable();
         renewed = live?.some(({ runId, renew }) => runId === "run" && renew !== false) ?? false;
         reports.push((live ?? []).map((value) => value.runId));
@@ -161,7 +163,7 @@ async function fixture(
       },
       async pollCommands() {
         await reachable();
-        return { commands: pending, rejected: [], deniedRepositories: [] };
+        return { commands: pending, rejected: [] };
       },
       pendingCommands: () => pending,
       async acknowledgeCommand(id) {
@@ -175,7 +177,7 @@ async function fixture(
       },
       async sendEvent(event) {
         await reachable();
-        events.push(event);
+        if (!(event.event.type === "progress" && event.event.preparation)) events.push(event);
         return { duplicate: false };
       },
       async answers() {
@@ -200,6 +202,7 @@ async function fixture(
           );
         if (postFailures-- > 0) throw new RunnerRequestError(503, "POST", "/result", 1);
         posted.push(result);
+        reportsBeforeResult ??= reports.length;
         return { duplicate: false };
       },
       async uploadArtifact() {
@@ -219,12 +222,15 @@ async function fixture(
   };
   let runtime = await openRunnerRuntime(runtimeOptions);
   const tick = () => runtime.tick().catch((error: Error) => errors.push(error.message));
-  const tickUntil = async (done: () => boolean) => {
-    for (let index = 0; index < 400 && !done(); index++) {
-      await tick();
-      await Bun.sleep(1);
-    }
-  };
+  const tickUntil = (done: () => boolean) =>
+    waitFor(
+      async () => {
+        if (done()) return true;
+        await tick();
+        return false;
+      },
+      { what: done.toString(), observe: () => ({ execution, errors }) },
+    );
   await tickUntil(() => execution !== "");
   return {
     root,
@@ -234,6 +240,7 @@ async function fixture(
     status: () => runtime.status(),
     stop: () => runtime.stop(),
     reports,
+    reportsBeforeResult: () => reportsBeforeResult,
     renewed: () => renewed,
     exitWorker: () => (finished = true),
     agentExited: () =>
@@ -790,7 +797,11 @@ test("pending failure remains reported after active cleanup until Paws accepts i
     await f.tickUntil(() => f.postAttempts() >= 2);
     await f.tickUntil(() => f.posted.length > 0);
     expect(f.posted).toHaveLength(1);
-    expect(f.reports.slice(1).every((report) => report.includes("run"))).toBe(true);
+    const named = f.reports.slice(1, f.reportsBeforeResult());
+    expect(named.length).toBeGreaterThan(0);
+    expect(named.every((report) => report.includes("run"))).toBe(true);
+    await f.tickUntil(() => f.reports.length > f.reportsBeforeResult()!);
+    expect(f.reports.at(-1)).not.toContain("run");
   } finally {
     await f.cleanup();
   }

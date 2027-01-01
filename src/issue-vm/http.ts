@@ -1,3 +1,6 @@
+import { send, readBody, ContractBodyError } from "../http-contract";
+import { issueVmContracts as routes, MAX_USD } from "./http-contracts";
+import { issueVmAllowanceSteps } from "./admission";
 import { isProviderOrder, providerOrderSteps, saveProviderOrderSteps } from "./provider-order";
 import { issueVmProviderPhase } from "./phase";
 import { configFromSections, issueVmSettings } from "../config";
@@ -6,6 +9,7 @@ import {
   auditWorkspaceAccessSteps,
   failingIssueVmDeletesSteps,
   insertIssueVmGrantSteps,
+  issueVmsInUseSteps,
   issueVmStateCountsSteps,
   listIssueVmsSteps,
   listWorkspaceMembersSteps,
@@ -20,16 +24,17 @@ import {
   type Q,
 } from "../db";
 import { journalCaught } from "../journal";
-import { json, localRequest, readJson, sameToken } from "../settings";
+import { localRequest, sameToken } from "../settings";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
 import { issueVmCatalog, issueVmProviderLabel } from "./resources";
-import { DEFAULT_MONTHLY_LIMIT_USD, issueVmSpendSteps } from "./spend";
+import { DEFAULT_MONTHLY_LIMIT_USD, issueVmMemberSpendSteps, issueVmSpendSteps } from "./spend";
 
 export const ISSUE_VMS_PATH = "/api/runners/issue-vms";
 export const ISSUE_VM_MEMBERS_PATH = "/api/settings/issue-vm/members";
 export const ISSUE_VM_GRANTS_PATH = "/api/settings/issue-vm/grants";
 export const ISSUE_VM_ORDER_PATH = "/api/settings/issue-vm/provider-order";
 export const ISSUE_VM_SPEND_PATH = "/api/settings/issue-vm/spend";
+export const ISSUE_VM_OWN_SPEND_PATH = "/api/settings/issue-vm/own-spend";
 const GRANT_PATH = /^\/api\/settings\/issue-vm\/grants\/([0-9A-Za-z]+)$/;
 
 const DAY = 86_400_000;
@@ -55,6 +60,22 @@ export type IssueVmHttpOptions = {
   now?: () => number;
 };
 
+export type IssueVmAllowanceView = { inUse: number; limit: number; grantEndsAt: number | null };
+
+function* ownAllowanceSteps(
+  q: Q,
+  input: { workspaceId: string; memberUserId: string; at: number },
+) {
+  const grant = (yield* activeIssueVmGrantsSteps(q, input)).find(
+    ({ memberUserId }) => memberUserId === input.memberUserId,
+  );
+  return {
+    inUse: yield* issueVmsInUseSteps(q, input),
+    limit: yield* issueVmAllowanceSteps(q, input),
+    grantEndsAt: grant?.endsAt ?? null,
+  } satisfies IssueVmAllowanceView as IssueVmAllowanceView;
+}
+
 export async function handleIssueVmListRequest(
   request: Request,
   db: Db,
@@ -62,14 +83,29 @@ export async function handleIssueVmListRequest(
   sessionIds: readonly string[],
   providers: Providers = [],
 ): Promise<Response> {
-  if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
+  if (request.method !== "GET") return send(routes.list, 405, { error: "Method not allowed" });
   const scope = isWorkspaceAdmin(principal.role) ? undefined : sessionIds;
+  const personal = scope !== undefined || new URL(request.url).searchParams.get("own") === "1";
   const failedSince = Date.now() - DAY;
-  const vms = await db.run((q) => listIssueVmsSteps(q, principal.workspaceId, failedSince, scope));
-  return json({
-    vms: vms.map(({ generation, providerProgress, providerVmId, ...row }) => {
+  const { workspaceId, userId } = principal;
+  const { vms, allowance } = await db.run(function* (q) {
+    return {
+      vms: yield* listIssueVmsSteps(
+        q,
+        workspaceId,
+        failedSince,
+        scope,
+        personal ? userId : undefined,
+      ),
+      allowance: yield* ownAllowanceSteps(q, { workspaceId, memberUserId: userId, at: Date.now() }),
+    };
+  });
+  return send(routes.list, 200, {
+    allowance,
+    vms: vms.map(({ generation, providerProgress, providerVmId, memberUserId, ...row }) => {
       const vm = {
         ...row,
+        own: memberUserId === userId,
         ...issueVmProviderLabel(row.provider, providers),
         ...(row.provider === "host" || providers.some(({ id }) => id === row.provider)
           ? {}
@@ -83,6 +119,16 @@ export async function handleIssueVmListRequest(
         state: vm.state as Parameters<typeof issueVmProviderPhase>[0]["state"],
         operation: vm.operation as Parameters<typeof issueVmProviderPhase>[0]["operation"],
       });
+      if (personal)
+        return {
+          identifier: row.identifier!,
+          title: row.title,
+          state: row.state,
+          stateSince: row.stateSince,
+          own: true,
+          phase: progress?.phase,
+          installed: vm.installed,
+        };
       return progress ? { ...vm, phase: progress.phase, detail: progress.detail } : vm;
     }),
   });
@@ -94,6 +140,7 @@ export function isIssueVmGrantPath(path: string): boolean {
     path === ISSUE_VM_GRANTS_PATH ||
     path === ISSUE_VM_ORDER_PATH ||
     path === ISSUE_VM_SPEND_PATH ||
+    path === ISSUE_VM_OWN_SPEND_PATH ||
     GRANT_PATH.test(path)
   );
 }
@@ -104,19 +151,12 @@ function view({ workspaceId: _workspaceId, ...grant }: IssueVmGrant): IssueVmGra
 
 function* membersSteps(q: Q, workspaceId: string, at: number) {
   const sections = yield* readSettingSectionsSteps(q, ["issue_vm"]);
-  const {
-    perMember: defaultLimit,
-    workspaceMax,
-    deleteAfterHours,
-  } = issueVmSettings(configFromSections(sections).issueVm);
+  const { perMember: defaultLimit } = issueVmSettings(configFromSections(sections).issueVm);
   const members = (yield* listWorkspaceMembersSteps(q, workspaceId)).filter(workspaceMemberUsable);
   const grants = yield* activeIssueVmGrantsSteps(q, { workspaceId, at });
   const counts = yield* issueVmStateCountsSteps(q, workspaceId);
   const failingDeletes = yield* failingIssueVmDeletesSteps(q, workspaceId);
   return {
-    defaultLimit,
-    workspaceMax,
-    deleteAfterHours,
     failingDeletes,
     members: members.map((member): IssueVmMemberView => {
       const inUse = { creating: 0, awake: 0, asleep: 0, total: 0 };
@@ -140,80 +180,58 @@ function* membersSteps(q: Q, workspaceId: string, at: number) {
 
 type GrantInput = { memberUserId: string; limit: number; endsAt: number };
 
-function parseGrant(body: unknown, now: number): GrantInput | string {
-  if (typeof body !== "object" || body === null) return "Expected a JSON object";
-  const { memberUserId, limit, endsAt } = body as Record<string, unknown>;
-  if (typeof memberUserId !== "string" || memberUserId === "") return "memberUserId is required";
-  if (typeof limit !== "number" || !Number.isSafeInteger(limit) || limit < 1 || limit > 50)
-    return "limit must be a whole number from 1 to 50";
-  const ends = typeof endsAt === "string" ? Date.parse(endsAt) : endsAt;
-  if (typeof ends !== "number" || !Number.isSafeInteger(ends))
-    return "endsAt must be a time in milliseconds or an ISO date";
+function parseGrant(
+  { memberUserId, limit, endsAt: ends }: GrantInput,
+  now: number,
+): GrantInput | string {
   if (ends <= now) return "endsAt must be in the future";
   if (ends > now + MAX_GRANT_DAYS * DAY)
     return `endsAt must be at most ${MAX_GRANT_DAYS} days ahead`;
   return { memberUserId, limit, endsAt: ends };
 }
 
-const MAX_USD = 1_000_000;
-type SpendChanges = Partial<IssueVmSpendSettings>;
-
-function amount(value: unknown, name: string): number | string {
-  if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > MAX_USD)
-    return `${name} must be a number of US dollars from 0 to ${MAX_USD}`;
-  return value;
-}
-
-function parseSpend(body: unknown): SpendChanges | string {
-  if (typeof body !== "object" || body === null) return "Expected a JSON object";
-  const { monthlyLimitUsd } = body as Record<string, unknown>;
-  if (monthlyLimitUsd === undefined) return "Expected monthlyLimitUsd";
-  const limit = amount(monthlyLimitUsd, "monthlyLimitUsd");
-  return typeof limit === "string" ? limit : { monthlyLimitUsd: limit };
-}
-
 async function handleSpend(request: Request, options: IssueVmHttpOptions, now: number) {
   const { db, principal } = options;
-  const workspaceId = principal.workspaceId;
+  const { workspaceId, userId } = principal;
+  const op = request.method === "PUT" ? routes.saveSpend : routes.spend;
   function* current(q: Q) {
-    return {
-      ...(yield* issueVmSpendSteps(q, { workspaceId, at: now })),
-      catalog: issueVmCatalog(q.vmProviders ?? []),
-    };
+    const spend = yield* issueVmSpendSteps(q, { workspaceId, at: now });
+    return { ...spend, catalog: issueVmCatalog(q.vmProviders ?? []) };
   }
-  const read = () => db.run(current);
-  if (request.method === "GET") return json(await read());
-  if (request.method !== "PUT") return json({ error: "Method not allowed" }, 405);
+  if (request.method === "GET") return send(op, 200, await db.run(current));
+  if (request.method !== "PUT") return send(op, 405, { error: "Method not allowed" });
   if (!sameToken(request.headers.get("x-paws-csrf"), options.csrfToken))
-    return json({ error: "CSRF token missing" }, 403);
-  let changes: SpendChanges | string;
+    return send(op, 403, { error: "CSRF token missing" });
+  let changes: Partial<IssueVmSpendSettings> | string;
   try {
-    changes = parseSpend(await readJson(request));
+    changes = await readBody(routes.saveSpend, request, 128 * 1024);
   } catch (error) {
     journalCaught(error, "issue-vm.handleSpend.parse", null);
-    changes = "Expected a JSON body";
+    const issue = error instanceof ContractBodyError ? error.issues[0] : undefined;
+    changes = issue?.path.length
+      ? `${String(issue.path[0])} must be a number of US dollars from 0 to ${MAX_USD}`
+      : (issue?.message ?? "Expected a JSON body");
   }
-  if (typeof changes === "string") return json({ error: changes }, 400);
-  if (Object.keys(changes).length === 0) return json(await read());
+  if (typeof changes === "string") return send(op, 400, { error: changes });
   const update = changes;
   const saved = await db.transaction(function* (q) {
     yield* saveIssueVmSpendSettingsSteps(q, {
       workspaceId,
       changes: update,
       defaultLimitUsd: DEFAULT_MONTHLY_LIMIT_USD,
-      updatedBy: principal.userId,
+      updatedBy: userId,
       now,
     });
     yield* auditWorkspaceAccessSteps(q, {
       workspaceId,
-      userId: principal.userId,
+      userId,
       action: "settings.issue_vm_spend",
       subject: `Set issue VM spend: ${JSON.stringify(update)}`,
       now,
     });
     return yield* current(q);
   });
-  return json(saved);
+  return send(op, 200, saved);
 }
 
 function describe(name: string | null, userId: string, grant: { limit: number; endsAt: number }) {
@@ -226,49 +244,56 @@ export async function handleIssueVmGrantRequest(
 ): Promise<Response | null> {
   const path = new URL(request.url).pathname;
   if (!isIssueVmGrantPath(path)) return null;
+  const put = request.method === "PUT";
+  const op =
+    {
+      [ISSUE_VM_MEMBERS_PATH]: routes.members,
+      [ISSUE_VM_ORDER_PATH]: put ? routes.saveOrder : routes.order,
+      [ISSUE_VM_SPEND_PATH]: put ? routes.saveSpend : routes.spend,
+      [ISSUE_VM_OWN_SPEND_PATH]: routes.ownSpend,
+      [ISSUE_VM_GRANTS_PATH]: routes.create,
+    }[path] ?? routes.revoke;
   if (!localRequest(request, options.trustedOrigin))
-    return json({ error: "Issue VM grants are only available on the local Paws origin" }, 403);
+    return send(op, 403, { error: "Issue VM grants are only available on the local Paws origin" });
   const { db, principal } = options;
-  const admin = isWorkspaceAdmin(principal.role);
   const now = (options.now ?? Date.now)();
+  if (path !== ISSUE_VM_OWN_SPEND_PATH && !isWorkspaceAdmin(principal.role))
+    return send(op, 403, { error: "Only workspace admins can see and change issue VM settings." });
   if (path === ISSUE_VM_MEMBERS_PATH) {
-    if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
-    const listing = await db.run((q) => membersSteps(q, principal.workspaceId, now));
-    if (admin) return json(listing);
-    return json({
-      defaultLimit: listing.defaultLimit,
-      workspaceMax: listing.workspaceMax,
-      deleteAfterHours: listing.deleteAfterHours,
-      failingDeletes: listing.failingDeletes.filter((vm) => vm.memberUserId === principal.userId),
-      members: listing.members.filter((member) => member.userId === principal.userId),
-    });
+    if (request.method !== "GET") return send(op, 405, { error: "Method not allowed" });
+    return send(op, 200, await db.run((q) => membersSteps(q, principal.workspaceId, now)));
   }
   if (path === ISSUE_VM_ORDER_PATH) {
     const { workspaceId, userId } = principal;
     if (request.method === "GET")
-      return json(await db.run((q) => providerOrderSteps(q, workspaceId)));
-    if (request.method !== "PUT") return json({ error: "Method not allowed" }, 405);
-    if (!admin) return json({ error: "Only workspace admins can change the provider order." }, 403);
+      return send(op, 200, await db.run((q) => providerOrderSteps(q, workspaceId)));
+    if (request.method !== "PUT") return send(op, 405, { error: "Method not allowed" });
     if (!sameToken(request.headers.get("x-paws-csrf"), options.csrfToken))
-      return json({ error: "CSRF token missing" }, 403);
-    const order = await readJson(request).catch(() => null);
+      return send(op, 403, { error: "CSRF token missing" });
+    const order = await readBody(routes.saveOrder, request, 128 * 1024).catch(() => null);
     const saved = await db.transaction(function* (q) {
       if (!isProviderOrder(q, order)) return false;
       yield* saveProviderOrderSteps(q, workspaceId, userId, order, now);
       return true;
     });
-    if (!saved) return json({ error: "List each cloud VM provider once." }, 400);
-    return json(order);
+    if (!saved) return send(op, 400, { error: "List each cloud VM provider once." });
+    return send(op, 200, order);
   }
-  if (path === ISSUE_VM_SPEND_PATH && request.method === "GET")
-    return handleSpend(request, options, now);
-  if (!admin) return json({ error: "Only workspace admins can see and grant issue VMs." }, 403);
+  if (path === ISSUE_VM_OWN_SPEND_PATH) {
+    if (request.method !== "GET") return send(op, 405, { error: "Method not allowed" });
+    const { workspaceId, userId: memberUserId } = principal;
+    return send(
+      op,
+      200,
+      await db.run((q) => issueVmMemberSpendSteps(q, { workspaceId, memberUserId, at: now })),
+    );
+  }
   if (path === ISSUE_VM_SPEND_PATH) return handleSpend(request, options, now);
   const revoking = GRANT_PATH.exec(path)?.[1];
   if (request.method !== (revoking === undefined ? "POST" : "DELETE"))
-    return json({ error: "Method not allowed" }, 405);
+    return send(op, 405, { error: "Method not allowed" });
   if (!sameToken(request.headers.get("x-paws-csrf"), options.csrfToken))
-    return json({ error: "CSRF token missing" }, 403);
+    return send(op, 403, { error: "CSRF token missing" });
   if (revoking !== undefined) {
     const revoked = await db.transaction(function* (q) {
       const grant = yield* revokeIssueVmGrantSteps(q, {
@@ -287,17 +312,21 @@ export async function handleIssueVmGrantRequest(
       });
       return grant;
     });
-    if (revoked === null) return json({ error: "No active issue VM grant with that id" }, 404);
-    return json({ grant: view(revoked) });
+    if (revoked === null) return send(op, 404, { error: "No active issue VM grant with that id" });
+    return send(op, 200, { grant: view(revoked) });
   }
   let input: GrantInput | string;
   try {
-    input = parseGrant(await readJson(request), now);
+    input = parseGrant(await readBody(routes.create, request, 128 * 1024), now);
   } catch (error) {
     journalCaught(error, "issue-vm.handleIssueVmGrantRequest.parse", null);
-    input = "Expected a JSON body";
+    const issue = error instanceof ContractBodyError ? error.issues[0] : undefined;
+    input =
+      issue?.path[0] === "endsAt"
+        ? "endsAt must be a time in milliseconds or an ISO date"
+        : (issue?.message ?? "Expected a JSON body");
   }
-  if (typeof input === "string") return json({ error: input }, 400);
+  if (typeof input === "string") return send(op, 400, { error: input });
   const grant = input;
   const created = await db.transaction(function* (q) {
     const member = yield* workspaceMemberSteps(q, principal.workspaceId, grant.memberUserId);
@@ -317,6 +346,6 @@ export async function handleIssueVmGrantRequest(
     });
     return { id, ...grant, grantedBy: principal.userId, createdAt: now, revokedAt: null };
   });
-  if (created === null) return json({ error: "That person is not a workspace member" }, 404);
-  return json({ grant: created }, 201);
+  if (created === null) return send(op, 404, { error: "That person is not a workspace member" });
+  return send(op, 201, { grant: created });
 }

@@ -42,8 +42,11 @@ export function hostRetryAt(error: unknown): number | null {
     let current = error, depth = 0;
     current instanceof Error && depth < 4;
     depth++, current = current.cause
-  )
+  ) {
     if (isCodeHostError(current) && current.code === "rate_limited")
       return current.retryAtMs ?? null;
+    if (current instanceof RepositoryUnavailableError && current.retryAt !== undefined)
+      return current.retryAt;
+  }
   return null;
 }

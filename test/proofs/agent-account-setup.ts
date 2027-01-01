@@ -9,7 +9,7 @@ import { widgetAgent } from "./fixtures/widget-agent";
 import { ACME, type Proof } from "./harness";
 
 const origin = "https://paws.example";
-const line = `You haven't signed in to Claude in Paws yet. Sign in under Settings › Agent accounts: ${origin}/dashboard/settings/agent-accounts. I'll start as soon as it's signed in.`;
+const line = `You haven't signed in to Claude in Paws yet. Sign in, or add your Anthropic API key, under Settings › Agent accounts: ${origin}/dashboard/settings/agent-accounts. I'll start as soon as it's signed in.`;
 let runnerId = "";
 export default {
   covers: [
@@ -42,7 +42,7 @@ export default {
     const db = proof.store;
     const pawsRoot = process.env.PAWS_HOME!;
     const { workspace, userId, pair } = await workspaceWithRunners(db, ACME.repository);
-    runnerId = await pair("a", 1, null);
+    runnerId = await pair("a");
     const principal = {
       workspaceId: workspace.id,
       userId,
@@ -79,7 +79,7 @@ export default {
       stored,
     );
     const thoughts = async () => (await proof.posts()).filter(({ body }) => body === line);
-    const key = `runner-setup:${item.id}:no-agent-account:claude:${stored?.since}`;
+    const key = `runner-setup:${item.id}:no-agent-account:claude:anthropic:${stored?.since}`;
     const notified = await db.run((q) =>
       q.all(
         q.orm

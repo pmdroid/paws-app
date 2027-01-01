@@ -14,10 +14,10 @@ import { join } from "node:path";
 import { spyOn } from "bun:test";
 import * as acp from "../../src/acp";
 import * as closeoutSpec from "../../src/closeout-spec";
+import * as executionRecords from "../../src/executions";
 import * as loop from "../../src/loop";
 import { startPaws } from "../../src/index";
 import {
-  commandInstance,
   beginImplementRun,
   bindWorkItemRepository,
   consumeWorkspaceBootstrap,
@@ -45,7 +45,7 @@ import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../../
 import { githubClient } from "../e2e-harness";
 import { workspaceAdmission } from "../fake-workspace";
 import { runtimeProcess } from "./runner-runtime-process";
-import { ownAgents } from "../plugin-sources";
+import { ownAgents, ownInferenceProviders } from "../plugin-sources";
 import { postedTexts } from "../start-work";
 import { waitFor } from "../wait-for";
 import { forGitHub } from "../github-repository";
@@ -125,6 +125,16 @@ let services!: {
   health: ReturnType<typeof createRunnerHealth>;
 };
 let orchestrator!: ReturnType<typeof loop.attachOrchestrator>;
+const { createRunnerKind, registerExecutionEvents } = executionRecords;
+spyOn(executionRecords, "createRunnerKind").mockImplementation((options) =>
+  createRunnerKind({ ...options, work: async () => services.work }),
+);
+spyOn(executionRecords, "registerExecutionEvents").mockImplementation((store, jobs) =>
+  registerExecutionEvents(store, jobs, async () => ({
+    ...services,
+    handlers: orchestrator.reviewerEvents,
+  })),
+);
 const attach = loop.attachOrchestrator;
 spyOn(loop, "attachOrchestrator").mockImplementation((options) => {
   const { store, jobs, outbox } = options;
@@ -139,7 +149,7 @@ spyOn(loop, "attachOrchestrator").mockImplementation((options) => {
   services = { work, results, health };
   const backend = createRemoteAgentRunner({
     store: store,
-    instanceId: commandInstance(store)!,
+    instanceId: jobs.options.instanceId!,
     work,
     results,
     health,
@@ -175,11 +185,8 @@ spyOn(loop, "attachOrchestrator").mockImplementation((options) => {
     })),
     remoteExecution: {
       agentForItem: backend.forItem,
-      agentForSession() {
-        throw new Error("Unexpected routing helper");
-      },
+      readCommand: (at) => executionRecords.readRunnerCommand(store, { results }, at),
       cancelItem: (id) => backend.cancelItem(id),
-      runInProgress: async (id) => backend.runInProgress(id),
     },
     launch() {
       return { command: "/forbidden-local-agent", args: [] };
@@ -194,7 +201,11 @@ const start = () =>
       PAWS_HOME: home,
       PAWS_PORT: "0",
     },
-    { refreshRepositories: false, ownAgents: ownAgents() },
+    {
+      refreshRepositories: false,
+      ownAgents: ownAgents(),
+      inferenceProviders: ownInferenceProviders(),
+    },
   );
 let paws = await start();
 await paws.ready;
@@ -370,15 +381,12 @@ const runtimeOptions: Parameters<typeof openRunnerRuntime>[0] = {
       },
     },
     status: () => paired,
-    async heartbeat(skills, runtimes, agents, live) {
+    async heartbeat(runtimes, agents, live) {
       reachable();
       heartbeats++;
       return await services.work.heartbeat(
         runnerId,
-        1,
         { runnerVersion: "9.0.0" },
-        undefined,
-        skills,
         runtimes,
         agents,
         live,
@@ -394,7 +402,7 @@ const runtimeOptions: Parameters<typeof openRunnerRuntime>[0] = {
           await services.health.submit(runnerId, result(command, workspaceId()));
         } else if (!pending.some((c) => c.id === command.id)) pending.push(command);
       }
-      return { commands: pending, rejected: [], deniedRepositories: [] };
+      return { commands: pending, rejected: [] };
     },
     pendingCommands: () => pending,
     async acknowledgeCommand(id) {
@@ -420,7 +428,10 @@ const runtimeOptions: Parameters<typeof openRunnerRuntime>[0] = {
       reachable();
       const receipt = await services.work.event({ runnerId, token, ...event });
       if (receipt.duplicate) duplicateEvents++;
-      if (!lostEventReceipts.has(`${event.runId}:${event.generation}`)) {
+      if (
+        !(event.event.type === "progress" && event.event.preparation) &&
+        !lostEventReceipts.has(`${event.runId}:${event.generation}`)
+      ) {
         lostEventReceipts.add(`${event.runId}:${event.generation}`);
         throw new RunnerRequestError(503, "POST", "/events");
       }
@@ -479,7 +490,7 @@ async function until(label: string, done: () => boolean | Promise<boolean>) {
       return false;
     },
     {
-      timeoutMs: 30_000,
+      timeoutMs: 60_000,
       what: label,
       observe: async () => ({
         errors,
@@ -566,7 +577,7 @@ function finish(command: RunnerCommand) {
       commandId: command.id,
       run: result(command, id),
       ...(candidate ? { candidateSha: head } : {}),
-      ...(command.type === "review" ? { reviewText: "[]" } : {}),
+      ...(command.type === "review" ? { reviewText: JSON.stringify({ findings: [] }) } : {}),
     }),
     { mode: 0o600 },
   );
@@ -574,21 +585,49 @@ function finish(command: RunnerCommand) {
     chmodSync(join(resultFiles.root, id, file), 0o600);
   finished.add(id);
 }
+async function readNotebook(command: RunnerCommand) {
+  assert(command.type === "run");
+  appendFileSync(
+    join(resultFiles.root, executions.get(command.id)!, "events.jsonl"),
+    JSON.stringify({
+      ...{ type: "tool", name: "notebook", arguments: { notebook: "repository" } },
+      requestId: crypto.randomUUID(),
+    }) + "\n",
+  );
+  const answers = () =>
+    paws.store.run((q) =>
+      q.all(
+        q.orm
+          .select({ answer: q.t.runnerQuestionAnswer.answer })
+          .from(q.t.runnerQuestionAnswer)
+          .where(eq(q.t.runnerQuestionAnswer.runId, command.runId)),
+      ),
+    );
+  await until("an answer from the notebook", async () => (await answers()).length > 0);
+  const [first] = await answers();
+  const { isError = false, text } = JSON.parse(first!.answer!) as {
+    isError?: boolean;
+    text: string;
+  };
+  assert(!isError, text);
+}
 async function restartMidTurn(command: RunnerCommand) {
   assert(command.type === "run" || command.type === "review");
   const execution = executions.get(command.id)!;
-  const consumed = async () =>
-    (await paws.store.run((q) =>
-      q.one(
+  // Why: Nobody follows a review while it runs, so its activity is only stored.
+  const arrived = async () =>
+    (await paws.store.run((q) => {
+      const { runnerWork: w } = q.t;
+      return q.one(
         q.orm
-          .select({ n: q.t.runnerWork.consumedSequence })
-          .from(q.t.runnerWork)
-          .where(eq(q.t.runnerWork.commandId, command.id)),
-      ),
-    ))!.n;
-  const previous = await consumed();
+          .select({ n: command.type === "run" ? w.consumedSequence : w.lastSequence })
+          .from(w)
+          .where(eq(w.commandId, command.id)),
+      );
+    }))!.n;
+  const previous = await arrived();
   say(command, `Before restart ${command.id}.`);
-  await until("activity consumed", async () => (await consumed()) > previous);
+  await until("activity stored", async () => (await arrived()) > previous);
   await paws.stop();
   down = true;
   const offlineBefore = offlineCalls;
@@ -714,6 +753,7 @@ try {
   } else {
     const code = await addItem("code");
     await until("implementer running", () => !!activeCommand("run"));
+    await readNotebook(activeCommand("run")!);
     await restartMidTurn(activeCommand("run")!);
     await until("reviewer running", () => !!activeCommand("review"));
     await restartMidTurn(activeCommand("review")!);

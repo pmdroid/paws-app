@@ -51,10 +51,10 @@ async function fixture(broker: RunnerBrokerClient) {
       }),
       pendingCommands: () => [command],
       async pollCommands() {
-        return { commands: [], rejected: [], deniedRepositories: [] };
+        return { commands: [], rejected: [] };
       },
       async pollHelperCommands() {
-        return { commands: [command], rejected: [], deniedRepositories: [] };
+        return { commands: [command], rejected: [] };
       },
       async helperLease() {
         if (lease.unreachable) throw new Error("connect ECONNREFUSED");

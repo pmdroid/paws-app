@@ -1,7 +1,9 @@
 import { itemAgentSteps, itemAgentWaitSteps } from "./workspace-agent";
 import { loadSettings, type AgentProfile, type AgentProfiles } from "../config";
-import type { RepositoryBinding } from "../core";
+import type { AgentSignInNeed, RepositoryBinding } from "../core";
 import {
+  dropSchedulerAdmissionSteps,
+  getRunSteps,
   getWorkItemSteps,
   hasLiveIssueVm,
   itemQuestionStatusSteps,
@@ -9,11 +11,14 @@ import {
   missingModelOptions,
   modelsNotProbedReason,
   needsProviderRoute,
+  parkLeasedJobSteps,
   runnerVerdictsMissing,
   runnerVerdictsOnly,
   setIssueVmProbesSteps,
   type ItemRunnerVerdicts,
   type ItemRunnerVerdictsOutcome,
+  type Db,
+  type Job,
   type ProbeProfile,
   type Q,
   type Steps,
@@ -23,7 +28,7 @@ import { replaceOldIssueVmSteps } from "../issue-vm";
 import type { RepositoryConfig } from "../repository-config";
 import type { IssueVmPlacement } from "../scheduler";
 import { reportIssueVmPhaseSteps } from "./issue-vm-progress";
-import { missingAgentAccountSteps, type MissingAgentAccount } from "./item-reads";
+import { missingAgentAccountSteps } from "./item-reads";
 import { missingModelReason } from "./runner-wait";
 import { settleItemAwake, type RunnerWaitState } from "./runner-waits";
 
@@ -54,8 +59,7 @@ export type IssueVmPlacementState = {
   readonly readRepositoryAdmission: (item: WorkItemRecord) => Promise<void>;
   readonly noteRunnerSetup: (
     itemIds: readonly string[],
-    missingAccounts: ReadonlyMap<string, MissingAgentAccount>,
-    handoff?: string,
+    missingAccounts: ReadonlyMap<string, AgentSignInNeed>,
   ) => Promise<void>;
 };
 
@@ -83,14 +87,34 @@ export async function prepareIssueVm(
   return prepared;
 }
 
+/* Invariant: Queued work that waits for its VM keeps its state and its job. Only its place among the started work is
+ * given back, so the scheduler starts it again once the VM can take it. False when a run already began.
+ */
+export async function waitForIssueVm(
+  store: Db,
+  item: WorkItemRecord,
+  job: Job,
+  now: number,
+): Promise<boolean> {
+  return store.transaction(function* (q) {
+    const current = yield* getWorkItemSteps(q, item.id, true);
+    if (current?.state !== "queued" || current.cancelRequested) return false;
+    const run = current.currentRunId && (yield* getRunSteps(q, current.currentRunId));
+    if (run && (run.status === "active" || run.status === "provisioning")) return false;
+    const { payload, attempts } = job;
+    if (yield* parkLeasedJobSteps(q, job, { runAt: now, payload, attempts: attempts - 1, now }))
+      yield* dropSchedulerAdmissionSteps(q, item.id);
+    return true;
+  });
+}
+
 async function noteMissingAccount(
   state: IssueVmPlacementState,
   itemId: string,
-  missing: MissingAgentAccount,
-  handoff?: string,
+  missing: AgentSignInNeed,
 ) {
   await settleItemAwake(state, itemId);
-  await state.noteRunnerSetup([itemId], new Map([[itemId, missing]]), handoff);
+  await state.noteRunnerSetup([itemId], new Map([[itemId, missing]]));
 }
 
 export function* placeAndReportIssueVmSteps(
@@ -202,9 +226,7 @@ export function* itemRunnersSteps(
       item.id,
       missingModelReason("implementer", profile.agent, profile.model),
     );
-    if (status === "open" || status === "queued") verdicts.awaitingModelAnswer = true;
-    if (verdicts.awaitingModelAnswer || (!status && missingModelOptions(verdicts.runners)))
-      modelVerdicts.set(itemId, verdicts);
+    if (!status && missingModelOptions(verdicts.runners)) modelVerdicts.set(itemId, verdicts);
   }
   return verdicts;
 }
@@ -213,7 +235,7 @@ export function* ownerHasRunnerSteps(
   state: IssueVmPlacementState,
   q: Q,
   itemId: string,
-): Steps<boolean | "no-agent-account" | MissingAgentAccount | null> {
+): Steps<boolean | "no-agent-account" | AgentSignInNeed | null> {
   const item = yield* getWorkItemSteps(q, itemId);
   if (!item) return null;
   if (yield* itemAgentWaitSteps(q, itemId)) {

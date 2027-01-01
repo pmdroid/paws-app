@@ -10,11 +10,13 @@ import {
   primaryKey,
   text,
   unique,
+  uniqueIndex,
 } from "drizzle-orm/pg-core";
 import type { VmProviderState } from "../vm-provider";
 import { jsonb } from "./types";
 import { sql } from "drizzle-orm";
 import { workspace, workspaceMember, workspaceUser } from "./workspace";
+import { execution } from "./executions";
 import { run, workItem } from "./items";
 import { linearSession } from "./linear";
 import { agentAccountBinding } from "./accounts";
@@ -38,6 +40,9 @@ export const runner = pgTable(
     testCpus: doublePrecision("test_cpus"),
     testMemoryGb: doublePrecision("test_memory_gb"),
     isolation: text().default("none").notNull(),
+    // Security: What an issue VM's runner last said is left on it, and when; it gates sleep.
+    signInsLeft: jsonb("sign_ins_left"),
+    signInsAt: bigint("sign_ins_at", { mode: "number" }),
     /* Security: Only the hash of the runner's token. A runner without one can't connect. */
     tokenHash: text("token_hash"),
   },
@@ -86,6 +91,8 @@ export const runnerWork = pgTable(
     generation: bigint({ mode: "number" }).notNull(),
     runnerFence: bigint("runner_fence", { mode: "number" }).notNull(),
     commandId: text("command_id").notNull(),
+    /* Invariant: Null only for an implementation turn, which its item finds by its current run. */
+    executionId: text("execution_id").references(() => execution.id),
     leaseUntil: bigint("lease_until", { mode: "number" }).notNull(),
     lastSequence: bigint("last_sequence", { mode: "number" }).default(0).notNull(),
     endedAt: bigint("ended_at", { mode: "number" }),
@@ -99,6 +106,7 @@ export const runnerWork = pgTable(
   },
   (table) => [
     unique().on(table.commandId),
+    uniqueIndex("runner_work_execution").on(table.executionId),
     index("runner_work_runner").on(table.runnerId),
     check("runner_work_check_1", sql`generation>0`),
     check("runner_work_check_2", sql`runner_fence>=0`),
@@ -278,7 +286,8 @@ export const runnerHelper = pgTable(
       .notNull()
       .references(() => workspace.id),
     sessionId: text("session_id").references(() => linearSession.sessionId),
-    sessionGeneration: bigint("session_generation", { mode: "number" }).notNull(),
+    sessionGeneration: bigint("session_generation", { mode: "number" }),
+    executionId: text("execution_id").references(() => execution.id),
     runnerFence: bigint("runner_fence", { mode: "number" }).notNull(),
     envelope: jsonb().notNull(),
     expiresAt: bigint("expires_at", { mode: "number" }).notNull(),
@@ -288,10 +297,16 @@ export const runnerHelper = pgTable(
     purpose: text(),
   },
   (table) => [
+    uniqueIndex("runner_helper_execution").on(table.executionId),
     index("runner_helper_pending").on(table.runnerId, table.acknowledgedAt, table.expiresAt),
     check(
       "runner_helper_session",
-      sql`(purpose IN ('slack_reply', 'repository_summary', 'probe_distill', 'probe_write')) = (session_id IS NULL)`,
+      sql`(purpose IN ('slack_reply', 'repository_summary', 'probe_distill', 'probe_write', 'look')) = (session_id IS NULL)`,
+    ),
+    check("runner_helper_generation", sql`session_id IS NULL OR session_generation IS NOT NULL`),
+    check(
+      "runner_helper_look",
+      sql`(purpose IS NOT DISTINCT FROM 'look') = (execution_id IS NOT NULL)`,
     ),
   ],
 );
@@ -527,6 +542,7 @@ export const runnerEnrollment = pgTable(
     issueVmId: text("issue_vm_id"),
     issueVmGeneration: integer("issue_vm_generation"),
     kind: text().default("personal").notNull(),
+    // Why: Unused since a VM host has no size settings. Dropping the column needs a decision of its own.
     vmHostSettings: jsonb("vm_host_settings"),
   },
   (table) => [

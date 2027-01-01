@@ -429,6 +429,15 @@ test("progress records carry the agent's update text", async () => {
         Buffer.from(valid + `${JSON.stringify({ type: "progress", text: "x".repeat(501) })}\n`),
       ),
     ).rejects.toThrow("Invalid runner progress");
+    await expect(
+      journal.ingest(
+        execution.id,
+        Buffer.from(
+          valid +
+            `${JSON.stringify({ type: "progress", text: "Ready.", preparation: "finished" })}\n`,
+        ),
+      ),
+    ).rejects.toThrow("Invalid runner progress");
   } finally {
     journal.close();
     rmSync(root, { recursive: true, force: true });

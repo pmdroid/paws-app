@@ -22,7 +22,6 @@ import {
 import { parseTimeLimitTables, type StoredTimeLimits } from "./time-limits";
 import { assignMemberVmKey, memberVmSection, type VmSizes } from "./member-vm";
 import { assignIssueVmKey, type StoredIssueVmSettings } from "./issue-vm";
-import { parseProjectSkills, type ProjectSkills } from "./skills";
 
 /* Security: Parsed saved settings. No saved settings is empty. Secret values are paths, never the
  * secret itself.
@@ -34,12 +33,9 @@ export type PawsConfigFile = {
   mergeParallel?: number;
   conflictProneAfter?: number;
   conflictProneDays?: number;
-  autoApproveHighRisk?: boolean;
   overlapHold?: boolean;
   queueStartTimeoutHours?: number;
   queueMaxRunningPerOwner?: number;
-  findingsGroupingTime?: string;
-  projectSkills?: ProjectSkills[];
   vmSizes?: VmSizes;
   issueVm?: StoredIssueVmSettings;
   briefTemplate?: string | null;
@@ -65,8 +61,6 @@ export function configFromSections(
   const config = emptyConfigFile(defaults);
   for (const [name, value] of Object.entries(sections))
     if (isTable(value)) assignTable(config, name.toLowerCase(), value);
-  const skills = parseProjectSkills(sections["skills"]);
-  if (skills.length > 0) config.projectSkills = skills;
   const brief = parseBriefTemplates(sections["brief"]);
   if (brief.template !== null) config.briefTemplate = brief.template;
   Object.assign(config, parseTimeLimitTables(sections["time_limits"]));
@@ -100,15 +94,10 @@ function assignConfig(
   value: ConfigValue,
 ): void {
   const at = `${section}.${key}`;
-  if (section === "findings") {
-    if (key !== "grouping_time" || typeof value !== "string" || !GROUPING_TIME_PATTERN.test(value))
-      throw new Error(`Saved settings findings.grouping_time must be HH:MM UTC`);
-    config.findingsGroupingTime = value;
-    return;
-  }
   if (section === "merge") {
-    if (key === "auto_approve_high_risk") config.autoApproveHighRisk = asBoolean(value, at);
-    else if (key === "overlap_hold") config.overlapHold = asBoolean(value, at);
+    // Why: Paws once saved this switch. It means nothing now, and refusing it would keep Paws from starting.
+    if (key === "auto_approve_high_risk") return;
+    if (key === "overlap_hold") config.overlapHold = asBoolean(value, at);
     else if (key === "parallel") config.mergeParallel = mergeParallel(value, at);
     else if (key === "conflict_prone_after")
       config.conflictProneAfter = mergeRange(
@@ -192,14 +181,6 @@ function updateMemberVmProvidersOff(
     const saved = configFromSections(stored).vmSizes?.offProviders ?? [];
     return { vm_sizes: memberVmSection({ offProviders: change(saved) }) };
   });
-}
-
-const GROUPING_TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
-
-export function writeFindingsGroupingTime(path: string, groupingTime: string): Promise<void> {
-  if (!GROUPING_TIME_PATTERN.test(groupingTime))
-    throw new Error("findings.grouping_time must be HH:MM UTC");
-  return saveSettingsSection(path, "findings", { grouping_time: groupingTime });
 }
 
 function oneOf<T extends string>(

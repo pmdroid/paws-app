@@ -75,6 +75,7 @@ async function setup() {
       [56, API],
     ]),
     installation: { id: 8, app_id: 9, suspended_at: null as string | null },
+    verified: true,
     issues: "write",
     events: ["issues"],
     down: false,
@@ -161,7 +162,14 @@ async function setup() {
         ...{ installationId: row!.installationId, generation: row!.generation },
       };
     });
-    const routes = createGitHubIssueRoutes(db, intake, credentials, calls, githubIssuesTracker);
+    const routes = createGitHubIssueRoutes(
+      db,
+      intake,
+      credentials,
+      calls,
+      githubIssuesTracker,
+      async (workspaceId) => workspaceId === "workspace" && github.verified,
+    );
     await routes.start();
     rows = routes.rows;
     receive = async (body, request) => {
@@ -209,8 +217,8 @@ async function setup() {
     });
     return { status: response.status, body: (await response.json()) as Record<string, unknown> };
   }
-  async function page(member = false) {
-    const { entries } = (await call("GET", "", undefined, member)).body as {
+  async function page() {
+    const { entries } = (await call("GET")).body as {
       entries: { id: string; repository: { rows: Row[] } }[];
     };
     return entries.find(({ id }) => id === PLUGIN)!.repository.rows;
@@ -416,7 +424,7 @@ test("a repository that leaves the connection has no row and takes nothing, and 
 });
 
 test("with another App every repository waits until it is checked again", async () => {
-  const { save, restart, label, page, github, connect } = paws;
+  const { call, save, restart, label, page, github, connect } = paws;
   for (const name of [WEB, API]) await save(name, { takeIssues: true });
   await restart();
   expect(await label(55, "paws:start")).toBe(true);
@@ -426,8 +434,8 @@ test("with another App every repository waits until it is checked again", async 
   const notes = async () => (await page()).map(({ note, checkAgain }) => [note, checkAgain]);
   const again = [AGAIN, true];
   expect(await notes()).toEqual([again, again]);
-  // Why: A member sees the values, but only an admin can check a repository again.
-  expect((await page(true)).map(({ note }) => note)).toEqual([undefined, undefined]);
+  // Why: The plugin's page is for admins, and the plugin has nothing that a member sets.
+  expect((await call("GET", "", undefined, true)).body).toEqual({ entries: [] });
   expect(await label(55, "paws:start", { installation: 21 })).toBe(false);
   await restart();
   expect(await notes()).toEqual([again, again]);
@@ -476,4 +484,22 @@ test("a repository that only an older Paws turned on stays off, and nothing stor
   expect(await label(55, "paws:start")).toBe(false);
   expect(await page()).toContainEqual({ repository: WEB, revision: 0, values: {} });
   expect(await readSetting(db, old)).toBe(stored);
+});
+
+test("a managed webhook needs signed delivery before activation and while serving issues", async () => {
+  const { github, save, page, restart, label, record } = paws;
+  github.verified = false;
+  expect((await save(WEB, { takeIssues: true })).status).toBe(400);
+  expect(await record()).toEqual([]);
+  expect((await page()).find((entry) => entry.repository === WEB)?.note).toContain(
+    "signed delivery",
+  );
+  github.verified = true;
+  expect((await save(WEB, { takeIssues: true })).status).toBe(200);
+  await restart();
+  expect(await label(55, "paws:start")).toBe(true);
+  github.verified = false;
+  expect(await label(55, "paws:start")).toBe(false);
+  expect((await save(WEB, {})).status).toBe(200);
+  expect(await record()).toEqual([]);
 });

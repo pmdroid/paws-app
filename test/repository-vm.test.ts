@@ -39,12 +39,33 @@ test.each([
 });
 
 describe("parseRepositoryConfig", () => {
-  test.each(["all", "probes"] as const)("rejects legacy rules in %s scope", (scope) => {
+  test.each(["all", "checks"] as const)("rejects legacy rules in %s scope", (scope) => {
     const config = parseRepositoryConfig("version: 1\nrules: { mode: enforce }\n", scope);
     expect(config.error).toContain("rulecheck.mode");
   });
 
-  test.each(["all", "probes"] as const)("rejects a pipeline in %s scope", (scope) => {
+  test.each(["all", "checks"] as const)("reads setup in order in %s scope", (scope) => {
+    const read = (setup: string) => parseRepositoryConfig(`version: 1\nsetup:\n${setup}`, scope);
+    const items = `  - { id: install, run: bun install && bun run build }
+  - { id: gen, run: make gen, timeout: 60m, paths: ["src/**"], except: ["src/docs/**"] }\n`;
+    expect(read(items)).toMatchObject({
+      setup: [
+        { id: "install", run: "bun install && bun run build", timeoutSeconds: 600 },
+        { id: "gen", run: "make gen", timeoutSeconds: 3600, paths: ["src/**"] },
+      ],
+    });
+    for (const [item, field] of [
+      ["{ id: Bad_Id, run: make }", "/setup/0/id must match pattern"],
+      ["{ id: a, run: make }\n  - { id: a, run: make }", "duplicate id a at /setup/1/id"],
+      ["{ id: a, run: make, timeout: 3601s }", "more than 60m at /setup/0/timeout"],
+      ["{ id: a, run: make, timeout: 0m }", "/setup/0/timeout must match pattern"],
+      ['{ id: a, run: "make\\nmake" }', "/setup/0/run must match pattern"],
+      ["{ id: a, run: make, except: [b] }", "/setup/0 must have property paths"],
+    ])
+      expect(read(`  - ${item}\n`).error).toContain(field!);
+  });
+
+  test.each(["all", "checks"] as const)("rejects a pipeline in %s scope", (scope) => {
     for (const list of ["[]", "[{ use: verify-widgets }]"])
       expect(parseRepositoryConfig(`version: 1\npipeline: ${list}\n`, scope).error).toBe(
         "`.agents/paws.yaml` is invalid: replace pipeline with items in .agents/closeout.yaml, one for each plugin check.",
@@ -77,7 +98,7 @@ describe("parseRepositoryConfig", () => {
     const limits = {
       ci_fix_attempts: 1,
       ci_reruns: 2,
-      closeout_stall_retries: 0,
+      closeout_quiet_minutes: 30,
       turn_recoveries: 5,
       stop_hook_refusals: 1,
       closeout_unavailable: 10,
@@ -104,8 +125,10 @@ describe("parseRepositoryConfig", () => {
     "ci_fix_attempts: 11",
     "ci_reruns: -1",
     "ci_reruns: 4",
-    "closeout_stall_retries: -1",
-    "closeout_stall_retries: 4",
+    "closeout_stall_retries: 1",
+    "closeout_quiet_minutes: 10",
+    "closeout_quiet_minutes: 721",
+    "closeout_quiet_minutes: 20.5",
     "turn_recoveries: -1",
     "turn_recoveries: 6",
     "turn_recoveries: 1.5",
@@ -134,24 +157,16 @@ describe("parseRepositoryConfig", () => {
     expect(invalid.error).toContain("/description");
   });
 
-  test.each(["runner", "ci"] as const)("accepts closeout.test %s", (mode) => {
-    const config = parseRepositoryConfig(`version: 1\ncloseout: { test: ${mode} }\n`);
-    expect(config.error).toBeUndefined();
-    expect(resolveRepositorySettings(config).closeoutTest.value).toBe(mode);
-  });
-
-  test("invalid closeout.test reports the schema error and falls back to the runner", () => {
-    const config = parseRepositoryConfig("version: 1\ncloseout: { test: local }\n");
-    expect(config.error).toContain("`.agents/paws.yaml` is invalid: /closeout/test");
-    expect(resolveRepositorySettings(config).closeoutTest.value).toBe("runner");
+  test.each(["runner", "ci"])("rejects obsolete closeout.test %s", (mode) => {
+    expect(parseRepositoryConfig(`version: 1\ncloseout: {test: ${mode}}`).error).toContain(
+      "run_in: ci",
+    );
   });
 
   test.each(["poll", "notify"] as const)("accepts closeout.check_results %s", (mode) => {
-    const config = parseRepositoryConfig(
-      `version: 1\ncloseout: { test: ci, check_results: ${mode} }\n`,
-    );
+    const config = parseRepositoryConfig(`version: 1\ncloseout: { check_results: ${mode} }\n`);
     expect(config.error).toBeUndefined();
-    expect(config.closeout).toEqual({ test: "ci", check_results: mode });
+    expect(config.closeout).toEqual({ check_results: mode });
   });
 
   test("invalid closeout.check_results reports the schema error", () => {
@@ -196,7 +211,6 @@ describe("parseRepositoryConfig", () => {
   });
 
   test.each([
-    "reviewerFallback: { agent: codex }",
     "unknown: {}",
     "reviewer: { model: opus }",
     "reviewer: { agent: claude, effort: 'very high' }",

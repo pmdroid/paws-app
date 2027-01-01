@@ -29,8 +29,9 @@ The [Closeout policy](closeout-policy.md) of each repository, `.agents/closeout.
 | `PAWS_GITHUB_REPOS`                           | Startup repositories, comma-separated `owner/repo` (`acme/api,acme/web`). An entry that is not `owner/repo` stops startup. Workspaces choose theirs on the GitHub page.                                                                                                                                                                                                                                                                                            | None                         |
 | `PAWS_MAX_AWAKE_MS`                           | The Implementation [time limit](#time-limits) in milliseconds when none is saved.                                                                                                                                                                                                                                                                                                                                                                                  | 3 hours                      |
 | `PAWS_WEBHOOKS`                               | `1` or `true` turns on the inbound `/webhooks/*` routes and takes Linear events from webhooks; `0` or `false` leaves them off and polls Linear. A GitHub webhook secret alone also turns the routes on, for GitHub events. `PAWS_WEBHOOK_URL` turns on webhooks from every tracker unless this is `0` or `false`. It wins over the webhook setting saved with the Linear source. Its old name, `LINEAR_WEBHOOKS`, isn't read.                                      | Off                          |
-| `PAWS_WEBHOOK_PORT`                           | With `PAWS_SIGN_IN=local`, a second port on `127.0.0.1` that takes only signed webhooks ([Let webhooks in](standalone.md#let-webhooks-in)). It needs `PAWS_WEBHOOK_URL`.                                                                                                                                                                                                                                                                                           | Off                          |
-| `PAWS_WEBHOOK_URL`                            | The public `https:` address that leads to `PAWS_WEBHOOK_PORT`, such as a Tailscale Funnel.                                                                                                                                                                                                                                                                                                                                                                         |                              |
+| `PAWS_RUNNER_NETWORK_PORT`                    | The port for cloud VMs at this computer's address in a network plugin such as Tailscale, `8791` by default ([Paws reachable only on Tailscale](create-vm.md#paws-reachable-only-on-tailscale)).                                                                                                                                                                                                                                                                    |
+| `PAWS_WEBHOOK_PORT`                           | Only with `PAWS_SIGN_IN=local`, and required there for webhooks: a second port on `127.0.0.1` that takes only signed webhooks ([Let webhooks in](standalone.md#let-webhooks-in)). It needs `PAWS_WEBHOOK_URL`.                                                                                                                                                                                                                                                     | Off                          |
+| `PAWS_WEBHOOK_URL`                            | The public `https:` origin that GitHub, Linear, Jira and Sentry send webhooks to, such as a tunnel to `PAWS_WEBHOOK_PORT` ([A public address for webhooks](webhook-address.md)). Plugin pages show their webhook addresses from it. Unset, they use `PAWS_PUBLIC_URL`, except in a local Paws.                                                                                                                                                                     |                              |
 | `LINEAR_TEAM`                                 | Narrows the backstop intake poll to the Linear team with this key. Unset, Paws polls every team it's delegated in.                                                                                                                                                                                                                                                                                                                                                 | None                         |
 | `LINEAR_TEAM_ID`                              | Narrows the backstop intake poll to the Linear team with this ID.                                                                                                                                                                                                                                                                                                                                                                                                  | None                         |
 | `LINEAR_APP_USER_ID`                          | The Linear app user Paws acts as. Delegate issues to this user to start work.                                                                                                                                                                                                                                                                                                                                                                                      | None                         |
@@ -71,29 +72,30 @@ agents:
 ```
 
 - `agent` is the ID of an [installed](plugins.md) coding agent: `claude`, `codex` or `opencode`. `model` and `effort` are optional; without them the agent uses its own default.
-- `provider` is optional. Without it the agent works with its plan login. With it, the agent works only with that [inference provider's](plugins.md) API key, which you save once under [Settings › Agent accounts](runner-enrollment.md#sign-in-to-agent-accounts).
+- `provider` is optional and names the [inference provider](plugins.md#choose-the-provider-of-an-agent) that runs the agent's models, such as `anthropic`. Without it the agent uses the provider that an admin chose for it. You sign in to a provider with a plan or an API key under [Settings › Agent accounts](runner-enrollment.md#sign-in-to-agent-accounts). If you have both at one provider, the plan pays. The key isn't used when the plan's limit is reached.
+- When the file names an agent or a provider that isn't installed, Paws installs it if it is one of [our own plugins](plugins.md#install-our-plugins). For any other plugin, work waits until an admin installs it.
 - The implementer and the reviewer must use different models, also when they are different agents. With only Claude, give the reviewer another model, such as `claude-sonnet-5-6`.
 - A change to the file applies to new work once it is on the main branch or, for a folder, on the folder's branch. Paws needs no restart. Work that already started keeps its agents and providers, also while it waits for a plan login or key.
-- Paws doesn't pick another agent for a run when something is wrong. If the file is missing or invalid, names no agents or names one that isn't installed, work that needs it waits and says what to change.
-- When the reviewer reaches its usage limit, reviews wait until it is available again. The same goes for a plan login or key that is missing, refused or used up: Paws never uses another one in its place.
+- Paws doesn't pick another agent for a run when something is wrong. If the file is missing or invalid, names no agents or names one that Paws can't install, work that needs it waits and says what to change.
+- When an account of the reviewer reaches its usage limit or is signed out, reviews go on with another account of that agent that may do the work. Without one they wait until it is available again. [How checks and reviews run](closeout-policy.md#how-checks-and-reviews-run) has the details.
 
-This file mixes plan logins and API keys:
+This file mixes providers:
 
 ```yaml
 agents:
-  implementer: { agent: claude, model: opus } # Claude plan login
-  reviewer: { agent: codex, provider: openai, model: gpt-6.2-sol, effort: medium } # OpenAI key
+  implementer: { agent: claude, model: opus } # Claude's own provider
+  reviewer: { agent: codex, provider: openai, model: gpt-6.2-sol, effort: medium }
   presets:
     small:
       implementer: { agent: opencode, provider: anthropic, model: claude-sonnet-4-6 }
       reviewer: { agent: codex, provider: openrouter, model: openai/gpt-6.2-sol }
 ```
 
-Claude with `provider: anthropic` and Codex with `provider: openai` work as they do with a plan login. Every other combination has these limits:
+A plan works only with its own agent: the Claude plan with Claude, the ChatGPT plan with Codex. An API key works with every agent that can use the provider. Claude at Anthropic, Codex at OpenAI and OpenCode with one of its plans have no limits. Every other combination has these:
 
 - The entry must name one of the provider's models in `model`, and can't set `effort`.
 - Claude can write code but can't review.
-- Claude and Codex start a new session for each turn, and don't run the hooks of the workspace. OpenCode continues its session.
+- Claude and Codex start a new session for each turn. OpenCode continues its session.
 - The agent's maker may not support the model. Paws shows a note on the work when it knows that.
 
 ## Settings
@@ -102,9 +104,31 @@ Workspace admins change settings under **Workspace** in the dashboard. Invalid s
 
 A setting without a control on its page is described by what it does and marked "set through the Settings API": an admin's `PUT` to the page's `/api/settings/…` endpoint saves it.
 
+### Pull requests
+
+Set the ready-for-review policy for a repository in `.agents/paws.yaml` on main. This example waits for Closeout to accept the work, CI to pass and 15 minutes without a new comment or push.
+
+```yaml
+version: 1
+merge:
+  ready_for_review:
+    mode: green_and_quiet
+    quiet_minutes: 15
+```
+
+| Mode              | When the draft becomes ready                                                                               |
+| ----------------- | ---------------------------------------------------------------------------------------------------------- |
+| `green_and_quiet` | After CI passes and the quiet period ends. Set `quiet_minutes` from 1 to 120 or omit it to use 10 minutes. |
+| `checks_passed`   | As soon as Closeout accepts the work.                                                                      |
+| `never`           | Someone marks the pull request ready on the code host.                                                     |
+
+Only `green_and_quiet` accepts `quiet_minutes`. Omitting `merge.ready_for_review` selects `green_and_quiet` with a 10-minute quiet period. The policy applies to all contributors and scheduled work. Changes apply to drafts still waiting for review. Required checks and reviews still gate the merge.
+
+To run a command in pull request CI, set `run_in: ci` and `ci` on that command in [the Closeout policy](closeout-policy.md).
+
 ### Plugins
 
-A plugin that an admin [installed](plugins.md) runs from the next start of Paws. There is no switch to turn on first. A repository's `.agents/paws.yaml` can set a plugin's settings, but can't install a plugin or load code.
+A plugin that an admin [installed](plugins.md) runs at once, or [after a restart](plugins.md#which-plugins-need-a-restart) for some kinds. There is no switch to turn on first. A repository's `.agents/paws.yaml` can choose plugins under `plugins` and set a plugin's settings under `plugin_settings`. If it names one of our own agents or providers that isn't installed, Paws installs that one. It can't install any other plugin or load code.
 
 ### Merging
 
@@ -121,13 +145,12 @@ Workspace › Merging. Every item uses these choices. A save applies to items th
 
 - **Merge lanes** decide which items wait for each other under the merge queue order. Each repository, Linear project and person who delegated the issue has its own lane, so each person has a lane in each project. An issue without a project merges on its own, so it never waits behind another item's merge; an overlap hold on shared files still applies. An item keeps the lane it joined with while it holds its place, and queue messages name the project ("Second in the acme/monorepo queue for Billing"). Lanes in one repository merge one after another; later lanes follow **When main moved before the merge** when an earlier merge changes main. The page shows the lanes of the work in the merge queue now.
 - **Merges at once in a lane**: 1 (default), 3 or 5; the Settings API takes any whole number from 1 to 5. A task behind the head of the lane merges alongside it only when its pull request is green on its own head and changes none of the files of the tasks ahead of it. When two or more pull requests of a lane merged within 10 minutes and main's CI then fails, the lane merges one at a time until main is green again.
-- Paws reads package roots, review apps, suggested findings, high-risk paths, ignored pull request comments and scheduling exemptions from the repository's [`.agents/paws.yaml`](closeout-policy.md#configure-a-repository-in-agentspawsyaml) on main.
+- Paws reads package roots, review apps, suggested findings, who approves rule files, high-risk paths, ignored pull request comments and scheduling exemptions from the repository's [`.agents/paws.yaml`](closeout-policy.md#configure-a-repository-in-agentspawsyaml) on main.
 - **Pull request comments**: how long Paws collects pull request comments and changes-requested reviews before it sends them to the agent in one fix round is set per repository, in `merge.comment_quiet_seconds` and `merge.comment_max_wait_seconds` of the repository's `.agents/paws.yaml` ([Closeout policy](closeout-policy.md#configure-a-repository-in-agentspawsyaml)). Without them Paws waits 60 seconds after the latest one and at most 300 seconds after the first.
 - Pull request comments and changes-requested reviews wait at most 900 seconds, counted from the head's push, for review apps still checking the head. Past it, Paws restarts with what has arrived. While GitHub's checks can't be read, the wait holds until this long after the feedback arrived.
 - **Pull request checks** › **CI fix attempts**, from 1 to 10: `PAWS_DEFAULT_CI_FIX_ATTEMPTS` in the [service environment](#deployment-defaults), default 3. The Merging page shows it read-only. A repository's [`limits.ci_fix_attempts`](closeout-policy.md#configure-a-repository-in-agentspawsyaml) overrides it. Red CI counts as a fix round.
 - **When Paws finishes the issue's session**: **When the pull request opens** (default), **When CI is green**, or **When CI is green and the pull request has been quiet** for **Quiet for, minutes** (1 to 120, default 10). Paws keeps fixing review comments and CI either way.
-- **High-risk approval**: with the risk gate on, a pull request that changes a high-risk path waits for an approval on its issue page. **Let high-risk changes through when both reviews are clean**, off by default, lets a high-risk head through only if Closeout accepted that exact head under the current policy, `security-review` and `independent-review` passed without P2-or-worse findings, including in pre-existing code, and no rule probe failed. Missing evidence asks a person. Changes to `.paws/high-risk-paths`, a Closeout policy input, `AGENTS.md`, `CLAUDE.md`, `.agents/**` or `.claude/**` always need a person. Automatic approval does not carry to a new or rebased head.
-- Paws always classifies changes matching `.agents/**` or `.paws/**` as high-risk. The repository's `merge.high_risk_paths` in `.agents/paws.yaml` on main and its `.paws/high-risk-paths` at the candidate's base commit add to those built-in globs.
+- **Changes to rule files** › **Approval before the merge**: with `PAWS_PUBLIC_URL` set to an https address, a pull request that changes a file in an `.agents`, `.paws` or `.rulecheck` folder, at the root or deeper, or a file that `.agents/closeout.yaml` loads from elsewhere, waits for a person's approval on its issue page. A repository can leave these folders to its checks with [`merge.rule_files`](closeout-policy.md#choose-who-approves-rule-files) in its `.agents/paws.yaml` on main, except for the [workflows](issue-flows.md#change-a-flow) in your configuration repository: they always need a person. To ask a person about other files, add the [High-risk files check](closeout-policy.md#high-risk-files).
 - **Ignored PR comments**. Paws accepts reviews, comments and replies from active workspace members who can push to the repository and from bots listed in `merge.review_apps`. For each member, Paws uses the account on their [credit link](github-app.md#credit-link) or, if they have no link, the account they signed in with. Unlinking excludes both accounts. GitHub organization membership alone doesn't count. `merge.ignore_comment_bots` and `merge.ignore_comment_markers` in the repository file control which of those are still ignored. Edits and deletions never restart the item. Paws writes a journal line for each one it drops as untrusted.
 - **Conflict-prone files**: a file is conflict-prone after **Conflicts before a file holds work** (1 to 20, default 2) merge-queue conflicts within **Counted over the last** days (1 to 30, default 7). While a running or merge-queue item changes one, a queued item that changes it too waits. **Hold work that changes conflict-prone files**, on by default, turns this off for every repository. A file listed in the repository's `merge.parallel_files` never holds work.
 
@@ -137,7 +160,7 @@ Paws merges after verification, required CI, reviews and branch protection permi
 
 Workspace › Queue and limits. Saves apply to the next scheduling pass.
 
-- **Start timeout**: how many hours an item may wait to start before Paws fails it, 1 to 720, default 24. Delegating the item again retries.
+- **Start timeout** sets how many hours Paws waits before asking whether to keep waiting or stop. Choose 1 to 720 hours. The default is 24. The clock starts when work enters the queue. A known usage reset starts the clock at the reset time. Work waiting for an unfinished dependency has no separate deadline. **Keep waiting** adds another full interval. If the item can start before you answer, Paws closes the question and starts it.
 - **Running at once per person or project**: 1 to 1000; empty (default) means no limit. Free runners take turns between the people and projects with queued work.
 
 #### Time limits
@@ -150,7 +173,7 @@ When implementation reaches its limit, Paws stops the agent and asks in the Line
 
 #### Item limits
 
-`GET /api/settings/item-limits` shows the workspace agent turn limit and item spend limit: the saved values and the effective values. An admin changes them with `PUT /api/settings/item-limits` and a body such as `{ "turns": 20, "spendUsd": 100 }`. Both are whole numbers, turns 0 to 1,000 and dollars 0 to 10,000. Once an item reaches a limit, Paws asks in Linear before its next agent turn. The issue page shows the same decision: the turns and spend used against each limit, and exactly what **Keep going** adds; it raises only the limits the item reached. An omitted value or 0 means no limit of that kind; there is no built-in default. While a limit is on, a repository's `limits.item_turns` or `limits.item_spend_usd` in [paws.yaml](closeout-policy.md) takes precedence over its value; with no workspace limit of that kind, the repository's value does nothing. Admins change both on **Workspace › Item limits** in the dashboard; members see them read-only.
+`GET /api/settings/item-limits` shows the workspace agent turn limit and item spend limit: the saved values and the effective values. An admin changes them with `PUT /api/settings/item-limits` and a body such as `{ "turns": 20, "spendUsd": 100 }`. Both are whole numbers, turns 0 to 1,000 and dollars 0 to 10,000. Once an item reaches a limit, Paws asks in Linear before its next agent turn. The issue page shows the same decision: the turns and spend used against each limit, and exactly what **Keep going** adds; it raises only the limits the item reached. An omitted value or 0 means no limit of that kind; there is no built-in default. While a limit is on, a repository's `limits.item_turns` or `limits.item_spend_usd` in [paws.yaml](closeout-policy.md) takes precedence over its value; with no workspace limit of that kind, the repository's value does nothing. Admins change both on **Workspace › Item limits** in the dashboard. Only admins can read or change them.
 
 ### Agents
 
@@ -158,9 +181,11 @@ Work takes its agents from [paws.yaml](#choose-the-agents-in-pawsyaml), not from
 
 ### Background helpers
 
-Background helpers choose the kind of work and the repository, describe repositories, group findings and suggest rules. An admin sets them up under **Workspace › Background helpers**: choose a provider, one of its models and a monthly token limit. The page offers each [provider](plugins.md) that is on and has a key of the workspace under **Workspace › Agent accounts**. That key pays for the helpers, also when each member pays for their own work. Helpers never use a member's key.
+Background helpers choose the kind of work and the repository, and [suggest rules](plugins.md#suggest-closeout-rules) when the plugin is enabled. Under **Workspace › Background helpers**, an admin chooses a provider, one of its models and a monthly token limit. **OpenRouter is the default for first setup.** Install it under **Workspace › Plugins** or choose any other [inference provider](plugins.md) that supports helpers. The page lists every installed provider. One that can't run helpers yet says why, such as a missing key. Each provider, including a local or custom service, requires its own workspace API key saved under **Workspace › Agent accounts**. That key pays for the helpers, also when each member pays for their own work. Member keys, subscriptions, browser logins and keyless connections cannot pay for helpers. These requirements apply only to helpers. Coding agents keep their usual sign-in options.
 
-Until an admin chooses a provider and a model, helpers don't run, and a saved key alone doesn't start them. They also stop when the provider is off or removed, or when its key is missing, refused or used up. The page then says why. Work goes on without them: it starts as a code task and Paws asks which repository to use. A provider that refuses the key from a helper marks it as refused for coding work too, and Paws checks it again every 10 minutes.
+With a workspace key in place, the setup form preselects OpenRouter. Save a text model with **Enable helpers** checked to start calls. A saved key alone never starts them. If a provider becomes unavailable, Paws keeps your selection and never switches to another provider on its own. Helpers pause when the provider is off or removed, or when its key is missing, refused or used up. The page then says why. Without helpers, new work starts as a code task and Paws asks which repository to use. A provider that refuses the key from a helper marks it as refused for coding work too, and Paws checks it again every 10 minutes.
+
+Helpers need Anthropic or OpenAI from version 0.3.0, or OpenRouter from version 0.2.0. Installing or updating a provider never selects one for you.
 
 The default limit is 10 million tokens per workspace per UTC month. It counts only what helpers use and stops only helpers. Calls already in progress can take usage over the limit. Set a spending limit at the provider too.
 
@@ -185,23 +210,17 @@ retry:
 
 Rebase returns are not configurable: three in a row on a known main commit or a conflicting push, and six in any rolling hour, then Paws asks. Only a person's reply in the session refills a budget. [Verification questions](closeout.md#resolve-a-verification-question) describe both.
 
-### Skills
+### Agent instructions
 
 Workspace › Agent instructions.
 
 - **Agent brief** › **Template** replaces the built-in agent brief for every repository; clearing it uses the built-in default.
-- **Skills** › **Add a skill** takes an npm package, a git URL (with **Git ref** and **Subfolder**) or **Or upload a folder**, for the **Agents** you check. Paws pins the exact version or commit.
-- **Repository skill roots**: a **Repository** and its **Skill root**, an absolute path to an existing folder on the Paws host with [local skills](local-skills.md). Saves apply to the next implementation turn.
+- Skills come from the repository the agent works in: commit them where that agent looks for them, such as `.claude/skills` for Claude and `.agents/skills` for Codex.
+- Hooks come from the repository too. The agent that writes the code runs them, and the reviewer runs none. Claude runs the ones in `.claude/settings.json`. Codex runs the command hooks in `.codex/hooks.json` and under `[hooks]` in `.codex/config.toml`, and Paws takes no other setting from those files. Paws runs Closeout after the turn, whatever a hook answers. A turn that uses a provider's key doesn't start when the repository has settings for that agent, such as `.claude/settings.json` or `.codex/hooks.json`.
 
 ### GitHub access
 
 Paws reads repositories through the GitHub API and keeps no local repository mirrors. In every implementation and fix turn the agent can read its repository's pull requests, issues and logs with `gh`; see [What the agent can read on GitHub](runner-enrollment.md#what-the-agent-can-read-on-github). There is no setting for either; a saved `[github_access]` section is dropped at startup.
-
-### Findings
-
-On the Findings page, an admin sets **Daily grouping time (UTC)**, `06:00` by default; a save moves the next run without a restart. **Group similar findings into suggested fixes once a day** turns grouping off for the workspace; while it is off, the daily job skips the workspace and **Run now** is refused.
-
-Each workspace spends at most one helper turn per UTC day, including **Run now**; failed or interrupted attempts consume it. Unchanged findings skip the helper. Grouping uses the workspace's [background helpers](#background-helpers). A member chooses **File as one issue**, **Add to** the suggested issue, or **Dismiss group** with a reason. Filing creates an undelegated Triage issue with the `review finding` label.
 
 ### VM providers
 
@@ -215,3 +234,17 @@ Each workspace spends at most one helper turn per UTC day, including **Run now**
 - **Datadog**: choose the preset of your site; the header value is an API key. Datadog takes only delta metrics ([Datadog OTLP intake](https://docs.datadoghq.com/opentelemetry/setup/otlp_ingest/)).
 - **Honeycomb**: choose the US or EU preset; the header value is an API key ([Honeycomb OpenTelemetry](https://docs.honeycomb.io/send-data/opentelemetry/)).
 - **New Relic**: choose the US or EU preset; the header value is a license key ([New Relic OTLP](https://docs.newrelic.com/docs/opentelemetry/best-practices/opentelemetry-otlp/)).
+
+### Session search
+
+By default, implementers can search earlier work in the same repository, including work started by other members. Keyword search uses BM25 in Postgres and needs no provider key. Paws removes known credentials and patterns from the passages it indexes. It cannot recognise every secret, such as a password written in ordinary words. The starter or an admin can choose **Hide from search** on the work page to delete the passages immediately. **Restore to search** queues a fresh index.
+
+To turn search off for this repository, set `session_search: false` in `.agents/paws.yaml`. The tools disappear on the next work turn and Paws deletes the index within a day. Paws keeps hidden choices and encrypted transcripts. If the configuration is unreadable, search and indexing pause until the file is valid.
+
+#### Optional semantic search
+
+Keyword search works locally by default. To include passages with similar meaning, a workspace admin can open **Background helpers**, select a provider with a workspace key and a text model, then choose and save a model under **Session search**. This list shows only embedding models the selected provider declares with 1,536 dimensions. OpenRouter offers `openai/text-embedding-3-small` and OpenAI offers `text-embedding-3-small`. A provider can support text helpers alone.
+
+This sends cleaned messages and plans from existing and new searchable sessions and the words in searches to the selected provider. The separate changed-file list stays local. Messages and queries can still mention file names. Review your provider's data policy first. Embeddings share the helpers' monthly token limit. Paws indexes passages in batches, so keyword results are available while the index fills or if the provider is unavailable. Postgres stores vectors with each passage and uses pgvector for cosine similarity when installed.
+
+Turning off helpers pauses semantic search. Saving **Keyword search only** removes stored embeddings. Changing providers clears the old embeddings and requires a fresh selection. If a model disappears, Paws keeps the choice and uses keyword search until you restore the provider and model or choose a replacement. Hiding work or disabling search for a repository removes its embeddings along with the indexed text. These actions cannot recall data already sent.

@@ -1,4 +1,0 @@
-# High-risk paths of this repository, one glob per line.
-# A candidate that changes one is high-risk (see src/core/risk.ts) and waits for a
-# person's approval before it merges. Closeout's security-review in .agents/closeout.yaml
-# keeps its own path list.

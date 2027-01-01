@@ -1,4 +1,3 @@
-export { runnerCredentialProfile } from "./credential-profiles";
 export { listExecutionProcesses, startTime } from "./processes";
 export { ExecutionIdSchema, RunnerJobSchema, type RunnerJob } from "./jobs";
 export {
@@ -15,12 +14,7 @@ export {
   type RunnerSpool,
 } from "./spool";
 export type { RunnerBrokerClient } from "./broker";
-export {
-  AGENT_DOCKER_SOCKET,
-  agentDockerEnv,
-  createWorkerSupervisor,
-  RUNNER_SKILLS_ENV,
-} from "./supervisor";
+export { AGENT_DOCKER_SOCKET, agentDockerEnv, createWorkerSupervisor } from "./supervisor";
 export { RUNNER_AGENT_ENV_ROOT, resetUnknownAgentUnits, type RunnerSystemctl } from "./agent-unit";
 export {
   createRunnerResultDirectory,
@@ -29,14 +23,11 @@ export {
   type RunnerResults,
 } from "./results";
 export {
-  createRunnerSkillInstaller,
-  type RunnerSkillInstaller,
-  type RunnerSkillInstallerOptions,
-} from "./skills";
-export {
   RUNNER_ACCOUNT_HOMES,
   executionPrefix,
-  ISSUE_VM_MARKER,
+  issueVmMarkerFile,
+  onIssueVm,
+  useIssueVmMarker,
   RunnerAccountHomeError,
   markRunnerAccountSignedIn,
   openRunnerAccountHome,

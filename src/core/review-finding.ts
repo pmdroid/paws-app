@@ -1,22 +1,16 @@
-export type ReviewFindingStatus = "open" | "filed" | "dismissed" | "gone";
+/* Invariant: Starts the command of a plugin's check, which is recorded like a review. */
+export const VERIFY_STAGE_PREFIX = "Verify stage · ";
 
-export type FindingPlace = { path: string; lines: string; firstLine: number | null };
-
-export function findingPlace(location: string): FindingPlace {
+function findingPlace(location: string): { path: string; lines: string } {
   const trimmed = location.trim();
   const match = /^(.+?):(\d+)(?:-(\d+)|:\d+)?$/.exec(trimmed);
-  const path = cleanPath(match ? match[1]! : trimmed);
-  if (!match) return { path, lines: "", firstLine: null };
+  if (!match) return { path: cleanPath(trimmed), lines: "" };
   const first = Number(match[2]);
   const last = match[3] === undefined ? first : Number(match[3]);
-  return {
-    path,
-    lines: last > first ? `${first}-${last}` : String(first),
-    firstLine: first,
-  };
+  return { path: cleanPath(match[1]!), lines: last > first ? `${first}-${last}` : String(first) };
 }
 
-export function normalizeFindingText(text: string): string {
+function normalizeFindingText(text: string): string {
   return text
     .normalize("NFKC")
     .toLowerCase()

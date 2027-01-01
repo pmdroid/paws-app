@@ -1,5 +1,10 @@
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
-import type { InferenceProtocol, ModelFamily, VmProviderCatalogue } from "../core";
+import type {
+  InferenceHelpers,
+  InferenceProtocol,
+  ModelFamily,
+  VmProviderCatalogue,
+} from "../core";
 import type { RunnerPluginAgentTarget } from "../runner-protocol";
 import * as pgSchema from "./schema-pg";
 import type { TrackerSession } from "./tracker-session";
@@ -17,6 +22,7 @@ type Body<T> = (q: Q) => Steps<T>;
 /* Why: What an installed agent declares about one of its sign-ins, for the code that places work and reads accounts. */
 export type SignInFacts = {
   id: string;
+  provider: string;
   renewable: boolean;
   label?: string;
   models?: readonly string[];
@@ -25,28 +31,34 @@ export type SignInFacts = {
 };
 
 export type InferenceCatalogue = {
-  // Invariant: Undefined for an agent that can use no provider's key.
+  readonly defaultHelperProvider?: Readonly<{ name: string; label: string }>;
+  // Invariant: Undefined for an agent that isn't installed.
   agent(id: string):
     | Readonly<{
+        usualProvider: string;
         ownProvider?: string;
         protocols: readonly InferenceProtocol[];
         modelNote?(model: string): string | null;
       }>
     | undefined;
-  readonly providers: readonly Readonly<{
-    name: string;
-    label: string;
-    endpoints: Readonly<Partial<Record<InferenceProtocol, string>>>;
-  }>[];
+  // Invariant: The running providers. One without an address takes no API key.
+  readonly providers: readonly CatalogueProvider[];
+  // Invariant: Providers that are being removed. Only work that is already assigned may use them.
+  readonly leaving?: readonly CatalogueProvider[];
 };
+
+type CatalogueProvider = Readonly<{
+  helpers?: InferenceHelpers;
+  name: string;
+  label: string;
+  endpoints: Readonly<Partial<Record<InferenceProtocol, string>>>;
+}>;
 
 /* Why: What the plugin of an installed agent declares, for all code that decides by agent. */
 export type AgentFacts = Readonly<{
   label: string;
   // Security: True only for a package of Paws' own. Another agent signs in and launches by stricter rules.
   own: boolean;
-  skills: boolean;
-  hooks: boolean;
   review: "command" | "session" | null;
   // Invariant: Null for an agent that can't use a model through another company's provider.
   route: Readonly<{ full: boolean; reviews: boolean }> | null;
@@ -60,8 +72,13 @@ export type AgentFacts = Readonly<{
 /* Invariant: Holds every installed agent by its ID, and no other. */
 type AgentProviders = () => ReadonlyMap<string, AgentFacts>;
 export type Q = {
+  readonly transactionScope?: object;
   readonly agentProviders?: AgentProviders;
-  readonly workspaceAgents?: (workspaceId: string) => readonly {
+  /* Why: Work that is already assigned may still use an agent that is being removed. */
+  readonly workspaceAgents?: (
+    workspaceId: string,
+    assigned?: boolean,
+  ) => readonly {
     id: string;
     label: string;
     version: string;
@@ -103,6 +120,7 @@ export function afterCommit(q: Q, hook: () => void): void {
 
 type ProviderContext = Pick<
   Q,
+  | "transactionScope"
   | "workspaceAgents"
   | "agentProviders"
   | "vmProviders"
@@ -143,7 +161,8 @@ async function drivePg<T>(
   const perform = async (step: Step): Promise<unknown> => {
     if (step.kind === "transaction") {
       const inner: (() => void)[] = [];
-      const value = await pg.transaction((tx) => drivePg(tx, step.body, inner, providers));
+      const scope = providers.transactionScope ? providers : { ...providers, transactionScope: {} };
+      const value = await pg.transaction((tx) => drivePg(tx, step.body, inner, scope));
       hooks.push(...inner);
       return value;
     }
@@ -199,7 +218,9 @@ export function postgresDb(
     agentProviders,
     run: (body) => committed((hooks) => drivePg(pg, body, hooks, providers), true),
     transaction: (body) =>
-      committed((hooks) => pg.transaction((tx) => drivePg(tx, body, hooks, providers))),
+      committed((hooks) =>
+        pg.transaction((tx) => drivePg(tx, body, hooks, { ...providers, transactionScope: {} })),
+      ),
   };
 }
 

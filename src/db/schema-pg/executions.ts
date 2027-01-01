@@ -1,0 +1,78 @@
+import { sql } from "drizzle-orm";
+import {
+  bigint,
+  boolean,
+  check,
+  index,
+  integer,
+  pgTable,
+  text,
+  unique,
+  uniqueIndex,
+} from "drizzle-orm/pg-core";
+import { jsonb } from "./types";
+import { workspace, workspaceUser } from "./workspace";
+
+/* Invariant: One thing to do, with who allowed it, its limits, what it cost and how it ended. It names no workflow,
+ * item or machine. Its queue job `execution:<id>` is the only lease a control plane has on it.
+ */
+export const execution = pgTable(
+  "execution",
+  {
+    id: text().primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspace.id),
+    team: text(),
+    kind: text().notNull(),
+    key: text().notNull(),
+    number: integer().notNull(),
+    input: jsonb().notNull(),
+    /* Invariant: It changes something outside, so Paws never repeats it by itself. */
+    changes: boolean().notNull(),
+    allowedBy: text("allowed_by").references(() => workspaceUser.id),
+    limitMs: bigint("limit_ms", { mode: "number" }).notNull(),
+    deadlineAt: bigint("deadline_at", { mode: "number" }),
+    dispatchId: text("dispatch_id"),
+    state: text()
+      .$type<
+        "waiting" | "working" | "away" | "stopping" | "done" | "failed" | "cancelled" | "unclear"
+      >()
+      .notNull(),
+    errors: integer().notNull().default(0),
+    lost: integer().notNull().default(0),
+    /* Invariant: Raised each time a control plane begins it. Only the newest start may send, finish or put it off. */
+    starts: integer().notNull().default(0),
+    /* Invariant: Holds `{value}`, so a result of null is still a result. An attempt that failed has its `stop` here. */
+    result: jsonb(),
+    reason: text(),
+    usage: jsonb(),
+    createdAt: bigint("created_at", { mode: "number" }).notNull(),
+    endedAt: bigint("ended_at", { mode: "number" }),
+  },
+  (table) => [
+    unique("execution_number").on(table.workspaceId, table.key, table.number),
+    uniqueIndex("execution_open")
+      .on(table.workspaceId, table.key)
+      .where(sql`${table.endedAt} IS NULL`),
+    index("execution_unfinished")
+      .on(table.id)
+      .where(sql`${table.endedAt} IS NULL`),
+    index("execution_ended").on(table.endedAt),
+    index("execution_dispatch").on(table.dispatchId),
+    check("execution_check_number", sql`${table.number} > 0`),
+    check("execution_check_limit", sql`${table.limitMs} > 0`),
+    check(
+      "execution_check_state",
+      sql`${table.state} IN ('waiting', 'working', 'away', 'stopping', 'done', 'failed', 'cancelled', 'unclear')`,
+    ),
+    check(
+      "execution_check_away",
+      sql`${table.state} NOT IN ('away', 'stopping') OR (${table.dispatchId} IS NOT NULL AND ${table.deadlineAt} IS NOT NULL)`,
+    ),
+    check(
+      "execution_check_ended",
+      sql`(${table.endedAt} IS NULL) = (${table.state} IN ('waiting', 'working', 'away', 'stopping'))`,
+    ),
+  ],
+);

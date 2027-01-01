@@ -74,8 +74,8 @@ export async function withoutUntrustedComments(
 ): Promise<ReviewThread[]> {
   const user = (comment: ReviewThread["comments"][number]) => ({
     login: comment.author,
-    id: comment.authorId,
-    type: comment.bot ? "Bot" : "User",
+    id: comment.authorId ?? null,
+    bot: comment.bot === true,
   });
   const users = threads.flatMap((thread) => thread.comments.map(user));
   const trust = await prepareFeedbackTrust(repository, users, filter, async () => linked);
@@ -324,7 +324,9 @@ export function parseFindingDecisions(
 }
 
 export type ReviewReplyHost = Readonly<{
-  host: Pick<CodeHost, "threads"> & { changes: Pick<CodeHost["changes"], "comment"> };
+  host: Pick<CodeHost, "threads"> & {
+    changes: Pick<CodeHost["changes"], "comment" | "comments">;
+  };
   repository: RepositoryId;
   appLogin: string | null;
 }>;
@@ -342,35 +344,50 @@ export async function postReviewReplies(
   const replies = await store.run((q) =>
     unpostedReviewRepliesSteps(q, input.itemId, input.pullNumber),
   );
-  let listed: Promise<readonly HostThread[]> | null = null;
-  const list = () =>
-    (listed ??= (threads?.list(change) ?? Promise.resolve({ known: true as const, value: [] }))
-      .then((answer) => {
-        if (answer.known) return answer.value;
-        throw new Error(`Review threads read failed: ${answer.reason}`);
-      })
-      .catch((error: unknown) => {
-        errors.push(error);
-        return [];
-      }));
+  if (replies.length === 0) return 0;
+  const list = once(async () => {
+    const answer = await threads!.list(change);
+    if (answer.known) return answer.value;
+    throw new Error(`Review threads read failed: ${answer.reason}`);
+  });
+  const conversation = once(async () => readyValue(await host.changes.comments(change)));
   for (const reply of replies) {
     try {
-      const thread = threads && (await replyThread(reply, list, appLogin));
+      const thread =
+        threads &&
+        (await replyThread(reply, list, appLogin).catch((error: unknown) => {
+          errors.push(error);
+          return null;
+        }));
       const body = replyBody(reply, input.head);
-      if (threads && thread) readyValue(await threads.reply(change, thread.id, body));
-      else readyValue(await host.changes.comment(change, quoted(reply, body)));
-      await store.run((q) => markReviewReplyPostedSteps(q, reply.id, input.now(), false));
-      posted += 1;
-      if (threads && thread && !thread.resolved && closes(reply, thread.authorBot)) {
-        readyValue(await threads.resolve(change, thread.id));
-        await store.run((q) => markReviewReplyPostedSteps(q, reply.id, input.now(), true));
+      const there = thread
+        ? ((await list()).find(({ id }) => id === thread.id)?.comments ?? [])
+        : await conversation();
+      if (!there.some((comment) => comment.body.includes(replyMark(reply)))) {
+        if (threads && thread) readyValue(await threads.reply(change, thread.id, body));
+        else readyValue(await host.changes.comment(change, quoted(reply, body)));
+        posted += 1;
       }
+      let resolved = false;
+      if (threads && thread && !thread.resolved && closes(reply, thread.authorBot))
+        try {
+          readyValue(await threads.resolve(change, thread.id));
+          resolved = true;
+        } catch (error) {
+          errors.push(error);
+        }
+      await store.run((q) => markReviewReplyPostedSteps(q, reply.id, input.now(), resolved));
     } catch (error) {
       errors.push(error);
     }
   }
   if (errors.length > 0) throw new AggregateError(errors, "Posting the review replies failed");
   return posted;
+}
+
+function once<T>(read: () => Promise<T>): () => Promise<T> {
+  let answer: Promise<T> | null = null;
+  return () => (answer ??= read());
 }
 
 async function replyThread(
@@ -414,7 +431,12 @@ function replyBody(reply: ReviewReplyRecord, head: string): string {
         : reply.outcome === "not_changed"
           ? `**Not changed.** ${text}`
           : "Paws gave this comment to the agent, but the agent did not report on it. Leaving it open for a reviewer.";
-  return `${lead.trim()}\n\n${REVIEW_REPLY_MARKER}`;
+  return `${lead.trim()}\n\n${replyMark(reply)}\n${REVIEW_REPLY_MARKER}`;
+}
+
+// Why: Paws can die between posting a reply and saving that, so the reply itself says which one it is.
+function replyMark({ id }: ReviewReplyRecord): string {
+  return `<!-- paws-review-reply:${id} -->`;
 }
 
 function quoted(reply: ReviewReplyRecord, body: string): string {

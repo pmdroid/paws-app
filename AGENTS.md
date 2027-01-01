@@ -6,6 +6,20 @@ The product is Paws. Do not rename it, and do not describe it as a factory.
 
 The loop lives in `src/loop` and is wired from `src/index.ts`. Workspace › Health in the dashboard shows the prerequisite checks. Do not invent the feature while touching a neighboring module. The dashboard in `src/dashboard` is owned separately.
 
+## Dashboard design
+
+Use these design targets for the flow you change. Check current API contracts and permissions first. Keep sample data, role switching and state replay in fixtures.
+
+- Reuse the React components in `src/dashboard/src/client/ui` (including `Toolbar`, `GridRow` and `StatusGlyph`) and the type, colour, radius and shadow tokens in `theme.css`. Keep the light/dark switch. Use compact rows with space on both sides of dividers. Start with `--s-3` for rows and `--s-4` between sections. Let labels wrap on phones.
+- Let the breadcrumb name the page. Keep an accessible heading, omit repeated titles and introductions, and retain issue titles, form labels and useful help. Show a short status in words (“Waiting for a slot”) and the action this person can take. Keep secondary details behind a disclosure.
+- **Overview** is a personal inbox. Show the selected transcript beside the list. Issue details start closed at the bottom and expand over the transcript. **Issues** opens on the board with a list option and a Backlog toggle. Filter by Linear project, GitHub repository or local folder. Show Paws work and imported GitHub issues together.
+- On an **issue**, show the original description and acceptance criteria while queued, waiting for capacity or starting a VM. Fold them when agent work begins. Respect a manual toggle for that run. Show startup progress and checks outside the conversation. Keep timing, owner, assignee, blockers and costs in Details.
+- Give admins and members the same **My settings** overview. Keep **Workspace settings** and **Runners** admin-only. Show each person their own VMs under My settings. Open Findings, Repositories and Costs directly on their data.
+- Render settings from installed plugin declarations. Show personal agent sign-in only when members pay. Keep shared keys with admins, project overrides with the project and repository policy in `.agents/paws.yaml` and `.agents/closeout.yaml`. Show effective checks under Repositories. Omit environment agent selectors and runner bindings.
+- Enforce access on the server before aggregating. Scope **My costs** to paid usage owned by the viewer, regardless of assignee. Exclude shared project totals and idle runner time from member responses, issue details and CSVs. **Workspace costs** lets admins see everyone’s spend and shared charges.
+
+For changes to markup, CSS or copy, capture a 1440×900 screenshot, compare it with the matching mockup and follow the [dashboard checks](.agents/skills/verify-paws/SKILL.md#browser-verification).
+
 ## Run
 
 ```sh
@@ -14,7 +28,7 @@ PAWS_SIGN_IN=local bun run paws   # 127.0.0.1:8787, data in ~/.paws
 bun run check         # lint, fmt:check, typecheck, test, build:dashboard, links, raw-sql, plugin-names, graphql, knip, knip:production
 ```
 
-Individual scripts: `lint` (oxlint), `fmt` / `fmt:check` (oxfmt), `typecheck` (`tsc --noEmit`), `test` (`bun test --parallel=4 --timeout=20000 --no-orphans`), `test:area <core|contract|linear|jira|vm|standalone|standalone-slow>` (the tests of one part of Paws, listed in `test/areas.ts`; with no name it prints the areas), `links` (documentation links, orphaned docs and source paths), `raw-sql` (Drizzle SQL template calls outside `src/db`), `plugin-names` (a plugin named in `src/dashboard` or `src/settings`, with a short list of allowed names and why; a plugin declares its own settings, see `docs/plugins.md`), `graphql` (every GitHub and Linear GraphQL document in `packages/plugin-github`, `packages/plugin-linear` and `src/doctor/probe.ts` validated against GitHub's published schema from `@octokit/graphql-schema` and Linear's in `scripts/graphql-schemas/linear.graphql.gz`; refresh Linear's with `LINEAR_API_KEY=… bun scripts/refresh-linear-schema.ts`), `knip` (unused files, dependencies and duplicate exports), `knip:production` (checks files outside the production import graph against the exceptions in `knip.production.json`). CI (`.github/workflows/ci.yml`) runs those on Bun 1.4.4, with tests four files at a time (`bun test --parallel=4`) under `scripts/test-watchdog.ts`, which fails a shard after three minutes without progress and names the files still running; Closeout's `test` check uses `select` with the `bun` runner in `.agents/closeout.yaml`: it runs only the test files whose imports reach a changed file, plus `test/boundaries.test.ts` and `test/empty-catches.test.ts` and any test with a non-literal import, and runs the full suite when a shared file changes. Above 120 selected files, or when the selection can't be proved, it runs the direct tests: tests that import a changed file and same-name tests beside it. Markdown and `docs/` changes don't run it. CI always runs the full suite on PGlite. A pull request that changes only the dashboard client, its screenshot and `scripts/verify-*-ui.ts` scripts, `docs/` or Markdown at the repository root skips the Postgres shards and the `binary`, `apt-repository` and `control-plane-rpm` jobs; the `select-changed-tests` job lists those paths, and any other path runs them. Pushes to `main` always run them.
+Individual scripts: `lint` (oxlint), `fmt` / `fmt:check` (oxfmt), `typecheck` (`tsc --noEmit`), `test` (`bun test --parallel=4 --timeout=20000 --no-orphans`), `test:area <core|contract|linear|jira|vm|standalone|standalone-slow>` (the tests of one part of Paws, listed in `test/areas.ts`; with no name it prints the areas), `links` (documentation links, orphaned docs and source paths), `raw-sql` (Drizzle SQL template calls outside `src/db`), `plugin-names` (a plugin named in `src/dashboard` or `src/settings`, with a short list of allowed names and why; a plugin declares its own settings, see `docs/plugins.md`), `graphql` (every GitHub and Linear GraphQL document in `packages/plugin-github`, `packages/plugin-linear` and `src/doctor/probe.ts` validated against GitHub's published schema from `@octokit/graphql-schema` and Linear's in `scripts/graphql-schemas/linear.graphql.gz`; refresh Linear's with `LINEAR_API_KEY=… bun scripts/refresh-linear-schema.ts`), `knip` (unused files, dependencies and duplicate exports), `knip:production` (checks files outside the production import graph against the exceptions in `knip.production.json`). CI (`.github/workflows/ci.yml`) runs those on Bun 1.4.4, with tests four files at a time (`bun test --parallel=4`) under `scripts/test-watchdog.ts`, which fails a shard after three minutes without progress and names the files still running; Closeout's `test` check uses `select` with the `bun` runner in `.agents/closeout.yaml`: it runs only the test files whose imports reach a changed file, plus `test/boundaries.test.ts` and `test/empty-catches.test.ts` and any test with a non-literal import, and runs the full suite when a shared file changes. Above 120 selected files, or when the selection can't be proved, it runs the direct tests: tests that import a changed file and same-name tests beside it. Markdown and `docs/` changes don't run it. CI always runs the full suite on PGlite and every proof scenario in `test/proofs`. A pull request that changes only the dashboard client, its screenshot and `scripts/verify-*-ui.ts` scripts, `docs/` or Markdown at the repository root skips the Postgres shards and the `binary`, `apt-repository` and `control-plane-rpm` jobs; the `select-changed-tests` job lists those paths, and any other path runs them. Pushes to `main` always run them.
 
 Tests must not call Linear, GitHub, ACP, or Closeout. Use the fakes exported from each module.
 
@@ -24,15 +38,7 @@ If the checkout contains rules under `.rulecheck/rules`, run `rulecheck test --s
 
 If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --show-toplevel` prints the checkout root, retry the failing Rulecheck command through the execution tool's per-command approval flow, if available. The workspace sandbox can make Node report `EPERM` after Git exits successfully.
 
-`bun run verify:pilot > pilot.json` compares built-in old, new and empty loopback fixtures without Paws. The JSON report includes passing and failing requests, timeouts and listener cleanup. A successful command writes the report even when a scenario fails. It accepts no arguments and never changes a Closeout decision.
-
-`bun run verify:proof [--changed <base>] [name…]` runs the end-to-end proof scenarios in `test/proofs/` (all, the named ones, or those whose `covers` globs match files changed since `<base>`). Each runs in a fresh throwaway home with fake Linear, fake GitHub and the scripted ACP agent, and writes `proof-<name>.md` and `proof-<name>.json` to `PAWS_EVIDENCE_DIR` (default `./proof-evidence`). A scenario exports `covers`, `summary`, the agent's steps and `run(proof)`, which scripts the person's actions and asserts on the fakes; `test/proofs/harness.ts` is the shared setup.
-
-`bun run build:dashboard && bun scripts/dashboard-screenshots.ts <dir> [--base <build>] [screen…]` takes 1440x900 and 1024x900 pictures, light and dark, of every screen listed in `test/dashboard-screens/`, on fixture data. With `--base` it also compares them with another dashboard build. The `dashboard screenshots` workflow runs it on each pull request that changes the dashboard and comments the pages that look different, before and after. It also publishes Dashboard screenshots (Markdown) and Visual Diff (an interactive HTML comparison) on the pull request’s Artifacts tab. A change to a page updates that page's entry, with invented names only: the pictures are public.
-
-`bun run verify:capacity [--steps 10,50,100] [--viewers 1000] [--out <dir>] [--inject-duplicate]` is the mixed-workload capacity test; CI does not run it. It seeds 1,000 signed-in viewers across 50 teams, 1,000 historical sessions and 10,000 completed jobs, then starts two Paws worker processes with scripted agents and the fake Linear tracker. Each viewer polls the dashboard every 5 s. Each step delegates its active runs, restarts one worker and revokes one viewer, then writes `capacity.json` and `capacity.md` to `--out` (default `PAWS_EVIDENCE_DIR`, else `./capacity-report`) and exits 1 if a step fails: dashboard p95 of 1 s or more, any timeout or error, a runnable job older than 30 s, or a duplicate claim. The default is the 10-run step. It uses a PGlite socket server unless `PAWS_TEST_DATABASE_URL` names a PostgreSQL server, which is the setting that gives meaningful numbers. `--inject-duplicate` sends a second start for a running item and must fail.
-
-`bun run verify:github-deliveries [--steps 10,50,100] [--seconds 20] [--out <dir>]` measures signed GitHub webhook deliveries against a disposable store with seeded work items and jobs. Each step sends at the specified rate in deliveries per second. It writes `github-deliveries.json` and `github-deliveries.md` to `--out` (default `PAWS_EVIDENCE_DIR`, else `./capacity-report`) and exits 1 if any response is non-200, a request times out, a step reaches a p95 of 1 second, or a database wait prevents counting rows or closing the store. It uses a PGlite socket server by default or the throwaway PostgreSQL database named by `PAWS_TEST_DATABASE_URL`. CI and `bun run check` do not run the load script.
+See the verification skill for [pilot and proof scenarios](.agents/skills/verify-paws/SKILL.md#behavioral-proofs), [capacity and GitHub delivery tests](.agents/skills/verify-paws/SKILL.md#load-tests) and [dashboard screenshots](.agents/skills/verify-paws/SKILL.md#browser-verification).
 
 ## Layout
 
@@ -53,6 +59,7 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/closeout-spec`              | Closeout policy schema, sessions, retries and evidence approval       |
 | `src/code-host`                  | The one active code host and the parts that it may lack               |
 | `src/config`                     | Home paths, environment, saved settings, agent and merge settings     |
+| `src/configuration`              | Rules for files from the configuration repository, teams included     |
 | `src/core`                       | Domain types, states, pure transition() and execution policies        |
 | `src/costs`                      | Workspace cost totals and member visibility                           |
 | `src/credentials`                | Secret files and sealed secrets                                       |
@@ -64,6 +71,7 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/doctor`                     | Prerequisite checks for the dashboard and external access probes      |
 | `src/evidence`                   | Evidence storage, media, review marks and HTTP routes                 |
 | `src/execution-controls`         | Pause, resume, stop and take-over controls                            |
+| `src/executions`                 | Durable units of work: claims, retries, ends and their kinds          |
 | `src/finding-issues`             | Linear issues filed from pre-existing review findings                 |
 | `src/follow-ups`                 | Follow-up work kept in Paws: plan steps and findings, start, dismiss  |
 | `src/git`                        | Git commands, credentials, temporary repositories and push transport  |
@@ -71,12 +79,14 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/helper-models`              | Background helpers: provider choice, model calls, monthly token limit |
 | `src/host`                       | Sleep, wake and process supervision                                   |
 | `src/host-operation`             | Tracking which host operation runs, for the event-loop lag watchdog   |
+| `src/http-contract`              | HTTP request and response schemas, validation and OpenAPI generation  |
 | `src/infra-costs`                | The daily issue VM cost ledger, priced by each VM plugin              |
 | `src/model-prices`               | Token prices from models.dev for turns that report no cost            |
 | `src/cost-export`                | Daily cost exports, their buttons and the run history                 |
 | `src/install`                    | Agent adapter installation, login and usage probes                    |
 | `src/installer`                  | `paws install secrets`: env file reading and the secrets step         |
 | `src/intake`                     | Delegation intake, dependencies, ordering and repository readiness    |
+| `src/issue-flows`                | Which flow takes an issue, and starting, changing and leaving it      |
 | `src/issue-intake`               | Issue provider intake: verified events, dedup, order and authorising  |
 | `src/issue-sources`              | Source plugin installs: connect flow, settings, state, identities     |
 | `src/item-phase`                 | Current item phase: selection, timing, redaction and text             |
@@ -89,6 +99,7 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/merge`                      | Merge lane: `mergeable(S)`, squash at head S, rebase returns, CI      |
 | `src/onboarding`                 | GitHub setup links                                                    |
 | `src/probe-collector`            | Helper rule suggestions and code task creation                        |
+| `src/plugin-guard`               | Restarts a Paws that a plugin blocks and keeps that plugin off        |
 | `src/plugin-packages`            | Plugin package format: build, check and load a package from outside   |
 | `src/plugin-settings`            | Saved plugin settings: rows and revisions                             |
 | `src/process`                    | Owned child processes and process anchors                             |
@@ -96,20 +107,18 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/provisioning`               | Remote VM bootstrap, releases, mise and network setup                 |
 | `src/public-address`             | Check that an address is on the public internet                       |
 | `src/questions`                  | Elicitations, answer authorization, lifecycle and visual review       |
-| `src/rulecheck-shadow`           | Rulecheck CI and Closeout receipt comparison, shadow only             |
 | `src/run-files`                  | Encrypted, chunked run files: transcripts and session snapshots       |
 | `src/repository-checks`          | The checks a repository runs on main, for its dashboard page          |
 | `src/repository-config`          | Repository configuration, including VM resources and packages         |
-| `src/repository-summaries`       | Repository descriptions from GitHub and the workspace helper model    |
 | `src/runner-answers`             | Runner answer storage and delivery                                    |
 | `src/runner-artifacts`           | Runner artifact storage                                               |
-| `src/runner-backend`             | Remote execution backend, helper turns and failover                   |
+| `src/runner-backend`             | Remote execution backend: agent turns and failover                    |
 | `src/runner-bundles`             | Encrypted bundles of a runner's commits, their checks and publication |
 | `src/runner-cli`                 | Runner command line entry point and daemon startup                    |
 | `src/runner-control`             | Runner HTTP routes, enrollment and runner tokens                      |
 | `src/runner-coordinator`         | Runner service composition and the private enrollment address         |
 | `src/runner-daemon`              | Runner connection, durable state and work dispatch                    |
-| `src/runner-execution`           | Execution broker, jobs, processes, skills, spool and supervisor       |
+| `src/runner-execution`           | Execution broker, jobs, processes, spool and supervisor               |
 | `src/runner-health`              | Runner health commands and observations                               |
 | `src/runner-health-runtime`      | Runtime health probes on the runner                                   |
 | `src/runner-helpers`             | Runner helper commands and their lifecycle                            |
@@ -132,18 +141,19 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/runtimes`                   | Runtime definitions and parsing                                       |
 | `src/scheduler`                  | Job scheduling and admission                                          |
 | `src/server`                     | HTTP server, route composition and GitHub connection flows            |
+| `src/server-status`              | Setup, preview and doctor HTTP contracts                              |
 | `src/session-mirror`             | Source plugin session mirror: event delivery and acts sent back       |
-| `src/settings`                   | Settings API for agents, merge policy, hooks and skills               |
+| `src/settings`                   | Settings API for agents and merge policy                              |
 | `src/shared-storage`             | Shared storage mode: database, envelope key and bucket checks         |
-| `src/skills`                     | Skill discovery, sources, bundles, hooks and updates                  |
 | `src/source-wiring`              | Issue source wiring: session mirror, intake, installs, Linear paths   |
 | `src/storage-cleanup`            | Startup sweep of old temporary files; the runner's legacy cleaner     |
 | `src/storage-usage`              | Disk use per category under the Paws home, and stored snapshots       |
 | `src/network`                    | Direct networking, private addresses and preview URLs                 |
 | `src/telemetry`                  | OTLP export: what Paws sends and how the export goes                  |
-| `src/vm-hosts`                   | VM hosts: issue VM size and slots per machine                         |
+| `src/vm-hosts`                   | VM hosts: which issue VMs fit on a machine                            |
 | `src/vm-provider-checks`         | VM provider key checks: when they run and the latest result kept      |
 | `src/webhook-body`               | Bounded webhook request bodies and raw signature checks               |
+| `src/workflows`                  | Workflow files, runs, steps, decisions and their dashboard routes     |
 | `src/workspace`                  | Workspace membership, integrations, assignments and policies          |
 | `src/work-files`                 | Files of work with no issue: attached inputs, agent outputs, routes   |
 | `src/work-start`                 | Saving and starting work that needs no issue: approval and repository |
@@ -190,6 +200,7 @@ Webhook handlers fail closed (HTTP 401) until the real HMAC check exists. Do not
 - Use `src/credentials` for encrypted database secrets and local secret files under `~/.paws/secrets` (directory mode `0700`). Never log them, never put them in the agent environment, and never commit them. No GitHub token goes to a runner: during a turn the agent's `gh` reads through Paws over a private socket that ends with the turn, and `hosts.yml` in its `GH_CONFIG_DIR` holds only the placeholder `paws` ([runner enrollment](docs/runner-enrollment.md#what-the-agent-can-read-on-github)).
 - A Claude account may pass its own long-lived OAuth token as `CLAUDE_CODE_OAUTH_TOKEN` to its agent process instead of a credentials file. API-key accounts may pass their own account file's key to that agent as `ANTHROPIC_API_KEY` (native Claude) or `OPENAI_API_KEY` (Codex). Native Claude prefers OAuth. A key for another provider goes only to the `https` address in the job's route, and only when the account's key file names that route's provider. Claude then gets it as `ANTHROPIC_AUTH_TOKEN`, with `ANTHROPIC_API_KEY` empty and OAuth left out. OpenCode gets it in a private file that Paws removes after the turn, because its commands inherit its environment. Never log or store these environment values or pass them to tools, hooks or other processes.
 - The dashboard is static files under `src/dashboard` so it can ship on its own. The process serves them on localhost at `/dashboard`, and each page reads its own resource (`/api/overview`, `/api/issues`, `/api/questions`, `/api/merge-queue`, `/api/evidence`). A new HTTP route, dashboard page or HTML entrypoint adds its entry to its area's file under `test/dashboard-routes/` (`pages.ts` for dashboard pages and HTML entrypoints, the first path segment after `/api/` for API routes, `other.ts` for the rest) in the same change; `test/dashboard-route-coverage.test.ts` fails on an unmapped route or a stale entry. `bun run verify:ui <dir>` is the dashboard's browser proof.
+- Register every new `/api/` method and path in the owning module’s `http-contracts.ts` with a response schema and export it in `HTTP_CONTRACTS`. Use a full path literal so Rulecheck can compare it with the route inventory. Run `bun test test/http-contracts.test.ts` to check all methods, including generated entries. Keep secret-bearing and non-JSON responses out of the spec and document each exception by exact method and path in `test/http-contract-exceptions.ts`.
 - Documentation describes the code as it is now. Delete a page that no longer matches instead of keeping it for history; `bun run links` fails on an orphaned doc, a broken local link or an inline `src/...` path that no longer exists. `bun run knip` fails on an unused file, dependency or duplicate export.
 
 ## Parallel work
@@ -202,13 +213,47 @@ Use `transition()` for work-item state changes and `canReportProgress` for activ
 
 Send an item back to the agent only with `restart()` and ask a person only with `ask()`, both from `src/loop`. Do not apply `blocking_question` or open a question from anywhere else. Deterministic Closeout steps never run through a model turn. The merge lane squashes only when `mergeable(S)` holds, with expected head S. `[merge] main_moved` decides what a rebased head needs: `"ci"` (default) carries Closeout's acceptance to it and waits for green CI, `"overlap"` merges without a rebase when main touched none of the pull request's files, and `"closeout"` sends it back through Closeout.
 
+The workflow of an issue can hold accepted work back, but it never approves anything. `mayGoOn` in `src/merge` asks it for the exact commit in the transaction that starts the push, the pull request or the merge. A new act on accepted work begins with it too. What a person decided in the workflow lives there only, bound to the commit in the `gives` of its step.
+
 A lifecycle transition records the operation that happened, one event per logical step. An operation that runs no agent turn does not pass through `running`: reusing accepted work applies `closeout_accepted` from the state it waits in, an answered split or a request with nothing to publish applies `answer_completed` from `awaiting_input`, an approval or access answer that continues verification applies `reverify_requested` from `awaiting_input`, an answered Stop applies `answer_stopped`, and a failure in the merge queue applies `work_failed`. No edge enters `planning`; the state stays for stored rows and the dashboard contract.
 
 Repository documentation is for people installing, configuring and using Paws. Read source and tests for implementation details; do not add architecture notes, API contracts, design specs or technical reports. Keep verification procedures in the verification skill. Update an existing user guide first. For a new user guide, add its exact path to the exclusions in `.rulecheck/rules/docs/user-facing-only.rule.ts` and link it from another user guide. Never exempt a directory to bypass the check.
 
-## Dashboard design
+## Executions
 
-Before changing markup, CSS or copy under `src/dashboard/src/client`, follow the existing dashboard components. Use the dashboard tokens for colours, font sizes, radii and shadows. Capture a 1440x900 screenshot and compare it with the matching mockup.
+An execution is one piece of work that takes time or can fail, such as an agent's turn, a check, a review, a question to the helper, a pull request or a merge. New work of this kind becomes an execution instead of a job or a table of its own.
+
+- **One row.** `execution` in Postgres holds what to do (`kind`, `input`), who allowed it, its limit, its state and its result. The same `key` gives the same execution. Only a retry on purpose makes another one, with the next `number`. A key stands for what its first number asked for (`kind`, `team`, `changes`, `input`). A start that asks something else throws, also when two come at once and also after a retry with other input.
+- **One lease.** The job `execution:<id>` is the only lease that a control plane has on it. `starts` goes up with each start, and only the newest start may send, finish or put it off. Save nothing for an execution without `hold` or `send`, which check that in your transaction. They also refuse once the lease or the time ran out. An outcome that is already there still counts after the lease ran out, until somebody else takes the job.
+- **One time limit.** `deadlineAt` is fixed when an attempt starts, and a control plane that takes over keeps it. A result that comes later ends as `failed`, or as `unclear` with `changes`. An attempt whose limit passed while Paws was away is one error, and the next attempt goes on by itself unless it has `changes`. A new attempt after an error or a `later` gets new time. What a look finds and what a runner answers count whenever they come, as long as the execution is open.
+- **One result.** Only `endExecutionSteps` in `src/db/executions.ts` ends an execution. The state, the result, the closed job, the freed VM and the wake-up for whoever asked (`execution.ended`) are one transaction. That wake-up can come twice, so `ended` reads the state and never counts.
+
+| State       | Meaning                                                                                     |
+| ----------- | ------------------------------------------------------------------------------------------- |
+| `waiting`   | Waits for its first start, a slot or the next try                                           |
+| `working`   | A control plane works on it                                                                 |
+| `away`      | A runner has the command. No control plane is needed until it answers or its deadline comes |
+| `stopping`  | The runner was asked to save its work and end                                               |
+| `done`      | It has a result                                                                             |
+| `failed`    | It ended without one                                                                        |
+| `cancelled` | Somebody or something stopped it                                                            |
+| `unclear`   | It may have changed something outside, and Paws can't tell. A person decides                |
+
+`changes: true` marks an execution that changes something outside of Paws. When its control plane dies, or it fails with an error that isn't `Refused`, it ends as `unclear` instead of running again. So does one that is stopped, fails or runs out of time while its command is out, unless its answer has a result. `merge` and `pull-request` only look at the code host after that, so they start again. A look may not say that the change didn't happen before `deadlineAt`, since the lost request can still land until then. Every execution ends at its third error or its fifth lost control plane. A pull request that Paws put into the code host's own merge queue, or saw in there, is out only when the host says so (`src/merge/leave-queue.ts`). Until then the merge lane waits and asks again before it asks a person, pushes or gives the work back. When something else takes the work out of the merge lane, such as a stop, the same transaction saves a job that asks until the pull request is out. Each call that opens a pull request, marks it ready or merges it first asks `mayGoOn` in `src/merge/flow-wait.ts` whether Closeout and the workflow still let exactly this commit go on. An opening and a merge ask in the transaction that starts the call.
+
+| Kind                    | What it does                                                                 | Code                           |
+| ----------------------- | ---------------------------------------------------------------------------- | ------------------------------ |
+| `runner`                | A turn, a review or checks on a runner. `work_execution` names the work item | `src/executions/runner.ts`     |
+| `merge`, `pull-request` | The two changes at the code host                                             | `src/loop/delivery-kinds.ts`   |
+| `step`, `ask`, `look`   | A step of a workflow, a question to the helper, a look on a VM of its own    | `src/workflows/service.ts`     |
+| `merged`                | Reads what was merged, for the steps after the merge                         | `src/workflows/merged-step.ts` |
+
+To add a kind:
+
+1. Write an `ExecutionKind`. `run` returns a result, `later` with a reason, `unclear` or `"away"` after `send`. It throws `Refused` when another try is no use. `ended` wakes whoever asked.
+2. Add it to `kinds` in `src/index.ts`. A kind that keeps a command or a VM beyond `run`, or that only looks after a loss, also needs its hooks in `src/db/execution-kinds.ts`.
+3. Start it with `startExecutionSteps` in the transaction that decides on it, with a key that names what it is for.
+4. Test a crash before and after the change outside, two control planes at once, a late answer and Stop.
 
 ## Code comments
 

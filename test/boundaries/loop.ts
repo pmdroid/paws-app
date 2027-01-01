@@ -1,4 +1,5 @@
 export default [
+  "executions",
   "extensions",
   "code-host",
   "plugin-settings",
@@ -27,6 +28,7 @@ export default [
   "dashboard-links",
   "evidence",
   "notebook",
+  "session-search",
   "credentials",
   "runner-protocol",
   "metrics",

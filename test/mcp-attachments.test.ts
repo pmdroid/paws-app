@@ -15,20 +15,18 @@ import {
 import {
   ATTACHMENT_DENIED_ACTION,
   createLiveAttachmentStore,
-  createRuntimeMcpHandler,
   fakeRuntimeReader,
-  MCP_PATH,
   repositoryOf,
-  runtimeAuthInfo,
   type AttachmentStore,
   type RuntimeReadScope,
   type WorkFacts,
-} from "../src/mcp";
+} from "../src/outside-requests";
 import { createMcpEndpoint, isPawsToken, pawsTokensIn } from "../src/mcp-oauth";
 import { addWorkItemFile } from "../src/work-files";
 import { EXAMPLES, NOW, OTHER_REPO, REPO } from "./mcp-runtime-fixtures";
 import { tempStore } from "./pglite";
 import { insertWorkItem } from "./pglite-fixtures";
+import { MCP_ADDRESS, mcpToolsFor, signedInPlugins } from "./signed-in-plugins";
 
 const ORIGIN = "https://paws.example";
 const WORKSPACE = "ws";
@@ -181,7 +179,7 @@ afterAll(async () => {
 const reader = () => fakeRuntimeReader({ items, now: () => NOW, repositoryOf });
 
 async function clientFor(scope: RuntimeReadScope, withFiles = true) {
-  const handler = createRuntimeMcpHandler({
+  const answer = mcpToolsFor(scope, {
     reader: reader(),
     now: () => NOW,
     ...(withFiles
@@ -190,11 +188,8 @@ async function clientFor(scope: RuntimeReadScope, withFiles = true) {
   });
   const client = new Client({ name: "paws-test", version: "0.0.1" });
   await client.connect(
-    new StreamableHTTPClientTransport(new URL(`${ORIGIN}${MCP_PATH}`), {
-      fetch: (input, init) =>
-        handler.fetch(new Request(input.toString(), init), {
-          authInfo: runtimeAuthInfo(scope, new Date(NOW.getTime() + 3_600_000)),
-        }),
+    new StreamableHTTPClientTransport(new URL(`${ORIGIN}${MCP_ADDRESS}`), {
+      fetch: (input, init) => answer(new Request(input.toString(), init)),
     }),
   );
   return client;
@@ -375,6 +370,7 @@ describe("over the /mcp endpoint", () => {
           metadataFetchedAt: NOW.getTime(),
         });
         yield* createMcpGrantSteps(tx, {
+          address: MCP_ADDRESS,
           id: grantId,
           workspaceId: WORKSPACE,
           userId,
@@ -395,6 +391,7 @@ describe("over the /mcp endpoint", () => {
       }),
     );
     const endpoint = createMcpEndpoint({
+      plugins: signedInPlugins(),
       signInPath: "/auth/github",
       store: db,
       origin: () => ORIGIN,
@@ -405,7 +402,7 @@ describe("over the /mcp endpoint", () => {
     });
     const client = new Client({ name: "paws-test", version: "0.0.1" });
     await client.connect(
-      new StreamableHTTPClientTransport(new URL(`${ORIGIN}${MCP_PATH}`), {
+      new StreamableHTTPClientTransport(new URL(`${ORIGIN}${MCP_ADDRESS}`), {
         requestInit: { headers: { authorization: `Bearer ${token}` } },
         fetch: async (input, init) =>
           (await endpoint.handle(new Request(input.toString(), init), { ip: "203.0.113.9" })) ??
@@ -416,7 +413,6 @@ describe("over the /mcp endpoint", () => {
       client,
       async close() {
         await client.close();
-        await endpoint.close();
       },
     };
   }

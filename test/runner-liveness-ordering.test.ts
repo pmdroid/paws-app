@@ -95,19 +95,7 @@ async function fixture() {
       liveAfter?: number,
       terminated?: { runId: string; generation: number; commandId: string }[],
     ) {
-      return work.heartbeat(
-        "box",
-        1,
-        host,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        live,
-        undefined,
-        terminated,
-        liveAfter,
-      );
+      return work.heartbeat("box", host, undefined, undefined, live, terminated, liveAfter);
     },
     async row() {
       const [row] = await db.run((q) =>
@@ -171,6 +159,52 @@ test.each(["closeoutStopLimits", "testRetries"] as const)(
             claimCommand: () => true,
           }),
         ).toEqual({ ok: true, command: supported ? extended : command });
+      }
+    } finally {
+      await f.close();
+    }
+  },
+);
+
+test.each(["run", "checks", "review"] as const)(
+  "a %s command sends language matches only to runners offering the matching API",
+  async (kind) => {
+    const f = await fixture();
+    try {
+      await f.heartbeat([], 0);
+      const run = f.command(1);
+      const { profile: _, prompt: __, ...checks } = run;
+      const command =
+        kind === "checks"
+          ? {
+              ...checks,
+              type: kind,
+              closeoutRulesFirst: true as const,
+              rulecheckMode: "shadow" as const,
+            }
+          : kind === "review"
+            ? { ...run, type: "review" as const }
+            : run;
+      const languages =
+        kind === "review" ? [] : [{ id: "python", version: "0.1.0", roots: ["api", "shared"] }];
+      await f.work.assign({ ...command, languages });
+      const http = createRunnerWorkHttp(f.work);
+      for (const revision of [null, "1", "2", "1"]) {
+        const url = new URL("https://paws.invalid/v1/commands?testRetries=1&closeoutStopLimits=1");
+        if (revision) url.searchParams.set("languages", revision);
+        const response = await http(new Request(url.href), "box");
+        expect(response!.status).toBe(200);
+        const { commands } = (await response!.json()) as { commands: unknown[] };
+        expect(commands).toHaveLength(1);
+        expect(
+          checkRunnerCommand(commands[0], {
+            agentRules: runnerAgentRules,
+            runnerId: "box",
+            workspaceId: command.workspaceId,
+            now: f.clock.now,
+            claimCommand: () => true,
+          }),
+        ).toEqual({ ok: true, command: revision === "1" ? { ...command, languages } : command });
       }
     } finally {
       await f.close();

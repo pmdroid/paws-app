@@ -1,9 +1,10 @@
+import { deliverGitHub } from "../../test/github-delivery";
 import { afterEach, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { FakeClock, JOB_KIND } from "../core";
 import {
   JobLoop,
-  beginMergeCall,
+  mergeWaitsSteps,
   mergeCallInFlight,
   bindWorkItemRepository,
   claimNextJob,
@@ -22,18 +23,15 @@ import {
   markCloseoutAccepted,
 } from "../db";
 import { MergeCallError } from "../merge";
-import { answerSteps } from "../questions";
 import {
   GITHUB_QUEUE_WAIT_MS,
   MERGE_BACKSTOP_POLL_MS,
   MERGE_CI_ASK_AFTER_MS,
-  MERGE_CI_WAIT_MS,
   ciWaitVerification,
   parkMerge,
 } from "../merge";
 import {
   CI_WAKE_CHECK_MS,
-  acceptGitHubDelivery,
   armCiWake,
   askAboutSlowCi,
   retryMergeLater,
@@ -44,6 +42,8 @@ import {
 import { questionEffects } from "./question-effects";
 import { worktreeBranch } from "./sources";
 import { tempStore } from "../../test/pglite";
+import { beginMergeCall } from "../../test/merge-calls";
+import { answerOpenSteps } from "../../test/questions";
 
 const opened: (() => Promise<void>)[] = [];
 
@@ -64,7 +64,7 @@ test("a merge waiting on a GitHub review checks every 15 minutes without expirin
   await insertQueuedItem(db, { id: "eng-1", now: clock.now() });
   const id = await enqueueJob(db, {
     queue: JOB_KIND.merge,
-    payload: { itemId: "eng-1", head: "h", ciWaitDeadline: clock.now() - 1 },
+    payload: { itemId: "eng-1", head: "h" },
     now: clock.now(),
   });
   const loop = new JobLoop(db, clock);
@@ -72,16 +72,18 @@ test("a merge waiting on a GitHub review checks every 15 minutes without expirin
     await parkMerge(db, job, clock.now(), {
       reason: "review",
       head: "h",
-      githubQueue: { queued: false, reviewSince: clock.now() - 2 * 24 * 60 * 60_000 },
+      githubQueue: { queued: false },
     });
   });
   expect((await loop.tick())?.id).toBe(id);
   const parked = (await getJob(db, id))!;
   expect(parked).toMatchObject({ status: "pending", runAt: clock.now() + 15 * 60_000 });
-  expect(parked.payload).not.toHaveProperty("ciWaitDeadline");
+  expect((await db.run((q) => mergeWaitsSteps(q, ["eng-1"]))).get("eng-1")?.reason).toBe(
+    "github_review",
+  );
   const payload = JSON.stringify({ action: "submitted", pull_request: { head: { sha: "h" } } });
   const delivery = { deliveryId: "review-approved", event: "pull_request_review", payload };
-  expect(await acceptGitHubDelivery(db, delivery, clock.now())).toBe(true);
+  expect(await deliverGitHub(db, delivery, clock.now())).toBe(true);
   expect((await getJob(db, id))!.runAt).toBe(clock.now());
 });
 
@@ -90,7 +92,7 @@ test("a merge waiting behind the task ahead reads again within 15 minutes, and a
   try {
     await insertQueuedItem(db, { id: "eng-1", now: clock.now() });
     const push = { deliveryId: "push", event: "push", payload: "{}" };
-    expect(await acceptGitHubDelivery(db, push, clock.now())).toBe(true);
+    expect(await deliverGitHub(db, push, clock.now())).toBe(true);
     const id = await enqueueJob(db, {
       queue: JOB_KIND.merge,
       payload: { itemId: "eng-1", head: "h" },
@@ -107,7 +109,7 @@ test("a merge waiting behind the task ahead reads again within 15 minutes, and a
       check_run: { head_sha: "h", conclusion: "failure" },
     });
     const failed = { deliveryId: "check-failed", event: "check_run", payload };
-    expect(await acceptGitHubDelivery(db, failed, clock.now())).toBe(true);
+    expect(await deliverGitHub(db, failed, clock.now())).toBe(true);
     expect((await getJob(db, id))!.runAt).toBe(clock.now());
   } finally {
     await close();
@@ -120,7 +122,7 @@ test("unknown merge outcomes back off without expiring or spending job attempts"
     await insertQueuedItem(db, { id: "eng-1", now: clock.now() });
     const id = await enqueueJob(db, {
       queue: JOB_KIND.merge,
-      payload: { itemId: "eng-1", head: "h", ciWaitDeadline: clock.now() - 1 },
+      payload: { itemId: "eng-1", head: "h" },
       now: clock.now(),
       maxAttempts: 1,
     });
@@ -139,7 +141,7 @@ test("unknown merge outcomes back off without expiring or spending job attempts"
       expect(parked.status).toBe("pending");
       expect(parked.attempts).toBe(0);
       expect(parked.runAt).toBe(clock.now() + delay);
-      expect(parked.payload).toHaveProperty("ciWaitDeadline", 999);
+      expect((await db.run((q) => mergeWaitsSteps(q, ["eng-1"]))).get("eng-1")?.since).toBe(1000);
       clock.advance(delay);
     }
     await beginMergeCall(db, "eng-1", "h", clock.now());
@@ -151,8 +153,8 @@ test("unknown merge outcomes back off without expiring or spending job attempts"
         pull_request: { merged: true, head: { sha: "h" } },
       }),
     };
-    expect(await acceptGitHubDelivery(db, delivery, clock.now())).toBe(true);
-    expect(await acceptGitHubDelivery(db, delivery, clock.now())).toBe(false);
+    expect(await deliverGitHub(db, delivery, clock.now())).toBe(true);
+    expect(await deliverGitHub(db, delivery, clock.now())).toBe(false);
     expect(await mergeCallInFlight(db, "eng-1")).toBe(true);
     reason = "ci";
     await loop.tick();
@@ -180,15 +182,17 @@ describe("merge CI wait", () => {
         message: reason === "review" ? "Waiting for an approving review." : "CI 4 of 6 done.",
       });
     });
-    const ran = await loop.tick();
-    expect((await getJob(db, ran!.id))?.payload).toMatchObject({
-      mergeWait: { reason: "review", message: "Waiting for an approving review." },
+    await loop.tick();
+    expect((await db.run((q) => mergeWaitsSteps(q, ["eng-1"]))).get("eng-1")).toMatchObject({
+      reason: "review",
+      line: "Waiting for an approving review.",
     });
     reason = "ci";
     clock.advance(MERGE_BACKSTOP_POLL_MS);
     await loop.tick();
-    expect((await getJob(db, ran!.id))?.payload).toMatchObject({
-      mergeWait: { reason: "ci", message: "CI 4 of 6 done." },
+    expect((await db.run((q) => mergeWaitsSteps(q, ["eng-1"]))).get("eng-1")).toMatchObject({
+      reason: "ci",
+      line: "CI 4 of 6 done.",
     });
   });
 
@@ -258,7 +262,6 @@ describe("merge CI wait", () => {
     expect(parked?.runAt).toBe(clock.now() + MERGE_BACKSTOP_POLL_MS);
     expect(parked?.payload).toMatchObject({
       itemId: "eng-1",
-      ciWaitDeadline: clock.now() + MERGE_CI_WAIT_MS,
     });
     const other = await claimNextJob(db, {
       workerId: "worker",
@@ -299,7 +302,7 @@ describe("merge CI wait", () => {
       queues: [JOB_KIND.merge],
     }))!;
     expect(await parkMerge(db, first, clock.now(), { reason: "ci", head: "h" })).toBe("parked");
-    clock.advance(MERGE_CI_WAIT_MS);
+    clock.advance(45 * 60_000);
     const again = (await claimNextJob(db, {
       now: clock.now(),
       queues: [JOB_KIND.merge],
@@ -330,7 +333,7 @@ describe("merge CI wait", () => {
         expect(await parkMerge(db, job, clock.now(), { reason: "ci", head: "h" })).toBe("parked");
     });
     await loop.tick();
-    clock.advance(MERGE_CI_WAIT_MS);
+    clock.advance(45 * 60_000);
     await loop.tick();
     clock.advance(MERGE_BACKSTOP_POLL_MS);
     green = true;
@@ -424,11 +427,10 @@ describe("merge job retries", () => {
       expect(job).toMatchObject({ status: "pending", attempts: 0 });
       expect(job.runAt).toBeGreaterThanOrEqual(resetAt + 30_000);
       expect(job.runAt).toBeLessThan(resetAt + 90_000);
-      expect(job.payload).toMatchObject({
-        mergeWait: {
-          reason: "rate_limit",
-          message: "Waiting for GitHub's API rate limit to reset at 08:05 UTC",
-        },
+      const itemId = (job.payload as { itemId: string }).itemId;
+      expect((await db.run((q) => mergeWaitsSteps(q, [itemId]))).get(itemId)).toMatchObject({
+        reason: "rate_limit",
+        line: "Waiting for GitHub's API rate limit to reset at 08:05 UTC",
       });
     }
     expect(new Set(parked.map((job) => job.runAt)).size).toBe(3);
@@ -437,7 +439,7 @@ describe("merge job retries", () => {
       check_run: { head_sha: "h", conclusion: "success" },
     });
     const delivery = { deliveryId: "check-during-limit", event: "check_run", payload };
-    expect(await acceptGitHubDelivery(db, delivery, clock.now())).toBe(true);
+    expect(await deliverGitHub(db, delivery, clock.now())).toBe(true);
     for (const job of parked) expect((await getJob(db, job.id))!.runAt).toBe(job.runAt);
     expect(await loop.tick()).toBeNull();
   });
@@ -523,7 +525,7 @@ describe("GitHub deliveries", () => {
     payload: unknown,
     deliveryId = `d-${event}`,
   ) {
-    return acceptGitHubDelivery(db, { deliveryId, event, payload: JSON.stringify(payload) }, now);
+    return deliverGitHub(db, { deliveryId, event, payload: JSON.stringify(payload) }, now);
   }
 
   test("a check_suite delivery for the head wakes its merge job at once", async () => {
@@ -694,6 +696,32 @@ describe("GitHub deliveries", () => {
     expect((await getJob(db, id))?.runAt).toBe(runAt);
   });
 
+  test("status delivery checks every branch and respects the bound repository", async () => {
+    const { db, clock, id, branch } = await parked();
+    await bindWorkItemRepository(db, "eng-1", {
+      owner: "acme",
+      repo: "one",
+      remoteUrl: "https://github.com/acme/one.git",
+    });
+    const status = (name: string) =>
+      deliver(
+        db,
+        clock.now(),
+        "status",
+        {
+          repository: { full_name: name },
+          state: "success",
+          sha: "c".repeat(40),
+          branches: [{ name: "elsewhere" }, { name: branch }],
+        },
+        "status-" + name,
+      );
+    await status("acme/other");
+    expect((await getJob(db, id))!.runAt).toBeGreaterThan(clock.now());
+    await status("Acme/One");
+    expect((await getJob(db, id))!.runAt).toBe(clock.now());
+  });
+
   test("a merge_group delivery wakes merges in GitHub's merge queue", async () => {
     const { db, clock, id } = await parked({ queued: true });
     await deliver(db, clock.now(), "merge_group", {
@@ -747,17 +775,17 @@ describe("main moving", () => {
   test("a push to the default branch, its redelivery and the merged pull request check the queue once", async () => {
     const { db, clock } = await twoQueued();
     const push = { ref: "refs/heads/main", after: main, repository };
-    await acceptGitHubDelivery(
+    await deliverGitHub(
       db,
       { deliveryId: "p-1", event: "push", payload: JSON.stringify(push) },
       clock.now(),
     );
-    await acceptGitHubDelivery(
+    await deliverGitHub(
       db,
       { deliveryId: "p-2", event: "push", payload: JSON.stringify(push) },
       clock.now(),
     );
-    await acceptGitHubDelivery(
+    await deliverGitHub(
       db,
       {
         deliveryId: "pr-1",
@@ -780,7 +808,7 @@ describe("main moving", () => {
 
   test("a push to another branch or a closed unmerged pull request checks nothing", async () => {
     const { db, clock } = await twoQueued();
-    await acceptGitHubDelivery(
+    await deliverGitHub(
       db,
       {
         deliveryId: "p-1",
@@ -789,7 +817,7 @@ describe("main moving", () => {
       },
       clock.now(),
     );
-    await acceptGitHubDelivery(
+    await deliverGitHub(
       db,
       {
         deliveryId: "pr-1",
@@ -844,7 +872,7 @@ describe("merge poll backstop", () => {
     const check_run = { head_sha: "h", conclusion: "failure" };
     const payload = JSON.stringify({ action: "completed", check_run });
     const delivery = { deliveryId: "c", event: "check_run", payload };
-    expect(await acceptGitHubDelivery(db, delivery, clock.now())).toBe(true);
+    expect(await deliverGitHub(db, delivery, clock.now())).toBe(true);
     expect((await getJob(db, id))?.runAt).toBe(clock.now());
     await tickFor(41 * 60_000);
     expect(reads).toEqual([0, 4, 19, 34].map((m) => m * 60_000));
@@ -858,7 +886,7 @@ describe("merge poll backstop", () => {
     ] as const) {
       const { db, clock, id, loop } = await ciWait(wait);
       const ping = { deliveryId: "ping", event: "ping", payload: "{}" };
-      await acceptGitHubDelivery(db, ping, clock.now());
+      await deliverGitHub(db, ping, clock.now());
       await loop.tick();
       expect((await getJob(db, id))?.runAt).toBe(clock.now() + delay);
     }
@@ -877,9 +905,9 @@ describe("merge poll backstop", () => {
         repository: { full_name, default_branch: "main" },
       }),
     });
-    await acceptGitHubDelivery(db, push("acme/two"), clock.now() + 1);
+    await deliverGitHub(db, push("acme/two"), clock.now() + 1);
     expect((await getJob(db, id))?.runAt).toBe(clock.now() + MERGE_BACKSTOP_POLL_MS);
-    await acceptGitHubDelivery(db, push("Acme/One"), clock.now() + 1);
+    await deliverGitHub(db, push("Acme/One"), clock.now() + 1);
     expect((await getJob(db, id))?.runAt).toBe(clock.now() + 1);
   });
 
@@ -934,7 +962,7 @@ describe("slow CI question", () => {
   async function reply(db: Awaited<ReturnType<typeof queue>>["db"], body: string, now: number) {
     return (
       await db.transaction((q) =>
-        answerSteps(
+        answerOpenSteps(
           q,
           { sessionId: "ses", deliveryId: `reply:${body}`, body, answeredBy: "pascal", now },
           questionEffects(db, { now }),
@@ -993,7 +1021,10 @@ describe("slow CI question", () => {
     expect(await parkMerge(db, job, clock.now(), { reason: "ci", head: "h" })).toBe("parked");
     expect(await getJob(db, job.id)).toMatchObject({
       runAt: clock.now() + MERGE_BACKSTOP_POLL_MS,
-      payload: { ciWaitStartedAt: clock.now(), ciWaitDeadline: clock.now() + MERGE_CI_WAIT_MS },
+    });
+    expect((await db.run((q) => mergeWaitsSteps(q, ["eng-1"]))).get("eng-1")).toMatchObject({
+      since: clock.now(),
+      deadlineAt: clock.now() + MERGE_CI_ASK_AFTER_MS,
     });
   });
 

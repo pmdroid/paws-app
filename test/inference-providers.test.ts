@@ -1,10 +1,24 @@
+import { createModelsDev } from "../packages/plugin-models-dev/src";
+import { createSharedCatalog } from "../src/model-prices";
 import { afterEach, describe, expect, test } from "bun:test";
 import { createProvider as anthropic } from "../packages/plugin-anthropic/src/plugin";
 import { createProvider as openai } from "../packages/plugin-openai/src/plugin";
 import { createProvider as openrouter } from "../packages/plugin-openrouter/src/plugin";
-import { inferenceProviderProblem, runnerAgents } from "../src/plugins";
-import { ownAgents } from "./plugin-sources";
+import { createProvider as opencodeConsole } from "../packages/plugin-opencode-console/src/plugin";
+import {
+  createFakeAgentProvider,
+  fakeInferenceProvider,
+  inferenceProviderProblem,
+  runnerAgents,
+  withSignIns,
+  type InferenceProvider,
+  type KeyProvider,
+  type ProviderSignIn,
+} from "../src/plugins";
+import { createOpencodeProvider, ownAgents } from "./plugin-sources";
 
+const openrouterKey = (...args: Parameters<typeof openrouter>) =>
+  openrouter(...args) as KeyProvider;
 const KEY = "sk-private-marker";
 const signal = () => AbortSignal.timeout(5_000);
 const closers: (() => unknown)[] = [];
@@ -51,7 +65,13 @@ const modelsDev = {
 for (const [name, create, url, header, value] of [
   ["Anthropic", anthropic, "https://api.anthropic.com/v1/models", "x-api-key", KEY],
   ["OpenAI", openai, "https://api.openai.com/v1/models", "authorization", `Bearer ${KEY}`],
-  ["OpenRouter", openrouter, "https://openrouter.ai/api/v1/key", "authorization", `Bearer ${KEY}`],
+  [
+    "OpenRouter",
+    openrouterKey,
+    "https://openrouter.ai/api/v1/key",
+    "authorization",
+    `Bearer ${KEY}`,
+  ],
 ] as const)
   describe(name, () => {
     test("its addresses are ones Paws accepts", () => {
@@ -60,7 +80,7 @@ for (const [name, create, url, header, value] of [
       expect(inferenceProviderProblem(provider)).toBeNull();
     });
 
-    test("a good key passes and a refused one doesn't", async () => {
+    test("a good key passes, a refused one doesn't, and its replacement does", async () => {
       let status = 200;
       const { asked, request } = service(() => Response.json({}, { status }));
       const provider = create(request);
@@ -68,6 +88,10 @@ for (const [name, create, url, header, value] of [
       expect(asked[0]!.url).toBe(url);
       expect(asked[0]!.headers.get(header)).toBe(value);
       for (status of [401, 403]) expect(await provider.checkKey(KEY, signal())).toBe(false);
+      status = 200;
+      expect(await provider.checkKey(`${KEY}-new`, signal())).toBe(true);
+      expect(asked.at(-1)!.url).toBe(url);
+      expect(asked.at(-1)!.headers.get(header)).toBe(`${value}-new`);
     });
 
     test("any other answer throws without the key", async () => {
@@ -94,7 +118,13 @@ for (const [name, create, url, header, value] of [
 
     test("a list that fails throws", async () => {
       const failing = service(() => new Response(null, { status: 500 })).request;
-      await expect(create(failing).models(signal())).rejects.toThrow("failed with status 500");
+      if (create(failing).catalogProvider) {
+        await expect(createModelsDev(failing).read(signal())).rejects.toThrow(
+          "failed with status 500",
+        );
+        await expect(create(failing).models(signal())).rejects.toThrow("catalog");
+      } else
+        await expect(create(failing).models(signal())).rejects.toThrow("failed with status 500");
       for (const data of ["changed", [], [{ id: 7 }]])
         await expect(create(answering({ data })).models(signal())).rejects.toThrow();
     });
@@ -102,7 +132,11 @@ for (const [name, create, url, header, value] of [
 
 test("Anthropic's and OpenAI's models and prices come from models.dev", async () => {
   const { asked, request } = service(() => Response.json(modelsDev));
-  expect(await anthropic(request).models(signal())).toEqual([
+  const source = createModelsDev(request);
+  const read = createSharedCatalog(() => source);
+  const list = async (provider: KeyProvider) =>
+    provider.models(signal(), [...(await read()).get(provider.catalogProvider!)!.values()]);
+  expect(await list(anthropic(request))).toEqual([
     {
       id: "claude-sonnet-9",
       label: "Claude Sonnet 9",
@@ -112,7 +146,7 @@ test("Anthropic's and OpenAI's models and prices come from models.dev", async ()
       price: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
     },
   ]);
-  expect(await openai(request).models(signal())).toEqual([
+  expect(await list(openai(request))).toEqual([
     {
       id: "gpt-9",
       label: "gpt-9",
@@ -138,15 +172,13 @@ test("Anthropic's and OpenAI's models and prices come from models.dev", async ()
       price: null,
     },
   ]);
-  expect(asked.map(({ url }) => url)).toEqual(Array(2).fill("https://models.dev/api.json"));
-  await expect(openai(answering({ anthropic: { models: {} } })).models(signal())).rejects.toThrow(
-    "models.dev doesn't list openai",
-  );
+  expect(asked.map(({ url }) => url)).toEqual(["https://models.dev/api.json"]);
+  await expect(openai(request).models(signal(), [])).rejects.toThrow("catalog doesn't list openai");
 });
 
 test("OpenRouter's prices are per million tokens, and entries that pick a model per request are left out", async () => {
   const tools = ["tools", "max_tokens"];
-  const models = await openrouter(
+  const models = await openrouterKey(
     answering({
       data: [
         {
@@ -215,4 +247,87 @@ test("each coding agent names its formats and its own maker", () => {
   expect(note("claude-sonnet-9")).toBeNull();
   expect(note("anthropic/claude-sonnet-9")).toBeNull();
   expect(note("z-ai/glm-9")).toContain("only with Claude models");
+});
+
+test("a provider offers a plan login, an API key or both, and each login is complete", () => {
+  const { definition, label: _label, signIns, ...key } = fakeInferenceProvider("sample-agent");
+  const [plan] = signIns!;
+  const problem = (change: Partial<InferenceProvider>) =>
+    inferenceProviderProblem({ definition, ...change });
+  expect(problem({ ...key, signIns })).toBeNull();
+  expect(problem(key)).toBeNull();
+  expect(problem({ signIns })).toBeNull();
+  expect(problem({})).toContain("no plan login and takes no API key");
+  expect(problem({ signIns, key: key.key })).toContain("only some of the parts");
+  expect(problem({ signIns: [plan!, plan!] })).toContain("there twice");
+  expect(problem({ signIns: [plan!, { ...plan!, agent: "other-agent" }] })).toBeNull();
+  expect(problem({ signIns: [{ ...plan!, agent: "" }] })).toContain("names no agent");
+  const browser: ProviderSignIn = {
+    ...createOpencodeProvider().signIns[1],
+    neededSetting: undefined,
+    agent: "sample-agent",
+  };
+  expect(browser).toMatchObject({ kind: "browser", quotaRecheckMs: 86_400_000 });
+  expect(problem({ signIns: [browser] })).toBeNull();
+  for (const quotaRecheckMs of [59_999, 60_000.1, 86_400_001])
+    expect(problem({ signIns: [{ ...browser, quotaRecheckMs }] })).toContain(
+      "quota recheck interval",
+    );
+  expect(problem({ signIns: [{ ...browser, neededSetting: "missing" }] })).toContain(
+    "needs a boolean setting",
+  );
+});
+
+test("an agent gets the logins of the providers that run, and Paws' own agents only those of Paws' own providers", () => {
+  const ids = (agent: string, ...providers: InferenceProvider[]) =>
+    withSignIns(createFakeAgentProvider(agent), providers).signIns.map(
+      ({ provider, id }) => `${provider}:${id}`,
+    );
+  const example = fakeInferenceProvider("sample-agent", "claude");
+  expect(ids("sample-agent", example)).toEqual(["example-inference:plan"]);
+  expect(ids("sample-agent")).toEqual([]);
+  const other = { ...example, definition: { ...example.definition, name: "other-inference" } };
+  expect(ids("sample-agent", example, other)).toEqual([]);
+  expect(ids("claude", example, anthropic(), openai())).toEqual(["anthropic:setup-token"]);
+  expect(ids("codex", anthropic(), openai())).toEqual(["openai:device"]);
+  expect(ids("opencode", anthropic(), openai(), opencodeConsole())).toEqual([
+    "opencode-console:device",
+  ]);
+});
+
+test("helper declarations require a workspace-key provider and matching, bounded routes", () => {
+  const previous = fakeInferenceProvider("sample-agent");
+  const { definition, signIns } = previous;
+  const standard = openai().helpers!;
+  const route = standard.text[0]!;
+  const embedding = standard.embeddings!;
+  const model = { id: "example-vector-2", dimensions: 1536 };
+  expect(inferenceProviderProblem(previous)).toBeNull();
+  expect(inferenceProviderProblem({ definition, signIns, helpers: standard })).toContain("helper");
+  expect(inferenceProviderProblem({ ...previous, helpers: { text: [route] } })).toBeNull();
+  expect(
+    inferenceProviderProblem({
+      ...previous,
+      helpers: { ...standard, embeddings: { ...embedding, models: [model] } },
+    }),
+  ).toBeNull();
+  for (const path of [
+    "https://elsewhere.example",
+    "//elsewhere.example",
+    "/../other",
+    "/v1?token",
+    "/v1#other",
+  ])
+    expect(
+      inferenceProviderProblem({ ...previous, helpers: { text: [{ ...route, path }] } }),
+    ).toContain("helper");
+  for (const text of [[], [route, route], [{ ...route, format: "openai-chat" as const }]])
+    expect(inferenceProviderProblem({ ...previous, helpers: { text } })).toContain("helper");
+  for (const models of [[], [model, model], [{ ...model, dimensions: 0 }], [{ ...model, id: "" }]])
+    expect(
+      inferenceProviderProblem({
+        ...previous,
+        helpers: { ...standard, embeddings: { ...embedding, models } },
+      }),
+    ).toContain("helper");
 });

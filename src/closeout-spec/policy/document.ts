@@ -3,12 +3,12 @@ import { REPOSITORY_CONFIG_PATH } from "../../repository-config";
 import Ajv2020 from "ajv/dist/2020";
 import type { AnySchema, ErrorObject, ValidateFunction } from "ajv/dist/2020";
 import { posix } from "node:path";
-import { parse, YAMLParseError } from "yaml";
-import { selectExecError } from "../tests/select";
+import { isNode, LineCounter, parse, parseDocument, YAMLParseError } from "yaml";
+import { selectExecError, selectorCapabilities } from "../tests/select";
 import policySchema from "../schema/policy.schema.json" with { type: "json" };
 import type {
   PolicyCommand,
-  EvidenceApprovalMode,
+  PreviewApprovalMode,
   ReviewScope,
   EvidenceMedia,
   PolicyDocument,
@@ -21,7 +21,6 @@ import type {
   PolicyReview,
   PolicyVerify,
   PolicyRule,
-  PolicySetupStep,
   RerunPolicy,
   RetryPolicy,
   ReviewFirstPolicy,
@@ -38,7 +37,7 @@ export type ParsedPolicy =
       document: PolicyDocument;
       unknownKeys: string[];
     }
-  | { ok: false; message: string };
+  | { ok: false; message: string; line?: number; moved?: true };
 
 export type PolicyParser = (text: string) => ParsedPolicy;
 
@@ -72,6 +71,13 @@ export function createPolicyParser(schemaDocument: AnySchema): PolicyParser {
     }
     if (isRecord(value) && "rules" in value)
       return { ok: false, message: "Move 'rules:' to 'probes:' in .agents/paws.yaml." };
+    // Security: Without this, the key would only count as unknown, and the checks would run without their setup.
+    if (isRecord(value) && "setup" in value)
+      return {
+        ok: false,
+        moved: true,
+        message: `move \`setup\` to \`${REPOSITORY_CONFIG_PATH}\`.`,
+      };
     const unknownKeys: string[] = [];
     const known = knownKeys(value, schema, schema, "", unknownKeys);
     const misplaced = unknownKeys.find((key) =>
@@ -82,6 +88,13 @@ export function createPolicyParser(schemaDocument: AnySchema): PolicyParser {
     }
     const schemaError = schemaMessage(validators, known);
     if (schemaError !== undefined) return { ok: false, message: schemaError };
+    const asking = evidenceApproval(known);
+    if (asking !== undefined)
+      return {
+        ok: false,
+        message: asking.message,
+        line: yamlLine(text, ["items", asking.index, "approval"]),
+      };
     try {
       return {
         ok: true,
@@ -171,6 +184,30 @@ export function tryParseYamlValue(text: string): unknown | undefined {
     journalCaught(caughtError1, "document.tryParseYamlValue.parse", null);
     return undefined;
   }
+}
+
+/* Why: Only an error needs a line, so the text is read again for one instead of keeping every position. */
+export function yamlLine(text: string, path: readonly (string | number)[]): number {
+  const lineCounter = new LineCounter();
+  const document = parseDocument(text, { ...YAML_OPTIONS, lineCounter });
+  for (let depth = path.length; depth > 0; depth--) {
+    const node = document.getIn(path.slice(0, depth), true);
+    if (isNode(node) && node.range) return lineCounter.linePos(node.range[0]).line;
+  }
+  return 1;
+}
+
+function evidenceApproval(value: unknown): { index: number; message: string } | undefined {
+  const items: unknown[] = isRecord(value) && Array.isArray(value.items) ? value.items : [];
+  const index = items.findIndex(
+    (item) => isRecord(item) && item.kind === "evidence" && item.approval !== undefined,
+  );
+  if (index < 0) return undefined;
+  const { id } = items[index] as { id: string };
+  return {
+    index,
+    message: `item ${id}: an evidence check only collects files, so remove approval: human. To have a person approve them, install the Agent pictures plugin and add a check with kind: agent-pictures, after: [${id}] and config: { evidence: ${id} }`,
+  };
 }
 
 export function decodeUtf8(bytes: Uint8Array): string | undefined {
@@ -279,7 +316,6 @@ function decodeDocument(value: unknown): PolicyDocument {
   if (value.review_first !== undefined)
     document.review_first = decodeReviewFirst(value.review_first);
   if (value.profiles !== undefined) document.profiles = decodeProfiles(value.profiles);
-  if (value.setup !== undefined) document.setup = decodeSetup(value.setup);
   return document;
 }
 
@@ -378,19 +414,19 @@ function decodeDir(owner: string, dir: string): string {
 }
 
 function decodeSelect(item: PolicyCommand, value: unknown): TestSelect {
-  const runners: unknown[] = ["bun", "vitest", "jest", "go", "cargo", "nextest", "pytest"];
-  if (!isRecord(value) || !runners.includes(value.runner))
+  if (!isRecord(value) || !selectorCapabilities.has(value.runner as TestSelect["runner"]))
     throw new Error("document does not match the schema");
   if (item.since !== undefined)
     throw new Error(`item ${item.id}: select cannot be used with since`);
   const runner = value.runner as TestSelect["runner"];
+  const capability = selectorCapabilities.get(runner)!;
   const shape = selectExecError(runner, item.exec);
   if (shape !== undefined) throw new Error(`item ${item.id}: ${shape}`);
   const select: TestSelect = { runner };
   if (value.always !== undefined) select.always = expectStrings(value.always);
   if (value.full_on !== undefined) select.full_on = expectStrings(value.full_on);
   if (value.ci_only !== undefined) {
-    if (!["bun", "vitest", "jest", "pytest"].includes(runner))
+    if (!capability.ciOnly)
       throw new Error(
         `item ${item.id}: select.ci_only needs a file-based runner (bun, vitest, jest or pytest)`,
       );
@@ -400,14 +436,14 @@ function decodeSelect(item: PolicyCommand, value: unknown): TestSelect {
   if (value.over_max !== undefined) {
     if (value.over_max !== "full" && value.over_max !== "direct")
       throw new Error("document does not match the schema");
-    if (value.over_max === "direct" && !["bun", "vitest", "jest"].includes(runner))
+    if (value.over_max === "direct" && !capability.direct)
       throw new Error(
         `item ${item.id}: select.over_max direct needs select.runner bun, vitest or jest`,
       );
     select.over_max = value.over_max;
   }
   if (value.package_roots !== undefined) {
-    if (runner !== "pytest")
+    if (!capability.packageRoots)
       throw new Error(`item ${item.id}: select.package_roots needs select.runner pytest`);
     select.package_roots = expectStrings(value.package_roots);
     const outside = select.package_roots.find((root) => !insideRoot(root));
@@ -458,6 +494,7 @@ function decodeItem(value: unknown): PolicyItem {
     };
     if (paths !== undefined) item.paths = paths;
     if (value.except !== undefined) item.except = expectStrings(value.except);
+    if (value.run_in === "ci") item.run_in = "ci";
     if (value.ci !== undefined) item.ci = expectString(value.ci);
     if (recheck !== undefined) item.recheck = recheck;
     if (value.since !== undefined) {
@@ -487,6 +524,8 @@ function decodeItem(value: unknown): PolicyItem {
       independence: decodeIndependence(value.independence),
       failOn: expectSeverity(value.failOn),
     };
+    if (value.issueMatch === "inform" || value.issueMatch === "block" || value.issueMatch === "off")
+      item.issueMatch = value.issueMatch;
     if (value.scope !== undefined) item.scope = expectReviewScope(value.scope);
     if (value.parallel !== undefined) item.parallel = value.parallel === true;
     if (value.minChangedLines !== undefined)
@@ -501,7 +540,6 @@ function decodeItem(value: unknown): PolicyItem {
     if (value.media !== undefined) item.media = expectStrings(value.media).map(expectMedia);
     if (value.minimum !== undefined) item.minimum = expectInt(value.minimum);
     if (value.hint !== undefined) item.hint = expectString(value.hint);
-    if (value.approval !== undefined) item.approval = expectApproval(value.approval);
     if (paths !== undefined) item.paths = paths;
     if (value.except !== undefined) item.except = expectStrings(value.except);
     if (recheck !== undefined) item.recheck = recheck;
@@ -529,6 +567,7 @@ function decodeItem(value: unknown): PolicyItem {
     gate: "beforePR",
     config: value.config,
   };
+  if (value.approval === "always") item.approval = value.approval;
   if (paths !== undefined) item.paths = paths;
   if (value.except !== undefined) item.except = expectStrings(value.except);
   if (recheck !== undefined) item.recheck = recheck;
@@ -553,7 +592,7 @@ function expectReviewScope(value: unknown): ReviewScope {
   throw new Error("document does not match the schema");
 }
 
-function expectApproval(value: unknown): EvidenceApprovalMode {
+function expectApproval(value: unknown): PreviewApprovalMode {
   if (value === "human") return value;
   throw new Error("document does not match the schema");
 }
@@ -561,23 +600,6 @@ function expectApproval(value: unknown): EvidenceApprovalMode {
 function expectMedia(value: string): EvidenceMedia {
   if (value === "image" || value === "video") return value;
   throw new Error("document does not match the schema");
-}
-
-function decodeSetup(value: unknown): PolicySetupStep[] {
-  if (!Array.isArray(value)) throw new Error("document does not match the schema");
-  return value.map((entry) => {
-    if (!isRecord(entry) || typeof entry.id !== "string") {
-      throw new Error("document does not match the schema");
-    }
-    const step: PolicySetupStep = {
-      id: entry.id,
-      exec: expectStrings(entry.exec),
-      timeoutSeconds: expectInt(entry.timeoutSeconds),
-    };
-    if (entry.paths !== undefined) step.paths = expectStrings(entry.paths);
-    if (entry.except !== undefined) step.except = expectStrings(entry.except);
-    return step;
-  });
 }
 
 function decodeIndependence(value: unknown): {

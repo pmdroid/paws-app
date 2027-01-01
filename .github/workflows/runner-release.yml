@@ -179,7 +179,7 @@ jobs:
           for file in opt/paws-runner/bin/paws-runner opt/paws-runner/bin/rulecheck opt/paws-runner/bin/rulecheck-evaluator usr/lib/systemd/system/paws-runner.service usr/lib/systemd/system/paws-runner-packages.path usr/lib/systemd/system/paws-runner-packages.service usr/lib/paws-runner-package/deb-control.py usr/lib/paws-runner-package/vm-host.py usr/lib/systemd/system/paws-issue-vm@.service opt/paws-runner/deploy/issue-vm/image.env opt/paws-runner/deploy/issue-vm/paws-issue-vm.polkit; do
             test -f "$extracted/$file"
           done
-          for file in vm.sh disk.sh base-disk.sh; do
+          for file in vm.sh base-disk.sh; do
             test -x "$extracted/opt/paws-runner/deploy/issue-vm/$file"
           done
           test ! -e "$extracted/usr/lib/sysusers.d/paws-issue-vm.conf"

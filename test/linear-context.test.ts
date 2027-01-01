@@ -1,10 +1,5 @@
 import { expect, test } from "bun:test";
-import {
-  createLinearTracker,
-  parseLinearSessionContext,
-  renderLinearSessionContext,
-  type LinearClient,
-} from "../packages/plugin-linear/src/linear";
+import { createLinearTracker, type LinearClient } from "../packages/plugin-linear/src/linear";
 
 const date = "2026-10-11T00:00:00.000Z";
 const activity = (id: string, type = "prompt", body = "Request") => ({
@@ -14,36 +9,6 @@ const activity = (id: string, type = "prompt", body = "Request") => ({
   user: { id: "human" },
   ephemeral: false,
   content: { type, body },
-});
-
-test("preserves initiating comment, earlier thread and guidance provenance with formatted context", () => {
-  const context = parseLinearSessionContext(
-    JSON.stringify({
-      promptContext: "Mentioned request 雪",
-      agentSession: {
-        comment: { id: "c1", body: "Use the blue version" },
-        issue: { id: "issue", description: "Issue detail" },
-      },
-      previousComments: [{ id: "c0", body: "Earlier decision" }],
-      guidance: [
-        { body: "Use workspace rules", origin: { type: "organization", id: "org" } },
-        { body: "Use team rules", origin: { type: "team", id: "team" } },
-      ],
-    }),
-  );
-  const rendered = renderLinearSessionContext(context);
-  for (const body of [
-    "Mentioned request 雪",
-    "Use the blue version",
-    "Issue detail",
-    "Earlier decision",
-    "workspace rules",
-    "team rules",
-    '"id":"team"',
-    "nearest team-specific",
-  ])
-    expect(rendered).toContain(body);
-  expect(renderLinearSessionContext(parseLinearSessionContext("{}"))).toBe("");
 });
 
 test("reads nullable session context, source thread, all public statuses and links", async () => {

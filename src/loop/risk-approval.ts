@@ -1,6 +1,5 @@
-import { automaticRiskApprovalSteps } from "./automatic-risk-approval";
 import { randomUUID } from "node:crypto";
-import { JOB_KIND, riskLine } from "../core";
+import { JOB_KIND, RULE_FILE_CHOICE_CHANGED, riskLine } from "../core";
 import {
   applyWorkCommandSteps,
   applyWorkItemEventSteps,
@@ -11,9 +10,12 @@ import {
   getCandidateRiskSteps,
   getRiskFixSteps,
   getWorkItemSteps,
+  itemOwnerScopeRowSteps,
   listLinkAsksSteps,
-  mcpWorkOriginSteps,
+  outsideOriginSteps,
+  pawsWorkInWorkspaceSteps,
   openLinkAsksSteps,
+  recordWaitSteps,
   saveCheckpointSteps,
   saveRiskFixSteps,
   workspaceMemberSteps,
@@ -22,7 +24,7 @@ import {
   type CandidateRisk,
   type Db,
   type LinkAsk,
-  type McpWorkOrigin,
+  type OutsideOrigin,
   type Q,
   type RiskFix,
   type Steps,
@@ -30,7 +32,7 @@ import {
 } from "../db";
 import { journalCaught } from "../journal";
 import type { RiskApproval } from "../merge";
-import { shortCommit } from "../questions";
+import { acceptedVisualReviewsSteps, shortCommit } from "../questions";
 import { isWorkspaceAdmin } from "../workspace";
 import { askWithLinkSteps, closeLinkAsksOnHead, linkAskAvailable } from "./link-ask";
 
@@ -44,7 +46,10 @@ export function riskGateOn(publicUrl: string | null | undefined): boolean {
 
 export type FixRisk = { changed: string[]; paths: string[] };
 
-/* Invariant: Whether head S may merge as far as its risk goes. A normal-tier head, or any head on a Paws whose risk gate is off, needs nothing. A high-risk or unclassified head needs a person's approval of S in Paws, or of an earlier head with the same patch against main (`samePatch`), as after a rebase. With automatic approval enabled, clean stored reviews of this exact head and policy can also satisfy the gate. That evidence never carries over to another head. A Linear reply never approves, so only `approve` decisions count for manual approvals. Work an external agent added through MCP has no such shortcuts: whatever its tier and whether or not the gate is on, S merges only once a person approved S itself. No automatic approval, same patch or fix carries over to it. A fix Paws made after the latest approval (CI, a review, a comment) keeps that approval when none of the files the fix itself changed since the approved head is a high-risk path. A fix is commits on top of the approved patch; a rebase that changed the patch is not one and asks. The comparison is recorded for S either way: it names the approved head and why the approval carried over, or the high-risk paths the next ask lists. */
+/* Invariant: How a person's approval reached the head: of the head itself, of an earlier one with the same patch, of one that a fix came after, or of the same files in a check before the pull request. */
+export type HumanApproval = { head: string; kind: "exact" | "same_patch" | "fix" | "check" };
+
+/* Invariant: Whether head S may merge as far as its risk goes. A normal-tier head, or any head on a Paws whose risk gate is off, needs nothing. A head that changes a rule file, or an unclassified one, needs a person's approval of S in Paws, or of an earlier head with the same patch against main (`samePatch`), as after a rebase. A Linear reply never approves, so only `approve` decisions count. An approval that a person gave in a check counts too, when it was about every rule file that needs one and each still has the approved content. A pass that no person answered never counts. Work an external agent added through MCP, work Paws made from it, and work whose source Paws can't tell have no such shortcuts: whatever its tier and whether or not the gate is on, S merges only once a person approved S itself. No same patch, fix or check carries over to it. A fix Paws made after the latest approval (CI, a review, a comment) keeps that approval when none of the files the fix itself changed since the approved head needs a person. A fix is commits on top of the approved patch; a rebase that changed the patch is not one and asks. The comparison is recorded for S either way: it names the approved head and why the approval carried over, or the rule files the next ask lists. */
 export async function riskApprovalFor(
   store: Db,
   input: {
@@ -53,17 +58,16 @@ export async function riskApprovalFor(
     publicUrl: string | null | undefined;
     samePatch: (approved: string, base: string) => Promise<boolean>;
     fixRisk?: (approved: string, base: string) => Promise<FixRisk | null>;
-    autoApproveHighRisk?: boolean;
-    onHumanApproval?: (head: string, kind: "exact" | "same_patch" | "fix") => void;
-    policyDigest?: string | null;
-    policyPaths?: readonly string[] | null;
+    /* Invariant: What each path holds at the head, as a check's approval stores it. */
+    contents?: (paths: readonly string[]) => Promise<ReadonlyMap<string, string>>;
+    onHumanApproval?: (approval: HumanApproval) => void;
     journal?: (line: string) => void;
     now?: number;
   },
 ): Promise<RiskApproval> {
-  const humanApproved = (head: string, kind: "exact" | "same_patch" | "fix") => {
+  const humanApproved = (head: string, kind: HumanApproval["kind"]) => {
     try {
-      input.onHumanApproval?.(head, kind);
+      input.onHumanApproval?.({ head, kind });
     } catch (error) {
       journalCaught(
         error,
@@ -74,7 +78,7 @@ export async function riskApprovalFor(
       );
     }
   };
-  if ((await store.run((q) => mcpWorkOriginSteps(q, input.itemId))) !== null) {
+  if ((await store.run((q) => outsideOriginSteps(q, input.itemId))) !== null) {
     const approvals = await store.run((q) => riskApprovalsSteps(q, input.itemId));
     if (!approvals.some((ask) => ask.headCommit === input.head)) return "missing";
     humanApproved(input.head, "exact");
@@ -91,27 +95,17 @@ export async function riskApprovalFor(
     humanApproved(exact.headCommit, "exact");
     return "approved";
   }
-  // Security: Recompute from stored evidence on every read. Never persist an automatic approval.
-  if (input.autoApproveHighRisk === true && risk?.tier === "high") {
-    try {
-      if ((await store.run((q) => automaticRiskApprovalSteps(q, risk, input))).eligible)
-        return "approved";
-    } catch (error) {
-      journalCaught(
-        error,
-        "risk-approval.riskApprovalFor.evidence",
-        input.itemId,
-        undefined,
-        input.journal,
-      );
-    }
-  }
   if (risk === null) return "missing";
   for (const ask of approvals.toReversed())
     if (await input.samePatch(ask.headCommit, risk.base)) {
       humanApproved(ask.headCommit, "same_patch");
       return "approved";
     }
+  const checked = await approvedInCheck(store, input, risk.paths);
+  if (checked) {
+    humanApproved(checked, "check");
+    return "approved";
+  }
   const latest = approvals.at(-1);
   if (latest === undefined || input.fixRisk === undefined) return "missing";
   const fix = await fixSinceApproval(store, {
@@ -129,9 +123,36 @@ export async function riskApprovalFor(
   return "missing";
 }
 
-/* Security: Compares S with the approved ask and records the result. It runs on every read: the
- * high-risk paths come from Settings and `.paws/high-risk-paths`, which can change before S
- * merges, so a stored comparison is never trusted. A fix Paws cannot read drops any earlier
+/* Security: One approval has to cover every file, so nobody approves a combination that they never saw. */
+async function approvedInCheck(
+  store: Db,
+  input: Pick<Parameters<typeof riskApprovalFor>[1], "itemId" | "contents" | "journal">,
+  paths: readonly string[],
+): Promise<string | null> {
+  if (!input.contents || paths.length === 0) return null;
+  const given = (await store.run((q) => acceptedVisualReviewsSteps(q, input.itemId))).filter(
+    (review) =>
+      review.answeredBy !== null &&
+      paths.every((path) => review.approval?.changes?.files.some((file) => file.path === path)),
+  );
+  if (given.length === 0) return null;
+  try {
+    const now = await input.contents(paths);
+    const same = given.findLast((review) =>
+      review.approval!.changes!.files.every(
+        ({ path, content }) => !paths.includes(path) || now.get(path) === content,
+      ),
+    );
+    return same?.headCommit ?? null;
+  } catch (error) {
+    journalCaught(error, "risk-approval.approvedInCheck", input.itemId, undefined, input.journal);
+    return null;
+  }
+}
+
+/* Security: Compares S with the approved ask and records the result. It runs on every read: which
+ * rule files need a person comes from the repository's paws.yaml on main, which can change before
+ * S merges, so a stored comparison is never trusted. A fix Paws cannot read drops any earlier
  * record of S.
  */
 async function fixSinceApproval(
@@ -184,33 +205,61 @@ export function riskAskDetail(risk: CandidateRisk | null, fix: RiskFix | null = 
   if (fix !== null && fix.paths.length > 0)
     return `High-risk paths the fix changed since the approved ${shortCommit(fix.approvedHead)}: ${listedPaths(fix.paths)}.`;
   const line = riskLine(risk);
-  return risk === null
-    ? `${line}. Approve only after you checked what it changes.`
-    : `High-risk paths changed: ${line.replace(/^Risk: high — /, "")}.`;
+  if (risk === null) return `${line}. Approve only after you checked what it changes.`;
+  const choice = risk.matches?.find((match) => match.lists.includes("rule-files"));
+  return [
+    `High-risk paths changed: ${line.replace(/^Risk: high — /, "")}.`,
+    ...(choice ? [`${choice.path} ${RULE_FILE_CHOICE_CHANGED}.`] : []),
+  ].join("\n\n");
 }
 
-/* Security: The ask for work an external agent added through MCP. The client name is the connection's own untrusted text: one line, without the quotes it is shown in, and never longer than 80 characters. */
-export function mcpRiskAskDetail(clientName: string | null, head: string): string {
-  const name = (clientName ?? "")
+/* Security: The ask for work an external agent added through MCP or a plugin added, or for work Paws made from it. The client name is the connection's own untrusted text: one line, without the quotes it is shown in, and never longer than 80 characters. */
+export function outsideRiskAskDetail(origin: OutsideOrigin, itemId: string, head: string): string {
+  const ask = `A person has to approve commit ${shortCommit(head)} before it merges.`;
+  if (origin !== "unknown" && "plugin" in origin)
+    return origin.itemId === itemId
+      ? `This work was added by the plugin “${origin.plugin}”. ${ask}`
+      : `This work comes from work that the plugin “${origin.plugin}” added. ${ask}`;
+  const name = (origin === "unknown" ? "" : (origin.clientName ?? ""))
     .replace(/[\p{Cc}\p{Cf}\u201c\u201d]/gu, " ")
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, 80)
     .trim();
   const through = name === "" ? "" : ` through “${name}”`;
-  return `This work was added by an external agent${through}. A person has to approve commit ${shortCommit(head)} before it merges.`;
+  const why =
+    origin === "unknown"
+      ? "Paws can't tell where this work comes from."
+      : origin.itemId === itemId
+        ? `This work was added by an external agent${through}.`
+        : `This work comes from work that an external agent added${through}.`;
+  return `${why} ${ask}`;
 }
 
+export function outsideWorkReason(origin: OutsideOrigin, itemId: string): string {
+  if (origin === "unknown") return "Paws can't tell where this work comes from";
+  const who = "plugin" in origin ? `the plugin ${origin.plugin}` : "an external agent";
+  return origin.itemId === itemId
+    ? `${who} added this work`
+    : `this work comes from work ${who} added`;
+}
+
+/* Security: Who may decide the ask for outside work: a workspace admin, or the member who started this item. Starting the work it comes from is not enough. */
 export function* mayDecideMcpRiskSteps(
   q: Q,
-  origin: McpWorkOrigin,
+  itemId: string,
   actor: { workspaceId: string; userId: string },
 ): Steps<boolean> {
-  if (actor.workspaceId !== origin.workspaceId) return false;
-  const member = yield* workspaceMemberSteps(q, origin.workspaceId, actor.userId);
+  const { workspaceId } = actor;
+  const scope = yield* itemOwnerScopeRowSteps(q, itemId);
+  const own = scope?.workspaceId
+    ? scope.workspaceId === workspaceId
+    : yield* pawsWorkInWorkspaceSteps(q, itemId, workspaceId);
+  if (!scope || !own) return false;
+  const member = yield* workspaceMemberSteps(q, workspaceId, actor.userId);
   if (!workspaceMemberUsable(member)) return false;
   if (isWorkspaceAdmin(member.role)) return true;
-  const start = yield* workStartSteps(q, origin.itemId);
+  const start = yield* workStartSteps(q, itemId);
   return start?.startedBy != null && start.startedBy === actor.userId;
 }
 
@@ -226,8 +275,8 @@ export async function askRiskApproval(
 ): Promise<"asked" | "unavailable"> {
   const item = await store.run((q) => getWorkItemSteps(q, input.item.id));
   if (item === null || item.cancelRequested || item.state !== "merge_queue") return "unavailable";
-  const origin = await store.run((q) => mcpWorkOriginSteps(q, item.id));
-  if (origin === null && !riskGateOn(input.publicUrl)) return "unavailable";
+  const outside = await store.run((q) => outsideOriginSteps(q, item.id));
+  if (outside === null && !riskGateOn(input.publicUrl)) return "unavailable";
   await closeLinkAsksOnHead(store, item.id, input.head, input.now);
   if ((await openRiskAsk(store, item.id)) !== null) return "asked";
   const risk = await store.run((q) => getCandidateRiskSteps(q, item.id, input.head));
@@ -236,37 +285,44 @@ export async function askRiskApproval(
   const why = broken
     ? `${riskAskDetail(risk, fix)}\n\nThis file doesn't parse: ${broken}`
     : riskAskDetail(risk, fix);
-  await store.transaction((q) =>
-    askWithLinkSteps(q, {
+  await store.transaction(function* (q) {
+    const { question } = yield* askWithLinkSteps(q, {
       item,
       runId: item.currentRunId,
       kind: "risk",
       head: input.head,
-      detail: origin
+      detail: outside
         ? [
-            mcpRiskAskDetail(origin.clientName, input.head),
+            outsideRiskAskDetail(outside, item.id, input.head),
             ...(risk?.tier === "normal" ? [] : [why]),
           ].join("\n\n")
         : why,
       publicUrl: input.publicUrl,
-      ...(origin
+      ...(outside
         ? {
             title: `Commit ${shortCommit(input.head)} needs a person's approval before it merges.`,
             linkOptional: true,
           }
         : {}),
       now: input.now,
-    }),
-  );
+    });
+    if (question.status === "open")
+      yield* recordWaitSteps(
+        q,
+        { itemId: item.id, reason: "head_approval", questionId: question.id, lookAt: null },
+        question.createdAt,
+      );
+  });
   emitJobReady(store);
   return "asked";
 }
 
-export function* approveRiskSteps(
+export function* reverifyRiskSteps(
   q: Q,
   linkAsk: LinkAsk,
   item: WorkItemRecord,
   now: number,
+  movedHead?: string,
 ): Steps<{ applied: boolean; jobReady: boolean }> {
   if (item.state !== "awaiting_input") return { applied: false, jobReady: false };
   yield* applyWorkItemEventSteps(q, item.id, "reverify_requested", { now });
@@ -274,12 +330,14 @@ export function* approveRiskSteps(
     yield* saveCheckpointSteps(q, item.id, {
       ...item.checkpoint,
       phase: "verifying",
-      wipCommit: linkAsk.headCommit,
+      wipCommit: movedHead ?? linkAsk.headCommit,
     });
   const job = yield* enqueueJobOnceSteps(q, {
     queue: JOB_KIND.reverify,
-    jobKey: `risk-approved:${linkAsk.questionId}`,
-    payload: { itemId: item.id, decide: true },
+    jobKey: movedHead ? `risk-moved:${linkAsk.questionId}` : `risk-approved:${linkAsk.questionId}`,
+    payload: movedHead
+      ? { itemId: item.id, runId: item.currentRunId, recheckHead: true, failClosed: true }
+      : { itemId: item.id, decide: true },
     now,
   });
   return { applied: true, jobReady: job.inserted };
@@ -291,7 +349,6 @@ export function* stopForRiskSteps(
   item: WorkItemRecord,
   by: string,
   now: number,
-  self: string | undefined,
   notifications: { ready: boolean },
 ): Steps<boolean> {
   return (yield* applyWorkCommandSteps(
@@ -300,7 +357,6 @@ export function* stopForRiskSteps(
     now,
     `${by} stopped this in Paws instead of approving the high-risk changes in ${shortCommit(linkAsk.headCommit)}. The pull request stays open.`,
     { keepPullRequest: true },
-    self,
     notifications,
   )).applied;
 }

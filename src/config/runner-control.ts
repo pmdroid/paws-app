@@ -3,10 +3,14 @@ import { join } from "node:path";
 import type { EnvSource, PawsEnv } from "./env";
 import type { PawsRole } from "./runtime";
 
-/* Invariant: Null when Paws serves no HTTPS address, so no runner can reach it. */
+/* Invariant: Null when Paws serves runners no address: neither its HTTPS dashboard nor a private enrollment address, which may be plain HTTP. */
 export function loadRunnerControl(source: EnvSource, env: PawsEnv) {
   const enrollment = loadRunnerEnrollment(source, env);
   const caPath = source.PAWS_RUNNER_CA_PATH?.trim() || null;
+  if (caPath && enrollment?.url.startsWith("http:"))
+    throw new Error(
+      "PAWS_RUNNER_CA_PATH needs an https PAWS_RUNNER_ENROLLMENT_URL: a plain HTTP address has no certificate to trust.",
+    );
   const servesHttps = source.PAWS_PUBLIC_DASHBOARD === "1" || !!source.PAWS_TLS_CERT_PATH?.trim();
   const publicUrl = servesHttps && env.publicUrl !== null ? URL.parse(env.publicUrl) : null;
   if (enrollment === null && publicUrl?.protocol !== "https:") {
@@ -17,6 +21,13 @@ export function loadRunnerControl(source: EnvSource, env: PawsEnv) {
     return null;
   }
   return { enrollment, caPath, root: runnerIdentityRoot(env.home) };
+}
+
+/* Invariant: The address a network plugin gives this computer adds to the ones above. Port 8789 is the private enrollment address, 8787 the dashboard. */
+export function loadNetworkControl(source: EnvSource, env: PawsEnv) {
+  const port = bindPort(source.PAWS_RUNNER_NETWORK_PORT ?? "8791", "PAWS_RUNNER_NETWORK_PORT");
+  if (port === 0) throw new Error("PAWS_RUNNER_NETWORK_PORT must be an integer from 1 to 65535.");
+  return { port, control: { enrollment: null, caPath: null, root: runnerIdentityRoot(env.home) } };
 }
 
 function loadRunnerEnrollment(source: EnvSource, env: PawsEnv) {
@@ -90,17 +101,18 @@ export function loadRunnerRoles(
   return { listener: null, dispatch: dispatches ? { root: runnerIdentityRoot(env.home) } : null };
 }
 
+/* Why: Local and on-premises installs often have no certificate between Paws and their runners, so the private address may be plain HTTP. Every runner token then crosses that network unencrypted. */
 function runnerOrigin(value: string, variable: string): string {
   const url = URL.parse(value);
   if (
     url === null ||
-    url.protocol !== "https:" ||
+    (url.protocol !== "https:" && url.protocol !== "http:") ||
     url.username !== "" ||
     url.password !== "" ||
     url.pathname !== "/" ||
     url.search !== "" ||
     url.hash !== ""
   )
-    throw new Error(`${variable} must be an HTTPS origin.`);
+    throw new Error(`${variable} must be an HTTP or HTTPS origin.`);
   return url.origin;
 }

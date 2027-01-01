@@ -19,14 +19,14 @@ import {
   createLiveAttachmentStore,
   decideMcpFileWrite,
   fakeRuntimeReader,
-  MCP_PATH,
   repositoryOf,
-} from "../src/mcp";
+} from "../src/outside-requests";
 import { authorizeMcpGrant, createMcpEndpoint, mcpConnectionLive } from "../src/mcp-oauth";
 import { addWorkItemFile, agentWorkFiles } from "../src/work-files";
 import { NOW, OTHER_REPO, REPO } from "./mcp-runtime-fixtures";
 import { tempStore } from "./pglite";
 import { insertWorkItem } from "./pglite-fixtures";
+import { MCP_ADDRESS, signedInPlugins } from "./signed-in-plugins";
 
 const ORIGIN = "https://paws.example";
 const WORKSPACE = "ws";
@@ -68,6 +68,7 @@ async function grant(
   await db.run((q) =>
     q.transaction(function* (tx) {
       yield* createMcpGrantSteps(tx, {
+        address: MCP_ADDRESS,
         id,
         workspaceId: WORKSPACE,
         userId: ADA,
@@ -180,6 +181,7 @@ afterAll(async () => {
 
 function endpoint() {
   return createMcpEndpoint({
+    plugins: signedInPlugins(),
     signInPath: "/auth/github",
     store: db,
     origin: () => ORIGIN,
@@ -196,7 +198,7 @@ async function call(grantId: string, name: string, args: Record<string, unknown>
   const served = endpoint();
   const client = new Client({ name: "paws-test", version: "0.0.1" });
   await client.connect(
-    new StreamableHTTPClientTransport(new URL(`${ORIGIN}${MCP_PATH}`), {
+    new StreamableHTTPClientTransport(new URL(`${ORIGIN}${MCP_ADDRESS}`), {
       requestInit: { headers: { authorization: `Bearer ${tokens[grantId]}` } },
       fetch: async (input, init) =>
         (await served.handle(new Request(input.toString(), init), { ip: "203.0.113.9" })) ??
@@ -207,7 +209,6 @@ async function call(grantId: string, name: string, args: Record<string, unknown>
     return (await client.callTool({ name, arguments: args })) as Call;
   } finally {
     await client.close();
-    await served.close();
   }
 }
 
@@ -361,23 +362,19 @@ describe("body limits", () => {
       { highWaterMark: 0 },
     );
     const served = endpoint();
-    try {
-      const response = await served.handle(
-        new Request(`${ORIGIN}${MCP_PATH}`, {
-          method: "POST",
-          headers: {
-            authorization: `Bearer ${tokens[grantId]}`,
-            "content-type": "application/json",
-            "content-length": String(size),
-          },
-          body,
-        }),
-        { ip: "203.0.113.9" },
-      );
-      return { status: response?.status, pulled };
-    } finally {
-      await served.close();
-    }
+    const response = await served.handle(
+      new Request(`${ORIGIN}${MCP_ADDRESS}`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${tokens[grantId]}`,
+          "content-type": "application/json",
+          "content-length": String(size),
+        },
+        body,
+      }),
+      { ip: "203.0.113.9" },
+    );
+    return { status: response?.status, pulled };
   }
 
   test("a body above 1,572,864 bytes is refused unread, and a read-only connection keeps the small limit", async () => {

@@ -16,6 +16,7 @@ import {
   insertQueuedItem,
   JobLoop,
   listJobs,
+  listWaitsSteps,
   listOpenQuestions,
   listPolicyOutagesSteps,
   prepareShutdown,
@@ -107,6 +108,18 @@ test("work on a repository waits without using its tries while no code host runs
   for (const job of await mine())
     expect(job).toMatchObject({ status: "pending", attempts: 0, lastError: null });
   expect(await states()).toEqual(before);
+});
+
+test("a reverify on a remote repository records the missing code host", async () => {
+  const { db, jobs, item } = await pawsWithoutCodeHost();
+  await item("check");
+  await beginImplementRun(db, "check", 1);
+  await applyWorkItemEvent(db, "check", "turn_ended", { now: 2 });
+  await enqueueJob(db, { queue: JOB_KIND.reverify, payload: { itemId: "check" }, now: 3 });
+  await jobs.tick([JOB_KIND.reverify]);
+  expect(await db.run((q) => listWaitsSteps(q, ["check"]))).toMatchObject([
+    { reason: "github_missing" },
+  ]);
 });
 
 test("work that waited for the plugin goes on at the next restart without a question", async () => {

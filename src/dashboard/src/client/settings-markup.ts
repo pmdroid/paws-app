@@ -17,10 +17,6 @@ export function settingsStatus(state: keyof typeof STATUS, label: string): strin
   return state === "ok" ? `<span class="settings-ok">${glyph}</span>` : glyph;
 }
 
-export function settingsTag(label: string): string {
-  return `<span class="settings-tag">${esc(label)}</span>`;
-}
-
 export function paintSettingsActions(html: string): void {
   const slot = document.querySelector("#settings-head-actions");
   if (slot) renderMarkup(slot, html);

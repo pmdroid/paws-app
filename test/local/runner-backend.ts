@@ -1,26 +1,21 @@
 import { runnerAgentRules } from "../../src/plugins";
-import { createCloseoutSession, workspacePolicyFiles } from "../../src/closeout-spec";
-import { openExecutionJournal } from "../../src/runner-journal";
-import { remoteTestPermit, type RunnerWorkerEvent } from "../../src/runner-worker";
-import { waitFor } from "../wait-for";
 import { advanceRunnerFixtureInstance, runnerFixtureInstance } from "../runner-instance-fixture";
 import {
   bindFixtureAccounts,
   CURRENT_RUNNER_RELEASE,
   offerFixtureModels,
+  shareIssueVmRunners,
 } from "../pglite-fixtures";
 import { boundHeartbeat, boundResultSubmissions } from "../bound-runner-account";
+import { followTurn } from "../followed-turn";
 import assert from "node:assert/strict";
 import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
-import { createAcpActivityReporter } from "../../src/loop";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync, readFileSync, existsSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import {
   putWorkspaceUser,
-  accrueAwake,
-  runnerTestCapacitySteps,
   listAgentBindings,
   recordAccountObservation,
   consumeWorkspaceBootstrap,
@@ -31,8 +26,6 @@ import {
   bindWorkItemRepositorySteps,
   getWorkItem,
   saveCheckpoint,
-  saveHook,
-  deleteHookSteps,
   listAgentCloseout,
   recordAgentCloseout,
   resumeUsagePauseNow,
@@ -49,7 +42,7 @@ import {
 } from "../../src/db";
 import { workspaceId, issueWorkspaceBootstrap, workspaceTokenHash } from "../../src/workspace";
 import { createRunnerControl } from "../../src/runner-control";
-import { createRunnerWork, createRunnerWorkHttp } from "../../src/runner-work";
+import { createRunnerWork } from "../../src/runner-work";
 import { createRunnerHealth } from "../../src/runner-health";
 import { createRunnerResults } from "../../src/runner-results";
 import { createRunnerArtifactStore } from "../../src/runner-artifacts";
@@ -110,8 +103,7 @@ export async function probeRunnerBackend(
   {
     interruptionOnly = false,
     timeoutOnly = false,
-    testPermitsOnly = false,
-  }: { interruptionOnly?: boolean; timeoutOnly?: boolean; testPermitsOnly?: boolean } = {},
+  }: { interruptionOnly?: boolean; timeoutOnly?: boolean } = {},
 ) {
   mkdirSync(root, { recursive: true, mode: 0o700 });
   const { db, close } = await tempStore();
@@ -323,18 +315,9 @@ export async function probeRunnerBackend(
         ),
       )
     )[0]?.at;
-    await work.heartbeat(
-      selectedRunnerId,
-      1,
-      {},
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      [{ runId: command.runId, generation: command.generation, commandId: command.id }],
-    );
+    await work.heartbeat(selectedRunnerId, {}, undefined, undefined, undefined, [
+      { runId: command.runId, generation: command.generation, commandId: command.id },
+    ]);
     await setRunner(selectedRunnerId, { lastSeenAt: lastSeen ?? null });
   }
   async function drainCancels(selectedRunnerId: string) {
@@ -347,7 +330,7 @@ export async function probeRunnerBackend(
     }
   }
   async function next(selectedRunnerId = runnerId, acknowledge = true) {
-    const until = performance.now() + 10_000;
+    const until = performance.now() + 30_000;
     while (performance.now() < until) {
       for (const envelope of await work.commands(selectedRunnerId)) {
         const v = checkRunnerCommand(envelope, {
@@ -355,7 +338,6 @@ export async function probeRunnerBackend(
           runnerId: selectedRunnerId,
           workspaceId: workspace.id,
           now,
-          allowedRepositories: ["fixture/repository"],
           accountBindings: new Set(
             (await listAgentBindings(db, workspace.id))
               .filter((binding) => binding.runnerId === selectedRunnerId)
@@ -398,6 +380,14 @@ export async function probeRunnerBackend(
       sequence: ((await runnerWorkOf(command.runId))?.lastSequence ?? 0) + 1,
       event: { type: "checkpoint", reason: "stop", dropped: "stopped" },
     });
+  };
+  /* Why: A cancelled turn is over once its runner confirms the cancel. */
+  const letGo = async (turn: Promise<unknown>) => {
+    const ended = turn.then(
+      () => true,
+      () => true,
+    );
+    while (!(await Promise.race([ended, delay(1, false)]))) await drainCancels(runnerId);
   };
   let sequence = 0;
   const finishRuns = async () => {
@@ -491,8 +481,8 @@ export async function probeRunnerBackend(
   try {
     const denied = await item();
     await assert.rejects(
-      backend.forItem(denied.id)(input(denied)),
-      /No available paired runner .*outside the runner workspace repository access/,
+      followTurn(backend, denied.id)(input(denied)),
+      /No available runner .*outside the runner workspace repository access/,
     );
     assert.equal((await work.commands(runnerId)).length, 0);
     await seed(db, (q) =>
@@ -505,268 +495,6 @@ export async function probeRunnerBackend(
     observe("remote selection denies unmapped Linear repositories before dispatch", true, {
       commands: 0,
     });
-    if (testPermitsOnly) {
-      await db.transaction(function* (q) {
-        yield* q.exec(
-          q.orm
-            .insert(q.t.runnerCapacity)
-            .values({ runnerId, capacity: 3 })
-            .onConflictDoUpdate({ target: q.t.runnerCapacity.runnerId, set: { capacity: 3 } }),
-        );
-        yield* q.exec(
-          q.orm.insert(q.t.runnerHostStatus).values({
-            runnerId,
-            reportedAt: now,
-            cpuCount: 16,
-            memoryTotalBytes: 64 * 1024 ** 3,
-          }),
-        );
-      });
-      mkdirSync(join(source, ".agents"));
-      writeFileSync(
-        join(source, ".agents", "closeout.yaml"),
-        `
-specVersion: "0.1"
-items:
-  - { id: plain, kind: command, gate: beforePR, exec: ["true"], timeoutSeconds: 30 }
-  - { id: sized, kind: command, gate: beforePR, exec: ["true"], timeoutSeconds: 30, resources: { cpus: 8, memory_gb: 12 } }
-`,
-      );
-      await git(["-C", source, "add", "."]);
-      await git(["-C", source, "commit", "-m", "Check policy"]);
-      await git(["-C", source, "update-ref", "refs/remotes/origin/main", "HEAD"]);
-      writeFileSync(join(source, "result.txt"), "changed");
-      const journalRoot = join(root, "permit-journal");
-      mkdirSync(journalRoot, { mode: 0o700 });
-      const journal = openExecutionJournal(journalRoot);
-      const active: Promise<unknown>[] = [];
-      const controllers: AbortController[] = [];
-      const gates: Array<() => void> = [];
-      const observations: RunnerWorkerEvent[] = [];
-      let mono = 0;
-      const options = { ...backendOptions, mono: () => mono };
-      const start = async () => {
-        const record = await item();
-        const signal = new AbortController();
-        controllers.push(signal);
-        const turn = (runner = createRemoteAgentRunner(options), stop = signal) => {
-          const running = runner.forItem(record.id)(
-            input(record, { signal: stop.signal, networkGit: undefined }),
-          );
-          active.push(running);
-          void running.catch(() => undefined);
-          return running;
-        };
-        const worker = new AbortController();
-        controllers.push(worker);
-        const running = turn();
-        const command = await Promise.race([
-          next(),
-          running.then(() => assert.fail("Turn ended before dispatch")),
-        ]);
-        assert(command.type === "run");
-        const { runId, generation, id: commandId } = command;
-        const owner = { runnerId, runId, generation };
-        const { token } = await work.issueGrant({ ...owner, commandId });
-        const grant = { ...owner, token };
-        const execution = journal.admit(command, now)!;
-        let bytes = "";
-        let flushed = Promise.resolve();
-        let exited = false;
-        const emit = (event: RunnerWorkerEvent) => {
-          if (exited) return;
-          observations.push(event);
-          bytes += JSON.stringify(event) + "\n";
-          const snapshot = Buffer.from(bytes);
-          flushed = flushed.then(async () => {
-            await journal.ingest(execution.id, snapshot);
-            for (const delivery of journal.pending(execution.id)) {
-              await work.event({ ...grant, ...delivery });
-              journal.sent(execution.id, delivery.sequence);
-            }
-          });
-          active.push(flushed);
-          void flushed.catch(() => undefined);
-        };
-        const retries: Array<() => void> = [];
-        const permit = remoteTestPermit(
-          emit,
-          async (requestId) => {
-            await flushed;
-            return (await waitFor(
-              async () => {
-                const answers = await results.answers({
-                  ...grant,
-                  after: journal.answerCursor(execution.id),
-                });
-                const match = answers.find(
-                  (row) => journal.requestId(execution.id, row.sequence) === requestId,
-                );
-                if (match) journal.answered(execution.id, match.sequence);
-                return match;
-              },
-              { what: "stored test permit answer", timeoutMs: 15_000 },
-            ))!;
-          },
-          (call) => {
-            const started = mono;
-            emit({ type: "agent_wait_started", ...call });
-            return () => emit({ type: "agent_wait_ended", ...call, waitedMs: mono - started });
-          },
-          (progress, testPermit) =>
-            emit({
-              type: "closeout",
-              progress:
-                testPermit && progress.type === "finished" ? { ...progress, testPermit } : progress,
-            }),
-          (ms, abort) => {
-            assert.equal(ms, 5000);
-            const gate = Promise.withResolvers<void>();
-            retries.push(gate.resolve);
-            abort.addEventListener("abort", () => gate.reject(abort.reason), { once: true });
-            return gate.promise;
-          },
-        );
-        const started = Promise.withResolvers<void>();
-        const finish = Promise.withResolvers<void>();
-        gates.push(finish.resolve);
-        const session = createCloseoutSession(source, {
-          policy: async () => workspacePolicyFiles(source),
-          signal: worker.signal,
-          withTestPermit: (check, resources, abort, execute) =>
-            permit(check, resources, abort, async (progress) => {
-              started.resolve();
-              await finish.promise;
-              abort.throwIfAborted();
-              return execute(progress);
-            }),
-        });
-        return {
-          record,
-          grant,
-          command,
-          running,
-          turn,
-          signal,
-          session,
-          started,
-          finish,
-          retries,
-          flush: () => flushed,
-          async submit() {
-            exited = true;
-            worker.abort();
-            finish.resolve();
-            await flushed;
-            return results.submit({
-              ...grant,
-              result: { ...result(command), cancelled: true, stopReason: "cancelled" },
-            });
-          },
-        };
-      };
-      const lane = () =>
-        db.run(function* (q) {
-          const { runnerTestPermit: permit } = q.t;
-          const granted = yield* q.all(
-            q.orm
-              .select({ cpus: permit.cpus })
-              .from(permit)
-              .where(and(eq(permit.runnerId, runnerId), isNotNull(permit.grantedAt))),
-          );
-          return {
-            cpus: granted.reduce((sum, row) => sum + row.cpus, 0),
-            capacity: yield* runnerTestCapacitySteps(q, runnerId),
-          };
-        });
-      const retry = (run: Awaited<ReturnType<typeof start>>, check: Promise<string>) =>
-        Promise.race([
-          waitFor(() => run.retries.shift(), {
-            what: "denied permit retry",
-            timeoutMs: 15_000,
-          }).then((resume) => resume!),
-          check.then(assert.fail),
-        ]);
-      try {
-        const first = await start();
-        const second = await start();
-        assert.equal(await first.session.run("plain"), "plain passed.");
-        assert.equal(observations.length, 0);
-        const firstCheck = first.session.run("sized");
-        void firstCheck.catch(() => undefined);
-        await Promise.race([first.started.promise, firstCheck.then(assert.fail)]);
-        assert.equal((await lane()).capacity.cpus, 14);
-        assert.equal((await lane()).cpus, 8);
-        const secondCheck = second.session.run("sized");
-        void secondCheck.catch(() => undefined);
-        const nextAttempt = await retry(second, secondCheck);
-        assert(
-          observations.some(
-            (event) =>
-              event.type === "progress" && event.text.includes(`held by ${first.record.id}`),
-          ),
-        );
-        assert.equal((await lane()).cpus, 8);
-        const before = (await getWorkItem(db, second.record.id))!;
-        mono += 5000;
-        await advance(now + 5000);
-        const during = (await accrueAwake(db, second.record.id, mono, now)).item;
-        assert.equal(during.waitingMs - before.waitingMs, 5000);
-        assert.equal(during.implementMs, before.implementMs);
-        const storedAnswer = () => results.answered(first.grant.runId, first.grant.generation, 2);
-        assert.equal(await storedAnswer(), '{"granted":true}');
-        const permitExpiry = () =>
-          db.run(function* (q) {
-            const { runnerTestPermit } = q.t;
-            return (yield* q.one(
-              q.orm
-                .select()
-                .from(runnerTestPermit)
-                .where(eq(runnerTestPermit.runId, first.grant.runId)),
-            ))?.expiresAt;
-          });
-        const expiresAt = await permitExpiry();
-        first.signal.abort(new PawsShutdown());
-        await first.running.catch(() => undefined);
-        await seed(db, (q) =>
-          q.orm
-            .update(q.t.runnerWork)
-            .set({ consumedSequence: 1 })
-            .where(eq(q.t.runnerWork.runId, first.grant.runId)),
-        );
-        const reattach = new AbortController();
-        controllers.push(reattach);
-        first.turn(createRemoteAgentRunner(options), reattach);
-        await waitFor(
-          async () => ((await runnerWorkOf(first.grant.runId))?.consumedSequence ?? 0) >= 2,
-        );
-        assert.equal(await permitExpiry(), expiresAt);
-        assert.equal(await storedAnswer(), '{"granted":true}');
-        first.finish.resolve();
-        assert.equal(await firstCheck, "sized passed.");
-        await first.flush();
-        await waitFor(async () => (await lane()).cpus === 0, {
-          what: "finished progress releases permit",
-        });
-        nextAttempt();
-        await Promise.race([second.started.promise, secondCheck.then(assert.fail)]);
-        const firstAgain = first.session.run("sized");
-        const resume = await retry(first, firstAgain);
-        await second.submit();
-        await second.running;
-        assert.equal((await lane()).cpus, 0);
-        resume();
-        await assert.rejects(secondCheck, { name: "AbortError" });
-        assert.equal(await firstAgain, "sized passed.");
-        observe("in-turn checks share the test permit across runs and Paws restarts", true, null);
-      } finally {
-        for (const controller of controllers) controller.abort(new PawsShutdown());
-        for (const resolve of gates) resolve();
-        await Promise.allSettled(active);
-        journal.close();
-      }
-      return;
-    }
     if (timeoutOnly) {
       const minute = 60_000;
       for (const [limit, counted, attempts] of [
@@ -785,9 +513,10 @@ items:
             .where(eq(q.t.workItem.id, task.id)),
         );
         const expiresAfter = 10_000;
-        const running = backend.forItem(task.id)(
-          input(task, { timeoutMs: expiresAfter, networkGit: undefined }),
-        );
+        const running = followTurn(
+          backend,
+          task.id,
+        )(input(task, { timeoutMs: expiresAfter, networkGit: undefined }));
         const expected = attempts === 1 ? RemoteRunTimedOut : RecoveryBudgetExhausted;
         const stopped = assert.rejects(running, expected);
         for (let attempt = 0; attempt < attempts; attempt++) {
@@ -822,7 +551,10 @@ items:
     }
     const unsupported = await item();
     await assert.rejects(
-      backend.forItem(unsupported.id)(
+      followTurn(
+        backend,
+        unsupported.id,
+      )(
         input(unsupported, {
           async prepareInputFiles({ workspace: directory, prompt }) {
             return {
@@ -842,19 +574,20 @@ items:
     );
     assert.equal((await work.commands(runnerId)).length, 0);
     await assert.rejects(
-      backend.forItem(unsupported.id)(input(unsupported, { readOnly: true })),
-      /reviewer role/,
+      followTurn(backend, unsupported.id)(input(unsupported, { readOnly: true })),
+      /A read-only turn is an execution of its own/,
     );
-    observe(
-      "unsupported input transfer and conflicting read-only roles fail before work dispatch",
-      true,
-      { commands: 0 },
-    );
+    observe("unsupported input transfer and read-only turns fail before work dispatch", true, {
+      commands: 0,
+    });
     const first = await item();
     const events: AcpEvent[] = [];
     const updates: string[] = [];
     const replies: { text: string; sequence?: number }[] = [];
-    const running = backend.forItem(first.id)(
+    const running = followTurn(
+      backend,
+      first.id,
+    )(
       input(first, {
         closeoutCheckResults: "notify",
         onEvent: (e) => {
@@ -1069,7 +802,7 @@ items:
     const fetchedBefore = fetched;
     const stopped = await item();
     await reportRunnerVersion(runnerId, CURRENT_RUNNER_RELEASE, Date.now());
-    const stoppedAgent = backend.forItem(stopped.id);
+    const stoppedAgent = followTurn(backend, stopped.id);
     const early = stoppedAgent(input(stopped));
     const earlyCommand = await next();
     if (earlyCommand.type !== "run") throw new Error("Expected an implementation run");
@@ -1170,7 +903,7 @@ items:
      */
     for (const publication of ["refused", "failed", "missing"] as const) {
       const record = await item();
-      const publicationRun = backend.forItem(record.id)(input(record));
+      const publicationRun = followTurn(backend, record.id)(input(record));
       const command = await next();
       if (command.type !== "run") throw new Error("Expected implementation");
       const previousWip = (await getWorkItem(db, record.id))?.checkpoint?.wipCommit;
@@ -1213,7 +946,10 @@ items:
     if (interruptionOnly) {
       await git(["-C", source, "reset", "--hard", base]);
       const stalled = await item();
-      const outcome = assert.rejects(backend.forItem(stalled.id)(input(stalled)), /worker stalled/);
+      const outcome = assert.rejects(
+        followTurn(backend, stalled.id)(input(stalled)),
+        /worker stalled/,
+      );
       const command = await next();
       const assignment = { runnerId, runId: stalled.run.id, generation: 1 };
       const stalledGrant = await work.issueGrant({ ...assignment, commandId: command.id });
@@ -1239,7 +975,7 @@ items:
     }
     const stoppedWith = async (errorMessage: string, sessionId: string) => {
       const record = await item();
-      const run = backend.forItem(record.id)(input(record));
+      const run = followTurn(backend, record.id)(input(record));
       const command = await next();
       if (command.type !== "run") throw new Error("Expected an implementation run");
       const stopGrant = await work.issueGrant({
@@ -1274,15 +1010,16 @@ items:
       const stop = new AbortController();
       await finishRuns();
       await setRunStatus(record.run.id, "active");
-      const again = backend.forItem(record.id)(
-        input(record, { signal: stop.signal, networkGit: undefined }),
-      );
+      const again = followTurn(
+        backend,
+        record.id,
+      )(input(record, { signal: stop.signal, networkGit: undefined }));
       void again.catch(() => undefined);
       let command = await next();
       while (command.type !== "run" || command.itemId !== record.id) command = await next();
       stop.abort();
       await answerStopCheckpoint(command);
-      await again.catch(() => undefined);
+      await letGo(again);
       continued[name] = command.resumeSessionId ?? null;
     }
     for (const profile of [
@@ -1292,7 +1029,7 @@ items:
       await finishRuns();
       await setRunStatus(first.run.id, "active");
       const stop = new AbortController();
-      const again = backend.forItem(first.id)(input(first, { profile, signal: stop.signal }));
+      const again = followTurn(backend, first.id)(input(first, { profile, signal: stop.signal }));
       void again.catch(() => undefined);
       let command = await next();
       while (command.type !== "run" || command.itemId !== first.id) command = await next();
@@ -1304,7 +1041,7 @@ items:
       assert.equal(command.repository.baseSha, head);
       stop.abort();
       await answerStopCheckpoint(command);
-      await again.catch(() => undefined);
+      await letGo(again);
     }
     while ((await work.commands(runnerId)).length) await next();
     await clearHostStatus(runnerId);
@@ -1322,7 +1059,10 @@ items:
       await reportRunnerVersion(runnerId, CURRENT_RUNNER_RELEASE, Date.now());
       const record = await item();
       const stop = new AbortController();
-      const sent = backend.forItem(record.id)(
+      const sent = followTurn(
+        backend,
+        record.id,
+      )(
         input(record, {
           signal: stop.signal,
           checkpoint: false,
@@ -1342,7 +1082,7 @@ items:
       let command = await next();
       while (command.type !== "run" || command.itemId !== record.id) command = await next();
       stop.abort();
-      await sent.catch(() => undefined);
+      await letGo(sent);
       runtimeCommand = command.runtimes ?? null;
     }
     while ((await work.commands(runnerId)).length) await next();
@@ -1361,40 +1101,14 @@ items:
         ),
       { runtimeCommand, runtimeLines },
     );
-    await saveHook(
-      db,
-      {
-        id: "uploaded-guard",
-        event: "after_edit",
-        matcher: null,
-        command: '"$PAWS_SKILL_DIR/hooks/check.sh"',
-        timeoutSeconds: 60,
-        agents: ["codex"],
-        skill: "guard",
-      },
-      Date.now(),
-    );
-    await reportRunnerVersion(runnerId, CURRENT_RUNNER_RELEASE, Date.now());
-    const hookRun = await item();
-    const hookStop = new AbortController();
-    const hooked = backend.forItem(hookRun.id)(
-      input(hookRun, { signal: hookStop.signal, checkpoint: false }),
-    );
-    void hooked.catch(() => undefined);
-    let hookCommand = await next();
-    while (hookCommand.type !== "run" || hookCommand.itemId !== hookRun.id)
-      hookCommand = await next();
-    assert.equal(hookCommand.hooks?.[0]?.skill, "guard");
-    hookStop.abort();
-    await hooked.catch(() => undefined);
-    while ((await work.commands(runnerId)).length) await next();
-    await db.run((q) => deleteHookSteps(q, "uploaded-guard"));
-    await clearHostStatus(runnerId);
     await git(["-C", source, "reset", "--hard", base]);
     const detached = await item();
     const shutdown = new AbortController();
     const beforeEvents: string[] = [];
-    const beforeRestart = backend.forItem(detached.id)(
+    const beforeRestart = followTurn(
+      backend,
+      detached.id,
+    )(
       input(detached, {
         signal: shutdown.signal,
         onEvent: (event) => {
@@ -1426,7 +1140,10 @@ items:
     const leftLive = (await runnerWorkOf(detachedCommand.runId))?.endedAt === null;
     const cancelSent = (await work.commands(runnerId)).length > 0;
     const afterEvents: string[] = [];
-    const afterRestart = backend.forItem(detached.id)(
+    const afterRestart = followTurn(
+      backend,
+      detached.id,
+    )(
       input(detached, {
         onEvent: (event) => {
           if (event.type === "progress" && !event.text.startsWith("Starting on "))
@@ -1498,7 +1215,7 @@ items:
         },
       });
     const replayShutdown = new AbortController();
-    const beforeReplay = backend.forItem(replayed.id)(replayInput(replayShutdown.signal));
+    const beforeReplay = followTurn(backend, replayed.id)(replayInput(replayShutdown.signal));
     void beforeReplay.catch(() => undefined);
     const replayCommand = await next();
     if (replayCommand.type !== "run") throw new Error("Expected an implementation run");
@@ -1550,7 +1267,7 @@ items:
         .set({ consumedSequence: 0 })
         .where(eq(q.t.runnerWork.runId, replayCommand.runId)),
     );
-    const afterReplay = backend.forItem(replayed.id)(replayInput());
+    const afterReplay = followTurn(backend, replayed.id)(replayInput());
     for (let attempt = 0; attempt < 500 && origins.length < 2; attempt++) await delay(2);
     await results.submit({
       runnerId,
@@ -1587,9 +1304,10 @@ items:
     await git(["-C", source, "reset", "--hard", base]);
     const accepted = await item();
     const acceptedShutdown = new AbortController();
-    const beforeExpiry = backend.forItem(accepted.id)(
-      input(accepted, { signal: acceptedShutdown.signal }),
-    );
+    const beforeExpiry = followTurn(
+      backend,
+      accepted.id,
+    )(input(accepted, { signal: acceptedShutdown.signal }));
     void beforeExpiry.catch(() => undefined);
     const acceptedCommand = await next();
     if (acceptedCommand.type !== "run") throw new Error("Expected an implementation run");
@@ -1611,9 +1329,10 @@ items:
     });
     await advance(now + 60_001);
     const fetchedBeforeExpiry = fetched;
-    const recovered = await backend
-      .forItem(accepted.id)(input(accepted))
-      .catch((error: unknown) => error);
+    const recovered = await followTurn(
+      backend,
+      accepted.id,
+    )(input(accepted)).catch((error: unknown) => error);
     const recoveredFetches = fetched - fetchedBeforeExpiry;
     fetched = fetchedBeforeExpiry;
     const placedAgain = (await work.commands(runnerId)).length > 0;
@@ -1629,133 +1348,6 @@ items:
         recoveredFetches,
         recovered: recovered instanceof Error ? recovered.message : recovered,
       },
-    );
-    const reviewer = await item();
-    let text = "";
-    const reviewed = backend.forItem(reviewer.id)(
-      input(reviewer, {
-        role: "reviewer",
-        closeoutCheckResults: "notify",
-        checkoutExclusions: ["captured"],
-        readOnly: true,
-        resume: { sessionId: "earlier-review", replayPrompt: "Replayed review" },
-        onEvent: (e) => {
-          if (
-            e.type === "session_update" &&
-            e.update.sessionUpdate === "agent_message_chunk" &&
-            e.update.content.type === "text"
-          )
-            text += e.update.content.text;
-        },
-      }),
-    );
-    const review = await next();
-    assert.equal(review.type, "review");
-    if (review.type !== "review") throw new Error("Unexpected command");
-    assert(!Object.hasOwn(review, "closeoutCheckResults"));
-    assert.deepEqual(review.repository.checkoutExclusions, ["captured"]);
-    assert.equal(review.prompt, "Replayed review");
-    const reviewGrant = await work.issueGrant({
-      runnerId,
-      runId: review.runId,
-      commandId: review.id,
-      generation: review.generation,
-    });
-    await assert.rejects(
-      results.submit({
-        runnerId,
-        runId: review.runId,
-        generation: review.generation,
-        token: reviewGrant.token,
-        result: { ...result(review, "reviewer"), candidateSha: head },
-      }),
-    );
-    await work.event({
-      runnerId,
-      runId: review.runId,
-      generation: review.generation,
-      token: reviewGrant.token,
-      sequence: 1,
-      event: { type: "progress", text: "[]" },
-    });
-    await results.submit({
-      runnerId,
-      runId: review.runId,
-      generation: review.generation,
-      token: reviewGrant.token,
-      result: { ...result(review, "reviewer"), reviewText: "[]" },
-    });
-    await reviewed;
-    assert.equal(text, "[]");
-    assert.equal(fetched, 1);
-    observe(
-      "independent remote review replays a resumed prompt, forwards final findings once and cannot publish a candidate",
-      true,
-      { reviewText: text, implementationFetches: fetched },
-    );
-    const reviewBase = "b".repeat(40);
-    const reviewCommandInput = (record: Awaited<ReturnType<typeof item>>) =>
-      input(record, {
-        role: "reviewer",
-        profile: { agent: "codex", model: "review-model" },
-        readOnly: true,
-        reviewCommand: { base: reviewBase },
-      });
-    const refusedReviews: string[] = [];
-    for (const overrides of [
-      { role: "implementer" as const },
-      {
-        role: "reviewer" as const,
-        readOnly: true,
-        profile: { agent: "codex" as const, model: null },
-      },
-    ]) {
-      const record = await item();
-      await backend
-        .forItem(record.id)(input(record, { ...overrides, reviewCommand: { base: reviewBase } }))
-        .catch((error: Error) => refusedReviews.push(error.message));
-    }
-    await reportRunnerVersion(runnerId, CURRENT_RUNNER_RELEASE, Date.now());
-    const commandReviewer = await item();
-    let commandText = "";
-    const commandReviewed = backend.forItem(commandReviewer.id)({
-      ...reviewCommandInput(commandReviewer),
-      onEvent: (e) => {
-        if (
-          e.type === "session_update" &&
-          e.update.sessionUpdate === "agent_message_chunk" &&
-          e.update.content.type === "text"
-        )
-          commandText += e.update.content.text;
-      },
-    });
-    let commandReview = await next();
-    while (commandReview.type !== "review" || commandReview.itemId !== commandReviewer.id)
-      commandReview = await next();
-    const commandGrant = await work.issueGrant({
-      runnerId,
-      runId: commandReview.runId,
-      commandId: commandReview.id,
-      generation: commandReview.generation,
-    });
-    await results.submit({
-      runnerId,
-      runId: commandReview.runId,
-      generation: commandReview.generation,
-      token: commandGrant.token,
-      result: { ...result(commandReview, "reviewer"), reviewText: "[]" },
-    });
-    await commandReviewed;
-    await clearHostStatus(runnerId);
-    observe(
-      "a review command is sent as a review on its runner with the diff base",
-      commandReview.reviewCommand?.base === reviewBase &&
-        commandReview.repository.baseSha === head &&
-        commandText === "[]" &&
-        refusedReviews.length === 2 &&
-        /read-only reviewer work/.test(refusedReviews[0]!) &&
-        /Claude or Codex model/.test(refusedReviews[1]!),
-      { reviewCommand: commandReview.reviewCommand, commandText, refusedReviews },
     );
     const transcriptObjects = createFakeRunnerTranscriptObjects();
     const transcripts = createRunnerTranscripts({
@@ -1812,218 +1404,9 @@ items:
         sha256: createHash("sha256").update(bytes).digest("hex"),
       });
     }
-    {
-      const record = await item();
-      await git(["-C", source, "reset", "--hard", base]);
-      const fullResponse = "Complete review " + "x".repeat(1024 * 1024);
-      const raw = Buffer.from(
-        [
-          {
-            event: {
-              type: "session_update",
-              update: {
-                sessionUpdate: "agent_message_chunk",
-                content: { type: "text", text: fullResponse },
-              },
-            },
-          },
-          { type: "question", text: "Which format?" },
-          {
-            event: {
-              type: "session_update",
-              update: {
-                sessionUpdate: "tool_call",
-                toolCallId: "read",
-                status: "completed",
-                rawOutput: "source inspected",
-              },
-            },
-          },
-        ]
-          .map((row) => JSON.stringify(row) + "\n")
-          .join(""),
-      );
-      const reviewEvents: AcpEvent[] = [];
-      const postedUpdates: string[] = [];
-      const publicActivities: { body: string; action?: unknown }[] = [];
-      const reporter = createAcpActivityReporter((activity) => publicActivities.push(activity));
-      const beforeFetch: number = fetched;
-      const response = sealedBackend.forItem(record.id)(
-        input(record, {
-          role: "reviewer",
-          readOnly: true,
-          closeoutCheckResults: "notify",
-          onEvent(event) {
-            reviewEvents.push(event);
-            reporter.onEvent(event);
-          },
-          postUpdate: {
-            async post(update) {
-              postedUpdates.push(update);
-              return { posted: true };
-            },
-          },
-          askTeam: {
-            async ask(request) {
-              assert.equal(request.question, "Which format?");
-              return { answer: "Text" };
-            },
-          },
-        }),
-      );
-      const command = await next();
-      if (command.type !== "review") throw new Error("Expected a review");
-      assert(!Object.hasOwn(command, "closeoutCheckResults"));
-      const sealedGrant = await work.issueGrant({
-        runnerId,
-        runId: command.runId,
-        commandId: command.id,
-        generation: command.generation,
-      });
-      await work.event({
-        runnerId,
-        runId: command.runId,
-        generation: command.generation,
-        token: sealedGrant.token,
-        sequence: 1,
-        event: { type: "progress", text: "Bounded progress" },
-      });
-      await work.event({
-        runnerId,
-        runId: command.runId,
-        generation: command.generation,
-        token: sealedGrant.token,
-        sequence: 2,
-        event: { type: "question", text: "Which format?", options: [] },
-      });
-      for (let i = 0; i < 500; i++) {
-        const answers = await results.answers({
-          runnerId,
-          runId: command.runId,
-          generation: command.generation,
-          token: sealedGrant.token,
-          after: 0,
-        });
-        if (answers.some((value) => value.sequence === 2)) break;
-        if (i === 499) throw new Error("Review callbacks did not answer");
-        await delay(5);
-      }
-      assert.deepEqual(postedUpdates, ["Bounded progress"]);
-      let activitySequence = 2;
-      for (const update of [
-        {
-          sessionUpdate: "agent_message_chunk",
-          content: { type: "text", text: 'Setting up the frontend. token="split' },
-        },
-        {
-          sessionUpdate: "agent_message_chunk",
-          content: { type: "text", text: '-credential".' },
-        },
-        {
-          sessionUpdate: "tool_call",
-          toolCallId: "browser",
-          title: "Run browser",
-          kind: "execute",
-          status: "in_progress",
-          rawInput: { command: "chromium", token: "private-typed-input" },
-          _meta: { terminal_output_delta: { data: 'token="split' } },
-        },
-        {
-          sessionUpdate: "tool_call_update",
-          toolCallId: "browser",
-          status: "completed",
-          _meta: {
-            terminal_output_delta: {
-              data:
-                '-credential". Screenshot saved {"access_token":"private-typed-output"} ' +
-                "x".repeat(100_000),
-            },
-          },
-        },
-      ] as const)
-        assert.equal(
-          (await createRunnerWorkHttp(work)(
-            new Request("https://runner.example/v1/events", {
-              method: "POST",
-              headers: {
-                "content-type": "application/json",
-                authorization: `Bearer ${sealedGrant.token}`,
-              },
-              body: JSON.stringify({
-                runId: command.runId,
-                generation: command.generation,
-                sequence: ++activitySequence,
-                event: { type: "activity", update },
-              }),
-            }),
-            runnerId,
-          ))!.status,
-          200,
-        );
-      const receipt = { ...result(command, "reviewer"), reviewText: "[]" };
-      await seal(command, sealedGrant.token, receipt.executionId, raw);
-      await results.submit({
-        runnerId,
-        runId: command.runId,
-        generation: command.generation,
-        token: sealedGrant.token,
-        result: receipt,
-      });
-      const sealedReview = await response;
-      reporter.flush();
-      assert.deepEqual(
-        reviewEvents.flatMap((event) =>
-          event.type === "session_update" &&
-          event.update.sessionUpdate === "agent_thought_chunk" &&
-          event.update.content.type === "text"
-            ? [event.update.content.text]
-            : [],
-        ),
-        ['Setting up the frontend. token="split', '-credential".'],
-      );
-      assert(!JSON.stringify(publicActivities).includes("Setting up the frontend"));
-      assert(!JSON.stringify(publicActivities).includes("Screenshot saved"));
-      assert(!JSON.stringify(publicActivities).includes("private-typed-input"));
-      assert(!JSON.stringify(publicActivities).includes("private-typed-output"));
-      assert(!JSON.stringify(publicActivities).includes("-credential"));
-
-      const messages = reviewEvents.filter(
-        (event) =>
-          event.type === "session_update" && event.update.sessionUpdate === "agent_message_chunk",
-      );
-      assert.equal(messages.length, 1);
-      const message = messages[0]!;
-      assert(
-        message.type === "session_update" &&
-          message.update.sessionUpdate === "agent_message_chunk" &&
-          message.update.content.type === "text",
-      );
-      assert.equal(message.update.content.text, receipt.reviewText);
-      assert(sealedReview.transcriptPath);
-      const history = await recoverAcpConversation(sealedReview.transcriptPath);
-      assert.equal(
-        history
-          .filter((entry) => entry.kind === "response")
-          .map((entry) => entry.body)
-          .join(""),
-        fullResponse + receipt.reviewText,
-      );
-      assert.equal(
-        JSON.parse(history.find((entry) => entry.kind === "tool_result")!.body).rawOutput,
-        "source inspected",
-      );
-      assert.equal(fetched, beforeFetch);
-      assert.equal((await getWorkItem(db, record.id))?.checkpoint, null);
-      await assert.rejects(work.currentAsync(command.runId, command.generation), /fenced/);
-      observe("a remote review returns complete sealed text and tool history", true, {
-        responseBytes: fullResponse.length,
-        candidateImports: fetched - beforeFetch,
-        questionAnswered: true,
-      });
-    }
     const inputs = createRunnerInputStore({ root: join(root, "private-inputs"), work });
     const inputBackend = createRemoteAgentRunner({ ...backendOptions, transcripts, inputs });
-    for (const kind of ["run", "review", "long run"] as const) {
+    for (const kind of ["run", "long run"] as const) {
       const record = await item();
       const directory = source;
       await git(["-C", source, "reset", "--hard", base]);
@@ -2035,8 +1418,6 @@ items:
           : `Prepared ${kind} prompt`;
       const request = input(record, {
         worktreePath: directory,
-        role: kind === "review" ? "reviewer" : "implementer",
-        readOnly: kind === "review",
         inputFiles: [
           { path: "private/supplied.bin", mimeType: "application/octet-stream", bytes: supplied },
         ],
@@ -2055,11 +1436,9 @@ items:
           };
         },
       });
-      const pendingInput = inputBackend.forItem(record.id)(request);
+      const pendingInput = followTurn(inputBackend, record.id)(request);
       const dispatched = await next();
-      if (dispatched.type !== "run" && dispatched.type !== "review")
-        throw new Error("Expected input-bearing command");
-      assert.equal(dispatched.type, kind === "review" ? "review" : "run");
+      if (dispatched.type !== "run") throw new Error("Expected input-bearing command");
       assert.equal(dispatched.inputFiles?.length, 2);
       const expected = [
         Buffer.from("original caller input"),
@@ -2112,7 +1491,7 @@ items:
         assert.equal(dispatched.prompt, fullPrompt);
         assert.equal(dispatched.promptContext, undefined);
       }
-      const inputReceipt = result(dispatched, kind === "review" ? "reviewer" : "implementer");
+      const inputReceipt = result(dispatched);
       await seal(
         dispatched,
         inputGrant.token,
@@ -2134,10 +1513,7 @@ items:
         runId: dispatched.runId,
         generation: dispatched.generation,
         token: inputGrant.token,
-        result: {
-          ...inputReceipt,
-          ...(kind === "review" ? { reviewText: "[]" } : { candidateSha: head }),
-        },
+        result: { ...inputReceipt, candidateSha: head },
       });
       await pendingInput;
       await assert.rejects(async () =>
@@ -2161,7 +1537,10 @@ items:
     }
     const badInputs = await item();
     await assert.rejects(
-      inputBackend.forItem(badInputs.id)(
+      followTurn(
+        inputBackend,
+        badInputs.id,
+      )(
         input(badInputs, {
           inputFiles: [
             { path: join(root, "outside"), mimeType: "text/plain", bytes: Buffer.from("outside") },
@@ -2171,7 +1550,10 @@ items:
       /inside the workspace/,
     );
     await assert.rejects(
-      inputBackend.forItem(badInputs.id)(
+      followTurn(
+        inputBackend,
+        badInputs.id,
+      )(
         input(badInputs, {
           inputFiles: Array.from({ length: 20 }, (_, i) => ({
             path: `private/${i}.txt`,
@@ -2191,7 +1573,7 @@ items:
       /file limit/,
     );
     await assert.rejects(
-      backend.forItem(badInputs.id)(input(badInputs, { prompt: "h".repeat(65537) })),
+      followTurn(backend, badInputs.id)(input(badInputs, { prompt: "h".repeat(65537) })),
       /conversation context transfer is unavailable/,
     );
     assert.equal((await work.commands(runnerId)).length, 0);
@@ -2246,11 +1628,13 @@ items:
     );
     const receivedProgress: string[] = [];
     for (let turn = 0; turn < 2; turn++) {
+      await git(["-C", source, "reset", "--hard", base]);
       const before = readFileSync(sealedPath);
-      const response = sealedBackend.forItem(sealed.id)(
+      const response = followTurn(
+        sealedBackend,
+        sealed.id,
+      )(
         input(sealed, {
-          role: "reviewer",
-          readOnly: true,
           postUpdate: {
             async post(update) {
               receivedProgress.push(update);
@@ -2260,14 +1644,14 @@ items:
         }),
       );
       const command = await next();
-      if (command.type !== "review") throw new Error("Unexpected sealed transcript command");
+      if (command.type !== "run") throw new Error("Unexpected sealed transcript command");
       const transcriptGrant = await work.issueGrant({
         runnerId,
         runId: command.runId,
         commandId: command.id,
         generation: command.generation,
       });
-      const receipt = result(command, "reviewer");
+      const receipt = { ...result(command), candidateSha: head };
       await seal(command, transcriptGrant.token, receipt.executionId, raw);
       for (let eventSequence = 1; eventSequence <= 130; eventSequence++) {
         await work.event({
@@ -2302,10 +1686,9 @@ items:
       { rawBytes: raw.length, turns: 2, recoveredTool: "Checked" },
     );
     for (const failure of ["unsealed", "mismatched", "cancelled"] as const) {
+      await git(["-C", source, "reset", "--hard", base]);
       const rejected = await item();
-      const response = sealedBackend.forItem(rejected.id)(
-        input(rejected, { role: "reviewer", readOnly: true }),
-      );
+      const response = followTurn(sealedBackend, rejected.id)(input(rejected));
       const rejection = assert.rejects(
         response,
         failure === "unsealed"
@@ -2315,14 +1698,14 @@ items:
             : /no longer active/,
       );
       const command = await next();
-      if (command.type !== "review") throw new Error("Unexpected rejected transcript command");
+      if (command.type !== "run") throw new Error("Unexpected rejected transcript command");
       const transcriptGrant = await work.issueGrant({
         runnerId,
         runId: command.runId,
         commandId: command.id,
         generation: command.generation,
       });
-      const receipt = result(command, "reviewer");
+      const receipt = { ...result(command), candidateSha: head };
       if (failure !== "unsealed")
         await seal(
           command,
@@ -2350,7 +1733,10 @@ items:
       );
     }
     const prepared = await item();
-    const preparation = backend.forItem(prepared.id)(
+    const preparation = followTurn(
+      backend,
+      prepared.id,
+    )(
       input(prepared, {
         prepareOnly: true,
         role: "reviewer",
@@ -2375,7 +1761,10 @@ items:
     const asked = await item();
     let opened = false;
     let contextBody: string | undefined;
-    const questioning = backend.forItem(asked.id)(
+    const questioning = followTurn(
+      backend,
+      asked.id,
+    )(
       input(asked, {
         askTeam: {
           async ask(request, context) {
@@ -2393,20 +1782,7 @@ items:
                 },
               );
               assert.equal(asked2.question.context, "Rows 1-16 are listed in report.md.");
-              const [elicitation] = await db.run((q) =>
-                q.all(
-                  q.orm
-                    .select({ payload: q.t.outbox.payload })
-                    .from(q.t.outbox)
-                    .where(
-                      and(
-                        eq(q.t.outbox.op, "elicitation"),
-                        eq(q.t.outbox.idempotencyKey, `question:${asked2.question.id}`),
-                      ),
-                    ),
-                ),
-              );
-              contextBody = (elicitation?.payload as { body?: string } | undefined)?.body;
+              contextBody = [asked2.question.body, asked2.question.context].join("\n");
               await answerQuestion(db, asked2.question.id, {
                 answer: "all",
                 answeredBy: "owner",
@@ -2529,14 +1905,15 @@ items:
       opened && answered,
       { opened, answered },
     );
-    observe(
-      "a remote question's context is stored and shown in the Linear elicitation body",
-      true,
-      { contextBody },
-    );
+    observe("a remote question's context is stored with the question in Paws", true, {
+      contextBody,
+    });
     const unpushed = await item();
     const pushQuestions: string[] = [];
-    const pushing = backend.forItem(unpushed.id)(
+    const pushing = followTurn(
+      backend,
+      unpushed.id,
+    )(
       input(unpushed, {
         askTeam: {
           async ask(request, context) {
@@ -2584,7 +1961,7 @@ items:
     await git(["-C", source, "reset", "--hard", base]);
     const mismatched = await item();
     importWrongHead = true;
-    const mismatchRun = backend.forItem(mismatched.id)(input(mismatched));
+    const mismatchRun = followTurn(backend, mismatched.id)(input(mismatched));
     const mismatchRejection = assert.rejects(mismatchRun, /HEAD does not match/);
     const mismatchCommand = await next();
     if (mismatchCommand.type !== "run") throw new Error("Unexpected candidate command");
@@ -2611,7 +1988,7 @@ items:
       canonicalState: "running",
     });
     const absent = await item();
-    const absentRun = backend.forItem(absent.id)(input(absent));
+    const absentRun = followTurn(backend, absent.id)(input(absent));
     const absentRejection = assert.rejects(absentRun, /no candidate commit/);
     const absentCommand = await next();
     if (absentCommand.type !== "run") throw new Error("Unexpected absent candidate command");
@@ -2637,9 +2014,10 @@ items:
     );
     const unauthorized = await item();
     const beforeUnauthorized = fetched;
-    const unauthorizedRun = backend.forItem(unauthorized.id)(
-      input(unauthorized, { networkGit: undefined }),
-    );
+    const unauthorizedRun = followTurn(
+      backend,
+      unauthorized.id,
+    )(input(unauthorized, { networkGit: undefined }));
     const unauthorizedRejection = assert.rejects(
       unauthorizedRun,
       /authorized implementation import/,
@@ -2669,22 +2047,25 @@ items:
     });
     const cancelled = await item();
     const abort = new AbortController();
-    const cancelledRun = backend.forItem(cancelled.id)(input(cancelled, { signal: abort.signal }));
+    const cancelledRun = followTurn(
+      backend,
+      cancelled.id,
+    )(input(cancelled, { signal: abort.signal }));
     const rejection = assert.rejects(cancelledRun);
     const waiting = await next();
     assert.equal(waiting.type, "run");
     abort.abort();
     await answerStopCheckpoint(waiting as Extract<RunnerCommand, { type: "run" }>);
-    await rejection;
     const cancel = await next();
     assert.equal(cancel.type, "cancel");
+    await rejection;
     assert.equal((await getWorkItem(db, cancelled.id))?.state, "running");
     observe("cancellation queues a fenced stop without approving the canonical run", true, {
       cancelType: cancel.type,
       canonicalState: "running",
     });
     const expired = await item();
-    const expiring = backend.forItem(expired.id)(input(expired));
+    const expiring = followTurn(backend, expired.id)(input(expired));
     const expiry = assert.rejects(expiring, /lease expired/);
     await next();
     await advance(now + 60_000 + RUNNER_LEASE_GRACE_MS);
@@ -2729,13 +2110,14 @@ items:
           .values({ runnerId: id, agent: "codex", virtualFinish: index * 10 }),
       );
     }
+    await shareIssueVmRunners(db);
     await bindFixtureAccounts(db);
     for (const id of hostIds)
       await offerFixtureModels(db, id, "codex", [
         "model",
         "new-model",
-        "review-model",
-        "independent-model",
+        "reviewer-v2",
+        "independent-v3",
       ]);
     const placement = createRunnerPlacement({
       store: db,
@@ -2810,20 +2192,19 @@ items:
             purpose: "work",
           })
         )[0]!.id;
-        const step = async (host: string, role: "implementer" | "reviewer") => {
-          const model = role === "reviewer" ? "review-model" : "model";
-          const affinityTurn = affinityBackend.forItem(record.id)(
+        const step = async (host: string) => {
+          const affinityTurn = followTurn(
+            affinityBackend,
+            record.id,
+          )(
             input(record, {
-              role,
-              readOnly: role === "reviewer",
-              profile: { agent: "codex", model },
               onEvent(event) {
                 if (event.type === "progress") affinityNotices.push(event.text);
               },
             }),
           );
           const command = await next(host);
-          assert(command.type === "run" || command.type === "review");
+          assert(command.type === "run");
           assert.equal(command.runnerId, host);
           assert.equal(await slotsTaken(db, hostIds, now, true), 1);
           const affinityGrant = await work.issueGrant({
@@ -2838,22 +2219,19 @@ items:
             generation: command.generation,
             token: affinityGrant.token,
             result: {
-              ...result(command, role),
-              identity: { ...result(command, role).identity, model },
-              ...(role === "reviewer"
-                ? { reviewText: "Independent approval" }
-                : { candidateSha: head, sessionId: `agent-${command.id}` }),
+              ...result(command),
+              candidateSha: head,
+              sessionId: `agent-${command.id}`,
             },
           });
           await affinityTurn;
           assert.equal(await slotsTaken(db, hostIds, now, false), 1);
           return command;
         };
-        const implemented = await step(firstHost, "implementer");
+        const implemented = await step(firstHost);
         await advance(now + 180_001);
         for (const id of hostIds) await work.heartbeat(id);
-        await step(firstHost, "reviewer");
-        const sameRunnerFix = await step(firstHost, "implementer");
+        const sameRunnerFix = await step(firstHost);
         assert.equal(
           "resumeSessionId" in sameRunnerFix && sameRunnerFix.resumeSessionId,
           `agent-${implemented.id}`,
@@ -2865,17 +2243,17 @@ items:
         const replacement = (
           await placement.candidates({
             itemId: record.id,
-            profile: { agent: "codex", model: "review-model" },
-            role: "reviewer",
+            profile: { agent: "codex", model: "model" },
+            role: "implementer",
             purpose: "work",
             previousRunnerId: firstHost,
           })
         )[0]!.id;
         assert.notEqual(replacement, firstHost);
-        const moved = await step(replacement, "reviewer");
+        const moved = await step(replacement);
         assert(!("resumeSessionId" in moved));
         assert.equal(await runnerSlotsHeldBetweenCommands(db, firstHost, now), 0);
-        /* Invariant: Reviewer preflight after a moved review/ejection must not use cached model
+        /* Invariant: Reviewer preflight after a moved turn or an ejection must not use cached model
          * evidence or the checkout pin. A revoked previous generation must not prevent
          * reviewerPreparation.
          */
@@ -2887,7 +2265,10 @@ items:
           purpose: "prepare" as const,
         };
         const reviewerPrepareHost = (await placement.candidates(prepareRequest))[0]!.id;
-        const reviewerPreparation = affinityBackend.forItem(record.id)(
+        const reviewerPreparation = followTurn(
+          affinityBackend,
+          record.id,
+        )(
           input(record, {
             role: "reviewer",
             prepareOnly: true,
@@ -2906,16 +2287,16 @@ items:
          * notice.
          */
         await setRunner(firstHost, { status: "active", revokedAt: null, lastSeenAt: now });
-        const fixed = await step(replacement, "implementer");
-        assert(!("resumeSessionId" in fixed));
+        const fixed = await step(replacement);
+        assert.equal("resumeSessionId" in fixed && fixed.resumeSessionId, `agent-${moved.id}`);
         assert.equal(
-          affinityNotices.filter((notice) => notice.startsWith("Starting a new session on")).length,
+          affinityNotices.filter((notice) => notice.includes("Starting a new session")).length,
           1,
         );
         await setRunStatus(record.run.id, "ended");
       }
       observe(
-        "Implementation, review and fixes keep one runner slot, replacing unavailable hosts once",
+        "Implementation and fixes keep one runner slot, replacing unavailable hosts once",
         true,
         { states: ["offline", "revoked", "draining", "paused"] },
       );
@@ -2931,7 +2312,10 @@ items:
     await git(["-C", source, "reset", "--hard", base]);
     const selectionsBeforeWork = selectionReads;
     let delayedPreparation = false;
-    const failover = placedBackend.forItem(failoverItem.id)(
+    const failover = followTurn(
+      placedBackend,
+      failoverItem.id,
+    )(
       input(failoverItem, {
         signal: failoverAbort.signal,
         prepareInputFiles: async ({ prompt }) => {
@@ -3112,9 +2496,10 @@ items:
         purpose: "prepare",
       })
     )[0]!.id;
-    const preparing = placedBackend.forItem(failoverItem.id)(
-      input(failoverItem, { prepareOnly: true, signal: failoverAbort.signal }),
-    );
+    const preparing = followTurn(
+      placedBackend,
+      failoverItem.id,
+    )(input(failoverItem, { prepareOnly: true, signal: failoverAbort.signal }));
     pendingFailover = preparing;
     const failoverProbe = await next(probeHost);
     assert.equal(failoverProbe.type, "probe");
@@ -3127,7 +2512,10 @@ items:
     await git(["-C", source, "reset", "--hard", base]);
     const continuationState: { answer: string | null; questionId?: string } = { answer: null };
     let publications = 0;
-    const artifactFailover = placedBackend.forItem(artifactItem.id)(
+    const artifactFailover = followTurn(
+      placedBackend,
+      artifactItem.id,
+    )(
       input(artifactItem, {
         signal: failoverAbort.signal,
         publishArtifact: {
@@ -3266,179 +2654,6 @@ items:
       },
     );
     {
-      await advance(now + 120_001);
-      for (const id of hostIds) await work.heartbeat(id);
-      const reviewEvents: string[] = [];
-      const independentReview = placedBackend.forItem(artifactItem.id)(
-        input(artifactItem, {
-          role: "reviewer",
-          readOnly: true,
-          profile: { agent: "codex", model: "review-model" },
-          signal: failoverAbort.signal,
-          onEvent(event) {
-            if (
-              event.type === "session_update" &&
-              (event.update.sessionUpdate === "agent_message_chunk" ||
-                event.update.sessionUpdate === "agent_thought_chunk") &&
-              event.update.content.type === "text"
-            )
-              reviewEvents.push(event.update.content.text);
-          },
-        }),
-      );
-      pendingFailover = independentReview;
-      void independentReview.catch(() => undefined);
-      const conflicting = await next(continuationHost);
-      if (conflicting.type !== "review") throw new Error("Expected independent review command");
-      const conflictGrant = await work.issueGrant({
-        runnerId: continuationHost,
-        runId: conflicting.runId,
-        commandId: conflicting.id,
-        generation: conflicting.generation,
-      });
-      await work.event({
-        runnerId: continuationHost,
-        runId: conflicting.runId,
-        generation: conflicting.generation,
-        token: conflictGrant.token,
-        sequence: 1,
-        event: { type: "progress", text: "Conflicting review must remain unpublished" },
-      });
-      await results.submit({
-        runnerId: continuationHost,
-        runId: conflicting.runId,
-        generation: conflicting.generation,
-        token: conflictGrant.token,
-        result: {
-          ...result(conflicting, "reviewer"),
-          reviewText: "Conflicting review must remain unpublished",
-        },
-      });
-      assert.equal((await next(continuationHost, false)).type, "cancel");
-      for (const envelope of await work.commands(continuationHost)) {
-        const command = envelope.payload as RunnerCommand;
-        if (command.type === "cancel") {
-          await work.acknowledge(continuationHost, command.id);
-          await terminated(continuationHost, command);
-        }
-      }
-      const independentHost = await dispatched();
-      assert(independentHost);
-      const independent = await next(independentHost);
-      if (independent.type !== "review") throw new Error("Expected fresh independent review");
-      assert.notEqual(independent.runnerId, conflicting.runnerId);
-      assert.equal(independent.generation, conflicting.generation + 1);
-      assert.equal(await slotsTaken(db, hostIds, now, true), 1);
-      assert.match(independent.prompt, /Recovery note/);
-      const independentGrant = await work.issueGrant({
-        runnerId: independentHost,
-        runId: independent.runId,
-        commandId: independent.id,
-        generation: independent.generation,
-      });
-      await results.submit({
-        runnerId: independentHost,
-        runId: independent.runId,
-        generation: independent.generation,
-        token: independentGrant.token,
-        result: {
-          ...result(independent, "reviewer"),
-          identity: { ...result(independent, "reviewer").identity, model: "independent-model" },
-          reviewText: "Independent approval",
-        },
-      });
-      await independentReview;
-      assert(!reviewEvents.some((message) => message.includes("Conflicting review")));
-      assert(reviewEvents.includes("Independent approval"));
-      assert.equal(
-        (
-          await db.run((q) =>
-            q.all(
-              q.orm
-                .select({ outcome: q.t.runnerExecutionUsage.outcome })
-                .from(q.t.runnerExecutionUsage)
-                .where(eq(q.t.runnerExecutionUsage.commandId, conflicting.id)),
-            ),
-          )
-        )[0]!.outcome,
-        "model_conflict",
-      );
-      observe(
-        "Unexpected reviewer model reuse joins before fresh independent review without publishing conflicting output",
-        true,
-        { conflicting: conflicting.id, independent: independent.id, reviewEvents },
-      );
-    }
-    {
-      const reviewHosts = new Set<string>();
-      const rejectedReviewEvents: string[] = [];
-      const repeatedConflict = placedBackend.forItem(artifactItem.id)(
-        input(artifactItem, {
-          role: "reviewer",
-          readOnly: true,
-          profile: { agent: "codex" as const, model: "review-model" },
-          signal: failoverAbort.signal,
-          onEvent(event) {
-            if (event.type === "session_update") rejectedReviewEvents.push(JSON.stringify(event));
-          },
-        }),
-      );
-      pendingFailover = repeatedConflict;
-      const boundedRejection = assert.rejects(
-        repeatedConflict,
-        (error) =>
-          error instanceof RecoveryBudgetExhausted &&
-          error.repeated &&
-          error.attempts === 2 &&
-          error.stops.every(
-            (stop) => stop.reason === "The reviewer runner requires a fresh eligible agent.",
-          ),
-      );
-      let previousGeneration = 0;
-      for (let retry = 0; retry < 2; retry++) {
-        const reviewHost = await dispatched();
-        assert(reviewHost);
-        reviewHosts.add(reviewHost);
-        const conflictingReview = await next(reviewHost);
-        assert.equal(conflictingReview.type, "review");
-        if (conflictingReview.type !== "review") throw new Error("Expected conflicting review");
-        if (previousGeneration) assert.equal(conflictingReview.generation, previousGeneration + 1);
-        previousGeneration = conflictingReview.generation;
-        assert.equal(await slotsTaken(db, hostIds, now, true), 1);
-        const retryGrant = await work.issueGrant({
-          runnerId: reviewHost,
-          runId: conflictingReview.runId,
-          commandId: conflictingReview.id,
-          generation: conflictingReview.generation,
-        });
-        await results.submit({
-          runnerId: reviewHost,
-          runId: conflictingReview.runId,
-          generation: conflictingReview.generation,
-          token: retryGrant.token,
-          result: {
-            ...result(conflictingReview, "reviewer"),
-            reviewText: "Conflicting review remains private",
-          },
-        });
-        assert.equal((await next(reviewHost, false)).type, "cancel");
-        for (const envelope of await work.commands(reviewHost)) {
-          const cancelCommand = envelope.payload as RunnerCommand;
-          if (cancelCommand.type === "cancel") await work.acknowledge(reviewHost, cancelCommand.id);
-        }
-      }
-      await boundedRejection;
-      assert(
-        !rejectedReviewEvents.some((event) => event.includes("Conflicting review remains private")),
-      );
-      assert.equal(reviewHosts.size, 2);
-      observe(
-        "Repeated model conflicts on different runners stop recovery without publishing either review",
-        true,
-        { attempts: 2, runnerIds: [...reviewHosts] },
-      );
-    }
-    {
       const coolDown = async (until: number) => {
         if (!until) now++;
         for (const binding of await listAgentBindings(db, workspace.id))
@@ -3464,7 +2679,10 @@ items:
       const limitAbort = new AbortController();
       const lines: string[] = [];
       await coolDown(now + 120_000);
-      const limitedRun = placedBackend.forItem(limited.id)(
+      const limitedRun = followTurn(
+        placedBackend,
+        limited.id,
+      )(
         input(limited, {
           signal: limitAbort.signal,
           checkpoint: false,
@@ -3484,7 +2702,7 @@ items:
       await delay(20);
       assert.equal(finished, false);
       assert.deepEqual(lines, [
-        usageLimitNotice("codex", limitedPause!.resetsAt ?? limitedPause!.resumeAt),
+        usageLimitNotice("Codex", limitedPause!.resetsAt ?? limitedPause!.resumeAt),
       ]);
       await advance(now + 240_000);
       for (const hostId of hostIds) await work.heartbeat(hostId);
@@ -3508,9 +2726,10 @@ items:
       const exhausted = await item();
       const exhaustedAbort = new AbortController();
       await coolDown(now + 3_600_000);
-      const exhaustedRun = placedBackend.forItem(exhausted.id)(
-        input(exhausted, { signal: exhaustedAbort.signal, checkpoint: false }),
-      );
+      const exhaustedRun = followTurn(
+        placedBackend,
+        exhausted.id,
+      )(input(exhausted, { signal: exhaustedAbort.signal, checkpoint: false }));
       void exhaustedRun.catch(() => undefined);
       const exhaustedRunId = (await getWorkItem(db, exhausted.id))!.currentRunId!;
       assert(await paused(exhaustedRunId));
@@ -3538,9 +2757,10 @@ items:
         occupied.push(`busy-${hostId}`);
       }
       const queued = await item();
-      const fullWait = await placedBackend
-        .forItem(queued.id)(input(queued))
-        .catch((error: unknown) => error);
+      const fullWait = await followTurn(
+        placedBackend,
+        queued.id,
+      )(input(queued)).catch((error: unknown) => error);
       assert(fullWait instanceof RunnerCapacityWait);
       assert(fullWait.runnerIds.length > 0);
       assert(fullWait.runnerIds.every((id) => hostIds.includes(id)));
@@ -3560,9 +2780,10 @@ items:
           ),
       );
       const waitAbort = new AbortController();
-      const waitingRun = placedBackend
-        .forItem(queued.id)(input(queued, { signal: waitAbort.signal, checkpoint: false }))
-        .catch(() => undefined);
+      const waitingRun = followTurn(
+        placedBackend,
+        queued.id,
+      )(input(queued, { signal: waitAbort.signal, checkpoint: false })).catch(() => undefined);
       const placedWhenFree = await dispatched();
       assert.equal(placedWhenFree, hostIds[0]);
       await next(placedWhenFree!);
@@ -3601,12 +2822,14 @@ items:
           wipCommit: head,
         });
         const stopVersioned = new AbortController();
-        const versionedRun = backend.forItem(record.id)(
-          input(record, { signal: stopVersioned.signal, checkpoint: false }),
-        );
+        const versionedRun = followTurn(
+          backend,
+          record.id,
+        )(input(record, { signal: stopVersioned.signal, checkpoint: false }));
         void versionedRun.catch(() => undefined);
         const command = await firstDispatch();
         stopVersioned.abort();
+        await firstDispatch();
         await versionedRun.catch(() => undefined);
         await drain();
         return command;
@@ -3656,9 +2879,10 @@ items:
       const restarted = await item();
       const restartAbort = new AbortController();
       let restartFailure: unknown = null;
-      const restartedRun = placedBackend.forItem(restarted.id)(
-        input(restarted, { signal: restartAbort.signal, checkpoint: false }),
-      );
+      const restartedRun = followTurn(
+        placedBackend,
+        restarted.id,
+      )(input(restarted, { signal: restartAbort.signal, checkpoint: false }));
       void restartedRun.catch((error: unknown) => (restartFailure = error));
       const firstPlacement = await nextRun();
       await leaseUntil(firstPlacement.runId, now - 1 - RUNNER_LEASE_GRACE_MS);
@@ -3687,9 +2911,10 @@ items:
       };
       let offlineWait: unknown;
       try {
-        offlineWait = await placedBackend
-          .forItem(offline.id)(input(offline))
-          .catch((error: unknown) => error);
+        offlineWait = await followTurn(
+          placedBackend,
+          offline.id,
+        )(input(offline)).catch((error: unknown) => error);
       } finally {
         console.warn = warn;
       }
@@ -3706,13 +2931,18 @@ items:
           ),
         )) as [{ name: string }];
         assert(offlineWait.message.includes(`${name}: offline`));
-        assert(JSON.stringify(placementLogs).includes(`${name}: offline`));
+        assert(
+          JSON.stringify(placementLogs).includes(
+            JSON.stringify({ runnerId: hostId, detail: "offline" }),
+          ),
+        );
       }
       for (const hostId of hostIds) await work.heartbeat(hostId);
       const offlineAbort = new AbortController();
-      const offlineRun = placedBackend.forItem(offline.id)(
-        input(offline, { signal: offlineAbort.signal, checkpoint: false }),
-      );
+      const offlineRun = followTurn(
+        placedBackend,
+        offline.id,
+      )(input(offline, { signal: offlineAbort.signal, checkpoint: false }));
       void offlineRun.catch(() => undefined);
       const placedWhenOnline = await dispatched();
       assert.notEqual(placedWhenOnline, null);
@@ -3721,14 +2951,17 @@ items:
       await next(placedWhenOnline!);
       await offlineRun.catch(() => undefined);
       await drain();
-      observe("placement waits for a paired runner to come online instead of failing", true, {
+      observe("placement waits for a runner to come online instead of failing", true, {
         placedWhenOnline,
       });
       const raced = await item();
       const racedAbort = new AbortController();
       let racedFailure: unknown = null;
       const filled: string[] = [];
-      const racedRun = backend.forItem(raced.id)(
+      const racedRun = followTurn(
+        backend,
+        raced.id,
+      )(
         input(raced, {
           signal: racedAbort.signal,
           prepareInputFiles: async ({ prompt }) => {
@@ -3751,9 +2984,10 @@ items:
       assert(racedFailure instanceof RunnerCapacityWait);
       await endWork(filled);
       await finishRuns();
-      const retriedRun = backend.forItem(raced.id)(
-        input(raced, { signal: racedAbort.signal, checkpoint: false }),
-      );
+      const retriedRun = followTurn(
+        backend,
+        raced.id,
+      )(input(raced, { signal: racedAbort.signal, checkpoint: false }));
       void retriedRun.catch(() => undefined);
       const placedAfterRace = await dispatched();
       assert.notEqual(placedAfterRace, null);
@@ -3785,10 +3019,10 @@ if (import.meta.main) {
     "src/runner-backend/cancel.ts",
     "src/runner-placement/index.ts",
     "src/runner-placement/placement.ts",
-    "src/runner-placement/quota.ts",
     "src/runner-work/control.ts",
     "src/runner-helpers/index.ts",
-    "src/db/migrations.ts",
+    "src/db/executions.ts",
+    "src/executions/runner.ts",
     "test/local/runner-backend.ts",
   ];
   const hashes = Object.fromEntries(

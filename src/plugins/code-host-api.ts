@@ -209,7 +209,7 @@ export interface CodeHost extends RepositoryAccess {
     change: ChangeRef,
     file: HostAttachment,
     call?: HostCall,
-  ): Promise<HostAnswer<Readonly<{ url: string }>>>;
+  ): Promise<HostAnswer<AttachResult>>;
   /* Security: One read that the agent's command line tool asked for. The host decides what counts as a
    * read and refuses the rest, and its sign-in stays out of the answer.
    */
@@ -252,6 +252,7 @@ export type ChangeRef = Readonly<{ repository: RepositoryId; number: number }>;
 export type HostAccount = Readonly<{ login: string; bot: boolean }>;
 
 export type Change = Readonly<{
+  draft?: boolean;
   ref: ChangeRef;
   url: string;
   title: string;
@@ -272,6 +273,7 @@ export type MergedChange = Readonly<{
 }>;
 
 export type OpenChange = Readonly<{
+  draft?: boolean;
   repository: RepositoryId;
   branch: string;
   expectedHead: string;
@@ -302,6 +304,7 @@ export type ChangeComment = Readonly<{
 }>;
 
 export interface HostChanges {
+  markReady(change: ChangeRef, call?: HostCall): Promise<HostAnswer<"ready" | "closed">>;
   read(change: ChangeRef, call?: HostCall): Promise<HostAnswer<Change | null>>;
   find(
     repository: RepositoryId,
@@ -334,6 +337,7 @@ export type CheckRun = Readonly<{ runId: string; jobId?: string }>;
 
 export type HostCheck = Readonly<{
   name: string;
+  workflowEvent?: string;
   /* Invariant: `passed` is a real success only. GitHub's "neutral" is `skipped`, and a state that Paws doesn't know is `unknown`. */
   state: "passed" | "failed" | "queued" | "running" | "skipped" | "unknown";
   /* Why: `thirdParty` is a check from someone else than the host's own CI. Paws may treat a stuck one as optional. */
@@ -504,6 +508,10 @@ export type HostThread = Readonly<{
 }>;
 
 export type HostAttachment = Readonly<{ name: string; contentType: string; bytes: Uint8Array }>;
+/* Invariant: "unknown" means that the host may have the file. Refused and unavailable mean that it surely doesn't. */
+export type AttachResult =
+  | Readonly<{ outcome: "attached"; url: string; id?: string }>
+  | Readonly<{ outcome: "unsupported" | "unknown"; message: string }>;
 
 export type HostReadRequest = Readonly<{
   method: string;
@@ -521,12 +529,100 @@ export type CodeHostEvent =
   /* Why: For the GitHub Issues tracker. Paws hands it the original request. */
   | Readonly<{ kind: "issues" }>;
 
+export type HostFeedbackActor = Readonly<{
+  id: number | null;
+  login: string | null;
+  bot: boolean;
+}>;
+
+export type HostFeedback = Readonly<{
+  id: number;
+  actor: HostFeedbackActor;
+  viaApp: string | null;
+  body: string;
+  url: string | null;
+  state: "changes_requested" | "commented" | "approved" | "other";
+  commit: string | null;
+  reviewId: number | null;
+  replyTo: number | null;
+  path: string | null;
+  line: number | null;
+}>;
+
+export type HostDeliveryTarget = Readonly<{
+  repositoryId: number | null;
+  headRepositoryId: number | null;
+  branch: string | null;
+  head: string | null;
+}>;
+
+export type HostDeliveryDetail =
+  | Readonly<{ kind: "notice" | "queue" }>
+  | Readonly<{
+      kind: "checks";
+      source: "suite" | "run" | "status" | "workflow";
+      completed: boolean;
+      failed: boolean;
+      commit: string | null;
+      branches: readonly string[];
+      suiteId: number | null;
+      origin: "native" | "external" | "unknown";
+    }>
+  | Readonly<{
+      kind: "branch";
+      branch: string;
+      defaultBranch: string | null;
+      deleted: boolean;
+      commit: string | null;
+    }>
+  | Readonly<
+      HostDeliveryTarget & {
+        kind: "change";
+        action: "ready" | "draft" | "updated" | "merged" | "other";
+        actor: HostFeedbackActor;
+        defaultBranch: string | null;
+        base: string | null;
+        headRepository: string | null;
+        baseRepository: string | null;
+        mergedAt: number | null;
+        mergeCommit: string | null;
+      }
+    >
+  | Readonly<
+      HostDeliveryTarget & {
+        kind: "feedback";
+        source: "conversation" | "inline" | "review";
+        action: "published" | "edited" | "deleted" | "other";
+        feedback: HostFeedback | null;
+      }
+    >;
+
+/* Invariant: event is the receipt label only. A missing identity is never authority to act. */
+export type CodeHostDelivery = Readonly<{
+  deliveryId: string;
+  connection: string | null;
+  event: string;
+  repository: RepositoryId | null;
+  pullNumber: number | null;
+  detail: HostDeliveryDetail;
+}>;
+
 export type CodeHostWebhookResult =
   | Extract<IssueWebhookResult, { verified: false }>
-  | Readonly<{
-      verified: true;
-      deliveryId: string | null;
-      /* Invariant: The ID of a `HostConnection`. Paws finds the workspace with it. Null when nobody connected that account. */
-      connection: string | null;
-      events: readonly CodeHostEvent[];
-    }>;
+  | Readonly<
+      {
+        verified: true;
+        deliveryId: string | null;
+        /* Invariant: The ID of a HostConnection. Null when nobody connected that account. */
+        connection: string | null;
+        events: readonly CodeHostEvent[];
+      } & (
+        | { ignored: true }
+        | {
+            ignored?: false;
+            delivery: Omit<CodeHostDelivery, "deliveryId" | "connection">;
+            /* Security: Only for the dedicated issue tracker. Never sent to the work inbox. */
+            issueBody?: unknown;
+          }
+      )
+    >;

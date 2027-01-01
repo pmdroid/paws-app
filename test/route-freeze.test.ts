@@ -13,7 +13,7 @@ import {
   getRunProfileSteps,
   getWorkItem,
   insertQueuedItem,
-  saveTaskClassification,
+  saveTaskClassificationSteps,
   syncSteps,
   type StoredTaskClassification,
   type WorkItemRecord,
@@ -104,10 +104,12 @@ async function fixture(
     );
   }
   if (options.classification !== null)
-    await saveTaskClassification(
-      db,
-      "task-1",
-      options.classification ?? { mode: "code", estimate },
+    await db.run((q) =>
+      saveTaskClassificationSteps(
+        q,
+        "task-1",
+        options.classification ?? { mode: "code", estimate },
+      ),
     );
   const internal = orchestrator as unknown as {
     ensureRun(item: WorkItemRecord, fresh?: boolean): Promise<{ id: string }>;

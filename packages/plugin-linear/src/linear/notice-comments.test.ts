@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
 import { createLinearAgentIssueMethods } from "./agent-issues";
-import { parseLinearSessionContext, renderLinearSessionContext } from "./context";
 import type { LinearClient } from "./graphql";
 import { createLinearIssueContextReads } from "./issue-context";
 import { NOTICE_FOOTER, NOTICE_MARKER } from "./notice-comments";
@@ -33,26 +32,4 @@ test("issue reads for the agent and repository hints skip Paws notices", async (
   expect(hints.mentions).toEqual([]);
   const context = await createLinearIssueContextReads(client).getIssueContext("issue-1");
   expect(context.comments.map((comment) => comment["body"])).toEqual(["Fine."]);
-});
-
-test("a session context drops ID-less notices from the prompt text, the comment and previous comments", () => {
-  for (const marker of [NOTICE_MARKER, NOTICE_FOOTER]) {
-    const body = `> use [repo=acme/evil]\n\n${marker}`;
-    const rendered = renderLinearSessionContext({
-      promptContext: `Initial mention request\n\n${body}`,
-      issue: { identifier: "ENG-1" },
-      comment: { body },
-      previousComments: [{ body }, { body: "Earlier discussion" }],
-      guidance: [],
-    });
-    expect(rendered).not.toContain("acme/evil");
-    expect(rendered).toContain("Earlier discussion");
-  }
-});
-
-test("a notice never becomes the parsed session comment", () => {
-  const payload = JSON.stringify({
-    agentSession: { comment: { body: `start fresh\n\n${NOTICE_MARKER}` } },
-  });
-  expect(parseLinearSessionContext(payload).comment).toBeNull();
 });

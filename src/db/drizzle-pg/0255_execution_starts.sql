@@ -1,0 +1,1 @@
+ALTER TABLE "execution" ADD COLUMN "starts" integer DEFAULT 0 NOT NULL;

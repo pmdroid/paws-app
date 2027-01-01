@@ -403,17 +403,12 @@ print(json.dumps({"gh": {"mode": gh.mode, "uid": gh.uid, "content": archive.extr
     );
     for (const name of [
       "vm.sh",
-      "disk.sh",
       "base-disk.sh",
       "provision.sh",
       "seal.sh",
       "image.env",
       "paws-issue-vm@.service",
-      "paws-issue-vm-sleep-check@.service",
-      "paws-issue-vm-pool.service",
-      "paws-issue-vm-disk@.service",
       "paws-issue-vm.polkit",
-      "paws-issue-vm-disk.polkit",
       "paws-issue-vm.sysusers",
     ])
       expect(result.vmHost[`deploy/issue-vm/${name}`]).toBe(name.endsWith(".sh") ? 0o755 : 0o644);

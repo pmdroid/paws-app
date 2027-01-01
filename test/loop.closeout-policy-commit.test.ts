@@ -1,3 +1,4 @@
+import { countedVerdicts } from "./closeout-runner";
 import { attachTestWork, type TestIssue } from "./start-work";
 import { useFixtureAgents } from "./fixture-agents";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -6,14 +7,7 @@ import { expect, setDefaultTimeout, test } from "bun:test";
 import { runAgent, type RunAgentOptions, type RunAgentResult } from "../src/acp";
 import { checkoutPolicyFiles, createCloseoutSession } from "../src/closeout-spec";
 import { JOB_KIND, systemClock } from "../src/core";
-import {
-  enqueueJob,
-  JobLoop,
-  listOpenQuestions,
-  listRuns,
-  listWorkItems,
-  OutboxDispatcher,
-} from "../src/db";
+import { enqueueJob, JobLoop, listOpenQuestions, listWorkItems, OutboxDispatcher } from "../src/db";
 import { itemPathId } from "../src/loop";
 import * as h from "./e2e-harness";
 import { workspaceAdmission } from "./fake-workspace";
@@ -59,6 +53,7 @@ test("a check main adds after the branch base passes on the runner's policy, in 
   const [jobs, outbox] = [new JobLoop(db, clock), new OutboxDispatcher(db, clock)];
   const repository = { owner: "pmdroid", repo: "paws-demo" };
   const policyCommits: (string | undefined)[] = [];
+  const verdicts = countedVerdicts();
   let reviews = 0;
   let mainMoved = false;
   const runner = h.cloneRunnerPg(
@@ -83,7 +78,8 @@ test("a check main adds after the branch base passes on the runner's policy, in 
     issues: [issue],
     ...{ pawsRoot: layout.pawsRoot, home: layout.home, placementPollMs: 1, clock },
     repositories: [{ ...repository, remoteUrl: layout.bare }],
-    remoteExecution: { agentForSession: () => runAgent, agentForItem: () => runner },
+    remoteExecution: { agentForItem: () => runner },
+    closeoutGate: verdicts.closeoutGate,
     launch(input) {
       const script = path.join(layout.root, `${crypto.randomUUID()}.json`);
       const work = [h.writeOk(runnerCheckout(layout.pawsRoot, input.itemId)), { type: "end" }];
@@ -116,16 +112,14 @@ test("a check main adds after the branch base passes on the runner's policy, in 
     expect((await verdict()).summary).not.toContain("pr-title");
 
     const item = await state();
-    const rechecks = async () =>
-      (await listRuns(db, item.id)).filter((run) => run.kind === "recheck").length;
-    const before = await rechecks();
+    const before = verdicts.count();
     await enqueueJob(db, {
       queue: JOB_KIND.reverify,
       payload: { itemId: item.id },
       now: Date.now(),
     });
     while ((await jobs.tick([JOB_KIND.reverify])) !== null);
-    expect(await rechecks()).toBe(before + 1);
+    expect(verdicts.count()).toBe(before + 1);
     expect(policyCommits.at(-1)).toBe(base);
     expect(await listOpenQuestions(db)).toEqual([]);
     expect(await verdict()).toMatchObject({ outcome: "accepted" });

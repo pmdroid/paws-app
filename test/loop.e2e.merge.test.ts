@@ -869,7 +869,6 @@ test("answers, a Paws restart, and a pause keep the work, and it merges with its
         questionId: first.id,
         answer: "green",
         answeredBy: TEST_STARTER,
-        answeredByName: "Ada",
       }),
     ).toBe("rejected");
     expect((await getQuestion(db, first.id))?.answer).toBe("blue");
