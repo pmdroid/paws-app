@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { listOpenQuestions } from "../src/db";
+import { UsageLimitPause } from "../src/executions";
 import { writeOk } from "./e2e-harness";
 import { issueToMergeWorld, MOMENTS, type World } from "./issue-to-merge-world";
 import { CHANGED_LINE_P1, reviewReporting } from "./loop-e2e-support";
@@ -75,6 +76,35 @@ describe("a question of the agent holds the work until a person answers", () => 
       await world.merged();
       expect(purposes(world)).toEqual(["implement", "implement", "review"]);
       expect(await askedQuestions(world.db)).toMatchObject([{ status: "answered", answer: "yes" }]);
+    },
+    60_000,
+  );
+});
+
+/* Why: The limit comes as the runners' side reports it, to everyone who asks before it is over. How a runner finds it
+ * out is tested with the runners.
+ */
+describe("an agent at its usage limit waits and then goes on by itself", () => {
+  const WAIT = 2 * 3_600_000;
+  test.each(WITH_A_STOP)(
+    "%s",
+    async (_, stops) => {
+      let until = 0;
+      const world: World = await open(({ purpose }) => {
+        if (purpose !== "implement") return null;
+        until ||= world.clock.now() + WAIT;
+        if (world.clock.now() >= until) return null;
+        throw new UsageLimitPause("claude", until, until, null);
+      });
+      const asked = () => world.launches.filter(({ purpose }) => purpose === "implement");
+      await world.until(async () => asked().length > 0);
+      if (stops) await world.another();
+      await world.merged();
+      const worked = asked().filter(({ at }) => at >= until);
+      expect(worked).toHaveLength(1);
+      expect(worked[0]!.plane).toBe(asked()[0]!.plane + (stops ?? 0));
+      expect(asked().length).toBeLessThan(12);
+      expect(await askedQuestions(world.db)).toEqual([]);
     },
     60_000,
   );

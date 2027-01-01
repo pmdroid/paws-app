@@ -81,7 +81,7 @@ export async function issueToMergeWorld(
   };
   const github = createFakeGitHub();
   const client = githubClient(layout.bare, github);
-  const launches: { purpose: string; plane: number }[] = [];
+  const launches: { purpose: string; plane: number; at: number }[] = [];
   const pushed: string[] = [];
   let planes = 0;
   type Act = { press?: true; dies?: true };
@@ -160,7 +160,7 @@ export async function issueToMergeWorld(
       },
       githubForRepository: (repository) => withBot(signedIn(repository)),
       launch(input) {
-        launches.push({ purpose: input.purpose ?? "", plane: number });
+        launches.push({ purpose: input.purpose ?? "", plane: number, at: clock.now() });
         const review = input.role === "reviewer";
         if (input.purpose === "review") void at("the review runs");
         if (input.purpose === "implement") void at("the agent works");
