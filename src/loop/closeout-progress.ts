@@ -26,6 +26,13 @@ export function createDbCloseoutProgress(
   logs?: EvidenceStorage,
 ): CloseoutProgress {
   return {
+    round: async (identity) => {
+      const progress = await store.run((q) => getCloseoutProgressSteps(q, itemId, identity.head));
+      const goesOn =
+        progress?.id === closeoutProgressId(itemId, identity) &&
+        (progress.decision === null || progress.decision === "running");
+      return new Map(goesOn ? progress.steps.map((step) => [step.id, step]) : []);
+    },
     previousFailedTests: async (identity) => {
       const progress = await store.run((q) => getCloseoutProgressSteps(q, itemId, identity.head));
       return new Map(
@@ -109,6 +116,10 @@ export function publishingCloseoutProgress(
     return false;
   };
   return {
+    round: async (identity) => {
+      await chain;
+      return (await inner.round?.(identity)) ?? new Map();
+    },
     previousFailedTests: inner.previousFailedTests,
     begin: (identity) => queue(() => inner.begin(identity)),
     step: (identity, step) =>

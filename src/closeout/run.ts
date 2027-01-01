@@ -200,6 +200,7 @@ function observe(progress: CloseoutProgress, running: RunningSteps): CloseoutPro
   const text = (value: string): string => scrubText(value, secrets);
   const optional = (value: string | null): string | null => (value === null ? null : text(value));
   return {
+    round: progress.round,
     previousFailedTests: progress.previousFailedTests,
     begin(identity) {
       liveIdentity.set(progress, identity);
@@ -324,6 +325,14 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
         withheld.add(id);
       },
     });
+  /* Why: The checks that come after a review can take long, and its verdict is known before them. */
+  const publishAnswered = async (document: DecisionDocument) => {
+    const items = document.items.filter(
+      ({ kind, state }) => kind === "review" && (state === "passed" || state === "failed"),
+    );
+    if (items.length > 0)
+      await publishReviews(input, { ...document, items }, reviewFindings, reviewAttempts, metrics);
+  };
   const runFailed = (error: unknown): Evaluation => {
     if (
       input.signal?.aborted ||
@@ -405,6 +414,7 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
       await publishReviews(input, held, reviewFindings, reviewAttempts, metrics);
       return stopped;
     }
+    await publishAnswered(held);
     try {
       ran = await runChecks(inTurn(order.later));
     } catch (error) {
@@ -432,6 +442,7 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
     const free =
       judgedReviews && ordered ? checksLeft(input, ordered, current, { freed, withheld }) : [];
     if (free.length > 0) {
+      await publishAnswered(current);
       try {
         ran = await runFree(free);
       } catch (error) {
@@ -851,6 +862,7 @@ type ReviewMetrics = Map<string, { durationMs: number; tokens: number | null }>;
 
 const DEFERRED_DETAIL = "Runs after the reviews and fast checks pass";
 const BEHIND_DETAIL = "Runs after the checks it waits for";
+const ANSWERED_DETAIL = "Answered, and counts once the other reviews have answered too";
 
 async function uncheckedDecision(
   input: EvaluateInput,
@@ -1015,6 +1027,7 @@ function withoutReviewPlan(
   reviews?: readonly CloseoutItem[],
 ): CloseoutProgress {
   return {
+    round: progress.round,
     previousFailedTests: progress.previousFailedTests,
     begin: (identity) => progress.begin(identity),
     async step(identity, step) {
@@ -1137,7 +1150,21 @@ async function addReviewEvidence(
       failed ??= asked && !refused ? { ...blocked, reviewerFault: blocked.error } : blocked;
     }
   }
-  if (waiting.length > 0 && !failed) throw new CloseoutWaiting(waiting);
+  if (waiting.length > 0 && !failed) {
+    for (const { item } of answers)
+      await noteReview(
+        input,
+        identity,
+        item.id,
+        "running",
+        ANSWERED_DETAIL,
+        null,
+        item.attempt ?? null,
+        null,
+        metrics.get(item.id),
+      );
+    throw new CloseoutWaiting(waiting);
+  }
   for (const { item, record } of answers) {
     let added;
     try {

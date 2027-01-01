@@ -5,13 +5,17 @@ import {
   claimNextJobSteps,
   completeJob,
   enqueueJob,
+  getCloseoutProgress,
   handOverCloseoutSteps,
+  keepWaitingSteps,
   keepVerifyReceiptSteps,
   latestItemIssueVmSteps,
   listJobs,
   listWaitsSteps,
   openQuestionRowSteps,
   saveCheckpoint,
+  upsertCloseoutStep,
+  wakeWaitingJobSteps,
   verifyReceiptSteps,
   type Job,
 } from "../src/db";
@@ -23,7 +27,7 @@ import { seed } from "./pglite-fixtures";
 import { answerPg } from "./questions";
 import { seedWork } from "./runner-rows";
 import { postedTexts } from "./start-work";
-import { HEAD, scan, workExecutionFixture } from "./work-execution-fixture";
+import { BASE, HEAD, scan, workExecutionFixture } from "./work-execution-fixture";
 
 type Fixture = Awaited<ReturnType<typeof workExecutionFixture>>;
 const open: Fixture[] = [];
@@ -40,6 +44,16 @@ const claimTurn = ({ db, clock }: Fixture, workerId: string) =>
       ...{ now: clock.now(), queues: [JOB_KIND.resume], leaseMs: MINUTE, workerId },
     }),
   );
+
+const nextLook = ({ db, clock }: Fixture) =>
+  db.run((q) =>
+    claimNextJobSteps(q, {
+      ...{ now: clock.now(), queues: [JOB_KIND.reverify], leaseMs: MINUTE, workerId: "look" },
+    }),
+  );
+
+const keepWaiting = ({ db, clock }: Fixture, job: Job) =>
+  db.transaction((q) => keepWaitingSteps(q, job, clock.now()));
 
 const handed = ({ item, clock }: Fixture, id: string) =>
   [item, { executions: [id], payload: {} }, clock.now()] as const;
@@ -116,6 +130,64 @@ test("only the job that has the agent's turn hands its Closeout over", async () 
   expect(await handOver(lost)).toBe(false);
   const jobs = await listJobs(f.db);
   expect(jobs.filter(({ queue }) => queue === JOB_KIND.reverify)).toHaveLength(1);
+});
+
+test("a look while the command still runs leaves the steps alone and looks again in five minutes", async () => {
+  const f = await waiting();
+  const startedAt = f.clock.now();
+  await upsertCloseoutStep(
+    f.db,
+    f.item.id,
+    { taskId: f.item.id, base: BASE, head: HEAD, policyDigest: "sha256:p", policyPath: null },
+    {
+      ...{ id: "test", kind: "command", state: "running", command: "bun test", detail: null },
+      ...{ attempt: 1, timeoutSeconds: 3000, startedAt, finishedAt: null, exitCode: null },
+      ...{ timedOut: false, timeoutReason: null, truncated: false, logPath: null },
+      ...{ evidencePath: null, findings: null, ordinal: 0 },
+    },
+    startedAt,
+  );
+  const before = await getCloseoutProgress(f.db, f.item.id, HEAD);
+  await f.runner({ status: "active" });
+  await f.pass(1);
+  expect((await f.read(f.id)).state).toBe("away");
+
+  for (let looks = 0; looks < 3; looks++) {
+    f.clock.advance(5 * MINUTE);
+    await f.seen();
+    const job = (await nextLook(f))!;
+    expect(await keepWaiting(f, job)).toBe(true);
+    expect((await listJobs(f.db)).find(({ id }) => id === job.id)).toMatchObject({
+      status: "pending",
+      runAt: f.clock.now() + 5 * MINUTE,
+    });
+    expect(await nextLook(f)).toBeNull();
+  }
+  expect(await getCloseoutProgress(f.db, f.item.id, HEAD)).toEqual(before);
+});
+
+test("Closeout goes on once something woke it, its command ended or no command is out", async () => {
+  const f = await waiting();
+  f.clock.advance(5 * MINUTE);
+  const stuck = (await nextLook(f))!;
+  expect((await f.read(f.id)).state).toBe("waiting");
+  expect(await keepWaiting(f, stuck)).toBe(false);
+
+  const woken = await waiting();
+  await woken.runner({ status: "active" });
+  await woken.pass(1);
+  await woken.db.transaction((q) => wakeWaitingJobSteps(q, woken.id, woken.clock.now()));
+  expect((await woken.read(woken.id)).state).toBe("away");
+  expect(await keepWaiting(woken, (await nextLook(woken))!)).toBe(false);
+
+  const ended = await waiting();
+  await ended.runner({ status: "active" });
+  await ended.pass(1);
+  await seed(ended.db, (q) =>
+    q.orm.update(q.t.execution).set({ state: "done", endedAt: ended.clock.now() }),
+  );
+  ended.clock.advance(5 * MINUTE);
+  expect(await keepWaiting(ended, (await nextLook(ended))!)).toBe(false);
 });
 
 for (const [kind, input] of [

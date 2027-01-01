@@ -51,6 +51,7 @@ import {
 } from "./exec";
 import { credentialSecrets, scrubCommandEnv, type PullRequestDraft } from "./env";
 import { withRetryLock } from "./lock";
+import { evidenceAttemptKey } from "../retry";
 import { skipReason } from "../evaluate/profile";
 import { matchPaths } from "./paths";
 import {
@@ -66,6 +67,8 @@ import type {
   CloseoutProgress,
   CloseoutProgressIdentity,
   CloseoutProgressStep,
+  CloseoutRoundStep,
+  CloseoutStepState,
 } from "./progress";
 import { scrubText } from "./scrub";
 import {
@@ -215,7 +218,17 @@ export async function runCloseoutCommands(raw: CloseoutRunInput): Promise<Closeo
     const previous = input.commandRunner
       ? undefined
       : await input.progress?.previousFailedTests?.(identity);
-    await publishPlan(input.progress, identity, actions, reviews, input.deferredDetail);
+    const round = (await input.progress?.round?.(identity)) ?? new Map<string, CloseoutRoundStep>();
+    const recorded = new Map<string, CommandRecord>();
+    for (const action of actions) {
+      const record = recordedInRound(input, action, round.get(action.item.id), records, identity);
+      if (record) recorded.set(action.item.id, record);
+    }
+    const goesOn = (id: string, kind: Action["kind"] | "review") =>
+      recorded.has(id) ||
+      ((kind === "review" || ((kind === "run" || kind === "later") && !!input.commandRunner)) &&
+        ROUND_STATES.includes(round.get(id)?.state ?? "pending"));
+    await publishPlan(input.progress, identity, actions, reviews, input.deferredDetail, goesOn);
     for (const review of reviews) {
       const state = evaluated.items.find((item) => item.id === review.id)?.state;
       const pass = input.carried?.find((entry) => entry.id === review.id);
@@ -224,6 +237,11 @@ export async function runCloseoutCommands(raw: CloseoutRunInput): Promise<Closeo
     }
     const taken: CommandDisposition[] = [];
     for (const action of actions) {
+      const known = recorded.get(action.item.id);
+      if (known) {
+        taken.push(keptDisposition(action, known));
+        continue;
+      }
       if (action.kind === "turn") {
         await recordFromTurn(
           input,
@@ -284,6 +302,7 @@ export async function runCloseoutCommands(raw: CloseoutRunInput): Promise<Closeo
     if (
       actions.every(
         (action) =>
+          recorded.has(action.item.id) ||
           action.kind === "skip" ||
           action.kind === "ci" ||
           action.kind === "turn" ||
@@ -316,8 +335,12 @@ export async function runCloseoutCommands(raw: CloseoutRunInput): Promise<Closeo
       : createProbeRunner({ env: input.env });
     const dispositions: CommandDisposition[] = [...taken];
     const unjudged: string[] = [];
-    let stop = false;
-    let failed = false;
+    const broken = actions.filter(({ kind, item }) => {
+      const known = kind === "run" || kind === "later" ? recorded.get(item.id) : undefined;
+      return known !== undefined && executionFailed(known.exec, item.kind === "setup");
+    });
+    let stop = broken.some(({ item }) => item.kind === "setup");
+    let failed = broken.length > 0;
     try {
       try {
         await checkoutPatterns(tree, exclusionPatterns(input.checkoutExclusions ?? []), env);
@@ -348,6 +371,7 @@ export async function runCloseoutCommands(raw: CloseoutRunInput): Promise<Closeo
         input.signal?.throwIfAborted();
         if (["ci", "turn", "carried", "deferred"].includes(action.kind)) return;
         if (action.kind === "skip") return action.disposition;
+        if (recorded.has(action.item.id)) return;
         if (action.kind === "rule") {
           const ran = await runRule(
             probes,
@@ -396,6 +420,7 @@ export async function runCloseoutCommands(raw: CloseoutRunInput): Promise<Closeo
           identity,
           ordinalOf(actions, action.item.id),
           previous?.get(action.item.id),
+          round.get(action.item.id),
         ).catch((error: unknown) => {
           if (error instanceof CommandWithheldError) return error;
           throw error;
@@ -739,6 +764,7 @@ async function runOne(
   identity: CloseoutProgressIdentity,
   ordinal: number,
   previous?: { attempt: number; failures: ReturnType<typeof storedFailedTests> },
+  reported?: CloseoutRoundStep,
 ): Promise<CommandExec> {
   const digest = input.policy.digest ?? "";
   const attempt = nextAttempt(records, item.id, head, digest);
@@ -764,17 +790,27 @@ async function runOne(
       ? { attempt: previous.attempt, files }
       : undefined;
   const relative = artifactRelative(digest, head, item.id, attempt);
-  const startedAt = Date.now();
-  await input.progress?.step(identity, {
-    ...blankStep(item, ordinal),
-    state: "running",
-    attempt,
-    startedAt,
-    logPath: relative,
-    evidencePath: evidenceRelative(digest, head, item.id, attempt),
-  });
+  const began = Date.now();
+  const running = async (startedAt: number | null) =>
+    input.progress?.step(identity, {
+      ...blankStep(item, ordinal),
+      state: "running",
+      attempt,
+      startedAt,
+      logPath: relative,
+      evidencePath: evidenceRelative(digest, head, item.id, attempt),
+    });
+  if (!input.commandRunner) await running(began);
   input.signal?.throwIfAborted();
-  const outputs = outputWriter(input.progress, identity, item.id);
+  /* Why: A runner says itself when it starts a command, and its output comes with the result. The step runs again only
+   * to take that output, so a Closeout that stopped halfway through leaves none of it twice.
+   */
+  const outputs = outputWriter(
+    input.progress,
+    identity,
+    item.id,
+    input.commandRunner ? () => running(reported?.startedAt ?? null) : undefined,
+  );
   let exec: Awaited<ReturnType<typeof runner.runLogged>>;
   const dir = item.kind === "command" ? item.dir : undefined;
   const missing = input.commandRunner ? undefined : missingDir(cwd, dir, head);
@@ -832,6 +868,9 @@ async function runOne(
   await input.evidence.add(record);
   records.push(record);
   const failed = executionFailed(record.exec, item.kind === "setup");
+  const { startedAt, finishedAt } = input.commandRunner
+    ? remoteTimes(reported, exec.durationMs)
+    : { startedAt: began, finishedAt: began + exec.durationMs };
   await input.progress?.step(identity, {
     ...blankStep(item, ordinal),
     state: failed ? "failed" : "passed",
@@ -844,7 +883,7 @@ async function runOne(
       .join("\n"),
     attempt,
     startedAt,
-    finishedAt: startedAt + exec.durationMs,
+    finishedAt,
     exitCode: record.exec.exitCode,
     timedOut: record.exec.timedOut,
     timeoutReason: record.exec.timedOut ? "command timed out" : null,
@@ -855,6 +894,77 @@ async function runOne(
     testSelection: exec.testSelection ?? null,
   });
   return record.exec;
+}
+
+const ROUND_STATES: readonly CloseoutStepState[] = ["running", "passed", "failed"];
+
+/* Invariant: Only a result of the round that goes on. A new round, and a check that a person asked for again, records
+ * its own.
+ */
+function recordedInRound(
+  input: CloseoutRunInput,
+  action: Action,
+  step: CloseoutRoundStep | undefined,
+  records: readonly EvidenceRecord[],
+  identity: CloseoutProgressIdentity,
+): CommandRecord | undefined {
+  const { item } = action;
+  const { base, head, policyDigest } = identity;
+  if (step?.state !== "passed" && step?.state !== "failed") return undefined;
+  if (step.evidencePath !== evidenceRelative(policyDigest, head, item.id, step.attempt))
+    return undefined;
+  const record = records.findLast(
+    (entry): entry is CommandRecord =>
+      entry.recordType === "command" &&
+      entry.itemId === item.id &&
+      (entry.task ?? "") === identity.taskId &&
+      entry.base === base &&
+      entry.head === head &&
+      entry.policyDigest === policyDigest,
+  );
+  if (!record || record.attempt !== step.attempt) return undefined;
+  if (executionFailed(record.exec, item.kind === "setup") !== (step.state === "failed"))
+    return undefined;
+  if (input.retryBaseline?.includes(evidenceAttemptKey(record))) return undefined;
+  const { turn, carried, ci } = record;
+  if (action.kind === "turn") return turn?.at === action.pass.at ? record : undefined;
+  if (action.kind === "carried") return carried?.head === action.pass.head ? record : undefined;
+  if (action.kind === "ci")
+    return ci?.run === action.ci.run && Bun.deepEquals(ci.checks, action.ci.checks)
+      ? record
+      : undefined;
+  if (turn || carried || ci) return undefined;
+  if (action.kind === "rule") return record;
+  return (action.kind === "run" || action.kind === "later") && input.commandRunner
+    ? record
+    : undefined;
+}
+
+function keptDisposition(action: Action, { exec, ...record }: CommandRecord): CommandDisposition {
+  const { item } = action;
+  const rule = action.kind === "rule" || (action.kind === "turn" && action.rule !== undefined);
+  return {
+    id: item.id,
+    kind: rule ? "rule" : item.kind,
+    state: "ran",
+    message: record.turn
+      ? turnMessage(record.turn.at)
+      : record.carried
+        ? carriedMessage(record.carried.head)
+        : record.ci
+          ? ciMessage(record.ci)
+          : execMessage(exec, item.kind === "setup"),
+  };
+}
+
+/* Why: The result comes back after the command ended, so its own start and end are in what the runner reported. */
+function remoteTimes(reported: CloseoutRoundStep | undefined, durationMs: number) {
+  const now = Date.now();
+  const began = reported?.startedAt ?? null;
+  const ended = reported?.finishedAt ?? null;
+  if (ended !== null) return { startedAt: began ?? ended - durationMs, finishedAt: ended };
+  if (began !== null) return { startedAt: began, finishedAt: Math.min(now, began + durationMs) };
+  return { startedAt: now - durationMs, finishedAt: now };
 }
 
 const NOT_RUN: CommandRunResult = {
@@ -1272,6 +1382,7 @@ function scrubProgress(
   const text = (value: string): string => scrubText(value, secrets);
   const optional = (value: string | null): string | null => (value === null ? null : text(value));
   return {
+    round: progress.round,
     previousFailedTests: progress.previousFailedTests,
     begin(identity) {
       return progress.begin(identity);
@@ -1298,12 +1409,16 @@ function outputWriter(
   progress: CloseoutProgress | undefined,
   identity: CloseoutProgressIdentity,
   stepId: string,
+  before?: () => Promise<unknown>,
 ) {
-  let chain: Promise<void> = Promise.resolve();
+  let chain: Promise<unknown> = Promise.resolve();
+  let first = before;
   let failure: { error: unknown } | null = null;
   return {
     write(stream: CloseoutOutputStream, text: string, truncated: boolean): void {
       if (progress === undefined) return;
+      if (first) chain = chain.then(first);
+      first = undefined;
       chain = chain
         .then(() => progress.output(identity, stepId, stream, text, truncated))
         .catch((error: unknown) => {
@@ -1338,6 +1453,7 @@ async function publishPlan(
   actions: readonly Action[],
   reviews: readonly ResolvedReview[],
   deferredDetail: string | undefined,
+  goesOn: (id: string, kind: Action["kind"] | "review") => boolean,
 ): Promise<void> {
   if (progress === undefined) return;
   await progress.begin(identity);
@@ -1355,9 +1471,11 @@ async function publishPlan(
       await progress.step(identity, stepUpdate(action.item, action.disposition, ordinal, null));
       continue;
     }
+    if (goesOn(action.item.id, action.kind)) continue;
     await progress.step(identity, { ...blankStep(action.item, ordinal), state: "pending" });
   }
   for (const [index, item] of reviews.entries()) {
+    if (goesOn(item.id, "review")) continue;
     await progress.step(identity, {
       ...blankStep(
         {

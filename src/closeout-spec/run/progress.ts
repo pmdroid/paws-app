@@ -54,7 +54,14 @@ export type CloseoutProgressStep = {
   testSelection?: StoredTestSelection | null;
 };
 
+/* Why: A Closeout that waited for a command starts over from its plan. These are the steps its round has already. */
+export type CloseoutRoundStep = Pick<
+  CloseoutProgressStep,
+  "state" | "attempt" | "startedAt" | "finishedAt" | "evidencePath"
+>;
+
 export interface CloseoutProgress {
+  round?(identity: CloseoutProgressIdentity): Promise<ReadonlyMap<string, CloseoutRoundStep>>;
   previousFailedTests?(
     identity: CloseoutProgressIdentity,
   ): Promise<ReadonlyMap<string, { attempt: number; failures: StoredFailedTests }>>;

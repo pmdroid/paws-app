@@ -160,6 +160,7 @@ import {
   runnerSetupKeepsRunSteps,
   takeRunnerSetupResumeSteps,
   insertRunSteps,
+  keepWaitingSteps,
   parkCloseoutSteps,
   handOverCloseoutSteps,
   onlyJobOfWorkSteps,
@@ -1468,6 +1469,8 @@ export class Orchestrator {
         return;
       }
       job = kept;
+      const due = job;
+      if (await this.store.transaction((q) => keepWaitingSteps(q, due, this.now()))) return;
       await this.failOnLastAttempt(job, context, "reverify", async () => {
         const blocked = (await this.answerDue(job)) ? null : await this.reviewerBlocked(item);
         if (blocked !== null && blocked !== "asked")
@@ -1476,7 +1479,12 @@ export class Orchestrator {
         const clearWait = async () => {
           const payload = job.payload as Record<string, unknown>;
           if (!("verificationWaitRunId" in payload)) return;
-          const { verificationWaitRunId: _run, waitsFor: _executions, ...rest } = payload;
+          const {
+            verificationWaitRunId: _run,
+            waitsFor: _executions,
+            lookAt: _time,
+            ...rest
+          } = payload;
           const current = job;
           if (
             await this.store.run((q) => replaceLeasedJobPayloadSteps(q, current, rest, this.now()))
