@@ -69,8 +69,8 @@ export type StatusChanged = Readonly<{
   sequence: number;
   repository: string;
   itemId: string;
-  /* Invariant: The page of the work in Paws. */
-  link: string;
+  /* Invariant: The page of the work, when Paws has an address. */
+  link: string | null;
   /* Security: Empty until an admin allows each of them. */
   issue: Readonly<{ key: string | null; title: string | null }>;
   /* Invariant: Only for telling people. Nothing may decide from its words. */

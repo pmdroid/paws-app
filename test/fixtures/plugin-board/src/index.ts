@@ -1,5 +1,10 @@
 import { z } from "zod";
-import { collection, extension, PLUGIN_API_VERSION, pluginSettings } from "../../../../src/plugins/api";
+import {
+  collection,
+  extension,
+  PLUGIN_API_VERSION,
+  pluginSettings,
+} from "../../../../src/plugins/api";
 
 const Card = z.strictObject({
   sequence: z.number().int().meta({ title: "Number" }),
@@ -22,7 +27,12 @@ export default (name: string, switches: readonly Switch[]) => {
   );
   return extension({
     definition: {
-      ...{ kind: "extension", name, apiVersion: PLUGIN_API_VERSION, implementationVersion: "1.0.0" },
+      ...{
+        kind: "extension",
+        name,
+        apiVersion: PLUGIN_API_VERSION,
+        implementationVersion: "1.0.0",
+      },
       needs: ["data"],
       settings: pluginSettings({ schemaVersion: 1, scope: "workspace", values }),
     },

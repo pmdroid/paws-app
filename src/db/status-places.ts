@@ -134,10 +134,12 @@ export function* statusNumberSteps(q: Q, itemId: string, place: string): Steps<n
   return row!.changed;
 }
 
-/* Invariant: What a place may know of one piece of work. `plan` is the list that the agent made for itself. */
+/* Invariant: What a place may know of one piece of work. `plan` is the list that the agent made for itself, and `issue` what the
+ * place may know of the issue. Both belong to what the place has, so a change of one goes out. */
 export type StatusAsk = Readonly<{
   shares: Readonly<{ workflowWords: boolean }>;
   plan?: readonly SessionPlanStep[];
+  issue?: Readonly<{ key: string | null; title: string | null }>;
 }>;
 type Outside = Readonly<{
   means: string;
@@ -165,11 +167,18 @@ export type StatusPlace = Readonly<{
 
 const digest = (value: unknown) =>
   createHash("sha256").update(JSON.stringify(value)).digest("base64url");
-function sumsOf(status: Outside, { plan }: StatusAsk) {
+function sumsOf(status: Outside, { plan, issue }: StatusAsk) {
   const { means, step, outcome, who, steps } = status;
   return {
-    checksum: digest([status, plan ?? null]),
-    urgent: digest([means, step, outcome, who, steps.map((one) => [one.id, one.means])]),
+    checksum: digest([status, plan ?? null, issue ?? null]),
+    urgent: digest([
+      means,
+      step,
+      outcome,
+      who,
+      steps.map((one) => [one.id, one.means]),
+      issue ?? null,
+    ]),
   };
 }
 
@@ -213,7 +222,7 @@ export type NextStatus<S> = Readonly<{
   itemId: string;
   place: string;
   status: S;
-  plan: readonly SessionPlanStep[];
+  ask: StatusAsk;
   /* Invariant: Higher than that of every status that the place got before. */
   number: number;
 }>;
@@ -244,7 +253,7 @@ export function* nextStatusSteps<S extends Outside>(
   const unknown = { checksum: null, urgent: null, unclear: true } as const;
   yield* saveSentStatusSteps(q, { ...sent, number, ...unknown });
   return {
-    next: { itemId, place: place.id, status, plan: ask.plan ?? [], number },
+    next: { itemId, place: place.id, status, ask, number },
     before: { sent: { ...sent, number }, sums },
   };
 }

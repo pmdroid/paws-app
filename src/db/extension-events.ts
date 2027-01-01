@@ -1,6 +1,7 @@
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, getTableColumns, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Q, Steps } from "./db";
+import { itemWorkspaceIdsSteps } from "./item-phase-sources";
 import { itemKeyOf } from "./items";
 import { jsonField } from "./json-text";
 import { enqueueOutboxOnceSteps } from "./outbox";
@@ -74,31 +75,30 @@ export type StatusWork = Readonly<{
   title: string;
 }>;
 
-/* Invariant: Only work that belongs to a repository, because the repository chooses its plugins. */
+/* Invariant: Only work that belongs to a repository, because the repository chooses its plugins. Work that waits for its start has
+ * the one it was handed over with. */
 export function* statusWorkSteps(q: Q, itemIds: readonly string[]): Steps<StatusWork[]> {
   if (itemIds.length === 0) return [];
-  const { workItem: i, workStart: s, linearSession: l, workspace: w } = q.t;
+  const { workItem: i, workStart: s } = q.t;
+  const { brief: _, ...columns } = getTableColumns(i);
+  const workspaces = yield* itemWorkspaceIdsSteps(q, itemIds);
   const bindings = yield* listWorkItemRepositoriesSteps(q, itemIds);
   const rows = yield* q.all(
     q.orm
-      .select({
-        ...{ id: i.id, pawsKey: i.pawsKey, issueKey: i.issueKey, title: i.title },
-        linearIdentifier: i.linearIdentifier,
-        workspaceId: sql<string | null>`coalesce(${w.id}, ${s.workspaceId})`,
-      })
+      .select({ ...columns, asked: s.repository })
       .from(i)
       .leftJoin(s, eq(s.itemId, i.id))
-      .leftJoin(l, eq(l.sessionId, i.sessionKey))
-      .leftJoin(w, eq(w.linearOrganizationId, l.organizationId))
       .where(inArray(i.id, [...itemIds])),
   );
   return rows.flatMap((row) => {
     const binding = bindings.get(row.id);
-    return binding && row.workspaceId
+    const workspaceId = workspaces.get(row.id);
+    const repository = binding ? repositoryIdOf(binding) : row.asked;
+    return repository && workspaceId
       ? [
           {
-            ...{ itemId: row.id, workspaceId: row.workspaceId, title: row.title },
-            ...{ repository: repositoryIdOf(binding), key: itemKeyOf(row) },
+            ...{ itemId: row.id, workspaceId, title: row.title },
+            ...{ repository, key: itemKeyOf(row) },
           },
         ]
       : [];

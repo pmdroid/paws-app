@@ -1916,6 +1916,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     repositoryTracker: issueTracker,
     linearWebhooks: true,
   });
+  const pageOf = (itemId: string) =>
+    runtime.publicUrl && `${runtime.publicUrl.replace(/\/+$/, "")}${dashboardIssuePath(itemId)}`;
   const extensions = createExtensions(
     store,
     paths.secretsDir,
@@ -1924,12 +1926,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     createPluginIssues({
       store,
       provider: issueIntake.provider,
-      workUrl: (itemId) =>
-        runtime.publicUrl &&
-        `${runtime.publicUrl.replace(/\/+$/, "")}${dashboardIssuePath(itemId)}`,
+      workUrl: pageOf,
     }),
     abort.signal,
     (owner, trigger, event) => workflows.start(owner, trigger, event),
+    { statuses: outsideStatuses, read: readRepositoryConfig, link: pageOf },
   );
   const repositoryPath = (name: string) => {
     const [owner, repo] = name.split("/");
@@ -3177,7 +3178,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       });
       const statusLook = createStatusLook({
         db: store,
-        places: sessionMirror.statusPlaces,
+        places: async () => [...sessionMirror.statusPlaces(), ...(await extensions.statusPlaces())],
         statuses: outsideStatuses,
       });
       created.jobs.register(JOB_KIND.statusLook, ({ payload }) =>

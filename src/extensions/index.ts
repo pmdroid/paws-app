@@ -1,6 +1,13 @@
 import type { HostTools, RunAgentOptions, SentSkill } from "../acp";
 import { openSecret } from "../credentials";
-import { workspacePluginSwitchesSteps, readSecretSteps, type Db, type Q, type Steps } from "../db";
+import {
+  workspacePluginSwitchesSteps,
+  readSecretSteps,
+  type Db,
+  type OutboxHandler,
+  type Q,
+  type Steps,
+} from "../db";
 import { journal } from "../journal";
 import {
   pluginIdOf,

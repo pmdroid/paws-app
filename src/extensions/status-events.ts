@@ -13,7 +13,8 @@ import {
   statusWorkSteps,
   waitForStatusEventSteps,
   type Db,
-  type OutboxHandler,
+  type OutboxDeliveryContext,
+  type OutboxRow,
   type OutsideStatuses,
   type StatusAsk,
   type StatusPlace,
@@ -22,7 +23,7 @@ import {
 import { journal, journalCaught } from "../journal";
 import type { InstalledExtension } from "../plugin-packages";
 import { pluginIdOf } from "../plugin-settings";
-import { isPlain, type PluginDefinition, type SessionMirrorStatus } from "../plugins";
+import { settingNames, type PluginDefinition, type SessionMirrorStatus } from "../plugins";
 import type { RepositoryConfig } from "../repository-config";
 import { ended, type EventCall } from "./event-call";
 import type { NotReady, OwnExtensions, Ready, Values } from "./own";
@@ -35,16 +36,15 @@ const FILE_MS = 5 * 60_000;
 export type StatusEvents = Readonly<{
   statuses: OutsideStatuses<SessionMirrorStatus>;
   read: (repository: string) => Promise<RepositoryConfig>;
-  /* Invariant: The address of the work's page in Paws. */
-  link: (itemId: string) => string;
+  /* Invariant: The address of the work's page in Paws, when Paws has an address. */
+  link: (itemId: string) => string | null;
   now?: () => number;
 }>;
 
 /* Security: A switch is on only when the plugin declares it and an admin saved it. A default of the plugin turns nothing on. */
-export function sharesOf({ settings }: PluginDefinition, saved: Values) {
-  const declared = settings?.schema.properties;
-  const on = (name: string) =>
-    isPlain(declared) && Object.hasOwn(declared, name) && saved[name] === true;
+export function sharesOf(definition: PluginDefinition, saved: Values) {
+  const declared = settingNames(definition.settings);
+  const on = (name: string) => declared.includes(name) && saved[name] === true;
   return {
     workflowWords: on("share_workflow_words"),
     issueKeys: on("share_issue_keys"),
@@ -128,10 +128,13 @@ export function createStatusEvents(
     return listening.map((one) => placeOf(one, known));
   }
 
-  const send: OutboxHandler = async (row, { signal }) => {
+  async function send(row: OutboxRow, { signal }: OutboxDeliveryContext) {
     const sent = row.payload as WaitingStatus;
     const { itemId, workspaceId } = sent;
-    if (row.attempts - (row.maxAttempts - DEFAULT_OUTBOX_MAX_ATTEMPTS) > DEFAULT_OUTBOX_MAX_ATTEMPTS)
+    if (
+      row.attempts - (row.maxAttempts - DEFAULT_OUTBOX_MAX_ATTEMPTS) >
+      DEFAULT_OUTBOX_MAX_ATTEMPTS
+    )
       throw ended("Paws stopped during every try of this status.");
     const installed = own
       .list()
@@ -148,7 +151,9 @@ export function createStatusEvents(
     const place = placeOf(installed, new Map([[repository, file]]));
     const release = calls.take(sent.package);
     try {
-      const found = await store.transaction((q) => nextStatusSteps(q, itemId, place, statuses, now()));
+      const found = await store.transaction((q) =>
+        nextStatusSteps(q, itemId, place, statuses, now()),
+      );
       if (!found.next) throw ended("The plugin has the newest status.");
       const { status, number, ask } = found.next;
       const meta = { id: `status:${itemId}:${number}`, at: now(), attempt: 1 };
@@ -177,15 +182,17 @@ export function createStatusEvents(
       });
       // Security: The log and the outbox say only that it failed, as with every event.
       const result = !problem ? "done" : problem.again ? "failed" : "given_up";
-      journal(`extension_event plugin=${sent.plugin} event=${row.op} id=${meta.id} result=${result}`);
+      journal(
+        `extension_event plugin=${sent.plugin} event=${row.op} id=${meta.id} result=${result}`,
+      );
       if (open) throw new OutboxWait("The plugin failed.", RETRY_MS);
       if (problem) throw ended("The plugin gave up on this status.");
     } finally {
       release();
     }
-  };
+  }
   /* Invariant: Nothing but the plugin gives a status up, so a row that failed in Paws itself waits too. */
-  const deliver: OutboxHandler = (row, context) =>
+  const deliver = (row: OutboxRow, context: OutboxDeliveryContext) =>
     send(row, context).catch((error: unknown) => {
       if (error instanceof OutboxWait || error instanceof OutboxFinalDisposition) throw error;
       journalCaught(error, "extensions.status", null);

@@ -442,9 +442,9 @@ export function createSessionMirror(options: SessionMirrorOptions) {
       return null;
     });
     if (!found) return;
-    const { status, plan, number } = found.next;
+    const { status, ask, number } = found.next;
     const event: SessionMirrorEvent = {
-      ...{ kind: "status", status, plan, eventId: `${record.eventId}:${number}` },
+      ...{ kind: "status", status, plan: ask.plan ?? [], eventId: `${record.eventId}:${number}` },
       ...{ sessionId: record.sessionId, itemId: record.itemId, sequence: record.id },
       issue: { externalId: record.issueExternalId, key: record.issueKey },
       occurredAtMs: now(),

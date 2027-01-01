@@ -11,12 +11,15 @@ import {
 } from "../src/db";
 import { createExtensions } from "../src/extensions";
 import { sharesOf } from "../src/extensions/status-events";
+import { readPluginSettingsSteps } from "../src/plugin-settings";
 import { createOutsideStatuses, createStatusLook } from "../src/outside-status";
+import type { InstalledExtension } from "../src/plugin-packages";
 import type { Extension, Paws, StatusChanged } from "../src/plugins";
 import { ownWords } from "../src/workflows";
 import { installExtension, repositoryFile } from "./extension-site";
 import board, { type Switch } from "./fixtures/plugin-board/src/index";
 import { flowFile, issueWorld, labelled, REPOSITORY, workOn } from "./issue-flow-world";
+import { pluginFixture } from "./plugin-admin-fixture";
 import { savePluginValues, workspaceSettings } from "./plugin-values";
 
 const MINUTE = 60_000;
@@ -38,7 +41,7 @@ async function site(plugins: readonly Extension[], chosen = plugins) {
   const dir = mkdtempSync(join(tmpdir(), "paws-status-events-"));
   cleanups.push(world.end, () => rmSync(dir, { recursive: true, force: true }));
   const got: { to: string; event: StatusChanged; again: () => Promise<unknown> }[] = [];
-  const running = [];
+  const running: InstalledExtension[] = [];
   for (const plugin of plugins) {
     const listener = plugin.on!["status.changed"]!;
     const to = plugin.definition.name;
@@ -129,6 +132,38 @@ test("a plugin gets no part without declaring its switch, and no default of its 
   const { settings: _, ...bare } = definition;
   expect(sharesOf(bare, on)).toEqual(none);
 });
+
+test("only an admin changes a switch", async () => {
+  const { definition } = board("first", ALL);
+  const site = await pluginFixture(undefined, undefined, [{ definition }]);
+  cleanups.push(site.close);
+  const save = async (path: string, name: "id" | "pluginId", values: object, member: boolean) => {
+    const { status } = await fetch(`${site.origin}${path}`, {
+      method: "PUT",
+      headers: {
+        ...{ origin: site.origin, "content-type": "application/json" },
+        cookie: member ? site.cookie : site.adminCookie,
+        "x-paws-csrf": member ? site.csrfToken : site.adminCsrfToken,
+      },
+      body: JSON.stringify({ [name]: "extension:first", expectedRevision: 0, values }),
+    });
+    return status;
+  };
+  const saved = async () => {
+    const owner = { workspaceId: "workspace", definition };
+    return sharesOf(
+      definition,
+      (await site.db.run((q) => readPluginSettingsSteps(q, owner))).values,
+    );
+  };
+  const on = Object.fromEntries(ALL.map((name) => [name, true]));
+  expect(await save("/api/settings/plugins", "id", on, true)).toBe(403);
+  /* Why: The way for personal values takes none for a plugin with settings of the workspace. */
+  expect(await save("/api/settings/plugins/values", "pluginId", on, true)).toBe(400);
+  expect(await saved()).toEqual({ workflowWords: false, issueKeys: false, issueTitles: false });
+  expect(await save("/api/settings/plugins", "id", on, false)).toBe(200);
+  expect(await saved()).toEqual({ workflowWords: true, issueKeys: true, issueTitles: true });
+}, 30_000);
 
 test("no event holds a person's name, a raw error, a detail or a button", async () => {
   const plugin = board("first", ALL);

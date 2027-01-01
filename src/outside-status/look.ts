@@ -18,17 +18,20 @@ const LOOKS = 100;
 /* Invariant: Finds out which place has an old status of which work, and leaves each at most one waiting row. */
 export function createStatusLook(options: {
   db: Db;
-  places: () => readonly StatusPlace[];
+  /* Invariant: Asked before the transaction, since a place can have to read a file first. */
+  places: () => readonly StatusPlace[] | Promise<readonly StatusPlace[]>;
   statuses: OutsideStatuses;
   now?: () => number;
 }) {
   const { db, statuses, now = Date.now } = options;
-  const lookAt = (marks: readonly StatusMark[]) =>
-    db.transaction(function* (q) {
+  async function lookAt(marks: readonly StatusMark[]) {
+    const places = await options.places();
+    return db.transaction(function* (q) {
       const ids = marks.map(({ itemId }) => itemId);
-      yield* lookAtStatusesSteps(q, ids, options.places(), statuses, now());
+      yield* lookAtStatusesSteps(q, ids, places, statuses, now());
       yield* statusLookedSteps(q, marks);
     });
+  }
   /* Why: Work that can't be read may not keep the look from all other work. The next sweep tries it again. */
   async function lookAtEach(marks: readonly StatusMark[]) {
     for (const mark of marks)
