@@ -56,7 +56,7 @@ export function* mcpWorkOriginSteps(q: Q, itemId: string): Steps<McpWorkOrigin |
   return row ?? null;
 }
 
-/* Security: Work that a person started from a plugin's page. Its text can come from people outside. */
+/* Security: Work from a plugin's page or from its reports. Its text can come from people outside. */
 export type PluginWorkOrigin = { itemId: string; plugin: string };
 const pluginWorkKey = (itemId: string) => `plugin-work:${itemId}`;
 

@@ -6,6 +6,8 @@ import sentry from "../packages/plugin-sentry/src/plugin";
 import { createFakeGitReader } from "../src/closeout-spec";
 import { sealSecret } from "../src/credentials";
 import {
+  listWorkItemsSteps,
+  outsideOriginSteps,
   proposedWorkSteps,
   replaceSecretSteps,
   setWorkspacePluginSwitchSteps,
@@ -15,6 +17,7 @@ import {
 import { createExtensions } from "../src/extensions";
 import { acceptSignal } from "../src/extensions/signals";
 import { setJournalSink } from "../src/journal";
+import { riskApprovalFor } from "../src/loop";
 import type { CodeHost, Extension, HostCheck, Signal, SignalAnswer } from "../src/plugins";
 import type { PluginValues } from "../src/plugin-settings";
 import { readMirrorRepositoryConfig, type RepositoryConfig } from "../src/repository-config";
@@ -95,6 +98,29 @@ test("two servers save one item for the same failure, and the day's limit counts
   expect(rest).toEqual([]);
   expect((await db.run((q) => workStartSteps(q, first!.itemId)))?.needsApproval).toBe(true);
 });
+
+test.each(["propose", "start"])(
+  "work from a report that an admin set to %s waits for a person before it merges",
+  async (start) => {
+    const { db } = await setup();
+    const accept = (key: string, more: Partial<Signal> = {}) =>
+      acceptSignal(
+        ...([db, "w", "extension:fake", { start_as: "ada", max_per_day: 1, start }] as const),
+        { ...failure, key, ...more },
+        1000,
+      );
+    expect(await accept("elsewhere", { repository: "acme/unknown" })).toBe("refused");
+    expect(await accept("a")).toBe(start === "start" ? "started" : "proposed");
+    expect(await accept("b")).toBe("cap");
+    const [item, ...rest] = await db.run((q) => listWorkItemsSteps(q));
+    expect(rest).toEqual([]);
+    const { id } = item!;
+    expect(await db.run((q) => outsideOriginSteps(q, id))).toEqual({ itemId: id, plugin: "fake" });
+    const samePatch = async () => true;
+    const asked = { itemId: id, head: HEAD, publicUrl: null, samePatch };
+    expect(await riskApprovalFor(db, asked)).toBe("missing");
+  },
+);
 
 test("only a plugin that declares it can report, and it stops when an admin turns the plugin off", async () => {
   const site = await setup();
