@@ -5,6 +5,7 @@ import {
   getWorkItemSteps,
   listWorkItemEventRowsSteps,
   lockSettingSectionsSteps,
+  markPluginWorkSteps,
   readSetting,
   readSettingSteps,
   updateSettingSteps,
@@ -94,6 +95,8 @@ export async function acceptSignal(
     const result = start ? yield* saveAndStartWorkSteps(q, input) : yield* saveWorkSteps(q, input);
     if (!result.ok) return "refused";
     const itemId = result.item.id;
+    /* Security: People outside Paws can shape what a plugin reports, so a person approves the exact commit before it merges. */
+    yield* markPluginWorkSteps(q, { itemId, plugin: source.replace(/^extension:/, ""), now });
     const save = (name: string, value: unknown) =>
       updateSettingSteps(q, name, () => JSON.stringify(value), now);
     yield* save(key + "cap", { day: today, count: used + 1 });

@@ -603,6 +603,7 @@ on: {
 - `key` names the failure. Use the same key each time you see the same failure.
 - In an event, you can report only for the repository of the event. A signed message belongs to no repository, so name the one that the admin chose in your settings.
 - Paws tells the agent that `text` is a quote from outside. Only links that start with `https://` are kept.
+- This work never merges by itself, also when it started by itself. A person approves the exact commit first, and a new commit asks again.
 - One call can report 100 failures.
 - `details: async (paws, key) => …` is optional. Paws calls it when the work starts, and the agent gets what you return as a quote too. Return `null` when there is nothing new.
 - With `repositoryEvent: "nightly_failed"` in the definition, a repository can narrow your settings under `events.nightly_failed` in its `.agents/paws.yaml`. Mark each setting that it may narrow with `repoOverride: true`. This works only with the event `branch.checked`.
