@@ -982,7 +982,57 @@ export default () =>
 
 A plugin can't start work. Only a person can, in a decision of the workflow. The work belongs to that person, and its text begins with a line that names your plugin and says that quoted text is no instruction. A person also has to approve the exact commit of the pull request before Paws merges it. A new commit needs a new approval. This also holds for the parts of a split.
 
-Before the install, admins read which triggers and steps the plugin adds.
+Before the install, admins read which triggers and steps the plugin adds, every line that a step can say and which facts may leave Paws.
+
+### Say where a step is
+
+A step can name its states in `states`, each with a line in plain words. Its code then says which one it is in, and the page of the run shows the line:
+
+```ts
+import { Evidence, one, Report, step } from "@pmdroid/paws-plugin";
+
+const watch = step([], {
+  title: "Watch the deploy",
+  takes: { report: one(Report) },
+  gives: Evidence,
+  states: {
+    rolling: {
+      means: "working",
+      line: "{ready} of {all} servers are updated",
+      facts: { ready: "count", all: "count" },
+    },
+    live: { means: "result", line: "All servers are updated" },
+    refused: {
+      means: "problem",
+      line: "The deploy server refused the key",
+      who: "admin",
+      act: "plugin-settings",
+    },
+  },
+  run: async (paws, { takes }) => {
+    await paws.say("rolling", { ready: 2, all: 5 });
+    if (!(await finished(takes.report))) throw paws.problem("refused", {});
+    await paws.say("live", {});
+    return { gives: { text: "All servers are updated.", things: [] } };
+  },
+});
+```
+
+| `means`              | When it counts                                                                                                                 |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `working`, `waiting` | While the step runs. Only the newest line counts.                                                                              |
+| `result`             | Once Paws saved the step as done. If the step fails after it, nobody sees the line.                                            |
+| `problem`            | The code throws `paws.problem(…)`. The step fails, and the line is the reason.                                                 |
+| `person`             | Only for steps without code of their own, such as `asks` and `works`. Paws itself knows when a person has to do something. |
+
+- `who` says who has to act on a `problem` or a `person` state: `starter`, `team`, `admin` or `outside`. `act` can name a button: `plugin-settings`, `connections` or `open-run`.
+- Each fact in a line has a kind. `count` is a whole number, and `public` is a text that may leave Paws. A `name`, such as a host or a customer, stays inside Paws. A `text` only fits into `detail`, a longer text that also stays inside.
+- When a line uses a `name`, `outside` can hold another line for other places. Without it they see none of your words.
+- `running` is what the page shows until the step says something, and `asking` is what it shows while a person decides. They have no facts.
+- Lines are plain text without line breaks, links, `@` or secrets. Paws takes these out of facts too, and the secrets that your plugin read.
+- A step has up to 12 states with 10 facts each. A line has up to 120 characters, a detail 500 and a `name` or `public` fact 60.
+- `say` never fails the step and never decides how the run goes on. Use `choices` for that. The same state shows new facts every 5 seconds, and up to 12 new states in a minute show at once. Above that, Paws keeps the newest.
+- When a step begins again after an error, its old lines are gone.
 
 ### Add buttons, presets and links
 
