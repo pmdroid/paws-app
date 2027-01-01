@@ -2,7 +2,10 @@ import { createHash } from "node:crypto";
 import Ajv2020 from "ajv/dist/2020";
 import { z } from "zod";
 import {
+  isPlain,
   PAGE_ICONS,
+  statesProblem,
+  StepStatesForm,
   type CheckNeed,
   type Extension,
   type ExtensionEventName,
@@ -10,6 +13,7 @@ import {
   type JsonValue,
   type Need,
   type PluginSettingsDeclaration,
+  type StepStates,
   type WorkflowKit,
 } from "../plugins";
 
@@ -189,6 +193,7 @@ export const ExtensionManifest = {
             needs: z.array(z.enum(["work", "quality"])).max(2),
             by: z.enum(["code", "helper", "agent"]),
             outside: z.literal(true).optional(),
+            states: StepStatesForm.optional(),
             settings: schema.optional(),
           }),
         )
@@ -300,6 +305,12 @@ function workflowsProblem(needs: readonly string[], { workflows }: ExtensionMani
     return "An extension needs exactly what its workflow steps read, such as work or quality.";
   const taken = [...triggers, ...steps].find(({ gives }) => RESERVED.test(gives));
   if (taken) return `Only Paws itself can give ${taken.gives}, not "${taken.name}".`;
+  /* Security: These words can go to places outside that make links and mentions out of them. */
+  for (const { name, title, by, states = {} } of steps) {
+    if (!isPlain(title)) return `The title of the step "${name}" has to be plain text.`;
+    const wrong = statesProblem(states as StepStates, by === "code");
+    if (wrong) return `The step "${name}" can't be added: ${wrong}.`;
+  }
   const wild = steps.find(
     ({ outside, takes }) =>
       outside && !takes.some(({ contract }) => contract.startsWith("approved ")),
@@ -379,7 +390,7 @@ const isContract = (value: unknown) =>
   typeof value.name === "string" &&
   holds(value.schema) &&
   typeof value.schema.safeParse === "function";
-const STEP = ["title", "takes", "gives", "settings", "choices", "needs", "outside"];
+const STEP = ["title", "takes", "gives", "settings", "choices", "needs", "outside", "states"];
 const WAYS = ["run", "ask", "agent"];
 
 function workflowShapeProblem(kit: Readonly<Record<string, unknown>>): string | null {
@@ -509,6 +520,7 @@ const workflowPartsOf = ({ triggers = {}, steps = {} }: WorkflowKit) => ({
     })),
     by: step.agent ? "agent" : step.ask ? "helper" : "code",
     ...(step.outside ? { outside: true } : {}),
+    ...(step.states ? { states: step.states } : {}),
     ...settingsOf(step.settings),
   })),
 });
