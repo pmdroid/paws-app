@@ -3,7 +3,7 @@ import { workflowWordsSteps } from "../src/db";
 import { dying } from "./stopping-store";
 import { waitFor } from "./wait-for";
 import { ticket, type WorkflowWorld } from "./workflow-files-world";
-import { HOUR, live, look, lookWorld, MINUTE, type Say } from "./workflow-look-world";
+import { HOUR, live, look, lookWorld, MINUTE, shipsAs, type Say } from "./workflow-look-world";
 import { allowWrites, failWrites } from "./workflow-world";
 
 const closers: (() => unknown)[] = [];
@@ -15,6 +15,7 @@ async function open(...given: Parameters<typeof lookWorld>) {
   closers.push(world.w.close);
   return world;
 }
+const KNOWN = "known: { use: workflows/find-work, takes: { report: trigger } }";
 const held = () => Promise.withResolvers<typeof live>();
 const reasonOf = async (w: WorkflowWorld, id = "watch") => (await w.look()).rows[id]!.reason;
 
@@ -166,9 +167,9 @@ describe("four places for work", () => {
   test("four looks that wait let a fifth step start", async () => {
     const steps = names(5);
     const calls = Object.fromEntries(steps.map((id) => [id, [() => look(MINUTE), () => live]]));
-    const { w, made, pass } = await open({ steps, calls });
+    const { w, keys, pass } = await open({ steps, calls });
     await w.drain();
-    expect(made.toSorted()).toEqual(steps);
+    expect(keys.map((key) => key.split(":")[1]).toSorted()).toEqual(steps);
     expect((await pass(MINUTE)).state).toBe("done");
   });
 
@@ -178,21 +179,23 @@ describe("four places for work", () => {
     const calls = Object.fromEntries(
       steps.map((id) => [id, [() => look(MINUTE), () => goes.promise]]),
     );
-    const { w, pass, made, most, working, planes } = await open({ steps, calls });
+    const { w, pass, keys, most, working, planes } = await open({
+      ...{ steps, calls, connections: 8 },
+    });
     await w.drain();
     w.clock.advance(MINUTE);
     const drained = planes(steps);
     const parked = async () =>
       (await w.executions()).filter(({ state, looksAt }) => state === "waiting" && looksAt);
     await waitFor(async () => working() === 4 && (await parked()).length === 2);
-    expect(made).toHaveLength(10);
+    expect(keys).toHaveLength(10);
     /* Invariant: They are due since a minute, and come back ten seconds later. */
     expect((await parked()).map(({ looksAt }) => looksAt)).toEqual([w.clock.now(), w.clock.now()]);
     goes.resolve(live);
     await drained;
     expect((await pass(9_999)).state).toBe("running");
     expect((await pass(1)).state).toBe("done");
-    expect([made.length, most()]).toEqual([12, 4]);
+    expect([keys.length, most()]).toEqual([12, 4]);
   });
 
   test("a look that is due goes before a step that hasn't started", async () => {
@@ -250,7 +253,7 @@ describe("four places for work", () => {
 
 describe("a plugin that isn't set up", () => {
   test("its step waits without an execution, and the steps beside it go on", async () => {
-    const { w, configure, setUp, count } = await open({ unset: true, beside: true });
+    const { w, configure, setUp, count } = await open({ unset: true, lines: [KNOWN] });
     const { steps, rows } = await w.drain();
     expect(steps).toEqual({ watch: "ready", known: "done" });
     expect(rows.watch).toMatchObject({ setupSince: w.clock.now() });
@@ -320,7 +323,13 @@ describe("a plugin that isn't set up", () => {
     const goes = held();
     const all = (calls: () => unknown) => Object.fromEntries(steps.map((id) => [id, [calls]]));
     const { w, configure, setUp, working, execution, planes } = await open({
-      ...{ steps, unset: true, minutes: 1, calls: all(() => goes.promise) as never },
+      ...{
+        steps,
+        connections: 8,
+        unset: true,
+        minutes: 1,
+        calls: all(() => goes.promise) as never,
+      },
     });
     await w.drain();
     w.clock.advance(HOUR);
@@ -343,7 +352,7 @@ describe("a plugin that isn't set up", () => {
       steps.map((id) => [id, [() => look(MINUTE), () => goes.promise]]),
     );
     const { w, remove, install, setUp, working, pass, planes } = await open({
-      ...{ steps, calls, minutes: 2 },
+      ...{ steps, calls, connections: 8, minutes: 2 },
     });
     await w.drain();
     const end = w.clock.now() + 2 * MINUTE;
@@ -446,7 +455,7 @@ describe("a step that changes something outside", () => {
   };
   test.each(Object.keys(ending))("is unclear when it %s, and never runs twice", async (how) => {
     const { w, approve, count } = await open({
-      ...{ steps: [], ships: true, calls: { ship: [ending[how]!] } },
+      ...{ steps: [], lines: shipsAs("ship"), calls: { ship: [ending[how]!] } },
     });
     expect(await approve()).toBe("saved");
     await w.drainTries();
@@ -458,7 +467,10 @@ describe("a step that changes something outside", () => {
   });
 
   test("waits for its plugin like every other step, and then runs once", async () => {
-    const { w, approve, remove, install, setUp, count } = await open({ steps: [], ships: true });
+    const { w, approve, remove, install, setUp, count } = await open({
+      steps: [],
+      lines: shipsAs("ship"),
+    });
     await approve();
     /* Why: The execution is there already, and nothing was called yet. */
     remove();
@@ -472,8 +484,18 @@ describe("a step that changes something outside", () => {
     expect(count("ship")).toBe(1);
   });
 
+  test("begins again after a restart that came before its call", async () => {
+    const { w, approve, count } = await open({ steps: [], lines: shipsAs("ship") });
+    await approve();
+    await (await w.plane("stopping", w.db, AbortSignal.abort())).drain();
+    expect([(await w.look()).steps.ship, count("ship")]).toEqual(["running", 0]);
+    w.clock.advance(10_000);
+    expect((await w.drain()).steps.ship).toBe("done");
+    expect(count("ship")).toBe(1);
+  });
+
   test("runs at most once, whenever the control plane stops", async () => {
-    const { w, approve, keys } = await open({ steps: [], ships: true, starts: false });
+    const { w, approve, keys } = await open({ steps: [], lines: shipsAs("ship"), starts: false });
     let at = 0;
     for (let stopped = true; stopped; at++) {
       const [id] = await w.start("pylon", "ticket", ticket("storefront", {}, `t${at}`));

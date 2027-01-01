@@ -37,6 +37,7 @@ export type Doing = Readonly<{
 const NO_PLUGIN = "The plugin of this step isn't set up.";
 const MINUTE = 60_000;
 const MINUTES = 60;
+const STOPPED_MS = 10_000;
 const LOOK_MS = { least: 5_000, most: 60 * MINUTE };
 
 type Came = Awaited<ReturnType<NonNullable<Step["run"]>>>;
@@ -133,6 +134,9 @@ export function stepKind(options: {
       const installed = kit.owners.get(run.definition.steps[id]!.use);
       const ready = installed && (await own.ready(workspaceId, installed));
       if (typeof ready === "string") throw new NotSetUp(NO_PLUGIN);
+      /* Why: Nothing was called yet, so also a step that changes something outside can begin again after a restart. */
+      if (signal.aborted)
+        return { later: now() + STOPPED_MS, reason: "Paws was stopped meanwhile." };
       const lastsMs = (step.minutes ?? MINUTES) * MINUTE;
       const until = await store.transaction((q) =>
         callStepSteps(q, hold, execution, lastsMs, now()),
