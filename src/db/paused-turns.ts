@@ -1,6 +1,7 @@
 import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { JOB_KIND } from "../core";
 import type { Q, Steps } from "./db";
+import { lookAgainAt } from "./jobs";
 import { jsonField } from "./json-text";
 
 /* Invariant: Looks at the paused work now. A look that already runs comes back at once instead of later. */
@@ -9,7 +10,7 @@ export function* wakePausedTurnsSteps(q: Q, now: number, itemId?: string): Steps
   const woken = yield* q.all(
     q.orm
       .update(j)
-      .set({ runAt: now })
+      .set({ runAt: lookAgainAt(q, now) })
       .where(
         and(
           inArray(j.queue, [JOB_KIND.start, JOB_KIND.resume]),

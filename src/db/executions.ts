@@ -14,7 +14,7 @@ import {
 } from "./jobs";
 import { executionHooks } from "./execution-kinds";
 import { releaseExecutionIssueVmSteps } from "./issue-vms";
-import { jsonFromText } from "./json-text";
+import { jsonField, jsonFromText } from "./json-text";
 import { endExecutionHelperSteps } from "./runner-helpers";
 import type { execution } from "./schema-pg";
 
@@ -736,22 +736,23 @@ export function* repairExecutionsSteps(q: Q, now: number, limit = 200): Steps<nu
       .limit(limit),
   );
   for (const { id } of over) yield* closeExecutionJobSteps(q, id, now);
-  const silent = yield* q.all(
+  const unheard = yield* q.all(
     q.orm
       .select({ id: e.id })
       .from(e)
       .leftJoin(j, jobOf("ended:"))
-      .where(
-        and(
-          lte(e.endedAt, now),
-          or(
-            and(isNull(j.id), gt(e.endedAt, now - WAKE_KEPT_MS)),
-            inArray(j.status, ["cancelled", "dead"]),
-          ),
-        ),
-      )
+      .where(and(lte(e.endedAt, now), gt(e.endedAt, now - WAKE_KEPT_MS), isNull(j.id)))
       .limit(limit),
   );
+  const givenUp = yield* q.all(
+    q.orm
+      .select({ id: e.id })
+      .from(j)
+      .innerJoin(e, eq(e.id, jsonField(j.payload, "execution")))
+      .where(and(eq(j.queue, EXECUTION_ENDED_QUEUE), inArray(j.status, ["cancelled", "dead"])))
+      .limit(limit),
+  );
+  const silent = [...unheard, ...givenUp];
   /* Why: Two control planes can repair at once, and the second one would insert the same job again. */
   for (const { id } of silent)
     yield* q.transaction(function* (tx) {

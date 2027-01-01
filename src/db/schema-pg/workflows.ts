@@ -108,6 +108,7 @@ export const workflowRun = pgTable(
     uniqueIndex("workflow_run_open_item")
       .on(table.itemId)
       .where(sql`ended_at IS NULL`),
+    index("workflow_run_item").on(table.itemId),
     index("workflow_run_newest").on(table.workspaceId, table.createdAt),
   ],
 );

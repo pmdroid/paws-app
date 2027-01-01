@@ -1,14 +1,13 @@
-import { eq, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { type Q } from "./db";
+import { lookAgainAt } from "./jobs";
 
 export function* nudgeJobRunAtSteps(q: Q, jobId: number, now: number) {
   const job = q.t.job;
-  const later = sql`GREATEST(${job.runAt}, ${now})`;
-  const sooner = sql`LEAST(${job.runAt}, ${now})`;
   yield* q.exec(
     q.orm
       .update(job)
-      .set({ runAt: sql`CASE WHEN ${job.status} = 'running' THEN ${later} ELSE ${sooner} END` })
+      .set({ runAt: lookAgainAt(q, now) })
       .where(eq(job.id, jobId)),
   );
 }
