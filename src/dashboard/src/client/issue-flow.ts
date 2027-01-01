@@ -20,5 +20,5 @@ export function waitText({ waits }: Pick<StatusItemFlow, "waits">): string {
 export function flowLine({ flow }: Pick<StatusItem, "flow">): string {
   if (!flow) return "";
   const from = [flow.file, WHY[flow.why]].filter((part) => part !== null).join(", ");
-  return `<p class="issue-origin" data-issue-flow>Flow: <a href="${esc(flowHref(flow))}">${esc(flow.title)}</a> (${esc(from)}).${flow.waits ? ` <span>${esc(waitText(flow))}</span>` : ""}</p>`;
+  return `<p class="issue-origin" data-issue-flow>Flow: <a href="${esc(flowHref(flow))}">${esc(flow.title)}</a> (${esc(from)}).</p>`;
 }

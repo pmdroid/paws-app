@@ -7,7 +7,6 @@ import type {
 } from "../contract";
 import { durationLabel, esc, utcClock } from "./format";
 import { detailGlyph } from "./issue-detail";
-import type { IssueStatus } from "./issue-status";
 import { issueVmPhaseLabel, issueVmProviderLabel } from "./issue-vms";
 
 export type IssueVmStepState = "done" | "current" | "failed" | "upcoming";
@@ -396,6 +395,8 @@ export interface IssueVmPhaseRow {
   status: IssueVmPhaseStatus;
   ms: number | null;
 }
+
+type IssueStatus = { kind: "failed" | "waiting" | "working"; glyph: ItemState; label: string };
 
 export interface IssueVmPageView {
   index: number;

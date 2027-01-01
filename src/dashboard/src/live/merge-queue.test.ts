@@ -30,7 +30,6 @@ const DETAIL_TABLES = [
   "closeout_round",
   "agent_closeout_event",
   "evidence",
-  "question",
   "runner_transcript",
   "runner_transcript_chunk",
   "ci_round",
@@ -158,12 +157,12 @@ test("the merge queue reads queue facts, issue summaries and banners for the rea
   ]);
   expect(queue.entries[1]?.detail).toBe("Starts when #1 merges");
   expect(queue.entries[1]?.after).toEqual({ itemId: "ENG-1", files: [] });
-  const noActivity = expect.objectContaining({ code: "no_activity", kind: "unknown" });
+  const status = expect.objectContaining({ means: "waiting" });
   expect(queue.issues).toEqual([
     {
       id: "ENG-2",
       mergePhase: "queued",
-      currentPhase: noActivity,
+      status,
       title: "Title ENG-2",
       owner: null,
       ownerId: null,
@@ -174,7 +173,7 @@ test("the merge queue reads queue facts, issue summaries and banners for the rea
     {
       id: "ENG-1",
       mergePhase: "queued",
-      currentPhase: noActivity,
+      status,
       title: "Title ENG-1",
       owner: null,
       ownerId: null,

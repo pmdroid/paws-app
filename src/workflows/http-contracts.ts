@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { WORKFLOW_MACHINES, WORKFLOW_RUN_SHOWN_STATES, WORKFLOW_STEP_STATES } from "../core";
-import { PLUGIN_FIELD_KINDS } from "../dashboard";
+import { PLUGIN_FIELD_KINDS, WORK_STATUS } from "../dashboard";
 import { errorBody, route, type RouteContract } from "../http-contract";
 
 const text = z.string();
@@ -36,6 +36,7 @@ const step = z.object({
   ...{ write: form.nullable(), worked: form.nullable() },
 });
 const page = run.extend({
+  ...{ generatedAt: text, status: WORK_STATUS },
   ...{ revision: number, open: z.boolean(), replacedBy: maybe, why: maybe, blocked: maybe, work },
   file: z.object({ path: text, commit: maybe, link: maybe }).nullable(),
   trigger: z.object({ title: text, shown }),

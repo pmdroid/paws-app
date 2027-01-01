@@ -10,7 +10,6 @@ import type {
 } from "../contract";
 import { clock24, esc, decisionNote } from "./format";
 import { feedDiff, feedEntry, feedFold, feedKind } from "./issue-feed";
-import type { IssueStatusKind } from "./issue-status";
 import {
   ensureSessionMessageTarget,
   sessionMessageDraft,
@@ -335,7 +334,8 @@ export interface SteerView {
 const ENDED_ITEM_STATES: readonly ItemState[] = ["merged", "completed", "stopped"];
 
 export function steerFor(input: {
-  status: IssueStatusKind;
+  paused: boolean;
+  failed: boolean;
   item: ItemState;
   run: RunState | undefined;
   messageItemId: string | null | undefined;
@@ -344,22 +344,15 @@ export function steerFor(input: {
 }): SteerView | null {
   const { messageItemId: itemId } = input;
   if (!itemId || input.run === undefined) return null;
-  if (
-    input.status === "done" ||
-    input.status === "stopped" ||
-    (input.status === "decision" && !input.inline)
-  )
-    return null;
   if (ENDED_ITEM_STATES.includes(input.item)) return null;
   const view = { itemId, prompt: "Steer the agent", reason: "" };
-  if (input.status === "paused")
+  if (input.paused)
     return {
       ...view,
       reason: "The agent will continue when you resume the item.",
       placeholder: "Optional instructions…",
     };
-  if (input.status === "failed")
-    return { ...view, placeholder: "Tell the agent how to fix the failure…" };
+  if (input.failed) return { ...view, placeholder: "Tell the agent how to fix the failure…" };
   if (input.conflict) return { ...view, placeholder: "Add guidance for resolving the conflict…" };
   if (input.item === "verifying")
     return {

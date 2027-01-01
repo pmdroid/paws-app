@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { renderSubIssue } from "../../../core";
 import {
+  closeMergedSplitSteps,
   decideIssueSplitSteps,
   insertIssueSplitSteps,
   insertQueuedItem,
@@ -186,6 +187,7 @@ describe("the split proposal on the parent issue", () => {
         merged: false,
         path: "/dashboard/issues/ENG-2",
         state: "queued",
+        status: expect.objectContaining({ means: "waiting" }),
         questions: [],
       },
     ]);
@@ -193,6 +195,28 @@ describe("the split proposal on the parent issue", () => {
     expect(splitRail(issue)).toContain("Only 1 of 2 sub-issues were filed.");
     expect(html).toContain('data-split-child="0"');
     expect(html).not.toContain("issue-split-decision");
+  });
+
+  test("a split issue waits for its sub-issues until all are merged", async () => {
+    const db = await proposed();
+    const drafts = (await detail(db, "ENG-1")).split!.drafts;
+    const parts = drafts.map((_, index) => ({
+      ...{ id: `lin-item-ENG-${index + 2}`, identifier: `ENG-${index + 2}`, url: null },
+    }));
+    await db.run(function* (q) {
+      yield* decideIssueSplitSteps(q, "split-1", "approved", "ann");
+      yield* recordSplitFiledSteps(q, "split-1", parts, NOW + 3);
+      yield* q.exec(
+        q.orm.update(q.t.workItem).set({ state: "completed" }).where(eq(q.t.workItem.id, "ENG-1")),
+      );
+    });
+    const status = async () => (await detail(db, "ENG-1")).issue.status;
+    expect(await status()).toMatchObject({
+      ...{ means: "waiting", code: "sub_issues", line: "Waiting for its sub-issues" },
+      outcome: null,
+    });
+    for (const { id } of parts) await db.transaction((q) => closeMergedSplitSteps(q, id, NOW + 4));
+    expect(await status()).toMatchObject({ means: "done", outcome: "completed" });
   });
 
   test("a child's open question reaches the parent only when the viewer can see the child", async () => {

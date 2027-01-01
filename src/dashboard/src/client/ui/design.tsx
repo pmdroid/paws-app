@@ -1,7 +1,8 @@
 import { SettingsHelp } from "./settings-help";
 import { Search } from "lucide-react";
 import { type ComponentProps, type ReactNode } from "react";
-import type { ItemState } from "../../contract";
+import type { ItemState, Means } from "../../contract";
+import { MEANING } from "../meaning";
 
 const status = {
   queued: ["queued", "Queued"],
@@ -65,18 +66,42 @@ const shapes = {
       <path d="m4.6 9.4 4.8-4.8" />
     </>
   ),
+  waiting: (
+    <>
+      {ring}
+      <path d="M7 4.4V7l1.7 1.1" />
+    </>
+  ),
+  paused: (
+    <>
+      {ring}
+      <path d="M5.8 5.2v3.6M8.2 5.2v3.6" />
+    </>
+  ),
+  unknown: (
+    <>
+      {ring}
+      <path d="M7 4.3v3M7 9.6v.01" />
+    </>
+  ),
 };
+export type StatusShape = keyof typeof shapes;
+/* Invariant: A piece of work and a step show their meaning. The other words belong to what has no status of its own. */
+export type GlyphState = ItemState | Means;
+const isMeaning = (state: GlyphState): state is Means => Object.hasOwn(MEANING, state);
+const lookOf = (state: GlyphState): readonly [StatusShape, string] =>
+  isMeaning(state) ? [MEANING[state].shape, MEANING[state].label] : status[state];
 
 export function StatusGlyph({
   state,
   glyphOnly = false,
   label,
 }: {
-  state: ItemState;
+  state: GlyphState;
   glyphOnly?: boolean;
   label?: string;
 }) {
-  const [shape, defaultLabel] = status[state];
+  const [shape, defaultLabel] = lookOf(state);
   const text = label ?? defaultLabel;
   const glyph = (
     <svg
@@ -130,7 +155,7 @@ export function GroupHeader({
   name,
   count,
 }: {
-  state: ItemState;
+  state: GlyphState;
   id?: string;
   name: string;
   count: number;

@@ -2,13 +2,13 @@ import type { Page } from "@playwright/test";
 import type {
   StatusAgentCheck,
   StatusCheck,
-  StatusItem,
   StatusItemEvent,
 } from "../../src/dashboard/src/contract";
 import {
   fullStatusFixture,
   issueResource,
   type FullStatus,
+  type FixtureItem,
 } from "../../src/dashboard/test/fixtures";
 import { showIssueView, statusApi, type Screen } from "./screen";
 
@@ -67,7 +67,7 @@ function agentChecks(last: StatusAgentCheck["state"], detail: string | null): St
   ];
 }
 
-function mutate(full: FullStatus, scenario: Scenario): StatusItem {
+function mutate(full: FullStatus, scenario: Scenario): FixtureItem {
   const item = full.items.find((entry) => entry.id === ID)!;
   const run = full.runs.find((entry) => entry.itemId === ID)!;
   const verdict = full.verdicts.find((entry) => entry.itemId === ID)!;

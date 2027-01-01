@@ -39,7 +39,7 @@ import {
   works,
   type WorkflowKit,
 } from "../src/plugins";
-import { createWorkflows, type WorkflowOptions } from "../src/workflows";
+import { createRunSights, createWorkflows, type WorkflowOptions } from "../src/workflows";
 import type { Definition } from "../src/workflows/definition";
 import { createPeople } from "../src/workflows/people";
 import { close, decide, machine, personSteps, retry, type Run } from "../src/workflows/runner";
@@ -280,6 +280,7 @@ export async function issueWorld(files: Files | null, { connections = 1 } = {}) 
     },
     ...{ db, clock, end, told, looked, plane, team, write, runs, items, itemOf, runOf },
     workflows: main.workflows,
+    sights: createRunSights(main.workflows),
     settle: () => main.settle(),
     mergedAt(sha: string | null) {
       merged = sha;

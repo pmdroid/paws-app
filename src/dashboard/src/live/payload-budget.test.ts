@@ -167,7 +167,8 @@ describe("status payload budget", () => {
     const overviewBody = await overview.text();
     expect(calls).toEqual(["overview"]);
     expect(overviewBody).not.toMatch(/"stdout"|"stderr"|expected 1 to be 2/);
-    expect((JSON.parse(overviewBody) as { issues: unknown[] }).issues).toHaveLength(10);
+    /* Invariant: The ten open ones and the five that finished last. */
+    expect((JSON.parse(overviewBody) as { issues: unknown[] }).issues).toHaveLength(15);
   });
 });
 

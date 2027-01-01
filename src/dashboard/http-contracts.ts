@@ -57,6 +57,37 @@ const currentPhase = z
     lastSignalAt: nullable,
   })
   .optional();
+const statusLine = {
+  ...{ means: z.enum(view.MEANINGS), code: text, line: text },
+  facts: z.record(text, z.union([text, number])),
+  who: z.object({ kind: z.enum(view.STATUS_WHO), name: nullable }).nullable(),
+  act: z.object({ kind: text, label: text, href: text }).nullable(),
+  ...{ since: nullable, until: nullable, lastSignalAt: nullable },
+};
+const status = z.object({
+  ...statusLine,
+  outcome: z.enum(view.STATUS_OUTCOMES).nullable(),
+  step: z.object({ run: nullable, id: text, title: text, plugin: nullable }).nullable(),
+  silent: number,
+});
+const statusParts = z.object({
+  detail: nullable,
+  steps: z
+    .object({
+      ...statusLine,
+      ...{ id: text, title: text, plugin: nullable, optional: flag },
+      tries: z.object({ round: number, most: number.nullable() }).nullable(),
+      ...{ again: flag, asks: flag, silent: flag },
+    })
+    .array(),
+  rounds: z
+    .object({
+      ...{ cause: z.enum(view.ROUND_CAUSES), round: number, most: number.nullable() },
+      outcome: z.enum(view.ROUND_OUTCOMES).nullable(),
+    })
+    .array(),
+});
+export const WORK_STATUS = status.extend(statusParts.shape);
 const mergePhase = z.enum(["ci", "queued", "merging"]).optional();
 const check = z.object({
   name: text,
@@ -104,6 +135,7 @@ const item = z.object({
   id: text,
   title: text,
   state: z.enum(view.ITEM_STATES),
+  status,
   project,
   blockers: strings,
   queue: queue.optional(),
@@ -143,7 +175,9 @@ const event = z.object({
 });
 const review = z.object({ round: number, state: z.enum(view.VISUAL_REVIEW_STATES) });
 const overviewItem = item.extend({
-  message: z.object({ id: number, at: text, preview: text.max(480) }).optional(),
+  inbox: z
+    .object({ kind: z.enum(view.INBOX_EVENT_KINDS), id: text, at: text, text: text.max(480) })
+    .optional(),
   workItemId: optional,
   pr: pull,
   mergePhase,
@@ -255,7 +289,7 @@ const queued = z.object({
   pr: pull,
   branch: nullable.optional(),
   mergePhase,
-  currentPhase,
+  status,
 });
 const mergeQueue = z.object({
   ...resource,
@@ -722,6 +756,7 @@ const followUp = filedFrom.extend({
   proposed: z.object({ itemId: text, version: number }).optional(),
   dismissed: flag.optional(),
   state: item.shape.state.optional(),
+  status: status.optional(),
   pull: pull
     .unwrap()
     .pick({ number: true, url: true, state: true, ci: true, size: true })
@@ -792,6 +827,7 @@ const child = z.object({
   mergedAt: optional,
   path: optional,
   state: item.shape.state.optional(),
+  status: status.optional(),
   questions: question.array().optional(),
 });
 const split = z.object({
@@ -866,6 +902,7 @@ const detail = z.object({
   ...resource,
   project: workspace,
   issue: detailItem,
+  statusParts,
   costItemId: optional,
   preview: z.object({ itemId: text, runId: text, url: text, head: optional }).optional(),
   issueVm: issueVm.optional(),

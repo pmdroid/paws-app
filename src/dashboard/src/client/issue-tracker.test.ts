@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { fullStatusFixture, pageData } from "../../test/fixtures";
+import { fullStatusFixture, pageData, workStatus, workStep } from "../../test/fixtures";
 import { emptyCloseoutView } from "./closeout";
 import { render, issueHeader } from "./render";
 import { issueProgress } from "./issue-tracker";
@@ -49,34 +49,78 @@ test("a queued restart uses its own brief, folds on dispatch and respects a manu
   expect(draw()).not.toContain('class="work-request" open');
 });
 
-test("the issue header and progress distinguish a dependency, a busy slot, VM phases and a failed start", () => {
+const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+
+test("the header and the progress say what the status says", () => {
   const { detail } = scene();
-  const item = detail.issue;
-  item.state = "queued";
-  item.runId = null;
-  item.blockers = ["ENG-104"];
-  expect(issueHeader(detail)).toEqual({ tone: "warn", label: "Blocked", detail: "ENG-104" });
-  expect(issueProgress(detail, undefined, undefined, false)).toContain("/issues/ENG-104");
-  item.blockers = [];
-  for (const [phase, description] of [
-    ["waiting", "Waiting for a slot"],
-    ["creating", "Creating the VM"],
-    ["booting", "Starting the VM"],
-    ["connecting", "Connecting to the VM"],
-    ["failed", "VM setup failed"],
-  ] as const) {
-    detail.issueVm = {
-      provider: "test",
-      providerLabel: "Test",
-      phase,
-      state: phase === "failed" ? "failed" : "creating",
-      since: detail.generatedAt,
-      detail: null,
-    };
-    const state = issueHeader(detail);
-    expect(state.label).toBe(
-      phase === "waiting" || phase === "failed" ? description : "Starting VM",
-    );
-    expect(issueProgress(detail, undefined, undefined, false)).toContain(description);
-  }
+  const { issue } = detail;
+  const step = { run: null, id: "merge", title: "Merge the commit that passed", plugin: null };
+  issue.status = workStatus({
+    means: "waiting",
+    code: "blocked",
+    line: "Waiting for ENG-104",
+    step,
+  });
+  issue.blockers = ["ENG-104"];
+  expect(issueHeader(detail)).toEqual({
+    ...{ tone: "mute", label: "Waiting" },
+    detail: "Merge the commit that passed · Waiting for ENG-104",
+  });
+  expect(issueProgress(detail)).toContain("/issues/ENG-104");
+
+  const act = { kind: "open-run", label: "Open the run", href: "/dashboard/workflows/runs/R1" };
+  issue.status = workStatus({ means: "person", line: "Waiting for a decision", act });
+  expect(issueProgress(detail)).toContain('href="/dashboard/workflows/runs/R1">Open the run<');
+  issue.status = { ...issue.status, act: null };
+  expect(issueProgress(detail)).not.toContain("Open the run");
+  detail.issue.archivedAt = detail.generatedAt;
+  expect(issueHeader(detail)).toEqual({ tone: "mute", label: "Archived" });
+});
+
+test("the issue page lists every step, those that run again and the rounds", () => {
+  const { detail } = scene();
+  detail.issue.status = workStatus({
+    step: { run: "R1", id: "implement", title: "Build it", plugin: null },
+  });
+  detail.statusParts = {
+    detail: null,
+    steps: [
+      workStep({
+        ...{ id: "implement", title: "Build it", means: "working", line: "Running" },
+        ...{ again: true, tries: { round: 2, most: 3 } },
+      }),
+      workStep({ id: "closeout", title: "Check and review it", again: true }),
+      workStep({
+        ...{ id: "note", title: "Tell the team", means: "failed", line: "Slack said no" },
+        optional: true,
+      }),
+    ],
+    rounds: [
+      { cause: "findings", round: 1, most: 3, outcome: "fixed" },
+      { cause: "ci", round: 2, most: 3, outcome: null },
+    ],
+  };
+  const html = issueProgress(detail);
+  expect(
+    [...html.matchAll(/data-step="(\w+)" data-means="(\w+)"/g)].map((m) => m.slice(1)),
+  ).toEqual([
+    ["implement", "working"],
+    ["closeout", "not_started"],
+    ["note", "failed"],
+  ]);
+  expect(html.match(/aria-current="step"/g)).toHaveLength(1);
+  const words = text(html);
+  expect(words).toContain("Build it Running again after the fix try 2 of 3");
+  expect(words).toContain("Check and review it again after the fix");
+  expect(words).toContain("Tell the team Slack said no the work goes on without it");
+  expect(words).toContain("1 of 3 Closeout findings fixed 2 of 3 CI running");
+});
+
+test("merged work whose later step failed shows both", () => {
+  const { detail } = scene();
+  detail.issue.status = workStatus({
+    ...{ means: "failed", code: "failed", line: "No such channel", outcome: "merged" },
+    step: { run: "R1", id: "after", title: "Tell the team", plugin: "slack" },
+  });
+  expect(text(issueProgress(detail))).toContain("Tell the team · No such channel Merged");
 });

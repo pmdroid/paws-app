@@ -83,10 +83,8 @@ describe("the dashboard", () => {
     expect(first).toMatchObject({ status: 200, body: { itemId: item.id, flow } });
     expect(await proposals(begin)).toEqual({ status: 409, body: { error: WAITS } });
     await world.settle();
-    const waits = [{ step: "go", reason: null }];
-    expect((await proposals()).body.proposals).toMatchObject([
-      { itemId: item.id, flow: { ...flow, waits } },
-    ]);
+    /* Security: The steps are only on the page of the run, which checks who reads it. */
+    expect((await proposals()).body.proposals).toMatchObject([{ itemId: item.id, flow }]);
     await world.decide("A-1", "go");
     expect((await proposals()).body.proposals).toEqual([]);
   });
@@ -95,6 +93,7 @@ describe("the dashboard", () => {
     const { id, key } = await world.itemOf("A-1");
     const provider = createLiveStatusProvider(world.db, {
       ...{ env: {}, now: () => new Date(world.clock.now()), sessionIds: await sessions("bo") },
+      ...{ viewer: actor("bo"), runSights: world.sights },
     });
     const parsed = parseIssueDetailResponse(JSON.parse(JSON.stringify(await provider.issue(key))));
     if (!parsed.ok) throw new Error(parsed.error);
@@ -120,12 +119,11 @@ describe("the dashboard", () => {
     const before = await page();
     expect(before.flow).toEqual({ ...flow, waits: [{ step: "go", reason: null }] } as never);
     expect(before.html).toContain(
-      `Flow: <a href="/workflows/runs/${run}">Ask before the agent starts</a> (ask-first.yaml, chosen by a label). <span>Waits for go</span>`,
+      `Flow: <a href="/workflows/runs/${run}">Ask before the agent starts</a> (ask-first.yaml, chosen by a label).</p>`,
     );
     await world.decide("A-1", "go");
     const after = await page();
     expect(after.flow).toEqual({ ...flow, waits: null } as never);
-    expect(after.html).not.toContain("Waits for go");
   });
 
   test("an issue without a file shows the flow that is part of Paws", async () => {

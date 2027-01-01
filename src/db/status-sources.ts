@@ -53,6 +53,8 @@ export type StatusItem = Readonly<{
     outcome: FixOutcome | null;
   }>[];
   tries: FixTries | null;
+  /* Invariant: The work was split, and a sub-issue of it is not merged yet. */
+  parts: boolean;
 }>;
 export type StatusItems = Readonly<{
   phases: ItemPhaseSources;
@@ -147,7 +149,7 @@ export function* statusItemsSteps(
   now: number,
 ): Steps<StatusItems> {
   const { workItem: i, workStart: w, workspaceUser: u, itemPullRequest: p } = q.t;
-  const { question, fixRecord, run } = q.t;
+  const { question, fixRecord, run, issueSplit: s } = q.t;
   const ids = [...itemIds];
   const phases = yield* itemPhaseSourcesSteps(q, ids, now);
   const rows = yield* q.all(
@@ -207,6 +209,15 @@ export function* statusItemsSteps(
   const tries = yield* fixTriesSteps(q, ids);
   const closeouts = yield* closeoutsSteps(q, ids);
   const deliveries = yield* deliveriesSteps(q, phases.items);
+  const splits = yield* q.all(
+    q.orm
+      .select({ itemId: s.itemId })
+      .from(s)
+      .where(
+        and(inArray(s.itemId, ids), inArray(s.status, ["approved", "auto"]), isNull(s.closedAt)),
+      ),
+  );
+  const split = new Set(splits.map(({ itemId }) => itemId));
   const items = rows.map(({ id, acceptedHead, checkpoint, owner, proposedBy, draft, ...row }) => {
     const publish = deliveries.get(`${PULL_EXECUTION}:${id}`)?.input as PullInput | undefined;
     const merge = deliveries.get(`${MERGE_EXECUTION}:${id}`);
@@ -225,6 +236,7 @@ export function* statusItemsSteps(
       questions: questions.get(id) ?? [],
       rounds: (rounds.get(id) ?? []) as StatusItem["rounds"],
       tries: tries.get(id) ?? null,
+      parts: split.has(id),
     };
     return [id, item] as const;
   });

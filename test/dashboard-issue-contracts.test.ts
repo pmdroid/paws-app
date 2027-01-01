@@ -12,8 +12,10 @@ function populated(node: z.core.JSONSchema.JSONSchema | boolean, key = ""): unkn
       Object.entries(node.properties).map(([name, child]) => [name, populated(child, name)]),
     );
   const record = node.additionalProperties;
-  if (record && node.required)
-    return Object.fromEntries(node.required.map((name) => [name, populated(record, name)]));
+  if (record)
+    return Object.fromEntries(
+      (node.required ?? ["fact"]).map((name) => [name, populated(record, name)]),
+    );
   if (node.items && !Array.isArray(node.items)) return [populated(node.items)];
   if (node.type?.includes("number")) return key === "recommendedOption" ? 0 : 1;
   if (node.type === "boolean") return true;
