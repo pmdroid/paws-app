@@ -158,7 +158,7 @@ export function* addWorkflowRunSteps<D>(
   return yield* mapRunSteps<D>(q, row);
 }
 
-/* Invariant: Called with the lock of the run. It writes only the steps that changed. */
+/* Invariant: Called with the lock of the run. It writes only the steps that changed, and nothing of a run that is over. */
 export function* saveWorkflowRunSteps(
   q: Q,
   before: WorkflowRunRow,
@@ -166,9 +166,16 @@ export function* saveWorkflowRunSteps(
   now: number,
 ): Steps<boolean> {
   const { workflowRun: r, workflowStep: s } = q.t;
+  const over = before.closed ?? (before.endedAt === null ? null : before.state);
+  const refuse = (what: string) => {
+    throw new Error(`Workflow run ${before.id} is ${over}, so ${what}.`);
+  };
   let changed = before.closed !== after.closed || before.state !== after.state;
+  if (changed && over !== null) refuse(`it can't become ${after.closed ?? after.state}`);
   for (const [name, row] of Object.entries(after.steps)) {
     if (Bun.deepEquals(row, before.steps[name])) continue;
+    if (over !== null)
+      refuse(`its step ${name} can't change from ${before.steps[name]?.state} to ${row.state}`);
     changed = true;
     yield* q.exec(
       q.orm

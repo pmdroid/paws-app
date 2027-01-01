@@ -34,4 +34,5 @@ export {
   leaveFlowSteps,
   MOST_TEXT,
 } from "./flows";
+export { assertRunMove, assertStepMove } from "./moves";
 export { itemFlowSteps } from "./shown";

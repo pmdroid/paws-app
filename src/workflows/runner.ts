@@ -18,7 +18,7 @@ import {
   type WorkflowStepRow,
 } from "../db";
 import { errorSummary, storable, storableJson } from "../core";
-import { BLOCK } from "../issue-flows";
+import { assertRunMove, assertStepMove, BLOCK } from "../issue-flows";
 import { Thing, type Event, type Step } from "../plugins";
 import { canonicalJson } from "../runner-protocol";
 import { personRefusalSteps } from "./access";
@@ -74,10 +74,10 @@ const decided = ({ definition, steps }: Run) =>
     ([id, { use }]) => use === DECISION && steps[id]?.state === "done",
   );
 
-const put = (run: Run, id: string, row: WorkflowStepRow): Run => ({
-  ...run,
-  steps: { ...run.steps, [id]: row },
-});
+const put = (run: Run, id: string, row: WorkflowStepRow): Run => {
+  assertStepMove(run, id, row.state);
+  return { ...run, steps: { ...run.steps, [id]: row } };
+};
 
 const takesOf = (run: Run, id: string) =>
   Object.fromEntries(
@@ -211,6 +211,7 @@ function* moveSteps(q: Q, context: With, was: Run, changed: Run): Steps<Run> {
   const came = new Map((yield* executionsSteps(q, waiting)).map((one) => [one.id, one]));
   let run = yield* followItemSteps(q, changed);
   if (run.closed) {
+    assertRunMove(was, run.closed);
     yield* endWorkflowRunSteps(q, was, run.closed, "The work was cancelled.", context.now);
     return run;
   }
@@ -219,6 +220,7 @@ function* moveSteps(q: Q, context: With, was: Run, changed: Run): Steps<Run> {
       run = put(run, id, ending(context.kit, run, id, came.get(execution)));
   for (;;) {
     const now = settle(run.definition, run.steps);
+    for (const [id, { state }] of Object.entries(now)) assertStepMove(run, id, state);
     const steps = Object.entries(run.steps).map(([id, row]) => [id, { ...row, ...now[id] }]);
     run = { ...run, steps: Object.fromEntries(steps) };
     const all = Object.entries(run.steps);
@@ -237,6 +239,7 @@ function* moveSteps(q: Q, context: With, was: Run, changed: Run): Steps<Run> {
       yield* cancelExecutionSteps(q, one.id, "The work went on without this step.", context.now);
   }
   const state = runState(run);
+  assertRunMove(was, state);
   if (yield* saveWorkflowRunSteps(q, was, { ...run, state }, context.now))
     yield* tellWorkSteps(q, run, context.now);
   yield* dropWorkSteps(q, run, context.now);
@@ -274,8 +277,10 @@ export function* beginSteps(
       subject,
     });
     if (last && (last.content === content || decided(last))) return last.id;
-    if (last && last.endedAt === null)
+    if (last && last.endedAt === null) {
+      assertRunMove(last, "replaced");
       yield* endWorkflowRunSteps(q, last, "replaced", "A newer version came.", context.now);
+    }
     const run = yield* addWorkflowRunSteps<Definition>(
       q,
       {
@@ -325,6 +330,7 @@ export function* personSteps(q: Q, context: With, who: Pressing, how: How): Step
   const next = yield* how(q, run);
   if (typeof next === "string") return refused(next);
   if (next.closed) {
+    assertRunMove(run, next.closed);
     yield* endWorkflowRunSteps(q, run, next.closed, "Somebody stopped the run.", context.now);
     yield* dropWorkSteps(q, next, context.now);
   } else yield* moveSteps(q, context, run, next);

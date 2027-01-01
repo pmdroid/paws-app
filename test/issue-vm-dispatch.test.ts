@@ -909,7 +909,7 @@ test.each(["boat", "host"])(
         provider: provider,
         now: clock.at,
       });
-      yield* markIssueVmAwakeSteps(q, { id: vm, now: clock.at });
+      yield* markIssueVmAwakeSteps(q, { id: vm, generation: 0, now: clock.at });
       return vm;
     });
     const drivers = createIssueVmDrivers(db, undefined, cloud());

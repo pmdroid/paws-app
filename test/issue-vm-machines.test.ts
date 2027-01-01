@@ -201,7 +201,10 @@ async function vm(db: Db, id: string, state: IssueVmState, hostRunnerId = HOST) 
       now: 1,
     }),
   );
-  if (state !== "creating") await db.run((q) => setIssueVmStateSteps(q, { id, state, now: 2 }));
+  const set = (next: IssueVmState) =>
+    db.run((q) => setIssueVmStateSteps(q, { id, generation: 0, state: next, now: 2 }));
+  if (state === "asleep") await set("awake");
+  if (state !== "creating") await set(state);
 }
 
 test("the systemd units list live paws-issue-vm units and start and stop them", async () => {

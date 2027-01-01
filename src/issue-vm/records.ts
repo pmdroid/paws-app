@@ -29,9 +29,10 @@ export function* recordIssueVmSteps(q: Q, input: NewIssueVm & { registry?: VmReg
 export type IssueVmStateChange =
   | { ok: true }
   | { ok: false; reason: "missing" }
-  | { ok: false; reason: "ended"; state: IssueVmState };
+  | { ok: false; reason: "ended" | "refused"; state: IssueVmState };
 
 const CLOSES_AWAKE: IssueVmState[] = ["asleep", "deleted", "failed"];
+const ENDED: IssueVmState[] = ["deleted", "failed"];
 
 export function* followIssueVmSpendSteps(q: Q, id: string, state: IssueVmState, now: number) {
   if (state === "awake") yield* openAwakeSteps(q, id, now);
@@ -47,7 +48,7 @@ function* openAwakeSteps(q: Q, id: string, now: number) {
 
 export function* setIssueVmStateSteps(
   q: Q,
-  input: { id: string; state: IssueVmState; now: number },
+  input: { id: string; generation: number; state: IssueVmState; now: number },
 ) {
   const changed = yield* updateLiveIssueVmStateSteps(q, input);
   if (changed > 0) {
@@ -56,15 +57,24 @@ export function* setIssueVmStateSteps(
   }
   const current = yield* issueVmByIdSteps(q, input.id);
   if (current === null) return { ok: false, reason: "missing" } satisfies IssueVmStateChange;
+  // Why: A refused answer says nothing about a VM that is still live, so it keeps costing.
+  if (!ENDED.includes(current.state))
+    return { ok: false, reason: "refused", state: current.state } satisfies IssueVmStateChange;
   yield* closeIssueVmAwakeSteps(q, { issueVmId: input.id, now: input.now });
   return { ok: false, reason: "ended", state: current.state } satisfies IssueVmStateChange;
 }
 
-export function* markIssueVmAwakeSteps(q: Q, input: { id: string; now: number }) {
+export function* markIssueVmAwakeSteps(
+  q: Q,
+  input: { id: string; generation: number; now: number },
+) {
   return yield* setIssueVmStateSteps(q, { ...input, state: "awake" });
 }
 
-export function* markIssueVmAsleepSteps(q: Q, input: { id: string; now: number }) {
+export function* markIssueVmAsleepSteps(
+  q: Q,
+  input: { id: string; generation: number; now: number },
+) {
   return yield* setIssueVmStateSteps(q, { ...input, state: "asleep" });
 }
 

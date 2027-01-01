@@ -26,6 +26,7 @@ import { createHash } from "node:crypto";
 import { agentListText, readAgentList } from "../runner-protocol";
 import { TERMINAL_WORK_ITEM_STATES, ulid } from "../core";
 import { type Q, type Steps } from "./db";
+import { journal } from "./journal";
 
 import { checkVmProviderState, type VmProviderState } from "./vm-provider";
 export type IssueVmProvider = string;
@@ -41,7 +42,22 @@ export const ISSUE_VM_STATES = [
 ] as const;
 export type IssueVmState = (typeof ISSUE_VM_STATES)[number];
 
+/* Invariant: Every writer of a VM's state takes the states that it may leave from here. A move that isn't listed is refused, so a late answer never brings back a VM that is being deleted. */
+export const ISSUE_VM_EDGES: Record<IssueVmState, readonly IssueVmState[]> = {
+  creating: ["awake", "unknown", "failed", "deleting", "deleted"],
+  awake: ["asleep", "unknown", "failed", "deleting", "deleted"],
+  asleep: ["awake", "unknown", "failed", "deleting", "deleted"],
+  unknown: ["awake", "asleep", "failed", "deleting"],
+  deleting: ["deleted"],
+  failed: ["deleting"],
+  // Why: Only `deleteLateIssueVmSteps` does this, for a VM that its provider made after Paws deleted it.
+  deleted: ["deleting"],
+};
+
 const ENDED_STATES: IssueVmState[] = ["deleted", "failed"];
+const LIVE_STATES = ISSUE_VM_STATES.filter((state) => !ENDED_STATES.includes(state));
+const statesBefore = (to: IssueVmState, among: readonly IssueVmState[] = LIVE_STATES) =>
+  among.filter((from) => ISSUE_VM_EDGES[from].includes(to));
 export const ISSUE_VM_KEEP_ITEM_STATES = ["running", "verifying", "recovering", "queued"];
 // Why: A quick answer then costs no sleep and wake.
 export const ISSUE_VM_ANSWER_GRACE_MS = 5 * 60_000;
@@ -234,11 +250,22 @@ export function* issueVmByIdSteps(q: Q, id: string) {
   return (row ?? null) as IssueVm | null;
 }
 
+/* Why: Called after a write that changed nothing. An older generation is an ordinary late answer, which its caller reports. */
+function* reportRefusedMoveSteps(
+  q: Q,
+  input: { id: string; generation: number; to: IssueVmState; before: IssueVmState[] },
+) {
+  const vm = yield* issueVmByIdSteps(q, input.id);
+  if (!vm || vm.generation !== input.generation || input.before.includes(vm.state)) return;
+  journal(`issue_vm_move_refused vm=${vm.id} from=${vm.state} to=${input.to}`);
+}
+
 export function* updateLiveIssueVmStateSteps(
   q: Q,
-  input: { id: string; state: IssueVmState; now: number },
+  input: { id: string; generation: number; state: IssueVmState; now: number },
 ) {
   const { issueVm: v } = q.t;
+  const before = statesBefore(input.state);
   const rows = yield* q.all(
     q.orm
       .update(v)
@@ -247,9 +274,10 @@ export function* updateLiveIssueVmStateSteps(
         stateAt: input.now,
         ...(input.state === "deleted" ? { deletedAt: input.now } : {}),
       })
-      .where(and(eq(v.id, input.id), notInArray(v.state, ENDED_STATES)))
+      .where(and(eq(v.id, input.id), eq(v.generation, input.generation), inArray(v.state, before)))
       .returning({ id: v.id }),
   );
+  if (!rows.length) yield* reportRefusedMoveSteps(q, { ...input, to: input.state, before });
   return rows.length;
 }
 
@@ -355,6 +383,7 @@ export function* moveIssueVmSteps(
   const { issueVm: v } = q.t;
   const { state, ...rest } = input.set;
   checkVmProviderState(rest.providerState);
+  const before = state === undefined ? LIVE_STATES : statesBefore(state);
   const rows = yield* q.all(
     q.orm
       .update(v)
@@ -364,15 +393,11 @@ export function* moveIssueVmSteps(
         ...(state === "deleted" ? { deletedAt: input.now } : {}),
         generation: input.generation + 1,
       })
-      .where(
-        and(
-          eq(v.id, input.id),
-          eq(v.generation, input.generation),
-          notInArray(v.state, ENDED_STATES),
-        ),
-      )
+      .where(and(eq(v.id, input.id), eq(v.generation, input.generation), inArray(v.state, before)))
       .returning({ id: v.id }),
   );
+  if (!rows.length && state !== undefined)
+    yield* reportRefusedMoveSteps(q, { ...input, to: state, before });
   return rows.length > 0;
 }
 
@@ -427,7 +452,7 @@ export function* claimIssueVmCreateSteps(
           failure: null,
           generation: vm.generation + 1,
         })
-        .where(where),
+        .where(and(where, inArray(v.state, statesBefore("deleted", ["creating"])))),
     );
     return { outcome: "retired", reason };
   }
@@ -963,6 +988,7 @@ export function* moveFailedIssueVmToDeletingSteps(
   input: { id: string; generation: number; now: number },
 ) {
   const { issueVm: v } = q.t;
+  const before = statesBefore("deleting", ["failed"]);
   const rows = yield* q.all(
     q.orm
       .update(v)
@@ -977,12 +1003,13 @@ export function* moveFailedIssueVmToDeletingSteps(
         and(
           eq(v.id, input.id),
           eq(v.generation, input.generation),
-          eq(v.state, "failed"),
+          inArray(v.state, before),
           isNull(v.deletedAt),
         ),
       )
       .returning({ id: v.id }),
   );
+  if (!rows.length) yield* reportRefusedMoveSteps(q, { ...input, to: "deleting", before });
   return rows.length === 1;
 }
 
@@ -999,7 +1026,13 @@ export function* deleteLateIssueVmSteps(q: Q, input: { id: string; now: number }
         releasedAt: sql`coalesce(${v.releasedAt}, ${now}::bigint)`,
         generation,
       })
-      .where(and(eq(v.id, id), inArray(v.state, ENDED_STATES), isNotNull(v.deletedAt)))
+      .where(
+        and(
+          eq(v.id, id),
+          inArray(v.state, statesBefore("deleting", ENDED_STATES)),
+          isNotNull(v.deletedAt),
+        ),
+      )
       .returning({ id: v.id }),
   );
   if (deleted) return true;
