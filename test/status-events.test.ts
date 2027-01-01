@@ -83,7 +83,8 @@ async function site(plugins: readonly Extension[], chosen = plugins) {
 
 test("each switch lets one part into the events of one plugin, and nothing else does", async () => {
   const first = board("first", ALL);
-  const { tell, turn, id, rows } = await site([first, board("second", ["share_issue_keys"])]);
+  const second = board("second", ["share_issue_keys"]);
+  const { tell, turn, id, rows } = await site([first, second]);
   const said = (await tell()).sort((a, b) => a.to.localeCompare(b.to));
   const plain = {
     ...{ repository: REPOSITORY, itemId: id, link: `https://paws.test/issues/${id}` },
@@ -118,6 +119,10 @@ test("each switch lets one part into the events of one plugin, and nothing else 
   expect(await partsWith({ share_workflow_words: true })).toEqual(words);
   const all = Object.fromEntries(ALL.map((name) => [name, true]));
   expect(await partsWith(all)).toEqual(["A-1", "Sort A-1", "Ask the Vault team"]);
+  await turn({ share_issue_keys: true }, second);
+  expect(await tell(3 * MINUTE)).toMatchObject([
+    { to: "second", issue: { key: "A-1", title: null }, status: plain.status },
+  ]);
   expect(await partsWith({})).toEqual([null, null, "Ask a person"]);
 });
 
