@@ -90,12 +90,14 @@ function mutate(full: FullStatus, scenario: Scenario): FixtureItem {
       const [typecheck, unit, review] = verdict.checks as [StatusCheck, StatusCheck, StatusCheck];
       const running: StatusCheck = {
         ...unit,
+        id: "test",
+        command: "bun test",
         state: "running",
         elapsedMs: 80_000,
         exitCode: undefined,
         stdout: undefined,
         liveTail:
-          "bun test v1.4.2\n\n✓ export worker > writes a manifest [12ms]\n31 of 48 tests complete",
+          "bun test v1.4.2\n\n✓ export worker > writes a manifest [12ms]\n✓ export worker > archives a report [31ms]",
       };
       const waiting: StatusCheck = { ...review, state: "pending", detail: null };
       Object.assign(verdict, {

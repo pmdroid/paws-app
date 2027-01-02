@@ -253,7 +253,9 @@ test("a mirrored progress post keeps its runner attribution even when its sessio
         questions: [],
         activities: [{ kind: "thought", at: at(2), body }],
       },
-      transcript: mirrored ? [{ kind: "system", at: at(1), text: body, pawsUpdate: true }] : [],
+      transcript: mirrored
+        ? [{ kind: "system", at: at(1), text: body, session: 1, pawsUpdate: true }]
+        : [],
     });
   expect(draw("Unknown", true, ["paws"]).match(/Codex review started/g)).toHaveLength(1);
   expect(draw("Codex", false, ["paws"])).toContain("Codex review started");

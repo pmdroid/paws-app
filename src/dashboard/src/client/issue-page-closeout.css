@@ -194,7 +194,7 @@
 }
 @container (max-width: 560px) {
   .issue-layout .issue-fold > summary {
-    grid-template-columns: 14px minmax(0, 1fr) auto 50px 15px;
+    grid-template-columns: 14px minmax(0, 1fr) auto 56px 15px;
     padding-inline: var(--s-2);
     gap: var(--s-2);
   }
@@ -209,7 +209,7 @@
   .issue-layout .issue-fold > summary {
     gap: 5px;
     padding-inline: 6px;
-    grid-template-columns: 14px minmax(0, 1fr) auto 46px 15px;
+    grid-template-columns: 14px minmax(0, 1fr) auto 56px 15px;
   }
   .issue-layout .issue-fold-label {
     gap: 1px 6px;
@@ -408,4 +408,104 @@
   .issue-conversation .issue-checks {
     margin-inline-start: 0;
   }
+}
+
+.check-attempt-line,
+.check-downloads,
+.check-findings li > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2) var(--s-3);
+}
+.check-attempt-line {
+  padding-top: var(--s-3);
+}
+.check-attempt-line .issue-attempt {
+  margin: 0;
+}
+.previous-revision,
+.check-downloads,
+.test-selection,
+.failed-test-file,
+.failed-test-line {
+  font-size: var(--t-meta);
+  color: var(--g7);
+}
+.issue-fold-body,
+.ci-failures {
+  overflow-wrap: anywhere;
+}
+.issue-layout
+  .issue-fold-body
+  > :is(.closeout-check-reason, .check-findings, .failed-tests, .test-selection, .check-downloads) {
+  margin: 0;
+  padding: var(--s-2) var(--s-3);
+}
+.issue-fold-body .closeout-check-reason {
+  color: var(--g8);
+  white-space: pre-wrap;
+}
+.check-downloads a,
+.ci-failures summary {
+  color: var(--accent-fg);
+  font-weight: 500;
+}
+.check-downloads p {
+  margin: 0;
+}
+.check-findings,
+.failed-tests {
+  display: grid;
+  gap: var(--s-3);
+  list-style: none;
+}
+.check-findings li {
+  padding: 0;
+  white-space: pre-wrap;
+  color: var(--g8);
+}
+.check-findings li > div {
+  margin-bottom: var(--s-1);
+  gap: var(--s-2);
+}
+.check-findings b {
+  color: var(--g9);
+  background: var(--g2);
+  font-size: var(--t-meta);
+  padding: 1px 6px;
+  border-radius: var(--radius-s);
+}
+.failed-tests > strong {
+  color: var(--bad-text);
+  font-size: var(--t-meta);
+}
+.failed-test-file,
+.failed-test-line {
+  display: block;
+  margin-top: var(--s-1);
+}
+.failed-test-file {
+  font-family: var(--font-mono);
+}
+.failed-test-line {
+  color: var(--g8);
+}
+.failed-test[open] .failed-test-line {
+  display: none;
+}
+:is(.test-selection, .failed-tests, .ci-failures) summary {
+  cursor: pointer;
+}
+.test-selection li,
+.ci-failures .issue-ci-jobs li {
+  padding-block: var(--s-1);
+}
+.test-selection ul {
+  max-height: 12rem;
+  overflow: auto;
+  padding: var(--s-2) var(--s-4);
+}
+.ci-failures .issue-ci-jobs span {
+  margin-top: var(--s-1);
 }

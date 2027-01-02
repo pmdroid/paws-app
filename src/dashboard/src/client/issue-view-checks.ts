@@ -1,4 +1,4 @@
-import { checkOutput, testProgress } from "./check-output";
+import { checkOutput, runningTestProgress } from "./check-output";
 import type {
   IssueDetailResponse,
   StatusAgentCheck,
@@ -53,7 +53,6 @@ const GLYPHS: Record<CheckProgressKind, Parameters<typeof detailGlyph>[0]> = {
   inconclusive: "stopped",
   running: "running",
   pending: "queued",
-  stale: "queued",
   passed: "merged",
   skipped: "queued",
 };
@@ -110,7 +109,7 @@ function checkRow(
       : "";
   const broken = progress.kind === "failed" || progress.kind === "inconclusive";
   const detail =
-    !open && broken && check.detail
+    !open && broken && check.detail && !check.failedTests?.shown.length
       ? `<p class="issue-fold-note">${esc(check.detail.trim().split("\n")[0]?.slice(0, 250) ?? "")}</p>`
       : "";
   const head = `${detailGlyph(GLYPHS[progress.kind])}
@@ -131,7 +130,7 @@ export function issueViewChecks(
   const attempt = shownAttempt(verdict, view);
   const time = Date.parse(generatedAt);
   const stale = attemptStale(verdict, attempt, context.head);
-  const all = attempt.checks.map((check) => ({ check, progress: checkProgress(check, stale) }));
+  const all = attempt.checks.map((check) => ({ check, progress: checkProgress(check) }));
   const checks = attempt.checks;
   const active = checks.filter((check) => check.state === "running" || check.state === "pending");
   const failed = checks.filter(checkFailed);
@@ -161,11 +160,8 @@ export function issueViewChecks(
         .filter(Boolean)
         .join(" · ");
       const broken = progress.kind === "failed" || progress.kind === "inconclusive";
-      const guidance = broken
-        ? failedCheckGuidance(verdict, check, context.decisionHref)
-        : progress.kind === "stale"
-          ? `Ran on ${attempt.headSha?.slice(0, 7) ?? "an older revision"}; the current revision is checked again.`
-          : "";
+      const guidance =
+        broken && !stale ? failedCheckGuidance(verdict, check, context.decisionHref) : "";
       const notes = `${meta ? `<p class="issue-fold-note">${meta}</p>` : ""}${guidance ? `<p class="issue-fold-note" data-check-guidance>${esc(guidance)}</p>` : ""}`;
       const id = checkAnchor(attempt.number, check.id, verdict.itemId);
       const open = selected?.id === check.id;
@@ -177,7 +173,10 @@ export function issueViewChecks(
       return checkRow(check, progress, open, `id="${id}"`, action, body, time);
     })
     .join("");
-  const indicator = attemptIndicator(verdict, attempt.number, detailed);
+  const previous = stale
+    ? `<span class="previous-revision">Earlier revision${attempt.headSha ? ` <code>${esc(attempt.headSha.slice(0, 7))}</code>` : ""}</span>`
+    : "";
+  const indicator = `<div class="check-attempt-line">${attemptIndicator(verdict, attempt.number, detailed)}${previous}</div>`;
   const warning = ciFailedWhilePending(context.ciRuns, attempt)
     ? '<p class="issue-fold-note" role="status">CI failed for this commit while tests are pending.</p>'
     : "";
@@ -223,7 +222,7 @@ function foldOutput(
   const stdout = log?.status === "loaded" ? log.stdout : check.stdout;
   const live =
     check.state === "running" && check.liveTail
-      ? `<div class="check-terminal">${testProgress(check.liveTail)}${checkOutput(key + "-live", check.liveTail, "Latest check output", true, { command: checkCommand(check) })}</div><p class="issue-fold-note">Full log available when the check finishes.</p>`
+      ? `<div class="check-terminal">${runningTestProgress(check)}${checkOutput(key + "-live", check.liveTail, "Latest check output", true, { command: checkCommand(check) })}</div><p class="issue-fold-note">Full log available when the check finishes.</p>`
       : "";
   const body =
     live ||
@@ -259,7 +258,7 @@ function agentChecksGroup(checks: readonly StatusAgentCheck[], input: ChecksInpu
       command: agent.command ?? "",
       elapsedMs: Number.isFinite(elapsed) && elapsed >= 0 ? elapsed : null,
     } satisfies StatusCheck;
-    return { check, progress: checkProgress(check, false) };
+    return { check, progress: checkProgress(check) };
   });
   const html = orderChecks(rows)
     .map(({ check, progress }) => {

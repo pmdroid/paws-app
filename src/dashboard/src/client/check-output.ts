@@ -10,6 +10,7 @@ import {
   WrapText,
   X,
 } from "lucide-react";
+import type { StatusCheck } from "../contract";
 import { issueIcon } from "./issue-icons";
 import { esc } from "./format";
 import { ansiToHtml, stripAnsi } from "./ansi";
@@ -55,6 +56,15 @@ export function streamToolbar(
     ${link ? tool("copy-check-link", "Copy link", issueIcon(Link2)) : ""}
     ${download ? tool("download-output", "Download output", issueIcon(Download)) : ""}
     </div></div>`;
+}
+
+export function runningTestProgress(check: StatusCheck) {
+  if (check.state !== "running" || check.waiting) return "";
+  const reported = check.liveTail && testProgress(check.liveTail);
+  if (reported) return reported;
+  return check.id === "test" || check.testSelection
+    ? '<div class="tests-running" role="progressbar" aria-label="Running tests"></div>'
+    : "";
 }
 
 export function testProgress(text: string) {

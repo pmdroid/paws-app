@@ -107,7 +107,7 @@ const server = Bun.serve({
       check.liveTail =
         Array.from({ length: 4096 }, (_, i) =>
           i === 720 ? "(fail) writes the archive" : "(pass) export " + i,
-        ).join("\n") + "\n4096 of 5000 tests complete";
+        ).join("\n") + "\n(pass) export 4096";
       return Response.json(data);
     }
     return (
@@ -437,7 +437,10 @@ try {
     await runningCheck.click();
     const reader = logs.locator(".check-reader");
     await expect(reader.locator("[data-line]")).toHaveCount(150);
-    await expect(logs.getByRole("progressbar")).toHaveAttribute("value", "4096");
+    const progress = logs.getByRole("progressbar", { name: "Running tests" });
+    await expect(progress).toBeVisible();
+    expect(await progress.getAttribute("aria-valuenow")).toBeNull();
+    await expect(logs.locator(".check-counts")).toHaveCount(0);
     await reader.getByRole("button", { name: "Pause" }).click();
     await reader.getByRole("button", { name: "Previous lines" }).click();
     await expect(reader.locator("[data-line]").first()).toHaveAttribute("data-line", "3798");

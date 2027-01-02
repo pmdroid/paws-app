@@ -108,34 +108,27 @@ test("only the agent pass reused by the selected attempt is shown once", () => {
 
 test("each check state reads as its own kind, and decisions keep their meaning", () => {
   const kinds = (["pending", "running", "passed", "failed", "skipped"] as const).map(
-    (state) => checkProgress(check("x", { state }), false).kind,
+    (state) => checkProgress(check("x", { state })).kind,
   );
   expect(kinds).toEqual(["pending", "running", "passed", "failed", "skipped"]);
   for (const state of ["blocked", "exhausted", "stopped"] as const)
-    expect(checkProgress(check("x", { state }), false)).toEqual({
+    expect(checkProgress(check("x", { state }))).toEqual({
       kind: "inconclusive",
       label: "Inconclusive",
     });
-  expect(checkProgress(check("x", { state: "passed" }), true).kind).toBe("stale");
-  expect(checkProgress(check("x", { state: "running" }), true).kind).toBe("running");
   const approval = { questionId: null, head: HEAD, by: "Ada", reason: null, at: null };
   expect(
-    checkProgress(
-      check("rule", { state: "failed", approval: { ...approval, state: "bypassed" } }),
-      false,
-    ),
+    checkProgress(check("rule", { state: "failed", approval: { ...approval, state: "bypassed" } })),
   ).toEqual({ kind: "passed", label: "Bypassed" });
   expect(
-    checkProgress(
-      check("rule", { state: "failed", approval: { ...approval, state: "approved" } }),
-      false,
-    ).label,
+    checkProgress(check("rule", { state: "failed", approval: { ...approval, state: "approved" } }))
+      .label,
   ).toBe("Approved");
 });
 
 test("failed checks come first, then inconclusive, running and pending", () => {
   const rows = (["passed", "pending", "running", "stopped", "failed", "skipped"] as const).map(
-    (state) => ({ id: state, progress: checkProgress(check(state, { state }), false) }),
+    (state) => ({ id: state, progress: checkProgress(check(state, { state })) }),
   );
   expect(orderChecks(rows).map((row) => row.id)).toEqual([
     "failed",
@@ -241,7 +234,9 @@ test("the check list distinguishes every state, failed first, with attempts and 
     evidence: [],
     decisionHref: "",
   });
-  expect(stale).toContain('data-check-progress="stale"');
+  expect(stale.match(/Earlier revision/g)).toHaveLength(1);
+  expect(stale).toContain('data-check-progress="failed"');
+  expect(stale).not.toContain("Paws sends the findings");
 });
 
 test("the selected check shows only its own attempt's evidence", () => {
@@ -387,4 +382,82 @@ test("the rail shows the pull request's commits", () => {
     verdict([attempt(1)]),
   );
   expect(open).toContain("<dt>Verified commit</dt><dd><code>aaaaaaa</code></dd>");
+});
+
+function openCheck(row: StatusCheck) {
+  const view = emptyCloseoutView();
+  view.issueCheck = { "ENG-1\n1": row.id };
+  return issueViewChecks(
+    verdict([attempt(1, { checks: [row] })]),
+    view,
+    null,
+    "2026-12-20T17:50:00.000Z",
+    true,
+  );
+}
+
+test("review findings use the actual review, with no empty command terminal", () => {
+  const review = check("security-review", {
+    kind: "review",
+    command: "",
+    evidencePath: "report.json",
+    findings: "P2 src/run.ts:14: Keep <state> alive.\nMore context\nP1 src/queue.ts:17: Retry",
+  });
+  const html = openCheck(review);
+  expect(html).toContain("<code>src/run.ts:14</code>");
+  expect(html).toContain("Keep &lt;state&gt; alive.\nMore context");
+  expect(html).toContain("<code>src/queue.ts:17</code>");
+  expect(html).toContain("kind=evidence");
+  expect(html).not.toContain("check-terminal");
+  expect(html).not.toContain("--independent");
+  const output = openCheck({ ...review, stdout: "Review output" });
+  expect(output).toContain("Review output");
+  expect(output).not.toContain("--independent");
+});
+
+test("test failures and downloads appear once, with selection reasons on demand", () => {
+  const html = openCheck(
+    check("test", {
+      state: "failed",
+      detail: "command exited 1\nFailed tests (1):\n- unit.ts: retries: missing value",
+      failedTests: {
+        total: 1,
+        shown: [{ name: "retries", file: "unit.ts", message: "missing value", kind: "failed" }],
+      },
+      testSelection: {
+        selected: 214,
+        base: BASE,
+        head: HEAD,
+        mode: "selected",
+        reasons: ["Only direct tests"],
+      },
+      truncated: true,
+      logPath: "test.log",
+      evidencePath: "test.json",
+      stderr: "error: check failed",
+    }),
+  );
+  expect(html.match(/missing value/g)).toHaveLength(1);
+  expect(html.match(/>Full log<\/a>/g)).toHaveLength(1);
+  expect(html).toContain("kind=evidence");
+  expect(html).toContain('<details class="test-selection"');
+  expect(html).toContain("<li>Only direct tests</li>");
+  expect(html).not.toContain('title="Only direct tests"');
+});
+
+test("running tests show activity until the runner reports a valid count", () => {
+  const running = check("test", { state: "running", elapsedMs: 42000 });
+  for (const liveTail of [undefined, "(pass) example", "9 of 3 tests complete"]) {
+    const html = openCheck({ ...running, liveTail });
+    expect(html).toContain('role="progressbar" aria-label="Running tests"');
+    expect(html).not.toContain("check-counts");
+  }
+  const reported = openCheck({ ...running, liveTail: "2 of 8 tests complete" });
+  expect(reported).toContain("25%");
+  expect(reported).not.toContain("tests-running");
+  expect(openCheck({ ...running, id: "lint" })).not.toContain("tests-running");
+  expect(
+    openCheck({ ...running, waiting: { kind: "line", line: "Waiting for capacity" } }),
+  ).not.toContain("tests-running");
+  expect(openCheck({ ...running, state: "passed" })).not.toContain("tests-running");
 });

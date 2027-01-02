@@ -104,7 +104,7 @@ export function ciRunsRail(runs: CiRuns): string {
       const href = safeHref(run.url);
       const jobs =
         failed && run.failedJobs.length
-          ? `<ul role="list" class="issue-ci-jobs">${run.failedJobs
+          ? `<details class="ci-failures" id="ci-failures-${esc(String(run.runId))}-${run.attempt}"><summary>${run.failedJobs.length} failed ${run.failedJobs.length === 1 ? "job" : "jobs"}</summary><ul role="list" class="issue-ci-jobs">${run.failedJobs
               .map(
                 (job) =>
                   `<li><b>${esc(job.name)}</b>${job.tests
@@ -115,7 +115,7 @@ export function ciRunsRail(runs: CiRuns): string {
                     )
                     .join("")}</li>`,
               )
-              .join("")}</ul>`
+              .join("")}</ul></details>`
           : "";
       return `<div class="issue-fold-row" role="listitem" data-ci-run="${failed ? "failed" : running ? "running" : passed ? "passed" : "other"}">${glyph}<span class="issue-fold-label">${run.kind === "candidate" ? "Candidate" : "Pull request"} <code title="${esc(run.head)}">${esc(run.head.slice(0, 7))}</code></span><small>${esc(state)}${run.attempt > 1 ? ` · attempt ${run.attempt}` : ""}</small></div>${href || jobs ? `<div class="issue-fold-note">${jobs}${href ? `<a class="issue-text-action" href="${esc(href)}">${viewOnCodeHost()}</a>` : ""}</div>` : ""}`;
     })
