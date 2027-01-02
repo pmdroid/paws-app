@@ -342,7 +342,11 @@ export {
   type HostAddresses,
 } from "./host-address";
 export { CodeHostError, isCodeHostError } from "./code-host-error";
-export { IssueSourceRateLimit, isIssueSourceRateLimit } from "./issue-source-rate-limit";
+export {
+  IssueSourceRateLimit,
+  isIssueSourceRateLimit,
+  issueSourceRateLimitIn,
+} from "./issue-source-rate-limit";
 export * from "./merge-wait";
 export * from "./closeout-result";
 export * from "./slot-wait";

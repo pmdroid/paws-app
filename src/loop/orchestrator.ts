@@ -652,7 +652,7 @@ import {
   type ItemWait,
   type SchedulerOptions,
 } from "../scheduler";
-import { isIssueSourceRateLimit, untilAborted } from "../core";
+import { issueSourceRateLimitIn, untilAborted } from "../core";
 import {
   ASK_TEAM_REASON,
   answerSteps,
@@ -4393,14 +4393,9 @@ export class Orchestrator {
         const message = error instanceof Error ? error.message : String(error);
         const rewritten = savedWorkRewrittenIn(error);
         const notOnBranch = savedWorkNotOnBranchIn(error);
-        if (
-          (isIssueSourceRateLimit(error) || LINEAR_RATE_LIMITED.test(message)) &&
-          (current.state === "running" || current.state === "verifying")
-        )
-          await this.continueAfterRateLimit(
-            current,
-            isIssueSourceRateLimit(error) ? error.retryAfterMs : 0,
-          );
+        const limited = issueSourceRateLimitIn(error);
+        if (limited && (current.state === "running" || current.state === "verifying"))
+          await this.continueAfterRateLimit(current, limited.retryAfterMs);
         else if (error instanceof AgentHungError) {
           if (current.state === "running") await this.askAgentHung(current, run.id, error);
         } else if (
@@ -13088,7 +13083,6 @@ const PUSH_CONFLICT_RESTARTED =
   "Your commits conflict with the branch on GitHub, so Paws starts a new turn to resolve that. End your turn now without further changes.";
 const ACCEPTED_ON_REMOTE =
   "The branch on GitHub already has the work Closeout accepted, so Paws sent it to the merge queue. End your turn now without further changes.";
-const LINEAR_RATE_LIMITED = /Linear GraphQL: RATELIMITED/;
 const FOREIGN_PULL_REASON = "foreign_pull";
 const FOLDER_LOOK_MS = 60_000;
 const RATE_LIMIT_RETRY_MS = 5_000;
