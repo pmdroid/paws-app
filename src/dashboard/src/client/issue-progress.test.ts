@@ -461,3 +461,24 @@ test("running tests show activity until the runner reports a valid count", () =>
   ).not.toContain("tests-running");
   expect(openCheck({ ...running, state: "passed" })).not.toContain("tests-running");
 });
+
+test("a new CI wait is separate from the recorded attempt's results", () => {
+  const v = verdict([attempt(1)], {
+    checks: [
+      check("test", {
+        state: "pending",
+        waiting: {
+          kind: "ci",
+          check: "test",
+          head: NEW_HEAD,
+          runUrl: null,
+          since: "2026-12-20T17:40:00.000Z",
+        },
+      }),
+    ],
+  });
+  const html = issueViewChecks(v, emptyCloseoutView(), null, "2026-12-20T17:50:00.000Z", true);
+  expect(html).toContain("Earlier revision <code>aaaaaaa</code>");
+  expect(html).toContain("Waiting for CI on <code>bbbbbbb</code>");
+  expect(html).toContain('data-check-progress="passed"');
+});

@@ -129,7 +129,9 @@ export function issueViewChecks(
 ): string {
   const attempt = shownAttempt(verdict, view);
   const time = Date.parse(generatedAt);
-  const stale = attemptStale(verdict, attempt, context.head);
+  const wait = verdict.checks.find((check) => check.waiting?.kind === "ci")?.waiting;
+  const candidate = wait?.kind === "ci" ? wait.head : null;
+  const stale = attemptStale(verdict, attempt, candidate || context.head);
   const all = attempt.checks.map((check) => ({ check, progress: checkProgress(check) }));
   const checks = attempt.checks;
   const active = checks.filter((check) => check.state === "running" || check.state === "pending");
@@ -173,10 +175,14 @@ export function issueViewChecks(
       return checkRow(check, progress, open, `id="${id}"`, action, body, time);
     })
     .join("");
+  const current =
+    candidate && stale
+      ? `<span class="current-ci" role="status">Waiting for CI on <code>${esc(candidate.slice(0, 7))}</code></span>`
+      : "";
   const previous = stale
     ? `<span class="previous-revision">Earlier revision${attempt.headSha ? ` <code>${esc(attempt.headSha.slice(0, 7))}</code>` : ""}</span>`
     : "";
-  const indicator = `<div class="check-attempt-line">${attemptIndicator(verdict, attempt.number, detailed)}${previous}</div>`;
+  const indicator = `<div class="check-attempt-line">${attemptIndicator(verdict, attempt.number, detailed)}${previous}${current}</div>`;
   const warning = ciFailedWhilePending(context.ciRuns, attempt)
     ? '<p class="issue-fold-note" role="status">CI failed for this commit while tests are pending.</p>'
     : "";

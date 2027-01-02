@@ -261,8 +261,8 @@
   padding: 0;
   list-style: none;
 }
-.issue-layout .issue-ci-jobs span {
-  display: block;
+.issue-layout .issue-ci-jobs ul {
+  padding-left: 0;
 }
 .issue-layout .issue-pr-facts {
   display: grid;
@@ -424,6 +424,10 @@
 .check-attempt-line .issue-attempt {
   margin: 0;
 }
+.current-ci {
+  font-size: var(--t-meta);
+  color: var(--accent-fg);
+}
 .previous-revision,
 .check-downloads,
 .test-selection,
@@ -497,15 +501,14 @@
 :is(.test-selection, .failed-tests, .ci-failures) summary {
   cursor: pointer;
 }
-.test-selection li,
-.ci-failures .issue-ci-jobs li {
+.test-selection li {
   padding-block: var(--s-1);
+}
+.issue-ci-jobs li + li {
+  margin-block-start: var(--s-1);
 }
 .test-selection ul {
   max-height: 12rem;
   overflow: auto;
   padding: var(--s-2) var(--s-4);
-}
-.ci-failures .issue-ci-jobs span {
-  margin-top: var(--s-1);
 }
