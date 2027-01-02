@@ -443,7 +443,9 @@ test("the check list distinguishes every state, failed first, with attempts and 
   const html = issueViewChecks(v, emptyCloseoutView(), null, "2026-12-20T17:50:00.000Z", true);
   const order = [...html.matchAll(/data-check-progress="([a-z]+)"/g)].map((match) => match[1]);
   expect(order).toEqual(["failed", "inconclusive", "running", "pending", "passed", "skipped"]);
-  expect(html).toContain("1 failed, 1 inconclusive, 1 passed");
+  expect(html).toContain("Attempt 1 of 3");
+  expect(html).not.toContain("1 failed, 1 inconclusive, 1 passed");
+  expect(html).not.toContain("data-check-attempt=");
   expect(html).toContain("attempt 2");
   expect(html).toContain("Paws sends the findings to the agent and checks again: round 1 of 3.");
   const stale = issueViewChecks(v, emptyCloseoutView(), null, "2026-12-20T17:50:00.000Z", true, {

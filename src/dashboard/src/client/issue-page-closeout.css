@@ -303,41 +303,58 @@
 .issue-conversation .issue-checks h2 {
   margin: 0;
 }
-.issue-check-summary {
+.issue-attempt,
+.attempt-bars,
+.attempt-picker {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: var(--s-1) var(--s-3);
-  min-height: 40px;
-  color: var(--g7);
+}
+.issue-attempt {
+  gap: var(--s-2);
+  min-height: 36px;
+  color: var(--g8);
+  font-size: var(--t-meta);
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
-#issue-closeout-heading {
-  color: var(--g8);
-  font-size: var(--t-body);
-  font-weight: 500;
+.attempt-bars {
+  gap: 3px;
+  max-width: 40%;
 }
-#issue-closeout-heading svg {
-  color: var(--g7);
+.attempt-bars span {
+  width: 16px;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--g4);
 }
-.issue-check-summary small {
-  font-size: var(--t-meta);
+.attempt-bars .current {
+  background: var(--accent);
 }
-.issue-check-summary [data-check-count] {
-  margin-left: auto;
+.attempt-bars .past {
+  background: color-mix(in srgb, var(--accent) 45%, var(--g3));
 }
-.issue-check-summary [data-check-count^="Running"] {
+.attempt-picker {
+  position: relative;
+}
+.attempt-picker select {
+  appearance: none;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  height: 34px;
+  padding: 0 21px 0 0;
+  border-radius: var(--radius-s);
+}
+.attempt-picker select:hover {
   color: var(--accent-fg);
 }
-.issue-check-summary [data-check-count^="Running"]::before {
-  display: inline-block;
-  content: "";
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: currentColor;
-  margin-inline-end: 7px;
-  vertical-align: middle;
+.attempt-picker svg {
+  pointer-events: none;
+  position: absolute;
+  right: 2px;
+  color: var(--g7);
 }
 .issue-check-stream .issue-fold {
   border: 0;
@@ -356,11 +373,6 @@
 }
 .issue-check-stream .issue-fold-note {
   margin: var(--s-1) var(--s-2);
-}
-@container (max-width:540px) {
-  .issue-check-summary .issue-check-revision {
-    display: none;
-  }
 }
 @container issue-detail (max-width:850px) {
   .issue-conversation .issue-checks {

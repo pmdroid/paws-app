@@ -7,7 +7,7 @@ import type {
   StatusItem,
   StatusVerdict,
 } from "../contract";
-import { ShieldCheck } from "lucide-react";
+import { ChevronDown } from "lucide-react";
 import { issueIcon } from "./issue-icons";
 import { durationLabel, esc, utcClock } from "./format";
 import { detailGlyph } from "./issue-detail";
@@ -158,25 +158,7 @@ export function issueViewChecks(
       return `<details class="issue-fold" role="listitem" id="${id}" data-check-progress="${progress.kind}"${open ? " open" : ""}><summary data-action="issue-check-select" data-item="${esc(verdict.itemId)}" data-attempt="${attempt.number}" data-check="${esc(check.id)}" data-open="${open}"${open && liveOutput ? ' aria-controls="issue-live-output"' : ""}>${head}</summary>${open ? `<div class="issue-fold-body">${notes}${output}</div>` : ""}</details>${open ? "" : detail}`;
     })
     .join("");
-  const attempts =
-    detailed && attemptsOf(verdict).length > 1
-      ? `<div class="closeout-timeline" aria-label="Check attempts">${attemptsOf(verdict)
-          .map(
-            (entry) =>
-              `<button class="closeout-chip" type="button" id="issue-attempt-${esc(verdict.itemId)}-${entry.number}" data-action="closeout-attempt" data-item="${esc(verdict.itemId)}" data-attempt="${entry.number}" aria-pressed="${entry.number === attempt.number}">Attempt ${entry.number}</button>`,
-          )
-          .join("")}</div>`
-      : "";
-  const commit = attempt.headSha ? ` <code>${esc(attempt.headSha.slice(0, 7))}</code>` : "";
-  const count = passCount(all.map(({ progress }) => progress.kind));
-  const state =
-    !failed.length && active.some((check) => check.state === "running") ? "Running · " + count : "";
-  const heading = checkHeading(
-    context.decisionHref ? "Awaiting decision" : state || count,
-    detailed
-      ? `Attempt ${attempt.number} of ${verdict.maxAttempts}${commit ? " ·" + commit : ""}`
-      : "",
-  );
+  const indicator = attemptIndicator(verdict, attempt.number, detailed);
   const warning = ciFailedWhilePending(context.ciRuns, attempt)
     ? '<p class="issue-fold-note" role="status">CI failed for this commit while tests are pending.</p>'
     : "";
@@ -184,15 +166,31 @@ export function issueViewChecks(
   const body = liveOutput
     ? `<div class="issue-check-stream">${list}<div id="issue-live-output">${liveOutput}</div></div>`
     : list;
-  return `<section id="issue-closeout" class="issue-checks-group" data-closeout-item="${esc(verdict.itemId)}" aria-labelledby="issue-closeout-heading">${heading}${warning}<div id="issue-closeout-body">${attempts}${body}${keptDecisionsList(context.decisions ?? [])}</div></section>`;
+  return `<section id="issue-closeout" class="issue-checks-group" data-closeout-item="${esc(verdict.itemId)}" aria-label="Closeout checks">${indicator}${warning}<div id="issue-closeout-body">${body}${keptDecisionsList(context.decisions ?? [])}</div></section>`;
 }
 
-function checkHeading(status: string, revision = ""): string {
-  return `<div class="issue-check-summary">
-    <h2 id="issue-closeout-heading">${issueIcon(ShieldCheck)}Closeout checks</h2>
-    ${revision ? `<small class="issue-check-revision">${revision}</small>` : ""}
-    <small data-check-count="${esc(status)}">${esc(status)}</small>
-  </div>`;
+function attemptIndicator(verdict: StatusVerdict, current: number, detailed: boolean): string {
+  const attempts = attemptsOf(verdict);
+  const total = Math.max(verdict.maxAttempts, attempts.at(-1)!.number);
+  const attemptLabel = (number: number) => `Attempt ${number} of ${total}`;
+  const bars =
+    total <= 8
+      ? `<span class="attempt-bars" aria-hidden="true">${Array.from(
+          { length: total },
+          (_, i) =>
+            `<span class="${i + 1 === current ? "current" : i + 1 < current ? "past" : "future"}"></span>`,
+        ).join("")}</span>`
+      : "";
+  const picker =
+    detailed && attempts.length > 1
+      ? `<span class="attempt-picker"><select id="issue-check-attempt" data-check-attempt="${esc(verdict.itemId)}" aria-label="Check attempt">${attempts
+          .map(
+            ({ number }) =>
+              `<option value="${number}"${number === current ? " selected" : ""}>${attemptLabel(number)}</option>`,
+          )
+          .join("")}</select>${issueIcon(ChevronDown)}</span>`
+      : attemptLabel(current);
+  return `<div class="issue-attempt">${bars}${picker}</div>`;
 }
 
 function foldOutput(
@@ -309,7 +307,7 @@ export function issueChecks(input: ChecksInput): { main: string; rail: string; a
   });
   const pending =
     !closeout && ["running", "verifying", "awaiting_input"].includes(item.state)
-      ? `<section id="issue-closeout" class="issue-checks-group" aria-labelledby="issue-closeout-heading">${checkHeading(item.state === "awaiting_input" ? "Awaiting decision" : "Pending")}<div id="issue-closeout-body"><p class="issue-fold-note">No Closeout checks have been reported yet.</p></div></section>`
+      ? `<section id="issue-closeout" class="issue-checks-group" aria-label="Closeout checks"><div id="issue-closeout-body"><p class="issue-fold-note">No Closeout checks have been reported yet.</p></div></section>`
       : "";
   return {
     main: group(closeout || pending),

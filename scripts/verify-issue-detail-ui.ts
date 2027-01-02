@@ -324,8 +324,10 @@ try {
     await expect(page.locator("#issue-details #issue-closeout")).toHaveCount(0);
     await expect(page.locator(".issue-conversation #issue-closeout")).toHaveCount(0);
     await expect(logs.locator("#issue-closeout-body")).toBeVisible();
-    await expect(logs.getByRole("heading", { name: "Closeout checks", exact: true })).toBeVisible();
-    await expect(logs.getByRole("button", { name: /Closeout checks/ })).toHaveCount(0);
+    await expect(logs.getByText("Closeout checks", { exact: true })).toHaveCount(0);
+    await expect(logs.locator(".issue-attempt")).toHaveText("Attempt 1 of 3");
+    await expect(logs.locator(".attempt-bars > span")).toHaveCount(3);
+    await expect(logs.locator(".attempt-bars > span").first()).toHaveClass("current");
     const runningCheck = logs.locator('[data-check-progress="running"] > summary');
     await expect(logs.locator("#issue-live-output")).toBeVisible();
     await runningCheck.click();
@@ -368,6 +370,17 @@ try {
     delete test.liveTail;
     test.stdout = "PASS setup\n";
     test.stderr = "running\n".repeat(300) + "FAIL export\nExpected: csv\nReceived: json\n";
+    const verdict = failed.verdicts.find((entry) => entry.checks.includes(test))!;
+    verdict.attempt = 2;
+    verdict.attempts = [1, 2].map((number) => ({
+      number,
+      decision: "rejected",
+      startedAt: failed.generatedAt,
+      baseSha: verdict.baseSha,
+      headSha: verdict.headSha,
+      policyDigest: null,
+      checks: number === 2 ? verdict.checks : [{ ...test, id: "earlier-test" }],
+    }));
     await page.route("**/api" + checks.path, (route) => route.fulfill({ json: failed }));
     await page.route("**/api" + checks.path + "/attempts/*/checks/*/log", (route) =>
       route.fulfill({
@@ -381,6 +394,14 @@ try {
       }),
     );
     await page.reload();
+    const attempts = logs.getByRole("combobox", { name: "Check attempt" });
+    await expect(attempts).toHaveValue("2");
+    await expect(attempts.locator("option")).toHaveText(["Attempt 1 of 3", "Attempt 2 of 3"]);
+    await attempts.selectOption("1");
+    await expect(logs.locator(".attempt-bars > span").first()).toHaveClass("current");
+    await expect(logs.getByText("earlier-test", { exact: true })).toBeVisible();
+    await attempts.selectOption("2");
+    await expect(logs.locator(".attempt-bars > span").nth(1)).toHaveClass("current");
     const terminal = logs.locator(".check-terminal");
     const stdout = terminal.getByRole("button", { name: /^stdout/ });
     const stderr = terminal.getByRole("button", { name: /^stderr/ });

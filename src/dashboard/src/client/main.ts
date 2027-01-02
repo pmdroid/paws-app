@@ -308,6 +308,11 @@ router.subscribe((state) => {
 });
 document.addEventListener("change", (event) => {
   const target = event.target;
+  if (target instanceof HTMLSelectElement && target.dataset.checkAttempt) {
+    closeout.attempt[target.dataset.checkAttempt] = Number(target.value);
+    paint();
+    return;
+  }
   if (target instanceof HTMLSelectElement && target.dataset.issueProjectFilter !== undefined) {
     setIssueFilter({ project: target.value });
     closeIssuePicker(target);
