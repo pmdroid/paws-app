@@ -158,8 +158,10 @@ test("a transcript from before the field opens as one session, with the end of i
       ...[x.session, x.text, x.turnEnded],
     ]),
   ).toEqual([
-    [1, "Starting on runner-a.\nOne", undefined],
+    [1, "Starting on runner-a.\n", undefined],
+    [1, "One", undefined],
     [1, "Agent turn ended: end_turn", true],
-    [1, "Starting on runner-a.\nTwo", undefined],
+    [1, "Starting on runner-a.\n", undefined],
+    [1, "Two", undefined],
   ]);
 });
