@@ -105,6 +105,7 @@
   gap: 0;
 }
 .issue-layout .issue-fold {
+  scroll-margin-block-start: min(30dvh, 14rem);
   border-bottom: 1px solid var(--g3);
 }
 .issue-layout .issue-fold-row {
