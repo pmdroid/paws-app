@@ -291,6 +291,25 @@ test("an answer that breaks or that the runner leaves is cut, and the provider i
   expect(await w.rows()).toHaveLength(2);
 });
 
+test("a call that ends just before its answer comes is closed too", async () => {
+  const sent = Promise.withResolvers<void>();
+  const w = await world({
+    route: (async (_url: string, init: RequestInit) => {
+      const ended = new Promise((resolve) => init.signal!.addEventListener("abort", resolve));
+      sent.resolve();
+      await ended;
+      return new Response(new ReadableStream());
+    }) as unknown as typeof fetch,
+  });
+  const work = await w.startWork();
+  const call = w.open(at(work), { grant: work.grant, body: chat });
+  call.answered.catch(() => undefined);
+  call.outgoing.end(chat);
+  await sent.promise;
+  call.outgoing.destroy();
+  await waitFor(async () => (await w.rows())[0]?.state === "cut");
+});
+
 test("a provider that can't be reached says that nothing was sent", async () => {
   const gone = Bun.serve({ port: 0, fetch: () => new Response() });
   const address = `http://127.0.0.1:${gone.port}`;
