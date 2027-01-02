@@ -153,6 +153,7 @@ test("a cached tool must still fit the current size limit", async () => {
   const { run } = await env.run().result;
   expect(run.toolReport).toBeUndefined();
   expect(run.errorMessage).toContain("larger than 8 bytes");
+  expect(run.toolFailure).toBe("size_limit");
 });
 
 test("two commands that need the same tool at once both get a complete file", async () => {
@@ -189,9 +190,13 @@ test("a tool that can't be trusted or fetched is not run", async () => {
   expect(await failure({ sha256: sha("other") })).toMatchObject({
     stopReason: "error",
     errorMessage: expect.stringContaining("does not match its checksum"),
+    toolFailure: "checksum",
   });
   env.transport.fetch = async () => new Response("gone", { status: 404 });
-  expect((await failure()).errorMessage).toContain("HTTP 404");
+  expect(await failure()).toMatchObject({
+    errorMessage: expect.stringContaining("HTTP 404"),
+    toolFailure: "download",
+  });
   env.transport.fetch = async () => new Response("x".repeat(10_001));
   expect((await failure()).errorMessage).toContain("larger than 10000 bytes");
   env.transport.fetch = async () =>
@@ -202,7 +207,10 @@ test("a tool that can't be trusted or fetched is not run", async () => {
   expect((await failure()).errorMessage).toContain("redirects too often");
   env.transport.fetch = working;
   env.transport.resolve = async () => [...PUBLIC, { address: "10.0.0.1", family: 4 }];
-  expect((await failure()).errorMessage).toContain("not on the public internet");
+  expect(await failure()).toMatchObject({
+    errorMessage: expect.stringContaining("not on the public internet"),
+    toolFailure: "download",
+  });
 
   expect(existsSync(marker)).toBe(false);
   expect(readdirSync(join(env.home, ".paws-tools"))).toEqual([]);
@@ -229,10 +237,12 @@ test("a tool over its time or output limit ends as failed", async () => {
   expect((await slow.run({ timeoutSeconds: 1 }).result).run).toMatchObject({
     stopReason: "error",
     errorMessage: expect.stringContaining("ran longer than 1 seconds"),
+    toolFailure: "timed_out",
   });
   const loud = await scene("#!/bin/sh\nhead -c 1001 /dev/zero\n");
   const { run } = await loud.run().result;
   expect(run.errorMessage).toContain("wrote more than 1000 bytes");
+  expect(run.toolFailure).toBe("size_limit");
   expect(run.toolReport).toBeUndefined();
 });
 
@@ -293,6 +303,7 @@ test("isolated scanner drops stderr and refuses unprojected stdout before any ar
     // Security: A runner without effective user/network namespaces must fail closed.
     expect(clean.run.stopReason).toBe("error");
     expect(clean.run.errorMessage).toContain("isolated environment");
+    expect(clean.run.toolFailure).toBe("sandbox");
     return;
   }
   expect(clean.run.toolReport).toMatchObject({ exitCode: 0, stderrTail: "" });
@@ -304,6 +315,7 @@ test("isolated scanner drops stderr and refuses unprojected stdout before any ar
   );
   expect(unsafe.run.toolReport).toBeUndefined();
   expect(unsafe.run.errorMessage).toContain("declared safe JSON rows");
+  expect(unsafe.run.toolFailure).toBe("output_format");
   expect(persisted(unsafe.outputDirectory)).not.toContain(marker);
   expect(JSON.stringify(unsafe.run)).not.toContain(marker);
 });
@@ -316,5 +328,6 @@ test("a stage tool cannot start on a shared runner", async () => {
   }).result;
   expect(run.toolReport).toBeUndefined();
   expect(run.errorMessage).toContain("dedicated issue VM");
+  expect(run.toolFailure).toBe("shared_runner");
   expect(env.requests).toEqual([]);
 });

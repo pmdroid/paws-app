@@ -1,4 +1,4 @@
-import { COAUTHOR_REJECTION, IDENTITY_REJECTION } from "../core";
+import { CommitAttributionRejected } from "../core";
 import {
   getItemCandidateSteps,
   getWorkItemSteps,
@@ -74,8 +74,7 @@ export async function startupFailure(
   workBefore?: string[],
 ) {
   if (typeof error !== "object" || error === null || capacityWaitIn(error)) return false;
-  const message = error instanceof Error ? error.message : "";
-  if (message.includes(IDENTITY_REJECTION) || message.includes(COAUTHOR_REJECTION)) return false;
+  if (error instanceof CommitAttributionRejected) return false;
   return (
     workBefore === undefined ||
     (await workMark(state, itemId)).every((sha) => workBefore.includes(sha))

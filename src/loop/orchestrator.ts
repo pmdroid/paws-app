@@ -40,7 +40,7 @@ import {
   itemTrackerSessionSteps,
   saveCandidateRiskSteps,
   itemWorkspaceGitHubMembers,
-  answeredItemQuestionBodiesSteps,
+  answeredItemQuestionCommitsSteps,
   getSessionMessageByKeySteps,
   pendingSessionMessageItemIds,
   agentLabel,
@@ -216,10 +216,9 @@ import {
   FOREIGN_COMMITS_REASON,
   KEEP_FOREIGN_COMMITS,
   foreignCommitsQuestion,
-  keptForeignCommits,
+  ATTRIBUTION_RETURN,
   attributionRejectionLines,
   attributionReturnHandoff,
-  identityRejectedCommits,
   mainMergeHandoff,
 } from "./attribution-return";
 import { missingObjectsFailure, missingObjectsHandoff } from "./missing-objects";
@@ -510,6 +509,8 @@ import {
   cachedRepositoryPermission,
   repositoryIdOf,
   hostAddress,
+  CommitAttributionRejected,
+  type CommitAttribution,
 } from "../core";
 import {
   syncSteps,
@@ -4149,10 +4150,13 @@ export class Orchestrator {
         await this.keepAskedWork(finished.id, run.id);
         return;
       }
+      const { attribution } = executed.run;
+      const rejected =
+        attribution && new CommitAttributionRejected(executed.run.errorMessage ?? "", attribution);
       if (executed.run.stopReason === "error" && !toolCalled) {
-        const error = new Error(
-          executed.run.errorMessage ?? "The agent stopped before it started.",
-        );
+        const error =
+          rejected ??
+          new Error(executed.run.errorMessage ?? "The agent stopped before it started.");
         if (await startupFailure(this.sessionActivityState(), item.id, error, workBefore))
           throw error;
       }
@@ -4165,13 +4169,16 @@ export class Orchestrator {
         return;
       if (executed.run.stopReason === "error" && isAgentServiceError(executed.run.errorMessage))
         throw new AgentServiceError(executed.run.errorMessage!);
-      const attribution =
-        attributionReturnHandoff(executed.run.errorMessage, handoff) ??
-        (await this.mergedMainHandoff(finished, executed.run.errorMessage, handoff));
-      if (attribution !== null && finished.state === "running") {
+      const sendBack =
+        returned?.payloadDigest === ATTRIBUTION_RETURN
+          ? null
+          : (attributionReturnHandoff(attribution, executed.run.errorMessage) ??
+            (await this.mergedMainHandoff(finished, attribution)));
+      if (sendBack !== null && finished.state === "running") {
         await restart(this.store, finished, {
           reason: "follow_up",
-          body: attribution,
+          body: sendBack,
+          mark: ATTRIBUTION_RETURN,
           now: this.now(),
         });
         return;
@@ -4199,6 +4206,7 @@ export class Orchestrator {
           finished,
           executed.run.stopReason,
           executed.run.errorMessage ?? `Run stopped (${executed.run.stopReason}).`,
+          rejected,
         );
         return;
       }
@@ -5021,11 +5029,9 @@ export class Orchestrator {
 
   private async mergedMainHandoff(
     item: WorkItemRecord,
-    errorMessage: string | undefined,
-    handoff: string | undefined,
+    attribution: CommitAttribution | undefined,
   ): Promise<string | null> {
-    const rejected = identityRejectedCommits(errorMessage, handoff);
-    if (rejected.length === 0) return null;
+    if (attribution?.kind !== "author" || attribution.commits.length === 0) return null;
     const main = await this.refreshMain(item, "orchestrator.mergedMainHandoff.fetchUpstreamMain");
     if (main === null) return null;
     const onMain: string[] = [];
@@ -5033,7 +5039,7 @@ export class Orchestrator {
       const repository = await this.repositoryForItem(item);
       const github = repository && this.githubForRepository(repository);
       if (!repository || !github) return null;
-      for (const sha of rejected)
+      for (const sha of attribution.commits)
         await github
           .branchContains({
             branch: main,
@@ -5045,7 +5051,7 @@ export class Orchestrator {
           );
     } else {
       const { repo } = await this.itemHead(item);
-      for (const sha of rejected)
+      for (const sha of attribution.commits)
         await git(["-C", repo, "merge-base", "--is-ancestor", sha, UPSTREAM_MAIN_REF]).then(
           () => onMain.push(sha),
           () => onMain.length,
@@ -5109,14 +5115,12 @@ export class Orchestrator {
     const adopted = checkpoint?.adoptedPatchIds ?? [];
     const signal = await this.signalForItem(item.id);
     const members = await itemWorkspaceGitHubMembers(this.store, item.id);
-    const kept = keptForeignCommits(
-      await this.store.run((q) =>
-        answeredItemQuestionBodiesSteps(q, item.id, FOREIGN_COMMITS_REASON, KEEP_FOREIGN_COMMITS),
-      ),
+    const kept = await this.store.run((q) =>
+      answeredItemQuestionCommitsSteps(q, item.id, FOREIGN_COMMITS_REASON, KEEP_FOREIGN_COMMITS),
     );
     let pull: Awaited<ReturnType<Orchestrator["branchRead"]>> | undefined;
     const memberCommit = async (sha: string) => {
-      if (kept(sha)) return true;
+      if (kept.includes(sha)) return true;
       if (members.length === 0) return false;
       try {
         pull ??= await this.branchRead(item, signal ?? AbortSignal.timeout(30_000));
@@ -5157,9 +5161,10 @@ export class Orchestrator {
   }
 
   private async askForeignCommits(item: WorkItemRecord, error: unknown): Promise<null> {
-    const message = error instanceof Error ? error.message : "";
-    const rejected = identityRejectedCommits(message, undefined);
-    if (rejected.length === 0) throw error;
+    if (!(error instanceof CommitAttributionRejected) || error.attribution.kind !== "author")
+      throw error;
+    const { commits } = error.attribution;
+    if (commits.length === 0) throw error;
     const branch = await this.branchRead(item, AbortSignal.timeout(30_000)).catch(() => null);
     const published = await this.store.run((q) => getPublishedHeadSteps(q, item.id));
     const foreign = async (sha: string) =>
@@ -5169,7 +5174,7 @@ export class Orchestrator {
         published &&
         (await branch.github.branchContains({ ...branch.read, branch: published, sha })).contains
       );
-    for (const sha of rejected) if (!(await foreign(sha).catch(() => false))) throw error;
+    for (const sha of commits) if (!(await foreign(sha).catch(() => false))) throw error;
     const now = this.now();
     const asked = await this.store.transaction(function* (q) {
       const current = yield* getWorkItemSteps(q, item.id);
@@ -5189,8 +5194,8 @@ export class Orchestrator {
           version: current.version,
         },
         "ci-help",
-        foreignCommitsQuestion(current.branchName || worktreeBranch(current), message),
-        { now, reason: FOREIGN_COMMITS_REASON, options: FOREIGN_COMMITS_OPTIONS },
+        foreignCommitsQuestion(current.branchName || worktreeBranch(current), error),
+        { now, reason: FOREIGN_COMMITS_REASON, options: FOREIGN_COMMITS_OPTIONS, commits },
       );
       return true;
     });
@@ -5788,7 +5793,7 @@ export class Orchestrator {
     },
     progress: async ({ itemId, ...origin }, text) => {
       const item = await this.store.run((q) => getWorkItemSteps(q, itemId));
-      if (!item || /^Installed runtimes /.test(text)) return;
+      if (!item) return;
       await this.updateHook(item)
         .post(text, origin)
         .catch((error: unknown) =>
@@ -10168,7 +10173,7 @@ export class Orchestrator {
       `${current.key} failed (${reason}): ${text}`,
       ...(cause === undefined ? [] : [cause]),
     );
-    for (const line of attributionRejectionLines(text, current.id, current.currentRunId))
+    for (const line of attributionRejectionLines(cause, current.id, current.currentRunId))
       (this.options.journal ?? journal)(line);
     text = boundRunnerError(text);
     if (

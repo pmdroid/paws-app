@@ -11,7 +11,7 @@ import { eq, notInArray, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { createHealthStore } from "./health-ddl";
 import { healthExecution } from "./health-schema";
-import { RunnerRequestError, type RunnerDaemon } from "../runner-daemon";
+import { AgentSignInError, RunnerRequestError, type RunnerDaemon } from "../runner-daemon";
 import {
   createWorkerSupervisor,
   publishRunnerJob,
@@ -21,7 +21,6 @@ import {
   type RunnerSpool,
 } from "../runner-execution";
 import {
-  SIGN_IN_REFUSED,
   runnerCommandAccount,
   RunnerCommandSchema,
   RunnerHealthResultSchema,
@@ -220,7 +219,7 @@ export async function openRunnerHealthRuntime(options: {
       await options.daemon.prepareCredentials?.(command.id);
     } catch (error) {
       // Why: The worker starts without a sign-in then, and reports that to Paws.
-      if (!(error instanceof Error) || error.message !== SIGN_IN_REFUSED) throw error;
+      if (!(error instanceof AgentSignInError) || error.code !== "sign_in_refused") throw error;
       journalCaught(error, "runner-health-runtime.prepareCredentials", null);
     }
   }

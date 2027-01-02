@@ -2,6 +2,7 @@ import { open, rm } from "node:fs/promises";
 import path from "node:path";
 import {
   isTransient,
+  rejectedAttribution,
   retryAfterMs,
   type GitAccess,
   type RepositoryAccess,
@@ -95,11 +96,12 @@ export function answerForFailure(
   attempt: number,
 ): PublicationAnswer | PublicationRetry {
   const message = (error instanceof Error ? error.message : String(error)).slice(0, 4096);
-  const refused = (reason: PublicationRefusalReason): PublicationAnswer => ({
+  const refused = (reason: PublicationRefusalReason, cause?: unknown): PublicationAnswer => ({
     ...{ state: "refused", reason, message: message || "The push failed." },
+    ...rejectedAttribution(cause),
   });
   if (error instanceof BranchMovedError) return { state: "moved", head: error.tip };
-  if (error instanceof PublicationRefusedError) return refused(error.reason);
+  if (error instanceof PublicationRefusedError) return refused(error.reason, error.cause);
   if (error instanceof RunBundleCorruptError) return refused("damaged_bundle");
   if (error instanceof RepositoryRefusedError) return refused("host_refused");
   if (

@@ -59,6 +59,7 @@ type QuestionInsert = NewQuestion & {
   kind: QuestionKind;
   status: "queued" | "open";
   context?: string;
+  commits?: readonly string[];
 };
 
 export function* insertQuestionSteps(q: Q, input: QuestionInsert): Steps<StoredQuestion> {
@@ -75,6 +76,7 @@ export function* insertQuestionSteps(q: Q, input: QuestionInsert): Steps<StoredQ
     body: input.body,
     context: input.context ?? null,
     options: input.options === undefined ? null : [...input.options],
+    commits: input.commits ?? null,
     status: input.status,
     createdAt: now,
   });

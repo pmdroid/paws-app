@@ -16,6 +16,7 @@ import {
   RunnerInstalledRuntimesSchema,
   RunnerPackageStatusSchema,
   RunnerSignInsSchema,
+  runnerRefusal,
   withRejectedFields,
   withoutJournalTime,
 } from "../runner-protocol";
@@ -152,15 +153,19 @@ export function createRunnerWorkHttp(
       return null;
     } catch (error) {
       journalCaught(error, "http.createRunnerWorkHttp.json", null);
+      const refusal = runnerRefusal(error);
       if (error instanceof ProviderSignInRefused)
-        return jsonResponse({ error: SIGN_IN_REFUSED }, 409);
+        return jsonResponse({ error: SIGN_IN_REFUSED, ...refusal }, 409);
       if (error instanceof ProviderRefreshUnavailable)
-        return jsonResponse({ error: SIGN_IN_RETRY }, 503);
+        return jsonResponse({ error: SIGN_IN_RETRY, ...refusal }, 503);
       const status = runnerFailureStatus(error);
       if (status === 409)
         return jsonResponse({ error: "Runner work is fenced.", code: "fenced" }, 409);
       if (status === 503) return jsonResponse({ error: "Paws is busy. Retry the request." }, 503);
-      const denied = jsonResponse({ error: "Runner work request is denied or invalid." }, 403);
+      const denied = jsonResponse(
+        { error: "Runner work request is denied or invalid.", ...refusal },
+        403,
+      );
       return withRejectedFields(denied, error);
     }
   };

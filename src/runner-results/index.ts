@@ -50,6 +50,7 @@ import {
   type RunnerProfile,
   type RunnerResult,
   withSignedOutAuth,
+  runnerRefusal,
 } from "../runner-protocol";
 import { RunnerWorkFencedError, runnerFailureStatus, type RunnerWork } from "../runner-work";
 
@@ -487,7 +488,10 @@ export function createRunnerResults(options: {
         if (status === 409)
           return jsonResponse({ error: "Runner work is fenced.", code: "fenced" }, 409);
         if (status === 503) return jsonResponse({ error: "Paws is busy. Retry the request." }, 503);
-        const denied = jsonResponse({ error: "Runner result request is denied or invalid." }, 403);
+        const denied = jsonResponse(
+          { error: "Runner result request is denied or invalid.", ...runnerRefusal(error) },
+          403,
+        );
         return withRejectedFields(denied, error);
       }
     },

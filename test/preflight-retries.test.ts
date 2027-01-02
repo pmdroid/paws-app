@@ -4,11 +4,10 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { expect, test } from "bun:test";
-import { runAgent, type RunAgentOptions } from "../src/acp";
+import { runAgent, type RunAgentOptions, type RunAgentResult } from "../src/acp";
 import { reviewRequirements } from "../src/closeout-spec";
 import {
   FakeClock,
-  IDENTITY_REJECTION,
   JOB_KIND,
   MAX_STARTUP_RETRIES,
   MAX_TRANSIENT_RETRIES,
@@ -32,6 +31,7 @@ import {
 } from "../src/db";
 import { startupPauseLine } from "../src/intake";
 import { RemotePreparationTimeout } from "../src/runner-backend";
+import { rejectedResult } from "./commit-rejection";
 import { emptyReview, repoLayout, stateOfPg, tickWithRestartsPg, writeOk } from "./e2e-harness";
 import { workspaceAdmission, workspaceDispatchPg } from "./fake-workspace";
 import { tempStore } from "./pglite";
@@ -183,9 +183,7 @@ test("a probe's first tool call lifts its repository's pause", async () => {
 
 test("an identity rejection of the agent's commit with no tool call is not a startup failure", async () => {
   const result = await runPreflight({
-    startup: {
-      message: `Run failed during agent: Commit attribution rejected. ${IDENTITY_REJECTION} No candidate was rewritten.`,
-    },
+    startup: { result: rejectedResult("author", "a".repeat(40)) },
     times: Infinity,
   });
   expect(result.state, result.detail).toBe("failed");
@@ -347,7 +345,7 @@ async function runPreflight(fault: {
     afterToolCall?: boolean;
     atLaunch?: boolean;
     error?: () => Error;
-    message?: string;
+    result?: Pick<RunAgentResult, "errorMessage" | "attribution">;
     failureReason?: "out_of_memory";
   };
   times: number;
@@ -463,7 +461,8 @@ async function runPreflight(fault: {
                   return {
                     role: options.role,
                     stopReason: "error",
-                    errorMessage: fault.startup.message ?? INSTALL_FAILED,
+                    errorMessage: INSTALL_FAILED,
+                    ...fault.startup.result,
                     failureReason: fault.startup.failureReason,
                     cancelled: false,
                     timedOut: false,
