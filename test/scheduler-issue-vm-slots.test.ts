@@ -1,3 +1,4 @@
+import { placeWorkSteps } from "./place-work";
 import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
@@ -332,9 +333,7 @@ test.each(refusals)("issue VM overflow with $name", async (input) => {
       const vmRunner = await pair("paws-iv-other");
       await queue("other");
       await db.run(function* (q) {
-        yield* q.exec(
-          q.orm.update(q.t.workItem).set({ state: "merged" }).where(eq(q.t.workItem.id, "other")),
-        );
+        yield* placeWorkSteps(q, "other", "merged");
         const id = yield* insertIssueVmSteps(q, {
           workspaceId: workspace.id,
           memberUserId: userId,

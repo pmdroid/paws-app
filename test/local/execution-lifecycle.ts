@@ -1,3 +1,4 @@
+import { placeWork } from "../place-work";
 import { fixtureRepositoryConfig } from "../fixture-agents";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -43,8 +44,7 @@ export async function probeExecutionLifecycle(
       scheduling,
     });
   let orchestrator = create();
-  const setState = (id: string, state: WorkItemState) =>
-    db.run((q) => q.exec(q.orm.update(q.t.workItem).set({ state }).where(eq(q.t.workItem.id, id))));
+  const setState = (id: string, state: WorkItemState) => placeWork(db, id, state);
   try {
     const failed = await startTestWork(db, testIssue("FAIL-1"));
     await setState(failed.id, "failed");

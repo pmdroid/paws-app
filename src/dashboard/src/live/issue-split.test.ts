@@ -1,3 +1,4 @@
+import { placeWorkSteps } from "../../../../test/place-work";
 import { afterEach, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { renderSubIssue } from "../../../core";
@@ -62,12 +63,7 @@ async function proposed(): Promise<Db> {
     now: NOW,
   });
   await db.run(function* (q) {
-    yield* q.exec(
-      q.orm
-        .update(q.t.workItem)
-        .set({ state: "awaiting_input" })
-        .where(eq(q.t.workItem.id, "ENG-1")),
-    );
+    yield* placeWorkSteps(q, "ENG-1", "awaiting_input");
     yield* q.exec(
       q.orm.insert(q.t.question).values({
         id: "q-split",
@@ -206,9 +202,7 @@ describe("the split proposal on the parent issue", () => {
     await db.run(function* (q) {
       yield* decideIssueSplitSteps(q, "split-1", "approved", "ann");
       yield* recordSplitFiledSteps(q, "split-1", parts, NOW + 3);
-      yield* q.exec(
-        q.orm.update(q.t.workItem).set({ state: "completed" }).where(eq(q.t.workItem.id, "ENG-1")),
-      );
+      yield* placeWorkSteps(q, "ENG-1", "completed");
     });
     const status = async () => (await detail(db, "ENG-1")).issue.status;
     expect(await status()).toMatchObject({
@@ -237,12 +231,7 @@ describe("the split proposal on the parent issue", () => {
         [{ id: "lin-item-ENG-2", identifier: "ENG-2", url: null }],
         NOW + 3,
       );
-      yield* q.exec(
-        q.orm
-          .update(q.t.workItem)
-          .set({ state: "awaiting_input" })
-          .where(eq(q.t.workItem.id, "ENG-2")),
-      );
+      yield* placeWorkSteps(q, "ENG-2", "awaiting_input");
       yield* q.exec(
         q.orm.insert(q.t.question).values({
           id: "q-child",

@@ -1,5 +1,5 @@
+import { placeWork } from "./place-work";
 import { afterEach, expect, test } from "bun:test";
-import { eq } from "drizzle-orm";
 import {
   createMcpGrantSteps,
   getWorkItemSteps,
@@ -221,9 +221,7 @@ test("the 21st unfinished item is refused until one finishes", async () => {
   );
 
   const finished = await itemIdOf(store, "grant-bo-2", "key-1");
-  await seed(store, (q) =>
-    q.orm.update(q.t.workItem).set({ state: "cancelled" }).where(eq(q.t.workItem.id, finished)),
-  );
+  await placeWork(store, finished, "cancelled");
   const next = added(await writer.addWork(scope(), { ...work, idempotencyKey: "key-over" }));
   expect(next).toMatchObject({ created: true });
 });

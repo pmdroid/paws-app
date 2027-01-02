@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import type { Clock } from "../src/core";
+import { stepsAt, type Clock } from "../src/core";
 import {
   addWorkflowRunSteps,
   askDeliverySteps,
@@ -34,7 +34,7 @@ export const BEFORE_PULL = WHOLE.replace(/ {2}land:\n(?: {4}.*\n)+/, "").replace
   "",
 );
 
-/* Invariant: Gives a piece of work that the agent already began on a flow, as if its issue had come with it, in place of the run it has. */
+/* Invariant: Gives accepted work that waits for its pull request a flow, as if its issue had come with it, in place of the run it has. */
 export async function withFlow(
   { db, clock }: { db: Db; clock: Pick<Clock, "now"> },
   id: string,
@@ -65,9 +65,11 @@ export async function withFlow(
     const given = { trigger: "paws/issue", commit: null, itemId: id, why: "label", content: id };
     const input = { title: id, text: id, repository: "acme/app" };
     const steps = Object.keys(definition.steps).map((name) => [name, { state: "open" as const }]);
+    const accepted = stepsAt({ state: "merge_queue", step: "pull_request" }, false)!;
     const begun = {
       ...Object.fromEntries(steps),
-      implement: { state: "running" as const, by },
+      implement: { state: accepted.implement, by },
+      closeout: { state: accepted.closeout },
     };
     return (yield* addWorkflowRunSteps(q, { ...at, ...given, definition, input }, begun, now()))!;
   });

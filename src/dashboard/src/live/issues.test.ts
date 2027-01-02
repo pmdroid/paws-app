@@ -1,3 +1,4 @@
+import { placeWork } from "../../../../test/place-work";
 import { afterEach, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { matrixTable } from "../../../../test/workflow-matrix";
@@ -113,16 +114,13 @@ describe("issue resources", () => {
     await insertQueuedItem(db, { id: "OLD", title: "Keep runs", sessionKey: "earlier", now: 0 });
     await identify("OLD");
     await beginImplementRun(db, "OLD", NOW - 7_200_000);
-    await seed(
-      db,
-      (q) =>
-        q.orm.update(q.t.workItem).set({ state: "cancelled" }).where(eq(q.t.workItem.id, "OLD")),
-      (q) =>
-        q.orm
-          .update(q.t.run)
-          .set({ status: "ended", updatedAt: NOW - 3_600_000 })
-          .where(eq(q.t.run.itemId, "OLD")),
+    await seed(db, (q) =>
+      q.orm
+        .update(q.t.run)
+        .set({ status: "ended", updatedAt: NOW - 3_600_000 })
+        .where(eq(q.t.run.itemId, "OLD")),
     );
+    await placeWork(db, "OLD", "cancelled");
     await insertQueuedItem(db, {
       id: "NEW",
       title: "Keep runs",

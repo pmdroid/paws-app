@@ -1,3 +1,4 @@
+import { placeWork } from "./place-work";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createHash, randomBytes } from "node:crypto";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -404,10 +405,7 @@ describe("run bundles", () => {
     expect(await collect(b.read(checkpoint))).toEqual(MARKER);
     expect(await collect(b.read(candidate))).toEqual(big.subarray(0, 99));
 
-    const setState = (state: WorkItemState) =>
-      seed(db, (q) =>
-        q.orm.update(q.t.workItem).set({ state }).where(eq(q.t.workItem.id, access.itemId)),
-      );
+    const setState = (state: WorkItemState) => placeWork(db, access.itemId, state);
     await setState("failed");
     expect(await b.prune()).toBe(0);
     await setState("merged");
@@ -762,7 +760,7 @@ describe("run bundles", () => {
     expect(r.tip()).toBe(r.base);
 
     await r.forget();
-    await setWhere("workItem", r.access.itemId, { state: "cancelled" });
+    await placeWork(db, r.access.itemId, "cancelled");
     const pushes = r.pushes.length;
     await r.run();
     expect(r.pushes).toHaveLength(pushes);

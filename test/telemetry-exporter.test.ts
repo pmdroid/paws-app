@@ -100,8 +100,8 @@ test("an exporter that hangs is given up, shown and sent the same data again", a
   const { db, exporter, telemetry, failed, lines, raiseAlert } = await setup(5);
   exporter.hang = true;
   await raiseAlert();
-  await insertWorkItem(db, "PAS-1");
   await exportAlerts(db, telemetry, NOW);
+  await insertWorkItem(db, "PAS-1");
   await applyWorkItemEvent(db, "PAS-1", "dispatched");
   await applyWorkItemEvent(db, "PAS-1", "run_failed");
   expect(await exportItemTraces(db, telemetry, 1)).toBe(0);

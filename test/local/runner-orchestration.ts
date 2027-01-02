@@ -1,3 +1,4 @@
+import { placeWork } from "../place-work";
 import assert from "node:assert/strict";
 import { and, eq } from "drizzle-orm";
 import { existsSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
@@ -690,19 +691,13 @@ export async function probeRunnerOrchestration(
             { job: blocker.id, state: (await getWorkItem(db, blockerId))?.state },
           );
           // Why: The merge only needs its blocker merged. How a change merges has its own scenarios.
-          await seed(
-            db,
-            (q) =>
-              q.orm
-                .update(q.t.workItem)
-                .set({ state: "merge_queue" })
-                .where(eq(q.t.workItem.id, blockerId)),
-            (q) =>
-              q.orm
-                .update(q.t.job)
-                .set({ status: "cancelled" })
-                .where(and(eq(q.t.job.status, "pending"), eq(q.t.job.queue, JOB_KIND.resume))),
+          await seed(db, (q) =>
+            q.orm
+              .update(q.t.job)
+              .set({ status: "cancelled" })
+              .where(and(eq(q.t.job.status, "pending"), eq(q.t.job.queue, JOB_KIND.resume))),
           );
+          await placeWork(db, blockerId, "merge_queue");
           await recordConfirmedRemoteMerge(db, {
             itemId: blockerId,
             repositoryOwner: "acme",

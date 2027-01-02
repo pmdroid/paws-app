@@ -1,9 +1,9 @@
+import { placeWork } from "./place-work";
 import { acceptedBundles } from "./run-bundle-fake";
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { eq } from "drizzle-orm";
 import {
   beginImplementRun,
   bindLinearSessionTask,
@@ -94,9 +94,7 @@ async function tornDownRun(state: WorkItemState) {
     });
     await work.assign(command);
     await work.acknowledge("box", command.id);
-    await db.run((q) =>
-      q.exec(q.orm.update(q.t.workItem).set({ state }).where(eq(q.t.workItem.id, item.id))),
-    );
+    await placeWork(db, item.id, state);
     const reply = await work.heartbeat(
       "box",
       { runnerVersion: CURRENT_RUNNER_RELEASE },

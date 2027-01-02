@@ -2,11 +2,12 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { and, eq } from "drizzle-orm";
 import {
   endWorkflowRunSteps,
+  getWorkItem,
   lockWorkflowRunSteps,
   recordConfirmedRemoteMergeSteps,
   saveWorkflowRunSteps,
 } from "../src/db";
-import { assertRunMove, assertStepMove, RUN_MOVES, STEP_MOVES } from "../src/issue-flows/moves";
+import { assertRunMove, assertStepMove, RUN_MOVES, STEP_MOVES } from "../src/core";
 import type { Definition } from "../src/workflows/definition";
 import type { RunState, StepState } from "../src/workflows/next";
 import { decide, personSteps, type Run } from "../src/workflows/runner";
@@ -21,13 +22,13 @@ const pairs = <T>(all: readonly T[]) => all.flatMap((from) => all.map((to) => [f
 
 /* Invariant: Written out once more, so a move that somebody adds to the table has to be added here too. */
 const MOVES: Record<StepState, string> = {
-  open: "ready running done skipped",
+  open: "ready running done failed skipped",
   ready: "open running asking done failed skipped",
   running: "open asking done failed skipped unclear",
   asking: "open ready done skipped",
   done: "open running",
   skipped: "open",
-  failed: "open ready done skipped",
+  failed: "open ready running done skipped",
   unclear: "open ready done",
 };
 const RUN: Record<RunState, string> = {
@@ -114,15 +115,15 @@ async function open(text = TELLS, label?: string) {
 
 describe("a refused move", () => {
   test("of the work's own steps leaves the whole run as it was", async () => {
-    const { work, store, run, follow } = await open();
+    const { world, work, store, run } = await open();
     await work.begin();
     await work.commit(HEAD);
     await store("closeout", "unclear");
     const was = await run();
-    await work.event("turn_ended");
-    await expect(follow()).rejects.toThrow(
+    await expect(work.event("turn_ended")).rejects.toThrow(
       `Workflow run ${was.id}: the step closeout can't go from unclear to running.`,
     );
+    expect((await getWorkItem(world.db, work.id))!.state).toBe("running");
     expect(await run()).toEqual(was);
   });
 

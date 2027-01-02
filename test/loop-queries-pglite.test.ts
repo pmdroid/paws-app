@@ -29,12 +29,13 @@ import {
 } from "../src/db";
 import { JOB_KIND } from "../src/core";
 import { describeSharedPglite, insertLinearSession, insertWorkItem } from "./pglite-fixtures";
+import { setWorkSteps } from "./place-work";
 
 let db: Db;
 
 function item(store: Db, id: string, set: Partial<Q["t"]["workItem"]["$inferInsert"]>) {
   return store.run(function* (q) {
-    yield* q.exec(q.orm.update(q.t.workItem).set(set).where(eq(q.t.workItem.id, id)));
+    yield* setWorkSteps(q, id, set);
   });
 }
 

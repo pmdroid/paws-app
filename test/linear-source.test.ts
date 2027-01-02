@@ -1,3 +1,4 @@
+import { placeAllWork } from "./place-work";
 import { MAX_EVENT_ATTEMPTS, type IssueIntake } from "../src/issue-intake";
 import { createHash, createHmac } from "node:crypto";
 import { describe, expect, test } from "bun:test";
@@ -2005,10 +2006,7 @@ describe("Linear source in the source host", () => {
         await intake.drain();
         const previous = await items();
         expect(previous).toHaveLength(used ? 1 : 0);
-        if (used && status !== "open")
-          await store.db.transaction((q) =>
-            q.exec(q.orm.update(q.t.workItem).set({ state: "cancelled" })),
-          );
+        if (used && status !== "open") await placeAllWork(store.db, "cancelled");
         // Why: The first work item is created on the database clock. A later assignment must come after it.
         now = Math.max(now, previous[0]?.createdAt ?? 0) + 1000;
         linear.delegateId = "app-user";

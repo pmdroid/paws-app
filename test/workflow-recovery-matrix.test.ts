@@ -1,8 +1,16 @@
 import { pickUpWork } from "./pickup";
 import { describe, expect, test } from "bun:test";
-import { JOB_KIND } from "../src/core";
+import { holdsExecution, holdsSlot, JOB_KIND, lifeOf, type WorkItemState } from "../src/core";
 import { eq } from "drizzle-orm";
-import { setJournalSink, listJobs, pgSchema, type Job } from "../src/db";
+import {
+  listJobs,
+  pgSchema,
+  setJournalSink,
+  stepLifeSteps,
+  stepLives,
+  waitsForTurn,
+  type Job,
+} from "../src/db";
 import {
   AGENT_QUEUES,
   FIXTURES,
@@ -185,12 +193,36 @@ async function expectations(
 
 type InitialFacts = { facts: Awaited<ReturnType<typeof factsOf>>; jobs: Job[]; jobIds: number[] };
 
+/* Invariant: Somebody carries every running step on, and the steps give a slot to the same work as the states do. */
+async function stepsAgree(w: World, settled: boolean): Promise<void> {
+  // Why: The process that still works renews its leases, and settling only moves the clock.
+  await w.renewJobLeases();
+  const lives = await w.db.run((q) => stepLifeSteps(q, FIXTURES, w.now));
+  const rows = await w.db.orm
+    .select({ id: pgSchema.workItem.id, state: pgSchema.workItem.state })
+    .from(pgSchema.workItem);
+  const said = rows.map(({ id, state }) => {
+    const life = lives.get(id)!;
+    const running = life.state === "running" ? life.step : null;
+    const none = { liveRun: false, liveJob: false };
+    const facts = { life: lifeOf(state as WorkItemState), running, ...none };
+    return {
+      id,
+      lives: !settled || facts.life !== "open" || running === null || stepLives(life),
+      slot: holdsSlot({ ...facts, waitsForTurn: waitsForTurn(life) }),
+      expected: holdsExecution({ state: state as WorkItemState, ...none }),
+    };
+  });
+  expect(said).toEqual(said.map((row) => ({ ...row, lives: true, slot: row.expected })));
+}
+
 describe("every combined state through every recovery entry", () => {
   for (const [name, entry] of Object.entries(ENTRIES))
     test(name, async () => {
       const w = await World.seeded(FIXTURES);
       try {
         expect(await violations(w.db, w.now)).toEqual([]);
+        await stepsAgree(w, false);
         const initial = new Map<Fixture, InitialFacts>();
         for (const id of FIXTURES) {
           const jobs = live(await itemJobs(w, id));
@@ -200,9 +232,11 @@ describe("every combined state through every recovery entry", () => {
         await entry.run(w);
         expect(await violations(w.db, w.now)).toEqual([]);
         await expectations(w, entry, initial);
+        await stepsAgree(w, false);
         await w.settle();
         expect(await violations(w.db, w.now)).toEqual([]);
         await expectations(w, entry, initial);
+        await stepsAgree(w, true);
       } finally {
         await w.close();
       }
@@ -286,6 +320,31 @@ test.each(["recovering", "verifying_candidate", "merge_inflight", "merge_queue"]
       const recovered = await Promise.all([pickUpWork(w.db, w.now), pickUpWork(w.db, w.now + 1)]);
       expect(recovered.flat()).toEqual([id]);
       expect(live(await itemJobs(w, id))).toHaveLength(1);
+      expect(await violations(w.db, w.now)).toEqual([]);
+    } finally {
+      await w.close();
+    }
+  },
+);
+
+test.each(["running", "recovering", "verifying_candidate", "merge_queue"] as const)(
+  "the next check finds %s whose execution, job and wait are all gone",
+  async (id) => {
+    const w = await World.seeded([id]);
+    try {
+      const lives = async () => {
+        const life = (await w.db.run((q) => stepLifeSteps(q, [id], w.now))).get(id)!;
+        expect(life.step).not.toBeNull();
+        return stepLives(life);
+      };
+      const { execution, job, waitRecord } = pgSchema;
+      await w.db.orm.update(job).set({ status: "dead", finishedAt: w.now });
+      await w.db.orm.delete(waitRecord);
+      await w.db.orm.update(execution).set({ state: "done", result: {}, endedAt: w.now });
+      w.advance(HOUR);
+      expect(await lives()).toBe(false);
+      expect(await pickUpWork(w.db, w.now)).toEqual([id]);
+      expect(await lives()).toBe(true);
       expect(await violations(w.db, w.now)).toEqual([]);
     } finally {
       await w.close();

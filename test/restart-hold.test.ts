@@ -29,6 +29,7 @@ import { workspaceAdmission } from "./fake-workspace";
 import { seed as seedRows } from "./pglite-fixtures";
 import { tempHome, withHomeStore } from "./helpers";
 import { tempStore } from "./pglite";
+import { setWork } from "./place-work";
 
 const LATER = 2 * 60 * 60_000;
 const ORPHAN_LATER = 60 * 60_000;
@@ -53,9 +54,7 @@ function setState(
   db: Db,
   set: { state?: "cancelled"; recoveryAttempts?: number; resumedAt?: number },
 ) {
-  return seedRows(db, (q) =>
-    q.orm.update(q.t.workItem).set(set).where(eq(q.t.workItem.id, "item")),
-  );
+  return setWork(db, "item", set);
 }
 
 const opened: (() => Promise<void>)[] = [];

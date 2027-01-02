@@ -22,6 +22,7 @@ import {
 import { acceptCloseout } from "../src/loop";
 import { seed, workJobs } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
+import { setWork } from "./place-work";
 
 const openStores: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -38,7 +39,7 @@ const base = "b".repeat(40);
 const head = "a".repeat(40);
 
 function setItem(db: Db, set: Record<string, unknown>) {
-  return seed(db, (q) => q.orm.update(q.t.workItem).set(set).where(eq(q.t.workItem.id, "item")));
+  return setWork(db, "item", set);
 }
 
 function setJob(db: Db, id: number, set: Record<string, unknown>) {

@@ -1,3 +1,4 @@
+import { placeWorkSteps } from "./place-work";
 import { TEST_AGENTS } from "./agent-facts";
 import { afterAll, beforeAll, beforeEach, describe } from "bun:test";
 import { and, asc, eq, is, sql } from "drizzle-orm";
@@ -8,6 +9,7 @@ import {
   bindWorkItemRepository,
   createAgentAccount,
   insertIssueVmSteps,
+  insertStartedRunSteps,
   listAgentBindings,
   listJobs,
   latestModelCatalogSteps,
@@ -64,6 +66,7 @@ export function* insertWorkItemSteps(q: Q, id: string, now = 0) {
       createdAt: now,
     }),
   );
+  yield* insertStartedRunSteps(q, id, now);
 }
 
 /* Why: Says who started the item, the way the New work form does. */
@@ -277,7 +280,7 @@ export async function bindFixtureAccounts(db: Db, runnerId?: string, agent?: str
  */
 export async function shareIssueVmRunners(db: Db) {
   await db.transaction(function* (q) {
-    const { runner, issueVm, workItem } = q.t;
+    const { runner, issueVm } = q.t;
     const runners = yield* q.all(
       q.orm.select().from(runner).where(eq(runner.isolation, "issue_vm")),
     );
@@ -287,9 +290,7 @@ export async function shareIssueVmRunners(db: Db) {
       const itemId = `vm-of-${runnerId}`;
       // Why: Tests take the first item as their own, so this one is the newest.
       yield* insertWorkItemSteps(q, itemId, 9_000_000_000_000);
-      yield* q.exec(
-        q.orm.update(workItem).set({ state: "cancelled" }).where(eq(workItem.id, itemId)),
-      );
+      yield* placeWorkSteps(q, itemId, "cancelled");
       const id = yield* insertIssueVmSteps(q, {
         workspaceId,
         itemId,

@@ -58,6 +58,7 @@ import { handleStatusRequest } from "../server/handler";
 import { createLiveStatusProvider, STATUS_RECENT_LIMIT, STATUS_RECENT_MS } from "./provider";
 import { issueRecords } from "../../test/issue-records";
 import { renderMergeQueue } from "../client/merge-queue";
+import { setWork } from "../../../../test/place-work";
 
 const open: Array<() => Promise<void>> = [];
 const homes: string[] = [];
@@ -113,8 +114,7 @@ function seedQuestion(db: Db, itemId: string, sessionId: string, row: Partial<Qu
 
 type WorkItemSet = Partial<Q["t"]["workItem"]["$inferInsert"]>;
 
-const updateItem = (db: Db, id: string, set: WorkItemSet) =>
-  seed(db, (q) => q.orm.update(q.t.workItem).set(set).where(eq(q.t.workItem.id, id)));
+const updateItem = (db: Db, id: string, set: WorkItemSet) => setWork(db, id, set);
 
 const updateJob = (db: Db, id: number, set: Partial<Q["t"]["job"]["$inferInsert"]>) =>
   seed(db, (q) => q.orm.update(q.t.job).set(set).where(eq(q.t.job.id, id)));

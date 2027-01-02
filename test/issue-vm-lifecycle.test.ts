@@ -1,3 +1,4 @@
+import { placeWork } from "./place-work";
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { createPluginRegistry, PLUGIN_API_VERSION } from "../src/plugins";
 import { eq } from "drizzle-orm";
@@ -509,10 +510,7 @@ describePglite((connect) => {
     expect(await row(w.db)).toEqual(failed);
   });
 
-  const setItemState = (w: World, state: WorkItemState) =>
-    w.db.run((q) =>
-      q.exec(q.orm.update(q.t.workItem).set({ state }).where(eq(q.t.workItem.id, "item-1"))),
-    );
+  const setItemState = (w: World, state: WorkItemState) => placeWork(w.db, "item-1", state);
   const inUse = (w: World) =>
     w.db.run((q) => issueVmsInUseSteps(q, { workspaceId: "acme", memberUserId: "ada" }));
   const vmRows = async (w: World) =>

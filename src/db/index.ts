@@ -140,6 +140,7 @@ export * from "./item-phase-sources";
 export * from "./status-places";
 export * from "./status-sources";
 export * from "./liveness";
+export * from "./step-life";
 export * from "./startup-pause";
 export * from "./check-hold";
 export * from "./item-activity";

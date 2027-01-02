@@ -191,35 +191,35 @@ Compare the work item with the dashboard response. Seed the legacy planning stat
 
 ## State transitions
 
-Each source listed for an event has the indicated destination. Every omitted pair returns `illegal_transition`, except that cancelling a completed, merged or cancelled item returns `terminal`. The [matrix test](../../../test/workflow-matrix.test.ts) compares all 336 results with the core function, including the rejection reason.
+Each source listed for an event has the indicated destination and brings the work to the indicated step. Without one the work stays at its step. Every omitted pair returns `illegal_transition`, except that cancelling a completed, merged or cancelled item returns `terminal`. The [matrix test](../../../test/workflow-matrix.test.ts) compares all 1680 results with the core function, including the rejection reason.
 
 Check creation separately. For self-loops such as repeated questions, queued restarts and repeated verification, inspect the recorded event and its effects. The public operation also needs a valid actor and current work.
 
-| Event                   | From                                                                                                            | To               |
-| ----------------------- | --------------------------------------------------------------------------------------------------------------- | ---------------- |
-| `answer_completed`      | running, awaiting_input, verifying                                                                              | `completed`      |
-| `answer_received`       | awaiting_input                                                                                                  | `running`        |
-| `answer_stopped`        | awaiting_input                                                                                                  | `failed`         |
-| `blocking_question`     | queued, running, awaiting_input, recovering, verifying, merge_queue                                             | `awaiting_input` |
-| `cancel`                | planning, proposed, queued, running, paused, awaiting_input, recovering, verifying, failed, merge_queue, manual | `cancelled`      |
-| `closeout_accepted`     | queued, running, paused, awaiting_input, recovering, verifying                                                  | `merge_queue`    |
-| `closeout_infra_failed` | verifying                                                                                                       | `failed`         |
-| `crash_budget_used`     | recovering                                                                                                      | `failed`         |
-| `deferred`              | running, verifying                                                                                              | `recovering`     |
-| `dispatched`            | queued                                                                                                          | `running`        |
-| `lease_expired`         | running, verifying                                                                                              | `recovering`     |
-| `lease_expired`         | merge_queue                                                                                                     | `verifying`      |
-| `merge_accepted`        | merge_queue                                                                                                     | `merged`         |
-| `pause`                 | queued, running, awaiting_input, verifying, merge_queue                                                         | `paused`         |
-| `recovered`             | recovering                                                                                                      | `running`        |
-| `restart`               | queued, running, paused, awaiting_input, recovering, verifying, failed, merge_queue                             | `queued`         |
-| `resume`                | paused                                                                                                          | `running`        |
-| `reverify_requested`    | awaiting_input, verifying, merge_queue                                                                          | `verifying`      |
-| `run_failed`            | running                                                                                                         | `failed`         |
-| `take_over`             | failed                                                                                                          | `manual`         |
-| `turn_ended`            | running                                                                                                         | `verifying`      |
-| `work_failed`           | queued, merge_queue                                                                                             | `failed`         |
-| `work_started`          | proposed                                                                                                        | `queued`         |
+| Event                   | From                                                                                                            | To               | Step           |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------- | ---------------- | -------------- |
+| `answer_completed`      | running, awaiting_input, verifying                                                                              | `completed`      | `closeout`     |
+| `answer_received`       | awaiting_input                                                                                                  | `running`        | `implement`    |
+| `answer_stopped`        | awaiting_input                                                                                                  | `failed`         | stays          |
+| `blocking_question`     | queued, running, awaiting_input, recovering, verifying, merge_queue                                             | `awaiting_input` | stays          |
+| `cancel`                | planning, proposed, queued, running, paused, awaiting_input, recovering, verifying, failed, merge_queue, manual | `cancelled`      | stays          |
+| `closeout_accepted`     | queued, running, paused, awaiting_input, recovering, verifying                                                  | `merge_queue`    | `pull_request` |
+| `closeout_infra_failed` | verifying                                                                                                       | `failed`         | stays          |
+| `crash_budget_used`     | recovering                                                                                                      | `failed`         | stays          |
+| `deferred`              | running, verifying                                                                                              | `recovering`     | stays          |
+| `dispatched`            | queued                                                                                                          | `running`        | stays          |
+| `lease_expired`         | running, verifying                                                                                              | `recovering`     | stays          |
+| `lease_expired`         | merge_queue                                                                                                     | `verifying`      | `closeout`     |
+| `merge_accepted`        | merge_queue                                                                                                     | `merged`         | `merge`        |
+| `pause`                 | queued, running, awaiting_input, verifying, merge_queue                                                         | `paused`         | stays          |
+| `recovered`             | recovering                                                                                                      | `running`        | `implement`    |
+| `restart`               | queued, running, paused, awaiting_input, recovering, verifying, failed, merge_queue                             | `queued`         | `implement`    |
+| `resume`                | paused                                                                                                          | `running`        | `implement`    |
+| `reverify_requested`    | awaiting_input, verifying, merge_queue                                                                          | `verifying`      | `closeout`     |
+| `run_failed`            | running                                                                                                         | `failed`         | stays          |
+| `take_over`             | failed                                                                                                          | `manual`         | stays          |
+| `turn_ended`            | running                                                                                                         | `verifying`      | `closeout`     |
+| `work_failed`           | queued, merge_queue                                                                                             | `failed`         | stays          |
+| `work_started`          | proposed                                                                                                        | `queued`         | `implement`    |
 
 ## Startup decisions
 

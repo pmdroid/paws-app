@@ -1,3 +1,4 @@
+import { placeWork } from "../../test/place-work";
 import { afterEach, beforeEach, describe, expect, onTestFinished, test } from "bun:test";
 import { eq, sql } from "drizzle-orm";
 import { FakeClock, JOB_KIND } from "../core";
@@ -22,7 +23,7 @@ import { tempStore } from "../../test/pglite";
 type ItemState = "awaiting_input" | "running";
 
 function setItemState(db: Db, id: string, state: ItemState) {
-  return seed(db, (q) => q.orm.update(q.t.workItem).set({ state }).where(eq(q.t.workItem.id, id)));
+  return placeWork(db, id, state);
 }
 
 function addQuestion(db: Db, id: string, itemId: string, sessionId: string, body: string) {

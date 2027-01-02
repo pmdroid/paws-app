@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import { eq } from "drizzle-orm";
 import { JOB_KIND } from "../src/core";
 import {
   advanceLinearSessionGenerationSteps,
@@ -17,9 +16,10 @@ import {
   type Q,
 } from "../src/db";
 import { describePglite, insertWorkItemSteps, seed, type PgliteTestDb } from "./pglite-fixtures";
+import { setWorkSteps } from "./place-work";
 
 function* setItem(q: Q, id: string, values: Partial<Q["t"]["workItem"]["$inferInsert"]>) {
-  yield* q.exec(q.orm.update(q.t.workItem).set(values).where(eq(q.t.workItem.id, id)));
+  yield* setWorkSteps(q, id, values);
 }
 
 function turn(eventKey: string, createdAtMs: number) {

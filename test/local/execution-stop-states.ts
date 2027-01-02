@@ -1,3 +1,4 @@
+import { placeWork } from "../place-work";
 import { fixtureRepositoryConfig } from "../fixture-agents";
 import { runnerFixtureInstance } from "../runner-instance-fixture";
 import { and, eq, isNotNull, isNull } from "drizzle-orm";
@@ -303,12 +304,7 @@ export async function probeExecutionStopStates(root: string) {
     let server: Awaited<ReturnType<typeof startServer>> | undefined;
     let access: WorkspaceAccess | undefined;
     try {
-      await write(db, (q) =>
-        q.orm
-          .update(q.t.workItem)
-          .set({ state: state === "awaiting_input" ? "running" : state })
-          .where(eq(q.t.workItem.id, "controlled")),
-      );
+      await placeWork(db, "controlled", state === "awaiting_input" ? "running" : state);
       if (!["running", "verifying", "awaiting_input"].includes(state))
         await write(db, (q) =>
           q.orm.update(q.t.run).set({ status: "ended" }).where(eq(q.t.run.id, fixture.runId)),

@@ -1,3 +1,4 @@
+import { placeWork } from "../place-work";
 import { eq } from "drizzle-orm";
 import { seed } from "../pglite-fixtures";
 import {
@@ -79,12 +80,7 @@ export default {
     });
     const verifyingRun = async (itemId: string) => {
       const run = await insertRun(db, { itemId, now: NOW, status: "active" });
-      await seed(db, (q) =>
-        q.orm
-          .update(q.t.workItem)
-          .set({ state: "verifying", currentRunId: run.id })
-          .where(eq(q.t.workItem.id, itemId)),
-      );
+      await placeWork(db, itemId, "verifying", { currentRunId: run.id });
       return run.id;
     };
     const checks = async (itemId: string) => {

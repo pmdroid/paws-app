@@ -30,7 +30,9 @@ import { Evidence, type Contract, type Step, type Thing } from "../plugins";
 import { LOOK_MINUTES } from "../runner-protocol";
 import { personRefusalSteps, repositoriesSteps, runsSeenSteps, seesRunSteps } from "./access";
 import { after, before, ways, type Definition, type Kit } from "./definition";
-import { BLOCK, inOrder, MOST_TEXT, SHIPPED } from "../issue-flows";
+import { BLOCK } from "../core";
+import { inOrder, MOST_TEXT, SHIPPED } from "../issue-flows";
+import { failedAtWork } from "./block";
 import { PLACE } from "./reading";
 import { ownWords } from "./own-steps";
 import { callOf, DECISION, mayWrite, type Run, type With } from "./runner";
@@ -231,7 +233,7 @@ export function* pageSteps(
       reason: row.reason ?? (execution?.state === "waiting" ? execution.reason : null) ?? null,
       hint: row.hint ?? null,
       by: nameOf(row.by),
-      mayRetry: free && failed && usable,
+      mayRetry: free && failed && usable && !failedAtWork(run, id),
       write:
         free && contract && mayWrite(kit, run, id, execution)
           ? formOf(contract, row.gives, repositories)

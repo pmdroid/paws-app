@@ -1,3 +1,4 @@
+import { placeWork } from "./place-work";
 import { fixtureRepositoryConfig } from "./fixture-agents";
 import { createHmac } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
@@ -1549,14 +1550,7 @@ describe("the Linear plugin in Paws", () => {
     await saveTrackerValues(db, { sessionDone, sessionQuietMinutes: 10 }, LINEAR);
     await send(sessionCreated(), "delivery-created");
     const item = await linearItem("linear-item-1");
-    await db.run((q) =>
-      q.exec(
-        q.orm
-          .update(q.t.workItem)
-          .set({ state: "merge_queue", acceptedHead: "head-1" })
-          .where(eq(q.t.workItem.id, item.id)),
-      ),
-    );
+    await placeWork(db, item.id, "merge_queue", { acceptedHead: "head-1" });
     await recordItemPullRequest(db, {
       itemId: item.id,
       pullNumber: 7,

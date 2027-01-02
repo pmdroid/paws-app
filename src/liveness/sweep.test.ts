@@ -1,3 +1,4 @@
+import { placeWork } from "../../test/place-work";
 import { expect, onTestFinished, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { tempStore } from "../../test/pglite";
@@ -76,8 +77,7 @@ test("a missing driver is reported until pickup is enabled for that state", asyn
 test("started work without an open workflow run is reported with its key", async () => {
   const { db, queue } = await setup();
   for (const id of ["lost", "ended", "asked", "over"]) await queue(id);
-  const state = (id: string, next: "proposed" | "merged") =>
-    seed(db, (q) => q.orm.update(q.t.workItem).set({ state: next }).where(eq(q.t.workItem.id, id)));
+  const state = (id: string, next: "proposed" | "merged") => placeWork(db, id, next);
   const runOf = (id: string) => (q: Q) => eq(q.t.workflowRun.itemId, id);
   await seed(
     db,

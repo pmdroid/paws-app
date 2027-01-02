@@ -1,3 +1,4 @@
+import { placeWork } from "./place-work";
 import { testVm } from "./vm-providers";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
@@ -112,8 +113,7 @@ const vms = (db: Db) =>
     IssueVm[]
   >;
 
-const setState = (db: Db, state: WorkItemState) =>
-  seed(db, (q) => q.orm.update(q.t.workItem).set({ state }).where(eq(q.t.workItem.id, "PAS-1")));
+const setState = (db: Db, state: WorkItemState) => placeWork(db, "PAS-1", state);
 
 const ops = (w: World) => w.driver.calls.map((call) => `${call.op}:${call.name}`);
 

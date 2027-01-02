@@ -30,6 +30,7 @@ import { workspaceSettings } from "./plugin-values";
 import { createFakeAgentProvider, createPluginRegistry, resolvePluginInputs } from "../src/plugins";
 import type { PluginHost } from "../src/loop/plugin-inputs";
 import { answerOpenSteps } from "./questions";
+import { setWork } from "./place-work";
 
 const oldProfiles = {
   implementer: { agent: "claude", model: "old" },
@@ -46,8 +47,7 @@ afterEach(async () => {
 
 type ItemValues = { state?: WorkItemState; sessionKey?: string | null };
 
-const setItem = (db: Db, id: string, values: ItemValues) =>
-  seedRows(db, (q) => q.orm.update(q.t.workItem).set(values).where(eq(q.t.workItem.id, id)));
+const setItem = (db: Db, id: string, values: ItemValues) => setWork(db, id, values);
 
 type StoredProfile = {
   profiles: {

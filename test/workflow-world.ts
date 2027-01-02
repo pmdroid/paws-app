@@ -37,6 +37,7 @@ import { askSteps } from "../src/loop";
 import { RUNNER_LEASE_GRACE_MS } from "../src/runner-protocol";
 import { tempStore } from "./pglite";
 import { beginMergeCall } from "./merge-calls";
+import { disagreements } from "./work-agrees";
 
 export const T0 = 1_000_000_000;
 export const MINUTE = 60_000;
@@ -591,7 +592,7 @@ export async function violations(
   now: number,
   { liveness = true }: Checks = {},
 ): Promise<string[]> {
-  const found: string[] = [];
+  const found = await disagreements(db);
   for (const item of await listWorkItems(db)) {
     const say = (message: string) => found.push(`${item.id} (${item.state}): ${message}`);
     const live = await liveJobsOf(db, item);

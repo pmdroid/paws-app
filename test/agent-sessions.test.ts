@@ -1,3 +1,4 @@
+import { placeWork } from "./place-work";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { S3Client } from "bun";
 import { createHash, randomBytes } from "node:crypto";
@@ -522,8 +523,7 @@ describe("agent session snapshots", () => {
   };
   const setRunStatus = (status: RunStatus, ...ids: string[]) =>
     seed(db, (q) => q.orm.update(q.t.run).set({ status }).where(inArray(q.t.run.id, ids)));
-  const setItemState = (state: WorkItemState, id: string) =>
-    seed(db, (q) => q.orm.update(q.t.workItem).set({ state }).where(eq(q.t.workItem.id, id)));
+  const setItemState = (state: WorkItemState, id: string) => placeWork(db, id, state);
   const discard = (runId: string, generation?: number) =>
     seed(db, (q) =>
       q.orm

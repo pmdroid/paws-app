@@ -55,6 +55,7 @@ export async function deskWorld(extension: Extension, ...files: string[]) {
   const dir = mkdtempSync(join(tmpdir(), "paws-desk-"));
   const clock = new FakeClock(Date.now());
   await seedWork(db);
+  await seed(db, (q) => q.orm.delete(q.t.workflowRun));
   for (const repository of ["acme/app", "acme/web"])
     await seed(db, (q) =>
       q.orm.insert(q.t.workspaceRepository).values({ workspaceId: "w", repository, teamId: "t" }),

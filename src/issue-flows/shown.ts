@@ -1,7 +1,8 @@
+import { blockOf } from "../core";
 import { newestFlowSteps, type Q, type Steps } from "../db";
 import { waitsForFlow, type Chosen, type IssueRun } from "./flows";
 import { heldNow } from "./gate";
-import { blockOf, SHIPPED, type FlowShape } from "./shape";
+import { SHIPPED, type FlowShape } from "./shape";
 
 export type ItemFlow = Readonly<{
   run: string;

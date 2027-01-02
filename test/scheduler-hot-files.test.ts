@@ -1,3 +1,5 @@
+import type { WorkItemState } from "../src/core";
+import { placeWork } from "./place-work";
 import { expect, test } from "bun:test";
 import {
   hotFiles,
@@ -58,7 +60,7 @@ async function conflicted(
 ): Promise<void> {
   const earlier = owner === "owner" ? "earlier" : `earlier-${owner}`;
   await item(db, earlier, null, 1, owner);
-  await exec(db, sql`UPDATE work_item SET state='merged' WHERE id=${earlier}`);
+  await placeWork(db, earlier, "merged");
   const returns = await db.run((q) => q.all(q.orm.select().from(q.t.rebaseReturn)));
   await recordRebaseReturn(db, {
     itemId: earlier,
@@ -83,8 +85,8 @@ async function baseMerged(db: Db, at: number): Promise<void> {
   });
 }
 
-async function setState(db: Db, id: string, state: string): Promise<void> {
-  await exec(db, sql`UPDATE work_item SET state=${state} WHERE id=${id}`);
+async function setState(db: Db, id: string, state: WorkItemState): Promise<void> {
+  await placeWork(db, id, state);
   await exec(db, sql`UPDATE job SET status='done' WHERE payload->>'itemId'=${id}`);
 }
 
@@ -355,6 +357,7 @@ test("hot files come from conflict restarts in the last 7 days", async () => {
   try {
     await conflicted(db, ["src/old.ts"], NOW - 7 * DAY - 1);
     expect(await hotFiles(db, NOW, ONCE)).toEqual([]);
+    await exec(db, sql`DELETE FROM work_execution`);
     await exec(db, sql`DELETE FROM work_item_repository`);
     await exec(db, sql`DELETE FROM rebase_return`);
     await exec(db, sql`DELETE FROM workflow_run`);

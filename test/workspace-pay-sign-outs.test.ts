@@ -1,3 +1,4 @@
+import { placeWork, setWork } from "./place-work";
 import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { rmSync } from "node:fs";
@@ -128,14 +129,9 @@ async function fixture(db: Db, secretsDir: string) {
       values: { ownerUserId: string; state: WorkItemState; paidBy: "member" | "workspace" },
     ) => {
       await db.run((q) => insertWorkItemSteps(q, id, NOW));
-      await db.run((q) =>
-        q.exec(q.orm.update(q.t.workItem).set(values).where(eq(q.t.workItem.id, id))),
-      );
+      await setWork(db, id, values);
     },
-    move: (id: string, state: WorkItemState) =>
-      db.run((q) =>
-        q.exec(q.orm.update(q.t.workItem).set({ state }).where(eq(q.t.workItem.id, id))),
-      ),
+    move: (id: string, state: WorkItemState) => placeWork(db, id, state),
   };
 }
 

@@ -16,6 +16,7 @@ import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src
 import { tempHome } from "./helpers";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
+import { setWork } from "./place-work";
 
 type Kind = "candidate" | "checkpoint" | "failed_run" | "rebase";
 const KINDS: Kind[] = ["candidate", "checkpoint", "failed_run", "rebase"];
@@ -142,8 +143,7 @@ afterEach(async () => {
   rmSync(root, { recursive: true, force: true });
 });
 
-const setItem = (values: object) =>
-  seed(db, (q) => q.orm.update(q.t.workItem).set(values).where(eq(q.t.workItem.id, itemId)));
+const setItem = (values: object) => setWork(db, itemId, values);
 const expired = { state: "expired", grantHash: null, grantExpiresAt: null } as const;
 const setBundle = (id: string, values: object) =>
   seed(db, (q) => q.orm.update(q.t.runBundle).set(values).where(eq(q.t.runBundle.id, id)));

@@ -1,3 +1,4 @@
+import { placeWork } from "./place-work";
 import { TEST_AGENTS } from "./agent-facts";
 import { rmSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -152,8 +153,7 @@ const hold = (blocker: string) => [
   { itemId: "PAS-1", reason: "slot" as const, blockers: [blocker] },
 ];
 
-const setState = (db: Db, state: WorkItemState) =>
-  seed(db, (q) => q.orm.update(q.t.workItem).set({ state }).where(eq(q.t.workItem.id, "PAS-1")));
+const setState = (db: Db, state: WorkItemState) => placeWork(db, "PAS-1", state);
 
 const exeDevAdapter = (exeDev: ReturnType<typeof createExeDev>) =>
   createExeDevVmPlugin(exeDev, (error) => isProvisioningError(error) && error.code === "missing")

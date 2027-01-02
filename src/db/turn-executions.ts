@@ -1,5 +1,15 @@
-import { and, desc, eq, inArray, isNull, sql, type SQL } from "drizzle-orm";
-import { OUTBOX_ACTIVITY, ulid } from "../core";
+import {
+  and,
+  desc,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  sql,
+  type SQL,
+  type SQLWrapper,
+} from "drizzle-orm";
+import { OUTBOX_ACTIVITY, ulid, type WorkItemState } from "../core";
 import {
   RUNNER_CHECKPOINT_LIMIT_MS,
   runnerCommandEnvelope,
@@ -12,12 +22,15 @@ import {
   cancelExecutionSteps,
   executionSteps,
   failExecutionSteps,
+  holdForSendingSteps,
   isOpenExecution,
   lockExecutionSteps,
-  newestExecutionSteps,
   sendExecutionSteps,
+  sendHeldExecutionSteps,
+  setHeldStateSteps,
   type Execution,
 } from "./executions";
+import { heldForSending } from "./execution-kinds";
 import { getWorkItemSteps, saveCheckpointSteps, type WorkItemRecord } from "./items";
 import { jsonField, jsonText } from "./json-text";
 import { enqueueOutboxOnceSteps } from "./outbox";
@@ -31,6 +44,7 @@ import {
 import { pullRequestOpenPostedSteps } from "./session-done";
 import { branchHeldByOtherItemSteps } from "./work-item-fields";
 import { itemOwnerScopeRowSteps } from "./runner-eligibility";
+import { linkStepSteps } from "./work-place";
 import { workStartSteps } from "./work-start";
 
 type TurnCommand = Extract<RunnerCommand, { type: "run" }>;
@@ -50,9 +64,69 @@ export const TURN_TAKEN_OVER = "Another run took the work over.";
 const DELIVERY_GRACE_MS = 30_000;
 
 /* Invariant: One key for all turns of an item, so two of them are never open at the same time. */
-export const turnKey = (itemId: string) => `turn:${itemId}`;
+export const TURN = "turn:";
+export const turnKey = (itemId: string) => `${TURN}${itemId}`;
 
-/* Invariant: The newest turn of the item's agent, open or over. */
+/* Invariant: The next turn of work that waits for a slot, or that got one and has no command yet. */
+export function* heldTurnSteps(q: Q, itemId: string): Steps<Execution | null> {
+  const { execution: e, workExecution: w } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select({ id: e.id })
+      .from(e)
+      .innerJoin(w, eq(w.executionId, e.id))
+      .where(and(eq(w.itemId, itemId), heldForSending(e))),
+  );
+  return row ? yield* executionSteps(q, row.id) : null;
+}
+
+/* Invariant: Called with the lock of the item, in the transaction that moves it. Queued work always has a turn that waits. Work
+ * that starts keeps it until its command is there, and everybody else lets go of it.
+ */
+export function* holdTurnSteps(
+  q: Q,
+  itemId: string,
+  state: WorkItemState,
+  now: number,
+): Steps<void> {
+  const held = yield* heldTurnSteps(q, itemId);
+  if (state === "running" || state === "recovering") {
+    if (held && state === "running") yield* setHeldStateSteps(q, held.id, "working");
+    return;
+  }
+  if (state !== "queued") {
+    if (held) yield* cancelExecutionSteps(q, held.id, "The work stopped before this turn.", now);
+    return;
+  }
+  if (held) return yield* setHeldStateSteps(q, held.id, "waiting");
+  const { workflowRun: r } = q.t;
+  const run = yield* q.one(
+    q.orm
+      .select({ workspaceId: r.workspaceId })
+      .from(r)
+      .where(and(eq(r.itemId, itemId), isNull(r.endedAt))),
+  );
+  if (!run) return;
+  const scope = yield* itemOwnerScopeRowSteps(q, itemId);
+  const sent = yield* itemTurnSteps(q, itemId);
+  if (sent && isOpenExecution(sent.state) && sent.state !== "stopping")
+    yield* cancelExecutionSteps(q, sent.id, "Paws started the turn again.", now);
+  const id = yield* holdForSendingSteps(
+    q,
+    {
+      ...{ workspaceId: run.workspaceId, team: scope?.teamId ?? null, kind: "runner" },
+      ...{ key: turnKey(itemId), input: {}, changes: false, limitMs: 1 },
+      allowedBy: scope?.startedBy ?? null,
+    },
+    now,
+  );
+  yield* q.exec(
+    q.orm.insert(q.t.workExecution).values({ executionId: id, itemId, purpose: "implement" }),
+  );
+  yield* linkStepSteps(q, itemId, "implement", id);
+}
+
+/* Invariant: The newest turn of the item's agent that was sent to a machine, open or over. */
 export function* itemTurnSteps(q: Q, itemId: string): Steps<Execution | null> {
   const { execution: e, workExecution: w } = q.t;
   const row = yield* q.one(
@@ -60,7 +134,7 @@ export function* itemTurnSteps(q: Q, itemId: string): Steps<Execution | null> {
       .select({ id: e.id })
       .from(e)
       .innerJoin(w, eq(w.executionId, e.id))
-      .where(and(eq(w.itemId, itemId), eq(w.purpose, "implement")))
+      .where(and(eq(w.itemId, itemId), eq(w.purpose, "implement"), isNotNull(e.dispatchId)))
       .orderBy(desc(e.number))
       .limit(1),
   );
@@ -69,12 +143,22 @@ export function* itemTurnSteps(q: Q, itemId: string): Steps<Execution | null> {
 
 export const turnRunId = (turn: Execution) => (turn.input as TurnInput).runId;
 
+/* Why: Its time counts from the command, and not from when the work began to wait for its slot. */
+const issuedAt = (envelope: SQLWrapper) =>
+  sql`(${envelope}->'payload'->>'issuedAt')::bigint`.mapWith(Number);
+
 /* Invariant: When the newest turn of this run reaches its own limit, also while a stop gives it less time. */
 export function* turnLimitAtSteps(q: Q, runId: string): Steps<number | null> {
-  const { runnerWork: r } = q.t;
-  const work = yield* q.one(q.orm.select({ id: r.executionId }).from(r).where(eq(r.runId, runId)));
-  const turn = work?.id ? yield* executionSteps(q, work.id) : null;
-  return turn && turn.createdAt + turn.limitMs;
+  const { execution: e, runnerCommand: c, runnerWork: r } = q.t;
+  const work = yield* q.one(
+    q.orm
+      .select({ issuedAt: issuedAt(c.envelope), limitMs: e.limitMs })
+      .from(r)
+      .innerJoin(e, eq(e.id, r.executionId))
+      .innerJoin(c, eq(c.id, e.dispatchId))
+      .where(eq(r.runId, runId)),
+  );
+  return work ? work.issuedAt + work.limitMs : null;
 }
 
 /* Invariant: A turn that is still the newest of its item, with the command it sent. */
@@ -86,7 +170,7 @@ export function* followedTurnSteps(q: Q, itemId: string, id: string) {
       .select({
         envelope: jsonText(c.envelope),
         cursor: w.consumedSequence,
-        createdAt: e.createdAt,
+        issuedAt: issuedAt(c.envelope),
         limitMs: e.limitMs,
       })
       .from(e)
@@ -94,7 +178,7 @@ export function* followedTurnSteps(q: Q, itemId: string, id: string) {
       .innerJoin(w, and(eq(w.runId, c.runId), eq(w.generation, c.generation)))
       .where(eq(e.id, id)),
   );
-  return row ? { ...row, limitAt: row.createdAt + row.limitMs } : null;
+  return row ? { ...row, limitAt: row.issuedAt + row.limitMs } : null;
 }
 
 export function* turnOfCommandSteps(q: Q, commandId: string): Steps<string | null> {
@@ -137,7 +221,10 @@ export function* itemWorkRunsSteps(
       .from(w)
       .innerJoin(e, eq(e.id, w.executionId))
       .where(
-        and(inArray(w.itemId, [...runs.keys()]), eq(w.purpose, "implement"), isNull(e.endedAt)),
+        and(
+          ...[inArray(w.itemId, [...runs.keys()]), eq(w.purpose, "implement")],
+          ...[isNull(e.endedAt), isNotNull(e.dispatchId)],
+        ),
       ),
   );
   for (const { itemId, runId } of open) runs.set(itemId, runId);
@@ -146,7 +233,8 @@ export function* itemWorkRunsSteps(
 
 export const itemTurnOpen = (itemId: SQL) => sql`EXISTS (SELECT 1 FROM work_execution own
   JOIN execution turn ON turn.id = own.execution_id
-  WHERE own.item_id = ${itemId} AND own.purpose = 'implement' AND turn.ended_at IS NULL)`;
+  WHERE own.item_id = ${itemId} AND own.purpose = 'implement' AND turn.ended_at IS NULL
+    AND turn.dispatch_id IS NOT NULL)`;
 
 /* Invariant: The open turn that this run has on a machine. Locks the item, then the turn, and the caller the machine. */
 export function* lockOpenTurnSteps(q: Q, runId: string): Steps<Execution | null> {
@@ -184,7 +272,7 @@ export function* sendTurnSteps(
     if (turnRunId(last) === runId) yield* endRunnerWorkSteps(q, runId, command.generation - 1, now);
     yield* cancelExecutionSteps(q, last.id, "Paws started the turn again.", now);
   }
-  const newest = yield* newestExecutionSteps(q, command.workspaceId, turnKey(itemId));
+  const newest = yield* lastTurnSteps(q, command.workspaceId, itemId);
   const before = newest && turnRunId(newest) === runId ? newest : null;
   const start = yield* workStartSteps(q, itemId);
   const input: TurnInput = {
@@ -192,26 +280,55 @@ export function* sendTurnSteps(
     profile: { agent: profile.agent, model: profile.model, effort: profile.effort },
     ...(before ? { after: { execution: before.id, reason: before.reason } } : {}),
   };
-  const id = yield* sendExecutionSteps(
-    q,
-    {
-      workspaceId: command.workspaceId,
-      team: (yield* itemOwnerScopeRowSteps(q, itemId))?.teamId ?? null,
-      kind: "runner",
-      key: turnKey(itemId),
-      input,
-      changes: false,
-      allowedBy: start?.startedBy ?? null,
-      limitMs: Math.max(1, until - now),
-    },
-    { dispatchId: command.id, until },
-    now,
-  );
+  const ask = {
+    team: (yield* itemOwnerScopeRowSteps(q, itemId))?.teamId ?? null,
+    input,
+    allowedBy: start?.startedBy ?? null,
+    limitMs: Math.max(1, until - command.issuedAt),
+  };
+  const sent = { dispatchId: command.id, until };
   const base = command.repository.baseSha;
-  yield* q.exec(
-    q.orm.insert(q.t.workExecution).values({ executionId: id, itemId, purpose: "implement", base }),
-  );
+  const { workExecution: w } = q.t;
+  const held = yield* heldTurnSteps(q, itemId);
+  if (held) {
+    yield* sendHeldExecutionSteps(q, held.id, ask, sent, now);
+    yield* q.exec(q.orm.update(w).set({ base }).where(eq(w.executionId, held.id)));
+  }
+  // Why: A turn after one that got lost never waited, because the work kept its slot.
+  const id =
+    held?.id ??
+    (yield* sendExecutionSteps(
+      q,
+      {
+        ...{ workspaceId: command.workspaceId, kind: "runner", key: turnKey(itemId) },
+        ...{ ...ask, changes: false },
+      },
+      sent,
+      now,
+    ));
+  if (!held)
+    yield* q.exec(q.orm.insert(w).values({ executionId: id, itemId, purpose: "implement", base }));
+  yield* linkStepSteps(q, itemId, "implement", id);
   return id;
+}
+
+/* Invariant: The newest number that a run has, also one that failed before its command was there. A turn that only waited has none. */
+export function* lastTurnSteps(q: Q, workspaceId: string, itemId: string): Steps<Execution | null> {
+  const { execution: e } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select({ id: e.id })
+      .from(e)
+      .where(
+        and(
+          ...[eq(e.workspaceId, workspaceId), eq(e.key, turnKey(itemId))],
+          isNotNull(jsonField(e.input, "runId")),
+        ),
+      )
+      .orderBy(desc(e.number))
+      .limit(1),
+  );
+  return row ? yield* executionSteps(q, row.id) : null;
 }
 
 /* Invariant: Whoever lets go of the machine of a run ends its turn here, in the same transaction. */

@@ -26,8 +26,9 @@ import {
 import { actHere } from "../src/executions";
 import type { RunnerCommand, RunnerEvent } from "../src/runner-protocol";
 import { workspaceId as newId } from "../src/workspace";
-import { bindFixtureAccounts, seed } from "./pglite-fixtures";
+import { bindFixtureAccounts } from "./pglite-fixtures";
 import { BASE, HEAD, NEXT_HEAD, workExecutionFixture } from "./work-execution-fixture";
+import { setWork } from "./place-work";
 
 type Fixture = Awaited<ReturnType<typeof workExecutionFixture>>;
 type Plane = ReturnType<Fixture["plane"]>;
@@ -94,8 +95,7 @@ test("two control planes start, stop, answer and merge many items at once", asyn
       return null;
     }
   };
-  const put = (itemId: string, set: Record<string, unknown>) =>
-    seed(db, (q) => q.orm.update(q.t.workItem).set(set).where(eq(q.t.workItem.id, itemId)));
+  const put = (itemId: string, set: Record<string, unknown>) => setWork(db, itemId, set);
   const itemRun = async (itemId: string) =>
     (await db.run((q) => getWorkItemSteps(q, itemId)))!.currentRunId!;
 

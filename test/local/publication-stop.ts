@@ -18,7 +18,6 @@ import {
   applyWorkItemEvent,
   applyWorkCommandSteps,
   saveRunProfileSteps,
-  type Q,
 } from "../../src/db";
 import { boundGitHubHost } from "../../packages/plugin-github/src/host";
 import { createFetchGitHubClient } from "../../packages/plugin-github/src/github";
@@ -32,6 +31,7 @@ import { publicationGuard } from "../../src/loop/publication";
 import { tempStore } from "../pglite";
 import { forGitHub } from "../github-repository";
 import { askedQuestions, startTestWork, testIssue, type TestIssue } from "../start-work";
+import { setWork } from "../place-work";
 
 const { job } = pgSchema;
 
@@ -41,7 +41,6 @@ export async function probePublicationStop(
 ) {
   mkdirSync(root, { recursive: true, mode: 0o700 });
   const { db, close } = await tempStore();
-  const write = (update: (q: Q) => PromiseLike<unknown>) => db.run((q) => q.exec(update(q)));
   const jobRows = (where: SQL | undefined) =>
     db.run((q) =>
       q.all(
@@ -59,7 +58,7 @@ export async function probePublicationStop(
     );
   const forItem = (itemId: string) => sql`${job.payload}->>'itemId' = ${itemId}`;
   const setItem = (id: string, set: Partial<typeof pgSchema.workItem.$inferInsert>) =>
-    write((q) => q.orm.update(q.t.workItem).set(set).where(eq(q.t.workItem.id, id)));
+    setWork(db, id, set);
   const clock = new FakeClock(1000);
   const calls: { method: string; path: string; body: unknown }[] = [];
   let open = true;

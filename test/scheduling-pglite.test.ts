@@ -1,3 +1,4 @@
+import { placeWorkSteps } from "./place-work";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
@@ -102,13 +103,11 @@ describePglite((connect) => {
       yield* insertWorkItemSteps(q, "returned", 2);
       yield* insertWorkItemSteps(q, "done", 3);
       const { workItem } = q.t;
-      yield* q.exec(
-        q.orm.update(workItem).set({ state: "merge_queue" }).where(eq(workItem.id, "merging")),
-      );
+      yield* placeWorkSteps(q, "merging", "merge_queue");
       yield* q.exec(
         q.orm.update(workItem).set({ ownerUserId: "pascal" }).where(eq(workItem.id, "returned")),
       );
-      yield* q.exec(q.orm.update(workItem).set({ state: "merged" }).where(eq(workItem.id, "done")));
+      yield* placeWorkSteps(q, "done", "merged");
     });
     await seed(
       db,
@@ -289,19 +288,8 @@ describePglite((connect) => {
     await db.run(function* (q) {
       yield* insertWorkItemSteps(q, "waiting");
       yield* insertWorkItemSteps(q, "cancelled");
-      const { workItem } = q.t;
-      yield* q.exec(
-        q.orm
-          .update(workItem)
-          .set({ state: "recovering", currentRunId: "run" })
-          .where(eq(workItem.id, "waiting")),
-      );
-      yield* q.exec(
-        q.orm
-          .update(workItem)
-          .set({ state: "recovering", cancelRequested: 1 })
-          .where(eq(workItem.id, "cancelled")),
-      );
+      yield* placeWorkSteps(q, "waiting", "recovering", { currentRunId: "run" });
+      yield* placeWorkSteps(q, "cancelled", "recovering", { cancelRequested: 1 });
     });
     const job = (id: number, itemId: string) => ({
       id,

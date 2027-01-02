@@ -1,3 +1,4 @@
+import { placeWork } from "./place-work";
 import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { FakeClock, JOB_KIND } from "../src/core";
@@ -20,9 +21,7 @@ test("the liveness job requeues lost work and immediately requests admission of 
       now: 1,
     });
     await insertQueuedItem(db, { id: "orphan", now: 1, sessionKey: "orphan-session" });
-    await seed(db, (q) =>
-      q.orm.update(q.t.workItem).set({ state: "running" }).where(eq(q.t.workItem.id, "orphan")),
-    );
+    await placeWork(db, "orphan", "running");
     const finished = await enqueueJob(db, {
       queue: JOB_KIND.start,
       payload: { itemId: "orphan" },

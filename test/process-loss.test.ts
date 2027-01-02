@@ -1,4 +1,5 @@
-import { sealGitHubAppFields } from "../src/config";
+import { pawsPaths, sealGitHubAppFields } from "../src/config";
+import { sealSecret } from "../src/credentials";
 import { afterEach, expect, test } from "bun:test";
 import { createHmac, generateKeyPairSync, randomBytes } from "node:crypto";
 import { existsSync, rmSync } from "node:fs";
@@ -31,6 +32,7 @@ import { seedTestWorkspace, TEST_WORKSPACE, TEST_STARTER } from "./start-work";
 import { waitFor } from "./wait-for";
 
 const ROOT = new URL("..", import.meta.url).pathname;
+const CONNECTION = "acme-connection";
 const KEY = randomBytes(32).toString("base64");
 const GITHUB_SECRET = "acme-github-webhook-secret";
 const HEAD = "a".repeat(40);
@@ -189,7 +191,6 @@ async function saveApp(db: Db, home: string) {
   const original = process.env.PAWS_SECRET_KEY;
   process.env.PAWS_SECRET_KEY = KEY;
   try {
-    // Why: Before a workspace is claimed this worker uses the stored installation to read CI runs.
     const installedApp = {
       installationId: "77",
       appId: "4242",
@@ -200,6 +201,13 @@ async function saveApp(db: Db, home: string) {
     };
     const { name, ciphertext } = sealGitHubAppFields(home, installedApp);
     await db.run((q) => writeSecretSteps(q, name, ciphertext, null));
+    const connected = `github-connect-${CONNECTION}`;
+    const app = sealSecret(
+      pawsPaths(home).secretsDir,
+      connected,
+      JSON.stringify({ ...installedApp, generation: 1 }),
+    );
+    await db.run((q) => writeSecretSteps(q, connected, app, null));
   } finally {
     if (original === undefined) delete process.env.PAWS_SECRET_KEY;
     else process.env.PAWS_SECRET_KEY = original;
@@ -237,9 +245,15 @@ test("a web replaced after acknowledging and a killed worker lose no accepted wo
         .update(q.t.workItem)
         .set({ issueInstance: "linear" })
         .where(eq(q.t.workItem.id, "acme-1")),
-    /* Why: The worker reads CI with the stored installation only while there is no workspace. */
-    (q) => q.orm.delete(q.t.workflowRun),
-    (q) => q.orm.delete(q.t.workspace),
+    (q) =>
+      q.orm
+        .insert(q.t.workspaceRepository)
+        .values({ workspaceId: "seed", repository: "acme/app", teamId: "team" }),
+    (q) =>
+      q.orm.insert(q.t.workspaceGithubConnection).values({
+        ...{ workspaceId: "seed", generation: 1, secretId: CONNECTION, installationId: "77" },
+        repositories: '["acme/app"]',
+      }),
   );
   await bindWorkItemRepository(db, "acme-1", {
     owner: "acme",
@@ -297,7 +311,6 @@ test("a web replaced after acknowledging and a killed worker lose no accepted wo
   });
   // Invariant: Recovery cannot start a replacement agent without the original workspace.
   expect((await getWorkItem(db, "acme-1"))?.state).toBe("awaiting_input");
-  // Why: Sign-in comes last, because GitHub work in a workspace needs an App that the workspace connected.
   const deliveries = await db.run((q) =>
     q.all(q.orm.select({ id: q.t.githubDelivery.deliveryId }).from(q.t.githubDelivery)),
   );
@@ -352,6 +365,7 @@ test("a web replaced after acknowledging and a killed worker lose no accepted wo
       runs: [{ itemId: "acme-1", runId: 901, kind: "pull_request" }],
     },
     externalCalls: {
+      "GET /api.github.com/repos/acme/app": 1,
       "GET /api.github.com/repos/acme/app/actions/runs": 1,
       "GET /api.github.com/repos/acme/app/actions/runs/901/attempts/1/jobs": 1,
     },

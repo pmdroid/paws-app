@@ -1,3 +1,4 @@
+import { placeAllWork } from "./place-work";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { readAlerts } from "../src/alerts";
@@ -31,7 +32,7 @@ async function database(ids: string[]): Promise<Db> {
   const { db, close } = await tempStore();
   closers.push(close);
   for (const [n, id] of ids.entries()) await insertQueuedItem(db, { id, now: n + 1 });
-  await seed(db, (q) => q.orm.update(q.t.workItem).set({ state: "verifying" }));
+  await placeAllWork(db, "verifying");
   return db;
 }
 

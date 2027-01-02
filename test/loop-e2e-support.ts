@@ -1,3 +1,4 @@
+import { placeWork } from "./place-work";
 import { deliverGitHub } from "./github-delivery";
 import {
   askedQuestions,
@@ -849,8 +850,7 @@ export const pendingJobs = (q: Q, queue: string) =>
 export const wakeJobs = (db: Db, queue: string) =>
   write(db, (q) => q.orm.update(q.t.job).set({ runAt: 0 }).where(pendingJobs(q, queue)));
 
-export const setState = (db: Db, id: string, state: WorkItemState) =>
-  write(db, (q) => q.orm.update(q.t.workItem).set({ state }).where(eq(q.t.workItem.id, id)));
+export const setState = (db: Db, id: string, state: WorkItemState) => placeWork(db, id, state);
 
 export const cancelPendingJobs = (db: Db) =>
   write(db, (q) =>

@@ -60,6 +60,7 @@ import { createRemoteAgentRunner } from "../src/runner-backend";
 import { createRunnerWork } from "../src/runner-work";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
 import { tempStore } from "./pglite";
+import { setWork } from "./place-work";
 
 setDefaultTimeout(120_000);
 
@@ -98,9 +99,7 @@ function setAgentReady(db: Db, runnerId: string, ready: number) {
 }
 
 function setWorkItem(db: Db, id: string, values: Partial<Q["t"]["workItem"]["$inferInsert"]>) {
-  return db.run((q) =>
-    q.exec(q.orm.update(q.t.workItem).set(values).where(eq(q.t.workItem.id, id))),
-  );
+  return setWork(db, id, values);
 }
 
 function endRun(db: Db, id: string) {

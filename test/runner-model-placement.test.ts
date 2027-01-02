@@ -1,3 +1,4 @@
+import { placeWork } from "./place-work";
 import type { RunnerCommand } from "../src/runner-protocol";
 import { afterEach, expect, test } from "bun:test";
 import { eq, ne } from "drizzle-orm";
@@ -153,9 +154,7 @@ test("a turn goes only to the runner whose catalog lists the selected model", as
     profile: { agent: "claude", model: `${MODEL}[1m]` },
   });
   expect(wide).toEqual([]);
-  await seed(db, (q) =>
-    q.orm.update(q.t.workItem).set({ state: "verifying" }).where(eq(q.t.workItem.id, "item")),
-  );
+  await placeWork(db, "item", "verifying");
   const verifying = await createRunnerPlacement({ store: db, now: () => NOW }).candidates(request);
   expect(verifying.map((runner) => runner.id)).toEqual([current]);
 });

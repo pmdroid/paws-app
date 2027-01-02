@@ -1,3 +1,4 @@
+import { placeWork } from "../place-work";
 import { fixtureRepositoryConfig } from "../fixture-agents";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
@@ -270,12 +271,7 @@ async function executionControlsFixture(
 }
 
 function setItemState(db: Db, state: WorkItemState): Promise<void> {
-  return seed(db, (q) =>
-    q.orm
-      .update(q.t.workItem)
-      .set({ state, cancelRequested: 0 })
-      .where(eq(q.t.workItem.id, "controlled")),
-  );
+  return placeWork(db, "controlled", state, { cancelRequested: 0 });
 }
 
 function setMemberActive(db: Db, userId: string, active: number): Promise<void> {

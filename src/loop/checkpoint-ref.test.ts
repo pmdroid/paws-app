@@ -1,3 +1,4 @@
+import { placeWork } from "../../test/place-work";
 import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { JOB_KIND, type RepositoryBinding, type WorkItemEvent } from "../core";
@@ -87,9 +88,7 @@ test("a delete that fails stays for the next sweep", async () => {
 test("an item resumed before the sweep keeps its checkpoint", async () => {
   const { db, item, removed, remove } = await setup();
   await end(db, item.id, "cancelled");
-  await db.run((q) =>
-    q.exec(q.orm.update(q.t.workItem).set({ state: "queued" }).where(eq(q.t.workItem.id, item.id))),
-  );
+  await placeWork(db, item.id, "queued");
   expect(await deleteEndedCheckpointRef({ store: db, itemId: item.id, remove })).toBe("kept");
   expect(removed).toEqual([]);
 });

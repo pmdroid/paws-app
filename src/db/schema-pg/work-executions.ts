@@ -17,7 +17,8 @@ export const workExecution = pgTable(
       .notNull()
       .references(() => workItem.id),
     purpose: text({ enum: WORK_EXECUTION_PURPOSES }).notNull(),
-    base: text().notNull(),
+    /* Invariant: Null only for a turn that waits for its slot, since the commit it starts from is read right before. */
+    base: text(),
     head: text(),
     policyDigest: text("policy_digest"),
     /* Invariant: Whoever asked is done with this outcome and it was no use, so the next ask runs again. */
@@ -28,6 +29,10 @@ export const workExecution = pgTable(
     check(
       "work_execution_check_purpose",
       sql`${table.purpose} IN ('check', 'review', 'implement')`,
+    ),
+    check(
+      "work_execution_check_base",
+      sql`${table.purpose} = 'implement' OR ${table.base} IS NOT NULL`,
     ),
     check(
       "work_execution_check_head",

@@ -1,5 +1,5 @@
+import { placeWorkSteps } from "./place-work";
 import { expect, test } from "bun:test";
-import { eq } from "drizzle-orm";
 import {
   distinctWorkspaceRepositoriesSteps,
   firstWorkspaceIdSteps,
@@ -40,12 +40,7 @@ function* itemSteps(
   state: WorkItemState = "queued",
 ) {
   yield* insertWorkItemSteps(q, id);
-  yield* q.exec(
-    q.orm
-      .update(q.t.workItem)
-      .set({ delegationId, sessionKey, state })
-      .where(eq(q.t.workItem.id, id)),
-  );
+  yield* placeWorkSteps(q, id, state, { delegationId, sessionKey });
 }
 
 describePglite((open) => {

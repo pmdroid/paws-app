@@ -1,3 +1,5 @@
+import { list } from "../core";
+
 /* Invariant: What the choice and the start need to know of a flow. The whole form of a file is `Definition` in workflows. */
 export type FlowShape = Readonly<{
   title: string;
@@ -22,8 +24,6 @@ export const ISSUE = "paws/issue";
 
 export type FlowStep = Pick<FlowShape["steps"][string], "takes" | "when">;
 
-export const list = (ref: string | readonly string[]) =>
-  typeof ref === "string" ? [ref] : [...ref];
 /* Invariant: The way of an optional step that failed. Every other way is a choice of the step. */
 export const FAILED = "failed";
 export const ways = (when: string | readonly string[] = []) =>
@@ -64,22 +64,6 @@ export function inOrder({ steps }: Pick<FlowShape, "steps">): string[] {
     .map((id) => ({ id, at: depth(id) }))
     .toSorted((a, b) => a.at - b.at)
     .map(({ id }) => id);
-}
-
-/* Invariant: One piece of work goes through all four and back. Steps of other kinds can stand between them. */
-export const BLOCK = [
-  "paws/implement",
-  "paws/closeout",
-  "paws/pull-request",
-  "paws/merge",
-] as const;
-
-/* Invariant: The names that the file gave the four steps. Null for a workflow without them. */
-export function blockOf({ steps }: Pick<FlowShape, "steps">) {
-  const [implement, closeout, pull, merge] = BLOCK.map((use) =>
-    Object.keys(steps).find((id) => steps[id]!.use === use),
-  );
-  return implement && closeout && pull && merge ? { implement, closeout, pull, merge } : null;
 }
 
 const step = (use: string, takes: Readonly<Record<string, string>>) => ({

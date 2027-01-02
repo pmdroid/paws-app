@@ -1,5 +1,5 @@
+import { placeWork } from "../../../../test/place-work";
 import { afterEach, describe, expect, test } from "bun:test";
-import { eq } from "drizzle-orm";
 import {
   beginImplementRun,
   insertQueuedItem,
@@ -172,14 +172,7 @@ describe("follow-ups on the issue page", () => {
       ["W-2", "cancelled"],
     ] as const) {
       await insertQueuedItem(db, { id, title: `Step ${id}`, sessionKey: `k-${id}`, now: NOW + 3 });
-      await db.run((q) =>
-        q.exec(
-          q.orm
-            .update(q.t.workItem)
-            .set({ state, sessionKey: null, linearIssueId: null })
-            .where(eq(q.t.workItem.id, id)),
-        ),
-      );
+      await placeWork(db, id, state, { sessionKey: null, linearIssueId: null });
     }
     await seed(
       db,

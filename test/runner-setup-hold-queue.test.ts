@@ -1,3 +1,4 @@
+import { placeWork } from "./place-work";
 import { TEST_AGENTS, TEST_SIGN_INS } from "./agent-facts";
 import { fixtureRepositoryConfig } from "./fixture-agents";
 import { bindFixtureAccounts, bindFixtureRepository, withInstalledAgents } from "./pglite-fixtures";
@@ -340,12 +341,7 @@ for (const missing of [false, true]) {
     try {
       const users = await workspace(db);
       await insertQueuedItem(db, { id: "busy", now: START - 1 });
-      await seed(db, (q) =>
-        q.orm
-          .update(q.t.workItem)
-          .set({ ownerUserId: users.me, state: "running" })
-          .where(eq(q.t.workItem.id, "busy")),
-      );
+      await placeWork(db, "busy", "running", { ownerUserId: users.me });
       await paws.reconcileExecution();
       const hold = await getRunnerSetupHold(db, "mine");
       if (missing) expect(hold?.reason).toBe("no-agent-account");
@@ -412,9 +408,7 @@ for (const scenario of ["unconfigured", "refused", "available", "full"]) {
           await db.transaction((q) =>
             insertIssueVmSteps(q, { ...owner, itemId: id, provider: "boat", now: START }),
           );
-          await seed(db, (q) =>
-            q.orm.update(q.t.workItem).set({ state: "running" }).where(eq(q.t.workItem.id, id)),
-          );
+          await placeWork(db, id, "running");
         }
       await paws.reconcileExecution();
       if (scenario === "available") {

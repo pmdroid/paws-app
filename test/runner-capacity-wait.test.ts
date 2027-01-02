@@ -1,3 +1,4 @@
+import { placeWork } from "./place-work";
 import {
   attachTestWork,
   seedTestWorkspace,
@@ -113,14 +114,7 @@ async function capacity(mixed: boolean) {
   const spareRunners = await Promise.all(["spare-1", "spare-2", "spare-3", "spare-4"].map(pair));
   const other = await insertQueuedItem(db, { id: "other", now });
   const otherRun = await insertRun(db, { itemId: other.id, now, status: "active" });
-  await db.run((q) =>
-    q.exec(
-      q.orm
-        .update(q.t.workItem)
-        .set({ state: "running", currentRunId: otherRun.id })
-        .where(eq(q.t.workItem.id, other.id)),
-    ),
-  );
+  await placeWork(db, other.id, "running", { currentRunId: otherRun.id });
   await db.run((q) =>
     q.exec(
       q.orm.insert(q.t.runnerWork).values({

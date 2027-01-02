@@ -1,3 +1,4 @@
+import { placeWork } from "./place-work";
 import { fixtureRepositoryConfig } from "./fixture-agents";
 import { expect, spyOn, test } from "bun:test";
 import { eq, inArray } from "drizzle-orm";
@@ -26,7 +27,7 @@ import { tempStore } from "./pglite";
 import { countSavepoints } from "./savepoints";
 
 function setState(db: Db, id: string, state: WorkItemState) {
-  return seed(db, (q) => q.orm.update(q.t.workItem).set({ state }).where(eq(q.t.workItem.id, id)));
+  return placeWork(db, id, state);
 }
 
 function sameDelegation(db: Db, ids: readonly string[]) {

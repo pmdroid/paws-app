@@ -1,3 +1,4 @@
+import { placeWorkSteps } from "./place-work";
 import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -185,7 +186,7 @@ async function endedItem(
 ) {
   await insertWorkItem(db, id);
   await db.run(function* (q) {
-    yield* q.exec(q.orm.update(q.t.workItem).set({ state }).where(eq(q.t.workItem.id, id)));
+    yield* placeWorkSteps(q, id, state);
     yield* q.exec(
       q.orm.insert(q.t.workItemEvent).values({
         itemId: id,

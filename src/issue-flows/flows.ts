@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { parse } from "yaml";
 import { findFile } from "../configuration";
-import { storable } from "../core";
+import { assertRunMove, assertStepMove, blockOf, storable } from "../core";
 import {
   addWorkflowRunSteps,
   endWorkflowRunSteps,
@@ -26,9 +26,8 @@ import {
   type WorkStartRecord,
 } from "../db";
 import { pickProblemsSteps } from "../helper-models";
-import { assertRunMove, assertStepMove } from "./moves";
 import { DEFAULT, elsewhere, pickFlow, type Picked } from "./pick";
-import { blockOf, ISSUE, SHIPPED, SHIPPED_FLOW, type FlowShape } from "./shape";
+import { ISSUE, SHIPPED, SHIPPED_FLOW, type FlowShape } from "./shape";
 
 export type IssueRun = WorkflowRunRow<FlowShape>;
 type Saved = Readonly<{
@@ -65,10 +64,8 @@ export function issueWork({ item, start }: Saved) {
 }
 
 /* Invariant: The agent has not begun, so the text can still change and a person can still say no. */
-export function waitsForFlow({ definition, steps }: IssueRun): boolean {
-  const { implement } = blockOf(definition)!;
-  return ["open", "ready", "failed"].includes(steps[implement]!.state);
-}
+export const waitsForFlow = ({ definition, started, steps }: IssueRun) =>
+  !started && steps[blockOf(definition)!.implement]!.state !== "skipped";
 
 /* Why: A file that was never right may stand for a yes that the team wants, so work that would have taken it must not
  * silently take another flow. */

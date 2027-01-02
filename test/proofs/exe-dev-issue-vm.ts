@@ -1,7 +1,7 @@
+import { placeWork } from "../place-work";
 import { fakeBoatAdapter } from "../fake-boat-plugin";
 import { createExeDevVmPlugin, exeDevVmDefinition } from "../../packages/plugin-exe-dev/src/plugin";
 import { TEST_VMS, testOwnVms } from "../vm-providers";
-import { eq } from "drizzle-orm";
 import { vmProviderTokenPath } from "../../src/config";
 import { FakeClock, type WorkItemState } from "../../src/core";
 import { writeSecretFile } from "../../src/credentials";
@@ -199,9 +199,7 @@ export default {
     );
     const hour = 3_600_000;
     const setState = async (itemId: string, state: WorkItemState) => {
-      await db.run((q) =>
-        q.exec(q.orm.update(q.t.workItem).set({ state }).where(eq(q.t.workItem.id, itemId))),
-      );
+      await placeWork(db, itemId, state);
     };
     now += hour;
     await setState("first", "merged");

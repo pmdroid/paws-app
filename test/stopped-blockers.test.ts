@@ -1,3 +1,4 @@
+import { placeWork } from "./place-work";
 import { expect, onTestFinished, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { FakeClock, JOB_KIND, type WorkItemState } from "../src/core";
@@ -42,22 +43,16 @@ async function fixture() {
   });
   const add = async (id: string, state: WorkItemState = "queued", source?: string) => {
     await insertQueuedItem(db, { id, sessionKey: id, now: clock.now() });
-    await seed(db, (q) =>
-      q.orm
-        .update(q.t.workItem)
-        .set({
-          state,
-          ...(source
-            ? {
-                issueProvider: "fake",
-                issueKey: id,
-                issueExternalId: source,
-                issueInstance: "fake",
-              }
-            : {}),
-        })
-        .where(eq(q.t.workItem.id, id)),
-    );
+    await placeWork(db, id, state, {
+      ...(source
+        ? {
+            issueProvider: "fake",
+            issueKey: id,
+            issueExternalId: source,
+            issueInstance: "fake",
+          }
+        : {}),
+    });
     clock.advance(1);
   };
   const save = (item: string, edges: DependencyNode[]) =>
@@ -166,26 +161,22 @@ test("retrying the blocker closes its question and keeps the dependency until th
   await save("work", [edge("first")]);
   await tick();
   expect(await open()).not.toBeNull();
-  await seed(db, (q) =>
-    q.orm.update(q.t.workItem).set({ state: "running" }).where(eq(q.t.workItem.id, "first")),
-  );
+  await placeWork(db, "first", "running");
   await tick();
   expect(await open()).toBeNull();
   expect(await state()).toBe("queued");
   expect(await blockers()).toEqual(["first"]);
-  await seed(
-    db,
-    (q) => q.orm.update(q.t.workItem).set({ state: "merged" }).where(eq(q.t.workItem.id, "first")),
-    (q) =>
-      q.orm.insert(q.t.remoteMergeFact).values({
-        itemId: "first",
-        repositoryOwner: "acme",
-        repositoryName: "app",
-        pullNumber: 1,
-        mergeSha: "abcd",
-        confirmedAt: 5000,
-      }),
+  await seed(db, (q) =>
+    q.orm.insert(q.t.remoteMergeFact).values({
+      itemId: "first",
+      repositoryOwner: "acme",
+      repositoryName: "app",
+      pullNumber: 1,
+      mergeSha: "abcd",
+      confirmedAt: 5000,
+    }),
   );
+  await placeWork(db, "first", "merged");
   await tick();
   expect(await blockers()).toEqual([]);
 });
@@ -196,9 +187,7 @@ test("a blocker that stops after an unchanged wait asks, and removing the relati
   await save("work", [edge("first")]);
   await tick();
   expect(await open()).toBeNull();
-  await seed(db, (q) =>
-    q.orm.update(q.t.workItem).set({ state: "cancelled" }).where(eq(q.t.workItem.id, "first")),
-  );
+  await placeWork(db, "first", "cancelled");
   await tick();
   expect(await open()).not.toBeNull();
   await save("work", []);

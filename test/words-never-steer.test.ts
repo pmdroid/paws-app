@@ -1,3 +1,4 @@
+import { placeAllWork } from "./place-work";
 import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -377,9 +378,7 @@ test("a session ends at the same moment with other words", async () => {
     try {
       await saveTrackerValues(db, { sessionDone: "ci_green", sessionQuietMinutes: 10 });
       const item = await startTestWork(db, testIssue("ACME-7"));
-      await seed(db, (q) =>
-        q.orm.update(q.t.workItem).set({ state: "merge_queue", acceptedHead: "head-1" }),
-      );
+      await placeAllWork(db, "merge_queue", { acceptedHead: "head-1" });
       const at = 1_000_000;
       const pull = { itemId: item.id, pullNumber: 7, pullUrl: null, openedAt: at };
       await recordItemPullRequest(db, pull);
@@ -702,7 +701,7 @@ test("each cause of a Closeout question offers and does the same with other word
     const { db, close } = await tempStore();
     try {
       const { id, sessionId } = await startTestWork(db, testIssue("ACME-7"));
-      await seed(db, (q) => q.orm.update(q.t.workItem).set({ state: "awaiting_input" }));
+      await placeAllWork(db, "awaiting_input");
       await saveCheckpoint(db, id, { phase: "awaiting_input", baseSha: "", wipCommit: "" });
       const help = {
         ...{ itemId: id, taskId: "ACME-7", base: "", policyDigest: "" },

@@ -1,8 +1,8 @@
+import { placeWork } from "../../../../test/place-work";
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { eq } from "drizzle-orm";
 import {
   beginImplementRun,
   bindWorkItemRepository,
@@ -20,7 +20,6 @@ import { openedView } from "../../test/fixtures";
 import { render } from "../client/render";
 import { parseRoute } from "../client/route";
 import { createLiveStatusProvider } from "./provider";
-import { seed } from "../../../../test/pglite-fixtures";
 import { tempStore } from "../../../../test/pglite";
 
 const NOW = 1_700_000_000_000;
@@ -127,10 +126,7 @@ test.each([
         mergeSha: SHA,
         confirmedAt: NOW + 4,
       });
-    if (state === "closed")
-      await seed(db, (q) =>
-        q.orm.update(q.t.workItem).set({ state: "cancelled" }).where(eq(q.t.workItem.id, "ENG-1")),
-      );
+    if (state === "closed") await placeWork(db, "ENG-1", "cancelled");
     const issue = await detail(db, home, "ENG-1");
     expect(issue.issue.pr).toEqual({
       number: 41,

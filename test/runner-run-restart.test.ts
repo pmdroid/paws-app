@@ -7,7 +7,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
-import { count, eq, sql } from "drizzle-orm";
+import { and, count, eq, isNotNull, sql } from "drizzle-orm";
 import { git, type AcpEvent } from "../src/acp";
 import { PawsShutdown, RunnerCapacityWait } from "../src/core";
 import {
@@ -596,7 +596,7 @@ const refusals = (f: Awaited<ReturnType<typeof fixture>>) =>
       q.orm
         .select({ state: q.t.execution.state, reason: q.t.execution.reason })
         .from(q.t.execution)
-        .where(eq(q.t.execution.key, `turn:${f.item.id}`)),
+        .where(and(eq(q.t.execution.key, `turn:${f.item.id}`), isNotNull(q.t.execution.endedAt))),
     ),
   );
 

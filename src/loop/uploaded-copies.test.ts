@@ -1,5 +1,5 @@
+import { placeWork } from "../../test/place-work";
 import { afterEach, expect, test } from "bun:test";
-import { eq } from "drizzle-orm";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -104,9 +104,7 @@ async function setup({ bucket = false } = {}) {
       });
     },
     async item(state: WorkItemState) {
-      await db.run((q) =>
-        q.exec(q.orm.update(q.t.workItem).set({ state }).where(eq(q.t.workItem.id, "ENG-7"))),
-      );
+      await placeWork(db, "ENG-7", state);
     },
     clean: (perStep?: number, signal = new AbortController().signal) =>
       deleteUploadedCopies({

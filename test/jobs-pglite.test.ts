@@ -1,3 +1,4 @@
+import { placeWorkSteps } from "./place-work";
 import { expect, test } from "bun:test";
 import { eq, sql } from "drizzle-orm";
 import { FakeClock, JOB_KIND } from "../src/core";
@@ -361,9 +362,7 @@ describePglite((open) => {
       for (const id of ["a", "b"]) {
         await insertWorkItem(db, id);
         await db.run(function* (q) {
-          yield* q.exec(
-            q.orm.update(q.t.workItem).set({ state: "merge_queue" }).where(eq(q.t.workItem.id, id)),
-          );
+          yield* placeWorkSteps(q, id, "merge_queue");
           yield* q.exec(
             q.orm.insert(q.t.mergeQueueEntry).values({
               itemId: id,
@@ -426,12 +425,7 @@ describePglite((open) => {
         false,
       );
       await db.run(function* (q) {
-        yield* q.exec(
-          q.orm
-            .update(q.t.workItem)
-            .set({ state: "verifying", currentRunId: "run-1" })
-            .where(eq(q.t.workItem.id, "item")),
-        );
+        yield* placeWorkSteps(q, "item", "verifying", { currentRunId: "run-1" });
       });
       expect(await db.run((q) => jobVersionCurrentSteps(q, job))).toBe(false);
       expect(await db.run((q) => refreshVerificationJobVersionSteps(q, job, "run-1", 10))).toBe(

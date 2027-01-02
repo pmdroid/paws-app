@@ -1,5 +1,5 @@
+import { placeWork } from "./place-work";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { eq } from "drizzle-orm";
 import {
   chmodSync,
   existsSync,
@@ -25,6 +25,7 @@ import {
   localAcceptanceSteps,
   openLocalWorkspace,
   saveCheckpoint,
+  insertStartedRunSteps,
   saveItemDependenciesSteps,
   type Db,
 } from "../src/db";
@@ -65,12 +66,7 @@ async function finishedItem(repository: string, baseSha: string, headSha: string
   await insertQueuedItem(store, { id, branchName: `paws/${id}`, now: 1 });
   await bindWorkItemRepository(store, id, { owner: repository, repo: "", remoteUrl: "" });
   await saveCheckpoint(store, id, { phase: "verifying", baseSha, wipCommit: headSha });
-  await seed(store, (q) =>
-    q.orm
-      .update(q.t.workItem)
-      .set({ state: "completed", acceptedHead: headSha })
-      .where(eq(q.t.workItem.id, id)),
-  );
+  await placeWork(store, id, "completed", { acceptedHead: headSha });
   return id;
 }
 
@@ -188,6 +184,7 @@ describe("accepting", () => {
         ...{ position: 0, branchName: `paws/${next}`, createdAt: 1 },
       }),
     );
+    await store.transaction((q) => insertStartedRunSteps(q, next, 1));
     await store.transaction((q) =>
       saveItemDependenciesSteps(q, next, [{ kind: "item", ref: work.itemId }]),
     );
@@ -309,10 +306,7 @@ const REFUSALS: Record<string, Refusal> = {
     answer: { reason: "folder", check: { message: expect.stringContaining("removed from Paws") } },
   },
   "the item isn't finished": {
-    does: ({ itemId }) =>
-      seed(store, (q) =>
-        q.orm.update(q.t.workItem).set({ state: "verifying" }).where(eq(q.t.workItem.id, itemId)),
-      ),
+    does: ({ itemId }) => placeWork(store, itemId, "verifying"),
     answer: { reason: "outdated_review" },
   },
 };

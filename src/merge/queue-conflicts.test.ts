@@ -1,3 +1,4 @@
+import { placeWork } from "../../test/place-work";
 import { afterEach, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { JOB_KIND } from "../core";
@@ -165,9 +166,7 @@ describe("queued pull requests that conflict with main", () => {
     });
     expect(await queued(h)).toEqual(["ENG-1", "ENG-2", "ENG-3", "ENG-4"]);
 
-    await seed(h.db, (q) =>
-      q.orm.update(q.t.workItem).set({ state: "verifying" }).where(eq(q.t.workItem.id, "ENG-3")),
-    );
+    await placeWork(h.db, "ENG-3", "verifying");
     await h.db.run((q) => returnToMergeQueueSteps(q, "ENG-3"));
     expect(await queued(h)).toEqual(["ENG-1", "ENG-2", "ENG-4"]);
   });

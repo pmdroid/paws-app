@@ -1,7 +1,7 @@
+import { placeWork } from "./place-work";
 import { fakeAgent } from "./plugin-sources";
 import { factsOf } from "./agent-facts";
 import { afterEach, expect, test } from "bun:test";
-import { eq } from "drizzle-orm";
 import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -205,10 +205,7 @@ async function world(agent: string = AGENT) {
     const found = await db.run((q) => itemRunnerVerdictsSteps(q, db, asked));
     return found?.runners.find(({ id }) => id === runnerId);
   };
-  const finish = () =>
-    seed(opened.db, (q) =>
-      q.orm.update(q.t.workItem).set({ state: "cancelled" }).where(eq(q.t.workItem.id, "item")),
-    );
+  const finish = () => placeWork(opened.db, "item", "cancelled");
   return {
     ...{
       nextTurn,

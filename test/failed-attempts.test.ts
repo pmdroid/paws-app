@@ -47,11 +47,11 @@ test("a failure before any command is an ended number with its reason, and the n
   await fixture.admit(1);
   const [refused, sent] = await numbers();
   expect(refused).toMatchObject({
-    ...{ number: 1, state: "failed", reason: "The runner was busy.", dispatchId: null },
+    ...{ number: 2, state: "failed", reason: "The runner was busy.", dispatchId: null },
     input: { runId: run.id, runnerId },
   });
   expect(sent).toMatchObject({
-    ...{ number: 2, state: "away" },
+    ...{ number: 3, state: "away" },
     input: { after: { execution: refused!.id, reason: "The runner was busy." } },
   });
   expect((await turn())?.id).toBe(sent!.id);
@@ -68,8 +68,9 @@ test("the same refusal of the same runner counts once, also when another control
   expect(await record({ reason: "Busy" })).toBe(false);
   expect(await record({ reason: "Limit", outcome: "usage_limit", excludedKey: "" })).toBe(true);
   expect(await numbers()).toMatchObject([
-    { number: 1 },
-    { number: 2, input: { after: { reason: "Busy" } } },
+    { number: 1, state: "working" },
+    { number: 2, state: "failed" },
+    { number: 3, state: "failed", input: { after: { reason: "Busy" } } },
   ]);
   expect((await history()).recoveries).toBe(1);
 });

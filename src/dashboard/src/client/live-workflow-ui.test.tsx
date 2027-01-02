@@ -103,6 +103,8 @@ test("the files show their triggers, their problems and the commit, and are read
 
 test("the runs show what waits, filter, and open", async () => {
   const at = await fixture();
+  // Why: The work of the fixture has runs of its own, which this list would show too.
+  await seed(at.db, (q) => q.orm.delete(q.t.workflowRun));
   const id = await asked(at);
   await at.begin("42", { gives: { title: "Search is slow" } });
   const ui = await show(at, "/workflows");

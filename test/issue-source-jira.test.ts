@@ -1,3 +1,4 @@
+import { placeAllWork } from "./place-work";
 import { checkNewWorkIssue } from "./source-new-work";
 import {
   createJiraIssueSource,
@@ -1073,7 +1074,7 @@ describe.each([
     expect(await switchSite()).toMatchObject(running);
     await host.disconnect("workspace", "jira");
     expect(await switchSite()).toMatchObject(running);
-    await store.db.run((q) => q.exec(q.orm.update(q.t.workItem).set({ state: "merged" })));
+    await placeAllWork(store.db, "merged");
     expect(await switchSite()).toMatchObject({
       ok: false,
       message: expect.stringContaining("pending update"),

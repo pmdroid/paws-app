@@ -19,7 +19,12 @@ import { TERMINAL_WORK_ITEM_STATES } from "../core";
 import type { Q, Steps } from "./db";
 import { itemKeySql } from "./item-key";
 import { enqueueJobOnceSteps } from "./jobs";
-import { lockWorkflowRunSteps, workflowRunSteps, type WorkflowRunRow } from "./workflows";
+import {
+  lockWorkflowRunSteps,
+  WORK_KINDS,
+  workflowRunSteps,
+  type WorkflowRunRow,
+} from "./workflows";
 
 /* Invariant: Takes in what happened to the item of a run. The payload has no `itemId`, so cancelling the jobs of the item leaves it alone. */
 export const FLOW_QUEUE = "workflows.item";
@@ -84,19 +89,24 @@ const carried = (q: Q, itemId: AnyColumn, commit: SQL) => {
     .where(and(eq(c.itemId, itemId), eq(c.head, commit)));
 };
 
-/* Why: A wake can get lost with its job. These are open runs that didn't take in how their work ended, that it passed Closeout
- * with a commit or that it went back, or whose first look or whose hand-over nobody took up. `before` leaves those alone that began just now. */
+/* Why: A wake can get lost with its job. These are open runs that didn't take in where their work is now, which commit passed
+ * Closeout or what was merged, or whose first look or whose hand-over nobody took up. `before` leaves those alone that began just now. */
 export function* overlookedFlowsSteps(
   q: Q,
   before: number,
   limit = 200,
 ): Steps<{ id: string; workspaceId: string }[]> {
-  const { workflowRun: r, workflowStep: s, workItem: w } = q.t;
+  const { workflowRun: r, workflowStep: s, workItem: w, execution: e } = q.t;
   const use = sql<string>`${r.definition}->'steps'->${s.name}->>'use'`;
   const commit = sql<string>`${s.gives}->'value'->>'commit'`;
+  const goesOn = inArray(s.state, ["ready", "running"]);
+  const going = q.orm
+    .select({ one: sql`1` })
+    .from(s)
+    .where(and(eq(s.runId, r.id), goesOn));
   return yield* q.all(
     q.orm
-      .select({ id: r.id, workspaceId: r.workspaceId })
+      .selectDistinct({ id: r.id, workspaceId: r.workspaceId })
       .from(r)
       .innerJoin(w, eq(w.id, r.itemId))
       .innerJoin(s, eq(s.runId, r.id))
@@ -105,24 +115,25 @@ export function* overlookedFlowsSteps(
           isNull(r.endedAt),
           lt(r.updatedAt, before),
           or(
+            and(ne(r.state, "running"), goesOn),
+            and(eq(r.state, "running"), notExists(going)),
             and(
               eq(use, "paws/merge"),
-              inArray(w.state, [...TERMINAL_WORK_ITEM_STATES]),
-              inArray(s.state, ["open", "running"]),
-              isNull(s.executionId),
+              eq(w.state, "merged"),
+              eq(s.state, "ready"),
+              notExists(
+                q.orm
+                  .select({ one: sql`1` })
+                  .from(e)
+                  .where(and(eq(e.id, s.executionId), notInArray(e.kind, WORK_KINDS))),
+              ),
             ),
             and(
               eq(use, "paws/closeout"),
+              eq(w.state, "merge_queue"),
               isNotNull(w.acceptedHead),
-              or(
-                and(eq(w.state, "merge_queue"), ne(s.state, "done")),
-                and(
-                  eq(w.state, "merge_queue"),
-                  sql`${commit} is distinct from ${w.acceptedHead}`,
-                  notExists(carried(q, r.itemId, commit)),
-                ),
-                and(inArray(w.state, ["queued", "running", "verifying"]), eq(s.state, "done")),
-              ),
+              sql`${commit} is distinct from ${w.acceptedHead}`,
+              notExists(carried(q, r.itemId, commit)),
             ),
             and(
               eq(use, "paws/implement"),

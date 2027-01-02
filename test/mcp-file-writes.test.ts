@@ -1,10 +1,10 @@
+import { placeWorkSteps } from "./place-work";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
-import { eq } from "drizzle-orm";
 import {
   createMcpGrantSteps,
   insertMcpTokenSteps,
@@ -140,12 +140,7 @@ beforeAll(async () => {
   ) => {
     await insertWorkItem(db, itemId);
     await db.run(function* (q) {
-      yield* q.exec(
-        q.orm
-          .update(q.t.workItem)
-          .set({ state: startedBy === null ? "proposed" : "running" })
-          .where(eq(q.t.workItem.id, itemId)),
-      );
+      yield* placeWorkSteps(q, itemId, startedBy === null ? "proposed" : "running");
       yield* q.exec(
         q.orm.insert(q.t.workStart).values({
           itemId,

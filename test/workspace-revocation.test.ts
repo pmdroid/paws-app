@@ -29,6 +29,7 @@ import {
 import { issueWorkspaceSession, requestWorkspaceSession, WORKSPACE_COOKIE } from "../src/workspace";
 import { seed } from "./pglite-fixtures";
 import { createExecutionControlsFixturePg } from "./local/execution-controls";
+import { setWork } from "./place-work";
 
 async function fixtureTest(
   run: (f: Awaited<ReturnType<typeof createExecutionControlsFixturePg>>) => Promise<void>,
@@ -65,9 +66,7 @@ function updateItem(
     sessionKey?: string | null;
   },
 ) {
-  return db.run((q) =>
-    q.exec(q.orm.update(q.t.workItem).set(values).where(eq(q.t.workItem.id, id))),
-  );
+  return setWork(db, id, values);
 }
 
 function insertRunner(db: Db, id: string, name: string, now: number) {

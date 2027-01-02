@@ -1,3 +1,4 @@
+import { placeWork } from "./place-work";
 import { noPlugins } from "./no-plugins";
 import { afterEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
@@ -339,9 +340,7 @@ test("a check installs like other plugins, and stays while open work needs it", 
   await install();
   await summary(["acme-check"], later + 3);
   await refused();
-  await seed(db, (q) =>
-    q.orm.update(q.t.workItem).set({ state: "cancelled" }).where(eq(q.t.workItem.id, id)),
-  );
+  await placeWork(db, id, "cancelled");
   expect(await packages.remove(actor, NAME)).toBe(true);
 });
 

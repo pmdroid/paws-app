@@ -1,6 +1,6 @@
+import { placeWork } from "./place-work";
 import { setWorkDependenciesSteps } from "../src/intake";
 import { afterEach, expect, test } from "bun:test";
-import { eq } from "drizzle-orm";
 import {
   completeMergedItemSteps,
   getWorkItemSteps,
@@ -309,11 +309,7 @@ async function mergedNativeItem(db: Db, remaining: { title: string; scope: strin
   });
   if (!saved.ok) throw new Error(saved.refusal.message);
   const item = saved.item;
-  await db.run((q) =>
-    q.exec(
-      q.orm.update(q.t.workItem).set({ state: "merge_queue" }).where(eq(q.t.workItem.id, item.id)),
-    ),
-  );
+  await placeWork(db, item.id, "merge_queue");
   await db.run((q) =>
     recordConfirmedRemoteMergeSteps(q, {
       itemId: item.id,
@@ -369,11 +365,7 @@ test("a merged item with no issue keeps each part left for later as proposed fol
   expect(outbox.filter((row) => row.op === "linear.remaining_issues")).toEqual([]);
 
   expect(await merge()).toBeNull();
-  await db.run((q) =>
-    q.exec(
-      q.orm.update(q.t.workItem).set({ state: "merge_queue" }).where(eq(q.t.workItem.id, item.id)),
-    ),
-  );
+  await placeWork(db, item.id, "merge_queue");
   expect(await merge()).toMatchObject({ state: "merged" });
   const again = await followUps();
   expect(again.map(({ work }) => work.id)).toEqual(first.map(({ work }) => work.id));

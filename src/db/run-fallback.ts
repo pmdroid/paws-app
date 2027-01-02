@@ -7,7 +7,7 @@ import { getWorkItemSteps } from "./items";
 import { jsonField, jsonFromText } from "./json-text";
 import { itemOwnerScopeRowSteps } from "./runner-eligibility";
 import { getRunSteps } from "./runs";
-import { turnKey } from "./turn-executions";
+import { lastTurnSteps, turnKey, turnRunId } from "./turn-executions";
 
 export type { FallbackOutcome };
 
@@ -91,9 +91,9 @@ export function* recordFallbackAttemptSteps(
       .orderBy(desc(runnerCommand.ordinal))
       .limit(1),
   );
-  const before = yield* stopsSteps(q, workspaceId, itemId, input.runId, input.callId);
+  const stops = yield* stopsSteps(q, workspaceId, itemId, input.runId, input.callId);
   if (
-    before.some(
+    stops.some(
       ({ stop }) =>
         stop.runnerId === input.runnerId &&
         stop.generation === generation &&
@@ -116,14 +116,15 @@ export function* recordFallbackAttemptSteps(
   }
   const last = yield* newestExecutionSteps(q, workspaceId, turnKey(itemId));
   const { runId, runnerId } = input;
-  const ofRun = (last?.input as { runId?: string } | undefined)?.runId === runId;
+  const before = yield* lastTurnSteps(q, workspaceId, itemId);
+  const ofRun = before && turnRunId(before) === runId;
   yield* q.exec(
     q.orm.insert(e).values({
       ...{ id: ulid(now), workspaceId, team, kind: "runner", key: turnKey(itemId) },
       number: (last?.number ?? 0) + 1,
       input: {
         ...{ runId, runnerId },
-        ...(last && ofRun ? { after: { execution: last.id, reason: last.reason } } : {}),
+        ...(ofRun ? { after: { execution: before.id, reason: before.reason } } : {}),
       },
       ...{ changes: false, limitMs: 1, state: "failed", result: saved },
       reason: input.failure?.reason ?? input.outcome,

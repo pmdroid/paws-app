@@ -179,7 +179,11 @@ const rowsOf = async (world: IssueWorld) => {
 };
 /* Why: PGlite needs a second for each story and Postgres a third of that, so only Postgres goes through every save. */
 const EACH = process.env.PAWS_TEST_DATABASE_URL ? 1 : 4;
-const ONCE = ["look done", "pull-request done", "step done", "step done", "step done"];
+/* Why: The test's own agent works without a command, so the turn that was held for the work is never sent. */
+const ONCE = [
+  ...["look done", "pull-request done", "runner cancelled"],
+  ...["step done", "step done", "step done"],
+];
 
 test("a control plane that stops for good after any of its saves loses nothing and does nothing twice", async () => {
   const world = await issueWorld({ "support/everything.yaml": EVERYTHING });

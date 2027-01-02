@@ -1,3 +1,4 @@
+import { placeWork } from "./place-work";
 import { deadlineClock } from "./deadline-clock";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
@@ -388,11 +389,7 @@ describePglite((connect) => {
   test("an item that ended gets no replacement, and its failed VM is still deleted", async () => {
     const w = await world(connect, "host");
     const old = await failedVm(w);
-    await w.db.run((q) =>
-      q.exec(
-        q.orm.update(q.t.workItem).set({ state: "merged" }).where(eq(q.t.workItem.id, "item-1")),
-      ),
-    );
+    await placeWork(w.db, "item-1", "merged");
     expect(await createIssueVmReplacer(w.db, options(w)).sweep()).toEqual([
       { failed: old, outcome: "not_needed", oldDeleted: true },
     ]);

@@ -1,8 +1,8 @@
+import { placeWork } from "./place-work";
 import { SAMPLE_AGENTS } from "./agent-facts";
 import { fixtureRepositoryConfig, useFixtureAgents } from "./fixture-agents";
 import { afterEach, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
-import { eq } from "drizzle-orm";
 import { tempHome } from "./helpers";
 import { FakeClock, JOB_KIND } from "../src/core";
 import {
@@ -27,7 +27,7 @@ import { Orchestrator } from "../src/loop";
 import { UsageLimitPause } from "../src/executions";
 import { quotaOnlyRefusal } from "../src/runner-placement";
 import { dispatch } from "../src/scheduler";
-import { bindFixtureRepository, seed as seedRows } from "./pglite-fixtures";
+import { bindFixtureRepository } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { workspaceAdmission } from "./fake-workspace";
 
@@ -93,12 +93,7 @@ async function fixture(frozen: object = codex, agent = "codex", agents?: typeof 
       clock.now(),
     ),
   );
-  await seedRows(db, (q) =>
-    q.orm
-      .update(q.t.workItem)
-      .set({ state: "queued", sessionKey: "ses_1" })
-      .where(eq(q.t.workItem.id, queued.id)),
-  );
+  await placeWork(db, queued.id, "queued", { sessionKey: "ses_1" });
   const item = async () => (await getWorkItem(db, queued.id))!;
   const pause = (ms: number, quotaOnly = true) =>
     new UsageLimitPause(agent, clock.now() + ms, clock.now() + ms, null, quotaOnly);

@@ -1,3 +1,4 @@
+import { placeWork } from "./place-work";
 import { boundAccountSteps } from "./bound-runner-account";
 import { bindFixtureAccounts, CURRENT_RUNNER_RELEASE, offerFixtureModels } from "./pglite-fixtures";
 import { expect, test } from "bun:test";
@@ -1598,24 +1599,18 @@ test("a runner in the starter's workspace may work on started work, and no other
   const started = await placeStartedWork({ via: "api" });
   try {
     const now = Date.now();
-    await seed(
-      started.db,
-      (q) =>
-        q.orm.insert(q.t.run).values({
-          id: "run",
-          itemId: started.itemId,
-          kind: "implement",
-          agent: "codex",
-          status: "active",
-          createdAt: now,
-          updatedAt: now,
-        }),
-      (q) =>
-        q.orm
-          .update(q.t.workItem)
-          .set({ currentRunId: "run", state: "running" })
-          .where(eq(q.t.workItem.id, started.itemId)),
+    await seed(started.db, (q) =>
+      q.orm.insert(q.t.run).values({
+        id: "run",
+        itemId: started.itemId,
+        kind: "implement",
+        agent: "codex",
+        status: "active",
+        createdAt: now,
+        updatedAt: now,
+      }),
     );
+    await placeWork(started.db, started.itemId, "running", { currentRunId: "run" });
     const work = createRunnerWork({
       store: started.db,
       eventKey: Buffer.alloc(32, 7),

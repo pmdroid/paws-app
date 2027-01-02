@@ -1,3 +1,4 @@
+import { placeWork } from "../place-work";
 import { TEST_AGENTS, openStoreWithAgents } from "../agent-facts";
 import assert from "node:assert/strict";
 import { TEST_VMS } from "../vm-providers";
@@ -132,8 +133,7 @@ const jobStatus = (db: Db) =>
   db.run(function* (q) {
     return (yield* q.one(q.orm.select({ status: q.t.job.status }).from(q.t.job)))!.status;
   });
-const setState = (db: Db, id: string, state: WorkItemState) =>
-  db.run((q) => q.exec(q.orm.update(q.t.workItem).set({ state }).where(eq(q.t.workItem.id, id))));
+const setState = (db: Db, id: string, state: WorkItemState) => placeWork(db, id, state);
 const blockItem = (db: Db, blocker: string, blocked: string) =>
   db.run((q) =>
     q.exec(

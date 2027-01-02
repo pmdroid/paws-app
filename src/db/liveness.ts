@@ -4,6 +4,7 @@ import { JOB_KIND, TERMINAL_WORK_ITEM_STATES } from "../core";
 import { checkHoldKey } from "./check-hold";
 import type { Q } from "./db";
 import { itemWorkspaceIdsSteps } from "./item-phase-sources";
+import type { Job } from "./jobs";
 import { jsonField } from "./json-text";
 import { openQuestionFilter } from "./question-handoffs";
 
@@ -27,8 +28,13 @@ export function currentJobVersion() {
     OR (candidate.item_version IS NULL AND candidate.queue <> ${JOB_KIND.reverify}))`;
 }
 
-export function* itemDriverFactsSteps(q: Q, ids: string[], now: number) {
-  const { workItem, question, closeoutCheckHold: hold } = q.t;
+export type ItemJob = Readonly<
+  Pick<Job, "id" | "queue" | "createdAt" | "status" | "payload"> & { itemId: string | null }
+>;
+export type ItemQuestion = Readonly<{ itemId: string; id: string; createdAt: number }>;
+
+export function* itemDriverFactsSteps(q: Q, ids: readonly string[], now: number) {
+  const { workItem, question } = q.t;
   const job = alias(q.t.job, "candidate");
   const itemId = jsonField(job.payload, "itemId");
   const jobs = yield* q.all(
@@ -45,7 +51,7 @@ export function* itemDriverFactsSteps(q: Q, ids: string[], now: number) {
       .innerJoin(workItem, eq(workItem.id, itemId))
       .where(
         and(
-          inArray(itemId, ids),
+          inArray(itemId, [...ids]),
           currentJobVersion(),
           or(eq(job.status, "pending"), and(eq(job.status, "running"), gt(job.lockedUntil, now))),
         ),
@@ -60,9 +66,18 @@ export function* itemDriverFactsSteps(q: Q, ids: string[], now: number) {
         createdAt: question.createdAt,
       })
       .from(question)
-      .where(and(inArray(question.itemId, ids), openQuestionFilter(q)))
+      .where(and(inArray(question.itemId, [...ids]), openQuestionFilter(q)))
       .orderBy(asc(question.createdAt), asc(question.id)),
   );
+  return {
+    jobs: Map.groupBy(jobs, (row) => row.itemId),
+    questions: Map.groupBy(questions, (row) => row.itemId),
+  };
+}
+
+/* Invariant: Every check that is stopped for a whole repository, by its key. */
+export function* heldChecksSteps(q: Q) {
+  const { closeoutCheckHold: hold } = q.t;
   const checks = yield* q.all(
     q.orm
       .select({
@@ -74,9 +89,5 @@ export function* itemDriverFactsSteps(q: Q, ids: string[], now: number) {
       .from(hold)
       .where(isNotNull(hold.line)),
   );
-  return {
-    jobs: Map.groupBy(jobs, (row) => row.itemId),
-    questions: Map.groupBy(questions, (row) => row.itemId),
-    checks: new Map(checks.map((row) => [checkHoldKey(row.repository, row.checkId), row])),
-  };
+  return new Map(checks.map((row) => [checkHoldKey(row.repository, row.checkId), row]));
 }

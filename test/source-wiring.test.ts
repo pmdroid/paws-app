@@ -1,3 +1,4 @@
+import { placeWork } from "./place-work";
 import { dashboardIssuePath } from "../src/dashboard-links";
 
 import { afterEach, beforeEach, expect, test } from "bun:test";
@@ -653,9 +654,7 @@ test("another workspace's work on the same issue id doesn't release a blocker", 
       idempotencyKey: `blocker:${workspaceId}`,
     });
     if (!saved.ok) throw new Error(saved.refusal.message);
-    await seed(store.db, (q) =>
-      q.orm.update(q.t.workItem).set({ state: "merged" }).where(eq(q.t.workItem.id, saved.item.id)),
-    );
+    await placeWork(store.db, saved.item.id, "merged");
     await recordConfirmedRemoteMerge(store.db, {
       itemId: saved.item.id,
       repositoryOwner: "acme",
@@ -820,9 +819,7 @@ test("closing an issue leaves another workspace's issue with the same id alone",
 });
 
 function setState(itemId: string, state: WorkItemState) {
-  return seed(store.db, (q) =>
-    q.orm.update(q.t.workItem).set({ state }).where(eq(q.t.workItem.id, itemId)),
-  );
+  return placeWork(store.db, itemId, state);
 }
 
 test("a new Paws offers no source until its plugin is installed", async () => {

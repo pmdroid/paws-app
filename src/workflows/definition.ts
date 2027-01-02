@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { after, before, BLOCK, FAILED, ISSUE, list, ways } from "../issue-flows";
+import { BLOCK, list } from "../core";
+import { after, before, FAILED, ISSUE, ways } from "../issue-flows";
 import {
   Changed,
   handed,

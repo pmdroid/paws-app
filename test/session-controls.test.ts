@@ -1,3 +1,4 @@
+import { placeWork } from "./place-work";
 import { fixtureRepositoryConfig } from "./fixture-agents";
 import { expect, test } from "bun:test";
 import { asc, eq, sql } from "drizzle-orm";
@@ -355,12 +356,7 @@ test("fresh native session starts once", async () => {
       now: NOW - 10,
     });
     if (!origin.ok) throw new Error(origin.refusal.message);
-    await seed(db, (q) =>
-      q.orm
-        .update(q.t.workItem)
-        .set({ state: "completed" })
-        .where(eq(q.t.workItem.id, origin.item.id)),
-    );
+    await placeWork(db, origin.item.id, "completed");
     const before = (await getWorkItem(db, origin.item.id))!;
     const oldStart = (await db.run((q) => workStartSteps(q, origin.item.id)))!;
     const sent: Parameters<SendSessionMessage>[0][] = [];
@@ -508,9 +504,7 @@ test("fresh native start refuses an observer and an active target", async () => 
     expect(activeStart?.status).toBe(409);
     expect(((await activeStart!.json()) as { error: string }).error).toBe(START_FRESH_NOT_FINISHED);
     await applyWorkItemEvent(db, active.id, "blocking_question");
-    await seed(db, (q) =>
-      q.orm.update(q.t.workItem).set({ state: "completed" }).where(eq(q.t.workItem.id, active.id)),
-    );
+    await placeWork(db, active.id, "completed");
     await seed(db, (q) =>
       q.orm
         .update(q.t.workItem)
@@ -551,12 +545,7 @@ test("a queued fresh native start rechecks the repository on the worker", async 
       now: NOW - 10,
     });
     if (!origin.ok) throw new Error(origin.refusal.message);
-    await seed(db, (q) =>
-      q.orm
-        .update(q.t.workItem)
-        .set({ state: "completed" })
-        .where(eq(q.t.workItem.id, origin.item.id)),
-    );
+    await placeWork(db, origin.item.id, "completed");
     const sent: Parameters<SendSessionMessage>[0][] = [];
     const send = (async (input: Parameters<SendSessionMessage>[0]) => {
       sent.push(input);
@@ -739,12 +728,7 @@ test("fresh native start ignores New work keys that only look like fresh starts"
       now: NOW - 10,
     });
     if (!origin.ok) throw new Error(origin.refusal.message);
-    await seed(db, (q) =>
-      q.orm
-        .update(q.t.workItem)
-        .set({ state: "completed" })
-        .where(eq(q.t.workItem.id, origin.item.id)),
-    );
+    await placeWork(db, origin.item.id, "completed");
     const lookalike = await saveAndStartWork(db, {
       actor: { workspaceId: "ws", userId: "user-1" },
       title: "Unrelated work",
@@ -788,12 +772,7 @@ test("fresh native start ignores New work keys that only look like fresh starts"
       now: NOW - 9,
     });
     if (!second.ok) throw new Error(second.refusal.message);
-    await seed(db, (q) =>
-      q.orm
-        .update(q.t.workItem)
-        .set({ state: "completed" })
-        .where(eq(q.t.workItem.id, second.item.id)),
-    );
+    await placeWork(db, second.item.id, "completed");
     const taken = await saveAndStartWork(db, {
       actor: { workspaceId: "ws", userId: "user-1" },
       title: "Already took the key",
@@ -848,12 +827,7 @@ test("fresh native start rolls back a proposal refused at admission", async () =
       now: NOW - 10,
     });
     if (!origin.ok) throw new Error(origin.refusal.message);
-    await seed(db, (q) =>
-      q.orm
-        .update(q.t.workItem)
-        .set({ state: "completed" })
-        .where(eq(q.t.workItem.id, origin.item.id)),
-    );
+    await placeWork(db, origin.item.id, "completed");
     const options = {
       store: db,
       principal: PAT,
@@ -914,12 +888,7 @@ test("fresh native start rolls back a proposal refused at admission", async () =
       now: NOW - 9,
     });
     if (!second.ok) throw new Error(second.refusal.message);
-    await seed(db, (q) =>
-      q.orm
-        .update(q.t.workItem)
-        .set({ state: "completed" })
-        .where(eq(q.t.workItem.id, second.item.id)),
-    );
+    await placeWork(db, second.item.id, "completed");
     await db.run((q) =>
       q.exec(
         q.orm.execute(

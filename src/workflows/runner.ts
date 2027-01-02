@@ -18,9 +18,15 @@ import {
   type WorkflowRunRow,
   type WorkflowStepRow,
 } from "../db";
-import { errorSummary, storable, storableJson } from "../core";
+import {
+  assertRunMove,
+  assertStepMove,
+  BLOCK,
+  errorSummary,
+  storable,
+  storableJson,
+} from "../core";
 import { settingsOf } from "./model-pick";
-import { assertRunMove, assertStepMove, BLOCK } from "../issue-flows";
 import { Thing, type Event, type Step } from "../plugins";
 import { canonicalJson } from "../runner-protocol";
 import { personRefusalSteps } from "./access";
@@ -28,6 +34,7 @@ import { askStepSteps } from "./ask";
 import {
   CLOSEOUT,
   dropWorkSteps,
+  failedAtWork,
   followItemSteps,
   IMPLEMENT,
   MERGE,
@@ -237,11 +244,6 @@ function* moveSteps(q: Q, context: With, was: Run, changed: Run): Steps<Run> {
   );
   const came = new Map((yield* executionsSteps(q, waiting)).map((one) => [one.id, one]));
   let run = yield* followItemSteps(q, changed);
-  if (run.closed) {
-    assertRunMove(was, run.closed);
-    yield* endWorkflowRunSteps(q, was, run.closed, "The work was cancelled.", context.now);
-    return run;
-  }
   for (const [id, { execution }] of Object.entries(changed.steps))
     if (execution && isAt(changed, id, execution) && isAt(run, id, execution))
       run = put(run, id, ending(context.kit, run, id, came.get(execution)));
@@ -340,11 +342,8 @@ const refused = (reason: string): Pressed => ({ kind: "refused", reason });
 function* wentOnSteps(q: Q, run: Run): Steps<boolean> {
   const next = yield* followItemSteps(q, run);
   const own = new Set<string>(BLOCK);
-  return (
-    next.closed !== run.closed ||
-    Object.entries(next.steps).some(
-      ([id, row]) => row.state !== run.steps[id]!.state && !own.has(run.definition.steps[id]!.use),
-    )
+  return Object.entries(next.steps).some(
+    ([id, row]) => row.state !== run.steps[id]!.state && !own.has(run.definition.steps[id]!.use),
   );
 }
 
@@ -494,6 +493,7 @@ export const retry = ({ kit }: With, id: string, by: string, worked?: { gives: u
   plainly((run) => {
     const row = run.steps[id];
     if (row?.state !== "failed" && row?.state !== "unclear") return "This step didn't fail.";
+    if (failedAtWork(run, id)) return "Start the work again on its own page.";
     const { choice: _choice, reason: _reason, ...rest } = row;
     /* Invariant: An issue's work stays on the account of whoever handed it over. */
     const pays = run.definition.steps[id]!.use === IMPLEMENT ? row.by! : by;

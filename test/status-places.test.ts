@@ -1,3 +1,4 @@
+import { placeAllWorkSteps, placeWork } from "./place-work";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { eq, sql } from "drizzle-orm";
 import {
@@ -36,8 +37,6 @@ describe("the number of a piece of work", () => {
 
   test("rises once with each change that can show, in its own transaction", async () => {
     const item = await w.work("one");
-    /* Why: The test adds the only run itself. */
-    await write((q) => q.orm.delete(q.t.workflowRun));
     const member = await putWorkspaceUser(db, {
       ...{ id: "pat", linearUserId: "linear-pat", name: "Pat", email: "pat@example.invalid" },
     });
@@ -63,6 +62,8 @@ describe("the number of a piece of work", () => {
         "a run and its steps",
         () =>
           write(
+            /* Why: Work has only one open run, and the first one came with it. */
+            (q) => q.orm.delete(q.t.workflowRun),
             (q) => q.orm.insert(q.t.execution).values(execution),
             (q) =>
               q.orm.insert(q.t.workflowRun).values({
@@ -76,7 +77,13 @@ describe("the number of a piece of work", () => {
           ),
       ],
       ["a step", () => write((q) => q.orm.update(q.t.workflowStep).set({ state: "running" }))],
-      ["an execution", () => write((q) => q.orm.update(q.t.execution).set({ state: "working" }))],
+      [
+        "an execution",
+        () =>
+          write((q) =>
+            q.orm.update(q.t.execution).set({ state: "working" }).where(eq(q.t.execution.id, "e")),
+          ),
+      ],
       [
         "what a step says",
         () =>
@@ -123,7 +130,7 @@ describe("the number of a piece of work", () => {
     await w.work("one");
     const undone = () =>
       db.transaction(function* (q) {
-        yield* q.exec(q.orm.update(q.t.workItem).set({ state: "paused" }));
+        yield* placeAllWorkSteps(q, "paused");
         throw new Error("undone");
       });
     expect(await raises(() => undone().catch(() => {}))).toBe(0);
@@ -257,19 +264,13 @@ describe("a look", () => {
 
   test("leaves work alone that ended more than a day ago", async () => {
     const item = await w.work("one");
-    await seed(
-      db,
-      (q) =>
-        q.orm
-          .update(q.t.workItem)
-          .set({ state: "merged", createdAt: w.at.now })
-          .where(eq(q.t.workItem.id, item.id)),
-      (q) =>
-        q.orm
-          .update(q.t.workflowRun)
-          .set({ state: "done", endedAt: w.at.now })
-          .where(eq(q.t.workflowRun.itemId, item.id)),
+    await seed(db, (q) =>
+      q.orm
+        .update(q.t.workflowRun)
+        .set({ state: "done", endedAt: w.at.now })
+        .where(eq(q.t.workflowRun.itemId, item.id)),
     );
+    await placeWork(db, item.id, "merged", { createdAt: w.at.now });
     expect((await getWorkItem(db, "one"))!.state).toBe("merged");
     await w.look.due();
     w.says.set("one", { ...SAYS, means: "done" });

@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { eq } from "drizzle-orm";
+import { eq, ne } from "drizzle-orm";
 import { CloseoutWaiting } from "../src/core";
 import {
   ensureCloseoutProgress,
@@ -82,7 +82,13 @@ async function fixture(checks?: Parameters<typeof workExecutionFixture>[1]) {
   const states = async () =>
     (
       await f.db.run((q) =>
-        q.all(q.orm.select().from(q.t.execution).orderBy(q.t.execution.createdAt)),
+        q.all(
+          q.orm
+            .select()
+            .from(q.t.execution)
+            .where(ne(q.t.execution.key, `turn:${f.item.id}`))
+            .orderBy(q.t.execution.createdAt),
+        ),
       )
     ).map(({ state }) => state);
   const saved = () =>

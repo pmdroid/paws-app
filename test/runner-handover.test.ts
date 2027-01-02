@@ -1,3 +1,4 @@
+import { placeWork } from "./place-work";
 import { followTurn } from "./followed-turn";
 import { runnerAgentRules } from "../src/plugins";
 import { answeredCandidate } from "./published-candidate";
@@ -610,15 +611,10 @@ test("a run stopped for the time cap saves its runner's work first, and the rest
     }),
   ]);
 
-  await seed(
-    db,
-    (q) =>
-      q.orm
-        .update(q.t.workItem)
-        .set({ state: "running", cancelRequested: 0 })
-        .where(eq(q.t.workItem.id, record.id)),
-    (q) => q.orm.update(q.t.run).set({ status: "active" }).where(eq(q.t.run.id, record.runId)),
+  await seed(db, (q) =>
+    q.orm.update(q.t.run).set({ status: "active" }).where(eq(q.t.run.id, record.runId)),
   );
+  await placeWork(db, record.id, "running", { cancelRequested: 0 });
   const restarted = await context.turn(record, async (command) => {
     expect(command.repository.baseSha).toBe(snapshot);
     await context.submit(command, { candidateSha: snapshot });

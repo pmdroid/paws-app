@@ -52,7 +52,6 @@ import { doneState, ownState, PULL, waitState, type OwnState, type OwnWords } fr
 import { leavingStatusOf, type LeavingStatus } from "./outside";
 import { leavesAsSaid, ruleOf, waitFactOf } from "./waits";
 
-type State = StepFact["state"];
 type Flow = Readonly<{
   steps: Readonly<
     Record<
@@ -75,12 +74,6 @@ type FlowRules = Readonly<{
   shipped: Flow;
   blockOf(flow: Flow): Own | null;
   inOrder(flow: Flow): string[];
-  begunWork(
-    run: Readonly<{
-      steps: Readonly<Record<string, Readonly<{ state: State; execution?: string }>>>;
-    }>,
-    own: Own,
-  ): boolean;
 }>;
 /* Security: Why nobody can press the buttons of a run now, and whether this person may. */
 type RunSight = Readonly<{ stopped: string | null; presses: boolean }>;
@@ -521,36 +514,6 @@ function flowSpeaks(
   };
 }
 
-const states = (own: Own, [a, b, c, d]: readonly [State, State, State, State]) =>
-  new Map<string, State>([
-    [own.implement, a],
-    [own.closeout, b],
-    [own.pull, c],
-    [own.merge, d],
-  ]);
-
-const STAYS = new Set<string>(["recovering", "awaiting_input", "failed", "paused", "manual"]);
-/* Why: The run takes in where its work is a moment later, so the work itself says it. */
-function placedStates({ reads }: Context, work: Work, own: Own, rows: StatusRun<Flow>["steps"]) {
-  const row = (id: string): State => rows[id]?.state ?? "open";
-  const { state } = work.item;
-  const steps = Object.fromEntries(
-    Object.entries(rows).map(([id, { execution, ...one }]) => [
-      id,
-      { state: one.state, ...(execution ? { execution: execution.id } : {}) },
-    ]),
-  );
-  if (isTerminalWorkItemState(state) || STAYS.has(state) || !reads.flows.begunWork({ steps }, own))
-    return states(own, [row(own.implement), row(own.closeout), row(own.pull), row(own.merge)]);
-  const held = (id: string): State =>
-    row(id) === "running" || row(id) === "done" ? row(id) : "open";
-  if (state === "merge_queue")
-    return states(own, ["done", "done", held(own.pull), held(own.merge)]);
-  return state === "verifying"
-    ? states(own, ["done", "running", "open", "open"])
-    : states(own, ["running", "open", "open", "open"]);
-}
-
 /* Invariant: What one of Paws' four steps came to, once it is done. */
 function resultOf(context: Context, work: Led, use: string): StepFact["said"] {
   const own = ownSpeaks(context, work, doneState(work.facts, work.item.state, use));
@@ -633,16 +596,15 @@ function factsOf(context: Context, found: Work | null, run: Run | null): StatusF
   const work = found && { ...found, flow: definition };
   const rows = run?.stored.steps ?? {};
   const own = flows.blockOf(definition);
-  const placed = run && work && own ? placedStates(context, work, own, rows) : null;
   const live = work !== null && WORK_STATE[work.item.state] !== "planned";
   const speaking = live && !isTerminalWorkItemState(work.item.state) && own !== null;
   const order = own ? [own.implement, own.closeout, own.pull, own.merge] : [];
-  const there = order.find((id) => placed?.get(id) === "running");
+  const there = order.find((id) => rows[id]?.state === "running");
   /* Why: Between two of the four another step can hold the next one. A question or a failure of the work must show also then,
    * and so must work that goes on after its run was stopped. */
   const needed = run?.head.closed || work?.item.state === "failed" || work?.facts.questions.length;
   const speaker = speaking
-    ? (there ?? (needed ? order.find((id) => placed?.get(id) !== "done") : undefined))
+    ? (there ?? (needed ? order.find((id) => rows[id]?.state !== "done") : undefined))
     : undefined;
   const ended = (run && run.head.endedAt !== null) || work?.item.state === "cancelled";
   const rounds = work?.facts.rounds ?? [];
@@ -655,7 +617,7 @@ function factsOf(context: Context, found: Work | null, run: Run | null): StatusF
     const { use, optional, title } = definition.steps[id]!;
     const words = run?.words.get(id);
     const row: StatusStep = rows[id] ?? { state: "open", execution: null };
-    const state = id === speaker ? "running" : (placed?.get(id) ?? row.state);
+    const state = id === speaker ? "running" : row.state;
     const number = row.execution?.number ?? 1;
     const over = state === "done" || state === "skipped";
     const plugin = use.split("/")[0]!;

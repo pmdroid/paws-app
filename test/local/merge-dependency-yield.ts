@@ -1,14 +1,13 @@
+import { placeWork } from "../place-work";
 import { fixtureRepositoryConfig } from "../fixture-agents";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { probeRunnerOrchestration } from "./runner-orchestration";
-import { eq } from "drizzle-orm";
 import { FakeClock, JOB_KIND } from "../../src/core";
 import { JobLoop, OutboxDispatcher, enqueueJob, getWorkItem, listJobs } from "../../src/db";
 import { Orchestrator } from "../../src/loop";
 import { createAdmission } from "../../src/scheduler";
-import { seed } from "../pglite-fixtures";
 import { tempStore } from "../pglite";
 import { forGitHub } from "../github-repository";
 import { startTestWork, testIssue } from "../start-work";
@@ -34,9 +33,7 @@ export async function probeMergeDependencyYield(
       testIssue("WS-2", { title: "Guarded", ...(guard ? {} : { blockedBy: ["outside"] }) }),
       [repository],
     );
-    await seed(db, (q) =>
-      q.orm.update(q.t.workItem).set({ state: "merge_queue" }).where(eq(q.t.workItem.id, itemId)),
-    );
+    await placeWork(db, itemId, "merge_queue");
     const jobs = new JobLoop(db, clock);
     let gitHubCalls = 0;
     const orchestrator = new Orchestrator({
