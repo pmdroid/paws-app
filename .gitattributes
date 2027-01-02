@@ -1,1 +1,4 @@
 src/db/drizzle-pg/meta/*_snapshot.json -diff linguist-generated
+bun.lock linguist-generated
+landing/bun.lock linguist-generated
+examples/paws-demo/bun.lock linguist-generated
