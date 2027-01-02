@@ -9986,6 +9986,18 @@ export class Orchestrator {
     if (repository) return (await this.readRepositoryFile(itemId, repository)).limits;
   }
 
+  private readonly loadedRepositoryFiles = new Map<
+    string,
+    { commit: string; file: RepositoryConfig }
+  >();
+
+  private async loadedRepositoryFile(key: string, mirror: string) {
+    const loaded = this.loadedRepositoryFiles.get(key);
+    if (!loaded) return undefined;
+    const main = await diskMirrorMain(mirror).catch(() => null);
+    return main?.ok && main.commit === loaded.commit ? loaded.file : undefined;
+  }
+
   private async readRepositoryFile(
     itemId: string | null,
     repository: Pick<RepositoryBinding, "owner" | "repo">,
@@ -9999,13 +10011,14 @@ export class Orchestrator {
     const retry = this.pendingPolicyRead(key);
     if (retry && this.now() < retry.at)
       return { vm: { packages: [] }, kind: "unavailable", error: retry.error.message };
+    const path = mirrorPath(this.options.pawsRoot, repository.owner, repository.repo);
     try {
       const readAt = this.now();
-      const path = mirrorPath(this.options.pawsRoot, repository.owner, repository.repo);
       signal?.throwIfAborted();
       const file = await this.options.readRepositoryConfig(path, commit, signal);
       signal?.throwIfAborted();
       const main = commit === undefined ? file.mainCommit : undefined;
+      if (main && !file.error) this.loadedRepositoryFiles.set(key, { commit: main, file });
       if (itemId && main)
         await this.recordMirrorPolicy(itemId, repository, path, main, readAt, false);
       return file;
@@ -10018,7 +10031,14 @@ export class Orchestrator {
         undefined,
         this.options.journal,
       );
-      return { vm: { packages: [] }, error: "Could not read `.agents/paws.yaml`." };
+      const loaded = commit === undefined && (await this.loadedRepositoryFile(key, path));
+      signal?.throwIfAborted();
+      if (loaded) return loaded;
+      return {
+        vm: { packages: [] },
+        kind: "unavailable",
+        error: "Could not read `.agents/paws.yaml`.",
+      };
     }
   }
 

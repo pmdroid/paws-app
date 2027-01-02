@@ -161,7 +161,9 @@ function repositoryConfigFrom(
   receivePlugins?: (value: Record<string, unknown>) => void,
 ): RepositoryConfig {
   if (!read.ok) {
-    const kind = "kind" in read ? read.kind : undefined;
+    const kind =
+      ("kind" in read ? read.kind : undefined) ??
+      (read.message === `could not read ${REPOSITORY_CONFIG_PATH}` ? "unavailable" : undefined);
     return {
       vm: { packages: [] },
       ...(kind
