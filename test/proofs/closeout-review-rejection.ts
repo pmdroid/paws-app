@@ -3,6 +3,7 @@ import { type FakeStep } from "../../src/acp/testing/script";
 import { type Proof } from "./harness";
 
 const FAILURE = "Acme must count shelf b";
+const REPEATED = "Files that failed review more than once";
 let reviews = 0;
 
 function commit(worktree: string, content: string, message: string): FakeStep[] {
@@ -37,7 +38,7 @@ export default {
     "src/loop/orchestrator.ts",
   ],
   summary:
-    "An independent P1 review sends the item back with its finding text and location; the fix turn corrects it and the item merges.",
+    "An independent P1 review sends the item back with its finding text and location; a second failure in the same file adds that file's history to the next fix prompt, and the item merges.",
   files: {
     ".agents/skills/acme-review/SKILL.md":
       "---\nname: acme-review\ndescription: Acme review\n---\nReview the change.",
@@ -49,7 +50,7 @@ export default {
         model: "acme-review-model",
         provider: "acme",
         findings:
-          reviews++ === 0
+          reviews++ < 2
             ? [
                 {
                   severity: "P1",
@@ -78,12 +79,14 @@ items:
 `,
   agent: (input) =>
     ["implement", "fix"].includes(input.purpose)
-      ? input.prompt.includes(FAILURE)
-        ? [
-            { type: "list_checks" },
-            ...commit(input.worktree, "shelf a: 12\nshelf b: 7\n", "Count shelf b"),
-          ]
-        : commit(input.worktree, "shelf a: 12\n", "Count widgets per shelf")
+      ? input.prompt.includes(REPEATED)
+        ? commit(input.worktree, "shelf a: 12\nshelf b: 7\nshelf c: 1\n", "Count every shelf")
+        : input.prompt.includes(FAILURE)
+          ? [
+              { type: "list_checks" },
+              ...commit(input.worktree, "shelf a: 12\nshelf b: 7\n", "Count shelf b"),
+            ]
+          : commit(input.worktree, "shelf a: 12\n", "Count widgets per shelf")
       : [],
   async run(proof) {
     await proof.start();
@@ -108,11 +111,19 @@ items:
     );
     proof.expect(
       "the fix turn sees the failure text in its prompt",
-      turns.length === 2 &&
+      turns.length === 3 &&
         turns[1]!.purpose === "fix" &&
         turns[1]!.prompt.includes(FAILURE) &&
         turns[1]!.prompt.includes("widgets.txt:1"),
       { purposes, fixPrompt: turns[1]?.prompt.slice(0, 2_000) ?? null },
+    );
+    proof.expect(
+      "only the second fix turn sees the history of the file that failed twice",
+      !turns[1]!.prompt.includes(REPEATED) &&
+        turns[2]?.prompt.includes(
+          `${REPEATED}\nwidgets.txt:\n${`- P1 at widgets.txt:1: ${FAILURE}\n`.repeat(2)}Patching`,
+        ) === true,
+      { purposes, fixPrompt: turns[2]?.prompt ?? null },
     );
     const report = JSON.parse(proof.closeoutReports()[0] ?? "{}") as {
       required?: { id: string; findings?: string[] }[];

@@ -1,5 +1,5 @@
 {
-  "id": "80b9db82-e4f2-4776-a93b-d84c16e200be",
+  "id": "14ae62cb-3e5d-4202-b0c9-97c583644abc",
   "prevId": "813c1bfa-1212-4349-a12e-0e31e73ace59",
   "version": "7",
   "dialect": "postgresql",
@@ -6518,6 +6518,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "blocker_key": {
+          "name": "blocker_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "blocked_kind": {
           "name": "blocked_kind",
           "type": "text",
@@ -8793,12 +8799,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "code": {
-          "name": "code",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "attempt": {
           "name": "attempt",
           "type": "bigint",
@@ -8998,10 +8998,6 @@
         "closeout_step_check_3": {
           "name": "closeout_step_check_3",
           "value": "timed_out IN (0, 1)"
-        },
-        "closeout_step_code": {
-          "name": "closeout_step_code",
-          "value": "code IS NULL OR code IN ( 'setup_failed', 'no_path_matches', 'paths_unreadable', 'policy_changed', 'timed_out', 'not_started', 'carried', 'from_turn' )"
         },
         "closeout_step_check_4": {
           "name": "closeout_step_check_4",

@@ -79,7 +79,7 @@ export type SaveWorkInput = {
   sourceScope?: ProposedWorkScope & { leadUserId: string | null };
   sourceInstance?: string;
   sourceBlockers?: {
-    issues: readonly { externalId: string; hold: BlockerHold | null }[];
+    issues: readonly { externalId: string; key?: string; hold: BlockerHold | null }[];
     readAt: number;
   };
   idempotencyKey: string;
@@ -275,7 +275,7 @@ export function* saveSourceBlockersSteps(
 ): Steps<void> {
   const nodes = blockers.issues
     .toSorted((a, b) => (a.externalId < b.externalId ? -1 : 1))
-    .map(({ externalId, hold }) => ({ kind: blockers.provider, ref: externalId, hold }));
+    .map(({ externalId, ...rest }) => ({ kind: blockers.provider, ref: externalId, ...rest }));
   for (const node of nodes) yield* lockIssueBlockerSteps(q, node);
   const closed = yield* issuesClosedSinceSteps(q, {
     instance: blockers.instance,

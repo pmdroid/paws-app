@@ -54,6 +54,11 @@ export type CheckResults = Readonly<{
   items: readonly Readonly<{ id: string; kind: string; state: string; message: string }>[];
 }>;
 
+export type RepeatedFindings = Readonly<{
+  path: string;
+  findings: readonly Readonly<{ severity: string; location: string; explanation: string }>[];
+}>;
+
 /* Invariant: Plain data that core read for this turn. The stage writes the prompt from it. */
 export type ImplementTask = Readonly<{
   identifier: string;
@@ -65,6 +70,7 @@ export type ImplementTask = Readonly<{
   closeoutFocus?: CloseoutFocus;
   conflictRun?: readonly string[];
   ciFailed?: readonly string[];
+  repeatedFindings?: readonly RepeatedFindings[];
   arrived?: string;
   pullRequestTemplate?: string;
 }>;

@@ -1,5 +1,11 @@
 import type { NeedsInputResponse, SetupResponse } from "../../src/dashboard/src/contract";
-import { fullStatusFixture, overviewOf, type FullStatus } from "../../src/dashboard/test/fixtures";
+import {
+  fullStatusFixture,
+  overviewOf,
+  statusFixture,
+  workStatus,
+  type FullStatus,
+} from "../../src/dashboard/test/fixtures";
 import { SCREEN_NOW, standaloneSession, statusApi, type Screen } from "./screen";
 
 type Item = FullStatus["items"][number];
@@ -40,6 +46,7 @@ function row(
       since: ago(since),
       lastSignalAt: null,
     },
+    status: { ...statusFixture({ state, blockers: [], ...more }), since: ago(since) },
     ...more,
   };
 }
@@ -58,6 +65,27 @@ const asks = (question: string, since: number): Partial<Item> => ({
 const blockedBy = (...blockers: string[]): Partial<Item> => ({
   blockers,
   held: { reason: "blocked", blockers },
+});
+const startsVm = (since: number): Partial<Item> => ({
+  doing: { kind: "vm", runners: [], since: ago(since) },
+  currentPhase: {
+    code: "issue_vm_installing",
+    text: "Installing the runner on its issue VM",
+    kind: "working",
+    since: ago(since),
+    lastSignalAt: null,
+  },
+});
+const waitsForSlot = (since: number): Partial<Item> => ({
+  doing: { kind: "slot", runners: [], since: ago(since) },
+  held: { reason: "slot", blockers: [] },
+  currentPhase: {
+    code: "runner_wait",
+    text: "Waiting for a runner",
+    kind: "waiting",
+    since: ago(since),
+    lastSignalAt: null,
+  },
 });
 const merged = (id: string, title: string, number: number, since: number) =>
   row(id, title, "merged", since, {
@@ -110,6 +138,8 @@ busy.items = [
     52 * MINUTE,
     blockedBy("ENG-116", "ENG-119"),
   ),
+  row("ENG-121", "Rotate signing keys every month", "queued", 2 * MINUTE, startsVm(2 * MINUTE)),
+  row("ENG-122", "Trim old export previews", "queued", 4 * MINUTE, waitsForSlot(4 * MINUTE)),
   ...recentlyMerged,
 ];
 busy.mergeQueue[0]!.ciWait = {
@@ -182,6 +212,8 @@ const standalone = overviewOf({
       pr: pull(86, "rulecheck"),
     }),
     row("PAW-288", "Document the setup flow", "queued", 2 * MINUTE, blockedBy("PAW-287")),
+    row("PAW-289", "Group check results by folder", "queued", 2 * MINUTE, startsVm(2 * MINUTE)),
+    row("PAW-292", "Shorten runner names in logs", "queued", 4 * MINUTE, waitsForSlot(4 * MINUTE)),
     merged("PAW-277", "Keep scroll position on refresh", 314, 32 * MINUTE),
     row("PAW-276", "Explain the retry policy", "completed", 54 * MINUTE),
     merged("PAW-275", "Improve check failure messages", 81, HOUR),
@@ -214,11 +246,15 @@ standalone.trackerAlerts = [
 for (const issue of standalone.issues) {
   issue.repository = ["PAW-286", "PAW-278", "PAW-275"].includes(issue.id) ? other : repository;
   if (issue.id === "PAW-281") {
-    Object.assign(issue, { workState: "paused", workItemId: "paused", version: 1 });
+    Object.assign(issue, {
+      ...{ workState: "paused", workItemId: "paused", version: 1 },
+      status: workStatus({ means: "paused", code: "paused", line: "Paused" }),
+    });
   }
   if (issue.id === "PAW-279")
     Object.assign(issue, {
       workState: "failed",
+      status: workStatus({ means: "failed", code: "failed", line: "Failed" }),
       workItemId: "failed",
       version: 2,
     });

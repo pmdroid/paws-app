@@ -469,7 +469,13 @@ export type IssueScopeRef = Readonly<{ id: string; name: string | null }>;
 
 export type IssueDependency =
   | string
-  | Readonly<{ externalId: string; labels?: readonly string[]; closed?: boolean }>;
+  | Readonly<{
+      externalId: string;
+      /* Why: The key a person knows the issue by, such as PAS-5114. Paws shows it until the issue is work in Paws. */
+      key?: string;
+      labels?: readonly string[];
+      closed?: boolean;
+    }>;
 
 export type ResolvedIssueActor = Readonly<{
   id: string;

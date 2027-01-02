@@ -120,6 +120,7 @@ export { coversAnyPath, type SinceRun } from "./since";
 export { PROFILE_KEPT_ALL_CODE, type CloseoutRoute } from "./evaluate/profile";
 export {
   carriedMessage,
+  findingKey,
   POLICY_VALID_ID,
   policyUnread,
   reviewIndependenceFailure,
