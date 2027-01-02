@@ -12,7 +12,13 @@ import {
 import { HOST_DISK_FULL_THOUGHT } from "../src/loop";
 import { UsageLimitPause } from "../src/executions";
 
-import { timeout, rateLimit, mirrorFetch, runWithFault } from "./transient-faults-support";
+import {
+  timeout,
+  rateLimit,
+  mirrorFetch,
+  otherTrackerLimit,
+  runWithFault,
+} from "./transient-faults-support";
 
 test("a request timeout while a run starts is retried and the task still reaches Closeout", async () => {
   const result = await runWithFault({ error: timeout, times: 1 });
@@ -65,12 +71,19 @@ test("a mirror fetch that times out once during a run is retried and the run con
   expect(result.implementations, result.detail).toBe(1);
 }, 90_000);
 
-test("a tracker rate limit while a run starts is waited out without spending a retry", async () => {
-  const result = await runWithFault({ error: rateLimit, times: 1 });
-  expect(result.state, result.detail).toBe("merge_queue");
-  expect(result.errors, result.detail).toEqual([]);
-  expect(result.retries, result.detail).toEqual([0]);
-}, 90_000);
+test.each([
+  ["Linear's rate limit", rateLimit],
+  ["a made-up tracker's rate limit", otherTrackerLimit],
+])(
+  "%s while a run starts is waited out without spending a retry",
+  async (_name, error) => {
+    const result = await runWithFault({ error, times: 1 });
+    expect(result.state, result.detail).toBe("merge_queue");
+    expect(result.errors, result.detail).toEqual([]);
+    expect(result.retries, result.detail).toEqual([0]);
+  },
+  90_000,
+);
 
 test("an agent usage limit waits for its reset without spending retries or failing the task", async () => {
   const usageLimit = () => new UsageLimitPause("claude", systemClock.now() + 200, null, null);

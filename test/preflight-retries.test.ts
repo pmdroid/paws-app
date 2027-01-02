@@ -13,7 +13,6 @@ import {
   MAX_STARTUP_RETRIES,
   MAX_TRANSIENT_RETRIES,
   normalizeFailure,
-  UserFacingError,
   systemClock,
 } from "../src/core";
 import {
@@ -30,6 +29,7 @@ import {
   type Db,
   type StartupPause,
 } from "../src/db";
+import { NoRunnerError } from "../src/executions";
 import { startupPauseLine } from "../src/intake";
 import { RemotePreparationTimeout } from "../src/runner-backend";
 import { emptyReview, repoLayout, stateOfPg, tickWithRestartsPg, writeOk } from "./e2e-harness";
@@ -204,9 +204,7 @@ test("a signed-out agent account before the first tool call asks at once", async
   const result = await runPreflight({
     startup: {
       error: () =>
-        new UserFacingError(
-          "No runner can run claude for this issue right now: goldbox: agent not signed in. Check runner status in Settings.",
-        ),
+        new NoRunnerError("claude", [{ runnerId: "goldbox", code: "not_signed_in" }], ["Zzyzx"]),
     },
     times: Infinity,
   });

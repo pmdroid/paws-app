@@ -10,6 +10,7 @@ import {
 import {
   createPluginRegistry,
   PluginConfigError,
+  PluginSettingsChanged,
   resolvePluginInputs,
   runSettingsOf,
   settingNames,
@@ -116,8 +117,7 @@ function setupForm(plugin: Required<VmFormPlugin>): VmPluginForm {
     },
     async save({ expectedRevision, values, secrets }) {
       const shown = await setup.values();
-      if (revisionOf(shown) !== expectedRevision)
-        throw new PluginConfigError("Plugin settings revision conflict");
+      if (revisionOf(shown) !== expectedRevision) throw new PluginSettingsChanged();
       const next = checked(definition, settings, values);
       const properties = settings.schema.properties as Readonly<Record<string, { type?: string }>>;
       const all = settingNames(settings).map((key) => [

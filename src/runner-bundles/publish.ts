@@ -11,8 +11,8 @@ import {
   BranchMovedError,
   defaultGitExec,
   gitTempDirectory,
+  isPublicationStagingFailure,
   isPushOutage,
-  PUBLICATION_STAGING_FAILURE,
   readyValue,
   remoteRefSha,
   RepositoryRefusedError,
@@ -110,8 +110,7 @@ export function answerForFailure(
   )
     return { retryMs: Math.max(OUTAGE_RETRY_MS, retryAfterMs(error) ?? 0), counted: false };
   const retryMs = PUSH_RETRY_MS[attempt - 1];
-  const permanent =
-    message.includes(PUBLICATION_STAGING_FAILURE) || PERMANENT_REJECTION.test(message);
+  const permanent = isPublicationStagingFailure(error) || PERMANENT_REJECTION.test(message);
   return permanent || retryMs === undefined ? refused("host_refused") : { retryMs, counted: true };
 }
 

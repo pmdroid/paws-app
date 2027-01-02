@@ -851,7 +851,7 @@ test("only an authorized collection spends helper budget, and cancellation prese
         ),
       ],
     });
-    const service = createProbeCollection({
+    const options = {
       ...f.host,
       model: mockGeneration(model),
       plugin: () => plugin,
@@ -861,7 +861,8 @@ test("only an authorized collection spends helper budget, and cancellation prese
         repository: { owner: "pmdroid", repo: "paws-app", remoteUrl: "" },
         local: { path: repo + "/.git", ref: "refs/heads/main" },
       }),
-    });
+    };
+    const service = createProbeCollection(options);
     const actor = { workspaceId, userId, repository: REPOSITORY };
     const collect = async () => {
       const reply = await service.start(actor);
@@ -892,6 +893,21 @@ test("only an authorized collection spends helper budget, and cancellation prese
       message: "Collection cancelled.",
       collection: { main },
     });
+    const internal = (text: string) => () => {
+      throw new Error(text);
+    };
+    const general = "Collection failed. Check repository access and Background helpers.";
+    for (const [locate, shown] of [
+      [internal("connect ECONNREFUSED 192.0.2.1:5432"), general],
+      [internal("Access changed."), general],
+      [internal("Rule suggestion failed (secret)."), general],
+      [() => null, "Repository unavailable."],
+    ] as const) {
+      const failing = createProbeCollection({ ...options, locate });
+      const broken = await collect();
+      await expect(failing.run(broken.payload, f.input.signal, broken.id)).rejects.toThrow(shown);
+      expect((await service.start(read)).body).toMatchObject({ message: shown });
+    }
     const off = await collect();
     await savePluginValues(f.store, plugin.definition, workspaceId, { enabled: false });
     await expect(service.run(off.payload, f.input.signal, off.id)).rejects.toThrow(

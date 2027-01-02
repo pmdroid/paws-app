@@ -41,6 +41,10 @@ function postgresError(
   return null;
 }
 
+export function isUniqueViolation(error: unknown): boolean {
+  return postgresError(error)?.code === "23505";
+}
+
 export function postgresReason(error: unknown): string | null {
   const found = postgresError(error);
   if (!found) return null;

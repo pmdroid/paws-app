@@ -363,8 +363,7 @@ export async function changedRepositoryConfigError(
   if (Number(size) > ROOT_FILE_MAX_BYTES)
     return `${path} is larger than ${ROOT_FILE_MAX_BYTES} bytes`;
   const read = await filled(input, () => loadFileAt(input, head, path));
-  if (!read.ok && (read.kind === "unavailable" || read.message === `could not read ${path}`))
-    throw unreadable(read.retryAfterMs);
+  if (!read.ok && (read.kind === "unavailable" || read.unread)) throw unreadable(read.retryAfterMs);
   if (!read.ok) return read.message;
   if (read.bytes === null) return undefined;
   const text = decodeUtf8(read.bytes);

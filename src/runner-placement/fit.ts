@@ -54,7 +54,13 @@ import {
   isInRunnerScope,
   itemOwnerScopeOutcomeSteps,
 } from "./eligible";
-import type { EligibleRunner, PlacementAccount, PlacementPurpose, PlacementRequest } from "./index";
+import type {
+  EligibleRunner,
+  PlacementAccount,
+  PlacementPurpose,
+  PlacementRefusal,
+  PlacementRequest,
+} from "./index";
 
 export type AccountRefusal = {
   reason: string;
@@ -72,8 +78,15 @@ const ACCOUNT_REFUSAL_CODES: Partial<
 > = {
   busy: "account_concurrency_limit",
   exhausted: "quota_cooldown",
+  "auth-required": "sign_in_broken",
   model: "model_not_offered",
   "runtime-unavailable": "runner_fault",
+};
+
+export const EXCLUDED_AFTER_FAILURE: Omit<PlacementRefusal, "runnerId"> = {
+  code: "other",
+  detail: "excluded after failed attempt",
+  failedHere: true,
 };
 
 export function accountRefusalCode(refusal: AccountRefusal): PlacementRefusalCode {
@@ -297,9 +310,9 @@ export function* resolveRunnerAccountSteps(
     const homeless = yield* runnerAccountUnsupportedSteps(q, runner.id, binding.id, input.agent);
     if (homeless) {
       refusals.push(
-        homeless === "The runner has not reported this account binding"
+        homeless.code === "binding_missing"
           ? { reason: "agent not signed in", code: "not_signed_in" }
-          : { reason: homeless, code: "account-home" },
+          : { reason: homeless.reason, code: "account-home" },
       );
       continue;
     }
@@ -504,7 +517,7 @@ export function* itemRunnerVerdictsOutcomeSteps(
   const placement = yield* itemWorkPlacementSteps(q, input.itemId, input.agent);
   const runners = found.runners.filter(({ id }) => id !== placement.handedOverFrom);
   let sessionWaitRunnerId: string | undefined;
-  const reasons = new Map<string, { detail: string; code: PlacementRefusalCode }>();
+  const reasons = new Map<string, Omit<PlacementRefusal, "runnerId">>();
   try {
     /* Why: A new instance is safe here: session grace is kept per database, so this does not
      * restart it.
@@ -530,8 +543,8 @@ export function* itemRunnerVerdictsOutcomeSteps(
           placement.runId && !startsNewSession(q, input)
             ? checks.restoreForRun?.(placement.runId, input.agent)
             : undefined,
-        onRejected: ({ runnerId, code, detail }) => {
-          if (!reasons.has(runnerId)) reasons.set(runnerId, { detail, code });
+        onRejected: ({ runnerId, ...refusal }) => {
+          if (!reasons.has(runnerId)) reasons.set(runnerId, refusal);
         },
       },
       precomputed,
@@ -546,7 +559,7 @@ export function* itemRunnerVerdictsOutcomeSteps(
       (runner.rejection === null || (runner.models && reasons.has(runner.id)))
     ) {
       const reason = reasons.get(runner.id);
-      if (reason && reason.detail !== runner.rejection) delete runner.models;
+      if (reason && !reason.models) delete runner.models;
       runner.rejection = reason?.detail ?? "not available for this placement";
       runner.code = reason?.code ?? "other";
     }

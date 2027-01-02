@@ -69,6 +69,7 @@ import {
 import { classifyAgentFailure } from "./account-health";
 import {
   accountRefusalCode,
+  EXCLUDED_AFTER_FAILURE,
   resolveRunnerAccountSteps,
   type AccountFit,
   type AccountRefusal,
@@ -550,7 +551,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
         input.excludeRunnerIds?.includes(runner.id) &&
         (!input.previousRunnerId || input.handedOverFrom)
       ) {
-        reject("excluded after failed attempt");
+        input.onRejected?.({ runnerId: runner.id, ...EXCLUDED_AFTER_FAILURE });
         continue;
       }
       let fit: { account?: PlacementAccount; low: boolean } = { low: false };
