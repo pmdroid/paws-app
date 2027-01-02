@@ -1114,6 +1114,18 @@ A code host plugin says how Paws names it and how its addresses look. The names 
 - `addresses` has the parts of the addresses of repositories, commits, branches and pull requests. Paws saves them, so links also work while the plugin is off.
 - `texts` has the advice for the Health checks and the words of two alerts: a connection that no longer exists, and few calls left.
 
+### Show a check report
+
+A code host plugin can offer `checkReport(repository, report, call)`. It creates or updates one row in the host's checks list for one commit and returns `{ url }`, the address of the row or `null`. Leave it out if your host has no checks list. Paws then treats the part as not available.
+
+- `commit` and `key` name the row. A report with the same two updates the row, also after a restart, and never adds a second one.
+- `state` is `running`, `passed`, `failed` or `not_needed`. A finished row can go back to `running`.
+- `title` is one line, and `text` is Markdown. Refuse a text that is too long for your host instead of cutting it.
+- `url` is the work on the Paws dashboard, or `null`.
+- `startedAt` and `completedAt` are times in milliseconds. `completedAt` is `null` while the state is `running`.
+
+Write the row with the plugin's own sign-in, never with a member's. Return `refused` with a reason when a permission or the commit is missing, and `unavailable` with `retryAt` when the host allows no more requests for now.
+
 ### Name the program of a coding agent
 
 In a coding agent plugin, `program` says what a VM installs and starts:

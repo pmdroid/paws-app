@@ -78,6 +78,12 @@ The same section has **Open pull requests as me**, off by default. Turn it on an
 
 If you started the work and turned this on, Paws uses your linked account's token to open the pull request. GitHub shows you as the author and Paws skips requesting your review. If it is off, the link is missing, the token is unavailable or GitHub refuses it with 401, 403 or 404, the App opens the pull request. Pushing, title and body updates, comments, review requests, CI reruns, reviews and merging always use the App token.
 
+## The Paws row in the checks list
+
+The GitHub plugin can show a report from Paws as one row named **Paws** in a commit's checks list. This release doesn't send reports yet, so you won't see the row.
+
+The App writes the row with its own token, also on a pull request that Paws opened under your account. This needs **Checks** with **Read and write** access, which the App already asks for. The row is in progress while Paws works, and then shows success, failure or skipped. Its **Details** lead to the work in Paws when your dashboard has an `https` address. If the checks run again on the same commit, GitHub shows the newest row.
+
 ## Screenshots and videos on the pull request
 
 After Paws publishes a pull request, it uploads each picture and video of the work to GitHub, one by one: pictures up to 10 MiB and videos up to 100 MiB. Rejected and replaced files are left out. An upload never holds up the pull request or its merge. When the uploads have settled, Paws adds their links to its own section of the pull request, or to its own comment if you opened the pull request. In a private repository, only people with access to it can open these links.
