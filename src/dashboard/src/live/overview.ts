@@ -67,6 +67,7 @@ import {
 
 const FINISHED_ITEM_STATES: ReadonlySet<string> = new Set(["merged", "completed", "cancelled"]);
 export const OVERVIEW_RECENTLY_FINISHED = 5;
+const OVERVIEW_CANCELLED_MS = 7 * 24 * 60 * 60 * 1000;
 
 export async function readOverview(
   store: Db,
@@ -78,9 +79,27 @@ export async function readOverview(
   const { visible, facts } = await visibleRecordsWithFacts(store, options);
   const scope = options.sessionIds === undefined ? undefined : visible.map((record) => record.id);
   const changed = await store.run((q) => listLastWorkItemEventTimesSteps(q, scope));
-  const listed = await listedRecords(store, visible, facts, nowMs, changed, {
-    allNativeFinished: false,
-  });
+  const newest = newestOfEachIssue(visible);
+  const cancelled = new Set(
+    newest.filter(
+      (record) =>
+        record.state === "cancelled" &&
+        record.archivedAt === null &&
+        nowMs - (changed.get(record.id) ?? facts.get(record.id)?.createdAt ?? 0) <=
+          OVERVIEW_CANCELLED_MS,
+    ),
+  );
+  const others = new Set(
+    await listedRecords(
+      store,
+      newest.filter((record) => record.state !== "cancelled"),
+      facts,
+      nowMs,
+      changed,
+      { allNativeFinished: false },
+    ),
+  );
+  const listed = newest.filter((record) => cancelled.has(record) || others.has(record));
   const rows = await outboxForRecords(store, listed);
   const openQuestions = await store.run(listOpenQuestionsSteps);
   const questions = (await questionsFor(store, listed, () => null, openQuestions)).map(
@@ -89,13 +108,14 @@ export async function readOverview(
   const asked = new Set(questions.map((question) => question.itemId));
   const finished = new Set(
     listed
-      .filter((record) => FINISHED_ITEM_STATES.has(record.state))
+      .filter((record) => FINISHED_ITEM_STATES.has(record.state) && !cancelled.has(record))
       .sort((left, right) => (changed.get(right.id) ?? 0) - (changed.get(left.id) ?? 0))
       .slice(0, OVERVIEW_RECENTLY_FINISHED),
   );
   const shown = listed.filter(
     (record) =>
       !FINISHED_ITEM_STATES.has(record.state) ||
+      cancelled.has(record) ||
       asked.has(publicId(record)) ||
       finished.has(record),
   );
@@ -140,6 +160,18 @@ export async function readOverview(
     pushOutages: (await readPushOutages(store, options)).pushOutages ?? [],
     mergeQueueCount: issues.filter((item) => item.state === "merge_queue").length,
   };
+}
+
+/* Invariant: `visible` is sorted newest first. An issue delegated again has several items with one public id, and pages
+ * key rows by it, so a second row would show the state of old work. */
+function newestOfEachIssue(visible: readonly WorkItemRecord[]): WorkItemRecord[] {
+  const seen = new Set<string>();
+  return visible.filter((record) => {
+    const id = publicId(record);
+    if (seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  });
 }
 
 async function readTrackerAlerts({ viewer, trackerAlerts }: LiveStatusOptions) {

@@ -90,7 +90,9 @@ describe("status payload budget", () => {
       await insertQueuedItem(db, { id, title: `Finished item ${index}`, now: now + index });
       await beginImplementRun(db, id, now + index);
       await closeout(db, id, 1, 2, now + index);
-      await applyWorkItemEvent(db, id, "cancel", { now: now + index + 10 });
+      await applyWorkItemEvent(db, id, index < 20 ? "cancel" : "answer_completed", {
+        now: now + index + 10,
+      });
     }
     for (let index = 0; index < 10; index += 1) {
       const id = `PAS-${2000 + index}`;
@@ -167,8 +169,8 @@ describe("status payload budget", () => {
     const overviewBody = await overview.text();
     expect(calls).toEqual(["overview"]);
     expect(overviewBody).not.toMatch(/"stdout"|"stderr"|expected 1 to be 2/);
-    /* Invariant: The ten open ones and the five that finished last. */
-    expect((JSON.parse(overviewBody) as { issues: unknown[] }).issues).toHaveLength(15);
+    /* Invariant: The ten open ones, the 20 cancelled this week and the five others that finished last. */
+    expect((JSON.parse(overviewBody) as { issues: unknown[] }).issues).toHaveLength(35);
   });
 });
 

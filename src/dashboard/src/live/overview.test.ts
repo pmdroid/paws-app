@@ -198,6 +198,89 @@ describe("overview resource", () => {
     );
   });
 
+  describe("items of one issue and recent cancelled work", () => {
+    const DAY = 24 * 60 * 60 * 1000;
+    const read = async (db: Db) => {
+      const live = createLiveStatusProvider(db, { now: () => new Date(NOW), env: {} });
+      const parsed = parseOverviewResponse(await live.overview());
+      if (!parsed.ok) throw new Error(parsed.error);
+      return parsed.response;
+    };
+    const item = async (db: Db, id: string, title: string, now: number, key = id) => {
+      await insertQueuedItem(db, { id, title, sessionKey: id, now });
+      await seed(db, (q) =>
+        q.orm.update(q.t.workItem).set({ linearIdentifier: key }).where(eq(q.t.workItem.id, id)),
+      );
+    };
+    const ask = (db: Db, itemId: string) =>
+      seed(db, (q) =>
+        q.orm.insert(q.t.question).values({
+          id: `q-${itemId}`,
+          itemId,
+          sessionId: itemId,
+          body: `Question of ${itemId}`,
+          status: "open",
+          createdAt: NOW - 1_000,
+        }),
+      );
+
+    test("an open question of the newer item lists that item alone", async () => {
+      const db = await database();
+      await item(db, "old", "Old", NOW - 9_000, "ENG-1");
+      await applyWorkItemEvent(db, "old", "cancel", { now: NOW - 8_000 });
+      await item(db, "new", "New", NOW - 7_000, "ENG-1");
+      await beginImplementRun(db, "new", NOW - 6_000);
+      await applyWorkItemEvent(db, "new", "blocking_question", { now: NOW - 5_000 });
+      await ask(db, "new");
+      const { issues, questions } = await read(db);
+      expect(issues).toMatchObject([{ id: "ENG-1", title: "New", status: { means: "person" } }]);
+      expect(questions.map(({ id }) => id)).toEqual(["q-new"]);
+    });
+
+    test("two finished items give the newer one, also when the older changed last", async () => {
+      const db = await database();
+      await item(db, "old", "Old", NOW - 9_000, "ENG-1");
+      await item(db, "new", "New", NOW - 7_000, "ENG-1");
+      await applyWorkItemEvent(db, "new", "cancel", { now: NOW - 6_000 });
+      await applyWorkItemEvent(db, "old", "cancel", { now: NOW - 1_000 });
+      expect((await read(db)).issues).toMatchObject([{ id: "ENG-1", title: "New" }]);
+    });
+
+    test("an older item stays out when the newer one finished too long ago to list", async () => {
+      const db = await database();
+      await item(db, "old", "Old", NOW - 9 * DAY, "ENG-1");
+      await item(db, "new", "New", NOW - 8 * DAY, "ENG-1");
+      await applyWorkItemEvent(db, "new", "cancel", { now: NOW - 8 * DAY });
+      await applyWorkItemEvent(db, "old", "cancel", { now: NOW - 1_000 });
+      await ask(db, "old");
+      const { issues, questions } = await read(db);
+      expect(issues).toEqual([]);
+      expect(questions).toEqual([]);
+    });
+
+    test("work cancelled within 7 days comes on top of the 5 that finished last", async () => {
+      const db = await database();
+      for (const [id, age] of [
+        ["ENG-10D", 10 * DAY],
+        ["ENG-3D", 3 * DAY],
+        ["ENG-NOW", 1_000],
+      ] as const) {
+        await item(db, id, id, NOW - 11 * DAY);
+        await applyWorkItemEvent(db, id, "cancel", { now: NOW - age });
+      }
+      for (let index = 1; index <= 6; index += 1) {
+        const id = `ENG-${index}`;
+        await item(db, id, id, NOW - index * 10_000);
+        await seed(db, (q) =>
+          q.orm.update(q.t.workItem).set({ state: "merged" }).where(eq(q.t.workItem.id, id)),
+        );
+      }
+      expect((await read(db)).issues.map(({ id }) => id).sort()).toEqual(
+        ["ENG-1", "ENG-2", "ENG-3", "ENG-4", "ENG-5", "ENG-3D", "ENG-NOW"].sort(),
+      );
+    });
+  });
+
   test("reports a negative awake time as 0 active and still passes the contract", async () => {
     const db = await fixture();
     await seed(db, (q) =>
