@@ -69,6 +69,7 @@ test("Retry Closeout runs a check of a plugin again at the same commit", async (
   expect(failed).toMatchObject({ state: "failed", message: "The test shop timed out" });
   expect(runs).toBe(1);
 
+  /* Why: Paws offers the retry for the code of a check, never for its words. */
   await askCloseoutHelp(
     db,
     "ses_1",
@@ -76,7 +77,7 @@ test("Retry Closeout runs a check of a plugin again at the same commit", async (
       ...{ itemId: item.id, taskId: item.id, base: "base", head: "head", policyDigest: "same" },
       ...{ failedChecks: ["shop"], retryBaseline: [], summary: "Closeout: rejected" },
     },
-    { now: NOW, reason: "blocked_check", checks: [failed] },
+    { now: NOW, reason: "blocked_check", checks: [{ ...failed, code: "timed_out" }] },
   );
   const [recovery] = await listCloseoutRecoveries(db, item.id);
   /* Why: Paws itself offers to run Closeout again on this head without the agent. */
