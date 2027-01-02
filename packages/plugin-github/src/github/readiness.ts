@@ -223,6 +223,7 @@ const GREEN = new Set(["SUCCESS", "SKIPPED", "NEUTRAL"]);
 export type GitHubCheck = {
   name: string;
   app: string | null;
+  appId: number | null;
   result: string | null;
   status: string | null;
   url: string | null;
@@ -429,8 +430,9 @@ async function readReadiness(asked: ReadinessInput): Promise<Readiness> {
     );
     const unresolved = open.length;
     const threadUrls = open.flatMap((thread) => thread.comments?.nodes[0]?.url ?? []);
-    const required = await countedRequiredChecks(input, token, pages);
-    if (required === null) return unreadable();
+    const rules = await countedRequiredChecks(input, token, pages);
+    if (rules === null) return unreadable();
+    const required = checkNames(rules);
     const publishedAt = (await input.publishedAt?.(input.head)) ?? null;
     const pullRuns = await pullChecks(input, token, baseBranch, baseSha, required, allChecks);
     if (pullRuns === null) return unreadable();
@@ -506,17 +508,18 @@ async function countedRequiredChecks(
   input: ReadinessInput,
   token: string,
   { allChecks, baseChecks, baseBranch, baseSha }: PullPages,
-): Promise<Set<string> | null> {
+): Promise<RequiredCheck[] | null> {
   const rules = await cachedRequiredChecks(input, token, baseBranch, baseSha);
   if (!rules) return null;
   const reported = [...allChecks, ...baseChecks].some(({ name }) => name === OWN_CHECK);
   // Why: Two rules can require the same name from different Apps, so each one is judged before the names are merged.
-  const counted = rules.filter(
+  return rules.filter(
     ({ name, appId }) =>
       name !== OWN_CHECK || (appId === null ? reported : !isOwnApp(appId, input.appId)),
   );
-  return new Set(counted.map(({ name }) => name));
 }
+
+const checkNames = (rules: RequiredCheck[]) => new Set(rules.map(({ name }) => name));
 
 function cachedRequiredChecks(
   input: ReadinessInput,
@@ -599,6 +602,7 @@ function toChecks(
     checks.push({
       name,
       app: node.checkSuite?.app?.slug ?? null,
+      appId: node.checkSuite?.app?.databaseId ?? null,
       result: node.conclusion ?? node.state ?? null,
       status: node.status ?? node.state ?? null,
       url: node.detailsUrl ?? node.targetUrl ?? null,
@@ -1285,6 +1289,8 @@ export type PullReads = {
   baseChecks: GitHubCheck[];
   threads: PullThread[];
   required: string[] | null;
+  /* Why: Another App can require the name of Paws' own check, and only its App tells which report GitHub waits for. */
+  ownNameRules: RequiredCheck[] | null;
   upToDate: boolean | null;
   /* Why: `checks` has the checks that count for this pull request. The others wait for its own run. */
   gated: { checks: GitHubCheck[]; missing: string[] } | null;
@@ -1300,10 +1306,11 @@ export function readPullReads(
     const pages = await readPullPages(input, token);
     if ("stopped" in pages) return pages.stopped.outcome === "sha_moved" ? "moved" : null;
     const { allChecks, baseBranch, baseSha } = pages;
-    const [required, upToDate] = await Promise.all([
+    const [rules, upToDate] = await Promise.all([
       countedRequiredChecks(input, token, pages),
       cachedUpToDateRule(input, token, baseBranch, baseSha),
     ]);
+    const required = rules && checkNames(rules);
     const gated =
       required && (await pullChecks(input, token, baseBranch, baseSha, required, allChecks));
     return {
@@ -1314,6 +1321,7 @@ export function readPullReads(
       baseChecks: pages.baseChecks,
       threads: pages.threads,
       required: required && [...required],
+      ownNameRules: rules && rules.filter(({ name }) => name === OWN_CHECK),
       upToDate,
       gated,
     };

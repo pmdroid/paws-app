@@ -338,10 +338,12 @@ async function waitsForCheck(
     head,
     token: async () => repo.token,
   });
-  if (!reads || reads === "moved" || !reads.required) return true;
-  if (!reads.required.includes(OWN_CHECK)) return false;
-  const other = hostChecks(reads.checks).find(({ name }) => name === OWN_CHECK);
-  return !other || WAITS.has(other.state);
+  if (!reads || reads === "moved" || !reads.ownNameRules) return true;
+  const named = reads.checks.filter(({ name }) => name === OWN_CHECK);
+  return reads.ownNameRules.some(({ appId }) => {
+    const [other] = hostChecks(named.filter((check) => appId === null || check.appId === appId));
+    return !other || WAITS.has(other.state);
+  });
 }
 
 async function refusal(

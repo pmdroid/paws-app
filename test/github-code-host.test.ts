@@ -493,6 +493,12 @@ describe("GitHub as a code host", () => {
     ["Paws' own report, beside a passed one", queued("Paws"), { otherPaws: "success" }, undefined],
     ["another App's Paws", queued("Paws"), { otherPaws: "queued" }, true],
     ["an unreported Paws of another App", queued("Paws"), { rules: named(8) }, true],
+    [
+      "an unreported Paws of App 9, beside a passed one of App 8",
+      queued("Paws"),
+      { rules: named(9), otherPaws: "success" },
+      true,
+    ],
     ["Paws' own report and a test", `${queued("Paws")} ${queued("test")}`, {}, true],
   ])("a merge refused for %s waits for it: %p", async (_, text, extra, pending) => {
     const { merge, remote } = await opened({ required: ["Paws"] }, extra);
