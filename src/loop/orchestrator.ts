@@ -1215,7 +1215,7 @@ export class Orchestrator {
   private readonly verifyingStops = new Map<string, string>();
   private readonly reviewerFaults = new Map<
     string,
-    { message: string; since: number; base: string; head: string }
+    { message: string; since: number; base: string; head: string; checked: GateResult }
   >();
   private readonly authRetries = new Map<string, number[]>();
   private readonly runtimeLists = createRuntimeLists(
@@ -4788,6 +4788,7 @@ export class Orchestrator {
           since,
           base,
           head,
+          checked: verdict.result,
         });
         return;
       }
@@ -5613,10 +5614,10 @@ export class Orchestrator {
       published: () => publishedEvidence(this.store, item.id),
       approvals: () => this.store.run((q) => previewApprovalsSteps(q, item.id, itemPathId(item))),
       ...(fromCi.length > 0 ? { fromCi } : {}),
-      ciFailureDetails: async (ci, orLog) => {
+      ciFailureDetails: async (ci, asLog) => {
         const host = repository && this.codeHost(repository);
         return host
-          ? ciFailureDetails(host, repositoryIdOf(repository), head, ci, deps.signal, orLog)
+          ? ciFailureDetails(host, repositoryIdOf(repository), head, ci, deps.signal, asLog)
           : [];
       },
       ...(fromTurn.length > 0 ? { fromTurn } : {}),
@@ -6247,7 +6248,17 @@ export class Orchestrator {
       summary,
       `${current.currentRunId ?? current.id}:preparation`,
     );
-    await this.askCloseoutHelp(current, undefined, summary, undefined, false, false, false, cause);
+    await this.askCloseoutHelp(
+      current,
+      undefined,
+      summary,
+      undefined,
+      false,
+      false,
+      false,
+      cause,
+      null,
+    );
   }
 
   private async recheckCi(
@@ -6518,7 +6529,7 @@ export class Orchestrator {
     fromTurn = false,
     spent = false,
     cause: CloseoutCause = {},
-    checked = result,
+    checked: GateResult | null | undefined = result,
   ): Promise<void> {
     if ((await this.closeoutStopped(item.id, preparation)) !== null) return;
     await this.assertJobCurrent(item.id);
@@ -6680,8 +6691,9 @@ export class Orchestrator {
     if (rules.length > 0) context.failedChecks = rules.map((rule) => rule.id);
     const now = this.now();
     const rejected = checked?.outcome === "accepted" ? undefined : checked;
+    // Why: Null says that no checks ran now, so an earlier record of the commit still holds.
     const record =
-      preparation || (checked?.head ?? context.head) === "" || cause.cause === "preparation_failed"
+      preparation || checked === null || (checked?.head ?? context.head) === ""
         ? undefined
         : buildCheckRecord(
             {
@@ -6689,7 +6701,7 @@ export class Orchestrator {
               // Why: Work that needs a person is not accepted, also when every check of its commit passed.
               outcome: rejected?.outcome ?? "blocked",
             },
-            rejected ? undefined : summary,
+            rejected && !reviewerFault ? undefined : summary,
           );
     await this.assertJobCurrent(item.id);
     if (record)
@@ -11132,6 +11144,11 @@ export class Orchestrator {
         undefined,
         `The reviewer ${failedReview.agent} ${failedReview.model} failed: ${reviewerFault.message}\n\nName another reviewer in the repository's \`.agents/paws.yaml\`, then retry.`,
         reviewerFault,
+        false,
+        false,
+        false,
+        {},
+        reviewerFault.checked,
       );
       return;
     }
@@ -11707,6 +11724,7 @@ export class Orchestrator {
         false,
         false,
         error instanceof NoSessionModel ? { cause: "no_session_model" } : {},
+        null,
       );
       return null;
     }

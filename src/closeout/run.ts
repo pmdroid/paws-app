@@ -12,7 +12,7 @@ import {
   settledCheck,
   VERIFY_STAGE_PREFIX,
 } from "../core";
-import { lastOfStreams, rulecheckItem } from "./check-record";
+import { lastOfParts, lastOfStreams, rulecheckItem } from "./check-record";
 import { applyBypasses, bypassSummary, type CloseoutBypass } from "./bypass";
 import { appendDecisionHistory, writeVerdictReport, type VerdictRecorder } from "./report";
 import type { Reviewer } from "./reviewer";
@@ -118,7 +118,7 @@ export type Evaluation = BlockReason & {
 };
 
 export type GateInput = {
-  ciFailureDetails?: (ci: CiProvenance, orLog?: boolean) => Promise<string[]>;
+  ciFailureDetails?: (ci: CiProvenance, asLog?: boolean) => Promise<string[]>;
   rulecheck?: RulecheckEvaluation;
   verifyStages?: import("../closeout-spec").VerifyStages;
   rulecheckItemUrl?: string;
@@ -834,8 +834,11 @@ async function withOutput(
       .toSorted((a, b) => b.attempt - a.attempt)[0];
     if (!last) return item;
     if (last.ci) {
-      const output = last.ci.log ?? (await input.ciFailureDetails?.(last.ci, true))?.join("\n");
-      return output ? { ...item, output: scrub(output) } : item;
+      const logs = last.ci.log
+        ? [last.ci.log]
+        : ((await input.ciFailureDetails?.(last.ci, true)) ?? []);
+      const output = lastOfParts(logs.map(scrub));
+      return output ? { ...item, output } : item;
     }
     const folder = path.join(root, "logs", digest?.replace(/^sha256:/, "") ?? "", decision.head);
     const file = path.join(folder, ...item.id.split("/"), `${last.attempt}.log`);

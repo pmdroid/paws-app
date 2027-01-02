@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { DecisionItem } from "../closeout-spec";
-import { lastOfStreams } from "./check-record";
+import { lastOfParts, lastOfStreams } from "./check-record";
 import { buildCheckRecord, formatPullRequestCloseout, type CloseoutBypass } from "./index";
 import type { GateResult } from "./types";
 
@@ -102,6 +102,12 @@ test("a command that prints the line between the streams keeps the end of each p
   expect(text).toStartWith("the cause\n");
   expect(text).toEndWith("e\nSTDERR\nlast");
   expect(text.split("\n")).toHaveLength(40);
+});
+
+test("the logs of several failed jobs share the limits", () => {
+  const long = Array.from({ length: 99 }, (_, index) => `b ${index}`);
+  const text = lastOfParts(["the first cause\n", "", long.join("\n")]);
+  expect(text.split("\n")).toEqual(["the first cause", ...long.slice(-39)]);
 });
 
 test("text that Postgres refuses in jsonb is replaced", () => {

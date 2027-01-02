@@ -5,14 +5,21 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, test } from "bun:test";
 import { candidateRef, mirrorPath, runAgent, type RunAgentOptions } from "../src/acp";
-import { SavedWorkNotOnBranch, SavedWorkRewritten, systemClock } from "../src/core";
+import {
+  SavedWorkNotOnBranch,
+  SavedWorkRewritten,
+  systemClock,
+  type CheckRecord,
+} from "../src/core";
 import {
   JobLoop,
   OutboxDispatcher,
+  getCheckRecordSteps,
   getWorkItem,
   listCloseoutRecoveries,
   listWorkItems,
   saveCheckpoint,
+  saveCheckRecordSteps,
 } from "../src/db";
 import { createRepositoryGit } from "../src/loop";
 import { restartCandidateFrom } from "../src/runner-backend";
@@ -23,6 +30,11 @@ import { tempStore } from "./pglite";
 const fakeAgent = new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
 const tip = "b".repeat(40);
 const issue: TestIssue = { id: "issue", identifier: "ENG-7", title: "Ok" };
+
+const checked: CheckRecord = {
+  ...{ commit: "", base: "c".repeat(40), result: "accepted", notes: [] },
+  checks: [{ id: "test", name: "test", kind: "command", result: "passed", note: "exited 0" }],
+};
 
 const rewrittenCase = {
   name: "a rewritten work branch",
@@ -73,6 +85,8 @@ for (const [answer, restartFrom, kind] of [
             );
           }
           await saveCheckpoint(db, itemId, { phase: "running", wipCommit: "a".repeat(40) });
+          const record = { ...checked, commit: "a".repeat(40) };
+          await db.run((q) => saveCheckRecordSteps(q, { itemId, record, now: 1 }));
           starts++;
           throw new Error("restore", { cause: kind.error() });
         },
@@ -106,6 +120,11 @@ for (const [answer, restartFrom, kind] of [
       expect((await askedQuestions(db))[0]!.options).toEqual([...kind.options]);
       const itemId = (await listWorkItems(db))[0]!.id;
       expect(await listCloseoutRecoveries(db, itemId)).toMatchObject([...kind.causes]);
+      // Why: No checks ran for this question, so what they found before still holds.
+      expect(await db.run((q) => getCheckRecordSteps(q, itemId, "a".repeat(40)))).toMatchObject({
+        result: "accepted",
+        checks: checked.checks,
+      });
       expect(await orchestrator.answerQuestion(answer)).toBe("answered");
       if (restartFrom === null) {
         await until(async () => (await stateOfPg(db, "ENG-7")) === "failed");

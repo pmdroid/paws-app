@@ -88,9 +88,16 @@ function lastOutput(text: string, maxLines = MAX_LINES, maxBytes = MAX_BYTES): s
    A command can print the line between them too, so the end of every part is kept. */
 export function lastOfStreams(log: string): string {
   const split = log.replace(/^STDOUT\n/, "").split("\nSTDERR\n");
-  const parts = split
-    .map((part, index) => (split.length > 2 && index > 0 ? `STDERR\n${part}` : part).trimEnd())
-    .filter((part) => part !== "" && part !== "STDERR")
+  const parts = split.map((part, index) =>
+    split.length > 2 && index > 0 ? `STDERR\n${part}` : part,
+  );
+  return lastOfParts(parts.filter((part) => part.trimEnd() !== "STDERR"));
+}
+
+export function lastOfParts(texts: readonly string[]): string {
+  const parts = texts
+    .map((part) => part.trimEnd())
+    .filter((part) => part !== "")
     .slice(-MAX_LINES);
   const share = (limit: number) => Math.floor(limit / parts.length);
   const kept = parts.map((part) => lastOutput(part, share(MAX_LINES), share(MAX_BYTES) - 1));

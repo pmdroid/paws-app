@@ -217,7 +217,7 @@ export async function ciFailureDetails(
   head: string,
   ci: CiProvenance,
   abort?: AbortSignal,
-  orLog = false,
+  asLog = false,
 ): Promise<string[]> {
   if (ci.run === null || !host.checkRuns) return [];
   const signal = AbortSignal.any([AbortSignal.timeout(8_000), ...(abort ? [abort] : [])]);
@@ -233,9 +233,8 @@ export async function ciFailureDetails(
       .filter((job) => failed.has(job.name))
       .map(async (job) => {
         const log = await jobLog(host, repository, run, job.id, { signal });
-        const tests = failingTests(log);
-        if (orLog && tests.length === 0) return [logTail(redactAgentText(log, []))].filter(Boolean);
-        return tests.map(
+        if (asLog) return [logTail(redactAgentText(log, []))].filter(Boolean);
+        return failingTests(log).map(
           ({ name, location }) => `- ${job.name}: ${name}${location ? ` (${location})` : ""}`,
         );
       }),

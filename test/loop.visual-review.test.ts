@@ -11,6 +11,7 @@ import {
   JobLoop,
   applyWorkItemEvent,
   enqueueJobOnce,
+  getCheckRecordSteps,
   getLinkAsk,
   OutboxDispatcher,
   getRun,
@@ -614,6 +615,51 @@ test("a failing reviewer is asked again after an approval, and the approval stay
     expect(gate.runs).toHaveLength(2);
     expect((await getVisualReview(f.db, open.id))?.outcome).toBe("accepted");
     expect(await findOpenQuestion(f.db, f.sessionId)).toBeNull();
+  } finally {
+    release();
+    await f.close();
+  }
+}, 90_000);
+
+test("a reviewer that keeps failing leaves the other results of the commit in its record", async () => {
+  const { gate, release } = heldGate();
+  const f = await pausedForReview({ gate });
+  try {
+    await f.until(() => gate.runs.length === 1);
+    const { headSha } = gate.runs[0]!;
+    const verdict = await asksPerson(f.db, headSha, "No usable review");
+    const finding = { ruleId: "no-x", path: "src/a.ts", line: 3, column: 1, remediation: "Use y" };
+    const { decision } = verdict.result!;
+    const item = { id: "rulecheck", kind: "rulecheck", state: "passed" as const, message: "found" };
+    gate.next = {
+      ...verdict,
+      result: {
+        ...verdict.result!,
+        decision: { ...decision!, items: [...decision!.items, item] },
+        rulecheck: {
+          ...{ mode: "shadow", outcome: "findings", findings: [finding] },
+          ...{ version: null, stderrTail: "" },
+        },
+      },
+    };
+    release();
+    await f.turn;
+    await f.tickAll();
+    for (let retry = 0; retry < 3; retry++) {
+      f.advance(15 * 60_000);
+      await f.recheck();
+      await f.tickAll();
+    }
+    expect((await findOpenQuestion(f.db, f.sessionId))?.body).toContain("Name another reviewer");
+    const { id } = (await listWorkItems(f.db))[0]!;
+    const record = await f.db.run((q) => getCheckRecordSteps(q, id, headSha));
+    expect(record).toMatchObject({
+      ...{ result: "blocked", message: expect.stringContaining("No usable review") },
+      checks: expect.arrayContaining([
+        expect.objectContaining({ id: "independent-review", result: "failed" }),
+        expect.objectContaining({ id: "rulecheck", findings: [finding] }),
+      ]),
+    });
   } finally {
     release();
     await f.close();
