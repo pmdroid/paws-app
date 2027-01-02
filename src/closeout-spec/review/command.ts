@@ -89,7 +89,7 @@ export type ReviewProgram = Readonly<{
 export type ReviewAgent = Readonly<{ label: string; maker: string; review: ReviewProgram }>;
 
 export const REVIEW_COMMAND_RULE =
-  "Behaviour the issue asks for is not a defect. Do not raise again a finding the author declined in an earlier round unless the new code changes it.";
+  "Behaviour the issue asks for is not a defect. Do not raise again a finding the author declined in an earlier round unless the new code changes it. When one flaw causes several findings, report each place it fails and say in each that they share one cause.";
 
 export const REVIEW_INSTRUCTIONS_BYTES = 12 * 1024;
 
