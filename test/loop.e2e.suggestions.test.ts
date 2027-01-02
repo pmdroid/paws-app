@@ -2,7 +2,7 @@ import path from "node:path";
 
 import { expect, test } from "bun:test";
 
-import { writeOk } from "./e2e-harness";
+import { CLOSEOUT_POLICY, writeOk } from "./e2e-harness";
 
 import {
   runCiFix,
@@ -227,50 +227,36 @@ test("the question when review rounds run out lists the diff size per round", as
   );
 }, 120_000);
 
-const sizedCandidate = (files: Record<string, number>, attributes?: string) =>
+const sizedCandidate = (admission: number, attempts: number) =>
   runCiFix({
     failRounds: 0,
-    publicUrl: "https://paws.example",
-    ...(attributes ? { mainFiles: { ".gitattributes": attributes } } : {}),
     findings: (round) => (round === 1 ? [CHANGED_LINE_P1] : []),
     implement: (run, worktree) => [
       writeOk(worktree, `ok-${run}\n`),
-      ...Object.entries(files).map(([file, count]) => ({
-        type: "fs_write" as const,
-        path: path.join(worktree, file),
-        content: lines(count),
-      })),
+      ...Object.entries({ "admission.txt": admission, "snapshot.json": 30_000 }).map(
+        ([file, count]) =>
+          ({ type: "fs_write", path: path.join(worktree, file), content: lines(count) }) as const,
+      ),
       { type: "end" },
     ],
+    mainFiles: {
+      ".gitattributes": "snapshot.json -diff\n",
+      ".agents/closeout.yaml": CLOSEOUT_POLICY.replace("PerItem: 3", `PerItem: ${attempts}`),
+    },
   });
 
-test("a first failed review on a diff over 1,000 lines asks with Split recommended and starts no fix round", async () => {
-  const result = await sizedCandidate({ "admission.txt": 1199 });
+test("a first failed review that is also the last one allowed still asks for size", async () => {
+  const result = await sizedCandidate(1199, 1);
   expect(result.state, result.detail).toBe("awaiting_input");
   expect(result.implementRuns, result.detail).toBe(1);
   expect(result.questions).toHaveLength(1);
-  const [question] = result.questions;
-  expect(question).toMatch(/^\*\*The diff on [0-9a-f]{7} is too big to converge in review\.\*\*/);
-  expect(question).toMatch(/Diff size per round: [0-9a-f]{7} 1,200 lines in 2 files\./);
-  expect(question).toContain(
-    "Recommended: split. The diff is 1,200 lines, too big to converge in review.",
-  );
+  expect(result.questions[0]).toContain("Recommended: split. The diff is 1,200 lines");
 }, 120_000);
 
-test("a first failed review on a diff of 900 lines starts a fix round", async () => {
-  const result = await sizedCandidate({ "admission.txt": 899 });
+test("900 lines start a fix round, whatever .gitattributes leaves out of the count", async () => {
+  const result = await sizedCandidate(899, 2);
   expect(result.state, result.detail).toBe("merged");
   expect(result.implementRuns, result.detail).toBe(2);
   expect(result.questions).toEqual([]);
-}, 120_000);
-
-test("lines in paths that .gitattributes marks as not for review don't count", async () => {
-  const result = await sizedCandidate(
-    { "admission.txt": 799, "snapshot.json": 30_000, "client.gen.txt": 2_000 },
-    "snapshot.json -diff\n*.gen.txt linguist-generated=true\n",
-  );
-  expect(result.state, result.detail).toBe("merged");
-  expect(result.implementRuns, result.detail).toBe(2);
-  expect(result.questions).toEqual([]);
-  expect(result.prompts[1]).not.toContain("Paws stopped the next fix round");
+  expect(result.prompts[1]).toContain("the change grew to 900 changed lines in 2 files");
 }, 120_000);

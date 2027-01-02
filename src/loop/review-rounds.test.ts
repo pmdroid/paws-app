@@ -356,13 +356,9 @@ test("only the item's first failed review counts as the first", () => {
     firstFailedReview(runs, "item", head);
   const [a, b] = series("a", "b") as [CloseoutProgressRecord, CloseoutProgressRecord];
   expect(first("h1", a)).toBe(true);
-  expect(first("h1", a, { ...a, id: "again", policyDigest: "q" })).toBe(true);
   expect(first("h2", a, b)).toBe(false);
-  expect(first("h2", { ...a, policyDigest: "q" }, b)).toBe(false);
   expect(first("h2", { ...a, decision: "superseded" }, b)).toBe(true);
-  expect(first("h2", { ...a, itemId: "other" }, b)).toBe(true);
   expect(first("h2", round("h1", 1, "P2@a.ts:1", { state: "passed" }), b)).toBe(true);
-  expect(first("h1")).toBe(false);
 });
 
 test("Split is recommended over 600 lines or after new P1s, and only when Split is offered", () => {

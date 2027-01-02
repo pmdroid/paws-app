@@ -6800,13 +6800,10 @@ export class Orchestrator {
     });
     const split = await splitLimit(this.store, item, await this.splitSettings(item));
     const runs = await this.store.run((q) => listCloseoutProgressSteps(q, [item.id]));
-    const recommendSplit =
-      split && stop?.tooBig
-        ? tooBigReason(stop.tooBig)
-        : splitRecommendation(
-            { rounds: sized, split },
-            newP1sInLatestRound(runs, item.id, help.head),
-          );
+    const recommendSplit = splitRecommendation(
+      { rounds: sized, split },
+      newP1sInLatestRound(runs, item.id, help.head),
+    );
     await this.assertJobCurrent(item.id);
     const question = await askReviewRounds(this.store, {
       item,
@@ -6817,9 +6814,9 @@ export class Orchestrator {
         rounds: sized,
         limit: stop?.early ? 1 : reviewRoundLimit(exhausted?.message),
         ...(stop?.early ? { early: stop.early, seen: stop.seen } : {}),
-        ...(stop?.tooBig ? { tooBig: stop.tooBig } : {}),
         split,
         ...(recommendSplit ? { recommendSplit } : {}),
+        ...(stop?.tooBig ? { tooBig: stop.tooBig, recommendSplit: tooBigReason(stop.tooBig) } : {}),
         handoff: result?.handoff ?? [help.summary, findings].filter(Boolean).join("\n"),
       },
       publicUrl: this.options.publicUrl ?? null,
@@ -6856,15 +6853,19 @@ export class Orchestrator {
     const since = asks.findLast(
       (ask) => ask.decidedAt !== null && !(ask.rounds?.early && ask.decision === "continue"),
     )?.decidedAt;
-    const reviewFailed =
-      !reviewExhausted &&
-      result.decision?.items.some((check) => check.kind === "review" && check.state === "failed");
-    if (reviewFailed && asks.length === 0 && firstFailedReview(runs, item.id, result.head)) {
+    const reviewFailed = result.decision?.items.some(
+      (check) => check.kind === "review" && check.state === "failed",
+    );
+    if (
+      (reviewFailed || reviewExhausted) &&
+      asks.length === 0 &&
+      firstFailedReview(runs, item.id, result.head)
+    ) {
       const tooBig = await this.tooBigToReview(item, result);
       if (tooBig !== null) return { early: null, seen, tooBig };
     }
     const early =
-      reviewFailed && !asks.some((ask) => ask.headCommit === result.head)
+      reviewFailed && !reviewExhausted && !asks.some((ask) => ask.headCommit === result.head)
         ? newP1sTwoRoundsRunning(runs, item.id, result.head, since ?? null)
         : null;
     return early ? { early, seen } : spent ? { early: null, seen } : null;
