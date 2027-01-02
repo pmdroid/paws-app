@@ -5,7 +5,7 @@ import type {
   StatusSplitDraft,
 } from "../../src/dashboard/src/contract";
 import { fullStatusFixture } from "../../src/dashboard/test/fixtures";
-import { showIssueView, statusApi, type Screen } from "./screen";
+import { waitForIssueView, statusApi, type Screen } from "./screen";
 
 const ID = "ENG-102";
 const QUESTION = "Q-SPLIT";
@@ -92,17 +92,16 @@ const proposal = apiFor(split({}));
 const rejected = apiFor(split({ status: "rejected", questionId: null }));
 
 const detailed = async (page: Page) => {
-  await showIssueView(page, "detailed");
+  await waitForIssueView(page);
 };
 
 const common = {
-  path: `/issues/${ID}`,
+  path: `/issues/${ID}#issue`,
   widths: [1440, 390],
   ready: "#issue-split .issue-split-draft",
 };
 
 export default [
-  { ...common, name: "issue-split-proposal-simple", api: proposal },
   { ...common, name: "issue-split-proposal-detailed", api: proposal, act: detailed },
   {
     ...common,

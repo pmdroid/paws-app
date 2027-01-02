@@ -2,7 +2,7 @@ import { fixtureProvider, fullStatusFixture } from "../src/dashboard/test/fixtur
 import { chromium, expect } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { showIssueView } from "../test/dashboard-screens/screen";
+import { waitForIssueView } from "../test/dashboard-screens/screen";
 import { handleStatusRequest } from "../src/dashboard";
 import { localSessionResponse } from "../test/local-session";
 
@@ -93,11 +93,8 @@ try {
         return route.fulfill({ json: {} });
       });
       await page.goto(`http://127.0.0.1:${server.port}/dashboard/`);
-      const answer = page.getByRole("link", { name: "Answer question: ENG-103" });
-      await expect(answer).toBeVisible();
-      await expect(
-        page.getByText("4 review rounds failed · 3 open findings", { exact: true }),
-      ).toBeVisible();
+      const questionRow = page.getByRole("button", { name: /Question ENG-103/ });
+      await expect(questionRow).toContainText(title);
       await expect
         .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
         .toBe(true);
@@ -105,9 +102,10 @@ try {
         path: join(directory, `rounds-needs-you-${scheme}-${width}.png`),
         fullPage: true,
       });
-      await answer.click();
-      await expect(page).toHaveURL(/\/dashboard\/issues\/ENG-103#review-rounds$/);
-      await showIssueView(page, scheme === "light" ? "simple" : "detailed");
+      await questionRow.click();
+      await page.getByRole("link", { name: "Open full issue" }).click();
+      await expect(page).toHaveURL(/\/dashboard\/issues\/ENG-103$/);
+      await waitForIssueView(page);
       const card = page.locator("#review-rounds");
       await expect(card.getByRole("heading", { name: "How should I continue?" })).toBeVisible();
       for (const name of ["Rethink approach", "Allow 4 more rounds", "Stop"])
@@ -128,9 +126,9 @@ try {
       await card.getByRole("button", { name: "Cancel" }).click();
       await card.getByRole("button", { name: "Rethink approach" }).click();
       await card.getByLabel("New approach").fill("Check the cache first.");
-      await showIssueView(page, scheme === "light" ? "detailed" : "simple");
+      await page.getByRole("tab", { name: "Run history" }).click();
+      await page.locator("#issue-tab-issue").click();
       await expect(card.getByLabel("New approach")).toHaveValue("Check the cache first.");
-      await showIssueView(page, scheme === "light" ? "simple" : "detailed");
       await card.getByRole("button", { name: "Cancel" }).click();
       expect(sent).toEqual([]);
       await expect

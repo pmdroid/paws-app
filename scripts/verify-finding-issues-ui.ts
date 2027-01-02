@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { FINDING_ISSUE_PATH, handleStatusRequest } from "../src/dashboard";
 import type { StatusReviewFinding } from "../src/dashboard/src/contract";
 import { fixtureProvider, fullStatusFixture } from "../src/dashboard/test/fixtures";
-import { showIssueView } from "../test/dashboard-screens/screen";
+import { waitForIssueView } from "../test/dashboard-screens/screen";
 import { localSessionResponse } from "../test/local-session";
 
 const directory = process.argv[2];
@@ -140,10 +140,8 @@ try {
       await page.emulateMedia({ colorScheme: scheme });
       await page.goto(`http://127.0.0.1:${server.port}/dashboard/issues/ENG-100`);
       const openReview = async () => {
-        await showIssueView(page, "detailed");
-        if (await page.locator(".work-details-open").isVisible())
-          await page.locator(".work-details-open").click();
-        await page.getByRole("button", { name: "Run history" }).click();
+        await waitForIssueView(page);
+        await page.getByRole("tab", { name: "Run history" }).click();
       };
       await openReview();
       const card = page.locator("section.review-findings");

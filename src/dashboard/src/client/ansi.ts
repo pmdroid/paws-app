@@ -103,3 +103,7 @@ function apply(current: Style, params: string): Style {
   }
   return style;
 }
+
+export function stripAnsi(text: string): string {
+  return text.replace(CSI, "").replace(OTHER, "");
+}

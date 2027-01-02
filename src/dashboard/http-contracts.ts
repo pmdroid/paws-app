@@ -776,6 +776,7 @@ const activity = z.object({
   body: text,
   at: text,
   personMessage: flag.optional(),
+  pawsUpdate: flag.optional(),
   message: z.object({ name: text, text, queued: flag }).optional(),
 });
 const prompt = z.object({

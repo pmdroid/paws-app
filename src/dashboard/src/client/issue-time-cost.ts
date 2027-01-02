@@ -67,7 +67,7 @@ export function agentCost(agent: StatusAgentSpend): string {
   }
 }
 
-function vmCost(vm: StatusVmUsage): string {
+export function vmCost(vm: StatusVmUsage): string {
   if (vm.vms === 0) return "No issue VM";
   switch (vm.status) {
     case "none":
@@ -81,7 +81,7 @@ function vmCost(vm: StatusVmUsage): string {
   }
 }
 
-function totalCost({ agent, vm, combined }: StatusTimeCostTotals): string {
+export function totalCost({ agent, vm, combined }: StatusTimeCostTotals): string {
   if (agent.status === "none" && (vm.vms === 0 || vm.status === "none")) return "None recorded";
   if (!combined.amounts.length) return "Not reported";
   return combined.complete
