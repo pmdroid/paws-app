@@ -81,6 +81,13 @@
       }
     },
     "session_search": { "type": "boolean" },
+    "commits": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "session_line": { "type": "boolean" }
+      }
+    },
     "description": {
       "type": "string",
       "minLength": 1,

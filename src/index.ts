@@ -465,6 +465,7 @@ import {
   startWorkspaceAccess,
   startLocalWorkspaceAccess,
   decideWorkspaceMode,
+  commitSession,
   delegatorCommitCredit,
   delegatorPullRequestToken,
   type WorkspacePrincipal,
@@ -1300,10 +1301,15 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         ? await store.run((q) => getWorkItemRepositorySteps(q, item.id))
         : chosen;
     if (!selected) throw new Error("Attribution repository is missing");
-    const bot = readyValue(await repositoryAccess.bot(repositoryIdOf(selected)));
+    const repository = repositoryIdOf(selected);
+    const bot = readyValue(await repositoryAccess.bot(repository));
     const policy = options?.commitPolicyForItem
       ? await options.commitPolicyForItem(item)
-      : { bot, credit: commitCredit(await delegatorCommitCredit(store, item.id)) };
+      : {
+          bot,
+          credit: commitCredit(await delegatorCommitCredit(store, item.id)),
+          ...(await commitSession(item.id, () => readRepositoryConfig(repository))),
+        };
     if (!Bun.deepEquals(bot, policy.bot)) throw new Error("Attribution App bot authority changed");
     return policy;
   };

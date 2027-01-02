@@ -34,6 +34,8 @@ type RepositoryCloseout = {
   check_results?: "poll" | "notify";
 };
 
+type RepositoryCommits = { session_line?: boolean };
+
 type RepositoryLimits = {
   ci_fix_attempts?: number;
   ci_reruns?: number;
@@ -66,6 +68,7 @@ export type RepositoryConfig = import("../closeout-spec").PolicyReadError &
     vm: RepositoryVm;
     description?: string;
     session_search?: boolean;
+    commits?: RepositoryCommits;
     agents?: z.infer<typeof agentsSchema>;
     rulecheck?: RepositoryRulecheck;
     probes?: RepositoryProbe[];
@@ -87,6 +90,7 @@ type ConfigDocument = RunConfiguration & {
   version: 1;
   description?: string;
   session_search?: boolean;
+  commits?: RepositoryCommits;
   vm?: Partial<RepositoryVm>;
   agents?: unknown;
   rulecheck?: RepositoryRulecheck;
@@ -258,6 +262,7 @@ export function parseRepositoryConfig(
   return {
     ...(value.description === undefined ? {} : { description: value.description }),
     ...(value.session_search === undefined ? {} : { session_search: value.session_search }),
+    ...(value.commits === undefined ? {} : { commits: value.commits }),
     ...(value.rulecheck === undefined ? {} : { rulecheck: value.rulecheck }),
     ...(value.probes === undefined ? {} : { probes: value.probes }),
     ...(setup === undefined ? {} : { setup }),
