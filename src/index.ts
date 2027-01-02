@@ -158,6 +158,7 @@ import {
   parseGitHubRemote,
   cachedRepositoryPermission,
   isLocalRepository,
+  PawsShutdown,
   systemClock,
 } from "./core";
 import {
@@ -1846,16 +1847,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     throw error;
   };
   const ready = Promise.all([workspace?.access, runnerReady, remote]).then(() => {
-    if (runnerStopping) throw new Error("Paws is stopping.");
+    if (runnerStopping) throw new PawsShutdown();
   });
   void ready.catch((caughtError6) => {
     journalCaught(
       caughtError6,
       "index.startPaws.ready",
       null,
-      runnerStopping &&
-        caughtError6 instanceof Error &&
-        caughtError6.message === "Paws is stopping."
+      runnerStopping && caughtError6 instanceof PawsShutdown
         ? "shutdown interrupted startup"
         : undefined,
     );
