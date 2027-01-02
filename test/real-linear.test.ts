@@ -127,7 +127,13 @@ describePglite((open) => {
         remove: async (id) => void removed.push(id),
       },
       github: publicRepository("acme/app", async () => new Response(null, { status: 404 })),
-      boat: { vm: async () => null, runnerVms: async () => [], remove: async () => {} },
+      account: {
+        title: "Boat",
+        vmName: (id) => id,
+        vm: async () => null,
+        vms: async () => [],
+        remove: async () => {},
+      },
       network: { remove: async () => {} },
       async wait() {
         if (++waits > 3) throw new Error("You stopped the run.");

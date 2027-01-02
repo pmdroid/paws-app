@@ -33,6 +33,7 @@ export async function waitForReady(
   app: string | null,
   settings: () => Promise<MergeSettings>,
   fix: (checks: FailedCiCheck[]) => Promise<boolean>,
+  rebase: () => Promise<MergeStep | null>,
 ): Promise<MergeStep | null> {
   const { host, change, head, signal } = published;
   const pull = await store.run((q) => pullDraftSteps(q, itemId));
@@ -65,6 +66,11 @@ export async function waitForReady(
     const read = await host.state(change, head, call);
     if (read.outcome !== "ready" || read.state.change.head.commit !== head)
       return wait("Waiting for the current pull request checks.");
+    /* Why: A code host may start no CI on a change that conflicts, so waiting for it would never end. */
+    if (read.state.merges.known && read.state.merges.value === "conflict")
+      return (
+        (await rebase()) ?? wait("The pull request conflicts with main, so its CI does not start.")
+      );
     const ci = judgeChangeCi(read.state, now);
     if (ci.state === "failed") {
       const failure = await readChangeCi(host, change, head, now, call);

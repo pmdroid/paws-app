@@ -29,6 +29,7 @@ const REPORT: CloseoutReport = {
 function setup(linked = false) {
   const artifacts = createFakePullRequestArtifacts();
   const patches: { title: string; body: string }[] = [];
+  const live = { title: "Export rows", body: "full report" };
   const journal: string[] = [];
   const comments = [{ id: 0, body: "Looks good" }];
   const shown = (each: { id: number; body: string }) => ({
@@ -53,6 +54,7 @@ function setup(linked = false) {
         if (route === "PATCH /pulls/12") {
           const text = request.body as { title: string; body: string };
           patches.push(text);
+          Object.assign(live, text);
           const pull = { repository: "acme/monorepo", number: 12, branch: "paws/DEP-686" };
           return { status: 200, body: fakePull({ ...pull, sha: "a".repeat(40), ...text }) };
         }
@@ -76,6 +78,7 @@ function setup(linked = false) {
     return publishCloseoutArtifact({
       host,
       pull: { repository: "acme/monorepo", number: 12 },
+      live: { ...live },
       publishReport: (body) =>
         publishPullRequestArtifact({
           client: github.client,
@@ -98,7 +101,7 @@ function setup(linked = false) {
       journal: (line) => journal.push(line),
     });
   };
-  return { artifacts, patches, journal, comments, publish };
+  return { artifacts, patches, journal, comments, live, publish };
 }
 
 const URL = "https://github.com/acme/monorepo/pull/12/artifacts/1";
@@ -123,6 +126,8 @@ test("a published artifact carries the checks, and the description keeps the hea
   });
   expect(f.patches).toEqual([{ title: "Export rows", body }]);
   expect(f.journal).toEqual([]);
+  expect(await f.publish("a".repeat(40))).toBe(SHORT);
+  expect(f.patches).toHaveLength(1);
 });
 
 test("two heads update one artifact with the same link, and a refused third keeps the full report", async () => {
@@ -135,7 +140,9 @@ test("two heads update one artifact with the same link, and a refused third keep
   expect(f.artifacts.artifacts).toHaveLength(1);
   f.artifacts.answer = { status: 403, message: "Resource not accessible by integration" };
   expect(await f.publish("c".repeat(40))).toBe(closeoutEvidence(REPORT));
+  const full = { issue: "DEP-686", description: "What/why", evidence: closeoutEvidence(REPORT) };
   expect(f.patches).toHaveLength(2);
+  expect(f.live.body).toBe(publishedPullRequestBody(full));
   expect(f.journal).toEqual([expect.stringContaining("orchestrator.pullRequestArtifact")]);
 });
 

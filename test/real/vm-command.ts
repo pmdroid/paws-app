@@ -7,11 +7,11 @@ import {
   tailscaleComputer,
 } from "../../packages/plugin-tailscale/src";
 import { runNetworkCommand } from "../../src/network";
-import { boatAccount } from "./boat";
 import { assertPortFree, NETWORK_PORT, openRealPaws } from "./paws";
 import { scriptedAgent } from "./scripted-agent";
 import type { RealSettings } from "./settings";
 import { check, until, type Steps, type Wait } from "./steps";
+import { vmAccount } from "./vm-account";
 import { vmLife } from "./vm-life";
 
 type Options = {
@@ -36,15 +36,15 @@ export function tailnet(clientSecret: string) {
 
 export async function vmCommand({ settings, agent, steps, say, wait }: Options) {
   const { step } = steps;
-  const boat = boatAccount(settings);
-  await step("Boat and Tailscale are ready", () => accountsReady(settings));
+  const account = vmAccount(settings);
+  await step(`${account.title} and Tailscale are ready`, () => accountsReady(settings));
   const home = mkdtempSync(join(tmpdir(), "paws-real-"));
-  const scripted = agent ? scriptedAgent(boat) : null;
+  const scripted = agent ? scriptedAgent(account) : null;
   try {
     const paws = await step("A new Paws started and answers in the network", async () => {
       const opened = await openRealPaws({
         home,
-        boatKey: settings.PAWS_REAL_BOAT_KEY,
+        vms: account.plugin,
         tailscaleSecret: settings.PAWS_REAL_TAILSCALE_SECRET,
         plugins: scripted?.plugins,
       });
@@ -57,7 +57,7 @@ export async function vmCommand({ settings, agent, steps, say, wait }: Options) 
     try {
       await vmLife({
         ...{ store: paws.store, workspaceId: paws.workspaceId, userId: paws.userId },
-        ...{ boat, steps, say, wait },
+        ...{ account, steps, say, wait },
         network: tailnet(settings.PAWS_REAL_TAILSCALE_SECRET),
         ...(scripted && {
           whileAwake: (vmId) =>
@@ -75,9 +75,9 @@ export async function vmCommand({ settings, agent, steps, say, wait }: Options) 
 /* Why: Both are free to ask, so a wrong key or a used-up plan stops the run before it costs money. */
 export async function accountsReady(settings: RealSettings["vm"]) {
   assertPortFree();
-  const boat = boatAccount(settings);
-  await boat.assertTestAccount();
-  await boat.assertCanStart();
+  const account = vmAccount(settings);
+  await account.assertTestAccount();
+  await account.assertCanStart();
   const api = createTailscaleApi({ clientSecret: settings.PAWS_REAL_TAILSCALE_SECRET });
   const { facts } = await checkTailnetSetup(api);
   const problems = facts.filter(({ level }) => level === "error").map(({ text }) => text);

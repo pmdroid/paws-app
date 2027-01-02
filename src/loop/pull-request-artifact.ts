@@ -2,7 +2,7 @@ import { publishedPullRequestBody } from "../core";
 import { readyValue } from "../git";
 import { journalCaught } from "../journal";
 import type { ChangeRef, CodeHost } from "../plugins";
-import { publishedMarker } from "./publish-change";
+import { publishedMarker, samePullText, type PullText } from "./publish-change";
 
 type ReportHost = Pick<CodeHost, "changes">;
 
@@ -48,6 +48,7 @@ async function writeLinkedComment(
 export async function publishCloseoutArtifact(input: {
   host: ReportHost;
   pull: ChangeRef;
+  live: PullText;
   publishReport: (body: string) => Promise<{ url: string }>;
   itemId: string;
   issue: string;
@@ -69,6 +70,11 @@ export async function publishCloseoutArtifact(input: {
       ...(description ? { description } : {}),
       evidence,
     });
+  const show = async (evidence: string) => {
+    const text = { title, body: bodyOf(evidence) };
+    if (!samePullText(input.live, text)) readyValue(await host.changes.edit(pull, text));
+    return evidence;
+  };
   const caught = (error: unknown) =>
     journalCaught(
       error,
@@ -83,16 +89,15 @@ export async function publishCloseoutArtifact(input: {
     );
     const link = ` · [Closeout report](<${artifact.url}>)`;
     const evidence = shortCloseoutEvidence(shown, report, link);
-    if (evidence === null) return shown;
-    if (input.linked)
-      return (await writeLinkedComment(host, pull, head, bodyOf(evidence), link))
-        ? evidence
-        : shown;
-    readyValue(await host.changes.edit(pull, { title, body: bodyOf(evidence) }));
-    return evidence;
+    if (!input.linked) return await show(evidence ?? shown);
+    return evidence !== null && (await writeLinkedComment(host, pull, head, bodyOf(evidence), link))
+      ? evidence
+      : shown;
   } catch (error) {
     caught(error);
-    if (input.linked) await writeLinkedComment(host, pull, head, bodyOf(shown)).catch(caught);
+    // Why: The publication leaves the short text of the last pass in place, and its report can be out of date now.
+    const full = input.linked ? writeLinkedComment(host, pull, head, bodyOf(shown)) : show(shown);
+    await full.catch(caught);
     return shown;
   }
 }

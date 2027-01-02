@@ -1,7 +1,6 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { boatAccount } from "./boat";
 import { linearRun } from "./linear-run";
 import { openRealPaws, ownPlugin } from "./paws";
 import { scriptedAgent } from "./scripted-agent";
@@ -9,6 +8,7 @@ import type { RealSettings } from "./settings";
 import { connectStandIn, standInGitHub, standInServices } from "./stand-ins";
 import type { Steps, Wait } from "./steps";
 import { accountsReady, answersInNetwork, tailnet } from "./vm-command";
+import { vmAccount } from "./vm-account";
 
 type Options = {
   settings: RealSettings["vm"];
@@ -20,19 +20,20 @@ type Options = {
 /* Why: The VM and its network are the real ones, and no person has to connect anything. */
 export const standInPaws = (settings: RealSettings["vm"], home: string) => ({
   home,
-  boatKey: settings.PAWS_REAL_BOAT_KEY,
+  vms: vmAccount(settings).plugin,
   tailscaleSecret: settings.PAWS_REAL_TAILSCALE_SECRET,
-  plugins: [ownPlugin("github"), ...scriptedAgent(boatAccount(settings)).plugins],
+  plugins: [ownPlugin("github"), ...scriptedAgent(vmAccount(settings)).plugins],
   accounts: ["scripted"],
 });
 
-/* Why: Paws' whole way from an issue to its merge on a real VM, with no account but Boat's and
- * Tailscale's.
+/* Why: Paws' whole way from an issue to its merge on a real VM, with no account but the VM
+ * provider's and Tailscale's.
  */
 export async function issueCommand({ settings, steps, say, wait }: Options): Promise<void> {
   const { step } = steps;
+  const account = vmAccount(settings);
   say("Paws, the VM and the network are real. Linear, GitHub and the agent are stand-ins.");
-  await step("Boat and Tailscale are ready", () => accountsReady(settings));
+  await step(`${account.title} and Tailscale are ready`, () => accountsReady(settings));
   const root = mkdtempSync(join(tmpdir(), "paws-real-"));
   try {
     const github = await standInGitHub(join(root, "github"));
@@ -49,7 +50,7 @@ export async function issueCommand({ settings, steps, say, wait }: Options): Pro
           ...{ store: paws.store, steps, say, wait },
           runId: new Date().toISOString().replace(/\D/g, "").slice(0, 14),
           ...standInServices(paws, github.code),
-          boat: boatAccount(settings),
+          account,
           network: tailnet(settings.PAWS_REAL_TAILSCALE_SECRET),
         });
       } finally {

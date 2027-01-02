@@ -1,15 +1,19 @@
 # Test Paws on real services
 
-These commands test Paws on a real Boat VM and in a real Tailscale network, and the last one also with real Linear and GitHub. They run on a test server with test accounts that hold nothing else. Ordinary tests and CI never start them.
+These commands test Paws on a real VM at [Boat](https://boat.dev) and [exe.dev](https://exe.dev) and in a real Tailscale network, and the last one also with real Linear and GitHub. They run on a test server with test accounts that hold nothing else. Ordinary tests and CI never start them.
 
-| Command                           | What it does                                                         | What it can cost                                       |
-| --------------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------ |
-| `verify:real vm`                  | Makes one VM, puts it to sleep, wakes it and deletes it              | About 1 cent: one small Boat VM for at most 30 minutes |
-| `verify:real vm --agent scripted` | The same, and checks that an agent is installed on the VM            | The same                                               |
-| `verify:real issue`               | Follows one issue to its merge, with stand-ins for Linear and GitHub | The same                                               |
-| `verify:real linear finished`     | Makes a Linear issue and follows it until its pull request is merged | The same                                               |
+| Command                           | What it does                                                         |
+| --------------------------------- | -------------------------------------------------------------------- |
+| `verify:real vm`                  | Makes one VM, puts it to sleep, wakes it and deletes it              |
+| `verify:real vm --agent scripted` | The same, and checks that an agent is installed on the VM            |
+| `verify:real issue`               | Follows one issue to its merge, with stand-ins for Linear and GitHub |
+| `verify:real linear finished`     | Makes a Linear issue and follows it until its pull request is merged |
 
-The agent is a small script, so no run pays for a model. A run prints one line for each step and ends with the steps as JSON, without any key. It stops after 30 minutes or at Ctrl+C, and then deletes its VM first. If it is killed, the hourly clean-up deletes the VM after three to four hours, which costs about 7 cents.
+Each command runs once at every VM provider that has its settings on the server, one after the other, and ends with a result for each. A failure at one provider doesn't stop the run at the next. Add `--on boat` or `--on exe-dev` to use only one.
+
+Each run makes one small VM for at most 30 minutes. That costs about 1 cent at Boat and up to 11 cents at exe.dev.
+
+The agent is a small script, so no run pays for a model. A run prints one line for each step, and the command ends with all results as JSON, without any key. A run stops after 30 minutes and then deletes its VM first. Ctrl+C does the same and starts no further run. If it is killed, the hourly clean-up deletes the VM after three to four hours, which costs about 7 cents at Boat and 84 cents at exe.dev.
 
 ## Set up the server
 
@@ -28,24 +32,19 @@ You need a server with Ubuntu 24.04, 2 CPUs and 4 GB, with [Tailscale](https://t
 
 2. Follow [Paws reachable only on Tailscale](../../docs/create-vm.md#paws-reachable-only-on-tailscale) for the OAuth client, the tag and the policy rule. Use the test server as `paws` there.
 
-3. Save the settings as `/etc/paws-real/real.env`, owned by `paws-test` with mode `0600`. Write the keys only there:
+3. Save the settings as `/etc/paws-real/real.env`, owned by `paws-test` with mode `0600`. Write the keys only there. To use only one VM provider, leave out the two lines of the other:
 
    ```sh
+   PAWS_REAL_TAILSCALE_SECRET=
    PAWS_REAL_BOAT_KEY=
    PAWS_REAL_BOAT_ACCOUNT=
-   PAWS_REAL_TAILSCALE_SECRET=
+   PAWS_REAL_EXE_DEV_KEY=
+   PAWS_REAL_EXE_DEV_ACCOUNT=
    ```
 
-   The Boat account needs a plan that can turn auto-stop off, and zero data retention turned off. The key needs the scopes `sandbox.create`, `sandbox.read`, `sandbox.update`, `sandbox.stop`, `sandbox.resume`, `sandbox.delete`, `exec`, `network.write` and `account.read`. Boat shows the account's ID for the key:
+   The next two sections say where the VM providers' keys and accounts come from. Every command first checks that each key belongs to its account, and changes nothing there if it doesn't.
 
-   ```sh
-   sudo -iu paws-test sh -c '. /etc/paws-real/real.env
-   curl -fsS -H "Authorization: Bearer $PAWS_REAL_BOAT_KEY" https://boat.dev/api/v1/me | jq -r .user.id'
-   ```
-
-   Every command first checks that the key belongs to this account, and changes nothing if it doesn't.
-
-4. Start the hourly clean-up, and look at its first run. It deletes VMs of this account that Paws made and that are older than three hours:
+4. Start the hourly clean-up, and look at its first run. At every provider with settings, it deletes the VMs that the tests made and that are older than three hours:
 
    ```sh
    sudo cp /srv/paws-app/deploy/real-tests/paws-real-clean-up.* /etc/systemd/system/
@@ -57,6 +56,31 @@ You need a server with Ubuntu 24.04, 2 CPUs and 4 GB, with [Tailscale](https://t
 
    `clean-up --dry` only shows what it would delete.
 
+### Boat's key
+
+Use a Boat account that holds nothing else. It needs a plan that can turn auto-stop off, and zero data retention turned off. The key needs the scopes `sandbox.create`, `sandbox.read`, `sandbox.update`, `sandbox.stop`, `sandbox.resume`, `sandbox.delete`, `exec`, `network.write` and `account.read`. Boat shows the account's ID for the key:
+
+```sh
+sudo -iu paws-test sh -c '. /etc/paws-real/real.env
+curl -fsS -H "Authorization: Bearer $PAWS_REAL_BOAT_KEY" https://boat.dev/api/v1/me | jq -r .user.id'
+```
+
+### exe.dev's key
+
+Use an exe.dev account that holds nothing else. On a computer that is signed in to it, make a key that reaches only VMs with the tag `paws-test`. It ends after 30 days:
+
+```sh
+ssh exe.dev 'ssh-key generate-api-key --label=paws-test --tag=paws-test --exp=30d --cmds="whoami,new,ls,ssh,rm,pause,resume,share show"'
+```
+
+The account is the email address that `ssh exe.dev whoami` shows.
+
+What is different from Boat:
+
+- **Which VMs are the tests':** exe.dev doesn't say who made a VM. The tag does, and every command stops before it changes anything if the key shows a VM without it.
+- **Kind of VM:** the test Paws asks for standalone VMs, because exe.dev promises sleep only for those. Your own Paws uses the account's shared pool unless you turn on standalone VMs. exe.dev bills them by the second, on top of the plan, and a sleeping one only for its disk.
+- **Limits:** exe.dev has no way to ask what the account may still start, so a full account shows only when the VM is made.
+
 ## Run one VM's whole life
 
 Open a shell as the test user with `sudo -iu paws-test`, and run all commands below in `/srv/paws-app`:
@@ -67,7 +91,7 @@ bun --env-file=/etc/paws-real/real.env run verify:real vm
 bun --env-file=/etc/paws-real/real.env run verify:real vm --agent scripted
 ```
 
-A good run shows `ok` in front of every step and ends with `"ok":true`. Otherwise the line with `failed` says what went wrong, and the first line names the file with Paws' own log.
+A good run shows `ok` in front of every step and of every provider at the end. Otherwise the line with `failed` says what went wrong, and the first line names the file with Paws' own log.
 
 ## Run one issue on a real VM
 
@@ -77,9 +101,9 @@ This needs no Linear or GitHub account, so you can run it as soon as the server 
 bun --env-file=/etc/paws-real/real.env run verify:real issue
 ```
 
-A new Paws gets an issue, makes a Boat VM for it and starts the scripted agent there. Then it runs the checks, opens the pull request, merges it and deletes the VM. The whole Paws is thrown away afterwards.
+A new Paws gets an issue, makes a VM for it and starts the scripted agent there. Then it runs the checks, opens the pull request, merges it and deletes the VM. The whole Paws is thrown away afterwards.
 
-- **Real:** Paws and its database, the Boat VM, the released runner on it, the Tailscale network, every Git transfer between Paws and the VM, and the checks.
+- **Real:** Paws and its database, the VM, the released runner on it, the Tailscale network, every Git transfer between Paws and the VM, and the checks.
 - **Stand-in:** Linear, GitHub and the agent. The GitHub stand-in keeps the repository on the test server and answers inside the test's own process. Its CI is always green, and it sends no webhooks.
 
 So a good run says nothing about Linear's and GitHub's own sign-in, webhooks, rules or limits. Only `linear finished` tests those.
@@ -122,7 +146,7 @@ The run refuses to start unless Paws is connected to the workspace of the Linear
 - Every check passed the first time, and nothing went back or started again.
 - GitHub merged one pull request with the commit that Paws accepted, and the new file is on `main`.
 - Linear shows the issue as done, with one answered session.
-- The VM is gone, in Paws and at Boat.
+- The VM is gone, in Paws and at the provider.
 
 The run deletes its Linear issue at the end, also after a failure. The merged pull request and its file in `runs/` stay. After a failure, close its pull request by hand.
 

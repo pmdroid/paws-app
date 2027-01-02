@@ -5,9 +5,9 @@ import { startPaws, type StartOptions } from "../../src/index";
 import { runPluginCli } from "../../src/plugin-packages";
 import { localEnv, openLocalPaws } from "../local-paws";
 import { check } from "./steps";
+import type { VmAccount } from "./vm-account";
 
 const DAY = 24 * 60 * 60_000;
-const BOAT = "vm-provider:boat";
 const NETWORK = "network:tailscale";
 export const NETWORK_PORT = 8791;
 
@@ -17,7 +17,7 @@ export const ownPlugin = (name: string) => join(packages, `plugin-${name}`);
 type Entry = { id: string; revision: number; bindings: { id: string; version: number }[] };
 type Options = {
   home: string;
-  boatKey: string;
+  vms: VmAccount["plugin"];
   tailscaleSecret: string;
   /* Why: The folders of the plugins to install besides the VM provider and its network. */
   plugins?: readonly string[];
@@ -32,8 +32,8 @@ type Options = {
  * A home that ran before keeps its data and gets the same settings again.
  */
 export async function openRealPaws(options: Options) {
-  const { home, start } = options;
-  await install(home, [ownPlugin("boat"), ownPlugin("tailscale"), ...(options.plugins ?? [])]);
+  const { home, vms, start } = options;
+  await install(home, [ownPlugin(vms.name), ownPlugin("tailscale"), ...(options.plugins ?? [])]);
   const env = { ...localEnv(home), ...options.env };
   const first = await open(env, start);
   try {
@@ -104,8 +104,9 @@ export async function open(env: Record<string, string>, start?: StartOptions) {
 
 async function configure(paws: RealPaws, options: Options) {
   const { send } = paws;
-  const { boatKey, tailscaleSecret, accounts = [] } = options;
+  const { vms, tailscaleSecret, accounts = [] } = options;
   const settings = "/api/settings/plugins";
+  const provider = `vm-provider:${vms.name}`;
   const entry = async (id: string): Promise<Entry> => {
     const { entries } = (await send(settings)) as { entries: Entry[] };
     const found = entries.find((one) => one.id === id);
@@ -116,13 +117,20 @@ async function configure(paws: RealPaws, options: Options) {
     const version = (await entry(id)).bindings.find((one) => one.id === slot)?.version ?? 0;
     await send(settings, { id, slot, version, secret });
   };
-  const { revision } = await entry(BOAT);
-  // Why: A prepared snapshot costs two more VMs, and the run is there to test the plain install.
-  const values = { prepareSnapshot: false };
-  await send(settings, { id: BOAT, expectedRevision: revision, values }, "PUT");
-  await save(BOAT, "token", boatKey);
+  const { revision } = await entry(provider);
+  await send(settings, { id: provider, expectedRevision: revision, values: vms.values }, "PUT");
+  await save(provider, "token", vms.key);
+  await useOnly(paws, vms.name);
   await save(NETWORK, "credential", tailscaleSecret);
   await allowWork(paws, accounts);
+}
+
+/* Why: A kept home may still have the provider of an earlier run, and Paws would choose between both. */
+async function useOnly({ send }: RealPaws, name: string) {
+  const path = "/api/settings/vm-providers";
+  const { plugins } = (await send(path)) as { plugins: { id: string; status: { off: boolean } }[] };
+  for (const { id, status } of plugins)
+    if (status.off !== (id !== name)) await send(path, { provider: id, off: id !== name }, "PUT");
 }
 
 /* Why: Work starts only with a signed-in agent, and only for a member who may use VMs. */

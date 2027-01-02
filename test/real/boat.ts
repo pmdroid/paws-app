@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { BOAT_ENDPOINT, createBoat } from "../../packages/plugin-boat/src/plugin";
-import type { RealSettings } from "./settings";
+import type { ProviderSettings } from "./settings";
+import type { Http, RealVm, VmAccount } from "./vm-account";
 
 const PAGE = 200;
 const MAX_PAGES = 50;
@@ -30,15 +31,14 @@ const network = z.object({
 });
 
 export type BoatVm = z.infer<typeof sandbox>;
-export type Http = (url: string, init: RequestInit) => Promise<Response>;
 
 /* Why: The test compares Paws with what Boat itself says, so these reads share no code with the
  * Boat plugin. Only the delete uses the plugin's own call.
  */
 export function boatAccount(
-  settings: RealSettings["boat"],
+  settings: Extract<ProviderSettings, { provider: "boat" }>,
   http: Http = (url, init) => fetch(url, init),
-) {
+): VmAccount {
   const key = settings.PAWS_REAL_BOAT_KEY;
 
   async function read(path: string): Promise<unknown> {
@@ -53,15 +53,16 @@ export function boatAccount(
     return response.json();
   }
 
-  async function vm(id: string): Promise<BoatVm | null> {
-    const found = await read(`/sandboxes/${id}`);
-    return found === null ? null : z.object({ sandbox }).parse(found).sandbox;
-  }
+  const seen = ({ id, name, state, labels, createdAt, createdById }: BoatVm): RealVm => ({
+    ...{ id, name, createdAt, asleep: state === "archived" },
+    ours: labels?.paws === "runner" && createdById === settings.PAWS_REAL_BOAT_ACCOUNT,
+  });
 
   return {
-    /* Security: A mistaken key could belong to an account with real work in it. Every command calls
-     * this before its first write.
-     */
+    title: "Boat",
+    // Why: A prepared snapshot costs two more VMs, and the run is there to test the plain install.
+    plugin: { name: "boat", key, values: { prepareSnapshot: false } },
+    vmName: (id) => `paws-${id.toLowerCase()}`,
     async assertTestAccount() {
       const { user } = z.object({ user: z.object({ id: z.string() }) }).parse(await read("/me"));
       if (user.id !== settings.PAWS_REAL_BOAT_ACCOUNT)
@@ -69,15 +70,18 @@ export function boatAccount(
           "PAWS_REAL_BOAT_KEY belongs to another account than PAWS_REAL_BOAT_ACCOUNT. Nothing was changed.",
         );
     },
-    vm,
-    async runnerVms(): Promise<BoatVm[]> {
-      const vms: BoatVm[] = [];
+    async vm(id) {
+      const found = await read(`/sandboxes/${id}`);
+      return found === null ? null : seen(z.object({ sandbox }).parse(found).sandbox);
+    },
+    async vms() {
+      const vms: RealVm[] = [];
       let cursor = "";
       for (let count = 0; count < MAX_PAGES; count++) {
         const query = new URLSearchParams({ limit: String(PAGE), label: "paws=runner" });
         if (cursor) query.set("cursor", cursor);
         const { sandboxes, pageInfo } = page.parse(await read(`/sandboxes?${query}`));
-        vms.push(...sandboxes);
+        vms.push(...sandboxes.map(seen));
         if (!pageInfo.hasMore) return vms;
         if (!pageInfo.nextCursor || pageInfo.nextCursor === cursor) break;
         cursor = pageInfo.nextCursor;
@@ -90,18 +94,18 @@ export function boatAccount(
       const spent = Object.entries(now.starts).find(([, { remaining }]) => remaining < 2);
       if (spent) throw new Error(`Boat allows fewer than two more starts this ${spent[0]}.`);
     },
-    async inboundClosed(id: string): Promise<boolean> {
+    async inboundClosed(id) {
       const found = await read(`/sandboxes/${id}/network?include=inboundAllow`);
       const policy = network.parse(found).network;
       return policy.inbound === "boat-only" && policy.inboundAllow.length === 0;
     },
-    async run(id: string, command: string): Promise<string> {
+    async run(id, command) {
       const result = await plugin(id).execVm("paws-real", command, { timeoutMs: 30_000 });
       if (result.exitCode !== 0)
         throw new Error(`A command on the VM ended with ${result.exitCode}.`);
       return result.stdout;
     },
-    async remove(id: string): Promise<void> {
+    async remove(id) {
       await plugin(id).deleteVm("paws-real");
     },
   };
@@ -110,5 +114,3 @@ export function boatAccount(
     return createBoat({ readToken: () => key, lookup: () => id, fetch: http });
   }
 }
-
-export type BoatAccount = ReturnType<typeof boatAccount>;
