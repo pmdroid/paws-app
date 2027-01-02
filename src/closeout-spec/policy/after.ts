@@ -1,3 +1,4 @@
+import { settledCheck } from "../../core";
 import type { DecisionItem, ResolvedRequirement } from "../types";
 
 type Item = Pick<ResolvedRequirement, "id" | "kind"> & {
@@ -124,7 +125,7 @@ export function openAfter(after: readonly string[] | undefined, view: AfterView)
     if (row === undefined) return true;
     // Why: Closeout needs no review for a change without commits.
     if (view.empty && row.kind === "review") return false;
-    return row.state !== "passed" && (row.state !== "skipped" || row.message === "setup failed");
+    return !settledCheck(row);
   });
 }
 

@@ -13,6 +13,10 @@ import {
   sessionFinishedSteps,
   type Db,
 } from "../src/db";
+import { applyBypasses } from "../src/closeout/bypass";
+import type { CommandExec, EvidenceRecord, ResolvedPolicyPresent } from "../src/closeout-spec";
+import { evaluate, PAWS_CLOSEOUT_NAME, PAWS_CLOSEOUT_VERSION } from "../src/closeout-spec/evaluate";
+import { openAfter } from "../src/closeout-spec/policy/after";
 import { mergeWaitActions } from "../src/loop";
 import { finishOpenedSessions } from "../src/loop/session-done";
 import { parkMerge } from "../src/merge";
@@ -351,3 +355,72 @@ test("a session ends at the same moment with other words", async () => {
     posts: [{ about: "opened" }, { kind: "response", about: "ready" }],
   });
 }, 60_000);
+
+const CHECKS: ResolvedPolicyPresent = {
+  ...{ source: "repo", absent: false, entryPath: ".agents/closeout.yaml", files: [], skills: {} },
+  ...{ digest: "sha256:policy", retry: { maxFailedAttemptsPerItem: 3, scope: "candidate" } },
+  setup: [commandItem("install", "setup")],
+  items: [
+    commandItem("test", "command"),
+    { ...commandItem("web", "command"), paths: ["apps/web/**"] },
+    { ...commandItem("image", "command"), after: ["test"] },
+  ],
+} as unknown as ResolvedPolicyPresent;
+
+function commandItem(id: string, kind: "setup" | "command") {
+  return { id, kind, gate: "beforePR", exec: ["true"], timeoutSeconds: 30 };
+}
+
+test("a check that never ran stays open, and one that isn't needed doesn't, with other words", async () => {
+  const at = { base: "a".repeat(40), head: "b".repeat(40) };
+  const tool = { name: PAWS_CLOSEOUT_NAME, version: PAWS_CLOSEOUT_VERSION };
+  const story = async (words: Words) => {
+    const judged = (exec: Partial<CommandExec>, id = "install") => {
+      const record = {
+        ...{ specVersion: "0.1", recordType: "command", itemId: id, attempt: 1, artifacts: [] },
+        ...{ ...at, policyDigest: CHECKS.digest, evaluator: tool, producer: tool, task: "t" },
+        exec: {
+          ...{ argv: ["true"], exitCode: 1, timedOut: false, dirty: false, headMoved: false },
+          ...{ durationMs: 1, truncated: false, ...exec },
+        },
+      } as EvidenceRecord;
+      const result = evaluate(CHECKS, [record], {
+        ...{ ...at, gate: "beforePR", changedPaths: ["README.md"] },
+        candidate: { session: "s", model: "m", provider: "p", task: "t" },
+      });
+      if (words.changed) for (const item of result.items) item.message = OTHER;
+      return result;
+    };
+    const broken = judged({});
+    const bypass = (...checkIds: string[]) =>
+      applyBypasses(
+        { outcome: "rejected", exitCode: 1, decision: broken, reviewFindings: [], head: at.head },
+        [
+          {
+            ...{ questionId: "q", taskId: "t", ...at, policyDigest: CHECKS.digest, checkIds },
+            ...{ actor: "person", reason: "ship it" },
+          },
+        ],
+      ).outcome;
+    const view = { rows: broken.items, bypassed: new Set<string>(), empty: false };
+    return {
+      states: broken.items.map(({ id, state }) => [id, state]),
+      bypasses: [bypass("install"), bypass("install", "test", "image")],
+      open: openAfter(["test", "web"], view),
+      late: [judged({ timedOut: true }), judged({ exitCode: null })].map(
+        ({ items }) => items.find(({ id }) => id === "install")?.code,
+      ),
+    };
+  };
+  expect(await sameDecisions(story)).toEqual({
+    states: [
+      ["install", "failed"],
+      ["test", "skipped"],
+      ["web", "skipped"],
+      ["image", "skipped"],
+    ],
+    bypasses: ["blocked", "accepted"],
+    open: ["test"],
+    late: ["timed_out", "not_started"],
+  });
+});

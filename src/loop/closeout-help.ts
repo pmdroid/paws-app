@@ -10,7 +10,7 @@ import {
   type PolicyBlock,
 } from "../db";
 import type { RuleApproval } from "../closeout";
-import type { BypassRequest, CloseoutItemState } from "../core";
+import type { BypassRequest, CloseoutCheckCode, CloseoutItemState } from "../core";
 import { shortCommit } from "../questions";
 import { askSteps } from "./operations";
 import {
@@ -41,7 +41,7 @@ function retryCloseoutOffered(
       (check.kind === "evidence" && check.state !== "passed") ||
       ((check.state === "failed" || check.state === "exhausted") &&
         check.kind !== "setup" &&
-        (check.kind === "review" || !/timed out|could not start|not judged/.test(check.message))),
+        (check.kind === "review" || (check.code !== "timed_out" && check.code !== "not_started"))),
   );
 }
 
@@ -53,6 +53,7 @@ export type CloseoutHelpCheck = {
   state: CloseoutItemState;
   attempt?: number;
   message: string;
+  code?: CloseoutCheckCode;
 };
 
 export async function askCloseoutHelp(

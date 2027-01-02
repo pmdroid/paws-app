@@ -1,4 +1,4 @@
-import type { CloseoutItemState, RecordedApproval } from "../core";
+import type { CloseoutCheckCode, CloseoutItemState, RecordedApproval } from "../core";
 
 export type {
   Approval,
@@ -494,8 +494,6 @@ export type CandidateIdentity = {
 
 export type ItemState = CloseoutItemState;
 
-export const STALE_POLICY_EVIDENCE = "evidence is for a different policy";
-
 export type DecisionName = "accepted" | "rejected" | "blocked";
 
 export type DecisionItem = {
@@ -511,7 +509,10 @@ export type DecisionItem = {
   kind: string;
   state: ItemState;
   message: string;
+  code?: CloseoutCheckCode;
   attempt?: number;
+  // Why: Set when a review used up its tries, for the question that offers more.
+  reviewLimit?: number;
 };
 
 export type DecisionWarning = {

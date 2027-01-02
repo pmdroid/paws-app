@@ -1,4 +1,5 @@
 import { POLICY_VALID_ID } from "../closeout-spec";
+import { settledCheck } from "../core";
 import type { Evaluation } from "./run";
 
 export type CloseoutBypass = {
@@ -45,12 +46,7 @@ export function applyBypasses(
   );
   if (used.length === 0) return evaluation;
   const ids = new Set(used.flatMap((approval) => [...approval.checkIds]));
-  const remaining = decision.items.filter(
-    (item) =>
-      item.state !== "passed" &&
-      (item.state !== "skipped" || item.message === "setup failed") &&
-      !ids.has(item.id),
-  );
+  const remaining = decision.items.filter((item) => !settledCheck(item) && !ids.has(item.id));
   const open = remaining.filter((item) => item.state !== "waiting");
   const outcome =
     remaining.length === 0

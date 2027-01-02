@@ -1,0 +1,2 @@
+ALTER TABLE "closeout_step" ADD COLUMN "code" text;--> statement-breakpoint
+ALTER TABLE "closeout_step" ADD CONSTRAINT "closeout_step_code" CHECK (code IS NULL OR code IN ( 'setup_failed', 'no_path_matches', 'paths_unreadable', 'policy_changed', 'timed_out', 'not_started', 'carried', 'from_turn' ));

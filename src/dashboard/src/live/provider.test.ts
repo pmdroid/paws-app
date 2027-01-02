@@ -1854,7 +1854,7 @@ describe("live status provider", () => {
       db,
       docs.id,
       identity(docs.id),
-      review("skipped", "no changed path matches"),
+      { ...review("skipped", "no changed path matches"), code: "no_path_matches" },
       now,
     );
     await finishCloseoutProgress(db, docs.id, identity(docs.id), "accepted", now);
@@ -1882,13 +1882,16 @@ describe("live status provider", () => {
         { path: "infra/main.tf", lists: ["file"] },
         { path: "src/auth/session.ts", lists: ["settings", "file"] },
       ],
-      securityReview: { state: "passed", detail: null, head },
+      securityReview: { state: "passed", detail: null, code: null, head },
       approval: "Manual approval required",
     });
     expect((await provider.issue("ENG-12"))?.risk).toMatchObject({
       tier: "normal",
       paths: [],
-      securityReview: { state: "skipped", detail: "no changed path matches", head },
+      securityReview: {
+        ...{ state: "skipped", detail: "no changed path matches", code: "no_path_matches" },
+        head,
+      },
     });
   });
 

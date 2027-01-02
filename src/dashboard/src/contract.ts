@@ -1,4 +1,5 @@
 import {
+  CLOSEOUT_CHECK_CODES,
   EVIDENCE_UPLOAD_STATES,
   ISSUE_SPLIT_STATUSES,
   ISSUE_VM_STATES,
@@ -6,6 +7,7 @@ import {
   LINK_ASK_KINDS,
   SESSION_ACTIVITY_KINDS,
   UNTRUSTED_FEEDBACK_KINDS,
+  type CloseoutCheckCode,
   type EvidenceUploadState,
   type IssueSplitStatus,
   type IssueVmState,
@@ -805,7 +807,12 @@ export interface StatusItemRisk {
   base: string | null;
   classifiedAt: string | null;
   paths: StatusRiskPath[];
-  securityReview: { state: CheckState; detail: string | null; head: string | null } | null;
+  securityReview: {
+    state: CheckState;
+    detail: string | null;
+    code: CloseoutCheckCode | null;
+    head: string | null;
+  } | null;
 }
 
 export const CHECK_LOG_TAIL_BYTES = 64 * 1024;
@@ -2039,6 +2046,10 @@ function readItemRisk(input: unknown): StatusItemRisk | null {
     securityReview = {
       state: oneOf(string(entry, "state", at), CHECK_STATES, `${at}.state`),
       detail: nullableText(entry, "detail", at),
+      code:
+        entry.code === null
+          ? null
+          : oneOf(string(entry, "code", at), CLOSEOUT_CHECK_CODES, `${at}.code`),
       head: nullableText(entry, "head", at),
     };
   }
