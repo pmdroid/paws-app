@@ -348,6 +348,42 @@ try {
     await page.locator("#issue-tab-checks").click();
     await expect(logs.locator("#issue-closeout-body")).toBeVisible();
     await expect(page.locator("#issue-details #issue-closeout")).toHaveCount(0);
+    const failed = structuredClone(checks.api!["/api" + checks.path]) as typeof detail;
+    const test = failed.verdicts.flatMap((v) => v.checks).find((c) => c.state === "running")!;
+    test.state = "failed";
+    delete test.liveTail;
+    test.stdout = "PASS setup\n";
+    test.stderr = "running\n".repeat(300) + "FAIL export\nExpected: csv\nReceived: json\n";
+    await page.route("**/api" + checks.path, (route) => route.fulfill({ json: failed }));
+    await page.route("**/api" + checks.path + "/attempts/*/checks/*/log", (route) =>
+      route.fulfill({
+        json: {
+          generatedAt: failed.generatedAt,
+          stdout: test.stdout,
+          stderr: test.stderr,
+          truncated: false,
+          fullPath: null,
+        },
+      }),
+    );
+    await page.reload();
+    const terminal = logs.locator(".check-terminal");
+    const stdout = terminal.getByRole("button", { name: /^stdout/ });
+    const stderr = terminal.getByRole("button", { name: /^stderr/ });
+    await expect(stderr).toHaveAttribute("aria-pressed", "true");
+    await expect(reader.locator("[data-line]").first()).toHaveText("FAIL export");
+    await search.fill("Expected:");
+    await stdout.press("Enter");
+    await expect(terminal.locator("pre")).toHaveText("PASS setup");
+    await stderr.press("Enter");
+    await expect(search).toHaveValue("Expected:");
+    await reader.getByRole("button", { name: "Jump to failure" }).click();
+    await expect(reader.locator("[data-line]").first()).toHaveAttribute("data-line", "301");
+    await expect(terminal.getByRole("button", { name: "Wrap lines" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await page.screenshot({ path: join(out, `failed-${width}.png`) });
     expect(errors).toEqual([]);
     await page.close();
     console.log(`Issue detail passed at ${width}px`);

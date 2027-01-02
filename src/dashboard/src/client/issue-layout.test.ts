@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { fullStatusFixture, issueResource } from "../../test/fixtures";
 import { phaseTab } from "./issue-layout";
 import { runMilestones } from "./run-summary";
-import { checkOutput, testProgress } from "./check-output";
+import { checkOutput, outputLines, preferredStream, testProgress } from "./check-output";
 
 test("the automatic tab follows active work without hiding questions or VM preparation", () => {
   const data = issueResource(fullStatusFixture(), "ENG-102");
@@ -88,4 +88,18 @@ test("a live tail only reports numeric progress for an explicit valid count", ()
   expect(checkOutput("stream", "<script>log</script>", "test", true)).toContain(
     "&lt;script&gt;log&lt;/script&gt;",
   );
+});
+
+test("the log selector counts complete and partial lines and prefers the failing stream", () => {
+  const streams = {
+    stdout: "suite started\r\n",
+    stderr: "one\n\u001b[31mFAIL\u001b[0m broken assertion",
+  };
+  expect(outputLines("")).toBe(0);
+  expect(outputLines(streams.stdout)).toBe(1);
+  expect(outputLines(streams.stderr)).toBe(2);
+  expect(preferredStream(streams, true)).toBe("stderr");
+  expect(preferredStream(streams, false)).toBe("stdout");
+  expect(preferredStream({ ...streams, stdout: "FAIL same assertion" }, true)).toBe("stdout");
+  expect(preferredStream({ stdout: "", stderr: "warning" }, false)).toBe("stderr");
 });

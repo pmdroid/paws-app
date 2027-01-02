@@ -1,6 +1,5 @@
+import { FAILURE } from "./check-output";
 const PAGE = 150;
-const FAILURE = /^\s*(?:[×✗✘]|(?:\(fail\)|FAIL\b|FAILED\b|error:))/i;
-
 type Position = {
   query: string;
   start: number;
@@ -15,10 +14,17 @@ export function createCheckReaders() {
   let saved = new Map<string, Position>();
   return (root: Element) => {
     const active = new Map<string, Position>();
+    // Why: Switching to the other stream should keep the search and page until the check closes.
+    for (const terminal of root.querySelectorAll<HTMLElement>("[data-inactive-reader]")) {
+      const key = terminal.dataset.inactiveReader!;
+      const position = saved.get(key);
+      if (position) active.set(key, position);
+    }
     for (const box of root.querySelectorAll<HTMLElement>(".check-reader")) {
       const key = box.dataset.reader! + ":" + box.dataset.live;
       const live = box.dataset.live === "true";
-      const pos = saved.get(key) ?? { query: "", start: 0, follow: live, top: 0, left: 0 };
+      const previous = saved.get(key);
+      const pos = previous ?? { query: "", start: 0, follow: live, top: 0, left: 0 };
       active.set(key, pos);
       const log = box.querySelector("pre")!;
       const source = log.textContent ?? "";
@@ -26,6 +32,7 @@ export function createCheckReaders() {
       const failure = box.querySelector<HTMLButtonElement>("[data-output=failure]")!;
       let lines = (pos.paused ?? source).replace(/\n$/, "").split("\n");
       let failureAt = lines.findIndex((line) => FAILURE.test(line));
+      if (!previous && box.dataset.failed === "true" && failureAt >= 0) pos.start = failureAt;
       failure.hidden = failureAt < 0;
       input.value = pos.query;
       const button = (action: string) =>
@@ -34,13 +41,7 @@ export function createCheckReaders() {
       const status = box.querySelector<HTMLElement>("[data-follow-status]")!;
       const range = box.querySelector<HTMLElement>("[data-range]")!;
       const update = () => {
-        status.textContent = !live
-          ? "Finished"
-          : pos.follow
-            ? "Live"
-            : pos.query
-              ? "Search"
-              : "Paused";
+        status.textContent = !live ? "" : pos.follow ? "Live" : pos.query ? "Search" : "Paused";
         if (pause) {
           pause.textContent = pos.follow ? "Pause" : "Resume";
           pause.title = pos.follow ? "Pause auto-scroll" : "Follow latest output";
@@ -70,6 +71,8 @@ export function createCheckReaders() {
           row.dataset.line = String(index + 1);
           const text = lines[index]!;
           if (FAILURE.test(text)) row.className = "bad";
+          else if (/^\s*Expected:/i.test(text)) row.className = "good";
+          else if (/^\s*Received:/i.test(text)) row.className = "bad";
           else if (/^\s*(✓|✔|\(pass\)|PASS\b)/.test(text)) row.className = "good";
           row.textContent = text || " ";
           fragment.append(row);

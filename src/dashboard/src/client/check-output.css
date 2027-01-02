@@ -1,3 +1,72 @@
+.terminal-toolbar,
+.terminal-toolbar [role="group"],
+.terminal-toolbar button {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.terminal-toolbar {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  padding: 6px 8px;
+  border-bottom: var(--hair);
+  background: var(--g1);
+}
+.terminal-toolbar button {
+  justify-content: center;
+  cursor: pointer;
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-s);
+  background: transparent;
+  color: var(--g7);
+  font: 500 12px/1.2 var(--font-sans, system-ui);
+}
+.terminal-toolbar button:hover {
+  background: var(--g3);
+  color: var(--g9);
+}
+.terminal-toolbar button[aria-pressed="true"] {
+  background: var(--g0);
+  color: var(--accent-fg);
+  border-color: var(--g4);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 5%);
+}
+.terminal-toolbar button[data-stream="stderr"][aria-pressed="true"] {
+  color: var(--bad-text);
+}
+.terminal-toolbar small {
+  padding: 2px 5px;
+  border-radius: var(--radius-s);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  background: var(--g2);
+  color: var(--g8);
+}
+.terminal-toolbar [role="group"]:last-child {
+  margin-left: auto;
+  gap: 1px;
+}
+@container terminal (max-width: 355px) {
+  .terminal-toolbar {
+    padding: 4px;
+    gap: 2px;
+  }
+  .terminal-toolbar button {
+    min-height: 36px;
+    padding-inline: 4px;
+  }
+  .terminal-toolbar [data-stream] svg {
+    display: none;
+  }
+}
+@container terminal (max-width: 275px) {
+  .terminal-toolbar small {
+    display: none;
+  }
+}
 .check-reader {
   min-width: 0;
   container: log-reader / inline-size;
@@ -20,6 +89,9 @@
 .check-reader .reader-footer {
   border-top: var(--hair);
   gap: 3px;
+}
+.check-reader [data-follow-status]:empty {
+  display: none;
 }
 .check-reader [data-range] {
   margin-right: auto;
@@ -153,6 +225,11 @@
   .check-reader input::placeholder {
     font-size: 12px;
   }
+  .check-reader[data-live="true"] button[data-output="failure"] {
+    font-size: 0;
+    justify-content: center;
+    gap: 0;
+  }
   .check-reader label svg {
     display: none;
   }
@@ -164,7 +241,8 @@
 .check-reader button[data-output="failure"] {
   color: var(--bad-text);
   font-weight: 600;
-  margin-inline: var(--s-2);
+  display: flex;
+  gap: 4px;
 }
 .check-reader button[data-output][hidden] {
   display: none;

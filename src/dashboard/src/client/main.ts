@@ -1733,7 +1733,7 @@ function onClick(event: MouseEvent): void {
     }
   }
   if (action === "wrap-output") {
-    closeout.wrap[key] = !closeout.wrap[key];
+    closeout.wrap[key] = !(closeout.wrap[key] ?? true);
     paint();
   }
   if (action === "toggle-live-tail") {
