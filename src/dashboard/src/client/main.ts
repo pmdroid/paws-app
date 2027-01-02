@@ -197,7 +197,10 @@ const page = loader.data;
 let shownReader = "";
 
 const regions = ["#top", "#banner", "#page-content", "#issue-toolbar"] as const;
-const painted = new WeakMap<Element, string | ReactElement>();
+const painted = new WeakMap<
+  Element,
+  { html: string | ReactElement; scope: string; revision: number }
+>();
 
 const closeout = emptyCloseoutView();
 const logRequests = new Map<string, symbol>();
@@ -850,6 +853,14 @@ function lazyPage<T>(load: () => Promise<T>) {
   };
 }
 
+function editingIssueTab() {
+  const editor = document.activeElement;
+  if (!editor?.matches('textarea, input[type="search"], input[type="text"]')) return;
+  const labelledBy = editor.closest("#issue-panel")?.getAttribute("aria-labelledby");
+  const tab = labelledBy && document.getElementById(labelledBy)?.dataset.tab;
+  if (tab) return issueTab("#" + tab);
+}
+
 function paint(): void {
   if (!workspaceReady) return;
   const route = currentRoute();
@@ -898,12 +909,24 @@ function paint(): void {
   const settings = settingsPage.value;
   const chunkFailed =
     lazy?.failed || (browserList && issueBrowser.failed) || (!ownPage && pageRenderer.failed);
-  // Why: A manual tab or a link to a specific question/check takes precedence over live phase changes.
+  const issueItem = openDetail({ route, issue: page.issue }) ? page.issue?.issue : undefined;
+  const scope = issueItem
+    ? JSON.stringify([
+        workspaceReader(),
+        issueItem.id,
+        issueItem.session?.id ?? issueItem.runId ?? issueItem.workItemId,
+        page.issue?.session?.messageItemId,
+      ])
+    : "";
+  const content = document.querySelector("#page-content");
+  // Why: A phase change should not take the user away from an active draft. Explicit links still win.
+  const editingTab =
+    scope && content && painted.get(content)?.scope === scope ? editingIssueTab() : undefined;
   const selectedTab = parseCheckHash(location.hash)
     ? "checks"
     : location.hash
       ? issueTab(location.hash)
-      : phaseTab(page.issue);
+      : (editingTab ?? phaseTab(page.issue));
   let toolbar = "";
   const model: RenderModel = {
     route,
@@ -1186,7 +1209,7 @@ function paint(): void {
   setHtml("#top", view.top);
   setHtml("#banner", view.banner);
   setHtml("#issue-toolbar", toolbar);
-  setHtml("#page-content", view.content);
+  setHtml("#page-content", view.content, scope, editingTab === selectedTab);
   if (openDetail(model) && model.issue?.source === "live" && model.issue.costItemId)
     void needsInput.seen(currentEngine(), model.issue.costItemId, readCsrfToken(document));
   issueCosts.mount(
@@ -1335,20 +1358,30 @@ function scrollToLinkedCard(): void {
   scrollToIssueSection(card);
 }
 
-function setHtml(selector: (typeof regions)[number], html: string | ReactElement): void {
+function setHtml(
+  selector: (typeof regions)[number],
+  html: string | ReactElement,
+  scope = "",
+  keepEditor = false,
+): void {
   const element = document.querySelector(selector);
-  if (!element || painted.get(element) === html) return;
-  const focus = selector === "#page-content" ? captureFocus(element) : null;
+  if (!element) return;
+  const previous = painted.get(element);
+  const sameScope = previous?.scope === scope;
+  if (sameScope && previous.html === html) return;
+  const focus = sameScope && selector === "#page-content" ? captureFocus(element) : null;
   const restoreReview = selector === "#page-content" ? holdReviewDecision(element) : null;
   const chat = selector === "#page-content" ? captureChat(element) : null;
   const logs = selector === "#page-content" ? captureLogs(element) : [];
   const scroll = selector === "#page-content" ? window.scrollY : 0;
-  painted.set(element, html);
+  // Why: Remounting an editor dismisses the phone keyboard even if focus is restored immediately.
+  const revision = keepEditor && sameScope ? previous.revision : (previous?.revision ?? 0) + 1;
+  painted.set(element, { html, scope, revision });
   if (selector === "#page-content") {
     evidencePage.value?.detach();
     workFiles.detach();
   }
-  renderMarkup(element, html);
+  renderMarkup(element, html, { preserveEdits: sameScope, markupKey: revision });
   if (selector !== "#page-content") return;
   window.scrollTo({ top: scroll, behavior: "instant" });
   mountCheckReaders(element);

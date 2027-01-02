@@ -1,4 +1,4 @@
-import { chromium, expect } from "@playwright/test";
+import { chromium, expect, type Locator, type Route } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { handleStatusRequest } from "../src/dashboard";
@@ -146,6 +146,35 @@ try {
     await expect(card.getByText(question.context)).toBeVisible();
     await expect(card.getByRole("radio", { name: /CSV/ })).toBeChecked();
     const title = page.locator(".issue-headline .issue-title");
+    const typeThroughRefresh = async (field: Locator, text: string) => {
+      const endpoint = "**/api" + new URL(page.url()).pathname.slice("/dashboard".length);
+      const original = await title.innerText();
+      const update = async (route: Route) => {
+        const response = await route.fetch();
+        const data = await response.json();
+        data.issue.title = original + " updated";
+        await route.fulfill({ response, json: data });
+      };
+      await field.fill(text.slice(0, 2) + text.slice(3));
+      const editor = await field.elementHandle();
+      await field.evaluate((node: HTMLInputElement | HTMLTextAreaElement) => {
+        node.setSelectionRange(2, 2);
+        node.addEventListener("blur", () => (node.dataset.blurred = "true"), { once: true });
+      });
+      await page.route(endpoint, update);
+      await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+      await expect(title).toHaveText(original + " updated");
+      await page.unroute(endpoint, update);
+      await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+      await expect(title).toHaveText(original);
+      expect(
+        await editor.evaluate(
+          (node) => node === document.activeElement && !node.hasAttribute("data-blurred"),
+        ),
+      ).toBe(true);
+      await page.keyboard.insertText(text[2]!);
+      await expect(field).toHaveValue(text);
+    };
     const topbar = page.locator(".ds-topbar");
     expect((await title.boundingBox())!.y).toBeGreaterThanOrEqual(
       (await topbar.boundingBox())!.height,
@@ -240,7 +269,7 @@ try {
       await transcript.click();
       await page.setViewportSize({ width, height: 900 });
     }
-    await message.fill("Include a test.");
+    await typeThroughRefresh(message, "Include a test.");
     await message.press("Enter");
     await expect.poll(() => messages.length).toBe(1);
     expect(messages[0]).toMatchObject({ itemId: id, message: "Include a test." });
@@ -254,7 +283,7 @@ try {
     expect(answers).toEqual([]);
     await card.getByRole("radio", { name: "Other…" }).check();
     const custom = card.getByRole("textbox");
-    await custom.fill("Use a TSV file.");
+    await typeThroughRefresh(custom, "Use a TSV file.");
     await artifacts.click();
     const picker = page.locator('input[type="file"][name="file"]');
     await expect(page.locator("#issue-work-files")).toHaveText("No artifacts yet.");
@@ -344,7 +373,7 @@ try {
     await expect(reader.locator("[data-line]").first()).toHaveAttribute("data-line", "721");
     const search = reader.getByRole("searchbox");
     const clearSearch = reader.getByRole("button", { name: "Clear search" });
-    await search.pressSequentially("archive");
+    await typeThroughRefresh(search, "archive");
     await expect(reader.locator("mark")).toHaveText(/archive/i);
     await expect(reader.locator("[data-line]")).toHaveCount(1);
     await expect(reader.locator("[data-line]")).toHaveAttribute("data-line", "721");

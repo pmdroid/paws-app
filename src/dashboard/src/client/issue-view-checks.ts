@@ -181,16 +181,17 @@ function attemptIndicator(verdict: StatusVerdict, current: number, detailed: boo
             `<span class="${i + 1 === current ? "current" : i + 1 < current ? "past" : "future"}"></span>`,
         ).join("")}</span>`
       : "";
-  const picker =
-    detailed && attempts.length > 1
-      ? `<span class="attempt-picker"><select id="issue-check-attempt" data-check-attempt="${esc(verdict.itemId)}" aria-label="Check attempt">${attempts
-          .map(
-            ({ number }) =>
-              `<option value="${number}"${number === current ? " selected" : ""}>${attemptLabel(number)}</option>`,
-          )
-          .join("")}</select>${issueIcon(ChevronDown)}</span>`
-      : attemptLabel(current);
-  return `<div class="issue-attempt">${bars}${picker}</div>`;
+  const selectable = detailed && attempts.length > 1;
+  const picker = selectable
+    ? `<span class="attempt-picker"><select id="issue-check-attempt" data-check-attempt="${esc(verdict.itemId)}" aria-label="Check attempt">${attempts
+        .map(
+          ({ number }) =>
+            `<option value="${number}"${number === current ? " selected" : ""}>${attemptLabel(number)}</option>`,
+        )
+        .join("")}</select>${issueIcon(ChevronDown)}</span>`
+    : attemptLabel(current);
+  const tag = selectable ? "label" : "div";
+  return `<${tag} class="issue-attempt">${bars}${picker}</${tag}>`;
 }
 
 function foldOutput(
