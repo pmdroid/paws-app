@@ -48,7 +48,7 @@ export interface TranscriptPreviewInput {
   setupAt?: number;
   checks?: string;
   session?: StatusSessionTimeline;
-  transcript?: readonly ChatActivity[];
+  transcript?: readonly TranscriptEntry[];
   filters: readonly TranscriptGroup[];
 }
 

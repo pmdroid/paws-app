@@ -48,6 +48,7 @@ test("the Transcript tab can reveal earlier updates without leaving the issue", 
         at: at(1),
         kind: "thought",
         text: "Update " + i,
+        session: 1,
       })),
     });
   const recent = draw(0);
@@ -185,9 +186,10 @@ test("Paws progress and review notices stay distinct from the coding agent's mes
           at: at(1),
           kind: "system",
           text: "Running codex exec review of 962c93d..f3dcbfa.",
+          session: 1,
           pawsUpdate: true,
         },
-        { at: at(2), kind: "system", text: "I checked Closeout." },
+        { at: at(2), kind: "system", text: "I checked Closeout.", session: 1 },
       ],
       session: {
         pawsOnly: true,
