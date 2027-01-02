@@ -256,9 +256,17 @@ export default SCENARIOS.map((scenario): Screen => ({
   ready: READY[scenario].initial,
   act: async (page) => {
     await waitForIssueView(page);
-    const target = page.locator(READY[scenario].target).first();
+    // Why: The base dashboard has no conflict list and collapses findings.
+    const legacy = await page.locator("#issue-view-toggle").count();
+    const target = page
+      .locator(legacy && scenario === "conflict" ? ".work-progress" : READY[scenario].target)
+      .first();
     const setup = page.locator("details.issue-setup:not([open]) > summary");
     if (await setup.isVisible()) await setup.click();
+    if (legacy && scenario === "verify") {
+      const toggle = page.locator('#issue-closeout-toggle[aria-expanded="false"]');
+      if (await toggle.isVisible()) await toggle.click();
+    }
     await target.waitFor();
     if (scenario === "verify") await target.scrollIntoViewIfNeeded();
   },

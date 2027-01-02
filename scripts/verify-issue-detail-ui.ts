@@ -49,7 +49,7 @@ detail.costItemId = "work-103";
 detail.session = {
   messageItemId: id,
   pawsOnly: false,
-  tracker: "Linear",
+  tracker: "Issue tracker",
   mirrorQuestions: false,
   activities: [
     {
@@ -75,6 +75,8 @@ activity.push(
 );
 const provider = fixtureProvider(snapshot);
 const checks = closeout.find((screen) => screen.name === "issue-closeout-closeout-detailed")!;
+// Why: Exercise automatic tab selection without the screenshot’s tab override.
+const checksPath = checks.path.split("#")[0]!;
 const server = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
@@ -86,7 +88,7 @@ const server = Bun.serve({
     if (path === "/api/runners")
       return Response.json({ setupRequired: false, workspaceReady: true, runners: [] });
     if (path === "/api/issues/" + id) return Response.json(detail);
-    if (path === "/api" + checks.path) {
+    if (path === "/api" + checksPath) {
       const data = structuredClone(checks.api![path]) as typeof detail;
       const check = data.verdicts.flatMap((v) => v.checks).find((c) => c.state === "running")!;
       data.generatedAt = new Date().toISOString();
@@ -361,7 +363,7 @@ try {
     expect(uploads).toHaveLength(1);
     expect(uploads[0]).toContain("example.txt");
     await page.unroute("**/api/issues/ENG-103");
-    await page.goto(base + checks.path);
+    await page.goto(base + checksPath);
     await expect(page.locator("#issue-tab-checks")).toHaveAttribute("aria-selected", "true");
     const logs = page.locator(".work-evidence #issue-closeout");
     await expect(logs).toContainText("Running");
@@ -413,7 +415,7 @@ try {
     await page.locator("#issue-tab-checks").click();
     await expect(logs.locator("#issue-closeout-body")).toBeVisible();
     await expect(page.locator("#issue-details #issue-closeout")).toHaveCount(0);
-    const failed = structuredClone(checks.api!["/api" + checks.path]) as typeof detail;
+    const failed = structuredClone(checks.api!["/api" + checksPath]) as typeof detail;
     const test = failed.verdicts.flatMap((v) => v.checks).find((c) => c.state === "running")!;
     test.state = "failed";
     test.command = "bun run typecheck";
@@ -431,8 +433,8 @@ try {
       policyDigest: null,
       checks: number === 2 ? verdict.checks : [{ ...test, id: "earlier-test" }],
     }));
-    await page.route("**/api" + checks.path, (route) => route.fulfill({ json: failed }));
-    await page.route("**/api" + checks.path + "/attempts/*/checks/*/log", (route) =>
+    await page.route("**/api" + checksPath, (route) => route.fulfill({ json: failed }));
+    await page.route("**/api" + checksPath + "/attempts/*/checks/*/log", (route) =>
       route.fulfill({
         json: {
           generatedAt: failed.generatedAt,

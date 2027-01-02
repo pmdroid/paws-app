@@ -25,7 +25,7 @@ function inlineText(text: string) {
     .map((part, i) => (i % 2 ? <code key={i}>{part.slice(1, -1)}</code> : part));
 }
 
-// Why: Linear descriptions are plain text with Markdown. Keep unrecognized markup as text.
+// Why: Tracker descriptions are plain text with Markdown. Keep unrecognized markup as text.
 function descriptionBlocks(text: string) {
   if (/^\s*(?:```|~~~)/m.test(text)) return <p>{text}</p>;
   return text.split(/\r?\n(?:[ \t]*\r?\n)+/).map((block, index) => {

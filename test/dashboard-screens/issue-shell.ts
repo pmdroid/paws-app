@@ -38,6 +38,8 @@ export default [
     ready: ".issue-layout .issue-title",
     act: async (page: Page) => {
       await waitForIssueView(page);
+      const toggle = page.locator('#issue-request-toggle[aria-expanded="false"]');
+      if (await toggle.isVisible()) await toggle.click();
       await page.locator("#issue-description").waitFor();
     },
   },

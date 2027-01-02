@@ -1485,7 +1485,7 @@ async function verifyDashboard() {
       );
       if (name === "issue")
         await expect(page.locator("[data-follow-up]")).toHaveText([
-          /PAS-3\s*Fixture PAS-3\s*In merge queue/,
+          /PAS-3\s*Fixture PAS-3\s*Merge the commit that passed · Waiting for its merge turn/,
           "PAS-4",
           /PAS-9.*Not handed to Paws/,
         ]);
@@ -2234,6 +2234,7 @@ async function verifyDashboard() {
           json: {
             error:
               "the notebook would hold 12040 characters, over its 12000 limit; remove or shorten entries in the same call",
+            fault: { code: "full", line: "the notebook would hold 12040 characters" },
             operation: null,
             notebook,
           },
