@@ -583,10 +583,10 @@ export function subIssueSections(snapshot: Pick<IssueDetailResponse, "splitParen
   const parent = snapshot.splitParent;
   const draft = parent?.split?.drafts[parent.position];
   if (draft === undefined) return "";
-  const text = (label: string, ...values: (string | undefined)[]) => {
+  const text = (label: string | null, ...values: (string | undefined)[]) => {
     const shown = values.filter((value): value is string => Boolean(value));
     return shown.length
-      ? `<h2>${label}</h2>${shown.map((value) => `<p>${esc(value)}</p>`).join("")}`
+      ? `${label ? `<h2>${label}</h2>` : ""}${shown.map((value) => `<p>${esc(value)}</p>`).join("")}`
       : "";
   };
   const list = (label: string, values: readonly string[] | undefined) =>
@@ -595,5 +595,5 @@ export function subIssueSections(snapshot: Pick<IssueDetailResponse, "splitParen
       : values.length === 1 && label === "Proposed change"
         ? `<h2>${label}</h2><p>${esc(values[0]!)}</p>`
         : `<h2>${label}</h2><ul>${values.map((value) => `<li>${esc(value)}</li>`).join("")}</ul>`;
-  return `<section class="issue-family-description" aria-label="Sub-issue description">${text("Issue description", draft.problem, draft.evidence)}${list("Proposed change", draft.change)}${text("Hard cases", draft.hardCases)}${list("Acceptance criteria", draft.acceptance)}${text("Out of scope", draft.leaveAlone)}${text("Other notes", draft.other)}</section>`;
+  return `<section class="issue-family-description" aria-label="Sub-issue description">${text(null, draft.problem, draft.evidence)}${list("Proposed change", draft.change)}${text("Hard cases", draft.hardCases)}${list("Acceptance criteria", draft.acceptance)}${text("Out of scope", draft.leaveAlone)}${text("Other notes", draft.other)}</section>`;
 }

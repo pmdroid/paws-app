@@ -51,11 +51,10 @@ export function waitingCiPanel(wait: StatusCiWait, now: string): string {
 
 export function failedCiPanel(round: StatusCiRound, failed: StatusCiCheck[], now: string): string {
   const passed = round.checks.filter((check) => check.state === "passed");
-  const subject =
-    failed.length === 1 ? "A required check failed." : `${failed.length} required checks failed.`;
+  const attempt = round.fix ? `Fix ${round.fix} of ${round.fixLimit} · ` : "";
   return `<section class="github-ci" aria-labelledby="github-ci-heading">
-    ${ciHeading(round.head, `${subject} Paws sent the item back to the agent ${failed.some((check) => check.logTail) ? "with the failing log " : ""}at ${utcClock(round.recordedAt)} UTC.`)}
-    ${failed.map((check) => ciRow(check, now, true) + (check.logTail ? `<div class="github-ci-log"><p class="issue-meta">Log excerpt sent to the agent</p><pre>${esc(check.logTail)}</pre></div>` : "")).join("")}
+    ${ciHeading(round.head, `${attempt}Sent back to the agent at ${utcClock(round.recordedAt)} UTC.`)}
+    ${failed.map((check, index) => ciRow(check, now, true) + (check.logTail ? `<details class="github-ci-log" id="github-ci-log-${round.round}-${index}"><summary>Failure log sent to the agent</summary><pre>${esc(check.logTail)}</pre></details>` : "")).join("")}
     ${
       passed.length
         ? `<details class="github-ci-passed" id="github-ci-passed-${round.round}">

@@ -79,6 +79,7 @@ export function* sessionTimelineSteps(
       const message = entry.author === "person_message" ? personMessageOf(entry.body) : null;
       return {
         kind: entry.kind,
+        ...(entry.kind === "thought" && entry.author === null ? { pawsUpdate: true } : {}),
         ...(entry.author === "person_message" ? { personMessage: true } : {}),
         ...(message ? { message } : {}),
         body: entry.body,

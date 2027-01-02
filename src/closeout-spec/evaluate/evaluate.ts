@@ -1,7 +1,6 @@
-import { evidenceModel, sameModel } from "../../core";
+import { evidenceModel, sameModel, type CloseoutCheckCode } from "../../core";
 import {
   SPEC_VERSION,
-  STALE_POLICY_EVIDENCE,
   type CandidateIdentity,
   type Independence,
   type ReviewProducer,
@@ -85,6 +84,12 @@ export function ruleRequirement(rule: ResolvedRule): RuleRequirement {
 
 type Judged = ResolvedItem | RuleRequirement;
 
+export const BEHIND_SETUP = {
+  state: "skipped",
+  message: "setup failed",
+  code: "setup_failed",
+} as const;
+
 export function evaluate(
   policy: ResolvedPolicy,
   records: readonly EvidenceRecord[],
@@ -138,9 +143,9 @@ export function evaluate(
   for (const step of policy.setup) {
     if (step.gate !== request.gate) continue;
     let result = judgeItem(step, policy, records, request, trust);
-    if (result.message === "changed paths are unavailable") pathsUnreadable = true;
+    if (result.code === "paths_unreadable") pathsUnreadable = true;
     if (setupFailed && result.state === "missing") {
-      result = { id: result.id, kind: result.kind, state: "skipped", message: "setup failed" };
+      result = { id: result.id, kind: result.kind, ...BEHIND_SETUP };
     }
     if (result.state === "failed" || result.state === "exhausted") setupFailed = true;
     items.push(result);
@@ -148,21 +153,21 @@ export function evaluate(
   for (const item of policy.items) {
     if (item.gate !== request.gate) continue;
     let result = judgeItem(item, policy, records, request, trust);
-    if (result.message === "changed paths are unavailable") pathsUnreadable = true;
+    if (result.code === "paths_unreadable") pathsUnreadable = true;
     if (
       setupFailed &&
       item.kind === "command" &&
       !isUnsupported(item) &&
       result.state === "missing"
     ) {
-      result = { id: result.id, kind: result.kind, state: "skipped", message: "setup failed" };
+      result = { id: result.id, kind: result.kind, ...BEHIND_SETUP };
     }
     items.push(result);
   }
   if (request.gate === "beforePR") {
     for (const rule of policy.rules ?? []) {
       const result = judgeItem(ruleRequirement(rule), policy, records, request, trust);
-      if (result.message === "changed paths are unavailable") pathsUnreadable = true;
+      if (result.code === "paths_unreadable") pathsUnreadable = true;
       items.push(result);
     }
   }
@@ -212,10 +217,10 @@ function judgeItem(
   const paths = item.paths;
   if (paths !== undefined && paths.length > 0) {
     if (request.changedPaths == null) {
-      return row(item, "invalid", "changed paths are unavailable");
+      return row(item, "invalid", "changed paths are unavailable", undefined, "paths_unreadable");
     }
     if (!anyPathMatches(paths, request.changedPaths, item.except)) {
-      return row(item, "skipped", "no changed path matches");
+      return row(item, "skipped", "no changed path matches", undefined, "no_path_matches");
     }
   }
   if (
@@ -266,7 +271,7 @@ function judgeItem(
       (record) => record.itemId === item.id && (!taskScope || record.task === task),
     );
     if (previous.some((record) => record.base === request.base && record.head === request.head))
-      return row(item, "stale", STALE_POLICY_EVIDENCE);
+      return row(item, "stale", "evidence is for a different policy", undefined, "policy_changed");
     return previous.length > 0
       ? row(item, "stale", "evidence is for a different candidate or policy")
       : row(item, "missing", "no evidence for this candidate and policy");
@@ -365,17 +370,25 @@ export function retryBlock(
   const { failed, repeats } = tally;
   retry = tally.retry;
   if (isReview(item) && retry.maxFailedReviewAttempts !== undefined) {
-    let message: string;
-    if (failed >= retry.maxFailedReviewAttempts) {
-      message = `${failed} of ${retry.maxFailedReviewAttempts} allowed failed review attempts used.`;
-    } else {
-      const repeated = [...repeats.keys()]
-        .sort()
-        .find((key) => repeats.get(key)! >= retry.maxFailedAttemptsPerItem);
-      if (repeated === undefined) return undefined;
-      message = `${repeated} failed in ${repeats.get(repeated)} of ${retry.maxFailedAttemptsPerItem} allowed review attempts.`;
-    }
-    return row(item, "exhausted", `${message} Stop retrying and ask for help.`);
+    const limit = retry.maxFailedReviewAttempts;
+    if (failed >= limit)
+      return {
+        ...row(
+          item,
+          "exhausted",
+          `${failed} of ${limit} allowed failed review attempts used. Stop retrying and ask for help.`,
+        ),
+        reviewLimit: limit,
+      };
+    const repeated = [...repeats.keys()]
+      .sort()
+      .find((key) => repeats.get(key)! >= retry.maxFailedAttemptsPerItem);
+    if (repeated === undefined) return undefined;
+    return row(
+      item,
+      "exhausted",
+      `${repeated} failed in ${repeats.get(repeated)} of ${retry.maxFailedAttemptsPerItem} allowed review attempts. Stop retrying and ask for help.`,
+    );
   }
   if (failed < retry.maxFailedAttemptsPerItem) return undefined;
   return row(
@@ -545,15 +558,14 @@ function judgeCommand(
     return row(item, judged.state, ciMessage(record.ci), attempt);
   if (judged.state !== "passed") return judged;
   if (record.ci) return row(item, "passed", ciMessage(record.ci), attempt);
-  if (record.turn) return row(item, "passed", turnMessage(record.turn.at), attempt);
-  if (record.carried) return row(item, "passed", carriedMessage(record.carried.head), attempt);
+  if (record.turn) return row(item, "passed", turnMessage(record.turn.at), attempt, "from_turn");
+  if (record.carried)
+    return row(item, "passed", carriedMessage(record.carried.head), attempt, "carried");
   return judged;
 }
 
-export const CARRIED_PREFIX = "carried from ";
-
 export function carriedMessage(head: string): string {
-  return `${CARRIED_PREFIX}${head.slice(0, 12)}: passed there, not run again after the conflict fix`;
+  return `carried from ${head.slice(0, 12)}: passed there, not run again after the conflict fix`;
 }
 
 export function turnMessage(at: number): string {
@@ -587,12 +599,18 @@ function judgeRule(
   }
   const judged = applyExec(item, record.exec, false, attempt);
   if (judged.state === "passed" && record.turn)
-    return row(item, "passed", turnMessage(record.turn.at), attempt);
+    return row(item, "passed", turnMessage(record.turn.at), attempt, "from_turn");
   if (judged.state !== "failed") return judged;
   const message = judged.message.replace(/^command /, "probe ");
   // Why: A probe that never finished judged nothing, so its failure is not a finding.
   if (record.exec.timedOut || record.exec.exitCode === null)
-    return row(item, "failed", `${message}; the rule was not judged: ${item.summary}`, attempt);
+    return row(
+      item,
+      "failed",
+      `${message}; the rule was not judged: ${item.summary}`,
+      attempt,
+      judged.code,
+    );
   return row(item, "failed", `${message}; ${item.failOn} finding: ${item.summary}`, attempt);
 }
 
@@ -602,8 +620,9 @@ function applyExec(
   allowDirty: boolean,
   attempt: number,
 ): DecisionItem {
-  if (exec.timedOut) return row(item, "failed", "command timed out", attempt);
-  if (exec.exitCode === null) return row(item, "failed", "command could not start", attempt);
+  if (exec.timedOut) return row(item, "failed", "command timed out", attempt, "timed_out");
+  if (exec.exitCode === null)
+    return row(item, "failed", "command could not start", attempt, "not_started");
   if (exec.exitCode !== 0) return row(item, "failed", `command exited ${exec.exitCode}`, attempt);
   if (exec.headMoved) return row(item, "failed", "command moved HEAD", attempt);
   if (exec.dirty && !allowDirty) {
@@ -653,7 +672,7 @@ function judgeReview(
   const passed = record.carried
     ? carriedMessage(record.carried.head)
     : `review findings satisfy the policy${preExisting}`;
-  return row(item, "passed", passed + through, attempt);
+  return row(item, "passed", passed + through, attempt, record.carried ? "carried" : undefined);
 }
 
 function blockingFindings(record: ReviewRecord, request: EvaluateRequest): readonly Finding[] {
@@ -767,8 +786,15 @@ function warningsFor(policy: ResolvedPolicy): DecisionWarning[] {
   ];
 }
 
-function row(item: Judged, state: ItemState, message: string, attempt?: number): DecisionItem {
+function row(
+  item: Judged,
+  state: ItemState,
+  message: string,
+  attempt?: number,
+  code?: CloseoutCheckCode,
+): DecisionItem {
   const result: DecisionItem = { id: item.id, kind: item.kind, state, message };
+  if (code !== undefined) result.code = code;
   if (attempt !== undefined) result.attempt = attempt;
   return result;
 }

@@ -422,7 +422,6 @@ import {
   anyPathMatches,
   checksForChange,
   POLICY_SCHEMA_SUMMARY,
-  STALE_POLICY_EVIDENCE,
 } from "../closeout-spec";
 import {
   hydrateCloseoutEvidence,
@@ -452,6 +451,8 @@ import {
   JOB_KIND,
   OUTBOX_ACTIVITY,
   isLocalRepository,
+  settledCheck,
+  type CloseoutCheckCode,
   type RepositoryAccess,
   isTerminalWorkItemState,
   type Clock,
@@ -826,7 +827,6 @@ import {
   askReviewRounds,
   newP1sInLatestRound,
   newP1sTwoRoundsRunning,
-  reviewRoundLimit,
   splitRecommendation,
 } from "./review-rounds";
 import { askRouteEscalation, reviewsFailedTwice, routeEscalationOptions } from "./route-escalation";
@@ -4884,8 +4884,8 @@ export class Orchestrator {
   ): Promise<boolean> {
     const decision = result?.decision;
     const digest = decision?.policy.digest;
-    const stalePolicy = (check: { state: string; message: string }) =>
-      check.state === "stale" && check.message === STALE_POLICY_EVIDENCE;
+    const stalePolicy = (check: { state: string; code?: CloseoutCheckCode }) =>
+      check.state === "stale" && check.code === "policy_changed";
     if (
       result?.outcome !== "blocked" ||
       !digest ||
@@ -6161,10 +6161,10 @@ export class Orchestrator {
 
   private async askOverloadedTimeout(
     item: WorkItemRecord,
-    checks: readonly { id: string; kind: string; state: string; message: string }[],
+    checks: readonly { id: string; kind: string; state: string; code?: CloseoutCheckCode }[],
   ): Promise<boolean> {
     const timedOut = checks
-      .filter((c) => c.kind === "command" && c.state === "failed" && /timed out/.test(c.message))
+      .filter((c) => c.kind === "command" && c.state === "failed" && c.code === "timed_out")
       .map((c) => c.id);
     const sessionId = this.questionSession(item);
     const runId = item.currentRunId;
@@ -6513,12 +6513,7 @@ export class Orchestrator {
     const failed = free.some((check) => check.state === "failed");
     const exhausted = free.some((check) => check.state === "exhausted");
     const setupFailed = checks.some((check) => check.kind === "setup" && check.state === "failed");
-    const remaining = free.filter(
-      (check) =>
-        check.state !== "passed" &&
-        check.state !== "waiting" &&
-        (check.state !== "skipped" || check.message === "setup failed"),
-    );
+    const remaining = free.filter((check) => check.state !== "waiting" && !settledCheck(check));
     const only = remaining.length === 1 ? remaining[0] : undefined;
     const runnerSetupMissing = (check: { kind: string; state: string }) =>
       this.options.remoteExecution !== undefined &&
@@ -6731,6 +6726,7 @@ export class Orchestrator {
         state: check.state,
         ...(check.attempt === undefined ? {} : { attempt: check.attempt }),
         message: check === stalled ? (unfinishedReason ?? check.message) : check.message,
+        ...(check.code ? { code: check.code } : {}),
       })),
       reason: reviewerFault
         ? "reviewer_fault"
@@ -6813,7 +6809,7 @@ export class Orchestrator {
       rounds: {
         ...rounds,
         rounds: sized,
-        limit: stop?.early ? 1 : reviewRoundLimit(exhausted?.message),
+        limit: stop?.early ? 1 : (exhausted?.reviewLimit ?? null),
         ...(stop?.early ? { early: stop.early, seen: stop.seen } : {}),
         split,
         ...(recommendSplit ? { recommendSplit } : {}),

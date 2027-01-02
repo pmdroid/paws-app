@@ -106,8 +106,8 @@ try {
       await page.emulateMedia({ colorScheme: scheme });
 
       await page.goto(`http://127.0.0.1:${server.port}/dashboard/issues/ENG-101`);
-      const timeline = page.getByRole("button", { name: /^Every event/ });
-      if ((await timeline.getAttribute("aria-expanded")) === "false") await timeline.click();
+      await page.getByRole("tab", { name: "Run history" }).click();
+      await page.locator("#history-transitions > summary").click();
       const bar = page.locator("section.state-times");
       await expect(bar).toBeVisible();
       await expect(bar).toContainText("10 h 21 min since delegation");

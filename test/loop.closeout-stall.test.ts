@@ -44,7 +44,7 @@ import {
   writeSessionCloseout,
   type CloseoutVerdict,
 } from "../src/closeout";
-import { type CandidateIdentity } from "../src/closeout-spec";
+import { type CandidateIdentity, type DecisionItem } from "../src/closeout-spec";
 import { createFakeGitHub } from "../packages/plugin-github/src/github";
 import { itemPathId, type AgentLaunch } from "../src/loop";
 import { checkCloseout } from "./closeout-liveness";
@@ -767,6 +767,75 @@ for (const [state, lease] of [
     }
   }, 90_000);
 
+function withCheck(
+  head: string,
+  outcome: "fix_failed" | "blocked",
+  item: Omit<DecisionItem, "id" | "kind">,
+  digest: string | null = null,
+): CloseoutVerdict {
+  const verdict = fixFailed(head);
+  const decision = verdict.result!.decision!;
+  return {
+    ...verdict,
+    result: {
+      ...verdict.result!,
+      outcome,
+      decision: {
+        ...decision,
+        policy: { ...decision.policy, digest },
+        items: [{ id: "test", kind: "command", ...item }],
+      },
+    },
+  };
+}
+
+test.each([
+  ["Zzyzx", "timed_out", "runner_overloaded"],
+  ["command exited 1: the request timed out", undefined, null],
+] as const)(
+  "a busy runner is asked about for the code of a check, not for: %s",
+  async (message, code, reason) => {
+    const f = await verifyingWithHeldGate();
+    try {
+      await seed(f.db, (q) =>
+        q.orm
+          .insert(q.t.runnerHostStatus)
+          .values({ runnerId: "runner-1", reportedAt: 1, load1: 9, cpuCount: 2 }),
+      );
+      const item = { state: "failed", message, ...(code ? { code } : {}) } as const;
+      f.gate.next = withCheck(f.gate.runs[0]!.headSha, "fix_failed", item);
+      f.release();
+      await f.turn;
+      await f.flush();
+      expect((await f.openQuestion())?.reason ?? null).toBe(reason);
+    } finally {
+      await f.close();
+    }
+  },
+  90_000,
+);
+
+test("a check of an older policy runs again for its code, whatever its message says", async () => {
+  const f = await verifyingWithHeldGate();
+  try {
+    f.gate.next = withCheck(
+      f.gate.runs[0]!.headSha,
+      "blocked",
+      { state: "stale", message: "Zzyzx", code: "policy_changed" },
+      "sha256:new",
+    );
+    f.release();
+    await f.turn;
+    await f.flush();
+    expect(await f.openQuestion()).toBeNull();
+    expect((await listJobs(f.db)).filter((job) => job.queue === JOB_KIND.reverify)).toMatchObject([
+      { payload: { retry: true } },
+    ]);
+  } finally {
+    await f.close();
+  }
+}, 90_000);
+
 function reviewExhausted(head: string): CloseoutVerdict {
   const verdict = fixFailed(head);
   const summary = "Closeout: exhausted\nindependent-review: exhausted";
@@ -788,6 +857,7 @@ function reviewExhausted(head: string): CloseoutVerdict {
             kind: "review",
             state: "exhausted",
             message: "4 of 4 allowed failed review attempts used. Stop retrying and ask for help.",
+            reviewLimit: 4,
           },
         ],
       },

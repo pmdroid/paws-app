@@ -1,5 +1,6 @@
 import type { ActivityKind } from "../contract";
 import { esc } from "./format";
+import { agentMark } from "./agent-mark";
 
 export type FeedIcon =
   | "agent"
@@ -52,8 +53,10 @@ export function feedEntry(input: {
   time: string;
   body: string;
   kind: string;
+  agent?: string;
 }): string {
-  return `<article class="issue-feed-entry" data-feed-kind="${input.kind}" tabindex="-1">${feedIcon(input.icon)}<div class="issue-feed-head"><b>${input.title}</b>${input.time}</div>${input.body}</article>`;
+  const mark = input.icon === "agent" && input.agent ? agentMark(input.agent, true) : "";
+  return `<article class="issue-feed-entry" data-feed-kind="${input.kind}" tabindex="-1">${mark || feedIcon(input.icon)}<div class="issue-feed-head"><b>${input.title}</b>${input.time}</div>${input.body}</article>`;
 }
 
 /* Why: A fold with its label, a detail at the right and its content. `toggle` keeps the open state outside the markup, through the page's section-toggle action, so a refresh keeps it. */

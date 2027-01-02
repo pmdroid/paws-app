@@ -54,6 +54,38 @@ test("a typed, focused field keeps its value, focus and caret across a re-render
   ]);
 });
 
+test("an active issue editor stays mounted only for the same question", () => {
+  const question = (id: string, draft: string) =>
+    `<div class="issue-pending"><form id="question-${id}" data-question-answer="${id}"><textarea name="answer">${draft}</textarea></form></div>`;
+  const options = { markupKey: 1 };
+  renderMarkup(root, question("a", ""), options);
+  const input = field<HTMLTextAreaElement>("textarea");
+  input.focus();
+  input.value = "keep typing";
+  input.setSelectionRange(1, 5, "backward");
+  renderMarkup(root, "<p>Updated</p>" + question("a", input.value), options);
+  expect(field("textarea")).toBe(input);
+  expect(window.document.activeElement as unknown).toBe(input);
+  expect([input.selectionStart, input.selectionEnd, input.selectionDirection]).toEqual([
+    1,
+    5,
+    "backward",
+  ]);
+  renderMarkup(root, question("b", ""), options);
+  expect(field("textarea")).not.toBe(input);
+  expect(field<HTMLTextAreaElement>("textarea").value).toBe("");
+});
+
+test("a changed draft default clears the old reply even on a retained editor", () => {
+  const options = { markupKey: 1 };
+  renderMarkup(root, '<textarea id="reply">draft</textarea>', options);
+  const input = field<HTMLTextAreaElement>("textarea");
+  input.focus();
+  input.value = "old draft";
+  renderMarkup(root, '<textarea id="reply"></textarea>', options);
+  expect(field<HTMLTextAreaElement>("textarea").value).toBe("");
+});
+
 test("a named field inside an identified form keeps what was typed", () => {
   renderMarkup(root, '<form data-settings="merge"><input name="labels" value="a"></form>');
   field<HTMLInputElement>('[name="labels"]').value = "a, b";

@@ -137,7 +137,7 @@
   font-size: var(--t-meta);
 }
 
-@media (max-width: 860px) {
+@container run-summary (max-width: 860px) {
   .issue-layout .issue-meter > summary {
     grid-template-columns: repeat(3, 1fr) 12px;
     gap: 10px;
@@ -165,9 +165,9 @@
   }
 }
 
-@media (max-width: 580px) {
+@container run-summary (max-width: 580px) {
   .issue-layout .issue-meter-data {
-    grid-template-columns: 1fr 66px 60px 40px;
+    grid-template-columns: 1fr 57px 70px 36px;
     gap: var(--s-1);
     padding: var(--s-1) 0;
     border-bottom: 1px solid var(--g3);

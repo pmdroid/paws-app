@@ -1055,10 +1055,14 @@ async function itemRisk(
     ? {
         state: checkState(step.state),
         detail: step.detail?.trim() || null,
+        code: step.code ?? null,
         head: blank(current.progress!.head),
       }
     : check
-      ? { state: check.state, detail: check.detail?.trim() || null, head: current.verdict!.headSha }
+      ? {
+          ...{ state: check.state, detail: check.detail?.trim() || null, code: null },
+          head: current.verdict!.headSha,
+        }
       : null;
   if (stored === null && securityReview === null && display == null) return null;
   const lists = new Map((stored?.matches ?? []).map((match) => [match.path, match.lists]));

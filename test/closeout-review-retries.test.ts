@@ -214,6 +214,7 @@ test("failOn filters keys and clean independence failures spend no budget", asyn
     const exhausted = await decision(fx.input());
     expect(exhausted.decision).toBe("blocked");
     expect(exhausted.items[0]?.message).toContain("3 of 3 allowed failed review attempts");
+    expect(exhausted.items[0]?.reviewLimit).toBe(3);
     expect((await fx.review([])).ok).toBe(false);
   } finally {
     fx.close();

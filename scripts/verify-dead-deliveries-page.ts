@@ -75,8 +75,6 @@ try {
     await page.emulateMedia({ colorScheme: "light" });
     await page.goto(`http://127.0.0.1:${server.port}/dashboard/issues/${item.id}`);
     await page.locator(".issue-layout").waitFor();
-    const detailed = page.locator('#issue-view-toggle[data-mode="detailed"]');
-    if (await detailed.isVisible()) await detailed.click();
     await page.locator('.issue-layout[data-issue-view="detailed"]').waitFor();
     const toggle = page.locator(".work-details-open");
     if (await toggle.isVisible()) await toggle.click();

@@ -1,5 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { parseWorkFiles, renderWorkFiles, sendWorkFiles, WORK_FILES_API_PATH } from "./work-files";
+import { fullStatusFixture, issueResource } from "../../test/fixtures";
+import {
+  standaloneWork,
+  parseWorkFiles,
+  renderWorkFiles,
+  sendWorkFiles,
+  WORK_FILES_API_PATH,
+} from "./work-files";
 
 const answer = (canAdd: boolean) => ({
   itemId: "01J",
@@ -37,7 +44,7 @@ const answer = (canAdd: boolean) => ({
 
 describe("work item files", () => {
   test("lists attached and made files with download links, and escapes names", () => {
-    const html = renderWorkFiles(parseWorkFiles(answer(true))!);
+    const html = renderWorkFiles(parseWorkFiles(answer(true))!, true);
     expect(html).toContain('<h2 id="issue-files-heading">Files</h2>');
     expect(html).toContain(
       `href="${WORK_FILES_API_PATH}/01A" download="&lt;b&gt;report&lt;/b&gt;.md"`,
@@ -51,8 +58,35 @@ describe("work item files", () => {
     expect(html).toContain("Up to 10 files, 10 MiB each and 15 MiB in all");
   });
 
+  test("only standalone Paws work offers a picker, even when the API permits uploads", () => {
+    const detail = issueResource(fullStatusFixture(), "ENG-101");
+    const session = { pawsOnly: true, mirrorQuestions: false, activities: [], questions: [] };
+    delete detail.issue.source;
+    expect(standaloneWork({ issue: detail.issue, session })).toBe(true);
+    expect(standaloneWork({ issue: detail.issue })).toBe(false);
+    expect(standaloneWork({ issue: detail.issue, session: { ...session, pawsOnly: false } })).toBe(
+      false,
+    );
+    expect(
+      standaloneWork({ issue: detail.issue, session: { ...session, tracker: "Linear" } }),
+    ).toBe(false);
+    detail.issue.source = { label: "Linear", url: null };
+    const standalone = standaloneWork({ issue: detail.issue, session });
+    expect(standalone).toBe(false);
+    const files = parseWorkFiles(answer(true))!;
+    const html = renderWorkFiles(files, standalone);
+    expect(html).toContain("summary.pdf");
+    expect(html).toContain("report");
+    expect(html).not.toContain("Choose files");
+    expect(html).not.toContain('type="file"');
+    expect(renderWorkFiles({ ...files, inputs: [], outputs: [] }, standalone)).toBe("");
+    expect(renderWorkFiles(parseWorkFiles(answer(false))!, standalone)).not.toContain(
+      "data-work-files-reason",
+    );
+  });
+
   test("a person who may not add files sees why, and no form", () => {
-    const html = renderWorkFiles(parseWorkFiles(answer(false))!);
+    const html = renderWorkFiles(parseWorkFiles(answer(false))!, true);
     expect(html).not.toContain("<form");
     expect(html).toContain("Only the person who started this work");
   });

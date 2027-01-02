@@ -33,7 +33,12 @@ const RISKS: Record<string, StatusItemRisk> = {
     base: "b".repeat(40),
     classifiedAt: "2026-10-27T01:00:00.000Z",
     paths: [],
-    securityReview: { state: "skipped", detail: "no changed path matches", head: HEAD },
+    securityReview: {
+      state: "skipped",
+      detail: "no changed path matches",
+      code: "no_path_matches",
+      head: HEAD,
+    },
   },
 };
 const detail = (id: string): IssueDetailResponse | null =>

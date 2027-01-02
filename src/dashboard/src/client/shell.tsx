@@ -17,9 +17,9 @@ import {
 } from "react-router";
 import {
   ChevronsLeft,
+  ChevronLeft,
   ChevronRight,
   Copy,
-  Layers,
   Inbox,
   Info,
   CircleAlert,
@@ -72,7 +72,6 @@ import {
   typing,
 } from "./shortcuts";
 import { KeyboardFooter } from "./ui/design";
-import type { IssueViewToggle } from "./issue-layout";
 import { Button } from "./ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from "./ui/sheet";
 import {
@@ -492,29 +491,7 @@ export function Navigation({
 interface PageDetail {
   issueId: string | null;
   entityId: string;
-  view?: IssueViewToggle;
   status?: ViewStatus;
-}
-
-function IssueViewButton({ view }: { view: IssueViewToggle }) {
-  return (
-    <Button
-      type="button"
-      variant="neutral"
-      size="compact"
-      className="shrink-0 px-2.5"
-      id="issue-view-toggle"
-      title={view.label}
-      aria-label={view.label}
-      data-action={view.action}
-      {...(view.action === "issue-mode"
-        ? { "data-mode": view.value }
-        : { "data-full": view.value })}
-    >
-      <Layers size={14} aria-hidden="true" />
-      <span>{view.label}</span>
-    </Button>
-  );
 }
 
 export function Breadcrumb({
@@ -591,8 +568,13 @@ export function Breadcrumb({
           </>
         ) : detail && route.view === "issues" ? (
           <>
-            <Link to={routePath({ view: "issues", id: null })} className="ds-crumb shrink-0">
-              {title}
+            <Link
+              to={routePath({ view: "issues", id: null })}
+              className="ds-crumb issue-back-link shrink-0"
+              aria-label={title}
+            >
+              <ChevronLeft size={15} aria-hidden="true" />
+              <span>{title}</span>
             </Link>
             <span aria-hidden="true" className="ds-crumb-sep">
               /
@@ -1006,9 +988,7 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
             )}
             {authenticated && route.view === "costs" && <MonthlySpend key={workspaceReader()} />}
             <div className="flex shrink-0 items-center gap-2 workspace-actions">
-              {authenticated && issueDetail && detail?.view && (
-                <IssueViewButton view={detail.view} />
-              )}
+              {authenticated && issueDetail && <div id="issue-toolbar" />}
               {authenticated && (
                 <CommandPalette onNavigate={(path) => void router.navigate(path)} />
               )}

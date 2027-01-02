@@ -17,15 +17,18 @@
   gap: 6px;
   align-items: center;
 }
+.issue-page .issue-results > [data-result-pull] + .results-card {
+  border-top: 0;
+}
 dialog#issue-details .issue-rail > section:first-child > h2:first-child {
   display: none;
 }
-#issue-details .work-disclosure {
+:is(#issue-details, #issue-history) .work-disclosure {
   margin: 0;
   padding: 0;
   min-width: 0;
 }
-#issue-details .work-disclosure > summary {
+:is(#issue-details, #issue-history) .work-disclosure > summary {
   display: flex;
   align-items: center;
   gap: 9px;
@@ -38,63 +41,33 @@ dialog#issue-details .issue-rail > section:first-child > h2:first-child {
   font-weight: 500;
   color: var(--g8);
 }
-#issue-details .work-disclosure > summary::before,
-#issue-details .work-disclosure > summary::after,
-#issue-details .work-disclosure > summary::-webkit-details-marker {
+:is(#issue-details, #issue-history) .work-disclosure > summary::before,
+:is(#issue-details, #issue-history) .work-disclosure > summary::after,
+:is(#issue-details, #issue-history) .work-disclosure > summary::-webkit-details-marker {
   display: none;
 }
-#issue-details .work-disclosure > summary:hover,
+:is(#issue-details, #issue-history) .work-disclosure > summary:hover,
 #issue-details .issue-actions > :is(a, button):hover {
   color: var(--accent-fg);
 }
-#issue-details .work-disclosure > summary svg {
+:is(#issue-details, #issue-history) .work-disclosure > summary svg {
   color: var(--g7);
 }
-#issue-details .work-disclosure > summary svg:last-child {
+:is(#issue-details, #issue-history) .work-disclosure > summary svg:last-child {
   margin-left: auto;
 }
-#issue-details .work-disclosure[open] > summary svg:last-child {
+:is(#issue-details, #issue-history) .work-disclosure[open] > summary svg:last-child {
   transform: rotate(180deg);
 }
 
 .issue-layout .work-request {
-  border-bottom: var(--hair);
-  margin: 0 0 20px;
-  padding: 0 0 18px;
+  margin: 0;
+  padding-block: var(--s-4);
   min-width: 0;
 }
-.issue-layout .work-request #issue-request-toggle {
-  display: flex;
-  width: fit-content;
-  align-items: center;
-  list-style: none;
-  margin: 0;
-  gap: 8px;
-  padding: 0;
-  cursor: pointer;
-  color: var(--g9);
-  font-size: var(--t-head);
-  line-height: 24px;
-  font-weight: 600;
-  letter-spacing: -0.016em;
-}
-.issue-layout .work-request #issue-request-toggle::before,
-.issue-layout .work-request #issue-request-toggle::after,
-.issue-layout .work-request #issue-request-toggle::-webkit-details-marker {
-  display: none;
-}
-.issue-layout .work-request #issue-request-toggle:hover {
-  color: var(--accent-fg);
-}
-.work-request summary svg {
-  color: var(--g7);
-}
-.work-request:not([open]) summary svg {
-  transform: rotate(-90deg);
-}
-.issue-layout .work-request:not([open]) {
-  padding-bottom: 12px;
-  margin-bottom: 14px;
+.issue-layout .work-request [data-request-description] > :first-child,
+.work-request [data-request-acceptance]:first-child > h3 {
+  margin-top: 0;
 }
 .issue-layout .work-request #issue-description {
   font-size: 14px;
@@ -109,6 +82,12 @@ dialog#issue-details .issue-rail > section:first-child > h2:first-child {
   white-space: pre-wrap;
   color: inherit;
 }
+.issue-layout .work-request code {
+  font-size: 0.92em;
+  background: var(--g2);
+  border-radius: var(--radius-s);
+  padding-inline: 3px;
+}
 .issue-layout .work-request h3 {
   font-size: var(--t-body);
   color: var(--g9);
@@ -122,80 +101,41 @@ dialog#issue-details .issue-rail > section:first-child > h2:first-child {
 }
 .issue-layout .work-request li {
   margin: 0;
-  padding: 1px 0 1px 2px;
+  padding: 3px 0 3px 2px;
 }
 .issue-layout .work-request li::marker {
   color: var(--g6);
 }
-@media (max-width: 760px) {
-  .issue-layout .work-request {
-    padding-bottom: 15px;
-    margin-bottom: 16px;
-  }
-}
-@media (min-width: 801px) and (min-height: 680px) and (max-height: 810px) {
-  [data-work-view] .issue-layout:has(.work-request[open]) .issue-intro {
-    padding: 13px 0 11px;
-  }
-  [data-work-view] .issue-layout [data-issue-slot="next"]:has(.work-request[open]) {
-    padding-top: 12px;
-  }
-  .issue-layout .work-request[open] {
-    padding-bottom: 12px;
-    margin-bottom: 14px;
-  }
-  .issue-layout .work-request h3 {
-    margin-top: 9px;
-  }
-  .issue-layout .work-request[open] + .work-progress {
-    padding-bottom: 12px;
-  }
-  .issue-layout .work-request[open] + .work-progress ol {
-    margin-top: 12px;
-  }
-}
-
-@media (min-width: 801px) and (min-height: 680px) {
-  [data-work-view]
-    .issue-document:has(.work-request[open])
-    .work-evidence:has(#issue-closeout-body:not([hidden])) {
-    max-height: clamp(144px, calc(100cqh - 650px), 320px);
-  }
-  [data-work-view] .issue-layout .issue-document:has(.work-request[open]):has(.issue-conversation) {
-    overflow-y: auto;
-    scrollbar-width: thin;
-  }
-}
-#issue-details #issue-costs:not([hidden]) {
+.issue-run-summary #issue-costs:not([hidden]) {
   padding-block: 10px;
   border-top: var(--hair);
 }
-#issue-details .work-costs > summary {
+.issue-run-summary .work-costs > summary {
   font-weight: 550;
   color: var(--g9);
 }
-#issue-details .work-costs > summary span {
+.issue-run-summary .work-costs > summary span {
   margin-left: auto;
   text-align: right;
   overflow-wrap: anywhere;
   font-weight: 500;
 }
-#issue-details .work-costs > summary svg:last-child {
+.issue-run-summary .work-costs > summary svg:last-child {
   margin-left: 0;
 }
-#issue-details .work-costs dl {
+.issue-run-summary .work-costs dl {
   margin: 0 0 6px;
 }
-#issue-details .work-costs dl > div {
+.issue-run-summary .work-costs dl > div {
   display: flex;
   justify-content: space-between;
   gap: 10px;
   padding: 5px 0;
 }
-#issue-details .work-costs dt {
+.issue-run-summary .work-costs dt {
   color: var(--g7);
 }
-#issue-details .work-costs dd {
+.issue-run-summary .work-costs dd {
   text-align: right;
   overflow-wrap: anywhere;
 }
@@ -229,34 +169,117 @@ dialog#issue-details .issue-rail > section:first-child > h2:first-child {
 #issue-details .issue-actions a svg {
   margin-inline-start: auto;
 }
+#issue-toolbar:not(:has(.issue-intro-actions)),
+#issue-toolbar [data-issue-slot="controls"]:not(:has(#execution-controls:not([hidden]))),
+#issue-control-status:empty {
+  display: none;
+}
+#issue-toolbar .issue-intro-actions,
+#issue-toolbar #execution-controls .row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: nowrap;
+}
+#issue-toolbar :is(.work-details-open, summary, [data-control]:not([data-control="stop"])) {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  width: auto;
+  min-width: 32px;
+  min-height: 30px;
+  height: 30px;
+  border: 1px solid var(--g4);
+  padding: 2px 7px;
+  font-size: var(--t-meta);
+  border-radius: var(--radius-s);
+  white-space: nowrap;
+}
+#issue-toolbar svg {
+  width: 15px;
+  height: 15px;
+}
+/* Why: Extend the compact controls' tap areas into the space above and below them. */
+#issue-toolbar :is(.work-details-open, summary, [data-control]:not([data-control="stop"]))::after {
+  content: "";
+  position: absolute;
+  inset: -5px -2px;
+}
+#issue-toolbar .stop-confirm {
+  position: absolute;
+  inset: calc(100% + 4px) 8px auto auto;
+  width: min(300px, 100vw - 16px);
+  padding: var(--s-3);
+  border: 1px solid var(--g4);
+  border-radius: var(--radius-s);
+  background: var(--g0);
+  color: var(--g9);
+  font-size: var(--t-body);
+  white-space: normal;
+  box-shadow: 0 4px 16px #0002;
+}
+#issue-toolbar .stop-confirm p {
+  margin: 0 0 var(--s-2);
+}
+#issue-toolbar [data-control="stop"] {
+  width: auto;
+  min-height: 36px;
+  padding-inline: var(--s-3);
+  border: 1px solid currentColor;
+  color: var(--bad-text);
+}
+#issue-toolbar details {
+  gap: 0;
+}
+.issue-back-link svg {
+  display: none;
+}
 @media (max-width: 700px) {
-  .issue-layout .issue-headline {
-    flex-wrap: wrap;
-    gap: 10px;
+  [data-work-view] .ds-topbar:has(#issue-toolbar .issue-intro-actions) {
+    flex-wrap: nowrap;
+    min-height: 46px;
   }
-  .issue-layout .issue-headline .issue-intro-actions:has(#execution-controls:not([hidden])) {
-    width: 100%;
-    justify-content: space-between;
-  }
-  .issue-layout .issue-headline .issue-intro-actions {
-    gap: 6px;
-  }
-  .issue-layout
-    .issue-headline
-    :is(.work-details-open, #execution-controls button, #execution-controls summary) {
-    padding-inline: 9px;
-  }
-  #issue-details .work-disclosure > summary,
+  :is(#issue-details, #issue-history) .work-disclosure > summary,
   #issue-details .issue-actions > :is(a, button) {
     min-height: 44px;
   }
 }
-@media (max-width: 360px) {
-  .issue-layout .issue-headline .work-details-open svg {
+@media (max-width: 425px) {
+  [data-work-view]
+    .ds-topbar:has(#issue-toolbar .issue-intro-actions)
+    .issue-back-link
+    + .ds-crumb-sep,
+  .ds-topbar:has(#issue-toolbar .issue-intro-actions) .issue-back-link span {
     display: none;
   }
-  .issue-layout .issue-headline #execution-controls > div {
-    gap: 5px;
+  .ds-topbar:has(#issue-toolbar .issue-intro-actions) .issue-back-link svg {
+    display: block;
+  }
+}
+@media (max-width: 520px) {
+  #issue-toolbar .row > button span,
+  #issue-toolbar:has(.row > button) .work-details-open span {
+    display: none;
+  }
+}
+@media (max-width: 374px) {
+  #issue-toolbar .work-details-open span {
+    display: none;
+  }
+  #issue-toolbar .row:has(> button) summary span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
+@media (max-width: 349px) {
+  #issue-toolbar .row:not(:has(> button)) summary svg {
+    display: none;
   }
 }
 

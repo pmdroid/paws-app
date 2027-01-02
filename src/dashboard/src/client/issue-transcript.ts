@@ -1,3 +1,4 @@
+import { reviewNotice } from "./agent-mark";
 import { pastAgentName } from "./agents";
 import { ArrowUp, ChevronDown, SlidersHorizontal, LoaderCircle } from "lucide-react";
 import { issueIcon } from "./issue-icons";
@@ -16,13 +17,19 @@ import {
   sessionMessageSending,
   sessionMessageStatus,
 } from "./session-message";
-import { transcriptGroups, activityGroup, type TranscriptGroup } from "./transcript-filter";
-import { transcriptHeading } from "./issue-layout";
+import {
+  transcriptGroups,
+  conversationFilters,
+  activityGroup,
+  type TranscriptGroup,
+} from "./transcript-filter";
 
 export const TIMELINE_LIMIT = 20;
 export const OUTPUT_LINES = 40;
 export const OUTPUT_CHARS = 4000;
 const SUMMARY_CHARS = 240;
+
+type ChatActivity = StatusActivity & { pawsUpdate?: boolean };
 
 export interface TranscriptPreviewInput {
   run: StatusRun | undefined;
@@ -32,14 +39,15 @@ export interface TranscriptPreviewInput {
   /* Why: Whether a fold is open; kept outside the markup so a refresh keeps it. `fallback` is the fold's default: diffs start open, output and long updates closed. */
   open: (key: string, fallback: boolean) => boolean;
   plain: (text: string) => string;
-  full?: boolean;
+  earlier?: number;
   questions?: string;
+  questionsOnIssue?: boolean;
   working?: boolean;
   setup?: string;
   setupAt?: number;
   checks?: string;
   session?: StatusSessionTimeline;
-  transcript?: readonly StatusActivity[];
+  transcript?: readonly ChatActivity[];
   filters: readonly TranscriptGroup[];
 }
 
@@ -82,7 +90,7 @@ export function boundOutput(
 const lines = (count: number) => `${count} ${count === 1 ? "line" : "lines"}`;
 
 function entryHtml(
-  entry: StatusActivity,
+  entry: ChatActivity,
   key: string,
   input: Pick<TranscriptPreviewInput, "open" | "plain" | "transcriptHref" | "run">,
 ): string {
@@ -112,7 +120,22 @@ function entryHtml(
   const formatted = esc(summary).replace(/`([^`\n]+)`/g, "<code>$1</code>");
   const paragraph = kind.title && summary ? `<p class="issue-feed-text">${formatted}</p>` : "";
   const icon = bodyKind === "diff" ? "edit" : kind.icon;
-  if (!body) return feedEntry({ icon, title, time, body: paragraph, kind: esc(entry.kind) });
+  const renderEntry = (content: string) => {
+    if (entry.pawsUpdate && entry.kind === "thought") {
+      const review = reviewNotice(summary);
+      const notice = review ? `<span title="${esc(summary)}">${review}</span>` : formatted;
+      return `<article class="issue-feed-entry issue-paws-update" data-feed-kind="paws" tabindex="-1"><b><span>Paws</span></b><div>${notice}</div>${time}${content}</article>`;
+    }
+    return feedEntry({
+      icon,
+      title,
+      time,
+      body: paragraph + content,
+      kind: esc(entry.kind),
+      agent: input.run?.agent,
+    });
+  };
+  if (!body) return renderEntry("");
   const bounded = boundOutput(body, bodyKind === "diff" ? "head" : "tail");
   const open = input.open(key, bodyKind === "diff");
   const cut =
@@ -136,19 +159,28 @@ function entryHtml(
     open,
     toggle: esc(key),
   });
-  return feedEntry({ icon, title, time, body: `${paragraph}${fold}`, kind: esc(entry.kind) });
+  return renderEntry(fold);
+}
+
+function filterLabel(filters: readonly TranscriptGroup[], count: number): string {
+  if (filters.length === count) return "All activity";
+  if (filters.length === 1)
+    return filters[0] === "messages" ? "Agent only" : transcriptGroups[filters[0]!];
+  if (
+    filters.length === conversationFilters.length &&
+    conversationFilters.every((key) => filters.includes(key))
+  )
+    return "Conversation";
+  if (filters.length === 2 && filters.includes("messages") && filters.includes("replies"))
+    return "Messages";
+  return `${filters.length} types`;
 }
 
 function filterControls(input: TranscriptPreviewInput): string {
   if (!input.run && !input.session?.activities.length) return "";
   const { filters } = input;
   const groups = Object.keys(transcriptGroups) as TranscriptGroup[];
-  const label =
-    filters.length === groups.length
-      ? "All activity"
-      : filters.length === 1
-        ? transcriptGroups[filters[0]!]
-        : `${filters.length} types`;
+  const label = filterLabel(filters, groups.length);
   const options = groups
     .map(
       (group) =>
@@ -158,12 +190,12 @@ function filterControls(input: TranscriptPreviewInput): string {
   return `<div data-design-primitive><div class="issue-feed-filter">
     <button type="button" id="transcript-filter" aria-label="Filter transcript" aria-expanded="false" aria-controls="transcript-options">${issueIcon(SlidersHorizontal)}${label}${issueIcon(ChevronDown)}</button>
     <div id="transcript-options" role="group" aria-label="Show in transcript" hidden><b>Show in transcript</b>${options}
-      <div><button type="button" id="transcript-reset" data-action="transcript-filter" data-group="reset">Messages only</button><button type="button" id="transcript-all" data-action="transcript-filter" data-group="all">Show all</button></div>
+      <div><button type="button" id="transcript-agent" data-action="transcript-filter" data-group="agent">Agent only</button><button type="button" id="transcript-reset" data-action="transcript-filter" data-group="reset">Conversation</button><button type="button" id="transcript-all" data-action="transcript-filter" data-group="all">Show all</button></div>
     </div>
   </div></div>`;
 }
 
-type ChatEntry = { entry: StatusActivity; key: string; author?: string };
+type ChatEntry = { entry: ChatActivity; key: string; author?: string };
 
 const TURN_END = "Agent turn ended";
 
@@ -219,6 +251,11 @@ function conversation({
   transcript = [],
 }: TranscriptPreviewInput): ChatEntry[] {
   const activity = run?.activity ?? [];
+  const notices = new Set(
+    session?.activities
+      .filter((post) => post.pawsUpdate)
+      .map((post) => post.at + "\n" + post.body.trim()),
+  );
   const known = new Set(activity.map((entry) => entry.at + "\n" + entry.text.trim()));
   const repeats = (post: StatusSessionTimeline["activities"][number]) =>
     known.has(post.at + "\n" + post.body.trim());
@@ -233,7 +270,12 @@ function conversation({
       .map((post) => ({ at: post.at, text: post.body })),
   ];
   const entries: ChatEntry[] = [
-    ...activity.map((entry, index) => ({ entry, key: `transcript:${run!.id}:${index}` })),
+    ...activity.map((entry, index) => ({
+      entry: notices.has(entry.at + "\n" + entry.text.trim())
+        ? { ...entry, pawsUpdate: true }
+        : entry,
+      key: `transcript:${run!.id}:${index}`,
+    })),
     ...transcriptEntries(transcript, run?.id ?? "", said, mirroredCalls(calls, transcript)),
   ];
   if (!session) return entries.sort((a, b) => Date.parse(a.entry.at) - Date.parse(b.entry.at));
@@ -248,7 +290,7 @@ function conversation({
           ? "action"
           : "thought";
     entries.push({
-      entry: { at: post.at, kind, text: message?.text ?? post.body },
+      entry: { at: post.at, kind, text: message?.text ?? post.body, pawsUpdate: post.pawsUpdate },
       key: `session:${post.at}:${i}`,
       ...(post.personMessage
         ? {
@@ -293,12 +335,23 @@ export function transcriptPreview(input: TranscriptPreviewInput): string {
   const { run } = input;
   const activity = conversation(input);
   const matches = activity.filter(({ entry }) =>
-    input.filters.includes(DIFF_LINE.test(entry.text) ? "changes" : activityGroup[entry.kind]),
+    input.filters.includes(
+      entry.pawsUpdate
+        ? "paws"
+        : DIFF_LINE.test(entry.text)
+          ? "changes"
+          : activityGroup[entry.kind],
+    ),
   );
-  const entries = input.full ? matches : matches.slice(-TIMELINE_LIMIT);
+  const limit = TIMELINE_LIMIT + (input.earlier ?? 0);
+  const entries = matches.slice(-limit);
+  const more =
+    input.earlier === undefined
+      ? ""
+      : '<button type="button" class="issue-text-action" data-earlier-updates>Show earlier updates</button>';
   const count =
-    matches.length > TIMELINE_LIMIT && !input.full
-      ? `<p class="issue-feed-meta">Latest ${TIMELINE_LIMIT} of ${matches.length} updates.</p>`
+    matches.length > limit
+      ? `<p class="issue-feed-meta">Latest ${limit} of ${matches.length} updates. ${more}</p>`
       : "";
   const disconnected = input.disconnected
     ? `<p class="issue-feed-meta" data-transcript-disconnected>Paws has had no recent report from this run, so the latest updates may be missing.</p>`
@@ -314,10 +367,11 @@ export function transcriptPreview(input: TranscriptPreviewInput): string {
     rows.splice(next, 0, `<article class="issue-check-update">${setup}</article>`);
   const list = rows.length
     ? `<div data-design-primitive><div class="issue-feed" role="feed" aria-label="Recent agent updates">${rows.join("")}</div></div>`
-    : input.questions
+    : input.questions && !input.questionsOnIssue
       ? ""
       : `<p class="issue-feed-meta">${activity.length ? "No updates match this filter." : run ? "No agent updates yet." : "No agent run yet."}</p>`;
-  return `<section class="issue-line-section issue-transcript" aria-labelledby="issue-transcript-heading"><div class="issue-feed-toolbar">${transcriptHeading({ full: input.full, run: run !== undefined, transcriptHref: input.transcriptHref })}${filterControls(input)}</div><div class="issue-chat" data-chat="${esc(run?.id ?? "")}">${disconnected}${count}${list}${next < 0 ? setup : ""}${input.questions ?? ""}${working}${input.checks ?? ""}</div></section>`;
+  const filters = filterControls(input);
+  return `<section class="issue-line-section issue-transcript" aria-label="Agent transcript">${filters ? `<div class="issue-feed-toolbar">${filters}</div>` : ""}<div class="issue-chat" data-chat="${esc(run?.id ?? "")}">${disconnected}${count}${list}${next < 0 ? setup : ""}${input.questionsOnIssue ? "" : (input.questions ?? "")}${working}${input.checks ?? ""}</div></section>`;
 }
 
 export interface SteerView {

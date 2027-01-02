@@ -1,5 +1,5 @@
 import { RunnerSetup } from "./onboarding-runner";
-import { MOVED_PLUGINS } from "../../../plugins/shipped";
+import { AgentMark } from "./agent-mark";
 import { useEffect, useState } from "react";
 import { journalCaught } from "../journal";
 import { usualChoice, type DefaultProvider } from "./agent-provider";
@@ -25,39 +25,6 @@ type Plugin = {
   offer?: Offer;
   provider?: string;
 };
-
-const agentArt = {
-  burst: "M12 2v20M2 12h20M5 5l14 14M19 5 5 19M8 3l8 18M3 16l18-8M21 16 3 8M16 3 8 21",
-  frame: "M3 3h18v18H3zM9 8h6v8H9z",
-  code: "M8 6l-6 6 6 6m8-12 6 6-6 6M14 3l-4 18",
-};
-
-function AgentMark({ id }: { id?: string }) {
-  const icon = MOVED_PLUGINS.find((p) => p.kind + ":" + p.id === id)?.setupIcon;
-  const size = id ? 19 : 17;
-  return (
-    <svg
-      aria-hidden="true"
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.85"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      {id ? (
-        <path d={agentArt[icon ?? "code"]} />
-      ) : (
-        <>
-          <circle cx="12" cy="12" r="9" />
-          <path d="m8 12 3 3 5-6" />
-        </>
-      )}
-    </svg>
-  );
-}
 
 function plugins({ packages, settings }: Catalog) {
   const rows = new Map<string, Plugin>();
