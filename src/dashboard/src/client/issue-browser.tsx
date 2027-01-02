@@ -51,6 +51,7 @@ import {
   NO_PROJECT_FILTER,
   type IssueStateFilter,
 } from "./issue-filter";
+import { showsCancelled, shownTab } from "./board-view";
 import { themedMarkup } from "./theme";
 import { ISSUE_START_PANEL, NEW_WORK_PANEL } from "./work-panel";
 import { flowHref, waitText } from "./issue-flow";
@@ -328,7 +329,7 @@ function initialFilters({ search, savedOwner, list }: Props) {
   const params = new URLSearchParams(search);
   return {
     ...defaults,
-    tab: parsed.state,
+    tab: shownTab(parsed.state),
     query: parsed.query,
     mine: parsed.owner === "mine",
     project:
@@ -501,7 +502,9 @@ function Preview({
 
 export function IssueBrowser(props: Props) {
   const { list, newWork, open, local, updateSearch, reload } = props;
-  const work = workRows(props);
+  const cancelled = showsCancelled();
+  const work = workRows(props).filter((w) => cancelled || lane(w) !== "cancelled");
+  const shownTabs = tabs.filter(([tab]) => cancelled || tab !== "cancelled");
   const [filters, set] = useState(() => initialFilters(props));
   // Why: A link can hold an agent's ID, and its label may arrive after the first paint.
   const f = { ...filters, agent: pastAgentName(filters.agent) };
@@ -791,7 +794,7 @@ export function IssueBrowser(props: Props) {
       <h1 className="sr-only">Issues</h1>
       <div className="ov-top">
         <div className="line ov-tabs">
-          {tabs.map(([tab, name]) => (
+          {shownTabs.map(([tab, name]) => (
             <button
               key={tab}
               aria-pressed={f.tab === tab}

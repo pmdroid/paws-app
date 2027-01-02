@@ -127,7 +127,11 @@ test("the transcript route answers JSON entries when the page asks for them", as
   mkdirSync(join(home, "runs", run.id), { recursive: true });
   writeFileSync(
     join(home, "runs", run.id, "acp.jsonl"),
-    [message("First line\n\nwith a blank line"), message(" continues")]
+    [
+      message("First line\n\nwith a blank line"),
+      message(" continues"),
+      { event: { type: "prompt_complete", stopReason: "end_turn" } },
+    ]
       .map((x) => JSON.stringify({ t: "2026-10-19T10:00:00.000Z", ...x }) + "\n")
       .join(""),
   );
@@ -145,6 +149,13 @@ test("the transcript route answers JSON entries when the page asks for them", as
       text: "First line\n\nwith a blank line continues",
       session: 1,
     },
+    {
+      at: "2026-10-19T10:00:00.000Z",
+      kind: "system",
+      text: "Agent turn ended: end_turn",
+      session: 1,
+      turnEnded: true,
+    },
   ]);
   const plain = (await handleStatusRequest(new Request(url), options))!;
   expect(plain.headers.get("content-type")).toContain("text/plain");
@@ -160,4 +171,19 @@ test("the transcript route answers JSON entries when the page asks for them", as
   ))!;
   expect(hidden.status).toBe(404);
   await close();
+});
+
+test("adjacent runner progress and agent text keep their own authors", () => {
+  const notice = { event: { type: "progress", text: "Running review." } };
+  const source = Buffer.from(
+    [message("Before"), notice, message("After"), message(" review")]
+      .map((row) => JSON.stringify(row))
+      .join("\n"),
+  );
+  const entries = [...parseTranscript([source], new Date(0).toISOString(), {})];
+  expect(entries.map((row) => [row.text, row.pawsUpdate])).toEqual([
+    ["Before", undefined],
+    ["Running review.", true],
+    ["After review", undefined],
+  ]);
 });

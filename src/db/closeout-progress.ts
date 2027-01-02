@@ -1,6 +1,7 @@
 import { storedRow } from "./stored-row";
 import {
   CLOSEOUT_STEP_STATES,
+  type CloseoutCheckCode,
   type CloseoutStepCause,
   type CloseoutStepKind,
   type CloseoutStepState,
@@ -70,6 +71,7 @@ export type CloseoutStepWrite = {
   state: CloseoutStepState;
   command: string;
   detail: string | null;
+  code?: CloseoutCheckCode | null;
   attempt: number;
   timeoutSeconds: number | null;
   startedAt: number | null;
@@ -87,7 +89,6 @@ export type CloseoutStepWrite = {
   durationMs?: number | null;
   tokens?: number | null;
   failOn?: "P0" | "P1" | "P2" | "P3" | null;
-  issueMatch?: import("../core").ReviewedMatch;
   preExisting?: readonly number[] | null;
   failedTests?: CloseoutFailedTests | null;
   testSelection?: CloseoutTestSelection | null;
@@ -131,6 +132,7 @@ export function* stopRunningCloseoutSteps(
       .set({
         state: "blocked",
         detail: `Stopped: ${reason}`,
+        code: null,
         finishedAt: now,
         liveTail: null,
         liveAt: null,
@@ -331,7 +333,6 @@ export function* upsertCloseoutStepSteps(
           truncated: closeoutStep.truncated,
           durationMs: closeoutStep.durationMs,
           tokens: closeoutStep.tokens,
-          issueMatch: closeoutStep.issueMatch,
           reviewFailOn: closeoutStep.reviewFailOn,
           reviewPreExisting: closeoutStep.reviewPreExisting,
           outputKey: closeoutStep.outputKey,
@@ -376,6 +377,7 @@ export function* upsertCloseoutStepSteps(
     state: step.state,
     command,
     detail: step.detail,
+    code: step.code ?? null,
     attempt,
     timeoutSeconds: step.timeoutSeconds,
     startedAt,
@@ -391,7 +393,6 @@ export function* upsertCloseoutStepSteps(
     durationMs,
     tokens,
     reviewFailOn: failOn,
-    issueMatch: step.issueMatch ?? (rerun ? null : (kept?.issueMatch ?? null)),
     reviewPreExisting: preExisting,
     failedTests: step.failedTests ?? null,
     testSelection: step.testSelection ?? null,
@@ -852,6 +853,7 @@ function mapStep(row: StepRow): CloseoutStepRecord {
     state: row.state,
     command: row.command,
     detail: row.detail,
+    code: row.code,
     attempt: row.attempt,
     timeoutSeconds: row.timeoutSeconds,
     startedAt: row.startedAt,
@@ -867,7 +869,6 @@ function mapStep(row: StepRow): CloseoutStepRecord {
     durationMs: row.durationMs,
     tokens: row.tokens,
     failOn: row.reviewFailOn as CloseoutStepRecord["failOn"],
-    ...(row.issueMatch ? { issueMatch: row.issueMatch } : {}),
     preExisting: indexes(row.reviewPreExisting),
     ...(row.failedTests != null ? { failedTests: row.failedTests as CloseoutFailedTests } : {}),
     ...(row.testSelection != null
@@ -1102,6 +1103,7 @@ export function* applyRunnerCloseoutStepSteps(
           timedOut: 0,
           durationMs: null,
           detail: null,
+          code: null,
           failedTests: null,
           testSelection: null,
         }

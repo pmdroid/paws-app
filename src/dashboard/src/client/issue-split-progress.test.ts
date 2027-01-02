@@ -410,7 +410,7 @@ describe("the sub-issue page", () => {
     expect(text(subIssueBackLink(first)).trim()).toBe("← Parent issue ENG-102");
     expect(subIssueBackLink(first)).toMatch(/href="[^"]*\/issues\/ENG-102"/);
     expect(text(subIssueSections(first))).toBe(
-      " Issue description Overlapping matches are ambiguous. Proposed change Add a matcher. Acceptance criteria Match one passage has a test. Out of scope Storage. ",
+      " Overlapping matches are ambiguous. Proposed change Add a matcher. Acceptance criteria Match one passage has a test. Out of scope Storage. ",
     );
     expect(text(splitRail(first))).toContain(
       "Parent ENG-102 Change limit 90 lines Required by ENG-202 Save the edit",

@@ -13,8 +13,10 @@ import {
   looksOf,
   repairExecutionsSteps,
   saveExecutionSteps,
+  TOOK_TOO_LONG,
   type Db,
   type Execution,
+  type ExecutionFailure,
   type ExecutionOutcome,
   type Job,
   type JobLoop,
@@ -24,7 +26,16 @@ import {
 import { journalCaught } from "../journal";
 
 /* Why: Nothing happened and another try is no use, such as a request that was refused. */
-export class Refused extends Error {}
+export class Refused extends Error {
+  readonly code?: ExecutionFailure;
+  constructor(
+    message: string,
+    { code, ...options }: ErrorOptions & { code?: ExecutionFailure } = {},
+  ) {
+    super(message, options);
+    this.code = code;
+  }
+}
 
 /* Why: The plugin that does it isn't there or isn't set up. It goes on once an admin changed that. */
 export class NotSetUp extends Error {}
@@ -107,10 +118,12 @@ export async function workOnExecution(
       came = { later: clock.now() + AFTER_STOP_MS, reason: "Paws was stopped meanwhile." };
     else {
       if (!refused) journalCaught(error, "executions.run", null, id);
-      came = {
-        failed: limit.aborted && !refused ? "It took too long." : errorSummary(error),
-        again: !refused,
-      };
+      if (refused) came = { failed: errorSummary(error), code: error.code, again: false };
+      else
+        came = {
+          ...(limit.aborted ? TOOK_TOO_LONG : { failed: errorSummary(error) }),
+          again: true,
+        };
     }
   }
   await store.transaction((q) => saveExecutionSteps(q, claim, came, clock.now()));

@@ -1,3 +1,11 @@
+import {
+  checkOutput,
+  outputCommand,
+  preferredStream,
+  outputLines,
+  streamToolbar,
+  runningTestProgress,
+} from "./check-output";
 import { RULECHECK_RESULT_ID, RULECHECK_RESULT_LABEL } from "../rulecheck-report";
 import { renderRecordedRulecheck } from "./rulecheck-result";
 import { journalCaught } from "../journal";
@@ -19,7 +27,6 @@ import { durationLabel, esc } from "./format";
  * five-second poll does not fold rows back up.
  */
 export interface CloseoutView {
-  linkedChecks?: boolean;
   attempt: Record<string, number>;
   open: Record<string, boolean>;
   issueCheck?: Record<string, string>;
@@ -238,6 +245,11 @@ function attemptLabel(attempt: StatusCloseoutAttempt): string {
   return "failed";
 }
 
+export function checkCommand(check: StatusCheck) {
+  if (check.kind === "verify" || check.kind === "evidence") return "";
+  return check.command;
+}
+
 export function checkBody(
   verdict: StatusVerdict,
   attempt: StatusCloseoutAttempt,
@@ -250,7 +262,7 @@ export function checkBody(
     return `<p class="issue-meta">${esc(check.detail || "Pending")}</p>`;
   if (check.kind === "evidence") return `<p class="check-command">${esc(check.command)}</p>`;
   const key = checkKey(verdict.itemId, attempt.number, check.id);
-  const wrap = view.wrap[key] === true;
+  const wrap = view.wrap[key] ?? true;
   const data = `data-item="${esc(verdict.itemId)}" data-attempt="${attempt.number}" data-check="${esc(check.id)}"`;
   const finished = check.state !== "running";
   const fullLog =
@@ -265,17 +277,10 @@ export function checkBody(
     const detail = check.detail || (check.state === "running" ? "Verification in progress." : "");
     return `${detail ? `<p class="issue-fold-note">${esc(detail)}</p>` : ""}${result ? `<pre class="whitespace-pre-wrap wrap-anywhere" aria-label="Findings and evidence">${esc(result)}</pre>` : ""}`;
   }
-  const streams = logStreams(check, log);
-  const download =
-    fullLog ||
-    (streams.stdout || streams.stderr
-      ? `<button class="btn sm ghost" type="button" data-action="download-output" ${data}>Download output</button>`
-      : "");
   const evidence =
     finished && check.evidencePath
       ? artifactLink(verdict, attempt, check, "evidence", "Evidence", engineUrl)
       : "";
-  const tools = `<div class="row"><button class="btn sm" type="button" data-action="wrap-output" ${data} aria-pressed="${wrap}">Wrap lines</button><button class="btn sm ghost" type="button" data-action="copy-check-link" ${data}>Copy link</button>${download}${evidence}</div>`;
   const truncated = check.truncated
     ? `<p class="muted" role="note">Output was cut at the size limit. ${fullLog ? `${fullLog} has the complete output.` : "The full log is available once the check finishes."}</p>`
     : "";
@@ -288,31 +293,63 @@ export function checkBody(
     ? `<p class="muted" role="alert">Could not load the log: ${esc(error)}</p>`
     : "";
   const findingText = log?.status === "loaded" ? (log.findings ?? check.findings) : check.findings;
-  const findings = findingText
-    ? `<div class="stream"><span>Findings</span><pre class="out ${wrap ? "whitespace-pre-wrap break-all" : "whitespace-pre"}" tabindex="0" data-log="${logKey(verdict.itemId, attempt.number, check.id, "findings")}">${esc(findingText)}</pre></div>`
-    : "";
-  const selectedStream = view.stream?.[key] ?? (streams.stdout ? "stdout" : "stderr");
-  const tabs = (["stdout", "stderr"] as const)
-    .map(
-      (stream) =>
-        `<button type="button" class="btn sm" data-action="check-stream" ${data} data-stream="${stream}" aria-pressed="${selectedStream === stream}">${stream}</button>`,
-    )
-    .join("");
-  const empty = !streams.stdout && !streams.stderr;
-  const logStatus =
-    log?.status === "loading"
-      ? "Loading output."
-      : check.state === "running"
-        ? "Waiting for output."
-        : "No output.";
+  const review = inline && check.kind === "review";
+  const findings =
+    review && findingText
+      ? reviewResults(findingText)
+      : findingText
+        ? `<div class="stream"><span>Findings</span><pre class="out ${wrap ? "whitespace-pre-wrap break-all" : "whitespace-pre"}" tabindex="0" data-log="${logKey(verdict.itemId, attempt.number, check.id, "findings")}">${esc(findingText)}</pre></div>`
+        : "";
+  const { terminal, empty, logStatus } = checkTerminal(
+    verdict.itemId,
+    attempt.number,
+    check,
+    view,
+    {
+      inline,
+      download: !fullLog,
+      link: true,
+    },
+  );
   const anchor = checkAnchor(attempt.number, check.id, verdict.itemId);
-  const detail = check.detail ? `<p class="closeout-check-reason">${esc(check.detail)}</p>` : "";
-  const command = check.kind === "review" ? "closeout review --independent" : check.command;
-  const terminal = `<div class="check-terminal"><div class="between terminal-toolbar"><div class="row" role="group" aria-label="Output stream">${tabs}</div></div>${output(verdict.itemId, attempt.number, check, streams, wrap, selectedStream, logStatus)}</div>`;
-  const renderedLog = inline
-    ? terminal
-    : `<details class="closeout-log" id="${anchor}-log"${finished ? "" : " data-live-log"}><summary>Logs${empty ? ` · ${logStatus}` : ""}</summary>${terminal}${tailOnly}${truncated}</details>`;
-  return `${detail}${command ? `<p class="mono check-command">$ ${esc(command)}</p>` : ""}${testSelectionLine(check.testSelection)}${failedTestList(check)}${renderedLog}${inline ? tailOnly + truncated : ""}${tools}${findings}${failed}`;
+  const failures = failedTestList(check, anchor);
+  // Why: The runner appends a plain-text copy of the failed tests to the execution note.
+  const reason =
+    inline && failures
+      ? check.detail?.split("\nFailed tests (" + check.failedTests!.total + "):")[0]
+      : check.detail;
+  const detail =
+    reason && !(inline && check.reusedFromAgentAt)
+      ? `<p class="closeout-check-reason">${esc(reason)}</p>`
+      : "";
+  const command = checkCommand(check);
+  if (inline) {
+    const links =
+      truncated || fullLog || evidence
+        ? `<div class="check-downloads">${truncated || fullLog}${evidence}</div>`
+        : "";
+    const selection = testSelectionLine(check.testSelection, anchor);
+    const visibleLog = review && empty ? "" : terminal;
+    const pending =
+      review && empty && !detail && !findings && !failed
+        ? `<p class="issue-fold-note">${logStatus}</p>`
+        : "";
+    return `${detail}${failures}${findings}${pending}${visibleLog}${tailOnly}${failed}${links}${selection}`;
+  }
+  const tools = fullLog || evidence ? `<div class="row">${fullLog}${evidence}</div>` : "";
+  const renderedLog = `<details class="closeout-log" id="${anchor}-log"${finished ? "" : " data-live-log"}><summary>Logs${empty ? ` · ${logStatus}` : ""}</summary>${terminal}${tailOnly}${truncated}</details>`;
+  return `${detail}${command ? `<p class="mono check-command">${esc(command)}</p>` : ""}${testSelectionLine(check.testSelection, anchor)}${failures}${renderedLog}${tools}${findings}${failed}`;
+}
+
+function reviewResults(text: string) {
+  // Why: Older reviews may contain free text instead of a location and priority.
+  const items = text.split(/\n(?=P[0-3] )/).map((entry) => {
+    const parts = /^(P[0-3]) ([^\n]+?): ([\s\S]+)$/.exec(entry);
+    if (!parts) return `<li>${esc(entry)}</li>`;
+    const [, priority, location, explanation] = parts;
+    return `<li><div><b>${esc(priority!)}</b><code>${esc(location!)}</code></div>${esc(explanation!)}</li>`;
+  });
+  return `<ul class="check-findings" aria-label="Review findings">${items.join("")}</ul>`;
 }
 
 const FAILED_TESTS_SHOWN = 20;
@@ -337,31 +374,75 @@ export function testSelectionText(selection: StatusTestSelection | null | undefi
   return `Ran the full suite: ${selection.reasons[0]}${more > 0 ? `, and ${more} more` : ""}${range ? ` at ${range}` : ""}`;
 }
 
-function testSelectionLine(selection: StatusTestSelection | null | undefined): string {
+function testSelectionLine(
+  selection: StatusTestSelection | null | undefined,
+  anchor: string,
+): string {
   const text = testSelectionText(selection);
-  if (!text) return "";
-  return `<p class="muted test-selection" title="${esc(selection!.reasons.join("\n"))}">${esc(text)}</p>`;
+  if (!selection || !text) return "";
+  const reasons = selection.reasons.map((reason) => `<li>${esc(reason)}</li>`).join("");
+  return `<details class="test-selection" id="${anchor}-selection"><summary>${esc(text)}</summary><ul>${reasons}</ul></details>`;
 }
 
-function failedTestList(check: StatusCheck): string {
+function failedTestList(check: StatusCheck, anchor: string): string {
   const failed: StatusFailedTests | null | undefined = check.failedTests;
   if (!failed || failed.shown.length === 0) return "";
-  const row = (test: StatusFailedTests["shown"][number]) => {
+  const row = (test: StatusFailedTests["shown"][number], index: number) => {
     const first = test.message.split("\n").find((line) => line.trim()) ?? "";
     const kind = test.kind === "failed" ? "" : `<span class="tag">${esc(test.kind)}</span>`;
     const file = test.file ? `<span class="mono failed-test-file">${esc(test.file)}</span>` : "";
-    return `<details class="failed-test"><summary><span class="failed-test-head"><b>${esc(test.name ?? test.file ?? "Unnamed test")}</b>${test.name ? file : ""}${kind}</span><span class="muted failed-test-line">${esc(first)}</span></summary><pre class="out whitespace-pre-wrap break-words">${esc(test.message)}</pre></details>`;
+    const head = `<span class="failed-test-head"><b>${esc(test.name ?? test.file ?? "Unnamed test")}</b>${kind}</span>${test.name ? file : ""}`;
+    if (test.message.trim() === first.trim())
+      return `<div class="failed-test">${head}<span class="failed-test-line">${esc(first)}</span></div>`;
+    return `<details class="failed-test" id="${anchor}-failure-${index}"><summary>${head}<span class="failed-test-line">${esc(first)}</span></summary><pre class="out whitespace-pre-wrap break-words">${esc(test.message)}</pre></details>`;
   };
   const rows = failed.shown.slice(0, FAILED_TESTS_SHOWN).map(row).join("");
   const rest = failed.shown.slice(FAILED_TESTS_SHOWN);
   const more = rest.length
-    ? `<details class="failed-tests-more"><summary>${rest.length} more</summary>${rest.map(row).join("")}</details>`
+    ? `<details class="failed-tests-more" id="${anchor}-more"><summary>${rest.length} more</summary>${rest.map((test, i) => row(test, i + FAILED_TESTS_SHOWN)).join("")}</details>`
     : "";
   const stored =
     failed.total > failed.shown.length
       ? `<p class="muted">Showing ${failed.shown.length} of ${failed.total} failed tests. The log has the rest.</p>`
       : "";
-  return `<div class="failed-tests"><h3>Failed tests (${failed.total})</h3>${rows}${more}${stored}</div>`;
+  return `<div class="failed-tests"><strong>${failed.total} failed ${failed.total === 1 ? "test" : "tests"}</strong>${rows}${more}${stored}</div>`;
+}
+
+export function checkTerminal(
+  itemId: string,
+  attempt: number,
+  check: StatusCheck,
+  view: CloseoutView,
+  { inline, download, link }: { inline: boolean; download: boolean; link: boolean },
+) {
+  const key = checkKey(itemId, attempt, check.id);
+  const log = view.logs?.[key];
+  const streams = logStreams(check, log);
+  const wrap = view.wrap[key] ?? true;
+  const data = `data-item="${esc(itemId)}" data-attempt="${attempt}" data-check="${esc(check.id)}"`;
+  const selectedStream = view.stream?.[key] ?? preferredStream(streams, check.state === "failed");
+  const inactive = selectedStream === "stdout" ? "stderr" : "stdout";
+  const inactiveKey = logKey(itemId, attempt, check.id, inactive);
+  const empty = !streams.stdout && !streams.stderr;
+  const logStatus =
+    log?.status === "loading"
+      ? "Loading output."
+      : check.state === "running"
+        ? "Waiting for output."
+        : "No output.";
+  const toolbar = streamToolbar(streams, selectedStream, data, wrap, !empty && download, link);
+  const body = output(
+    itemId,
+    attempt,
+    check,
+    streams[selectedStream],
+    wrap,
+    selectedStream,
+    logStatus,
+    inline ? checkCommand(check) : "",
+  );
+  const terminal = `<div class="check-terminal" data-inactive-reader="${inactiveKey}:${check.state === "running"}">${inline ? runningTestProgress(check) : ""}${toolbar}${body}</div>`;
+  return { terminal, empty, logStatus };
 }
 
 function logStreams(
@@ -406,24 +487,23 @@ function output(
   itemId: string,
   attempt: number,
   check: StatusCheck,
-  streams: { stdout: string; stderr: string },
+  text: string,
   wrap: boolean,
   selected: "stdout" | "stderr",
   emptyMessage: string,
+  command: string,
 ): string {
-  return (["stdout", "stderr"] as const)
-    .map((stream) => {
-      const hidden = selected === stream ? "" : " hidden";
-      const text = streams[stream];
-      return text
-        ? outputBlock(
-            ansiToHtml(text),
-            wrap,
-            ` aria-label="${stream}" data-log="${logKey(itemId, attempt, check.id, stream)}"${check.state === "running" ? " data-follow" : ""}${hidden}`,
-          )
-        : `<p class="issue-meta"${hidden}>${emptyMessage}</p>`;
-    })
-    .join("");
+  if (!text) return `${outputCommand(command)}<p class="issue-meta">${emptyMessage}</p>`;
+  const key = logKey(itemId, attempt, check.id, selected);
+  const live = check.state === "running";
+  const failed = check.state === "failed";
+  if (live || failed || outputLines(text) > 150) {
+    return checkOutput(key, text, selected, live, { wrap, failed, command });
+  }
+  return (
+    outputCommand(command) +
+    outputBlock(ansiToHtml(text), wrap, ` aria-label="${selected}" data-log="${key}"`)
+  );
 }
 
 export function transcriptHref(runId: string, engineUrl: string | null): string {

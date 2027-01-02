@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { RunnerResultSchema } from "./results";
+import { CommitAttributionSchema, RunnerResultSchema } from "./results";
 
 export const RUN_BUNDLE_CHUNK_BYTES = 524_288;
 export const RUN_BUNDLE_MAX_BYTES = 1_073_741_824;
@@ -82,6 +82,7 @@ export const RunPublicationSchema = z.discriminatedUnion("state", [
     state: z.literal("refused"),
     reason: z.enum(PUBLICATION_REFUSALS),
     message: z.string().min(1).max(4096),
+    attribution: CommitAttributionSchema.optional(),
   }),
 ]);
 export type RunPublication = z.infer<typeof RunPublicationSchema>;

@@ -146,6 +146,7 @@ These plugins have their own packages:
 | Ruby                      | `packages/plugin-language-ruby`       | `@pmdroid/paws-plugin-language-ruby`       |
 | Findings                  | `packages/plugin-findings`            | `@pmdroid/paws-plugin-findings`            |
 | Workflows                 | `packages/plugin-workflows`           | `@pmdroid/paws-plugin-workflows`           |
+| Issue match               | `packages/plugin-issue-match`         | `@pmdroid/paws-plugin-issue-match`         |
 | Pylon                     | `packages/plugin-pylon`               | `@pmdroid/paws-plugin-pylon`               |
 | Sentry                    | `packages/plugin-sentry`              | `@pmdroid/paws-plugin-sentry`              |
 | Hoot                      | `packages/plugin-hoot`                | `@pmdroid/paws-plugin-hoot`                |
@@ -1006,7 +1007,7 @@ export default () =>
   });
 ```
 
-- `step(needs, { …, run })` makes a step that runs your own code. It can need `work`, to find work and pull requests, and `quality`, to count failed checks and findings. The definition's `needs` lists the same. `works` makes a step for a coding agent on a virtual machine of its own.
+- `step(needs, { …, run })` makes a step that runs your own code. It can need `work`, to find work and pull requests, `quality`, to count failed checks and findings, `change`, to read a commit, and `helper`, to [ask a model one question](#read-a-change-and-ask-a-model). The definition's `needs` lists the same. `works` makes a step for a coding agent on a virtual machine of its own.
 - `task` is what the model has to do, in your words. Put everything that someone else wrote into `data`. Paws marks it as a quote and takes out email addresses, phone numbers and keys.
 - With `tools: true` the model can use the tools of each MCP server that has the role `helper`. See [Connect a read-only MCP server](#connect-a-read-only-mcp-server). With `code: true` it can also read the workflow's repositories. It can use nothing else.
 - `settle` runs only when the answer fits `answer`. It turns the answer into what the step gives. `choice` is the way the run goes on, and a file uses it as `when: rate.urgent`.
@@ -1017,6 +1018,35 @@ export default () =>
 A plugin can't start work. Only a person can, in a decision of the workflow. The work belongs to that person, and its text begins with a line that names your plugin and says that quoted text is no instruction. A person also has to approve the exact commit of the pull request before Paws merges it. A new commit needs a new approval. This also holds for the parts of a split.
 
 Before the install, admins read which triggers and steps the plugin adds, every line that a step can say and which facts may leave Paws.
+
+### Read a change and ask a model
+
+A step with code of its own can read what an agent changed and ask a model about it:
+
+```ts
+import { Evidence, one, Passed, step } from "@pmdroid/paws-plugin";
+import { z } from "zod";
+
+const words = step(["change", "helper"], {
+  title: "Look for unclear words",
+  takes: { change: one(Passed) },
+  gives: Evidence,
+  run: async (paws, { takes }) => {
+    const { files, whole } = await paws.change.read(takes.change);
+    const { answer, provider, model } = await paws.helper.ask({
+      task: "List the texts in this change that a customer may not understand.",
+      data: files.map(({ path, patch }) => patch ?? `${path} isn't here`).join("\n"),
+      answer: z.strictObject({ found: z.string().max(4000) }),
+    });
+    const note = whole ? "" : "\n\nSome files were left out.";
+    return { gives: { text: `${answer.found}\n\n${provider}, ${model}${note}`, things: [] } };
+  },
+});
+```
+
+- `change.read` takes only a commit that Paws itself gave the step, from `paws/implement`, `paws/closeout`, `paws/pull-request` or `paws/merge`. It returns each file with its count of lines. The patches have 60,000 characters together, or fewer if you set `most`. Paws never cuts a patch. It leaves out whole files, the largest first, and `whole` is then `false`. A binary file has no patch either.
+- `helper.ask` asks the [background helper](configuration.md#background-helpers) one question in each run of the step, and it has no tools. `task` and `data` mean the same as in `asks`. The answer has to fit `answer`, or the step fails. A step that asked can't look again later.
+- The person who writes the workflow file can [choose the model](workflows.md#choose-the-model-of-a-step). A step of yours can't have a setting with the name `provider`, `model` or `effort`.
 
 ### Look again later
 
@@ -1196,16 +1226,17 @@ In a coding agent plugin, `program` says what a VM installs and starts:
        package: "@acme/agent-acp",
        command: "dist/index.js",
        args: [],
-       limitPhrases: [],
        restoresSessions: false,
      },
      lockfile,
    };
    ```
 
-`agent` is the name of your plugin's agent, and `version` is the version of `package` in the lockfile. `command` is a file in that package: a Node script or a Linux program that speaks the Agent Client Protocol. If the file differs per processor, give `package` and `command` as `{ "linux-x64": …, "linux-arm64": … }`. `limitPhrases` are up to 8 texts with which your agent says that its usage limit is reached. Add `review: { package, command }` if a second program reviews changes.
+`agent` is the name of your plugin's agent, and `version` is the version of `package` in the lockfile. `command` is a file in that package: a Node script or a Linux program that speaks the Agent Client Protocol. If the file differs per processor, give `package` and `command` as `{ "linux-x64": …, "linux-arm64": … }`. Add `review: { package, command }` if a second program reviews changes.
 
 The lockfile may be 64 KB and may only list packages from npm, each with a sha512. A VM installs exactly these packages, without their install scripts, so an agent that needs one doesn't work. To update the agent, write the lockfile again and raise your plugin's version. Paws sends the first 8 agents to a VM.
+
+Paws doesn't read what an error message of such an agent says. Only the sign-in error of the Agent Client Protocol (code -32000) has a meaning for Paws. After any other error Paws tries the turn again and writes the agent, its version and the message, without keys, to the runner's log.
 
 ### Reuse a sleeping VM
 

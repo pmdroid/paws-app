@@ -2,6 +2,7 @@ import { z } from "zod";
 import { ISSUE_VM_WAIT_CODES } from "../core";
 import { errorBody, route, type RouteContract } from "../http-contract";
 import {
+  CLOSEOUT_CHECK_CODES,
   EVIDENCE_UPLOAD_STATES,
   ISSUE_SPLIT_STATUSES,
   ISSUE_VM_STATES,
@@ -559,6 +560,7 @@ const approval = z.object({
 });
 const checkState = z.enum(view.CHECK_STATES);
 const closeoutCheck = z.object({
+  reusedFromAgentAt: text.optional(),
   runner: text.nullish(),
   lastActivityAt: text.nullish(),
   waiting: checkWait.nullish(),
@@ -624,24 +626,7 @@ const attempt = z.object({
   startedAt: text,
   policyDigest: nullable,
 });
-const point = z.object({
-  id: text,
-  text,
-  verdict: z.enum(["met", "missing", "settled", "unclear", "not_checked"]),
-  reason: text,
-  proof: optional,
-  choice: z
-    .object({ decision: z.enum(["counts_as_met", "not_needed"]), by: text, at: text })
-    .optional(),
-});
-const issueMatch = z.object({
-  itemId: text,
-  review: text,
-  points: point.array(),
-  notAskedFor: z.array(z.object({ location: text, what: text })),
-});
 const verdict = z.object({
-  issueMatch: issueMatch.optional(),
   ...closeout,
   itemId: text,
   runId: optional,
@@ -663,7 +648,14 @@ const risk = z.object({
   base: nullable,
   classifiedAt: nullable,
   paths: z.array(z.object({ path: text, lists: z.array(z.enum(view.RISK_LISTS)) })),
-  securityReview: z.object({ state: checkState, detail: nullable, head: nullable }).nullable(),
+  securityReview: z
+    .object({
+      state: checkState,
+      detail: nullable,
+      code: z.enum(CLOSEOUT_CHECK_CODES).nullable(),
+      head: nullable,
+    })
+    .nullable(),
 });
 const ciRound = z.object({
   itemId: text,
@@ -731,6 +723,10 @@ const vmAttempt = z.object({
   timedOut: z.literal(true).optional(),
 });
 const agentCheck = z.object({
+  command: text.optional(),
+  stdout: text.optional(),
+  stderr: text.optional(),
+  truncated: flag.optional(),
   id: text,
   state: z.enum(["running", "passed", "failed"]),
   startedAt: text,
@@ -776,6 +772,7 @@ const activity = z.object({
   body: text,
   at: text,
   personMessage: flag.optional(),
+  pawsUpdate: flag.optional(),
   message: z.object({ name: text, text, queued: flag }).optional(),
 });
 const prompt = z.object({

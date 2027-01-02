@@ -58,6 +58,9 @@ type CollectOptions = Located & {
 };
 const DAY = 86_400_000;
 
+/* Security: The rule suggestions page shows its text, so nothing from inside Paws goes in it. */
+export class CollectionRefused extends Error {}
+
 async function mergedChanges(host: Located["codeHost"], repository: string, signal: AbortSignal) {
   if (!host?.mergedSince) return [];
   const now = Date.now();
@@ -149,7 +152,7 @@ export async function collectProbes(
     });
     if ("reason" in result) {
       if (result.reason !== "context-limit")
-        throw new Error(`Rule suggestion failed (${result.reason}).`);
+        throw new CollectionRefused(`Rule suggestion failed (${result.reason}).`);
       take = Math.floor(included.length / 2);
       continue;
     }
@@ -191,7 +194,7 @@ export async function collectProbes(
       ],
     };
   }
-  if (sources.length) throw new Error("Rule suggestion failed (context-limit).");
+  if (sources.length) throw new CollectionRefused("Rule suggestion failed (context-limit).");
   return {
     collection: { id, main, candidates: [], included: 0, omitted: 0, collectedAt: Date.now() },
     itemIds: [],

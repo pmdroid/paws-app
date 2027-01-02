@@ -4,7 +4,14 @@ import path from "node:path";
 import type { FakeScript } from "../src/acp/testing/script";
 import { FakeClock } from "../src/core";
 import { agentList } from "./status-world";
-import { getWorkItem, JobLoop, listOutbox, OutboxDispatcher } from "../src/db";
+import {
+  beginImplementRun,
+  getWorkItem,
+  insertQueuedItem,
+  JobLoop,
+  listOutbox,
+  OutboxDispatcher,
+} from "../src/db";
 import { sessionTimelineSteps } from "../src/dashboard/src/live/session";
 import { attachTestWork, postedTexts, testIssue } from "./start-work";
 import { emptyReview, repoLayout, stateOfPg, tickWithRestartsPg } from "./e2e-harness";
@@ -116,6 +123,38 @@ test("the agent's update shows once on the page, and its list is saved", async (
     for (const file of [planned, release])
       if (file !== "" && !existsSync(file)) writeFileSync(file, "go");
     await running;
+    await orchestrator.shutdown();
+    await close();
+    await layout.cleanup();
+  }
+}, 20_000);
+
+test("reviewer progress is recorded as a Paws notice before it reaches the transcript", async () => {
+  const layout = await repoLayout("paws-review-progress-");
+  const { db, close } = await tempStore();
+  const clock = new FakeClock(Date.now());
+  const orchestrator = attachTestWork({
+    store: db,
+    jobs: new JobLoop(db, clock),
+    outbox: new OutboxDispatcher(db, clock),
+    clock,
+    pawsRoot: layout.pawsRoot,
+    home: layout.home,
+  });
+  try {
+    const queued = await insertQueuedItem(db, { now: clock.now() });
+    const { item, run } = await beginImplementRun(db, queued.id, clock.now());
+    const body = "Running the selected reviewer.";
+    await orchestrator.reviewerEvents.progress(
+      { itemId: item.id, purpose: "review", runId: run.id, generation: 1, sequence: 1 },
+      body,
+    );
+    const page = await db.run((q) =>
+      sessionTimelineSteps(q, { ...item, linearIssueId: null, sessionKey: null }),
+    );
+    expect(page.activities).toHaveLength(1);
+    expect(page.activities[0]).toMatchObject({ body, kind: "thought", pawsUpdate: true });
+  } finally {
     await orchestrator.shutdown();
     await close();
     await layout.cleanup();

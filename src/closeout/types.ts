@@ -1,4 +1,5 @@
 import type {
+  BlockReason,
   DecisionDocument,
   DecisionItem,
   Finding,
@@ -13,7 +14,6 @@ export const CLOSEOUT_GATE: Gate = "beforePR";
 export type ReviewFindings = {
   itemId: string;
   findings: Finding[];
-  issueMatch?: import("../core").IssueMatch;
   preExisting?: readonly Finding[];
 };
 
@@ -34,7 +34,7 @@ export type GateOutcome = import("../core").CloseoutOutcome;
 
 export type RulecheckEvaluation = RulecheckResult & { mode: "shadow" | "enforce" };
 
-export type GateResult = {
+export type GateResult = BlockReason & {
   rulecheck?: RulecheckEvaluation;
   outcome: GateOutcome;
   taskId: string;

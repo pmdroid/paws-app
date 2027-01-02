@@ -1,11 +1,5 @@
 import type { AccountRedaction } from "./account-redaction";
-import type {
-  AcceptanceSnapshot,
-  FollowedTurn,
-  GitCommitIdentity,
-  GitCommitPolicy,
-  PausedTurn,
-} from "../core";
+import type { FollowedTurn, GitCommitIdentity, GitCommitPolicy, PausedTurn } from "../core";
 import type { InferenceRoute, RunnerCommand, RunnerResult } from "../runner-protocol";
 import type { AgentInputFile } from "./input-files";
 import type {
@@ -48,7 +42,14 @@ export const FOLLOW_UP_INTERRUPTION = "follow_up";
 export type RunOutcome = StopReason | "timeout" | "error";
 
 export type AcpEvent =
-  | { type: "progress"; text: string; visible?: boolean; temporary?: true }
+  // Why: `sessionStart` marks the line with which Paws opens a session. An agent can write the same words.
+  | {
+      type: "progress";
+      text: string;
+      visible?: boolean;
+      temporary?: true;
+      sessionStart?: true;
+    }
   | {
       type: "auth_checked";
       role: AgentRole;
@@ -212,7 +213,6 @@ export interface RunAgentOptions {
   resume?: { sessionId: string; replayPrompt: string };
   reviewCommand?: {
     base: string;
-    acceptance?: AcceptanceSnapshot;
     brief?: string;
     earlier?: readonly EarlierFinding[];
   };
@@ -236,7 +236,10 @@ export interface RunAgentResult {
   handedOver?: boolean;
   handoverFailure?: "commit" | "snapshot" | "publication";
   failureReason?: RunnerResult["failureReason"];
+  agentFailure?: RunnerResult["agentFailure"];
   missingObjects?: { commit: string; objects: string[] };
+  attribution?: RunnerResult["attribution"];
+  toolFailure?: RunnerResult["toolFailure"];
   transcriptPath?: string;
   authRequired: boolean;
   errorMessage?: string;

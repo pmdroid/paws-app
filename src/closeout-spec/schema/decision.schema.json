@@ -12,6 +12,8 @@
     "base": { "type": "string" },
     "head": { "type": "string" },
     "message": { "type": "string", "maxLength": 4000 },
+    "hostUnreachable": { "const": true },
+    "unsupportedField": { "type": "string" },
     "candidate": {
       "type": "object",
       "additionalProperties": false,
@@ -151,7 +153,11 @@
           "ci": { "type": "object" },
           "withoutReuse": { "type": "string" },
           "unrun": { "const": true },
-          "output": { "type": "string" }
+          "output": { "type": "string" },
+          "code": {
+            "enum": ["setup_failed", "no_path_matches", "paths_unreadable", "policy_changed", "timed_out", "not_started", "carried", "from_turn"]
+          },
+          "reviewLimit": { "type": "integer", "minimum": 1 }
         }
       }
     },

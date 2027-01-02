@@ -40,7 +40,7 @@ import {
   itemTrackerSessionSteps,
   saveCandidateRiskSteps,
   itemWorkspaceGitHubMembers,
-  answeredItemQuestionBodiesSteps,
+  answeredItemQuestionCommitsSteps,
   getSessionMessageByKeySteps,
   pendingSessionMessageItemIds,
   agentLabel,
@@ -199,6 +199,7 @@ import {
   type Deferred,
   type SessionActivityState,
 } from "./session-activity";
+import { afterAgentFailure } from "./agent-failure";
 import { closeStoppedChange } from "./close-change";
 import {
   canReportProgressSteps,
@@ -216,10 +217,9 @@ import {
   FOREIGN_COMMITS_REASON,
   KEEP_FOREIGN_COMMITS,
   foreignCommitsQuestion,
-  keptForeignCommits,
+  ATTRIBUTION_RETURN,
   attributionRejectionLines,
   attributionReturnHandoff,
-  identityRejectedCommits,
   mainMergeHandoff,
 } from "./attribution-return";
 import { missingObjectsFailure, missingObjectsHandoff } from "./missing-objects";
@@ -423,7 +423,6 @@ import {
   anyPathMatches,
   checksForChange,
   POLICY_SCHEMA_SUMMARY,
-  STALE_POLICY_EVIDENCE,
 } from "../closeout-spec";
 import {
   hydrateCloseoutEvidence,
@@ -454,6 +453,8 @@ import {
   closeoutResult,
   OUTBOX_ACTIVITY,
   isLocalRepository,
+  settledCheck,
+  type CloseoutCheckCode,
   type RepositoryAccess,
   isTerminalWorkItemState,
   type Clock,
@@ -463,7 +464,6 @@ import {
   RunnerSlotsBusyError,
   assertQuestionOwner,
   AgentServiceError,
-  isAgentServiceError,
   USAGE_LIMIT_RETRY_MS,
   usageLimitNotice,
   systemClock,
@@ -511,6 +511,8 @@ import {
   cachedRepositoryPermission,
   repositoryIdOf,
   hostAddress,
+  CommitAttributionRejected,
+  type CommitAttribution,
 } from "../core";
 import {
   syncSteps,
@@ -588,10 +590,6 @@ import {
   workspaceKeyWaitLine,
   workspaceMemberSteps,
   lockWorkRelationsSteps,
-  acceptanceSnapshotSteps,
-  acceptanceJudgementSteps,
-  latestMatchSteps,
-  freezeAcceptance,
   workStartSteps,
   landedItemBlockersSteps,
   afterCommit,
@@ -655,7 +653,7 @@ import {
   type ItemWait,
   type SchedulerOptions,
 } from "../scheduler";
-import { isIssueSourceRateLimit, untilAborted } from "../core";
+import { issueSourceRateLimitIn, untilAborted } from "../core";
 import {
   ASK_TEAM_REASON,
   answerSteps,
@@ -819,10 +817,11 @@ import {
 } from "../merge";
 import { createAcpActivityReporter, publicToolText } from "./activity";
 import {
-  NO_SESSION_MODEL,
+  NoSessionModel,
   PREPARATION_FAILED,
   recoveryOptions,
   rewrittenSummary,
+  type CloseoutCause,
 } from "./closeout-recovery";
 import { askCloseoutHelp, type CloseoutHelp } from "./closeout-help";
 import { saveMirrorPolicySummary } from "./closeout-policy-summary";
@@ -830,7 +829,6 @@ import {
   askReviewRounds,
   newP1sInLatestRound,
   newP1sTwoRoundsRunning,
-  reviewRoundLimit,
   splitRecommendation,
 } from "./review-rounds";
 import { askRouteEscalation, reviewsFailedTwice, routeEscalationOptions } from "./route-escalation";
@@ -2474,6 +2472,7 @@ export class Orchestrator {
           await this.askPreparationHelp(
             item,
             `${PREPARATION_FAILED}. Paws couldn't start the agent after ${MAX_STARTUP_RETRIES} tries: ${message}`,
+            { cause: "preparation_failed" },
           );
           journalCaught(
             error,
@@ -4159,10 +4158,15 @@ export class Orchestrator {
         await this.keepAskedWork(finished.id, run.id);
         return;
       }
-      if (executed.run.stopReason === "error" && !toolCalled) {
-        const error = new Error(
-          executed.run.errorMessage ?? "The agent stopped before it started.",
-        );
+      const { attribution } = executed.run;
+      const rejected =
+        attribution && new CommitAttributionRejected(executed.run.errorMessage ?? "", attribution);
+      const { agentFailure } = executed.run;
+      const next = executed.run.stopReason === "error" ? afterAgentFailure(agentFailure) : null;
+      if (executed.run.stopReason === "error" && !toolCalled && next !== "fail") {
+        const error =
+          rejected ??
+          new Error(executed.run.errorMessage ?? "The agent stopped before it started.");
         if (await startupFailure(this.sessionActivityState(), item.id, error, workBefore))
           throw error;
       }
@@ -4173,15 +4177,18 @@ export class Orchestrator {
           (await this.askOutOfMemory(finished, run.id, executed.run.errorMessage)))
       )
         return;
-      if (executed.run.stopReason === "error" && isAgentServiceError(executed.run.errorMessage))
-        throw new AgentServiceError(executed.run.errorMessage!);
-      const attribution =
-        attributionReturnHandoff(executed.run.errorMessage, handoff) ??
-        (await this.mergedMainHandoff(finished, executed.run.errorMessage, handoff));
-      if (attribution !== null && finished.state === "running") {
+      if (next === "retry")
+        throw new AgentServiceError(executed.run.errorMessage ?? "The agent's provider failed.");
+      const sendBack =
+        returned?.payloadDigest === ATTRIBUTION_RETURN
+          ? null
+          : (attributionReturnHandoff(attribution, executed.run.errorMessage) ??
+            (await this.mergedMainHandoff(finished, attribution)));
+      if (sendBack !== null && finished.state === "running") {
         await restart(this.store, finished, {
           reason: "follow_up",
-          body: attribution,
+          body: sendBack,
+          mark: ATTRIBUTION_RETURN,
           now: this.now(),
         });
         return;
@@ -4207,8 +4214,9 @@ export class Orchestrator {
       if (executed.run.stopReason !== "end_turn") {
         await this.fail(
           finished,
-          executed.run.stopReason,
+          next === "fail" && agentFailure ? agentFailure.kind : executed.run.stopReason,
           executed.run.errorMessage ?? `Run stopped (${executed.run.stopReason}).`,
+          rejected,
         );
         return;
       }
@@ -4403,14 +4411,9 @@ export class Orchestrator {
         const message = error instanceof Error ? error.message : String(error);
         const rewritten = savedWorkRewrittenIn(error);
         const notOnBranch = savedWorkNotOnBranchIn(error);
-        if (
-          (isIssueSourceRateLimit(error) || LINEAR_RATE_LIMITED.test(message)) &&
-          (current.state === "running" || current.state === "verifying")
-        )
-          await this.continueAfterRateLimit(
-            current,
-            isIssueSourceRateLimit(error) ? error.retryAfterMs : 0,
-          );
+        const limited = issueSourceRateLimitIn(error);
+        if (limited && (current.state === "running" || current.state === "verifying"))
+          await this.continueAfterRateLimit(current, limited.retryAfterMs);
         else if (error instanceof AgentHungError) {
           if (current.state === "running") await this.askAgentHung(current, run.id, error);
         } else if (
@@ -4435,7 +4438,10 @@ export class Orchestrator {
             await this.fail(current, "run_error", message, error);
         } else if (rewritten) {
           await this.store.run((q) => closeActiveRunSteps(q, run.id, this.now()));
-          await this.askPreparationHelp(current, rewrittenSummary(rewritten));
+          await this.askPreparationHelp(current, rewrittenSummary(rewritten), {
+            cause: "branch_rewritten",
+            causeCommit: rewritten.tip,
+          });
         } else if (
           this.preparationFailures.has(error as object) &&
           !unchangingErrorQuestion(this.store, error, current.key)
@@ -4834,6 +4840,7 @@ export class Orchestrator {
         false,
         false,
         spent,
+        {},
         result,
       );
       return true;
@@ -4894,8 +4901,8 @@ export class Orchestrator {
   ): Promise<boolean> {
     const decision = result?.decision;
     const digest = decision?.policy.digest;
-    const stalePolicy = (check: { state: string; message: string }) =>
-      check.state === "stale" && check.message === STALE_POLICY_EVIDENCE;
+    const stalePolicy = (check: { state: string; code?: CloseoutCheckCode }) =>
+      check.state === "stale" && check.code === "policy_changed";
     if (
       result?.outcome !== "blocked" ||
       !digest ||
@@ -5037,11 +5044,9 @@ export class Orchestrator {
 
   private async mergedMainHandoff(
     item: WorkItemRecord,
-    errorMessage: string | undefined,
-    handoff: string | undefined,
+    attribution: CommitAttribution | undefined,
   ): Promise<string | null> {
-    const rejected = identityRejectedCommits(errorMessage, handoff);
-    if (rejected.length === 0) return null;
+    if (attribution?.kind !== "author" || attribution.commits.length === 0) return null;
     const main = await this.refreshMain(item, "orchestrator.mergedMainHandoff.fetchUpstreamMain");
     if (main === null) return null;
     const onMain: string[] = [];
@@ -5049,7 +5054,7 @@ export class Orchestrator {
       const repository = await this.repositoryForItem(item);
       const github = repository && this.githubForRepository(repository);
       if (!repository || !github) return null;
-      for (const sha of rejected)
+      for (const sha of attribution.commits)
         await github
           .branchContains({
             branch: main,
@@ -5061,7 +5066,7 @@ export class Orchestrator {
           );
     } else {
       const { repo } = await this.itemHead(item);
-      for (const sha of rejected)
+      for (const sha of attribution.commits)
         await git(["-C", repo, "merge-base", "--is-ancestor", sha, UPSTREAM_MAIN_REF]).then(
           () => onMain.push(sha),
           () => onMain.length,
@@ -5125,14 +5130,12 @@ export class Orchestrator {
     const adopted = checkpoint?.adoptedPatchIds ?? [];
     const signal = await this.signalForItem(item.id);
     const members = await itemWorkspaceGitHubMembers(this.store, item.id);
-    const kept = keptForeignCommits(
-      await this.store.run((q) =>
-        answeredItemQuestionBodiesSteps(q, item.id, FOREIGN_COMMITS_REASON, KEEP_FOREIGN_COMMITS),
-      ),
+    const kept = await this.store.run((q) =>
+      answeredItemQuestionCommitsSteps(q, item.id, FOREIGN_COMMITS_REASON, KEEP_FOREIGN_COMMITS),
     );
     let pull: Awaited<ReturnType<Orchestrator["branchRead"]>> | undefined;
     const memberCommit = async (sha: string) => {
-      if (kept(sha)) return true;
+      if (kept.includes(sha)) return true;
       if (members.length === 0) return false;
       try {
         pull ??= await this.branchRead(item, signal ?? AbortSignal.timeout(30_000));
@@ -5173,9 +5176,10 @@ export class Orchestrator {
   }
 
   private async askForeignCommits(item: WorkItemRecord, error: unknown): Promise<null> {
-    const message = error instanceof Error ? error.message : "";
-    const rejected = identityRejectedCommits(message, undefined);
-    if (rejected.length === 0) throw error;
+    if (!(error instanceof CommitAttributionRejected) || error.attribution.kind !== "author")
+      throw error;
+    const { commits } = error.attribution;
+    if (commits.length === 0) throw error;
     const branch = await this.branchRead(item, AbortSignal.timeout(30_000)).catch(() => null);
     const published = await this.store.run((q) => getPublishedHeadSteps(q, item.id));
     const foreign = async (sha: string) =>
@@ -5185,7 +5189,7 @@ export class Orchestrator {
         published &&
         (await branch.github.branchContains({ ...branch.read, branch: published, sha })).contains
       );
-    for (const sha of rejected) if (!(await foreign(sha).catch(() => false))) throw error;
+    for (const sha of commits) if (!(await foreign(sha).catch(() => false))) throw error;
     const now = this.now();
     const asked = await this.store.transaction(function* (q) {
       const current = yield* getWorkItemSteps(q, item.id);
@@ -5205,8 +5209,8 @@ export class Orchestrator {
           version: current.version,
         },
         "ci-help",
-        foreignCommitsQuestion(current.branchName || worktreeBranch(current), message),
-        { now, reason: FOREIGN_COMMITS_REASON, options: FOREIGN_COMMITS_OPTIONS },
+        foreignCommitsQuestion(current.branchName || worktreeBranch(current), error),
+        { now, reason: FOREIGN_COMMITS_REASON, options: FOREIGN_COMMITS_OPTIONS, commits },
       );
       return true;
     });
@@ -5607,13 +5611,12 @@ export class Orchestrator {
       checkoutExclusions,
       candidate,
       published: () => publishedEvidence(this.store, item.id),
-      acceptanceJudgement: () => this.store.run((q) => acceptanceJudgementSteps(q, item.id)),
       approvals: () => this.store.run((q) => previewApprovalsSteps(q, item.id, itemPathId(item))),
       ...(fromCi.length > 0 ? { fromCi } : {}),
-      ciFailureDetails: async (ci) => {
+      ciFailureDetails: async (ci, orLog) => {
         const host = repository && this.codeHost(repository);
         return host
-          ? ciFailureDetails(host, repositoryIdOf(repository), head, ci, deps.signal)
+          ? ciFailureDetails(host, repositoryIdOf(repository), head, ci, deps.signal, orLog)
           : [];
       },
       ...(fromTurn.length > 0 ? { fromTurn } : {}),
@@ -5804,8 +5807,8 @@ export class Orchestrator {
     },
     progress: async ({ itemId, ...origin }, text) => {
       const item = await this.store.run((q) => getWorkItemSteps(q, itemId));
-      if (!item || /^Installed runtimes /.test(text)) return;
-      await this.updateHook(item)
+      if (!item) return;
+      await this.updateHook(item, "paws")
         .post(text, origin)
         .catch((error: unknown) =>
           journalCaught(error, "orchestrator.reviewerEvents.progress", itemId),
@@ -6006,7 +6009,7 @@ export class Orchestrator {
         ? "reviewer_paused"
         : refusal === "runner_fault"
           ? "verification_runner_fault"
-          : refusal === "other"
+          : refusal === "other" || refusal === "sign_in_broken"
             ? "reviewer_unavailable"
             : refusal;
     if (wait) return { reason };
@@ -6171,10 +6174,10 @@ export class Orchestrator {
 
   private async askOverloadedTimeout(
     item: WorkItemRecord,
-    checks: readonly { id: string; kind: string; state: string; message: string }[],
+    checks: readonly { id: string; kind: string; state: string; code?: CloseoutCheckCode }[],
   ): Promise<boolean> {
     const timedOut = checks
-      .filter((c) => c.kind === "command" && c.state === "failed" && /timed out/.test(c.message))
+      .filter((c) => c.kind === "command" && c.state === "failed" && c.code === "timed_out")
       .map((c) => c.id);
     const sessionId = this.questionSession(item);
     const runId = item.currentRunId;
@@ -6231,7 +6234,11 @@ export class Orchestrator {
     );
   }
 
-  private async askPreparationHelp(item: WorkItemRecord, summary: string): Promise<void> {
+  private async askPreparationHelp(
+    item: WorkItemRecord,
+    summary: string,
+    cause: CloseoutCause,
+  ): Promise<void> {
     const current = await this.store.run((q) => getWorkItemSteps(q, item.id));
     if (!current) return;
     await this.post(
@@ -6240,7 +6247,7 @@ export class Orchestrator {
       summary,
       `${current.currentRunId ?? current.id}:preparation`,
     );
-    await this.askCloseoutHelp(current, undefined, summary);
+    await this.askCloseoutHelp(current, undefined, summary, undefined, false, false, false, cause);
   }
 
   private async recheckCi(
@@ -6510,6 +6517,7 @@ export class Orchestrator {
     preparation = false,
     fromTurn = false,
     spent = false,
+    cause: CloseoutCause = {},
     checked = result,
   ): Promise<void> {
     if ((await this.closeoutStopped(item.id, preparation)) !== null) return;
@@ -6524,12 +6532,7 @@ export class Orchestrator {
     const failed = free.some((check) => check.state === "failed");
     const exhausted = free.some((check) => check.state === "exhausted");
     const setupFailed = checks.some((check) => check.kind === "setup" && check.state === "failed");
-    const remaining = free.filter(
-      (check) =>
-        check.state !== "passed" &&
-        check.state !== "waiting" &&
-        (check.state !== "skipped" || check.message === "setup failed"),
-    );
+    const remaining = free.filter((check) => check.state !== "waiting" && !settledCheck(check));
     const only = remaining.length === 1 ? remaining[0] : undefined;
     const runnerSetupMissing = (check: { kind: string; state: string }) =>
       this.options.remoteExecution !== undefined &&
@@ -6661,6 +6664,7 @@ export class Orchestrator {
           )
           .map((check) => check.id) ?? [],
       retryBaseline,
+      ...(result?.hostUnreachable ? { cause: "host_unreachable" as const } : cause),
       summary: [
         summary,
         ...checks
@@ -6677,9 +6681,7 @@ export class Orchestrator {
     const now = this.now();
     const rejected = checked?.outcome === "accepted" ? undefined : checked;
     const record =
-      preparation ||
-      (checked?.head ?? context.head) === "" ||
-      summary.startsWith(PREPARATION_FAILED)
+      preparation || (checked?.head ?? context.head) === "" || cause.cause === "preparation_failed"
         ? undefined
         : buildCheckRecord(
             {
@@ -6756,12 +6758,14 @@ export class Orchestrator {
       ...(rules.length > 0 ? { rules } : {}),
       ...(unfinishedReason ? { unfinished: unfinishedReason } : {}),
       ...(asked ? { requested: asked } : {}),
+      ...(result?.unsupportedField ? { unsupportedField: result.unsupportedField } : {}),
       checks: checks.map((check) => ({
         id: check.id,
         kind: check.kind,
         state: check.state,
         ...(check.attempt === undefined ? {} : { attempt: check.attempt }),
         message: check === stalled ? (unfinishedReason ?? check.message) : check.message,
+        ...(check.code ? { code: check.code } : {}),
       })),
       reason: reviewerFault
         ? "reviewer_fault"
@@ -6844,7 +6848,7 @@ export class Orchestrator {
       rounds: {
         ...rounds,
         rounds: sized,
-        limit: stop?.early ? 1 : reviewRoundLimit(exhausted?.message),
+        limit: stop?.early ? 1 : (exhausted?.reviewLimit ?? null),
         ...(stop?.early ? { early: stop.early, seen: stop.seen } : {}),
         split,
         ...(recommendSplit ? { recommendSplit } : {}),
@@ -7556,7 +7560,6 @@ export class Orchestrator {
     await this.pullCloseoutEvidence(item);
     const publicUrl = this.options.evidence?.publicUrl ?? this.options.publicUrl ?? null;
     const open: OpenItems = {
-      match: await this.store.run((q) => latestMatchSteps(q, item.id)),
       findings: await openFindings(
         this.store,
         item,
@@ -10224,7 +10227,7 @@ export class Orchestrator {
       `${current.key} failed (${reason}): ${text}`,
       ...(cause === undefined ? [] : [cause]),
     );
-    for (const line of attributionRejectionLines(text, current.id, current.currentRunId))
+    for (const line of attributionRejectionLines(cause, current.id, current.currentRunId))
       (this.options.journal ?? journal)(line);
     text = boundRunnerError(text);
     if (
@@ -10385,7 +10388,7 @@ export class Orchestrator {
     };
   }
 
-  private updateHook(item: WorkItemRecord): PostUpdateHook {
+  private updateHook(item: WorkItemRecord, source: "paws" | "agent" = "agent"): PostUpdateHook {
     return {
       post: async (text, origin, visible, temporary) => {
         const posts = this.progressPostState();
@@ -10398,7 +10401,7 @@ export class Orchestrator {
             ? `update:${item.id}:${origin.runId}:${origin.generation}:${origin.sequence}`
             : `update:${item.id}:${this.now()}`;
           await this.post(item, visible ? "action" : "thought", line, key, {
-            author: "agent",
+            ...(source === "agent" ? { author: source } : {}),
             temporary,
           });
           await this.flush();
@@ -11623,9 +11626,6 @@ export class Orchestrator {
       agentRunner: this.remoteAgentForItem(item.id),
       ...(this.options.home ? { home: this.options.home } : {}),
       launch: this.launchAgent.bind(this),
-      acceptance:
-        (await this.store.run((q) => acceptanceSnapshotSteps(q, item.id))) ??
-        freezeAcceptance(null),
       brief: await this.workContext(item),
       ...(decisions.length > 0 ? { decisions } : {}),
     };
@@ -11685,7 +11685,7 @@ export class Orchestrator {
       const humanTurn = await this.store.run((q) => latestHumanTurnSteps(q, item.id));
       const jobKey = `restart:no-implementation:${item.id}:${humanTurn}`;
       if (
-        summary === NO_SESSION_MODEL &&
+        error instanceof NoSessionModel &&
         base !== "" &&
         base === head &&
         (await jobStatusByKey(this.store, jobKey)) === null
@@ -11698,14 +11698,23 @@ export class Orchestrator {
         });
         return null;
       }
-      await this.askCloseoutHelp(item, undefined, summary);
+      await this.askCloseoutHelp(
+        item,
+        undefined,
+        summary,
+        undefined,
+        false,
+        false,
+        false,
+        error instanceof NoSessionModel ? { cause: "no_session_model" } : {},
+      );
       return null;
     }
   }
 
   private async candidateFor(runId: string): Promise<CandidateIdentity> {
     const saved = await this.readProfileSnapshot(runId);
-    if (!saved?.candidate) throw new Error(NO_SESSION_MODEL);
+    if (!saved?.candidate) throw new NoSessionModel();
     return saved.candidate;
   }
 
@@ -13160,7 +13169,6 @@ const PUSH_CONFLICT_RESTARTED =
   "Your commits conflict with the branch on GitHub, so Paws starts a new turn to resolve that. End your turn now without further changes.";
 const ACCEPTED_ON_REMOTE =
   "The branch on GitHub already has the work Closeout accepted, so Paws sent it to the merge queue. End your turn now without further changes.";
-const LINEAR_RATE_LIMITED = /Linear GraphQL: RATELIMITED/;
 const FOREIGN_PULL_REASON = "foreign_pull";
 const FOLDER_LOOK_MS = 60_000;
 const RATE_LIMIT_RETRY_MS = 5_000;

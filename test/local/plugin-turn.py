@@ -19,7 +19,7 @@ try:
     source = f"#!/usr/bin/env node\nprocess.argv[1]={json.dumps(script)}; await import(process.argv[1]);"
     target = fixture.target("sample-agent", files={"dist/acp.js": (source.encode(), 0o644)})
     del target["id"]
-    target["program"].update(args=[f"{root}/trace.json", f"{root}/script.json"], limitPhrases=["monthly allowance gone"])
+    target["program"].update(args=[f"{root}/trace.json", f"{root}/script.json"])
     identity = hashlib.sha256(json.dumps(target, separators=(",", ":")).encode()).hexdigest()
     fixture.process([{"id": identity, **target}])
     print(json.dumps(target))

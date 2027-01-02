@@ -15,7 +15,6 @@ export type CheckProgressKind =
   | "passed"
   | "failed"
   | "inconclusive"
-  | "stale"
   | "skipped";
 
 export interface CheckProgress {
@@ -29,7 +28,6 @@ const KIND_LABELS: Record<CheckProgressKind, string> = {
   passed: "Passed",
   failed: "Failed",
   inconclusive: "Inconclusive",
-  stale: "Stale",
   skipped: "Skipped",
 };
 
@@ -38,15 +36,12 @@ const ORDER: Record<CheckProgressKind, number> = {
   inconclusive: 1,
   running: 2,
   pending: 3,
-  stale: 4,
-  passed: 5,
-  skipped: 6,
+  passed: 4,
+  skipped: 5,
 };
 
-export function checkProgress(check: StatusCheck, stale: boolean): CheckProgress {
+export function checkProgress(check: StatusCheck): CheckProgress {
   const decided = check.approval?.state;
-  if (stale && check.state !== "pending" && check.state !== "running")
-    return { kind: "stale", label: KIND_LABELS.stale };
   if (decided === "approved" || decided === "bypassed")
     return { kind: "passed", label: decided === "approved" ? "Approved" : "Bypassed" };
   if (check.kind === "verify" && (check.state === "blocked" || check.state === "exhausted"))

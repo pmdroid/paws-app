@@ -2,7 +2,16 @@ import { Database } from "bun:sqlite";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { AgentLimit, AgentRunnerSide, AgentTurnStart } from "../../../src/plugins/api";
+import {
+  providerFailure,
+  resetTime,
+  usageLimit,
+  type AgentError,
+  type AgentFailure,
+  type AgentLimit,
+  type AgentRunnerSide,
+  type AgentTurnStart,
+} from "../../../src/plugins/api";
 import { openCodeRoute } from "./route";
 import { opencodeSession } from "./session";
 import { GOOGLE_AI_PLAN, GOOGLE_AI_PLAN_FILE, OPENCODE_CREDENTIAL_FILE } from "./sign-in-files";
@@ -51,6 +60,16 @@ function planLimit(text: string | undefined, now: number): AgentLimit | null {
     usedPercent: 100,
     resetsAt: minutes > 0 ? now + minutes * 60_000 : null,
   };
+}
+
+/* Why: OpenCode has no codes of its own that Paws knows. It passes on what the provider said. */
+export function openCodeFailure({ message, now }: AgentError): AgentFailure {
+  const spent = planLimit(message, now);
+  if (spent) return usageLimit(spent.resetsAt);
+  const said = providerFailure(message);
+  return said === "usage_limit" || said === "key_used_up"
+    ? usageLimit(resetTime(message, now), said === "key_used_up")
+    : { kind: said };
 }
 
 export async function readOpenCodeVersion(
@@ -240,7 +259,7 @@ export const openCodeSide = {
   review: null,
   stopHook: false,
   lateReplyMs: 250,
-  limitError: null,
+  failureOf: openCodeFailure,
   async startTurn({ turnHome }): Promise<AgentTurnStart> {
     return { env: turnHome ? { OPENCODE_DB: join(turnHome, OPENCODE_DATABASE) } : {} };
   },

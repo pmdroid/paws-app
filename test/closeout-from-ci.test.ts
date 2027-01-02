@@ -133,6 +133,20 @@ test("a check taken from CI is recorded with its run; the rest and the review ru
     expect(fallback.handoff).toEndWith(`See the CI run: ${run}`);
     expect(journal.join("\n")).not.toContain("operation=run.repairFeedback.push");
 
+    const unparsed = createCiHost([
+      {
+        ...{ id: 77, attempt: 2, commit: head, state: "failed" as const, url: run },
+        jobs: [{ name: red.name, state: "failed", log: "src/a.ts:3 no-unused-vars\nexit 1" }],
+      },
+    ]).host;
+    const linted = await decideCloseoutGate({
+      ...input,
+      ciFailureDetails: (ci, orLog) =>
+        ciFailureDetails(unparsed, "pmdroid/paws-app", head, ci, undefined, orLog),
+    });
+    expect(linted.handoff).toEndWith(`See the CI run: ${run}`);
+    expect(buildCheckRecord(linted).checks[0]?.output).toBe("src/a.ts:3 no-unused-vars\nexit 1");
+
     const strict = await seed(path.join(root, "strict"), POLICY.replace("Item: 3", "Item: 1"));
     const spent = await runCloseoutGate({
       ...{ ...input, worktree: strict.dir, base: strict.base, pawsHome: strict.pawsHome },

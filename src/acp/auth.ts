@@ -38,12 +38,9 @@ function summarizeMethod(method: AuthMethod): AuthMethodSummary {
   return { id: method.id, name: method.name, type };
 }
 
+/* Why: -32000 is the Agent Client Protocol's own code for it, so it means the same for every agent. */
 export function isAuthRequired(error: unknown): boolean {
-  if (!error || typeof error !== "object") return false;
-  const code = "code" in error ? error.code : undefined;
-  if (code === -32000) return true;
-  const message = "message" in error && typeof error.message === "string" ? error.message : "";
-  return /auth_required|authentication required/i.test(message);
+  return typeof error === "object" && error !== null && "code" in error && error.code === -32000;
 }
 
 export const AUTH_REQUIRED_MESSAGE =

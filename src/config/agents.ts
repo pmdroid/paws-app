@@ -16,7 +16,7 @@ export type AgentProfiles = {
 
 export type AgentPresets = Record<string, AgentProfiles>;
 
-const modelSchema = z
+export const modelSchema = z
   .string()
   .trim()
   .min(1)
@@ -27,14 +27,15 @@ const modelSchema = z
       [...value].every((char) => char.charCodeAt(0) > 31 && char.charCodeAt(0) !== 127),
   );
 
+export const providerSchema = z
+  .string()
+  .max(64)
+  .regex(/^[a-z][a-z0-9-]*$/);
+
 export const agentProfileSchema = z
   .strictObject({
     agent: RunnerAgentIdSchema,
-    provider: z
-      .string()
-      .max(64)
-      .regex(/^[a-z][a-z0-9-]*$/)
-      .optional(),
+    provider: providerSchema.optional(),
     model: modelSchema.nullable().default(null),
     effort: z
       .string()

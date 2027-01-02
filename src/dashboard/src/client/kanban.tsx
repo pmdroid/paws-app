@@ -17,6 +17,7 @@ import {
   CircleDashed,
   CircleDot,
   CirclePause,
+  CircleSlash,
   FolderGit2,
   Briefcase,
   Ellipsis,
@@ -128,6 +129,7 @@ const lanes = {
   needs: { icon: MessageCircleQuestion, empty: "Nothing needs you" },
   paused: { icon: CirclePause, empty: "Nothing is paused" },
   done: { icon: CheckCircle2, empty: "No finished work" },
+  cancelled: { icon: CircleSlash, empty: "No cancelled work" },
 } satisfies Record<Lane, { icon: LucideIcon; empty: string }>;
 type Column = { id: Lane; name: string; rows: string[] };
 type Order = Partial<Record<Lane, string[]>>;

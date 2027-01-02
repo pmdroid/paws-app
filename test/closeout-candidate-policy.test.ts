@@ -168,6 +168,25 @@ test("an invalid main policy the branch does not fix keeps the parser message", 
   expect(decided.message).toBe(`.agents/closeout.yaml: ${TOO_LONG}`);
 }, 20_000);
 
+test("a field that main's policy has and Paws doesn't know is named beside the message", async () => {
+  const unknown = JSON.stringify({
+    ...JSON.parse(policy("Acme checks")),
+    profiles: { docs: { until: "2030" } },
+  });
+  for (const [path, text] of [
+    ["README.md", "acme widgets\n"],
+    [".agents/closeout.yaml", policy("Acme checks")],
+  ] as const) {
+    const decided = await closeout(unknown, { [path]: text });
+    expect(decided.message).toContain(
+      "/profiles/docs must NOT have additional properties ('until' was unexpected)",
+    );
+    expect(decided.unsupportedField).toBe("until");
+  }
+  const other = await closeout(policy("x".repeat(539)), { "README.md": "acme widgets\n" });
+  expect(other).not.toHaveProperty("unsupportedField");
+}, 30_000);
+
 test("policy-valid cannot be bypassed", () => {
   const failed = { id: POLICY_VALID_ID, kind: "rule", state: "failed" as const, message: TOO_LONG };
   expect(bypassable(failed)).toBe(false);

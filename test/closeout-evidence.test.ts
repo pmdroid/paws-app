@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
 import Ajv2020 from "ajv/dist/2020";
 import type { AnySchema, ValidateFunction } from "ajv/dist/2020";
-import type { CommandRecord } from "../src/closeout-spec";
+import type { CommandRecord, ReviewRecord } from "../src/closeout-spec";
 import { createEvidenceStore, evidenceRoot } from "../src/closeout-spec/evidence";
 
 const BASE_A = "a".repeat(40);
@@ -95,6 +95,41 @@ describe("closeout evidence store", () => {
       const both = await store.load();
       expect(both.invalid).toBeDefined();
       expect(both.records).toEqual([]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a review saved with a part Paws no longer reads stays valid evidence", async () => {
+    const root = await mkdtemp(join(tmpdir(), "paws-evidence-"));
+    try {
+      const store = createEvidenceStore({ root });
+      const { specVersion, evaluator, policyDigest } = command({
+        itemId: "review",
+        base: BASE_A,
+        attempt: 1,
+      });
+      const review: ReviewRecord = {
+        specVersion,
+        recordType: "review",
+        itemId: "review",
+        base: BASE_A,
+        head: HEAD,
+        policyDigest,
+        attempt: 1,
+        evaluator,
+        producer: { session: "reviewer", model: "model-b", provider: "other" },
+        findings: [],
+        artifacts: [],
+      };
+      await store.add(review);
+      const file = join(root, "evidence", HEX, HEAD, "review", "1.json");
+      const saved = { ...review, issueMatch: { points: [] } };
+      await writeFile(file, `${JSON.stringify(saved)}\n`);
+
+      const loaded = await store.load();
+      expect(loaded.invalid).toBeUndefined();
+      expect(loaded.records).toMatchObject([review]);
     } finally {
       await rm(root, { recursive: true, force: true });
     }

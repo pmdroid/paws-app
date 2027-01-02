@@ -6,7 +6,14 @@ import path from "node:path";
 import { expect, test } from "bun:test";
 import { candidateRef, mirrorPath, runAgent, type RunAgentOptions } from "../src/acp";
 import { SavedWorkNotOnBranch, SavedWorkRewritten, systemClock } from "../src/core";
-import { JobLoop, OutboxDispatcher, getWorkItem, saveCheckpoint } from "../src/db";
+import {
+  JobLoop,
+  OutboxDispatcher,
+  getWorkItem,
+  listCloseoutRecoveries,
+  listWorkItems,
+  saveCheckpoint,
+} from "../src/db";
 import { createRepositoryGit } from "../src/loop";
 import { restartCandidateFrom } from "../src/runner-backend";
 import { emptyReview, repoLayout, stateOfPg, tickWithRestartsPg, writeOk } from "./e2e-harness";
@@ -21,12 +28,14 @@ const rewrittenCase = {
   name: "a rewritten work branch",
   body: "The saved work branch was rewritten.",
   options: [`Continue from ${tip.slice(0, 7)}`, "Start over from main"],
+  causes: [{ cause: "branch_rewritten", causeCommit: tip }],
   error: () => new SavedWorkRewritten("paws/eng-7", "a".repeat(40), tip),
 };
 const notOnBranchCase = {
   name: "a branch that lost the saved work to a push Paws didn't make",
   body: "ENG-7 can't continue: paws/eng-7 now ends at bbbbbbb, which Paws did not push",
   options: ["Continue from the branch tip", "Stop"],
+  causes: [],
   error: () => new SavedWorkNotOnBranch("paws/eng-7", "a".repeat(40), tip),
 };
 for (const [answer, restartFrom, kind] of [
@@ -95,6 +104,8 @@ for (const [answer, restartFrom, kind] of [
       expect(starts).toBe(1);
       expect((await askedQuestions(db))[0]!.body).toStartWith(kind.body);
       expect((await askedQuestions(db))[0]!.options).toEqual([...kind.options]);
+      const itemId = (await listWorkItems(db))[0]!.id;
+      expect(await listCloseoutRecoveries(db, itemId)).toMatchObject([...kind.causes]);
       expect(await orchestrator.answerQuestion(answer)).toBe("answered");
       if (restartFrom === null) {
         await until(async () => (await stateOfPg(db, "ENG-7")) === "failed");

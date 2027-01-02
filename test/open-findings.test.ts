@@ -128,25 +128,8 @@ test("the stopped and closed responses carry the open findings of the last publi
   }
 });
 
-test("the published line counts acceptance without any open findings", () => {
-  expect(
-    openFindingsLine({
-      findings: [],
-      risk: null,
-      link: null,
-      match: {
-        points: [
-          { verdict: "missing", choice: { decision: "counts_as_met" } },
-          { verdict: "missing" },
-          { verdict: "not_checked" },
-        ],
-      },
-    }),
-  ).toBe("Acceptance points: 1 met, 1 missing, 1 not checked.");
-});
-
-test("a review with no acceptance points adds no section or status line", () => {
-  const open = { findings: [], risk: null, link: null, match: { points: [] } };
+test("a review with no open findings adds no section or status line", () => {
+  const open = { findings: [], risk: null, link: null };
   expect(openFindingsLine(open)).toBe("");
   expect(openFindingsSection(open)).toBe("");
 });

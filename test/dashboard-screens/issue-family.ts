@@ -7,7 +7,7 @@ import type {
   StatusSplitDraft,
 } from "../../src/dashboard/src/contract";
 import { fullStatusFixture } from "../../src/dashboard/test/fixtures";
-import { showIssueView, statusApi, type Screen } from "./screen";
+import { waitForIssueView, statusApi, type Screen } from "./screen";
 
 const PARENT = "ENG-102";
 const FIRST = "ENG-101";
@@ -156,7 +156,7 @@ function subIssueApi(): Record<string, unknown> {
 }
 
 const detailed = async (page: Page) => {
-  await showIssueView(page, "detailed");
+  await waitForIssueView(page);
 };
 
 const reply = async (page: Page) => {
@@ -237,8 +237,6 @@ export default [
     api,
     act: detailed,
   })),
-  { ...parent, name: "issue-family-approved-simple", api: scenarios[0][1] },
-  { ...parent, name: "issue-family-childask-simple", api: scenarios[3][1] },
   { ...parent, name: "issue-family-childreply-detailed", api: scenarios[3][1], act: reply },
   {
     name: "issue-family-sub-issue-detailed",

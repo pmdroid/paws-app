@@ -11,7 +11,6 @@ const program = {
     package: adapter,
     command: "dist/index.js",
     args: [],
-    limitPhrases: [],
     restoresSessions: true,
   },
   review: {

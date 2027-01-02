@@ -224,7 +224,7 @@ test("a turn whose agent does not advertise the model drops it from that runner'
           cancelled: false,
           authRequired: false,
           agentExited: true,
-          errorMessage: `Run failed during agent: Agent does not advertise model ${MODEL}.`,
+          agentFailure: { kind: "model_not_listed", model: MODEL },
         },
         finishedAt: NOW + 2_000,
       }),

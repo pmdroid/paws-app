@@ -412,34 +412,3 @@ function record(
     artifacts: [],
   };
 }
-
-test("only an unsettled, current missing answer in block mode rejects the candidate", () => {
-  const evidence = record([]);
-  evidence.issueMatch = {
-    hash: "latest",
-    points: [{ id: "p", verdict: "missing", reason: "Looked for the final retry." }],
-    notAskedFor: [{ what: "Extra option", location: "app.ts" }],
-    notChecked: 2,
-  };
-  const judge = (mode: "inform" | "off" | "block", settled = false, hash = "latest") => {
-    const rules = policy();
-    Object.assign(rules.items[0]!, { issueMatch: mode });
-    return evaluate(rules, [evidence], {
-      base: BASE,
-      head: HEAD,
-      gate: "beforePR",
-      candidate: { session: "implementer", model: "model-a", provider: "codex" },
-      acceptanceJudgement: { hash, points: [{ id: "p", text: "Retry five times", settled }] },
-    });
-  };
-  expect(judge("inform").decision).toBe("accepted");
-  expect(judge("off").decision).toBe("accepted");
-  expect(judge("block").decision).toBe("rejected");
-  expect(judge("block").items[0]?.message).toContain(
-    'Retry five times" — Looked for the final retry.',
-  );
-  expect(judge("block", true).decision).toBe("accepted");
-  expect(judge("block", false, "different").decision).toBe("accepted");
-  evidence.issueMatch.points[0]!.verdict = "unclear";
-  expect(judge("block").decision).toBe("accepted");
-});

@@ -1,14 +1,16 @@
 import { acceptedBundles } from "./run-bundle-fake";
+import { workRefusal } from "./paws-refusal";
 import { test, expect } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { RunnerRequestError } from "../src/runner-daemon";
+import { AgentSignInError, RunnerRequestError } from "../src/runner-daemon";
 import { openRunnerRuntime } from "../src/runner-runtime";
 import { sourceRepository } from "./local/source-repository";
 import { waitFor } from "./wait-for";
 import {
   RUNNER_LEASE_GRACE_MS,
+  ProviderRefreshUnavailable,
   SIGN_IN_RETRY,
   type RunnerCommand,
   type RunnerResult,
@@ -144,14 +146,16 @@ async function fixture(
       ...acceptedBundles(),
       async prepareCredentials() {
         if (outages-- > 0)
-          throw new Error(SIGN_IN_RETRY, { cause: new RunnerRequestError(503, "POST", "/v1", 1) });
+          throw new AgentSignInError("sign_in_retry", {
+            cause: new RunnerRequestError(503, "POST", "/v1", 1),
+          });
         if (options.plugin === "outage") return;
         if (options.plugin === "provider")
-          throw new Error(SIGN_IN_RETRY, {
-            cause: new RunnerRequestError(503, "POST", "/v1", 1, SIGN_IN_RETRY),
+          throw new AgentSignInError("sign_in_retry", {
+            cause: await workRefusal(new ProviderRefreshUnavailable()),
           });
         if (options.plugin === "network") throw new Error("private network details");
-        if (options.plugin) throw new Error("Agent sign-in unavailable. Sign in again.");
+        if (options.plugin) throw new AgentSignInError("sign_in_refused");
       },
       status: () => paired,
       async heartbeat() {

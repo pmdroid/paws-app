@@ -3,11 +3,12 @@ import { generateKeyPairSync } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, expect, test } from "bun:test";
+import { sql } from "drizzle-orm";
 import { git, worktreePath } from "../src/acp";
 import { boundGitHubHost } from "../packages/plugin-github/src/host";
 import {
   FakeClock,
-  IDENTITY_REJECTION,
+  CommitAttributionRejected,
   type GitCommitPolicy,
   type RepositoryAccess,
 } from "../src/core";
@@ -26,6 +27,7 @@ import { Orchestrator } from "../src/loop";
 import { KEEP_FOREIGN_COMMITS } from "../src/loop/attribution-return";
 import { questionEffects } from "../src/loop/question-effects";
 import { findOpenQuestion } from "../src/questions";
+import { commitRejection } from "./commit-rejection";
 import { githubClient, repoLayout } from "./e2e-harness";
 import { createGitRemote } from "./git-remote";
 import { tempStore } from "./pglite";
@@ -114,18 +116,17 @@ async function fixture(client?: GitHubClient) {
   const internal = orchestrator as unknown as Record<string, (...args: unknown[]) => unknown>;
   const check = (candidate: string) =>
     internal.checkAttribution!(item, tree, base, candidate, policy) as Promise<void>;
-  const returned = (sha: string, handoff?: string) =>
-    internal.mergedMainHandoff!(
-      item,
-      `${IDENTITY_REJECTION} Rejected commit=${sha.slice(0, 12)} author=Pascal <${person.email}> committer=Pascal <${person.email}> failed=author,committer.`,
-      handoff,
-    ) as Promise<string | null>;
+  const returned = (sha: string) =>
+    internal.mergedMainHandoff!(item, commitRejection("author", sha).attribution) as Promise<
+      string | null
+    >;
   return { db, internal, run, commit, main, head, check, returned };
 }
 
 test("a non-member's commit on the pull request branch asks once, and Keep verifies it again as accepted; Paws's own commits are not a question", async () => {
   const published = "e".repeat(40);
-  const ours = new Set(["0123456789ab"]);
+  const own = "0123456789ab".padEnd(40, "0");
+  const ours = new Set([own]);
   const onBranch = new Set([...ours]);
   let inner: GitHubClient | undefined;
   const f = await fixture({
@@ -154,16 +155,18 @@ test("a non-member's commit on the pull request branch asks once, and Keep verif
   const foreign = await f.commit("theirs.txt", { name: "Other", email: "other@example.com" });
   const error = await f.check(foreign).then(
     () => null,
-    (caught: Error) => caught,
+    (caught: CommitAttributionRejected) => caught,
   );
+  expect(error).toBeInstanceOf(CommitAttributionRejected);
+  expect(error?.attribution).toEqual({ kind: "author", commits: [foreign] });
   expect(error?.message).toContain(`commit=${foreign.slice(0, 12)} author=Other`);
   const ask = async (rejected: Error) =>
     f.internal.askForeignCommits!((await getWorkItem(f.db, "item"))!, rejected);
-  const rejection = (sha: string) => new Error(error!.message.replace(foreign.slice(0, 12), sha));
   await expect(ask(error!)).rejects.toThrow("attribution rejected");
-  await expect(ask(rejection("0123456789ab"))).rejects.toThrow("attribution rejected");
+  await expect(ask(commitRejection("author", own))).rejects.toThrow("attribution rejected");
   expect(await findOpenQuestion(f.db, "session")).toBeNull();
-  onBranch.add(foreign.slice(0, 12));
+  onBranch.add(foreign);
+  await expect(ask(commitRejection("coauthor", foreign))).rejects.toThrow("attribution rejected");
   expect(await ask(error!)).toBeNull();
   const question = (await findOpenQuestion(f.db, "session"))!;
   expect(question.body).toContain("Someone else committed to `paws/item`");
@@ -184,8 +187,10 @@ test("a non-member's commit on the pull request branch asks once, and Keep verif
   );
   expect((await getWorkItem(f.db, "item"))!.state).toBe("verifying");
   await f.check(foreign);
-  onBranch.add("0a0a0a0a0a0a");
-  expect(await ask(rejection("0a0a0a0a0a0a"))).toBeNull();
+  // Why: A question from before Paws saved its commits names none, so Paws asks once more.
+  await f.db.orm.execute(sql`UPDATE question SET commits = NULL`);
+  await expect(f.check(foreign)).rejects.toThrow("attribution rejected");
+  expect(await ask(error!)).toBeNull();
   await f.db.transaction((q) =>
     answerOpenSteps(
       q,
@@ -215,11 +220,9 @@ test("a failed refresh still rejects a candidate holding main commits past the s
   await expect(f.check(f.head)).rejects.toThrow("attribution rejected");
 });
 
-test("a runner rejection of a commit main gained during the turn returns the turn once", async () => {
+test("a runner rejection of a commit main gained during the turn returns the turn", async () => {
   const f = await fixture();
-  const handoff = (await f.returned(f.main))!;
-  expect(handoff).toContain(`${f.main.slice(0, 12)} is on main now`);
-  expect(await f.returned(f.main, handoff)).toBeNull();
+  expect(await f.returned(f.main)).toContain(`${f.main.slice(0, 12)} is on main now`);
   await f.run(["checkout", "-q", "-b", "local-main", f.main]);
   expect(await f.returned(await f.commit("unpushed.txt", person))).toBeNull();
 });
@@ -293,7 +296,7 @@ test("a stored candidate is checked against main, and an outage never counts as 
   await check();
 });
 
-test("a stored candidate's runner rejection of a commit on GitHub's main returns the turn once", async () => {
+test("a stored candidate's runner rejection of a commit on GitHub's main returns the turn", async () => {
   const main = "d".repeat(40);
   let mainRead = true;
   const client: GitHubClient = {
@@ -302,24 +305,20 @@ test("a stored candidate's runner rejection of a commit on GitHub's main returns
         return mainRead
           ? { status: 200, body: { object: { sha: main, type: "commit" } } }
           : { status: 502, body: null };
-      if (input.path.endsWith(`/compare/${"b".repeat(12)}...${main}`))
+      if (input.path.endsWith(`/compare/${"b".repeat(40)}...${main}`))
         return { status: 200, body: { status: "ahead", commits: [{ sha: main }] } };
-      if (input.path.endsWith(`/compare/${"e".repeat(12)}...${main}`))
+      if (input.path.endsWith(`/compare/${"e".repeat(40)}...${main}`))
         return { status: 200, body: { status: "diverged", commits: [{ sha: main }] } };
       return { status: 404, body: null };
     },
   };
   const { db, internal } = await storedFixture(client);
   const item = (await getWorkItem(db, "item"))!;
-  const returned = (sha: string, handoff?: string) =>
-    internal.mergedMainHandoff!(
-      item,
-      `${IDENTITY_REJECTION} Rejected commit=${sha.slice(0, 12)} author=Pascal <${person.email}> committer=Pascal <${person.email}> failed=author,committer.`,
-      handoff,
-    ) as Promise<string | null>;
-  const handoff = (await returned("b".repeat(40)))!;
-  expect(handoff).toContain(`${"b".repeat(12)} is on main now`);
-  expect(await returned("b".repeat(40), handoff)).toBeNull();
+  const returned = (sha: string) =>
+    internal.mergedMainHandoff!(item, commitRejection("author", sha).attribution) as Promise<
+      string | null
+    >;
+  expect(await returned("b".repeat(40))).toContain(`${"b".repeat(12)} is on main now`);
   expect(await returned("e".repeat(40))).toBeNull();
   mainRead = false;
   expect(await returned("b".repeat(40))).toBeNull();

@@ -14,7 +14,8 @@ import { createLinearMergeReads } from "./merge-context";
 import { createLinearRepositoryMethods, type LinearRepositoryAdapter } from "./repositories";
 import { isRecord, readNumber, readString } from "./read";
 import { schedulingMetadata } from "./scheduling";
-import type { DependencyEdge, EpicSnapshot, SubIssue } from "../../../../src/plugins/api";
+import type { EpicSnapshot, SubIssue } from "../../../../src/plugins/api";
+import type { LinearDependencyEdge } from "./adapter";
 import type { StatusUpdate } from "./types";
 
 const CHILDREN_QUERY = `query IssueSnapshot($id: String!, $after: String) {
@@ -40,11 +41,11 @@ const RELATIONS_QUERY = `query IssueRelations($id: String!, $relationsAfter: Str
   issue(id: $id) {
     id
     relations(first: 50, after: $relationsAfter) @include(if: $includeRelations) {
-      nodes { type issue { id state { type } } relatedIssue { id } }
+      nodes { type issue { id identifier state { type } } relatedIssue { id } }
       pageInfo { hasNextPage endCursor }
     }
     inverseRelations(first: 50, after: $inverseAfter) @include(if: $includeInverse) {
-      nodes { type issue { id state { type } labels(first: 100) { nodes { name } } } relatedIssue { id } }
+      nodes { type issue { id identifier state { type } labels(first: 100) { nodes { name } } } relatedIssue { id } }
       pageInfo { hasNextPage endCursor }
     }
   }
@@ -55,7 +56,7 @@ const BLOCKERS_QUERY = `query IssueBlockers($ids: [ID!]!) {
     nodes {
       id
       inverseRelations(first: 50) {
-        nodes { type issue { id } relatedIssue { id } }
+        nodes { type issue { id identifier } relatedIssue { id } }
         pageInfo { hasNextPage endCursor }
       }
     }
@@ -248,7 +249,7 @@ function createUnlabelledTracker(client: LinearClient): LinearTracker {
       return { ...snapshot, subIssues: ordered.map(({ sort: _sort, ...child }) => child) };
     },
     async listDeps(linearIssueId) {
-      const edges: DependencyEdge[] = [];
+      const edges: LinearDependencyEdge[] = [];
       const seen = new Set<string>();
       const relationCursors = new Set<string>();
       const inverseCursors = new Set<string>();
@@ -301,7 +302,7 @@ function createUnlabelledTracker(client: LinearClient): LinearTracker {
           const id = readString(node, "id");
           if (id === null || !ids.includes(id)) throw new Error("Linear returned another issue");
           const relations = readGraphConnection(node["inverseRelations"]);
-          const edges: DependencyEdge[] = [];
+          const edges: LinearDependencyEdge[] = [];
           if (relations.hasNextPage) edges.push(...(await tracker.listDeps(id)));
           else pushEdges(relations.nodes, edges, new Set());
           blockers.set(
@@ -368,7 +369,7 @@ function pickStateId(data: unknown, stateType: StatusUpdate["stateType"]): strin
 
 function pushEdges(
   nodes: Record<string, unknown>[],
-  edges: DependencyEdge[],
+  edges: LinearDependencyEdge[],
   seen: Set<string>,
 ): void {
   for (const node of nodes) {
@@ -386,6 +387,7 @@ function pushEdges(
     const key = `${blockerLinearIssueId}|${blockedLinearIssueId}`;
     if (seen.has(key)) continue;
     seen.add(key);
+    const identifier = readString(issue, "identifier");
     const stateType = readString(dig(issue, ["state"]) ?? {}, "type");
     const labelNodes = dig(issue, ["labels"])?.["nodes"];
     const labels = Array.isArray(labelNodes)
@@ -394,6 +396,7 @@ function pushEdges(
     edges.push({
       blockerLinearIssueId,
       blockedLinearIssueId,
+      ...(identifier ? { blockerIdentifier: identifier } : {}),
       ...(stateType === null ? {} : { blockerStateType: stateType }),
       ...(labels ? { blockerLabels: labels } : {}),
     });

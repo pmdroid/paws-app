@@ -1,4 +1,5 @@
-import { showsBacklog, showsBoard } from "./board-view";
+import { createCheckReaders } from "./check-reader";
+import { showsBacklog, showsBoard, showsCancelled, shownTab } from "./board-view";
 import { viewBoard } from "./issues-board";
 import { createElement, type ReactElement } from "react";
 import { typing } from "./shortcuts";
@@ -9,7 +10,6 @@ import { mountShell } from "./shell";
 
 import {
   SESSION_VISIBILITY_PATH,
-  ACCEPTANCE_PATH,
   FINDING_ISSUE_PATH,
   FOLLOW_UP_DISMISS_PATH,
   FOLLOW_UP_START_PATH,
@@ -32,11 +32,10 @@ import {
   type CheckLogView,
 } from "./closeout";
 import { tickCloseoutTimes } from "./closeout-activity";
-import { readIssueViewMode, writeIssueViewMode } from "./issue-view-preference";
 import { reviewDecisionClick, holdReviewDecision } from "./review-decision-view";
-import { captureChat, restoreChat, registerChatFilters } from "./chat-view";
+import { captureChat, restoreChat, registerChatFilters, scrollToIssueSection } from "./chat-view";
 import { toggleTranscriptFilter } from "./transcript-filter";
-import { viewToggle } from "./issue-layout";
+import { issueTab, phaseTab } from "./issue-layout";
 import { captureLogs, followLog, restoreLogs } from "./log-scroll";
 import { earlierRoundsKey, findingIssueKey } from "./review-findings";
 import { createIssueCosts } from "./issue-costs";
@@ -125,6 +124,7 @@ const shell = mountShell(
 );
 const router = shell.router;
 
+const mountCheckReaders = createCheckReaders();
 const issueCosts = createIssueCosts();
 const localChange = createLocalChange();
 const workFiles = createWorkFiles();
@@ -138,6 +138,7 @@ const repositoriesPage = lazyPage(
   async () => (await import("./repositories-page")).RepositoriesPage,
 );
 const issueStart = createIssueStart(reload);
+const mobileIssue = matchMedia("(max-width: 700px)");
 const wideIssue = matchMedia("(min-width: 1051px)");
 function railDefault() {
   return wideIssue.matches;
@@ -195,8 +196,11 @@ const loader = createPageLoader({ reader: workspaceReader, signedIn });
 const page = loader.data;
 let shownReader = "";
 
-const regions = ["#top", "#banner", "#page-content"] as const;
-const painted = new Map<string, string | ReactElement>();
+const regions = ["#top", "#banner", "#page-content", "#issue-toolbar"] as const;
+const painted = new WeakMap<
+  Element,
+  { html: string | ReactElement; scope: string; revision: number }
+>();
 
 const closeout = emptyCloseoutView();
 const logRequests = new Map<string, symbol>();
@@ -215,14 +219,13 @@ let shownSearch = router.state.location.search;
 const selectedIssueIds = new Set<string>();
 const bulkArchive = createBulkArchive({ selected: selectedIssueIds, reload: () => refresh() });
 let currentIssueId: string | undefined;
-let temporaryIssueView: { issue: string; mode: "simple" | "detailed" } | null = null;
-let fullTranscriptIssue: string | null = null;
 let showAllDone = false;
 
 registerChatFilters(paint);
-wideIssue.addEventListener("change", () => {
-  if (openIssue(currentRoute())) paint();
-});
+for (const breakpoint of [wideIssue, mobileIssue])
+  breakpoint.addEventListener("change", () => {
+    if (openIssue(currentRoute())) paint();
+  });
 document.addEventListener("click", onClick);
 document.addEventListener(
   "toggle",
@@ -257,11 +260,31 @@ document.addEventListener("input", (event) => {
   rememberSessionMessageDraft(event.target);
 });
 document.addEventListener("keydown", (event) => {
+  const tab = event.target instanceof HTMLElement && event.target.closest(".issue-tabs [role=tab]");
+  if (tab) {
+    const tabs = [...document.querySelectorAll<HTMLButtonElement>(".issue-tabs [role=tab]")];
+    const index = tabs.findIndex((button) => button === tab);
+    const next = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: tabs.length - 1 }[
+      event.key
+    ];
+    if (next !== undefined) {
+      event.preventDefault();
+      tabs[(next + tabs.length) % tabs.length]?.click();
+      return;
+    }
+  }
   steerShortcut(event);
 });
 document.addEventListener("change", (event) => rememberLinkAskDraft(event.target));
 subscribePluginPages(() => {
   if (currentRoute().view === "page") paint();
+});
+// Why: Check and question links can target a section outside the current tab.
+window.addEventListener("hashchange", () => {
+  if (openIssue(currentRoute())) {
+    paint();
+    if (location.hash === "#transcript") void syncRunTranscript(paint);
+  }
 });
 router.subscribe((state) => {
   if (state.location.pathname === shownPath) {
@@ -278,7 +301,6 @@ router.subscribe((state) => {
   }
   selectedIssueIds.clear();
   currentIssueId = undefined;
-  fullTranscriptIssue = null;
   showAllDone = false;
   shownPath = state.location.pathname;
   shownSearch = state.location.search;
@@ -289,6 +311,11 @@ router.subscribe((state) => {
 });
 document.addEventListener("change", (event) => {
   const target = event.target;
+  if (target instanceof HTMLSelectElement && target.dataset.checkAttempt) {
+    closeout.attempt[target.dataset.checkAttempt] = Number(target.value);
+    paint();
+    return;
+  }
   if (target instanceof HTMLSelectElement && target.dataset.issueProjectFilter !== undefined) {
     setIssueFilter({ project: target.value });
     closeIssuePicker(target);
@@ -454,8 +481,6 @@ function readerChanged(): void {
   loader.reset();
   closeout.logs = {};
   closeout.issueCheck = {};
-  temporaryIssueView = null;
-  fullTranscriptIssue = null;
   logRequests.clear();
   closeout.filing = {};
   needsInput.reset();
@@ -526,22 +551,8 @@ function followSettingsRedirect(): boolean {
   return true;
 }
 
-function fullTranscript(): boolean {
-  const id = openIssue(currentRoute());
-  return id !== null && fullTranscriptIssue === id;
-}
-
 function detailAnchor() {
   return location.hash === "#issue-questions" || location.hash === "#issue-closeout";
-}
-
-function issueMode() {
-  const id = openIssue(currentRoute());
-  if (id !== null && (parseCheckHash(location.hash) || fullTranscriptIssue === id))
-    return "detailed";
-  return id !== null && temporaryIssueView?.issue === id
-    ? temporaryIssueView.mode
-    : readIssueViewMode();
 }
 
 function schedule(): void {
@@ -741,12 +752,6 @@ function signedInUserId(): string | null {
 let visibleIssueIds: string[] = [];
 let issueListSearch = "";
 
-function setFullTranscript(issue: string, full: boolean): void {
-  fullTranscriptIssue = full ? issue : null;
-  paint();
-  window.scrollTo({ top: 0, behavior: "instant" });
-}
-
 function transcriptEntryKey(key: string): boolean {
   const entries = [
     ...document.querySelectorAll<HTMLElement>(".issue-layout .issue-transcript .issue-feed-entry"),
@@ -771,15 +776,18 @@ function issueShortcut(key: string): boolean {
   const route = currentRoute();
   if (route.view !== "issues" || route.id === null) return false;
   const layout = document.querySelector(".issue-layout");
-  const actions = layout?.querySelector<HTMLDetailsElement>(".issue-actions-menu[open]");
+  const actions = document.querySelector<HTMLDetailsElement>(
+    "#issue-toolbar details[open], .issue-layout .issue-actions-menu[open]",
+  );
   if (key === "Escape" && actions) {
     actions.open = false;
     actions.querySelector("summary")?.focus();
     return true;
   }
-  if (layout && (key === "t" || (key === "Escape" && fullTranscript()))) {
-    setFullTranscript(route.id, !fullTranscript());
-    return true;
+  if (layout && key === "t") {
+    const tab = layout.querySelector<HTMLButtonElement>("#issue-tab-transcript");
+    tab?.click();
+    return !!tab;
   }
   if (layout && (key === "j" || key === "k" || key === "Enter")) return transcriptEntryKey(key);
   if (key === "Escape") {
@@ -845,6 +853,14 @@ function lazyPage<T>(load: () => Promise<T>) {
   };
 }
 
+function editingIssueTab() {
+  const editor = document.activeElement;
+  if (!editor?.matches('textarea, input[type="search"], input[type="text"]')) return;
+  const labelledBy = editor.closest("#issue-panel")?.getAttribute("aria-labelledby");
+  const tab = labelledBy && document.getElementById(labelledBy)?.dataset.tab;
+  if (tab) return issueTab("#" + tab);
+}
+
 function paint(): void {
   if (!workspaceReady) return;
   const route = currentRoute();
@@ -893,6 +909,25 @@ function paint(): void {
   const settings = settingsPage.value;
   const chunkFailed =
     lazy?.failed || (browserList && issueBrowser.failed) || (!ownPage && pageRenderer.failed);
+  const issueItem = openDetail({ route, issue: page.issue }) ? page.issue?.issue : undefined;
+  const scope = issueItem
+    ? JSON.stringify([
+        workspaceReader(),
+        issueItem.id,
+        issueItem.session?.id ?? issueItem.runId ?? issueItem.workItemId,
+        page.issue?.session?.messageItemId,
+      ])
+    : "";
+  const content = document.querySelector("#page-content");
+  // Why: A phase change should not take the user away from an active draft. Explicit links still win.
+  const editingTab =
+    scope && content && painted.get(content)?.scope === scope ? editingIssueTab() : undefined;
+  const selectedTab = parseCheckHash(location.hash)
+    ? "checks"
+    : location.hash
+      ? issueTab(location.hash)
+      : (editingTab ?? phaseTab(page.issue));
+  let toolbar = "";
   const model: RenderModel = {
     route,
     phase: chunkFailed ? "error" : phase,
@@ -913,12 +948,16 @@ function paint(): void {
     missingApproval: page.missingApproval,
     error: chunkFailed ? "Could not load this page. Reload to try again" : error,
     engineUrl: currentEngine(),
-    closeout: { ...closeout, linkedChecks: location.hash === "#issue-closeout" },
-    issueViewMode: issueMode(),
-    issueFullTranscript: fullTranscript(),
+    closeout,
+    issueViewMode: "detailed",
+    issueTab: selectedTab,
     issueRailDefault: railDefault(),
     mediaInfo: evidence?.info,
   };
+  if (mobileIssue.matches)
+    model.issueToolbar = (actions) => {
+      toolbar = actions;
+    };
   const CostsPage = costsPage.value;
   const RepositoriesPage = repositoriesPage.value;
   const PluginDataPage = pluginPage.value;
@@ -1115,6 +1154,7 @@ function paint(): void {
                         ? null
                         : pageRenderer.value?.render({
                             ...model,
+                            showCancelled: showsCancelled(),
                             backlog:
                               route.view === "issues" && !route.id ? listBacklog(newWork) : "",
                           })) ?? {
@@ -1155,13 +1195,8 @@ function paint(): void {
               !model.issues.issues.some((item) => item.id === issueId)
                 ? { status: { tone: "mute" as const, label: "Unavailable" } }
                 : {}),
-              ...(openDetail(model) && model.issueViewMode
-                ? {
-                    view: viewToggle(model.issueViewMode, model.issueFullTranscript),
-                    ...(model.issue && pageRenderer.value
-                      ? { status: pageRenderer.value.issueHeader(model.issue) }
-                      : {}),
-                  }
+              ...(openDetail(model) && model.issue && pageRenderer.value
+                ? { status: pageRenderer.value.issueHeader(model.issue) }
                 : {}),
             }
           : null,
@@ -1173,7 +1208,8 @@ function paint(): void {
   document.title = view.title;
   setHtml("#top", view.top);
   setHtml("#banner", view.banner);
-  setHtml("#page-content", view.content);
+  setHtml("#issue-toolbar", toolbar);
+  setHtml("#page-content", view.content, scope, editingTab === selectedTab);
   if (openDetail(model) && model.issue?.source === "live" && model.issue.costItemId)
     void needsInput.seen(currentEngine(), model.issue.costItemId, readCsrfToken(document));
   issueCosts.mount(
@@ -1193,9 +1229,7 @@ function paint(): void {
   const workFilesRoot = document.querySelector<HTMLElement>("#issue-work-files");
   workFiles.mount(
     workFilesRoot,
-    openDetail(model) && model.issue?.source === "live"
-      ? (workFilesRoot?.dataset.item ?? null)
-      : null,
+    openDetail(model) && model.issue?.source === "live" ? model.issue : null,
   );
   issueRelations.mount(
     openDetail(model) ? document.querySelector<HTMLElement>("#issue-relations") : null,
@@ -1321,23 +1355,36 @@ function scrollToLinkedCard(): void {
   const card = document.getElementById(location.hash.slice(1));
   if (card === null) return;
   linkedCard = key;
-  card.querySelector<HTMLButtonElement>('#issue-closeout-toggle[aria-expanded="false"]')?.click();
-  document.getElementById(location.hash.slice(1))?.scrollIntoView({ block: "start" });
+  scrollToIssueSection(card);
 }
 
-function setHtml(selector: (typeof regions)[number], html: string | ReactElement): void {
+function setHtml(
+  selector: (typeof regions)[number],
+  html: string | ReactElement,
+  scope = "",
+  keepEditor = false,
+): void {
   const element = document.querySelector(selector);
-  if (!element || painted.get(selector) === html) return;
-  const focus = selector === "#page-content" ? captureFocus(element) : null;
+  if (!element) return;
+  const previous = painted.get(element);
+  const sameScope = previous?.scope === scope;
+  if (sameScope && previous.html === html) return;
+  const focus = sameScope && selector === "#page-content" ? captureFocus(element) : null;
   const restoreReview = selector === "#page-content" ? holdReviewDecision(element) : null;
   const chat = selector === "#page-content" ? captureChat(element) : null;
   const logs = selector === "#page-content" ? captureLogs(element) : [];
   const scroll = selector === "#page-content" ? window.scrollY : 0;
-  painted.set(selector, html);
-  if (selector === "#page-content") evidencePage.value?.detach();
-  renderMarkup(element, html);
+  // Why: Remounting an editor dismisses the phone keyboard even if focus is restored immediately.
+  const revision = keepEditor && sameScope ? previous.revision : (previous?.revision ?? 0) + 1;
+  painted.set(element, { html, scope, revision });
+  if (selector === "#page-content") {
+    evidencePage.value?.detach();
+    workFiles.detach();
+  }
+  renderMarkup(element, html, { preserveEdits: sameScope, markupKey: revision });
   if (selector !== "#page-content") return;
   window.scrollTo({ top: scroll, behavior: "instant" });
+  mountCheckReaders(element);
   restoreLogs(element, logs);
   restoreChat(element, chat);
   restoreReview?.();
@@ -1474,6 +1521,8 @@ async function copyText(button: HTMLButtonElement, value: string) {
 function onClick(event: MouseEvent): void {
   const target = event.target;
   if (!(target instanceof Element)) return;
+  const stop = document.querySelector<HTMLDetailsElement>("#issue-toolbar details[open]");
+  if (stop && !stop.contains(target)) stop.open = false;
   const preview = target.closest<HTMLButtonElement>("[data-approve-preview]");
   if (preview?.dataset.approvePreview) {
     preview.disabled = true;
@@ -1525,22 +1574,14 @@ function onClick(event: MouseEvent): void {
     }
     return;
   }
-  if (action === "issue-full") {
-    const issue = openIssue(currentRoute());
-    if (issue)
-      setFullTranscript(issue, target.closest<HTMLElement>("[data-full]")?.dataset.full === "true");
-    return;
-  }
-  if (action === "issue-mode") {
-    const mode = target.closest<HTMLElement>("[data-mode]")?.dataset.mode;
-    const issue = openIssue(currentRoute());
-    if (issue && (mode === "simple" || mode === "detailed")) {
-      writeIssueViewMode(mode);
-      temporaryIssueView = { issue, mode };
-      if (mode === "simple" && (parseCheckHash(location.hash) || detailAnchor()))
-        history.replaceState(history.state, "", location.pathname + location.search);
-      paint();
-    }
+  if (action === "issue-tab") {
+    const tab = target.closest<HTMLElement>("[data-tab]")?.dataset.tab;
+    if (!tab) return;
+    const hash = tab === phaseTab(page.issue) ? "" : "#" + tab;
+    history.replaceState(history.state, "", location.pathname + location.search + hash);
+    paint();
+    document.getElementById("issue-tab-" + tab)?.focus({ preventScroll: true });
+    if (tab === "transcript") void syncRunTranscript(paint);
     return;
   }
   if (action === "split-draft") {
@@ -1643,14 +1684,6 @@ function onClick(event: MouseEvent): void {
       });
     return;
   }
-  if (action === "acceptance") {
-    const button = target.closest<HTMLButtonElement>("button[data-decision]");
-    if (button && !button.disabled) {
-      const { work, review, point, decision } = button.dataset;
-      void saveWorkChoice(button, ACCEPTANCE_PATH, { itemId: work, review, point, decision });
-    }
-    return;
-  }
   if (action === "evidence-upload-retry") {
     const button = target.closest<HTMLButtonElement>("button[data-upload]");
     if (button && !button.disabled)
@@ -1719,7 +1752,7 @@ function onClick(event: MouseEvent): void {
     }
   }
   if (action === "wrap-output") {
-    closeout.wrap[key] = !closeout.wrap[key];
+    closeout.wrap[key] = !(closeout.wrap[key] ?? true);
     paint();
   }
   if (action === "toggle-live-tail") {
@@ -2026,6 +2059,7 @@ function applyIssueFilter(search = router.state.location.search): void {
   const root = document.querySelector(".issue-list");
   if (!root) return;
   const filter = issueFilterFromSearch(search, savedIssueOwner());
+  filter.state = shownTab(filter.state);
   const viewerId = signedInUserId();
   const mine = root.querySelector<HTMLButtonElement>("[data-issue-owner]");
   if (mine) {

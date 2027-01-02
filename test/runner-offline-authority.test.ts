@@ -1,5 +1,6 @@
 import { openStoreWithAgents } from "./agent-facts";
 import { acceptedBundles } from "./run-bundle-fake";
+import { workRefusal } from "./paws-refusal";
 import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -26,6 +27,7 @@ import {
 import { createRunnerControl } from "../src/runner-control";
 import { RunnerRequestError } from "../src/runner-daemon";
 import {
+  RUNNER_REVOKED_FENCED,
   RUNNER_AUTHORITY_STOP_MS,
   RUNNER_LEASE_GRACE_MS,
   RUNNER_OFFLINE_BUDGET_MS,
@@ -34,7 +36,7 @@ import {
 } from "../src/runner-protocol";
 import { createRunnerResults } from "../src/runner-results";
 import { openRunnerRuntime } from "../src/runner-runtime";
-import { createRunnerWork, runnerFailureStatus } from "../src/runner-work";
+import { createRunnerWork } from "../src/runner-work";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
 import { sourceRepository } from "./local/source-repository";
 import { seed } from "./pglite-fixtures";
@@ -154,17 +156,11 @@ async function fixture(options: { skewMs?: number; expiresInMs?: number } = {}) 
     if (link === "partitioned") throw new Error(`connect ECONNREFUSED ${route}`);
     if (link === "paws-down") throw new RunnerRequestError(503, "POST", route, 1);
     if (link === "revoked")
-      throw new RunnerRequestError(403, "POST", route, 1, "Runner is revoked; its work is fenced.");
+      throw new RunnerRequestError(403, "POST", route, 1, RUNNER_REVOKED_FENCED, "fenced");
     try {
       return await call();
     } catch (error) {
-      throw new RunnerRequestError(
-        runnerFailureStatus(error),
-        "POST",
-        route,
-        1,
-        error instanceof Error ? error.message : undefined,
-      );
+      throw await workRefusal(error as Error, route);
     }
   };
 

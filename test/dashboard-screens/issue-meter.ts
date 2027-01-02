@@ -10,7 +10,7 @@ import {
   issueResource,
   type FullStatus,
 } from "../../src/dashboard/test/fixtures";
-import { SCREEN_NOW, showIssueView, statusApi, type Screen } from "./screen";
+import { SCREEN_NOW, waitForIssueView, statusApi, type Screen } from "./screen";
 
 const MIN = 60_000;
 const NOW = Date.parse(SCREEN_NOW);
@@ -190,11 +190,20 @@ const setup = issueApi(
   },
 );
 
+async function openUsage(page: Page) {
+  // Why: The base dashboard keeps usage in the details rail.
+  const history = page.getByRole("tab", { name: "Run history" });
+  if (await history.isVisible()) await history.click();
+  else {
+    const toggle = page.locator(".work-details-open");
+    if (await toggle.isVisible()) await toggle.click();
+  }
+}
+
 const detailed = async (page: Page) => {
-  await showIssueView(page, "detailed");
+  await waitForIssueView(page);
   if (!(await page.locator(".issue-meter[open]").isVisible())) {
-    if (await page.locator(".work-details-open").isVisible())
-      await page.locator(".work-details-open").click();
+    await openUsage(page);
     const usage = page.locator(".issue-rail-usage");
     if ((await usage.getAttribute("open")) === null) await usage.locator("summary").first().click();
     await page.getByRole("button", { name: "Time and cost breakdown" }).click();
@@ -207,15 +216,14 @@ const widths = [1440, 390];
 
 export default [
   {
-    name: "issue-meter-running-simple",
+    name: "issue-meter-running-summary",
     path: "/issues/ENG-102",
     api: running,
     widths,
     ready: METER,
     act: async (page: Page) => {
-      await showIssueView(page, "simple");
-      const toggle = page.locator(".work-details-open");
-      if (await toggle.isVisible()) await toggle.click();
+      await waitForIssueView(page);
+      await openUsage(page);
       const usage = page.locator(".issue-rail-usage > summary");
       if (await usage.isVisible()) await usage.click();
     },
@@ -261,7 +269,7 @@ export default [
         };
         const d = document.querySelector(".issue-meter");
         const s = d.querySelector("summary");
-        const slot = document.querySelector('[data-issue-slot="summary"]');
+        const slot = document.querySelector('.issue-run-summary, [data-issue-slot="summary"]');
         const lines = [
           "details " + box(d),
           "summary " + box(s),

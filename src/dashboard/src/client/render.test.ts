@@ -72,11 +72,11 @@ describe("status views", () => {
     expect(running).toContain(`href="/issues/${item.id}"`);
     expect(running).not.toContain('href="/runs/');
     expect(overviewRow(running, item.id)).toContain('aria-label="Working"');
-    expect(tallies(running)).toEqual([0, 1, 0, 0, 0, 0]);
+    expect(tallies(running)).toEqual([0, 1, 0, 0, 0, 0, 0]);
     item.state = "queued";
     item.runId = null;
     const queued = render(model({ snapshot })).content;
-    expect(tallies(queued)).toEqual([0, 0, 0, 0, 1, 0]);
+    expect(tallies(queued)).toEqual([0, 0, 0, 0, 1, 0, 0]);
     expect(queued).toContain("Not started");
     expect(queued).toContain('href="/issues"');
     expect(queued).not.toContain('href="/runs/old-run"');
@@ -156,7 +156,7 @@ describe("status views", () => {
       "ENG-101",
       "ENG-99",
     ]);
-    expect(tallies(view.content)).toEqual([2, 1, 2, 0, 0, 1]);
+    expect(tallies(view.content)).toEqual([2, 1, 2, 0, 0, 1, 0]);
     expect(view.content).toContain('href="/issues/ENG-103#issue-questions"');
     expect(view.content).toContain("Answer question");
     expect(view.content).toContain("Build it · Waiting for your answer");
@@ -197,10 +197,10 @@ describe("status views", () => {
       ...{ line: "Running on agentbox", since: at(8) },
     });
     const html = render(model({ snapshot })).content;
-    expect(tallies(html)).toEqual([1, 3, 1, 0, 2, 1]);
+    expect(tallies(html)).toEqual([1, 3, 1, 0, 2, 1, 0]);
     snapshot.items = snapshot.items.filter((item) => item.id !== "ENG-104");
     const view = render(model({ snapshot })).content;
-    expect(tallies(view)).toEqual([1, 3, 0, 0, 2, 1]);
+    expect(tallies(view)).toEqual([1, 3, 0, 0, 2, 1, 0]);
     expect(overviewIds(view)).toEqual([
       "ENG-103",
       "ENG-102",
@@ -310,7 +310,7 @@ describe("status views", () => {
     Object.assign(planning!, { state: "planning", runId: null });
     run.state = "paused";
     const html = render(model({ snapshot })).content;
-    expect(tallies(html)).toEqual([2, 2, 0, 1, 0, 1]);
+    expect(tallies(html)).toEqual([2, 2, 0, 1, 0, 0, 1]);
     expect(overviewIds(html)).toEqual([
       ...[failed!.id, manual!.id, active!.id, planning!.id],
       ...[paused!.id, cancelled!.id],
@@ -333,10 +333,10 @@ describe("status views", () => {
     verdict.decision = "exhausted";
     const verifying = render(model({ snapshot })).content;
     expect(verifying).not.toContain('id="needs-heading"');
-    expect(tallies(verifying)).toEqual([0, 1, 0, 0, 0, 0]);
+    expect(tallies(verifying)).toEqual([0, 1, 0, 0, 0, 0, 0]);
     item.state = "needs_human";
     const stopped = render(model({ snapshot })).content;
-    expect(tallies(stopped)).toEqual([1, 0, 0, 0, 0, 0]);
+    expect(tallies(stopped)).toEqual([1, 0, 0, 0, 0, 0, 0]);
     expect(stopped).toContain("Stopped and needs a person");
   });
 
@@ -345,7 +345,7 @@ describe("status views", () => {
     snapshot.questions = [];
     snapshot.items = snapshot.items.filter((item) => item.state === "merged");
     const html = render(model({ snapshot })).content;
-    expect(tallies(html)).toEqual([0, 0, 0, 0, 0, 1]);
+    expect(tallies(html)).toEqual([0, 0, 0, 0, 0, 1, 0]);
     expect(overviewIds(html)).toEqual(["ENG-99"]);
     const merged = html.slice(html.indexOf("done-heading"));
     expect(merged).toContain("Audit event schema v2");
@@ -387,7 +387,7 @@ describe("status views", () => {
       { ...snapshot.questions[0]!, id: "Q-later", title: "Another question" },
     ];
     const html = render(model({ snapshot })).content;
-    expect(tallies(html)).toEqual([1, 0, 0, 0, 0, 0]);
+    expect(tallies(html)).toEqual([1, 0, 0, 0, 0, 0, 0]);
     expect(html).toContain('href="/issues/ENG-103#issue-questions"');
     expect(overviewIds(html)).toEqual(["ENG-103"]);
     snapshot.questions = [];
@@ -535,7 +535,8 @@ describe("status views", () => {
     };
     const stopped = { ...finished, id: "ENG-97", state: "stopped" as const, archivable: undefined };
     snapshot.items.push(archived, archivedElsewhere, stopped);
-    const html = render(model({ snapshot, route: { view: "issues", id: null } })).content;
+    const view = model({ snapshot, route: { view: "issues", id: null } });
+    const html = render({ ...view, showCancelled: true }).content;
     expect(html).toContain('data-issue-filter="archived"');
     expect(issueRow(html, "ENG-99")).toContain('data-work-archive="archive"');
     const archivedRow = issueRow(html, "ENG-98");
@@ -713,6 +714,33 @@ describe("status views", () => {
     expect(html).not.toContain("/verdicts");
   });
 
+  test("Run history starts with the newest events and preserves round numbers and source order", () => {
+    const data = model({
+      route: { view: "issues", id: "ENG-101" },
+      issueTab: "history",
+      issueViewMode: "simple",
+    });
+    const run = data.issue!.runs.find((entry) => entry.id === "r-101")!;
+    const earlier = "2026-10-09T21:31:00.000Z";
+    const later = "2026-10-09T22:04:00.000Z";
+    run.activity = [
+      { at: later, kind: "tool", text: "First at 22:04" },
+      { at: earlier, kind: "tool", text: "Older update" },
+      { at: later, kind: "tool", text: "Last at 22:04" },
+    ];
+    const html = render(data).content as string;
+    expect(html).not.toContain(">History</h2>");
+    expect(html).toContain("Closeout round 2");
+    expect(html.indexOf("Closeout round 2")).toBeLessThan(html.indexOf("Closeout round 1"));
+    expect(html.indexOf("Closeout round 1")).toBeLessThan(html.indexOf("started work"));
+    expect(html).toContain("Last at 22:04");
+    expect(html.indexOf("Last at 22:04")).toBeLessThan(html.indexOf("First at 22:04"));
+    expect(html.indexOf("First at 22:04")).toBeLessThan(html.indexOf("Older update"));
+    expect(run.activity[0]!.text).toBe("First at 22:04");
+    const changes = html.slice(html.indexOf('class="timeline-list"'));
+    expect(changes.indexOf(later)).toBeLessThan(changes.indexOf(earlier));
+  });
+
   test("item activity is a plain section with its links as one row of buttons", () => {
     const snapshot = fullStatusFixture();
     snapshot.source = "live";
@@ -729,7 +757,7 @@ describe("status views", () => {
       expect(section).toContain(">History</h2>");
       expect(section).not.toContain(esc(run.summary));
       expect(section).toContain("bun test");
-      expect(section).toContain("data-follow");
+      expect(section).toContain("data-newest-first");
       const actions = section.slice(0, section.indexOf('class="log"'));
       expect(actions).toContain('aria-label="Open full agent transcript">Transcript</a>');
       expect(actions).toContain('<div class="row wrap"><a class="btn" href="');

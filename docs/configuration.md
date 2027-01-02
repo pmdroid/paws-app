@@ -216,6 +216,8 @@ Helpers need Anthropic or OpenAI from version 0.3.0, or OpenRouter from version 
 
 The default limit is 10 million tokens per workspace per UTC month. It counts only what helpers use and stops only helpers. Calls already in progress can take usage over the limit. Set a spending limit at the provider too.
 
+Switching the helpers on also lets a workflow file ask another provider that has a workspace key. See [Choose the model of a step](workflows.md#choose-the-model-of-a-step). Those calls count toward the same limit.
+
 ### Closeout
 
 Each repository's [Closeout policy](closeout-policy.md) is `.agents/closeout.yaml` on its `origin/main`. Paws has no setting that replaces it.

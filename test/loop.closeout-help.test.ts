@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { count, eq } from "drizzle-orm";
-import { JOB_KIND, type CloseoutItemState } from "../src/core";
+import { JOB_KIND } from "../src/core";
 import {
   applyWorkItemEvent,
   beginImplementRun,
@@ -15,6 +15,7 @@ import {
 } from "../src/db";
 import { formatEvidenceSummary } from "../src/closeout";
 import { askCloseoutHelp, questionEffects, verifyAgainSteps } from "../src/loop";
+import type { CloseoutHelpCheck } from "../src/loop/closeout-help";
 import { recoveryOptions } from "../src/loop/closeout-recovery";
 import { findOpenQuestion, getQuestion, handoffNote } from "../src/questions";
 import { answerPg as answer, askPg as ask } from "./questions";
@@ -157,12 +158,12 @@ test("a policy field this Paws does not know asks for a Paws update", async () =
     db,
     "ses_1",
     help(
-      "Closeout: blocked\nMessage: .agents/closeout.yaml: /retry must NOT have additional properties ('maxFailedReviewAttempts' was unexpected)",
+      "Closeout: blocked\nMessage: .agents/closeout.yaml: /profiles/docs must NOT have additional properties ('until' was unexpected)",
     ),
-    { now: NOW },
+    { now: NOW, unsupportedField: "until" },
   );
   expect((await listOpenQuestions(db))[0]?.body).toContain(
-    "The Closeout policy on origin/main uses `maxFailedReviewAttempts`, which this version of Paws does not support. Update Paws, then reply retry.",
+    "The Closeout policy on origin/main uses `until`, which this version of Paws does not support. Update Paws, then reply retry.",
   );
 });
 
@@ -210,10 +211,7 @@ const blocked = {
   retryBaseline: ["test:1"],
 };
 
-async function askedAbout(
-  checks: { id: string; kind: string; state: CloseoutItemState; message: string }[],
-  reason = "blocked_check",
-) {
+async function askedAbout(checks: CloseoutHelpCheck[], reason = "blocked_check") {
   const { db, asker } = await parked();
   await askCloseoutHelp(db, "ses_1", blocked, { now: NOW, reason, checks });
   const question = (await getQuestion(
@@ -256,7 +254,10 @@ for (const body of ["Retry Closeout", "  RETRY "])
 
 test("a longer reply to that question is guidance and restarts the agent with it", async () => {
   const { db, asker, question } = await askedAbout([
-    { id: "test", kind: "command", state: "failed", message: "command timed out" },
+    {
+      ...{ id: "test", kind: "command", state: "failed" },
+      ...{ message: "command timed out", code: "timed_out" },
+    },
   ]);
   expect(question.options).toEqual(["Retry Closeout"]);
   await answer(db, reply("retry, but also fix X"), questionEffects(db, { now: NOW + 100 }));
@@ -282,6 +283,21 @@ test("a check failing on the code offers no Retry Closeout, and retry restarts t
   await answer(db, reply("retry"), questionEffects(db, { now: NOW + 100 }));
   expect((await getWorkItem(db, asker.itemId))?.state).toBe("queued");
   expect((await jobs(db)).map((job) => job.jobKey)).toEqual([`closeout-guidance:${question.id}`]);
+});
+
+test("only the code of a check offers Retry Closeout, whatever its output says", async () => {
+  const options = async (code?: "timed_out" | "not_started") =>
+    (
+      await askedAbout([
+        {
+          ...{ id: "test", kind: "command", state: "failed", ...(code ? { code } : {}) },
+          message: code ? "Zzyzx" : "command exited 1\nThe request timed out and could not start.",
+        },
+      ])
+    ).question.options;
+  expect(await options()).toEqual([]);
+  expect(await options("timed_out")).toEqual(["Retry Closeout"]);
+  expect(await options("not_started")).toEqual(["Retry Closeout"]);
 });
 
 test("blocking review findings offer no Retry Closeout", async () => {
@@ -332,9 +348,12 @@ test("a commit lookup GitHub could not answer offers only Retry Closeout and Sto
   await askCloseoutHelp(
     db,
     "ses_1",
-    help(
-      "Closeout: blocked\nMessage: Closeout could not find the head commit d44e4ad3d57b… in acme/app.\nPaws looked in: local git (no mirror), GitHub (error: 502).\nGitHub could not be reached; retry Closeout.",
-    ),
+    {
+      ...help(
+        "Closeout: blocked\nMessage: Closeout could not find the head commit d44e4ad3d57b… in acme/app.\nPaws looked in: local git (no mirror), GitHub (error: unreachable).\nGitHub could not be reached; retry Closeout.",
+      ),
+      cause: "host_unreachable",
+    },
     { now: NOW },
   );
   const asked = (await listCloseoutRecoveries(db, "ENG-2"))[0]!;
@@ -354,4 +373,16 @@ test("a commit GitHub doesn't have keeps the guidance answer", async () => {
     { now: NOW },
   );
   expect((await listOpenQuestions(db))[0]?.body).toContain("Reply with guidance");
+});
+
+test("a question from before causes were saved takes guidance, whatever its summary says", async () => {
+  const { db, asker } = await parked();
+  const summary = `Agent preparation failed: the saved work branch was rewritten at ${"b".repeat(40)}.\nGone.`;
+  await askCloseoutHelp(db, "ses_1", help(summary), { now: NOW });
+  const [asked] = await listCloseoutRecoveries(db, asker.itemId);
+  expect(asked).toMatchObject({ cause: null, causeCommit: null });
+  expect((await getQuestion(db, asked!.questionId))?.options).toEqual(["Retry Closeout"]);
+  await answer(db, reply("Continue from bbbbbbb"), questionEffects(db, { now: NOW + 100 }));
+  expect(await getWorkItem(db, asker.itemId)).toMatchObject({ state: "queued" });
+  expect((await getWorkItem(db, asker.itemId))?.checkpoint).not.toHaveProperty("restartFrom");
 });

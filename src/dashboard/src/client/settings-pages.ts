@@ -12,7 +12,7 @@ export const USER_SETTINGS_PAGES = [
     name: "Account",
     description: "Your sign-in and how Paws looks to you.",
 
-    sections: ["Issue detail view", "Signed in with " + SIGN_IN_SERVICE, "Sign out"],
+    sections: ["Appearance", "Signed in with " + SIGN_IN_SERVICE, "Sign out"],
   },
   {
     id: "agent-accounts",

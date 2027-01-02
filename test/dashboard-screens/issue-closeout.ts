@@ -1,4 +1,3 @@
-import type { Page } from "@playwright/test";
 import type {
   StatusAgentCheck,
   StatusCheck,
@@ -10,7 +9,7 @@ import {
   type FullStatus,
   type FixtureItem,
 } from "../../src/dashboard/test/fixtures";
-import { showIssueView, statusApi, type Screen } from "./screen";
+import { waitForIssueView, statusApi, type Screen } from "./screen";
 
 const ID = "ENG-101";
 const PATH = `/issues/${ID}`;
@@ -42,6 +41,8 @@ function agentChecks(last: StatusAgentCheck["state"], detail: string | null): St
   return [
     {
       id: "install",
+      command: "bun install",
+      stdout: "108 packages installed",
       state: "passed",
       startedAt: "2026-10-09T21:34:02.000Z",
       finishedAt: "2026-10-09T21:34:20.000Z",
@@ -50,6 +51,9 @@ function agentChecks(last: StatusAgentCheck["state"], detail: string | null): St
     },
     {
       id: "lint",
+      command: "bun run lint",
+      stdout: "No warnings",
+      stderr: "Lint complete",
       state: "passed",
       startedAt: "2026-10-09T21:34:20.000Z",
       finishedAt: "2026-10-09T21:34:26.000Z",
@@ -58,6 +62,7 @@ function agentChecks(last: StatusAgentCheck["state"], detail: string | null): St
     },
     {
       id: "test",
+      command: "bun test",
       state: last,
       startedAt: "2026-10-09T21:38:00.000Z",
       finishedAt: last === "running" ? null : "2026-10-09T21:38:12.000Z",
@@ -85,12 +90,14 @@ function mutate(full: FullStatus, scenario: Scenario): FixtureItem {
       const [typecheck, unit, review] = verdict.checks as [StatusCheck, StatusCheck, StatusCheck];
       const running: StatusCheck = {
         ...unit,
+        id: "test",
+        command: "bun test",
         state: "running",
         elapsedMs: 80_000,
         exitCode: undefined,
         stdout: undefined,
         liveTail:
-          "bun test v1.4.2\n\n✓ export worker > writes a manifest [12ms]\n31 of 48 tests complete",
+          "bun test v1.4.2\n\n✓ export worker > writes a manifest [12ms]\n✓ export worker > archives a report [31ms]",
       };
       const waiting: StatusCheck = { ...review, state: "pending", detail: null };
       Object.assign(verdict, {
@@ -113,7 +120,20 @@ function mutate(full: FullStatus, scenario: Scenario): FixtureItem {
                 },
                 waiting,
               ]
-            : [typecheck, running, waiting],
+            : [
+                typecheck,
+                running,
+                waiting,
+                {
+                  id: "install",
+                  kind: "setup",
+                  command: "bun install",
+                  state: "passed",
+                  elapsedMs: 18_000,
+                  detail: null,
+                  reusedFromAgentAt: "2026-10-09T21:34:20.000Z",
+                },
+              ],
         attempts: undefined,
       });
       break;
@@ -210,33 +230,30 @@ function api(scenario: Scenario): Record<string, unknown> {
       : scenario === "stopped"
         ? agentChecks("failed", "Cancelled")
         : agentChecks("passed", null);
+  const detail = issueResource(full, ID);
+  if (scenario === "conflict") {
+    detail.statusParts.rounds = [{ cause: "conflict", round: 1, most: 3, outcome: null }];
+  }
   return {
     ...statusApi(full),
-    [`/api/issues/${ID}`]: { ...issueResource(full, ID), agentChecks: checks },
+    [`/api/issues/${ID}`]: { ...detail, agentChecks: checks },
   };
 }
 
-function view(mode: "simple" | "detailed") {
-  return async (page: Page) => {
-    await showIssueView(page, mode);
-  };
-}
-
-const READY: Record<Scenario, { simple: string; detailed: string }> = {
+const READY: Record<Scenario, { initial: string; target: string }> = {
   verify: {
-    simple: ".issue-layout .issue-title",
-    detailed: '[aria-label="Findings and evidence"]',
+    initial: ".issue-layout .issue-title",
+    target: '[aria-label="Findings and evidence"]',
   },
-  closeout: { simple: ".issue-layout .issue-title", detailed: "#issue-agent-checks" },
-  ready: { simple: ".work-progress", detailed: ".work-progress" },
-  queue: { simple: ".work-progress", detailed: ".work-progress" },
-  conflict: { simple: ".work-progress", detailed: ".work-progress" },
-  merged: { simple: "#issue-outcome", detailed: "#issue-outcome" },
-  paused: { simple: ".issue-layout", detailed: "#issue-agent-checks" },
-  stopped: { simple: ".issue-layout", detailed: "#issue-agent-checks" },
+  closeout: { initial: ".issue-layout .issue-title", target: "#issue-agent-checks" },
+  ready: { initial: ".work-progress", target: ".work-progress" },
+  queue: { initial: ".work-progress, #issue-outcome", target: ".work-progress, #issue-outcome" },
+  conflict: { initial: ".work-progress", target: ".issue-outcome-row" },
+  merged: { initial: "#issue-outcome", target: "#issue-outcome" },
+  paused: { initial: ".issue-layout", target: "#issue-agent-checks" },
+  stopped: { initial: ".issue-layout", target: "#issue-agent-checks" },
 };
 
-const SIMPLE: readonly Scenario[] = ["closeout", "merged"];
 const SCENARIOS: readonly Scenario[] = [
   "verify",
   "closeout",
@@ -248,36 +265,30 @@ const SCENARIOS: readonly Scenario[] = [
   "stopped",
 ];
 
-export default SCENARIOS.flatMap((scenario): Screen[] => [
-  ...(SIMPLE.includes(scenario)
-    ? [
-        {
-          name: `issue-closeout-${scenario}-simple`,
-          path: PATH,
-          api: api(scenario),
-          widths: WIDTHS,
-          ready: READY[scenario].simple,
-          act: view("simple"),
-        },
-      ]
-    : []),
-  {
-    name: `issue-closeout-${scenario}-detailed`,
-    path: PATH,
-    api: api(scenario),
-    widths: WIDTHS,
-    ready: READY[scenario].simple,
-    act: async (page) => {
-      await view("detailed")(page);
-      const target = page.locator(READY[scenario].detailed).first();
-      const setup = page.locator("details.issue-setup:not([open]) > summary");
-      if (await setup.isVisible()) await setup.click();
-      if (scenario === "verify") {
-        const checks = page.locator('#issue-closeout-toggle[aria-expanded="false"]');
-        if (await checks.isVisible()) await checks.click();
-      }
-      await target.waitFor();
-      if (scenario === "verify") await target.scrollIntoViewIfNeeded();
-    },
+export default SCENARIOS.map((scenario): Screen => ({
+  name: `issue-closeout-${scenario}-detailed`,
+  path:
+    PATH +
+    (READY[scenario].target === "#issue-agent-checks" || scenario === "verify"
+      ? "#checks"
+      : "#issue"),
+  api: api(scenario),
+  widths: WIDTHS,
+  ready: READY[scenario].initial,
+  act: async (page) => {
+    await waitForIssueView(page);
+    // Why: The base dashboard has no conflict list and collapses findings.
+    const legacy = await page.locator("#issue-view-toggle").count();
+    const target = page
+      .locator(legacy && scenario === "conflict" ? ".work-progress" : READY[scenario].target)
+      .first();
+    const setup = page.locator("details.issue-setup:not([open]) > summary");
+    if (await setup.isVisible()) await setup.click();
+    if (legacy && scenario === "verify") {
+      const toggle = page.locator('#issue-closeout-toggle[aria-expanded="false"]');
+      if (await toggle.isVisible()) await toggle.click();
+    }
+    await target.waitFor();
+    if (scenario === "verify") await target.scrollIntoViewIfNeeded();
   },
-]) satisfies Screen[];
+})) satisfies Screen[];

@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { fullStatusFixture, issueResource } from "../../src/dashboard/test/fixtures";
-import { showIssueView, statusApi, type Screen } from "./screen";
+import { waitForIssueView, statusApi, type Screen } from "./screen";
 
 const full = fullStatusFixture();
 for (const run of full.runs) if (run.id === "r-102") run.runner = "runner-02";
@@ -21,68 +21,38 @@ api["/api/issues/ENG-102"] = {
 
 const widths = [1440, 390];
 
-async function simple(page: Page): Promise<void> {
-  await showIssueView(page, "simple");
-}
-
-async function detailed(page: Page): Promise<void> {
-  await showIssueView(page, "detailed");
-}
-
-async function fullTranscript(page: Page): Promise<void> {
-  await detailed(page);
-  await page.locator('.issue-layout button[data-action="issue-full"][data-full="true"]').click();
-  await page.locator('.issue-layout[data-issue-full="true"]').waitFor();
-}
-
 export default [
-  {
-    name: "issue-shell-running-simple",
-    path: "/issues/ENG-102",
-    api,
-    widths,
-    ready: ".issue-layout .issue-title",
-    act: simple,
-  },
   {
     name: "issue-shell-running-detailed",
     path: "/issues/ENG-102",
     api,
     widths,
     ready: ".issue-layout .issue-title",
-    act: detailed,
+    act: waitForIssueView,
   },
   {
     name: "issue-shell-description-detailed",
-    path: "/issues/ENG-102",
+    path: "/issues/ENG-102#issue",
     api,
     widths,
     ready: ".issue-layout .issue-title",
     act: async (page: Page) => {
-      await detailed(page);
-      // Why: On the base dashboard the request is already expanded.
-      if (await page.locator("#issue-request [data-request-description]").isVisible()) return;
-      await page.locator("#issue-request-toggle").click();
+      await waitForIssueView(page);
+      const toggle = page.locator('#issue-request-toggle[aria-expanded="false"]');
+      if (await toggle.isVisible()) await toggle.click();
       await page.locator("#issue-description").waitFor();
-      if (await page.locator(".work-request").count())
-        await page.locator(".work-request[open]").waitFor();
     },
   },
   {
     name: "issue-shell-running-full-transcript",
-    path: "/issues/ENG-102",
+    path: "/issues/ENG-102#transcript",
     api,
     widths,
     ready: ".issue-layout .issue-title",
-    act: fullTranscript,
-  },
-  {
-    name: "issue-shell-merged-simple",
-    path: "/issues/ENG-99",
-    api,
-    widths,
-    ready: ".issue-layout .issue-title",
-    act: simple,
+    act: async (page: Page) => {
+      await waitForIssueView(page);
+      await page.locator(".issue-chat").waitFor();
+    },
   },
   {
     name: "issue-shell-merged-detailed",
@@ -90,6 +60,6 @@ export default [
     api,
     widths,
     ready: ".issue-layout .issue-title",
-    act: detailed,
+    act: waitForIssueView,
   },
 ] satisfies Screen[];

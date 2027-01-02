@@ -1,6 +1,6 @@
 import { storedRow } from "./stored-row";
 import type { OutboxStatus, OutboxDelivery, OutboxAbout } from "./schema-pg";
-import { isIssueSourceRateLimit } from "../core";
+import { issueSourceRateLimitIn } from "../core";
 import { isSessionActivityKind, recordSessionActivitySteps } from "./session-activity";
 import type { MessageAbout } from "./session-activity";
 import { itemTrackerSessionSteps } from "./tracker-session";
@@ -630,7 +630,7 @@ export function* retryOutboxSteps(
     return;
   }
   const retryAfter =
-    error instanceof OutboxWait || isIssueSourceRateLimit(error) ? error.retryAfterMs : undefined;
+    error instanceof OutboxWait ? error.retryAfterMs : issueSourceRateLimitIn(error)?.retryAfterMs;
   const rateLimited =
     typeof retryAfter === "number" &&
     Number.isSafeInteger(retryAfter) &&

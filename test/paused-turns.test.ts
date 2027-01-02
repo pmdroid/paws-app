@@ -17,7 +17,6 @@ import { follower, turnPlanes } from "./turn-planes";
 type Planes = Awaited<ReturnType<typeof turnPlanes>>;
 type Plane = Planes["first"];
 const TIMEOUT = 60_000;
-const errorMessage = "You've hit your session limit. Retry-After: 7200";
 
 const pauses = (f: Planes) => f.db.run((q) => q.all(q.orm.select().from(q.t.usagePause)));
 
@@ -31,7 +30,8 @@ async function paused(
     await before?.(f);
     await f.start();
     const turn = await f.turn(f.first);
-    await f.answer(turn, { stopReason: "error", errorMessage });
+    const agentFailure = { kind: "usage_limit", resetsAt: Date.now() + 7_200_000 } as const;
+    await f.answer(turn, { stopReason: "error", agentFailure });
     await f.until(async () => {
       await f.first.look();
       return (await follower(f.db)) !== undefined && (await pauses(f)).length === 1;

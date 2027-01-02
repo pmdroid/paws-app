@@ -1,11 +1,13 @@
 export default [
   "closeout-spec",
+  "config",
   "configuration",
   "core",
   "dashboard",
   "db",
   "executions",
   "extensions",
+  "git",
   "helper-models",
   "http-contract",
   "issue-flows",

@@ -165,7 +165,7 @@ import {
 } from "./statuses";
 import type { WorkStatusParts } from "../work-status";
 import { readOverview } from "./overview";
-import { issueMatchFor, itemReviews } from "./reviews";
+import { itemReviews } from "./reviews";
 import { readRulecheckReport, withRulecheckCheck } from "./rulecheck";
 import { isRuleStep, skippedRules, withRuleDetail } from "./rules";
 import { mergedTimes, stateTotals, toStateTimes, type StateTotals } from "./state-times";
@@ -976,10 +976,8 @@ async function readItemDetail(
             options.sessionIds === undefined || visible.some((entry) => entry.id === source),
         )
       : [];
-    const issueMatch = record ? await issueMatchFor(store, record.id, env) : undefined;
     verdicts.push({
       ...verdict,
-      ...(issueMatch ? { issueMatch } : {}),
       ...(reviews.length ? { reviews } : {}),
     });
   }
@@ -998,14 +996,18 @@ async function agentChecksFor(
   env: NodeJS.ProcessEnv,
 ): Promise<StatusAgentCheck[]> {
   if (runId === null) return [];
+  // Why: These previews travel with every issue refresh, including while the Checks tab is closed.
+  const previewLimit = 4096;
   const checks = new Map<string, StatusAgentCheck & { head: string }>();
   for (const { at, progress } of await listAgentCloseout(store, [runId])) {
     if (progress.type === "report") continue;
     const { id, head, attempt } = progress;
+    const command = redactCloseoutText(progress.command, env);
     if (progress.type === "started") {
       checks.set(id, {
         id,
         head,
+        command,
         attempt,
         state: "running",
         startedAt: iso(at),
@@ -1020,11 +1022,13 @@ async function agentChecksFor(
         ? previous.startedAt
         : iso(at - progress.durationMs);
     const state = progress.state === "passed" ? "passed" : "failed";
+    const stdout = redactCloseoutText(progress.stdout, env);
+    const stderr = redactCloseoutText(progress.stderr, env);
     let detail = null;
     if (state === "failed") {
-      const output = progress.stderr.trim() || progress.stdout.trim();
+      const output = stderr.trim() || stdout.trim();
       detail = output
-        ? redactCloseoutText(output, env).slice(-1000)
+        ? output.slice(-1000)
         : progress.timedOut
           ? "Timed out"
           : progress.state === "cancelled"
@@ -1033,7 +1037,21 @@ async function agentChecksFor(
               ? "Check failed"
               : `Exit code ${progress.exitCode}`;
     }
-    checks.set(id, { id, head, attempt, state, startedAt, finishedAt: iso(at), detail });
+    checks.set(id, {
+      id,
+      head,
+      command,
+      attempt,
+      state,
+      startedAt,
+      finishedAt: iso(at),
+      detail,
+      ...(stdout ? { stdout: stdout.slice(-previewLimit) } : {}),
+      ...(stderr ? { stderr: stderr.slice(-previewLimit) } : {}),
+      ...(progress.truncated || stdout.length > previewLimit || stderr.length > previewLimit
+        ? { truncated: true }
+        : {}),
+    });
   }
   return [...checks.values()].map(({ head: _, ...check }) => check);
 }
@@ -1055,10 +1073,14 @@ async function itemRisk(
     ? {
         state: checkState(step.state),
         detail: step.detail?.trim() || null,
+        code: step.code ?? null,
         head: blank(current.progress!.head),
       }
     : check
-      ? { state: check.state, detail: check.detail?.trim() || null, head: current.verdict!.headSha }
+      ? {
+          ...{ state: check.state, detail: check.detail?.trim() || null, code: null },
+          head: current.verdict!.headSha,
+        }
       : null;
   if (stored === null && securityReview === null && display == null) return null;
   const lists = new Map((stored?.matches ?? []).map((match) => [match.path, match.lists]));
@@ -3077,6 +3099,9 @@ function toLiveCheck(
   const end = step.finishedAt ?? nowMs;
   const stage = step.kind === "review" && step.command.startsWith(VERIFY_STAGE_PREFIX);
   return {
+    ...(step.code === "from_turn" && step.state === "passed" && step.finishedAt !== null
+      ? { reusedFromAgentAt: iso(step.finishedAt) }
+      : {}),
     id: step.id,
     kind: stage ? "verify" : isRuleStep(step, row) ? "rule" : step.kind,
     state: step.state,

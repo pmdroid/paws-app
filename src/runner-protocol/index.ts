@@ -102,13 +102,14 @@ export {
 } from "./events";
 
 export {
-  AGENT_SIGNED_OUT,
+  agentCause,
   agentNotReady,
   agentNotReadyMessage,
-  withSignedOutAuth,
   RUNNER_RESULT_BODY_LIMIT,
   RunnerResultSchema,
   RunnerHelperResultSchema,
+  RUNNER_TOOL_FAILURES,
+  type RunnerToolFailure,
   type RunnerResult,
   LOOK_COMMANDS,
   type RunnerHelperResult,
@@ -268,7 +269,11 @@ export {
   SIGN_IN_RETRY,
   ProviderSignInRefused,
   ProviderRefreshUnavailable,
+  RunnerGrantExpired,
+  RUNNER_REFUSALS,
+  type RunnerRefusal,
   runnerFailureStatus,
+  runnerRefusal,
   runnerRequestUnavailable,
 } from "./http-errors";
 

@@ -7,23 +7,21 @@ import {
   type Db,
 } from "../db";
 import type { CloseoutBypass } from "../closeout";
-import { COMMIT_LOOKUP_UNREACHABLE } from "../closeout-spec";
 import type { SavedWorkRewritten } from "../core";
 import { getQuestionSteps, type StoredQuestion } from "../questions";
 
 export const RETRY_CLOSEOUT = "Retry Closeout";
 export const RETRY_REVIEW = "Retry review";
 
-export const NO_SESSION_MODEL =
-  "Candidate has no recorded ACP session model; restart implementation";
+export class NoSessionModel extends Error {
+  constructor() {
+    super("Candidate has no recorded ACP session model; restart implementation");
+  }
+}
 
 export const RESTART_IMPLEMENTATION = "Restart implementation";
 
 export const POLICY_LOADS_ANSWER = "Answered by Paws: the policy on main loads again at";
-
-export function githubUnreachable(help: { summary: string }, error?: string): boolean {
-  return [help.summary, error ?? ""].some((text) => text.includes(COMMIT_LOOKUP_UNREACHABLE));
-}
 
 export function retriesCloseout(question: Pick<StoredQuestion, "options" | "answer">): boolean {
   const answer = (question.answer ?? "").trim().toLowerCase();
@@ -104,23 +102,24 @@ export const PREPARATION_FAILED = "Agent preparation failed";
 
 export const START_OVER_FROM_MAIN = "Start over from main";
 
-const REWRITTEN = new RegExp(
-  `^${PREPARATION_FAILED}: the saved work branch was rewritten at ([a-f0-9]{40})`,
-);
+export type CloseoutCause = Pick<CloseoutRecovery, "cause" | "causeCommit">;
+
+export function preparationFailed({ cause }: CloseoutCause): boolean {
+  return cause === "preparation_failed" || cause === "branch_rewritten";
+}
 
 export function rewrittenSummary(error: SavedWorkRewritten): string {
   return `${PREPARATION_FAILED}: the saved work branch was rewritten at ${error.tip}.\n${error.message}`;
 }
 
-export function rewrittenOptions(summary: string): string[] | undefined {
-  const tip = REWRITTEN.exec(summary)?.[1];
+export function rewrittenOptions({ causeCommit: tip }: CloseoutCause): string[] | undefined {
   return tip ? [`Continue from ${tip.slice(0, 7)}`, START_OVER_FROM_MAIN] : undefined;
 }
 
-export function rewrittenRestart(summary: string, answer: string | null) {
-  const [cont, main] = rewrittenOptions(summary) ?? [];
+export function rewrittenRestart(recovery: CloseoutCause, answer: string | null) {
+  const [cont, main] = rewrittenOptions(recovery) ?? [];
   const choice = (answer ?? "").trim().toLowerCase();
-  const tip = REWRITTEN.exec(summary)?.[1];
+  const tip = recovery.causeCommit;
   if (tip && choice === cont?.toLowerCase()) return { tip };
   return choice === main?.toLowerCase() ? ("main" as const) : undefined;
 }
@@ -128,19 +127,16 @@ export function rewrittenRestart(summary: string, answer: string | null) {
 export function recoveryQuestion(
   recovery: Omit<CloseoutRecovery, "questionId" | "answer" | "answeredBy">,
   error?: string,
+  unsupported?: string,
 ): string {
-  const unsupported =
-    /\.ya?ml: \S* ?must NOT have additional properties \('([^']+)' was unexpected\)/.exec(
-      recovery.summary,
-    )?.[1];
-  const rewritten = rewrittenOptions(recovery.summary);
+  const rewritten = rewrittenOptions(recovery);
   if (rewritten)
     return [
       "The saved work branch was rewritten.",
       recovery.summary.slice(recovery.summary.indexOf("\n") + 1),
       `Choose **${rewritten[0]}** to keep the branch as it is now, or **${START_OVER_FROM_MAIN}** to reset it to main and start the task again.`,
     ].join("\n\n");
-  if (recovery.summary.startsWith(PREPARATION_FAILED))
+  if (preparationFailed(recovery))
     return [
       "Agent preparation needs your help.",
       ...(error ? [error] : []),
@@ -158,7 +154,7 @@ export function recoveryQuestion(
     ...(error ? [error] : []),
     recovery.summary,
     `Base: ${recovery.base}. Head: ${recovery.head}. Policy: ${recovery.policyDigest || "unavailable"}.`,
-    githubUnreachable(recovery, error)
+    recovery.cause === "host_unreachable"
       ? "Waiting can fix this and the agent can't: retry Closeout once GitHub answers, or stop."
       : "Reply with guidance to send the task back to its configured agent and authorize a new round with the same Closeout retry limit.",
     ...(recovery.failedChecks.length

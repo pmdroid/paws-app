@@ -5,8 +5,13 @@ import type {
   StatusQuestion,
   StatusSpendAsk,
 } from "../../src/dashboard/src/contract";
-import { fullStatusFixture, type FullStatus } from "../../src/dashboard/test/fixtures";
-import { showIssueView, statusApi, type Screen } from "./screen";
+import {
+  fullStatusFixture,
+  workStatus,
+  workStep,
+  type FullStatus,
+} from "../../src/dashboard/test/fixtures";
+import { waitForIssueView, statusApi, type Screen } from "./screen";
 
 const ITEM = "ENG-103";
 const ASKED_AT = "2026-10-09T22:01:00.000Z";
@@ -157,6 +162,21 @@ function reviewRounds(): FullStatus {
 }
 
 const SCENARIOS: Record<string, { full: FullStatus; ready: string }> = {
+  export: {
+    full: withQuestions([
+      {
+        id: "Q-62",
+        title:
+          "Should existing download links stop working when someone signs out? New links expire at sign-out. Older links can still be used for up to an hour.",
+        body: "",
+        context:
+          "Revoking every link now also interrupts downloads already in progress. Keeping the old links would give people time to finish their downloads.",
+        options: ["Revoke all links at sign-out", "Let existing links expire"],
+        recommendedOption: 0,
+      },
+    ]),
+    ready: "[data-question-answer]",
+  },
   questions: {
     full: withQuestions([
       {
@@ -260,21 +280,77 @@ const SCENARIOS: Record<string, { full: FullStatus; ready: string }> = {
   },
 };
 
-async function detailed(page: Page): Promise<void> {
-  await showIssueView(page, "detailed");
-}
-
-const SIMPLE = new Set(["questions", "turns", "failed", "rounds"]);
-
-export default Object.entries(SCENARIOS).flatMap(([scenario, { full, ready }]) => {
+export default Object.entries(SCENARIOS).map(([scenario, { full, ready }]) => {
   if (scenario === "reminder") full.runs.find((run) => run.id === "r-103")!.activity = [];
+  if (scenario === "export") {
+    full.items.find((item) => item.id === ITEM)!.title =
+      "Expire signed download links when a person signs out of their account";
+    full.runs.find((run) => run.id === "r-103")!.activity = [
+      "I traced how the export service creates a link.",
+      "The link was valid for an hour, even after the session ended.",
+      "I added a session check before each new download.",
+      "The sign-out tests pass for new links. I found one question about older links.",
+    ].map((text, i) => ({ text, kind: "thought", at: `2026-10-09T21:5${i}:00.000Z` }));
+  }
   const api = statusApi(full);
-  if (scenario === "rounds" || scenario === "reminder") {
+  if (scenario === "rounds" || scenario === "reminder" || scenario === "export") {
     const detail = api[`/api/issues/${ITEM}`] as IssueDetailResponse;
     detail.request = {
       description: "Expire signed export URLs when a session ends.",
       acceptanceCriteria: "A cached URL must also expire when its session ends.",
     };
+    if (scenario === "rounds") {
+      const step = { id: "check", title: "Check and review it", plugin: null, run: null };
+      detail.issue.status = workStatus({
+        step,
+        means: "person",
+        line: "Waiting for your answer",
+        since: ASKED_AT,
+        act: { kind: "open-work", label: "Open the issue", href: `/dashboard/issues/${ITEM}` },
+      });
+      detail.statusParts = {
+        detail:
+          "**The fixes need another look.** The latest review still found two problems with expiry after signing out.\n\n- Check the expiry time in `links.ts`.\n- Review the cached response path before deciding whether to continue.",
+        steps: [
+          workStep({
+            id: "build",
+            title: "Build it",
+            line: "The change is ready for its checks",
+            means: "done",
+          }),
+          workStep({
+            id: step.id,
+            title: step.title,
+            line: "Waiting for your answer",
+            means: "person",
+            since: ASKED_AT,
+            again: true,
+          }),
+          workStep({ id: "open", title: "Open the pull request" }),
+          workStep({ id: "merge", title: "Merge the commit that passed" }),
+        ],
+        rounds: [{ cause: "findings", round: 1, most: 3, outcome: "asked" }],
+      };
+    }
+    if (scenario === "export") {
+      detail.issueVmAttempts = [
+        {
+          attempt: 1,
+          provider: "test",
+          providerLabel: "Test",
+          state: "awake",
+          runner: "export-worker",
+          host: null,
+          requestedAt: "2026-10-09T21:18:00.000Z",
+          createdAt: "2026-10-09T21:18:04.000Z",
+          packagesAt: "2026-10-09T21:18:12.000Z",
+          runnerInstallAt: "2026-10-09T21:19:12.000Z",
+          runnerOnlineAt: "2026-10-09T21:19:30.000Z",
+          endedAt: null,
+          failure: null,
+        },
+      ];
+    }
     detail.session = {
       pawsOnly: false,
       tracker: "Linear",
@@ -294,52 +370,16 @@ export default Object.entries(SCENARIOS).flatMap(([scenario, { full, ready }]) =
     };
   }
   const base = { path: `/issues/${ITEM}`, api, widths: [1440, 390], ready };
-  return [
-    ...(SIMPLE.has(scenario)
-      ? [
-          {
-            ...base,
-            name: `issue-decision-${scenario}-simple`,
-            act: async (page: Page) => {
-              await showIssueView(page, "simple");
-              if (scenario === "questions") await debugStyles(page);
-            },
-          },
-        ]
-      : []),
-    {
-      ...base,
-      name: `issue-decision-${scenario}-detailed`,
-      act: async (page: Page) => {
-        await detailed(page);
-        if (scenario === "reminder")
-          await page.getByText("This has been waiting").first().scrollIntoViewIfNeeded();
-      },
+  return {
+    ...base,
+    name: `issue-decision-${scenario}-detailed`,
+    act: async (page: Page) => {
+      await waitForIssueView(page);
+      if (scenario === "reminder") {
+        const transcript = page.locator("#issue-tab-transcript");
+        if (await transcript.isVisible()) await transcript.click();
+        await page.getByText("This has been waiting").first().scrollIntoViewIfNeeded();
+      }
     },
-  ];
+  };
 }) satisfies Screen[];
-
-const DEBUG_SELECTORS = [
-  "#questions fieldset",
-  "#questions fieldset label",
-  "#questions fieldset input",
-  ".issue-ask-box",
-  ".issue-ask-box textarea",
-  "[data-issue-slot=next]",
-];
-const DEBUG_SCRIPT = `(() => {
-  const rules = [];
-  const walk = (list) => { for (const rule of Array.from(list)) { if (rule.selectorText) rules.push(rule); if (rule.cssRules) walk(rule.cssRules); } };
-  for (const sheet of Array.from(document.styleSheets)) walk(sheet.cssRules);
-  return ${JSON.stringify(DEBUG_SELECTORS)}.map((selector) => {
-    const el = document.querySelector(selector);
-    if (!el) return selector + ": missing";
-    const cs = getComputedStyle(el);
-    const box = el.getBoundingClientRect();
-    const matched = rules.filter((rule) => { try { return el.matches(rule.selectorText); } catch { return false; } }).map((rule) => rule.cssText.slice(0, 160));
-    return selector + ": display=" + cs.display + " width=" + cs.width + " height=" + cs.height + " margin=" + cs.margin + " minh=" + cs.minHeight + " font=" + cs.font + " box=" + Math.round(box.width) + "x" + Math.round(box.height) + "\\n  " + matched.join("\\n  ");
-  }).join("\\n");
-})()`;
-export async function debugStyles(page: Page): Promise<void> {
-  console.log(`DEBUG-DECISION\n${String(await page.evaluate(DEBUG_SCRIPT))}`);
-}

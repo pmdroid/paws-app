@@ -1,0 +1,82 @@
+# Paws on real Boat VMs, each night. Set it up with deploy/real-tests/README.md.
+name: real VM runs
+run-name: >-
+  ${{ vars.PAWS_REAL_RUNS != 'on' && 'Could not run on Boat, because PAWS_REAL_RUNS is not on'
+  || github.event.schedule == '17 7 * * *' && 'Clean-up on Boat'
+  || 'Real VM runs on Boat' }}
+
+on:
+  schedule:
+    - cron: "17 2 * * *"
+    # Only the clean-up, once a VM of the night is older than the three hours that it leaves to a run.
+    - cron: "17 7 * * *"
+  workflow_dispatch:
+
+permissions: {}
+# Two runs at the same time would share the Boat account and its limits.
+concurrency:
+  group: real-tests
+  cancel-in-progress: false
+
+jobs:
+  clean-up:
+    name: delete left-over VMs
+    # A skipped job is neither passed nor failed, so main stays green until the keys are there.
+    if: vars.PAWS_REAL_RUNS == 'on'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment:
+      name: real-tests
+      deployment: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+      - run: bun install --frozen-lockfile
+      - name: Delete the VMs that stopped runs left behind
+        env:
+          PAWS_REAL_BOAT_KEY: ${{ secrets.PAWS_REAL_BOAT_KEY }}
+          PAWS_REAL_BOAT_ACCOUNT: ${{ secrets.PAWS_REAL_BOAT_ACCOUNT }}
+        run: bun --no-env-file test/real/main.ts clean-up --on boat
+
+  runs:
+    name: one VM, then one issue
+    needs: clean-up
+    if: github.event.schedule != '17 7 * * *'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 80
+    environment:
+      name: real-tests
+      deployment: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+      - run: bun install --frozen-lockfile
+      - run: bun run build:dashboard
+      - name: Join the test network
+        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
+        with:
+          oauth-secret: ${{ secrets.PAWS_REAL_TAILSCALE_JOIN_SECRET }}
+          tags: tag:paws-test
+          hostname: paws-real-tests
+          use-cache: false
+          log-mode: quiet
+      - name: Keep the network's name out of the public log
+        run: tailscale status --json | jq -er '"::add-mask::" + .MagicDNSSuffix'
+      # With exec, a cancelled job stops the run itself, which then deletes its VM.
+      - name: Run one VM's whole life
+        env: &keys
+          PAWS_REAL_BOAT_KEY: ${{ secrets.PAWS_REAL_BOAT_KEY }}
+          PAWS_REAL_BOAT_ACCOUNT: ${{ secrets.PAWS_REAL_BOAT_ACCOUNT }}
+          PAWS_REAL_TAILSCALE_SECRET: ${{ secrets.PAWS_REAL_TAILSCALE_SECRET }}
+        run: exec bun --no-env-file test/real/main.ts vm --on boat
+      - name: Run one issue to its merge
+        env: *keys
+        run: exec bun --no-env-file test/real/main.ts issue --on boat

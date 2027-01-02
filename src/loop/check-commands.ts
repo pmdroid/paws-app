@@ -27,8 +27,8 @@ type ChecksCommand = Pick<
   "rulecheckMode" | "tool" | "browser" | "runtimes"
 >;
 
-const failed = (command: ChecksCommand, { reason }: Execution) =>
-  command.browser && reason ? new StageToolBlocked(reason) : toolFailure(reason ?? "");
+const failed = (command: ChecksCommand, { reason, reasonCode }: Execution) =>
+  command.browser && reason ? new StageToolBlocked(reason) : toolFailure(reasonCode);
 
 export type CheckCommands = {
   run(command: ChecksCommand, runnerId?: string): Promise<RunnerCommandResult>;

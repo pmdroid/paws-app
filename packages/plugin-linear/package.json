@@ -1,6 +1,6 @@
 {
   "name": "@pmdroid/paws-plugin-linear",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "Linear issues, sessions and account linking for Paws",
   "type": "module",

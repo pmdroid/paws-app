@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import type { DecisionItem } from "../closeout-spec";
+import { lastOfStreams } from "./check-record";
 import { buildCheckRecord, formatPullRequestCloseout, type CloseoutBypass } from "./index";
 import type { GateResult } from "./types";
 
@@ -61,6 +62,48 @@ test("a failed check keeps the last lines of its output within both limits", () 
   expect(build([check("exhausted", "exited 1")]).checks[0]).not.toHaveProperty("output");
 });
 
+test("a long last line with a newline after it is cut, not dropped", () => {
+  const { output } = build([check("failed", `exited 1\n${"x".repeat(5000)}\n`)]).checks[0]!;
+  expect(output).toBe("x".repeat(4096));
+});
+
+test("an explanation of several lines stays whole beside the output", () => {
+  const item = check("failed", "probe exited 1: first\nsecond", { output: "boom" });
+  expect(build([item]).checks[0]).toMatchObject({
+    ...{ note: "probe exited 1: first\nsecond", output: "boom" },
+  });
+  const ci = { run: null, checks: [] };
+  expect(build([{ ...item, message: "from CI\nboom", ci }]).checks[0]).toMatchObject({
+    ...{ note: "from CI", output: "boom" },
+  });
+});
+
+test("stdout and stderr share the limits, and one takes what the other leaves", () => {
+  const lines = (name: string, count: number) =>
+    Array.from({ length: count }, (_, index) => `${name} ${index}`);
+  const log = (out: string[], err: string[]) =>
+    `STDOUT\n${out.join("\n")}\n\nSTDERR\n${err.join("\n")}\n`;
+  const out = lines("out", 39);
+  expect(lastOfStreams(log(out, ["err"]))).toBe([...out, "err"].join("\n"));
+  expect(lastOfStreams(log(["out"], lines("err", 39)))).toBe(
+    ["out", ...lines("err", 39)].join("\n"),
+  );
+  const both = lastOfStreams(log(lines("out", 99), lines("err", 99))).split("\n");
+  expect(both).toEqual([...lines("out", 99).slice(-20), ...lines("err", 99).slice(-20)]);
+  const long = lastOfStreams(log(["cause"], ["€".repeat(3000)]));
+  expect(long).toStartWith("cause\n€");
+  expect(Buffer.byteLength(long)).toBeWithin(4090, 4097);
+  expect(lastOfStreams("STDOUT\n\nSTDERR\n")).toBe("");
+});
+
+test("a command that prints the line between the streams keeps the end of each part", () => {
+  const noise = "e\n".repeat(99);
+  const text = lastOfStreams(`STDOUT\nthe cause\n\nSTDERR\n${noise}STDERR\nlast\n`);
+  expect(text).toStartWith("the cause\n");
+  expect(text).toEndWith("e\nSTDERR\nlast");
+  expect(text.split("\n")).toHaveLength(40);
+});
+
 test("text that Postgres refuses in jsonb is replaced", () => {
   expect(build([check("passed", "a\0b\uD83D")]).checks[0]!.note).toBe("a\uFFFDb\uFFFD");
 });
@@ -86,7 +129,8 @@ test("a check that is left out says why, and one behind a broken setup is not le
   const record = build([check("skipped", note, { skippedBy })]);
   expect(record.checks[0]).toMatchObject({ result: "not_needed", note, skippedBy });
   expect(shown(record)).toContain("Skipped by profile `light` of route `docs`: `test`.");
-  expect(build([check("skipped", "reworded", { unrun: true })]).checks[0]!.result).toBe("failed");
+  for (const more of [{ unrun: true }, { code: "setup_failed" }])
+    expect(build([check("skipped", "reworded", more)]).checks[0]!.result).toBe("failed");
 });
 
 test("a note about a reused result stays out of the record and the pull request", () => {
@@ -116,4 +160,29 @@ test("rulecheck findings are kept as data and shown as before", () => {
   expect(shown(record)).toContain(
     "rulecheck: 2 findings (monitor)  \n[no-x] src/a.ts:3 — Use &lt;y>  \n…and 1 more on the item page: https://paws.example/item",
   );
+});
+
+test("an unjudged rulecheck keeps its error, also without a decision", () => {
+  const rulecheck = {
+    ...{ mode: "enforce" as const, outcome: "unjudged" as const, findings: [], version: null },
+    ...{ reason: "no rules", stderrTail: "cannot read rules\n" },
+  };
+  const message = "rulecheck: 0 findings (fail) — unjudged: no rules";
+  const entry = { id: "rulecheck", result: "failed", note: message, output: "cannot read rules" };
+  const item = { ...check("missing", message), id: "rulecheck", kind: "rulecheck" };
+  for (const decided of [build([item], { rulecheck }), build([], { rulecheck, decision: null })])
+    expect(decided.checks).toMatchObject([entry]);
+});
+
+test("rulecheck findings are kept when Closeout makes no decision", () => {
+  const finding = { ruleId: "no-x", path: "src/a.ts", line: 3, column: 1, remediation: "Use y" };
+  const rulecheck = {
+    ...{ mode: "shadow" as const, outcome: "findings" as const, findings: [finding] },
+    ...{ version: null, stderrTail: "" },
+  };
+  const record = build([], { outcome: "blocked", decision: null, error: "moved", rulecheck });
+  expect(record).toMatchObject({
+    message: "moved",
+    checks: [{ id: "rulecheck", result: "passed", findings: [finding] }],
+  });
 });

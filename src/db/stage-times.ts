@@ -251,7 +251,7 @@ export function* closeoutLatencyEpisodesSteps(
         /* Why: Reused in-turn results keep their original timestamps. Carried and CI results have
          * equal start and finish times, so the interval filter excludes them.
          */
-        sql`coalesce(${s.detail}, '') not like 'passed in the agent''s turn at %'`,
+        sql`${s.code} is distinct from 'from_turn'`,
       ),
     )
     .as("checks");

@@ -1,13 +1,8 @@
 export { anyPathMatches } from "./policy/paths";
-export {
-  DraftCiTimeout,
-  DraftConflict,
-  SPEC_COMMIT,
-  SPEC_VERSION,
-  STALE_POLICY_EVIDENCE,
-} from "./types";
+export { blockReason, DraftCiTimeout, DraftConflict, SPEC_COMMIT, SPEC_VERSION } from "./types";
 
 export type {
+  BlockReason,
   CandidateIdentity,
   CiProvenance,
   CiResult,
@@ -30,8 +25,6 @@ export type {
   Gate,
   Independence,
   ItemState,
-  IssueMatch,
-  IssueMatchMode,
   PolicyDocument,
   PublishedEvidence,
   ResolvedCommand,
@@ -101,7 +94,6 @@ export {
   trustedRulecheckPass,
   checkoutPolicyFiles,
   createGitReader,
-  COMMIT_LOOKUP_UNREACHABLE,
   neededStages,
   type NeededStage,
   readMainPolicy,
@@ -125,7 +117,6 @@ export {
 export { coversAnyPath, type SinceRun } from "./since";
 export { PROFILE_KEPT_ALL_CODE, type CloseoutRoute } from "./evaluate/profile";
 export {
-  CARRIED_PREFIX,
   carriedMessage,
   findingKey,
   POLICY_VALID_ID,
@@ -154,9 +145,7 @@ export {
   parseReviewEvents,
   REVIEW_COMMAND_RULE,
   REVIEW_INSTRUCTIONS_BYTES,
-  reviewAcceptance,
   reaskPrompt,
-  uncheckedMatch,
   reviewBriefWithDecisions,
   reviewInstructions,
   runReviewCommand,
@@ -195,6 +184,6 @@ export { PolicyReadUnavailable, type PolicyReadError } from "./policy/git";
 export { checkedVerdict } from "./verify";
 export type { AcceptedEvidence, VerifyReceipt, VerifyStages } from "./verify";
 export { approvalFiles, ApprovalRefused, parseApproval, titleLine } from "./approval";
-export type { PolicyCheck } from "./checks-view";
+export type { PolicyCheck, PolicyChecks } from "./checks-view";
 export { loadMemoryPolicy } from "./policy/resolve";
 export { withLanguageSelection } from "./tests/select";

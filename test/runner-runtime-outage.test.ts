@@ -1,4 +1,5 @@
 import { acceptedBundles } from "./run-bundle-fake";
+import { transcriptRefusal } from "./paws-refusal";
 import { waitFor } from "./wait-for";
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
@@ -13,9 +14,12 @@ import { SERVER_TLS } from "./fixtures/server-tls";
 import { sourceRepository } from "./local/source-repository";
 import { runnerToken, serveRunners } from "./runner-address";
 import {
+  RunnerGrantExpired,
   PAWS_ALIVE_LEASE_SKEW_MS,
   RUNNER_AUTHORITY_STOP_MS,
   RUNNER_OFFLINE_BUDGET_MS,
+  RUNNER_REVOKED_FENCED,
+  type RunnerRefusal,
   RunnerResultSchema,
   type RunnerCommand,
   type RunnerResult,
@@ -43,6 +47,7 @@ async function fixture(
   let postAttempts = 0;
   let permanentStatus = 0;
   let permanentReason: string | undefined;
+  let permanentCode: RunnerRefusal | undefined;
   let grantAttempts = 0;
   let serverEnded = false;
   let seals = 0;
@@ -199,6 +204,7 @@ async function fixture(
             "/result",
             1,
             permanentReason,
+            permanentCode,
           );
         if (postFailures-- > 0) throw new RunnerRequestError(503, "POST", "/result", 1);
         posted.push(result);
@@ -251,9 +257,10 @@ async function fixture(
       }),
     seals: () => seals,
     grantAttempts: () => grantAttempts,
-    rejectPermanently: (status: number, reason?: string) => {
+    rejectPermanently: (status: number, reason?: string, code?: RunnerRefusal) => {
       permanentStatus = status;
       permanentReason = reason;
+      permanentCode = code;
     },
     rejectSealed: () => (rejectSealed = true),
     holdPost: () => {
@@ -811,7 +818,7 @@ test("permanent result refusals stop retries across runner restarts", async () =
   for (const status of [403, 409]) {
     const f = await fixture();
     try {
-      f.rejectPermanently(status, "Runner work is fenced.");
+      f.rejectPermanently(status, RUNNER_REVOKED_FENCED, "fenced");
       f.finish();
       await f.tickUntil(() => f.postAttempts() > 0);
       for (let i = 0; i < 3; i++) await f.tick();
@@ -935,7 +942,7 @@ test("shutdown cannot renew a grant or post a result after an upload stops", asy
     f.daemon.finishTranscript = async (...args) => {
       await finish(...args);
       stopping = f.stop();
-      throw new RunnerRequestError(403, "POST", "/finish", 1, "Run grant is invalid or expired.");
+      throw await transcriptRefusal(new RunnerGrantExpired());
     };
     f.refuse(403, 2);
     await f.tickUntil(() => stopping !== undefined);

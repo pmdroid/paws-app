@@ -1,11 +1,14 @@
 import { CodeHostError } from "./code-host-error";
-import { IssueSourceRateLimit } from "./issue-source-rate-limit";
+import {
+  IssueSourceRateLimit,
+  isIssueSourceRateLimit,
+  issueSourceRateLimitIn,
+} from "./issue-source-rate-limit";
 import { describe, expect, test } from "bun:test";
 import {
   AgentServiceError,
   HostDiskFullError,
   hostDiskFullReason,
-  isAgentServiceError,
   isHostDiskFull,
   isTransient,
   normalizeFailure,
@@ -19,7 +22,7 @@ function named(name: string, message = name): Error {
 
 describe("isTransient", () => {
   test.each([
-    ["a Linear rate limit", new IssueSourceRateLimit(5_000)],
+    ["a tracker's rate limit", new IssueSourceRateLimit(5_000)],
     ["a runner that restarted or lost its lease", named("RunnerWorkFencedError")],
     ["a runner failover that ran out of runners", named("RetryableRunnerError")],
     ["an agent usage limit", named("UsageLimitPause")],
@@ -71,38 +74,38 @@ describe("isTransient", () => {
   });
 });
 
-describe("HTTP statuses and rate-limit bodies", () => {
+describe("HTTP statuses and rate limits", () => {
   test.each([
-    [200, {}, false],
-    [200, "secondary rate limit", false],
-    [200, { message: "API rate limit exceeded" }, false],
-    [400, { message: "Bad request" }, false],
-    [401, { message: "Bad credentials" }, false],
-    [403, { message: "Resource not accessible by integration" }, false],
-    [404, {}, false],
-    [422, {}, false],
-    [429, {}, true],
-    [500, {}, true],
-    [599, {}, true],
-    [600, {}, false],
-    [403, { message: "You have exceeded a secondary rate limit." }, true],
-    [403, { message: "API rate limit exceeded" }, true],
-    [200, { errors: [{ type: "RATELIMITED", message: "Try again later" }] }, true],
-    [200, { errors: [{ extensions: { code: "RATELIMITED" } }] }, true],
-    [403, "You have exceeded a secondary rate limit", true],
-    [403, { message: "Forbidden", documentation_url: "https://docs/rate-limits" }, false],
-  ])("status %d, body %j is transient: %s", (status, body, expected) => {
-    const error = Object.assign(new Error("GitHub request failed"), {
-      name: "LinearHttpError",
-      status,
-      body,
-    });
+    [200, undefined, false],
+    [200, 5_000, false],
+    [400, undefined, false],
+    [401, undefined, false],
+    [403, undefined, false],
+    [403, 0, true],
+    [403, 5_000, true],
+    [404, 5_000, false],
+    [422, undefined, false],
+    [429, undefined, true],
+    [500, undefined, true],
+    [599, undefined, true],
+    [600, undefined, false],
+  ])("status %d, asked again after %p, is transient: %s", (status, retryAfterMs, expected) => {
+    const error = Object.assign(new Error("The tracker refused"), { status, retryAfterMs });
     expect(isTransient(error)).toBe(expected);
     expect(isTransient(new Error("wrapped", { cause: error }))).toBe(expected);
   });
 
-  test("legacy Linear RATELIMITED errors use the shared classifier", () => {
-    expect(isTransient(new Error("Linear GraphQL: RATELIMITED"))).toBe(true);
+  test("a tracker's rate limit is found by its class, also as a cause, and never by its text", () => {
+    const limit = new IssueSourceRateLimit(5_000, "Zzyzx");
+    const wrapped = new Error("wrapped", { cause: new Error("again", { cause: limit }) });
+    for (const error of [limit, wrapped]) {
+      expect(isTransient(error)).toBe(true);
+      expect(issueSourceRateLimitIn(error)?.retryAfterMs).toBe(5_000);
+    }
+    expect(isIssueSourceRateLimit(wrapped)).toBe(false);
+    const sameText = new Error(new IssueSourceRateLimit(5_000).message);
+    expect(isTransient(sameText)).toBe(false);
+    expect(issueSourceRateLimitIn(sameText)).toBeNull();
   });
 
   test("transient git stderr uses the shared classifier", () => {
@@ -122,25 +125,6 @@ test("resume retry spread keeps at least eighty percent of the delay and caps sp
 });
 
 test("agent service errors are the provider's temporary failures, not the task's", () => {
-  for (const message of [
-    "Internal error",
-    "Internal error: API Error: 500 Internal server error. This is a server-side issue, usually temporary — try again in a moment.",
-    "API Error: 529 overloaded_error",
-    "API Error: 503 Service Unavailable",
-    "Reconnecting... 2/5 (Selected model is at capacity. Please try a different model.)",
-    "model is at capacity",
-  ])
-    expect(isAgentServiceError(message), message).toBe(true);
-  for (const message of [
-    undefined,
-    "You've hit your session limit. Retry-After: 120",
-    "Candidate attribution rejected: every new commit must use the authorized App bot as author",
-    "Run stopped (max_tokens).",
-    "API Error: 400 invalid_request_error",
-    "Runner is at capacity.",
-    "Selected model is unavailable.",
-  ])
-    expect(isAgentServiceError(message), String(message)).toBe(false);
   expect(isTransient(new AgentServiceError("Internal error"))).toBe(true);
 });
 

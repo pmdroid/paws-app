@@ -1,4 +1,4 @@
-import type { CloseoutItemState, RecordedApproval } from "../core";
+import type { CloseoutCheckCode, CloseoutItemState, RecordedApproval } from "../core";
 
 export type {
   Approval,
@@ -79,10 +79,6 @@ import type { FailedTest, StoredTestSelection } from "./tests/types";
 import type { TestSelect } from "../plugins";
 export type { TestSelect };
 
-import type { IssueMatch } from "../core";
-export type IssueMatchMode = "inform" | "block" | "off";
-
-export type { PointAnswer, IssueMatch } from "../core";
 export type PolicyReview = {
   id: string;
   kind: "review";
@@ -90,7 +86,6 @@ export type PolicyReview = {
   skill: string;
   independence: Independence;
   failOn: Severity;
-  issueMatch?: IssueMatchMode;
   scope?: ReviewScope;
   parallel?: boolean;
   minChangedLines?: number;
@@ -245,7 +240,6 @@ export type ResolvedReview = ProfileMarks & {
   skill: string;
   independence: Independence;
   failOn: Severity;
-  issueMatch?: IssueMatchMode;
   scope?: ReviewScope;
   parallel?: boolean;
   minChangedLines?: number;
@@ -380,8 +374,12 @@ export type PolicyLoadResult =
       main?: string;
       kind: "not_found" | "invalid" | "unavailable";
       retryAfterMs?: number;
+      // Why: The fault is in `.agents/paws.yaml`, which the policy reads too.
+      config?: true;
+      unreadable?: true;
       // Why: Nobody read the commit that the rules come from, so nothing is known about the rules.
       unread?: true;
+      unsupportedField?: string;
     };
 
 export type Finding = {
@@ -479,7 +477,6 @@ export type ReviewRecord = {
   evaluator: ProducerIdentity;
   producer: ReviewProducer;
   findings: Finding[];
-  issueMatch?: IssueMatch;
   artifacts: Artifact[];
   carried?: { head: string };
 };
@@ -494,8 +491,6 @@ export type CandidateIdentity = {
 };
 
 export type ItemState = CloseoutItemState;
-
-export const STALE_POLICY_EVIDENCE = "evidence is for a different policy";
 
 export type DecisionName = "accepted" | "rejected" | "blocked";
 
@@ -512,14 +507,17 @@ export type DecisionItem = {
   kind: string;
   state: ItemState;
   message: string;
+  code?: CloseoutCheckCode;
   attempt?: number;
   skippedBy?: { profile: string; route: string };
   ci?: CiProvenance;
   // Why: `message` also says where a reused result came from. This is the result alone.
   withoutReuse?: string;
-  // Why: A skipped check that is still needed, because something before it failed.
+  // Why: A check that was put off behind others and is still needed.
   unrun?: true;
   output?: string;
+  // Why: Set when a review used up its tries, for the question that offers more.
+  reviewLimit?: number;
 };
 
 export type DecisionWarning = {
@@ -533,7 +531,17 @@ export type DecisionPolicy = {
   absent: boolean;
 };
 
-export type DecisionDocument = {
+/* Why: What the message of a blocked decision says and code needs: the code host didn't answer, or main's policy has a field that this Paws doesn't know. */
+export type BlockReason = { hostUnreachable?: true; unsupportedField?: string };
+
+export function blockReason({ hostUnreachable, unsupportedField }: BlockReason): BlockReason {
+  return {
+    ...(hostUnreachable ? { hostUnreachable } : {}),
+    ...(unsupportedField === undefined ? {} : { unsupportedField }),
+  };
+}
+
+export type DecisionDocument = BlockReason & {
   specVersion: SpecVersion;
   decision: DecisionName;
   gate: Gate;
@@ -603,7 +611,6 @@ export type EarlierFinding = {
 export type ReviewResult = {
   producer: ReviewProducer;
   findings: Finding[];
-  issueMatch?: IssueMatch;
   artifacts: Artifact[];
 };
 

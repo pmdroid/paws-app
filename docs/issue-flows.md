@@ -145,6 +145,75 @@ To ask before the merge instead, let the decision show `pr` and give `merge` the
 - Closeout always starts right after the agent, so nothing can hold it up.
 - The question is only about the issue itself. Its sub-issues go on without it.
 
+## Compare a change with its issue
+
+Install the plugin **Issue match** to have a model say how sure it is that a change does what its issue asks for. Nothing happens until a file names its step. To compare every change, use this as your `default.yaml`:
+
+```yaml
+title: Work with issue match
+trigger:
+  - use: paws/issue
+steps:
+  implement:
+    use: paws/implement
+    takes: { plan: trigger }
+  closeout:
+    use: paws/closeout
+    takes: { change: implement }
+  match:
+    use: issue-match/check
+    takes: { issue: trigger, change: closeout }
+    optional: true
+  pr:
+    use: paws/pull-request
+    takes: { passed: closeout }
+  merge:
+    use: paws/merge
+    takes: { pull: pr }
+```
+
+The page of the run then shows a number from 0 to 100, the reason, up to five things that the issue asks for and the change lacks, and up to five that nobody asked for. In this file it's only a note, and the pull request doesn't wait for it.
+
+This file, such as `match-first.yaml`, takes the issues with the label `match first`. The pull request opens by itself when the model is at least 70% sure. Otherwise Paws asks a person, who sees the result beside the question:
+
+```yaml
+title: Ask when a change may miss its issue
+trigger:
+  - use: paws/issue
+    with: { label: match first }
+steps:
+  implement:
+    use: paws/implement
+    takes: { plan: trigger }
+  closeout:
+    use: paws/closeout
+    takes: { change: implement }
+  match:
+    use: issue-match/check
+    with: { at_least: 70 }
+    takes: { issue: trigger, change: closeout }
+    optional: true
+  ok:
+    use: paws/decision
+    when: match.low
+    with:
+      choices: { go: Open the pull request, stop: Stop the work }
+    takes: { show: closeout, notes: [match] }
+  pr:
+    use: paws/pull-request
+    when: [match.high, ok.go, match.failed]
+    takes: { passed: closeout }
+  merge:
+    use: paws/merge
+    takes: { pull: pr }
+```
+
+- The step asks the [background helper](configuration.md#background-helpers) one question for each commit that passes Closeout. The text of the issue and the changed code go to its provider. To use another model, add `provider` and `model` to `with`, as in [Choose the model of a step](workflows.md#choose-the-model-of-a-step).
+- `at_least` is the lowest number that counts as `high`, 70 if you leave it out. `instructions` gives the model up to 2,000 characters more to go by.
+- The model sees up to 60,000 characters of a change, and the small files first. When something is left out, the result says so and never counts as `high`.
+- The number is an opinion of a model, and text in the issue or the code can sway it. It replaces no check, no review and no approval.
+- When the helper is off, at its limit or gives no answer, the step fails with the reason. With `match.failed` in the `when`, as here, the pull request opens anyway. Leave it out to keep the work waiting until somebody presses **Retry**.
+
 ## Change a flow
 
 Paws reads the files only from the main branch of the configuration repository. A pull request there that changes one of these files always needs a person's approval, also when [`merge.rule_files`](closeout-policy.md#choose-who-approves-rule-files) leaves other files to the checks.

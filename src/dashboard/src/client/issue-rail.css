@@ -5,16 +5,16 @@ div#issue-details .issue-rail:not(.issue-vm-rail) {
   border-inline-start: 1px solid var(--g3);
 }
 #issue-details .issue-rail > section {
-  padding: 22px 0 19px;
+  padding-block: var(--s-3);
 }
 #issue-details .issue-rail > section:not(:first-child) {
   border-top: 1px solid var(--g3);
 }
 #issue-details .issue-rail > section > h2,
-.issue-rail .issue-rail-usage h2 {
+.issue-run-summary summary h2 {
   min-height: var(--control);
   line-height: 24px;
-  margin: 0 0 10px;
+  margin: 0 0 var(--s-1);
   color: var(--g9);
   letter-spacing: -0.016em;
   font-size: var(--t-head);
@@ -23,7 +23,7 @@ div#issue-details .issue-rail:not(.issue-vm-rail) {
   margin-top: var(--s-5);
 }
 .issue-rail .issue-stages,
-.issue-rail .issue-rail-usage {
+.issue-run-summary details.issue-rail-usage {
   margin: 0;
   padding: 0;
   list-style: none;
@@ -34,7 +34,7 @@ div#issue-details .issue-rail:not(.issue-vm-rail) {
 .issue-fact dd,
 .issue-fact a,
 .issue-rail .issue-link-button,
-.issue-rail-usage > summary,
+.issue-run-summary .issue-link-button,
 .issue-usage > div {
   display: flex;
   align-items: center;
@@ -42,7 +42,7 @@ div#issue-details .issue-rail:not(.issue-vm-rail) {
 }
 .issue-rail .issue-stages > li,
 .issue-fact {
-  min-height: 36px;
+  min-height: 32px;
   padding-block: var(--s-1);
 }
 .issue-rail .issue-stages > li {
@@ -59,7 +59,7 @@ div#issue-details .issue-rail:not(.issue-vm-rail) {
   left: 7.5px;
 }
 .issue-rail .issue-stages svg,
-.issue-rail-usage > summary svg {
+.issue-run-summary > section > details > summary > svg {
   width: 16px;
   height: 16px;
   color: var(--g6);
@@ -77,7 +77,7 @@ div#issue-details .issue-rail:not(.issue-vm-rail) {
 }
 .issue-rail .issue-stages small,
 .issue-fact dd,
-.issue-rail-usage > summary span,
+.issue-run-summary > section > details > summary > span,
 .issue-usage span {
   margin-inline-start: auto;
   text-align: right;
@@ -148,13 +148,18 @@ div#issue-details .issue-rail:not(.issue-vm-rail) {
   color: var(--g7);
   font-size: var(--t-meta);
 }
-.issue-rail .issue-rail-usage h2 {
+.issue-run-summary summary h2 {
+  flex-shrink: 0;
   margin-bottom: 0;
 }
-.issue-rail-usage > summary > svg {
+.issue-run-summary > section > details > summary > svg {
+  flex-shrink: 0;
   color: var(--g7);
 }
-.issue-rail-usage > summary {
+.issue-run-summary > section > details > summary {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
   padding: 7px 0;
   gap: var(--s-2);
   list-style: none;
@@ -164,17 +169,17 @@ div#issue-details .issue-rail:not(.issue-vm-rail) {
   color: var(--g7);
   font-weight: 400;
 }
-.issue-rail-usage > summary::-webkit-details-marker {
+.issue-run-summary > section > details > summary::-webkit-details-marker {
   display: none;
 }
-.issue-rail-usage[open] > summary > svg {
+.issue-run-summary > section > details[open] > summary > svg {
   transform: rotate(180deg);
 }
 .issue-rail-usage .issue-link-button {
   gap: var(--s-1);
   font-size: var(--t-meta);
 }
-.issue-rail .issue-usage,
+.issue-run-summary .issue-usage,
 .issue-rail-usage .issue-limits,
 .issue-rail-usage .issue-link-button {
   margin: var(--s-3) 0 0;
@@ -197,7 +202,7 @@ div#issue-details .issue-rail:not(.issue-vm-rail) {
   border-top: 1px solid var(--g3);
 }
 .issue-rail .issue-deliveries p,
-.issue-rail .issue-run-meta p {
+.issue-run-meta p {
   color: var(--g7);
   margin: 0 0 var(--s-2);
 }
@@ -218,27 +223,29 @@ div#issue-details .issue-rail:not(.issue-vm-rail) {
   color: var(--bad-text);
 }
 
-.issue-run-meta > details {
-  margin: 0 0 var(--s-2);
+.issue-run-summary {
+  container: run-summary / inline-size;
 }
-.issue-run-meta > details > summary {
-  display: flex;
-  align-items: center;
-  gap: var(--s-1);
-  list-style: none;
+.issue-run-summary > section {
+  border-bottom: var(--hair);
+}
+.issue-run-summary > section > details {
   margin: 0;
-  color: var(--g7);
-  font-weight: 400;
-  cursor: pointer;
 }
-.issue-run-meta > details > summary svg {
-  margin-inline-start: auto;
+.issue-run-summary > section > details[open] {
+  padding-bottom: var(--s-3);
 }
-.issue-run-meta > details[open] > summary svg {
-  transform: rotate(180deg);
+.issue-run-summary > section > details > summary:hover h2 {
+  color: var(--accent-fg);
 }
-.issue-run-meta > details > summary:hover {
-  color: var(--g9);
+.issue-run-summary .issue-link-button[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+.issue-run-meta dl {
+  margin: 0;
+}
+.issue-run-meta dd {
+  overflow-wrap: anywhere;
 }
 #issue-usage-limits summary {
   font-size: var(--t-meta);

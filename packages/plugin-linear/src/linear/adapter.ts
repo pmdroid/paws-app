@@ -22,6 +22,8 @@ import type { LinearIssueClosed } from "./administration";
 import type { createLinearAgentIssueMethods } from "./agent-issues";
 import type { createLinearNewIssueMethods } from "./new-issue";
 
+export type LinearDependencyEdge = DependencyEdge & { blockerIdentifier?: string };
+
 export type TrackerRequestOptions = {
   signal?: AbortSignal;
   reconcile?: boolean;
@@ -60,7 +62,7 @@ export interface TrackerAdapter extends Partial<
   issueMergeContext?(id: string, options?: TrackerRequestOptions): Promise<LinearMergeContext>;
   supportsActivityReconciliation?: true;
   loadEpic(linearIssueId: string): Promise<EpicSnapshot>;
-  listDeps(linearIssueId: string): Promise<readonly DependencyEdge[]>;
+  listDeps(linearIssueId: string): Promise<readonly LinearDependencyEdge[]>;
   listBlockers?(linearIssueIds: readonly string[]): Promise<ReadonlyMap<string, readonly string[]>>;
   createIssueComment?(
     input: { id: string; issueId: string; body: string },

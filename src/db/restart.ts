@@ -13,6 +13,7 @@ import { markRunSteps } from "./runs";
 export type RestartHandoff = {
   reason: RestartReason;
   body: string;
+  mark?: string;
   now: number;
   jobKey?: string;
   limit?: number;
@@ -53,7 +54,7 @@ export function* restartSteps(
   const record = {
     kind: "restart" as const,
     reason: handoff.reason,
-    payloadDigest: createHash("sha256").update(handoff.body).digest("hex"),
+    payloadDigest: handoff.mark ?? createHash("sha256").update(handoff.body).digest("hex"),
     now: handoff.now,
   };
   const queued = yield* applyWorkItemEventSteps(q, item.id, "restart", record);

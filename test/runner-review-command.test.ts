@@ -28,7 +28,6 @@ async function reviewOnRunner(input: {
   base?: string;
   effort?: string;
   brief?: string;
-  acceptance?: { hash: string; scenarios: { id: string; text: string }[] };
   firstRound?: boolean;
   oauthToken?: string;
   apiKey?: string;
@@ -164,7 +163,6 @@ esac
       ...(input.withRuntime ? { runtimes: [{ tool: "bun", version: "1.4.4" }] } : {}),
       reviewCommand: {
         base: input.base ?? base,
-        acceptance: input.acceptance,
         ...(input.brief ? { brief: input.brief } : {}),
         ...(input.firstRound
           ? {
@@ -492,30 +490,12 @@ test("a managed Codex review with a provider key uses the selected model and iso
   expect(JSON.stringify({ ran, result })).not.toContain(apiKey);
 }, 20_000);
 
-test("a runner passes frozen issue points to the reviewer and redacts the answer", async () => {
-  const acceptance = {
-    hash: "c".repeat(64),
-    scenarios: [{ id: "scenario-1", text: "Retry a busy server" }],
-  };
+test("a runner takes the account's key out of the review's answer", async () => {
   const report = {
-    findings: [finding],
-    issueMatch: {
-      hash: acceptance.hash,
-      points: [
-        {
-          id: "scenario-1",
-          verdict: "met",
-          proof: "src/app.ts:8",
-          reason: "Retry used synthetic-token-4922",
-        },
-      ],
-      notChecked: 0,
-      notAskedFor: [{ location: "src/app.ts:10", what: "Also changed synthetic-token-4922" }],
-    },
+    findings: [{ ...finding, explanation: "The log prints synthetic-token-4922" }],
   };
-  const { result, ran } = await reviewOnRunner({
+  const { result } = await reviewOnRunner({
     agent: "codex",
-    acceptance,
     apiKey: "synthetic-token-4922",
     events: [
       { type: "thread.started", thread_id: "thread-1" },
@@ -523,7 +503,6 @@ test("a runner passes frozen issue points to the reviewer and redacts the answer
       { type: "turn.completed" },
     ],
   });
-  expect(ran?.argv.at(-1)).toContain(JSON.stringify(acceptance));
   expect(result.reviewText).not.toContain("synthetic-token-4922");
   expect(JSON.parse(result.reviewText!)).toEqual(
     JSON.parse(JSON.stringify(report).replaceAll("synthetic-token-4922", "[redacted]")),

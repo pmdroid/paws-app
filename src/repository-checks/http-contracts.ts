@@ -55,6 +55,13 @@ const checks = z.object({
     })
     .optional(),
   error: z.string().optional(),
+  problem: z
+    .object({
+      file: z.enum([".agents/paws.yaml", ".agents/closeout.yaml"]),
+      kind: z.enum(["missing", "unreadable", "invalid", "install"]),
+      setting: z.string().optional(),
+    })
+    .optional(),
   checks: z.array(check),
   rulecheck: z.enum(["shadow", "enforce"]).optional(),
   routes: z.array(z.object({ name: z.string(), profile: z.string().nullable() })),

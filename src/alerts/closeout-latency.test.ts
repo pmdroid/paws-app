@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { describeSharedPglite, seed } from "../../test/pglite-fixtures";
+import type { CloseoutCheckCode } from "../core";
 import type { Db } from "../db";
 import { readAlerts } from "./alerts";
 
@@ -11,7 +12,12 @@ function historyEvent(itemId: string, version: number, event: string, at: number
   return { itemId, version, event, at, fromState: "verifying", toState: "verifying" } as const;
 }
 
-type Check = [start: number, finish: number | null, detail?: string, test?: { files?: number }];
+type Check = [
+  start: number,
+  finish: number | null,
+  code?: CloseoutCheckCode,
+  test?: { files?: number },
+];
 
 function checks(
   db: Db,
@@ -37,13 +43,13 @@ function checks(
     (q) =>
       q.orm.insert(q.t.closeoutStep).values(
         progress.flatMap(({ id }) =>
-          intervals.map(([start, finish, detail, selection], ordinal) => ({
+          intervals.map(([start, finish, code, selection], ordinal) => ({
             progressId: id,
             stepId: selection ? "test" : `check-${ordinal}`,
             kind: "command" as const,
             state: finish === null ? ("running" as const) : ("passed" as const),
             command: "test",
-            detail,
+            code,
             attempt: 1,
             ordinal,
             startedAt: turnEndedAt + start * MINUTE,
@@ -147,9 +153,9 @@ describeSharedPglite((store) => {
     await accepted(db, 10, 22, NOW - MINUTE, [
       [2, 12],
       [2, 12],
-      [13, 16, "passed in the agent's turn at an earlier time"],
-      [17, 17, "carried from old head"],
-      [18, 18, "from CI run (no link)"],
+      [13, 16, "from_turn"],
+      [17, 17, "carried"],
+      [18, 18],
     ]);
     expect((await latencyAlerts(db))[0]?.detail).toContain(
       "p50 22.0 min (overhead 12.0 min, checks 10.0 min)",

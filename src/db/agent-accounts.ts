@@ -797,14 +797,24 @@ export function* runnerSignInsOnDiskSteps(q: Q, runnerId: string) {
   return row?.isolation === "issue_vm" && (row.protocol ?? 0) < RUNNER_MEMORY_ACCOUNT_PROTOCOL;
 }
 
+type AccountUnsupported = {
+  code: "agent_unusable" | "no_account_support" | "sign_ins_on_disk" | "binding_missing";
+  reason: string;
+};
+
+const BINDING_MISSING: AccountUnsupported = {
+  code: "binding_missing",
+  reason: "The runner has not reported this account binding",
+};
+
 export function* runnerAccountUnsupportedSteps(
   q: Q,
   runnerId: string,
   target: string | { accountId: string },
   agent: string,
-) {
-  const refusal = agentIdProblem(q, agent);
-  if (refusal) return refusal;
+): Steps<AccountUnsupported | null> {
+  const problem = agentIdProblem(q, agent);
+  if (problem) return { code: "agent_unusable", reason: problem };
   const { runnerAccountCapability: c, runner: r } = q.t;
   const row = yield* q.one(
     q.orm
@@ -814,10 +824,16 @@ export function* runnerAccountUnsupportedSteps(
       .where(eq(c.runnerId, runnerId)),
   );
   if (!row || row.protocol < RUNNER_ACCOUNT_PROTOCOL)
-    return "The runner has not reported agent account support";
+    return {
+      code: "no_account_support",
+      reason: "The runner has not reported agent account support",
+    };
   const issueVm = row.isolation === "issue_vm";
   if (issueVm && row.protocol < RUNNER_MEMORY_ACCOUNT_PROTOCOL)
-    return "The issue VM runner can't keep agent sign-ins in memory only";
+    return {
+      code: "sign_ins_on_disk",
+      reason: "The issue VM runner can't keep agent sign-ins in memory only",
+    };
   if (!ownAgent(q, agent)) {
     const reported = RunnerAccountCapabilitySchema.safeParse({
       protocol: row.protocol,
@@ -833,14 +849,16 @@ export function* runnerAccountUnsupportedSteps(
       ) ||
       !(yield* runnerAgentCurrentVersionSteps(q, runnerId, agent)) ||
       !(yield* bindingHasControlPlaneAuthSteps(q, target, issueVm))
-    )
-      return agentIdProblem(q, agent, true);
+    ) {
+      const undelivered = agentIdProblem(q, agent, true);
+      return undelivered ? { code: "agent_unusable", reason: undelivered } : null;
+    }
     return null;
   }
   if (typeof target !== "string")
     return (yield* accountHasControlPlaneAuthSteps(q, target.accountId, issueVm))
       ? null
-      : "The runner has not reported this account binding";
+      : BINDING_MISSING;
   const bindingId = target;
   if (yield* bindingHasControlPlaneAuthSteps(q, bindingId, issueVm)) return null;
   const capability = RunnerAccountCapabilitySchema.safeParse({
@@ -853,7 +871,7 @@ export function* runnerAccountUnsupportedSteps(
       (entry) => entry.bindingId === bindingId && entry.agent === agent,
     )
   )
-    return "The runner has not reported this account binding";
+    return BINDING_MISSING;
   return null;
 }
 
@@ -876,7 +894,7 @@ export function* recordCommandAccountSteps(q: Q, command: RunnerCommand, at: num
       "Agent account binding does not match the command",
     );
   const unsupported = yield* runnerAccountUnsupportedSteps(q, command.runnerId, row.id, agent);
-  if (unsupported) throw new AgentAccountError("runner_unsupported", unsupported);
+  if (unsupported) throw new AgentAccountError("runner_unsupported", unsupported.reason);
   yield* lockAgentAccountSteps(q, row.accountId);
   const owner = (yield* accountRowSteps(q, row.accountId))!;
   if (row.removedAt !== null || owner.removedAt !== null)

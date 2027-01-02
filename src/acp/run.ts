@@ -28,14 +28,20 @@ import { loadImplementationSkills } from "./skills";
 import { buildAgentPrompt, snapshotAgentInputs } from "./input-files";
 import { commitCheckpoint } from "./checkpoint";
 import { validateCandidateAttribution } from "./commit-policy";
-import { commitIdentityEnv, policyCoauthors, commitPolicyMessage } from "../core";
+import {
+  commitIdentityEnv,
+  policyCoauthors,
+  commitPolicyMessage,
+  rejectedAttribution,
+} from "../core";
 import { git } from "./git";
 import { assertSafeSegment, runDir } from "./paths";
 import { sandboxedLaunch, writeSandboxed } from "./sandbox";
 import { resolveAdapter, type AgentRole } from "./adapters";
 import { startAskTeamBridge, type AskTeamBridge } from "./ask-team";
 import { installCloseoutStopHook, prepareAgentTurn } from "./closeout-hook";
-import { AUTH_REQUIRED_MESSAGE, isAuthRequired, KEY_REFUSED_MESSAGE, summarizeAuth } from "./auth";
+import { agentFailureOf } from "./agent-failure";
+import { AUTH_REQUIRED_MESSAGE, KEY_REFUSED_MESSAGE, summarizeAuth } from "./auth";
 import { sessionModel, selectSessionProfile, providerFor, standardWindowNotice } from "./model";
 import { accountSecretValues, accountAgentEnv, minimalAgentEnv, privateRouteEnv } from "./env";
 import { TerminalRegistry, readGuarded, writeGuarded } from "./host-tools";
@@ -532,7 +538,11 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
               options.onSessionLoaded?.();
             } catch (error) {
               phaseSignal.throwIfAborted();
-              if (options.requireProviderSession || isAuthRequired(error)) throw error;
+              if (
+                options.requireProviderSession ||
+                agentFailureOf(profile.agent, error)?.kind === "signed_out"
+              )
+                throw error;
               journalCaught(redaction.caught(error), "run.runAgent.withTimeout", options.itemId);
             } finally {
               loading = false;
@@ -563,7 +573,8 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
                 ? sessionModel(opened).model
                 : model.model;
         } catch (error) {
-          if (isAuthRequired(error)) {
+          const agentFailure = agentFailureOf(profile.agent, error);
+          if (agentFailure?.kind === "signed_out") {
             await emit({ type: "error", message: authMessage });
 
             journalCaught(redaction.caught(error), "run.runAgent.assertRunning", options.itemId);
@@ -571,6 +582,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
               stopReason: "error",
               auth,
               authRequired: true,
+              agentFailure,
               errorMessage: authMessage,
             });
           }
@@ -670,12 +682,18 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
     const detail =
       redaction.active && stderr.truncated() ? "" : redaction.text(stderr.text()).trim();
     const intentional = state.cancelling;
+    const errorMessage = detail ? `${message}\n${detail}` : message;
+    const agentFailure = intentional
+      ? undefined
+      : agentFailureOf(profile.agent, error, errorMessage);
     result = baseResult(options.role, child, {
       stopReason: state.kind === "timeout" ? "timeout" : state.cancelling ? "cancelled" : "error",
       timedOut: state.kind === "timeout",
       cancelled: state.cancelling,
       interrupted: state.kind === FOLLOW_UP_INTERRUPTION,
-      ...(intentional ? {} : { errorMessage: detail ? `${message}\n${detail}` : message }),
+      ...(intentional ? {} : { errorMessage }),
+      ...(agentFailure ? { agentFailure } : {}),
+      authRequired: agentFailure?.kind === "signed_out",
     });
     if (intentional) {
       await reported(notifyCancelled(state.kind ?? "cancel"));
@@ -793,6 +811,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
       journalCaught(redaction.caught(error), "run.runAgent.trim", options.itemId);
       result.stopReason = "error";
       result.errorMessage = error instanceof Error ? error.message : String(error);
+      Object.assign(result, rejectedAttribution(error));
     }
   }
   return redaction.turn(result);
@@ -920,7 +939,7 @@ async function runPrompt(options: {
   let acpStopReason: StopReason | undefined;
   const usage: NonNullable<RunAgentResult["usage"]> = {};
   let errorMessage: string | undefined;
-  let authRequired = false;
+  let agentFailure: RunAgentResult["agentFailure"];
   try {
     const response = await ctx.request(methods.agent.session.prompt, {
       sessionId,
@@ -934,16 +953,16 @@ async function runPrompt(options: {
     }
   } catch (error) {
     journalCaught(options.redaction.caught(error), "run.runPrompt.request", null);
-    if (isAuthRequired(error)) {
-      authRequired = true;
-      errorMessage = options.authMessage;
-    } else if (!state.cancelling) {
-      errorMessage = [
-        error instanceof Error ? error.message : String(error),
-        agentErrorData(error, options.agent, options.redaction),
-      ]
-        .filter(Boolean)
-        .join(": ");
+    const said = [
+      error instanceof Error ? error.message : String(error),
+      agentErrorData(error, options.redaction),
+    ]
+      .filter(Boolean)
+      .join(": ");
+    const failure = agentFailureOf(options.agent, error, said);
+    if (failure?.kind === "signed_out" || !state.cancelling) {
+      agentFailure = failure;
+      errorMessage = failure?.kind === "signed_out" ? options.authMessage : said;
     }
     if (state.cancelling) {
       await waitForExit(child, options.graceMs);
@@ -971,7 +990,8 @@ async function runPrompt(options: {
     timedOut,
     cancelled,
     interrupted: state.kind === FOLLOW_UP_INTERRUPTION,
-    authRequired,
+    authRequired: agentFailure?.kind === "signed_out",
+    ...(agentFailure ? { agentFailure } : {}),
     ...(errorMessage ? { errorMessage } : {}),
   };
 }
@@ -1093,14 +1113,7 @@ function leftoverMessage(reason: "error" | "prompt_complete"): string {
   return `Save changes the agent left uncommitted (${why})`;
 }
 
-function agentErrorData(error: unknown, agent: string, redaction: AccountRedaction): string {
-  const data = (error as { data?: unknown } | null)?.data;
-  if (typeof data !== "object" || data === null) return "";
-  const { message } = data as { message?: unknown };
-  return [
-    typeof message === "string" ? redaction.text(message).trim().slice(0, 2000) : "",
-    agentRunner(agent)?.limitError?.({ ...data }) ? "usage limit exceeded" : "",
-  ]
-    .filter(Boolean)
-    .join(" ");
+function agentErrorData(error: unknown, redaction: AccountRedaction): string {
+  const message = (error as { data?: { message?: unknown } | null } | null)?.data?.message;
+  return typeof message === "string" ? redaction.text(message).trim().slice(0, 2000) : "";
 }

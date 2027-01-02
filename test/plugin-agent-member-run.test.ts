@@ -62,8 +62,7 @@ import {
   type RunnerInstalledAgent,
 } from "../src/runner-protocol";
 import { createRunnerWork, providerProgramPin } from "../src/runner-work";
-import { quotaSignal } from "../src/core";
-import { pluginStopMessage, runRunnerWorker } from "../src/runner-worker";
+import { runRunnerWorker } from "../src/runner-worker";
 import { issueWorkspaceBootstrap, workspaceTokenHash } from "../src/workspace";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
@@ -83,15 +82,6 @@ const SAVED = {
   "pasted token": "pasted-private",
 };
 const SECRETS = /sample-key-private|pasted-private|access-private|refresh-private|device-private/;
-
-test("a plugin stop recognises its own limit and retains the reset time", () => {
-  const message = "Monthly allowance gone, resets in 2 hours";
-  expect(quotaSignal(pluginStopMessage(message, ["MONTHLY ALLOWANCE GONE"]), 1000)).toMatchObject({
-    state: "exhausted",
-    resetsAt: 7201000,
-  });
-  expect(pluginStopMessage(message, ["different"])).toBe(message);
-});
 
 for (const [kind, program] of [
   ["api key", false],
@@ -598,6 +588,8 @@ for (const [kind, program] of [
           const { run: failed } = await runTurn(LIMITED, [
             { type: "turn_error", message: "Monthly allowance gone, resets in 2 hours" },
           ]);
+          // Why: Only an agent that ships with the runner has a plugin that reads its errors there.
+          expect(failed.agentFailure).toEqual({ kind: "unknown" });
           const placement = createRunnerPlacement({ store: db, now });
           await db.transaction(function* (q) {
             yield* insertRunnerExecutionUsageSteps(q, {
@@ -625,9 +617,8 @@ for (const [kind, program] of [
               },
               finishedAt: time,
             });
-            expect(finish).toMatchObject({ retryable: true });
+            expect(finish).toMatchObject({ retryable: false });
           });
-          // Why: The phrase comes from the plugin. It pauses the account until the reset the agent named.
           const ready = await db.run((q) =>
             bindingReadinessSteps(q, {
               bindingId: binding.id,
@@ -635,8 +626,7 @@ for (const [kind, program] of [
               runnerCapacity: false,
             }),
           );
-          expect(ready).toMatchObject({ ready: false, reason: "exhausted" });
-          expect(ready.ready || ready.until).toBeGreaterThanOrEqual(time + 7_200_000);
+          expect(ready).toMatchObject({ ready: true });
         }
         // Why: Doctor and the session page show only what these tables hold.
         const tables = await db.run(function* (q) {

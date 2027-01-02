@@ -16,6 +16,7 @@ import {
   type PolicyLoadOutcome,
 } from "../src/closeout-spec/policy";
 import type { ResolvedPolicyPresent } from "../src/closeout-spec";
+import { REPOSITORY_CONFIG_PATH } from "../src/repository-config";
 
 const temps: string[] = [];
 
@@ -490,21 +491,29 @@ describe("policy errors", () => {
   });
 
   test("unreadable git blobs", async () => {
-    const listed = createFakeGitReader({ [PUBLIC_POLICY_PATH]: 'specVersion: "0.1"\n' });
+    const files = { [PUBLIC_POLICY_PATH]: 'specVersion: "0.1"\n' };
+    const listed = createFakeGitReader(files);
     listed.listError = "fatal: not a git repository";
-    expectBlocked(
-      await loadPolicy({ repo: tempDir(), git: listed }),
-      "repo",
-      "could not read the policy file",
-    );
-
-    const reader = createFakeGitReader({ [PUBLIC_POLICY_PATH]: 'specVersion: "0.1"\n' });
+    const reader = createFakeGitReader(files);
     reader.readError = "fatal: bad object";
-    expectBlocked(
-      await loadPolicy({ repo: tempDir(), git: reader }),
-      "repo",
-      "could not read the policy file",
-    );
+    for (const git of [listed, reader]) {
+      const result = await loadPolicy({ repo: tempDir(), git });
+      expectBlocked(result, "repo", "could not read the policy file");
+      // Why: Without the commit, nobody takes it for what main says.
+      expect(result).toHaveProperty("main", undefined);
+    }
+  });
+
+  test("an unreadable paws.yaml is not an unread policy file", async () => {
+    const git = createFakeGitReader({ [PUBLIC_POLICY_PATH]: 'specVersion: "0.1"\n' });
+    const list: typeof git.listBlobs = git.listBlobs;
+    git.listBlobs = async (repo, commit, path) =>
+      path === REPOSITORY_CONFIG_PATH
+        ? { ok: false, stderr: "fatal: bad object" }
+        : list(repo, commit, path);
+    const result = await loadPolicy({ repo: tempDir(), git });
+    expectBlocked(result, "repo", `could not read ${REPOSITORY_CONFIG_PATH}`);
+    expect(result).toHaveProperty("main", git.commit);
   });
 
   test("an empty existing file is blocked", async () => {

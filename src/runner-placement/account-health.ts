@@ -16,31 +16,54 @@ import {
   type RunnerResult,
 } from "../runner-protocol";
 import { RUNNER_ONLINE_MS } from "./eligible";
-import { quotaSignal, type QuotaSignal } from "../core";
+import { USAGE_LIMIT_RETRY_MS } from "../core";
 
 export type AgentFailureKind = "ok" | "quota" | "auth" | "provider" | "model" | "runner" | "task";
 
-export type AgentFailure = { kind: AgentFailureKind; quota: QuotaSignal | null };
-
-const PROVIDER_RESTRICTED =
-  /(?:not\s+(?:available|supported)|unavailable)\s+in\s+your\s+(?:country|region|location|territory)|unsupported\s+(?:country|region|territory)|overloaded[ _]error|(?:api|service|servers?)\s+(?:is\s+|are\s+)?(?:currently\s+|temporarily\s+)?overloaded|(?:HTTP|status(?:\s+code)?)\s*:?\s*529\b/i;
-const MODEL_UNSUPPORTED =
-  /\bmodel\b[^\n]{0,80}?(?:not\s+found|does\s+not\s+exist|is\s+not\s+supported|not\s+available\s+(?:for|to|on)\s+(?:your|this)|unsupported)|(?:invalid|unknown|unsupported)\s+model\b|(?:do(?:es)?\s+not|don't)\s+have\s+access\s+to\s+(?:the\s+)?model/i;
+export type AgentFailure = {
+  kind: AgentFailureKind;
+  quota: { state: "exhausted"; resetsAt: number | null; cooldownUntil: number } | null;
+};
 
 export function classifyAgentFailure(input: {
   result?: RunnerResult | RunnerHelperResult;
   failure?: "heartbeat_lost" | "cancelled" | "timeout" | "error";
   now: number;
 }): AgentFailure {
-  const { result } = input;
-  if (result?.failureReason === "preparation_failed") return { kind: "runner", quota: null };
-  if (result?.authRequired) return { kind: "auth", quota: null };
-  const message = result?.errorMessage ?? "";
-  const quota = message ? quotaSignal(message, input.now) : null;
-  if (quota?.state === "exhausted") return { kind: "quota", quota };
-  if (PROVIDER_RESTRICTED.test(message.slice(0, 16_384))) return { kind: "provider", quota };
-  if (MODEL_UNSUPPORTED.test(message.slice(0, 16_384))) return { kind: "model", quota };
-  if (input.failure && input.failure !== "error") return { kind: "runner", quota };
+  const { result, now } = input;
+  const found = (kind: AgentFailureKind): AgentFailure => ({ kind, quota: null });
+  if (result?.failureReason === "preparation_failed") return found("runner");
+  if (result?.authRequired) return found("auth");
+  const failure = result?.agentFailure;
+  switch (failure?.kind) {
+    case "usage_limit": {
+      const { resetsAt: at = null } = failure;
+      const resetsAt = at !== null && at >= now ? at : null;
+      return {
+        kind: "quota",
+        quota: {
+          state: "exhausted",
+          resetsAt,
+          cooldownUntil: resetsAt ?? now + USAGE_LIMIT_RETRY_MS,
+        },
+      };
+    }
+    case "signed_out":
+      return found("auth");
+    case "provider":
+      return found("provider");
+    case "model_missing":
+      return found("model");
+    case "model_not_listed":
+    case "context_too_long":
+    case "refusal":
+    case "unknown":
+    case undefined:
+      break;
+    default:
+      return failure satisfies never;
+  }
+  if (input.failure && input.failure !== "error") return found("runner");
   if (
     !input.failure &&
     result &&
@@ -49,8 +72,8 @@ export function classifyAgentFailure(input: {
     !result.timedOut &&
     !result.errorMessage
   )
-    return { kind: "ok", quota };
-  return { kind: input.failure || result?.agentExited === false ? "runner" : "task", quota };
+    return found("ok");
+  return found(input.failure || result?.agentExited === false ? "runner" : "task");
 }
 
 export type BindingUnavailableReason =

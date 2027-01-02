@@ -1,6 +1,6 @@
 # Test Paws on real services
 
-These commands test Paws on a real VM at [Boat](https://boat.dev) and [exe.dev](https://exe.dev) and in a real Tailscale network, and the last one also with real Linear and GitHub. They run on a test server with test accounts that hold nothing else. Ordinary tests and CI never start them.
+These commands test Paws on a real VM at [Boat](https://boat.dev) and [exe.dev](https://exe.dev) and in a real Tailscale network, and the last one also with real Linear and GitHub. They use test accounts that hold nothing else. GitHub starts `vm` and `issue` on Boat [each night](#run-them-on-boat-each-night), once their keys are there. Everything else runs on [a test server](#set-up-a-test-server) when you start it. No pull request starts any of them.
 
 | Command                           | What it does                                                         |
 | --------------------------------- | -------------------------------------------------------------------- |
@@ -9,15 +9,56 @@ These commands test Paws on a real VM at [Boat](https://boat.dev) and [exe.dev](
 | `verify:real issue`               | Follows one issue to its merge, with stand-ins for Linear and GitHub |
 | `verify:real linear finished`     | Makes a Linear issue and follows it until its pull request is merged |
 
-Each command runs once at every VM provider that has its settings on the server, one after the other, and ends with a result for each. A failure at one provider doesn't stop the run at the next. Add `--on boat` or `--on exe-dev` to use only one.
+Each command runs once at every VM provider that has settings, one after the other, and ends with a result for each. A failure at one provider doesn't stop the run at the next. Add `--on boat` or `--on exe-dev` to use only one.
 
 Each run makes one small VM for at most 30 minutes. That costs about 1 cent at Boat and up to 11 cents at exe.dev.
 
-The agent is a small script, so no run pays for a model. A run prints one line for each step, and the command ends with all results as JSON, without any key. A run stops after 30 minutes and then deletes its VM first. Ctrl+C does the same and starts no further run. If it is killed, the hourly clean-up deletes the VM after three to four hours, which costs about 7 cents at Boat and 84 cents at exe.dev.
+The agent is a small script, so no run pays for a model. A run prints one line for each step, and the command ends with all results as JSON, without any key. A run stops after 30 minutes and then deletes its VM first. Ctrl+C does the same and starts no further run. If it is killed, a clean-up deletes the VM once it is older than three hours. On the test server it runs every hour, so the VM costs about 7 cents at Boat and 84 cents at exe.dev. A VM that a night leaves behind costs about 10 cents.
 
-## Set up the server
+## Run them on Boat each night
 
-You need a server with Ubuntu 24.04, 2 CPUs and 4 GB, with [Tailscale](https://tailscale.com/download/linux) signed in to a test tailnet. No other Paws may run on it.
+[The workflow](../../.github/workflows/real-tests.yml) needs no server. At 02:17 UTC it deletes left-over VMs on one of GitHub's computers, and then runs `vm` and `issue` there on the newest `main`. At 07:17 UTC it only deletes left-over VMs. One start waits for the other. A night costs about 2 cents at Boat.
+
+Until step 6 is done, every start ends as skipped, with the name **Could not run on Boat**.
+
+1. Make [Boat's key](#boats-key).
+2. Make a Tailscale network that holds nothing else, and turn on MagicDNS. Replace its policy file. GitHub's computer has a new address every night, so the policy names its tag:
+
+   ```json
+   {
+     "tagOwners": {
+       "tag:paws-runner": ["autogroup:admin"],
+       "tag:paws-test": ["autogroup:admin"]
+     },
+     "acls": [{ "action": "accept", "src": ["tag:paws-runner"], "dst": ["tag:paws-test:8791"] }]
+   }
+   ```
+
+3. Under **Settings > Trust credentials**, create two OAuth clients. A client can only make keys for its own tag:
+
+   - For the VMs: the tag `tag:paws-runner` and the scopes of [Paws reachable only on Tailscale](../../docs/create-vm.md#paws-reachable-only-on-tailscale), step 1.
+   - For GitHub's computer: the tag `tag:paws-test` and only the scope **Auth Keys** (`auth_keys`, write).
+
+4. In this repository on GitHub, open **Settings > Environments** and create `real-tests`. Under **Deployment branches and tags**, choose **Selected branches and tags** and add `main`. Otherwise every branch could read the keys.
+5. Add these secrets to the environment, not to the repository:
+
+   | Secret                            | Value                                                      |
+   | --------------------------------- | ---------------------------------------------------------- |
+   | `PAWS_REAL_BOAT_KEY`              | Boat's key                                                 |
+   | `PAWS_REAL_BOAT_ACCOUNT`          | The ID of its account                                      |
+   | `PAWS_REAL_TAILSCALE_SECRET`      | The client secret for `tag:paws-runner` (`tskey-client-…`) |
+   | `PAWS_REAL_TAILSCALE_JOIN_SECRET` | The client secret for `tag:paws-test` (`tskey-client-…`)   |
+
+6. Under **Settings > Secrets and variables > Actions > Variables**, add the repository variable `PAWS_REAL_RUNS` with the value `on`. Any other value turns the nights off again.
+7. Open **Actions > real VM runs** and press **Run workflow** for the first run.
+
+After a failure, GitHub emails the person who last changed the schedule, unless they turned that off under **Settings > Notifications > Actions**. The log shows the step that failed and why. Paws' own log is not kept, because everybody can read what a public repository uploads. To see it, run the same command on a test server.
+
+If a run is killed, its VM can stay in the list of the Tailscale network as an offline machine. Remove it there by hand.
+
+## Set up a test server
+
+You need one for exe.dev, for the cases with trouble around the pull request, and for real Linear and GitHub. Use a server with Ubuntu 24.04, 2 CPUs and 4 GB, with [Tailscale](https://tailscale.com/download/linux) signed in to a test tailnet. No other Paws may run on it.
 
 1. Install [Bun](https://bun.sh/docs/installation) 1.4.4 or newer as `/usr/local/bin/bun`. Then add the user and the repository:
 
@@ -30,7 +71,7 @@ You need a server with Ubuntu 24.04, 2 CPUs and 4 GB, with [Tailscale](https://t
    sudo -iu paws-test sh -c 'cd /srv/paws-app && bun install --frozen-lockfile && bun run build:dashboard'
    ```
 
-2. Follow [Paws reachable only on Tailscale](../../docs/create-vm.md#paws-reachable-only-on-tailscale) for the OAuth client, the tag and the policy rule. Use the test server as `paws` there.
+2. Follow [Paws reachable only on Tailscale](../../docs/create-vm.md#paws-reachable-only-on-tailscale) for the OAuth client, the tag and the policy rule. Use the test server as `paws` there. In the network of the nightly runs, keep their rule and add `paws:8791` to its `dst`.
 
 3. Save the settings as `/etc/paws-real/real.env`, owned by `paws-test` with mode `0600`. Write the keys only there. To use only one VM provider, leave out the two lines of the other:
 
@@ -42,7 +83,7 @@ You need a server with Ubuntu 24.04, 2 CPUs and 4 GB, with [Tailscale](https://t
    PAWS_REAL_EXE_DEV_ACCOUNT=
    ```
 
-   The next two sections say where the VM providers' keys and accounts come from. Every command first checks that each key belongs to its account, and changes nothing there if it doesn't.
+   [Boat's key](#boats-key) and [exe.dev's key](#exedevs-key) say where the VM providers' keys and accounts come from. Every command first checks that each key belongs to its account, and changes nothing there if it doesn't.
 
 4. Start the hourly clean-up, and look at its first run. At every provider with settings, it deletes the VMs that the tests made and that are older than three hours:
 
@@ -58,11 +99,11 @@ You need a server with Ubuntu 24.04, 2 CPUs and 4 GB, with [Tailscale](https://t
 
 ### Boat's key
 
-Use a Boat account that holds nothing else. It needs a plan that can turn auto-stop off, and zero data retention turned off. The key needs the scopes `sandbox.create`, `sandbox.read`, `sandbox.update`, `sandbox.stop`, `sandbox.resume`, `sandbox.delete`, `exec`, `network.write` and `account.read`. Boat shows the account's ID for the key:
+Use a Boat account that holds nothing else. It needs a plan that can turn auto-stop off, and zero data retention turned off. The key needs the scopes `sandbox.create`, `sandbox.read`, `sandbox.update`, `sandbox.stop`, `sandbox.resume`, `sandbox.delete`, `exec`, `network.write` and `account.read`. Boat shows the account's ID for the key. The first line waits until you paste the key and press Enter:
 
 ```sh
-sudo -iu paws-test sh -c '. /etc/paws-real/real.env
-curl -fsS -H "Authorization: Bearer $PAWS_REAL_BOAT_KEY" https://boat.dev/api/v1/me | jq -r .user.id'
+read -rs BOAT_KEY
+curl -fsS -H "Authorization: Bearer $BOAT_KEY" https://boat.dev/api/v1/me | jq -r .user.id
 ```
 
 ### exe.dev's key

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { REJECTED_COMMITS, usageLimitCause } from "../core";
 import { RunnerAccountSchema } from "./accounts";
 import { RunnerArtifactSchema } from "./artifacts";
 import { RUNNER_HANDOVER_FAILURES } from "./commands";
@@ -7,6 +8,64 @@ import { HostToolArgumentsSchema } from "./host-tools";
 export const RUNNER_RESULT_BODY_LIMIT = 1_048_576;
 const resultMetadataBudget = 131_072;
 const usageCount = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
+
+export const RUNNER_TOOL_FAILURES = [
+  "timed_out",
+  "checksum",
+  "download",
+  "size_limit",
+  "configuration",
+  "history",
+  "https_destination",
+  "output_format",
+  "shared_runner",
+  "sandbox",
+] as const;
+export type RunnerToolFailure = (typeof RUNNER_TOOL_FAILURES)[number];
+
+/* Security: The kind and the commits only. Names and addresses of their authors stay in the message. */
+export const CommitAttributionSchema = z.strictObject({
+  kind: z.enum(["author", "coauthor"]),
+  commits: z.array(z.string().regex(/^[a-f0-9]{40}$/)).max(REJECTED_COMMITS),
+});
+
+/* Invariant: What the agent's own plugin made of its error. Paws decides from the kind, never from the message. "model_not_listed" is the one kind that the runner finds out itself. */
+export const AgentFailureSchema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("usage_limit"),
+    resetsAt: z.number().int().positive().optional(),
+    keyUsedUp: z.literal(true).optional(),
+  }),
+  z.strictObject({ kind: z.literal("signed_out") }),
+  z.strictObject({ kind: z.literal("provider") }),
+  z.strictObject({ kind: z.literal("model_missing") }),
+  z.strictObject({ kind: z.literal("model_not_listed"), model: z.string().max(512) }),
+  z.strictObject({ kind: z.literal("context_too_long") }),
+  z.strictObject({ kind: z.literal("refusal") }),
+  z.strictObject({ kind: z.literal("unknown") }),
+]);
+
+export function agentCause(failure: z.infer<typeof AgentFailureSchema>): string {
+  switch (failure.kind) {
+    case "usage_limit":
+      return usageLimitCause(failure.resetsAt ?? null);
+    case "signed_out":
+      return "the agent is not signed in.";
+    case "provider":
+    case "unknown":
+      return "api_error: temporary provider failure.";
+    case "model_missing":
+      return "the agent's account can't use this model.";
+    case "model_not_listed":
+      return `Agent does not advertise model ${failure.model}.`;
+    case "context_too_long":
+      return "the session is too long for the agent's model.";
+    case "refusal":
+      return "the agent's provider refused this request.";
+    default:
+      return failure satisfies never;
+  }
+}
 
 export const RunnerResultSchema = z.strictObject({
   executionId: z.string().regex(/^[0-7][0-9A-HJKMNP-TV-Z]{25}$/),
@@ -30,6 +89,7 @@ export const RunnerResultSchema = z.strictObject({
   account: RunnerAccountSchema.optional(),
   errorMessage: z.string().max(16384).optional(),
   failureReason: z.enum(["out_of_memory", "worker_stalled", "preparation_failed"]).optional(),
+  agentFailure: AgentFailureSchema.optional(),
   identity: z
     .strictObject({
       session: z.string().max(512),
@@ -108,25 +168,17 @@ export const RunnerResultSchema = z.strictObject({
         .max(100),
     })
     .optional(),
+  attribution: CommitAttributionSchema.optional(),
+  toolFailure: z.enum(RUNNER_TOOL_FAILURES).optional(),
 });
 
 export type RunnerResult = z.infer<typeof RunnerResultSchema>;
-
-export const AGENT_SIGNED_OUT = /(?:Not logged in|Invalid API key) · Please run \/login/;
 
 export const agentNotReadyMessage = (agent: string) =>
   `The installed ${agent} program is not ready, or asks for more than Paws allows.`;
 
 export function agentNotReady(agent: string, message: string | undefined): boolean {
   return message === agentNotReadyMessage(agent);
-}
-
-export function withSignedOutAuth<T extends { authRequired: boolean; errorMessage?: string }>(
-  result: T,
-): T {
-  return !result.authRequired && AGENT_SIGNED_OUT.test(result.errorMessage ?? "")
-    ? { ...result, authRequired: true }
-    : result;
 }
 
 export const LOOK_COMMANDS = { most: 100, length: 500 };
@@ -146,6 +198,8 @@ export const RunnerHelperResultSchema = RunnerResultSchema.omit({
   handedOver: true,
   handoverFailure: true,
   missingObjects: true,
+  attribution: true,
+  toolFailure: true,
 }).extend({
   role: z.literal("implementer"),
   text: z

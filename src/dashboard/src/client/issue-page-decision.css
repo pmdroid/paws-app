@@ -192,6 +192,35 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.issue-ask-background {
+  margin-block: var(--s-2) 0;
+  scroll-margin-block: 60px 72px;
+  border-top: var(--hair);
+}
+.issue-ask-background summary {
+  display: flex;
+  align-items: center;
+  gap: var(--s-1);
+  margin: 0;
+  color: var(--g8);
+  font-size: var(--t-meta);
+  font-weight: 500;
+  cursor: pointer;
+  min-height: 36px;
+  list-style: none;
+}
+.issue-ask-background summary::-webkit-details-marker {
+  display: none;
+}
+.issue-ask-background summary svg {
+  transform: rotate(-90deg);
+}
+.issue-ask-background[open] summary svg {
+  transform: none;
+}
+.issue-ask-background summary:hover {
+  color: var(--accent-fg);
+}
 .issue-page .issue-ask fieldset {
   min-width: 0;
   margin: var(--s-3) 0;
@@ -294,41 +323,52 @@
   }
 }
 
+.issue-pending #issue-questions {
+  margin: var(--s-3) 0 var(--s-1);
+  scroll-margin-top: 64px;
+}
 .issue-transcript #issue-questions {
   margin: 14px 0 0 40px;
 }
-.issue-transcript #issue-questions > :is(.issue-ask, .issue-decision) {
+:is(.issue-transcript, .issue-pending) #issue-questions > :is(.issue-ask, .issue-decision) {
   margin: 0 0 var(--s-3);
   padding: var(--s-4);
   border: 1px solid var(--g4);
   border-radius: var(--radius-m);
 }
-.issue-transcript .issue-ask fieldset label:hover {
+:is(.issue-transcript, .issue-pending) .issue-ask fieldset label:hover {
   background: var(--g1);
 }
-.issue-transcript .issue-ask-rec {
+:is(.issue-transcript, .issue-pending) .issue-ask-rec {
   margin-left: auto;
   color: var(--accent-fg);
 }
-.issue-transcript .issue-ask-status:empty {
+:is(.issue-transcript, .issue-pending) .issue-ask-status:empty {
   display: none;
 }
-.issue-transcript #issue-questions > .issue-ask {
+:is(.issue-transcript, .issue-pending) #issue-questions:focus-visible {
+  outline-offset: -2px;
+  border-radius: var(--radius-m);
+}
+:is(.issue-transcript, .issue-pending) .issue-ask :is(.issue-ask-reason, .issue-ask-prompt) {
+  max-width: 85ch;
+}
+:is(.issue-transcript, .issue-pending) #issue-questions > .issue-ask {
   margin: 0;
   padding: 12px 18px;
   border-radius: 10px;
 }
-.issue-transcript .issue-ask h2 {
+:is(.issue-transcript, .issue-pending) .issue-ask h2 {
   min-height: 21px;
   margin: 0;
   line-height: 21px;
   letter-spacing: -0.016em;
 }
-.issue-transcript .issue-ask fieldset {
+:is(.issue-transcript, .issue-pending) .issue-ask fieldset {
   margin: 8px -4px 0;
   gap: 1px;
 }
-.issue-transcript .issue-ask fieldset label {
+:is(.issue-transcript, .issue-pending) .issue-ask fieldset label {
   display: flex;
   margin: 0;
   border: 1px solid transparent;
@@ -339,7 +379,7 @@
   line-height: 21px;
   font-size: var(--t-body);
 }
-.issue-transcript .issue-ask input[type="radio"] {
+:is(.issue-transcript, .issue-pending) .issue-ask input[type="radio"] {
   appearance: none;
   display: grid;
   place-items: center;
@@ -350,46 +390,46 @@
   border: 1.5px solid var(--g5);
   background: var(--g0);
 }
-.issue-transcript .issue-ask input[type="radio"]:checked {
+:is(.issue-transcript, .issue-pending) .issue-ask input[type="radio"]:checked {
   background: var(--accent);
   border-color: var(--accent);
 }
-.issue-transcript .issue-ask input[type="radio"]:checked::after {
+:is(.issue-transcript, .issue-pending) .issue-ask input[type="radio"]:checked::after {
   content: "";
   width: 6px;
   height: 6px;
   border-radius: 50%;
   background: var(--g0);
 }
-.issue-transcript .issue-ask fieldset label:has(input:checked) {
+:is(.issue-transcript, .issue-pending) .issue-ask fieldset label:has(input:checked) {
   background: color-mix(in srgb, var(--accent-bg) 68%, var(--g0));
   border-color: color-mix(in srgb, var(--accent) 48%, var(--g0));
   font-weight: 500;
 }
-.issue-transcript .issue-ask-box {
+:is(.issue-transcript, .issue-pending) .issue-ask-box {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
-  margin-top: 10px;
+  margin-top: var(--s-1);
   padding: 0;
   border: 0;
   min-height: 32px;
 }
-.issue-transcript .issue-ask-box .btn.primary {
+:is(.issue-transcript, .issue-pending) .issue-ask-box .btn.primary {
   min-height: 32px;
   gap: 10px;
   padding-inline: 12px;
   border-radius: var(--radius-m);
 }
-.issue-transcript .issue-ask-box textarea {
+:is(.issue-transcript, .issue-pending) .issue-ask-box textarea {
   width: 100%;
   flex: 1 1 100%;
   padding: 8px 12px;
   border: 1px solid var(--g4);
   border-radius: var(--radius-m);
 }
-.issue-transcript .issue-ask-box textarea:focus {
+:is(.issue-transcript, .issue-pending) .issue-ask-box textarea:focus {
   border-color: var(--accent);
 }
 .issue-ask-context {
@@ -409,18 +449,31 @@
   display: none;
 }
 @container issue-detail (max-width:850px) {
-  .issue-transcript .issue-ask fieldset label {
-    flex-wrap: wrap;
+  :is(.issue-transcript, .issue-pending) .issue-ask fieldset label {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 0 var(--s-2);
+    min-height: 40px;
+    padding-inline: var(--s-2);
   }
-  .issue-transcript #issue-questions {
+  :is(.issue-transcript, .issue-pending) .issue-ask-box .btn.primary,
+  :is(.issue-transcript, .issue-pending) .issue-ask-context summary {
+    min-height: 40px;
+    display: inline-flex;
+    align-items: center;
+  }
+  :is(.issue-transcript, .issue-pending) .issue-ask :is(fieldset, .issue-ask-box) textarea {
+    font-size: 16px;
+  }
+  :is(.issue-transcript, .issue-pending) #issue-questions {
     margin-inline-start: 0;
   }
-  .issue-transcript #issue-questions > .issue-ask {
+  :is(.issue-transcript, .issue-pending) #issue-questions > .issue-ask {
     padding: 12px;
   }
 }
 
-.issue-transcript #issue-questions > .issue-review {
+:is(.issue-transcript, .issue-pending) #issue-questions > .issue-review {
   margin: 0 1px 0 0;
   padding: 17px 19px 18px;
   border-radius: calc(var(--radius-m) + 5px);
@@ -603,12 +656,12 @@
   margin-top: var(--s-4);
 }
 @media (min-width: 1700px) {
-  .issue-transcript #issue-questions > .issue-review {
+  :is(.issue-transcript, .issue-pending) #issue-questions > .issue-review {
     padding: 20px 22px;
   }
 }
 @media (min-width: 801px) and (max-height: 810px) {
-  .issue-transcript #issue-questions > .issue-review {
+  :is(.issue-transcript, .issue-pending) #issue-questions > .issue-review {
     padding: 13px 16px;
   }
   .review-links {
@@ -620,7 +673,7 @@
   }
 }
 @media (max-width: 700px) {
-  .issue-transcript #issue-questions > .issue-review {
+  :is(.issue-transcript, .issue-pending) #issue-questions > .issue-review {
     padding: 13px;
   }
   .issue-page .issue-review > h2 {
@@ -655,10 +708,16 @@
     margin-top: var(--s-3);
     padding-top: 11px;
   }
-  .issue-review [data-review-panel=""] button:first-child {
-    width: 100%;
+  .issue-page .issue-review [data-review-panel=""]:not([hidden]) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .issue-review [data-review-panel=""] button:nth-child(2) {
-    flex: 1;
+  .issue-review [data-review-panel=""] button:first-child:nth-last-child(odd) {
+    grid-column: 1 / -1;
+  }
+  .issue-review [data-review-panel=""] button.btn {
+    min-height: 40px;
+    padding-inline: 6px;
+    text-wrap: balance;
   }
 }

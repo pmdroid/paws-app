@@ -9,6 +9,7 @@ export const LANES = [
   ["paused", "Paused"],
   ["backlog", "Backlog"],
   ["done", "Done"],
+  ["cancelled", "Cancelled"],
 ] as const;
 export type Lane = (typeof LANES)[number][0];
 export type Tone = "ok" | "warn" | "bad" | "mute" | "accent";
@@ -23,7 +24,7 @@ export const MEANING: Readonly<Record<Means, Meaning>> = {
   paused: { label: "Paused", shape: "paused", tone: "mute", lane: "paused" },
   failed: { label: "Failed", shape: "human", tone: "bad", lane: "needs" },
   done: { label: "Done", shape: "merged", tone: "ok", lane: "done" },
-  cancelled: { label: "Cancelled", shape: "stopped", tone: "mute", lane: "done" },
+  cancelled: { label: "Cancelled", shape: "stopped", tone: "mute", lane: "cancelled" },
   unknown: { label: "No sign", shape: "unknown", tone: "warn", lane: "active" },
 };
 /* Invariant: A step of the merge job has no status of its own, so this says its meaning. */

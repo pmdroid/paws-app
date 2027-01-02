@@ -1,4 +1,5 @@
 import {
+  CLOSEOUT_CHECK_CODES,
   EVIDENCE_UPLOAD_STATES,
   ISSUE_SPLIT_STATUSES,
   ISSUE_VM_STATES,
@@ -6,6 +7,7 @@ import {
   LINK_ASK_KINDS,
   SESSION_ACTIVITY_KINDS,
   UNTRUSTED_FEEDBACK_KINDS,
+  type CloseoutCheckCode,
   type EvidenceUploadState,
   type IssueSplitStatus,
   type IssueVmState,
@@ -400,7 +402,9 @@ export interface StatusActivity {
 }
 
 export interface TranscriptEntry extends StatusActivity {
+  pawsUpdate?: boolean;
   session: number;
+  turnEnded?: true;
 }
 
 export interface StatusRun {
@@ -533,6 +537,7 @@ export type StatusCheckWait =
   | { kind: "ci"; check: "test"; head: string; runUrl: string | null; since: string };
 
 export interface StatusCheck {
+  reusedFromAgentAt?: string;
   runner?: string | null;
   lastActivityAt?: string | null;
   waiting?: StatusCheckWait | null;
@@ -612,7 +617,6 @@ export interface StatusVerdict {
   policyDigest?: string | null;
   policyPath?: string | null;
   attempts?: StatusCloseoutAttempt[];
-  issueMatch?: StatusIssueMatch;
   reviews?: StatusReview[];
   skippedRules?: string[];
 }
@@ -652,20 +656,6 @@ export interface StatusFiledIssue {
   url: string | null;
 }
 
-export const ACCEPTANCE_PATH = "/api/review-findings/acceptance";
-export interface StatusIssueMatch {
-  itemId: string;
-  review: string;
-  points: {
-    id: string;
-    text: string;
-    verdict: "met" | "missing" | "settled" | "unclear" | "not_checked";
-    reason: string;
-    proof?: string;
-    choice?: { decision: "counts_as_met" | "not_needed"; by: string; at: string };
-  }[];
-  notAskedFor: { location: string; what: string }[];
-}
 export const FINDING_ISSUE_PATH = "/api/review-findings/issues";
 
 export const FOLLOW_UP_START_PATH = "/api/follow-ups/start";
@@ -804,7 +794,12 @@ export interface StatusItemRisk {
   base: string | null;
   classifiedAt: string | null;
   paths: StatusRiskPath[];
-  securityReview: { state: CheckState; detail: string | null; head: string | null } | null;
+  securityReview: {
+    state: CheckState;
+    detail: string | null;
+    code: CloseoutCheckCode | null;
+    head: string | null;
+  } | null;
 }
 
 export const CHECK_LOG_TAIL_BYTES = 64 * 1024;
@@ -989,6 +984,10 @@ function readIssueVmAttempt(input: unknown, path: string): StatusIssueVmAttempt 
 }
 
 export interface StatusAgentCheck {
+  command?: string;
+  stdout?: string;
+  stderr?: string;
+  truncated?: boolean;
   id: string;
   state: "running" | "passed" | "failed";
   startedAt: string;
@@ -1019,6 +1018,7 @@ export interface StatusSessionTimeline {
     body: string;
     at: string;
     personMessage?: boolean;
+    pawsUpdate?: boolean;
     /* Invariant: Who wrote a person message and the words alone; absent when a saved row names nobody. */
     message?: { name: string; text: string; queued: boolean };
   }[];
@@ -1206,6 +1206,10 @@ function readCiRun(input: unknown, path: string) {
 function readAgentCheck(input: unknown, path: string): StatusAgentCheck {
   const body = object(input, path);
   return {
+    ...(body.command === undefined ? {} : { command: string(body, "command", path) }),
+    ...(body.stdout === undefined ? {} : { stdout: string(body, "stdout", path) }),
+    ...(body.stderr === undefined ? {} : { stderr: string(body, "stderr", path) }),
+    ...(body.truncated === true ? { truncated: true } : {}),
     id: string(body, "id", path),
     state: oneOf(string(body, "state", path), ["running", "passed", "failed"], path),
     startedAt: dateString(body, "startedAt", path),
@@ -2037,6 +2041,10 @@ function readItemRisk(input: unknown): StatusItemRisk | null {
     securityReview = {
       state: oneOf(string(entry, "state", at), CHECK_STATES, `${at}.state`),
       detail: nullableText(entry, "detail", at),
+      code:
+        entry.code === null
+          ? null
+          : oneOf(string(entry, "code", at), CLOSEOUT_CHECK_CODES, `${at}.code`),
       head: nullableText(entry, "head", at),
     };
   }
@@ -2451,6 +2459,7 @@ function readSessionTimeline(input: unknown, path: string): StatusSessionTimelin
       return {
         kind: oneOf(string(activity, "kind", at), SESSION_ACTIVITY_KINDS, `${at}.kind`),
         ...(optionalBoolean(activity, "personMessage") ? { personMessage: true } : {}),
+        ...(optionalBoolean(activity, "pawsUpdate") ? { pawsUpdate: true } : {}),
         ...(activity.message === undefined
           ? {}
           : { message: readPersonMessage(activity.message, `${at}.message`) }),
@@ -3281,9 +3290,6 @@ function readVerdict(input: unknown, index: number): StatusVerdict {
             readAttempt(entry, `${path}.attempts[${attempt}]`),
           ),
         }),
-    ...(body.issueMatch === undefined
-      ? {}
-      : { issueMatch: readMatch(body.issueMatch, path + ".issueMatch") }),
     ...(body.reviews === undefined
       ? {}
       : {
@@ -3294,46 +3300,6 @@ function readVerdict(input: unknown, index: number): StatusVerdict {
     ...(body.skippedRules === undefined
       ? {}
       : { skippedRules: stringArray(body, "skippedRules", path) }),
-  };
-}
-
-function readMatch(input: unknown, path: string): StatusIssueMatch {
-  const body = object(input, path);
-  return {
-    itemId: text(body, "itemId", path),
-    review: text(body, "review", path),
-    points: array(body, "points", path).map((entry) => {
-      const p = object(entry, path);
-      const choice = p.choice === undefined ? undefined : object(p.choice, path);
-      return {
-        id: text(p, "id", path),
-        text: string(p, "text", path),
-        verdict: oneOf(
-          string(p, "verdict", path),
-          ["met", "missing", "settled", "unclear", "not_checked"] as const,
-          path,
-        ),
-        reason: string(p, "reason", path),
-        ...(p.proof !== undefined ? { proof: string(p, "proof", path) } : {}),
-        ...(choice
-          ? {
-              choice: {
-                decision: oneOf(
-                  string(choice, "decision", path),
-                  ["counts_as_met", "not_needed"] as const,
-                  path,
-                ),
-                by: string(choice, "by", path),
-                at: string(choice, "at", path),
-              },
-            }
-          : {}),
-      };
-    }),
-    notAskedFor: array(body, "notAskedFor", path).map((entry) => {
-      const p = object(entry, path);
-      return { location: string(p, "location", path), what: string(p, "what", path) };
-    }),
   };
 }
 
@@ -3423,6 +3389,9 @@ function readCheck(input: unknown, path: string): StatusCheck {
     throw new DashboardContractError(`${path}.detail must be a string or null`);
   }
   return {
+    ...(body.reusedFromAgentAt === undefined
+      ? {}
+      : { reusedFromAgentAt: dateString(body, "reusedFromAgentAt", path) }),
     id: text(body, "id", path),
     kind: oneOf(string(body, "kind", path), CHECK_KINDS, `${path}.kind`),
     state: oneOf(string(body, "state", path), CHECK_STATES, `${path}.state`),

@@ -43,8 +43,8 @@ type ItemExpect = {
   kind: string;
   state: DecisionItem["state"];
   message: string;
+  code?: DecisionItem["code"];
   attempt?: number;
-  unrun?: true;
 };
 
 const paws = { name: PAWS_CLOSEOUT_NAME, version: PAWS_CLOSEOUT_VERSION };
@@ -76,6 +76,7 @@ describe("closeout evaluate", () => {
           kind: "command",
           state: "skipped",
           message: "no changed path matches",
+          code: "no_path_matches",
         },
       ],
     },
@@ -214,7 +215,14 @@ describe("closeout evaluate", () => {
       records: [commandRecord("check", ["true"], { exitCode: null, timedOut: true })],
       decision: "rejected",
       items: [
-        { id: "check", kind: "command", state: "failed", message: "command timed out", attempt: 1 },
+        {
+          id: "check",
+          kind: "command",
+          state: "failed",
+          message: "command timed out",
+          code: "timed_out",
+          attempt: 1,
+        },
       ],
     },
     {
@@ -228,6 +236,7 @@ describe("closeout evaluate", () => {
           kind: "command",
           state: "failed",
           message: "command could not start",
+          code: "not_started",
           attempt: 1,
         },
       ],
@@ -294,7 +303,13 @@ describe("closeout evaluate", () => {
       decision: "rejected",
       items: [
         { id: "install", kind: "setup", state: "failed", message: "command exited 1", attempt: 1 },
-        { id: "check", kind: "command", state: "skipped", message: "setup failed", unrun: true },
+        {
+          id: "check",
+          kind: "command",
+          state: "skipped",
+          message: "setup failed",
+          code: "setup_failed",
+        },
       ],
     },
     {
@@ -313,7 +328,13 @@ describe("closeout evaluate", () => {
       decision: "rejected",
       items: [
         { id: "install", kind: "setup", state: "failed", message: "command exited 1", attempt: 1 },
-        { id: "build", kind: "setup", state: "skipped", message: "setup failed", unrun: true },
+        {
+          id: "build",
+          kind: "setup",
+          state: "skipped",
+          message: "setup failed",
+          code: "setup_failed",
+        },
       ],
     },
     {
@@ -442,7 +463,13 @@ describe("closeout evaluate", () => {
       decision: "rejected",
       items: [
         { id: "install", kind: "setup", state: "failed", message: "command exited 1", attempt: 1 },
-        { id: "check", kind: "command", state: "skipped", message: "setup failed", unrun: true },
+        {
+          id: "check",
+          kind: "command",
+          state: "skipped",
+          message: "setup failed",
+          code: "setup_failed",
+        },
       ],
     },
     {
@@ -637,8 +664,7 @@ describe("closeout evaluate", () => {
     expect(decision.message?.startsWith("changed paths are unavailable")).toBe(true);
     expect(decision.items[0]).toMatchObject({
       id: "engine",
-      state: "invalid",
-      message: "changed paths are unavailable",
+      ...{ state: "invalid", message: "changed paths are unavailable", code: "paths_unreadable" },
     });
     expect(decision.items[0]?.state).not.toBe("skipped");
     expect(decision.items[1]).toMatchObject({ id: "always", state: "passed" });
@@ -686,6 +712,18 @@ describe("closeout evaluate", () => {
       },
     ]);
     expectSchema(decision);
+  });
+
+  test("a result for another policy at the same commit says so with its code", () => {
+    const judged = (record: Partial<CommandRecord>) =>
+      run(repo({ items: [command("check", ["true"])] }), [
+        commandRecord("check", ["true"], { exitCode: 0, ...record }),
+      ]).items[0];
+    expect(judged({ policyDigest: OTHER_DIGEST })).toMatchObject({
+      ...{ state: "stale", code: "policy_changed" },
+    });
+    expect(judged({ head: OTHER_HEAD })).toMatchObject({ state: "stale" });
+    expect(judged({ head: OTHER_HEAD })?.code).toBeUndefined();
   });
 
   test("conformance trust accepts closeout-reference at the fixture version", () => {

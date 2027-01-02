@@ -58,6 +58,7 @@ function fieldKey(field: HTMLElement): string | null {
   const name = field.getAttribute("name");
   const form = field.closest("form");
   if (!name || !form) return null;
+  if (form.dataset.questionGroup) return `group=${form.dataset.questionGroup}|${name}`;
   if (form.id) return `${form.id}|${name}`;
   const data = [...form.attributes].find((attribute) => attribute.name.startsWith("data-"));
   return data ? `${data.name}=${data.value}|${name}` : null;
@@ -105,6 +106,8 @@ function restoreFields(root: globalThis.Element, held: HeldField[]): void {
     const field = byKey.get(entry.key);
     if (!field) continue;
     const [value, initial] = fieldValue(field);
+    if (initial !== entry.initial && textField(field) && value === entry.value && value !== initial)
+      field.value = initial;
     if (initial === entry.initial && value !== entry.value) {
       if (textField(field)) field.value = entry.value;
       else field.textContent = entry.value;
@@ -112,6 +115,12 @@ function restoreFields(root: globalThis.Element, held: HeldField[]): void {
     if (!entry.focused) continue;
     field.focus({ preventScroll: true });
     if (!entry.selection || !textField(field) || field.value !== entry.value) continue;
+    if (
+      field.selectionStart === entry.selection[0] &&
+      field.selectionEnd === entry.selection[1] &&
+      field.selectionDirection === entry.selection[2]
+    )
+      continue;
     try {
       field.setSelectionRange(
         entry.selection[0],
@@ -159,13 +168,13 @@ function sameControl(
 export function renderMarkup(
   root: globalThis.Element,
   html: string | ReactElement,
-  { preserveEdits = true } = {},
+  { preserveEdits = true, markupKey = ++revision } = {},
 ): void {
   const held = preserveEdits && typeof document !== "undefined" ? captureFields(root) : [];
   const opened = [...root.querySelectorAll("details[id][open]")].map((details) => details.id);
   const refocus = sameControl(
     root,
-    typeof document === "undefined" ? null : document.activeElement,
+    !preserveEdits || typeof document === "undefined" ? null : document.activeElement,
   );
   if (!revealing.has(root)) {
     revealing.add(root);
@@ -193,7 +202,7 @@ export function renderMarkup(
         content
       ) : (
         <div
-          key={typeof html === "string" ? ++revision : "react"}
+          key={typeof html === "string" ? markupKey : "react"}
           className={
             root.classList.contains("settings-section")
               ? SETTINGS_SECTION_LAYOUT
@@ -211,7 +220,8 @@ export function renderMarkup(
   );
   for (const id of opened) {
     const details = root.querySelector<HTMLDetailsElement>(`details[id="${id}"]`);
-    if (details) details.open = true;
+    // Why: Controlled disclosures already reflect the current selection after a refresh.
+    if (details && !details.querySelector(":scope > summary[data-open]")) details.open = true;
   }
   if (refocus)
     [...root.querySelectorAll<HTMLElement>("summary, [id], [name]")]
@@ -275,6 +285,15 @@ function replace(node: DOMNode): ReactElement | undefined {
   const children = () => domToReact(node.children as DOMNode[], options);
   const styled = (className: string) =>
     createElement(name, { ...props, className: cn(attribs.class, className) }, children());
+  if (name === "form") {
+    const target =
+      attribs["data-question-answer"] ?? attribs["data-question-group"] ?? attribs["data-link-ask"];
+    if (target) return createElement(name, { ...props, key: target }, children());
+  }
+  if (name === "div" && has("issue-pending"))
+    return createElement(name, { ...props, key: "issue-pending" }, children());
+  if (name === "div" && attribs["data-reader"])
+    return createElement(name, { ...props, key: attribs["data-reader"] }, children());
   if ("data-issue-glyph" in attribs)
     return (
       <StatusGlyph
@@ -508,6 +527,8 @@ function replace(node: DOMNode): ReactElement | undefined {
       },
       children(),
     );
+  // Why: The log reader replaces the raw text with visible rows. Give it fresh output on every snapshot.
+  if (name === "pre" && "data-log" in attribs) props.key = `log-${++revision}`;
   if (name === "pre")
     return styled(
       "max-h-120 overflow-auto rounded-base border border-border bg-secondary-background p-4 font-mono text-xs",
@@ -604,9 +625,8 @@ function replace(node: DOMNode): ReactElement | undefined {
             : "[&::-webkit-progress-value]:bg-foreground [&::-moz-progress-bar]:bg-foreground",
       ),
     );
-  if (has("failed-tests")) return styled("flex min-w-0 flex-col gap-1 [overflow-wrap:normal]");
-  if (has("failed-test", "failed-tests-more"))
-    return styled("min-w-0 border-t border-border pt-2 [&[open]>pre]:mt-2");
+  if (has("failed-tests")) return styled("flex min-w-0 flex-col gap-1 [overflow-wrap:anywhere]");
+  if (has("failed-test", "failed-tests-more")) return styled("min-w-0 [&[open]>pre]:mt-2");
   if (name === "summary" && node.parent instanceof Element && node.parent.name === "details") {
     const parent = (node.parent.attribs.class ?? "").split(/\s+/);
     if (parent.includes("failed-test"))
@@ -615,8 +635,9 @@ function replace(node: DOMNode): ReactElement | undefined {
       return styled("cursor-pointer pb-2 text-sm font-medium underline-offset-4 hover:underline");
   }
   if (has("failed-test-head"))
-    return styled("flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 break-all");
-  if (has("failed-test-line")) return styled("min-w-0 truncate text-sm text-muted-foreground");
+    return styled("flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 [overflow-wrap:anywhere]");
+  if (has("failed-test-line"))
+    return styled("min-w-0 [overflow-wrap:anywhere] text-sm text-muted-foreground");
   if (has("acct-panel")) return styled("flex min-w-0 flex-col gap-3");
   if (has("settings-account")) return styled("flex min-w-0 flex-col items-start gap-4");
   if (has("settings-section")) return styled(SETTINGS_SECTION_LAYOUT);
@@ -768,6 +789,12 @@ const options: HTMLReactParserOptions = { replace };
 const designOptions: HTMLReactParserOptions = {
   replace(node) {
     if (!(node instanceof Element)) return;
+    if (node.name === "div" && node.attribs.class === "issue-steer-box")
+      return (
+        <div key="issue-steer-box" className="issue-steer-box">
+          {domToReact(node.children as DOMNode[], designOptions)}
+        </div>
+      );
     if ("data-settings-help" in node.attribs) {
       const tip = node.children.find(
         (child) => child instanceof Element && child.attribs.role === "tooltip",

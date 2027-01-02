@@ -64,8 +64,15 @@ export async function handleAgentTranscriptRequest(
           if (asJson) controller.enqueue(encoder.encode(first ? "[]" : "]"));
           controller.close();
         } else if (asJson) {
-          const { at, kind, text, session: sessionNumber } = entry.value;
-          const body = JSON.stringify({ at, kind, text, session: sessionNumber });
+          const { at, kind, text, session: sessionNumber, pawsUpdate, turnEnded } = entry.value;
+          const body = JSON.stringify({
+            at,
+            kind,
+            text,
+            session: sessionNumber,
+            pawsUpdate,
+            turnEnded,
+          });
           controller.enqueue(encoder.encode(`${first ? "[" : ","}${body}`));
         } else
           controller.enqueue(

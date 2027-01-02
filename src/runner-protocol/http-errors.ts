@@ -15,6 +15,29 @@ export class ProviderRefreshUnavailable extends Error {
   }
 }
 
+export class RunnerGrantExpired extends Error {
+  constructor(message = "Run grant is invalid or expired.") {
+    super(message);
+  }
+}
+
+/* Invariant: What a runner acts on when Paws refuses a request. The `error` beside it is for people and logs. */
+export const RUNNER_REFUSALS = [
+  "fenced",
+  "grant_expired",
+  "sign_in_refused",
+  "sign_in_retry",
+  "identity_rejected",
+] as const;
+export type RunnerRefusal = (typeof RUNNER_REFUSALS)[number];
+
+export function runnerRefusal(error: unknown): { code?: RunnerRefusal } {
+  if (error instanceof ProviderRefreshUnavailable) return { code: "sign_in_retry" };
+  if (error instanceof ProviderSignInRefused) return { code: "sign_in_refused" };
+  if (error instanceof RunnerWorkFencedError) return { code: "fenced" };
+  return error instanceof RunnerGrantExpired ? { code: "grant_expired" } : {};
+}
+
 const connectionCode =
   /^(ERR_POSTGRES_CONNECTION_(CLOSED|FAILED|REFUSED|TIMEOUT)|ECONN(REFUSED|RESET))$/;
 const unavailableSqlstate = /^(57P0[123]|08[0-9A-Z]{3})$/;

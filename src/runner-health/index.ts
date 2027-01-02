@@ -43,7 +43,6 @@ import { z } from "zod";
 import type { WorkspacePrincipal } from "../workspace";
 import type { RunnerWork } from "../runner-work";
 import {
-  AGENT_SIGNED_OUT,
   agentNotReady,
   runnerFailureStatus,
   RunnerCommandSchema,
@@ -54,6 +53,7 @@ import {
   runnerAccountEchoed,
   type RunnerHealthResult,
   savedRunnerCommand,
+  runnerRefusal,
 } from "../runner-protocol";
 
 const requestSchema = z.discriminatedUnion("type", [
@@ -79,7 +79,6 @@ function runtimeUnavailable(result: RunnerHealthResult, agent: string) {
   return (
     result.stopReason === "error" &&
     !result.authRequired &&
-    !AGENT_SIGNED_OUT.test(message) &&
     (message === RUNTIME_UNAVAILABLE ||
       agentNotReady(agent, message) ||
       STARTUP_FAILURE.test(message))
@@ -550,7 +549,7 @@ export function createRunnerHealth(options: {
       } catch (caughtError2) {
         journalCaught(caughtError2, "runner-health.fetch.json", null);
         return jsonResponse(
-          { error: "Runner health result was rejected." },
+          { error: "Runner health result was rejected.", ...runnerRefusal(caughtError2) },
           runnerFailureStatus(caughtError2),
         );
       }

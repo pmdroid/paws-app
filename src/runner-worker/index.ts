@@ -28,6 +28,7 @@ import {
   type NetworkLoader,
 } from "../live-preview";
 import {
+  agentCause,
   commandAgent,
   externalProvider,
   redactAgentText,
@@ -48,7 +49,6 @@ import {
   createReviewCommandRunner,
   type CloseoutSessionEvent,
   type EarlierFinding,
-  type ReviewCommandOptions,
   type ReviewAgent,
   reviewInstructions,
   runReviewCommand,
@@ -90,6 +90,8 @@ import {
   checkpointStart,
   CHECKPOINT_COMMIT_MESSAGE,
   ArtifactRejectedError,
+  CommitAttributionRejected,
+  rejectedAttribution,
   commitCheckpoint,
   commitPolicyMessage,
   snapshotWorktree,
@@ -122,6 +124,7 @@ import {
   type PolicyFilesLoad,
   withoutGitHubReadPrompt,
   resolveAdapter,
+  agentFailureOf,
 } from "../acp";
 import {
   openRunnerWorkRoot,
@@ -181,7 +184,6 @@ import {
   parseRememberOperations,
   RunnerHelperResultSchema,
   type RunnerLookResult,
-  AGENT_SIGNED_OUT,
   agentNotReadyMessage,
   HOST_TOOL_LIMITS,
   HostToolArgumentsSchema,
@@ -205,6 +207,7 @@ import { AGENT_SESSION_MAX_BYTES } from "../agent-sessions";
 import { excludeRunnerInputs } from "./input-exclude";
 import { agentWaitTracker } from "./agent-wait";
 import { runTool, type ToolTransport } from "./tool";
+import { toolError, toolFailureOf } from "./tool-safety";
 import { BrowserCheckFailure, runBrowser } from "./browser";
 import { assertIsolatedCheckGuest } from "./isolated-guest";
 import { compactAcpEvent } from "./compact";
@@ -975,7 +978,6 @@ async function reviewCommandTurn(input: {
   head: string;
   brief?: string;
   earlier?: readonly EarlierFinding[];
-  acceptance?: ReviewCommandOptions["acceptance"];
   worktree: string;
   executable: string;
   env: NodeJS.ProcessEnv;
@@ -1022,9 +1024,7 @@ async function reviewCommandTurn(input: {
       base: input.base,
       head: input.head,
       cwd: input.worktree,
-      acceptance: input.acceptance,
       instructions: reviewInstructions({
-        acceptance: input.acceptance,
         ...(input.brief ? { brief: input.brief } : {}),
         ...(input.earlier ? { earlier: input.earlier } : {}),
       }),
@@ -1032,6 +1032,8 @@ async function reviewCommandTurn(input: {
   );
   if (outcome.usage?.cost) input.onCost(outcome.usage.cost);
   const cancelled = input.signal?.aborted === true;
+  const agentFailure =
+    outcome.ok || cancelled ? undefined : agentFailureOf(input.agent, new Error(outcome.reason));
   const ended = {
     role: "reviewer" as const,
     identity: input.route
@@ -1041,7 +1043,8 @@ async function reviewCommandTurn(input: {
     ...(outcome.producer.session ? { sessionId: outcome.producer.session } : {}),
     timedOut: false,
     cancelled,
-    authRequired: !outcome.ok && AGENT_SIGNED_OUT.test(outcome.reason),
+    authRequired: agentFailure?.kind === "signed_out",
+    ...(agentFailure ? { agentFailure } : {}),
     agentExited: true,
   };
   if (cancelled) return { ...ended, stopReason: "cancelled", errorMessage: "Review cancelled" };
@@ -1050,14 +1053,7 @@ async function reviewCommandTurn(input: {
     ...input.redaction.record(finding, true),
     severity: finding.severity,
   }));
-  input.onText(
-    JSON.stringify({
-      findings,
-      ...(outcome.issueMatch
-        ? { issueMatch: input.redaction.record(outcome.issueMatch, "schema") }
-        : {}),
-    }),
-  );
+  input.onText(JSON.stringify({ findings }));
   return { ...ended, stopReason: "end_turn" };
 }
 
@@ -1372,6 +1368,7 @@ async function executeParsedCommand(
     error: unknown,
     ended?: string,
     secrets: readonly string[] | null = [],
+    agentFailure?: RunAgentResult["agentFailure"],
   ) => {
     // Security: Without the original keys, even a short failure detail may reveal them.
     if (secrets === null) return `Run failed during ${name}: the agent sign-in is unreadable.`;
@@ -1379,7 +1376,13 @@ async function executeParsedCommand(
     const message = redactGitHubTokens(
       redaction.text(error instanceof Error ? error.message : String(error)),
     );
-    const cause = describeRunnerFailure(new Error(message), [], true);
+    const rejected = error instanceof CommitAttributionRejected;
+    const cause = describeRunnerFailure(
+      rejected ? error : new Error(message),
+      [],
+      true,
+      agentFailure && agentCause(agentFailure),
+    );
     const redacted = redactAgentText(message, secrets).trim();
     if (cause === "Error." && ended === undefined && redacted) {
       const nameFromError =
@@ -1398,14 +1401,18 @@ async function executeParsedCommand(
         RunnerResultSchema.shape.errorMessage.unwrap().maxLength ?? undefined,
       );
     }
+    if (agentFailure?.kind === "unknown")
+      writeJournal(
+        `execution ${job.executionId} agent failure unknown agent=${declared?.agent ?? binding?.agent ?? "none"} version=${declared?.version ?? "none"} message=${redacted.replace(/\s+/g, " ").slice(0, 500)}`,
+      );
     const said = redacted
       .replace(/\s+/g, " ")
       .trim()
-      .slice(0, /attribution rejected/.test(message) ? 2000 : 500)
+      .slice(0, rejected ? 2000 : 500)
       .replace(/[^.!?]$/, "$&.");
     const kept = said.replace(/[.!?]$/, "") === cause.replace(/[.!?]$/, "") ? "" : said;
     return `Run failed during ${name}: ${[
-      ended === undefined && !/attribution rejected/.test(message)
+      ended === undefined && !rejected
         ? cause
         : cause === "Error."
           ? said
@@ -1438,7 +1445,7 @@ async function executeParsedCommand(
     if (checks && command.tool?.stage) {
       if (options.toolTransport?.dedicatedIssueVm) {
         if (!options.toolTransport.dedicatedIssueVm())
-          throw new Error("This isolated check requires a dedicated issue VM.");
+          throw toolError("shared_runner", "This isolated check requires a dedicated issue VM.");
       } else {
         assertIsolatedCheckGuest(issueVmMarkerFile());
       }
@@ -1721,7 +1728,8 @@ async function executeParsedCommand(
         }
         if (base !== head) await complete(head, [base]);
       } catch {
-        throw new Error(
+        throw toolError(
+          "history",
           "The check requires complete candidate history; the Git relay could not supply it.",
         );
       }
@@ -2448,7 +2456,7 @@ async function executeParsedCommand(
             )
         : command.type === "review" && command.reviewCommand
           ? async (input: RunAgentOptions): Promise<RunAgentResult> => {
-              const { base, brief, earlier, acceptance } = command.reviewCommand!;
+              const { base, brief, earlier } = command.reviewCommand!;
               const known = await invokeGit([
                 "-C",
                 worktree,
@@ -2499,7 +2507,6 @@ async function executeParsedCommand(
                 head: command.repository.baseSha,
                 ...(brief ? { brief } : {}),
                 ...(earlier ? { earlier } : {}),
-                acceptance,
                 worktree,
                 executable: providerCli(reviewer),
                 env: input.env ?? agentEnv,
@@ -2993,15 +3000,19 @@ async function executeParsedCommand(
     if (eventFailure) throw eventFailure;
     if (command.type === "review" && Buffer.byteLength(reviewText) > 524_288)
       throw new Error("Runner response exceeds size limit");
+    // Why: Read before the message below replaces the agent's own.
+    const allowance = databaseTurn?.spentLimit(run.errorMessage, Date.now());
     if (
       ((run.stopReason === "error" && run.errorMessage) || run.timedOut) &&
       !(command.type === "review" && command.reviewCommand)
     ) {
+      const said = run.errorMessage ?? "";
       run.errorMessage = workerFailure(
         "agent",
-        new Error(pluginStopMessage(run.errorMessage ?? "", declared?.program.limitPhrases)),
+        run.attribution ? new CommitAttributionRejected(said, run.attribution) : new Error(said),
         turnEnded(run, lifetime.signal.aborted && !options.signal?.aborted),
         agentKeys(agentEnv.HOME ?? home),
+        run.agentFailure,
       );
       writeJournal(
         `execution ${job.executionId} agent turn failed: ${run.errorMessage.replace(/\s+/g, " ")}`,
@@ -3065,7 +3076,6 @@ async function executeParsedCommand(
         method: !authenticated ? "none" : (cliLogin?.methods[checked?.authMethod ?? ""] ?? "other"),
       };
     }
-    const allowance = databaseTurn?.spentLimit(run.errorMessage, Date.now());
     if (allowance) agentLimits = [allowance];
     if (agentLimits.length) result.run = { ...result.run, agentLimits };
     if (tokens > 0) result.run = { ...result.run, tokens };
@@ -3296,6 +3306,9 @@ async function executeParsedCommand(
       (!repository || failurePhase === "checkout" || failurePhase === "mise")
     )
       throw error;
+    const toolFailure = toolFailureOf(error);
+    const agentFailure =
+      failurePhase === "agent" && side ? agentFailureOf(binding.agent, error) : undefined;
     const result: RunnerWorkerResult = {
       executionId: job.executionId,
       commandId: command.id,
@@ -3307,13 +3320,22 @@ async function executeParsedCommand(
           ? fullMessage(side!.label)
           : shownAsIs
             ? error.message
-            : workerFailure(failurePhase, error, undefined, checks ? [] : agentKeys(home)),
+            : workerFailure(
+                failurePhase,
+                error,
+                undefined,
+                checks ? [] : agentKeys(home),
+                agentFailure,
+              ),
         ...(error instanceof MissingObjectsError
           ? { missingObjects: { commit: error.commit, objects: error.objects.slice(0, 100) } }
           : {}),
+        ...rejectedAttribution(error),
+        ...(toolFailure ? { toolFailure } : {}),
+        ...(agentFailure ? { agentFailure } : {}),
         cancelled: false,
         timedOut: false,
-        authRequired: false,
+        authRequired: agentFailure?.kind === "signed_out",
         agentExited: true,
       },
     };
@@ -3410,13 +3432,6 @@ async function installCommandRuntimes(
   if (!result.ok) return { failure: result.message.slice(0, 500), binPaths: [] };
   // Why: Paws names the runtimes in its start line, so a successful install posts nothing more.
   return { binPaths: result.binPaths };
-}
-
-export function pluginStopMessage(message: string, phrases: readonly string[] = []) {
-  const lower = message.toLowerCase();
-  return phrases.some((phrase) => lower.includes(phrase.toLowerCase()))
-    ? "usage limit reached. " + message
-    : message;
 }
 
 function installedProgram(agent: string | null, host: AgentHost | undefined) {

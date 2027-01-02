@@ -1,6 +1,7 @@
 import { BacklogRow, useBacklog, backlogEntries, matchesBacklog } from "./backlog";
 import { Kanban, useIssueScope } from "./kanban";
 import type { OverviewIssue, OverviewResponse, SetupResponse } from "../contract";
+import { laneOf } from "./meaning";
 import { nextSteps, overviewRow, workLanes, workSearch } from "./overview-view";
 import { Search, Plus } from "lucide-react";
 import { NEW_WORK_PANEL } from "./work-panel";
@@ -108,9 +109,16 @@ function OverviewWork({
       lane.id === "backlog" ? { ...lane, rows: [...backlog.keys(), ...lane.rows] } : lane,
     )
     .map((lane) => ({ ...lane, rows: lane.rows.filter(matches) }))
-    .filter((lane) => lane.id !== "backlog" || display.visible);
+    .filter(
+      (lane) =>
+        (lane.id !== "backlog" || display.visible) &&
+        (lane.id !== "cancelled" || display.cancelled),
+    );
   const total = groups.reduce((sum, g) => sum + g.rows.length, 0);
-  const empty = !backlog.size && !overview.issues.length && !overview.questions.length;
+  const listed = overview.issues.filter(
+    ({ status }) => display.cancelled || laneOf(status) !== "cancelled",
+  );
+  const empty = !backlog.size && !listed.length && !overview.questions.length;
   return (
     <>
       <div className="overview-filters" data-layout="board">

@@ -1,4 +1,4 @@
-import { boardSetting, saveBoardSetting } from "./board-view";
+import { boardSetting, saveBoardSetting, SHOW_CANCELLED, showsCancelled } from "./board-view";
 import { useState } from "react";
 import { Menu } from "@base-ui/react/menu";
 import { Check, Inbox, Play, SlidersHorizontal } from "lucide-react";
@@ -12,11 +12,34 @@ import { flowHref, waitText } from "./issue-flow";
 type Controller = ReturnType<typeof createNewWork>;
 type Entry = ProposedWork & { repo: string };
 
+function DisplayChoice({
+  label,
+  checked,
+  change,
+}: {
+  label: string;
+  checked: boolean;
+  change: (value: boolean) => void;
+}) {
+  return (
+    <Menu.CheckboxItem checked={checked} onCheckedChange={change} className="backlog-choice">
+      <span>
+        <Menu.CheckboxItemIndicator>
+          <Check size={13} />
+        </Menu.CheckboxItemIndicator>
+      </span>
+      {label}
+    </Menu.CheckboxItem>
+  );
+}
+
 export function useBacklog() {
   const key = "paws.issues.showBacklog";
   const [visible, setVisible] = useState(() => boardSetting(key) !== "no");
+  const [cancelled, setCancelled] = useState(showsCancelled);
   return {
     visible,
+    cancelled,
     display: (
       <Menu.Root modal={false}>
         <Menu.Trigger
@@ -31,21 +54,22 @@ export function useBacklog() {
         <Menu.Portal>
           <Menu.Positioner className="kb-position" align="end" sideOffset={6}>
             <Menu.Popup className="kb-menu">
-              <Menu.CheckboxItem
+              <DisplayChoice
+                label="Show backlog"
                 checked={visible}
-                onCheckedChange={(value) => {
+                change={(value) => {
                   setVisible(value);
                   saveBoardSetting(key, value ? "yes" : "no");
                 }}
-                className="backlog-choice"
-              >
-                <span>
-                  <Menu.CheckboxItemIndicator>
-                    <Check size={13} />
-                  </Menu.CheckboxItemIndicator>
-                </span>
-                Show backlog
-              </Menu.CheckboxItem>
+              />
+              <DisplayChoice
+                label="Show cancelled"
+                checked={cancelled}
+                change={(value) => {
+                  setCancelled(value);
+                  saveBoardSetting(SHOW_CANCELLED, value ? "yes" : "no");
+                }}
+              />
             </Menu.Popup>
           </Menu.Positioner>
         </Menu.Portal>

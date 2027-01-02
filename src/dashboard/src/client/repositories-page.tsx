@@ -23,6 +23,7 @@ import type { ViewStatus } from "./issue-tracker";
 import { OVERVIEW_API_PATH, type OverviewResponse } from "../contract";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { CheckView, RepositoryChecksView } from "../repository-checks";
+import { fileToReview, policyFiles, policyFlag, policyReason } from "./repository-policy";
 import { journalCaught } from "../journal";
 import { runningCodeHost } from "./running-code-host";
 import { routeHref, pluginHref } from "./route";
@@ -144,11 +145,7 @@ function PolicyFlag({ view }: { view: Loaded<RepositoryChecksView> | undefined }
         : "Unchecked"
       : status === "ready"
         ? "Ready"
-        : repo?.error
-          ? repo.error.includes("missing")
-            ? "Missing policy"
-            : "Invalid policy"
-          : "Holds work";
+        : policyFlag(repo!);
   const StatusIcon =
     status === "unknown" ? Info : status === "ready" ? CheckCircle2 : TriangleAlert;
   return (
@@ -168,10 +165,9 @@ export function ProjectRepositories({ repositories }: { repositories: string[] }
     <>
       {repositories.map((name) => {
         const view = views.get(name);
-        const error = view?.value?.error;
-        const description = error
-          ? "Work paused · " +
-            (error.includes("ci_fix_attempts") ? "Invalid CI fix limit" : "Review policy")
+        const value = view?.value;
+        const description = value?.error
+          ? "Work paused · " + policyReason(value)
           : "Source and verification policy";
         return (
           <a className="item-link" key={name} href={routeHref({ view: "repositories", id: name })}>
@@ -235,10 +231,7 @@ function RepositoryList({ summary, local, admin }: Summary) {
   const total = entries.length;
   const errors = invalid.length;
   const firstInvalid = invalid[0]?.id;
-  const errorFile =
-    firstInvalid && views.get(firstInvalid)?.value?.error?.includes("closeout.yaml")
-      ? "closeout.yaml"
-      : "paws.yaml";
+  const review = fileToReview(views.get(firstInvalid ?? "")?.value);
   const holds = blocked.length - errors;
   useEffect(() => {
     if (value)
@@ -247,7 +240,7 @@ function RepositoryList({ summary, local, admin }: Summary) {
           ? {
               tone: "warn",
               label: errors + (errors === 1 ? " invalid policy" : " invalid policies"),
-              detail: "Review " + errorFile,
+              detail: review,
               ...(firstInvalid
                 ? { href: routeHref({ view: "repositories", id: firstInvalid }) }
                 : {}),
@@ -260,7 +253,7 @@ function RepositoryList({ summary, local, admin }: Summary) {
               },
       );
     return () => summary?.(null);
-  }, [summary, errors, holds, total, value, firstInvalid, errorFile]);
+  }, [summary, errors, holds, total, value, firstInvalid, review]);
   if (error) return <Failed error={error} retry={retry} />;
   if (!value) return <p>Loading repositories…</p>;
   return (
@@ -321,9 +314,7 @@ function RepositoryList({ summary, local, admin }: Summary) {
                 {!repo?.mainCommit
                   ? "No policy snapshot"
                   : repo.error
-                    ? repo.error.includes("ci_fix_attempts")
-                      ? "Invalid CI fix limit"
-                      : "Review policy"
+                    ? policyReason(repo)
                     : repo.checks.filter((c) => c.kind !== "rule").length +
                       " checks" +
                       (probes ? " · " + probes + " probes" : "")}
@@ -403,9 +394,7 @@ function Checks({ name, summary, admin, local }: Summary & { name: string }) {
             ? {
                 tone: "warn",
                 label: "Invalid policy",
-                detail: value.error.includes("closeout.yaml")
-                  ? "Review closeout.yaml"
-                  : "Review paws.yaml",
+                detail: fileToReview(value),
               }
             : blocked
               ? { tone: "warn", label: "Holds work" }
@@ -425,15 +414,9 @@ function Checks({ name, summary, admin, local }: Summary & { name: string }) {
   const group = groups.find((item) => item.title === tab);
   const fact = (label: string) =>
     groups.flatMap((g) => g.facts).find((f) => f.label === label)?.value;
-  const files = [
-    ...new Set([
-      ".agents/paws.yaml",
-      ...(value.policyDigest ? [".agents/closeout.yaml"] : []),
-      ...value.checks.map((c) => c.file),
-    ]),
-  ];
-  const sources = admin ? files.map((file) => file.replace(/^\.agents\//, "")) : [];
-  const selectedSource = files[sources.indexOf(tab)];
+  const files = policyFiles(value);
+  const sources = admin ? files.map(({ file }) => file.replace(/^\.agents\//, "")) : [];
+  const selectedSource = files[sources.indexOf(tab)]?.file;
   const title = value.folder?.name ?? name;
   const names = [
     ...(directory?.repositories ?? []).map((id) => ({ id, name: id })),
@@ -605,12 +588,7 @@ function Checks({ name, summary, admin, local }: Summary & { name: string }) {
               {value.folder ? "Local copy" : "main"}
               <code className="chip">{value.mainCommit.slice(0, 7)}</code>
             </div>
-            {files.map((file, i) => {
-              const bad =
-                value.error &&
-                (file.endsWith("paws.yaml")
-                  ? !value.error.includes("closeout.yaml")
-                  : value.error.includes(file));
+            {files.map(({ file, bad }, i) => {
               const flag = (
                 <span className={"repo-flag " + (bad ? "blocked" : "ready")}>
                   {bad ? <TriangleAlert size={14} /> : <CheckCircle2 size={14} />}

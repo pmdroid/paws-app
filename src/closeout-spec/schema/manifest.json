@@ -5,9 +5,9 @@
   "repository": "https://github.com/pmdroid/closeout",
   "license": "Apache-2.0",
   "files": {
-    "decision.schema.json": "ca98a70eba41cfe3c7e77256044beb61ff9e573d82d2864432a487b6a5a566c6",
-    "evidence.schema.json": "bb462cd970c4a0e1a5e9135825f894ca083d938e57ac4a9ad45791a9e0dc9f9e",
-    "policy.schema.json": "90a0095e9b29730a4c57bf38f144856407380937d022bf7fb03cbe57b1d5787a"
+    "decision.schema.json": "b72a1d36b6013b3e0c051afd78fbbd57aefa914f95d0ef5ffc12bf583726898f",
+    "evidence.schema.json": "066978c36cc0ec566d06eb43c2a934c376b7a54516068a7399c746e7880cc5df",
+    "policy.schema.json": "699be4af046ad5ca4daf91383c283d47d31ea1fce722f52f833313c9bcb44190"
   },
   "pawsRemovals": {
     "policy.setup": "Paws takes setup out of the policy. It belongs in .agents/paws.yaml, and its schema is src/repository-config/schema/paws.schema.json."
@@ -42,9 +42,11 @@
     "decision.items.withoutReuse",
     "decision.items.unrun",
     "decision.items.output",
+    "decision.items.code",
+    "decision.items.reviewLimit",
+    "decision.hostUnreachable",
+    "decision.unsupportedField",
     "evidence.producer.requestedThrough",
-    "evidence.review.issueMatch",
-    "review.issueMatch",
     "run_in",
     "evidence.ci.log"
   ]

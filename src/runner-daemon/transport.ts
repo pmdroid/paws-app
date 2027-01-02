@@ -4,9 +4,9 @@ import type { ClientRequest, IncomingMessage } from "node:http";
 import { Agent as HttpsAgent, request as httpsRequest } from "node:https";
 import {
   RUNNER_ANSWER_HEADER,
-  RUNNER_IDENTITY_REJECTED,
-  RUNNER_REVOKED_FENCED,
+  RUNNER_REFUSALS,
   RUNNER_TOKEN_HEADER,
+  type RunnerRefusal,
 } from "../runner-protocol";
 
 const connections = {
@@ -26,6 +26,7 @@ export class RunnerRequestError extends Error {
     readonly path?: string,
     readonly durationMs?: number,
     readonly reason?: string,
+    readonly code?: RunnerRefusal,
   ) {
     super(
       method === undefined
@@ -40,7 +41,7 @@ export function isIdentityRejected(error: unknown): error is RunnerRequestError 
   return (
     error instanceof RunnerRequestError &&
     error.status === 403 &&
-    (error.reason === RUNNER_IDENTITY_REJECTED || error.reason === RUNNER_REVOKED_FENCED)
+    (error.code === "identity_rejected" || error.code === "fenced")
   );
 }
 
@@ -329,7 +330,7 @@ function sendBytes(
                   input.method,
                   input.path,
                   elapsed(),
-                  errorReason(Buffer.concat(chunks)),
+                  ...refusal(Buffer.concat(chunks)),
                 ),
             );
             return;
@@ -352,20 +353,14 @@ function sendBytes(
   });
 }
 
-function errorReason(body: Buffer): string | undefined {
+function refusal(body: Buffer): [reason?: string, code?: RunnerRefusal] {
   try {
-    const parsed: unknown = JSON.parse(body.toString("utf8"));
-    if (
-      parsed &&
-      typeof parsed === "object" &&
-      "error" in parsed &&
-      typeof parsed.error === "string" &&
-      parsed.error.length > 0 &&
-      parsed.error.length <= 1024
-    )
-      return parsed.error;
+    const parsed = JSON.parse(body.toString("utf8")) as { error?: unknown; code?: unknown } | null;
+    const said = parsed?.error;
+    const reason = typeof said === "string" && said.length <= 1024 ? said : "";
+    return [reason || undefined, RUNNER_REFUSALS.find((code) => code === parsed?.code)];
   } catch (error) {
-    journalCaught(error, "runner-daemon.errorReason.parse", null, "error body may not be JSON");
+    journalCaught(error, "runner-daemon.refusal.parse", null, "error body may not be JSON");
   }
-  return undefined;
+  return [];
 }

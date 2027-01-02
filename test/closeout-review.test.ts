@@ -664,28 +664,3 @@ test("an unconfirmed review exit survives an unwritable schema directory", async
     }
   }
 });
-
-test("an unreadable match is asked for once in the same session and preserves valid findings", async () => {
-  const acceptance = { hash: "d".repeat(64), scenarios: [{ id: "scenario-1", text: "Retry" }] };
-  const report = finding("P1", "Fix me");
-  const runner = createFakeReviewCommandRunner([
-    ok(codexEvents("thread-1", JSON.stringify({ findings: [report], issueMatch: {} }))),
-    ok(codexEvents("thread-1", JSON.stringify({ findings: [], issueMatch: "invalid" }))),
-  ]);
-  const result = await runReviewCommand(runner, {
-    agent: reviewer("codex"),
-    model: "test",
-    base: BASE,
-    head: HEAD,
-    cwd: tmpdir(),
-    acceptance,
-  });
-  expect(runner.calls).toHaveLength(2);
-  expect(runner.calls[1]?.argv).toContain("thread-1");
-  expect(runner.calls[1]?.argv.at(-1)).toContain("issueMatch");
-  expect(result).toMatchObject({
-    ok: true,
-    findings: [report],
-    issueMatch: { hash: acceptance.hash, points: [], notAskedFor: [], notChecked: 1 },
-  });
-});

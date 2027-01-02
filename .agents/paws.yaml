@@ -26,6 +26,7 @@ merge:
     - test/boundaries.test.ts
     - AGENTS.md
 vm:
+  providers: [host, boat]
   resources: { cpus: 8, memory_gb: 16 }
   packages:
     - libnspr4
@@ -66,3 +67,5 @@ probes:
     paths: [".rulecheck/**"]
     failOn: P1
     onFail: fix
+splits:
+  max_sub_issues: 4

@@ -143,7 +143,6 @@ test("a list that names anything but checked npm packages is refused before it i
     ["a shell command", { program: { ...program, command: "node dist/acp.js" } }],
     ["a path out of the package", { program: { ...program, command: "../codex/x.js" } }],
     ["an absolute path", { program: { ...program, command: "/bin/sh" } }],
-    ["too many limit phrases", { program: { ...program, limitPhrases: Array(9).fill("limit") } }],
     ["an environment", { program: { ...program, env: { GH_TOKEN: "x" } } }],
     [
       "a build for one platform",

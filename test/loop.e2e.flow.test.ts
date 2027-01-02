@@ -42,6 +42,7 @@ test("from the agent to the merge, a person says yes to the commit and then to t
       ...{ ok: true as const, commit: "c".repeat(40) },
       files: [{ path: ".paws/workflows/default.yaml", object: "1", text }],
     }),
+    sourceOf: () => null,
     own: { list: () => [] } as unknown as WorkflowOptions["own"],
     helper: {} as WorkflowOptions["helper"],
     machines: {} as WorkflowOptions["machines"],

@@ -56,6 +56,7 @@ export type NewQuestionRow = {
   body: string;
   context: string | null;
   options: readonly unknown[] | null;
+  commits?: readonly string[] | null;
   status: Exclude<QuestionStatus, "answered">;
   createdAt: number;
 };
@@ -157,7 +158,8 @@ export function* answeredItemQuestionSteps(q: Q, itemId: string, reason: string,
   return values.find((value) => value.toLowerCase() === answer) ?? null;
 }
 
-export function* answeredItemQuestionBodiesSteps(
+/* Invariant: A question from before Paws saved its commits names none, so Paws asks once more. */
+export function* answeredItemQuestionCommitsSteps(
   q: Q,
   itemId: string,
   reason: string,
@@ -166,12 +168,12 @@ export function* answeredItemQuestionBodiesSteps(
   const { question: x } = q.t;
   const answered = and(eq(x.itemId, itemId), eq(x.reason, reason), eq(x.status, "answered"));
   const rows = yield* q.all(
-    q.orm.select({ body: x.body, answer: x.answer }).from(x).where(answered),
+    q.orm.select({ commits: x.commits, answer: x.answer }).from(x).where(answered),
   );
   const wanted = answer.trim().toLowerCase();
   return rows
     .filter((row) => (row.answer ?? "").trim().toLowerCase() === wanted)
-    .map((row) => row.body);
+    .flatMap((row) => (row.commits ?? []) as string[]);
 }
 
 export function* nextQueuedQuestionRowSteps(q: Q, sessionId: string): Steps<QuestionRow | null> {

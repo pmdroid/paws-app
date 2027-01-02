@@ -69,12 +69,13 @@ export class AccountRedaction {
   }
 
   turn(input: RunAgentResult): RunAgentResult {
-    const { role, stopReason, failureReason } = input;
+    const { role, stopReason, failureReason, agentFailure } = input;
     return {
       ...this.record(input, "schema"),
       role,
       stopReason,
       ...(failureReason ? { failureReason } : {}),
+      ...(agentFailure ? { agentFailure } : {}),
     };
   }
 

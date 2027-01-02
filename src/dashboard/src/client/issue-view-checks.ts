@@ -1,3 +1,4 @@
+import { checkOutput, runningTestProgress } from "./check-output";
 import type {
   IssueDetailResponse,
   StatusAgentCheck,
@@ -6,7 +7,7 @@ import type {
   StatusItem,
   StatusVerdict,
 } from "../contract";
-import { ChevronDown, ShieldCheck } from "lucide-react";
+import { ChevronDown } from "lucide-react";
 import { issueIcon } from "./issue-icons";
 import { durationLabel, esc, utcClock } from "./format";
 import { detailGlyph } from "./issue-detail";
@@ -14,14 +15,15 @@ import {
   attemptsOf,
   checkAnchor,
   checkBody,
+  checkCommand,
+  checkTerminal,
   checkFailed,
   checkKey,
   shownAttempt,
-  sectionOpen,
   transcriptHref,
   type CloseoutView,
 } from "./closeout";
-import { liveCheckDetails } from "./closeout-activity";
+import { elapsedClock, liveCheckDetails } from "./closeout-activity";
 import { RULECHECK_RESULT_ID, RULECHECK_RESULT_LABEL } from "../rulecheck-report";
 import { renderRecordedRulecheck } from "./rulecheck-result";
 import { evidencePageHref } from "./evidence";
@@ -32,6 +34,7 @@ import {
   keptDecisionsList,
   orderChecks,
   pullRequestRailSection,
+  type CheckProgress,
   type CheckProgressKind,
   type KeptDecision,
 } from "./issue-progress";
@@ -50,7 +53,6 @@ const GLYPHS: Record<CheckProgressKind, Parameters<typeof detailGlyph>[0]> = {
   inconclusive: "stopped",
   running: "running",
   pending: "queued",
-  stale: "queued",
   passed: "merged",
   skipped: "queued",
 };
@@ -82,8 +84,39 @@ export function passCount(kinds: readonly CheckProgressKind[]): string {
     : `${passed} of ${kinds.length} passed`;
 }
 
-function summary(glyph: string, text: string, end: string): string {
-  return `${glyph}<span class="issue-fold-label">${esc(text)}</span><small>${end}</small>`;
+function checkRow(
+  check: StatusCheck,
+  progress: CheckProgress,
+  open: boolean,
+  attributes: string,
+  action: string,
+  body: string,
+  snapshotTime: number,
+  finishedAt = check.reusedFromAgentAt,
+) {
+  const elapsed =
+    check.state === "running"
+      ? elapsedClock(check, snapshotTime, Date.now())
+      : check.state !== "pending" && typeof check.elapsedMs === "number"
+        ? durationLabel(check.elapsedMs)
+        : "";
+  const reused = check.reusedFromAgentAt
+    ? '<span class="check-reused">Reused from agent</span>'
+    : "";
+  const time =
+    open && finishedAt
+      ? `<time class="check-finished" datetime="${esc(finishedAt)}" title="${esc(finishedAt)}">${utcClock(finishedAt)} UTC</time>`
+      : "";
+  const broken = progress.kind === "failed" || progress.kind === "inconclusive";
+  const detail =
+    !open && broken && check.detail && !check.failedTests?.shown.length
+      ? `<p class="issue-fold-note">${esc(check.detail.trim().split("\n")[0]?.slice(0, 250) ?? "")}</p>`
+      : "";
+  const head = `${detailGlyph(GLYPHS[progress.kind])}
+    <span class="issue-fold-label"><span class="check-name">${esc(label(check))}</span>${reused}${time}</span>
+    <small class="check-status">${esc(progress.label)}</small>
+    <small class="check-duration">${elapsed}</small>${issueIcon(ChevronDown)}`;
+  return `<details class="issue-fold" role="listitem" ${attributes} data-check-progress="${progress.kind}"${open ? " open" : ""}><summary ${action} data-open="${open}">${head}</summary>${open ? `<div class="issue-fold-body">${body}</div>` : ""}</details>${detail}`;
 }
 
 export function issueViewChecks(
@@ -96,8 +129,10 @@ export function issueViewChecks(
 ): string {
   const attempt = shownAttempt(verdict, view);
   const time = Date.parse(generatedAt);
-  const stale = attemptStale(verdict, attempt, context.head);
-  const all = attempt.checks.map((check) => ({ check, progress: checkProgress(check, stale) }));
+  const wait = verdict.checks.find((check) => check.waiting?.kind === "ci")?.waiting;
+  const candidate = wait?.kind === "ci" ? wait.head : null;
+  const stale = attemptStale(verdict, attempt, candidate || context.head);
+  const all = attempt.checks.map((check) => ({ check, progress: checkProgress(check) }));
   const checks = attempt.checks;
   const active = checks.filter((check) => check.state === "running" || check.state === "pending");
   const failed = checks.filter(checkFailed);
@@ -114,15 +149,11 @@ export function issueViewChecks(
         failed[0] ??
         checks.find((check) => check.state === "running" && check.kind !== "review") ??
         active[0]);
-  const liveOutput =
-    selected?.state === "running" && selected.liveTail
-      ? foldOutput(verdict, attempt, selected, view, engineUrl, context.evidence)
-      : "";
   const rows = ordered
     .map(({ check, progress }) => {
       const live = check.state === "running" || check.state === "pending";
       const meta = [
-        live ? liveCheckDetails(check, time, Date.now()) : "",
+        live ? liveCheckDetails(check, null, Date.now()) : "",
         typeof check.attempt === "number" && check.attempt > 1 ? `attempt ${check.attempt}` : "",
         check.runId
           ? `<a href="${esc(transcriptHref(check.runId, engineUrl))}" target="_blank" rel="noopener">Transcript</a>`
@@ -130,67 +161,58 @@ export function issueViewChecks(
       ]
         .filter(Boolean)
         .join(" · ");
-      const end = esc(
-        !live && typeof check.elapsedMs === "number"
-          ? `${progress.label} · ${durationLabel(check.elapsedMs)}`
-          : progress.label,
-      );
       const broken = progress.kind === "failed" || progress.kind === "inconclusive";
-      const detail =
-        broken && check.detail
-          ? `<p class="issue-fold-note">${esc(check.detail.trim().split("\n")[0]?.slice(0, 250) ?? "")}</p>`
-          : "";
-      const guidance = broken
-        ? failedCheckGuidance(verdict, check, context.decisionHref)
-        : progress.kind === "stale"
-          ? `Ran on ${attempt.headSha?.slice(0, 7) ?? "an older revision"}; the current revision is checked again.`
-          : "";
+      const guidance =
+        broken && !stale ? failedCheckGuidance(verdict, check, context.decisionHref) : "";
       const notes = `${meta ? `<p class="issue-fold-note">${meta}</p>` : ""}${guidance ? `<p class="issue-fold-note" data-check-guidance>${esc(guidance)}</p>` : ""}`;
-      const head = summary(detailGlyph(GLYPHS[progress.kind]), label(check), end);
       const id = checkAnchor(attempt.number, check.id, verdict.itemId);
       const open = selected?.id === check.id;
-      const output =
-        open && !liveOutput
-          ? foldOutput(verdict, attempt, check, view, engineUrl, context.evidence)
-          : "";
-      return `<details class="issue-fold" role="listitem" id="${id}" data-check-progress="${progress.kind}"${open ? " open" : ""}><summary data-action="issue-check-select" data-item="${esc(verdict.itemId)}" data-attempt="${attempt.number}" data-check="${esc(check.id)}" data-open="${open}"${open && liveOutput ? ' aria-controls="issue-live-output"' : ""}>${head}</summary>${open ? `<div class="issue-fold-body">${notes}${output}</div>` : ""}</details>${open ? "" : detail}`;
+      const output = open
+        ? foldOutput(verdict, attempt, check, view, engineUrl, context.evidence)
+        : "";
+      const body = check.state === "running" && check.liveTail ? output + notes : notes + output;
+      const action = `data-action="issue-check-select" data-item="${esc(verdict.itemId)}" data-attempt="${attempt.number}" data-check="${esc(check.id)}"`;
+      return checkRow(check, progress, open, `id="${id}"`, action, body, time);
     })
     .join("");
-  const attempts =
-    detailed && attemptsOf(verdict).length > 1
-      ? `<div class="closeout-timeline" aria-label="Check attempts">${attemptsOf(verdict)
-          .map(
-            (entry) =>
-              `<button class="closeout-chip" type="button" id="issue-attempt-${esc(verdict.itemId)}-${entry.number}" data-action="closeout-attempt" data-item="${esc(verdict.itemId)}" data-attempt="${entry.number}" aria-pressed="${entry.number === attempt.number}">Attempt ${entry.number}</button>`,
-          )
-          .join("")}</div>`
+  const current =
+    candidate && stale
+      ? `<span class="current-ci" role="status">Waiting for CI on <code>${esc(candidate.slice(0, 7))}</code></span>`
       : "";
-  const commit = attempt.headSha ? ` <code>${esc(attempt.headSha.slice(0, 7))}</code>` : "";
-  const count = passCount(all.map(({ progress }) => progress.kind));
-  const key = `closeout:${verdict.itemId}:${attempt.number}`;
-  const expanded = sectionOpen(view, key, Boolean(view.linkedChecks || chosen));
-  const state =
-    !failed.length && active.some((check) => check.state === "running") ? "Running" : "";
-  const heading = checkHeading(
-    key,
-    expanded,
-    context.decisionHref ? "Awaiting decision" : state || count,
-    detailed
-      ? `Attempt ${attempt.number} of ${verdict.maxAttempts}${commit ? " ·" + commit : ""}`
-      : "",
-  );
+  const previous = stale
+    ? `<span class="previous-revision">Earlier revision${attempt.headSha ? ` <code>${esc(attempt.headSha.slice(0, 7))}</code>` : ""}</span>`
+    : "";
+  const indicator = `<div class="check-attempt-line">${attemptIndicator(verdict, attempt.number, detailed)}${previous}${current}</div>`;
   const warning = ciFailedWhilePending(context.ciRuns, attempt)
     ? '<p class="issue-fold-note" role="status">CI failed for this commit while tests are pending.</p>'
     : "";
   const list = rows ? `<div role="list" class="issue-folds">${rows}</div>` : "";
-  const body = liveOutput
-    ? `<div class="issue-check-stream">${list}<div id="issue-live-output">${liveOutput}</div></div>`
-    : list;
-  return `<section id="issue-closeout" class="issue-checks-group" data-closeout-item="${esc(verdict.itemId)}" aria-labelledby="issue-closeout-heading"><h2 id="issue-closeout-heading">${heading}</h2>${warning}<div id="issue-closeout-body"${!expanded ? " hidden" : ""}>${attempts}${body}${keptDecisionsList(context.decisions ?? [])}</div></section>`;
+  return `<section id="issue-closeout" class="issue-checks-group" data-closeout-item="${esc(verdict.itemId)}" aria-label="Closeout checks">${indicator}${warning}<div id="issue-closeout-body">${list}${keptDecisionsList(context.decisions ?? [])}</div></section>`;
 }
 
-function checkHeading(key: string, expanded: boolean, status: string, revision = ""): string {
-  return `<button id="issue-closeout-toggle" class="issue-link-button" type="button" data-action="section-toggle" data-item="${esc(key)}" data-attempt="1" data-open="${expanded}" aria-expanded="${expanded}" aria-controls="issue-closeout-body">${issueIcon(ShieldCheck)}Closeout checks${revision ? `<small class="issue-check-revision">${revision}</small>` : ""}<small data-check-count="${esc(status)}">${esc(status)}</small>${issueIcon(ChevronDown)}</button>`;
+function attemptIndicator(verdict: StatusVerdict, current: number, detailed: boolean): string {
+  const attempts = attemptsOf(verdict);
+  const total = Math.max(verdict.maxAttempts, attempts.at(-1)!.number);
+  const attemptLabel = (number: number) => `Attempt ${number} of ${total}`;
+  const bars =
+    total <= 8
+      ? `<span class="attempt-bars" aria-hidden="true">${Array.from(
+          { length: total },
+          (_, i) =>
+            `<span class="${i + 1 === current ? "current" : i + 1 < current ? "past" : "future"}"></span>`,
+        ).join("")}</span>`
+      : "";
+  const selectable = detailed && attempts.length > 1;
+  const picker = selectable
+    ? `<span class="attempt-picker"><select id="issue-check-attempt" data-check-attempt="${esc(verdict.itemId)}" aria-label="Check attempt">${attempts
+        .map(
+          ({ number }) =>
+            `<option value="${number}"${number === current ? " selected" : ""}>${attemptLabel(number)}</option>`,
+        )
+        .join("")}</select>${issueIcon(ChevronDown)}</span>`
+    : attemptLabel(current);
+  const tag = selectable ? "label" : "div";
+  return `<${tag} class="issue-attempt">${bars}${picker}</${tag}>`;
 }
 
 function foldOutput(
@@ -206,7 +228,7 @@ function foldOutput(
   const stdout = log?.status === "loaded" ? log.stdout : check.stdout;
   const live =
     check.state === "running" && check.liveTail
-      ? `<div class="issue-live-log"><strong>Live log · ${esc(label(check))}</strong><pre data-log="${esc(checkAnchor(attempt.number, check.id, verdict.itemId))}-live" data-follow tabindex="0" aria-label="Latest check output">${esc(check.liveTail)}</pre></div><p class="issue-fold-note">Latest runner output. Full log is available after this check finishes.</p>`
+      ? `<div class="check-terminal">${runningTestProgress(check)}${checkOutput(key + "-live", check.liveTail, "Latest check output", true, { command: checkCommand(check) })}</div><p class="issue-fold-note">Full log available when the check finishes.</p>`
       : "";
   const body =
     live ||
@@ -229,46 +251,56 @@ function foldOutput(
   return `${body}${links}`;
 }
 
-const AGENT_GLYPHS: Record<StatusAgentCheck["state"], Parameters<typeof detailGlyph>[0]> = {
-  running: "running",
-  passed: "merged",
-  failed: "needs_human",
-};
-
-const AGENT_LABELS: Record<StatusAgentCheck["state"], string> = {
-  running: "Running",
-  passed: "Passed",
-  failed: "Failed",
-};
-
-export function agentCheckKey(check: Pick<StatusAgentCheck, "id" | "attempt">): string {
-  return `agent-check:${check.id}:${check.attempt}`;
-}
-
-export function agentChecksGroup(
-  checks: readonly StatusAgentCheck[],
-  generatedAt: string,
-  open: (key: string, fallback: boolean) => boolean,
-): string {
+function agentChecksGroup(checks: readonly StatusAgentCheck[], input: ChecksInput): string {
   if (!checks.length) return "";
-  const kinds = checks.map((check): CheckProgressKind =>
-    check.state === "passed" ? "passed" : check.state === "failed" ? "failed" : "running",
-  );
-  const rows = checks
-    .map((check) => {
-      const key = agentCheckKey(check);
-      const shown = open(key, check.state !== "passed");
-      const end = Date.parse(check.finishedAt ?? generatedAt) - Date.parse(check.startedAt);
-      const time = Number.isFinite(end) && end >= 0 ? ` · ${durationLabel(end)}` : "";
-      const span = `${utcClock(check.startedAt)}${check.finishedAt ? ` – ${utcClock(check.finishedAt)}` : ""} UTC`;
-      const lines = [
-        check.attempt > 1 ? `${span}   Attempt ${check.attempt}` : span,
-        check.detail ?? (check.state === "running" ? "Still running." : "No output recorded."),
-      ];
-      return `<details class="issue-fold" role="listitem" data-agent-check="${check.state}"${shown ? " open" : ""}><summary data-action="section-toggle" data-item="${esc(key)}" data-attempt="1" data-open="${shown}">${summary(detailGlyph(AGENT_GLYPHS[check.state]), check.id, esc(`${AGENT_LABELS[check.state]}${time}`))}</summary>${shown ? `<pre>${esc(lines.join("\n"))}</pre>` : ""}</details>`;
+  const item = `agent:${input.item.id}`;
+  const time = Date.parse(input.snapshot.generatedAt);
+  const rows = checks.map((agent) => {
+    const { startedAt, finishedAt } = agent;
+    const elapsed = Date.parse(finishedAt ?? input.snapshot.generatedAt) - Date.parse(startedAt);
+    const check = {
+      ...agent,
+      kind: "command",
+      command: agent.command ?? "",
+      elapsedMs: Number.isFinite(elapsed) && elapsed >= 0 ? elapsed : null,
+    } satisfies StatusCheck;
+    return { check, progress: checkProgress(check) };
+  });
+  const html = orderChecks(rows)
+    .map(({ check, progress }) => {
+      const { id, state, finishedAt, attempt, detail } = check;
+      const key = checkKey(item, attempt, id);
+      const open = input.open(key, state !== "passed");
+      let body = "";
+      if (open) {
+        const notes = [
+          attempt > 1 && `Attempt ${attempt}`,
+          detail && !check.stderr && !check.stdout && esc(detail),
+          check.truncated && "Showing the end of the output",
+        ]
+          .filter(Boolean)
+          .join(" · ");
+        body =
+          (notes ? `<p class="issue-fold-note">${notes}</p>` : "") +
+          checkTerminal(item, attempt, check, input.view, {
+            inline: true,
+            download: false,
+            link: false,
+          }).terminal;
+      }
+      return checkRow(
+        check,
+        progress,
+        open,
+        `data-agent-check="${state}"`,
+        `data-action="section-toggle" data-item="${esc(key)}" data-attempt="${attempt}"`,
+        body,
+        time,
+        finishedAt ?? undefined,
+      );
     })
     .join("");
-  return `<section id="issue-agent-checks" class="issue-checks-group" aria-labelledby="issue-agent-checks-heading"><h2 id="issue-agent-checks-heading">Agent checks <small data-check-count>${esc(passCount(kinds))}</small></h2><div role="list" class="issue-folds">${rows}</div></section>`;
+  return `<section id="issue-agent-checks" class="issue-checks-group" aria-labelledby="issue-agent-checks-heading"><h2 id="issue-agent-checks-heading">Agent checks <small data-check-count>${esc(passCount(rows.map(({ progress }) => progress.kind)))}</small></h2><div role="list" class="issue-folds">${html}</div></section>`;
 }
 
 interface ChecksInput {
@@ -282,11 +314,21 @@ interface ChecksInput {
   open: (key: string, fallback: boolean) => boolean;
 }
 
-export function issueChecks(input: ChecksInput): { main: string; rail: string; agent: string } {
+export function issueChecks(input: ChecksInput) {
   const { snapshot, item, verdict, detailed } = input;
-  const agent = detailed
-    ? agentChecksGroup(snapshot.agentChecks ?? [], snapshot.generatedAt, input.open)
-    : "";
+  const attempt = verdict && shownAttempt(verdict, input.view);
+  const remaining = (snapshot.agentChecks ?? []).filter(
+    (agent) =>
+      agent.state !== "passed" ||
+      !agent.finishedAt ||
+      !attempt?.checks.some(
+        (check) =>
+          check.state === "passed" &&
+          check.id === agent.id &&
+          check.reusedFromAgentAt === agent.finishedAt,
+      ),
+  );
+  const agent = detailed ? agentChecksGroup(remaining, input) : "";
   const closeout = verdict
     ? issueViewChecks(verdict, input.view, input.engineUrl, snapshot.generatedAt, detailed, {
         ...input.context,
@@ -294,15 +336,14 @@ export function issueChecks(input: ChecksInput): { main: string; rail: string; a
       })
     : "";
   const group = (html: string) => (html ? `<div class="issue-checks">${html}</div>` : "");
-  const key = `closeout-pending:${item.id}`;
-  const expanded = input.open(key, false);
   const pending =
-    !closeout && ["running", "verifying", "awaiting_input"].includes(item.state)
-      ? `<section id="issue-closeout" class="issue-checks-group" aria-labelledby="issue-closeout-heading"><h2 id="issue-closeout-heading">${checkHeading(key, expanded, "Pending")}</h2><div id="issue-closeout-body"${expanded ? "" : " hidden"}><p class="issue-fold-note">No Closeout checks have been reported yet.</p></div></section>`
+    !agent && !closeout && ["running", "verifying", "awaiting_input"].includes(item.state)
+      ? `<section id="issue-closeout" class="issue-checks-group" aria-label="Closeout checks"><div id="issue-closeout-body"><p class="issue-fold-note">No Closeout checks have been reported yet.</p></div></section>`
       : "";
   return {
     main: group(closeout || pending),
     agent: group(agent),
+    remaining,
     rail: detailed
       ? group(`${pullRequestRailSection(item, verdict)}${ciRunsRail(snapshot.ciRuns)}`)
       : "",

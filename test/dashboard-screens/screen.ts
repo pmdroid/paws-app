@@ -26,14 +26,14 @@ export interface Screen {
   act?(page: Page): Promise<void>;
 }
 
-export async function showIssueView(page: Page, mode: "simple" | "detailed"): Promise<void> {
+export async function waitForIssueView(page: Page): Promise<void> {
+  // Why: The comparison also runs against the base dashboard, which may start in Simple view.
   const layout = page.locator(".issue-layout[data-issue-view]");
   await layout.waitFor();
-  if ((await layout.getAttribute("data-issue-view")) !== mode)
-    await page.locator(`#issue-view-toggle[data-action="issue-mode"][data-mode="${mode}"]`).click();
-  await page
-    .locator(`.issue-layout[data-issue-view="${mode}"]:not([data-issue-full="true"])`)
-    .waitFor();
+  if ((await layout.getAttribute("data-issue-view")) === "simple") {
+    await page.locator('#issue-view-toggle[data-mode="detailed"]').click();
+  }
+  await page.locator('.issue-layout[data-issue-view="detailed"]').waitFor();
 }
 
 export const standaloneSession = {

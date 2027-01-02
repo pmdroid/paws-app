@@ -1,4 +1,3 @@
-import { isAgentServiceError, quotaSignal } from "../src/core";
 import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,6 +14,8 @@ import {
   journalRunnerFailure,
 } from "../src/runner-cli";
 import { RunnerRequestError, RunnerTransportError, transportFailure } from "../src/runner-daemon";
+import { agentCause } from "../src/runner-protocol";
+import { commitRejection } from "./commit-rejection";
 
 const TOKEN = "Q2xvc2VvdXRUb2tlbl9mb3JfdGVzdHNfMDEyMzQ1Njc4OQ";
 const CONTROL = new URL("https://paws.example.com/api/runner-enrollments");
@@ -284,47 +285,27 @@ test("unrecognized adapter output cannot disclose arbitrary credentials", () => 
 });
 
 test("commit attribution rejection retains a fixed diagnostic without commit details", () => {
-  expect(
-    describeRunnerFailure(
-      new Error("Commit attribution rejected: private repository details"),
-      [],
-      true,
-    ),
-  ).toBe("Commit attribution rejected.");
+  expect(describeRunnerFailure(commitRejection("author", "a".repeat(40)), [], true)).toBe(
+    "Commit attribution rejected.",
+  );
 });
 
-test("worker reasons reject plain-sentence secrets and retain service retry classification", () => {
+test("worker reasons reject plain-sentence secrets and name the agent's failure without its message", () => {
   for (const message of ["Password is SecretValue", "Error: Password is SecretValue"])
     expect(describeRunnerFailure(new Error(message), [], true)).toBe("Error.");
-  for (const message of [
-    "Internal error",
-    "API Error: 503 secret",
-    "overloaded_error secret",
-    "Reconnecting... 2/5 (Selected model is at capacity. Please try a different model.)",
-  ]) {
-    const reason = describeRunnerFailure(new Error(message), [], true);
-    expect(isAgentServiceError(`Run failed during agent: ${reason}`)).toBe(true);
-    expect(reason).not.toContain("secret");
-  }
-});
-
-test("a worker keeps an agent's usage limit and its reset time, and nothing else from the message", () => {
-  const reset = new Date(2030, 10, 11, 6, 35).getTime();
-  const reason = describeRunnerFailure(
-    new Error(
-      "Internal error: You've hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits or try again at Nov 11th, 2030 6:35 AM.",
-    ),
-    [],
-    true,
-  );
-  expect(reason).toBe(`usage limit reached; resets ${new Date(reset).toISOString()}.`);
-  const reported = `Run failed during agent: ${reason}`;
-  expect(isAgentServiceError(reported)).toBe(false);
-  expect(quotaSignal(reported, reset - 3_600_000)).toMatchObject({
-    state: "exhausted",
-    resetsAt: reset,
-  });
-  expect(
-    describeRunnerFailure(new Error("Internal error: API Error: 500 Internal"), [], true),
-  ).toBe("api_error: temporary provider failure.");
+  const resetsAt = Date.parse("2030-11-11T06:35:00Z");
+  for (const [failure, reason] of [
+    [{ kind: "usage_limit", resetsAt }, "usage limit reached; resets 2030-11-11T06:35:00.000Z."],
+    [{ kind: "usage_limit", keyUsedUp: true }, "usage limit reached."],
+    [{ kind: "signed_out" }, "the agent is not signed in."],
+    [{ kind: "provider" }, "api_error: temporary provider failure."],
+    [{ kind: "unknown" }, "api_error: temporary provider failure."],
+    [{ kind: "model_missing" }, "the agent's account can't use this model."],
+    [{ kind: "model_not_listed", model: "opus-x" }, "Agent does not advertise model opus-x."],
+    [{ kind: "context_too_long" }, "the session is too long for the agent's model."],
+    [{ kind: "refusal" }, "the agent's provider refused this request."],
+  ] as const)
+    expect(
+      describeRunnerFailure(new Error("API Error: 503 secret"), [], true, agentCause(failure)),
+    ).toBe(reason);
 });

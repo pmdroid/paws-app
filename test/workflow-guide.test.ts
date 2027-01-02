@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import issueMatch from "../packages/plugin-issue-match/src/index";
 import pylon from "../packages/plugin-pylon/src/index";
 import workflows from "../packages/plugin-workflows/src/index";
 import type { Kit } from "../src/workflows/definition";
@@ -12,7 +13,7 @@ const never = async () => Promise.reject(new Error("Nothing runs here."));
 
 function kit(): Kit {
   const own = ownParts({ save: never, start: never });
-  const all = [pylon(), workflows()].map((one) => ({
+  const all = [pylon(), workflows(), issueMatch()].map((one) => ({
     name: one.definition.name,
     ...{ triggers: one.workflows?.triggers ?? {}, steps: one.workflows?.steps ?? {} },
   }));
@@ -29,7 +30,8 @@ function kit(): Kit {
 }
 
 test("the example in the guide is a file that Paws takes", () => {
-  const files = [...guide.matchAll(/```yaml\n([\s\S]*?)```/g)].map(([, text]) => text!);
+  /* Why: The guide also shows a step alone, and that is no file. */
+  const files = [...guide.matchAll(/```yaml\n(title:[\s\S]*?)```/g)].map(([, text]) => text!);
   expect(files).toHaveLength(1);
   expect(readDefinition(kit(), files[0]!, "support/tickets").title).toBe("Support tickets");
 });

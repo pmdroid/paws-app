@@ -18,7 +18,6 @@ import {
   askReviewRounds,
   newP1sInLatestRound,
   newP1sTwoRoundsRunning,
-  reviewRoundLimit,
   splitRecommendation,
 } from "./review-rounds";
 import { tempStore } from "../../test/pglite";
@@ -85,12 +84,6 @@ async function handoff(db: Awaited<ReturnType<typeof asked>>["db"]): Promise<str
   const resume = (await listJobs(db)).find((job) => job.queue === JOB_KIND.resume)!;
   return (resume.payload as { handoff: string }).handoff;
 }
-
-test("the limit comes from the exhausted review check", () => {
-  expect(reviewRoundLimit("4 of 4 allowed failed review attempts used. Stop retrying.")).toBe(4);
-  expect(reviewRoundLimit("src/a.ts:1 failed in 3 of 3 allowed review attempts.")).toBeNull();
-  expect(reviewRoundLimit(undefined)).toBeNull();
-});
 
 test("one question with options names the recurring bug class and links to the item", async () => {
   const { db, itemId, question } = await asked();

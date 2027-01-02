@@ -97,6 +97,9 @@ full.items.push(
     timeline: [event(190, "merge_queue", "merged", "merged")],
   }),
 );
+full.items.push(
+  extra("ENG-97", "Drop the export beta flag", { state: "stopped", agent: "Claude" }),
+);
 Object.assign(byId("ENG-99"), { timeline: [event(55, "merge_queue", "merged", "merged")] });
 
 full.mergeQueue.push({ ...full.mergeQueue[0]!, itemId: "ENG-105", waitingFor: "closeout" });
@@ -230,7 +233,27 @@ try {
       await page.getByRole("button", { name: "Display options" }).click();
       await page.getByRole("menuitemcheckbox", { name: "Show backlog" }).click();
       await expect(proposal).toHaveCount(0);
-      await page.keyboard.press("Escape");
+      const lane = page.locator('[data-lane="cancelled"]');
+      const dropped = page.locator('[data-card="ENG-97"]');
+      await expect(lane).toHaveCount(0);
+      await expect(dropped).toHaveCount(0);
+      await page.getByRole("menuitemcheckbox", { name: "Show cancelled" }).click();
+      await expect(lane.locator('[data-card="ENG-97"]')).toHaveCount(1);
+      await page.reload();
+      await expect(lane.locator(".kb-card")).toHaveCount(1);
+      await expect(dropped).toHaveCount(1);
+      await expect(page.locator('[data-lane="done"] [data-card="ENG-98"]')).toHaveCount(1);
+      await page.goto(`${board}?view=list`);
+      const listed = page.getByText("Drop the export beta flag").first();
+      await expect(listed).toBeVisible();
+      await page.goto(board);
+      await page.getByRole("button", { name: "Display options" }).click();
+      await page.getByRole("menuitemcheckbox", { name: "Show cancelled" }).click();
+      await expect(lane).toHaveCount(0);
+      await page.goto(`${board}?view=list&state=cancelled`);
+      await expect(page.getByText("Rate-limit export downloads").first()).toBeVisible();
+      await expect(listed).toHaveCount(0);
+      await page.goto(board);
       await page.getByRole("searchbox", { name: "Search work" }).fill("ENG-105");
       await expect(page.locator(".kb-card")).toHaveCount(1);
       await expect(page.locator(".kb-card")).toContainText("Rate-limit export downloads");

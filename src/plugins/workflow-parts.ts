@@ -132,7 +132,35 @@ export interface StepParts {
     failedChecks(from: number, to: number): Promise<Thing[]>;
     findings(from: number, to: number): Promise<Thing[]>;
   };
+  /* Security: Only a commit that Paws handed to this step, in a port of Changed, Passed, Pull or Merged. It only reads. */
+  change: {
+    read(
+      change: Readonly<{ repository: string; base: string; commit: string }>,
+      /* Invariant: How many characters of patches come back, 60,000 at most. Small files come first. */
+      options?: Readonly<{ most?: number }>,
+    ): Promise<ReadChange>;
+  };
+  /* Invariant: One question to a text model that the workspace pays for, once in each run of the step. The workflow file or an
+   * admin picks the model, and never the plugin. */
+  helper: {
+    ask<A>(
+      question: HelperQuestion<A>,
+    ): Promise<Readonly<{ answer: A; provider: string; model: string }>>;
+  };
 }
+export type ReadChange = Readonly<{
+  /* Invariant: Every file. One that didn't fit or isn't text has no patch, and no patch is cut. */
+  files: readonly Readonly<{ path: string; added: number; removed: number; patch?: string }>[];
+  /* Invariant: Every file came with its patch. */
+  whole: boolean;
+}>;
+export type HelperQuestion<A> = Readonly<{
+  /* Invariant: Written by the plugin. */
+  task: string;
+  /* Security: Text from outside. The model gets it as a quote, and never as its task. */
+  data: string;
+  answer: z.ZodType<A> & z.ZodObject;
+}>;
 export type Need = keyof StepParts;
 export type StepHost<N extends readonly Need[]> = Readonly<
   {

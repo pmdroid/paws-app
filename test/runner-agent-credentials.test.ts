@@ -28,6 +28,8 @@ import {
   providerAccessFiles,
   runnerCommandEnvelope,
   RunnerCredentialRefreshRequestSchema,
+  ProviderRefreshUnavailable,
+  ProviderSignInRefused,
   SIGN_IN_REFUSED,
   SIGN_IN_RETRY,
   type RunnerAgentCredentialFiles,
@@ -35,6 +37,7 @@ import {
 } from "../src/runner-protocol";
 import { workspaceTokenHash } from "../src/workspace";
 import { SERVER_TLS } from "./fixtures/server-tls";
+import { workAnswer } from "./paws-refusal";
 import { runnerToken, serveRunners } from "./runner-address";
 
 const account = { accountId: "account-1", bindingId: "binding-1" };
@@ -86,6 +89,15 @@ function folder(prefix: string) {
   cleanup.push(() => rmSync(path, { recursive: true, force: true }));
   return path;
 }
+
+const refreshRefused = (status: number) =>
+  workAnswer(
+    status === 409
+      ? new ProviderSignInRefused()
+      : status === 503
+        ? new ProviderRefreshUnavailable()
+        : new Error("private"),
+  );
 
 async function withRunner(
   run: (runner: {
@@ -168,11 +180,7 @@ async function withRunner(
         const input = RunnerCredentialRefreshRequestSchema.parse(JSON.parse(body));
         plane.asks.push(input);
         if (options.refresh) return options.refresh(input);
-        if (plane.fault)
-          return Response.json(
-            { error: plane.fault === 409 ? SIGN_IN_REFUSED : "unavailable" },
-            { status: plane.fault },
-          );
+        if (plane.fault) return refreshRefused(plane.fault);
         return Response.json(
           plane.version > (input.afterVersion ?? 0)
             ? { state: "ready", version: plane.version, files: plane.files }
@@ -450,13 +458,7 @@ test("plugin sign-in stays off the disk until preparation, refetches after resta
         const { afterVersion } = input;
         calls.push(afterVersion);
         if (calls.length === 1) return Response.json({ state: "wait" });
-        if (fault)
-          return Response.json(
-            {
-              error: fault === 409 ? "Agent sign-in unavailable. Sign in again." : "private",
-            },
-            { status: fault },
-          );
+        if (fault) return refreshRefused(fault);
         const version = calls.length > 4 ? 3 : calls.length + 2;
         return Response.json({
           state: "ready",

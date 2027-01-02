@@ -9,9 +9,10 @@ import {
   isTransient,
   isTransientGitError,
   RunnerCommandRejectedError,
+  settledCheck,
   VERIFY_STAGE_PREFIX,
 } from "../core";
-import { lastOutput } from "./check-record";
+import { lastOfStreams, rulecheckItem } from "./check-record";
 import { applyBypasses, bypassSummary, type CloseoutBypass } from "./bypass";
 import { appendDecisionHistory, writeVerdictReport, type VerdictRecorder } from "./report";
 import type { Reviewer } from "./reviewer";
@@ -33,8 +34,10 @@ import {
 } from "./types";
 import { isSha, readHead, readRef } from "./worktree";
 import {
+  blockReason,
   prepareReview,
   type AddReviewResult,
+  type BlockReason,
   createEvidenceStore,
   credentialSecrets,
   policyUnread,
@@ -91,7 +94,6 @@ export type EvaluateInput = {
   retryBaseline?: readonly string[];
   bypasses?: readonly CloseoutBypass[];
   published?: () => Promise<readonly PublishedEvidence[]>;
-  acceptanceJudgement?: () => Promise<import("../core").AcceptanceJudgement>;
   approvals?: () => readonly PreviewApproval[] | Promise<readonly PreviewApproval[]>;
   fromCi?: readonly CiSource[];
   fromTurn?: readonly TurnPass[];
@@ -103,7 +105,7 @@ export type EvaluateInput = {
   route?: CloseoutRoute;
 };
 
-export type Evaluation = {
+export type Evaluation = BlockReason & {
   rulecheck?: RulecheckEvaluation;
   outcome: "accepted" | "rejected" | "exhausted" | "blocked" | "invalid";
   exitCode: number | null;
@@ -116,7 +118,7 @@ export type Evaluation = {
 };
 
 export type GateInput = {
-  ciFailureDetails?: (ci: CiProvenance) => Promise<string[]>;
+  ciFailureDetails?: (ci: CiProvenance, orLog?: boolean) => Promise<string[]>;
   rulecheck?: RulecheckEvaluation;
   verifyStages?: import("../closeout-spec").VerifyStages;
   rulecheckItemUrl?: string;
@@ -138,7 +140,6 @@ export type GateInput = {
   retryBaseline?: readonly string[];
   bypasses?: readonly CloseoutBypass[];
   published?: () => Promise<readonly PublishedEvidence[]>;
-  acceptanceJudgement?: () => Promise<import("../core").AcceptanceJudgement>;
   approvals?: () => readonly PreviewApproval[] | Promise<readonly PreviewApproval[]>;
   fromCi?: readonly CiSource[];
   fromTurn?: readonly TurnPass[];
@@ -675,7 +676,6 @@ async function loadReviewFindings(
       itemId: item.id,
       findings: record.findings,
       preExisting,
-      issueMatch: record.issueMatch,
     });
     reviewAttempts.set(item.id, record.attempt);
   }
@@ -689,13 +689,11 @@ async function pullRequestOf(input: EvaluateInput): Promise<{ pullRequest?: Pull
 
 async function publishedOf(input: EvaluateInput): Promise<{
   published?: readonly PublishedEvidence[];
-  acceptanceJudgement?: import("../core").AcceptanceJudgement;
   approvals?: readonly PreviewApproval[];
 }> {
   const published = await input.published?.();
   const approvals = await input.approvals?.();
   return {
-    acceptanceJudgement: await input.acceptanceJudgement?.(),
     ...(published ? { published } : {}),
     ...(approvals ? { approvals } : {}),
   };
@@ -822,38 +820,30 @@ async function withOutput(
   input: GateInput,
   decision: DecisionDocument,
   item: CloseoutItem,
+  stored: () => Promise<EvidenceRecord[]>,
 ): Promise<CloseoutItem> {
   if (item.state !== "failed" && item.state !== "exhausted") return item;
   if (!["command", "rule", "setup"].includes(item.kind)) return item;
   const root = evidencePath(input.taskId, input.pawsHome);
   const digest = decision.policy.digest;
   try {
-    const last = (await createEvidenceStore({ root }).load()).records
+    const last = (await stored())
       .flatMap((record) => (record.recordType === "command" ? [record] : []))
       .filter((record) => record.itemId === item.id && record.policyDigest === digest)
       .filter((record) => record.head === decision.head && record.base === decision.base)
       .toSorted((a, b) => b.attempt - a.attempt)[0];
     if (!last) return item;
     if (last.ci) {
-      const output = last.ci.log ?? (await input.ciFailureDetails?.(last.ci))?.join("\n");
+      const output = last.ci.log ?? (await input.ciFailureDetails?.(last.ci, true))?.join("\n");
       return output ? { ...item, output: scrub(output) } : item;
     }
     const folder = path.join(root, "logs", digest?.replace(/^sha256:/, "") ?? "", decision.head);
     const file = path.join(folder, ...item.id.split("/"), `${last.attempt}.log`);
-    return { ...item, output: lastOfBoth(scrub(await readFile(file, "utf8"))) };
+    return { ...item, output: lastOfStreams(scrub(await readFile(file, "utf8"))) };
   } catch (error) {
     journalCaught(error, "run.withOutput.read", input.taskId, "the check may not have run here");
     return item;
   }
-}
-
-/* Why: The log has all of stdout before stderr, so its end alone can miss a failure that stdout explains. */
-function lastOfBoth(log: string): string {
-  const split = log.lastIndexOf("\nSTDERR\n");
-  const parts = [log.slice(0, split), log.slice(split + 1)].filter((part) => /\n\s*\S/.test(part));
-  return parts
-    .map((part) => lastOutput(part.trim(), 40 / parts.length, 4094 / parts.length))
-    .join("\n");
 }
 
 async function repairFeedback(
@@ -972,7 +962,7 @@ function checksLeft(
     const row = current.items.find((entry) => entry.id === item.id);
     if (item.after === undefined || freed.has(item.id) || !row) return false;
     if (row.state === "exhausted" || row.stage?.visualReview === true) return false;
-    if (row.state === "skipped" && row.message !== "setup failed") return false;
+    if (row.state === "skipped" && settledCheck(row)) return false;
     if (item.kind === "command" && failed.length > 0 && awaitsCi(item.id)) return false;
     return (
       (item.kind === "verify" && row.state !== "passed") ||
@@ -1186,7 +1176,6 @@ async function addReviewEvidence(
         worktree: request.worktree,
         taskId: input.taskId,
         itemId: request.item.id,
-        issueMatch: request.item.issueMatch,
         base: request.base,
         head: request.head,
         policyDigest: request.policyDigest,
@@ -1213,9 +1202,6 @@ async function addReviewEvidence(
               ...(result.requestedThrough ? { requestedThrough: result.requestedThrough } : {}),
             },
             findings: result.findings,
-            ...(request.item.issueMatch !== "off" && result.issueMatch
-              ? { issueMatch: result.issueMatch }
-              : {}),
             artifacts: [],
           }),
       });
@@ -1290,7 +1276,7 @@ async function addReviewEvidence(
         null,
         metrics.get(item.id),
       );
-      return failure("blocked", null, detail, input.head);
+      return { ...failure("blocked", null, detail, input.head), ...blockReason(added) };
     }
     const findings = added.record.findings;
     const preExisting = await preExistingFindings(
@@ -1300,7 +1286,6 @@ async function addReviewEvidence(
       findings,
     );
     reviewFindings.push({
-      issueMatch: added.record.issueMatch,
       itemId: item.id,
       findings,
       ...(preExisting.length > 0 ? { preExisting } : {}),
@@ -1428,6 +1413,7 @@ async function publishReviews(
           command: `${VERIFY_STAGE_PREFIX}${stage?.displayName ?? item.id}`,
           // Why: A check without a result has no list, which is not the same as an empty one.
           findingSeverities: stage ? findings.map((f) => f.severity) : null,
+          code: item.code ?? null,
         },
       );
       continue;
@@ -1460,17 +1446,8 @@ async function publishReviews(
         ...(found ? { findingSeverities: found.findings.map((finding) => finding.severity) } : {}),
         findingLocations: found?.findings.map(({ location: at }) => (scrub(at) === at ? at : null)),
         failOn: failOn.get(item.id) ?? null,
-        ...(found?.issueMatch
-          ? {
-              issueMatch: {
-                ...found.issueMatch,
-                block:
-                  required.ok &&
-                  required.items.some((r) => r.id === item.id && r.issueMatch === "block"),
-              },
-            }
-          : {}),
         preExisting: found ? preExistingIndexes(found) : null,
+        code: item.code ?? null,
       },
     );
   }
@@ -1508,15 +1485,6 @@ function findingText(review: ReviewFindings): string | null {
   );
 }
 
-function rulecheckSummary(check: RulecheckEvaluation): string {
-  const count = check.findings.length + (check.findingsOmitted ?? 0);
-  if (check.mode === "enforce" && check.baselineAllowed)
-    return `rulecheck: ${count} findings allowed by new baseline entries (high-risk approval before merge)`;
-  const mode = check.mode === "shadow" ? "monitor" : "fail";
-  const reason = check.outcome === "unjudged" ? ` — unjudged: ${check.reason ?? "no verdict"}` : "";
-  return `rulecheck: ${count} findings (${mode})${reason}`;
-}
-
 function recordRulecheck(input: EvaluateInput, evaluation: Evaluation): Evaluation {
   if (!input.rulecheck) return evaluation;
   const check = input.rulecheck;
@@ -1538,16 +1506,7 @@ function recordRulecheck(input: EvaluateInput, evaluation: Evaluation): Evaluati
     rulecheck,
     decision: decision && {
       ...decision,
-      items: decision.items.concat({
-        id: "rulecheck",
-        kind: "rulecheck",
-        state: rulecheckPasses(rulecheck, rulecheck.mode)
-          ? "passed"
-          : rulecheck.outcome === "findings"
-            ? "failed"
-            : "missing",
-        message: rulecheckSummary(rulecheck),
-      }),
+      items: decision.items.concat(rulecheckItem(rulecheck)),
     },
   };
 }
@@ -1805,6 +1764,11 @@ async function finalResult(
       : undefined;
   const approvals = evaluation && held.size > 0 ? await ruleApprovals(input, evaluation, held) : [];
   const left = handoff === undefined ? null : await fixesLeft(input, head, decision);
+  let records: Promise<EvidenceRecord[]> | undefined;
+  const stored = () =>
+    (records ??= createEvidenceStore({ root: evidencePath(input.taskId, input.pawsHome) })
+      .load()
+      .then((loaded) => loaded.records));
   const result: GateResult = {
     ...(evaluation?.rulecheck ? { rulecheck: evaluation.rulecheck } : {}),
     ...(handoff ? { handoff, reviewFindings: evaluation?.reviewFindings } : {}),
@@ -1818,8 +1782,11 @@ async function finalResult(
     exitCode: evaluation?.exitCode ?? null,
     decision: decision && {
       ...decision,
-      items: await Promise.all(decision.items.map((item) => withOutput(input, decision, item))),
+      items: await Promise.all(
+        decision.items.map((item) => withOutput(input, decision, item, stored)),
+      ),
     },
+    ...blockReason(decision ?? evaluation ?? {}),
     summary: summaryParts.join("\n"),
     ...(reason ? { error: reason } : {}),
     ...(evaluation?.bypasses ? { bypasses: evaluation.bypasses } : {}),

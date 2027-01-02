@@ -1,0 +1,11 @@
+{
+  "name": "@pmdroid/paws-plugin-issue-match",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A step for workflows that compares a change with its issue and says how sure it is.",
+  "type": "module",
+  "paws": {
+    "label": "Issue match",
+    "entry": "src/index.ts"
+  }
+}

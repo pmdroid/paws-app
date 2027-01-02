@@ -1,5 +1,10 @@
 import { expect, test } from "bun:test";
-import { isTransientDatabaseError, postgresReason, withPostgresReason } from "./error-summary";
+import {
+  isTransientDatabaseError,
+  isUniqueViolation,
+  postgresReason,
+  withPostgresReason,
+} from "./error-summary";
 import { journalCaught } from "./journal";
 
 function failedQuery(cause: object): Error {
@@ -43,5 +48,9 @@ test("deadlocks, serialization failures and lost connections are transient; cons
   ])
     expect(isTransientDatabaseError(failedQuery({ code }))).toBe(true);
   expect(isTransientDatabaseError(failedQuery({ code: "ERR_POSTGRES_SERVER_ERROR" }))).toBe(false);
+  for (const cause of [{ code: "23505" }, { code: "ERR_POSTGRES_SERVER_ERROR", errno: "23505" }])
+    expect(isUniqueViolation(failedQuery(cause))).toBe(true);
+  expect(isUniqueViolation(failedQuery(foreignKey))).toBe(false);
+  expect(isUniqueViolation(new Error("duplicate key value"))).toBe(false);
   expect(postgresReason(Object.assign(new Error("pipe"), { code: "EPIPE" }))).toBeNull();
 });

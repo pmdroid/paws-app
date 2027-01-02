@@ -64,6 +64,16 @@
 .kb-track[data-lanes="6"] {
   --columns: 6;
 }
+.kb-track[data-lanes="7"] {
+  --columns: 7;
+}
+@container overview (max-width:1690px) {
+  .kb-track[data-lanes="7"] {
+    grid-template-columns: repeat(7, max(265px, 26%));
+    overflow-x: auto;
+    scroll-snap-type: x proximity;
+  }
+}
 @container overview (max-width:1450px) {
   .kb-track[data-lanes="6"] {
     grid-template-columns: repeat(6, max(265px, 26%));
@@ -514,8 +524,7 @@
   }
   .kb-jump > div {
     gap: 1px;
-    overflow-x: auto;
-    scrollbar-width: none;
+    flex-wrap: wrap;
     justify-content: flex-start;
   }
   .kb-jump {

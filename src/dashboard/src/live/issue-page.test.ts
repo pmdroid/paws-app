@@ -159,7 +159,7 @@ function visibleText(html: string): string {
 }
 
 describe("one page per issue", () => {
-  test("a task with three engine runs renders one issue page with one timeline holding all three in order", async () => {
+  test("a task with three engine runs renders one issue page with one timeline holding all three newest first", async () => {
     const db = await database();
     await threeRuns(db);
     const snapshot = await snapshotOf(db);
@@ -169,9 +169,9 @@ describe("one page per issue", () => {
     expect(html.match(/class="log"/g)).toHaveLength(1);
     const timeline = html.slice(html.indexOf('id="activity-heading"'));
     const turns = [
-      "First turn read the issue.",
-      "Second turn after the restart.",
       "Third turn after the reply.",
+      "Second turn after the restart.",
+      "First turn read the issue.",
     ].map((text) => timeline.indexOf(text));
     expect(turns.every((at) => at > 0)).toBe(true);
     expect([...turns].sort((a, b) => a - b)).toEqual(turns);

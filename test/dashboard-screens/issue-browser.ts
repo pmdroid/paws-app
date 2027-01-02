@@ -89,4 +89,17 @@ export default [
         await page.locator(".issue-browser .issue-ask").waitFor();
     },
   },
+  {
+    name: "issues-board-cancelled",
+    path: "/issues",
+    widths: [1440, 1024, 390],
+    api: base,
+    ready: ".kb-view",
+    async act(page) {
+      await page.getByRole("button", { name: "Display options" }).click();
+      await page.getByRole("menuitemcheckbox", { name: "Show cancelled" }).click();
+      await page.keyboard.press("Escape");
+      await page.locator('[data-lane="cancelled"]').scrollIntoViewIfNeeded();
+    },
+  },
 ] satisfies Screen[];

@@ -224,7 +224,7 @@ test("a usage limit moves the review to another account and is no error of it", 
   await secondAccount(f);
   await at.answer(first, {
     stopReason: "error",
-    errorMessage: "You've hit your usage limit. Try again at Nov 11th, 2030 6:35 AM.",
+    agentFailure: { kind: "usage_limit", resetsAt: Date.parse("2030-11-11T06:35:00Z") },
   });
   const { waits } = (await at.look()) as { waits: string[] };
   const next = await at.sent();
@@ -246,7 +246,7 @@ test("a review waits for the reset of the only account, and nobody is asked abou
   await at.look();
   await at.answer(await at.sent(), {
     stopReason: "error",
-    errorMessage: "You've hit your usage limit. Try again at Nov 11th, 2030 6:35 AM.",
+    agentFailure: { kind: "usage_limit", resetsAt: Date.parse("2030-11-11T06:35:00Z") },
   });
   await at.look();
   await at.pass();
@@ -272,7 +272,8 @@ test("a review whose agent says it is signed out moves to another account", asyn
   await secondAccount(f);
   await at.answer(first, {
     stopReason: "error",
-    errorMessage: "claude -p exited 1: Not logged in · Please run /login",
+    authRequired: true,
+    agentFailure: { kind: "signed_out" },
   });
   expect(await at.look()).toMatchObject({ waits: [expect.any(String)] });
   f.clock.advance(10_000);
