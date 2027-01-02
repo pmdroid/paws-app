@@ -7,6 +7,7 @@ export type PlacementRefusalCode =
   | "model_not_offered"
   | "not_signed_in"
   | "auth_expired"
+  | "sign_in_broken"
   | "offline"
   | "paused"
   | "runner_fault"

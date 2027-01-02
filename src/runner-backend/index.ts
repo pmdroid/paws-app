@@ -147,7 +147,6 @@ import {
   commandAccount,
   commandProfile,
   createAgentPlaces,
-  EXCLUDED_AFTER_FAILURE,
   heardNothing,
   restoreForRun,
   sessionOnRunnerSteps,
@@ -190,6 +189,7 @@ import {
   sessionHolderSteps,
   handedOverFromSteps,
   runRunnerSteps,
+  EXCLUDED_AFTER_FAILURE,
   PlacementRaceError,
   RUNNER_ONLINE_MS,
   type PlacementAccount,
@@ -368,7 +368,7 @@ export function createRemoteAgentRunner(options: {
           (!placement.previousRunnerId || placement.handedOverFrom)) ||
         (runner.account && placement.excludeRunnerIds?.includes(runner.account.bindingId))
       ) {
-        refuse({ code: "other", detail: EXCLUDED_AFTER_FAILURE });
+        refuse(EXCLUDED_AFTER_FAILURE);
         continue;
       }
       if (await reserved(runId)) {

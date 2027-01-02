@@ -428,7 +428,10 @@ test("provider accounts survive disabling the registry without enabling dispatch
   await recordRunnerAccountCapability(active, "R1", { protocol: 1, bindings: [] }, NOW);
   expect(
     await active.run((q) => runnerAccountUnsupportedSteps(q, "R1", binding.id, agent)),
-  ).toContain("unavailable");
+  ).toMatchObject({
+    code: "agent_unusable",
+    reason: expect.stringContaining("unavailable"),
+  });
   const command: RunnerCommand = {
     ...base,
     id: "CMD",

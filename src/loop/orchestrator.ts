@@ -5990,7 +5990,7 @@ export class Orchestrator {
         ? "reviewer_paused"
         : refusal === "runner_fault"
           ? "verification_runner_fault"
-          : refusal === "other"
+          : refusal === "other" || refusal === "sign_in_broken"
             ? "reviewer_unavailable"
             : refusal;
     if (wait) return { reason };
