@@ -1,15 +1,20 @@
 import { errorSummary, postgresReason } from "./error-summary";
 
-let sink = (line: string): void => console.error(line);
+export type JournalLevel = "debug" | "info" | "warning" | "error";
+type JournalSink = (line: string, level: JournalLevel) => void;
+
+let sink: JournalSink = (line) => console.error(line);
 let workingOn = (): string | undefined => undefined;
 
-export function journal(line: string): void {
-  sink(redactTokens(line));
+export function journal(line: string, level: JournalLevel = "info"): void {
+  sink(redactTokens(line), level);
 }
 
-export function setJournalSink(next: (line: string) => void): () => void {
+export function setJournalSink(
+  next: (line: string, level: JournalLevel, previous: JournalSink) => void,
+): () => void {
   const previous = sink;
-  sink = next;
+  sink = (line, level) => next(line, level, previous);
   return () => {
     sink = previous;
   };
@@ -53,9 +58,10 @@ export function journalCaught(
   if (expected === "prerequisite may be absent" && code !== "ENOENT") expected = undefined;
   const item = typeof about === "string" ? about : (workingOn() ?? "none");
   const check = typeof about === "object" ? about?.check : undefined;
-  write(
-    `catch item=${oneLine(item)}${check === undefined ? "" : ` check=${oneLine(check)}`} operation=${oneLine(operation)}${expected ? ` expected=${oneLine(expected)}` : ""}${typeof code === "string" ? ` code=${oneLine(code)}` : ""} error=${message}`,
-  );
+  const line = `catch item=${oneLine(item)}${check === undefined ? "" : ` check=${oneLine(check)}`} operation=${oneLine(operation)}${expected ? ` expected=${oneLine(expected)}` : ""}${typeof code === "string" ? ` code=${oneLine(code)}` : ""} error=${message}`;
+  // Why: Another writer can be console.error, which would print the level too.
+  if (write === journal) journal(line, expected ? "debug" : "error");
+  else write(line);
 }
 
 // Security: Every caught message passes here before it is logged, so secrets are removed in one place.

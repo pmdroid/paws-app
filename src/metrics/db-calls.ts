@@ -6,7 +6,7 @@ const MINUTE_MS = 60_000;
 
 export function observeDbCalls(options: {
   recorder?: MetricsRecorder;
-  log: (line: string) => void;
+  log: (line: string, level: "warning") => void;
   now?: () => number;
 }): (ms: number, site: string) => void {
   const recorder = options.recorder ?? defaultRecorder;
@@ -23,6 +23,9 @@ export function observeDbCalls(options: {
     seen.calls += 1;
     if (ms <= SLOW_DB_CALL_MS || seen.logged) return;
     seen.logged = true;
-    options.log(`slow db call site=${site} ms=${Math.round(ms)} calls_last_minute=${seen.calls}`);
+    options.log(
+      `slow db call site=${site} ms=${Math.round(ms)} calls_last_minute=${seen.calls}`,
+      "warning",
+    );
   };
 }

@@ -76,6 +76,7 @@ export async function holdForPolicyOutage(
     if (before === null)
       journal(
         `${policyOutageLabel(recorded.path)} on main of ${input.repository} does not load: ${policyOutageCause(recorded, input.codeHost)}`,
+        "warning",
       );
     if (!item || !(yield* askableSteps(q, recorded))) return recorded;
     yield* askAboutPolicySteps(q, recorded, item, input.now);

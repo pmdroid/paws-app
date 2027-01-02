@@ -159,12 +159,14 @@ export function createAgentPlaces(options: {
       details.push(line);
     }
     if (!details.length) details.push("no runners in the task workspace");
-    console.warn("Runner placement failed", {
+    const failed = {
       itemId,
       role: placement.role,
       purpose: placement.purpose,
       rejected: rejected.map(({ runnerId, detail }) => ({ runnerId, detail })),
-    });
+    };
+    // Why: Bun.inspect prints the object as console.warn does, so the output stays the same.
+    journal(`Runner placement failed ${Bun.inspect(failed)}`, "warning");
     const busy = [...new Set([...busyRunners(rejected)])];
     const busyRunnersForWait = { ids: busy, names: busy.flatMap((id) => names.get(id) ?? []) };
     const agent = placement.profile?.agent;

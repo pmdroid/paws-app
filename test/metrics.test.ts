@@ -199,7 +199,7 @@ describe("slow database calls", () => {
     const logged: string[] = [];
     const record = observeDbCalls({
       recorder: createMetricsRecorder({ now: time.now }),
-      log: (line) => logged.push(line),
+      log: (line, level) => logged.push(`${level}: ${line}`),
       now: time.now,
     });
     record(250, "slotSteps");
@@ -209,9 +209,9 @@ describe("slow database calls", () => {
     time.state.at = START + MINUTE;
     record(500, "slotSteps");
     expect(logged).toEqual([
-      "slow db call site=slotSteps ms=364 calls_last_minute=2",
-      "slow db call site=otherSteps ms=300 calls_last_minute=1",
-      "slow db call site=slotSteps ms=500 calls_last_minute=1",
+      "warning: slow db call site=slotSteps ms=364 calls_last_minute=2",
+      "warning: slow db call site=otherSteps ms=300 calls_last_minute=1",
+      "warning: slow db call site=slotSteps ms=500 calls_last_minute=1",
     ]);
   });
 });

@@ -15,6 +15,7 @@ import {
   type Db,
   type WorkItemRecord,
 } from "../db";
+import { setJournalSink } from "../journal";
 import { cancelItemQuestionsSteps, getQuestion } from "../questions";
 import { readMirrorRepositoryConfig, createFakeRepositoryConfigReader } from "../repository-config";
 import { attachOrchestrator } from "./orchestrator";
@@ -106,6 +107,17 @@ describe("an unreadable Closeout policy on main", () => {
     expect((await getQuestion(db, question!.id))?.status).toBe("cancelled");
     expect(await getPolicyOutage(db, REPOSITORY)).toBeNull();
     expect(await policyLoads(db, REPOSITORY, 40)).toBeNull();
+  });
+
+  test("a policy that stops loading is a warning in the journal", async () => {
+    const db = await queue("ENG-1");
+    const lines: string[] = [];
+    const restore = setJournalSink((line, level) => lines.push(`${level}: ${line}`));
+    open.push(async () => restore());
+    await hold(db, "ENG-1");
+    expect(lines.filter((line) => line.includes("does not load: "))).toEqual([
+      expect.stringMatching(/^warning: closeout policy on main of /),
+    ]);
   });
 
   test("a different break on main replaces the question", async () => {

@@ -4,7 +4,7 @@ import {
   boundHeartbeat,
   boundResultSubmissions,
 } from "./bound-runner-account";
-import { afterEach, expect, spyOn, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -21,6 +21,7 @@ import {
   putWorkspaceUser,
   recordLinearInstallation,
 } from "../src/db";
+import { setJournalSink } from "../src/journal";
 import { createRemoteAgentRunner } from "../src/runner-backend";
 import { createRunnerControl } from "../src/runner-control";
 import { createRunnerHealth } from "../src/runner-health";
@@ -249,10 +250,11 @@ test("a run held on B whose preflight failed on A, with A then offline, does not
 test("a run held between commands keeps its slot, and the rejection names what fills it", async () => {
   const f = await fixture();
   await failOnAgentbox(f, false);
-  const warn = spyOn(console, "warn").mockImplementation(() => undefined);
+  const lines: string[] = [];
+  const restore = setJournalSink((line, level) => lines.push(`${level}: ${line}`));
   try {
     await expect(f.item()).rejects.toBeInstanceOf(RunnerCapacityWait);
-    expect(warn).toHaveBeenCalledWith("Runner placement failed", {
+    const failed = {
       itemId: "acme-2",
       role: "implementer",
       purpose: "prepare",
@@ -263,9 +265,10 @@ test("a run held between commands keeps its slot, and the rejection names what f
           detail: "no free capacity (work 0, unassigned 0, between commands 1, reserved 0 of 1)",
         },
       ],
-    });
+    };
+    expect(lines).toContain(`warning: Runner placement failed ${Bun.inspect(failed)}`);
   } finally {
-    warn.mockRestore();
+    restore();
   }
 });
 
@@ -318,16 +321,17 @@ test("an item with a missing issue VM binding reports sign-in and refuses anothe
       stateAt: 0,
     }),
   );
-  const warn = spyOn(console, "warn").mockImplementation(() => undefined);
+  const lines: string[] = [];
+  const restore = setJournalSink((line, level) => lines.push(`${level}: ${line}`));
   try {
     await expect(f.item()).rejects.toThrow("goldbox: agent not signed in");
-    expect(warn.mock.calls[0]![1]).toMatchObject({
-      rejected: expect.arrayContaining([
-        { runnerId: f.agentbox, detail: "the item runs only in its own issue VM" },
-        { runnerId: f.goldbox, detail: "agent not signed in" },
-      ]),
-    });
+    const line = lines.find((one) => one.includes("Runner placement failed"))!;
+    const printed = line.replace(/\s+/g, " ");
+    expect(printed).toContain(
+      `runnerId: "${f.agentbox}", detail: "the item runs only in its own issue VM"`,
+    );
+    expect(printed).toContain(`runnerId: "${f.goldbox}", detail: "agent not signed in"`);
   } finally {
-    warn.mockRestore();
+    restore();
   }
 });
