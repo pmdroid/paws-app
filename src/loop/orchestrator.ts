@@ -663,6 +663,7 @@ import {
   getQuestionSteps,
   isPawsAnswerKind,
   itemReviewDecisionsSteps,
+  tooBigReason,
 } from "../questions";
 import {
   cancelVisualReviewQuestionSteps,
@@ -823,10 +824,13 @@ import { askCloseoutHelp, type CloseoutHelp } from "./closeout-help";
 import { saveMirrorPolicySummary } from "./closeout-policy-summary";
 import {
   askReviewRounds,
+  firstFailedReview,
   newP1sInLatestRound,
   newP1sTwoRoundsRunning,
   reviewRoundLimit,
   splitRecommendation,
+  TOO_BIG_LINES,
+  type ReviewStop,
 } from "./review-rounds";
 import { askRouteEscalation, reviewsFailedTwice, routeEscalationOptions } from "./route-escalation";
 import {
@@ -6674,6 +6678,7 @@ export class Orchestrator {
       return;
     if (stop?.early)
       context.summary = `${context.summary}\n\nRounds ${stop.early} and ${stop.early - 1} each found new P1s, so the fixes aren't converging.`;
+    if (stop?.tooBig) context.summary = `${context.summary}\n\n${tooBigReason(stop.tooBig)}`;
     const repository = await this.repositoryForItem(item);
     const repositoryName = repository ? repositoryIdOf(repository) : null;
     const policyFailed = repositoryName !== null && policyLoadFailed(result?.decision);
@@ -6757,7 +6762,7 @@ export class Orchestrator {
     sessionId: string,
     result: GateResult | undefined,
     help: CloseoutHelp,
-    stop: { early: number | null; seen: string[] } | null = null,
+    stop: ReviewStop | null = null,
   ): Promise<boolean> {
     if (!linkAskAvailable(this.options.publicUrl) || this.questionSession(item) !== sessionId)
       return false;
@@ -6809,6 +6814,7 @@ export class Orchestrator {
         rounds: sized,
         limit: stop?.early ? 1 : reviewRoundLimit(exhausted?.message),
         ...(stop?.early ? { early: stop.early, seen: stop.seen } : {}),
+        ...(stop?.tooBig ? { tooBig: stop.tooBig } : {}),
         split,
         ...(recommendSplit ? { recommendSplit } : {}),
         handoff: result?.handoff ?? [help.summary, findings].filter(Boolean).join("\n"),
@@ -6825,7 +6831,7 @@ export class Orchestrator {
     item: WorkItemRecord,
     result: GateResult | undefined,
     reviewExhausted = false,
-  ): Promise<{ early: number | null; seen: string[] } | null> {
+  ): Promise<ReviewStop | null> {
     if (!result) return null;
     const [all, runs] = await this.store.run(function* (q) {
       return [yield* listLinkAsksSteps(q, item.id), yield* listCloseoutProgressSteps(q, [item.id])];
@@ -6847,13 +6853,27 @@ export class Orchestrator {
     const since = asks.findLast(
       (ask) => ask.decidedAt !== null && !(ask.rounds?.early && ask.decision === "continue"),
     )?.decidedAt;
-    const early =
+    const reviewFailed =
       !reviewExhausted &&
-      result.decision?.items.some((check) => check.kind === "review" && check.state === "failed") &&
-      !asks.some((ask) => ask.headCommit === result.head)
+      result.decision?.items.some((check) => check.kind === "review" && check.state === "failed");
+    if (reviewFailed && asks.length === 0 && firstFailedReview(runs, item.id, result.head)) {
+      const tooBig = await this.tooBigToReview(item, result);
+      if (tooBig !== null) return { early: null, seen, tooBig };
+    }
+    const early =
+      reviewFailed && !asks.some((ask) => ask.headCommit === result.head)
         ? newP1sTwoRoundsRunning(runs, item.id, result.head, since ?? null)
         : null;
     return early ? { early, seen } : spent ? { early: null, seen } : null;
+  }
+
+  // Why: Without a link or the Split option the question could not offer what it recommends.
+  private async tooBigToReview(item: WorkItemRecord, result: GateResult): Promise<number | null> {
+    if (!linkAskAvailable(this.options.publicUrl)) return null;
+    if ((await splitLimit(this.store, item, await this.splitSettings(item))) === 0) return null;
+    const base = result.base || item.checkpoint?.baseSha || "";
+    const [size] = await this.candidateSizes(item, base, [result.head]);
+    return size && size.lines > TOO_BIG_LINES ? size.lines : null;
   }
 
   private async narrowBack(

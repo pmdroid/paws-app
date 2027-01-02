@@ -76,6 +76,24 @@ export function newP1sInLatestRound(
   return rounds !== null && newP1s(rounds, rounds.length - 1, ["failed", "exhausted"]);
 }
 
+export type ReviewStop = { early: number | null; seen: string[]; tooBig?: number };
+
+export const TOO_BIG_LINES = 1000;
+
+export function firstFailedReview(
+  runs: readonly CloseoutProgressRecord[],
+  itemId: string,
+  head: string,
+): boolean {
+  const failed = runs.filter(
+    (run) =>
+      run.itemId === itemId &&
+      ![null, "superseded", "running"].includes(run.decision) &&
+      reviews(run).some((step) => step.state !== "passed"),
+  );
+  return failed.length > 0 && failed.every((run) => run.head === head);
+}
+
 export const SPLIT_RECOMMENDED_LINES = 600;
 
 export function splitRecommendation(

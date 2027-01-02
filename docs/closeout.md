@@ -77,7 +77,7 @@ The request lists what changed and shows one before and after for each page and 
 
 ## Resolve a verification question
 
-Read the failed check and its output before choosing an action. When review rounds run out, the question lists the diff size of each round, so a change that kept growing shows at a glance. You can give the agent guidance, retry verification when the problem is resolved, or use the dashboard's available controls. If you bypass a check, supply the reason requested by Paws.
+Read the failed check and its output before choosing an action. When review rounds run out, the question lists the diff size of each round, so a change that kept growing shows at a glance. Paws asks the same question right after the first failed review when the diff has more than 1,000 changed lines and the issue can be split, and recommends splitting it. It asks for size once per issue. Paths that `.gitattributes` marks `-diff` or `linguist-generated` don't count. You can give the agent guidance, retry verification when the problem is resolved, or use the dashboard's available controls. If you bypass a check, supply the reason requested by Paws.
 
 An agent can ask you to bypass a failed check that it can't fix. You then get this question right away with the agent's reason, and no fix turn or check runs while it waits. The bypass counts only after you approve it, and only for that commit. An answer to an agent's own question never bypasses a check, so Paws doesn't post a question that offers one.
 

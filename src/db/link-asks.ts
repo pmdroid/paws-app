@@ -47,6 +47,7 @@ export type LinkAskRounds = {
   split?: number;
   recommendSplit?: string;
   early?: number;
+  tooBig?: number;
   seen?: string[];
 };
 

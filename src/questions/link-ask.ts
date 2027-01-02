@@ -253,12 +253,13 @@ function splitInstruction(max = 2): string {
 
 function roundsHandoff(ask: LinkAsk, decision: LinkAskDecision | "guidance", note: string): string {
   const count = ask.rounds?.rounds.length ?? 0;
+  const failed = `The independent review failed ${count === 1 ? "1 round" : `${count} rounds in a row`}`;
   const lead =
     decision === "split"
-      ? `The independent review failed ${count} rounds in a row. A person asked you to split this issue instead of fixing more findings: ${splitInstruction(ask.rounds?.split)}`
+      ? `${failed}. A person asked you to split this issue instead of fixing more findings: ${splitInstruction(ask.rounds?.split)}`
       : decision === "continue"
-        ? `The independent review failed ${count} rounds in a row. A person allowed ${moreRounds(ask)}: fix the open findings.`
-        : `The independent review failed ${count} rounds in a row and the fixes kept missing. A person asked you to rethink the approach: step back from patching each finding, find what the findings have in common${rethinkFocus(ask.rounds)}, and change the design so that class of bug cannot occur.`;
+        ? `${failed}. A person allowed ${moreRounds(ask)}: fix the open findings.`
+        : `${failed}${ask.rounds?.tooBig ? "" : " and the fixes kept missing"}. A person asked you to rethink the approach: step back from patching each finding, find what the findings have in common${rethinkFocus(ask.rounds)}, and change the design so that class of bug cannot occur.`;
   return [
     "Handoff from the previous session.",
     lead,
@@ -279,8 +280,14 @@ export function reviewRoundsDetail(rounds: LinkAskRounds): string {
         : "";
   const early = rounds.early
     ? ` Rounds ${rounds.early} and ${rounds.early - 1} each found new P1s, so the fixes aren't converging.`
-    : "";
+    : rounds.tooBig
+      ? ` ${tooBigReason(rounds.tooBig)}`
+      : "";
   return `The independent review failed ${count} ${count === 1 ? "round" : "rounds"} and ${open} ${open === 1 ? "finding is" : "findings are"} still open.${early}${roundSizes(rounds)}${recurring} Rethink the approach, keep going, ${rounds.split ? "split the issue, " : ""}or stop.${rounds.split && rounds.recommendSplit ? `\n\nRecommended: split. ${rounds.recommendSplit}` : ""}`;
+}
+
+export function tooBigReason(lines: number): string {
+  return `The diff is ${lines.toLocaleString("en-US")} lines, too big to converge in review.`;
 }
 
 function recurringClass(rounds: LinkAskRounds): string | null {
@@ -360,7 +367,9 @@ export function* openLinkAskSteps(
       ? spendTitle(input.spend)
       : input.rounds?.early
         ? `The fixes on ${shortCommit(input.head)} aren't converging.`
-        : linkAskTitle(input.kind, input.head));
+        : input.rounds?.tooBig
+          ? `The diff on ${shortCommit(input.head)} is too big to converge in review.`
+          : linkAskTitle(input.kind, input.head));
   const detail = input.spend ? spendDetail(input.spend) : input.detail;
   const shown = (text: string) => (input.plain ? inertMarkdown(text) : text);
   const { question } = yield* (input.ask ?? askQuestionSteps)(

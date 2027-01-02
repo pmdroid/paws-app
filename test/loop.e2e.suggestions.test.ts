@@ -226,3 +226,50 @@ test("the question when review rounds run out lists the diff size per round", as
     /Diff size per round: [0-9a-f]{7} 41 lines in 2 files, [0-9a-f]{7} 81 lines in 2 files, [0-9a-f]{7} 121 lines in 2 files\./,
   );
 }, 120_000);
+
+const sizedCandidate = (files: Record<string, number>, attributes?: string) =>
+  runCiFix({
+    failRounds: 0,
+    publicUrl: "https://paws.example",
+    ...(attributes ? { mainFiles: { ".gitattributes": attributes } } : {}),
+    findings: (round) => (round === 1 ? [CHANGED_LINE_P1] : []),
+    implement: (run, worktree) => [
+      writeOk(worktree, `ok-${run}\n`),
+      ...Object.entries(files).map(([file, count]) => ({
+        type: "fs_write" as const,
+        path: path.join(worktree, file),
+        content: lines(count),
+      })),
+      { type: "end" },
+    ],
+  });
+
+test("a first failed review on a diff over 1,000 lines asks with Split recommended and starts no fix round", async () => {
+  const result = await sizedCandidate({ "admission.txt": 1199 });
+  expect(result.state, result.detail).toBe("awaiting_input");
+  expect(result.implementRuns, result.detail).toBe(1);
+  expect(result.questions).toHaveLength(1);
+  const [question] = result.questions;
+  expect(question).toMatch(/^\*\*The diff on [0-9a-f]{7} is too big to converge in review\.\*\*/);
+  expect(question).toContain("The diff is 1,200 lines, too big to converge in review.");
+  expect(question).toMatch(/Diff size per round: [0-9a-f]{7} 1,200 lines in 2 files\./);
+  expect(question).toContain("Recommended: split.");
+}, 120_000);
+
+test("a first failed review on a diff of 900 lines starts a fix round", async () => {
+  const result = await sizedCandidate({ "admission.txt": 899 });
+  expect(result.state, result.detail).toBe("merged");
+  expect(result.implementRuns, result.detail).toBe(2);
+  expect(result.questions).toEqual([]);
+}, 120_000);
+
+test("lines in paths that .gitattributes marks as not for review don't count", async () => {
+  const result = await sizedCandidate(
+    { "admission.txt": 799, "snapshot.json": 30_000, "client.gen.txt": 2_000 },
+    "snapshot.json -diff\n*.gen.txt linguist-generated=true\n",
+  );
+  expect(result.state, result.detail).toBe("merged");
+  expect(result.implementRuns, result.detail).toBe(2);
+  expect(result.questions).toEqual([]);
+  expect(result.prompts[1]).not.toContain("Paws stopped the next fix round");
+}, 120_000);
