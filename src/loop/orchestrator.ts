@@ -754,6 +754,7 @@ import { runImplementStage } from "./implement-stage";
 import { brokenRuleOf, dropRepositoryChecks, runRepositoryChecks } from "./repository-checks";
 import { isIndependentOfImplementer, runReviewStage } from "./review-stage";
 import { closeoutFocus } from "./closeout-focus";
+import { repeatedFindings } from "./repeated-findings";
 import { closeoutRouteFor, commandRoute, reviewsEveryChange } from "./closeout-route";
 import { listsNoChecks, reusableRulecheck } from "./incomplete-report";
 import { conflictCarried, conflictChecksFor, type ConflictChecks } from "./conflict-checks";
@@ -3924,6 +3925,10 @@ export class Orchestrator {
             : null,
       });
       const focus = await closeoutFocus(this.store, item.id, returned?.reason, conflict, ci);
+      const repeated =
+        returned === null || returned.reason === "conflict" || returned.reason === "ci"
+          ? []
+          : await this.repeatedFindings(item);
       const route = await this.closeoutRoute(item.id);
       const draft = await this.savedDraft(item.id);
       const task: ImplementTask = {
@@ -3936,6 +3941,7 @@ export class Orchestrator {
         ...(focus ? { closeoutFocus: focus } : {}),
         ...(conflict ? { conflictRun: conflict.run } : {}),
         ...(ci ? { ciFailed: ci.failed } : {}),
+        ...(repeated.length > 0 ? { repeatedFindings: repeated } : {}),
       };
       let arrived = "";
       await this.flush();
@@ -12184,6 +12190,22 @@ export class Orchestrator {
       return await failedReviewFindings(this.store, item.id, this.options.pawsRoot);
     } catch (caught) {
       journalCaught(caught, "orchestrator.failedReviewFindings", item.id);
+      return [];
+    }
+  }
+
+  private async repeatedFindings(item: WorkItemRecord) {
+    try {
+      await this.pullCloseoutEvidence(item);
+      return await repeatedFindings(this.store, item.id, itemPathId(item), this.options.pawsRoot);
+    } catch (caught) {
+      journalCaught(
+        caught,
+        "orchestrator.repeatedFindings",
+        item.id,
+        "the fix prompt leaves out the files that keep failing review",
+        this.options.journal,
+      );
       return [];
     }
   }
