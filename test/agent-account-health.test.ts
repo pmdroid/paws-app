@@ -675,12 +675,12 @@ test("a usage-limit result shares its cooldown across the account and returns th
       executionId: "01ARZ3NDEKTSV4RRFFQ69G5FAV",
       commandId: "cmd-limit",
       role: "implementer",
-      stopReason: "end_turn",
+      stopReason: "error",
       timedOut: false,
       cancelled: false,
       authRequired: false,
       agentExited: true,
-      errorMessage: "insufficient_quota",
+      agentFailure: { kind: "usage_limit" },
     },
     finishedAt: NOW + 40,
   });
@@ -826,12 +826,12 @@ test("a usage-limit result from a turn started before the credential was saved p
           executionId: "01ARZ3NDEKTSV4RRFFQ69G5FAV",
           commandId,
           role: "implementer",
-          stopReason: "end_turn",
+          stopReason: "error",
           timedOut: false,
           cancelled: false,
           authRequired: false,
           agentExited: true,
-          errorMessage: "insufficient_quota",
+          agentFailure: { kind: "usage_limit" },
         },
         finishedAt: NOW + 40,
       }),
@@ -866,27 +866,40 @@ test("failures are classified so only account problems change account health", (
     classifyAgentFailure(input).kind;
   expect(kind({ result: result({}), now: NOW })).toBe("ok");
   expect(kind({ result: result({ authRequired: true }), now: NOW })).toBe("auth");
-  expect(kind({ result: result({ errorMessage: "insufficient_quota" }), now: NOW })).toBe("quota");
-  expect(
-    kind({ result: result({ errorMessage: "API error 529 overloaded_error" }), now: NOW }),
-  ).toBe("provider");
-  expect(
-    kind({
-      result: result({ errorMessage: "This service is not available in your region" }),
-      now: NOW,
-    }),
-  ).toBe("provider");
-  expect(kind({ result: result({ errorMessage: "model: claude-x not found" }), now: NOW })).toBe(
-    "model",
-  );
+  const kinds: Record<string, ReturnType<typeof kind>> = {
+    usage_limit: "quota",
+    signed_out: "auth",
+    provider: "provider",
+    model_missing: "model",
+    context_too_long: "task",
+    refusal: "task",
+    unknown: "task",
+  };
+  for (const [failure, expected] of Object.entries(kinds)) {
+    const agentFailure = { kind: failure } as NonNullable<RunnerResult["agentFailure"]>;
+    expect(kind({ result: result({ stopReason: "error", agentFailure }), now: NOW })).toBe(
+      expected,
+    );
+  }
+  // Why: The message never decides, also when it reads like a spent limit.
+  for (const errorMessage of ["insufficient_quota", "API error 529 overloaded_error"])
+    expect(kind({ result: result({ stopReason: "error", errorMessage }), now: NOW })).toBe("task");
   expect(kind({ failure: "heartbeat_lost", now: NOW })).toBe("runner");
   expect(kind({ failure: "timeout", now: NOW })).toBe("runner");
   expect(
     kind({ result: result({ stopReason: "end_turn", errorMessage: "3 tests failed" }), now: NOW }),
   ).toBe("task");
-  expect(
-    classifyAgentFailure({ result: result({ errorMessage: "10% remaining" }), now: NOW }),
-  ).toMatchObject({ kind: "task", quota: { state: "low" } });
+  const quota = (resetsAt?: number) =>
+    classifyAgentFailure({
+      result: result({
+        stopReason: "error",
+        agentFailure: { kind: "usage_limit", ...(resetsAt ? { resetsAt } : {}) },
+      }),
+      now: NOW,
+    }).quota;
+  expect(quota(NOW + 5)).toMatchObject({ resetsAt: NOW + 5, cooldownUntil: NOW + 5 });
+  for (const at of [undefined, NOW - 5])
+    expect(quota(at)).toMatchObject({ resetsAt: null, cooldownUntil: NOW + 900_000 });
 });
 
 for (const source of ["login_check", "sign_in"] as const)

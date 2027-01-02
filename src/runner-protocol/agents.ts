@@ -47,7 +47,6 @@ const AgentProgramSchema = z
             ),
         )
         .max(16),
-      limitPhrases: z.array(z.string().trim().min(3).max(80)).max(8),
       restoresSessions: z.boolean(),
       sessionVersions: z.array(RunnerAgentVersionSchema).max(32).optional(),
     }),

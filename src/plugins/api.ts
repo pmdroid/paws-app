@@ -942,6 +942,7 @@ export type * from "./agent-api";
 export type { OptionText } from "./option-text";
 export type * from "./agent-runner-api";
 export { agentLimit } from "./agent-limits";
+export { MONTHS, providerFailure, resetTime, usageLimit } from "./agent-failure";
 export type * from "./inference-api";
 export { floatEmbeddings, helperText } from "./helper-adapter";
 export type * from "./model-catalog-api";

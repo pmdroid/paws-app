@@ -71,6 +71,7 @@ try {
   const runner = [
     'export type * from "./agent-runner-api";\n',
     'export { agentLimit } from "./agent-limits";\n',
+    'export { MONTHS, providerFailure, resetTime, usageLimit } from "./agent-failure";\n',
   ];
   if (!runner.every((line) => text.includes(line)))
     throw new Error("api.ts no longer exports the runner's side of an agent.");

@@ -132,8 +132,8 @@ test(
     planes(
       async (f) => {
         const turn = await f.turn(f.first);
-        const errorMessage = "You've hit your session limit. Retry-After: 120";
-        await f.answer(turn, { stopReason: "error", errorMessage });
+        const agentFailure = { kind: "usage_limit", resetsAt: Date.now() + 120_000 } as const;
+        await f.answer(turn, { stopReason: "error", agentFailure });
         const second = await f.plane();
         const next = await f.turn(second);
         expect(next.runnerId).not.toBe(turn.runnerId);
@@ -162,8 +162,8 @@ test(
     planes(
       async (f) => {
         const turn = await f.turn(f.first);
-        const errorMessage = "You've hit your session limit. Retry-After: 120";
-        await f.answer(turn, { stopReason: "error", errorMessage });
+        const agentFailure = { kind: "usage_limit", resetsAt: Date.now() + 120_000 } as const;
+        await f.answer(turn, { stopReason: "error", agentFailure });
         const goesOn = Promise.withResolvers<void>();
         let noted = false;
         const dying = await f.plane(() => {

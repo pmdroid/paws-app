@@ -29,7 +29,6 @@ export function declaredProgram(agent: string, version = "1.0.0", restoresSessio
       package: "@acme/acp",
       command: "dist/acp.js",
       args: [] as string[],
-      limitPhrases: [] as string[],
       restoresSessions,
     },
     lockfile: agentLockfile({ "@acme/acp": version, "@acme/review": version }),

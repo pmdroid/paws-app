@@ -1,4 +1,5 @@
 import { agentLimit, type AgentLimit, type AgentRunnerSide } from "../../../src/plugins/api";
+import { claudeFailure } from "./failure";
 import { claudeReview } from "./review";
 import { claudeSession } from "./session";
 import { startClaudeTurn } from "./start-turn";
@@ -138,7 +139,7 @@ export const claudeRunner = {
   review: claudeReview,
   stopHook: true,
   lateReplyMs: null,
-  limitError: null,
+  failureOf: claudeFailure,
   startTurn: startClaudeTurn,
   session: claudeSession,
 } satisfies AgentRunnerSide;

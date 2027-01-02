@@ -814,14 +814,15 @@ async function runRemoteFault(fault: Fault, probe?: HandoffProbe) {
         ? {
             ...receipt(command),
             stopReason: "error",
-            errorMessage: "You've hit your session limit. Retry-After: 120",
+            errorMessage: "usage limit reached",
+            agentFailure: { kind: "usage_limit", resetsAt: clockNow() + 120_000 },
           }
         : outage
           ? {
               ...receipt(command),
               stopReason: "error",
-              errorMessage:
-                "Internal error: API Error: 500 Internal server error. This is a server-side issue, usually temporary — try again in a moment.",
+              errorMessage: "api_error: temporary provider failure.",
+              agentFailure: { kind: "unknown" },
             }
           : { ...receipt(command), candidateSha, closeoutReport: passedReport(candidateSha) },
     });
@@ -1014,7 +1015,8 @@ async function runRemoteFault(fault: Fault, probe?: HandoffProbe) {
           await health.submit(runnerId, {
             ...receipt(command),
             stopReason: "error",
-            errorMessage: "You've hit your session limit. Retry-After: 120",
+            errorMessage: "usage limit reached",
+            agentFailure: { kind: "usage_limit", resetsAt: clockNow() + 120_000 },
           });
         } else if (command.type === "probe")
           await health.submit(runnerId, {

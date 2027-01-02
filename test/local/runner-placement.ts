@@ -287,7 +287,7 @@ export async function probeRunnerPlacement(
             runnerId: "own",
             finishedAt: now,
             result: result(quotaCommand, "implementation-model", {
-              errorMessage: "Rate limit exceeded; retry in 30 minutes",
+              agentFailure: { kind: "usage_limit", resetsAt: now + 1_800_000 },
               stopReason: "error",
             }),
           }),

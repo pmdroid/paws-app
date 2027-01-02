@@ -65,7 +65,7 @@ export type FakeStep =
   | { type: "crash" }
   | { type: "hang" }
   | { type: "auth_error" }
-  | { type: "turn_error"; message: string; data: Record<string, unknown> }
+  | { type: "turn_error"; message: string; data?: Record<string, unknown>; code?: number }
   | {
       type: "end";
       usage?: Record<string, unknown>;

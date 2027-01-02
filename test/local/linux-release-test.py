@@ -592,7 +592,7 @@ class AgentInstallation(unittest.TestCase):
         self.registry.publish(name, version, metadata, files)
         folder = pathlib.Path(tempfile.mkdtemp(dir=self.work)) / "lock"
         lockfile = lock_packages(self.registry, folder, {"name": agent, "dependencies": {name: version}})
-        program = {"package": name, "command": command, "args": [], "limitPhrases": [], "restoresSessions": False}
+        program = {"package": name, "command": command, "args": [], "restoresSessions": False}
         declared = {"agent": agent, "version": version, "program": program, **({"review": review} if review else {}), "lockfile": lockfile}
         return {"id": hashlib.sha256(json.dumps(declared).encode()).hexdigest(), **declared}
 

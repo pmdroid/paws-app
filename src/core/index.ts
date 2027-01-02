@@ -239,7 +239,6 @@ export {
   recoveryBudgetIn,
   type RecoveryStop,
   hostDiskFullReason,
-  isAgentServiceError,
   isDiskFullText,
   isHostDiskFull,
   isFailedCall,
@@ -312,14 +311,7 @@ export {
   RETRY_NEW_VM,
   RUNNER_OVERLOADED_REASON,
 } from "./out-of-memory";
-export {
-  apiKeyUsedUp,
-  quotaSignal,
-  USAGE_LIMIT_RETRY_MS,
-  usageLimitCause,
-  usageLimitNotice,
-  type QuotaSignal,
-} from "./quota";
+export { USAGE_LIMIT_RETRY_MS, usageLimitCause, usageLimitNotice } from "./quota";
 export { cleanLogLines, logTail } from "./check-log";
 export { mapLimited } from "./map-limited";
 export { ULID_PATTERN, ulid } from "./ulid";
