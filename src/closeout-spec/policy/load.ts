@@ -8,6 +8,7 @@ import type {
   ResolvedPolicy,
   ResolvedPolicyPresent,
 } from "../types";
+import { blockReason } from "../types";
 import { decodeUtf8, tryParseYamlValue } from "./document";
 import type { GitBlob, GitReader, PolicyReadError } from "./git";
 import { repoPath } from "./paths";
@@ -42,7 +43,8 @@ export async function loadPolicy(input: LoadPolicyInput): Promise<PolicyLoadOutc
       staged.message === UNREAD_POLICY && !staged.kind ? undefined : confirmed.commit,
     );
   const loaded = loadMemoryPolicy(staged.files);
-  if (!loaded.ok) return blocked("repo", loaded.message, {}, confirmed.commit);
+  if (!loaded.ok)
+    return { ...blocked("repo", loaded.message, {}, confirmed.commit), ...blockReason(loaded) };
   if (loaded.absent) return { ok: true, policy: ABSENT_POLICY, warnings: [] };
   return {
     ok: true,

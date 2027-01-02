@@ -381,6 +381,7 @@ export type PolicyLoadResult =
       retryAfterMs?: number;
       // Why: Nobody read the commit that the rules come from, so nothing is known about the rules.
       unread?: true;
+      unsupportedField?: string;
     };
 
 export type Finding = {
@@ -526,7 +527,17 @@ export type DecisionPolicy = {
   absent: boolean;
 };
 
-export type DecisionDocument = {
+/* Why: What the message of a blocked decision says and code needs: the code host didn't answer, or main's policy has a field that this Paws doesn't know. */
+export type BlockReason = { hostUnreachable?: true; unsupportedField?: string };
+
+export function blockReason({ hostUnreachable, unsupportedField }: BlockReason): BlockReason {
+  return {
+    ...(hostUnreachable ? { hostUnreachable } : {}),
+    ...(unsupportedField === undefined ? {} : { unsupportedField }),
+  };
+}
+
+export type DecisionDocument = BlockReason & {
   specVersion: SpecVersion;
   decision: DecisionName;
   gate: Gate;

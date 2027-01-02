@@ -1,7 +1,8 @@
 export { anyPathMatches } from "./policy/paths";
-export { DraftCiTimeout, DraftConflict, SPEC_COMMIT, SPEC_VERSION } from "./types";
+export { blockReason, DraftCiTimeout, DraftConflict, SPEC_COMMIT, SPEC_VERSION } from "./types";
 
 export type {
+  BlockReason,
   CandidateIdentity,
   CiProvenance,
   CiResult,

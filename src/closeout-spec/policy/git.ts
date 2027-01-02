@@ -27,7 +27,9 @@ export class PolicyReadUnavailable extends Error {
   }
 }
 
-export type CommitLookup = { sha: string } | { sha: null; outcome: string; repository?: string };
+export type CommitLookup =
+  | { sha: string }
+  | { sha: null; outcome: string; repository?: string; unreachable?: true };
 
 export type GitReader = {
   fetchOriginMain(repo: string): Promise<{ ok: true; commit: string } | GitFailure>;
