@@ -1,7 +1,13 @@
+import { rm } from "node:fs/promises";
+import { join } from "node:path";
 import { mergeBaseOf, type MergeBase } from "../acp";
+import { gitTempDirectory } from "../git";
 import { shortCommit } from "../questions";
 
-export type GitRead = (args: string[]) => Promise<string>;
+export type GitRead = (
+  args: string[],
+  options?: { env?: NodeJS.ProcessEnv; input?: string },
+) => Promise<string>;
 
 export type CandidateSize = { head: string; lines: number; files: number };
 
@@ -27,29 +33,58 @@ export async function candidateSize(
   resolve: MergeBase = (a, b) => mergeBaseOf(repo, a, b),
 ): Promise<CandidateSize> {
   const fork = await resolve(base, head);
-  const files = numstat(
-    await git([
-      "-C",
-      repo,
-      // Why: A bare mirror has no working tree, so the attributes come from the measured commit.
-      "-c",
-      `attr.tree=${head}`,
-      "diff",
-      "--numstat",
-      "--no-renames",
-      `${fork}..${head}`,
-      "--",
-      ":(exclude,glob)**/drizzle*/meta/*_snapshot.json",
-      ":(exclude,attr:-diff)",
-      ":(exclude,attr:linguist-generated)",
-      ":(exclude,attr:linguist-generated=true)",
-    ]),
-  );
+  const [reviewed, changed] = await Promise.all([
+    reviewedPaths(git, repo, fork, head),
+    git(["-C", repo, "diff", "--numstat", "--no-renames", "-z", `${fork}..${head}`, "--"]),
+  ]);
+  const files = numstat(changed).filter((file) => reviewed.has(file.path));
   return {
     head,
     lines: files.reduce((total, file) => total + file.added + file.removed, 0),
     files: files.length,
   };
+}
+
+async function reviewedPaths(
+  git: GitRead,
+  repo: string,
+  fork: string,
+  head: string,
+): Promise<Set<string>> {
+  const snapshots = ":(exclude,glob)**/drizzle*/meta/*_snapshot.json";
+  const range = `${fork}..${head}`;
+  const input = await git([
+    "-C",
+    repo,
+    "diff",
+    "--name-only",
+    "--no-renames",
+    "-z",
+    range,
+    "--",
+    snapshots,
+  ]);
+  const paths = new Set(input.split("\0").filter((path) => path !== ""));
+  if (paths.size === 0) return paths;
+  const folder = await gitTempDirectory("paws-attributes-");
+  try {
+    /* Why: Git before 2.43 ignores attr.tree, and a newer one reads the attributes of a bare
+     * mirror from its HEAD. An index of the commit and a work tree make each read that commit. */
+    const env = { ...process.env, GIT_INDEX_FILE: join(folder, "index"), GIT_WORK_TREE: folder };
+    await git(["-C", repo, "read-tree", head], { env });
+    const attributes = await git(
+      ["-C", repo, "check-attr", "--cached", "--stdin", "-z", "diff", "linguist-generated"],
+      { env, input },
+    );
+    const fields = attributes.split("\0");
+    for (let at = 0; at + 2 < fields.length; at += 3) {
+      const [path = "", name, value = ""] = fields.slice(at, at + 3);
+      if (name === "diff" ? value === "unset" : ["set", "true"].includes(value)) paths.delete(path);
+    }
+    return paths;
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
 }
 
 export function candidateGrowth(rounds: readonly CandidateSize[], limit: number): Growth | null {
@@ -83,12 +118,11 @@ export async function narrowBackHandoff(
   const { current, smaller } = growth;
   const fork = await resolve(base, current.head);
   const from = smaller?.head ?? base;
-  const [changed, grown, log] = await Promise.all([
-    git(["-C", repo, "diff", "--name-only", "--no-renames", "-z", `${fork}..${current.head}`]),
-    git(["-C", repo, "diff", "--numstat", "--no-renames", from, current.head, "--"]),
+  const [candidateFiles, grown, log] = await Promise.all([
+    reviewedPaths(git, repo, fork, current.head),
+    git(["-C", repo, "diff", "--numstat", "--no-renames", "-z", from, current.head, "--"]),
     git(["-C", repo, "log", "--no-merges", "--format=%h %s", current.head, `^${from}`, `^${base}`]),
   ]);
-  const candidateFiles = new Set(changed.split("\0").filter((path) => path !== ""));
   const files = numstat(grown)
     .filter((file) => candidateFiles.has(file.path))
     .sort((left, right) => right.added + right.removed - (left.added + left.removed));
@@ -140,8 +174,8 @@ function listed(lines: readonly string[]): string[] {
 
 function numstat(output: string): GrownFile[] {
   return output
-    .split("\n")
-    .filter((line) => line.trim() !== "")
+    .split("\0")
+    .filter((line) => line !== "")
     .map((line) => {
       const [added = "", removed = "", ...path] = line.split("\t");
       return {
