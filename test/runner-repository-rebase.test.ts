@@ -32,6 +32,7 @@ const env = {
   GIT_COMMITTER_NAME: "Author",
   GIT_COMMITTER_EMAIL: "author@example.invalid",
 };
+const SESSION = "Paws-Session: 01KDEXAMPLE0000000000000";
 const bot = {
   login: "paws-test[bot]",
   name: "Paws",
@@ -74,14 +75,14 @@ function fixture(options: { conflict?: boolean; shape?: "three" | "single" } = {
   git(["checkout", "-q", "-b", branch], source);
   let head: string;
   if (options.shape === "single") {
-    head = commit("shared.txt", "only\n", `only commit\n\nWhy it exists.\n\n${ADA}`);
+    head = commit("shared.txt", "only\n", `only commit\n\nWhy it exists.\n\n${ADA}\n${SESSION}`);
   } else if (options.shape === "three") {
     commit("shared.txt", "one\n", `first change\n\n${ADA}`, "First <first@acme.dev>");
-    commit("branch.txt", "two\n", `second change\n\n${ADA}`);
+    commit("branch.txt", "two\n", `second change\n\n${ADA}\n${SESSION}`);
     head = commit(
       options.conflict ? "main.txt" : "other.txt",
       "three\n",
-      `third change\n\n${GRACE}`,
+      `third change\n\n${GRACE}\n${SESSION}`,
     );
   } else {
     commit(options.conflict ? "main.txt" : "shared.txt", "branch one\n", "branch one");
@@ -199,7 +200,7 @@ test("a 3-commit branch on a moved main becomes one commit titled for the pull r
   ]);
   expect(git(["show", `${result.head}:main.txt`], f.origin)).toBe("main moved");
   expect(git(["log", "-1", "--format=%B", result.head], f.origin)).toBe(
-    `${TITLE}\n\nfirst change\nsecond change\nthird change\n\n${ADA}\n${GRACE}`,
+    `${TITLE}\n\nfirst change\nsecond change\nthird change\n\n${ADA}\n${GRACE}\n${SESSION}`,
   );
   expect(git(["log", "-1", "--format=%an <%ae>|%ce", result.head], f.origin)).toBe(
     "First <first@acme.dev>|88+paws-test[bot]@users.noreply.github.com",
@@ -221,7 +222,7 @@ test("a single-commit branch keeps its message", async () => {
   if (result.outcome !== "rebased") throw new Error(JSON.stringify(result));
   expect(git(["rev-parse", `${result.head}^`], f.origin)).toBe(f.command.main);
   expect(git(["log", "-1", "--format=%B", result.head], f.origin)).toBe(
-    `only commit\n\nWhy it exists.\n\n${ADA}`,
+    `only commit\n\nWhy it exists.\n\n${ADA}\n${SESSION}`,
   );
   f.clean();
 });
@@ -259,7 +260,12 @@ test("a candidate for a moved branch lands on its tip as one commit", async () =
   for (const name of ["c1", "c2"]) {
     writeFileSync(join(f.source, `${name}.txt`), `${name}\n`);
     git(["add", "."], f.source);
-    git(["commit", "-q", "-m", `candidate ${name}\n\n${ADA}`], f.source, undefined, identity);
+    git(
+      ["commit", "-q", "-m", `candidate ${name}\n\n${ADA}\n${SESSION}`],
+      f.source,
+      undefined,
+      identity,
+    );
   }
   const sha = git(["rev-parse", "HEAD"], f.source);
   const path = join(f.root, "candidate.bundle");
@@ -273,7 +279,7 @@ test("a candidate for a moved branch lands on its tip as one commit", async () =
   expect(await f.publish(rebased, f.command.head)).toMatchObject({ state: "published" });
   expect(git(["rev-parse", `${published}^`], f.origin)).toBe(f.command.head);
   expect(git(["log", "-1", "--format=%B", published], f.origin)).toBe(
-    `${TITLE}\n\ncandidate c1\ncandidate c2\n\n${ADA}`,
+    `${TITLE}\n\ncandidate c1\ncandidate c2\n\n${ADA}\n${SESSION}`,
   );
   expect(git(["show", `${published}:c2.txt`], f.origin)).toBe("c2");
   await validateCandidateAttribution(f.origin, f.command.head, published, policy, {

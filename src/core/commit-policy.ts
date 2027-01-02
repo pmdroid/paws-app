@@ -6,6 +6,8 @@ import type { CommitBot } from "./repository-access";
 export type GitCommitPolicy = {
   bot: CommitBot;
   credit: CommitBot | null;
+  /* Invariant: The id of the work, as `session_read` takes it. Absent when the repository turned the line off. */
+  session?: string;
 };
 const COMMIT_EMAIL = /^[^\s<>@]+@[^\s<>@]+$/;
 
@@ -21,11 +23,24 @@ export function policyCoauthors(policy: GitCommitPolicy): CommitBot[] {
   return [human];
 }
 
+const SESSION_LINE = /^Paws-Session:/i;
+
+export function sessionTrailer(session: string): string {
+  return `Paws-Session: ${session}`;
+}
+
 export function commitPolicyMessage(message: string, policy: GitCommitPolicy): string {
-  const trailers = policyCoauthors(policy).map(
-    (human) => `Co-authored-by: ${human.name} <${human.email}>`,
-  );
-  return `${message.trim()}${trailers.length ? `\n\n${trailers.join("\n")}` : ""}\n`;
+  const trailers = [
+    ...policyCoauthors(policy).map((human) => `Co-authored-by: ${human.name} <${human.email}>`),
+    ...(policy.session ? [sessionTrailer(policy.session)] : []),
+  ];
+  // Why: A squash summary can repeat the line of an earlier commit, and the message holds it once.
+  const text = message
+    .split("\n")
+    .filter((line) => !SESSION_LINE.test(line))
+    .join("\n")
+    .trim();
+  return `${text}${trailers.length ? `\n\n${trailers.join("\n")}` : ""}\n`;
 }
 
 export const COAUTHOR_REJECTION =
@@ -161,7 +176,7 @@ export function policyPullRequestCredit(policy: GitCommitPolicy): string {
   return `Credit: ${url ? `[@${human.login}](${url})` : `@${human.login}`}`;
 }
 
-export function commitCoauthorTrailers(message: string): string[] {
+function messageTrailers(message: string, name: RegExp): string[] {
   const block = message
     .trimEnd()
     .split(/\n\s*\n/)
@@ -169,8 +184,16 @@ export function commitCoauthorTrailers(message: string): string[] {
     .split("\n");
   if (block.some((line) => !/^[A-Za-z0-9-]+:[ \t]+\S/.test(line))) return [];
   return block
-    .filter((line) => /^Co-authored-by:/i.test(line))
+    .filter((line) => name.test(line))
     .map((line) => line.slice(line.indexOf(":") + 1).trim());
+}
+
+export function commitCoauthorTrailers(message: string): string[] {
+  return messageTrailers(message, /^Co-authored-by:/i);
+}
+
+export function commitSessionTrailer(message: string): string | undefined {
+  return messageTrailers(message, SESSION_LINE).at(-1);
 }
 
 export async function assertDescendsFromAny(

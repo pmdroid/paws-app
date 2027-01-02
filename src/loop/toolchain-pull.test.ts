@@ -72,6 +72,7 @@ test("a toolchain question without mise.toml opens one pull request with exactly
     item: item(1),
     repository,
     host: fake.host,
+    session: "01KDEXAMPLE0000000000000",
     journal: (line) => lines.push(line),
   });
   expect(context).toBe(
@@ -86,6 +87,9 @@ test("a toolchain question without mise.toml opens one pull request with exactly
   expect(fake.changes[0]!.state).toBe("open");
   expect(fake.git.run(["log", "-1", "--format=%an %s", "paws/toolchain"])).toBe(
     "Fake host Declare the tools Paws runners need in mise.toml",
+  );
+  expect(fake.git.run(["log", "-1", "--format=%b", "paws/toolchain"]).trim()).toBe(
+    "Paws-Session: 01KDEXAMPLE0000000000000",
   );
   expect(fake.git.run(["diff", "--name-only", "main", "paws/toolchain"])).toBe("mise.toml");
   expect(lines).toEqual([]);
@@ -143,7 +147,10 @@ test("a branch left over from a closed pull request starts again from main", asy
   fake.git.run(["checkout", "-q", "-b", "paws/toolchain"]);
   fake.git.commit({ "old.txt": "old\n" });
   fake.git.run(["checkout", "-q", "main"]);
-  const asked = { question: question([{ name: "node", version: "22" }]), repository };
+  const asked = {
+    question: question([{ name: "node", version: "22" }]),
+    repository,
+  };
   expect(await toolchainPullContext({ ...asked, item: item(1), host: fake.host })).toContain(
     "changes/1",
   );

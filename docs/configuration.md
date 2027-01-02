@@ -98,6 +98,31 @@ A plan works only with its own agent: the Claude plan with Claude, the ChatGPT p
 - Claude and Codex start a new session for each turn. OpenCode continues its session.
 - The agent's maker may not support the model. Paws shows a note on the work when it knows that.
 
+## The session line in commits
+
+Every commit that Paws makes for a piece of work ends with a `Paws-Session` line, in the same block as `Co-authored-by`. All commits of that work, and the commit that merges it, have the same line, so you can find the work behind a commit.
+
+```text
+Retry the webhook when the tracker answers 429
+
+Co-authored-by: Ada <ada@example.com>
+Paws-Session: 01KDEXAMPLE0000000000000
+```
+
+The line holds only the ID of the work, never the address of your Paws.
+
+- To open the work, add the ID to `/dashboard/issues/` on your Paws. The page needs a sign-in, and a person without access to the work sees that it wasn't found.
+- An agent passes the ID to its `session_read` tool to read what was done and why.
+
+To leave the line out, add this to the repository's `.agents/paws.yaml`:
+
+```yaml
+commits:
+  session_line: false
+```
+
+A change applies to work that starts after it.
+
 ## Settings
 
 Workspace admins change settings under **Workspace** in the dashboard. Invalid saved settings stop startup with what to change. A saved section this Paws does not know, such as one a newer or older build wrote, does not stop startup: Paws ignores it and journals its name.

@@ -35,6 +35,7 @@ export {
   GITHUB_SIGN_IN_CALLBACK,
 } from "./github-sign-in";
 export { delegatorCommitCredit, delegatorPullRequestToken } from "./commit-attribution";
+export { commitSession } from "./commit-session";
 
 export { readWorkspaceJson } from "./administration";
 
