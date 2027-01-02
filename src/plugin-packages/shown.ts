@@ -61,6 +61,17 @@ export function partsOf(manifest: PluginManifest) {
   };
 }
 
+/* Security: What Paws says in the words of a VM provider, so an admin sees it before the install. */
+export function vmWordsOf({ words }: PluginManifest) {
+  if (!words) return;
+  return {
+    stages: Object.values(words.stages ?? {}),
+    failures: Object.values(words.failures ?? {}).map(({ line, who }) => ({
+      ...{ line, who: who ?? null },
+    })),
+  };
+}
+
 function definitionOf(manifest: PluginManifest, ownSettings: boolean): PluginDefinition {
   const { kind, id, apiVersion, version, needs, hosts, worksWith, repositoryEvent } = manifest;
   const definition = {

@@ -168,7 +168,7 @@ async function setup(wait: PullFeedbackWait = { quietMs: 60_000, maxMs: 300_000 
       return left === "left" ? "removed" : left;
     },
     pullHead: async () => state.pullHead,
-    fixRoundLimit: () => syncSteps(() => state.limit),
+    fixAttemptLimit: async () => state.limit,
     closeoutFindings: async () => {
       const during = state.during;
       state.during = null;
@@ -207,7 +207,6 @@ async function setup(wait: PullFeedbackWait = { quietMs: 60_000, maxMs: 300_000 
     mergeLane: async () => "",
     voice: {
       thought: () => syncSteps(() => {}),
-      status: () => syncSteps(() => {}),
       afterPullRequest: () => {},
       flush: async () => {},
     },

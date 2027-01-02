@@ -24,13 +24,12 @@ afterEach(async () => {
   for (const close of open.splice(0)) await close();
 });
 
+/* Why: The status line counts the checks, so it reads these once for the whole page, without their output. */
+const STATUS_TABLES = ["closeout_step", "closeout_progress"];
 const DETAIL_TABLES = [
-  "closeout_step",
-  "closeout_progress",
   "closeout_round",
   "agent_closeout_event",
   "evidence",
-  "question",
   "runner_transcript",
   "runner_transcript_chunk",
   "ci_round",
@@ -156,14 +155,13 @@ test("the merge queue reads queue facts, issue summaries and banners for the rea
     [1, "ENG-1", "ci"],
     [2, "ENG-2", "ahead"],
   ]);
-  expect(queue.entries[1]?.detail).toBe("Starts when #1 merges");
   expect(queue.entries[1]?.after).toEqual({ itemId: "ENG-1", files: [] });
-  const noActivity = expect.objectContaining({ code: "no_activity", kind: "unknown" });
+  const status = expect.objectContaining({ means: "waiting" });
   expect(queue.issues).toEqual([
     {
       id: "ENG-2",
       mergePhase: "queued",
-      currentPhase: noActivity,
+      status,
       title: "Title ENG-2",
       owner: null,
       ownerId: null,
@@ -174,7 +172,7 @@ test("the merge queue reads queue facts, issue summaries and banners for the rea
     {
       id: "ENG-1",
       mergePhase: "queued",
-      currentPhase: noActivity,
+      status,
       title: "Title ENG-1",
       owner: null,
       ownerId: null,
@@ -192,6 +190,10 @@ test("the merge queue reads queue facts, issue summaries and banners for the rea
   expect(JSON.stringify(queue)).not.toContain("check output");
   for (const table of DETAIL_TABLES)
     expect(reads.join("\n")).not.toMatch(new RegExp(`\\b${table}\\b`));
+  for (const table of STATUS_TABLES)
+    expect(reads.filter((query) => query.includes(`from "${table}"`)).length).toBeLessThanOrEqual(
+      1,
+    );
   const riskReads = reads.filter((query) => /\bcandidate_risk\b/.test(query));
   expect(riskReads).toHaveLength(1);
   expect(riskReads[0]).toStartWith('select "item_id", "changed_paths"::text from "candidate_risk"');

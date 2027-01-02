@@ -57,7 +57,6 @@ import {
 import { handleStatusRequest } from "../server/handler";
 import { createLiveStatusProvider, STATUS_RECENT_LIMIT, STATUS_RECENT_MS } from "./provider";
 import { issueRecords } from "../../test/issue-records";
-import { waitReason } from "../client/format";
 import { renderMergeQueue } from "../client/merge-queue";
 
 const open: Array<() => Promise<void>> = [];
@@ -1258,12 +1257,11 @@ describe("live status provider", () => {
         entry.position,
         entry.itemId,
         entry.waitingFor,
-        entry.detail,
       ]),
     ).toEqual([
-      ["acme/platform", 1, "ENG-11", "ci", null],
-      ["acme/platform", 2, "ENG-12", "ahead", "Starts when #1 merges"],
-      ["acme/web", null, "ENG-13", "review", "Waiting for an approving review."],
+      ["acme/platform", 1, "ENG-11", "ci"],
+      ["acme/platform", 2, "ENG-12", "ahead"],
+      ["acme/web", null, "ENG-13", "review"],
     ]);
     expect(queue.entries[2]?.settings).toEqual({
       order: "ci-green",
@@ -1305,16 +1303,11 @@ describe("live status provider", () => {
     const parsed = parseMergeQueueResponse(await provider.mergeQueue());
     if (!parsed.ok) throw new Error(parsed.error);
     expect(
-      parsed.response.entries.map((entry) => [
-        entry.position,
-        entry.itemId,
-        entry.waitingFor,
-        entry.detail,
-      ]),
+      parsed.response.entries.map((entry) => [entry.position, entry.itemId, entry.waitingFor]),
     ).toEqual([
-      [1, "ENG-21", "closeout", "Re-checking, keeps its place."],
-      [2, "ENG-22", "ci", null],
-      [3, "ENG-23", "ahead", "Starts when ENG-22 merges"],
+      [1, "ENG-21", "closeout"],
+      [2, "ENG-22", "ci"],
+      [3, "ENG-23", "ahead"],
     ]);
     const items = new Map(
       (await issueRecords(provider)).issues.map((item) => [item.id, item.mergeQueue]),
@@ -1354,10 +1347,7 @@ describe("live status provider", () => {
     expect(detail.response.issue.hostDiskFull).toBe(reason);
     const queue = parseMergeQueueResponse(await provider.mergeQueue());
     if (!queue.ok) throw new Error(queue.error);
-    expect(queue.response.entries[0]).toMatchObject({
-      detail: reason,
-      wait: { code: "disk_full" },
-    });
+    expect(queue.response.entries[0]).toMatchObject({ wait: { code: "disk_full" } });
 
     await updateJob(db, job, { lastError: "push failed: permission denied" });
     expect((await provider.issue("ENG-31"))?.issue.hostDiskFull).toBeUndefined();
@@ -1433,7 +1423,7 @@ describe("live status provider", () => {
     const html = renderMergeQueue(parsed.response);
     expect(html.match(/data-merge-lane=/g)).toHaveLength(1);
     expect(html).toContain(" · pmdroid/paws-app</span>");
-    expect(html).not.toContain("unknown");
+    expect(html.replaceAll("ds-glyph-unknown", "")).not.toContain("unknown");
     expect(html).not.toContain("repository not known");
   });
 
@@ -2084,7 +2074,10 @@ describe("live status provider", () => {
       queue: "run.reverify",
       payload: { itemId: item.id, capacityWait: { since: now, attempt: 0, runnerIds: ["box"] } },
     });
-    expect((await read()).waiting).toEqual({ kind: "slot" });
+    expect((await read()).waiting).toEqual({
+      kind: "line",
+      line: "waiting for a free runner slot",
+    });
     const offline = createLiveStatusProvider(db, { now: () => new Date(now + 300_000) });
     expect((await offline.issue(item.id))!.verdicts[0]!.checks[0]!.waiting).toBeNull();
     const resetsAt = now + 240_000;
@@ -2097,11 +2090,9 @@ describe("live status provider", () => {
       resetsAt,
       resumeAt: resetsAt,
     });
-    const reset = new Date(resetsAt).toISOString();
     expect((await read()).waiting).toEqual({
-      kind: "usage_limit",
-      agent: "codex",
-      resetsAt: reset,
+      kind: "line",
+      line: "waiting: Codex usage limit until Tue 22:17 UTC",
     });
     await step("passed", now + 200_000, { durationMs: 180_000, tokens: 52_000 });
     await step("passed", now + 900_000);
@@ -2354,7 +2345,6 @@ describe("live status provider", () => {
     const list = await createLiveStatusProvider(db).issues();
     const item = list.issues.find((entry) => entry.id === "PAS-710")!;
     expect(item.blockers).toEqual(named ? ["PAS-709"] : []);
-    expect(waitReason(item)).toBe(named ? "Blocked by PAS-709" : "Waiting to start");
   });
 
   test("task blocks use the latest item on a Linear issue and skip issues with no item", async () => {

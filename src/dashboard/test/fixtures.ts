@@ -2,6 +2,7 @@ import {
   issueListItem,
   parseOverviewResponse,
   overviewQuestion,
+  type OverviewIssue,
   type OverviewResponse,
   type QuestionCard,
   type QuestionDetailResponse,
@@ -11,9 +12,11 @@ import {
   type MergeQueueResponse,
   type StatusCheck,
   type StatusCiRound,
+  type StatusCurrentPhase,
   type StatusDeadDelivery,
   type StatusEvidence,
   type StatusItem,
+  type Means,
   type StatusItemEvent,
   type StatusItemRisk,
   type StatusTrackerAlert,
@@ -26,15 +29,83 @@ import {
   type StatusRun,
   type StatusSource,
   type StatusVerdict,
+  type WorkStatus,
+  type WorkStatusStep,
 } from "../src/contract";
 import type { CloseoutView } from "../src/client/closeout";
 import type { Route } from "../src/client/route";
+
+type StatusFacts = Pick<StatusItem, "state" | "blockers" | "currentPhase"> & {
+  status?: WorkStatus | undefined;
+  workState?: string | undefined;
+};
+const BUILD = "Build it";
+const CHECK = "Check and review it";
+const MERGE = "Merge the commit that passed";
+const SAID: Record<StatusItem["state"], readonly [Means, string, string, string | null]> = {
+  queued: ["not_started", "not_started", "Not started", null],
+  planning: ["working", "running", "Running", BUILD],
+  running: ["working", "running", "Running", BUILD],
+  verifying: ["working", "running", "Running", CHECK],
+  awaiting_input: ["person", "question", "Waiting for your answer", BUILD],
+  needs_human: ["person", "needs_human", "Stopped and needs a person", CHECK],
+  merge_queue: ["waiting", "merge_turn", "Waiting for its merge turn", MERGE],
+  merged: ["done", "merged", "Merged", null],
+  completed: ["done", "completed", "Completed", null],
+  stopped: ["cancelled", "stopped", "Stopped", null],
+};
+const KINDS: Record<StatusCurrentPhase["kind"], Means> = {
+  ...({ working: "working", waiting: "waiting", attention: "person" } as const),
+  ...({ inactive: "paused", unknown: "unknown" } as const),
+};
+export function workStatus(over: Partial<WorkStatus> = {}): WorkStatus {
+  return {
+    ...{ means: "working", code: "running", line: "Running", facts: {}, who: null, act: null },
+    ...{ since: null, until: null, lastSignalAt: null, outcome: null, step: null, silent: 0 },
+    ...over,
+  };
+}
+export const workStep = (over: Partial<WorkStatusStep> & Pick<WorkStatusStep, "id" | "title">) =>
+  ({
+    ...{ means: "not_started", code: "not_started", line: "Not started", facts: {}, who: null },
+    ...{ act: null, since: null, until: null, lastSignalAt: null, plugin: null, optional: false },
+    ...{ again: false, tries: null, asks: false, silent: false },
+    ...over,
+  }) satisfies WorkStatusStep;
+const stepNamed = (title: string) => ({ run: null, id: title, title, plugin: null });
+/* Why: The demo data says where the work stands. The server would say this about it. */
+export function statusFixture(work: StatusFacts): WorkStatus {
+  if (work.status) return work.status;
+  const [means, code, line, title] = SAID[work.state];
+  const outcome = work.state === "merged" || work.state === "completed" ? work.state : null;
+  if (work.workState === "paused")
+    return workStatus({ means: "paused", code: "paused", line: "Paused" });
+  if (work.workState === "failed")
+    return workStatus({ means: "failed", code: "failed", line: "Failed" });
+  const phase = work.currentPhase;
+  if (phase)
+    return workStatus({
+      ...{ means: outcome ? "done" : KINDS[phase.kind], code: phase.code, line: phase.text },
+      outcome,
+      ...{ since: phase.since, lastSignalAt: phase.lastSignalAt },
+    });
+  if (work.state === "queued" && work.blockers.length)
+    return workStatus({
+      ...{ means: "waiting", code: "blocked", line: `Waiting for ${work.blockers.join(", ")}` },
+    });
+  return workStatus({ means, code, line, outcome, step: title === null ? null : stepNamed(title) });
+}
+export type FixtureItem = Omit<StatusItem, "status"> & { status?: WorkStatus };
+export const withStatus = (work: FixtureItem): StatusItem => ({
+  ...work,
+  status: statusFixture(work),
+});
 
 export interface FullStatus {
   source: StatusSource;
   generatedAt: string;
   project: StatusProject;
-  items: StatusItem[];
+  items: FixtureItem[];
   runs: StatusRun[];
   questions: StatusQuestion[];
   verdicts: StatusVerdict[];
@@ -373,11 +444,9 @@ const FIXTURE: FullStatus = {
       position: 1,
       itemId: "ENG-101",
       repository: "acme/platform",
-      enqueuedAt: "2026-10-09T21:05:00.000Z",
       acceptedAt: "2026-10-09T21:05:00.000Z",
       waitingFor: "ci",
       wait: { code: "branch_updated", main: "a1c9e07" },
-      detail: "Branch updated onto main a1c9e07, waiting for CI.",
       settings: { order: "queue", mainMoved: "ci", rule: null },
       steps: [
         { name: "Rebase onto main", state: "run", detail: "a1c9e07 → main" },
@@ -451,7 +520,9 @@ export function issueCiFixture() {
 export function issueResource(full: FullStatus, id: string): IssueDetailResponse {
   const mine = <T extends { itemId: string }>(entries: readonly T[] | undefined): T[] =>
     structuredClone(entries ?? []).filter((entry) => entry.itemId === id);
-  const sessions = structuredClone(full.items).filter((entry) => entry.id === id);
+  const sessions = structuredClone(full.items)
+    .map(withStatus)
+    .filter((entry) => entry.id === id);
   const issue = sessions.find((entry) => entry.endedAt === undefined) ?? sessions[0]!;
   return {
     source: full.source,
@@ -476,6 +547,7 @@ export function issueResource(full: FullStatus, id: string): IssueDetailResponse
     mergeHistory: mine(full.mergeHistory),
     dead: mine(full.dead),
     followUps: [],
+    statusParts: { detail: null, steps: [], rounds: [] },
   };
 }
 
@@ -484,7 +556,7 @@ export function issueList(full: FullStatus): IssueListResponse {
     source: full.source,
     generatedAt: full.generatedAt,
     project: full.project,
-    issues: full.items.map(issueListItem),
+    issues: full.items.map((entry) => issueListItem(withStatus(entry))),
   });
 }
 
@@ -502,7 +574,7 @@ function item(input: {
   runId: string | null;
   pr: number | null;
   timeline?: StatusItemEvent[];
-}): StatusItem {
+}): FixtureItem {
   const pr =
     input.pr === null
       ? null
@@ -732,18 +804,11 @@ export function mergeQueueOf(full: FullStatus): MergeQueueResponse {
     project: full.project,
     entries: full.mergeQueue,
     history: full.mergeHistory ?? [],
-    issues: full.items.map(
-      ({ id, title, owner, project, pr, branch, mergePhase, currentPhase }) => ({
-        id,
-        title,
-        owner,
-        project,
-        pr,
-        branch,
-        ...(mergePhase ? { mergePhase } : {}),
-        ...(currentPhase ? { currentPhase } : {}),
-      }),
-    ),
+    issues: full.items.map((entry) => {
+      const { id, title, owner, project, pr, branch, mergePhase } = entry;
+      const row = { id, title, owner, project, pr, branch, status: statusFixture(entry) };
+      return mergePhase ? { ...row, mergePhase } : row;
+    }),
     pushOutages: full.pushOutages ?? [],
   };
 }
@@ -798,22 +863,27 @@ export function questionReaders(
   };
 }
 
+function inboxFixture(work: FixtureItem, at: string): OverviewIssue["inbox"] {
+  const { id, state, pr } = work;
+  if (state === "merged")
+    return { kind: state, id, at, text: pr ? `Merged #${pr.number}` : "Merged" };
+  if (!pr || state === "completed" || state === "stopped") return undefined;
+  return { kind: "pull", id: `${pr.number}`, at, text: `Pull request #${pr.number} is open` };
+}
+
 export function overviewOf(full: FullStatus): OverviewResponse {
   const mergeEntries = new Map(full.mergeQueue.map((entry) => [entry.itemId, entry]));
-  const runs = new Map(full.runs.map((run) => [run.id, run]));
   const parsed = parseOverviewResponse(
     JSON.parse(
       JSON.stringify({
         source: full.source,
         generatedAt: full.generatedAt,
         issues: full.items.map((issue) => {
-          const run = issue.runId ? runs.get(issue.runId) : undefined;
           const verdict = full.verdicts.find((entry) => entry.itemId === issue.id);
           return {
-            ...issue,
-            mergeDetail: mergeEntries.get(issue.id)?.detail ?? undefined,
+            ...withStatus(issue),
+            inbox: inboxFixture(issue, full.generatedAt),
             ciWait: mergeEntries.get(issue.id)?.ciWait,
-            run: run ? { state: run.state, usagePause: run.usagePause } : null,
             verdict: verdict
               ? {
                   decision: verdict.decision,

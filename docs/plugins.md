@@ -512,13 +512,46 @@ on: {
 | ------------------ | ------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
 | `review.completed` | Paws accepted a review                                              | the work, the repository, the commit and up to 200 findings that didn't stop it, most serious first |
 | `branch.checked`   | a check on the newest commit of the default branch started or ended | the repository, the branch, the commit and its checks                                               |
+| `status.changed`   | the status of a piece of work changed                               | the work, its repository, a link, the status and what an admin allows of the issue                  |
 
 - Only repositories that choose the plugin send events to it.
 - Return nothing when you are done. Throw to try again later. Return `{ again: false, reason }` when trying again can't help. Admins see the reason on the plugin's page.
-- One try may take 60 seconds, and Paws tries up to 5 times. Pass `paws.signal` on, so your work stops in time. The signal also comes when Paws stops. The event then arrives again after the start, and that costs no try.
+- One try may take 60 seconds, and Paws tries up to 5 times. [A status](#show-the-status-of-work) is tried for longer. Pass `paws.signal` on, so your work stops in time. The signal also comes when Paws stops. The event then arrives again after the start, and that costs no try.
 - An event can arrive more than once, and in another order. `meta.id` is the same each time, so use it, or a finding's `key`, to do things once.
 - Long work without an `await` stops all of Paws, also other plugins. After 30 seconds [Paws turns the plugin off](#when-a-plugin-keeps-paws-from-working).
 - When `truncated` is set on a review, some findings are missing. Don't treat a missing finding as solved.
+
+### Show the status of work
+
+With `status.changed`, a plugin can show in another place how work is going, such as in a chat. It gets the same status that Paws shows in Linear.
+
+```ts
+on: {
+  "status.changed": async (paws, { sequence, itemId, issue, link, status }) => {
+    const shown = await paws.data.get(cards, itemId);
+    if (shown && shown.value.sequence >= sequence) return;
+    await showCard(itemId, [issue.key, issue.title, status.line], link);
+    await saveShown(itemId, sequence);
+  },
+},
+```
+
+- `status.line` says in one sentence how the work is going. `status.means` is one of a few fixed words, such as `working`, `person`, `done` and `failed`. `status.steps` has the steps of the workflow, and `status.who` says what kind of person has to act, never who. Only show a status. Don't decide anything from its words.
+- Each event holds the whole newest status, so drop the ones before it. `sequence` counts up for each piece of work. Drop an event with a lower number than the one that you show.
+- Two events of the same work never arrive at the same time. A change of a number alone, such as how many checks passed, arrives at most every 2 minutes.
+- When you throw, Paws tries again every 10 minutes with the status of that moment, as long as the work is open and for a day after that. While your plugin is off or its repository doesn't choose it, it gets nothing. After that it gets the newest status.
+- `link` is the page of the work in Paws. It is `null` when Paws has no public address.
+- Work without a repository sends no status, and neither do workflow runs without work.
+
+Words that can name something private stay in Paws until an admin allows them. Declare a setting for each part that your plugin can use, with `z.boolean().default(false)`:
+
+| Setting                | What it lets into the event                                                           |
+| ---------------------- | ------------------------------------------------------------------------------------- |
+| `share_workflow_words` | the titles and lines from your workflow files. Without it, Paws uses words of its own |
+| `share_issue_keys`     | `issue.key`                                                                           |
+| `share_issue_titles`   | `issue.title`                                                                         |
+
+A part is `null` while its setting is off or your plugin doesn't declare it. Only what an admin saves for the workspace counts. A default of `true` turns nothing on. The reason behind a wait, errors, names of people and buttons are never in an event.
 
 ### Take signed messages
 
@@ -644,7 +677,7 @@ agent: {
 - A call holds a `key`. The same call in the same work always has the same key, so pass it on to services that accept one. After a call of a changing tool throws or takes too long, Paws reports it as uncertain and never runs it again for this work.
 - An answer with `isError: true` is an answer too. The same call gets it again.
 - Paws removes secrets that you read with `paws.secret` from the answer.
-- If you declare them, Paws reads three settings of your plugin: `default_for_repositories`, `roles` for tools that only read, and `data_may_leave_item`.
+- If you declare them, Paws reads three settings of your plugin for its tools: `default_for_repositories`, `roles` for tools that only read, and `data_may_leave_item`.
 
 ### Bring tool servers
 
@@ -978,11 +1011,41 @@ export default () =>
 - With `tools: true` the model can use the tools of each MCP server that has the role `helper`. See [Connect a read-only MCP server](#connect-a-read-only-mcp-server). With `code: true` it can also read the workflow's repositories. It can use nothing else.
 - `settle` runs only when the answer fits `answer`. It turns the answer into what the step gives. `choice` is the way the run goes on, and a file uses it as `when: rate.urgent`.
 - A question has 3 minutes, 8 rounds, 12 tool calls and 150,000 tokens. A workspace has 100 questions a day, counted in UTC. Later ones wait until the next day. The tokens count toward the monthly limit of the background helpers.
-- Set `outside: true` on a step that changes something outside of Paws. It then has to take something that a person approved, such as `one(approved(Message))`, and Paws never repeats it by itself.
+- Set `outside: true` on a step that changes something outside of Paws. It then has to take something that a person approved, such as `one(approved(Message))`, and Paws never repeats it by itself. Such a step can't look again either.
+- When your plugin is off, is not installed or misses a setting, its steps wait and the steps beside them go on. An admin sees what to do. The step goes on when the plugin is set up, and the wait takes nothing from its time.
 
 A plugin can't start work. Only a person can, in a decision of the workflow. The work belongs to that person, and its text begins with a line that names your plugin and says that quoted text is no instruction. A person also has to approve the exact commit of the pull request before Paws merges it. A new commit needs a new approval. This also holds for the parts of a split.
 
 Before the install, admins read which triggers and steps the plugin adds, every line that a step can say and which facts may leave Paws.
+
+### Look again later
+
+Some things take longer than one call, such as a deploy that somebody else runs. Return `lookAgainAfterMs` instead of a result, and Paws calls `run` again after that time. Nothing runs until then:
+
+```ts
+import { Evidence, one, Report, step } from "@pmdroid/paws-plugin";
+
+const watch = step([], {
+  title: "Watch the deploy",
+  takes: { report: one(Report) },
+  gives: Evidence,
+  minutes: 90,
+  run: async (paws, { takes }) => {
+    const deploy = await stateOf(takes.report, paws.signal);
+    if (deploy.running) return { lookAgainAfterMs: 30_000 };
+    return { gives: { text: deploy.summary, things: [] } };
+  },
+});
+```
+
+- Paws waits at least 5 seconds and at most 1 hour.
+- `minutes` is how long the whole step may take, from its first call on: 60 when you leave it out and 1440 at most. More looks, tries after an error and restarts of Paws don't move that end. After it the step fails, and Paws takes no result any more.
+- Each call has 5 minutes, or less when the end comes first. Pass `paws.signal` to your own requests.
+- Paws keeps nothing between two calls. `key` is the same in each one, so use it to find what you started.
+- What the step said last stays on the page until the next call says something else.
+- At most four steps of a run work at once. One that waits for its next look doesn't count.
+- After an error Paws tries again, up to three times in a row. To end the step at once, throw a [problem](#say-where-a-step-is).
+- **Retry** by a person gives the step its whole time again.
 
 ### Say where a step is
 
@@ -1022,10 +1085,11 @@ const watch = step([], {
 | -------------------- | -------------------------------------------------------------------------------------------------------------------------- |
 | `working`, `waiting` | While the step runs. Only the newest line counts.                                                                          |
 | `result`             | Once Paws saved the step as done. If the step fails after it, nobody sees the line.                                        |
-| `problem`            | The code throws `paws.problem(…)`. The step fails, and the line is the reason.                                             |
+| `problem`            | The code throws `paws.problem(…)`. The step fails with this line, and Paws doesn't try it again by itself.                 |
 | `person`             | Only for steps without code of their own, such as `asks` and `works`. Paws itself knows when a person has to do something. |
 
-- `who` says who has to act on a `problem` or a `person` state: `starter`, `team`, `admin` or `outside`. `act` can name a button: `plugin-settings`, `connections` or `open-run`.
+- `who` says who has to act on a `problem` or a `person` state: `starter`, `team`, `admin` or `outside`. `act` can name a button: `plugin-settings`, `connections` or `open-run`. Only an admin gets the one to the plugin settings.
+- A step with `outside: true` that throws a problem may have changed something already. The page then says that nobody knows how it ended, and shows your line below.
 - Each fact in a line has a kind. `count` is a whole number, and `public` is a text that may leave Paws. A `name`, such as a host or a customer, stays inside Paws. A `text` only fits into `detail`, a longer text that also stays inside.
 - When a line uses a `name`, `outside` can hold another line for other places. Without it they see none of your words.
 - `running` is what the page shows until the step says something, and `asking` is what it shows while a person decides. They have no facts.
@@ -1150,6 +1214,37 @@ In a VM plugin, `vm.reuseSleeping` says what happens to an issue's VM while the 
 ### Firewall the VM at the provider
 
 A VM plugin keeps its VMs firewalled at the provider; Paws sets up no firewall of its own. Its `adapter.verifyNetwork(name)` applies or checks the provider's firewall for that VM and returns `{ inbound: "closed", outbound: "open" }`. Return `outbound: "internet"` only when the provider also keeps the VM away from its own network and metadata service. Throw when the provider can't confirm that inbound traffic is closed. Paws calls it before the runner gets its token and each time the VM wakes, and gives no work to a VM whose check fails. Paws doesn't load a VM plugin without it.
+
+### Word the stages of a VM
+
+A VM plugin can say in its own words where a VM is and why it failed. The issue and its VM setup page show these lines:
+
+```ts
+words: {
+  stages: {
+    allocating: "Boat makes the VM",
+    installing_runner: "Boat installs what the agent needs",
+  },
+  failures: {
+    timed_out: { line: "The VM at Boat was not ready in time" },
+    network_policy: {
+      line: "Boat could not confirm that the VM is closed to the internet",
+      who: "admin",
+      act: "plugin-settings",
+    },
+  },
+},
+```
+
+`words` stands beside `capabilities`. Everything in it is optional, and Paws has a line for each stage and failure that you leave out.
+
+- The stages are `allocating`, `securing_network`, `booting`, `installing_packages`, `installing_runner`, `waiting_for_runner`, `sleeping`, `waking` and `removing`. Paws reports some of them itself, so your line can show for a stage that your code never reports.
+- The failures are `provider_unavailable`, `network_policy`, `install_failed` and `timed_out`. After your line Paws says what comes next, such as "Paws tries again".
+- `who` says who has to act on a failure: `starter`, `team`, `admin` or `outside`. `act` can add a button: `plugin-settings` or `connections`.
+- A stage always means that work goes on. Only Paws says that a VM is ready, why none can start now and that one is replaced.
+- Lines are plain text of up to 120 characters, without line breaks, links, `@`, `{`, `}` or secrets. They say the same for every VM.
+
+Before the install, admins read every line. Paws saves the line with the stage, so it stays readable after you update or remove the plugin.
 
 ## Give a run test credentials
 

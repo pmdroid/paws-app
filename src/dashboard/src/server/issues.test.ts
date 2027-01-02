@@ -8,6 +8,7 @@ import {
   type IssueDetailResponse,
 } from "../contract";
 import { emptyIssueList, type CheckLogRequest, type CheckOutput } from "../live/provider";
+import { workStatus } from "../../test/fixtures";
 import { createResourceCache, handleStatusRequest, type StatusProvider } from "./handler";
 
 const NO_SIZES = { record() {}, flush() {} };
@@ -32,6 +33,7 @@ function detailOf(id: string, generatedAt = new Date().toISOString()): IssueDeta
       runId: null,
       pr: null,
       links: [],
+      status: workStatus(),
     },
     earlierSessions: [],
     blocks: [],
@@ -45,6 +47,7 @@ function detailOf(id: string, generatedAt = new Date().toISOString()): IssueDeta
     mergeHistory: [],
     dead: [],
     followUps: [],
+    statusParts: { detail: null, steps: [], rounds: [] },
   };
 }
 

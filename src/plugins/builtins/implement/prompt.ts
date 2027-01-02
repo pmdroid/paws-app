@@ -42,6 +42,19 @@ export function closeoutFocusPrompt(
     : `list_checks lists as pending only the checks whose paths include files you change after ${head}. The others passed on ${head}, and Closeout reruns them at the end.`;
 }
 
+export function repeatedFindingsPrompt(
+  files: NonNullable<ImplementTask["repeatedFindings"]>,
+): string {
+  return [
+    "## Files that failed review more than once",
+    ...files.flatMap(({ path, findings }) => [
+      `${path}:`,
+      ...findings.map((entry) => `- ${entry.severity} at ${entry.location}: ${entry.explanation}`),
+    ]),
+    "Patching the reported line has not worked for these files. Find the design flaw they share and change that mechanism, or call propose_split if the fix doesn't fit this pull request.",
+  ].join("\n");
+}
+
 const POST_UPDATE_PROMPT =
   "Call post_update when a step of your plan completes or changes, when you find something that matters (a cause, a constraint, a failing or passing check), and when you are blocked. Say what you found and what you do next. Combine changes that happen close together.";
 
@@ -71,6 +84,7 @@ export function implementPrompt(input: ImplementTask): string {
     ...(input.closeoutFocus
       ? [closeoutFocusPrompt(input.closeoutFocus, input.conflictRun, input.ciFailed)]
       : []),
+    ...(input.repeatedFindings?.length ? [repeatedFindingsPrompt(input.repeatedFindings)] : []),
     "When the code change is ready, call open_pull_request with a title and a description of what changed, why, and how you verified it.",
     "This item ends when its pull request merges. When you split the work into several pull requests, ship one and list up to 3 parts in open_pull_request's `remaining`. Paws lists each part under Left for later and saves it as a proposed follow-up in Paws after the merge. For more than 3 parts, call ask_team.",
     "Commit your work yourself in reviewable steps, each with a message that says what changed and why. Paws commits anything you leave uncommitted when you finish.",

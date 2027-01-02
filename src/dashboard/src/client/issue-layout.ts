@@ -1,10 +1,8 @@
-import { activeMergeRepair } from "./journey";
 import { mobileDetails } from "./issue-details";
-import type { IssueDetailResponse, StatusAgentCheck } from "../contract";
+import type { IssueDetailResponse, StatusAgentCheck, WorkStatus } from "../contract";
 import { ChevronDown, FileText, X } from "lucide-react";
 import { issueIcon } from "./issue-icons";
 import { esc } from "./format";
-import type { IssueStatus } from "./issue-status";
 
 export type IssueView = "simple" | "detailed";
 
@@ -16,6 +14,12 @@ const SECTIONS = {
   history: "Run history",
 };
 export type IssueTab = keyof typeof SECTIONS;
+
+export function activeMergeRepair({ issue, statusParts }: IssueDetailResponse) {
+  if (issue.state !== "running") return null;
+  const cause = statusParts.rounds.findLast((round) => round.outcome === null)?.cause;
+  return cause === "ci" || cause === "conflict" ? cause : null;
+}
 
 export function phaseTab(data?: IssueDetailResponse | null): IssueTab {
   if (!data) return "issue";
@@ -42,7 +46,7 @@ export function phaseTab(data?: IssueDetailResponse | null): IssueTab {
     data.agentChecks?.some((c) => c.state === "running")
   )
     return "checks";
-  if (activeMergeRepair(item)) return "issue";
+  if (activeMergeRepair(data)) return "issue";
   if (item.state === "running" || item.state === "planning") return run ? "transcript" : "issue";
   if (
     item.state === "needs_human" &&
@@ -88,8 +92,7 @@ export interface IssueLayoutSlots {
   view: IssueView;
   id: string;
   title: string;
-  status: IssueStatus;
-  current: string;
+  status: WorkStatus;
   details?: {
     mobile: boolean;
     toolbar?: ((actions: string) => void) | undefined;
@@ -97,7 +100,6 @@ export interface IssueLayoutSlots {
   };
   back?: string;
   stages: string;
-  simple: string;
   next: string;
   main: string;
   preview?: string;
@@ -105,15 +107,7 @@ export interface IssueLayoutSlots {
   rail: string;
 }
 
-export const ISSUE_SLOTS = [
-  "summary",
-  "stages",
-  "simple",
-  "next",
-  "controls",
-  "main",
-  "rail",
-] as const;
+export const ISSUE_SLOTS = ["summary", "stages", "next", "controls", "main", "rail"] as const;
 
 export type IssueSlot = (typeof ISSUE_SLOTS)[number];
 
@@ -139,21 +133,19 @@ function issueDialog(id: string, title: string, html: string): string {
 
 export function issueLayout(slots: IssueLayoutSlots): string {
   const { status } = slots;
-  const simple = slots.view === "simple" && slots.simple !== "";
   const { details } = slots;
   const actions = `<div class="issue-intro-actions">${slot("controls", slots.controls)}${details?.mobile ? mobileDetails() : ""}</div>`;
   details?.toolbar?.(actions);
   const title = `<h1 class="issue-title">${esc(slots.title)}</h1>`;
-  return `<article class="issue-page issue-layout" data-issue-view="${slots.view}" data-issue-status="${status.kind}">
+  return `<article class="issue-page issue-layout" data-issue-view="${slots.view}" data-issue-status="${status.means}">
     <section class="issue-intro">
       ${slots.back ?? ""}<code class="issue-code">${esc(slots.id)}</code>
       ${details ? `<div class="issue-headline">${title}${details.toolbar ? "" : actions}</div>` : title}
       ${details?.toolbar ? '<p id="issue-control-status" class="muted" role="status"></p>' : ""}
       ${slots.preview ?? ""}
-      ${slots.tab ? issueTabs(slots.tab, status.kind === "decision") : ""}
+      ${slots.tab ? issueTabs(slots.tab, status.means === "person") : ""}
     </section>
     ${slot("stages", slots.stages, "div", ' class="issue-steps"')}
-    ${slot("simple", simple ? `<h2>${esc(slots.current || status.label)}</h2>${slots.simple}` : "", "section", ` class="issue-simple"${simple ? "" : " hidden"}`)}
     <div class="issue-grid">
       <div class="issue-document issue-mode-document"${slots.tab ? ` id="issue-panel" role="tabpanel" aria-labelledby="issue-tab-${slots.tab}" tabindex="0"` : ""}>
         ${slot("next", slots.next)}

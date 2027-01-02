@@ -29,7 +29,6 @@ import {
   pendingPullComments,
   recordItemPullRequest,
   PULL_COMMENT_SETTLE_MS,
-  syncSteps,
   type Db,
 } from "../db";
 import { advanceMerge, type MergeCapabilities } from "../merge";
@@ -181,7 +180,7 @@ async function setup(threads = THREADS, start?: "dashboard" | "linear") {
       });
       return left === "left" ? "removed" : left;
     },
-    fixRoundLimit: () => syncSteps(() => limit),
+    fixAttemptLimit: async () => limit,
     closeoutFindings: async () => findings,
     session: (item) => item.sessionKey,
     flush: async () => {},
@@ -833,7 +832,7 @@ describe("review apps still checking the head", () => {
         );
     expect(
       await advanceMerge(f.db, { itemId: "eng-1", payload: {}, jobId: 1 }, laneCapabilities()),
-    ).toMatchObject({ kind: "wait", message: "Waiting for review checks on h: Acme Lint." });
+    ).toMatchObject({ kind: "wait", asks: { checks: { head: "h", names: ["Acme Lint"] } } });
 
     f.tick(120_000);
     f.checkRuns.runs.h = f.checkRuns.runs.h.map((check) => ({ ...check, status: "completed" }));

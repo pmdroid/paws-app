@@ -52,7 +52,12 @@ export type StartWorkflows = (
 ) => Promise<readonly string[]>;
 export type Values = Readonly<Record<string, JsonValue>>;
 /* Invariant: What an extension runs with now. A saved change of its settings raises the revision. */
-export type Ready = Readonly<{ values: Values; revision: number }>;
+export type Ready = Readonly<{
+  values: Values;
+  /* Security: Only what an admin saved, without the defaults of the plugin. */
+  saved: Values;
+  revision: number;
+}>;
 export type NotReady = "off" | "settings_missing";
 
 const onlyReads = () => Promise.reject(new Error("Without `changes: true` a tool can only read."));
@@ -79,7 +84,7 @@ export function* extensionSettingsSteps(q: Q, workspaceId: string, definition: P
   const { off } = yield* workspacePluginSwitchesSteps(q, workspaceId);
   if (off.includes(pluginIdOf(definition))) return null;
   const { values, revision } = yield* readPluginSettingsSteps(q, { workspaceId, definition });
-  return { values: { ...definition.settings?.defaults, ...values }, revision };
+  return { values: { ...definition.settings?.defaults, ...values }, saved: values, revision };
 }
 
 /* Invariant: The one place that gives an extension its parts, so each part has the same limits for events, tools and pages. */
@@ -90,17 +95,20 @@ export function createOwnExtensions(
   createIssue?: CreateIssue,
   startWorkflows?: StartWorkflows,
 ) {
-  async function ready(
+  function* readySteps(
+    q: Q,
     workspaceId: string,
     { extension: { definition } }: InstalledExtension,
-  ): Promise<Ready | NotReady> {
-    const state = await store.run((q) => extensionSettingsSteps(q, workspaceId, definition));
+  ): Steps<Ready | NotReady> {
+    const state = yield* extensionSettingsSteps(q, workspaceId, definition);
     if (!state) return "off";
     const registry = createPluginRegistry([{ definition }]);
     const fits = registry.validateConfig(pluginIdOf(definition), state.values);
     // Why: An extension without required settings runs right after the install.
     return !definition.settings || fits ? state : "settings_missing";
   }
+  const ready = (workspaceId: string, installed: InstalledExtension) =>
+    store.run((q) => readySteps(q, workspaceId, installed));
 
   /* Security: `secrets` collects each secret that the plugin read, so its answer can be cleaned of them. */
   function pawsOf(
@@ -265,6 +273,6 @@ export function createOwnExtensions(
       ...Object.fromEntries(allowed.map((need) => [need, Object.freeze(parts[need])])),
     });
   }
-  return { list: running, ready, pawsOf, stepHostOf, prune };
+  return { list: running, ready, readySteps, pawsOf, stepHostOf, prune };
 }
 export type OwnExtensions = ReturnType<typeof createOwnExtensions>;

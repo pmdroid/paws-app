@@ -9,7 +9,7 @@ import { CODE_TOOLS, codeTools } from "./code";
 import type { Offered } from "./kit";
 import { toldOf, withoutPrivate } from "./question";
 import { checkedResult } from "./results";
-import { doingOf } from "./run-step";
+import { callStepSteps, doingOf } from "./run-step";
 
 type Tools = Readonly<{
   definitions: readonly Readonly<{ name: string; description: string; inputSchema: unknown }>[];
@@ -189,12 +189,13 @@ export function askKind(options: {
 
   return {
     ended,
-    async run(execution, signal) {
+    async run(execution, signal, _send, hold) {
       const { run, id, step, call, hint } = await doingOf(store, kitOf, execution);
       const { ask } = step;
       if (!ask) throw new Refused("This step asks the helper nothing.");
       const { workspaceId } = execution;
       const at = now();
+      await store.transaction((q) => callStepSteps(q, hold, execution, null, at));
       const day = { since: dayStart(at), most: limits.aDay };
       if (!(await store.transaction((q) => bookHelperQuestionSteps(q, execution, day))))
         return {

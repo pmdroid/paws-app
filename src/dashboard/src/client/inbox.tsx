@@ -9,17 +9,20 @@ import {
   ChevronDown,
   ChevronUp,
   CircleAlert,
+  Circle,
   CircleCheck,
-  GitMerge,
+  CircleHelp,
   Inbox as Tray,
   Mail,
   MailOpen,
   MessageCircleQuestion,
-  MessageSquare,
   PauseCircle,
-  ListChecks,
   CircleSlash,
+  CircleX,
+  Clock,
   GitBranch,
+  GitMerge,
+  GitPullRequest,
   UserRound,
   UserRoundCheck,
   type LucideIcon,
@@ -27,22 +30,35 @@ import {
 import type { ReactNode } from "react";
 import { GuideLauncher, hasGuide } from "./onboarding";
 import { renderSetupChecklist } from "./setup-checklist";
-import { itemLabel } from "./format";
 import { pastAgentName } from "./agents";
 import {
   type IssueDetailResponse,
+  type LinkAskKind,
+  type Means,
+  type OverviewIssue,
+  type OverviewQuestion,
   type OverviewResponse,
   type SetupResponse,
   issuePath,
   parseIssueDetailResponse,
 } from "../contract";
 import { routeHref, routePath } from "./route";
+import { MEANING, laneOf, statusText, type Tone } from "./meaning";
 import { journalCaught } from "../journal";
 import { themedMarkup } from "./theme";
 import { boardSetting, saveBoardSetting } from "./board-view";
 import type { ViewStatus } from "./issue-tracker";
 
 type Filter = "all" | "unread" | "needs";
+const ICONS: Record<Means, LucideIcon> = {
+  ...{ not_started: Circle, waiting: Clock, working: Bot, person: CircleAlert },
+  ...{ paused: PauseCircle, failed: CircleX, done: CircleCheck, cancelled: CircleSlash },
+  unknown: CircleHelp,
+};
+const TONES: Record<Tone, "attention" | "blocked" | "active" | "done" | "muted"> = {
+  ...({ warn: "attention", bad: "blocked", accent: "active" } as const),
+  ...({ ok: "done", mute: "muted" } as const),
+};
 const mobile = "(max-width: 760px)";
 function related(ids: string[], overview: OverviewResponse) {
   return ids.flatMap((id) => {
@@ -51,47 +67,66 @@ function related(ids: string[], overview: OverviewResponse) {
   });
 }
 
+const EVENTS = {
+  ...({ question: ["Question", MessageCircleQuestion, "attention"] } as const),
+  ...({ approval: ["Approval", MessageCircleQuestion, "attention"] } as const),
+  ...({ pull: ["Pull request", GitPullRequest, "active"] } as const),
+  ...({ merged: ["Merged", GitMerge, "done"] } as const),
+  ...({ completed: ["Completed", CircleCheck, "done"] } as const),
+  ...({ closed: ["Closed", CircleSlash, "muted"] } as const),
+};
+const APPROVALS: readonly LinkAskKind[] = ["bypass", "screenshots", "risk", "rule"];
+
+type Entry = {
+  event: string;
+  look: readonly [string, LucideIcon, (typeof TONES)[Tone]];
+  at: string | null | undefined;
+  preview: string;
+  needs: boolean;
+};
+/* Invariant: What the inbox may say about an issue, the most important first. Nothing else lists it, moves it or makes it unread. */
+function entriesOf(item: OverviewIssue, request: OverviewQuestion | undefined): Entry[] {
+  const { status, inbox } = item;
+  const entries: Entry[] = [];
+  if (request) {
+    const { id, title, undeliveredTo, askedAt, linkAsk } = request;
+    entries.push({
+      event: `question:${id}`,
+      look: EVENTS[linkAsk && APPROVALS.includes(linkAsk.kind) ? "approval" : "question"],
+      at: askedAt,
+      preview: undeliveredTo ? `Not delivered to ${undeliveredTo} · ${title}` : title,
+      needs: true,
+    });
+  } else if (laneOf(status) === "needs") {
+    const { means, code, step, since } = status;
+    entries.push({
+      event: ["needs", code, step?.run, step?.id, since].join(":"),
+      look: [MEANING[means].label, ICONS[means], TONES[MEANING[means].tone]],
+      at: since,
+      preview: statusText(status),
+      needs: true,
+    });
+  }
+  if (inbox)
+    entries.push({
+      event: `${inbox.kind}:${inbox.id}`,
+      ...{ look: EVENTS[inbox.kind], at: inbox.at, preview: inbox.text, needs: false },
+    });
+  return entries;
+}
+
 export function conversations(overview: OverviewResponse) {
   const requests = new Map(overview.questions.map((q) => [q.itemId, q]));
   return overview.issues
     .flatMap((item) => {
-      const request = requests.get(item.id);
-      const message = item.message;
-      const blocked = item.blockers.length > 0;
-      const needs = !!request || item.state === "needs_human" || item.state === "awaiting_input";
-      const paused = item.workState === "paused" || item.run?.state === "paused";
-      if (!needs && !paused && !message) return [];
-      const [label, Icon, tone] = request
-        ? (["Question", MessageCircleQuestion, "attention"] as const)
-        : blocked
-          ? (["Blocked", CircleSlash, "blocked"] as const)
-          : needs
-            ? (["Needs you", CircleAlert, "blocked"] as const)
-            : paused
-              ? (["Paused", PauseCircle, "muted"] as const)
-              : item.state === "merged"
-                ? (["Merged", GitMerge, "done"] as const)
-                : item.state === "completed"
-                  ? (["Completed", CircleCheck, "done"] as const)
-                  : item.state === "stopped"
-                    ? (["Stopped", PauseCircle, "muted"] as const)
-                    : item.state === "verifying"
-                      ? (["Checking", ListChecks, "active"] as const)
-                      : (["Message", MessageSquare, "active"] as const);
-      const preview = request?.undeliveredTo
-        ? "Not delivered to " + request.undeliveredTo + " · " + request.title
-        : request?.title || item.currentPhase?.text || message?.preview || item.title;
-      const last = item.timeline?.at(-1)?.at;
-      const updated =
-        request?.askedAt ||
-        message?.at ||
-        item.stateTimes?.since ||
-        last ||
-        item.currentPhase?.lastSignalAt;
+      const entries = entriesOf(item, requests.get(item.id));
+      const [entry] = entries;
+      if (!entry) return [];
+      const [label, Icon, tone] = entry.look;
       const elapsed = Math.max(
         0,
         Math.floor(
-          (Date.parse(overview.generatedAt) - Date.parse(updated || overview.generatedAt)) / 60000,
+          (Date.parse(overview.generatedAt) - Date.parse(entry.at || overview.generatedAt)) / 60000,
         ),
       );
       const age =
@@ -102,30 +137,23 @@ export function conversations(overview: OverviewResponse) {
             : elapsed < 1440
               ? Math.floor(elapsed / 60) + "h"
               : Math.floor(elapsed / 1440) + "d";
-      const signature = JSON.stringify([
-        item.state,
-        item.version,
-        item.workState,
-        message?.id,
-        last,
-        request?.id,
-        item.currentPhase?.code,
-      ]);
       return [
         {
           id: item.id,
           title: item.title,
           repo: item.repository,
-          status: paused ? "Paused" : blocked ? "Blocked" : itemLabel(item.state),
+          status: statusText(item.status),
+          means: item.status.means,
           blockedBy: related(item.blockers, overview),
-          preview,
+          preview: entry.preview,
           Icon,
           tone,
           label,
-          needs,
+          needs: entry.needs,
           age,
           elapsed,
-          signature,
+          signature: entry.event,
+          events: entries.map(({ event }) => event),
         },
       ];
     })
@@ -194,7 +222,7 @@ function IssueContext({ thread }: { thread: Context }) {
         <a href={routeHref({ view: "issues", id: thread.id })}>{thread.title}</a>
       </h2>
       <dl className="inbox-facts" data-tone={thread.tone}>
-        <Fact label="Status" icon={thread.Icon}>
+        <Fact label="Status" icon={ICONS[thread.means]}>
           {thread.status}
         </Fact>
         <Fact label="Assignee" icon={UserRoundCheck}>
@@ -246,13 +274,18 @@ function IssueContext({ thread }: { thread: Context }) {
   );
 }
 
-function readPositions(): Record<string, string> {
+/* Why: Each issue keeps all the events that were there when it was read. An answered question then leaves its pull request read. */
+type Read = Record<string, string[]>;
+export const isUnread = (read: Read, { id, signature }: Pick<Thread, "id" | "signature">) =>
+  !read[id]?.includes(signature);
+
+function readPositions(): Read {
   try {
     const stored: unknown = JSON.parse(boardSetting("paws.inbox.read") ?? "{}");
     if (stored && typeof stored === "object")
       return Object.fromEntries(
-        Object.entries(stored).filter(([, value]) => typeof value === "string"),
-      );
+        Object.entries(stored).filter(([, value]) => Array.isArray(value)),
+      ) as Read;
   } catch (error) {
     journalCaught(error, "inbox.positions", null);
   }
@@ -292,17 +325,17 @@ export function Inbox({
     detailsToggle.current?.focus({ preventScroll: true });
   }
   const [read, setRead] = useState(readPositions);
-  function record(next: Record<string, string>) {
+  function record(next: Read) {
     const visible = Object.fromEntries(
-      threads.map((t) => [t.id, next[t.id] ?? ""]).filter(([, value]) => value),
+      threads.flatMap(({ id }) => (next[id]?.length ? [[id, next[id]]] : [])),
     );
     setRead(visible);
     saveBoardSetting("paws.inbox.read", JSON.stringify(visible));
   }
   function mark(thread: Thread, unread: boolean) {
-    record({ ...read, [thread.id]: unread ? thread.signature : "" });
+    record({ ...read, [thread.id]: unread ? thread.events : thread.events.slice(1) });
   }
-  const unread = (thread: Thread) => read[thread.id] !== thread.signature;
+  const unread = (thread: Thread) => isUnread(read, thread);
   const items = threads.filter(
     (t) => t.id === requested || filter === "all" || (filter === "needs" ? t.needs : unread(t)),
   );
@@ -450,7 +483,7 @@ export function Inbox({
               title="Mark all as read"
               aria-label="Mark all as read"
               onClick={() => {
-                record(Object.fromEntries(threads.map((t) => [t.id, t.signature])));
+                record(Object.fromEntries(threads.map((t) => [t.id, t.events])));
                 if (filter === "unread") close();
               }}
             >
@@ -491,7 +524,7 @@ export function Inbox({
                 <Tray size={24} />
                 <h2>
                   {!threads.length
-                    ? "No messages yet"
+                    ? "Nothing new"
                     : filter === "unread"
                       ? "All caught up"
                       : "Nothing needs your input"}

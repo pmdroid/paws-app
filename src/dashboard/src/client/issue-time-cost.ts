@@ -10,7 +10,7 @@ import type {
 } from "../contract";
 import { esc } from "./format";
 import type { IssueVmSetupView, IssueVmStep } from "./issue-vm-setup";
-import { stateName } from "./state-times";
+import { stateTitle } from "./state-times";
 
 export const timeCostToggleKey = (itemId: string, view: "simple" | "detailed") =>
   `time-cost:${view}:${itemId}`;
@@ -117,8 +117,6 @@ interface MeterRow {
   wait: boolean;
 }
 
-const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
-
 function stateRow(entry: StatusStateCost, priced: boolean): MeterRow {
   const agent =
     entry.agent.length === 0
@@ -129,7 +127,7 @@ function stateRow(entry: StatusStateCost, priced: boolean): MeterRow {
         ? lowerBound(entry.agent)
         : amountsLabel(entry.agent);
   return {
-    name: capital(stateName(entry.state)),
+    name: stateTitle(entry.state),
     note: entry.entries > 1 ? `${entry.entries} times` : "",
     ms: entry.ms,
     vmMs: entry.vmMs,

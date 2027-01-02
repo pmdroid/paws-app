@@ -1,4 +1,4 @@
-import { fixtureProvider, fullStatusFixture } from "../src/dashboard/test/fixtures";
+import { fixtureProvider, fullStatusFixture, workStatus } from "../src/dashboard/test/fixtures";
 import { chromium, expect } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -35,28 +35,27 @@ const add = (id: string, title: string, pr: number, ahead: string | null, positi
   });
 add("ENG-105", "CSV / JSON formatters", 415, null, 2);
 add("ENG-107", "Fix export timezone", 418, "ENG-105", 3);
+const again = "Checks it again after main moved";
+template.status = workStatus({ means: "working", line: again });
 const settings = { order: "queue", mainMoved: "ci", rule: null } as const;
 const entry = (
   itemId: string,
   position: number,
   waitingFor: "ahead" | "ci" | "closeout",
   minutes: number,
-  detail: string | null,
 ) => ({
   position,
   itemId,
   repository: "acme/platform",
-  enqueuedAt: at(minutes),
   acceptedAt: at(minutes),
   waitingFor,
-  detail,
   settings,
   steps: [],
 });
 snapshot.mergeQueue = [
-  entry("ENG-101", 1, "closeout", 50, "Re-checking, keeps its place."),
-  entry("ENG-105", 2, "ci", 35, "Waiting for CI on the candidate commit."),
-  entry("ENG-107", 3, "ahead", 10, "Starts when #415 merges"),
+  entry("ENG-101", 1, "closeout", 50),
+  entry("ENG-105", 2, "ci", 35),
+  entry("ENG-107", 3, "ahead", 10),
 ];
 
 const server = Bun.serve({
@@ -88,12 +87,10 @@ try {
     page.on("pageerror", (error) => errors.push(error.message));
     await page.emulateMedia({ colorScheme: "light" });
     await page.goto(`http://127.0.0.1:${server.port}/dashboard/merge-queue`);
-    await expect(page.getByText("Re-checking, keeps its place").first()).toBeVisible();
+    await expect(page.getByText(again).first()).toBeVisible();
     await page.screenshot({ path: join(directory, `merge-queue-${width}.png`), fullPage: true });
     await page.goto(`http://127.0.0.1:${server.port}/dashboard/issues/ENG-101`);
-    await expect(
-      page.getByText("Re-checking, keeps its place.", { exact: false }).first(),
-    ).toBeVisible();
+    await expect(page.getByText(again).first()).toBeVisible();
     await page.screenshot({ path: join(directory, `issue-${width}.png`), fullPage: true });
     await page.close();
   }

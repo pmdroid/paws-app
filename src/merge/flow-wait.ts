@@ -68,8 +68,7 @@ export async function flowWait(
   });
   if (!hold) return null;
   emitJobReady(store);
-  const { message } = hold;
-  return { ...{ reason: "flow", queued: true, flow: gate }, message, head: gate.head };
+  return { reason: "flow", queued: true, flow: gate, line: hold.message, head: gate.head };
 }
 
 /* Why: While somebody thinks about an open pull request, a conflict and a red CI still go to the agent. */

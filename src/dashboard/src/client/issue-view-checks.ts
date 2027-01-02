@@ -31,12 +31,10 @@ import {
   checkProgress,
   failedCheckGuidance,
   keptDecisionsList,
-  mergeRailSection,
   orderChecks,
   pullRequestRailSection,
   type CheckProgressKind,
   type KeptDecision,
-  type ProgressStep,
 } from "./issue-progress";
 import { ciRunsRail, ciFailedWhilePending } from "./issue-ci";
 
@@ -281,7 +279,6 @@ interface ChecksInput {
   engineUrl: string | null;
   detailed: boolean;
   context: IssueChecksContext;
-  steps: readonly ProgressStep[];
   open: (key: string, fallback: boolean) => boolean;
 }
 
@@ -297,16 +294,6 @@ export function issueChecks(input: ChecksInput): { main: string; rail: string; a
       })
     : "";
   const group = (html: string) => (html ? `<div class="issue-checks">${html}</div>` : "");
-  const settled = item.state === "merged" || item.state === "completed";
-  const blocked =
-    !settled &&
-    verdict !== undefined &&
-    ["rejected", "blocked", "exhausted"].includes(verdict.decision);
-  const merge = mergeRailSection(input.steps, {
-    itemId: item.id,
-    blocked,
-    open: (key) => input.open(key, true),
-  });
   const pending =
     !closeout && ["running", "verifying", "awaiting_input"].includes(item.state)
       ? `<section id="issue-closeout" class="issue-checks-group" aria-label="Closeout checks"><div id="issue-closeout-body"><p class="issue-fold-note">No Closeout checks have been reported yet.</p></div></section>`
@@ -315,7 +302,7 @@ export function issueChecks(input: ChecksInput): { main: string; rail: string; a
     main: group(closeout || pending),
     agent: group(agent),
     rail: detailed
-      ? group(`${merge}${pullRequestRailSection(item, verdict)}${ciRunsRail(snapshot.ciRuns)}`)
+      ? group(`${pullRequestRailSection(item, verdict)}${ciRunsRail(snapshot.ciRuns)}`)
       : "",
   };
 }

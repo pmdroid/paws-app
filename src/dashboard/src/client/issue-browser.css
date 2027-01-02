@@ -483,16 +483,16 @@
   font-weight: 500;
   white-space: nowrap;
 }
-.il-state[data-kind="awaiting_input"] {
+.il-state[data-tone="warn"] {
   color: var(--wait-text);
 }
-.il-state[data-kind="needs_human"] {
+.il-state[data-tone="bad"] {
   color: var(--bad-text);
 }
-.il-state:is([data-kind="running"], [data-kind="verifying"]) {
+.il-state[data-tone="accent"] {
   color: var(--accent-fg);
 }
-.il-state:is([data-kind="completed"], [data-kind="merged"]) {
+.il-state[data-tone="ok"] {
   color: var(--ok-text);
 }
 .il-age {

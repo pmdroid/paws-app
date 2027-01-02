@@ -407,7 +407,7 @@ describe("the pull request execution", () => {
         w.clock.now(),
         null,
         async () => ({ readyForReview: { mode: "checks_passed" } }) as never,
-        async () => false,
+        async () => null,
         async () => null,
       );
     const lane = { head: HEAD, signal: new AbortController().signal } as MergePublication;
@@ -450,7 +450,7 @@ describe("the pull request execution", () => {
             readyForReview: { mode: "green_and_quiet" },
             ...{ ignoreCommentBots: [], reviewApps: [] },
           }) as never,
-        async () => false,
+        async () => null,
         async () => {
           asked++;
           return returns ? { kind: "returned" } : null;
@@ -464,7 +464,7 @@ describe("the pull request execution", () => {
       }),
     );
     expect(await ready()).toMatchObject({
-      message: "Waiting for green CI before requesting review.",
+      line: "Waiting for green CI before requesting review.",
     });
     expect(asked).toBe(0);
     w.remote.conflict = true;
@@ -473,7 +473,7 @@ describe("the pull request execution", () => {
     returns = false;
     expect(await ready()).toMatchObject({
       kind: "wait",
-      message: "The pull request conflicts with main, so its CI does not start.",
+      line: "The pull request conflicts with main, so its CI does not start.",
     });
     expect(w.remote.changes[0]!.draft).toBe(true);
   });

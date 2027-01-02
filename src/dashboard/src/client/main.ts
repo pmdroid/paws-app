@@ -50,6 +50,7 @@ import {
   issueFilterFromSearch,
   issueFilterSearch,
   issueRowMatches,
+  isStateFilter,
   type IssueListFilter,
 } from "./issue-filter";
 import { openDetail, renderBanner, renderPending, type RenderModel } from "./render-model";
@@ -1057,7 +1058,6 @@ function paint(): void {
                   replace: true,
                 });
               },
-              describe: pageRenderer.value.issueStatusText,
             }),
           }
         : onboarding && Onboarding
@@ -1621,17 +1621,8 @@ function onClick(event: MouseEvent): void {
     return;
   }
   if (action === "issue-filter") {
-    const filter = target.closest("[data-issue-filter]")?.getAttribute("data-issue-filter");
-    if (
-      filter === "backlog" ||
-      filter === "all" ||
-      filter === "active" ||
-      filter === "needs" ||
-      filter === "done" ||
-      filter === "ci" ||
-      filter === "archived"
-    )
-      setIssueFilter({ state: filter });
+    const filter = target.closest<HTMLElement>("[data-issue-filter]")?.dataset.issueFilter ?? null;
+    if (isStateFilter(filter)) setIssueFilter({ state: filter });
   }
   if (action === "issue-owner") {
     const mine = target.closest("[data-issue-owner]")?.getAttribute("aria-pressed") === "true";
@@ -2100,11 +2091,11 @@ function applyIssueFilter(search = router.state.location.search): void {
   const field = root.querySelector<HTMLInputElement>("[data-issue-search-field]");
   if (field && field.value !== filter.query) field.value = filter.query;
 
-  const counts = { backlog: 0, all: 0, active: 0, needs: 0, done: 0, ci: 0, archived: 0 };
+  const counts = new Map<string, number>();
+  const add = (state = "") => counts.set(state, (counts.get(state) ?? 0) + 1);
   let visible = 0;
   for (const group of root.querySelectorAll<HTMLElement>("[data-issue-group]")) {
     let count = 0;
-    const groupKey = group.dataset.issueGroup;
     for (const row of group.querySelectorAll<HTMLElement>(".issue-row")) {
       const {
         issueState: state,
@@ -2115,15 +2106,10 @@ function applyIssueFilter(search = router.state.location.search): void {
         issueArchived: archived,
       } = row.dataset;
       const isArchived = archived === "true";
-      const entry = { archived: isArchived, state, group: groupKey, project, agent, text, ownerId };
+      const entry = { archived: isArchived, state, project, agent, text, ownerId };
       if (issueRowMatches(entry, { ...filter, state: isArchived ? "archived" : "all" }, viewerId)) {
-        if (isArchived) counts.archived += 1;
-        else {
-          counts.all += 1;
-          if (groupKey === "ci") counts.ci += 1;
-          if (state === "backlog" || state === "active" || state === "needs" || state === "done")
-            counts[state] += 1;
-        }
+        add(isArchived ? "archived" : "all");
+        if (!isArchived) add(state);
       }
       const show = issueRowMatches(entry, filter, viewerId);
       if (show) count += 1;
@@ -2155,9 +2141,7 @@ function applyIssueFilter(search = router.state.location.search): void {
     const state = button.dataset.issueFilter as IssueListFilter["state"];
     button.setAttribute("aria-pressed", String(state === filter.state));
     const count = button.querySelector(".ds-count");
-    if (count) count.textContent = String(counts[state]);
-    if (state === "ci")
-      button.hidden = filter.state !== "ci" && !root.querySelector('[data-issue-group="ci"]');
+    if (count) count.textContent = String(counts.get(state) ?? 0);
   }
   if (showsBacklog(search))
     shell.setSummary({

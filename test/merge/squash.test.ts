@@ -4,6 +4,7 @@ import path from "node:path";
 import { GitCommandError } from "../../src/git";
 import { GitHubHttpError } from "../../packages/plugin-github/src/host-fault";
 import {
+  capCommitMessage,
   fakeMergeReadiness,
   rebaseOntoMain,
   type GitHubClient,
@@ -157,11 +158,11 @@ describe("merge lane: read facts, rebase, squash with the expected head", () => 
       };
 
       const shared = await readPullFacts(input);
-      expect(shared).toMatchObject({ kind: "facts", apart: false, shared: ["file.txt"] });
+      expect(shared).toMatchObject({ kind: "facts", apart: false });
       expect(new Set(compared)).toEqual(new Set([`${head}...${main}`, `${main}...${head}`]));
 
       mainFiles = ["other.txt"];
-      expect(await readPullFacts(input)).toMatchObject({ kind: "facts", shared: [] });
+      expect(await readPullFacts(input)).toMatchObject({ kind: "facts", apart: true });
     } finally {
       await repo.cleanup();
     }
@@ -195,7 +196,7 @@ describe("merge lane: read facts, rebase, squash with the expected head", () => 
       const pending = await readPullFacts(input);
       expect(pending).toMatchObject({
         kind: "facts",
-        readiness: { outcome: "pending", message: "Waiting for checks: ci." },
+        readiness: { outcome: "pending", waitingFor: ["ci"] },
       });
       threads = true;
       const open = await readPullFacts(input);
@@ -430,6 +431,17 @@ describe("merge lane: read facts, rebase, squash with the expected head", () => 
     } finally {
       await repo.cleanup();
     }
+  });
+
+  test("a cut message keeps its last block of trailers", () => {
+    const trailers = "Co-authored-by: Ada <ada@acme.dev>\nPaws-Session: 01KDEXAMPLE0000000000000";
+    const cut = capCommitMessage(`Fixes ENG-8\n\n${"é".repeat(40_000)}\n\n${trailers}\n`);
+    expect(Buffer.byteLength(cut)).toBeLessThanOrEqual(32 * 1024);
+    expect(cut).toStartWith("Fixes ENG-8\n\n");
+    expect(cut).toEndWith(`\n… message truncated by Paws\n\n${trailers}\n`);
+    expect(cut.match(/Paws-Session:/g)).toHaveLength(1);
+    const short = `Done\n\n${trailers}\n`;
+    expect(capCommitMessage(short)).toBe(short);
   });
 
   test("work with no issue squashes with no closing line", async () => {

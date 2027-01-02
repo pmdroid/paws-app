@@ -22,11 +22,6 @@ const STATE_ORDER = [
   "manual",
 ] as const;
 
-const STATE_NAMES: Record<string, string> = {
-  awaiting_input: "awaiting input",
-  merge_queue: "merge queue",
-};
-
 const WAITING_STATES = new Set([
   "queued",
   "recovering",
@@ -37,8 +32,11 @@ const WAITING_STATES = new Set([
   "manual",
 ]);
 
-export function stateName(state: string): string {
-  return STATE_NAMES[state] ?? state.replace(/_/g, " ");
+/* Invariant: The name of a saved state in a history, made from the state itself. What the work does now is its status. */
+export const stateName = (state: string): string => state.replaceAll("_", " ");
+export function stateTitle(state: string): string {
+  const name = stateName(state);
+  return name.charAt(0).toUpperCase() + name.slice(1);
 }
 
 export function minutesLabel(ms: number): string {
@@ -136,12 +134,11 @@ export function stateTimeBar(times: StatusStateTimes | undefined): string {
   </section>`;
 }
 
-const MERGED_STATE_STYLES: Readonly<Record<string, readonly [string, string]>> = {
-  queued: ["Queued", "g5"],
-  running: ["Working", "accent"],
-  verifying: ["Closeout", "g8"],
-  awaiting_input: ["Awaiting input", "wait"],
-  merge_queue: ["Merge queue", "ok"],
+const MERGED_STATE_TONES: Readonly<Record<string, string>> = {
+  running: "accent",
+  verifying: "g8",
+  awaiting_input: "wait",
+  merge_queue: "ok",
 };
 
 export function mergedTimesSection(times: StatusMergedTimes | undefined): string {
@@ -152,12 +149,11 @@ export function mergedTimesSection(times: StatusMergedTimes | undefined): string
     ["p90, start to merge", hoursLabel(times.p90Ms)],
   ];
   const states = times.states.filter(({ ms }) => ms > 0).sort((a, b) => b.ms - a.ms);
-  const durations = states.map(({ ms, state }) => {
-    const [label, tone] = Object.hasOwn(MERGED_STATE_STYLES, state)
-      ? MERGED_STATE_STYLES[state]!
-      : [state.replace(/_/g, " "), "g5"];
-    return { ms, label: label.charAt(0).toUpperCase() + label.slice(1), tone };
-  });
+  const durations = states.map(({ ms, state }) => ({
+    ms,
+    label: stateTitle(state),
+    tone: Object.hasOwn(MERGED_STATE_TONES, state) ? MERGED_STATE_TONES[state]! : "g5",
+  }));
   return `<section class="merged-times" aria-labelledby="merged-times-heading">
     <h2 id="merged-times-heading">Last 24 hours</h2>
     <dl class="merged-stats">${figures.map(([label, value]) => `<div><dt>${label}</dt><dd>${value}</dd></div>`).join("")}</dl>

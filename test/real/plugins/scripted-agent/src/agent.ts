@@ -43,25 +43,67 @@ export async function agent() {
 
   async function play(prompt: string, session: Session) {
     const [, name = "none", run = ""] = /case: ([a-z-]+)(?: ([a-z0-9]{1,40}))?/.exec(prompt) ?? [];
-    if (name !== "finished" || !run) throw new Error(`I don't know the case "${name}".`);
+    if (!["finished", "stuck"].includes(name) || !run)
+      throw new Error(`I don't know the case "${name}".`);
     // Why: The file on main then also proves that the agent reached a tool of Paws from the VM.
     if (!session.tools) throw new Error("Paws gave me no tools.");
     const steps = [{ content: "Write the file of this test run", status: "completed" }];
     await callTool(session.tools, "update_plan", { steps });
+    const { cwd } = session;
     const file = `runs/${run}.txt`;
-    await Bun.write(`${session.cwd}/${file}`, "update_plan answered\n");
-    const trailers = prompt.match(/^Co-authored-by: .+$/gm) ?? [];
-    await git(session.cwd, "add", file);
-    await git(
-      ...[session.cwd, "commit", "-q", "-m", `Add the file of test run ${run}`],
-      ...(trailers.length > 0 ? ["-m", [...new Set(trailers)].join("\n")] : []),
+    const read = async () =>
+      (await Bun.file(`${cwd}/${file}`).exists())
+        ? linesOf(await Bun.file(`${cwd}/${file}`).text())
+        : [];
+    const write = async (lines: string[]) => {
+      await Bun.write(`${cwd}/${file}`, [...new Set(lines), ""].join("\n"));
+      await git(cwd, "add", file);
+    };
+    const trailers = [...new Set(prompt.match(/^Co-authored-by: .+$/gm) ?? [])].join("\n");
+    const commit = (title: string) =>
+      git(...[cwd, "commit", "-q", "-m", title], ...(trailers ? ["-m", trailers] : []));
+    const before = await read();
+
+    if (prompt.includes("no longer rebases cleanly")) {
+      if (name === "stuck") return "I can't resolve this conflict.";
+      await git(cwd, "reset", "-q", "--soft", await git(cwd, "merge-base", "HEAD", "origin/main"));
+      await commit(`Add the file of test run ${run}`);
+      const main = linesOf(await git(cwd, "show", `origin/main:${file}`));
+      // Why: The rebase stops at the conflict, and keeps both sides' lines.
+      await git(cwd, "rebase", "-q", "origin/main").catch(() => {});
+      await write([...main, ...before]);
+      await git(cwd, "-c", "core.editor=true", "rebase", "--continue");
+      return `I rebased ${file}.`;
+    }
+
+    const wanted = ["update_plan answered"];
+    for (const [, asked] of prompt.matchAll(/Please add the line "([a-z ]+)"/g))
+      wanted.push(asked!);
+    if (prompt.includes("CI failed on the pull request"))
+      wanted.push(
+        name === "stuck" ? `tried again after ${before.length}` : "fixed the failed check",
+      );
+    if (wanted.every((one) => before.includes(one))) return `${file} is as it should be.`;
+    await write([...before, ...wanted]);
+    await commit(
+      before.length ? `Change the file of test run ${run}` : `Add the file of test run ${run}`,
     );
-    return `I added ${file}.`;
+    return `I wrote ${file}.`;
+  }
+
+  function linesOf(text: string) {
+    return text.split("\n").filter(Boolean);
   }
 
   async function git(cwd: string, ...args: string[]) {
-    const child = Bun.spawn(["git", ...args], { cwd, stdout: "ignore", stderr: "pipe" });
-    if ((await child.exited) !== 0) throw new Error(await new Response(child.stderr).text());
+    const child = Bun.spawn(["git", ...args], { cwd, stdout: "pipe", stderr: "pipe" });
+    const [code, out, problem] = await Promise.all([
+      child.exited,
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+    ]);
+    if (code !== 0) throw new Error(`git ${args[0]}: ${problem || out}`);
+    return out.trim();
   }
 
   async function callTool(server: Server, name: string, args: object) {

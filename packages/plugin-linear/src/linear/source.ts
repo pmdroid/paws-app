@@ -65,7 +65,7 @@ const level = (value: (typeof LINEAR_MIRROR_DETAILS)[number], description: strin
   z.literal(value).meta({ title: value[0]!.toUpperCase() + value.slice(1), description });
 const sessionEnd = (value: string, title: string) => z.literal(value).meta({ title });
 
-/* Invariant: Paws reads these four by name from any tracker that declares them. */
+/* Invariant: Paws reads these by name from any tracker that declares them. */
 const sessionValues = {
   updates: z
     .union([
@@ -88,20 +88,27 @@ const sessionValues = {
   }),
   sessionDone: z
     .union([
+      sessionEnd("flow", "When the whole flow is over"),
       sessionEnd("pull_request", "When the pull request opens"),
       sessionEnd("ci_green", "When CI is green"),
       sessionEnd("settled", "When CI is green and the pull request has been quiet"),
     ])
-    .default("pull_request")
+    .default("flow")
     .meta({
       title: "When Paws finishes the Linear session",
       description:
-        "Linear notifies you when the session finishes. Paws keeps fixing review comments and CI either way.",
+        "Linear notifies you when the session finishes. The whole flow is over after the merge and every step behind it. Paws keeps fixing review comments and CI either way.",
     }),
   sessionQuietMinutes: z.int().min(1).max(120).default(10).meta({
     title: "Quiet minutes",
     description:
       "How long the pull request has to be quiet, from 1 to 120 minutes. Counts only when the session waits for a quiet pull request.",
+  }),
+  /* Security: Paws reads the saved value itself and leaves the words out, so this plugin never gets them while it is off. */
+  share_workflow_words: z.boolean().default(false).meta({
+    title: "Share words from workflow files",
+    description:
+      "Shows step titles and lines from your workflow files in the Linear session. While this is off, Linear gets the words of Paws and of its plugins.",
   }),
 };
 const values = z.strictObject({
@@ -243,7 +250,6 @@ const RECONNECT = "reconnect";
 const WEBHOOK_SESSION = "webhook-session-at";
 const WEBHOOK_MISSED = "webhook-missed-at";
 const WEBHOOK_SEEN = "webhook-session";
-const WEBHOOK_SILENCE_MS = 60 * 60_000;
 const REFRESH_LOCK = "token-refresh";
 const REFRESH_LOCK_MS = 30_000;
 const REFRESH_POLL_MS = 1_000;
@@ -697,15 +703,14 @@ export function createLinearSource(options: LinearSourceOptions = {}) {
     return rows;
   }
 
-  /* Why: Two signs that Linear disabled the webhook: Paws found a session by polling that no webhook announced, or nothing arrived for an hour while work is open. */
+  /* Why: The one sign that Linear disabled the webhook: Paws found a session by polling that no webhook announced. */
   async function webhookHealth(
     context: IssueSourceContext,
   ): Promise<IssueProviderHealthRow | null> {
     if (!settingsOf(context).webhooks) return null;
     const { state, install } = context;
     const [session, missed] = [await state.get(WEBHOOK_SESSION), await state.get(WEBHOOK_MISSED)];
-    const { lastAt = null, openWork = false } =
-      (await context.host?.webhookDeliveries?.(install.instance)) ?? {};
+    const { lastAt = null } = (await context.host?.webhookDeliveries?.(install.instance)) ?? {};
     const row = { id: "linear-webhook-delivery", label: LABELS["linear-webhook-delivery"] };
     const warning = {
       ...row,
@@ -717,14 +722,6 @@ export function createLinearSource(options: LinearSourceOptions = {}) {
         ...warning,
         ok: false,
         detail: "Linear session webhooks aren't arriving; Paws is polling every minute",
-      };
-    if (lastAt !== null && openWork && context.now() - lastAt > WEBHOOK_SILENCE_MS)
-      return {
-        ...warning,
-        ok: true,
-        level: "warn",
-        detail:
-          "Linear may have disabled the Paws webhook: nothing arrived for over an hour while work is open",
       };
     return { ...row, ok: true, detail: "no sign Linear disabled the webhook" };
   }
@@ -940,14 +937,13 @@ export function createLinearSource(options: LinearSourceOptions = {}) {
           request.receivedAtMs,
           starts,
         );
-        if (connectionChanges.length > 0)
-          return { ...result, connectionChanges, events: [...result.events, ...starts] };
-        for (const event of result.events)
+        const events = [...result.events, ...starts];
+        for (const event of events)
           if (event.event === "start_requested") {
             await state.set(WEBHOOK_SESSION, request.receivedAtMs);
             await state.mapId(WEBHOOK_SEEN, event.eventId, "seen");
           }
-        return result;
+        return connectionChanges.length > 0 ? { ...result, connectionChanges, events } : result;
       },
       async poll(cursor, requestOptions) {
         const result = await base.poll(cursor, requestOptions);
@@ -957,6 +953,7 @@ export function createLinearSource(options: LinearSourceOptions = {}) {
             if (context.now() - event.occurredAtMs < WEBHOOK_GRACE_MS) continue;
             if ((await state.localId(WEBHOOK_SEEN, event.eventId)) !== null) continue;
             await state.set(WEBHOOK_MISSED, context.now());
+            await state.mapId(WEBHOOK_SEEN, event.eventId, "polled");
           }
         return result;
       },

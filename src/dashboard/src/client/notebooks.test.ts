@@ -331,6 +331,7 @@ test("a full notebook shows the refusal in the save bar and keeps the text", asy
       {
         error:
           "the notebook would hold 12040 characters, over its 12000 limit; remove or shorten entries in the same call",
+        fault: { code: "full", line: "the notebook would hold 12040 characters" },
         operation: null,
         notebook: NOTEBOOK,
       },
@@ -386,11 +387,13 @@ test("an edit keeps the notes others added, changed or removed meanwhile", () =>
 });
 
 test("refusals read as something to do", () => {
-  expect(notebookError("operation 2: content is 1200 characters, over the 1000 limit")).toBe(
+  expect(notebookError({ code: "too_long", line: "", size: 1200, limit: 1000 })).toBe(
     "One note is 1,200 characters. Keep each note to 1,000, or split it with a blank line.",
   );
-  expect(notebookError("operation 1: old_text matches no entry")).toBe(NOTEBOOK_CHANGED);
-  expect(notebookError("the entry has changed since")).toBe("The entry has changed since.");
+  expect(notebookError({ code: "no_match", line: "" })).toBe(NOTEBOOK_CHANGED);
+  expect(notebookError({ code: null, line: "the entry has changed since" })).toBe(
+    "The entry has changed since.",
+  );
 });
 
 test("a note's words and paths are shown, changed by note id and kept apart from the text", async () => {
@@ -441,7 +444,11 @@ test("a refused note setting keeps the fields and shows why", async () => {
   reply = (url, body) =>
     body
       ? Response.json(
-          { error: 'operation 1: path "**" would match every file', notebook: NOTEBOOK },
+          {
+            error: 'operation 1: path "**" would match every file',
+            fault: { code: null, line: 'path "**" would match every file' },
+            notebook: NOTEBOOK,
+          },
           { status: 409 },
         )
       : answer(url);

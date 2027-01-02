@@ -191,7 +191,8 @@ function csrfAllowed(request: Request, options: WorkRequestOptions): boolean {
 
 function* flowFieldSteps(q: Q, itemId: string) {
   const flow = yield* itemFlowSteps(q, itemId);
-  return flow?.waits ? { flow } : {};
+  /* Security: The steps of a run are only for who may see the run. Its page checks that. */
+  return flow?.waits ? { flow: { ...flow, waits: [] } } : {};
 }
 
 async function proposalView(store: Db, item: WorkItemRecord, start: WorkStartRecord) {

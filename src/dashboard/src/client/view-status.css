@@ -150,9 +150,8 @@
     padding-block: 8px;
     row-gap: 5px;
   }
-  [data-work-view]:has(.work-progress, .issue-tabs)
-    .ds-topbar
-    .view-status:not(:has(.status-detail)) {
+  [data-work-view]:has(.issue-tabs) .ds-topbar .view-status,
+  [data-work-view]:has(.work-progress) .ds-topbar .view-status:not(:has(.status-detail)) {
     display: none;
   }
   .ds-topbar:has(.view-status) .ds-crumbs {

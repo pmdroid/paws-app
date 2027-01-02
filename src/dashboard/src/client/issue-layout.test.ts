@@ -25,11 +25,12 @@ test("the automatic tab follows active work without hiding questions or VM prepa
   expect(phaseTab(data)).toBe("issue");
 });
 test("a merge repair opens on the issue until the agent finishes the repair turn", () => {
-  for (const reason of ["conflict", "ci"]) {
+  for (const reason of ["conflict", "ci"] as const) {
     const data = issueResource(fullStatusFixture(), "ENG-102");
     data.questions = [];
     data.agentChecks = [];
     const at = data.generatedAt;
+    data.statusParts.rounds = [{ cause: reason, round: 1, most: 3, outcome: null }];
     data.issue.timeline = [
       {
         at,
@@ -51,9 +52,8 @@ test("a merge repair opens on the issue until the agent finishes the repair turn
       },
     ];
     expect(phaseTab(data)).toBe("issue");
-    expect(runMilestones(data, data.runs[0])).toContain(
-      reason === "ci" ? "CI failed" : "Merge conflict",
-    );
+    expect(runMilestones(data, data.runs[0])).toContain(reason === "ci" ? "CI" : "Merge conflict");
+    data.statusParts.rounds[0]!.outcome = "fixed";
     data.issue.timeline.push({
       at,
       kind: "transition",

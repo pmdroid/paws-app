@@ -1,6 +1,22 @@
 import { describe, expect, test } from "bun:test";
-import { statesProblem, StepStatesForm, wordsOf } from "../src/plugins";
-import { Evidence, one, Report, step, type StepState, type StepStates } from "../src/plugins/api";
+import {
+  statesProblem,
+  StepStatesForm,
+  VmWordsForm,
+  vmWordsProblem,
+  wordsOf,
+  type VmWords,
+} from "../src/plugins";
+import {
+  approved,
+  Evidence,
+  one,
+  Proposal,
+  Report,
+  step,
+  type StepState,
+  type StepStates,
+} from "../src/plugins/api";
 import { createSpeaker, fixedWords } from "../src/workflows/step-says";
 
 const rolling: StepState = {
@@ -184,6 +200,20 @@ test("the types let a step say only what it declared", () => {
   expect(states.refused.who).toBe("admin");
 });
 
+test("the types let only a step that changes nothing outside look again", () => {
+  const about = { title: "T", gives: Evidence };
+  const reads = step([], {
+    ...{ ...about, takes: { report: one(Report) }, minutes: 5 },
+    run: async () => ({ lookAgainAfterMs: 15_000 }),
+  });
+  step([], {
+    ...{ ...about, takes: { plan: one(approved(Proposal)) }, outside: true },
+    // @ts-expect-error Paws never runs it twice by itself.
+    run: async () => ({ lookAgainAfterMs: 15_000 }),
+  });
+  expect(reads.minutes).toBe(5);
+});
+
 describe("how often a step says something", () => {
   const states: StepStates = {
     left: { means: "working", line: "Left {at}", facts: { at: "count" } },
@@ -295,4 +325,41 @@ describe("how often a step says something", () => {
     expect(speaker.problem("left", { at: 1 }).message).toContain("the step can't use it here");
     expect(speaker.problem("gone", {}).message).toBe('The step has no state "gone".');
   });
+});
+
+test("a VM provider's words name known stages and failures, in short plain lines", () => {
+  const problem = (given: unknown) => {
+    const read = VmWordsForm.safeParse(given);
+    return read.success ? vmWordsProblem(read.data as VmWords) : "form";
+  };
+  const line = "Boat makes the VM";
+  const longest = "a".repeat(120);
+  expect(problem({})).toBeNull();
+  expect(
+    problem({ stages: { allocating: longest }, failures: { timed_out: { line } } }),
+  ).toBeNull();
+  const toAct = { who: "admin", act: "plugin-settings" };
+  expect(problem({ failures: { network_policy: { line, ...toAct } } })).toBeNull();
+  for (const wrong of [
+    /* Invariant: No stage and no failure means that a VM is ready. */
+    ...["ready", "online", "failed", "replaced"].map((stage) => ({ stages: { [stage]: line } })),
+    { failures: { ready: { line } } },
+    { stages: { allocating: `${longest}a` } },
+    { failures: { timed_out: { line: `${longest}a` } } },
+    { stages: { allocating: "" } },
+    { stages: { allocating: { line, means: "result" } } },
+    { failures: { timed_out: { line, means: "result" } } },
+    { failures: { timed_out: { line, who: "admin", act: "open-run" } } },
+    { failures: { timed_out: {} } },
+  ])
+    expect({ wrong, problem: problem(wrong) }).toEqual({ wrong, problem: "form" });
+  for (const text of ["See https://boat.dev", "@team look", "Two\nlines", "{name} starts", "a {"]) {
+    expect(problem({ stages: { booting: text } })).toStartWith('the line of the stage "booting"');
+    expect(problem({ failures: { timed_out: { line: text } } })).toStartWith(
+      'the line of the failure "timed_out"',
+    );
+  }
+  expect(problem({ failures: { timed_out: { line, act: "connections" } } })).toBe(
+    'the failure "timed_out" has a button but doesn\'t say who has to act',
+  );
 });

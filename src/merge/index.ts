@@ -9,11 +9,13 @@ export { leaveHostQueue, leaveQueueHandler } from "./leave-queue";
 export { mergeable, type RiskApproval } from "./mergeable";
 export { REBASE_CONFLICT_INSTRUCTION, type MergePull, type OrderCapabilities } from "./orders";
 export { mainMovedSteps, queueConflictSweep, returnQueuedConflicts } from "./queue-conflicts";
+export { reviewWords, slowWords } from "./ask-words";
 export { ciFixHandoff, ciFixQuestion, ciFixRoundLine, type FailedCiCheck } from "./ci-fix";
 export { MERGE_REVIEW_REASON, RETRY_MERGE, retriesMerge } from "./merge-denied";
 export {
   askMergeHelp,
   askMergeHelpSteps,
+  type MergeRestart,
   postMergeConflictSteps,
   rebaseBudgetForSteps,
   returnToAgent,

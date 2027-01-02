@@ -11,7 +11,6 @@ import type {
 } from "../contract";
 import { clock24, esc, decisionNote } from "./format";
 import { feedDiff, feedEntry, feedFold, feedKind } from "./issue-feed";
-import type { IssueStatusKind } from "./issue-status";
 import {
   ensureSessionMessageTarget,
   sessionMessageDraft,
@@ -282,9 +281,7 @@ function conversation({
   if (!session) return entries.sort((a, b) => Date.parse(a.entry.at) - Date.parse(b.entry.at));
   for (const [i, post] of session.activities.entries()) {
     if (repeats(post)) continue;
-    const sender = post.personMessage
-      ? /^(.+?) (sent a message|queued a message|started fresh): ([\s\S]+)$/.exec(post.body)
-      : null;
+    const { message } = post;
     const kind = post.personMessage
       ? "prompt"
       : post.kind === "error"
@@ -293,13 +290,11 @@ function conversation({
           ? "action"
           : "thought";
     entries.push({
-      entry: { at: post.at, kind, text: sender?.[3] ?? post.body, pawsUpdate: post.pawsUpdate },
+      entry: { at: post.at, kind, text: message?.text ?? post.body, pawsUpdate: post.pawsUpdate },
       key: `session:${post.at}:${i}`,
       ...(post.personMessage
         ? {
-            author: sender
-              ? `${sender[1]}${sender[2] === "queued a message" ? " · Queued" : ""}`
-              : "Message",
+            author: message ? `${message.name}${message.queued ? " · Queued" : ""}` : "Message",
           }
         : {}),
     });
@@ -389,7 +384,8 @@ export interface SteerView {
 const ENDED_ITEM_STATES: readonly ItemState[] = ["merged", "completed", "stopped"];
 
 export function steerFor(input: {
-  status: IssueStatusKind;
+  paused: boolean;
+  failed: boolean;
   item: ItemState;
   run: RunState | undefined;
   messageItemId: string | null | undefined;
@@ -398,22 +394,15 @@ export function steerFor(input: {
 }): SteerView | null {
   const { messageItemId: itemId } = input;
   if (!itemId || input.run === undefined) return null;
-  if (
-    input.status === "done" ||
-    input.status === "stopped" ||
-    (input.status === "decision" && !input.inline)
-  )
-    return null;
   if (ENDED_ITEM_STATES.includes(input.item)) return null;
   const view = { itemId, prompt: "Steer the agent", reason: "" };
-  if (input.status === "paused")
+  if (input.paused)
     return {
       ...view,
       reason: "The agent will continue when you resume the item.",
       placeholder: "Optional instructions…",
     };
-  if (input.status === "failed")
-    return { ...view, placeholder: "Tell the agent how to fix the failure…" };
+  if (input.failed) return { ...view, placeholder: "Tell the agent how to fix the failure…" };
   if (input.conflict) return { ...view, placeholder: "Add guidance for resolving the conflict…" };
   if (input.item === "verifying")
     return {

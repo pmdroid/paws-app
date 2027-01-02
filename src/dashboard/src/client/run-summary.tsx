@@ -14,7 +14,8 @@ import {
 } from "lucide-react";
 import type { IssueDetailResponse, StatusRun, StatusTimeCost } from "../contract";
 import { clock24, plainTask } from "./format";
-import { stateName } from "./state-times";
+import { causeWords } from "./meaning";
+import { stateTitle } from "./state-times";
 import { agentCost, vmCost, totalCost, meterDuration } from "./issue-time-cost";
 
 export function usageSummary(model: StatusTimeCost, cost: string, turns: number) {
@@ -120,15 +121,28 @@ const labels: Record<string, string> = {
   closeout_accepted: "Checks accepted",
   ci_rerun: "CI rerun requested",
 };
-const outcomes: Record<string, string> = {
-  merged: "Merged",
-  completed: "Completed",
-  failed: "Run failed",
-  cancelled: "Cancelled",
-  manual: "Taken over",
-  stopped: "Stopped",
-  needs_human: "Needs attention",
-};
+const outcomes = new Set([
+  "merged",
+  "completed",
+  "failed",
+  "cancelled",
+  "manual",
+  "stopped",
+  "needs_human",
+]);
+
+function reviewSummary(first: number, last: number, reason: string | null) {
+  const count = last - first + 1;
+  return {
+    title: count === 1 ? "Review requested changes" : count + " reviews requested changes",
+    note: count === 1 ? "Closeout round " + last : "Closeout rounds " + first + "–" + last,
+    text:
+      "Round " +
+      last +
+      " · Sent back to the agent" +
+      (reason ? " for " + reason.replaceAll("_", " ") : ""),
+  };
+}
 
 function steps(snapshot: IssueDetailResponse, run?: StatusRun) {
   const item = snapshot.issue;
@@ -180,20 +194,14 @@ function steps(snapshot: IssueDetailResponse, run?: StatusRun) {
       if (current.kind !== "review") {
         firstRound = round;
         if (checkRow) current.rows = current.rows.filter((row) => row !== checkRow);
-        current = add("review", at, "Review requested changes", "", checksAt ?? at);
+        current = add("review", at, "", "", checksAt ?? at);
         if (checkRow) current.rows.push(checkRow);
       }
       current.at = at;
-      const count = round - firstRound + 1;
-      current.title =
-        count === 1 ? "Review requested changes" : String(count) + " reviews requested changes";
-      current.note =
-        count === 1 ? "Closeout round " + round : "Closeout rounds " + firstRound + "–" + round;
-      text =
-        "Round " +
-        round +
-        " · Sent back to the agent" +
-        (reason ? " for " + reason.replaceAll("_", " ") : "");
+      const summary = reviewSummary(firstRound, round, reason);
+      current.title = summary.title;
+      current.note = summary.note;
+      text = summary.text;
       checksAt = undefined;
       checkRow = undefined;
     } else if (e.kind === "ask") {
@@ -243,16 +251,16 @@ function steps(snapshot: IssueDetailResponse, run?: StatusRun) {
         current.rows.push({ at: opened, text: item.pr.url });
       }
       continue;
-    } else if (outcomes[e.to] && e.from !== e.to) {
+    } else if (outcomes.has(e.to) && e.from !== e.to) {
       current = add(
         e.to === "merged" || e.to === "completed" ? "outcome" : "stopped",
         at,
-        outcomes[e.to]!,
+        stateTitle(e.to),
         reason?.replaceAll("_", " ") ?? "",
       );
     } else if (event === "restart" && reason !== "follow_up" && e.from !== "awaiting_input") {
       if (reason === "ci" || reason === "conflict") {
-        text = reason === "ci" ? "CI failed" : "Merge conflict";
+        text = causeWords(reason);
         current = add("update", at, text, "Returned to the agent");
       } else
         current = add("update", at, "Returned to the agent", reason?.replaceAll("_", " ") ?? "");
@@ -352,7 +360,7 @@ export function usageBreakdown(model: StatusTimeCost) {
           <tbody>
             {states.map((s) => (
               <tr key={s.state}>
-                <td>{s.state === "verifying" ? "Checks" : stateName(s.state)}</td>
+                <td>{stateTitle(s.state)}</td>
                 <td>{meterDuration(s.ms)}</td>
                 <td>{s.turns || "–"}</td>
                 <td>

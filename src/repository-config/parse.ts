@@ -25,7 +25,12 @@ export type RepositoryVm = {
   max?: VmSize;
   pinned?: VmSize;
   packages: string[];
+  /* Invariant: New VMs come only from these, tried from left to right. Without it, the workspace's order applies. */
+  providers?: string[];
 };
+
+/* Why: With an error, nobody knows which providers the file allows. A file that is missing is no error. */
+export type RepositoryVmRead = RepositoryVm & { error?: string };
 
 export type RepositoryRulecheck = { mode?: "shadow" | "enforce" };
 export type RepositoryProbe = Record<string, unknown>;
@@ -33,6 +38,8 @@ export type RepositoryProbe = Record<string, unknown>;
 type RepositoryCloseout = {
   check_results?: "poll" | "notify";
 };
+
+type RepositoryCommits = { session_line?: boolean };
 
 type RepositoryLimits = {
   ci_fix_attempts?: number;
@@ -66,6 +73,7 @@ export type RepositoryConfig = import("../closeout-spec").PolicyReadError &
     vm: RepositoryVm;
     description?: string;
     session_search?: boolean;
+    commits?: RepositoryCommits;
     agents?: z.infer<typeof agentsSchema>;
     rulecheck?: RepositoryRulecheck;
     probes?: RepositoryProbe[];
@@ -87,6 +95,7 @@ type ConfigDocument = RunConfiguration & {
   version: 1;
   description?: string;
   session_search?: boolean;
+  commits?: RepositoryCommits;
   vm?: Partial<RepositoryVm>;
   agents?: unknown;
   rulecheck?: RepositoryRulecheck;
@@ -258,6 +267,7 @@ export function parseRepositoryConfig(
   return {
     ...(value.description === undefined ? {} : { description: value.description }),
     ...(value.session_search === undefined ? {} : { session_search: value.session_search }),
+    ...(value.commits === undefined ? {} : { commits: value.commits }),
     ...(value.rulecheck === undefined ? {} : { rulecheck: value.rulecheck }),
     ...(value.probes === undefined ? {} : { probes: value.probes }),
     ...(setup === undefined ? {} : { setup }),

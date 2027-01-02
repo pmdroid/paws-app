@@ -16,7 +16,7 @@ import {
   openQuestionRowSteps,
   saveCheckpoint,
 } from "../db";
-import { currentPhasesForItemsSteps } from "../item-phase";
+import { currentPhasesForItemsSteps, PLAIN } from "../item-phase";
 import { waitForMergeTurn, waitForRunnerSlot, questionEffects } from "../loop";
 import { answerPg, askPg } from "../../test/questions";
 import { tempStore } from "../../test/pglite";
@@ -58,7 +58,6 @@ test.each([
     const saved = await wait({ reason });
     const phase = await db.run((q) =>
       currentPhasesForItemsSteps(q, [id], clock.now(), {
-        kind: "dashboard",
         workspaceId: null,
         runnerNames: "all",
         issues: "all",
@@ -68,7 +67,7 @@ test.each([
     expect(phase.get(id)?.currentPhase).toMatchObject({
       kind: "waiting",
       code: reason,
-      text: saved!.line,
+      text: saved!.line || PLAIN.waiting,
     });
     clock.advance(minutes * minute - 1);
     await wait({ reason });

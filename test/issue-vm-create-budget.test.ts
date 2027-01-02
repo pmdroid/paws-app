@@ -21,6 +21,7 @@ import {
   type RunnerBootstrap,
   type FakeBootstrap,
 } from "../src/provisioning";
+import type { VmWords } from "../src/plugins";
 import { createFakeExeDev } from "./fake-exe-dev";
 import { seed, withoutForeignKeys } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
@@ -39,7 +40,12 @@ type Hook = (step: Step) => void | Promise<void>;
 type Provider = "exe-dev" | "boat";
 
 async function world(
-  options: { packages?: string[]; installPolls?: number; provider?: Provider } = {},
+  options: {
+    packages?: string[];
+    installPolls?: number;
+    provider?: Provider;
+    words?: VmWords;
+  } = {},
 ) {
   const provider = options.provider ?? "exe-dev";
   const { db, close } = await tempStore();
@@ -87,12 +93,13 @@ async function world(
     }),
   ) as unknown as RunnerBootstrap;
   const exeDev = createFakeExeDev();
+  const own = testOwnVms({
+    exeDev: createExeDevVmPlugin(exeDev, () => false).adapter,
+    boat: fakeBoatAdapter(createFakeBoat()),
+  });
   const drivers = createIssueVmDrivers(db, undefined, {
-    ...testOwnVms({
-      exeDev: createExeDevVmPlugin(exeDev, () => false).adapter,
-      boat: fakeBoatAdapter(createFakeBoat()),
-    }),
-
+    ...own,
+    remoteVms: own.remoteVms.map((vm) => ({ ...vm, words: options.words })),
     readToken: () => "fake-key",
     bootstrap: async () => bootstrap,
     clock,
@@ -306,6 +313,26 @@ test("time spent installing packages comes out of the runner install budget", as
     failure: `${subject.name}: runner install timed out`,
   });
   expect(await subject.attempt()).toMatchObject({ state: "failed", timedOut: true });
+});
+
+test("a VM that took too long fails with the words of its provider", async () => {
+  const line = "The VM at Boat was not ready in time";
+  const stages = { installing_runner: "Boat installs what the agent needs" };
+  const failures = { timed_out: { line, who: "admin" as const } };
+  for (const words of [{ stages, failures }, undefined]) {
+    const subject = await world({ installPolls: 100_000, ...(words ? { words } : {}) });
+    const seen = new Set<string | undefined>();
+    subject.on(async () => void seen.add((await subject.row()).providerProgress?.line));
+    await subject.lifecycle().sweep();
+    await subject.finished();
+    expect((await subject.row()).providerProgress).toMatchObject({
+      ...{ stage: "failed", code: "timed_out" },
+      ...(words ? failures.timed_out : {}),
+    });
+    const core = "The provider did not finish in time.";
+    expect(await subject.attempt()).toMatchObject({ timedOut: true, line: words ? line : core });
+    expect(seen.has(stages.installing_runner)).toBe(words !== undefined);
+  }
 });
 
 test("the error says that a setup step ran out of time, not its words", async () => {

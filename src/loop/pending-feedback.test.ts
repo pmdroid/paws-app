@@ -95,7 +95,7 @@ async function setup(state: "running" | "verifying" | "merge_queue") {
     pullHead: async () => null,
     pullConflict: async () => conflict,
     leaveMergeQueue: async () => "not_queued",
-    fixRoundLimit: () => syncSteps(() => limit),
+    fixAttemptLimit: async () => limit,
     closeoutFindings: async () => [],
     session: (item) => item.sessionKey,
     flush: async () => {},
@@ -337,25 +337,26 @@ test("the merge lane's rebase return carries the stored comment", async () => {
   h.setBusy(true);
   await h.inline(9801, "cursor[bot]", BOT_FINDING);
   const returned = await returnToAgent(h.db, {
-    itemId: "eng-1",
+    item: (await getWorkItem(h.db, "eng-1"))!,
     reason: "rebase-conflict",
     admit: () => syncSteps(() => true),
     handoff: REBASE_CONFLICT_INSTRUCTION,
     now: 2_000,
     record: () => syncSteps(() => {}),
     announce: () => syncSteps(() => {}),
-    restart: function* (q, item, handoff) {
-      return yield* restartWithFeedbackSteps(q, item, {
-        reason: handoff.reason,
-        now: handoff.now,
-        ...(handoff.jobKey === undefined ? {} : { jobKey: handoff.jobKey }),
-        lead: [handoff.body],
-        reads: yield* storedFeedbackReadsSteps(q, item, handoff.now),
-        ci: false,
-        fixRoundLimit: 3,
-        sessionId: item.sessionKey,
-      });
-    },
+    prepareRestart: async () =>
+      function* (q, item, handoff) {
+        return yield* restartWithFeedbackSteps(q, item, {
+          reason: handoff.reason,
+          now: handoff.now,
+          ...(handoff.jobKey === undefined ? {} : { jobKey: handoff.jobKey }),
+          lead: [handoff.body],
+          reads: yield* storedFeedbackReadsSteps(q, item, handoff.now),
+          ci: false,
+          fixRoundLimit: 3,
+          sessionId: item.sessionKey,
+        });
+      },
   });
   expect(returned).toBe(true);
   const [restarted] = await handoffs(h.db);

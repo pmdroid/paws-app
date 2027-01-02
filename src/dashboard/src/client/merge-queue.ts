@@ -1,5 +1,4 @@
 import type {
-  ItemState,
   MergeQueueIssue,
   MergeQueueResponse,
   MergeWaitReason,
@@ -11,8 +10,15 @@ import type {
 } from "../contract";
 import { ago, esc, safeHref } from "./format";
 import { ciWaitLine } from "./closeout-activity";
-import { phaseLine, phaseTimeHtml } from "./current-phase";
-import { ciMinutes } from "./github-ci";
+import {
+  MEANING,
+  MERGE_STEP,
+  causeWords,
+  statusSearch,
+  statusText,
+  statusTime,
+  statusTimeHtml,
+} from "./meaning";
 import { filterField, filterTab, statusGlyph } from "./ui/design-markup";
 import { renderPushOutages } from "./push-outage";
 import { routeHref } from "./route";
@@ -28,6 +34,7 @@ import {
   GitMerge,
   RefreshCw,
 } from "lucide-react";
+import type { GlyphState } from "./ui/design";
 import { actionStyle, heading, icon, workToolbar } from "./work-pages";
 
 export type LaneFilter = "all" | "mine";
@@ -127,17 +134,15 @@ function matching(queue: MergeQueueResponse, group: Group, query: string): Group
     ]);
   };
   const named = has([group.name, group.owner, group.repository]);
-  const waiting = group.waiting.filter(
-    (entry) =>
-      named ||
-      hit(entry, [
-        entry.waitingFor,
-        ...(entry.waitingFor === "ahead" ? [] : [waitStatus(queue, group, entry).text]),
-      ]),
-  );
-  const history = group.history.filter(
-    (entry) => named || hit(entry, [entry.outcome, outcomeText(entry)]),
-  );
+  const waiting = group.waiting.filter((entry) => {
+    const item = queue.issues.find((candidate) => candidate.id === entry.itemId);
+    return named || hit(entry, [entry.waitingFor, item ? statusSearch(item.status) : ""]);
+  });
+  const history = group.history.filter((entry) => {
+    const item = queue.issues.find((candidate) => candidate.id === entry.itemId);
+    const says = item ? statusSearch(item.status) : "";
+    return named || hit(entry, [entry.outcome, says, ...sentBackFor(entry)]);
+  });
   return named || waiting.length || history.length ? [{ ...group, waiting, history, named }] : [];
 }
 
@@ -221,7 +226,6 @@ const AFTER_MAIN_MOVES: Record<StatusMergeSettings["mainMoved"], string | null> 
 function waitingRow(rows: Rows, group: Group, entry: StatusMergeEntry): string {
   const { queue } = rows;
   const item = queue.issues.find((i) => i.id === entry.itemId);
-  const status = waitStatus(queue, group, entry);
   const steps = mergeSteps(entry, isMerging(entry, item));
   const position =
     entry.position ??
@@ -230,7 +234,7 @@ function waitingRow(rows: Rows, group: Group, entry: StatusMergeEntry): string {
     rows,
     entry,
     item,
-    status,
+    sayingOf(item, queue.generatedAt),
     entry.acceptedAt,
     String(position),
     () => openRow(queue, group, entry, item, steps),
@@ -242,7 +246,7 @@ function renderRow(
   rows: Rows,
   entry: StatusMergeEntry | StatusMergeOutcome,
   item: MergeQueueIssue | undefined,
-  status: WaitStatus,
+  status: Saying,
   at: string,
   position: string,
   body: () => string,
@@ -311,11 +315,11 @@ function rail(rows: Rows, lanes: Group[]): string {
       ? mergeSteps(entry, isMerging(entry, item))
           .map(
             (s) =>
-              `<div class="line wp-step">${statusGlyph({ ...STEP_GLYPH[s.state], glyphOnly: true })}${esc(s.name)}<small>${STEP_GLYPH[s.state].label}</small></div>`,
+              `<div class="line wp-step">${statusGlyph({ state: MERGE_STEP[s.state], glyphOnly: true })}${esc(s.name)}<small>${MEANING[MERGE_STEP[s.state]].label}</small></div>`,
           )
           .join("")
       : "";
-  return `<div class="wp-rail"><h2 class="line">${icon(GitMerge)}Merge lane</h2><p>${pullLink(item)} ${esc("waitingFor" in entry ? waitStatus(queue, group, entry).text : outcomeText(entry))}</p>
+  return `<div class="wp-rail"><h2 class="line">${icon(GitMerge)}Merge lane</h2><p>${pullLink(item)} ${esc(sayingOf(item, queue.generatedAt).text)}</p>
  <dl>${facts.map(([k, v]) => (v ? `<div class="line"><dt>${k}</dt><dd>${esc(v)}</dd></div>` : "")).join("")}</dl>
  ${progress ? `<h2>Progress${item?.pr ? " · #" + item.pr.number : ""}</h2>${progress}` : ""}
  <a class="wp-link line" href="${routeHref({ view: "issues", id: entry.itemId })}"><code>${esc(entry.itemId)}</code>${esc(item?.title ?? "Open issue")}${icon(ArrowRight)}</a></div>`;
@@ -331,14 +335,14 @@ function openRow(
   const line = steps
     .map(
       (step) =>
-        `<li data-merge-step="${step.state}">${statusGlyph({ ...STEP_GLYPH[step.state], glyphOnly: true })}<span>${esc(step.name)}</span>${step.detail ? `<code>${esc(step.detail)}</code>` : ""}</li>`,
+        `<li data-merge-step="${step.state}">${statusGlyph({ state: MERGE_STEP[step.state], glyphOnly: true })}<span>${esc(step.name)}</span>${step.detail ? `<code>${esc(step.detail)}</code>` : ""}</li>`,
     )
     .join("");
-  const phase = item?.currentPhase;
+  const status = item?.status;
   const about = [
-    ...(phase
+    ...(status
       ? [
-          `<span data-current-phase="${esc(phase.kind)}" title="${esc(phaseLine(phase, queue.generatedAt))}"><span>${esc(phase.text)}</span> <span class="phase-time">${phaseTimeHtml(phase, queue.generatedAt)}</span></span>`,
+          `<span data-means="${status.means}"><span>${esc(statusText(status))}</span> <span class="phase-time">${statusTimeHtml(status, queue.generatedAt)}</span></span>`,
         ]
       : []),
     ...(entry.waiting ? [`<span>${ciWaitLine(entry.waiting)}</span>`] : []),
@@ -352,12 +356,6 @@ function openRow(
   return `<div class="wp-track" aria-hidden="true">${segments.join("")}</div>${checks(entry)}<div class="wp-merge">${ci.length ? `<details><summary>Merge steps</summary>${list}</details>` : list}${about.length ? `<div class="mq-notes">${about.join("")}</div>` : ""}</div>`;
 }
 
-const STEP_GLYPH: Record<StepState, { state: ItemState; label: string }> = {
-  done: { state: "merged", label: "Done" },
-  run: { state: "running", label: "In progress" },
-  wait: { state: "queued", label: "Not started" },
-};
-
 const STEPS_AT: Record<MergeWaitReason, readonly [StepState, StepState, StepState, StepState]> = {
   ahead: ["wait", "wait", "wait", "wait"],
   rate_limit: ["wait", "wait", "wait", "wait"],
@@ -367,8 +365,6 @@ const STEPS_AT: Record<MergeWaitReason, readonly [StepState, StepState, StepStat
   review: ["done", "done", "done", "wait"],
   flow: ["done", "done", "wait", "wait"],
 };
-
-const COMMIT = /^[0-9a-f]{7,40}\b/;
 
 /* Why: The four merge steps. The states come from the merge job when it reports one, otherwise from what the task waits for: a parked job reports every step as waiting. */
 function mergeSteps(entry: StatusMergeEntry, merging: boolean): StatusMergeStep[] {
@@ -387,13 +383,11 @@ function mergeSteps(entry: StatusMergeEntry, merging: boolean): StatusMergeStep[
           squash?.state ?? "wait",
         ]
       : STEPS_AT[entry.waitingFor];
-  const commit = (step: StatusMergeStep | undefined) =>
-    COMMIT.exec(step?.detail ?? "")?.[0] ?? null;
   return [
-    { name: "Rebase onto main", state: a!, detail: commit(rebase) ?? main },
-    { name: "Re-run Closeout", state: b!, detail: commit(closeout) },
-    { name: "Check closeout-verified", state: c!, detail: commit(check) },
-    { name: "Squash merge", state: d!, detail: commit(squash) },
+    { name: "Rebase onto main", state: a!, detail: main },
+    { name: "Re-run Closeout", state: b!, detail: null },
+    { name: "Check closeout-verified", state: c!, detail: null },
+    { name: "Squash merge", state: d!, detail: null },
   ];
 }
 
@@ -404,56 +398,22 @@ function isMerging(entry: StatusMergeEntry, item: MergeQueueIssue | undefined): 
   );
 }
 
-type WaitStatus = { glyph: ItemState; text: string; title?: string };
-
-function waitStatus(queue: MergeQueueResponse, group: Group, entry: StatusMergeEntry): WaitStatus {
-  const issue = (itemId: string) => queue.issues.find((candidate) => candidate.id === itemId);
-  if (isMerging(entry, issue(entry.itemId))) {
-    const batch = group.waiting.filter((each) => isMerging(each, issue(each.itemId))).length;
-    return { glyph: "merge_queue", text: batch > 1 ? `Merging · batch of ${batch}` : "Merging" };
-  }
-  const code = entry.wait?.code;
-  if (code === "disk_full")
-    return { glyph: "awaiting_input", text: "Paws's host is out of disk space" };
-  if (code === "runner_slot") return { glyph: "queued", text: "Waiting for a runner slot" };
-  switch (entry.waitingFor) {
-    case "ci": {
-      const { passed, total, startedAt } = entry.ciWait ?? {};
-      return {
-        glyph: "running",
-        text: total ? `Waiting on CI · ${passed} of ${total} checks` : "Waiting on CI",
-        ...(startedAt ? { title: `${ciMinutes(startedAt, queue.generatedAt)} min` } : {}),
-      };
-    }
-    case "ahead": {
-      const ahead = entry.after?.itemId;
-      return { glyph: "queued", text: ahead ? `Waiting for ${ahead}` : "Waiting for its turn" };
-    }
-    case "review":
-      return {
-        glyph: "awaiting_input",
-        text: code === "changes_requested" ? "Changes requested" : "Waiting for review",
-      };
-    case "branch_update":
-      return { glyph: "running", text: "Updating the branch" };
-    case "closeout":
-      return { glyph: "verifying", text: "Re-checking, keeps its place" };
-    case "rate_limit":
-      return { glyph: "queued", text: "Waiting for the code host's rate limit" };
-    case "flow":
-      return { glyph: "awaiting_input", text: "Waiting for its workflow" };
-  }
-}
+type Saying = { glyph: GlyphState; text: string; title?: string };
+const sayingOf = (item: MergeQueueIssue | undefined, now: string): Saying =>
+  item
+    ? {
+        glyph: item.status.means,
+        text: statusText(item.status),
+        title: statusTime(item.status, now),
+      }
+    : { glyph: "waiting", text: "" };
 
 /* Invariant: What the row's own sentence, steps and lane header do not already say. */
 function notes(group: Group, entry: StatusMergeEntry): string[] {
   const lines: string[] = [];
   const file = entry.after?.files[0]?.split("/").pop();
   if (file) lines.push(`Both change ${file}`);
-  const detail = entry.detail?.replace(/\.$/, "");
-  if (detail && !said(entry)) lines.push(detail);
-  for (const step of entry.steps)
-    if (step.detail && !COMMIT.test(step.detail)) lines.push(`${step.name}: ${step.detail}`);
+  for (const step of entry.steps) if (step.detail) lines.push(`${step.name}: ${step.detail}`);
   const own = entry.settings;
   if (
     own.rule &&
@@ -463,40 +423,22 @@ function notes(group: Group, entry: StatusMergeEntry): string[] {
   return lines;
 }
 
-/* Why: The row shows these waits itself, so its note would only repeat them. */
-function said({ wait, waitingFor }: StatusMergeEntry): boolean {
-  if (wait?.code === "disk_full" || wait?.code === "runner_slot") return false;
-  if (waitingFor === "ahead" || waitingFor === "closeout") return true;
-  return wait?.code === "no_checks" || (wait?.code === "approval" && !wait.queue);
-}
-
 function finished(rows: Rows, title: string, entries: StatusMergeOutcome[]): string {
   if (!entries.length) return "";
   const id = `merge-${title.toLowerCase().replaceAll(" ", "-")}`;
   return `<section class="mq-lane mq-finished" aria-labelledby="${id}"><header class="mq-head"><h2 id="${id}">${title}</h2><span class="mq-sub">last 24 hours · ${entries.length}</span></header><div role="list">${entries.map((entry) => finishedRow(rows, entry)).join("")}</div></section>`;
 }
 
-function finishedRow(rows: Rows, entry: StatusMergeOutcome): string {
-  const { queue } = rows;
-  const item = queue.issues.find((candidate) => candidate.id === entry.itemId);
-  const status: WaitStatus = {
-    glyph: entry.outcome === "merged" ? "merged" : "stopped",
-    text: outcomeText(entry),
-  };
-  return renderRow(
-    rows,
-    entry,
-    item,
-    status,
-    entry.at,
-    "",
-    () => `<p>${esc(status.text)} · ${esc(ago(entry.at, queue.generatedAt))}</p>`,
-  );
-}
+/* Why: The item says what it does now. What sent it back is only in the entry. */
+const sentBackFor = ({ reason }: StatusMergeOutcome): string[] =>
+  reason === null ? [] : [causeWords(reason === "conflict" ? "conflict" : "ci")];
 
-function outcomeText(entry: StatusMergeOutcome): string {
-  if (entry.outcome === "merged") return "merged to main";
-  return entry.reason === "conflict" ? "merge conflict, sent back" : "CI failed, sent back";
+function finishedRow(rows: Rows, entry: StatusMergeOutcome): string {
+  const now = rows.queue.generatedAt;
+  const item = rows.queue.issues.find((candidate) => candidate.id === entry.itemId);
+  const cause = sentBackFor(entry);
+  const body = () => `<p>${esc([...cause, ago(entry.at, now)].join(" · "))}</p>`;
+  return renderRow(rows, entry, item, sayingOf(item, now), entry.at, "", body, cause);
 }
 
 function pullLink(item: MergeQueueIssue | undefined): string {

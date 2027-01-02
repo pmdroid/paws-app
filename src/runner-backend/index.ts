@@ -33,7 +33,6 @@ import {
   reopenPublishedRunnerWorkSteps,
   runnerLastSeenSteps,
   repositoryNameSteps,
-  runnerNameSteps,
   runnerWorkGenerationSteps,
   runnerWorkLivenessSteps,
   runnerWorkAssignmentSteps,
@@ -496,7 +495,7 @@ export function createRemoteAgentRunner(options: {
   return {
     store,
     cancelItem,
-    forItem(itemId: string, onDispatch?: (q: Q, runId: string, runnerName: string) => Steps<void>) {
+    forItem(itemId: string, onDispatch?: (q: Q) => Steps<void>) {
       const startPhase = (input: RunAgentOptions, runId: string) =>
         itemPhaseOperation(store, {
           itemId,
@@ -1627,12 +1626,7 @@ export function createRemoteAgentRunner(options: {
                     },
                     deadline,
                   );
-                  if (onDispatch)
-                    yield* onDispatch(
-                      q,
-                      selected.runId,
-                      (yield* runnerNameSteps(q, selected.id)) ?? "the runner",
-                    );
+                  if (onDispatch) yield* onDispatch(q);
                 });
               } catch (error) {
                 if (error instanceof PlacementRaceError)

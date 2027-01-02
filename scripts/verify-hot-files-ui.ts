@@ -1,4 +1,4 @@
-import { fixtureProvider, fullStatusFixture } from "../src/dashboard/test/fixtures";
+import { fixtureProvider, fullStatusFixture, workStatus } from "../src/dashboard/test/fixtures";
 // Invariant: Workspace → Merging lists the conflict-prone files and what each holds, without per-file controls, and an issue the scheduler holds for one shows which item it waits for. Usage: bun run build:dashboard && bun --no-env-file scripts/verify-hot-files-ui.ts <screenshot dir>
 import { chromium, expect } from "@playwright/test";
 import { mkdirSync, mkdtempSync } from "node:fs";
@@ -18,6 +18,7 @@ snapshot.source = "live";
 const held = snapshot.items[0]!;
 const provider = fixtureProvider(snapshot);
 held.state = "queued";
+held.status = workStatus({ means: "waiting", line: "Waiting for PAS-785 to merge" });
 held.blockers = [];
 delete held.queue;
 held.held = {
@@ -169,9 +170,7 @@ try {
     await save(true, "2", "7");
 
     await page.goto(`http://127.0.0.1:${server.port}/dashboard/issues/${held.id}`);
-    await expect(
-      page.getByText("Held: waiting for PAS-785 to merge (both change provider.ts)").first(),
-    ).toBeVisible();
+    await expect(page.getByText("Waiting for PAS-785 to merge").first()).toBeVisible();
     await expect
       .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
       .toBe(true);

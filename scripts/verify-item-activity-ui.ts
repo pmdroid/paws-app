@@ -50,7 +50,6 @@ const session = (id: string, identifier: string, title: string, movable: boolean
   runId: id,
   identifier,
   title,
-  phase: "working",
   startedAt: now - 16 * 60 * MIN,
   movable,
   move: null,

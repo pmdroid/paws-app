@@ -405,7 +405,7 @@ describe("live closeout ui", () => {
     const run = snapshot.runs.find((entry) => entry.itemId === id);
     expect(run?.activity.some((line) => line.text.includes("Implementation finished"))).toBe(true);
     const html = paint(snapshot, id, "typecheck");
-    expect(html).toContain("Closeout is verifying the work");
+    expect(html).toContain("data-closeout-summary>Running at");
     expect(html).not.toContain("<script>");
     expect(html).toContain("&lt;script&gt;");
     expect(html).toContain("line one");
@@ -463,7 +463,7 @@ describe("live closeout ui", () => {
     expect(running.policyDigest).toBe(policy("b"));
     expect(running.checks.map((check) => check.id)).toEqual(["recheck"]);
     const runningHtml = paint(await snapshotOf(db, now + 7), id, "recheck");
-    expect(runningHtml).toContain("Closeout is verifying the work");
+    expect(runningHtml).toContain("data-closeout-summary>Running at");
     expect(runningHtml).not.toContain("Closeout accepted. Waiting to merge.");
 
     await upsertCloseoutStep(db, id, current, step("recheck", "failed", { exitCode: 1 }), now + 8);

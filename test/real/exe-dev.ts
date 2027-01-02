@@ -30,7 +30,7 @@ const sharing = z.object({
  * exe.dev plugin. Only the delete and the commands on a VM use the plugin's own calls.
  */
 export function exeDevAccount(
-  settings: Extract<ProviderSettings, { PAWS_REAL_VM_PROVIDER: "exe-dev" }>,
+  settings: Extract<ProviderSettings, { provider: "exe-dev" }>,
   http: Http = (url, init) => fetch(url, init),
 ): VmAccount {
   const key = settings.PAWS_REAL_EXE_DEV_KEY;

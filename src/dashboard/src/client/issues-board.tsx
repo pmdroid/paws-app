@@ -1,7 +1,7 @@
 import { BacklogRow, useBacklog, backlogEntries, matchesBacklog } from "./backlog";
 import { Kanban, useIssueScope } from "./kanban";
 import type { OverviewIssue, OverviewResponse, SetupResponse } from "../contract";
-import { needsYou, statusDetail, finishedAt, overviewRow, DONE_STATES } from "./overview-view";
+import { nextSteps, overviewRow, workLanes, workSearch } from "./overview-view";
 import { Search, Plus } from "lucide-react";
 import { NEW_WORK_PANEL } from "./work-panel";
 import type { createNewWork } from "./new-work";
@@ -92,18 +92,8 @@ function OverviewWork({
   const input = useRef<HTMLInputElement>(null);
   const focusSearch = tools?.focusSearch;
   useEffect(() => focusSearch?.(input.current), [focusSearch]);
-  const needs = needsYou(overview);
+  const next = nextSteps(overview);
   const items = new Map(overview.issues.map((item) => [item.id, item]));
-  const open = overview.issues.filter((item) => !needs.has(item.id));
-  const merge = overview.issues.filter((item) => item.state === "merge_queue");
-  const queued = open.filter((item) => item.state === "queued");
-  const flight = open.filter(
-    (item) => item.state === "planning" || item.state === "running" || item.state === "verifying",
-  );
-  const finished = open
-    .filter((item) => DONE_STATES.includes(item.state))
-    .sort((left, right) => finishedAt(right).localeCompare(finishedAt(left)));
-  const attentionIds = [...needs.keys()].filter((id) => items.get(id)?.state !== "merge_queue");
   const term = query.trim().toLowerCase();
 
   function matches(id: string) {
@@ -111,33 +101,14 @@ function OverviewWork({
     if (backlog.has(id)) return matchesBacklog(backlog.get(id)!, repo, term);
     const item = items.get(id);
     if (repo && item?.repository !== repo) return false;
-    if (!term) return true;
-    const need = needs.get(id);
-    return [
-      id,
-      item?.title,
-      item?.project?.name,
-      item?.repository,
-      item?.currentPhase?.text,
-      need?.title,
-      need?.reason,
-      need?.searchDetail,
-      item && statusDetail(item),
-    ]
-      .join(" ")
-      .toLowerCase()
-      .includes(term);
+    return !term || workSearch(item, next.get(id)).includes(term);
   }
-  const groups = (
-    [
-      ...(display.visible ? [["backlog", "Backlog", [...backlog.keys()]] as const] : []),
-      ["attention", "Needs you", attentionIds],
-      ["flight", "In flight", flight.map((item) => item.id)],
-      ["merge", "Merge queue", merge.map((item) => item.id)],
-      ["queued", "Queued", queued.map((item) => item.id)],
-      ["merged", "Finished", finished.map((item) => item.id)],
-    ] as const
-  ).map(([id, name, rows]) => ({ id, name, rows: rows.filter(matches) }));
+  const groups = workLanes(overview)
+    .map((lane) =>
+      lane.id === "backlog" ? { ...lane, rows: [...backlog.keys(), ...lane.rows] } : lane,
+    )
+    .map((lane) => ({ ...lane, rows: lane.rows.filter(matches) }))
+    .filter((lane) => lane.id !== "backlog" || display.visible);
   const total = groups.reduce((sum, g) => sum + g.rows.length, 0);
   const empty = !backlog.size && !overview.issues.length && !overview.questions.length;
   return (
@@ -220,13 +191,13 @@ function OverviewWork({
                 focus={focus}
               />
             );
-          const hint = needs.get(key);
-          const need =
+          const hint = next.get(key);
+          const mine =
             !resume && hint?.action === "Resume" ? { ...hint, action: "Review issue" } : hint;
           return overviewRow(
             key,
             items.get(key),
-            need,
+            mine,
             isSelected,
             overview.generatedAt,
             focus,

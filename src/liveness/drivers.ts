@@ -91,7 +91,6 @@ export function* itemDriversSteps(
       { ...sources, items: group },
       now,
       {
-        kind: "dashboard",
         workspaceId,
         runnerNames: "all",
         issues: new Set(group.map((item) => item.identifier)),
@@ -126,7 +125,7 @@ export function* itemDriversSteps(
           );
         if (record?.reason === "issue_vm" && phase?.code.startsWith("issue_vm_"))
           return wait(record.reason, record.since, phase.text);
-        if (record) return wait(record.reason, record.since, record.line);
+        if (record) return wait(record.reason, record.since, record.line || null);
         const setup = sources.setupHolds.get(id);
         if (state === "queued" && setup)
           return wait("runner_setup", setup.since, phase?.text ?? null);
@@ -152,7 +151,7 @@ export function* itemDriversSteps(
         if (state !== "queued") return null;
         if (
           phase?.code.startsWith("issue_vm_") &&
-          !["issue_vm_ready", "issue_vm_online"].includes(phase.code)
+          !["issue_vm_ready", "issue_vm_online", "issue_vm_failed"].includes(phase.code)
         )
           return wait("issue_vm", phase.since ? Date.parse(phase.since) : null, phase.text);
         const hold = sources.holds.get(id);

@@ -6,8 +6,15 @@ type IssueListItem = IssueListResponse["issues"][number];
 
 /* Invariant: One work item as the dashboard already reads it: the list fields plus whatever of the full item the reader has. Requests from outside see a projection of these; they never read another state machine. */
 export type WorkFacts = IssueListItem & Partial<Omit<StatusItem, keyof IssueListItem>>;
-export type IssueDetail = Pick<IssueDetailResponse, "blocks" | "verdicts" | "followUps"> & {
+export type IssueDetail = Pick<
+  IssueDetailResponse,
+  "blocks" | "verdicts" | "followUps" | "statusParts"
+> & {
   issue: WorkFacts;
+};
+export const NO_DETAIL: Omit<IssueDetail, "issue"> = {
+  ...{ blocks: [], verdicts: [], followUps: [] },
+  statusParts: { detail: null, steps: [], rounds: [] },
 };
 export type StatusVerdictFacts = IssueDetailResponse["verdicts"][number];
 export type StatusCheckFacts = StatusVerdictFacts["checks"][number];
@@ -81,7 +88,7 @@ export function fakeRuntimeReader(options: {
       calls.push({ method: "getWork", scope, id });
       const item = items.find((entry) => entry.id === id);
       if (item === undefined || !visible(scope, item)) return null;
-      const detail = options.details?.[id] ?? { blocks: [], verdicts: [], followUps: [] };
+      const detail = options.details?.[id] ?? NO_DETAIL;
       return { ...detail, issue: item };
     },
     async capacity(scope) {

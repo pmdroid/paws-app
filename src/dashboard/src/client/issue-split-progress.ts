@@ -9,7 +9,8 @@ import { pruneTextDrafts } from "./draft-store";
 import { esc, plainTask, safeHref, utcClock } from "./format";
 import { detailGlyph } from "./issue-detail";
 import { closedQuestionNotices, trackQuestions, questionOptions } from "./issue-questions";
-import type { IssueStatus } from "./issue-status";
+import { MEANING, statusLine } from "./meaning";
+import type { GlyphState } from "./ui/design";
 import { LINK_ASK_ACTIONS, LINK_ASK_ANCHORS } from "./link-ask";
 import {
   questionAnswerDraft,
@@ -62,7 +63,7 @@ export interface ChildProgress {
   child?: StatusSplitChild;
   kind: ChildProgressKind;
   label: string;
-  glyph: ItemState;
+  glyph: GlyphState;
   waitsOn: string[];
   dependsOn: string[];
   stages: ChildStage[];
@@ -81,12 +82,12 @@ function stagesAt(at: number, text: string, ended = false): ChildStage[] {
     id,
     name: STAGE_NAMES[id],
     ...(index < at
-      ? { state: "done" as const, text: "Done" }
+      ? { state: "done" as const, text: MEANING.done.label }
       : index === at
         ? { state: "current" as const, text }
         : ended
           ? { state: "not_reached" as const, text: "Not reached" }
-          : { state: "upcoming" as const, text: "Not started" }),
+          : { state: "upcoming" as const, text: MEANING.not_started.label }),
   }));
 }
 
@@ -114,15 +115,19 @@ export function childProgress(split: StatusSplit, position: number): ChildProgre
     waitsOn,
     dependsOn: dependsOn.map((at) => dependencyName(split, at)),
   };
-  const blocked = (glyph: ItemState): ChildProgress => ({
+  /* Invariant: A child that this person may open says its own status. */
+  const says = child?.status && {
+    label: statusLine(child.status),
+    glyph: child.status.means,
+  };
+  const blocked = (): ChildProgress => ({
     ...base,
     kind: "blocked",
-    label: `Waiting for ${waitsOn.join(" and ")}`,
-    glyph,
-    stages: stagesAt(0, "Blocked"),
+    ...(says ?? { label: `Waiting for ${waitsOn.join(" and ")}`, glyph: "queued" }),
+    stages: stagesAt(0, MEANING[child?.status?.means ?? "waiting"].label),
   });
   if (child === undefined) {
-    if (waitsOn.length) return blocked("queued");
+    if (waitsOn.length) return blocked();
     return {
       ...base,
       kind: "not_filed",
@@ -132,82 +137,71 @@ export function childProgress(split: StatusSplit, position: number): ChildProgre
     };
   }
   if (child.merged)
-    return { ...base, kind: "merged", label: "Merged", glyph: "merged", stages: stagesAt(3, "") };
-  const state = child.state;
-  if (state === undefined) {
-    if (waitsOn.length) return blocked("queued");
-    return { ...base, kind: "unseen", label: "Filed", glyph: "queued", stages: [] };
-  }
-  if (state === "awaiting_input" || (child.questions?.length ?? 0) > 0)
     return {
       ...base,
+      kind: "merged",
+      ...(says ?? { label: "Merged", glyph: "merged" }),
+      stages: stagesAt(3, ""),
+    };
+  const state = child.state;
+  if (state === undefined || !says) {
+    if (waitsOn.length) return blocked();
+    return { ...base, kind: "unseen", label: "Filed", glyph: "queued", stages: [] };
+  }
+  const own = { ...base, ...says };
+  const now = MEANING[child.status!.means].label;
+  if (state === "awaiting_input" || (child.questions?.length ?? 0) > 0)
+    return {
+      ...own,
       kind: "question",
-      label: "Needs your input",
-      glyph: "awaiting_input",
-      stages: stagesAt(state === "verifying" ? 1 : state === "merge_queue" ? 2 : 0, "Needs you"),
+      stages: stagesAt(state === "verifying" ? 1 : state === "merge_queue" ? 2 : 0, now),
     };
   switch (state) {
     case "queued":
     case "planning":
-      return waitsOn.length
-        ? blocked("queued")
-        : { ...base, kind: "waiting", label: "Queued", glyph: "queued", stages: stagesAt(-1, "") };
+      return waitsOn.length ? blocked() : { ...own, kind: "waiting", stages: stagesAt(-1, "") };
     case "running":
       return {
-        ...base,
+        ...own,
         kind: "working",
-        label: "Working",
-        glyph: "running",
-        stages: stagesAt(0, "In progress"),
+        stages: stagesAt(0, now),
       };
     case "verifying":
       return {
-        ...base,
+        ...own,
         kind: "checking",
-        label: "Verifying changes",
-        glyph: "verifying",
-        stages: stagesAt(1, "In progress"),
+        stages: stagesAt(1, now),
       };
     case "merge_queue":
       return {
-        ...base,
+        ...own,
         kind: "merging",
-        label: "In merge queue",
-        glyph: "merge_queue",
-        stages: stagesAt(2, "Waiting to merge"),
+        stages: stagesAt(2, now),
       };
     case "merged":
       // Invariant: The item merged but the split has not recorded it yet: not done until it does.
       return {
-        ...base,
+        ...own,
         kind: "merging",
-        label: "Merging",
-        glyph: "merge_queue",
-        stages: stagesAt(2, "Recording the merge"),
+        stages: stagesAt(2, now),
       };
     case "completed":
       return {
-        ...base,
+        ...own,
         kind: "completed",
-        label: "Finished without a merge",
-        glyph: "completed",
         stages: [...stagesAt(2, "", true).slice(0, 2), notMerged()],
       };
     case "stopped":
       return {
-        ...base,
+        ...own,
         kind: "stopped",
-        label: "Stopped",
-        glyph: "stopped",
-        stages: stagesAt(0, "Stopped", true),
+        stages: stagesAt(0, now, true),
       };
     case "needs_human":
       return {
-        ...base,
+        ...own,
         kind: "failed",
-        label: "Failed",
-        glyph: "needs_human",
-        stages: stagesAt(0, "Failed", true),
+        stages: stagesAt(0, now, true),
       };
   }
 }
@@ -251,43 +245,6 @@ export function splitFamily(split: StatusSplit): boolean {
   return split.status === "approved" || split.status === "auto";
 }
 
-export function splitParentStatus(split: StatusSplit | undefined): IssueStatus | null {
-  if (split === undefined || !splitFamily(split)) return null;
-  const tally = splitTally(split);
-  const asking = split.children.filter(
-    (child) => childItemId(child) !== null && (child.questions?.length ?? 0) > 0,
-  );
-  if (split.closedAt !== null)
-    return {
-      kind: "done",
-      glyph: "merged",
-      label: `Done · ${capital(every(tally.total))} merged`,
-    };
-  if (asking.length)
-    return {
-      kind: "decision",
-      glyph: "awaiting_input",
-      label:
-        asking.length === 1
-          ? `${asking[0]!.identifier} needs your input`
-          : `${asking.length} sub-issues need your input`,
-    };
-  if (split.filedAt === null)
-    return { kind: "waiting", glyph: "queued", label: "Filing sub-issues" };
-  if (tally.total > 0 && tally.merged === tally.total)
-    return { kind: "waiting", glyph: "merge_queue", label: "Completing the split" };
-  if (tally.merged === 0)
-    return {
-      kind: "waiting",
-      glyph: "queued",
-      label: `Waiting for ${every(tally.total)} to merge`,
-    };
-  const open = split.drafts.flatMap((_, index) =>
-    childAt(split, index)?.merged === true ? [] : [dependencyName(split, index)],
-  );
-  return { kind: "waiting", glyph: "queued", label: `Waiting for ${names(open)} to merge` };
-}
-
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 export function splitBranch(split: StatusSplit): string {
@@ -298,7 +255,7 @@ export function splitBranch(split: StatusSplit): string {
   return `<div class="issue-family-branch" data-split-merged="${merged}" data-split-total="${total}">${detailGlyph("merged")}<span>${split.status === "auto" ? "Split approved automatically" : "Split approved"}</span><span class="issue-family-track" role="img" aria-label="${merged} of ${total} sub-issues merged">${bars}</span><b>${merged} of ${total} merged</b></div>`;
 }
 
-function stageGlyph(stage: ChildStage, progress: ChildProgress): ItemState {
+function stageGlyph(stage: ChildStage, progress: ChildProgress): GlyphState {
   return stage.state === "done" ? "merged" : stage.state === "current" ? progress.glyph : "queued";
 }
 
@@ -318,22 +275,10 @@ function childNote(split: StatusSplit, progress: ChildProgress): string {
   switch (progress.kind) {
     case "merged":
       return child?.mergedAt ? `Merged at ${utcClock(child.mergedAt)} UTC.` : "Merged.";
-    case "question":
-      return "The agent paused to ask a question.";
     case "blocked":
       return `Work starts automatically after ${names(progress.waitsOn)} ${progress.waitsOn.length === 1 ? "merges" : "merge"}.`;
     case "unseen":
       return `There is no Paws item for ${child!.identifier} that you can open.`;
-    case "working":
-      return "The agent is implementing the change.";
-    case "checking":
-      return "Paws is verifying the change.";
-    case "merging":
-      return child?.state === "merged" ? "Paws is recording the merge." : "Waiting to merge.";
-    case "failed":
-      return "Execution stopped with an error.";
-    case "stopped":
-      return "Execution stopped. The branch is kept.";
     case "completed":
       return "The work finished without a pull request to merge.";
     case "not_filed":
@@ -342,7 +287,9 @@ function childNote(split: StatusSplit, progress: ChildProgress): string {
         : "Paws did not file this sub-issue.";
     case "waiting":
       if (progress.dependsOn.length) return `Waited for ${names(progress.dependsOn)}, now merged.`;
-      return split.drafts.length > 1 ? "Runs in parallel." : "Queued.";
+      return split.drafts.length > 1 ? "Runs in parallel." : "";
+    default:
+      return "";
   }
 }
 
@@ -350,13 +297,14 @@ function childRow(split: StatusSplit, index: number): string {
   const progress = childProgress(split, index);
   const { child } = progress;
   const target = child ? childTarget(child) : null;
+  const note = childNote(split, progress);
   const id = child
     ? `<code class="lin-id">${esc(child.identifier)}</code>`
     : `<code class="lin-id">${index + 1}</code>`;
   const open = target
     ? `<span class="issue-family-jump">${target.external ? "Open in tracker ↗" : "Open issue →"}</span>`
     : "";
-  const body = `<div class="issue-family-child-head">${detailGlyph(progress.glyph)}${id}<span class="issue-family-light">${esc(progress.label)}</span>${open}</div><b class="issue-family-child-title">${esc(progress.title)}</b>${stageList(progress)}<p>${esc(childNote(split, progress))}</p>`;
+  const body = `<div class="issue-family-child-head">${detailGlyph(progress.glyph)}${id}<span class="issue-family-light">${esc(progress.label)}</span>${open}</div><b class="issue-family-child-title">${esc(progress.title)}</b>${stageList(progress)}${note ? `<p>${esc(note)}</p>` : ""}`;
   const attrs = `class="issue-family-child" data-split-child="${index}" data-child-progress="${progress.kind}"`;
   if (!target) return `<li ${attrs}>${body}</li>`;
   const external = target.external ? ' target="_blank" rel="noopener noreferrer"' : "";

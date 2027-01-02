@@ -32,7 +32,7 @@ const worlds = {
     api.account = keyOf;
     api.tags = [EXE_DEV_TAG];
     const settings = {
-      ...{ PAWS_REAL_VM_PROVIDER: "exe-dev" as const, PAWS_REAL_EXE_DEV_KEY: "key" },
+      ...{ provider: "exe-dev" as const, PAWS_REAL_EXE_DEV_KEY: "key" },
       PAWS_REAL_EXE_DEV_ACCOUNT: "paws@example.test",
     };
     const ask = (command: string) => api.fetch(EXE_DEV_ENDPOINT, { method: "POST", body: command });
@@ -84,7 +84,7 @@ async function run(store: Db, world: World, change: () => void = () => {}) {
       );
       await enrolling.driver.create(...args);
       await seen();
-      machines.add(`paws-iv-${vmId.toLowerCase()}`);
+      machines.add(world.account.vmName(vmId));
       change();
     },
     async sleep(...args: Parameters<typeof inner.sleep>) {

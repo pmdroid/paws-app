@@ -24,6 +24,10 @@ export type Outcome = "merged" | "completed" | "cancelled" | "failed";
 export type Said = Readonly<{
   code: string;
   line: string;
+  /* Security: What may leave Paws in place of `line`, with only counts and public names in it. `outsideFile` are the words of the
+   * workflow file, which an admin allows apart. Without `outside` a place gets the plain line of the meaning. */
+  outside?: string | null;
+  outsideFile?: string | null;
   facts?: Numbers;
   detail?: string | null;
   who?: Who | null;
@@ -35,6 +39,8 @@ export type Said = Readonly<{
 export type StepFact = Readonly<{
   id: string;
   title: string;
+  /* Security: The name of a step in a workflow file never leaves Paws, and its title there only when an admin allows it. */
+  titles?: Readonly<{ outside: string; outsideFile: string | null }>;
   plugin: string | null;
   state: "open" | "ready" | "running" | "asking" | "done" | "skipped" | "failed" | "unclear";
   optional: boolean;
@@ -64,7 +70,7 @@ export type StepFact = Readonly<{
 export type WorkFact = Readonly<{
   state: "planned" | "active" | "paused" | "manual" | "failed" | Exclude<Outcome, "failed">;
   since: number | null;
-  /* Invariant: What planned work waits for before any step of it begins. */
+  /* Invariant: What planned work waits for before any step of it begins, or completed work after all of them. */
   ask: Said | null;
   hold: Said | null;
 }>;
@@ -147,10 +153,13 @@ export const PLAIN: Readonly<Record<Means, string>> = {
   unknown: "No sign of it lately",
 };
 
+/* Security: Only for a sentence of Paws that names nobody and nothing of the workspace. */
+export const fixed = (line: string) => ({ line, outside: line });
+
 type Judged = Said & Readonly<{ means: Means; signalAt?: number | null }>;
 const judged = (means: Means, said: Said): Judged => ({ ...said, means });
 const plain = (means: Means, code: string, since: number | null = null): Judged => ({
-  ...{ means, code, line: PLAIN[means], since },
+  ...{ means, code, ...fixed(PLAIN[means]), since },
 });
 
 /* Invariant: The first that fits speaks for an open step. */
@@ -162,17 +171,17 @@ function openStep(step: StepFact): Judged {
   if (setup) return judged("person", setup);
   if (sign?.late)
     return {
-      ...{ means: "unknown", code: "no_activity", line: "No current activity reported" },
+      ...{ means: "unknown", code: "no_activity", ...fixed("No current activity reported") },
       signalAt: sign.at,
     };
   if (said && said.means !== "result")
     return { ...said, means: said.means, signalAt: sign?.at ?? said.signalAt ?? null };
   if (ask) return { ...ask, means: "waiting", who: null, act: null };
   if (step.state === "ready") return plain("waiting", "ready", since);
-  return { ...plain("working", "running", since), line: "Running", signalAt: sign?.at ?? null };
+  return { ...plain("working", "running", since), ...fixed("Running"), signalAt: sign?.at ?? null };
 }
 
-const SKIPPED = { ...plain("cancelled", "skipped"), line: "Skipped" };
+const SKIPPED = { ...plain("cancelled", "skipped"), ...fixed("Skipped") };
 function judge(step: StepFact): Judged {
   const { state, closed, said, stuck, since } = step;
   switch (state) {
@@ -188,11 +197,12 @@ function judge(step: StepFact): Judged {
         ? { ...judged("failed", stuck), who: null, act: null }
         : openStep(step);
     default:
-      return closed ? { ...plain("cancelled", "stopped"), line: "Stopped" } : openStep(step);
+      return closed ? { ...plain("cancelled", "stopped"), ...fixed("Stopped") } : openStep(step);
   }
 }
 
-const iso = (at: number | null | undefined) => (at == null ? null : new Date(at).toISOString());
+export const iso = (at: number | null | undefined) =>
+  at == null ? null : new Date(at).toISOString();
 const shown = (now: Judged): Shown => ({
   ...{ means: now.means, code: now.code, line: now.line, facts: now.facts ?? {} },
   ...{ who: now.who ?? null, act: now.act ?? null },
@@ -227,14 +237,14 @@ function headlineOf(steps: readonly Found[]): Found | null {
 }
 
 const OVER = {
-  merged: { means: "done", code: "merged", line: "Merged" },
-  completed: { means: "done", code: "completed", line: "Completed" },
-  cancelled: { means: "cancelled", code: "cancelled", line: "Cancelled" },
+  merged: { means: "done", code: "merged", ...fixed("Merged") },
+  completed: { means: "done", code: "completed", ...fixed("Completed") },
+  cancelled: { means: "cancelled", code: "cancelled", ...fixed("Cancelled") },
 } as const;
 const ENDED = {
   done: OVER.completed,
-  stopped: { means: "cancelled", code: "stopped", line: "Stopped" },
-  replaced: { means: "cancelled", code: "replaced", line: "Replaced by a newer run" },
+  stopped: { means: "cancelled", code: "stopped", ...fixed("Stopped") },
+  replaced: { means: "cancelled", code: "replaced", ...fixed("Replaced by a newer run") },
 } as const;
 
 /* Invariant: What the work as a whole says before any step of it does. Null when the steps speak. */
@@ -242,11 +252,12 @@ function wholeOf({ work, run, steps }: StatusFacts): Judged | null {
   const over = run === null || run.ended !== null;
   if (work) {
     const { state, since } = work;
+    if (state === "completed" && work.hold) return judged("waiting", work.hold);
     if (state === "cancelled" || ((state === "merged" || state === "completed") && over))
       return { ...OVER[state], since };
     if (state === "paused") return plain("paused", "paused", since);
     if (state === "manual")
-      return { ...plain("paused", "manual", since), line: "Handed over for manual work" };
+      return { ...plain("paused", "manual", since), ...fixed("Handed over for manual work") };
   } else if (run && run.ended !== null) return { ...ENDED[run.ended], since: run.endedAt };
   const begun = steps.some(({ state, closed }) => !closed && state !== "open" && state !== "ready");
   if (begun || (work && work.state !== "planned")) return null;
@@ -258,12 +269,12 @@ function wholeOf({ work, run, steps }: StatusFacts): Judged | null {
 
 const OUTCOMES: readonly string[] = ["merged", "completed", "cancelled", "failed"];
 function outcomeOf({ work, run }: StatusFacts, head: Found | null): Outcome | null {
-  if (work) return OUTCOMES.includes(work.state) ? (work.state as Outcome) : null;
+  if (work) return !work.hold && OUTCOMES.includes(work.state) ? (work.state as Outcome) : null;
   if (run?.ended) return run.ended === "done" ? "completed" : "cancelled";
   return head?.now.means === "failed" ? "failed" : null;
 }
 
-function resolve(facts: StatusFacts) {
+export function resolve(facts: StatusFacts) {
   const steps = facts.steps.map((step): Found => ({ step, now: judge(step) }));
   const whole = wholeOf(facts);
   const head = whole ? null : headlineOf(steps);
@@ -272,23 +283,26 @@ function resolve(facts: StatusFacts) {
     whole ??
     head?.now ??
     (facts.work?.state === "failed"
-      ? { ...plain("failed", "failed", since), line: "Work stopped" }
+      ? { ...plain("failed", "failed", since), ...fixed("Work stopped") }
       : /* Why: Between two steps nothing is open until the run takes in what just ended. */
         plain("waiting", "between_steps", since));
-  return { steps, head, now };
+  return { steps, head, now, outcome: outcomeOf(facts, head) };
 }
 
 /* Security: Somebody who may not see the run gets what the work means, without a word, a number or a name from its steps. */
-const withoutRun = ({ means }: Judged): Judged => ({ ...plain(means, means), signalAt: null });
+export const withoutRun = ({ means }: Judged): Judged => ({
+  ...plain(means, means),
+  signalAt: null,
+});
 
 export function statusOf(facts: StatusFacts): Status {
-  const { steps, head, now } = resolve(facts);
+  const { steps, head, now, outcome } = resolve(facts);
   const { run, seesRun } = facts;
   const lines = seesRun ? steps.map((one) => lineOf(one.step, one.now)) : [];
   const step = seesRun ? head?.step : undefined;
   return {
     ...shown(head && !seesRun ? withoutRun(now) : now),
-    outcome: outcomeOf(facts, head),
+    outcome,
     step: step
       ? { run: run?.id ?? null, id: step.id, title: step.title, plugin: step.plugin }
       : null,

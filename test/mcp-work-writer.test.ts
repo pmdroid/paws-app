@@ -161,6 +161,7 @@ test("the work shows to the MCP reader with no Linear app", async () => {
       state: "planning",
       project: null,
       blockers: [],
+      status: expect.objectContaining({ means: "not_started" }),
     },
   ]);
   expect(await reader.listWork(scope("bo", { repositories: ["acme/other"] }))).toMatchObject({

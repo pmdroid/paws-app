@@ -25,11 +25,7 @@ import {
 } from "./outbox";
 import { markRunSteps } from "./runs";
 import { haltSteps } from "./halt";
-import {
-  enqueueEndedSessionFaceSteps,
-  stoppedResponseSteps,
-  withOpenFindingsSteps,
-} from "./stop-response";
+import { cancelAgentListSteps, stoppedResponseSteps, withOpenFindingsSteps } from "./stop-response";
 import { giveMergeUpSteps, mergeCallInFlightSteps } from "./delivery-executions";
 import { getConfirmedRemoteMergeSteps } from "./remote-merges";
 import { type Q, type Db, type Steps } from "./db";
@@ -252,13 +248,7 @@ export function* applyCommandRowsSteps(
       payload: { sessionId, kind: "response", body: text, id: crypto.randomUUID() },
       now,
     });
-    yield* enqueueEndedSessionFaceSteps(tx0, {
-      sessionId,
-      generation,
-      item,
-      outcome: "stopped",
-      now,
-    });
+    yield* cancelAgentListSteps(tx0, { sessionId, generation, identifier: item.key });
     return { applied: true };
   });
 }

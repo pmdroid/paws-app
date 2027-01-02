@@ -25,6 +25,8 @@ export type IssueVmSpec = {
   memoryGb: number;
   diskGb: number | null;
   packages: string[];
+  /* Why: The list in the repository's file that this VM was placed by, so that the issue can say where the choice came from. */
+  providers?: string[];
   probeAgent?: string;
   probeProfiles?: ProbeProfile[];
 };
@@ -38,6 +40,10 @@ export type IssueVmProviderProgress = {
   stage: string;
   code?: string;
   previousStage?: string;
+  /* Why: The provider's own words, saved with the stage. They stay readable after the plugin is updated or removed. */
+  line?: string;
+  who?: "starter" | "team" | "admin" | "outside";
+  act?: "plugin-settings" | "connections";
   at: number;
 };
 

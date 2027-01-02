@@ -1,20 +1,22 @@
 import { SettingsHelp } from "./settings-help";
 import { Search } from "lucide-react";
 import { type ComponentProps, type ReactNode } from "react";
-import type { ItemState } from "../../contract";
+import type { ItemState, Means } from "../../contract";
+import { MEANING } from "../meaning";
 
-const status = {
-  queued: ["queued", "Queued"],
-  planning: ["running", "Planning"],
-  running: ["running", "Running"],
-  awaiting_input: ["awaiting", "Needs input"],
-  verifying: ["verifying", "Closeout"],
-  merge_queue: ["merge", "Merge queue"],
-  merged: ["merged", "Merged"],
-  completed: ["merged", "Completed"],
-  stopped: ["stopped", "Stopped"],
-  needs_human: ["human", "Needs a person"],
-} as const satisfies Record<ItemState, readonly [string, string]>;
+/* Invariant: The shape alone. What has no status of its own brings its own words. */
+const SHAPES: Readonly<Record<ItemState, StatusShape>> = {
+  queued: "queued",
+  planning: "running",
+  running: "running",
+  awaiting_input: "awaiting",
+  verifying: "verifying",
+  merge_queue: "merge",
+  merged: "merged",
+  completed: "merged",
+  stopped: "stopped",
+  needs_human: "human",
+};
 
 const ring = <circle cx="7" cy="7" r="5.2" strokeWidth="1.5" />;
 const half = <path d="M7 3.6a3.4 3.4 0 010 6.8z" fill="currentColor" stroke="none" />;
@@ -65,19 +67,45 @@ const shapes = {
       <path d="m4.6 9.4 4.8-4.8" />
     </>
   ),
+  waiting: (
+    <>
+      {ring}
+      <path d="M7 4.4V7l1.7 1.1" />
+    </>
+  ),
+  paused: (
+    <>
+      {ring}
+      <path d="M5.8 5.2v3.6M8.2 5.2v3.6" />
+    </>
+  ),
+  unknown: (
+    <>
+      {ring}
+      <path d="M7 4.3v3M7 9.6v.01" />
+    </>
+  ),
 };
+export type StatusShape = keyof typeof shapes;
+/* Invariant: A piece of work and a step show their meaning. The other words belong to what has no status of its own. */
+export type GlyphState = ItemState | Means;
+const isMeaning = (state: GlyphState): state is Means => Object.hasOwn(MEANING, state);
+const lookOf = (state: GlyphState): Readonly<{ shape: StatusShape; label?: string }> =>
+  isMeaning(state) ? MEANING[state] : { shape: SHAPES[state] };
 
 export function StatusGlyph({
   state,
   glyphOnly = false,
   label,
 }: {
-  state: ItemState;
+  state: GlyphState;
   glyphOnly?: boolean;
   label?: string;
 }) {
-  const [shape, defaultLabel] = status[state];
-  const text = label ?? defaultLabel;
+  const look = lookOf(state);
+  const { shape } = look;
+  const text = label ?? look.label;
+  const named = glyphOnly && text !== undefined;
   const glyph = (
     <svg
       className={`ds-glyph ds-glyph-${shape}`}
@@ -89,9 +117,9 @@ export function StatusGlyph({
       strokeWidth="1.5"
       strokeLinecap="round"
       strokeLinejoin="round"
-      role={glyphOnly ? "img" : undefined}
-      aria-label={glyphOnly ? text : undefined}
-      aria-hidden={glyphOnly ? undefined : true}
+      role={named ? "img" : undefined}
+      aria-label={named ? text : undefined}
+      aria-hidden={named ? undefined : true}
     >
       {shapes[shape]}
     </svg>
@@ -130,7 +158,7 @@ export function GroupHeader({
   name,
   count,
 }: {
-  state: ItemState;
+  state: GlyphState;
   id?: string;
   name: string;
   count: number;

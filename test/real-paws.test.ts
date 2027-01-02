@@ -13,13 +13,14 @@ import { keptPaws } from "./real/linear-command";
 import { standInPaws } from "./real/issue-command";
 import { assertPortFree, openRealPaws } from "./real/paws";
 import { vmAccount } from "./real/vm-account";
+import { answersAsPaws } from "./real/vm-command";
 import { connectStandIn, standInGitHub, standInServices } from "./real/stand-ins";
 import { fakeBoatAccount, SETTINGS } from "./real-boat-world";
 import { waitFor } from "./wait-for";
 
 const TAILSCALE = "tskey-client-test-secret";
 const EXE_DEV = {
-  PAWS_REAL_VM_PROVIDER: "exe-dev" as const,
+  provider: "exe-dev" as const,
   PAWS_REAL_EXE_DEV_KEY: "exe-dev-test-key",
   PAWS_REAL_EXE_DEV_ACCOUNT: "paws@example.test",
 };
@@ -190,17 +191,22 @@ test("with stand-ins for Linear and GitHub, an issue still gets its VM from Boat
   const home = tempHome();
   const boat = fakeBoatAccount([]);
   const offline = online(boat);
-  const github = await standInGitHub(join(home, "github"));
+  const github = await standInGitHub(join(home, "github"), "1");
   const settings = { ...SETTINGS, PAWS_REAL_TAILSCALE_SECRET: TAILSCALE };
   try {
+    const stand = standInPaws(settings, join(home, "paws"));
     const paws = await openRealPaws({
-      ...standInPaws(settings, join(home, "paws")),
-      env: { PAWS_RUNNER_NETWORK_PORT: String(randomInt(20_000, 32_768)) },
+      ...stand,
+      env: {
+        ...stand.env,
+        PAWS_RUNNER_NETWORK_PORT: String(randomInt(20_000, 32_768)),
+        PAWS_WEBHOOK_PORT: String(randomInt(20_000, 32_768)),
+      },
       start,
     });
     try {
       await connectStandIn(paws, github.fields);
-      const { linear } = standInServices(paws, github.code);
+      const { linear } = standInServices(paws, github.live.code);
       await linear.start({ title: "Real test run 1", description: "case: finished 1" });
       const creates = () =>
         boat.requests.filter(({ method, path }) => method === "POST" && path === "/sandboxes");
@@ -225,4 +231,13 @@ test("a taken port stops the run before it starts", () => {
   } finally {
     taken.stop(true);
   }
+});
+
+test("the runner address counts as reached when its answer names Paws, as a VM checks it", async () => {
+  const paws = Response.json({ service: "paws", error: "Not found." }, { status: 404 });
+  const other = Response.json({ service: "other" }, { status: 200 });
+  const text = new Response("ok", { status: 200 });
+  expect(await answersAsPaws(paws)).toBe(true);
+  expect(await answersAsPaws(other)).toBe(false);
+  expect(await answersAsPaws(text)).toBe(false);
 });

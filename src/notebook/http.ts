@@ -269,6 +269,7 @@ export function createNotebookHttp(options: { db: Db; now?: () => number }) {
         {
           error: result.reason,
           operation: result.operation,
+          fault: result.fault,
           notebook: await view(db, scope, now()),
         },
         409,

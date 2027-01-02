@@ -20,13 +20,14 @@ import {
   FolderGit2,
   Briefcase,
   Ellipsis,
-  GitMerge,
   Inbox,
   MessageCircleQuestion,
   Play,
   X,
+  type LucideIcon,
 } from "lucide-react";
 import type { OverviewIssue, OverviewResponse } from "../contract";
+import type { Lane } from "./meaning";
 import { routeHref } from "./route";
 import { boardSetting, saveBoardSetting } from "./board-view";
 import { localWorkspace } from "./workspace-identity";
@@ -122,13 +123,12 @@ export function useIssueScope(
 
 const lanes = {
   backlog: { icon: Inbox, empty: "Use New work to add a backlog item." },
-  queued: { icon: CircleDashed, empty: "Nothing queued" },
-  flight: { icon: CircleDot, empty: "No work in flight" },
-  attention: { icon: MessageCircleQuestion, empty: "Nothing needs you" },
-  merge: { icon: GitMerge, empty: "No changes waiting" },
-  merged: { icon: CheckCircle2, empty: "No finished work" },
-};
-type Lane = keyof typeof lanes;
+  waiting: { icon: CircleDashed, empty: "Nothing waits" },
+  active: { icon: CircleDot, empty: "No work in progress" },
+  needs: { icon: MessageCircleQuestion, empty: "Nothing needs you" },
+  paused: { icon: CirclePause, empty: "Nothing is paused" },
+  done: { icon: CheckCircle2, empty: "No finished work" },
+} satisfies Record<Lane, { icon: LucideIcon; empty: string }>;
 type Column = { id: Lane; name: string; rows: string[] };
 type Order = Partial<Record<Lane, string[]>>;
 type Action = "pause" | "resume";
@@ -170,8 +170,8 @@ function savedOrder(): Order {
 
 function destination(item: OverviewIssue | undefined, action?: Action): Lane | undefined {
   if (!item || !action) return;
-  if (action === "pause") return "attention";
-  return item.state === "queued" ? "queued" : "flight";
+  if (action === "pause") return "paused";
+  return item.state === "queued" ? "waiting" : "active";
 }
 
 function useActions(overview: OverviewResponse, enabled: boolean) {
@@ -310,8 +310,7 @@ export function Kanban({
   const actionFor = useActions(overview, !!control);
   const columns = Object.keys(lanes).flatMap((id) => {
     const column = groups.find((g) => g.id === id);
-    if (!column || (id === "merge" && !overview.issues.some((i) => i.state === "merge_queue")))
-      return [];
+    if (!column) return [];
     const placed = order[column.id] ?? [];
     const rows = [
       ...placed.filter((k) => column.rows.includes(k)),
@@ -320,7 +319,7 @@ export function Kanban({
     return [{ ...column, rows }];
   });
   const ids = columns.flatMap((c) => c.rows);
-  const attention = columns.find((c) => c.id === "attention")?.rows.length ?? 0;
+  const attention = columns.find((c) => c.id === "needs")?.rows.length ?? 0;
   useLayoutEffect(() => summary(ids.length, attention), [ids.length, attention]);
   const active = selected && ids.includes(selected) ? selected : ids[0];
   const match = columns.findIndex((g) => g.rows.length);
@@ -574,18 +573,18 @@ export function Kanban({
                   </header>
                   {receives && (
                     <p className="kb-drop">
-                      {id === "attention" ? "Drop to pause" : "Drop to resume"} {drag?.id}
+                      {id === "paused" ? "Drop to pause" : "Drop to resume"} {drag?.id}
                     </p>
                   )}
                   {!rows.length && !receives && <p className="kb-hint">{hint}</p>}
                   {rows.map((key, i) => {
-                    if (id === "backlog")
+                    const item = items.get(key);
+                    if (id === "backlog" && !item)
                       return (
                         <article className="kb-card" key={key} data-card={key} data-state="backlog">
                           {renderRow(key, active === key, undefined, pending)}
                         </article>
                       );
-                    const item = items.get(key);
                     const action = actionFor(item);
                     const move = (delta: -1 | 1) => reorder(column, key, i + delta);
                     const draggable = !pending && (!!action || rows.length > 1);
@@ -595,7 +594,7 @@ export function Kanban({
                         key={key}
                         aria-label={key + " " + (item?.title ?? "")}
                         data-card={key}
-                        data-state={item?.workState || item?.state}
+                        data-means={item?.status.means}
                         data-pick={drag?.id === key || undefined}
                         data-insert={
                           !receives && here

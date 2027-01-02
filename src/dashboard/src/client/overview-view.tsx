@@ -1,12 +1,11 @@
 import type { OverviewIssue, OverviewQuestion, OverviewResponse, SetupResponse } from "../contract";
-import { phaseLine, phaseTiming } from "./current-phase";
-import { doingLabel } from "./doing";
-import { itemLabel, queueLine, safeHref, waitReason } from "./format";
+import { safeHref } from "./format";
 import { renderIntakeAlerts } from "./intake";
 import { LINK_ASK_ACTIONS, LINK_ASK_ANCHORS } from "./link-ask";
 import { renderPushOutages } from "./push-outage";
 import { ArrowRight, BookMarked, ChevronDown, Plus, Search } from "lucide-react";
 import { NEW_WORK_PANEL } from "./work-panel";
+import { LANES, MEANING, laneOf, statusSearch, statusText, statusTime, type Lane } from "./meaning";
 import { OverviewRail, workContext } from "./overview-rail";
 import { routeHref } from "./route";
 import { renderSetupChecklist } from "./setup-checklist";
@@ -14,19 +13,20 @@ import { compactDuration, itemAgeLine, mergedTimesSection } from "./state-times"
 import { useState, type ReactNode } from "react";
 import { FilterTab, GridRow, StatusGlyph, Toolbar } from "./ui/design";
 
-type NeedsYou = {
+type Next = {
   itemId: string;
   title: string;
-  reason: string;
-  searchDetail?: string;
+  /* Invariant: What only the question says. The line of the work is its status. */
+  asks?: string;
+  searchDetail?: string | undefined;
   action: string;
   href: string;
 };
 
-function questionNeed(question: OverviewQuestion, title: string): NeedsYou {
+function questionNext(question: OverviewQuestion, title: string): Next {
   const { itemId, linkAsk } = question;
   const review = linkAsk?.kind === "rounds" ? linkAsk.review : undefined;
-  const reason = review?.failedRounds
+  const asks = review?.failedRounds
     ? `${review.failedRounds} review round${review.failedRounds === 1 ? "" : "s"} failed · ${review.openFindings} open finding${review.openFindings === 1 ? "" : "s"}`
     : linkAsk?.kind === "rounds"
       ? linkAsk.title || question.title
@@ -35,125 +35,60 @@ function questionNeed(question: OverviewQuestion, title: string): NeedsYou {
   return {
     itemId,
     title,
-    reason: question.undeliveredTo
-      ? `Not delivered to ${question.undeliveredTo} · ${reason}`
-      : reason,
+    asks: question.undeliveredTo ? `Not delivered to ${question.undeliveredTo} · ${asks}` : asks,
     searchDetail: linkAsk?.detail,
     action: linkAsk ? LINK_ASK_ACTIONS[linkAsk.kind] : "Answer question",
     href: `${routeHref({ view: "issues", id: itemId })}#${anchor}`,
   };
 }
 
-export function needsYou(overview: OverviewResponse): Map<string, NeedsYou> {
-  const attention = overview.issues.flatMap((item): NeedsYou[] => {
-    const run = item.run;
-    const question = overview.questions.find((entry) => entry.itemId === item.id);
-    if (question) return [questionNeed(question, item.title)];
+/* Invariant: What this person can do next. The state of the work and its questions decide it, never its status. */
+export function nextSteps(overview: OverviewResponse): Map<string, Next> {
+  const asked = new Map(overview.questions.map((question) => [question.itemId, question]));
+  const steps = new Map<string, Next>();
+  for (const item of overview.issues) {
+    const base = { itemId: item.id, title: item.title };
     const href = routeHref({ view: "issues", id: item.id });
-    if (item.workState === "paused") {
-      const actor = item.timeline?.findLast(
-        (entry) => entry.to === "paused" && entry.from !== "paused",
-      )?.actor;
-      return [
-        {
-          itemId: item.id,
-          title: item.title,
-          reason: actor ? `Paused by ${actor}` : "Paused",
-          action: "Resume",
-          href: `${href}#execution-controls`,
-        },
-      ];
-    }
-    if (item.workState === "failed") {
-      const error = item.timeline
-        ?.findLast((event) => event.to === "failed" && event.from !== "failed")
-        ?.reason?.trim()
-        .split(/[\r\n]/, 1)[0]
-        ?.trim();
-      return [
-        {
-          itemId: item.id,
-          title: item.title,
-          reason: error ? `Failed: ${error}` : "Failed",
-          action: "Retry",
-          href,
-        },
-      ];
-    }
-    if (DONE_STATES.includes(item.state)) return [];
-    const stopped = item.state === "awaiting_input" || item.state === "needs_human";
-    const verdict = stopped ? item.verdict : null;
-    const blocker =
-      item.doing?.question ||
-      (item.blockers.length ? `Blocked by ${item.blockers.join(", ")}` : null);
-    const reason =
-      verdict?.decision === "exhausted"
-        ? ["Closeout exhausted", verdict.failingCheck].filter(Boolean).join(" · ")
-        : verdict?.decision === "blocked"
-          ? ["Closeout blocked", verdict.failingCheck || blocker].filter(Boolean).join(" · ")
-          : stopped || run?.state === "awaiting_input"
-            ? blocker ||
-              (item.state === "needs_human"
-                ? "Work stopped and needs a person"
-                : "Waiting for your input")
-            : run?.state === "paused"
-              ? "This issue is paused."
-              : null;
-    return reason
-      ? [
-          {
-            itemId: item.id,
-            title: item.title,
-            reason,
-            action: "Review issue",
-            href,
-          },
-        ]
-      : [];
+    const question = asked.get(item.id);
+    if (question) steps.set(item.id, questionNext(question, item.title));
+    else if (item.workState === "paused")
+      steps.set(item.id, { ...base, action: "Resume", href: `${href}#execution-controls` });
+    else if (item.workState === "failed") steps.set(item.id, { ...base, action: "Retry", href });
+    else if (item.status.act)
+      steps.set(item.id, { ...base, action: item.status.act.label, href: item.status.act.href });
+    else if (laneOf(item.status) === "needs")
+      steps.set(item.id, { ...base, action: "Review issue", href });
+  }
+  for (const [itemId, question] of asked)
+    if (!steps.has(itemId)) steps.set(itemId, questionNext(question, question.title));
+  return steps;
+}
+
+export type WorkGroup = { id: Lane; name: string; rows: string[] };
+/* Invariant: Each piece of work is in the lane of its meaning. A question about work that isn't listed here needs you. */
+export function workLanes(overview: OverviewResponse): WorkGroup[] {
+  const listed = new Set(overview.issues.map(({ id }) => id));
+  return LANES.map(([id, name]) => {
+    const items = overview.issues.filter(({ status }) => laneOf(status) === id);
+    if (id === "done")
+      items.sort((a, b) => (b.status.since ?? "").localeCompare(a.status.since ?? ""));
+    const loose = id === "needs" ? overview.questions.map(({ itemId }) => itemId) : [];
+    return {
+      ...{ id, name },
+      rows: [
+        ...new Set([...items.map((item) => item.id), ...loose.filter((one) => !listed.has(one))]),
+      ],
+    };
   });
-  const needs = new Map(attention.map((entry) => [entry.itemId, entry]));
-  const visible = new Set(overview.issues.map((item) => item.id));
-  for (const question of overview.questions) {
-    if (visible.has(question.itemId) || needs.has(question.itemId)) continue;
-    needs.set(question.itemId, questionNeed(question, question.title));
-  }
-  return needs;
 }
 
-export const DONE_STATES: readonly string[] = ["merged", "completed", "stopped"];
-export function statusDetail(item: OverviewIssue): string {
-  const pr = item.pr ? `#${item.pr.number}` : "";
-  if (item.state === "merged") return pr ? `Merged ${pr}` : "Merged";
-  if (item.state === "merge_queue") {
-    const ahead = item.mergeQueue?.ahead;
-    const detail =
-      item.mergePhase === "ci"
-        ? item.ciWait
-          ? `CI ${item.ciWait.passed} of ${item.ciWait.total} checks`
-          : "Waiting for CI"
-        : ahead
-          ? `behind ${ahead}`
-          : (item.mergeDetail ?? "Waiting to merge");
-    return [pr, detail].filter(Boolean).join(" · ");
-  }
-  if (item.doing?.stalled)
-    return `Stalled: ${doingLabel(item) ?? "no live work and no change for 30 min"}`;
-  if (item.state === "verifying" && item.verdict?.attempt && item.verdict.maxAttempts)
-    return `Closeout round ${item.verdict.attempt} of ${item.verdict.maxAttempts}`;
-  if (item.queue && item.state === "queued" && !item.held && !item.blockers.length)
-    return queueLine(item.queue);
-  if (item.state === "queued" && item.held?.reason === "blocked" && item.held.blockers.length)
-    return `Blocked by ${item.held.blockers.join(", ")}`;
-  return waitReason(item) ?? doingLabel(item) ?? itemLabel(item.state);
-}
-
-export function finishedAt(item: OverviewIssue): string {
-  return (
-    item.timeline?.findLast((event) => event.to === item.state || event.to === "cancelled")?.at ??
-    item.stateTimes?.until ??
-    ""
-  );
-}
+export const workSearch = (item: OverviewIssue | undefined, next: Next | undefined) =>
+  [
+    ...[item?.id ?? next?.itemId, item?.title ?? next?.title, item?.project?.name],
+    ...[item?.repository, next?.asks, next?.searchDetail, item && statusSearch(item.status)],
+  ]
+    .join(" ")
+    .toLowerCase();
 
 export function viewOverview(
   overview: OverviewResponse,
@@ -199,17 +134,8 @@ function OverviewWork({ overview, selection }: { overview: OverviewResponse; sel
   const [query, search] = useState("");
   const [repo, scope] = useState("");
   const [closed, fold] = useState<string[]>([]);
-  const needs = needsYou(overview);
+  const next = nextSteps(overview);
   const items = new Map(overview.issues.map((item) => [item.id, item]));
-  const open = overview.issues.filter((item) => !needs.has(item.id));
-  const merge = overview.issues.filter((item) => item.state === "merge_queue");
-  const queued = open.filter((item) => item.state === "queued");
-  const flight = open.filter((item) => item.state === "running" || item.state === "verifying");
-  const finished = open
-    .filter((item) => DONE_STATES.includes(item.state))
-    .sort((left, right) => finishedAt(right).localeCompare(finishedAt(left)))
-    .slice(0, 5);
-  const attentionIds = [...needs.keys()].filter((id) => items.get(id)?.state !== "merge_queue");
   const term = query.trim().toLowerCase();
   const repositories = [
     ...new Set(overview.issues.flatMap((item) => item.repository ?? [])),
@@ -217,32 +143,12 @@ function OverviewWork({ overview, selection }: { overview: OverviewResponse; sel
   function matches(id: string) {
     const item = items.get(id);
     if (repo && item?.repository !== repo) return false;
-    if (!term) return true;
-    const need = needs.get(id);
-    return [
-      id,
-      item?.title,
-      item?.project?.name,
-      item?.repository,
-      item?.currentPhase?.text,
-      need?.title,
-      need?.reason,
-      need?.searchDetail,
-      item && statusDetail(item),
-    ]
-      .join(" ")
-      .toLowerCase()
-      .includes(term);
+    return !term || workSearch(item, next.get(id)).includes(term);
   }
-  const groups = (
-    [
-      ["attention", "Needs you", attentionIds],
-      ["flight", "In flight", flight.map((item) => item.id)],
-      ["merge", "Merge queue", merge.map((item) => item.id)],
-      ["queued", "Queued", queued.map((item) => item.id)],
-      ["merged", "Finished", finished.map((item) => item.id)],
-    ] as const
-  ).map(([id, name, rows]) => ({ id, name, rows: rows.filter(matches) }));
+  const groups = workLanes(overview).map((lane) => {
+    const rows = lane.rows.filter(matches);
+    return { ...lane, rows: lane.id === "done" ? rows.slice(0, 5) : rows };
+  });
   const total = groups.reduce((sum, g) => sum + g.rows.length, 0);
   const visible = groups.filter((g) => (filter === "all" || filter === g.id) && g.rows.length);
   const ids = visible.flatMap((g) => (closed.includes(g.id) ? [] : g.rows));
@@ -252,7 +158,8 @@ function OverviewWork({ overview, selection }: { overview: OverviewResponse; sel
       ? selection
       : ids[0];
   const empty = !overview.issues.length && !overview.questions.length;
-  const quiet = filter === "all" && !query && !repo && total === finished.length;
+  const quiet =
+    filter === "all" && !query && !repo && groups.every((g) => g.id === "done" || !g.rows.length);
   function choose(id: string) {
     focus("");
     setFilter(id);
@@ -279,7 +186,7 @@ function OverviewWork({ overview, selection }: { overview: OverviewResponse; sel
               {name}
               <b
                 className="ds-count"
-                data-attention={(id === "attention" && rows.length > 0) || undefined}
+                data-attention={(id === "needs" && rows.length > 0) || undefined}
                 data-overview-count={id}
               >
                 {rows.length}
@@ -371,7 +278,7 @@ function OverviewWork({ overview, selection }: { overview: OverviewResponse; sel
                     overviewRow(
                       key,
                       items.get(key),
-                      needs.get(key),
+                      next.get(key),
                       key === selected,
                       overview.generatedAt,
                       focus,
@@ -389,39 +296,24 @@ function OverviewWork({ overview, selection }: { overview: OverviewResponse; sel
   );
 }
 
-/* Invariant: What the item is doing right now, unless Paws only knows the state its group already names. */
-function specificPhase(item: OverviewIssue): string | null {
-  const phase = item.currentPhase;
-  return !phase || phase.code === item.state || item.state === "merged" ? null : phase.text;
-}
-
 export function overviewRow(
   id: string,
   item: OverviewIssue | undefined,
-  need: NeedsYou | undefined,
+  next: Next | undefined,
   selected: boolean,
   now: string,
   focus: (id: string) => void,
   control: ((item: OverviewIssue) => Promise<void>) | undefined,
   pending: string,
 ) {
-  const href = item ? routeHref({ view: "issues", id }) : need!.href;
-  const title = item?.title ?? need!.title;
-  const phase = item?.currentPhase;
-  const phaseText = item && !need ? specificPhase(item) : null;
-  const timing = phase && phaseTiming(phase, now);
-  const quietFor = timing?.lastUpdate;
-  const detail = [
-    need && phase?.code !== "usage_pause" ? need.reason : (phaseText ?? statusDetail(item!)),
-    ...(phaseText && quietFor ? [quietFor] : []),
-  ].join(" · ");
-  const since =
-    item && !need && DONE_STATES.includes(item.state)
-      ? finishedAt(item)
-      : (phase?.since ?? item?.doing?.since ?? item?.stateTimes?.since);
-  const active = !need && !phaseText && item?.state === "running" ? item.activeMs : undefined;
-  const age = compactDuration(active ?? Date.parse(now) - Date.parse(since ?? ""));
-  const ageDetail = [timing?.start, item && itemAgeLine(item)].filter(Boolean).join(" · ");
+  const href = item ? routeHref({ view: "issues", id }) : next!.href;
+  const title = item?.title ?? next!.title;
+  const status = item?.status;
+  const means = status?.means ?? "person";
+  const detail = status ? statusText(status) : next!.asks;
+  const time = status && statusTime(status, now);
+  const age = compactDuration(Date.parse(now) - Date.parse(status?.since ?? ""));
+  const ageDetail = [time, item && itemAgeLine(item)].filter(Boolean).join(" · ");
   const context = item && workContext(item);
   const blocker =
     item?.state === "queued" &&
@@ -443,15 +335,11 @@ export function overviewRow(
       : item?.state === "verifying"
         ? href + "#issue-closeout"
         : href;
-  const answer = need?.action === "Answer question";
-  const action = answer
-    ? "Answer"
-    : need?.action === "Resume" || need?.action === "Retry"
-      ? need.action
-      : "Review";
+  const answer = next?.action === "Answer question";
+  const press = next?.action === "Resume" || next?.action === "Retry" ? next.action : undefined;
   return (
     <GridRow key={id} selected={selected} className="overview-grid">
-      <StatusGlyph state={item?.state ?? "awaiting_input"} glyphOnly />
+      <StatusGlyph state={means} glyphOnly />
       <a className="overview-id" data-overview-open={id} href={href} onFocus={() => focus(id)}>
         {id}
       </a>
@@ -460,33 +348,30 @@ export function overviewRow(
         {context && <small>{context}</small>}
       </a>
       <span
-        className={`overview-detail${need ? " overview-wait" : ""}`}
-        title={phaseText && phase ? phaseLine(phase, now) : detail}
+        className={`overview-detail${MEANING[means].lane === "needs" ? " overview-wait" : ""}`}
+        title={[detail, time].filter(Boolean).join(" · ")}
       >
-        {need?.action === "Retry" ? detail.replace(/^Failed: /, "") : detail}
+        {detail}
       </span>
       <span className="overview-action">
-        {(need?.action === "Resume" || need?.action === "Retry") &&
-        item?.workItemId &&
-        item.version !== undefined &&
-        control ? (
+        {press && item?.workItemId && item.version !== undefined && control ? (
           <button
             type="button"
             className="overview-wait-link"
             disabled={!!pending}
             onClick={() => void control(item)}
-            aria-label={`${need.action}: ${id}`}
+            aria-label={`${press}: ${id}`}
           >
-            {pending === id ? (need.action === "Resume" ? "Resuming…" : "Retrying…") : need.action}
+            {pending === id ? (press === "Resume" ? "Resuming…" : "Retrying…") : press}
           </button>
-        ) : need ? (
+        ) : next ? (
           <a
             className="overview-wait-link"
-            href={need.href}
-            aria-label={`${need.action}: ${id}`}
+            href={next.href}
+            aria-label={`${next.action}: ${id}`}
             data-overview-answer={answer ? "" : undefined}
           >
-            {action}
+            {answer ? "Answer" : (press ?? "Review")}
             {answer && <ArrowRight size={14} aria-hidden="true" />}
           </a>
         ) : (

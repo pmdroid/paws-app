@@ -7,7 +7,6 @@ import { IssueBrowser } from "./issue-browser";
 import { createIssueStart, renderIssueStart, renderStarted } from "./issue-start";
 import type { createNewWork } from "./new-work";
 import { unmountReactRoots } from "./react-roots";
-import { issueStatusText } from "./render";
 import { ISSUE_START_PANEL } from "./work-panel";
 
 const WIDGETS = {
@@ -126,7 +125,6 @@ describe("the panel in the page", () => {
         savedOwner: "all",
         open: () => {},
         updateSearch: () => {},
-        describe: issueStatusText,
       }),
     );
     globalThis.matchMedia = small;

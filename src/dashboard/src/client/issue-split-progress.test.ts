@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { createElement, Fragment } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { fullStatusFixture, pageData } from "../../test/fixtures";
+import { fullStatusFixture, pageData, statusFixture, workStatus } from "../../test/fixtures";
 import type {
   ItemState,
   StatusQuestion,
@@ -15,7 +15,6 @@ import { splitCard } from "./issue-split";
 import {
   childProgress,
   splitBranch,
-  splitParentStatus,
   splitRail,
   splitTally,
   subIssueBackLink,
@@ -69,7 +68,12 @@ const child = (
     merged: false,
     ...(state === undefined
       ? {}
-      : { path: `/dashboard/issues/${identifier}`, state, questions: [] }),
+      : {
+          path: `/dashboard/issues/${identifier}`,
+          state,
+          questions: [],
+          status: statusFixture({ state, blockers: [] }),
+        }),
     ...change,
   };
 };
@@ -111,11 +115,6 @@ describe("merged count and Done", () => {
     expect(text(branch)).toContain("Split approved");
     expect(text(branch)).toContain("0 of 2 merged");
     expect(branch.match(/<i( class="done")?><\/i>/g)).toEqual(["<i></i>", "<i></i>"]);
-    expect(splitParentStatus(split)).toEqual({
-      kind: "waiting",
-      glyph: "queued",
-      label: "Waiting for both sub-issues to merge",
-    });
   });
 
   test("one child merged", () => {
@@ -126,12 +125,11 @@ describe("merged count and Done", () => {
     expect(splitTally(split)).toMatchObject({ total: 2, merged: 1 });
     expect(text(splitBranch(split))).toContain("1 of 2 merged");
     expect(splitBranch(split)).toContain('<i class="done"></i><i></i>');
-    expect(splitParentStatus(split)?.label).toBe("Waiting for ENG-202 to merge");
     const html = card(split);
     expect(row(html, 0)).toContain('data-child-progress="merged"');
     expect(text(row(html, 0))).toContain("Merged at 21:52 UTC.");
-    expect(text(row(html, 1))).toContain("Verifying changes");
-    expect(text(row(html, 1))).toContain("Implementation Done Verification In progress Merge");
+    expect(text(row(html, 1))).toContain("Check and review it · Running");
+    expect(text(row(html, 1))).toContain("Implementation Done Verification Working Merge");
     expect(text(html)).toContain("ENG-201 merged");
   });
 
@@ -140,7 +138,6 @@ describe("merged count and Done", () => {
       child(0, "merged", { merged: true }),
       child(1, "merged", { merged: true }),
     ]);
-    expect(splitParentStatus(split)).toMatchObject({ kind: "waiting" });
     expect(text(splitRail({ split }))).toContain("Paws is completing this issue.");
   });
 
@@ -150,11 +147,6 @@ describe("merged count and Done", () => {
       undefined,
       { closedAt: "2026-12-21T22:05:00.000Z" },
     );
-    expect(splitParentStatus(split)).toEqual({
-      kind: "done",
-      glyph: "merged",
-      label: "Done · Both sub-issues merged",
-    });
     expect(text(splitRail({ split }))).toContain("Paws marked this issue done at 22:05 UTC.");
     expect(text(card(split))).toContain("Both sub-issues merged 22:05 Paws marked ENG-102 done.");
   });
@@ -169,7 +161,7 @@ describe("merged count and Done", () => {
     const split = filed([child(0, "completed")]);
     expect(childProgress(split, 0)).toMatchObject({
       kind: "completed",
-      label: "Finished without a merge",
+      label: "Completed",
     });
     expect(splitTally(split).merged).toBe(0);
   });
@@ -187,20 +179,23 @@ describe("children", () => {
   test("failed and stopped children say so and stop their stages", () => {
     const split = filed([child(0, "needs_human"), child(1, "stopped")]);
     const html = card(split);
-    expect(text(row(html, 0))).toContain("Failed");
-    expect(childProgress(split, 0)).toMatchObject({ kind: "failed", label: "Failed" });
+    expect(text(row(html, 0))).toContain("Implementation Needs you Verification Not reached");
+    expect(childProgress(split, 0)).toMatchObject({
+      kind: "failed",
+      label: "Check and review it · Stopped and needs a person",
+    });
     expect(childProgress(split, 1).stages.map((stage) => stage.state)).toEqual([
       "current",
       "not_reached",
       "not_reached",
     ]);
-    expect(text(row(html, 1))).toContain("Implementation Stopped Verification Not reached");
+    expect(text(row(html, 1))).toContain("Implementation Cancelled Verification Not reached");
   });
 
   test("each child opens its own Paws page, without a tracker link", () => {
     const html = card(filed([child(0, "running", { url: null })]));
     expect(row(html, 0)).toMatch(/href="[^"]*\/issues\/ENG-201">/);
-    expect(text(row(html, 0))).toContain("ENG-201 Working Open issue →");
+    expect(text(row(html, 0))).toContain("ENG-201 Build it · Running Open issue →");
     expect(row(html, 0)).not.toContain("linear.app");
   });
 
@@ -215,7 +210,8 @@ describe("children", () => {
 
   test("a downstream child stays blocked until its dependency merges, naming it", () => {
     const drafts = [draft("Move the reader"), draft("Move the writer", [0])];
-    const waiting = filed([child(0, "running"), child(1, "queued")], drafts);
+    const status = workStatus({ means: "waiting", line: "Waiting for ENG-201" });
+    const waiting = filed([child(0, "running"), child(1, "queued", { status })], drafts);
     expect(childProgress(waiting, 1)).toMatchObject({
       kind: "blocked",
       label: "Waiting for ENG-201",
@@ -237,7 +233,7 @@ describe("children", () => {
 
   test("a dependency that was never filed is named by its draft", () => {
     const drafts = [draft("Move the reader"), draft("Move the writer", [0])];
-    const split = filed([child(1, "queued")], drafts);
+    const split = filed([child(1, undefined)], drafts);
     expect(childProgress(split, 1).label).toBe("Waiting for 1. Move the reader");
   });
 });
@@ -251,10 +247,6 @@ describe("children's questions", () => {
       }),
     ]);
     const html = card(split);
-    expect(splitParentStatus(split)).toMatchObject({
-      kind: "decision",
-      label: "2 sub-issues need your input",
-    });
     expect(html.indexOf("data-split-question=")).toBeLessThan(html.indexOf('data-split-child="0"'));
     for (const [id, itemId] of [
       ["q-a", "ENG-201"],
@@ -330,6 +322,10 @@ describe("the parent issue page", () => {
   const parent = (split: StatusSplit, mode?: "simple" | "detailed") => {
     const data = pageData(fullStatusFixture(), { view: "issues", id: "ENG-102" });
     data.issue!.issue.state = "completed";
+    data.issue!.issue.status =
+      split.closedAt === null
+        ? workStatus({ means: "waiting", line: "Waiting for its sub-issues" })
+        : statusFixture({ state: "completed", blockers: [] });
     data.issue!.questions = [];
     data.issue!.split = split;
     return render({
@@ -344,7 +340,7 @@ describe("the parent issue page", () => {
   for (const mode of ["simple", "detailed", undefined] as const)
     test(`waits for open sub-issues instead of showing Done (${mode ?? "legacy"} view)`, () => {
       const html = parent(filed([child(0, "running"), child(1, "merged", { merged: true })]), mode);
-      expect(text(html)).toContain("Waiting for ENG-201 to merge");
+      expect(text(html)).toContain("Waiting for its sub-issues");
       if (mode) {
         expect(html).not.toContain('data-issue-status="done"');
         expect(html).toContain('class="issue-family-branch" data-split-merged="1"');
@@ -357,13 +353,13 @@ describe("the parent issue page", () => {
       }
     });
 
-  test("a child's question leads the parent's page and its status", () => {
+  test("a child's question leads the parent's page", () => {
     const html = parent(
       filed([child(0, "awaiting_input", { questions: [question("q-next", "ENG-201")] })]),
       "simple",
     );
-    expect(html).toContain('data-issue-status="decision"');
-    expect(text(html)).toContain("ENG-201 needs your input");
+    expect(html).toContain('data-issue-status="waiting"');
+    expect(text(html)).toContain("Reply to ENG-201");
     expect(html.indexOf('data-question-answer="q-next"')).toBeLessThan(
       html.indexOf("issue-family-heading"),
     );
@@ -384,7 +380,7 @@ describe("the parent issue page", () => {
     });
     const html = parent(split, "simple");
     expect(html).toContain('data-issue-status="done"');
-    expect(text(html)).toContain("Done · The sub-issue merged");
+    expect(text(html)).toContain("Completed Split approved");
     expect(text(html)).toContain("1 of 1 merged");
   });
 });

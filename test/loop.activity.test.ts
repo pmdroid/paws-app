@@ -1,19 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { type AcpEvent } from "../src/acp";
-import type { ActionDetails, ProgressUpdate } from "../src/core";
-import {
-  KEEPALIVE_MS,
-  LINEAR_STALE_MS,
-  activityFromAcpEvent,
-  createAcpActivityReporter,
-} from "../src/loop";
+import type { ProgressUpdate } from "../src/core";
+import { activityFromAcpEvent, createAcpActivityReporter } from "../src/loop";
 
 describe("activity mapping", () => {
-  test("posts a keepalive inside the stale window", () => {
-    expect(KEEPALIVE_MS).toBeGreaterThan(0);
-    expect(KEEPALIVE_MS).toBeLessThan(LINEAR_STALE_MS);
-  });
-
   test("keeps reasoning and agent narration out of the session", () => {
     expect(
       activityFromAcpEvent({
@@ -250,63 +240,5 @@ describe("streamed activity", () => {
     reporter.flush();
     expect(posted).toEqual([]);
     expect(activityFromAcpEvent({ type: "cancelled", reason: "cancel" })).toBeNull();
-  });
-});
-
-describe("live tool line", () => {
-  function details(update: Record<string, unknown>) {
-    const tools: ActionDetails[] = [];
-    const posted: Omit<ProgressUpdate, "sessionId">[] = [];
-    const reporter = createAcpActivityReporter(
-      (activity) => posted.push(activity),
-      undefined,
-      (tool) => tools.push(tool),
-    );
-    reporter.onEvent({
-      type: "session_update",
-      sessionId: "s",
-      update: {
-        sessionUpdate: "tool_call",
-        toolCallId: "t",
-        title: "private-title",
-        rawInput: { command: "private-input" },
-        ...update,
-      } as never,
-    });
-    expect(posted).toEqual([]);
-    expect(JSON.stringify(tools)).not.toContain("private");
-    return tools;
-  }
-
-  const path = "/home/x/work/repo/src/export/webhook.ts";
-
-  test.each([
-    ["read", "Reading"],
-    ["edit", "Editing"],
-    ["delete", "Deleting"],
-    ["move", "Moving"],
-  ])("%s names the last two path segments", (kind, action) => {
-    expect(details({ kind, locations: [{ path }, { path: "/other/file.ts" }] })).toEqual([
-      { action, parameter: "export/webhook.ts" },
-    ]);
-    expect(details({ kind })).toEqual([{ action, parameter: "files" }]);
-  });
-
-  test.each([
-    ["search", "Searching", "the code"],
-    ["execute", "Running", "a command"],
-    ["fetch", "Reading", "a web page"],
-  ])("%s has a fixed parameter", (kind, action, parameter) => {
-    expect(details({ kind, locations: [{ path }] })).toEqual([{ action, parameter }]);
-  });
-
-  test.each(["think", "switch_mode", "other", undefined])("%s posts nothing", (kind) => {
-    expect(details({ kind, locations: [{ path }] })).toEqual([]);
-  });
-
-  test("tool call updates map the same way", () => {
-    expect(
-      details({ sessionUpdate: "tool_call_update", kind: "edit", locations: [{ path }] }),
-    ).toEqual([{ action: "Editing", parameter: "export/webhook.ts" }]);
   });
 });

@@ -9,6 +9,7 @@ import {
 import { redactAgentText } from "../runner-protocol";
 import { issueVmAdmissionSteps } from "./admission";
 import {
+  allowedProviders,
   availableProvidersSteps,
   chosenProviderSteps,
   creatingWaitSteps,
@@ -16,6 +17,7 @@ import {
   noIssueVmSteps,
   refusalWait,
   testSizedSteps,
+  unreadableWait,
   type IssueVmChoiceInput,
   type RepositoryVmSource,
 } from "./dispatch";
@@ -76,6 +78,7 @@ export function* executionIssueVmPlacementSteps(
   const wait = (reason: string) => ({ later: now + LATER_MS, reason });
   const file = repository.read();
   if (!file) return { later: now + SOON_MS, reason: "Reading the repository VM requirements" };
+  if (file.error !== undefined) return wait(unreadableWait(file.error).wait);
   const { on, made } = yield* countExecutionIssueVmsSteps(q, { workspaceId, since: dayStart(now) });
   if (on >= EXECUTION_VMS.atOnce)
     return wait(`Waiting for a virtual machine: ${on} of ${EXECUTION_VMS.atOnce} run now`);
@@ -84,12 +87,14 @@ export function* executionIssueVmPlacementSteps(
       later: dayStart(now) + DAY_MS,
       reason: `Waiting for tomorrow: workflows started ${made} virtual machines today`,
     };
-  const providers = yield* availableProvidersSteps(q, workspaceId, given.providers, now);
-  if (!providers.length) return wait((yield* noIssueVmSteps(q, given)).wait);
-  const input = { ...given, providers, held: providers.length < given.providers.length };
+  const listed = file.providers;
+  const allowed = allowedProviders(given.providers, listed);
+  const providers = yield* availableProvidersSteps(q, workspaceId, allowed, now);
+  if (!providers.length) return wait((yield* noIssueVmSteps(q, { ...given, listed })).wait);
+  const input = { ...given, listed, providers, held: providers.length < allowed.length };
   const spec = yield* testSizedSteps(q, input, [repository], [file]);
   const chosen = yield* chosenProviderSteps(q, input, spec, null, repository.name);
-  if (chosen === null) return wait((yield* noIssueVmSteps(q, given)).wait);
+  if (chosen === null) return wait((yield* noIssueVmSteps(q, { ...given, listed }, spec)).wait);
   if ("wait" in chosen) return wait(chosen.wait);
   const { provider, hostRunnerId } = chosen;
   const admission = yield* issueVmAdmissionSteps(q, {
@@ -99,7 +104,12 @@ export function* executionIssueVmPlacementSteps(
   if (!admission.ok) return wait(refusalWait(admission).wait);
   const id = yield* recordIssueVmSteps(q, {
     ...{ workspaceId, executionId, memberUserId, provider, hostRunnerId, now },
-    spec: { ...spec, probeAgent: profile.agent, probeProfiles: [profile] },
+    spec: {
+      ...spec,
+      ...(listed ? { providers: listed } : {}),
+      probeAgent: profile.agent,
+      probeProfiles: [profile],
+    },
   });
   yield* scheduleIssueVmAdvanceSteps(q, { id, now });
   return { later: now + SOON_MS, reason: "Waiting for its virtual machine to be created" };

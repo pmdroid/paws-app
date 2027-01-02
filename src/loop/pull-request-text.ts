@@ -28,7 +28,6 @@ export async function applyPullRequestDraft(input: {
   repository: { owner: string; repo: string } | null;
   host: Pick<CodeHost, "changes"> | null;
   now: number;
-  status: (line: string) => void;
   journal?: (line: string) => void;
   stopped: () => Promise<boolean>;
   signal?: AbortSignal;
@@ -88,7 +87,6 @@ export async function applyPullRequestDraft(input: {
   } catch (error) {
     if (input.signal?.aborted || (await input.stopped())) return "stopped";
     const reason = error instanceof Error ? error.message : String(error);
-    input.status(`Couldn't update the pull request title: ${reason}`);
     input.journal?.(
       `pull-request-text item=${input.itemId} pull=${pull.pullNumber} failed error=${reason}`,
     );

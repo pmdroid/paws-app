@@ -74,11 +74,14 @@ export {
   isCodeHostError,
   isVmProviderError,
   VmProviderError,
+  type VmFailureWords,
   type VmLifecycleReporter,
   type VmLifecycleStage,
   type VmLifecycleFailureCode,
+  type VmWords,
   type IssueLifecycleEvent,
   type IssuePollResult,
+  isIssueSourceRateLimit,
   type IssueConnectionChange,
   type IssueCreateRequest,
   type IssueCreateResult,
@@ -117,7 +120,7 @@ export {
   type SessionMirrorEventKind,
   type SessionMirrorLevel,
   type SessionMirrorInboundEvent,
-  type SessionMirrorPlanStep,
+  type SessionMirrorStatus,
 } from "./api";
 
 const metadata = z.object({
@@ -389,6 +392,8 @@ export {
   lineProblem,
   statesProblem,
   StepStatesForm,
+  VmWordsForm,
+  vmWordsProblem,
   wordsOf,
 } from "./step-words";
 export { KNOWN_VMS, knownVm } from "./known-vms";

@@ -2,7 +2,7 @@ import { boatAccount, type BoatVm } from "./real/boat";
 
 export const START = Date.parse("2026-10-01T12:00:00Z");
 export const SETTINGS = {
-  PAWS_REAL_VM_PROVIDER: "boat" as const,
+  provider: "boat" as const,
   PAWS_REAL_BOAT_KEY: "boat-test-key",
   PAWS_REAL_BOAT_ACCOUNT: "user_test",
 };
@@ -49,7 +49,12 @@ export function fakeBoatAccount(
     if (path === "/limits")
       return json({
         canStart: options.canStart ?? true,
-        starts: { minute: { remaining: 9 }, hour: { remaining: 9 }, day: { remaining: 9 } },
+        starts: {
+          minute: { remaining: 9 },
+          hour: { remaining: 9 },
+          day: { remaining: 9 },
+          unlimited: false,
+        },
       });
     if (path === "/sandboxes") {
       const from = Number(url.searchParams.get("cursor") ?? 0);

@@ -130,7 +130,7 @@ async function world(
     await db.transaction((q) => advanceSteps(q, context(), (input as StepInput).run));
   };
   const look = lookStepKind({
-    ...{ store: db, kitOf: () => Promise.resolve(kit), ended },
+    ...{ store: db, kitOf: () => Promise.resolve(kit), ended, now },
     machines: {
       repository: () =>
         Promise.resolve({ profile: { agent: "claude", model: "opus" }, commit: COMMIT }),

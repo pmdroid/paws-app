@@ -2,7 +2,12 @@ import { chromium, expect, type Locator, type Route } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { handleStatusRequest } from "../src/dashboard";
-import { fixtureProvider, fullStatusFixture, issueResource } from "../src/dashboard/test/fixtures";
+import {
+  fixtureProvider,
+  fullStatusFixture,
+  issueResource,
+  workStep,
+} from "../src/dashboard/test/fixtures";
 import closeout from "../test/dashboard-screens/issue-closeout";
 import { localSessionResponse } from "../test/local-session";
 
@@ -28,6 +33,14 @@ const question = {
 };
 snapshot.questions = [question];
 const detail = issueResource(snapshot, id);
+detail.statusParts.steps = [
+  workStep({
+    id: "implement",
+    title: "Implementation",
+    means: "person",
+    line: "Waiting for input",
+  }),
+];
 detail.request = {
   description: "Let the user download a report.",
   acceptanceCriteria: "The export must include a header.",
@@ -49,6 +62,7 @@ detail.session = {
       at: snapshot.generatedAt,
       kind: "action",
       personMessage: true,
+      message: { name: "Sam", text: "Export it.", queued: false },
       body: "Sam sent a message: Export it.",
     },
   ],

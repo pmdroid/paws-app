@@ -83,7 +83,7 @@ async function queued(h: MergeHarnessPg): Promise<string[]> {
 }
 
 describe("advanceMerge in the repository merge queue", () => {
-  test("ready tasks merge one at a time in the order they joined, and hear each place once", async () => {
+  test("ready tasks merge one at a time in the order they joined", async () => {
     const h = await start({ settings: { order: "queue" } });
     const ids = ["ENG-103", "ENG-101", "ENG-102"];
     for (const id of ids) await h.addItem(id);
@@ -97,7 +97,7 @@ describe("advanceMerge in the repository merge queue", () => {
       kind: "wait",
       reason: "ahead",
       queued: true,
-      message: "Second in the acme/app queue. ENG-103 merges first.",
+      fact: { code: "lane", ahead: 1 },
     });
     expect(await h.pass("ENG-103")).toMatchObject({ kind: "wait", reason: "ci" });
     expect(h.github.merged).toEqual([]);
@@ -109,12 +109,7 @@ describe("advanceMerge in the repository merge queue", () => {
     expect(await h.pass("ENG-102")).toEqual({ kind: "merged" });
     expect(mergedOrder(h, ids)).toEqual(ids);
     expect(await queued(h)).toEqual([]);
-    expect(h.bodies("status").filter((body) => body.includes("acme/app queue"))).toEqual([
-      "Second in the acme/app queue. ENG-103 merges first.",
-      "Third in the acme/app queue. ENG-101 merges first.",
-      "First in the acme/app queue. Merging next.",
-      "First in the acme/app queue. Merging next.",
-    ]);
+    expect(h.bodies("status").filter((body) => body.includes("acme/app queue"))).toEqual([]);
   });
 
   test("a task waiting for a review holds no place, and a ci-green task merges on its own", async () => {
@@ -264,7 +259,7 @@ describe("advanceMerge in the repository merge queue", () => {
     expect(await h.pass("ENG-143")).toMatchObject({
       kind: "wait",
       reason: "ahead",
-      message: "Third in the acme/app queue. ENG-142 merges first.",
+      fact: { code: "lane", ahead: 2 },
     });
     expect(await h.pass("ENG-142")).toEqual({ kind: "merged" });
     expect(await passUntilMerged(h, "ENG-143")).toEqual({ kind: "merged" });
@@ -274,7 +269,7 @@ describe("advanceMerge in the repository merge queue", () => {
     expect(await h.pass("ENG-144")).toMatchObject({
       kind: "wait",
       reason: "ahead",
-      message: "Second in the acme/app queue. ENG-141 merges first.",
+      fact: { code: "lane", ahead: 1 },
     });
     expect(await passUntilMerged(h, "ENG-141")).toEqual({ kind: "merged" });
     expect(await passUntilMerged(h, "ENG-144")).toEqual({ kind: "merged" });
@@ -360,9 +355,7 @@ describe("advanceMerge in the repository merge queue", () => {
       kind: "wait",
       reason: "dependencies",
       queued: true,
-      message: "ENG-131: waiting for ENG-132",
     });
-    expect(h.bodies("status")).toEqual(["ENG-131: waiting for ENG-132"]);
     expect(await h.pass("ENG-132")).toEqual({ kind: "merged" });
     expect(h.published).toEqual(["ENG-132"]);
     expect((await getJob(h.db, waiting))?.runAt).toBe(h.clock.now());
@@ -397,9 +390,6 @@ describe("advanceMerge in the repository merge queue", () => {
       ["ENG-173", "project-a", 2],
       ["ENG-172", "project-b", 1],
     ]);
-    expect(h.bodies("status")).toContain(
-      "Second in the acme/app queue for Billing. ENG-171 merges first.",
-    );
 
     h.state.ci = () => undefined;
     const accepted = await h.remoteHead("ENG-172");
@@ -487,9 +477,7 @@ describe("advanceMerge in the repository merge queue", () => {
       kind: "wait",
       reason: "dependencies",
       queued: true,
-      message: "PAWS-1: waiting for ENG-150",
     });
-    expect(h.bodies("status")).toEqual(["PAWS-1: waiting for ENG-150"]);
     expect(h.bodies().filter((body) => body.includes("null"))).toEqual([]);
   });
 });
@@ -621,7 +609,6 @@ describe("advanceMerge on a CI failure", () => {
     const [resume] = await resumes(h);
     expect(resume?.reason).toBe("ci");
     expect(resume?.handoff).toContain(`End of the \`test\` log:\n\`\`\`\n${LOG_TAIL}\n\`\`\``);
-    expect(h.bodies("status")).toContain("CI: `test` failed. Sent back to the agent, fix 1 of 3.");
     const rounds = await listCiRounds(h.db, "ENG-1");
     expect(rounds).toHaveLength(1);
     expect(rounds[0]).toMatchObject({ head: item.accepted, next: "agent", fix: 1, fixLimit: 3 });
@@ -704,7 +691,11 @@ describe("advanceMerge on a CI failure", () => {
     await h.addItem("ENG-1");
     h.state.ci = failingTest;
     expect(await h.pass("ENG-1")).toEqual({ kind: "returned" });
-    expect(h.bodies("status")).toContain("CI: `test` failed. Sent back to the agent, fix 1 of 3.");
+    expect((await listCiRounds(h.db, "ENG-1"))[0]).toMatchObject({
+      next: "agent",
+      fix: 1,
+      fixLimit: 3,
+    });
     h.state.ciFixAttempts = 1;
     await h.requeue("ENG-1", "fix 1\n");
     expect(await h.pass("ENG-1")).toEqual({ kind: "asked" });
@@ -759,9 +750,6 @@ describe("advanceMerge on cancelled CI jobs", () => {
     expect(await listCiReruns(h.db, "ENG-1")).toMatchObject([
       { head: item.accepted, runIds: [900], reason: "cancelled or timed-out CI job" },
     ]);
-    expect(h.bodies("status")).toContain(
-      `Re-ran cancelled CI jobs on ${item.accepted.slice(0, 7)}.`,
-    );
     expect((await getWorkItem(h.db, "ENG-1"))?.state).toBe("merge_queue");
     expect(await resumes(h)).toEqual([]);
     expect(await listCiRounds(h.db, "ENG-1")).toEqual([]);
@@ -779,9 +767,11 @@ describe("advanceMerge on cancelled CI jobs", () => {
     expect(await h.pass("ENG-1")).toEqual({ kind: "returned" });
     expect(h.state.ciReruns).toHaveLength(1);
     expect((await resumes(h)).map((resume) => resume.reason)).toEqual(["ci"]);
-    expect(h.bodies("status")).toContain(
-      "CI: `test (1/4)`, `lint, format, types, test, dashboard build` failed. Sent back to the agent, fix 1 of 3.",
-    );
+    expect((await listCiRounds(h.db, "ENG-1"))[0]).toMatchObject({
+      next: "agent",
+      fix: 1,
+      fixLimit: 3,
+    });
   });
 
   test("a head already re-run is not re-run again", async () => {
@@ -976,13 +966,7 @@ describe("advanceMerge with local proof of failed CI", () => {
     const reason =
       file === "z" ? "the failed tests aren't reached by this change" : "test passed locally";
     expect(await h.pass(item.id)).toMatchObject(
-      rerun
-        ? {
-            kind: "wait",
-            reason: "ci",
-            message: `Re-ran failed CI jobs on ${item.accepted.slice(0, 7)} once: ${reason}.`,
-          }
-        : { kind: "returned" },
+      rerun ? { kind: "wait", reason: "ci", head: item.accepted } : { kind: "returned" },
     );
     expect(h.state.ciReruns).toHaveLength(rerun ? 1 : 0);
     expect(await resumes(h)).toHaveLength(rerun ? 0 : 1);
@@ -1007,10 +991,11 @@ describe("advanceMerge with local proof of failed CI", () => {
       kind: "wait",
       reason: "ci",
       head,
-      message: `Re-ran failed CI jobs on ${head.slice(0, 7)} once: lint passed locally.`,
     });
     expect(await h.pass(item.id)).toEqual({ kind: "returned" });
-    expect(await listCiReruns(h.db, item.id)).toMatchObject([{ head, runIds: [900] }]);
+    expect(await listCiReruns(h.db, item.id)).toMatchObject([
+      { head, runIds: [900], reason: "lint passed locally" },
+    ]);
   });
 
   test("a failed shard outside an exact selection re-runs with the summary jobs it fails", async () => {
@@ -1032,8 +1017,12 @@ describe("advanceMerge with local proof of failed CI", () => {
     ];
     expect(await h.pass(item.id)).toMatchObject({
       kind: "wait",
-      message: `Re-ran failed CI jobs on ${item.accepted.slice(0, 7)} once: the failed tests aren't reached by this change.`,
+      reason: "ci",
+      head: item.accepted,
     });
+    expect(await listCiReruns(h.db, item.id)).toMatchObject([
+      { head: item.accepted, reason: "the failed tests aren't reached by this change" },
+    ]);
     expect(h.state.ciReruns).toHaveLength(1);
   });
 
@@ -1165,29 +1154,26 @@ describe("advanceMerge when main has a GitHub merge queue", () => {
 
   test("Paws queues the accepted pull request, follows its place, and GitHub merges it", async () => {
     const { h, queue } = await githubQueue();
-    const queuedLine = "Second in the acme/app GitHub merge queue.";
-    const movedLine = "First in the acme/app GitHub merge queue.";
     expect(await h.pass("ENG-1")).toMatchObject({
       kind: "wait",
       reason: "ahead",
-      // Why: The dashboard shows the queue only with all four.
-      githubQueue: { queued: true, position: 2, state: "queued", line: queuedLine },
+      fact: { code: "host_queue", position: 2 },
+      // Why: The dashboard shows the queue only with all three.
+      githubQueue: { queued: true, position: 2, state: "queued" },
     });
     queue.move(1, 1, "AWAITING_CHECKS");
     expect(await h.pass("ENG-1")).toMatchObject({
       kind: "wait",
       reason: "ci",
-      githubQueue: { queued: true, line: movedLine },
+      fact: { code: "host_queue", position: 1 },
+      githubQueue: { queued: true, position: 1 },
     });
     queue.merge(1, "queue-merge-sha");
     expect(await h.pass("ENG-1")).toEqual({ kind: "merged" });
     expect(queue.enqueued).toHaveLength(1);
     expect(h.github.merged).toEqual([]);
     expect((await getConfirmedRemoteMerge(h.db, "ENG-1"))?.mergeSha).toBe("queue-merge-sha");
-    expect(h.bodies("status")).toEqual([
-      `Added https://github.com/acme/app/pull/1 to the GitHub merge queue. ${queuedLine}`,
-      movedLine,
-    ]);
+    expect(h.bodies("status")).toEqual([]);
   });
 
   test("a queued pull request isn't rebased or merged while Paws can't read the rest of it", async () => {
@@ -1212,9 +1198,11 @@ describe("advanceMerge when main has a GitHub merge queue", () => {
     const [resume] = await resumes(h);
     expect(resume?.reason).toBe("ci");
     expect(resume?.handoff).toContain("GitHub's merge queue removed the pull request");
-    expect(h.bodies("status")).toContain(
-      "CI: `FAILED_CHECKS` failed. Sent back to the agent, fix 1 of 3.",
-    );
+    expect((await listCiRounds(h.db, "ENG-1"))[0]).toMatchObject({
+      next: "agent",
+      fix: 1,
+      fixLimit: 3,
+    });
     await h.requeue("ENG-1", "fix 1\n");
     await h.pass("ENG-1");
     expect(queue.enqueued).toHaveLength(2);
@@ -1332,7 +1320,6 @@ describe("advanceMerge when main has a GitHub merge queue under another order", 
 describe("advanceMerge when GitHub's merge queue needs a review", () => {
   const owners =
     "Pull request Waiting on code owner review from acme/front-end and/or acme/platform.";
-  const waiting = "Waiting for code owner review from acme/front-end and/or acme/platform.";
 
   async function refused(refusal: string) {
     let head = async (): Promise<string> => "";
@@ -1351,12 +1338,12 @@ describe("advanceMerge when GitHub's merge queue needs a review", () => {
       kind: "wait",
       reason: "review",
       githubQueue: { queued: false },
+      githubReview: {
+        link: "https://github.com/acme/app/pull/1",
+        said: "Waiting on code owner review from acme/front-end and/or acme/platform.",
+      },
     });
-    expect(step.kind === "wait" && step.message).toStartWith(waiting);
     expect((await getWorkItem(h.db, "ENG-1"))?.state).toBe("merge_queue");
-    expect(h.bodies("status")).toEqual([
-      `${waiting} Paws adds https://github.com/acme/app/pull/1 to the acme/app GitHub merge queue once it is approved.`,
-    ]);
     const since = h.clock.now();
     h.clock.advance(30 * 60_000);
     expect(await h.pass("ENG-1")).toMatchObject({ kind: "wait", reason: "review" });
@@ -1505,7 +1492,7 @@ describe("advanceMerge while the pull request waits for a review", () => {
     expect(await h.pass("ENG-1")).toMatchObject({
       kind: "wait",
       reason: "review",
-      message: "Could not read the pull request's reviews.",
+      waitReason: "review_unreadable",
     });
     expect(h.github.merged).toEqual([]);
     expect(h.bodies("afterPullRequest")).toEqual([]);
@@ -1520,7 +1507,7 @@ describe("advanceMerge while the pull request waits for a review", () => {
       expect(await h.pass("ENG-1")).toMatchObject({
         kind: "wait",
         reason: "review",
-        message: "Could not read the pull request's reviews.",
+        waitReason: "review_unreadable",
       });
       expect(h.github.merged).toEqual([]);
       expect(await queued(h)).toEqual(["ENG-1"]);
@@ -1537,7 +1524,7 @@ describe("advanceMerge while the pull request waits for a review", () => {
     expect(await h.pass("ENG-1")).toMatchObject({
       kind: "wait",
       reason: "review",
-      message: "Could not read the pull request's reviews.",
+      waitReason: "review_unreadable",
     });
     expect(h.github.merged).toEqual([]);
     h.state.reviews.delete(1);
@@ -1554,7 +1541,7 @@ describe("advanceMerge while the pull request waits for a review", () => {
     expect(await h.pass("ENG-1")).toMatchObject({
       kind: "wait",
       reason: "review",
-      message: "Could not read the pull request's reviews.",
+      waitReason: "review_unreadable",
     });
     expect(queue.enqueued).toEqual([]);
 
@@ -1618,7 +1605,7 @@ describe("CI failure collection window", () => {
       expect(await h.pass("ACME-1440")).toMatchObject({
         kind: "wait",
         reason: "ci",
-        message: "CI failed: acme test; waiting for acme shard to finish (up to 20 min)",
+        ci: { failedChecks: [{ name: "acme test" }], waitingChecks: [{ name: "acme shard" }] },
       });
       expect(await resumes(h)).toEqual([]);
       h.clock.advance(19 * 60_000);
@@ -1671,7 +1658,7 @@ describe("CI collection across merge paths", () => {
     expect(await h.pass("ACME-queue")).toMatchObject({
       kind: "wait",
       reason: "ci",
-      message: "CI failed: acme test; waiting for acme shard to finish (up to 20 min)",
+      ci: { failedChecks: [{ name: "acme test" }], waitingChecks: [{ name: "acme shard" }] },
     });
     expect(await resumes(h)).toEqual([]);
     expect(queue.enqueued).toEqual([]);

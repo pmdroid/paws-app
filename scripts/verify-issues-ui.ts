@@ -84,7 +84,7 @@ try {
       const click = (name: string) => page.getByRole("button", { name, exact: true }).click();
       const tab = (name: string) =>
         page.locator(".ov-tabs button").filter({ hasText: name }).click();
-      await expect(rows).toHaveCount(12);
+      await expect(rows).toHaveCount(14);
       if (width > 980) await expect(page.locator(".issue-ask")).toBeVisible();
       await page.evaluate(() => document.fonts.ready);
       if (width > 980) {

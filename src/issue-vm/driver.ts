@@ -7,7 +7,7 @@ import {
   type IssueVm,
 } from "../db";
 import { journalCaught } from "../journal";
-import type { VmLifecycleReporter } from "../plugins";
+import type { VmLifecycleReporter, VmWords } from "../plugins";
 import {
   isProvisioningError,
   type EnrolledRunner,
@@ -15,7 +15,7 @@ import {
   type RequestedVmSize,
   type ProviderVm,
 } from "../provisioning";
-import type { IssueVmCall, IssueVmDriver, IssueVmFound, IssueVmPhaseObserver } from "./lifecycle";
+import type { IssueVmCall, IssueVmDriver, IssueVmFound } from "./lifecycle";
 import { createIssueVmProgressReporter } from "./provider-progress";
 
 import type { VmProviderCatalogue } from "../core";
@@ -54,8 +54,8 @@ export type ProviderIssueVms = {
 export type IssueVmDriverOptions = {
   store: Db;
   now?: () => number;
-  onPhase?: IssueVmPhaseObserver;
   reportProviderProgress?: boolean;
+  words?: VmWords | undefined;
   verifyWake?: (name: string) => Promise<void>;
   getVm(name: string): Promise<ProviderVm>;
   snapshot: (id: string) => string | null | Promise<string | null>;
@@ -103,7 +103,7 @@ export function createProviderIssueVmDriver(
     call: IssueVmCall,
   ) =>
     options.reportProviderProgress
-      ? createIssueVmProgressReporter(options.store, id, operation, call, clock)
+      ? createIssueVmProgressReporter(options.store, id, operation, call, clock, options.words)
       : undefined;
 
   return {
@@ -156,14 +156,9 @@ export function createProviderIssueVmDriver(
         recordPackages: async () => {
           call.signal.throwIfAborted();
           const now = clock();
-          await options.store.transaction(function* (q) {
-            const itemId = yield* markIssueVmPackagesSteps(q, {
-              id,
-              generation: call.generation,
-              now,
-            });
-            if (itemId && options.onPhase) yield* options.onPhase(q, itemId, now);
-          });
+          await options.store.transaction((q) =>
+            markIssueVmPackagesSteps(q, { id, generation: call.generation, now }),
+          );
         },
         ...(spec.packages.length > 0 ? { packages: spec.packages } : {}),
         agentsSha256: vm?.agentsSha256 ?? null,
@@ -183,6 +178,7 @@ export function createProviderIssueVmDriver(
       if (!recorded) throw new IssueVmCreateAbandonedError(id, call.generation);
     },
     retireInsteadOfSleep: provider.reuseSleeping === false,
+    words: options.words,
     recheckWake:
       provider.recheckWake || options.verifyWake ? (id) => checkWake(nameFor(id)) : undefined,
     async wake(id, call) {

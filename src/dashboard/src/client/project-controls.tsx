@@ -10,9 +10,22 @@ import { SaveBar, SettingsRow as Row } from "./ui/design";
 import { Button } from "./ui/button";
 
 const choices = [
-  ["pull_request", "When the pull request opens"],
-  ["ci_green", "When CI is green"],
-  ["settled", "When CI is green and quiet"],
+  [
+    "flow",
+    "When the whole flow is over",
+    "Stays open until the merge and every step behind it are done, also while a failed step waits for Retry.",
+  ],
+  [
+    "pull_request",
+    "When the pull request opens",
+    "Finishes as soon as there is a pull request to look at.",
+  ],
+  ["ci_green", "When CI is green", "Finishes once the checks of the pull request pass."],
+  [
+    "settled",
+    "When CI is green and quiet",
+    "Finishes once the checks pass and nobody has commented for a while.",
+  ],
 ] as const;
 type When = (typeof choices)[number][0];
 type Timing = { sessionDone: When; sessionQuietMinutes?: number };
@@ -56,9 +69,10 @@ async function request(signal: AbortSignal, edit?: object) {
   return data;
 }
 const defaults = { timing: null, runningLimit: null };
+const choiceOf = (timing: Timing) => choices.find(([key]) => key === timing.sessionDone);
 function inherit(timing: Timing) {
   return (
-    choices.find(([key]) => key === timing.sessionDone)?.[1] +
+    choiceOf(timing)?.[1] +
     (timing.sessionDone === "settled" ? " · " + timing.sessionQuietMinutes + " min" : "")
   );
 }
@@ -182,6 +196,7 @@ export function ProjectControls({ id, select, summary }: Props) {
               <Row
                 label={"Finish the " + model.trackerLabel + " session"}
                 hint={"Workspace default · " + inherit(model.defaults)}
+                help={choiceOf(timing ?? model.defaults)?.[2]}
               >
                 <NativeSelect
                   aria-label="Session timing"

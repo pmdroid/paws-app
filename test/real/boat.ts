@@ -20,7 +20,7 @@ const page = z.object({
 });
 const limits = z.object({
   canStart: z.boolean(),
-  starts: z.record(z.string(), z.object({ remaining: z.number() })),
+  starts: z.record(z.string(), z.union([z.boolean(), z.object({ remaining: z.number() })])),
 });
 const network = z.object({
   network: z.object({
@@ -36,7 +36,7 @@ export type BoatVm = z.infer<typeof sandbox>;
  * Boat plugin. Only the delete uses the plugin's own call.
  */
 export function boatAccount(
-  settings: Extract<ProviderSettings, { PAWS_REAL_VM_PROVIDER: "boat" }>,
+  settings: Extract<ProviderSettings, { provider: "boat" }>,
   http: Http = (url, init) => fetch(url, init),
 ): VmAccount {
   const key = settings.PAWS_REAL_BOAT_KEY;
@@ -91,7 +91,10 @@ export function boatAccount(
     async assertCanStart() {
       const now = limits.parse(await read("/limits"));
       if (!now.canStart) throw new Error("Boat doesn't allow this account to start a VM now.");
-      const spent = Object.entries(now.starts).find(([, { remaining }]) => remaining < 2);
+      if (now.starts.unlimited === true) return;
+      const spent = Object.entries(now.starts).find(
+        ([, window]) => typeof window === "object" && window.remaining < 2,
+      );
       if (spent) throw new Error(`Boat allows fewer than two more starts this ${spent[0]}.`);
     },
     async inboundClosed(id) {

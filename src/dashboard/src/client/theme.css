@@ -729,50 +729,6 @@ span.evidence-meta:has(> span),
   background: color-mix(in srgb, var(--state-failed) 12%, transparent);
   color: var(--state-failed);
 }
-.journey {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  gap: 0.5rem;
-}
-.journey-stepper {
-  display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 0.375rem;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.journey-stepper .run-step {
-  min-width: 0;
-  border-top: 4px solid var(--border);
-  padding: 0.375rem 0 0;
-  color: var(--muted-foreground);
-  font-size: 0.75rem;
-  font-weight: 600;
-  line-height: 1.3;
-  overflow-wrap: anywhere;
-}
-.journey-stepper .run-step.done {
-  border-color: var(--state-ok);
-  color: var(--state-ok);
-}
-.journey-stepper .run-step.now {
-  border-color: var(--main);
-  color: var(--foreground);
-}
-.journey-stepper .run-step.needs {
-  border-color: var(--state-awaiting);
-  color: var(--state-awaiting);
-}
-.journey-stepper .run-step.failed {
-  border-color: var(--state-failed);
-  color: var(--state-failed);
-}
-.journey-activity {
-  margin: 0;
-  font-size: 0.875rem;
-}
 .issue-card {
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -1930,7 +1886,8 @@ a.visual-review-frame[data-review-video] {
 .ds-glyph-verifying {
   color: var(--accent);
 }
-.ds-glyph-awaiting {
+.ds-glyph-awaiting,
+.ds-glyph-unknown {
   color: var(--wait);
 }
 .ds-glyph-merge,
@@ -3143,16 +3100,10 @@ a.visual-review-frame[data-review-video] {
 .issue-page :is(.issue-id-row, .issue-actions, .issue-section-heading) {
   @apply flex flex-wrap items-center gap-2;
 }
-.issue-page .issue-step-label {
-  @apply flex items-start gap-2;
-}
-.issue-page .issue-step-label > span {
-  @apply shrink-0;
-}
 .issue-page :is(.issue-actions, .issue-section-heading > a, .issue-section-heading > button) {
   margin-inline-start: auto;
 }
-.issue-page :is(.issue-meta, .issue-line-end, .issue-id-row, .issue-rail h2, .issue-step-detail) {
+.issue-page :is(.issue-meta, .issue-line-end, .issue-id-row, .issue-rail h2) {
   color: var(--g7);
   font-size: var(--t-meta);
 }
@@ -3182,18 +3133,6 @@ a.visual-review-frame[data-review-video] {
 }
 .issue-page .history-list .issue-line {
   grid-template-columns: 56px 16px minmax(0, 1fr) auto;
-}
-.issue-page .journey-stepper {
-  @apply gap-0 rounded-[var(--radius-m)] border border-[var(--g4)];
-}
-.issue-page .journey-stepper .run-step {
-  @apply border-0 p-2 font-medium;
-  font-size: var(--t-body);
-}
-.issue-page .journey-activity {
-  margin-block: var(--s-2);
-  color: var(--g8);
-  font-size: var(--t-body);
 }
 .issue-blocking {
   @apply mt-6 flex items-start gap-3 rounded-[var(--radius-m)] bg-[var(--bad-bg)] p-3;
@@ -3311,9 +3250,6 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
 [data-issue-group="done"] .issue-title a {
   color: var(--g8);
 }
-[data-issue-group="ci"] .ds-group .ds-glyph {
-  color: var(--wait);
-}
 .issue-row > span,
 .issue-title a {
   overflow: hidden;
@@ -3427,11 +3363,6 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
 }
 .issue-detail .phase-text {
   max-width: 100%;
-}
-@container issue-grid (width < 1480px) {
-  .phase-more {
-    display: none;
-  }
 }
 @container issue-grid (width < 1100px) {
   .issue-columns {
@@ -4682,14 +4613,6 @@ div:has(> #content .notebooks-page) {
 [data-closeout-clock] {
   font-variant-numeric: tabular-nums;
 }
-
-.issue-ci-status .ds-glyph,
-.journey-stepper [data-ci-step="waiting"] .ds-glyph {
-  color: var(--wait);
-}
-.journey-stepper [data-ci-step="failed"] .issue-step-label {
-  color: var(--bad);
-}
 .github-ci {
   margin-block-start: var(--s-5);
   border: 1px solid var(--g3);
@@ -4800,13 +4723,6 @@ div:has(> #content .notebooks-page) {
   display: none;
 }
 @container issue-detail (max-width: 500px) {
-  .issue-page .journey-stepper .run-step {
-    padding-inline: var(--s-1);
-  }
-  .issue-page .issue-step-label {
-    flex-direction: column;
-    gap: var(--s-1);
-  }
   .github-ci :is(.github-ci-row, .github-ci-passed > summary) {
     column-gap: var(--s-2);
     padding-inline: var(--s-2);

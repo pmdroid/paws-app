@@ -1,4 +1,6 @@
 import { PLUGIN_KINDS } from "../core";
+import type { HasToAct } from "./workflow-parts";
+
 export const PLUGIN_API_VERSION = 1;
 export { PLUGIN_KINDS };
 
@@ -186,22 +188,26 @@ export type ProviderVmState =
   | "missing";
 export type VmExecResult = Readonly<{ exitCode: number; stdout: string; stderr: string }>;
 
-export type VmLifecycleStage =
-  | "allocating"
-  | "securing_network"
-  | "booting"
-  | "installing_packages"
-  | "installing_runner"
-  | "waiting_for_runner"
-  | "sleeping"
-  | "waking"
-  | "removing";
+export const VM_LIFECYCLE_STAGES = [
+  "allocating",
+  "securing_network",
+  "booting",
+  "installing_packages",
+  "installing_runner",
+  "waiting_for_runner",
+  "sleeping",
+  "waking",
+  "removing",
+] as const;
+export type VmLifecycleStage = (typeof VM_LIFECYCLE_STAGES)[number];
 
-export type VmLifecycleFailureCode =
-  | "provider_unavailable"
-  | "network_policy"
-  | "install_failed"
-  | "timed_out";
+export const VM_LIFECYCLE_FAILURES = [
+  "provider_unavailable",
+  "network_policy",
+  "install_failed",
+  "timed_out",
+] as const;
+export type VmLifecycleFailureCode = (typeof VM_LIFECYCLE_FAILURES)[number];
 
 export type VmLifecycleEvent =
   | { stage: VmLifecycleStage }
@@ -210,6 +216,20 @@ export type VmLifecycleEvent =
 export interface VmLifecycleReporter {
   report(event: VmLifecycleEvent): Promise<void>;
 }
+
+/* Security: Plain text, at most 120 characters each. Paws gives the meaning and adds what comes next, and only Paws says that a VM is ready.
+ * A stage or failure without a line gets the one that Paws has.
+ */
+export type VmWords = Readonly<{
+  stages?: Readonly<Partial<Record<VmLifecycleStage, string>>>;
+  failures?: Readonly<Partial<Record<VmLifecycleFailureCode, VmFailureWords>>>;
+}>;
+export type VmFailureWords = Readonly<{
+  line: string;
+  who?: HasToAct["who"];
+  /* Invariant: Needs `who`. */
+  act?: "plugin-settings" | "connections";
+}>;
 
 /* Why: "internet" reaches only the public internet; "open" also reaches the provider's own
  * network and metadata service. A plugin says only what its provider confirms.
@@ -605,6 +625,35 @@ export type SessionMirrorPlanStep = Readonly<{
   status: "pending" | "inProgress" | "completed" | "canceled";
 }>;
 
+/* Security: All that a place outside of Paws gets to know of a piece of work. It has no text of an issue, no raw error and no name of
+ * a person. */
+export type SessionMirrorStatus = Readonly<{
+  means:
+    | "not_started"
+    | "waiting"
+    | "working"
+    | "person"
+    | "paused"
+    | "failed"
+    | "done"
+    | "cancelled"
+    | "unknown";
+  code: string;
+  /* Invariant: The headline, one line. */
+  line: string;
+  outcome: "merged" | "completed" | "cancelled" | "failed" | null;
+  /* Invariant: The id of the step that the line speaks of. */
+  step: string | null;
+  steps: readonly Readonly<{
+    id: string;
+    title: string;
+    means: SessionMirrorStatus["means"];
+  }>[];
+  /* Invariant: The kind of person who has to act, as `starter` or `admin`. */
+  who: string | null;
+  until: string | null;
+}>;
+
 export type SessionMirrorEvent = SessionMirrorEventBase &
   (
     | Readonly<{
@@ -623,7 +672,13 @@ export type SessionMirrorEvent = SessionMirrorEventBase &
         /* Why: The body links to Paws pages by path, so a mirror outside of Paws adds the public address. */
         pawsLinks?: true;
       }>
-    | Readonly<{ kind: "plan"; steps: readonly SessionMirrorPlanStep[] }>
+    /* Invariant: The newest status, which replaces the one before. Only one comes at a time, and it can pass the other events. Nothing
+     * may decide from its words. `plan` is the list that the agent made for itself. */
+    | Readonly<{
+        kind: "status";
+        status: SessionMirrorStatus;
+        plan: readonly SessionMirrorPlanStep[];
+      }>
     | Readonly<{
         kind: "question_opened";
         questionId: string;
@@ -637,8 +692,6 @@ export type SessionMirrorEvent = SessionMirrorEventBase &
         answer: string;
         answeredByName?: string | null;
       }>
-    | Readonly<{ kind: "waiting_on_person"; reason: string }>
-    | Readonly<{ kind: "summary"; body: string }>
     | Readonly<{
         kind: "session_ended";
         outcome: "completed" | "merged" | "cancelled" | "failed";
@@ -662,8 +715,8 @@ export type SessionMirrorInboundEvent = Readonly<{
   );
 
 export interface SessionMirror {
-  /* Invariant: Show one session event in the outside system. Core calls it for one session at a time, in order, away from the work: a throw is retried later and never delays or fails the work item. The event's `level` says how much of the session to show; a mirror may ignore it. */
-  deliver(event: SessionMirrorEvent, options?: IssueRequestOptions): Promise<void>;
+  /* Invariant: Show one session event in the outside system. Core calls it for one session at a time, in order, away from the work: a throw is retried later and never delays or fails the work item. The event's `level` says how much of the session to show; a mirror may ignore it. `not_started` is for a status of work whose session the outside system doesn't show yet, and then it counts as not sent. */
+  deliver(event: SessionMirrorEvent, options?: IssueRequestOptions): Promise<void | "not_started">;
 }
 
 export type IssueProviderInstance = Readonly<{

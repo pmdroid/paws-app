@@ -17,6 +17,7 @@ import {
   upsertCloseoutStep,
   type Db,
   type Job,
+  type MessageAbout,
   type Q,
   type Steps,
 } from "../../../db";
@@ -27,7 +28,6 @@ import { createLiveStatusProvider } from "./provider";
 import { seed, withoutForeignKeys } from "../../../../test/pglite-fixtures";
 import { tempStore } from "../../../../test/pglite";
 import { queriesDuring } from "../../../../test/query-log";
-import { activityFacts } from "../../../../test/message-keys";
 
 const NOW = 1_700_000_000_000;
 const HEAD = "7f65200aa1b2c3d4";
@@ -178,8 +178,10 @@ describe("overview resource", () => {
     const live = createLiveStatusProvider(db, { now: () => new Date(NOW), env: {} });
     const parsed = parseOverviewResponse(JSON.parse(JSON.stringify(await live.overview())));
     if (!parsed.ok) throw new Error(parsed.error);
-    expect(overviewHtml(parsed.response)).toContain('id="attention-heading"');
+    expect(overviewHtml(parsed.response)).toContain('id="needs-heading"');
     expect(parsed.response.issues.map((issue) => issue.id)).toEqual([
+      "ENG-7",
+      "ENG-6",
       "ENG-5",
       "ENG-4",
       "ENG-3",
@@ -207,7 +209,7 @@ describe("overview resource", () => {
     expect(parsed.response.issues.find((issue) => issue.id === "ENG-2")?.activeMs).toBe(0);
   });
 
-  test("Needs you offers Resume and Retry for paused and failed work", async () => {
+  test("Paused offers Resume and Needs you offers Retry", async () => {
     const db = await fixture();
     const paused = "ENG-2";
     const failed = "ENG-8";
@@ -241,17 +243,18 @@ describe("overview resource", () => {
     expect(pausedItem.workItemId).toBe(paused);
     expect(pausedItem.version).toBeNumber();
     expect(overview.issues.find((issue) => issue.id === failed)?.workItemId).toBeUndefined();
-    pausedItem.run = { state: "done" };
-    const attention = () => section(overviewHtml(overview), "attention-heading", "flight-heading");
+    const attention = () => section(overviewHtml(overview), "needs-heading", "active-heading");
+    const resting = section(overviewHtml(overview), "paused-heading", "done-heading");
     const html = attention();
-    expect(html).toContain('title="Paused">Paused</span>');
-    expect(html).toContain(
+    expect(resting).toContain('aria-label="Paused"');
+    expect(html).not.toContain('aria-label="Paused"');
+    expect(resting).toContain(
       `href="/issues/${paused}#execution-controls" aria-label="Resume: ${paused}">Resume</a>`,
     );
-    expect(html).toContain(
+    expect(resting).toContain(
       'href="/issues/ENG-1#execution-controls" aria-label="Resume: ENG-1">Resume</a>',
     );
-    expect(html).toContain("Failed: Question owner is stale");
+    expect(html).toContain('aria-label="Failed"');
     expect(html).not.toContain("Internal details");
     expect(html).toContain(`href="/issues/${failed}" aria-label="Retry: ${failed}">Retry</a>`);
     for (const id of ["ENG-6", "ENG-7", "ENG-9", "ENG-10"])
@@ -264,7 +267,6 @@ describe("overview resource", () => {
       title: "Choose an owner",
       linkAsk: null,
     });
-    expect(attention()).toContain("Choose an owner");
     expect(attention()).toContain('href="/issues/ENG-8#issue-questions"');
     expect(attention()).not.toContain("Retry");
   });
@@ -298,7 +300,7 @@ describe("overview resource", () => {
       env: {},
     }).overview();
     const html = overviewHtml(overview);
-    const attention = html.slice(html.indexOf('id="attention-heading"')).split("</section>")[0]!;
+    const attention = html.slice(html.indexOf('id="needs-heading"')).split("</section>")[0]!;
     expect(attention).toContain(`/issues/ENG-4#${LINK_ASK_ANCHORS.risk}`);
     expect(overview.questions).toMatchObject([
       {
@@ -317,7 +319,7 @@ describe("overview resource", () => {
       verdict: { decision: "running" },
     });
     expect(attention).not.toContain("ENG-5");
-    expect(section(html, "flight-heading", "merge-heading")).toContain("ENG-5");
+    expect(section(html, "active-heading", "done-heading")).toContain("ENG-5");
   });
 
   test("reads no check output, evidence, CI rounds, agent Closeout or merge queue detail", async () => {
@@ -351,43 +353,32 @@ describe("overview resource", () => {
     expect(body).not.toContain("check output that only the issue page reads");
   });
 
-  test("bounds inbox previews and isolates each issue, including shared sessions", async () => {
+  test("the inbox gets one bounded event of each issue, and none of an issue in a shared or hidden session", async () => {
     const db = await fixture();
-    const post = (itemId: string, sourceKey: string, body: string, now: number) =>
+    const post = (itemId: string | null, about: MessageAbout | undefined, body: string, at = NOW) =>
       db.run((q) =>
         recordSessionActivitySteps(q, {
-          itemId,
-          sessionId: "s1",
-          sourceKey,
-          ...activityFacts(sourceKey),
-          body,
-          kind: "thought",
-          now,
+          ...{ itemId, sessionId: "s1", sourceKey: `post:${body}`, about, body },
+          ...{ kind: "thought", now: at },
         }),
       );
-    await post("ENG-1", "paws-action:message:1", "first", NOW - 5);
-    await post("ENG-1", "post:update:a", "a".repeat(320), NOW - 4);
-    await post("ENG-1", "post:notice:b", "hidden notice", NOW - 3);
-    await post("ENG-2", "post:update:c", "second issue", NOW - 2);
-    const response = await createLiveStatusProvider(db, {
-      now: () => new Date(NOW),
-      env: {},
-      sessionIds: ["s1"],
-    }).overview();
-    expect(parseOverviewResponse(response).ok).toBe(true);
-    expect(response.issues.find((item) => item.id === "ENG-1")?.message?.preview).toBe(
-      "a".repeat(240),
-    );
-    expect(response.issues.find((item) => item.id === "ENG-2")?.message?.preview).toBe(
-      "second issue",
-    );
-    const hidden = await createLiveStatusProvider(db, {
-      now: () => new Date(NOW),
-      env: {},
-      sessionIds: [],
-    }).overview();
+    await post("ENG-6", "closed", "a".repeat(320));
+    await post(null, "closed", "words that name no issue");
+    await post("ENG-1", undefined, "only an update");
+    const read = (sessionIds: string[]) =>
+      createLiveStatusProvider(db, {
+        ...{ now: () => new Date(NOW), env: {}, sessionIds },
+      }).overview();
+    const parsed = parseOverviewResponse(await read(["s1"]));
+    if (!parsed.ok) throw new Error(parsed.error);
+    const events = parsed.response.issues.map(({ id, inbox }) => [id, inbox?.kind, inbox?.text]);
+    expect(events).toContainEqual(["ENG-6", "closed", "a".repeat(240)]);
+    expect(events).toContainEqual(["ENG-7", "closed", "Closed"]);
+    expect(events).toContainEqual(["ENG-1", undefined, undefined]);
+    expect(JSON.stringify(parsed.response)).not.toMatch(/name no issue|only an update/);
+    const hidden = await read([]);
     expect(hidden.issues).toEqual([]);
-    expect(JSON.stringify(hidden)).not.toContain("second issue");
+    expect(JSON.stringify(hidden)).not.toContain("aaaa");
   });
 
   test("lists only the reader's sessions", async () => {

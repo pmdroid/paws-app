@@ -49,7 +49,6 @@ export default {
     };
     await proof.start();
     await proof.waitFor("the head waits", async () => (await proof.itemState()) === "merge_queue");
-    const clock = new Date(resetAt).toISOString().slice(11, 16);
     for (let wait = 1; wait <= 3; wait++) {
       const parked = async () =>
         (await listJobs(proof.store)).find(
@@ -69,7 +68,7 @@ export default {
           job.attempts === 0 &&
           job.runAt < resetAt + 90_000 &&
           record?.reason === "rate_limit" &&
-          record.line === `Waiting for GitHub's API rate limit to reset at ${clock} UTC`,
+          record.detail.until === resetAt,
         job,
       );
       await proof.store.run((q) =>

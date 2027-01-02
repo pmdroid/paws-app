@@ -136,17 +136,6 @@
   font-weight: 600;
 }
 
-/* Simple view's short heading and line. */
-.issue-layout .issue-simple {
-  padding-top: var(--s-5);
-}
-.issue-layout .issue-simple h2 {
-  margin-bottom: 0;
-}
-.issue-layout .issue-simple .issue-next {
-  margin-top: var(--s-1);
-}
-
 /* Main column and rail. */
 .issue-layout .issue-grid {
   display: grid;

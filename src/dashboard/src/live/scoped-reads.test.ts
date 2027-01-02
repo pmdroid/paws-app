@@ -215,6 +215,10 @@ describe("reader-scoped live reads", () => {
     expect(
       queries.filter((query) => /max\("at"\) from "work_item_event"/.test(query)),
     ).toHaveLength(1);
-    expect(queries.filter((query) => /from "closeout_progress"/.test(query))).toEqual([]);
+    /* Why: The status line counts the checks, for all items in one read and without their output. */
+    const checks = queries.filter((query) => /from "closeout_progress"/.test(query));
+    expect(checks).toHaveLength(1);
+    expect(checks[0]).not.toContain('"steps"');
+    expect(checks[0]).not.toContain('"output"');
   });
 });

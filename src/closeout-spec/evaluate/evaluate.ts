@@ -404,7 +404,7 @@ export function attemptsLeft(
   return Math.max(0, left);
 }
 
-function findingKey(location: string): string {
+export function findingKey(location: string): string {
   let key = location.trim();
   for (let index = 0; index < 2; index += 1) {
     const colon = key.lastIndexOf(":");

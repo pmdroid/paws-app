@@ -79,16 +79,13 @@
   padding: 0 10px 12px;
   --signal: var(--g7);
 }
-.kb-lane[data-lane="flight"] {
+.kb-lane[data-lane="active"] {
   --signal: var(--accent);
 }
-.kb-lane[data-lane="attention"] {
+.kb-lane[data-lane="needs"] {
   --signal: var(--wait);
 }
-.kb-lane[data-lane="merge"] {
-  --signal: var(--accent);
-}
-.kb-lane[data-lane="merged"] {
+.kb-lane[data-lane="done"] {
   --signal: var(--ok);
 }
 .kb-lane > header {
@@ -242,10 +239,10 @@
   background: var(--g1);
   text-decoration: none;
 }
-.kb-card[data-state="needs_human"] .overview-detail {
+.kb-card[data-means="failed"] .overview-detail {
   color: var(--bad-text);
 }
-.kb-card:is([data-state="merged"], [data-state="completed"]) .overview-detail {
+.kb-card[data-means="done"] .overview-detail {
   color: var(--ok-text);
 }
 .kb-more {

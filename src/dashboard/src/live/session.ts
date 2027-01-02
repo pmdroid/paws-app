@@ -2,6 +2,7 @@ import type { WorkBrief } from "../../../core";
 import {
   itemMirroredSteps,
   itemQuestionRowsSteps,
+  personMessageOf,
   questionDeliverySteps,
   itemTrackerSessionSteps,
   sessionActivitySteps,
@@ -74,13 +75,17 @@ export function* sessionTimelineSteps(
     mirrorQuestions: mirror,
     messageItemId: finished && !startable ? null : item.id,
     startFresh: startable,
-    activities: activities.map((entry) => ({
-      kind: entry.kind,
-      ...(entry.kind === "thought" && entry.author === null ? { pawsUpdate: true } : {}),
-      ...(entry.author === "person_message" ? { personMessage: true } : {}),
-      body: entry.body,
-      at: iso(entry.createdAt),
-    })),
+    activities: activities.map((entry) => {
+      const message = entry.author === "person_message" ? personMessageOf(entry.body) : null;
+      return {
+        kind: entry.kind,
+        ...(entry.kind === "thought" && entry.author === null ? { pawsUpdate: true } : {}),
+        ...(entry.author === "person_message" ? { personMessage: true } : {}),
+        ...(message ? { message } : {}),
+        body: entry.body,
+        at: iso(entry.createdAt),
+      };
+    }),
     questions: questions.map((question) => ({
       id: question.id,
       ...(delivery.has(question.id)

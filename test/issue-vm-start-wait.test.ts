@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
   insertIssueVmSteps,
-  listOutbox,
   modelsNotProbedReason,
   setIssueVmRunnerSteps,
   syncSteps,
@@ -11,7 +10,6 @@ import {
   type Q,
 } from "../src/db";
 import { itemIssueVmStatusSteps } from "../src/issue-vm";
-import { reportIssueVmPhaseSteps } from "../src/loop";
 import { itemRunnersSteps } from "../src/loop/issue-vm-placement";
 import { dispatch } from "../src/scheduler";
 import { workspaceAdmission } from "./fake-workspace";
@@ -19,7 +17,7 @@ import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { NOW, REPOSITORY, workspaceWithRunners } from "./runner-slot-fixture";
 
-test("a connected issue VM shows the scheduler's wait and announces the agent only at dispatch", async () => {
+test("a connected issue VM shows the scheduler's wait and is ready only at dispatch", async () => {
   const { db, close } = await tempStore();
   try {
     const { pair, queue, workspace, userId } = await workspaceWithRunners(db);
@@ -48,16 +46,6 @@ test("a connected issue VM shows the scheduler's wait and announces the agent on
           })),
       });
     const status = () => db.run((q) => itemIssueVmStatusSteps(q, "a", NOW));
-    const poll = async () => {
-      for (let i = 0; i < 3; i++) await db.transaction((q) => reportIssueVmPhaseSteps(q, "a", NOW));
-      return status();
-    };
-    const thoughts = async () =>
-      (await listOutbox(db, "session-a")).flatMap(({ payload }) => {
-        const { kind, body } = payload as { kind?: string; body?: string };
-        return kind === "thought" && body ? [body] : [];
-      });
-
     await queue("busy");
     expect(await pass()).toEqual(["busy"]);
     await queue("a");
@@ -80,7 +68,7 @@ test("a connected issue VM shows the scheduler's wait and announces the agent on
         .set({ operation: "wake", want: "awake" })
         .where(eq(q.t.issueVm.id, vmId)),
     );
-    expect((await poll()).phase?.phase).toBe("waking");
+    expect((await status()).phase?.phase).toBe("waking");
 
     await seed(db, (q) =>
       q.orm.update(q.t.issueVm).set({ operation: null }).where(eq(q.t.issueVm.id, vmId)),
@@ -89,32 +77,25 @@ test("a connected issue VM shows the scheduler's wait and announces the agent on
       updateLiveIssueVmStateSteps(q, { id: vmId, generation: 0, state: "awake", now: NOW }),
     );
     expect(await pass()).toEqual([]);
-    expect((await poll()).phase).toMatchObject({
+    expect((await status()).phase).toMatchObject({
       phase: "online",
       detail: "Its issue VM is online: checking the agent's models.",
     });
 
     rejection = null;
     expect(await pass()).toEqual([]);
-    expect((await poll()).phase).toMatchObject({
+    expect((await status()).phase).toMatchObject({
       phase: "online",
       detail: "Its issue VM is online: waiting for its slot to free up.",
     });
-    expect(await thoughts()).not.toContain("The issue VM is ready; starting the agent.");
 
     await seed(db, (q) =>
       q.orm.update(q.t.workItem).set({ state: "completed" }).where(eq(q.t.workItem.id, "busy")),
     );
     expect(await pass(true)).toEqual(["a"]);
-    expect((await poll()).phase).toMatchObject({ phase: "ready" });
+    expect((await status()).phase).toMatchObject({ phase: "ready" });
     expect(await pass(true)).toEqual([]);
-    expect((await poll()).phase).toMatchObject({ phase: "ready" });
-
-    expect(await thoughts()).toEqual([
-      "Its issue VM is online: checking the agent's models.",
-      "Its issue VM is online: waiting for its slot to free up.",
-      "The issue VM is ready; starting the agent.",
-    ]);
+    expect((await status()).phase).toMatchObject({ phase: "ready" });
   } finally {
     await close();
   }

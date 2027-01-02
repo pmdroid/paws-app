@@ -4,6 +4,7 @@ import {
   itemPhaseSourcesSteps,
   runnerVerdictsMissingLine,
   workspaceKeyWaitLine,
+  type IssueVmProviderProgress,
   type ItemHoldReason,
   type ItemPhaseHold,
   type ItemPhaseItem,
@@ -12,9 +13,9 @@ import {
   type RunnerVerdictsMissing,
   type Steps,
 } from "../db";
+import { PLAIN } from "./status";
 
-export const PHASE_KINDS = ["working", "waiting", "attention", "inactive", "unknown"] as const;
-export type PhaseKind = (typeof PHASE_KINDS)[number];
+type PhaseKind = "working" | "waiting" | "attention" | "inactive" | "unknown";
 
 export type CurrentPhase = {
   code: string;
@@ -26,15 +27,12 @@ export type CurrentPhase = {
 
 export type ItemPhase = { currentPhase: CurrentPhase; occurrence: string };
 
-export type PhaseAudience =
-  | {
-      kind: "dashboard";
-      workspaceId: string | null;
-      runnerNames: "all" | ReadonlySet<string>;
-      issues: "all" | ReadonlySet<string>;
-      accessDetail: boolean;
-    }
-  | { kind: "linear"; workspaceId: string };
+export type PhaseAudience = {
+  workspaceId: string | null;
+  runnerNames: "all" | ReadonlySet<string>;
+  issues: "all" | ReadonlySet<string>;
+  accessDetail: boolean;
+};
 
 type Selected = {
   code: string;
@@ -70,18 +68,16 @@ const HOLD_TEXT: Record<Exclude<ItemHoldReason, "blocked" | "overlap" | "slot">,
 };
 
 function seesRunner(audience: PhaseAudience, name: string | null): name is string {
-  if (audience.kind !== "dashboard" || name === null) return false;
+  if (name === null) return false;
   return audience.runnerNames === "all" || audience.runnerNames.has(name);
 }
 
 function seesIssue(audience: PhaseAudience, identifier: string): boolean {
-  return (
-    audience.kind === "dashboard" && (audience.issues === "all" || audience.issues.has(identifier))
-  );
+  return audience.issues === "all" || audience.issues.has(identifier);
 }
 
 function fullDetail(audience: PhaseAudience): boolean {
-  return audience.kind === "dashboard" && audience.accessDetail && audience.runnerNames === "all";
+  return audience.accessDetail && audience.runnerNames === "all";
 }
 
 function issueList(audience: PhaseAudience, identifiers: readonly string[]): string {
@@ -124,20 +120,23 @@ function holdPhase(audience: PhaseAudience, hold: ItemPhaseHold): Selected | nul
  * for a runner, because no runner can take it until the VM's runner is online, but the item is
  * already assigned to that VM: show what the VM is doing instead.
  */
-export type ItemVmPhase = { phase: string; since: number; detail: string | null };
+export type ItemVmPhase = Readonly<{
+  phase: string;
+  since: number;
+  /* Invariant: The provider's words, or those of the core for a stage without any. */
+  line: string;
+  /* Security: What may leave Paws in place of `line`, when that also holds an error. */
+  outside?: string;
+  /* Invariant: Only while `line` says what went wrong. */
+  failure?: VmFailure;
+}>;
+/* Security: Who the provider says has to act. Paws picks the person and the button. */
+export type VmFailure = Pick<IssueVmProviderProgress, "who" | "act">;
 
-const VM_SETUP_TEXT: Record<string, string> = {
-  requested: "Requesting its issue VM",
-  creating: "Creating its issue VM",
-  securing: "Checking its issue VM's network protection",
-  booting: "Starting its issue VM",
-  packages: "Installing packages on its issue VM",
-  installing: "Installing the runner on its issue VM",
-  connecting: "Waiting for its issue VM's runner to connect",
-  waking: "Waking its issue VM",
-  ready: "Starting work on its issue VM",
-  online: "Starting work on its issue VM",
-};
+const VM_SETUP: ReadonlySet<string> = new Set([
+  ...["requested", "creating", "securing", "booting", "packages", "installing", "connecting"],
+  ...["waking", "ready", "online"],
+]);
 
 /* Invariant: A wait from the scheduler that only says the VM isn't ready yet. Any other one,
  * such as a refusal by the VM's runner, keeps showing once the VM is ready.
@@ -151,18 +150,21 @@ function vmStartWait(hold: ItemPhaseHold | undefined): boolean {
 }
 
 function vmSetupPhase(hold: ItemPhaseHold | undefined, vm: ItemVmPhase | null): Selected | null {
-  if (!vm || !Object.hasOwn(VM_SETUP_TEXT, vm.phase)) return null;
-  if (hold && hold.reason !== "slot") return null;
-  if ((vm.phase === "ready" || vm.phase === "online") && !vmStartWait(hold)) return null;
-  const detail = vm.phase === "connecting" && vm.detail ? vm.detail : null;
-  return {
-    code: `issue_vm_${vm.phase}`,
-    text: detail
-      ? `Setting up its issue VM: ${detail[0]!.toLowerCase()}${detail.slice(1)}`
-      : VM_SETUP_TEXT[vm.phase]!,
-    kind: "working",
-    since: vm.since,
-  };
+  if (!vm || (hold && hold.reason !== "slot")) return null;
+  const { phase, line, since } = vm;
+  const setup = VM_SETUP.has(phase);
+  if (vm.failure)
+    return (setup || phase === "failed") && vmStartWait(hold)
+      ? {
+          code: "issue_vm_failed",
+          text: `${line}${/[.!?…]$/.test(line) ? "" : "."} Paws tries again.`,
+          kind: "waiting",
+          since,
+        }
+      : null;
+  if (!setup) return null;
+  if ((phase === "ready" || phase === "online") && !vmStartWait(hold)) return null;
+  return { code: `issue_vm_${phase}`, text: line, kind: "working", since };
 }
 
 const START_TEXT: Record<string, string> = {
@@ -309,7 +311,7 @@ function queuedPhase(
   );
   if (observed) {
     const { vmDetail, ...rest } = observed.context as RunnerVerdictsMissing;
-    const detail = audience.kind === "dashboard" && audience.accessDetail ? { vmDetail } : {};
+    const detail = audience.accessDetail ? { vmDetail } : {};
     const text = runnerVerdictsMissingLine({ ...rest, ...detail });
     if (text)
       return {
@@ -356,7 +358,7 @@ function statePhase(
   if (wait && (item.state === "verifying" || item.state === "merge_queue"))
     return {
       code: wait.reason,
-      text: fullDetail(audience) ? wait.line : WAIT_REASONS[wait.reason].line,
+      text: (fullDetail(audience) ? wait.line : WAIT_REASONS[wait.reason].line) || PLAIN.waiting,
       kind: "waiting",
       since: wait.since,
     };

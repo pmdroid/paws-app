@@ -25,8 +25,18 @@ const findWork = step(["work"], {
   title: "Find work that already exists",
   takes: { report: one(Report) },
   gives: Evidence,
+  states: {
+    running: { means: "working", line: "Looking for work that already exists" },
+    found: {
+      ...{ means: "result", line: "Work that may already cover it: {found}" },
+      facts: { found: "count" },
+    },
+    none: { means: "result", line: "No work covers it yet" },
+  },
   run: async (paws, { takes: { report } }) => {
     const things = await paws.work.find(asked(report));
+    if (things.length) await paws.say("found", { found: things.length });
+    else await paws.say("none", {});
     return { gives: { text: things.length ? "This work may already cover it." : "", things } };
   },
 });
@@ -41,6 +51,7 @@ const investigate = asks({
     question: z.string().max(2000).default("").meta({ title: "What to look at" }),
   }),
   choices: () => [...ENDS],
+  states: { running: { means: "working", line: "Looking for the cause in the code" } },
   ask: {
     tools: true,
     code: true,
@@ -63,6 +74,13 @@ const tryIt = works({
     repository: z.string().max(300).default("").meta({ title: "Repository" }),
     minutes: z.number().int().min(5).max(60).default(20).meta({ title: "Minutes at most" }),
   }),
+  states: {
+    running: { means: "working", line: "An agent tries it in the repository" },
+    asking: {
+      ...{ means: "person", line: "Somebody has to allow a virtual machine for this" },
+      ...{ who: "team", act: "open-run" },
+    },
+  },
   agent: {
     where: ({ repository, minutes }, all) => ({
       repository:
@@ -90,6 +108,7 @@ const plan = asks({
   settings: z.strictObject({
     instructions: z.string().max(4000).default("").meta({ title: "Instructions" }),
   }),
+  states: { running: { means: "working", line: "Writing the plan" } },
   ask: {
     answer: Proposal.schema as unknown as z.ZodObject & typeof Proposal.schema,
     question: ({ takes: { report, notes }, missing, settings }, repositories) => ({
@@ -113,6 +132,7 @@ const answer = asks({
   settings: z.strictObject({
     instructions: z.string().max(4000).default("").meta({ title: "Instructions" }),
   }),
+  states: { running: { means: "working", line: "Writing the answer" } },
   ask: {
     tools: true,
     answer: Message.schema as unknown as z.ZodObject & typeof Message.schema,
@@ -124,24 +144,40 @@ const answer = asks({
   },
 });
 
+const sumOf = (things: readonly Thing[]) => things.reduce((sum, { count = 1 }) => sum + count, 0);
 const failedChecks = step(["quality"], {
   title: "Count failed checks",
   takes: { period: one(Period) },
   gives: Evidence,
-  run: async (paws, { takes: { period } }) => ({
-    gives: {
-      text: "Failed checks",
-      things: await paws.quality.failedChecks(period.from, period.to),
+  states: {
+    running: { means: "working", line: "Counting the failed checks" },
+    counted: {
+      ...{ means: "result", line: "Failed checks: {failed}" },
+      facts: { failed: "count" },
     },
-  }),
+  },
+  run: async (paws, { takes: { period } }) => {
+    const things = await paws.quality.failedChecks(period.from, period.to);
+    await paws.say("counted", { failed: sumOf(things) });
+    return { gives: { text: "Failed checks", things } };
+  },
 });
 const findings = step(["quality"], {
   title: "Count review findings",
   takes: { period: one(Period) },
   gives: Evidence,
-  run: async (paws, { takes: { period } }) => ({
-    gives: { text: "Review findings", things: await paws.quality.findings(period.from, period.to) },
-  }),
+  states: {
+    running: { means: "working", line: "Counting the review findings" },
+    counted: {
+      ...{ means: "result", line: "Review findings: {found}" },
+      facts: { found: "count" },
+    },
+  },
+  run: async (paws, { takes: { period } }) => {
+    const things = await paws.quality.findings(period.from, period.to);
+    await paws.say("counted", { found: sumOf(things) });
+    return { gives: { text: "Review findings", things } };
+  },
 });
 
 const lines = (things: readonly Thing[]) =>
@@ -155,10 +191,20 @@ const summary = step([], {
   settings: z.strictObject({
     title: z.string().max(200).default("Summary").meta({ title: "Title" }),
   }),
-  run: async (_, { takes: { notes }, settings }) => {
+  states: {
+    running: { means: "working", line: "Putting it into one text" },
+    written: {
+      ...{ means: "result", line: "Lines in the text: {lines}" },
+      facts: { lines: "count" },
+    },
+    nothing: { means: "result", line: "There is nothing to report" },
+  },
+  run: async (paws, { takes: { notes }, settings }) => {
     const all = notes.flatMap(({ text, things }) =>
       things.map((thing) => ({ ...thing, title: `${text}, ${thing.title}` })),
     );
+    if (all.length) await paws.say("written", { lines: all.length });
+    else await paws.say("nothing", {});
     const groups = Object.groupBy(all, ({ group = "Without a team" }) => group);
     const text = Object.entries(groups)
       .toSorted(([a], [b]) => (a < b ? -1 : 1))
@@ -177,10 +223,18 @@ const route = step([], {
     ways: z.record(z.string(), z.array(z.enum(["low", "medium", "high"]))).meta({ title: "Ways" }),
   }),
   choices: ({ ways }) => [...Object.keys(ways), "other"],
-  run: async (_, { takes: { report }, settings: { ways } }) => {
+  states: {
+    running: { means: "working", line: "Choosing the way" },
+    chosen: {
+      ...{ means: "result", line: "It goes the way {way}", outside: "Its way is chosen" },
+      facts: { way: "name" },
+    },
+  },
+  run: async (paws, { takes: { report }, settings: { ways } }) => {
     const [choice = "other"] =
       Object.entries(ways).find(([, all]) => report.severity && all.includes(report.severity)) ??
       [];
+    await paws.say("chosen", { way: choice });
     return { gives: report, choice };
   },
 });

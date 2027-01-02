@@ -34,7 +34,7 @@ async function start(
 test("a paws-ci push success waits for the pull_request run, then merges on its success", async () => {
   const h = await start();
   h.state.ci = () => [push];
-  const waiting = { kind: "wait", reason: "ci", message: `Waiting for checks: ${name}.` };
+  const waiting = { kind: "wait", reason: "ci", ci: { waitingFor: [name] } };
   expect(await h.pass("ENG-1")).toMatchObject(waiting);
   expect(h.github.merged).toEqual([]);
   expect((await getWorkItem(h.db, "ENG-1"))?.state).toBe("merge_queue");

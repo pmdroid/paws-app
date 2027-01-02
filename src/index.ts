@@ -88,7 +88,19 @@ import {
   restoreForRun,
 } from "./executions";
 import { parseRuntimeFiles, RUNTIME_FILES } from "./runtimes";
-import { createWorkflows, createWorkflowsRoute, WORKFLOWS_FOLDER } from "./workflows";
+import {
+  createRunSights,
+  createWorkflows,
+  createWorkflowsRoute,
+  ownWords,
+  WORKFLOWS_FOLDER,
+} from "./workflows";
+import {
+  createOutsideStatuses,
+  createStatusLook,
+  STATUS_LOOK_MS,
+  STATUS_SWEEP_MS,
+} from "./outside-status";
 import { useEvidenceRecordObjects } from "./closeout-spec";
 import {
   closeoutRecordObjects,
@@ -248,6 +260,7 @@ import {
   pluginIdOf,
   startupPluginSettingsSteps,
   trackerSessionReader,
+  trackerWordsReader,
   pluginSetUpSteps,
 } from "./plugin-settings";
 import {
@@ -330,7 +343,6 @@ import {
   attachOrchestrator,
   pluginSettings,
   refreshCloseoutPolicySummary,
-  reportIssueVmPhaseSteps,
   repositoryAtPath,
   closeClosedIssueTasks,
   closeOldVisualReviews,
@@ -465,6 +477,7 @@ import {
   startWorkspaceAccess,
   startLocalWorkspaceAccess,
   decideWorkspaceMode,
+  commitSession,
   delegatorCommitCredit,
   delegatorPullRequestToken,
   type WorkspacePrincipal,
@@ -883,6 +896,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     },
     new Map(trackers.map(({ definition, label }) => [definition.name, label])),
     trackerSessionReader(trackers.map(({ definition }) => definition)),
+    trackerWordsReader(trackers.map(({ definition }) => definition)),
   );
   const store = observeDb(providersStore, (ms, site) => {
     recordDuration("db.transaction", {}, ms);
@@ -1300,10 +1314,15 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         ? await store.run((q) => getWorkItemRepositorySteps(q, item.id))
         : chosen;
     if (!selected) throw new Error("Attribution repository is missing");
-    const bot = readyValue(await repositoryAccess.bot(repositoryIdOf(selected)));
+    const repository = repositoryIdOf(selected);
+    const bot = readyValue(await repositoryAccess.bot(repository));
     const policy = options?.commitPolicyForItem
       ? await options.commitPolicyForItem(item)
-      : { bot, credit: commitCredit(await delegatorCommitCredit(store, item.id)) };
+      : {
+          bot,
+          credit: commitCredit(await delegatorCommitCredit(store, item.id)),
+          ...(await commitSession(item.id, () => readRepositoryConfig(repository))),
+        };
     if (!Bun.deepEquals(bot, policy.bot)) throw new Error("Attribution App bot authority changed");
     return policy;
   };
@@ -1557,7 +1576,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     },
     setupVms,
     preparedSnapshots: (id) => snapshotJobs.get(id)?.prepared,
-    onPhase: reportIssueVmPhaseSteps,
     forgetNetworkMachine: network?.forgetMachine
       ? (vmId, provider) =>
           network.forgetMachine!({ vmId, provider, name: "paws-iv-" + vmId.toLowerCase() })
@@ -1793,7 +1811,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     drivers: issueVmDrivers,
     canPlace: (provider) =>
       setupVms.find(({ definition }) => definition.name === provider)?.canPlace(),
-    onPhase: reportIssueVmPhaseSteps,
   });
   const issueVmStage = { name: "issue VM lifecycle", stop: issueVmSweep.stop };
   const abortStage = {
@@ -1845,6 +1862,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   });
   let jobLoop: JobLoop | null = null;
   const releases = gitHub?.releases(repositoryBinding) ?? (async () => null);
+  const outsideStatuses = createOutsideStatuses({
+    words: ownWords,
+    codeHost: codeHost?.label ?? null,
+  });
   const deployed = (mergeSha: string) => runningDeployIncludes(deployLag, mergeSha);
   const {
     sessionMirror,
@@ -1882,6 +1903,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       : {}),
     runsJobs: roleRunsJobs(runtime.role),
     activityDetail,
+    statuses: outsideStatuses,
     acts: sessionPageActs({
       db: store,
       send: () => (orchestrator ? (input) => orchestrator!.sendFromPaws(input) : null),
@@ -1897,6 +1919,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     repositoryTracker: issueTracker,
     linearWebhooks: true,
   });
+  const pageOf = (itemId: string) =>
+    runtime.publicUrl && `${runtime.publicUrl.replace(/\/+$/, "")}${dashboardIssuePath(itemId)}`;
   const extensions = createExtensions(
     store,
     paths.secretsDir,
@@ -1905,12 +1929,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     createPluginIssues({
       store,
       provider: issueIntake.provider,
-      workUrl: (itemId) =>
-        runtime.publicUrl &&
-        `${runtime.publicUrl.replace(/\/+$/, "")}${dashboardIssuePath(itemId)}`,
+      workUrl: pageOf,
     }),
     abort.signal,
     (owner, trigger, event) => workflows.start(owner, trigger, event),
+    { statuses: outsideStatuses, read: readRepositoryConfig, link: pageOf },
   );
   const repositoryPath = (name: string) => {
     const [owner, repo] = name.split("/");
@@ -2489,6 +2512,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       closeoutHome: paths.home,
       readAgentTranscript: async (runId) => (await runnerReady)?.transcripts?.readAccepted(runId),
       trackerAlerts: issueSources.alerts,
+      runSights: createRunSights({ contextOf: workflows.contextOf, codeHost: codeHost?.label }),
       checkActivity: {
         openEvent: async (row) => (await runnerReady)?.work.openEvent(row),
         reviewerPlacement: (itemId, profile, now) =>
@@ -2550,7 +2574,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       }),
       workflows: createWorkflowsRoute({
         ...{ store, clock: systemClock, own: extensions.own },
-        ...{ contextOf: workflows.contextOf, readNow: readWorkflowsNow },
+        ...{ contextOf: workflows.contextOf, readNow: readWorkflowsNow, codeHost: codeHost?.label },
       }),
       issueStarts,
       agentSettings: {
@@ -2616,7 +2640,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                 journalCaught(error, "index.savedTelemetry", null),
               );
           },
-          changed: issueSources.settingsChanged,
+          async changed(workspaceId, id) {
+            await issueSources.settingsChanged(workspaceId, id);
+            await workflows.setupChanged(workspaceId);
+          },
+          switched: workflows.setupChanged,
           get actions() {
             const exporter = costExport();
             const monitoring = monitoringPlugin();
@@ -3151,6 +3179,22 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         recurringEveryMs: COST_BUDGET_EVERY_MS,
         now: Date.now(),
       });
+      const statusLook = createStatusLook({
+        db: store,
+        places: async () => [...sessionMirror.statusPlaces(), ...(await extensions.statusPlaces())],
+        statuses: outsideStatuses,
+      });
+      created.jobs.register(JOB_KIND.statusLook, ({ payload }) =>
+        (payload as { all?: true }).all ? statusLook.all() : statusLook.due(),
+      );
+      for (const all of [false, true])
+        await enqueueJobOnce(store, {
+          queue: JOB_KIND.statusLook,
+          jobKey: all ? `${JOB_KIND.statusLook}.all` : JOB_KIND.statusLook,
+          recurringEveryMs: all ? STATUS_SWEEP_MS : STATUS_LOOK_MS,
+          ...(all ? { payload: { all } } : {}),
+          now: Date.now(),
+        });
       created.jobs.register(QUEUE_DEPTH_JOB, () => recordQueueDepths(store));
       await enqueueJobOnce(store, {
         queue: QUEUE_DEPTH_JOB,

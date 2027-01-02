@@ -18,12 +18,8 @@ export function waitingForRetry(waits: readonly WaitRecord[], runId: string | nu
   );
 }
 
-type Wait = Pick<WaitRecord, "itemId" | "reason"> &
-  Partial<
-    Pick<
-      WaitRecord,
-      "since" | "line" | "detail" | "questionId" | "lookAt" | "deadlineAt" | "atDeadline"
-    >
+type Wait = Pick<WaitRecord, "itemId" | "reason"> & { line?: string | null } & Partial<
+    Pick<WaitRecord, "since" | "detail" | "questionId" | "lookAt" | "deadlineAt" | "atDeadline">
   >;
 
 export function* recordWaitSteps(
@@ -42,7 +38,8 @@ export function* recordWaitSteps(
   );
   if (!owner) throw new Error("Missing item for wait");
   const rule = WAIT_REASONS[wait.reason];
-  const line = wait.line ?? rule.line;
+  /* Invariant: Empty for a wait that the step says itself. Nobody may show it then. */
+  const line = wait.line ?? rule.line ?? "";
 
   const clock = wait.reason === "item_clock";
   const lookAt = wait.lookAt === undefined ? (clock ? null : now + rule.lookAfter) : wait.lookAt;

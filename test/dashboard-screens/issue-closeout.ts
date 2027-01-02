@@ -1,13 +1,13 @@
 import type {
   StatusAgentCheck,
   StatusCheck,
-  StatusItem,
   StatusItemEvent,
 } from "../../src/dashboard/src/contract";
 import {
   fullStatusFixture,
   issueResource,
   type FullStatus,
+  type FixtureItem,
 } from "../../src/dashboard/test/fixtures";
 import { waitForIssueView, statusApi, type Screen } from "./screen";
 
@@ -66,7 +66,7 @@ function agentChecks(last: StatusAgentCheck["state"], detail: string | null): St
   ];
 }
 
-function mutate(full: FullStatus, scenario: Scenario): StatusItem {
+function mutate(full: FullStatus, scenario: Scenario): FixtureItem {
   const item = full.items.find((entry) => entry.id === ID)!;
   const run = full.runs.find((entry) => entry.itemId === ID)!;
   const verdict = full.verdicts.find((entry) => entry.itemId === ID)!;
@@ -221,9 +221,9 @@ const READY: Record<Scenario, { initial: string; target: string }> = {
     target: '[aria-label="Findings and evidence"]',
   },
   closeout: { initial: ".issue-layout .issue-title", target: "#issue-agent-checks" },
-  ready: { initial: "#issue-outcome", target: "#issue-outcome" },
+  ready: { initial: ".work-progress", target: ".work-progress" },
   queue: { initial: ".work-progress, #issue-outcome", target: ".work-progress, #issue-outcome" },
-  conflict: { initial: "#issue-outcome", target: "#issue-outcome" },
+  conflict: { initial: ".work-progress", target: ".work-progress" },
   merged: { initial: "#issue-outcome", target: "#issue-outcome" },
   paused: { initial: ".issue-layout", target: "#issue-agent-checks" },
   stopped: { initial: ".issue-layout", target: "#issue-agent-checks" },

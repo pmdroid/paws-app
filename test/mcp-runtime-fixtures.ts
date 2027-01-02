@@ -7,9 +7,16 @@ export const ago = (minutes: number) => new Date(NOW.getTime() - minutes * MINUT
 export const REPO = "acme/platform";
 export const OTHER_REPO = "acme/secret";
 
+export const STATUS: WorkFacts["status"] = {
+  ...{ means: "working", code: "running", line: "Running", facts: {}, outcome: null },
+  ...{ who: null, act: null, step: null, silent: 0 },
+  ...{ since: null, until: null, lastSignalAt: null },
+};
+
 function base(id: string, overrides: Partial<WorkFacts>): WorkFacts {
   return {
     id,
+    status: STATUS,
     title: `Work ${id}`,
     state: "queued",
     project: null,
@@ -102,6 +109,7 @@ export const ALL_ITEMS: WorkFacts[] = Object.values(EXAMPLES);
 
 export const CHECK_DETAILS: Record<string, Omit<IssueDetail, "issue">> = {
   "PAS-5": {
+    statusParts: { detail: null, steps: [], rounds: [] },
     blocks: ["PAS-10"],
     followUps: [],
     verdicts: [
@@ -193,6 +201,7 @@ export const CHECK_DETAILS: Record<string, Omit<IssueDetail, "issue">> = {
     ],
   },
   "PAS-7": {
+    statusParts: { detail: null, steps: [], rounds: [] },
     blocks: [],
     followUps: [{ identifier: "PAS-70", title: "Follow-up", state: "queued" }],
     verdicts: [

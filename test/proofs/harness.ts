@@ -171,6 +171,7 @@ export function fixtureGitHub(input: {
   };
   git: { failRemote: boolean; calls: string[][] };
   calls: GitHubCall[];
+  squashMessages: string[];
   comments: Map<number, FakeComment[]>;
   closed: Set<number>;
   merged: Map<number, string>;
@@ -181,6 +182,7 @@ export function fixtureGitHub(input: {
 } {
   const { pulls, repository } = input;
   const calls: GitHubCall[] = [];
+  const squashMessages: string[] = [];
   const closed = new Set<number>();
   const merged = new Map<number, string>();
   const ci = {
@@ -467,7 +469,8 @@ export function fixtureGitHub(input: {
     if (method === "PUT" && /\/pulls\/\d+\/merge$/.test(path)) {
       if (serverErrors-- > 0)
         return { status: 500, body: { message: "Server Error" }, requestId: "PROOF:500" };
-      const { sha } = request.body as { sha: string };
+      const { sha, commit_message } = request.body as { sha: string; commit_message: string };
+      squashMessages.push(commit_message);
       await git("-C", input.origin, "merge-base", "--is-ancestor", "main", sha);
       await git("-C", input.origin, "update-ref", "refs/heads/main", sha);
       merged.set(number, sha);
@@ -507,6 +510,7 @@ export function fixtureGitHub(input: {
     ci,
     git: publication,
     calls,
+    squashMessages,
     comments,
     closed,
     merged,
@@ -532,13 +536,6 @@ export const ACME_B = {
   title: "Report empty shelves",
   description: "Write the empty shelf report to empty.txt.",
 } satisfies TestIssue;
-
-type SessionUpdate = {
-  op: string;
-  sessionId: string;
-  plan?: { content: string; status: string }[];
-  summary?: string;
-};
 
 export type Assertion = { name: string; passed: boolean; observed: unknown };
 
@@ -586,7 +583,6 @@ export type ProofContext = {
   openQuestion(issue?: TestIssue): ReturnType<typeof findOpenQuestion>;
   questions(issue?: TestIssue): ReturnType<typeof askedQuestions>;
   posts(kind?: SessionActivityKind): ReturnType<typeof postedTexts>;
-  sessionUpdates(): Promise<SessionUpdate[]>;
   /* Why: Rows that still wait for a delivery to Linear. Paws has no such delivery, so there are none. */
   rowsForLinear(): Promise<{ op: string; status: string }[]>;
   issueUpdates: IssueSourceDelivery[];
@@ -1045,11 +1041,6 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       return (await listOutbox(db))
         .filter((row) => row.target === "linear" && row.status !== "dropped")
         .map(({ op, status }) => ({ op, status }));
-    },
-    async sessionUpdates() {
-      return (await listOutbox(db))
-        .filter((row) => row.op.startsWith("linear.session."))
-        .map((row) => ({ op: row.op, ...(row.payload as Omit<SessionUpdate, "op">) }));
     },
     executionControls: () =>
       createExecutionControls({ db, bus: orchestrator.bus, getPort: () => orchestrator }),

@@ -5,11 +5,13 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { IssueListItem, StatusItem, StatusMergeEntry } from "../src/dashboard/src/contract";
 import {
+  type FixtureItem,
   fullStatusFixture,
   issueCiFixture,
   issueList,
   mergeQueueOf,
   overviewOf,
+  workStatus,
 } from "../src/dashboard/test/fixtures";
 import { createProvider as createAnthropicProvider } from "../packages/plugin-anthropic/src/plugin";
 import { startDashboardFixture } from "../test/dashboard-fixture";
@@ -504,7 +506,13 @@ async function verifyMergeCi() {
   full.mergeHistory = [];
   full.questions = [];
   full.verdicts = [];
-  const issue = (id: string, title: string, state: StatusItem["state"]): StatusItem => ({
+  const waitingForCi = (passed: number, minutes: number) =>
+    workStatus({
+      ...{ means: "waiting", code: "merge.ci", line: "Waiting for CI" },
+      facts: { why: "checks", passed, total: 7 },
+      since: new Date(Date.parse(full.generatedAt) - minutes * 60_000).toISOString(),
+    });
+  const issue = (id: string, title: string, state: StatusItem["state"]): FixtureItem => ({
     ...full.items[0]!,
     id: `PAS-${id}`,
     title,
@@ -522,8 +530,9 @@ async function verifyMergeCi() {
     ["3493", "Point cost exports to shared storage settings", "queued", 3245, 7, 1],
   ] as const;
   full.items = [
-    ...fixtures.map(([id, title, mergePhase, number]) => ({
+    ...fixtures.map(([id, title, mergePhase, number, passed, minutes]) => ({
       ...issue(id, title, "merge_queue"),
+      ...(mergePhase === "ci" && { status: waitingForCi(passed, minutes) }),
       mergePhase,
       pr: { number, url: `https://github.com/acme/app/pull/${number}` },
     })),
@@ -539,10 +548,8 @@ async function verifyMergeCi() {
       itemId: `PAS-${id}`,
       repository: "acme/app",
       acceptedAt: at,
-      enqueuedAt: at,
       position: phase === "ci" ? null : phase === "merging" ? 1 : 2,
       waitingFor: phase === "ci" ? "ci" : "ahead",
-      detail: null,
       settings: { order: "queue", mainMoved: "ci", rule: null },
       steps: phase === "merging" ? [{ name: "GitHub CI", state: "done", detail: null }] : [],
       ...(phase === "ci"
@@ -556,22 +563,24 @@ async function verifyMergeCi() {
     await page.route(/\/api\/issues$/, (route) => route.fulfill({ json: issueList(full) }));
     await page.route(/\/api\/merge-queue$/, (route) => route.fulfill({ json: mergeQueueOf(full) }));
     await page.goto(f.origin + f.fill("/dashboard/merge-queue"));
-    await expect(page.locator(".mq-text").filter({ hasText: "Waiting on CI" })).toHaveText([
-      "Waiting on CI · 4 of 7 checks",
-      "Waiting on CI · 1 of 7 checks",
+    await expect(page.locator(".mq-text").filter({ hasText: "Waiting for CI" })).toHaveText([
+      "Waiting for CI · 4 of 7 checks passed",
+      "Waiting for CI · 1 of 7 checks passed",
     ]);
     await page.screenshot({ path: join(out, `merge-queue-ci-${width}x900.png`) });
     await page.goto(f.origin + f.fill("/dashboard/issues?view=list"));
-    await expect(page.locator('[data-issue-group="ci"] .issue-detail')).toContainText([
-      "4 of 7 checks · 9 min",
-      "1 of 7 checks · 2 min",
+    await expect(page.locator('[data-issue-group="waiting"] .issue-detail')).toContainText([
+      "4 of 7 checks passed",
+      "1 of 7 checks passed",
+      "Waiting for its merge turn",
+      "Waiting for its merge turn",
     ]);
     await page.screenshot({ path: join(out, `issues-ci-${width}x900.png`) });
-    await page.getByRole("button", { name: /Waiting for CI/ }).click();
-    await expect(page.locator(".issue-row:visible")).toHaveCount(2);
+    await page.getByRole("button", { name: /^Waiting/ }).click();
+    await expect(page.locator(".issue-row:visible")).toHaveCount(4);
     await page.route(/\/api\/overview$/, (route) => route.fulfill({ json: overviewOf(full) }));
     await page.goto(f.origin + f.fill("/dashboard/issues"));
-    await expect(page.locator('[data-lane="merge"] header span')).toHaveText("4");
+    await expect(page.locator('[data-lane="waiting"] header span')).toHaveText("4");
     await page.screenshot({ path: join(out, `overview-ci-${width}x900.png`) });
     await page.context().close();
   }
@@ -2556,7 +2565,6 @@ async function verifyDashboard() {
       questionId: "q-PAS-1",
       answer: "Retry Closeout",
       answeredBy: "member",
-      answeredByName: "Member",
     },
   ]);
 

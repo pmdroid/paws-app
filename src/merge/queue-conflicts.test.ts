@@ -161,7 +161,7 @@ describe("queued pull requests that conflict with main", () => {
     expect(await h.pass("ENG-3")).toMatchObject({
       kind: "wait",
       reason: "ahead",
-      message: "Third in the acme/app queue. ENG-2 merges first.",
+      fact: { code: "lane", ahead: 2 },
     });
     expect(await queued(h)).toEqual(["ENG-1", "ENG-2", "ENG-3", "ENG-4"]);
 

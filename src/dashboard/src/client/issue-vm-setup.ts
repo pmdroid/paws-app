@@ -7,7 +7,6 @@ import type {
 } from "../contract";
 import { durationLabel, esc, utcClock } from "./format";
 import { detailGlyph } from "./issue-detail";
-import type { IssueStatus } from "./issue-status";
 import { issueVmPhaseLabel, issueVmProviderLabel } from "./issue-vms";
 
 export type IssueVmStepState = "done" | "current" | "failed" | "upcoming";
@@ -98,6 +97,18 @@ const UPCOMING: Partial<Record<IssueVmStepId, string>> = {
   agent: "Agent started",
 };
 
+const providerSource = (attempt: StatusIssueVmAttempt) =>
+  `${issueVmProviderLabel(attempt)}${attempt.listed ? " (from .agents/paws.yaml)" : ""}`;
+
+function sentence(text: string): string {
+  const trimmed = text.trim();
+  return /[.!?…]$/.test(trimmed) ? trimmed : `${trimmed}.`;
+}
+
+/* Invariant: The line for people first, then what the provider or the runner answered. */
+const failureText = ({ line, failure }: StatusIssueVmAttempt) =>
+  line && failure ? `${sentence(line)} ${failure}` : (line ?? failure);
+
 function ms(from: string | null, to: string | null): number | null {
   if (from === null || to === null) return null;
   const delta = Date.parse(to) - Date.parse(from);
@@ -116,31 +127,14 @@ function agentStartedOn(
   return run.startedAt;
 }
 
+const SETTING_UP = "Setting up its issue VM";
+
+/* Invariant: The line comes from the provider or the core. The page has no words of its own for a stage. */
+const lineOf = (vm: StatusIssueVm | undefined) => vm?.line ?? SETTING_UP;
+
 function activeLabel(id: IssueVmStepId, vm: StatusIssueVm): string {
-  switch (id) {
-    case "waiting":
-      return vm.waitText || "Waiting for VM capacity";
-    case "created":
-      return vm.phase === "requested"
-        ? "Waiting for the provider to create the VM"
-        : vm.phase === "creating"
-          ? "Creating the VM"
-          : issueVmPhaseLabel(vm.phase ?? "creating");
-    case "packages":
-      return "Installing packages";
-    case "runner_install":
-      return "Installing the runner";
-    case "runner_online":
-      return "Waiting for the runner to connect";
-    case "agent":
-      return vm.phase === "online"
-        ? vm.detail || "Runner online; waiting for the scheduler to start the agent"
-        : "Starting the agent";
-    case "waking":
-      return "Waking the VM";
-    default:
-      return DONE[id];
-  }
+  if (id === "waiting") return vm.waitText || lineOf(vm);
+  return (vm.phase === "online" && vm.detail) || lineOf(vm);
 }
 
 const OPTIONAL: readonly IssueVmStepId[] = ["packages", "runner_install", "waking"];
@@ -201,7 +195,7 @@ function attemptSteps(
       if (index === reachedIndex + 1)
         steps.push({
           ...step("failed", `${UPCOMING[id] ?? DONE[id]}: failed`, attempt.endedAt),
-          detail: attempt.failure,
+          detail: failureText(attempt),
         });
     } else if (UPCOMING[id]) {
       steps.push(step("upcoming", UPCOMING[id], null));
@@ -249,7 +243,7 @@ export function issueVmSetupView(input: SetupInput): IssueVmSetupView | null {
     const [tone, label] = attemptTone(attempt, current);
     return {
       attempt: attempt.attempt,
-      provider: issueVmProviderLabel(attempt),
+      provider: providerSource(attempt),
       runner: attempt.runner,
       host: attempt.host,
       label,
@@ -395,6 +389,8 @@ export interface IssueVmPhaseRow {
   ms: number | null;
 }
 
+type IssueStatus = { kind: "failed" | "waiting" | "working"; glyph: ItemState; label: string };
+
 export interface IssueVmPageView {
   index: number;
   failed: boolean;
@@ -425,17 +421,6 @@ const PHASE_INDEX: Partial<Record<NonNullable<StatusIssueVm["phase"]>, number>> 
   ready: 7,
 };
 
-const STATUS_TITLES = [
-  "Waiting for an issue VM",
-  "Issue VM requested",
-  "Creating issue VM",
-  "Issue VM created",
-  "Installing the Paws runner",
-  "Waiting for the runner to connect",
-  "Issue VM online",
-  "Issue VM ready",
-];
-
 const FAILED_NOUNS = [
   "Issue VM",
   "VM request",
@@ -446,11 +431,6 @@ const FAILED_NOUNS = [
   "Issue VM",
   "Agent start",
 ];
-
-function sentence(text: string): string {
-  const trimmed = text.trim();
-  return /[.!?…]$/.test(trimmed) ? trimmed : `${trimmed}.`;
-}
 
 export function setupDuration(value: number): string {
   const seconds = Math.max(0, Math.round(value / 1000));
@@ -536,10 +516,7 @@ export function issueVmPageView(input: PageInput): IssueVmPageView | null {
   const headings = [
     "Waiting for capacity",
     `Request sent to ${provider}`,
-    "Allocating the server",
-    "Installing repository packages",
-    "Setting up the runner",
-    "Connecting to Paws",
+    ...Array<string>(4).fill("Setting up the issue VM"),
     "Waiting for the scheduler",
     "Starting the agent",
   ];
@@ -555,12 +532,10 @@ export function issueVmPageView(input: PageInput): IssueVmPageView | null {
         ? sentence(waitLine)
         : "Paws will request a VM for this issue when one is available.",
     `Paws sent the request to ${provider} and is waiting for confirmation.`,
-    `${provider} is allocating the server. Once it starts, Paws will install the repository packages and connect the runner.`,
-    "The server is running. Paws is installing the repository packages before setting up the runner.",
-    latest?.packagesAt
-      ? "The repository packages are installed. Paws is setting up the runner on this VM."
-      : "The server is running. Paws is setting up the runner on this VM.",
-    "The runner is installed. Paws is waiting for its first connection before starting the agent.",
+    "Once the server is running, Paws will install the repository packages and connect the runner.",
+    "Once the repository packages are installed, Paws will set up the runner.",
+    "Once the runner is set up, it connects to Paws.",
+    "Paws starts the agent once the runner has connected.",
     `The runner is connected. The scheduler will start the agent automatically.${
       issueVm?.phase === "online" && issueVm.detail ? ` ${sentence(issueVm.detail)}` : ""
     }`,
@@ -569,7 +544,9 @@ export function issueVmPageView(input: PageInput): IssueVmPageView | null {
   const replaces = setup.replacement !== null && failed;
   const message = failed
     ? [
-        failure ? sentence(failure) : "Paws recorded no failure detail.",
+        latest?.line || failure
+          ? sentence(latest?.line ?? failure!)
+          : "Paws recorded no failure detail.",
         replaces ? "Paws will replace the VM automatically." : "",
         "The agent has not started.",
       ]
@@ -611,7 +588,7 @@ export function issueVmPageView(input: PageInput): IssueVmPageView | null {
         ? "Connecting"
         : "Not connected";
   const facts: [string, string][] = [
-    ["Provider", provider || "Not chosen yet"],
+    ["Provider", latest ? providerSource(latest) : "Not chosen yet"],
     capacity
       ? [
           capacity.code === "workspace_limit" ? "Workspace capacity" : "Owner capacity",
@@ -627,7 +604,7 @@ export function issueVmPageView(input: PageInput): IssueVmPageView | null {
     status: {
       kind: failed ? "failed" : glyph === "queued" ? "waiting" : "working",
       glyph,
-      label: failed ? "Issue VM setup failed" : STATUS_TITLES[index]!,
+      label: failed ? "Issue VM setup failed" : lineOf(issueVm),
     },
     queuedAt: queued ?? input.stateTimes?.since ?? null,
     heading: failed

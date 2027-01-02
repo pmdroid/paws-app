@@ -57,6 +57,37 @@ const currentPhase = z
     lastSignalAt: nullable,
   })
   .optional();
+const statusLine = {
+  ...{ means: z.enum(view.MEANINGS), code: text, line: text },
+  facts: z.record(text, z.union([text, number])),
+  who: z.object({ kind: z.enum(view.STATUS_WHO), name: nullable }).nullable(),
+  act: z.object({ kind: text, label: text, href: text }).nullable(),
+  ...{ since: nullable, until: nullable, lastSignalAt: nullable },
+};
+const status = z.object({
+  ...statusLine,
+  outcome: z.enum(view.STATUS_OUTCOMES).nullable(),
+  step: z.object({ run: nullable, id: text, title: text, plugin: nullable }).nullable(),
+  silent: number,
+});
+const statusParts = z.object({
+  detail: nullable,
+  steps: z
+    .object({
+      ...statusLine,
+      ...{ id: text, title: text, plugin: nullable, optional: flag },
+      tries: z.object({ round: number, most: number.nullable() }).nullable(),
+      ...{ again: flag, asks: flag, silent: flag },
+    })
+    .array(),
+  rounds: z
+    .object({
+      ...{ cause: z.enum(view.ROUND_CAUSES), round: number, most: number.nullable() },
+      outcome: z.enum(view.ROUND_OUTCOMES).nullable(),
+    })
+    .array(),
+});
+export const WORK_STATUS = status.extend(statusParts.shape);
 const mergePhase = z.enum(["ci", "queued", "merging"]).optional();
 const check = z.object({
   name: text,
@@ -104,6 +135,7 @@ const item = z.object({
   id: text,
   title: text,
   state: z.enum(view.ITEM_STATES),
+  status,
   project,
   blockers: strings,
   queue: queue.optional(),
@@ -143,29 +175,13 @@ const event = z.object({
 });
 const review = z.object({ round: number, state: z.enum(view.VISUAL_REVIEW_STATES) });
 const overviewItem = item.extend({
-  message: z.object({ id: number, at: text, preview: text.max(480) }).optional(),
+  inbox: z
+    .object({ kind: z.enum(view.INBOX_EVENT_KINDS), id: text, at: text, text: text.max(480) })
+    .optional(),
   workItemId: optional,
   pr: pull,
   mergePhase,
-  mergeDetail: optional,
   ciWait,
-  mergeQueue: z
-    .object({
-      repository: text,
-      position: number,
-      total: number,
-      ahead: nullable,
-      rechecking: flag.optional(),
-    })
-    .optional(),
-  timeline: z.array(event).optional(),
-  visualReviews: z.array(review).optional(),
-  run: z
-    .object({
-      state: z.enum(view.RUN_STATES),
-      usagePause: z.object({ agent: text, resumeAt: text }).optional(),
-    })
-    .nullable(),
   verdict: z
     .object({
       decision: z.enum(view.VERDICT_DECISIONS),
@@ -230,10 +246,8 @@ const entry = z.object({
   position: number.nullable(),
   itemId: text,
   repository: nullable,
-  enqueuedAt: text,
   acceptedAt: text,
   waitingFor: z.enum(view.MERGE_WAIT_REASONS),
-  detail: nullable,
   settings,
   steps: z.array(z.object({ name: text, state: z.enum(view.STEP_STATES), detail: nullable })),
   after: z.object({ itemId: text, files: strings }).optional(),
@@ -255,7 +269,7 @@ const queued = z.object({
   pr: pull,
   branch: nullable.optional(),
   mergePhase,
-  currentPhase,
+  status,
 });
 const mergeQueue = z.object({
   ...resource,
@@ -453,7 +467,15 @@ const detailItem = issue
     links,
     workItemId: optional,
     noControls: flag.optional(),
-    mergeQueue: overviewItem.shape.mergeQueue,
+    mergeQueue: z
+      .object({
+        repository: text,
+        position: number,
+        total: number,
+        ahead: nullable,
+        rechecking: flag.optional(),
+      })
+      .optional(),
     githubQueue: z.object({ position: number.nullable(), state: text, line: text }).optional(),
     visualReviews: visualReview.array().optional(),
     riskCarryOver: z
@@ -461,7 +483,7 @@ const detailItem = issue
       .optional(),
     session: z.object({ id: text, url: nullable, shared: strings }).optional(),
     endedAt: optional,
-    timeline: overviewItem.shape.timeline,
+    timeline: z.array(event).optional(),
     stageTimes: z
       .record(z.enum(view.TIME_STAGES), z.object({ ms: number, limitMs: number }))
       .optional(),
@@ -486,7 +508,9 @@ const runRoute = z.union([
     restarted: z.object({ on: text, reason: text }).optional(),
   }),
 ]);
-const run = overviewItem.shape.run.unwrap().extend({
+const run = z.object({
+  state: z.enum(view.RUN_STATES),
+  usagePause: z.object({ agent: text, resumeAt: text }).optional(),
   runner: nullable.optional(),
   id: text,
   attempts: strings.optional(),
@@ -501,9 +525,7 @@ const run = overviewItem.shape.run.unwrap().extend({
   route: runRoute.optional(),
 });
 const checkWait = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("slot") }),
-  z.object({ kind: z.literal("usage_limit"), agent: text, resetsAt: nullable }),
-  z.object({ kind: z.literal("sign_in"), agent: text }),
+  z.object({ kind: z.literal("line"), line: text }),
   z.object({
     kind: z.literal("ci"),
     check: z.literal("test"),
@@ -685,6 +707,7 @@ const issueVm = z.object({
   phase: z.enum(view.ISSUE_VM_PHASES).optional(),
   since: optional,
   detail: text.nullish(),
+  line: optional,
   wait: issueVmWait.optional(),
   waitText: optional,
 });
@@ -692,6 +715,7 @@ const vmAttempt = z.object({
   attempt: number,
   provider: text,
   providerLabel: optional,
+  listed: z.literal(true).optional(),
   state: z.enum(ISSUE_VM_STATES),
   runner: nullable,
   host: nullable,
@@ -703,6 +727,7 @@ const vmAttempt = z.object({
   runnerOnlineAt: nullable,
   endedAt: nullable,
   failure: nullable,
+  line: optional,
   timedOut: z.literal(true).optional(),
 });
 const agentCheck = z.object({
@@ -720,6 +745,7 @@ const followUp = filedFrom.extend({
   proposed: z.object({ itemId: text, version: number }).optional(),
   dismissed: flag.optional(),
   state: item.shape.state.optional(),
+  status: status.optional(),
   pull: pull
     .unwrap()
     .pick({ number: true, url: true, state: true, ci: true, size: true })
@@ -751,6 +777,7 @@ const activity = z.object({
   at: text,
   personMessage: flag.optional(),
   pawsUpdate: flag.optional(),
+  message: z.object({ name: text, text, queued: flag }).optional(),
 });
 const prompt = z.object({
   undeliveredTo: text.optional(),
@@ -791,6 +818,7 @@ const child = z.object({
   mergedAt: optional,
   path: optional,
   state: item.shape.state.optional(),
+  status: status.optional(),
   questions: question.array().optional(),
 });
 const split = z.object({
@@ -865,6 +893,7 @@ const detail = z.object({
   ...resource,
   project: workspace,
   issue: detailItem,
+  statusParts,
   costItemId: optional,
   preview: z.object({ itemId: text, runId: text, url: text, head: optional }).optional(),
   issueVm: issueVm.optional(),

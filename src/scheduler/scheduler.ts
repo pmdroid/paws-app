@@ -1041,14 +1041,9 @@ async function admit(
     const setup = new Set<string>();
     for (const { item, capped } of order) {
       const readiness = ownerReadiness.get(item.id);
-      const verdict = readiness === true ? null : yield* verdictsFor(item.id);
       if (
         readiness === "no-agent-account" ||
-        (slots !== null &&
-          readiness === false &&
-          !capped &&
-          !verdict?.runnerHold &&
-          !(yield* canUseVm(item.id)))
+        (slots !== null && readiness === false && !capped && !(yield* canUseVm(item.id)))
       ) {
         if (!failed.has(item.id)) {
           setup.add(item.id);
@@ -1241,7 +1236,6 @@ async function admit(
         `scheduler no_overflow item=${item.identifier ?? item.id} reason=${reason}`,
       );
     }
-    const runnerReminders = new Map<string, string>();
     const missingVerdicts = new Map<string, RunnerVerdictsMissing>();
     const slotWaits = new Map<string, SlotWait>();
     function* noRunnerLine(itemId: string): Steps<string | null> {
@@ -1253,9 +1247,6 @@ async function admit(
         missingVerdicts.set(itemId, missing);
         return runnerVerdictsMissingLine(missing);
       }
-      const hold = verdicts.runnerHold;
-      if (hold?.reminderKey) runnerReminders.set(itemId, hold.reminderKey);
-      if (hold) return hold.text;
       const ownVm = yield* latestItemIssueVmSteps(q, itemId);
       if (ownVm && hasLiveIssueVm(ownVm) && !["failed", "deleting"].includes(ownVm.state)) {
         const own = verdicts.runners.find((runner) => runner.id === ownVm.runnerId);
@@ -1479,12 +1470,8 @@ async function admit(
       q,
       items.map((item) => (admitted.includes(item.id) ? { ...item, liveJob: 1 } : item)),
       holds,
-      new Map(
-        line.flatMap((id, index) => (slots || runnerReminders.has(id) ? [[id, index + 1]] : [])),
-      ),
+      new Map(slots ? line.map((id, index) => [id, index + 1]) : []),
     );
-    for (const wait of waits)
-      if (wait.kind === "runner") wait.reminderKey = runnerReminders.get(wait.itemId);
     yield* keepQueuedWaitsSteps(q, waits, now);
     yield* postConflictHoldsSteps(q, waits, now);
     options.signal?.throwIfAborted();
@@ -1494,7 +1481,7 @@ async function admit(
       admitted,
       waits,
       blocked: holds.filter((h) => h.reason === "blocked").map((h) => h.itemId),
-      waiting: waiting.map(({ item }) => item.id).filter((id) => !runnerReminders.has(id)),
+      waiting: waiting.map(({ item }) => item.id),
       setup: [...setup],
       changes,
       hostRefusals: hostRefusals(verdicts),

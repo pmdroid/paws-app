@@ -4,7 +4,12 @@ import { isAbsolute, join, relative, resolve } from "node:path";
 import { brotliCompressSync, constants } from "node:zlib";
 import type { BunPlugin } from "bun";
 import { z } from "zod";
-import { PLUGIN_API_VERSION, type Extension, type PluginDefinition } from "../plugins";
+import {
+  PLUGIN_API_VERSION,
+  type Extension,
+  type PluginDefinition,
+  type VmProviderPlugin,
+} from "../plugins";
 import { readPluginArchive, writePluginArchive } from "./archive";
 import { partsOfExtension } from "./extension-parts";
 import { bundledLicenses, PLUGIN_LICENSES } from "./licenses";
@@ -144,6 +149,9 @@ export async function buildPluginPackage(folder: string, output = join(folder, "
             ? { check: { configSchema: definition.configSchema } }
             : {}),
           ...(definition.kind === "extension" ? partsOfExtension(plugin as Extension) : {}),
+          ...(definition.kind === "vm-provider" && (plugin as VmProviderPlugin).words
+            ? { words: (plugin as VmProviderPlugin).words }
+            : {}),
           ...(definition.tools ? { tools: definition.tools } : {}),
           ...(definition.settings ? { settings: definition.settings } : {}),
           ...(definition.hosts?.length ? { hosts: definition.hosts } : {}),

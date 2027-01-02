@@ -155,7 +155,7 @@
   padding: 12px 0;
   border-top: var(--hair);
 }
-.wf-steps > li[data-state="skipped"] {
+.wf-steps > li[data-means="cancelled"] {
   color: var(--g7);
 }
 .wf-facts {
@@ -215,4 +215,15 @@
     border-left: 0;
     border-top: var(--hair);
   }
+}
+.wf-now {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+.wf-now time,
+.wf-says time {
+  color: var(--g7);
+  font-size: var(--t-meta);
 }

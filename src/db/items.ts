@@ -84,7 +84,7 @@ import { closeFixRecordsSteps, type FixOutcome } from "./fix-records";
 import { journal } from "./journal";
 import { enqueueOutboxOnceSteps } from "./outbox";
 import { getLinearSessionGenerationSteps } from "./linear-sessions";
-import { pullRequestOpenPostedSteps } from "./session-done";
+import { endAnswerKindSteps, pullRequestOpenPostedSteps } from "./session-done";
 import { withOpenFindingsSteps } from "./stop-response";
 import { getRunSteps, markRunSteps, releaseRunCapacitySteps } from "./runs";
 import { getConfirmedRemoteMergeSteps, mergeStopRequestedSteps } from "./remote-merges";
@@ -1494,7 +1494,6 @@ export async function failWorkItem(
 type CompleteMergedInput = {
   itemId: string;
   now: number;
-  announce?: (q: Q, item: WorkItemRecord) => Steps<void>;
   // Invariant: Remaining work is saved once in the merge transaction, regardless of its source.
   keepLeftForLater?: (q: Q, item: WorkItemRecord, drafts: SubIssueDraft[]) => Steps<void>;
 };
@@ -1520,7 +1519,7 @@ export function* completeMergedItemSteps(
     payload: {
       sessionId,
       itemId: current.id,
-      kind: "response",
+      kind: yield* endAnswerKindSteps(q, current.id),
       body: yield* withOpenFindingsSteps(
         q,
         current.id,
@@ -1550,7 +1549,6 @@ export function* completeMergedItemSteps(
   }
   const partId = yield* splitPartIdForWorkSteps(q, current);
   if (partId) yield* closeSplitParentSteps(q, partId, input.now);
-  if (input.announce) yield* input.announce(q, current);
   const merged = yield* applyWorkItemEventSteps(q, current.id, "merge_accepted", {
     now: input.now,
   });

@@ -40,7 +40,7 @@ export function reachable(url: URL): Response | null {
 /* Why: Paws takes these ports later, and again after its restart. Linux gives out ports from 32768 up
  * to everything that asks for any port, so one from there can be gone by then.
  */
-function freePorts(count: number): number[] {
+export function freePorts(count: number): number[] {
   const ports = new Set<number>();
   while (ports.size < count) {
     const port = randomInt(20_000, 32_768);

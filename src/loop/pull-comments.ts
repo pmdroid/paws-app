@@ -469,6 +469,10 @@ export async function handlePullComments(
   const head = await pullCiHead(store, item, pullNumber, caps.pullHead);
   if (head === "unreadable") return "wait";
   const conflict = (await caps.pullConflict?.(item, pullNumber)) ?? null;
+  const limits = {
+    ci: await caps.fixAttemptLimit(item, "ci"),
+    review: await caps.fixAttemptLimit(item, "review"),
+  };
   const job = { ready: false };
   const step = await store.transaction(function* (q): Steps<PullReviewStep> {
     const current = yield* getWorkItemSteps(q, item.id);
@@ -484,7 +488,7 @@ export async function handlePullComments(
     if (!hasFeedback(feedback)) return "done";
     const { comments, digest, failure } = feedback;
     const rounds = yield* fixRoundsSteps(q, current.id);
-    const limit = yield* caps.fixRoundLimit(q, current, comments.length === 0);
+    const limit = comments.length === 0 ? limits.ci : limits.review;
     if (rounds < limit) {
       const first = comments[0];
       const jobKey = first

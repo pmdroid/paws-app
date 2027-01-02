@@ -1,4 +1,9 @@
 import {
+  callExecutionSteps,
+  executionsSteps,
+  hasPlace,
+  isOpenExecution,
+  lockWorkflowRunSteps,
   sayWorkflowStepSteps,
   workflowRunSteps,
   whileJobSlotReleased,
@@ -6,17 +11,18 @@ import {
   type Execution,
   type Q,
   type Steps,
+  type WorkflowSaid,
 } from "../db";
-import { Refused, type ExecutionKind } from "../executions";
+import { NoRoom, NotSetUp, Refused, type ExecutionKind, type HoldExecution } from "../executions";
 import { bounded, type OwnExtensions } from "../extensions";
 import { redactAgentText } from "../runner-protocol";
 import { errorSummary } from "../core";
-import type { Step } from "../plugins";
+import type { LookAgain, Step } from "../plugins";
 import { decidersOf, personRefusalSteps, repositoryRefusalSteps, runRefusalSteps } from "./access";
-import { list, type Definition } from "./definition";
+import { list, missesPlugin, type Definition } from "./definition";
 import type { Offered } from "./kit";
 import { checkedResult, withoutSecrets } from "./results";
-import { callOf, type AnyCall, type Run, type StepInput } from "./runner";
+import { callOf, SIDE_BY_SIDE, type AnyCall, type Run, type StepInput } from "./runner";
 import { createSpeaker } from "./step-says";
 
 export type Doing = Readonly<{
@@ -27,6 +33,47 @@ export type Doing = Readonly<{
   call: AnyCall;
   hint?: string;
 }>;
+
+const NO_PLUGIN = "The plugin of this step isn't set up.";
+const MINUTE = 60_000;
+const MINUTES = 60;
+const STOPPED_MS = 10_000;
+const LOOK_MS = { least: 5_000, most: 60 * MINUTE };
+
+type Came = Awaited<ReturnType<NonNullable<Step["run"]>>>;
+type Gave = Exclude<Came, LookAgain>;
+/* Security: A step that changes something outside never gets a second call, whatever its plugin gives back. */
+function lookAfter({ outside }: Step, came: Came): number | null {
+  if (typeof came !== "object" || came === null || !("lookAgainAfterMs" in came)) return null;
+  if (outside) throw new Error("A step that changes something outside can't look again.");
+  const { lookAgainAfterMs: ms } = came;
+  if (!Number.isFinite(ms)) throw new Error("The step didn't say when to look again.");
+  return Math.min(LOOK_MS.most, Math.max(LOOK_MS.least, Math.round(ms)));
+}
+
+/* Invariant: Right before a step's own work. One that gave its place back asks for a new one, under the lock of its run, so four
+ * that wake together and one that starts count each other.
+ */
+export function* callStepSteps(
+  q: Q,
+  hold: HoldExecution,
+  execution: Execution,
+  lastsMs: number | null,
+  now: number,
+): Steps<number> {
+  const again = !hasPlace(execution);
+  const { run: id, step } = execution.input as StepInput;
+  const run = again ? yield* lockWorkflowRunSteps<Definition>(q, id) : null;
+  yield* hold(q);
+  const others = Object.entries(run?.steps ?? {}).flatMap(([name, one]) =>
+    name !== step && one.state === "running" && one.execution ? [one.execution] : [],
+  );
+  const working = (yield* executionsSteps(q, others)).filter(
+    (one) => isOpenExecution(one.state) && hasPlace(one),
+  );
+  if (working.length >= SIDE_BY_SIDE) throw new NoRoom();
+  return yield* callExecutionSteps(q, execution.id, lastsMs, now);
+}
 
 const approvedPorts = ({ definition }: Run, id: string, step: Step) =>
   Object.entries(step.takes)
@@ -49,6 +96,7 @@ export async function doingOf(
     if (no) throw new Refused(no);
     const { use } = held.definition.steps[id]!;
     const step = kit.steps.get(use);
+    if (missesPlugin(kit, use)) throw new NotSetUp(NO_PLUGIN);
     if (!step) throw new Refused(`No installed plugin has the step ${use}.`);
     /* Security: Whoever decided may have lost the access since. */
     const approvals = approvedPorts(held, id, step);
@@ -82,26 +130,26 @@ export function stepKind(options: {
     async run(execution, signal, _send, hold) {
       const { kit, run, id, step, call } = await doingOf(store, kitOf, execution);
       if (!step.run) throw new Refused("This step has nothing to run.");
+      const { workspaceId } = run;
+      const installed = kit.owners.get(run.definition.steps[id]!.use);
+      const ready = installed && (await own.ready(workspaceId, installed));
+      if (typeof ready === "string") throw new NotSetUp(NO_PLUGIN);
+      /* Why: Nothing was called yet, so also a step that changes something outside can begin again after a restart. */
+      if (signal.aborted)
+        return { later: now() + STOPPED_MS, reason: "Paws was stopped meanwhile." };
+      const lastsMs = (step.minutes ?? MINUTES) * MINUTE;
+      const until = await store.transaction((q) =>
+        callStepSteps(q, hold, execution, lastsMs, now()),
+      );
+      const end = AbortSignal.timeout(Math.max(0, until - now()));
+      const limit = AbortSignal.any([signal, end]);
       const { repositories } = run.definition;
       const secrets: string[] = [];
-      const host = async () => {
-        const { use } = run.definition.steps[id]!;
-        const installed = kit.owners.get(use);
-        if (!installed) return { signal, now: Date.now, repositories };
-        const ready = await own.ready(run.workspaceId, installed);
-        if (typeof ready === "string")
-          throw new Refused(`The plugin of ${use} is off or misses its settings.`);
-        const { workspaceId } = run;
-        const given = {
-          workspaceId,
-          values: ready.values,
-          signal,
-          repositories,
-          needs: step.needs,
-        };
-        return own.stepHostOf(installed, given, secrets);
-      };
-      const parts = await host();
+      const about = { workspaceId, signal: limit, repositories, needs: step.needs };
+      const parts =
+        installed && ready
+          ? own.stepHostOf(installed, { ...about, values: ready.values }, secrets)
+          : { signal: limit, now: Date.now, repositories };
       const at = { run: run.id, step: id, execution: execution.id };
       const speaker = createSpeaker({
         ...{ states: step.states, file: run.definition.steps[id]!, secrets, now },
@@ -111,25 +159,30 @@ export function stepKind(options: {
             yield* sayWorkflowStepSteps(q, at, said, now());
           }),
       });
+      const words = (said: WorkflowSaid | null) => ({
+        *also(q: Q, ending: number): Steps<void> {
+          if (said) yield* sayWorkflowStepSteps(q, at, said, ending);
+        },
+      });
       const { say, problem } = speaker;
       const paws = Object.freeze({ ...parts, say, problem });
       let failure: string;
       try {
         const came = await whileJobSlotReleased(() =>
-          bounded(signal, async () => step.run!(paws, call)),
+          bounded(limit, async () => step.run!(paws, call)),
         );
-        const result = checkedResult(step, call.settings, withoutSecrets(came, secrets));
+        const wait = lookAfter(step, came);
+        if (wait === null) {
+          const result = checkedResult(step, call.settings, withoutSecrets(came as Gave, secrets));
+          return { result, ...words(await speaker.close()) };
+        }
         const said = await speaker.close();
-        if (!said) return { result };
-        return {
-          result,
-          *also(q: Q, ending: number): Steps<void> {
-            yield* sayWorkflowStepSteps(q, at, said, ending);
-          },
-        };
+        return { lookAt: now() + wait, ...words(said?.means === "result" ? null : said) };
       } catch (error) {
         if (error instanceof Refused) throw error;
-        failure = redactAgentText(errorSummary(error), secrets);
+        failure = end.aborted ? "It took too long." : redactAgentText(errorSummary(error), secrets);
+        const thrown = speaker.thrown(error);
+        if (thrown) return { problem: failure, ...words(thrown.said) };
       } finally {
         await speaker.close();
       }

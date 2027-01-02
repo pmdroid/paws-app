@@ -7,7 +7,8 @@ import {
   type GitHubClient,
 } from "../../packages/plugin-github/src/github";
 import { gitHubRepository } from "../../packages/plugin-github/src/host";
-import { githubQueueLine, mergeThroughHostQueue } from "../../src/merge/host-queue";
+import { githubQueueLine } from "../../src/core";
+import { mergeThroughHostQueue } from "../../src/merge/host-queue";
 import type { StateLane } from "../../src/merge/result";
 import type { ChangeState, CodeHost, HostMergeQueue, QueueEntry } from "../../src/plugins";
 import { BASE, changeState, HEAD, hostCheck, known, stubHost, unread } from "./change-state";

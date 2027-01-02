@@ -35,6 +35,7 @@ import type {
 import {
   readSettingSectionsSteps,
   archiveEligibleItemIdsSteps,
+  workflowHeadsSteps,
   commentsWaitingLineSteps,
   getLinearConversationSourcesSteps,
   itemActivityFactsForItemsSteps,
@@ -146,6 +147,7 @@ import {
   riskCarryOverReason,
   repositoryIdOf,
   VERIFY_STAGE_PREFIX,
+  githubQueueLine,
   type ApprovalItem,
   WORK_ITEM_STATES,
 } from "../../../core";
@@ -154,6 +156,14 @@ import { linkAnswererId } from "../../../questions";
 import { redactCloseoutText } from "../../../runner-transcripts";
 import { doingOf } from "./doing";
 import { currentPhasesFor } from "./phases";
+import {
+  detailedStatusesFor,
+  runsFor as runsSeenBy,
+  statusesFor,
+  type RunSights,
+  type StatusesOf,
+} from "./statuses";
+import type { WorkStatusParts } from "../work-status";
 import { readOverview } from "./overview";
 import { issueMatchFor, itemReviews } from "./reviews";
 import { readRulecheckReport, withRulecheckCheck } from "./rulecheck";
@@ -230,7 +240,6 @@ import {
 const MERGE_QUEUE = JOB_KIND.merge;
 const RESUME_QUEUE = "run.resume";
 const REVERIFY_QUEUE = "run.reverify";
-const SLOT_WAIT_DETAIL = "Waiting for a runner slot (next in line).";
 const DAY_MS = 24 * 60 * 60 * 1000;
 const BACK_WITH_AGENT_STATES = new Set<string>([
   "queued",
@@ -261,6 +270,7 @@ export type LiveStatusOptions = {
   closeoutOutput?: CloseoutOutputReader;
   checkActivity?: CheckActivityReaders;
   trackerAlerts?: (workspaceId: string) => Promise<readonly TrackerAlert[]>;
+  runSights?: RunSights;
 };
 
 type TrackerAlert = Omit<StatusTrackerAlert, "lastOkAt"> & { lastOkAt: number | null };
@@ -380,6 +390,7 @@ type ItemDetail = IssueScope &
     | "split"
     | "splitParent"
     | "request"
+    | "statusParts"
   > & {
     id: string;
     issue: StatusItem;
@@ -503,7 +514,7 @@ async function readMergeQueue(store: Db, options: LiveStatusOptions): Promise<Me
         };
       })
     : { titles: new Map<string, string>(), merges: new Map() };
-  const issues = records.map((record): MergeQueueIssue => {
+  const issues = records.map((record): Omit<MergeQueueIssue, "status"> => {
     const pr = pullRequest(record, rows, options.project?.repo);
     const title = pulls.titles.get(record.id)?.trim();
     return {
@@ -535,28 +546,20 @@ async function readMergeQueue(store: Db, options: LiveStatusOptions): Promise<Me
   const entries = merge.mergeQueue.filter((entry) => listed.has(entry.itemId));
   const history = (merge.mergeHistory ?? []).filter((entry) => listed.has(entry.itemId));
   const shown = new Set([...entries, ...history].map((entry) => entry.itemId));
-  const phases = await currentPhasesFor(
-    store,
-    records.filter((record) => shown.has(publicId(record))),
-    options.sessionIds,
-    now.getTime(),
-  );
+  const mergeRecords = records.filter((record) => shown.has(publicId(record)));
+  const statuses = await statusesFor(store, options, mergeRecords, visible, now.getTime());
   return {
     source: "live",
     generatedAt,
     project: projectOf(visible, options.project),
     entries,
     history,
-    issues: issues
-      .map((issue, index) => {
-        const currentPhase = phases.get(records[index]!.id);
-        return {
-          ...issue,
-          mergePhase: merge.mergeStatuses.get(records[index]!.id)?.mergePhase,
-          ...(currentPhase ? { currentPhase } : {}),
-        };
-      })
-      .filter((issue) => shown.has(issue.id)),
+    issues: issues.flatMap((issue, index) => {
+      const { id } = records[index]!;
+      const status = statuses.get(id);
+      const mergePhase = merge.mergeStatuses.get(id)?.mergePhase;
+      return status ? [{ ...issue, mergePhase, status }] : [];
+    }),
     pushOutages: (await readPushOutages(store, options)).pushOutages ?? [],
   };
 }
@@ -728,6 +731,7 @@ function toIssueDetail(detail: ItemDetail): IssueDetailResponse {
     generatedAt: detail.generatedAt,
     project: detail.project,
     issue: detail.issue,
+    statusParts: detail.statusParts,
     costItemId: detail.costItemId,
     ...(detail.preview ? { preview: detail.preview } : {}),
     ...(detail.issueVm === undefined ? {} : { issueVm: detail.issueVm }),
@@ -811,7 +815,7 @@ async function readItemDetail(
   id: string,
   options: LiveStatusOptions,
 ): Promise<ItemDetail | null> {
-  const { scope, blocks, records, visible, facts, current, ciRuns } = await readIssueScope(
+  const { scope, blocks, records, visible, facts, current, ciRuns, parts } = await readIssueScope(
     store,
     options,
     id,
@@ -876,7 +880,9 @@ async function readItemDetail(
   const control = viewer
     ? await store.run((q) => searchControlSteps(q, records[issueIndex]!.id, viewer))
     : null;
+  const statusesOf: StatusesOf = (linked) => statusesFor(store, options, linked, visible, nowMs);
   const detail = {
+    statusParts: parts.get(records[issueIndex]!.id)!,
     ...(control ? { sessionSearch: { itemId: control.itemId, hidden: control.hidden } } : {}),
     ...(preview?.url
       ? {
@@ -944,9 +950,10 @@ async function readItemDetail(
       records,
       pawsHome,
       options.sessionIds === undefined ? { all: visible, facts } : undefined,
+      statusesOf,
     )),
-    ...(await splitProps(store, options, records[issueIndex]!, visible, facts)),
-    ...(await splitParentProps(store, records[issueIndex]!, visible, facts)),
+    ...(await splitProps(store, options, records[issueIndex]!, visible, facts, statusesOf)),
+    ...(await splitParentProps(store, records[issueIndex]!, visible, facts, statusesOf)),
   };
   if (!pawsHome || detail.verdicts.length === 0) return { ...detail, id, blocks, risk };
   const progress = await store.run((q) =>
@@ -1340,6 +1347,7 @@ type ScopedIssues = {
   visible: WorkItemRecord[];
   facts: ReadonlyMap<string, WorkItemFact>;
   current: CurrentItem | null;
+  parts: ReadonlyMap<string, WorkStatusParts>;
 };
 
 type CurrentItem = {
@@ -1378,6 +1386,7 @@ async function readIssueScope(
       visible,
       facts,
       current: null,
+      parts: new Map(),
     };
   const ids = records.map((record) => record.id);
   const changed = listChanged ?? (await store.run((q) => listLastWorkItemEventTimesSteps(q, ids)));
@@ -1420,9 +1429,16 @@ async function readIssueScope(
       visibleIds,
       options.viewerId,
       options.viewer ?? null,
+      runsSeenBy(options),
     ),
   );
   const phases = await currentPhasesFor(store, records, options.sessionIds, now.getTime());
+  const { statuses, parts } = issuesOnly
+    ? {
+        statuses: await statusesFor(store, options, records, visible, now.getTime()),
+        parts: new Map<string, WorkStatusParts>(),
+      }
+    : await detailedStatusesFor(store, options, records, visible, now.getTime());
   const items: StatusItem[] = [];
   for (const record of records) {
     const item = toItem(
@@ -1464,6 +1480,7 @@ async function readIssueScope(
     const flow = reads.flows.get(record.id);
     items.push({
       ...item,
+      status: statuses.get(record.id)!,
       ...(issuesOnly && ownerId != null ? { ownerId } : {}),
       ...held,
       ...session,
@@ -1611,6 +1628,7 @@ async function readIssueScope(
       verdict: recordVerdicts.get(current.id)?.[0],
       progress: progressFor(current, progress),
     },
+    parts,
   };
 }
 
@@ -1826,6 +1844,7 @@ function* itemReadsSteps(
   visibleIds: ReadonlySet<string> = new Set(),
   viewerId?: string,
   viewer: LiveStatusOptions["viewer"] | null = null,
+  seen: ReturnType<typeof runsSeenBy> = "all",
 ) {
   const ids = records.map((record) => record.id);
   const trail = yield* reviewTrailSteps(q, ids, now);
@@ -1848,6 +1867,10 @@ function* itemReadsSteps(
     edges,
     items: itemsByRef,
     merges: yield* listConfirmedMergeShasSteps(q, blockers),
+    repositories: yield* itemRepositoryNamesSteps(
+      q,
+      records.filter(({ state }) => state === "merge_queue").map(({ id }) => id),
+    ),
     events: yield* listWorkItemEventRowsForItemsSteps(q, ids, HISTORY_LIMIT),
     reruns: yield* listCiRerunsForItemsSteps(q, ids),
     activity: yield* itemActivityFactsForItemsSteps(q, records, now),
@@ -1858,7 +1881,9 @@ function* itemReadsSteps(
     relations: withRelations
       ? yield* relationsForRecordsSteps(q, records, visibleIds, viewerId)
       : new Map<string, StatusWorkRelations>(),
-    flows: withRelations ? yield* flowsSteps(q, records) : new Map<string, StatusItem["flow"]>(),
+    flows: withRelations
+      ? yield* flowsSteps(q, records, seen)
+      : new Map<string, StatusItem["flow"]>(),
     archiveEligible: yield* archiveEligibleItemIdsSteps(q, records, viewer ?? null),
   };
 }
@@ -1866,13 +1891,17 @@ function* itemReadsSteps(
 function* flowsSteps(
   q: Q,
   records: readonly WorkItemRecord[],
+  seen: ReturnType<typeof runsSeenBy>,
 ): Steps<Map<string, StatusItem["flow"]>> {
-  const found = new Map<string, StatusItem["flow"]>();
+  const found = new Map<string, NonNullable<StatusItem["flow"]>>();
   for (const { id, issue } of records) {
     const flow = issue ? yield* itemFlowSteps(q, id) : null;
     if (flow) found.set(id, { ...flow, waits: flow.waits && [...flow.waits] });
   }
-  return found;
+  if (seen === "all" || found.size === 0) return found;
+  const runs = [...found.values()].map(({ run }) => run);
+  const shown = yield* seen(q, yield* workflowHeadsSteps(q, runs));
+  return new Map([...found].filter(([, { run }]) => shown.has(run)));
 }
 
 const EDITABLE_RELATION_STATES = new Set(["proposed", "queued", "failed", "manual"]);
@@ -1985,7 +2014,7 @@ function toItem(
   merging: ReadonlyMap<string, StatusMergeQueue>,
   jobs: readonly Job[],
   attempts: number,
-): StatusItem {
+): Omit<StatusItem, "status"> {
   const id = publicId(record);
   const runId = linkedRunId(record, runs);
   const pr = pullRequest(record, rows, repo);
@@ -1995,7 +2024,12 @@ function toItem(
       ? merging.get(record.id)
       : undefined;
   const githubQueue =
-    record.state === "merge_queue" ? githubQueueOf(mergeJob(record.id, jobs)) : undefined;
+    record.state === "merge_queue"
+      ? githubQueueOf(
+          mergeJob(record.id, jobs),
+          reads.repositories.get(record.id) ?? pullRepository(pr?.url) ?? repo ?? "",
+        )
+      : undefined;
   const blockers = blockersFrom(reads, record);
   const noControls = NO_CONTROL_STATES.includes(record.state) && !reads.blocked.has(record.id);
   const visualReviews = visualReviewsOf(reads, record);
@@ -2300,7 +2334,7 @@ function visualReviewsOf(
   return { visualReviews };
 }
 
-export function visualReviewRounds(reviews: readonly VisualReviewRecord[]): number[] {
+function visualReviewRounds(reviews: readonly VisualReviewRecord[]): number[] {
   const rounds = new Map<string, number>();
   return reviews.map((review) => {
     const full =
@@ -2312,20 +2346,19 @@ export function visualReviewRounds(reviews: readonly VisualReviewRecord[]): numb
   });
 }
 
-function githubQueueOf(job: Job | undefined): StatusGitHubQueue | undefined {
+function githubQueueOf(job: Job | undefined, repository: string): StatusGitHubQueue | undefined {
   if (job === undefined || (job.status !== "pending" && job.status !== "running")) return undefined;
   const payload = job.payload;
   if (typeof payload !== "object" || payload === null) return undefined;
   const value = (payload as Record<string, unknown>).githubQueue;
   if (typeof value !== "object" || value === null) return undefined;
   const watch = value as Record<string, unknown>;
-  if (watch.queued !== true || typeof watch.line !== "string" || typeof watch.state !== "string")
-    return undefined;
+  if (watch.queued !== true || typeof watch.state !== "string") return undefined;
   const position =
     typeof watch.position === "number" && Number.isInteger(watch.position) && watch.position >= 1
       ? watch.position
       : null;
-  return { position, state: watch.state, line: watch.line };
+  return { position, state: watch.state, line: githubQueueLine(repository, position) };
 }
 
 async function runsFor(
@@ -2470,11 +2503,7 @@ function runRoute(
   return typeof none === "string" && none.trim() ? { none } : undefined;
 }
 
-export function usagePauseOf(
-  reads: AgentNames,
-  pause: UsagePause,
-  generatedAt: string,
-): StatusUsagePause {
+function usagePauseOf(reads: AgentNames, pause: UsagePause, generatedAt: string): StatusUsagePause {
   return { agent: reads.agentName(pause.agent), resumeAt: iso(pause.resumeAt, generatedAt) };
 }
 
@@ -2789,9 +2818,10 @@ async function splitProps(
   record: WorkItemRecord,
   visible: readonly WorkItemRecord[],
   facts: ReadonlyMap<string, WorkItemFact>,
+  statusesOf: StatusesOf,
 ): Promise<{ split?: StatusSplit }> {
   // Why: A child's questions come from the viewer's own question list, so the parent page shows no question the viewer could not open on the child's page.
-  const split = await splitFor(store, record, visible, facts, async (itemIds) => {
+  const split = await splitFor(store, record, visible, facts, statusesOf, async (itemIds) => {
     const wanted = new Set(itemIds);
     const byItem = new Map<string, StatusQuestion[]>();
     for (const { issue: _, ...question } of (await readQuestionList(store, options)).questions)
@@ -2807,8 +2837,9 @@ async function splitParentProps(
   record: WorkItemRecord,
   visible: readonly WorkItemRecord[],
   facts: ReadonlyMap<string, WorkItemFact>,
+  statusesOf: StatusesOf,
 ): Promise<{ splitParent?: StatusSplitParent }> {
-  const splitParent = await splitParentFor(store, record, visible, facts);
+  const splitParent = await splitParentFor(store, record, visible, facts, statusesOf);
   return splitParent === undefined ? {} : { splitParent };
 }
 
@@ -3287,9 +3318,6 @@ async function mergeQueueFor(store: Db, input: MergeQueueInput) {
       ? records.find((candidate) => candidate.id === place.nextItemId)
       : undefined;
     const repository = repositoryOf(record);
-    const enqueued = place
-      ? iso(place.readyAt, generatedAt)
-      : enqueuedAt(record.id, jobs, generatedAt);
     const accepted = acceptedAt(record.id, jobs, generatedAt);
     const diskFull = hostDiskFullReason(job?.lastError ?? null);
     const needsSlot = waitsForRunnerSlot(record.id, jobs);
@@ -3300,17 +3328,6 @@ async function mergeQueueFor(store: Db, input: MergeQueueInput) {
         : reason === "ahead" || reason === "closeout" || !wait
           ? null
           : mergeWaitFact(wait.detail);
-    const detail =
-      diskFull ??
-      (needsSlot
-        ? SLOT_WAIT_DETAIL
-        : reason === "ahead"
-          ? ahead
-            ? `Starts when ${aheadLabel(ahead, items)} merges`
-            : null
-          : reason === "closeout"
-            ? "Re-checking, keeps its place."
-            : (wait?.line ?? null));
     const ciWait = mergeStatuses.get(record.id)?.ciWait;
     waiting.push({
       ...(ciWait ? { ciWait } : {}),
@@ -3318,10 +3335,8 @@ async function mergeQueueFor(store: Db, input: MergeQueueInput) {
       position: place?.position ?? null,
       itemId: publicId(record),
       repository,
-      enqueuedAt: enqueued,
       acceptedAt: accepted,
       waitingFor: reason,
-      detail,
       settings: settingsOf(record.id),
       steps: mergeSteps(job),
       ...(reason === "ahead" && ahead
@@ -3381,14 +3396,6 @@ function compareRepositories(left: string | null, right: string | null): number 
   if (left === null) return 1;
   if (right === null) return -1;
   return left.localeCompare(right);
-}
-
-function aheadLabel(
-  record: WorkItemRecord,
-  items: ReadonlyMap<string, Pick<StatusItem, "pr">>,
-): string {
-  const pr = items.get(publicId(record))?.pr;
-  return pr ? `#${pr.number}` : publicId(record);
 }
 
 function pullRepository(url: string | undefined): string | null {
@@ -3568,7 +3575,7 @@ function mergeSteps(job: Job | undefined): StatusMergeEntry["steps"] {
   return MERGE_STEPS.map((name) => ({ name, state: "done", detail: null }));
 }
 
-export function indexActivityRows(rows: readonly OutboxRow[]) {
+function indexActivityRows(rows: readonly OutboxRow[]) {
   const position = new Map<OutboxRow, number>();
   const byKeyOwner = new Map<string, OutboxRow[]>();
   const bySession = new Map<string, OutboxRow[]>();
@@ -3594,31 +3601,6 @@ export function indexActivityRows(rows: readonly OutboxRow[]) {
       return [...found].sort((left, right) => position.get(left)! - position.get(right)!);
     },
   };
-}
-
-export function recentAgentMessage(
-  record: WorkItemRecord,
-  runs: readonly StoredRun[],
-  index: ReturnType<typeof indexActivityRows>,
-) {
-  let message: { id: number; at: string; preview: string } | undefined;
-  for (const row of index.for(record, runs)) {
-    if (
-      row.op !== "activity" ||
-      readString(row.payload, "kind") !== "thought" ||
-      (message && message.id > row.createdAt)
-    )
-      continue;
-    // Security: A shared session key alone does not identify the recipient of an update.
-    if (
-      !row.idempotencyKey.startsWith(record.id + ":") &&
-      !runs.some((run) => row.idempotencyKey.startsWith(run.id + ":"))
-    )
-      continue;
-    const text = readString(row.payload, "body")?.trim();
-    if (text) message = { id: row.createdAt, at: iso(row.createdAt), preview: text.slice(0, 240) };
-  }
-  return message;
 }
 
 function activityFor(
@@ -3772,7 +3754,7 @@ export function itemState(state: WorkItemRecord["state"]): ItemState {
   }
 }
 
-export function runState(record: WorkItemRecord, status: string): RunState {
+function runState(record: WorkItemRecord, status: string): RunState {
   if (record.state === "awaiting_input") return "awaiting_input";
   if (record.state === "paused") return "paused";
   if (status === "lost" || record.state === "cancelled" || record.state === "failed")

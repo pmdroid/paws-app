@@ -47,6 +47,7 @@ import {
   createIssueVmLifecycle,
   createIssueVmSweep,
   issueVmPlacementSteps,
+  itemIssueVmAttemptsSteps,
   issueVmHourlyUsd,
   issueVmSpendSteps,
   issueVmName,
@@ -213,6 +214,8 @@ test("plugin drivers verify inbound access and memory-only homes before reusing 
   } as unknown as VmProviderPlugin;
   expect(issueVmDriverProblem(unsafe)).toContain("firewall");
   expect(drivers(unsafe).fake).toBeUndefined();
+  const words = { stages: { booting: "The fake starts the VM" } };
+  expect(drivers({ ...provider, words }).fake?.words).toEqual(words);
   const driver = drivers(provider).fake!;
   const id = await db.transaction((q) =>
     recordIssueVmSteps(q, {
@@ -1066,14 +1069,7 @@ test("a refused create leaves no live VM, and its item says why it waits", async
   const db = await world();
   const driver = createFakeIssueVmDriver();
   const clock = Date.UTC(2026, 11, 14, 2);
-  const phases: string[] = [];
-  const sweep = createIssueVmSweep(db, {
-    drivers: { boat: driver },
-    now: () => clock,
-    *onPhase(q, itemId) {
-      if (yield* getWorkItemSteps(q, itemId)) phases.push(itemId);
-    },
-  });
+  const sweep = createIssueVmSweep(db, { drivers: { boat: driver }, now: () => clock });
   const input = {
     workspaceId: "ws",
     memberUserId: "owner",
@@ -1089,7 +1085,6 @@ test("a refused create leaves no live VM, and its item says why it waits", async
   await sweep();
   await sweep();
   expect(driver.calls.map(({ op }) => op)).toEqual(["create"]);
-  expect(phases).toEqual(["PAS-1"]);
   const latest = await db.run((q) => latestItemIssueVmSteps(q, "PAS-1"));
   expect(latest).toMatchObject({ state: "failed", deletedAt: clock });
   expect(hasLiveIssueVm(latest)).toBe(false);
@@ -1325,6 +1320,162 @@ test.each([
     await place();
     expect(await vms(db)).toEqual([expect.objectContaining({ id: vm!.id, provider: "boat" })]);
   }
+});
+
+type Listed = {
+  providers?: string[];
+  usable?: string[];
+  resources?: { cpus: number; memory_gb: number };
+  packages?: string[];
+  error?: string;
+};
+
+async function placeListed(db: Db, file: Listed | (() => Listed | undefined), held?: string) {
+  const read = () => {
+    const now = typeof file === "function" ? file() : file;
+    return now && { packages: [], ...now };
+  };
+  const usable = (typeof file === "function" ? undefined : file.usable) ?? ["exe-dev", "boat"];
+  if (held)
+    await db.run((q) =>
+      holdIssueVmProviderSteps(q, {
+        ...{ workspaceId: "ws", provider: held, status: 402, since: 0 },
+        ...{ until: Date.now() + 60_000, message: "payment required" },
+      }),
+    );
+  const placed = await db.transaction((q) =>
+    issueVmPlacementSteps(q, {
+      ...{ workspaceId: "ws", memberUserId: "owner", itemId: "PAS-1", now: Date.now() },
+      repository: { kind: "repository", source: { name: "acme/web", read } },
+      providers: [...usable, "host"],
+    }),
+  );
+  const [vm] = await vms(db);
+  return { placed, provider: vm?.provider ?? null, spec: vm?.spec };
+}
+
+test("a repository's list wins over a free host and the workspace's order", async () => {
+  const db = await world();
+  await vmHost(db);
+  const { provider, spec } = await placeListed(db, { providers: ["boat"] });
+  expect(provider).toBe("boat");
+  expect(spec?.providers).toEqual(["boat"]);
+  const [attempt] = await db.run((q) => itemIssueVmAttemptsSteps(q, "PAS-1"));
+  expect(attempt?.listed).toBe(true);
+});
+
+test("without a list nothing changes: a free host comes first", async () => {
+  const db = await world();
+  await vmHost(db);
+  const { provider, spec } = await placeListed(db, {});
+  expect(provider).toBe("host");
+  expect(spec).not.toHaveProperty("providers");
+  const [attempt] = await db.run((q) => itemIssueVmAttemptsSteps(q, "PAS-1"));
+  expect(attempt).not.toHaveProperty("listed");
+});
+
+test.each([
+  [undefined, "boat"],
+  ["boat", "host"],
+])("a list is tried from left to right, %s on hold", async (held, expected) => {
+  const db = await world();
+  await vmHost(db);
+  expect((await placeListed(db, { providers: ["boat", "host"] }, held)).provider).toBe(expected);
+});
+
+test.each([
+  [{ providers: ["boat"], usable: ["exe-dev"] }, undefined, "Boat is off or has no key"],
+  [{ providers: ["other-cloud"] }, undefined, "other-cloud isn't installed"],
+  [{ providers: ["boat"] }, "boat", "Boat refused to create issue VMs"],
+] as const)("a list with no usable provider waits: %j", async (file, held, reason) => {
+  const db = await world();
+  await vmHost(db);
+  const { provider, placed } = await placeListed(db, file as unknown as Listed, held);
+  expect(provider).toBeNull();
+  expect(placed).toMatchObject({ why: { code: "listed_providers" } });
+  const { wait } = placed as { wait: string };
+  expect(wait).toContain(".agents/paws.yaml allows only ");
+  expect(wait).toContain(reason);
+});
+
+test("Hetzner alone waits with packages in the file, and says why", async () => {
+  const { provider, placed } = await placeListed(await world(), {
+    ...{ providers: ["hetzner"], usable: ["hetzner"], packages: ["jq"] },
+  });
+  expect(provider).toBeNull();
+  expect(placed).toMatchObject({
+    wait: expect.stringContaining("Hetzner Cloud can't install the packages in vm.packages"),
+    why: { code: "listed_providers" },
+  });
+});
+
+test("a host that isn't set up is named as the reason", async () => {
+  const { provider, placed } = await placeListed(await world(), { providers: ["host"] });
+  expect(provider).toBeNull();
+  expect(placed).toMatchObject({ wait: expect.stringContaining("No VM host is set up") });
+});
+
+test("a size that only an unlisted provider has is too large, and names the largest listed size", async () => {
+  const db = await world();
+  const file = { resources: { cpus: 8, memory_gb: 16, disk_gb: 400 } };
+  const free = await placeListed(db, { ...file, providers: ["boat"] });
+  expect(free.provider).toBeNull();
+  expect(free.placed).toMatchObject({
+    wait: expect.stringContaining("largest: 16/32/251"),
+    why: { code: "too_large" },
+  });
+  expect((await placeListed(db, file)).provider).toBe("exe-dev");
+});
+
+test("a file that can't be read makes no VM, and the next good read places the item by its list", async () => {
+  const db = await world();
+  await vmHost(db);
+  let file: Listed = { error: "`.agents/paws.yaml` could not be read" };
+  const failed = await placeListed(db, () => file);
+  expect(failed.provider).toBeNull();
+  expect(failed.placed).toMatchObject({
+    wait: "Waiting for an issue VM: `.agents/paws.yaml` could not be read",
+    why: { code: "unreadable_requirements" },
+  });
+  file = { providers: ["boat"] };
+  expect((await placeListed(db, () => file)).provider).toBe("boat");
+  // Why: The VM exists, so a changed list doesn't move it.
+  file = { providers: ["host"] };
+  await placeListed(db, () => file);
+  expect((await vms(db)).map((vm) => vm.provider)).toEqual(["boat"]);
+});
+
+const choosing = (db: Db, files: Listed[]) =>
+  db.transaction((q) =>
+    issueVmPlacementSteps(q, {
+      ...{ workspaceId: "ws", memberUserId: "owner", itemId: "PAS-1", now: Date.now() },
+      repository: {
+        kind: "choosing",
+        candidates: files.map((file, n) =>
+          candidate(`acme/r${n}`, () => ({ packages: [], ...file })),
+        ),
+      },
+      providers: ["exe-dev", "boat", "host"],
+    }),
+  );
+
+test("work that could run in several repositories uses only what all of them allow", async () => {
+  const db = await world();
+  await vmHost(db);
+  await choosing(db, [{ providers: ["exe-dev", "boat"] }, {}, { providers: ["boat", "host"] }]);
+  expect((await vms(db)).map((vm) => vm.provider)).toEqual(["boat"]);
+});
+
+test.each([
+  ["no provider in common", [{ providers: ["boat"] }, { providers: ["host"] }]],
+  ["an unreadable file", [{}, { error: "`.agents/paws.yaml` could not be read" }]],
+  ["a listed provider that isn't installed", [{}, { providers: ["other-cloud"] }]],
+  ["more than eight repositories", Array.from({ length: 9 }, () => ({}))],
+])("the repository is picked before a VM is made: %s", async (_, files) => {
+  const db = await world();
+  await vmHost(db);
+  expect(await choosing(db, files)).toEqual({ prepare: true });
+  expect(await vms(db)).toEqual([]);
 });
 
 const withTestNeed = <T extends object>(source: T, cpus: number, memoryGb: number) => ({

@@ -20,8 +20,6 @@ export type PullFacts = {
   base: string;
   containsMain: boolean;
   apart?: boolean;
-  shared?: string[];
-  upToDateRule?: boolean;
   readiness: Readiness;
   review: PullReview;
 };

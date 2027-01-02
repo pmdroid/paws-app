@@ -98,6 +98,31 @@ A plan works only with its own agent: the Claude plan with Claude, the ChatGPT p
 - Claude and Codex start a new session for each turn. OpenCode continues its session.
 - The agent's maker may not support the model. Paws shows a note on the work when it knows that.
 
+## The session line in commits
+
+Every commit that Paws makes for a piece of work ends with a `Paws-Session` line, in the same block as `Co-authored-by`. All commits of that work, and the commit that merges it, have the same line, so you can find the work behind a commit.
+
+```text
+Retry the webhook when the tracker answers 429
+
+Co-authored-by: Ada <ada@example.com>
+Paws-Session: 01KDEXAMPLE0000000000000
+```
+
+The line holds only the ID of the work, never the address of your Paws.
+
+- To open the work, add the ID to `/dashboard/issues/` on your Paws. The page needs a sign-in, and a person without access to the work sees that it wasn't found.
+- An agent passes the ID to its `session_read` tool to read what was done and why.
+
+To leave the line out, add this to the repository's `.agents/paws.yaml`:
+
+```yaml
+commits:
+  session_line: false
+```
+
+A change applies to work that starts after it.
+
 ## Settings
 
 Workspace admins change settings under **Workspace** in the dashboard. Invalid saved settings stop startup with what to change. A saved section this Paws does not know, such as one a newer or older build wrote, does not stop startup: Paws ignores it and journals its name.
@@ -149,7 +174,7 @@ Workspace › Merging. Every item uses these choices. A save applies to items th
 - **Pull request comments**: how long Paws collects pull request comments and changes-requested reviews before it sends them to the agent in one fix round is set per repository, in `merge.comment_quiet_seconds` and `merge.comment_max_wait_seconds` of the repository's `.agents/paws.yaml` ([Closeout policy](closeout-policy.md#configure-a-repository-in-agentspawsyaml)). Without them Paws waits 60 seconds after the latest one and at most 300 seconds after the first.
 - Pull request comments and changes-requested reviews wait at most 900 seconds, counted from the head's push, for review apps still checking the head. Past it, Paws restarts with what has arrived. While GitHub's checks can't be read, the wait holds until this long after the feedback arrived.
 - **Pull request checks** › **CI fix attempts**, from 1 to 10: `PAWS_DEFAULT_CI_FIX_ATTEMPTS` in the [service environment](#deployment-defaults), default 3. The Merging page shows it read-only. A repository's [`limits.ci_fix_attempts`](closeout-policy.md#configure-a-repository-in-agentspawsyaml) overrides it. Red CI counts as a fix round.
-- **When Paws finishes the issue's session**: **When the pull request opens** (default), **When CI is green**, or **When CI is green and the pull request has been quiet** for **Quiet for, minutes** (1 to 120, default 10). Paws keeps fixing review comments and CI either way.
+- **When Paws finishes the issue's session**: **When the whole flow is over** (default), **When the pull request opens**, **When CI is green**, or **When CI is green and the pull request has been quiet** for **Quiet for, minutes** (1 to 120, default 10). Paws keeps fixing review comments and CI either way. [When the session finishes](linear-agent-sessions.md#when-the-session-finishes) explains each choice.
 - **Changes to rule files** › **Approval before the merge**: with `PAWS_PUBLIC_URL` set to an https address, a pull request that changes a file in an `.agents`, `.paws` or `.rulecheck` folder, at the root or deeper, or a file that `.agents/closeout.yaml` loads from elsewhere, waits for a person's approval on its issue page. A repository can leave these folders to its checks with [`merge.rule_files`](closeout-policy.md#choose-who-approves-rule-files) in its `.agents/paws.yaml` on main, except for the [workflows](issue-flows.md#change-a-flow) in your configuration repository: they always need a person. To ask a person about other files, add the [High-risk files check](closeout-policy.md#high-risk-files).
 - **Ignored PR comments**. Paws accepts reviews, comments and replies from active workspace members who can push to the repository and from bots listed in `merge.review_apps`. For each member, Paws uses the account on their [credit link](github-app.md#credit-link) or, if they have no link, the account they signed in with. Unlinking excludes both accounts. GitHub organization membership alone doesn't count. `merge.ignore_comment_bots` and `merge.ignore_comment_markers` in the repository file control which of those are still ignored. Edits and deletions never restart the item. Paws writes a journal line for each one it drops as untrusted.
 - **Conflict-prone files**: a file is conflict-prone after **Conflicts before a file holds work** (1 to 20, default 2) merge-queue conflicts within **Counted over the last** days (1 to 30, default 7). While a running or merge-queue item changes one, a queued item that changes it too waits. **Hold work that changes conflict-prone files**, on by default, turns this off for every repository. A file listed in the repository's `merge.parallel_files` never holds work.

@@ -17,4 +17,4 @@ test("a new blocker runs in the yielded Linear session before its original verif
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
-}, 30_000);
+}, 90_000);

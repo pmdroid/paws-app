@@ -33,7 +33,7 @@ export default {
     "src/scheduler/waits.ts",
   ],
   summary:
-    "Main changes the file the pull request changes after the pull request response; the session gets one merge-conflict thought, the rebase turn's plan shows Fix merge conflicts, its handoff asks for one squashed commit and the pull request's one comment says Paws is working on the conflict, then that it worked on it.",
+    "Main changes the file the pull request changes after the pull request response; the session gets one merge-conflict thought, the work leaves the merge queue for the rebase turn, its handoff asks for one squashed commit and the pull request's one comment says Paws is working on the conflict, then that it worked on it.",
   ciPending: true,
   agent: (input) => {
     if (input.purpose !== "implement") return [];
@@ -70,18 +70,13 @@ export default {
       (await proof.posts()).filter(
         (entry) => entry.kind === "thought" && entry.body.startsWith(CONFLICT),
       );
-    const fixing = async () =>
-      (await proof.sessionUpdates()).some((update) =>
-        update.plan?.some(
-          (step) => step.content === "Fix merge conflicts" && step.status === "inProgress",
-        ),
-      );
+    const fixing = async () => (await proof.itemState()) !== "merge_queue";
     await proof.waitFor(
       "the conflict reaches the session",
       async () => (await thoughts()).length > 0,
       60_000,
     );
-    await proof.waitFor("the rebase turn's plan shows the step", fixing, 60_000);
+    await proof.waitFor("the work leaves the merge queue for the rebase turn", fixing, 60_000);
     await proof.waitFor("later deliveries settle", () => false, 1_000);
 
     proof.expect(
@@ -90,7 +85,6 @@ export default {
         /now conflicts with it\. Rebasing onto main\.$/.test((await thoughts())[0]!.body),
       (await thoughts()).map((entry) => entry.body),
     );
-    proof.expect("the rebase turn's plan shows Fix merge conflicts", await fixing());
     const working = [...proof.github.comments.values()]
       .flat()
       .filter((comment) => /^🐾 Paws (is working|worked) on this/.test(comment.body));

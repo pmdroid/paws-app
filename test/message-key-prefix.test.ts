@@ -12,7 +12,7 @@ const SQL_READS =
 
 /* Invariant: The reads that don't ask what a session message means. Lower a number when a read goes, and never raise one. */
 const ALLOWED: Record<string, readonly [reads: number, why: string]> = {
-  "src/dashboard/src/live/provider.ts": [11, "the item or run that an outbox row belongs to"],
+  "src/dashboard/src/live/provider.ts": [9, "the item or run that an outbox row belongs to"],
   "src/db/alerts.ts": [1, "the item that an outbox row belongs to"],
   "src/db/outbox.ts": [2, "the item or run that an outbox row belongs to"],
   "src/db/session-done.ts": [1, "the next number for a new key"],
@@ -26,7 +26,7 @@ const ALLOWED: Record<string, readonly [reads: number, why: string]> = {
   "packages/plugin-linear/src/linear/source.ts": [1, "session starts that Linear sent"],
   "packages/plugin-linear/src/linear/session-mirror.ts": [2, "how a mirror shows an event"],
   "src/session-mirror/mirror.ts": [3, "how a mirror shows an event"],
-  "src/loop/activity-policy.ts": [3, "how a mirror shows an event"],
+  "src/loop/activity-policy.ts": [2, "how a mirror shows an event"],
 };
 
 function keyReads(file: string, source: string): string[] {

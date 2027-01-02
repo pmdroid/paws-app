@@ -1,14 +1,11 @@
-import type {
-  ItemState,
-  StatusRequest,
-  StatusStateTimes,
-  StatusUntrustedFeedback,
-} from "../contract";
-import { ago, esc, itemLabel, safeHref } from "./format";
+import type { StatusRequest, StatusStateTimes, StatusUntrustedFeedback } from "../contract";
+import { ago, esc, safeHref } from "./format";
 import { viewOnCodeHost } from "./running-code-host";
 import { hoursLabel } from "./state-times";
-export function detailGlyph(state: ItemState, label = false): string {
-  return `<span data-issue-glyph="${state}"${label ? " data-label" : ""}>${label ? esc(itemLabel(state)) : ""}</span>`;
+import type { GlyphState } from "./ui/design";
+
+export function detailGlyph(state: GlyphState, label = ""): string {
+  return `<span data-issue-glyph="${state}"${label ? " data-label" : ""}>${esc(label)}</span>`;
 }
 
 export function detailLine(html: string, attrs = ""): string {

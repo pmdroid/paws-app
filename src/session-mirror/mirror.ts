@@ -6,19 +6,29 @@ import {
   commitSessionMirrorInboundSteps,
   issueStartInstanceSteps,
   itemTrackerSessionSteps,
+  isCurrentWorkSteps,
   mirroredSessionItemSteps,
+  mirrorStatusPlace,
+  nextStatusSteps,
   onSessionMirrorEvent,
   pawsWorkInWorkspaceSteps,
+  postponeSessionMirrorEventSteps,
   questionAnswererNameSteps,
   retryFailedQuestionsSteps,
   retrySessionMirrorEventSteps,
   retrySessionMirrorInboundSteps,
+  sessionShownSteps,
   settleSessionMirrorEventSteps,
   startedFreshSteps,
+  statusAnswerSteps,
   settleSessionMirrorInboundSteps,
   syncSessionMirrorProvidersSteps,
+  lookAtStatusesSteps,
   type Db,
+  type OutsideStatuses,
   type SessionMirrorEventRecord,
+  type StatusPlace,
+  type Steps,
   type Q,
   emitSessionMirrorEventSteps,
   type SessionMirrorInboundRecord,
@@ -27,17 +37,22 @@ import { getQuestionSteps } from "../questions";
 import { journal, journalCaught } from "../journal";
 import { MESSAGE_FINISHED, MESSAGE_STOPPED } from "../session-controls";
 import {
+  isIssueSourceRateLimit,
   sessionMirrorInboundProblem,
   type IssueProviderInstance,
   type ResolvedIssueActor,
+  type SessionMirror,
   type SessionMirrorEvent,
   type SessionMirrorInboundEvent,
   type SessionMirrorLevel,
-  type SessionMirrorPlanStep,
+  type SessionMirrorStatus,
 } from "../plugins";
 
 /* Invariant: A failing delivery to a mirror is tried this many times before Paws moves on. */
 export const MAX_MIRROR_DELIVERY_ATTEMPTS = 10;
+
+/* Invariant: A status that failed is tried this often with the newest words, while the work is open and for a day after. */
+export const STATUS_RETRY_MS = 10 * 60_000;
 
 /* Invariant: A failing act from a mirror is tried this many times before Paws stops. */
 export const MAX_MIRROR_ACT_ATTEMPTS = 5;
@@ -98,6 +113,8 @@ export type SessionMirrorOptions = {
   db: Db;
   providers: readonly IssueProviderInstance[];
   acts: SessionMirrorActs;
+  /* Security: What may leave Paws about a piece of work. Without it the mirror shows no status. */
+  statuses?: OutsideStatuses<SessionMirrorStatus>;
   works?: boolean;
   authorize?: (actor: ResolvedIssueActor) => Promise<SessionMirrorPerson | null>;
   now?: () => number;
@@ -177,14 +194,6 @@ function eventOf(
         ...(payload["pawsLinks"] === true ? { pawsLinks: true } : {}),
       };
     }
-    case "summary":
-      return { ...base, kind: record.kind, body: text("body") };
-    case "plan":
-      return {
-        ...base,
-        kind: record.kind,
-        steps: Array.isArray(payload["steps"]) ? (payload["steps"] as SessionMirrorPlanStep[]) : [],
-      };
     case "question_opened": {
       const options = Array.isArray(payload["options"]) ? payload["options"] : [];
       return {
@@ -210,14 +219,14 @@ function eventOf(
         answer: text("answer"),
         ...(context.answeredByName === undefined ? {} : { answeredByName: context.answeredByName }),
       };
-    case "waiting_on_person":
-      return { ...base, kind: record.kind, reason: text("reason") };
     case "session_ended":
       return {
         ...base,
         kind: record.kind,
         outcome: text("outcome") as "completed" | "merged" | "cancelled" | "failed",
       };
+    default:
+      throw new Error(`Paws no longer sends ${record.kind}.`);
   }
 }
 
@@ -306,6 +315,27 @@ export function createSessionMirror(options: SessionMirrorOptions) {
     return candidates.find((entry) => entry.instance === instance) ?? null;
   }
 
+  async function hand(
+    mirror: SessionMirror,
+    event: SessionMirrorEvent,
+  ): Promise<void | "not_started"> {
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    const abort = new AbortController();
+    try {
+      return await Promise.race([
+        mirror.deliver(event, { signal: abort.signal }),
+        new Promise<never>((_, reject) => {
+          timeout = setTimeout(() => {
+            abort.abort();
+            reject(new Error(`The mirror took longer than ${timeoutMs} ms.`));
+          }, timeoutMs);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
   async function deliverOne(record: SessionMirrorEventRecord): Promise<void> {
     const entry = await instanceFor(record);
     if (entry?.sessionMirror === undefined) {
@@ -319,8 +349,6 @@ export function createSessionMirror(options: SessionMirrorOptions) {
       );
       return;
     }
-    let timeout: ReturnType<typeof setTimeout> | undefined;
-    const abort = new AbortController();
     try {
       const settings = await db.run((q) => itemTrackerSessionSteps(q, record.itemId));
       const answeredBy = record.payload["answeredBy"];
@@ -348,18 +376,13 @@ export function createSessionMirror(options: SessionMirrorOptions) {
           return;
         }
       }
-      await Promise.race([
-        entry.sessionMirror.deliver(event, { signal: abort.signal }),
-        new Promise<never>((_, reject) => {
-          timeout = setTimeout(() => {
-            abort.abort();
-            reject(new Error(`The mirror took longer than ${timeoutMs} ms.`));
-          }, timeoutMs);
-        }),
-      ]);
-      await db.transaction((q) =>
-        settleSessionMirrorEventSteps(q, record.id, { owner, outcome: "delivered", now: now() }),
-      );
+      await hand(entry.sessionMirror, event);
+      await db.transaction(function* (q) {
+        const delivered = { owner, outcome: "delivered", now: now() } as const;
+        const settled = yield* settleSessionMirrorEventSteps(q, record.id, delivered);
+        if (settled && options.statuses && record.kind === "session_started")
+          yield* sessionShownSteps(q, record, now());
+      });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       const result = await db.transaction((q) =>
@@ -375,10 +398,103 @@ export function createSessionMirror(options: SessionMirrorOptions) {
         journal(
           `session mirror delivery failed for ${record.kind} ${record.eventId} for ${entry.instance}: ${message}`,
         );
-    } finally {
-      clearTimeout(timeout);
     }
   }
+
+  /* Invariant: Once the work is over for a day, a status that still can't be sent is given up. */
+  function* laterSteps(
+    q: Q,
+    record: SessionMirrorEventRecord,
+    failed: { error: string } | null,
+  ): Steps<void> {
+    const at = now() + STATUS_RETRY_MS;
+    if (!(yield* isCurrentWorkSteps(q, record.itemId, now()))) {
+      const outcome = failed ? "failed" : "skipped";
+      yield* settleSessionMirrorEventSteps(q, record.id, { ...failed, owner, outcome, now: now() });
+    } else if (failed)
+      yield* retrySessionMirrorEventSteps(q, record.id, {
+        ...{ ...failed, owner, nextAttemptAt: at, maxAttempts: Infinity, now: now() },
+      });
+    else yield* postponeSessionMirrorEventSteps(q, record.id, { owner, at });
+  }
+
+  /* Invariant: The row only says that a status is due. Its words and the admin's switch are read right before it is sent. */
+  async function sendStatus(
+    record: SessionMirrorEventRecord,
+    statuses: OutsideStatuses<SessionMirrorStatus>,
+  ): Promise<void> {
+    const entry = await instanceFor(record);
+    const mirror = entry?.sessionMirror;
+    if (!mirror) {
+      const error = "No installed plugin mirrors this session.";
+      await db.transaction((q) => laterSteps(q, record, { error }));
+      return;
+    }
+    const place = mirrorStatusPlace(record.provider);
+    const found = await db.transaction(function* (q) {
+      const ready = yield* nextStatusSteps(q, record.itemId, place, statuses, now());
+      if (ready.next) return ready;
+      if (ready.at === null)
+        yield* settleSessionMirrorEventSteps(q, record.id, {
+          ...{ owner, outcome: "skipped", now: now() },
+        });
+      else yield* postponeSessionMirrorEventSteps(q, record.id, { owner, at: ready.at });
+      return null;
+    });
+    if (!found) return;
+    const { status, ask, number } = found.next;
+    const event: SessionMirrorEvent = {
+      ...{ kind: "status", status, plan: ask.plan ?? [], eventId: `${record.eventId}:${number}` },
+      ...{ sessionId: record.sessionId, itemId: record.itemId, sequence: record.id },
+      issue: { externalId: record.issueExternalId, key: record.issueKey },
+      occurredAtMs: now(),
+    };
+    try {
+      const answer = await hand(mirror, event);
+      await db.transaction(function* (q) {
+        if (answer === "not_started") {
+          yield* statusAnswerSteps(q, found.before, "not_sent", now());
+          yield* laterSteps(q, record, null);
+          return;
+        }
+        yield* statusAnswerSteps(q, found.before, "sent", now());
+        const delivered = { owner, outcome: "delivered", now: now() } as const;
+        yield* settleSessionMirrorEventSteps(q, record.id, delivered);
+        /* Why: The work can have changed during the send, and the last status may have to go out once more. */
+        yield* lookAtStatusesSteps(q, [record.itemId], [place], statuses, now());
+      });
+    } catch (error) {
+      const refused = isIssueSourceRateLimit(error);
+      const message = error instanceof Error ? error.message : String(error);
+      await db.transaction(function* (q) {
+        if (refused) yield* statusAnswerSteps(q, found.before, "not_sent", now());
+        yield* laterSteps(q, record, { error: message });
+      });
+    }
+  }
+
+  const claimNext = (claim: { statuses?: boolean }) =>
+    db.transaction((q) =>
+      claimNextSessionMirrorEventSteps(q, {
+        ...{ owner, now: now(), leaseMs: CLAIM_LEASE_MS, providers: [...knownProviders] },
+        ...claim,
+      }),
+    );
+
+  /* Why: Apart from the other events, so a status that fails or takes long never holds up a question, an answer or the end. */
+  const outboundStatuses = drainer(
+    "sessionMirror.status",
+    async () => {
+      const { statuses } = options;
+      if (!statuses) return;
+      for (;;) {
+        const record = await claimNext({ statuses: true });
+        if (record === null || stopped) return;
+        await sendStatus(record, statuses);
+      }
+    },
+    () => stopped,
+  );
 
   const outbound = drainer(
     "sessionMirror.deliver",
@@ -389,14 +505,7 @@ export function createSessionMirror(options: SessionMirrorOptions) {
         ]),
       );
       for (;;) {
-        const record = await db.transaction((q) =>
-          claimNextSessionMirrorEventSteps(q, {
-            owner,
-            now: now(),
-            leaseMs: CLAIM_LEASE_MS,
-            providers: [...knownProviders],
-          }),
-        );
+        const record = await claimNext({});
         if (record === null || stopped) return;
         await deliverOne(record);
       }
@@ -551,7 +660,7 @@ export function createSessionMirror(options: SessionMirrorOptions) {
   function schedule(delayMs: number) {
     if (stopped) return;
     timer = setTimeout(() => {
-      Promise.all([outbound.wake(), inbound.wake()])
+      Promise.all([outbound.wake(), outboundStatuses.wake(), inbound.wake()])
         .catch((error: unknown) => journalCaught(error, "sessionMirror.poll", null))
         .finally(() => schedule(delayMs));
     }, delayMs);
@@ -568,7 +677,8 @@ export function createSessionMirror(options: SessionMirrorOptions) {
     );
 
   const wakeOutbound = () => {
-    outbound.wake().catch((error: unknown) => journalCaught(error, "sessionMirror.deliver", null));
+    for (const drain of [outbound, outboundStatuses])
+      drain.wake().catch((error: unknown) => journalCaught(error, "sessionMirror.deliver", null));
   };
 
   function run() {
@@ -595,7 +705,12 @@ export function createSessionMirror(options: SessionMirrorOptions) {
       hooks.delete(instance);
     },
     receive,
-    deliver: () => outbound.wake(),
+    statusPlaces: (): StatusPlace[] => [...knownProviders].map(mirrorStatusPlace),
+    /* Invariant: What waits, in order, and then the statuses that are due. */
+    async deliver() {
+      await outbound.wake();
+      await outboundStatuses.wake();
+    },
     apply: () => inbound.wake(),
     async start() {
       stopped = false;
@@ -610,7 +725,7 @@ export function createSessionMirror(options: SessionMirrorOptions) {
       unsubscribe = null;
       if (timer) clearTimeout(timer);
       timer = null;
-      await Promise.all([outbound.idle(), inbound.idle()]);
+      await Promise.all([outbound.idle(), outboundStatuses.idle(), inbound.idle()]);
     },
   };
 }
