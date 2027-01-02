@@ -229,15 +229,18 @@ export function createOwnExtensions(
       signal: AbortSignal;
       repositories: readonly string[];
       needs: readonly StepNeed[];
+      /* Security: Only for this one call of the step: the commits that it got, and the model that its file names. */
+      given: Pick<StepParts, "change" | "helper">;
     }>,
     secrets: string[],
   ) {
-    const { workspaceId, values, signal, repositories, needs } = call;
+    const { workspaceId, values, signal, repositories, needs, given } = call;
     const place = { repository: null };
     const paws = pawsOf(installed, { workspaceId, place, values, signal }, secrets);
     const counted = (rows: readonly Counted[]): Thing[] =>
       rows.map(({ title, group, count }) => ({ title, count, ...(group ? { group } : {}) }));
     const parts: StepParts = {
+      ...given,
       work: {
         async find(text) {
           signal.throwIfAborted();

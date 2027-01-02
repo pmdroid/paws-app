@@ -94,6 +94,7 @@ async function setup(files: readonly string[] = ["checkout"]) {
       },
       machines: {} as never,
       readMerge: async () => null,
+      sourceOf: () => null,
     });
     type Sent = { to?: Workspace; key?: string; time?: number; headers?: Record<string, string> };
     const send = async (message: unknown, { to = "w", key, time = NOW, headers }: Sent = {}) => {

@@ -24,6 +24,7 @@ import {
   type WorkItemRecord,
   type WorkStartRecord,
 } from "../db";
+import { pickProblemsSteps } from "../helper-models";
 import { assertRunMove, assertStepMove } from "./moves";
 import { DEFAULT, elsewhere, pickFlow, type Picked } from "./pick";
 import { blockOf, ISSUE, SHIPPED, SHIPPED_FLOW, type FlowShape } from "./shape";
@@ -142,6 +143,14 @@ function* chooseSteps(q: Q, { item, start }: Saved): Steps<Chosen | { refused: s
   const { id, team } = found.file;
   const no = elsewhere(id, value!, repository);
   if (no) return { refused: no };
+  /* Why: Otherwise the agent works first, and the flow stops at a step that can't ask its model. */
+  const gone = (yield* pickProblemsSteps(q, workspaceId, value!.steps)).filter(
+    ({ optional }) => !optional,
+  );
+  if (gone.length)
+    return {
+      refused: `The workflow ${id} can't start. ${gone.map(({ text }) => text).join(" ")} Change that and hand the issue over again.`,
+    };
   return { id, team, definition: value!, commit: row.commit, why: picked.why };
 }
 

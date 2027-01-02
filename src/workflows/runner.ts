@@ -19,6 +19,7 @@ import {
   type WorkflowStepRow,
 } from "../db";
 import { errorSummary, storable, storableJson } from "../core";
+import { settingsOf } from "./model-pick";
 import { assertRunMove, assertStepMove, BLOCK } from "../issue-flows";
 import { Thing, type Event, type Step } from "../plugins";
 import { canonicalJson } from "../runner-protocol";
@@ -125,7 +126,7 @@ export function callOf(kit: Kit, run: Run, id: string): AnyCall {
     subject: run.subject,
     missing,
     takes: shaped(step, takesOf(run, id)),
-    settings: step.settings?.parse(own.with) ?? {},
+    settings: step.settings?.parse(settingsOf(step, own.with).own) ?? {},
   };
 }
 

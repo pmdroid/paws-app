@@ -50,6 +50,19 @@ export const TEST_INFERENCE: InferenceCatalogue = {
       },
     },
     {
+      name: "east",
+      helpers: {
+        text: [
+          {
+            ...{ format: "openai-chat", path: "/chat/completions" },
+            generate: async () => ({ reason: "unavailable" }),
+          },
+        ],
+      },
+      label: "East",
+      endpoints: { "openai-chat": "https://east.example/v1" },
+    },
+    {
       name: "south",
       label: "South",
       endpoints: { "openai-responses": "https://south.example/v1" },

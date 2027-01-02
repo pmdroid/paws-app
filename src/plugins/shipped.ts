@@ -176,6 +176,13 @@ export const MOVED_PLUGINS: readonly MovedPlugin[] = [
   },
   {
     kind: "extension",
+    id: "issue-match",
+    label: "Issue match",
+    package: "@pmdroid/paws-plugin-issue-match",
+    release: null,
+  },
+  {
+    kind: "extension",
     id: "pylon",
     label: "Pylon",
     package: "@pmdroid/paws-plugin-pylon",
