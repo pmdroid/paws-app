@@ -407,7 +407,7 @@ describe("the pull request execution", () => {
         w.clock.now(),
         null,
         async () => ({ readyForReview: { mode: "checks_passed" } }) as never,
-        async () => false,
+        async () => null,
         async () => null,
       );
     const lane = { head: HEAD, signal: new AbortController().signal } as MergePublication;
@@ -450,7 +450,7 @@ describe("the pull request execution", () => {
             readyForReview: { mode: "green_and_quiet" },
             ...{ ignoreCommentBots: [], reviewApps: [] },
           }) as never,
-        async () => false,
+        async () => null,
         async () => {
           asked++;
           return returns ? { kind: "returned" } : null;

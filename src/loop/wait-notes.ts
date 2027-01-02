@@ -39,7 +39,7 @@ export type WaitNoteState = {
     item: WorkItemRecord,
     missing: RunnerModelUnavailable,
   ) => Steps<boolean>;
-  readonly fixAttemptLimitSteps: (q: Q, item: WorkItemRecord, reason: string) => Steps<number>;
+  readonly fixAttemptLimit: (item: WorkItemRecord, reason: string) => Promise<number>;
 };
 
 export async function noteWaits(
@@ -59,22 +59,34 @@ export async function noteWaits(
   const current = new Set(waits.map((wait) => wait.itemId));
   const faces = state.waitFaces();
   for (const itemId of faces.keys()) if (!current.has(itemId)) faces.delete(itemId);
-  for (const wait of waits)
+  for (const given of waits) {
+    const wait = sortedWait(given);
+    const restart = wait.kind === "runner" ? wait.restart : undefined;
+    const round = restart ? await state.store.run((q) => fixRoundsSteps(q, wait.itemId)) : 0;
+    const face = JSON.stringify([wait, round]);
+    if (faces.get(wait.itemId) === face) continue;
+    const limit = restart ? await restartLimit(state, wait.itemId, restart) : 0;
     await state.store.transaction((q) =>
-      noteWaitSteps(state, q, wait, modelVerdicts?.get(wait.itemId)),
+      noteWaitSteps(state, q, { wait, face, round, limit }, modelVerdicts?.get(wait.itemId)),
     );
+  }
+}
+
+// Why: The limit is in the repository, so only an item whose session shows it reads it.
+async function restartLimit(state: WaitNoteState, itemId: string, reason: string): Promise<number> {
+  const item = await state.store.run(function* (q) {
+    const current = yield* getWorkItemSteps(q, itemId);
+    return current && (yield* sessionProgressSteps(state, q, current)) ? current : null;
+  });
+  return item ? state.fixAttemptLimit(item, reason) : 0;
 }
 
 function* noteWaitSteps(
   state: WaitNoteState,
   q: Q,
-  given: ItemWait,
+  { wait, face, round, limit }: { wait: ItemWait; face: string; round: number; limit: number },
   verdicts?: ItemRunnerVerdicts,
 ): Steps<void> {
-  const wait = sortedWait(given);
-  const round = wait.kind === "runner" && wait.restart ? yield* fixRoundsSteps(q, wait.itemId) : 0;
-  const face = JSON.stringify([wait, round]);
-  if (state.waitFaces().get(wait.itemId) === face) return;
   const item = yield* getWorkItemSteps(q, wait.itemId, wait.kind === "runner" && !!verdicts?.model);
   if (!item || item.version !== wait.version) return;
   if (wait.kind === "runner" && verdicts?.model) {
@@ -112,7 +124,6 @@ function* noteWaitSteps(
     );
   } else if (wait.kind === "runner" && wait.restart) {
     const reason = wait.capped ? OWNER_CAP_WAIT : wait.noRunner;
-    const limit = yield* state.fixAttemptLimitSteps(q, item, wait.restart);
     const restarted = yield* latestRestartEventSteps(q, item.id);
     if (restarted) yield* progress.restart(q, wait.restart, round, restarted.version, limit);
     yield* progress.restartWait(

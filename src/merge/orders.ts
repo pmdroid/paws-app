@@ -65,7 +65,7 @@ import {
   rebaseBudgetForSteps,
   type MergeAsk,
   returnToAgent,
-  type MergeRestart,
+  type PrepareRestart,
   type MergeReturnReason,
 } from "./returns";
 import type { HostPlace } from "./leave-queue";
@@ -294,7 +294,7 @@ export type OrderCapabilities = {
   dependencyHold(q: Q, itemId: string): Steps<readonly string[] | null>;
   mergeLane(item: WorkItemRecord): Promise<string>;
   mergeParallel?(): number;
-  restart?: MergeRestart;
+  prepareRestart?: PrepareRestart;
   voice: MergeVoice;
 };
 
@@ -336,7 +336,7 @@ export function sendBack(
   },
 ): Promise<boolean> {
   return returnToAgent(store, {
-    itemId: item.id,
+    item,
     reason,
     admit,
     handoff,
@@ -345,7 +345,7 @@ export function sendBack(
     ...(report.failedChecks ? { failedChecks: report.failedChecks } : {}),
     ...(report.pullNumber !== undefined ? { pullNumber: report.pullNumber } : {}),
     ...(report.conflict ? { conflict: { ...report.conflict, sessionId: caps.session(item) } } : {}),
-    ...(caps.restart ? { restart: caps.restart } : {}),
+    ...(caps.prepareRestart ? { prepareRestart: caps.prepareRestart } : {}),
     announce: (q, running, attempt, key) =>
       reason === "ci-failed"
         ? caps.voice.status(q, running, report.thought(attempt), key)

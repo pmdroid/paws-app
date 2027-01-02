@@ -32,7 +32,7 @@ export async function waitForReady(
   now: number,
   app: string | null,
   settings: () => Promise<MergeSettings>,
-  fix: (checks: FailedCiCheck[]) => Promise<boolean>,
+  fix: (checks: FailedCiCheck[], url: string | null) => Promise<MergeStep | null>,
   rebase: () => Promise<MergeStep | null>,
 ): Promise<MergeStep | null> {
   const { host, change, head, signal } = published;
@@ -74,8 +74,9 @@ export async function waitForReady(
     const ci = judgeChangeCi(read.state, now);
     if (ci.state === "failed") {
       const failure = await readChangeCi(host, change, head, now, call);
-      if (failure.ci.state === "failed" && (await fix(failure.ci.failedChecks)))
-        return { kind: "returned" };
+      const fixing =
+        failure.ci.state === "failed" && (await fix(failure.ci.failedChecks, current.url));
+      if (fixing) return fixing;
       return {
         kind: "wait",
         reason: "ci",

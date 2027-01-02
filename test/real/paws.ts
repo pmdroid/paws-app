@@ -82,7 +82,7 @@ export async function open(env: Record<string, string>, start?: StartOptions) {
   const paws = await startPaws(env, start);
   try {
     await paws.ready;
-    const { request, session, origin } = await openLocalPaws(paws.server);
+    const { request, session, origin, cookie } = await openLocalPaws(paws.server);
     const send = async (path: string, body?: unknown, method = body ? "POST" : "GET") => {
       const answer = await request(path, {
         method,
@@ -95,7 +95,7 @@ export async function open(env: Record<string, string>, start?: StartOptions) {
     };
     const { store, stop } = paws;
     const { userId, workspaceId } = session;
-    return { store, stop, request, send, origin, userId, workspaceId };
+    return { store, stop, request, send, origin, cookie, userId, workspaceId };
   } catch (error) {
     await paws.stop();
     throw error;

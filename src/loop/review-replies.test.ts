@@ -24,7 +24,6 @@ import {
   unpostedReviewRepliesSteps,
   unreportedReviewReplies,
   type PullFeedbackWait,
-  syncSteps,
 } from "../db";
 import { pullCommentOutcome } from "../../test/pglite-fixtures";
 import type { CodeHost, HostThread, Known } from "../plugins";
@@ -168,7 +167,7 @@ async function setup() {
       });
       return left === "left" ? "removed" : left;
     },
-    fixRoundLimit: () => syncSteps(() => 3),
+    fixAttemptLimit: async () => 3,
     closeoutFindings: async () => [],
     session: (item) => item.sessionKey,
     flush: async () => {},
@@ -894,7 +893,7 @@ describe("comments after the fix rounds are spent get replies once the team answ
   async function asked(via: "comments" | "review") {
     const context = await setup();
     const { db, caps, review, inline } = context;
-    const spent = { ...caps, fixRoundLimit: () => syncSteps(() => 0) };
+    const spent = { ...caps, fixAttemptLimit: async () => 0 };
     await inline({
       id: 9001,
       review: 601,
