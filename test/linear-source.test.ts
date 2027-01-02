@@ -710,27 +710,66 @@ describe("the Linear webhook's health", () => {
     ).toEqual({ ...id, ok: true, detail: "no sign Linear disabled the webhook" });
   });
 
-  test("an hour without webhooks is a warning only while work is open", async () => {
-    const config = { ...CONFIG, webhooks: true };
-    const lastAt = NOW - HOUR - 1;
-    expect(await healthWith(config, { lastAt, openWork: true })).toEqual({
-      ...id,
-      ok: true,
-      level: "warn",
-      detail:
-        "Linear may have disabled the Paws webhook: nothing arrived for over an hour while work is open",
-      fix: expect.stringContaining("Linear"),
-      lastOkAt: lastAt,
-    });
-    for (const quiet of [
-      { lastAt, openWork: false },
-      { lastAt: NOW - HOUR, openWork: true },
-      { lastAt: null, openWork: true },
-    ])
-      expect(await healthWith(config, quiet)).toMatchObject({
-        ok: true,
-        detail: expect.stringContaining("no sign"),
-      });
+  test("hours without webhooks are no warning while work is open", async () => {
+    const deliveries = { lastAt: NOW - HOUR - 1, openWork: true };
+    const row = await healthWith({ ...CONFIG, webhooks: true }, deliveries);
+    expect(row).toEqual({ ...id, ok: true, detail: "no sign Linear disabled the webhook" });
+  });
+
+  async function polling() {
+    const linear = fakeLinear();
+    let now = NOW;
+    const context = contextOf({ ...CONFIG, webhooks: true }, undefined, undefined, () => now);
+    const source = sourceWith(linear);
+    await source.start(context, { callbackUrl: CALLBACK, state: "state-1" });
+    await source.callback(context, { query: { code: "code-1" }, callbackUrl: CALLBACK });
+    const provider = source.provider(context);
+    const createdAt = new Date(NOW).toISOString();
+    linear.issueSessions = [
+      {
+        ...{ id: "session-1", status: "active", createdAt, updatedAt: createdAt },
+        appUser: { id: "app-user" },
+        issue: { id: "issue-1", team: { id: "team-1", key: "ENG" } },
+      },
+    ];
+    const pollAt = async (at: number) => {
+      now = at;
+      const { events } = await provider.poll(null);
+      expect(events.map(({ eventId }) => eventId)).toContain("session:session-1:created");
+      return context.stored.values.get("webhook-missed-at");
+    };
+    return { provider, createdAt, pollAt };
+  }
+
+  test("a start from an assignment notification counts as arrived by webhook", async () => {
+    const { provider, createdAt, pollAt } = await polling();
+    const action = "issueAssignedToYou";
+    const issue = { id: "issue-1", teamId: "team-1" };
+    const notification = { id: "n-1", type: action, userId: "app-user", issueId: issue.id, issue };
+    const scope = { organizationId: "org", oauthClientId: "client-1", appUserId: "app-user" };
+    const payload = { ...scope, type: "AppUserNotification", action, createdAt, notification };
+    const result = await provider.webhook(delivery(payload, "delivery-n-1"));
+    const events = [{ eventId: "session:session-1:created" }];
+    expect(result).toMatchObject({ connectionChanges: [{ externalId: issue.id }], events });
+    expect(await pollAt(NOW + HOUR)).toBeUndefined();
+    expect(await provider.webhookHealth!()).toMatchObject({ ok: true });
+  });
+
+  test("a missed session counts once, and the next session webhook clears it", async () => {
+    const { provider, createdAt, pollAt } = await polling();
+    const missedAt = NOW + 3 * 60_000;
+    expect(await pollAt(NOW + 60_000)).toBeUndefined();
+    expect(await pollAt(missedAt)).toBe(missedAt);
+    expect(await pollAt(missedAt + 60_000)).toBe(missedAt);
+    expect(await provider.webhookHealth!()).toMatchObject({ ok: false });
+    const at = missedAt + 90_000;
+    const issue = { id: "issue-2", identifier: "ENG-2" };
+    const agentSession = { id: "session-2", creatorId: "linear-ada", createdAt, issue };
+    const scope = { type: "AgentSessionEvent", action: "created", organizationId: "org" };
+    const payload = { ...scope, createdAt, webhookTimestamp: at, agentSession };
+    await provider.webhook({ ...delivery(payload, "delivery-2"), receivedAtMs: at });
+    expect(await pollAt(missedAt + 120_000)).toBe(missedAt);
+    expect(await provider.webhookHealth!()).toMatchObject({ ok: true });
   });
 });
 
@@ -1239,7 +1278,7 @@ describe("Linear source in the source host", () => {
     }
   });
 
-  test("webhooks that stop while work is open show on Health and the overview alike", async () => {
+  test("a session whose webhook never arrived shows on Health and the overview alike", async () => {
     const store = await tempStore();
     const wired = await wireLinear(store.db, fakeLinear(), undefined, {
       env: { PAWS_WEBHOOKS: "1" },
@@ -1255,8 +1294,15 @@ describe("Linear source in the source host", () => {
 
       const lastOkAt = Date.now() - 2 * 60 * 60_000;
       await setSyncCursor(store.db, "linear:webhook", lastOkAt);
+      expect(await webhookRow()).toMatchObject({ ok: true, fix: null });
+      await seed(store.db, (q) =>
+        q.orm
+          .update(q.t.issueSourceState)
+          .set({ key: "webhook-missed-at", value: { v: Date.now() + 1 } })
+          .where(eq(q.t.issueSourceState.key, "webhook-session-at")),
+      );
       const row = await webhookRow();
-      expect(row).toMatchObject({ ok: true, level: "warn" });
+      expect(row).toMatchObject({ ok: false });
       expect(await host.alerts("workspace")).toEqual([
         {
           id: "issue-provider:linear",
