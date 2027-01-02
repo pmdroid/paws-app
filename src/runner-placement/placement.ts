@@ -48,7 +48,7 @@ import {
   type Steps,
   lockAgentAccountSteps,
 } from "../db";
-import { apiKeyUsedUp, repositoryIdOf, sameModel } from "../core";
+import { repositoryIdOf, sameModel } from "../core";
 import type {
   EligibleRunner,
   PlacementAccount,
@@ -429,11 +429,9 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
           "auth",
           "provider",
           "model",
-          ...(input.prepare ? [] : (["runner"] as const)),
-          ...(input.prepare || quota?.state === "low" ? [] : (["quota"] as const)),
+          ...(input.prepare ? [] : (["runner", "quota"] as const)),
         ],
       });
-    if (quota?.state === "low" && kind !== "quota") observations.push({ ...base, state: "low" });
     for (const observation of observations) yield* recordAccountObservationSteps(q, observation);
     if (kind !== "quota") return null;
     return yield* quotaRecheckAtSteps(q, commandId, owner.workspaceId);
@@ -751,14 +749,11 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
     const result = input.result;
     if ((!result && !input.failure) || (result && result.commandId !== input.commandId))
       throw new Error("Runner result is not bound to its command");
-    const selected = input.profile?.model;
-    const missing = selected
-      ? [selected, selected.replace(/\[1m\]$/i, "")].find((id) =>
-          new RegExp(
-            `Agent does not advertise model ${id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\.?(?:\\s|$)`,
-          ).test(result?.errorMessage ?? ""),
-        )
-      : undefined;
+    const agentFailure = result?.agentFailure;
+    const missing =
+      agentFailure?.kind === "model_not_listed" && input.profile?.model
+        ? agentFailure.model
+        : undefined;
     /* Invariant: A replay after a restart repeats the recorded decision without counting usage
      * again.
      */
@@ -779,17 +774,15 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
       now: input.finishedAt,
     });
     const usedUp =
-      found.kind === "quota" &&
       found.quota?.resetsAt === null &&
-      apiKeyUsedUp(result?.errorMessage);
+      agentFailure?.kind === "usage_limit" &&
+      agentFailure.keyUsedUp === true;
     const workspaceKeyFailed =
       (found.kind === "auth" || usedUp) && (yield* usedWorkspaceKeySteps(q, input.commandId));
     const classified: typeof found = workspaceKeyFailed ? { kind: "auth", quota: null } : found;
     const quota = classified.quota;
     const retryable =
-      input.failure === "heartbeat_lost" ||
-      classified.kind === "auth" ||
-      quota?.state === "exhausted";
+      input.failure === "heartbeat_lost" || classified.kind === "auth" || quota !== null;
     const success =
       !input.failure &&
       !retryable &&
@@ -818,7 +811,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
           ? "success"
           : classified.kind === "auth"
             ? "auth_required"
-            : quota?.state === "exhausted"
+            : quota
               ? "quota_exhausted"
               : (input.failure ?? "error"),
       resolvedModel: model,
@@ -828,7 +821,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
           : result?.reviewText
             ? Buffer.byteLength(result.reviewText)
             : 0,
-      resetsAt: quota?.state === "exhausted" ? quota.resetsAt : null,
+      resetsAt: quota?.resetsAt ?? null,
     });
     const accountUsage = yield* commandAccountSteps(q, input.commandId);
     if (
@@ -862,13 +855,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
           startedAt: usage.startedAt,
           prepare: usage.purpose === "prepare",
         });
-    if (
-      usage.agent &&
-      runsAsDefault &&
-      quota?.state === "exhausted" &&
-      quota.resetsAt === null &&
-      recheckAt
-    )
+    if (usage.agent && runsAsDefault && quota?.resetsAt === null && recheckAt)
       yield* setRunnerAgentCooldownSteps(q, input.runnerId, usage.agent, recheckAt);
     if (missing && usage.agent && !(input.profile && needsProviderRoute(q, input.profile)))
       yield* dropCatalogModelSteps(q, {
@@ -881,7 +868,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
       ...(missing ? { modelMissing: missing } : {}),
       retryable: retryable || modelConflict,
       ...(workspaceKeyFailed ? { workspaceKeyFailed } : {}),
-      ...(quota?.state === "exhausted"
+      ...(quota
         ? {
             usageLimit: {
               resetsAt: quota.resetsAt,

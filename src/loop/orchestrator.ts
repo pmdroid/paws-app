@@ -199,6 +199,7 @@ import {
   type Deferred,
   type SessionActivityState,
 } from "./session-activity";
+import { afterAgentFailure } from "./agent-failure";
 import { closeStoppedChange } from "./close-change";
 import {
   canReportProgressSteps,
@@ -461,7 +462,6 @@ import {
   RunnerSlotsBusyError,
   assertQuestionOwner,
   AgentServiceError,
-  isAgentServiceError,
   USAGE_LIMIT_RETRY_MS,
   usageLimitNotice,
   systemClock,
@@ -4157,7 +4157,9 @@ export class Orchestrator {
       const { attribution } = executed.run;
       const rejected =
         attribution && new CommitAttributionRejected(executed.run.errorMessage ?? "", attribution);
-      if (executed.run.stopReason === "error" && !toolCalled) {
+      const { agentFailure } = executed.run;
+      const next = executed.run.stopReason === "error" ? afterAgentFailure(agentFailure) : null;
+      if (executed.run.stopReason === "error" && !toolCalled && next !== "fail") {
         const error =
           rejected ??
           new Error(executed.run.errorMessage ?? "The agent stopped before it started.");
@@ -4171,8 +4173,8 @@ export class Orchestrator {
           (await this.askOutOfMemory(finished, run.id, executed.run.errorMessage)))
       )
         return;
-      if (executed.run.stopReason === "error" && isAgentServiceError(executed.run.errorMessage))
-        throw new AgentServiceError(executed.run.errorMessage!);
+      if (next === "retry")
+        throw new AgentServiceError(executed.run.errorMessage ?? "The agent's provider failed.");
       const sendBack =
         returned?.payloadDigest === ATTRIBUTION_RETURN
           ? null
@@ -4208,7 +4210,7 @@ export class Orchestrator {
       if (executed.run.stopReason !== "end_turn") {
         await this.fail(
           finished,
-          executed.run.stopReason,
+          next === "fail" && agentFailure ? agentFailure.kind : executed.run.stopReason,
           executed.run.errorMessage ?? `Run stopped (${executed.run.stopReason}).`,
           rejected,
         );

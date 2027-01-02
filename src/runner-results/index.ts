@@ -49,7 +49,6 @@ import {
   type RunnerCommand,
   type RunnerProfile,
   type RunnerResult,
-  withSignedOutAuth,
   runnerRefusal,
 } from "../runner-protocol";
 import { RunnerWorkFencedError, runnerFailureStatus, type RunnerWork } from "../runner-work";
@@ -153,7 +152,7 @@ export function* recordRunnerResultSteps(
   if (command.type === "review" && input.settleTurnSteps)
     yield* input.settleTurnSteps(q, {
       ...{ commandId: command.id, runnerId: input.runnerId, profile: command.profile },
-      result: command.type === "review" ? withSignedOutAuth(result) : result,
+      result,
       finishedAt: at,
     });
   const sent = { runId: input.runId, generation: input.generation, commandId: command.id };

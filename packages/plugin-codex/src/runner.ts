@@ -1,5 +1,6 @@
 import { agentLimit, type AgentLimit, type AgentRunnerSide } from "../../../src/plugins/api";
 import { startCodexTurn } from "./run-home";
+import { codexFailure } from "./failure";
 import { codexReview } from "./review";
 import { codexSession } from "./session";
 
@@ -108,7 +109,7 @@ export const codexRunner = {
   review: codexReview,
   stopHook: true,
   lateReplyMs: null,
-  limitError: (data) => data.codexErrorInfo === "usageLimitExceeded",
+  failureOf: codexFailure,
   startTurn: startCodexTurn,
   session: codexSession,
 } satisfies AgentRunnerSide;

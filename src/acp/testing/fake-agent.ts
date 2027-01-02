@@ -705,7 +705,7 @@ async function runSteps(steps: FakeStep[], prompt: number | string | null): Prom
       send({
         jsonrpc: "2.0",
         id: prompt,
-        error: { code: -32603, message: step.message, data: step.data },
+        error: { code: step.code ?? -32603, message: step.message, data: step.data },
       });
       return true;
     }

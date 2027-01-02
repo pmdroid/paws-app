@@ -20,7 +20,6 @@ export interface AgentProgram {
     package: PerPlatform;
     command: PerPlatform;
     args: string[];
-    limitPhrases: string[];
     restoresSessions: boolean;
     /* Invariant: Older versions whose saved sessions this version was tested to import. Others start a new session. */
     sessionVersions?: string[];

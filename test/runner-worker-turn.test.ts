@@ -12,7 +12,6 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { withoutJournalTime, type RunnerCommand } from "../src/runner-protocol";
-import { AgentServiceError, isAgentServiceError, isTransient } from "../src/core";
 import { setJournalSink } from "../src/journal";
 import { openExecutionJournal } from "../src/runner-journal";
 import { executeRunnerCommand } from "../src/runner-worker";
@@ -412,15 +411,19 @@ test.each([
   }
 });
 
-test("a thrown provider error still qualifies for a retry", async () => {
-  const thrown = await thrownTurn(() => new Error("API Error: 529 overloaded"));
+test("a thrown provider error keeps its kind", async () => {
+  const thrown = await thrownTurn(
+    () =>
+      new Error(
+        'API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}',
+      ),
+  );
   try {
     expect(thrown.outcome).toHaveProperty("result");
     const result = JSON.parse(readFileSync(join(thrown.outputDirectory, "result.json"), "utf8"));
     const message = result.run.errorMessage;
     expect(message).toBe("Run failed during agent: api_error: temporary provider failure.");
-    expect(isAgentServiceError(message)).toBe(true);
-    expect(isTransient(new AgentServiceError(message))).toBe(true);
+    expect(result.run.agentFailure).toEqual({ kind: "provider" });
   } finally {
     rmSync(thrown.root, { recursive: true, force: true });
   }
@@ -456,10 +459,40 @@ test("a thrown worker failure that cannot write result.json leaves no staging fi
 
 test("a recognised provider failure keeps the agent's own message beside its cause", async () => {
   expect(
-    await failedTurn({ errorMessage: "API Error: 500 database unavailable", durationMs: 4_000 }),
+    await failedTurn({
+      errorMessage: "API Error: 500 database unavailable",
+      agentFailure: { kind: "provider" },
+      durationMs: 4_000,
+    }),
   ).toBe(
     "Run failed during agent: api_error: temporary provider failure. API Error: 500 database unavailable. The turn ran 4 seconds.",
   );
+});
+
+test("an unknown agent failure is logged with its agent and version, without keys", async () => {
+  const key = "account-key-0123456789";
+  const lines: string[] = [];
+  const restore = setJournalSink((line) => lines.push(line));
+  try {
+    const thrown = await thrownTurn(() =>
+      Object.assign(new Error(`Zzyzx ${key} sk-abcdefghijklmnopqrstuvwxyz`), { code: -32603 }),
+    );
+    try {
+      const written = readFileSync(join(thrown.outputDirectory, "result.json"), "utf8");
+      expect(JSON.parse(written).run.agentFailure).toEqual({ kind: "unknown" });
+      expect(lines.filter((line) => line.includes("agent failure unknown"))).toEqual([
+        expect.stringMatching(/agent=claude version=\S+ message=Zzyzx \[redacted\] \[redacted\]$/),
+      ]);
+      for (const text of [written, ...lines]) {
+        expect(text).not.toContain(key);
+        expect(text).not.toContain("sk-abcdefghij");
+      }
+    } finally {
+      rmSync(thrown.root, { recursive: true, force: true });
+    }
+  } finally {
+    restore();
+  }
 });
 
 test("a review's offered tool goes out as a tool event and its answer reaches the agent", async () => {

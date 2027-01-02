@@ -43,7 +43,6 @@ import { z } from "zod";
 import type { WorkspacePrincipal } from "../workspace";
 import type { RunnerWork } from "../runner-work";
 import {
-  AGENT_SIGNED_OUT,
   agentNotReady,
   runnerFailureStatus,
   RunnerCommandSchema,
@@ -80,7 +79,6 @@ function runtimeUnavailable(result: RunnerHealthResult, agent: string) {
   return (
     result.stopReason === "error" &&
     !result.authRequired &&
-    !AGENT_SIGNED_OUT.test(message) &&
     (message === RUNTIME_UNAVAILABLE ||
       agentNotReady(agent, message) ||
       STARTUP_FAILURE.test(message))

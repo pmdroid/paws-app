@@ -9,7 +9,6 @@ import {
   AgentServiceError,
   HostDiskFullError,
   hostDiskFullReason,
-  isAgentServiceError,
   isHostDiskFull,
   isTransient,
   normalizeFailure,
@@ -126,25 +125,6 @@ test("resume retry spread keeps at least eighty percent of the delay and caps sp
 });
 
 test("agent service errors are the provider's temporary failures, not the task's", () => {
-  for (const message of [
-    "Internal error",
-    "Internal error: API Error: 500 Internal server error. This is a server-side issue, usually temporary — try again in a moment.",
-    "API Error: 529 overloaded_error",
-    "API Error: 503 Service Unavailable",
-    "Reconnecting... 2/5 (Selected model is at capacity. Please try a different model.)",
-    "model is at capacity",
-  ])
-    expect(isAgentServiceError(message), message).toBe(true);
-  for (const message of [
-    undefined,
-    "You've hit your session limit. Retry-After: 120",
-    "Candidate attribution rejected: every new commit must use the authorized App bot as author",
-    "Run stopped (max_tokens).",
-    "API Error: 400 invalid_request_error",
-    "Runner is at capacity.",
-    "Selected model is unavailable.",
-  ])
-    expect(isAgentServiceError(message), String(message)).toBe(false);
   expect(isTransient(new AgentServiceError("Internal error"))).toBe(true);
 });
 

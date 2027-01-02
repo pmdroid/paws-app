@@ -5,6 +5,7 @@ import {
   type SessionConfigOption,
 } from "@agentclientprotocol/sdk";
 import { agentRunner, runnerAgents } from "../plugins";
+import { ModelNotListed } from "./agent-failure";
 import type { InferenceRoute } from "../runner-protocol";
 import type { TurnProfile } from "./types";
 
@@ -158,7 +159,7 @@ export async function selectSessionProfile(
       !modelConfig ||
       !sessionModel(configuration).models.some((model) => model.id === selectedModel)
     )
-      throw new Error(`Agent does not advertise model ${selectedModel}`);
+      throw new ModelNotListed(selectedModel);
     const response = await ctx.request(methods.agent.session.setConfigOption, {
       sessionId: session.sessionId,
       configId: modelConfig.id,

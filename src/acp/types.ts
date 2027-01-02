@@ -236,6 +236,7 @@ export interface RunAgentResult {
   handedOver?: boolean;
   handoverFailure?: "commit" | "snapshot" | "publication";
   failureReason?: RunnerResult["failureReason"];
+  agentFailure?: RunnerResult["agentFailure"];
   missingObjects?: { commit: string; objects: string[] };
   attribution?: RunnerResult["attribution"];
   toolFailure?: RunnerResult["toolFailure"];

@@ -15,7 +15,6 @@ const program = {
     package: names,
     command: "bin/opencode",
     args: ["acp"],
-    limitPhrases: [],
     restoresSessions: true,
   },
   lockfile,

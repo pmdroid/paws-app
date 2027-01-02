@@ -52,6 +52,7 @@ import {
   RUNNER_LEASE_GRACE_MS,
   checkRunnerCommand,
   type RunnerCommand,
+  type RunnerResult,
   type RunnerInputFile,
 } from "../../src/runner-protocol";
 import {
@@ -974,7 +975,11 @@ export async function probeRunnerBackend(
       );
       return;
     }
-    const stoppedWith = async (errorMessage: string, sessionId: string) => {
+    const stoppedWith = async (
+      errorMessage: string,
+      sessionId: string,
+      agentFailure?: RunnerResult["agentFailure"],
+    ) => {
       const record = await item();
       const run = followTurn(backend, record.id)(input(record));
       const command = await next();
@@ -990,16 +995,22 @@ export async function probeRunnerBackend(
         runId: command.runId,
         generation: command.generation,
         token: stopGrant.token,
-        result: { ...result(command), stopReason: "error", errorMessage, sessionId },
+        result: {
+          ...result(command),
+          ...{ stopReason: "error", errorMessage, sessionId },
+          ...(agentFailure ? { agentFailure } : {}),
+        },
       });
       assert.equal((await run).stopReason, "error");
       return record;
     };
-    const usageLimited = await stoppedWith(
-      "You've hit your usage limit. Your limit resets in 2h.",
-      "limited-session",
-    );
-    const tooLong = await stoppedWith("Prompt is too long", "too-long-session");
+    const usageLimited = await stoppedWith("usage limit reached", "limited-session", {
+      kind: "usage_limit",
+      resetsAt: Date.now() + 7_200_000,
+    });
+    const tooLong = await stoppedWith("too long", "too-long-session", {
+      kind: "context_too_long",
+    });
     await reportRunnerVersion(runnerId, CURRENT_RUNNER_RELEASE, Date.now());
     const continued: Record<string, string | null> = {};
     for (const [name, record] of [
@@ -2416,7 +2427,7 @@ export async function probeRunnerBackend(
       result: {
         ...result(secondAttempt),
         stopReason: "error",
-        errorMessage: "You've hit your session limit. Retry-After: 120",
+        agentFailure: { kind: "usage_limit", resetsAt: now + 120_000 },
       },
     });
     const secondStop = await next(hostIds[1]!, false);
@@ -2598,7 +2609,7 @@ export async function probeRunnerBackend(
       result: {
         ...result(artifactCommand),
         stopReason: "error",
-        errorMessage: "You've hit your session limit. Retry-After: 120",
+        agentFailure: { kind: "usage_limit", resetsAt: now + 120_000 },
       },
     });
     await setRunner(hostIds[0]!, { lastSeenAt: now - 60_001 - RUNNER_LEASE_GRACE_MS });

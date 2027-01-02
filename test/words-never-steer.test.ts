@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eq, isNotNull, ne } from "drizzle-orm";
-import type { AcpEvent } from "../src/acp";
+import { agentFailureOf, type AcpEvent } from "../src/acp";
 import {
   CommitAttributionRejected,
   FakeClock,
@@ -51,6 +51,7 @@ import {
   rewrittenSummary,
   type CloseoutCause,
 } from "../src/loop/closeout-recovery";
+import { afterAgentFailure } from "../src/loop/agent-failure";
 import { finishOpenedSessions } from "../src/loop/session-done";
 import { parkMerge } from "../src/merge";
 import type { PullCi } from "../src/merge/readiness";
@@ -101,6 +102,7 @@ import {
   type RunnerResult,
   type RunnerToolFailure,
 } from "../src/runner-protocol";
+import { classifyAgentFailure } from "../src/runner-placement";
 import { openRunnerRuntime } from "../src/runner-runtime";
 import { commitRejection } from "./commit-rejection";
 import { workRefusal } from "./paws-refusal";
@@ -907,3 +909,42 @@ test("a rejected commit and a failed tool lead to the same next step with other 
     ],
   });
 }, 60_000);
+
+test("an agent's own codes lead to the same next step with other words", async () => {
+  const now = Date.now();
+  const resetsAt = now + HOUR_MS;
+  const story = async (words: Words) => {
+    const failed = (agent: string, message: string, code: number, data?: object) => {
+      const said = words.changed ? OTHER : message;
+      const agentFailure = agentFailureOf(agent, Object.assign(new Error(said), { code, data }));
+      const result = { stopReason: "error", errorMessage: said, agentFailure } as RunnerResult;
+      const { kind, quota } = classifyAgentFailure({ result, now });
+      return [afterAgentFailure(agentFailure), kind, quota?.cooldownUntil ?? null];
+    };
+    const inside = -32603;
+    return [
+      failed("claude", "You've hit your weekly limit", -32003, {
+        resetsAt: new Date(resetsAt).toISOString(),
+      }),
+      failed("codex", "You've hit your usage limit.", -32003, {
+        resetsAt: new Date(resetsAt).toISOString(),
+      }),
+      failed("claude", "Not logged in", inside, { errorKind: "authentication_failed" }),
+      failed("claude", "Overloaded", inside, { errorKind: "overloaded" }),
+      failed("codex", "The model does not exist", inside, { codexErrorInfo: "modelNotFound" }),
+      failed("codex", "Too long", inside, { codexErrorInfo: "contextWindowExceeded" }),
+      failed("codex", "Not allowed", inside, { codexErrorInfo: "cyberPolicy" }),
+      failed("acme-agent", "Monthly allowance gone", inside),
+    ];
+  };
+  expect(await sameDecisions(story)).toEqual([
+    ["retry", "quota", resetsAt],
+    ["retry", "quota", resetsAt],
+    [null, "auth", null],
+    ["retry", "provider", null],
+    ["retry", "model", null],
+    ["fail", "task", null],
+    ["fail", "task", null],
+    ["retry", "task", null],
+  ]);
+});

@@ -12,7 +12,6 @@ import {
   type Q,
   type Steps,
 } from "../db";
-import { quotaSignal } from "../core";
 type SessionHolder = {
   runnerId: string;
   agent: string;
@@ -35,12 +34,9 @@ export function* sessionHolderSteps(q: Q, itemId: string): Steps<SessionHolder |
     const result = JSON.parse(row.payload) as {
       stopReason?: string;
       sessionId?: string;
-      errorMessage?: string;
+      agentFailure?: { kind?: string };
     };
-    const resumable =
-      result.stopReason !== "error" ||
-      (result.errorMessage !== undefined &&
-        quotaSignal(result.errorMessage, row.receivedAt)?.state === "exhausted");
+    const resumable = result.stopReason !== "error" || result.agentFailure?.kind === "usage_limit";
     return command.runnerId &&
       command.runId &&
       command.profile?.agent &&

@@ -352,6 +352,39 @@ test("a turn error keeps the agent's error data in the error message", async () 
   expect(result.errorMessage).toContain("You've hit your usage limit. Try again in 3 hours.");
 });
 
+test.each(["claude", "codex"])(
+  "%s's own code for a spent plan reaches the result in any words",
+  async (agent) => {
+    const layout = await layoutRepo();
+    const resetsAt = Date.now() + 3_600_000;
+    const files = await writeScript(layout.root, {
+      steps: [
+        {
+          type: "turn_error",
+          code: -32003,
+          message: "Zzyzx",
+          data: { resetsAt: new Date(resetsAt).toISOString() },
+        },
+      ],
+    });
+    const result = await runAgent({
+      profile: { agent, model: null },
+      role: "implementer",
+      itemId: "ENG-1",
+      runId: "run-limit",
+      prompt: "work",
+      worktreePath: layout.worktree,
+      pawsRoot: layout.pawsRoot,
+      home: layout.home,
+      command: process.execPath,
+      args: fakeAgentArgs(files),
+      env: agentEnv(),
+      onEvent: () => undefined,
+    });
+    expect(result.agentFailure).toEqual({ kind: "usage_limit", resetsAt });
+  },
+);
+
 test.each([
   {
     options: [{ label: "Accept as a pre-existing runner failure and proceed", value: "proceed" }],

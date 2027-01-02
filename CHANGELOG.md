@@ -7,6 +7,8 @@ Changes that need action on upgrade come first in each entry. Settings are in th
 ### Changed
 
 - **Release the runner first and update Paws right after it, with no work running.** Paws and the runner now send a code when a request is refused, a commit is rejected or a check tool fails, and nothing falls back to the older sentences. Until both are updated, a turn whose commits Paws rejects can hang or fail instead of going back to the agent.
+- **Update the Claude Code, Codex and OpenCode plugins together with Paws.** The agent's plugin now says what kind of failure an error is: usage limit, signed out, provider, missing model, session too long, refusal or unknown. Paws no longer reads the agent's wording. A session that is too long and a refused request end the turn with that reason, and an unknown failure is tried again and written to the runner's log with the agent and its version.
+- **An agent's plugin has no `limitPhrases` any more**, and Paws refuses a program that still has it. Paws tries the turn of such an agent again after any error but the protocol's own sign-in error ([Name the program of a coding agent](docs/plugins.md#name-the-program-of-a-coding-agent)).
 - **Answers to questions that were open before the update can be asked for once more**, when Closeout asked because the branch was rewritten. Paws didn't save the cause of those questions.
 - **The repositories page marks the file that is broken**, `closeout.yaml` too, and shows **Missing policy** only when the file isn't there.
 

@@ -102,10 +102,8 @@ export {
 } from "./events";
 
 export {
-  AGENT_SIGNED_OUT,
   agentNotReady,
   agentNotReadyMessage,
-  withSignedOutAuth,
   RUNNER_RESULT_BODY_LIMIT,
   RunnerResultSchema,
   RunnerHelperResultSchema,

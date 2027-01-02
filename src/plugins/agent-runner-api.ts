@@ -111,6 +111,34 @@ export type AgentSignInFiles = Readonly<{
   expiresAt(path: string, text: string): number | null;
 }>;
 
+/* Why: What an agent answered when a turn failed. `code` and `data` are those of its JSON-RPC error. A review command gives only a `message`. */
+export type AgentError = Readonly<{
+  code: number | null;
+  data: Readonly<Record<string, unknown>>;
+  message: string;
+  now: number;
+}>;
+
+/* Why: What a failure means for Paws:
+ * "usage_limit" waits for `resetsAt`. `keyUsedUp` marks a key without credit, which no waiting fixes.
+ * "signed_out" asks for a new sign-in.
+ * "provider" means that the provider is overloaded or refuses this account or place.
+ * "model_missing" means that the account can't use the model.
+ * "context_too_long" and "refusal" end the turn, because another try gives the same answer.
+ * "unknown" is tried again.
+ */
+export type AgentFailure =
+  | Readonly<{ kind: "usage_limit"; resetsAt?: number; keyUsedUp?: true }>
+  | Readonly<{
+      kind:
+        | "signed_out"
+        | "provider"
+        | "model_missing"
+        | "context_too_long"
+        | "refusal"
+        | "unknown";
+    }>;
+
 /* Security: What one agent may use on a runner. It ships with the runner. An installed package can't bring its own. */
 export interface AgentRunnerSide {
   label: string;
@@ -148,8 +176,8 @@ export interface AgentRunnerSide {
   stopHook: boolean;
   /* Why: How long the rest of a reply can come after the agent ended its turn. */
   lateReplyMs: number | null;
-  /* Why: Whether the data of a failed request says that the account's limit is spent. */
-  limitError: ((data: Readonly<Record<string, unknown>>) => boolean) | null;
+  /* Invariant: The only place that reads the agent's own codes and words. Codes and data come first, words last. "unknown" is the right answer for anything else. */
+  failureOf(error: AgentError): AgentFailure;
   startTurn(input: AgentTurnInput): Promise<AgentTurnStart>;
   session: AgentSessionSupport;
 }

@@ -46,7 +46,6 @@ export default function plugin(): AgentProvider {
         package: names,
         command: "bin/bun",
         args: programArguments(),
-        limitPhrases: [],
         restoresSessions: false,
       },
       lockfile,

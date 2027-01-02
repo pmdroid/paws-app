@@ -28,10 +28,9 @@ import {
 } from "../src/db";
 import { createRemoteAgentRunner } from "../src/runner-backend";
 import { createRunnerControl } from "../src/runner-control";
-import { describeRunnerFailure } from "../src/runner-failure";
 import { createRunnerHealth } from "../src/runner-health";
 import { createRunnerPlacement } from "../src/runner-placement";
-import type { RunnerCommand } from "../src/runner-protocol";
+import type { RunnerCommand, RunnerResult } from "../src/runner-protocol";
 import { createRunnerResults } from "../src/runner-results";
 import { createRunnerWork } from "../src/runner-work";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
@@ -40,31 +39,23 @@ import { localGitRemotes } from "./local-git-remote";
 import { tempStore } from "./pglite";
 
 const GITHUB_URL = "https://github.com/acme/fixture.git";
-const LIMIT = "You've hit your session limit. Retry-After: 120";
 const readLocally = localGitRemotes();
 
 test("an uninterrupted usage-limit result with a candidate pauses until a resume", async () => {
   const result = await usageLimitScenario(false);
-  expect(result.paused, result.detail).toEqual({ resetsAt: result.limitedAt + 120_000 });
+  expect(result.paused, result.detail).toEqual({ resetsAt: result.resetsAt });
   expect(result.limitedReceipt, result.detail).toMatchObject({ outcome: "quota_exhausted" });
   expect(result.cancelAcknowledged, result.detail).toBe(true);
   expect(result.finished, result.detail).toMatchObject({ stopReason: "end_turn" });
   expect(result.head, result.detail).toBe(result.candidateSha);
 }, 60_000);
 
-test("a run ending on Codex's usage-limit text pauses the account until the stated time and is not retried first", async () => {
-  const reset = new Date(2030, 10, 11, 6, 35).getTime();
-  const result = await usageLimitScenario(
-    false,
-    "resume",
-    `Run failed during agent: ${describeRunnerFailure(
-      new Error(
-        "Internal error: You've hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits or try again at Nov 11th, 2030 6:35 AM.",
-      ),
-      [],
-      true,
-    )}`,
-  );
+test("a run ending on a usage limit pauses the account until the stated time and is not retried first", async () => {
+  const reset = Date.parse("2030-11-11T06:35:00Z");
+  const result = await usageLimitScenario(false, "resume", {
+    kind: "usage_limit",
+    resetsAt: reset,
+  });
   expect(result.paused, result.detail).toEqual({ resetsAt: reset });
   expect(result.policyAtPause?.cooldownUntil, result.detail).toBe(reset);
   expect(result.limitedReceipt, result.detail).toMatchObject({ outcome: "quota_exhausted" });
@@ -75,7 +66,7 @@ test("a run ending on Codex's usage-limit text pauses the account until the stat
 
 test("a usage-limit pause ends as soon as the agent is ready on a runner again", async () => {
   const result = await usageLimitScenario(false, "cooldown");
-  expect(result.paused, result.detail).toEqual({ resetsAt: result.limitedAt + 120_000 });
+  expect(result.paused, result.detail).toEqual({ resetsAt: result.resetsAt });
   expect(result.finished, result.detail).toMatchObject({ stopReason: "end_turn" });
   expect(result.head, result.detail).toBe(result.candidateSha);
 }, 20_000);
@@ -84,7 +75,7 @@ test("a restart between the usage receipt commit and candidate processing still 
   const result = await usageLimitScenario(true);
   expect(result.shutdown, result.detail).toBeInstanceOf(PawsShutdown);
   expect(result.detachedCancels, result.detail).toBe(0);
-  expect(result.paused, result.detail).toEqual({ resetsAt: result.limitedAt + 120_000 });
+  expect(result.paused, result.detail).toEqual({ resetsAt: result.resetsAt });
   expect(result.cancelAcknowledged, result.detail).toBe(true);
   expect(result.finished, result.detail).toMatchObject({ stopReason: "end_turn" });
   expect(result.head, result.detail).toBe(result.candidateSha);
@@ -95,7 +86,7 @@ test("a restart between the usage receipt commit and candidate processing still 
 
 test("updated agent settings release a quota wait without resuming the exhausted provider", async () => {
   const result = await usageLimitScenario(false, "profiles");
-  expect(result.paused, result.detail).toEqual({ resetsAt: result.limitedAt + 120_000 });
+  expect(result.paused, result.detail).toEqual({ resetsAt: result.resetsAt });
   expect(result.agents, result.detail).toEqual(["claude", "codex"]);
   expect(result.finished, result.detail).toMatchObject({ stopReason: "end_turn" });
   expect(result.activePauses, result.detail).toBe(0);
@@ -121,11 +112,10 @@ for (const wake of ["foreign-workspace", "foreign-owner"] as const) {
 }
 
 test("a used-up workspace key holds the work for an admin instead of pausing or retrying it", async () => {
-  const failure = usageLimitScenario(
-    false,
-    "workspace-key",
-    "Your credit balance is too low to access the Anthropic API.",
-  );
+  const failure = usageLimitScenario(false, "workspace-key", {
+    kind: "usage_limit",
+    keyUsedUp: true,
+  });
   expect(
     await failure.then(
       () => null,
@@ -138,11 +128,10 @@ test("a used-up workspace key holds the work for an admin instead of pausing or 
 }, 60_000);
 
 test("a used-up workspace key moves the work to the member's account once members pay", async () => {
-  const failure = usageLimitScenario(
-    false,
-    "handed-over-key",
-    "Your credit balance is too low to access the Anthropic API.",
-  );
+  const failure = usageLimitScenario(false, "handed-over-key", {
+    kind: "usage_limit",
+    keyUsedUp: true,
+  });
   const error = await failure.then(
     () => null,
     (caught: unknown) => caught,
@@ -166,7 +155,7 @@ async function usageLimitScenario(
     | "before-pause"
     | "workspace-key"
     | "handed-over-key" = "resume",
-  limitMessage = LIMIT,
+  limit?: RunnerResult["agentFailure"],
 ) {
   const switchProfiles = wake === "profiles";
   const workspaceKey = wake === "workspace-key" || wake === "handed-over-key";
@@ -324,6 +313,7 @@ async function usageLimitScenario(
 
   const shutdown = new AbortController();
   let limitedAt = 0;
+  const resetsAt = Date.now() + 120_000;
   let limitedCommand = "";
   let recoveredBeforePause = false;
   let limitedPlacementReads = 0;
@@ -496,7 +486,7 @@ async function usageLimitScenario(
               agentExited: true,
               candidateSha,
               identity: { session: `session-${command.id}`, model: "fixture", provider: "fixture" },
-              ...(limited ? { errorMessage: limitMessage } : {}),
+              ...(limited ? { agentFailure: limit ?? { kind: "usage_limit", resetsAt } } : {}),
             },
           });
         }
@@ -564,7 +554,7 @@ async function usageLimitScenario(
       agents,
       finishedAt: Date.now(),
       activePauses: await count(sql`SELECT count(*) AS count FROM usage_pause`),
-      limitedAt,
+      resetsAt,
       shutdown: shutdownError,
       detachedCancels,
       receiptBeforeRestart,

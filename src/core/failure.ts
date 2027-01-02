@@ -369,13 +369,6 @@ export class AgentServiceError extends Error {
   override readonly name = "AgentServiceError";
 }
 
-const AGENT_SERVICE_ERROR =
-  /^Internal error\b|\bAPI Error: (5\d\d|529)\b|\boverloaded_error\b|\bOverloaded\b|\bapi_error\b|\bmodel is at capacity\b/;
-
-export function isAgentServiceError(message: string | undefined): boolean {
-  return message !== undefined && AGENT_SERVICE_ERROR.test(message);
-}
-
 export function isTransient(error: unknown, depth = 0): boolean {
   if (typeof error !== "object" || error === null || depth > 3) return false;
   const {

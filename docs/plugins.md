@@ -1226,16 +1226,17 @@ In a coding agent plugin, `program` says what a VM installs and starts:
        package: "@acme/agent-acp",
        command: "dist/index.js",
        args: [],
-       limitPhrases: [],
        restoresSessions: false,
      },
      lockfile,
    };
    ```
 
-`agent` is the name of your plugin's agent, and `version` is the version of `package` in the lockfile. `command` is a file in that package: a Node script or a Linux program that speaks the Agent Client Protocol. If the file differs per processor, give `package` and `command` as `{ "linux-x64": …, "linux-arm64": … }`. `limitPhrases` are up to 8 texts with which your agent says that its usage limit is reached. Add `review: { package, command }` if a second program reviews changes.
+`agent` is the name of your plugin's agent, and `version` is the version of `package` in the lockfile. `command` is a file in that package: a Node script or a Linux program that speaks the Agent Client Protocol. If the file differs per processor, give `package` and `command` as `{ "linux-x64": …, "linux-arm64": … }`. Add `review: { package, command }` if a second program reviews changes.
 
 The lockfile may be 64 KB and may only list packages from npm, each with a sha512. A VM installs exactly these packages, without their install scripts, so an agent that needs one doesn't work. To update the agent, write the lockfile again and raise your plugin's version. Paws sends the first 8 agents to a VM.
+
+Paws doesn't read what an error message of such an agent says. Only the sign-in error of the Agent Client Protocol (code -32000) has a meaning for Paws. After any other error Paws tries the turn again and writes the agent, its version and the message, without keys, to the runner's log.
 
 ### Reuse a sleeping VM
 

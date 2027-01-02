@@ -109,4 +109,5 @@ export {
 } from "./skill-bundle";
 
 export { providerFor } from "./model";
+export { agentFailureOf } from "./agent-failure";
 export { GITHUB_READ_PROMPT, NO_HOST_READ_PROMPT, withoutGitHubReadPrompt } from "./github-read";
