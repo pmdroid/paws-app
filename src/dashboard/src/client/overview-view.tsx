@@ -64,13 +64,14 @@ export function nextSteps(overview: OverviewResponse): Map<string, Next> {
   return steps;
 }
 
+const ENDED: ReadonlySet<Lane> = new Set(["done", "cancelled"]);
 export type WorkGroup = { id: Lane; name: string; rows: string[] };
 /* Invariant: Each piece of work is in the lane of its meaning. A question about work that isn't listed here needs you. */
 export function workLanes(overview: OverviewResponse): WorkGroup[] {
   const listed = new Set(overview.issues.map(({ id }) => id));
   return LANES.map(([id, name]) => {
     const items = overview.issues.filter(({ status }) => laneOf(status) === id);
-    if (id === "done")
+    if (ENDED.has(id))
       items.sort((a, b) => (b.status.since ?? "").localeCompare(a.status.since ?? ""));
     const loose = id === "needs" ? overview.questions.map(({ itemId }) => itemId) : [];
     return {
@@ -147,7 +148,7 @@ function OverviewWork({ overview, selection }: { overview: OverviewResponse; sel
   }
   const groups = workLanes(overview).map((lane) => {
     const rows = lane.rows.filter(matches);
-    return { ...lane, rows: lane.id === "done" ? rows.slice(0, 5) : rows };
+    return { ...lane, rows: ENDED.has(lane.id) ? rows.slice(0, 5) : rows };
   });
   const total = groups.reduce((sum, g) => sum + g.rows.length, 0);
   const visible = groups.filter((g) => (filter === "all" || filter === g.id) && g.rows.length);
@@ -159,7 +160,7 @@ function OverviewWork({ overview, selection }: { overview: OverviewResponse; sel
       : ids[0];
   const empty = !overview.issues.length && !overview.questions.length;
   const quiet =
-    filter === "all" && !query && !repo && groups.every((g) => g.id === "done" || !g.rows.length);
+    filter === "all" && !query && !repo && groups.every((g) => ENDED.has(g.id) || !g.rows.length);
   function choose(id: string) {
     focus("");
     setFilter(id);

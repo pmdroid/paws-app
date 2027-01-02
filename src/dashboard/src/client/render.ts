@@ -180,7 +180,7 @@ export function render(model: RenderModel): Rendered {
                             model.issueToolbar,
                           )
                         : model.phase !== "loading" && model.issues && route.view === "issues"
-                          ? viewIssues(model.issues, route.id, model.backlog)
+                          ? viewIssues(model.issues, route.id, model.backlog, model.showCancelled)
                           : renderPending(model),
     title,
   };
@@ -204,7 +204,12 @@ function renderEvidence(model: RenderModel): string {
   return renderPending(model);
 }
 
-function viewIssues(list: IssueListResponse, id: string | null, backlog = ""): string {
+function viewIssues(
+  list: IssueListResponse,
+  id: string | null,
+  backlog = "",
+  cancelled = false,
+): string {
   const selected = id ? list.issues.find((item) => item.id === id) : undefined;
   if (id && !selected)
     return `${pageHeading("issues")}<div class="empty">Issue not found. Choose an issue from the list.</div>${entityPicker(
@@ -215,27 +220,30 @@ function viewIssues(list: IssueListResponse, id: string | null, backlog = ""): s
     )}`;
   if (selected) return issuePending();
 
-  const { issues } = list;
+  const issues = list.issues.filter((item) => cancelled || issueLane(item) !== "cancelled");
   const archived = (item: IssueListItem) => item.archivedAt !== undefined;
-  const tabs = ISSUE_TABS.map(([state, label]) =>
-    filterTab({
-      label,
-      count: issues.filter((item) =>
-        state === "archived"
-          ? archived(item)
-          : !archived(item) && (state === "all" || issueLane(item) === state),
-      ).length,
-      active: state === "all",
-      ...{ "data-action": "issue-filter", "data-issue-filter": state },
-    }),
-  ).join("");
+  const shownTabs = ISSUE_TABS.filter(([state]) => cancelled || state !== "cancelled");
+  const tabs = shownTabs
+    .map(([state, label]) =>
+      filterTab({
+        label,
+        count: issues.filter((item) =>
+          state === "archived"
+            ? archived(item)
+            : !archived(item) && (state === "all" || issueLane(item) === state),
+        ).length,
+        active: state === "all",
+        ...{ "data-action": "issue-filter", "data-issue-filter": state },
+      }),
+    )
+    .join("");
   const projects = new Map<string, string>();
   const agents = new Map<string, string>();
-  for (const item of list.issues) {
+  for (const item of issues) {
     if (item.project) projects.set(item.project.id, item.project.name);
     if (item.agent) agents.set(item.agent, pastAgentName(item.agent));
   }
-  if (projects.size && (backlog || list.issues.some((item) => !item.project)))
+  if (projects.size && (backlog || issues.some((item) => !item.project)))
     projects.set(NO_PROJECT_FILTER, "No project");
   const chips =
     issuePicker("project", projects) +
@@ -303,6 +311,7 @@ const ISSUE_TABS = [["all", "All"], ...LANES, ["archived", "Archived"]] as const
 const LANE_GLYPH: Record<Lane, Means> = {
   ...({ needs: "person", active: "working", waiting: "waiting" } as const),
   ...({ paused: "paused", backlog: "not_started", done: "done" } as const),
+  cancelled: "cancelled",
 };
 
 function issuePicker(kind: "project" | "agent", choices: Map<string, string>): string {
@@ -326,7 +335,7 @@ function issueRow(generatedAt: string, item: IssueListItem): string {
   const age = compactIssueAge(item, Date.parse(generatedAt));
   const href = routeHref({ view: "issues", id: item.id });
   const text = statusText(status);
-  const time = lane === "done" ? "" : statusTimeHtml(status, generatedAt);
+  const time = lane === "done" || lane === "cancelled" ? "" : statusTimeHtml(status, generatedAt);
   const full = [text, statusTime(status, generatedAt)].filter(Boolean).join(" · ");
   const detail = time
     ? `<span class="phase-text">${esc(text)}</span><span class="phase-time">${time}</span>`

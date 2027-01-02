@@ -218,6 +218,7 @@ const standalone = overviewOf({
     merged("PAW-277", "Keep scroll position on refresh", 314, 32 * MINUTE),
     row("PAW-276", "Explain the retry policy", "completed", 54 * MINUTE),
     merged("PAW-275", "Improve check failure messages", 81, HOUR),
+    row("PAW-274", "Retry uploads in the background", "stopped", 2 * HOUR),
   ],
 });
 standalone.questions = [
@@ -288,6 +289,7 @@ export default [
   {
     name: "issues-board",
     path: "/issues",
+    widths: [1440, 1024, 390],
     api: {
       ...statusApi(busy),
       "/api/setup": setup,
