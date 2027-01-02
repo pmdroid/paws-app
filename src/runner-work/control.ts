@@ -1032,8 +1032,9 @@ export function createRunnerWork(options: {
     async acknowledge(runnerId: string, commandId: string) {
       await store.run((q) => runnerSteps(q, runnerId));
       if (
-        (await store.run((q) => acknowledgeRunnerCommandSteps(q, runnerId, commandId, now()))) !==
-          1 &&
+        (await store.transaction((q) =>
+          acknowledgeRunnerCommandSteps(q, runnerId, commandId, now()),
+        )) !== 1 &&
         !(await store.run((q) => repositoryCommandDeliveredToSteps(q, runnerId, commandId)))
       )
         throw new Error("Runner command is unknown.");
