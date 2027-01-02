@@ -84,7 +84,7 @@ async function run(store: Db, world: World, change: () => void = () => {}) {
       );
       await enrolling.driver.create(...args);
       await seen();
-      machines.add(`paws-iv-${vmId.toLowerCase()}`);
+      machines.add(world.account.vmName(vmId));
       change();
     },
     async sleep(...args: Parameters<typeof inner.sleep>) {

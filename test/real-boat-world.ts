@@ -49,7 +49,12 @@ export function fakeBoatAccount(
     if (path === "/limits")
       return json({
         canStart: options.canStart ?? true,
-        starts: { minute: { remaining: 9 }, hour: { remaining: 9 }, day: { remaining: 9 } },
+        starts: {
+          minute: { remaining: 9 },
+          hour: { remaining: 9 },
+          day: { remaining: 9 },
+          unlimited: false,
+        },
       });
     if (path === "/sandboxes") {
       const from = Number(url.searchParams.get("cursor") ?? 0);
