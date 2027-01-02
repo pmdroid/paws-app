@@ -225,6 +225,7 @@ describe("parseRepositoryConfig", () => {
     expect(parseRepositoryConfig(`version: 1\nvm:\n  providers: ${providers}\n`)).toEqual({
       vm: { packages: [] },
       error: expect.stringContaining(reason),
+      setting: "providers",
     });
   });
 
@@ -249,16 +250,21 @@ describe("parseRepositoryConfig", () => {
   });
 
   test.each([
-    ["bad-package.yaml", '/vm/packages/1 must match pattern "^[a-z0-9][a-z0-9+.-]{0,99}$"'],
-    ["too-many-cpus.yaml", "/vm/resources/cpus must be <= 64"],
-    ["zero-memory.yaml", "/vm/resources/memory_gb must be > 0"],
-    ["too-much-disk.yaml", "/vm/resources/disk_gb must be <= 1000"],
-    ["unknown-key.yaml", '/vm/resources has unknown key "gpus"'],
-    ["wrong-version.yaml", "/version must be 1"],
-  ])("%s is reported and falls back to the defaults", (name, reason) => {
+    [
+      "bad-package.yaml",
+      '/vm/packages/1 must match pattern "^[a-z0-9][a-z0-9+.-]{0,99}$"',
+      "packages",
+    ],
+    ["too-many-cpus.yaml", "/vm/resources/cpus must be <= 64", "cpus"],
+    ["zero-memory.yaml", "/vm/resources/memory_gb must be > 0", "memory_gb"],
+    ["too-much-disk.yaml", "/vm/resources/disk_gb must be <= 1000", "disk_gb"],
+    ["unknown-key.yaml", '/vm/resources has unknown key "gpus"', "gpus"],
+    ["wrong-version.yaml", "/version must be 1", "version"],
+  ])("%s is reported and falls back to the defaults", (name, reason, setting) => {
     expect(parseRepositoryConfig(fixture(name))).toEqual({
       vm: { packages: [] },
       error: `\`.agents/paws.yaml\` is invalid: ${reason}`,
+      setting,
     });
   });
 
@@ -269,6 +275,7 @@ describe("parseRepositoryConfig", () => {
     expect(parseRepositoryConfig("version: 1\nimage: ubuntu\n")).toEqual({
       vm: { packages: [] },
       error: '`.agents/paws.yaml` is invalid: the file has unknown key "image"',
+      setting: "image",
     });
     expect(parseRepositoryConfig('version: 1\nvm:\n  packages: ["curl\\n"]\n').error).toBe(
       '`.agents/paws.yaml` is invalid: /vm/packages/0 must match pattern "^[a-z0-9][a-z0-9+.-]{0,99}$"',
