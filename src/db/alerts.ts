@@ -578,11 +578,11 @@ export function* mergeStallFactsSteps(q: Q): Steps<MergeStallFacts> {
       )
       .orderBy(desc(job.id)),
   ))
-    if (!holds.has(row.itemId))
-      holds.set(
-        row.itemId,
-        mergeHold(row.lastError, row.payload) ?? waits.get(row.itemId)?.line ?? null,
-      );
+    if (!holds.has(row.itemId)) {
+      const wait = waits.get(row.itemId);
+      const hold = wait && (wait.line || wait.reason.replaceAll("_", " "));
+      holds.set(row.itemId, mergeHold(row.lastError, row.payload) ?? hold ?? null);
+    }
   const waiting: MergeStallFacts["waiting"] = [];
   for (const item of items) {
     const entered = yield* q.one(

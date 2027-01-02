@@ -489,6 +489,7 @@ export function startServer(options: ServerOptions = {}): TlsServer {
           linearClientId: () => access.clientId(),
           pawsHome: home,
           env,
+          ...(options.runSights ? { dashboard: { runSights: options.runSights } } : {}),
         }),
         ...(options.workFiles
           ? { files: createLiveAttachmentStore({ store, storage: options.workFiles }) }

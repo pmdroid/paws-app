@@ -102,10 +102,19 @@ type CapacitySnapshot = Notebook & {
   full: NotebookTier;
 };
 
+/* Invariant: What a page says in its own words, with the numbers. `line` is for every other refusal. */
+export type NotebookFault = {
+  code: "full" | "too_long" | "no_match" | "many_match" | null;
+  line: string;
+  size?: number;
+  limit?: number;
+};
+
 type Refused = Notebook & {
   ok: false;
   reason: string;
   operation: number | null;
+  fault: NotebookFault;
   changeCounts?: ReadonlyMap<string, number>;
   full?: NotebookTier;
 };
@@ -121,10 +130,26 @@ export class Refusal extends Error {
     readonly reason: string,
     readonly operation: number | null = null,
     readonly capacity?: CapacitySnapshot,
+    readonly fault: NotebookFault = { code: null, line: reason },
   ) {
     super(reason);
   }
 }
+
+class Fault extends Error {
+  constructor(
+    readonly code: NotebookFault["code"],
+    line: string,
+    readonly numbers: Pick<NotebookFault, "size" | "limit"> = {},
+  ) {
+    super(line);
+  }
+}
+const faultOf = (error: Error): NotebookFault => ({
+  code: null,
+  line: error.message,
+  ...(error instanceof Fault ? { code: error.code, ...error.numbers } : {}),
+});
 
 const PENDING = "pending:";
 
@@ -232,8 +257,10 @@ function cleaned(content: string): string {
   const text = sanitizedContextText(content, NOTEBOOK_LIMITS.entry * 8);
   if (text.length === 0) throw new Error("content is empty");
   if (text.length > NOTEBOOK_LIMITS.entry)
-    throw new Error(
+    throw new Fault(
+      "too_long",
       `content is ${text.length} characters, over the ${NOTEBOOK_LIMITS.entry} limit`,
+      { size: text.length, limit: NOTEBOOK_LIMITS.entry },
     );
   return text;
 }
@@ -242,9 +269,9 @@ function matching<T extends Draft>(entries: readonly T[], oldText: string): T {
   if (oldText.length === 0) throw new Error("old_text is empty");
   const found = entries.filter((entry) => entry.body.includes(oldText));
   if (found.length !== 1)
-    throw new Error(
-      found.length === 0 ? "old_text matches no entry" : `old_text matches ${found.length} entries`,
-    );
+    throw found.length === 0
+      ? new Fault("no_match", "old_text matches no entry")
+      : new Fault("many_match", `old_text matches ${found.length} entries`);
   if (found[0]!.id.startsWith(PENDING))
     throw new Error("old_text matches an entry added by this call");
   return found[0]!;
@@ -298,7 +325,7 @@ function overLimit(
   scope: NotebookScope,
   all: readonly Sized[],
   now: number,
-): { reason: string; tier: NotebookTier } | null {
+): { reason: string; tier: NotebookTier; code: "full" | null } | null {
   const entries = all.filter((entry) => !isExpired(entry, now));
   const size = sizeOf(inTier(entries, "core"));
   const limit = NOTEBOOK_LIMITS[scope.kind];
@@ -306,23 +333,27 @@ function overLimit(
     return {
       reason: `the notebook would hold ${size} characters, over its ${limit} limit`,
       tier: "core",
+      code: "full",
     };
   const episodic = inTier(entries, "episodic");
   const episodicLimit = NOTEBOOK_EPISODIC_LIMITS[scope.kind];
   if (episodic.length > 0 && episodicLimit === 0)
-    return { reason: "this notebook has no episodic notes", tier: "episodic" };
+    return { reason: "this notebook has no episodic notes", tier: "episodic", code: null };
   const episodicSize = sizeOf(episodic);
   if (episodicSize > episodicLimit)
     return {
       reason: `the episodic notes would hold ${episodicSize} characters, over their ${episodicLimit} limit`,
       tier: "episodic",
+      code: null,
     };
   return null;
 }
 
 export function checkLimit(scope: NotebookScope, entries: readonly Sized[], now: number): void {
-  const reason = overLimit(scope, entries, now)?.reason;
-  if (reason) throw new Refusal(`${reason}; remove or shorten entries in the same call`);
+  const over = overLimit(scope, entries, now);
+  if (!over) return;
+  const line = `${over.reason}; remove or shorten entries in the same call`;
+  throw new Refusal(line, null, undefined, { code: over.code, line });
 }
 
 function plan(current: readonly Draft[], operations: readonly NotebookOperation[], now: number) {
@@ -379,7 +410,8 @@ function plan(current: readonly Draft[], operations: readonly NotebookOperation[
       entry.body = body;
       entry.meta = meta;
     } catch (error) {
-      throw new Refusal(`operation ${index + 1}: ${(error as Error).message}`, index);
+      const fault = faultOf(error as Error);
+      throw new Refusal(`operation ${index + 1}: ${fault.line}`, index, undefined, fault);
     }
   }
   return { writes, applied, entries };
@@ -410,7 +442,13 @@ export async function refusing<T>(
   } catch (error) {
     if (!(error instanceof Refusal)) throw error;
     const state = error.capacity ?? (await db.run((q) => stateSteps(q, scope, now)));
-    return { ok: false, reason: error.reason, operation: error.operation, ...state };
+    return {
+      ok: false,
+      reason: error.reason,
+      operation: error.operation,
+      fault: error.fault,
+      ...state,
+    };
   }
 }
 
@@ -452,9 +490,9 @@ export function editNotebook(
       now,
     );
     if (over) {
-      const { reason } = over;
-      if (!options?.capacityDetails)
-        throw new Refusal(`${reason}; remove or shorten entries in the same call`);
+      const { reason, code } = over;
+      const line = `${reason}; remove or shorten entries in the same call`;
+      if (!options?.capacityDetails) throw new Refusal(line, null, undefined, { code, line });
       const changeCounts = yield* notebookChangeCountsSteps(q, scope);
       throw new Refusal(`${reason}; remove entries in the same call`, null, {
         ...current,

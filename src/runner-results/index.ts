@@ -5,6 +5,7 @@ import { z } from "zod";
 import {
   answerExecutionSteps,
   lockRunExecutionSteps,
+  personMessageBody,
   runExecutionSteps,
   runnerAnswer,
   runnerWorkAssignmentSteps,
@@ -436,7 +437,7 @@ export function createRunnerResults(options: {
             workspaceId: queued.workspaceId,
             userId: queued.userId,
             action: "session.message",
-            body: `${member.name} sent a message: ${queued.body}`,
+            body: personMessageBody(member.name, "sent", queued.body),
             key: `message:${queued.requestKey}`,
             message: true,
             now: now(),

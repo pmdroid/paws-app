@@ -655,7 +655,7 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
       });
     await plugins.saved?.(id);
     await plugins.changed?.(workspaceId, id);
-    await audit((secret ? "Saved" : "Removed") + " credential for " + id + " " + slot);
+    await audit((secret ? "Saved" : "Removed") + " credential for " + id + ' "' + slot + '"');
     return send(op, 200, { saved: true });
   } catch (error) {
     if (error instanceof ContractResponseError) throw error;

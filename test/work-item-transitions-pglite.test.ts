@@ -530,16 +530,11 @@ describe("postgres", () => {
       );
       await insertJob(db, { queue: JOB_KIND.merge, payload: { itemId: "m" } });
 
-      const seen: string[] = [];
       const kept: string[] = [];
       const merged = await db.transaction((q) =>
         completeMergedItemSteps(q, {
           itemId: "m",
           now: 9,
-          announce: (_q, current) =>
-            syncSteps(() => {
-              seen.push(current.state);
-            }),
           keepLeftForLater: (_q, current, drafts) =>
             syncSteps(() => {
               kept.push(current.id, drafts[0]!.description);
@@ -547,7 +542,6 @@ describe("postgres", () => {
         }),
       );
       expect(merged).toMatchObject({ state: "merged" });
-      expect(seen).toEqual(["merge_queue"]);
       expect(kept).toEqual(["m", expect.stringContaining("https://github.com/o/r/pull/5")]);
       expect((await db.run((q) => getRunSteps(q, "m-run")))?.status).toBe("ended");
       expect((await jobs(db))[0]).toMatchObject({ status: "cancelled", lastError: "merged" });

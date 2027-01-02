@@ -529,9 +529,7 @@ export interface StatusReviewRounds {
 export type StatusPrCiWait = { kind: "pr_ci"; runUrl: string | null; since: string };
 
 export type StatusCheckWait =
-  | { kind: "slot" }
-  | { kind: "usage_limit"; agent: string; resetsAt: string | null }
-  | { kind: "sign_in"; agent: string }
+  | { kind: "line"; line: string }
   | { kind: "ci"; check: "test"; head: string; runUrl: string | null; since: string };
 
 export interface StatusCheck {
@@ -754,7 +752,7 @@ export interface StatusCiWait {
   total: number;
 }
 
-/* Invariant: What the entry waits for, with its numbers. `detail` beside it is only for people, and no page reads it. */
+/* Invariant: What the entry waits for, with its numbers. The status of its item says it. */
 export type StatusMergeWait = MergeWaitFact | Readonly<{ code: "disk_full" | "runner_slot" }>;
 
 export interface StatusMergeEntry {
@@ -764,10 +762,8 @@ export interface StatusMergeEntry {
   position: number | null;
   itemId: string;
   repository: string | null;
-  enqueuedAt: string;
   acceptedAt: string;
   waitingFor: MergeWaitReason;
-  detail: string | null;
   settings: StatusMergeSettings;
   steps: StatusMergeStep[];
   after?: { itemId: string; files: string[] };
@@ -1023,6 +1019,8 @@ export interface StatusSessionTimeline {
     body: string;
     at: string;
     personMessage?: boolean;
+    /* Invariant: Who wrote a person message and the words alone; absent when a saved row names nobody. */
+    message?: { name: string; text: string; queued: boolean };
   }[];
   questions: {
     id: string;
@@ -1455,9 +1453,7 @@ export interface OverviewIssue extends Pick<
   | "pr"
   | "queue"
   | "held"
-  | "mergeQueue"
   | "mergePhase"
-  | "timeline"
   | "stateTimes"
   | "doing"
   | "activeMs"
@@ -1467,13 +1463,10 @@ export interface OverviewIssue extends Pick<
   inbox?: { kind: InboxEventKind; id: string; at: string; text: string };
   repository?: string;
   workState?: "paused" | "failed";
-  visualReviews?: Pick<StatusVisualReview, "round" | "state">[];
-  run: { state: RunState; usagePause?: StatusUsagePause } | null;
   verdict:
     | (Pick<StatusVerdict, "decision"> &
         Partial<Pick<StatusVerdict, "attempt" | "maxAttempts" | "failingCheck">>)
     | null;
-  mergeDetail?: string;
   ciWait?: StatusCiWait;
 }
 
@@ -1638,7 +1631,6 @@ function readOverviewIssue(input: unknown, path: string): OverviewIssue {
     (body[key] === undefined ? {} : { [key]: read(body[key], `${path}.${key}`) }) as {
       [P in K]?: T;
     };
-  const run = body.run === null ? null : object(body.run, `${path}.run`);
   const verdict = body.verdict === null ? null : object(body.verdict, `${path}.verdict`);
   return {
     id: text(body, "id", path),
@@ -1662,42 +1654,12 @@ function readOverviewIssue(input: unknown, path: string): OverviewIssue {
     ...listContext(body, path),
     ...optional("queue", readQueue),
     ...optional("held", readHeld),
-    ...optional("mergeQueue", readMergeQueue),
     ...readMergePhase(body, path),
     ...optional("ciWait", readLiveCiWait),
-    ...(body.mergeDetail === undefined ? {} : { mergeDetail: text(body, "mergeDetail", path) }),
-    ...(body.timeline === undefined
-      ? {}
-      : {
-          timeline: array(body, "timeline", path).map((event, index) =>
-            readItemEvent(event, `${path}.timeline[${index}]`),
-          ),
-        }),
     ...optional("stateTimes", readStateTimes),
     ...optional("doing", readDoing),
     ...(body.activeMs === undefined ? {} : { activeMs: count(body, "activeMs", path) }),
     ...readCurrentPhase(body, path),
-    ...(body.visualReviews === undefined
-      ? {}
-      : {
-          visualReviews: array(body, "visualReviews", path).map((review, index) => {
-            const where = `${path}.visualReviews[${index}]`;
-            const fields = object(review, where);
-            return {
-              round: positiveInteger(fields, "round", where),
-              state: oneOf(string(fields, "state", where), VISUAL_REVIEW_STATES, `${where}.state`),
-            };
-          }),
-        }),
-    run:
-      run === null
-        ? null
-        : {
-            state: oneOf(string(run, "state", `${path}.run`), RUN_STATES, `${path}.run.state`),
-            ...(run.usagePause === undefined
-              ? {}
-              : { usagePause: readUsagePause(run.usagePause, `${path}.run.usagePause`) }),
-          },
     verdict:
       verdict === null
         ? null
@@ -2465,6 +2427,15 @@ function readFiledFrom(input: unknown, path: string): StatusFiledFrom {
   return { identifier, title: text(body, "title", path), path: text(body, "path", path) };
 }
 
+function readPersonMessage(input: unknown, path: string) {
+  const body = object(input, path);
+  return {
+    name: text(body, "name", path),
+    text: string(body, "text", path),
+    queued: boolean(body, "queued", path),
+  };
+}
+
 function readSessionTimeline(input: unknown, path: string): StatusSessionTimeline {
   const body = object(input, path);
   return {
@@ -2479,6 +2450,9 @@ function readSessionTimeline(input: unknown, path: string): StatusSessionTimelin
       return {
         kind: oneOf(string(activity, "kind", at), SESSION_ACTIVITY_KINDS, `${at}.kind`),
         ...(optionalBoolean(activity, "personMessage") ? { personMessage: true } : {}),
+        ...(activity.message === undefined
+          ? {}
+          : { message: readPersonMessage(activity.message, `${at}.message`) }),
         body: string(activity, "body", at),
         at: dateString(activity, "at", at),
       };
@@ -3498,14 +3472,10 @@ function readCheck(input: unknown, path: string): StatusCheck {
 function readCheckWait(input: unknown, path: string): StatusCheckWait | null {
   if (input === null) return null;
   const body = object(input, path);
-  const kind = oneOf(string(body, "kind", path), ["slot", "usage_limit", "sign_in", "ci"], path);
-  if (kind === "slot") return { kind };
+  const kind = oneOf(string(body, "kind", path), ["line", "ci"], path);
   if (kind === "ci")
     return { kind, check: "test", head: text(body, "head", path), ...readCiWait(body, path) };
-  const agent = text(body, "agent", path);
-  return kind === "sign_in"
-    ? { kind, agent }
-    : { kind, agent, resetsAt: nullableDate(body, "resetsAt", path) };
+  return { kind, line: text(body, "line", path) };
 }
 
 function readCiWait(body: Record<string, unknown>, path: string) {
@@ -3584,20 +3554,17 @@ function readMerge(input: unknown, index: number, repo: string): StatusMergeEntr
   ) {
     throw new DashboardContractError(`${path}.position must be an integer >= 1 or null`);
   }
-  const enqueuedAt = dateString(body, "enqueuedAt", path);
   return {
     position,
     itemId: text(body, "itemId", path),
     repository: body.repository === undefined ? repo : nullableText(body, "repository", path),
-    enqueuedAt,
-    acceptedAt: body.acceptedAt === undefined ? enqueuedAt : dateString(body, "acceptedAt", path),
+    acceptedAt: dateString(body, "acceptedAt", path),
     waitingFor:
       body.waitingFor === undefined
         ? position !== null && position > 1
           ? "ahead"
           : "ci"
         : oneOf(string(body, "waitingFor", path), MERGE_WAIT_REASONS, `${path}.waitingFor`),
-    detail: body.detail === undefined ? null : nullableText(body, "detail", path),
     settings: readMergeSettings(body.settings, `${path}.settings`),
     steps: array(body, "steps", path).map((entry, step) =>
       readStep(entry, `${path}.steps[${step}]`),

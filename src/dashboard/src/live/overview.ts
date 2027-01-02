@@ -4,7 +4,6 @@ import {
   itemRepositoryNamesSteps,
   itemWorkRunsSteps,
   itemActivityFactsForItemsSteps,
-  listCiRerunsForItemsSteps,
   listCloseoutProgressStatesSteps,
   listConfirmedMergeShasSteps,
   listItemHoldsSteps,
@@ -15,20 +14,16 @@ import {
   listOpenQuestionsSteps,
   listQueuePositions,
   type Db,
-  listRunsForItemsSteps,
   listTaskBlockersOfSteps,
-  listVisualReviewsForItemsSteps,
   listWorkItemEventRowsForItemsSteps,
   pullAndEndMessagesSteps,
   runnerWorkActiveForRunsSteps,
-  usagePausesSteps,
   type CloseoutProgressState,
   type ItemHold,
   type Job,
   type OutboxRow,
   type Q,
   type QueuePosition,
-  type StoredRun,
   type WorkItemFact,
   type WorkItemRecord,
 } from "../../../db";
@@ -65,12 +60,8 @@ import {
   outboxForRecords,
   iso,
   readPushOutages,
-  runState,
   textOr,
-  agentName,
-  usagePauseOf,
   visibleRecordsWithFacts,
-  visualReviewRounds,
   type LiveStatusOptions,
 } from "./provider";
 
@@ -113,10 +104,7 @@ export async function readOverview(
   for (const question of openQuestions)
     if (!firstQuestion.has(question.itemId))
       firstQuestion.set(question.itemId, questionLine(question.body));
-  const storedRuns = new Map<string, StoredRun[]>();
   const shownIds = shown.map((record) => record.id);
-  for (const run of await store.run((q) => listRunsForItemsSteps(q, shownIds)))
-    storedRuns.set(run.itemId, [...(storedRuns.get(run.itemId) ?? []), run]);
   const itemsByRef = latestByDependencyRef(visible, facts);
   const jobs = await store.run((q) => listMergeJobsForItemsSteps(q, shownIds));
   const reads = await store.run((q) => overviewReadsSteps(q, shown, itemsByRef, nowMs, jobs));
@@ -124,7 +112,6 @@ export async function readOverview(
     reads,
     options,
     nowMs,
-    generatedAt,
     facts,
     rows,
     changed,
@@ -136,7 +123,6 @@ export async function readOverview(
       (await store.run((q) => listItemHoldsSteps(q))).map((hold) => [hold.itemId, hold]),
     ),
     firstQuestion,
-    storedRuns,
   };
   const phases = await currentPhasesFor(store, shown, options.sessionIds, nowMs);
   const statuses = await statusesFor(store, options, shown, visible, nowMs);
@@ -197,20 +183,12 @@ function* overviewReadsSteps(
   );
   return {
     works,
-    agentName: (agent: string) => agentName(q, agent),
-    waits,
     mergeStatuses: yield* mergeStatusesSteps(q, records, jobs, waits),
-    pauses: yield* usagePausesSteps(
-      q,
-      [...works.values()].flatMap((runId) => runId ?? []),
-    ),
-    reviews: yield* listVisualReviewsForItemsSteps(q, ids),
     edges,
     items: itemsByRef,
     names: yield* itemRepositoryNamesSteps(q, ids),
     merges: yield* listConfirmedMergeShasSteps(q, blockers),
     events: yield* listWorkItemEventRowsForItemsSteps(q, ids, HISTORY_LIMIT),
-    reruns: yield* listCiRerunsForItemsSteps(q, ids),
     activity: yield* itemActivityFactsForItemsSteps(q, records, now),
     pulls: new Map((yield* listItemPullRequestsSteps(q, ids)).map((row) => [row.itemId, row])),
     said: Map.groupBy(yield* pullAndEndMessagesSteps(q, ids), (row) => row.itemId),
@@ -225,7 +203,6 @@ type IssueContext = {
   reads: OverviewReads;
   options: LiveStatusOptions;
   nowMs: number;
-  generatedAt: string;
   facts: ReadonlyMap<string, WorkItemFact>;
   rows: readonly OutboxRow[];
   changed: ReadonlyMap<string, number>;
@@ -235,7 +212,6 @@ type IssueContext = {
   places: ReadonlyMap<string, StatusMergeQueue>;
   holds: ReadonlyMap<string, ItemHold>;
   firstQuestion: ReadonlyMap<string, string>;
-  storedRuns: ReadonlyMap<string, readonly StoredRun[]>;
 };
 
 const ENDS: Readonly<Record<string, readonly [InboxEventKind, string]>> = {
@@ -280,27 +256,21 @@ function overviewIssue(
   const { reads, nowMs } = context;
   const id = publicId(record);
   const work = reads.works.get(record.id) ?? "";
-  const current = context.storedRuns.get(record.id)?.find((run) => run.id === work);
-  const paused = reads.pauses.get(work);
-  const pause = paused ? usagePauseOf(reads, paused, context.generatedAt) : null;
-  const reviews = reads.reviews.get(record.id) ?? [];
-  const last = reviews.at(-1);
   const place =
     record.state === "merge_queue" || record.state === "verifying"
       ? context.places.get(record.id)
       : undefined;
-  const mergeDetail = record.state === "merge_queue" ? reads.waits.get(record.id)?.line : null;
   const blockers = blockersFrom(reads, record);
   const lastChange =
     context.changed.get(record.id) ?? context.facts.get(record.id)?.createdAt ?? nowMs;
   const inbox = inboxEvent(record, reads, lastChange);
   const held = heldOf(record, context.holds);
-  const history = historyFrom(
+  const { stateTimes } = historyFrom(
     record,
     context.facts,
     nowMs,
     reads.events.get(record.id) ?? [],
-    reads.reruns.get(record.id) ?? [],
+    [],
   );
   const active = reads.active.get(work);
   const doing = doingFrom(
@@ -330,23 +300,11 @@ function overviewIssue(
     blockers,
     pr: pullRequest(record, context.rows, context.options.project?.repo),
     ...queueOf(record, context.queue),
-    ...(place ? { mergeQueue: place } : {}),
-    ...(mergeDetail ? { mergeDetail } : {}),
     ...reads.mergeStatuses.get(record.id),
     ...held,
-    ...history,
+    ...(stateTimes ? { stateTimes } : {}),
     ...doing,
     ...(currentPhase ? { currentPhase } : {}),
-    ...(last
-      ? {
-          visualReviews: [
-            { round: visualReviewRounds(reviews).at(-1)!, state: last.outcome ?? "waiting" },
-          ],
-        }
-      : {}),
-    run: current
-      ? { state: runState(record, current.status), ...(pause ? { usagePause: pause } : {}) }
-      : null,
     verdict: closeoutState(record, context.rows, context.jobs, context.progress),
   };
 }

@@ -4,10 +4,8 @@ import {
   DEFAULT_OUTBOX_MAX_ATTEMPTS,
   enqueueOutboxOnceSteps,
   isOutboxCurrentSteps,
-  OutboxFinalDisposition,
   OutboxRetry,
   OutboxWait,
-  renewOutboxLeaseSteps,
   saveExtensionFailureSteps,
   type Db,
   type OutboxHandler,
@@ -27,22 +25,18 @@ import type {
   Paws,
 } from "../plugins";
 import type { RepositoryConfig } from "../repository-config";
-import { redactAgentText } from "../runner-protocol";
-import { bounded } from "./bounded";
+import { ended, type EventCall } from "./event-call";
 import { extensionSettingsSteps, type OwnExtensions } from "./own";
 
-const ATTEMPT_MS = 60_000;
-const LEASE_MS = ATTEMPT_MS + 15_000;
 /* Why: An event that waited long can wait a little longer, so a plugin that stays off costs little. */
 const waitFor = (age: number) => Math.min(Math.max(Math.ceil(age / 10), 60_000), 15 * 60_000);
-const BUSY_MS = 15_000;
 const LONGEST_WAIT_MS = 7 * 24 * 60 * 60_000;
 const PAUSES_MS = [30_000, 120_000, 600_000, 3_600_000];
-/* Why: One slow plugin must not take every delivery of this Paws. */
-const AT_ONCE = 4;
 const HOST_MS = 20_000;
 
-export type OwnEvent<N extends ExtensionEventName = ExtensionEventName> = {
+/* Why: A status is made right before it goes out, so its row holds no data. */
+type Told = Exclude<ExtensionEventName, "status.changed">;
+export type OwnEvent<N extends Told = Told> = {
   [K in N]: Readonly<{ name: K; id: string; at: number; data: ExtensionEvents[K] }>;
 }[N];
 type Sent = {
@@ -54,7 +48,7 @@ type Sent = {
   settingsRevision: number;
   /* Why: What the repository's file said about the plugin's event, at the commit of the event. */
   override?: Override;
-  data: ExtensionEvents[ExtensionEventName];
+  data: ExtensionEvents[Told];
 };
 type Override = NonNullable<NonNullable<RepositoryConfig["events"]>[string]>;
 type Listener = (
@@ -133,10 +127,8 @@ export function branchEvent(
   };
 }
 
-export function createOwnEvents(store: Db, own: OwnExtensions, stop: AbortSignal) {
-  const working = new Map<string, number>();
-
-  function* receiversSteps(q: Q, workspaceId: string, name: ExtensionEventName) {
+export function createOwnEvents(store: Db, own: OwnExtensions, calls: EventCall) {
+  function* receiversSteps(q: Q, workspaceId: string, name: Told) {
     const found = [];
     // Why: A plugin that is stopped or being updated gets the event later, so the stored packages count and not the running ones.
     for (const extension of yield* storedExtensionsSteps(q)) {
@@ -147,7 +139,7 @@ export function createOwnEvents(store: Db, own: OwnExtensions, stop: AbortSignal
     return found;
   }
 
-  const wanted = (workspaceId: string, name: ExtensionEventName) =>
+  const wanted = (workspaceId: string, name: Told) =>
     store.run(function* (q) {
       return (yield* receiversSteps(q, workspaceId, name)).length > 0;
     });
@@ -202,7 +194,6 @@ export function createOwnEvents(store: Db, own: OwnExtensions, stop: AbortSignal
       ...{ event: row.op, at: Date.now(), attempt, again },
       reason: storable(reason, 500),
     });
-  const ended = (reason: string) => new OutboxFinalDisposition("dropped", reason);
 
   const deliver: OutboxHandler = async (row, { signal }) => {
     const sent = row.payload as Sent;
@@ -228,39 +219,18 @@ export function createOwnEvents(store: Db, own: OwnExtensions, stop: AbortSignal
     if (!listener) throw ended("The plugin no longer takes this event.");
     const values = narrowed(ready.values, sent.override);
     if (!values) throw ended("The repository names only checks that the workspace doesn't allow.");
-    const busy = working.get(sent.package) ?? 0;
-    if (busy >= AT_ONCE) throw new OutboxWait("The plugin is busy.", BUSY_MS);
-    working.set(sent.package, busy + 1);
+    const release = calls.take(sent.package);
     const started = Date.now();
-    let problem: { reason: string; again: boolean } | null = null;
-    try {
-      await store.run((q) => renewOutboxLeaseSteps(q, row, started + LEASE_MS));
-      const secrets: string[] = [];
-      const limit = AbortSignal.any([signal, stop, AbortSignal.timeout(ATTEMPT_MS)]);
-      const place = {
-        repository: data.repository,
-        ...("itemId" in data ? { itemId: data.itemId } : {}),
-      };
-      try {
-        const answer = await bounded(limit, async () => {
-          const call = { workspaceId, place, values, signal: limit };
-          return listener(own.pawsOf(installed, call, secrets), data, { id, at, attempt });
-        });
-        if (answer?.again === false) problem = { reason: String(answer.reason), again: false };
-      } catch (error) {
-        // Invariant: The stop of Paws is no failure of the plugin. The event waits without losing a try, and comes again after the start.
-        if (stop.aborted) throw new OutboxWait("Paws stopped during the delivery.", 0);
-        const reason = !limit.aborted
-          ? error instanceof Error
-            ? error.message
-            : "The plugin failed."
-          : `It took longer than ${ATTEMPT_MS / 1000} seconds.`;
-        problem = { reason, again: attempt < DEFAULT_OUTBOX_MAX_ATTEMPTS };
-      }
-      if (problem) problem.reason = redactAgentText(problem.reason, secrets);
-    } finally {
-      working.set(sent.package, working.get(sent.package)! - 1);
-    }
+    const place = {
+      repository: data.repository,
+      ...("itemId" in data ? { itemId: data.itemId } : {}),
+    };
+    const problem = await calls
+      .call(row, signal, { installed, workspaceId, values, place }, (paws) =>
+        listener(paws, data, { id, at, attempt }),
+      )
+      .finally(release);
+    if (attempt >= DEFAULT_OUTBOX_MAX_ATTEMPTS && problem) problem.again = false;
     const changed = await store.transaction(function* (q) {
       if (!(yield* isOutboxCurrentSteps(q, row))) return "lost";
       const now = yield* stateSteps(q, sent);

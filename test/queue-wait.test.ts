@@ -24,8 +24,8 @@ import {
   syncSteps,
   syncWorkspaceMember,
   type Db,
+  type ItemRunnerVerdicts,
 } from "../src/db";
-import type { SessionUpdate } from "../src/core";
 import { noteQueued, noteWaits, type WaitNoteState } from "../src/loop/wait-notes";
 import { dispatch } from "../src/scheduler";
 import { sweepLiveness } from "../src/liveness";
@@ -36,8 +36,9 @@ import { eq } from "drizzle-orm";
 import { describePglite, insertWorkItem, seed } from "./pglite-fixtures";
 import { tempHome } from "./helpers";
 import { workspaceAdmission } from "./fake-workspace";
+import { toldOutside } from "./status-world";
 import { tempStore } from "./pglite";
-import { NOW, workspaceWithRunners } from "./runner-slot-fixture";
+import { NOW, REPOSITORY, workspaceWithRunners } from "./runner-slot-fixture";
 
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
@@ -153,10 +154,8 @@ test("a queued VM has a session wait without a slot position and the timeout use
   const state: WaitNoteState = {
     store: db,
     now: () => clock.now(),
-    waitFaces: () => new Map(),
-    jobCurrentSteps: () => syncSteps(() => true),
+    askedModels: () => new Map(),
     askMissingModelSteps: () => syncSteps(() => false),
-    fixAttemptLimit: async () => 3,
   };
   try {
     const item = await insertQueuedItem(db, {
@@ -178,8 +177,6 @@ test("a queued VM has a session wait without a slot position and the timeout use
       issueVm: () => syncSteps(() => ({ wait: starting })),
       onWaits: (waits) => noteWaits(state, waits),
     });
-    const latest = async (op: string) =>
-      (await listOutbox(db, "session")).findLast((row) => row.op === op)?.payload as SessionUpdate;
     expect(await getQueuePosition(db, item.id)).toBeNull();
     const [vmWait] = await db.run((q) => listWaitsSteps(q, [item.id]));
     expect(vmWait).toMatchObject({
@@ -187,7 +184,9 @@ test("a queued VM has a session wait without a slot position and the timeout use
       line: starting,
       deadlineAt: clock.now() + DAY,
     });
-    expect((await latest("linear.session.summary"))?.summary).toBe("PAS-1: " + starting);
+    expect(await toldOutside(db, item.id, clock.now())).toMatchObject({
+      ...{ means: "waiting", code: "runner_wait", line: "Waiting for a runner" },
+    });
 
     const reason = "Its issue VM goldbox can't take it: agent not signed in";
     await saveQueuePositions(db, [item.id], { busy: 1, total: 1 }, clock.now());
@@ -195,41 +194,65 @@ test("a queued VM has a session wait without a slot position and the timeout use
       saveItemHolds(db, [{ itemId: item.id, reason: "slot", blockers: [line] }], clock.now());
     await hold(reason);
     await noteQueued(state, [item.id]);
-    const bodies = async (kind: string) =>
-      (await listOutbox(db))
-        .map((row) => row.payload as { kind?: string; body?: string })
-        .filter((payload) => payload.kind === kind)
-        .map((payload) => payload.body);
-    expect(await bodies("thought")).toContain(
-      "Queued. " + reason + ". Paws starts PAS-1 once a runner can take it.",
-    );
-    await noteWaits(state, [
-      {
-        kind: "runner",
-        itemId: item.id,
-        identifier: "PAS-1",
-        sessionId: "session",
-        version: item.version,
-        position: 1,
-        noRunner: reason,
-        restart: "conflict",
-      },
-    ]);
-    const restart = (await latest("linear.session.summary")).summary;
-    expect(restart).toContain("resolve a merge conflict");
-    expect(restart).toContain(reason);
     await hold(starting);
     clock.advance(DAY);
     await noteQueued(state, [item.id]);
-    expect(await bodies("error")).toEqual([]);
+    expect(await listOutbox(db)).toEqual([]);
     expect((await queueQuestion(db, item.id, clock.now()))?.body).toContain(starting);
   } finally {
     await close();
   }
 });
 
+test("a model that no runner offers is asked about, though the work already waited for a runner", async () => {
+  const { db, close } = await tempStore();
+  try {
+    const { id, version } = await insertQueuedItem(db, { id: "waiting", now: NOW });
+    const asked: string[][] = [];
+    const kept = new Map<string, string>();
+    const state: WaitNoteState = {
+      store: db,
+      now: () => NOW,
+      askedModels: () => kept,
+      askMissingModelSteps: (_q, _item, { alternatives }) =>
+        syncSteps(() => {
+          asked.push([...alternatives]);
+          return false;
+        }),
+    };
+    const look = (models?: string[]) =>
+      noteWaits(
+        state,
+        [
+          {
+            ...{ kind: "runner", itemId: id, version, position: 1, restart: null },
+            ...{ sessionId: "session", identifier: "PAS-1" },
+          },
+        ],
+        new Map([
+          [
+            id,
+            {
+              ...{ repository: REPOSITORY, agent: "codex", agentLabel: "Codex", model: "gone" },
+              runners: [{ id: "r", name: "r", rejection: "x", hostConfig: null, models }],
+            } as ItemRunnerVerdicts,
+          ],
+        ]),
+      );
+    await look();
+    expect(asked).toEqual([]);
+    await look(["a"]);
+    await look(["a"]);
+    expect(asked).toEqual([["a"]]);
+    await look(["b", "a"]);
+    expect(asked).toEqual([["a"], ["b", "a"]]);
+  } finally {
+    await close();
+  }
+});
+
 test.each([true, false])(
-  "the owner cap explains the queue, summary and timeout (shared slots %s)",
+  "the owner cap explains the queue, status and timeout (shared slots %s)",
   async (shared) => {
     const { db, close } = await tempStore();
     const clock = new FakeClock(NOW);
@@ -251,15 +274,10 @@ test.each([true, false])(
       await queue("waiting");
       await paws.reconcileExecution();
       expect(Boolean(await getQueuePosition(db, "waiting"))).toBe(shared);
-      const updates = async () =>
-        (await listOutbox(db, "session-waiting")).map(
-          ({ payload }) => payload as SessionUpdate & { kind?: string; body?: string },
-        );
-      const current = await updates();
-      const reason = "Waiting for its owner to finish another task";
-      expect(current.find((row) => row.kind === "thought")?.body).toContain(reason);
-      expect(current.find((row) => row.summary)?.summary).toContain(reason);
-      expect(JSON.stringify(current)).not.toMatch(/in line|slot|items? ahead/);
+      expect(await toldOutside(db, "waiting", clock.now())).toMatchObject({
+        ...{ means: "waiting", line: "Its owner already runs the most tasks at once" },
+      });
+      expect(await listOutbox(db, "session-waiting")).toEqual([]);
       clock.advance(DAY - 1);
       expect(await queueQuestion(db, "waiting", clock.now())).toBeNull();
       clock.advance(1);
@@ -277,7 +295,7 @@ test.each([true, false])(
   },
 );
 
-test("a ready item waiting for a runner slot is queued once in Linear and asks after a day", async () => {
+test("a ready item waiting for a runner slot asks after a day", async () => {
   const { db, close: closeDb } = await tempStore();
   const clock = new FakeClock(1_000);
   const orchestrator = new Orchestrator({
@@ -307,7 +325,7 @@ test("a ready item waiting for a runner slot is queued once in Linear and asks a
 
     await orchestrator.reconcileExecution();
     await orchestrator.reconcileExecution();
-    expect((await bodies("thought")).filter((body) => body.startsWith("Queued"))).toHaveLength(1);
+    expect(await bodies("thought")).toEqual([]);
 
     clock.advance(DAY - 1_000);
     await orchestrator.reconcileExecution();
@@ -344,7 +362,7 @@ test("a ready item waiting for a runner slot is queued once in Linear and asks a
   }
 });
 
-test("the queued thought shows the place in line, and the start timeout comes from settings", async () => {
+test("queued work has its place in line, and the start timeout comes from settings", async () => {
   const { db, close: closeDb } = await tempStore();
   const clock = new FakeClock(1_000);
   const pawsRoot = tempHome();
@@ -377,9 +395,7 @@ test("the queued thought shows the place in line, and the start timeout comes fr
         .map((payload) => payload.body ?? "");
 
     await orchestrator.reconcileExecution();
-    expect(await bodies("thought")).toContain(
-      "Queued, 2nd in line. 1 of 1 runner slot is busy. Paws starts PAS-1 when a slot frees.",
-    );
+    expect(await getQueuePosition(db, "waiting")).toMatchObject({ position: 2, busySlots: 1 });
 
     clock.advance(2 * HOUR - 1_000);
     await orchestrator.reconcileExecution();
@@ -439,7 +455,7 @@ test("the status API shows a queued item's place in line until it starts", async
   }
 });
 
-test("a runner-queued item names its place in the title and plan, and a restart names its reason", async () => {
+test("a place outside is told that the work waits for a slot, also before a fix turn", async () => {
   const { db, close: closeDb } = await tempStore();
   const clock = new FakeClock(1_000);
   const orchestrator = new Orchestrator({
@@ -463,16 +479,11 @@ test("a runner-queued item names its place in the title and plan, and a restart 
       now: 1_000,
     });
     await bindLinearSessionTask(db, "session", item.delegationId);
-    const latest = async (op: string) =>
-      (await listOutbox(db, "session")).findLast((row) => row.op === op)?.payload as SessionUpdate;
 
     await orchestrator.reconcileExecution();
-    expect((await latest("linear.session.summary")).summary).toBe(
-      "PAS-1: 2nd in line for a runner",
-    );
-    expect((await latest("linear.session.plan")).plan?.[0]).toEqual({
-      content: "Wait for a runner",
-      status: "inProgress",
+    expect(await toldOutside(db, item.id, clock.now())).toMatchObject({
+      ...{ means: "waiting", code: "slot", line: "No free slot on any runner", step: "1" },
+      steps: [{ title: "Build it", means: "waiting" }, {}, {}, {}],
     });
 
     const version = (await getWorkItem(db, "waiting"))!.version;
@@ -496,26 +507,17 @@ test("a runner-queued item names its place in the title and plan, and a restart 
       now: 0,
     });
     await orchestrator.reconcileExecution();
-    expect((await latest("linear.session.summary")).summary).toBe(
-      "PAS-1: waiting for a runner to fix Closeout findings (1 of 3)",
-    );
-    const plan = (await latest("linear.session.plan")).plan ?? [];
-    expect(
-      plan.find((step) => step.status === "inProgress" && step.content.startsWith("Fix")),
-    ).toEqual({
-      content: "Fix Closeout findings (1 of 3)",
-      status: "inProgress",
+    expect(await toldOutside(db, item.id, clock.now())).toMatchObject({
+      ...{ means: "waiting", code: "slot", line: "No free slot on any runner", step: "1" },
+      steps: [{ title: "Build it", means: "waiting" }, {}, {}, {}],
     });
-    expect(plan.filter((step) => step.content === "Wait for a runner")).toEqual([
-      { content: "Wait for a runner", status: "completed" },
-    ]);
   } finally {
     await orchestrator.shutdown();
     await closeDb();
   }
 });
 
-test("paused and recovering items get a waiting title and no ephemeral", async () => {
+test("a place outside is told of paused and recovering work, and nothing is posted", async () => {
   const { db, close: closeDb } = await tempStore();
   const clock = new FakeClock(1_000);
   const orchestrator = new Orchestrator({
@@ -554,13 +556,10 @@ test("paused and recovering items get a waiting title and no ephemeral", async (
         createdAt: 0,
       }),
     );
-    const summary = async () =>
-      (
-        (await listOutbox(db, "session")).findLast((row) => row.op === "linear.session.summary")
-          ?.payload as SessionUpdate | undefined
-      )?.summary;
     await orchestrator.reconcileExecution();
-    expect(await summary()).toBe("PAS-2: paused by Pascal");
+    expect(await toldOutside(db, item.id, clock.now())).toMatchObject({
+      ...{ means: "paused", line: "Paused", who: null },
+    });
     clock.advance(60 * 60_000);
     await orchestrator.reconcileExecution();
     expect((await listOutbox(db, "session")).filter((row) => row.op === "activity")).toEqual([]);
@@ -570,7 +569,9 @@ test("paused and recovering items get a waiting title and no ephemeral", async (
     );
     clock.advance(5 * 60_000);
     await orchestrator.reconcileExecution();
-    expect(await summary()).toBe("PAS-2: recovering an interrupted turn");
+    expect(await toldOutside(db, item.id, clock.now())).toMatchObject({
+      ...{ means: "unknown", line: "No current activity reported" },
+    });
   } finally {
     await orchestrator.shutdown();
     await closeDb();

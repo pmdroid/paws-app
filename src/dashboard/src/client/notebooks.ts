@@ -137,16 +137,21 @@ function when(at: number): string {
   }).format(at);
 }
 
-export function notebookError(reason: string): string {
-  if (/would hold \d+ characters, over its \d+ limit/.test(reason)) return NOTEBOOK_FULL;
-  const plain = reason.replace(/^operation \d+: /, "");
-  const long = /^content is (\d+) characters, over the (\d+) limit$/.exec(plain);
-  if (long)
-    return `One note is ${countLabel(Number(long[1]))} characters. Keep each note to ${countLabel(Number(long[2]))}, or split it with a blank line.`;
-  if (plain === "old_text matches no entry") return NOTEBOOK_CHANGED;
-  if (/^old_text matches \d+ entries$/.test(plain))
+type Fault = {
+  code?: "full" | "too_long" | "no_match" | "many_match" | null;
+  line: string;
+  size?: number;
+  limit?: number;
+};
+
+export function notebookError({ code, line, size = 0, limit = 0 }: Fault): string {
+  if (code === "full") return NOTEBOOK_FULL;
+  if (code === "too_long")
+    return `One note is ${countLabel(size)} characters. Keep each note to ${countLabel(limit)}, or split it with a blank line.`;
+  if (code === "no_match") return NOTEBOOK_CHANGED;
+  if (code === "many_match")
     return "Two notes hold the same text. Change or remove the longer one first.";
-  return `${plain.charAt(0).toUpperCase()}${plain.slice(1)}${/[.!?]$/.test(plain) ? "" : "."}`;
+  return `${line.charAt(0).toUpperCase()}${line.slice(1)}${/[.!?]$/.test(line) ? "" : "."}`;
 }
 
 function notesIn(value: string, known: readonly Entry[]): string[] {
@@ -526,7 +531,7 @@ export function createNotebooks(): {
         ...view.errors,
         [at]:
           typeof data.error === "string" && data.error
-            ? notebookError(data.error)
+            ? notebookError(data.fault ?? { line: data.error })
             : `Request failed (${response.status}).`,
       };
     } catch (error) {

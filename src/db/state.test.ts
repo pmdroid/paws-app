@@ -37,6 +37,7 @@ import {
   TransitionRejectedError,
   type Db,
   mergeExecutionSteps,
+  sessionProgressRowSteps,
 } from "./index";
 import { seed } from "../../test/pglite-fixtures";
 import { copyMigratedPglite, tempStore } from "../../test/pglite";
@@ -924,15 +925,11 @@ describe("linear commands", () => {
       requestedAt: clock.now(),
     });
     const rows = await listOutbox(db);
-    expect(rows.map((row) => row.delivery)).toEqual(["stop", "stop"]);
+    expect(rows.map((row) => [row.delivery, row.op])).toEqual([["stop", "activity"]]);
     expect(rows.some((row) => row.op === "status")).toBe(false);
     expect(rows.find((row) => row.op === "activity")?.payload).toMatchObject({
       kind: "response",
       body: "Stopped from Paws. Branch paws/eng-5 has 1 commit; PR #12 stays open.",
-    });
-    expect(rows.find((row) => row.op === "linear.session.plan")?.payload).toMatchObject({
-      sessionId: "ses",
-      summary: `${(await getWorkItem(db, "eng-5"))!.linearIdentifier}: stopped`,
     });
   });
 
@@ -947,7 +944,7 @@ describe("linear commands", () => {
         generation: 0,
         identifier: identifier!,
         progress: {
-          plan: [
+          agentSteps: [
             { content: "Read the code", status: "completed" },
             { content: "Change it", status: "inProgress" },
             { content: "Verify changes", status: "pending" },
@@ -966,14 +963,12 @@ describe("linear commands", () => {
       kind: "response",
       body: "Stopped from Paws. Branch paws/eng-6 has no commits; no PR was opened.",
     });
-    expect(stop.find((row) => row.op === "linear.session.plan")?.payload).toMatchObject({
-      summary: `${identifier}: stopped`,
-      plan: [
-        { content: "Read the code", status: "completed" },
-        { content: "Change it", status: "canceled" },
-        { content: "Verify changes", status: "canceled" },
-      ],
-    });
+    const owner = { sessionId: "ses", identifier: identifier! };
+    expect((await db.run((q) => sessionProgressRowSteps(q, owner)))?.agentSteps).toEqual([
+      { content: "Read the code", status: "completed" },
+      { content: "Change it", status: "canceled" },
+      { content: "Verify changes", status: "canceled" },
+    ]);
   });
 
   test("a cancel with an outside reason names the branch only when work is left on it", async () => {

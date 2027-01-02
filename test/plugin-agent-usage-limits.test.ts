@@ -13,7 +13,6 @@ import { createCostsHandler } from "../src/costs";
 import { writeAgentCredentialSteps } from "../src/credentials";
 import {
   bindAgentAccountSteps,
-  listOutbox,
   quotaCooldownLine,
   runnerVerdictsOnly,
   saveQueuePositions,
@@ -29,7 +28,6 @@ import {
 } from "../src/db";
 import { itemRunnersSteps } from "../src/loop/issue-vm-placement";
 import { queueWaitingFor } from "../src/loop/queue-waiting-for";
-import { noteQueued, type WaitNoteState } from "../src/loop/wait-notes";
 import { createMetricsRecorder, recordQueueDepths } from "../src/metrics";
 import { type AgentUsageResult } from "../src/plugins";
 import { bindingReadinessSteps, itemRunnerVerdictsSteps } from "../src/runner-placement";
@@ -244,12 +242,6 @@ test("a plugin agent's own reader feeds meters, metrics, alerts and placement, a
     undefined,
     new Map([["item", wait]]),
   );
-  await noteQueued({ store: s.db, now } as WaitNoteState, ["item"]);
-  const notes = (await listOutbox(s.db)).map(({ payload }) => (payload as { body?: string }).body);
-  expect(notes).toContainEqual(
-    expect.stringContaining(`Queued. ${LABEL} usage limit reached until`),
-  );
-
   const runAt = async () =>
     (
       await s.db.run((q) =>

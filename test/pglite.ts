@@ -90,7 +90,7 @@ function migrationObjects(): MigrationObjects {
       /CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+([A-Za-z_]\w*)/gi,
     ))
       functions.add(match[1]!);
-    for (const match of sqlText.matchAll(/CREATE\s+TRIGGER\s+([A-Za-z_]\w*)/gi))
+    for (const match of sqlText.matchAll(/CREATE\s+(?:CONSTRAINT\s+)?TRIGGER\s+([A-Za-z_]\w*)/gi))
       triggers.add(match[1]!);
   }
   cachedMigrationObjects = { triggers: [...triggers], functions: [...functions] };

@@ -103,6 +103,7 @@ export async function issueWorld(files: Files | null, { connections = 1 } = {}) 
   const told: string[] = [];
   const looked: string[] = [];
   let lookFails = false;
+  let afterFails = false;
   let whileLooking: (() => Promise<unknown>) | null = null;
   let folder: Files = files ?? {};
   let merged: string | null = null;
@@ -141,6 +142,7 @@ export async function issueWorld(files: Files | null, { connections = 1 } = {}) 
         takes: { merged: one(Merged) },
         gives: Told,
         run: async (_, { takes }) => {
+          if (afterFails) throw new Refused("The server refused the key.");
           told.push(takes.merged.merged);
           return { gives: { merged: takes.merged.merged } };
         },
@@ -277,6 +279,9 @@ export async function issueWorld(files: Files | null, { connections = 1 } = {}) 
     },
     lookFails(fails: boolean) {
       lookFails = fails;
+    },
+    afterFails(fails: boolean) {
+      afterFails = fails;
     },
     ...{ db, clock, end, told, looked, plane, team, write, runs, items, itemOf, runOf },
     workflows: main.workflows,

@@ -368,7 +368,6 @@ async function setup() {
     (
       await db.run((q) =>
         currentPhasesForItemsSteps(q, [itemId], at, {
-          kind: "dashboard",
           workspaceId: workspace.id,
           runnerNames: "all",
           issues: "all",

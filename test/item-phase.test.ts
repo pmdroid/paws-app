@@ -11,7 +11,6 @@ import {
   type WaitReason,
   type WorkItemState,
 } from "../src/core";
-import { PHASE_KINDS as CONTRACT_KINDS } from "../src/dashboard/src/contract";
 import {
   addWorkflowRunSteps,
   beginImplementRun,
@@ -30,12 +29,13 @@ import {
   type Q,
 } from "../src/db";
 import {
-  PHASE_KINDS,
   PLAIN,
   currentPhasesForItemsSteps,
   detailedStatusOf,
   itemDetailedStatusesSteps,
+  itemLeavingStatusesSteps,
   itemStatusesSteps,
+  outsideOf,
   statusOf,
   type Means,
   type PhaseAudience,
@@ -66,18 +66,20 @@ async function world() {
   closeStores.push(close);
   const fixture = await workspaceWithRunners(db);
   const dashboard: PhaseAudience = {
-    kind: "dashboard",
     workspaceId: fixture.workspace.id,
     runnerNames: "all",
     issues: "all",
     accessDetail: true,
   };
-  const linear: PhaseAudience = { kind: "linear", workspaceId: fixture.workspace.id };
+  const nameless: PhaseAudience = {
+    ...{ workspaceId: fixture.workspace.id, accessDetail: false },
+    ...{ runnerNames: new Set(), issues: new Set() },
+  };
   const read = async (ids: string[], audience: PhaseAudience = dashboard, now = NOW) =>
     db.run((q) => currentPhasesForItemsSteps(q, ids, now, audience));
   const phase = async (id: string, audience: PhaseAudience = dashboard, now = NOW) =>
     (await read([id], audience, now)).get(id)?.currentPhase;
-  return { db, ...fixture, dashboard, linear, read, phase };
+  return { db, ...fixture, dashboard, nameless, read, phase };
 }
 
 function setState(db: Db, id: string, state: WorkItemState) {
@@ -88,7 +90,6 @@ const iso = (at: number) => new Date(at).toISOString();
 
 test("each lifecycle state has its coarse phase and working states need a live job", async () => {
   const { db, queue, phase } = await world();
-  expect([...PHASE_KINDS]).toEqual([...CONTRACT_KINDS]);
   const kinds: Record<string, [string, string]> = {};
   for (const state of WORK_ITEM_STATES) {
     await queue(state);
@@ -139,7 +140,7 @@ test("each lifecycle state has its coarse phase and working states need a live j
 });
 
 test("a blocked hold names only visible blockers, and Linear gets none", async () => {
-  const { db, queue, phase, dashboard, linear } = await world();
+  const { db, queue, phase, dashboard, nameless } = await world();
   await queue("held");
   await saveItemHolds(
     db,
@@ -156,7 +157,7 @@ test("a blocked hold names only visible blockers, and Linear gets none", async (
   expect((await phase("held", { ...dashboard, issues: new Set(["PAS-2"]) }))?.text).toBe(
     "Blocked by PAS-2 and another issue",
   );
-  expect((await phase("held", linear))?.text).toBe("Blocked by 2 other issues");
+  expect((await phase("held", nameless))?.text).toBe("Blocked by 2 other issues");
 });
 
 test("work held by a refused provider key asks for a new key and not for a sign-in", async () => {
@@ -199,7 +200,7 @@ test.each([{ revokedAt: NOW }, { status: "revoked" }])(
 );
 
 test("a capacity wait keeps its start time across reads and admit passes", async () => {
-  const { db, queue, pair, phase, linear } = await world();
+  const { db, queue, pair, phase, nameless } = await world();
   const runnerId = await pair("hetzner-02");
   await queue("resuming");
   const pass = (now: number) =>
@@ -231,11 +232,11 @@ test("a capacity wait keeps its start time across reads and admit passes", async
     since: iso(NOW),
   });
   expect(await phase("resuming", undefined, NOW + 120_000)).toEqual(found);
-  expect((await phase("resuming", linear))?.text).toBe("Waiting for a free runner");
+  expect((await phase("resuming", nameless))?.text).toBe("Waiting for a free runner");
 });
 
 test("a missing verdict through admit stores a placement observation", async () => {
-  const { db, queue, pair, pass, phase, linear } = await world();
+  const { db, queue, pair, pass, phase, nameless } = await world();
   await queue("waiting");
   let outcome: ItemRunnerVerdictsOutcome = { missing: "vm_intake", vmDetail: "Booting VM" };
   const admit = (now: number) =>
@@ -252,7 +253,7 @@ test("a missing verdict through admit stores a placement observation", async () 
     text: "Booting VM",
     since: iso(NOW),
   });
-  expect((await phase("waiting", linear))?.text).toBe("Waiting for issue VM admission");
+  expect((await phase("waiting", nameless))?.text).toBe("Waiting for issue VM admission");
   outcome = { missing: "vm_intake", vmDetail: "VM is starting" };
   await admit(NOW + 1_000);
   expect(await rows()).toMatchObject([{ startedAt: NOW, lastSignalAt: NOW + 1_000 }]);
@@ -264,7 +265,7 @@ test("a missing verdict through admit stores a placement observation", async () 
         .where(eq(q.t.workItem.id, "waiting")),
     );
   await bump(1);
-  expect((await phase("waiting", linear))?.text).toBe("Waiting for a runner");
+  expect((await phase("waiting", nameless))?.text).toBe("Waiting for a runner");
   await bump(-1);
   outcome = { missing: "access_pending", access: "repository" };
   await admit(NOW + 2_000);
@@ -276,7 +277,7 @@ test("a missing verdict through admit stores a placement observation", async () 
 });
 
 test("the queue position counts the items ahead", async () => {
-  const { db, queue, phase, linear } = await world();
+  const { db, queue, phase, nameless } = await world();
   await queue("third");
   await seed(db, (q) =>
     q.orm
@@ -301,7 +302,7 @@ test("the queue position counts the items ahead", async () => {
   ]) {
     await saveItemHolds(db, [{ itemId: "third", reason: "slot", blockers: [reason] }], NOW);
     expect((await phase("third"))?.text).toBe(reason);
-    expect((await phase("third", linear))?.text).toBe("Waiting for a runner");
+    expect((await phase("third", nameless))?.text).toBe("Waiting for a runner");
   }
 });
 
@@ -391,7 +392,7 @@ async function runningItem() {
 }
 
 test("a start step keeps its since until it advances, and ends with no row", async () => {
-  const { db, phase, operation, linear } = await runningItem();
+  const { db, phase, operation, nameless } = await runningItem();
   expect(await phase("item")).toMatchObject({
     code: "runner_accept",
     text: "Waiting for box to accept the work",
@@ -408,7 +409,7 @@ test("a start step keeps its since until it advances, and ends with no row", asy
   expect((await phase("item"))?.text).toBe("Preparing prompt");
   await start.advance("issue", { runnerName: "box" });
   expect((await phase("item"))?.text).toBe("Sending work to box");
-  expect((await phase("item", linear))?.text).toBe("Sending work to the runner");
+  expect((await phase("item", nameless))?.text).toBe("Sending work to the runner");
   await start.end();
   expect(await db.run((q) => itemPhaseObservationsSteps(q, ["item"]))).toEqual([]);
 });
@@ -478,7 +479,7 @@ test("a restore outcome names its reason and never claims a transfer for a missi
 });
 
 test("an item whose issue VM is being set up shows the line of its stage, not a runner wait", async () => {
-  const { db, queue, dashboard, linear } = await world();
+  const { db, queue, dashboard, nameless } = await world();
   await queue("booting");
   const hold = (blocker: string, slot?: SlotWait, reason: "slot" | "blocked" = "slot") =>
     saveItemHolds(db, [{ itemId: "booting", reason, blockers: [blocker], slot }], NOW - 5_000);
@@ -503,7 +504,7 @@ test("an item whose issue VM is being set up shows the line of its stage, not a 
     lastSignalAt: iso(NOW - 1_000),
   };
   expect(await read({ phase: "booting" })).toEqual(booting);
-  expect(await read({ phase: "booting" }, linear)).toEqual(booting);
+  expect(await read({ phase: "booting" }, nameless)).toEqual(booting);
   expect((await read(null))?.code).toBe("runner_wait");
   expect((await read({ phase: "failed" }))?.code).toBe("runner_wait");
   for (const phase of ["booting", "failed"])
@@ -778,10 +779,10 @@ const PERSON: Partial<Record<WaitReason, string>> = {
   ...{ merge_plugin: "admin", github_missing: "admin" },
   ...{ code_host_missing: "admin", runner_setup: "admin" },
 };
-/* Invariant: The waits that a step words itself. Without the numbers that `ci`, `ahead`, a review and `check_hold` need, Paws does. */
+/* Invariant: The waits that a step words itself. Without the numbers that `ahead`, a review and `check_hold` need, the plain line stands in. */
 const OF_STEP: Partial<Record<WaitReason, string>> = {
   ...{ github_queue: "host_lane", review_unreadable: "unread", merge_outcome: "confirming" },
-  ...{ leaving_queue: "leaving", branch_update: "updating", rate_limit: "limit" },
+  ...{ leaving_queue: "leaving", branch_update: "updating", rate_limit: "limit", ci: "ci_wait" },
 };
 const SEES_ALL: StatusReads = {
   ...{ runnerNames: "all", issues: "all", accessDetail: true, runs: "all" },
@@ -827,6 +828,25 @@ test("each of the 58 reasons has its meaning, the step it holds and who has to a
       now: { means: who ? "person" : "waiting", code, silent: 0, who: who && { kind: who } },
     });
   }
+  /* Security: The saved sentence can name a runner or an issue, so a place outside gets the one that Paws has for the reason. */
+  const leaving = await db.run((q) => itemLeavingStatusesSteps(q, reasons, NOW, SEES_ALL));
+  for (const reason of reasons) {
+    const { code, line } = outsideOf(leaving.get(reason)!, { workflowWords: true });
+    expect({ reason, line }).not.toMatchObject({ line: expect.stringContaining("Line of") });
+    const ours = WAIT_REASONS[reason].line ?? PLAIN[PERSON[reason] ? "person" : "waiting"];
+    if (code === reason) expect(line.toLowerCase()).toBe(ours.toLowerCase());
+  }
+  /* Invariant: No reason is ever empty, also for a reader without the words of the steps. Those get the plain line, which has one place. */
+  const unworded = reasons.filter((reason) => !WAIT_REASONS[reason].line);
+  expect<string[]>(unworded.toSorted()).toEqual([
+    ...["ahead", "branch_update", "check_hold", "ci", "github_queue", "github_review"],
+    ...["leaving_queue", "merge_outcome", "rate_limit", "review", "review_unreadable"],
+  ]);
+  const alone = await read({ ...SEES_ALL, accessDetail: false, words: () => null });
+  for (const reads of [found, alone])
+    for (const reason of reasons) expect(reads.get(reason)!.line).toMatch(/\w/);
+  for (const reason of unworded)
+    expect(alone.get(reason)!.line).toBe(PLAIN[PERSON[reason] ? "person" : "waiting"]);
   expect(found.get("start_request")!.step).toBeNull();
   const stepOf = (reason: WaitReason) => found.get(reason)!.step?.id;
   expect([stepOf("slot"), stepOf("offline"), stepOf("ci")]).toEqual([
@@ -852,6 +872,14 @@ test("queued work waits for its machine, and works while that is being made", as
   expect(await at("booting")).toMatchObject({
     ...{ means: "working", code: "issue_vm_booting", since: iso(NOW), line: "Boat said so" },
     ...{ who: null, act: null },
+  });
+  const setsUp = { phase: "connecting", since: NOW, line: "403 at vault-7", outside: "Installs" };
+  const vms = () => syncSteps(() => new Map([["item", setsUp]]));
+  const leaving = await db.run((q) =>
+    itemLeavingStatusesSteps(q, ["item"], NOW, { ...SEES_ALL, vms }),
+  );
+  expect(outsideOf(leaving.get("item")!, { workflowWords: true })).toMatchObject({
+    ...{ code: "issue_vm_connecting", line: "Installs", who: null },
   });
   /* Invariant: The provider says who has to act. Paws says who that is, what comes next and who gets the button. */
   const failed = { means: "waiting", line: "Boat said so. Paws tries again." };

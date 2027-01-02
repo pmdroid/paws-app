@@ -8,7 +8,6 @@ import {
   runCiFix,
   PRE_EXISTING_P1,
   toolCall,
-  LIVE_LINE_MS,
   SUGGESTED_P2,
   SECOND_P2,
   OWN_TURN,
@@ -21,12 +20,11 @@ import {
 test("a work run posts nothing private from its tool calls and asks the agent to post its own updates", async () => {
   const result = await runCiFix({
     failRounds: 0,
-    liveLineMs: LIVE_LINE_MS,
     implement: (_run, worktree) => [
       ...Array.from({ length: 9 }, (_, index) => toolCall("read", `src/a/file${index}.ts`)),
-      toolCall("read", "src/tracker/webhook.ts", LIVE_LINE_MS * 2),
-      toolCall("edit", "src/tracker/webhook.ts", LIVE_LINE_MS * 2),
-      toolCall("edit", "src/tracker/webhook.ts", LIVE_LINE_MS * 2),
+      toolCall("read", "src/tracker/webhook.ts"),
+      toolCall("edit", "src/tracker/webhook.ts"),
+      toolCall("edit", "src/tracker/webhook.ts"),
       writeOk(worktree, "ok\n"),
       { type: "end" },
     ],

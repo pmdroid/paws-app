@@ -29,6 +29,12 @@ const PLACES = [
   "Tenth",
 ];
 
+export function githubQueueLine(repository: string, position: number | null): string {
+  return position === null || position < 1
+    ? `In the ${repository} GitHub merge queue.`
+    : `${PLACES[position - 1] ?? `Number ${position}`} in the ${repository} GitHub merge queue.`;
+}
+
 export function mergeQueueLine(entry: {
   position: number;
   repository: string;

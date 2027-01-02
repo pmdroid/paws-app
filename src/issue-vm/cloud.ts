@@ -24,7 +24,7 @@ import type { PreparedVmAdapter } from "./own-vms";
 import { createPreparedIssueVms, type PreparedSnapshots } from "./prepared-vms";
 import { createRemoteIssueVms, type RemoteVmAdapter } from "./remote-vms";
 import { createProviderIssueVmDriver, IssueVmCreateAbandonedError } from "./driver";
-import { tellIssueVmPhaseSteps, type IssueVmDriver, type IssueVmPhaseObserver } from "./lifecycle";
+import type { IssueVmDriver } from "./lifecycle";
 import { vmPluginValuesSteps } from "../plugin-settings";
 import type { SetupVmPlugin, VmProviderPlugin } from "../plugins";
 import { installedVmDriver, verifyRemoteWake, type InstalledVmDrivers } from "./plugin-driver";
@@ -55,7 +55,6 @@ export type CloudIssueVmDriverOptions = {
   checkNetwork?: ((provider: string) => Promise<void>) | undefined;
   preparedSnapshots?(provider: string): PreparedSnapshots | undefined;
   now?: () => number;
-  onPhase?: IssueVmPhaseObserver;
   clock?: BootstrapClock;
   /* Why: A network plugin may keep each VM as a lasting machine. Removing it when the VM is gone
    * keeps that network from filling with dead machines.
@@ -151,10 +150,6 @@ export function createCloudIssueVmDrivers(
         now: now(),
         ...(imageFallback === undefined ? {} : { imageFallback }),
       });
-      if (options.onPhase) {
-        const vm = yield* issueVmByIdSteps(q, vmId);
-        if (vm) yield* tellIssueVmPhaseSteps(q, options.onPhase, vm, now());
-      }
     });
   }
 
@@ -190,7 +185,6 @@ export function createCloudIssueVmDrivers(
         issueVmId: id,
       });
       yield* markIssueVmTokenMintedSteps(q, { id, now: at });
-      yield* tellIssueVmPhaseSteps(q, options.onPhase, vm, at);
     });
     return token;
   }
@@ -199,7 +193,6 @@ export function createCloudIssueVmDrivers(
     store,
     mintToken,
     now,
-    onPhase: options.onPhase,
     reportProviderProgress: true,
   };
 
@@ -311,7 +304,6 @@ export function createCloudIssueVmDrivers(
         mintToken,
         remember,
         clock: given.clock,
-        onPhase: given.onPhase,
         reportProviderProgress: true,
         prepared: options.preparedSnapshots?.(id),
         runnerVersion: installed?.runnerVersion,

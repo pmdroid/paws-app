@@ -1,14 +1,7 @@
 import { journalCaught } from "../journal";
 import type { AcpEvent, AcpEventOrigin } from "../acp";
-import type { ActionDetails, ActivityKind, ProgressUpdate, SessionPlanStep } from "../core";
+import type { ActivityKind, ProgressUpdate, SessionPlanStep } from "../core";
 import { scrubText } from "../closeout-spec";
-
-/* Invariant: Keepalive cadence. Linear marks an agent session stale after 30 minutes without an
- * activity, so this stays under that window with room for delivery lag.
- */
-export const KEEPALIVE_MS = 25 * 60 * 1000;
-
-export const LINEAR_STALE_MS = 30 * 60 * 1000;
 
 const ACTIVITY_PART_LENGTH = 3_500;
 type AcpActivity = Omit<ProgressUpdate, "sessionId"> & { temporary?: true };
@@ -36,7 +29,6 @@ export function activityFromAcpEvent(event: AcpEvent): AcpActivity | null {
 export function createAcpActivityReporter(
   emit: (activity: AcpActivity, origin?: ActivityOrigin) => void,
   onPlan?: (steps: readonly SessionPlanStep[]) => void,
-  onTool?: (details: ActionDetails) => void,
 ): {
   onEvent(event: AcpEvent, origin?: AcpEventOrigin): void;
   flush(): void;
@@ -74,8 +66,6 @@ export function createAcpActivityReporter(
         }
         if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") {
           if (update.kind !== "think" && update.kind !== "switch_mode") flush();
-          const details = onTool && toolActionDetails(update);
-          if (details) onTool?.(details);
           return;
         }
         if (update.sessionUpdate === "agent_thought_chunk") return;
@@ -93,39 +83,6 @@ export function createAcpActivityReporter(
     flush,
     resultBody: () => resultBody,
   };
-}
-
-export const LIVE_LINE_MS = 30_000;
-
-const PATH_ACTIONS: Record<string, string> = {
-  read: "Reading",
-  edit: "Editing",
-  delete: "Deleting",
-  move: "Moving",
-};
-
-const FIXED_ACTIONS: Record<string, ActionDetails> = {
-  search: { action: "Searching", parameter: "the code" },
-  execute: { action: "Running", parameter: "a command" },
-  fetch: { action: "Reading", parameter: "a web page" },
-};
-
-function toolActionDetails(update: {
-  kind?: string | null;
-  locations?: readonly { path: string }[] | null;
-}): ActionDetails | null {
-  const kind = update.kind ?? "";
-  const fixed = FIXED_ACTIONS[kind];
-  if (fixed) return { ...fixed };
-  const action = PATH_ACTIONS[kind];
-  if (!action) return null;
-  const path = update.locations?.[0]?.path ?? "";
-  const parameter = path
-    .split(/[\\/]+/)
-    .filter(Boolean)
-    .slice(-2)
-    .join("/");
-  return { action, parameter: parameter ? publicToolText(parameter) : "files" };
 }
 
 function textOf(content: { type: string; text?: string }): string {

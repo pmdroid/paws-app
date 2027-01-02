@@ -10,6 +10,7 @@ import {
   latestItemIssueVmSteps,
   noteRunnerSeenSteps,
   recordRunnerSignInsSteps,
+  type Db,
   type Q,
 } from "../../src/db";
 import {
@@ -29,7 +30,6 @@ import {
 } from "../../src/provisioning";
 import { createFakeExeDev } from "../fake-exe-dev";
 import { setJournalSink } from "../../src/journal";
-import { reportIssueVmPhaseSteps } from "../../src/loop";
 import { dispatch } from "../../src/scheduler";
 import { workspaceAdmission } from "../fake-workspace";
 import { NOW, REPOSITORY, workspaceWithRunners } from "../runner-slot-fixture";
@@ -42,7 +42,6 @@ const clock = new FakeClock(NOW);
 export default {
   covers: [
     "src/issue-vm/{exe-dev,boat,driver,cloud,resources,spend,dispatch,delete,phase}.ts",
-    "src/loop/issue-vm-progress.ts",
     "src/db/issue-vms.ts",
     "src/provisioning/names.ts",
     "packages/plugin-exe-dev/src/**/*.ts",
@@ -54,7 +53,7 @@ export default {
   agent: () => [],
   async run(proof) {
     const db = proof.store;
-    const { pair, queue, workspace, userId } = await workspaceWithRunners(db);
+    const { pair, queue: queueItem, workspace, userId } = await workspaceWithRunners(db);
     await seedSettings(db, "[issue_vm]\nper_member = 5\n");
     const home = process.env.PAWS_HOME!;
     writeSecretFile(vmProviderTokenPath(home, "exe-dev"), "fake-token");
@@ -71,21 +70,31 @@ export default {
     const starts: Array<string | undefined> = [];
     let now = NOW;
     const phases = new Map<string, string[]>();
-    const onPhase = function* (q: Q, itemId: string, at: number) {
-      const { phase } = yield* itemIssueVmStatusSteps(q, itemId, at);
-      const seen = phases.get(itemId) ?? [];
+    const note = async (itemId: string) => {
+      const { phase } = await db.run((q) => itemIssueVmStatusSteps(q, itemId, now));
+      const seen = phases.get(itemId)!;
       if (phase && seen.at(-1) !== phase.phase) seen.push(phase.phase);
-      phases.set(itemId, seen);
-      yield* reportIssueVmPhaseSteps(q, itemId, at);
     };
-    const drivers = createIssueVmDrivers(db, undefined, {
+    const queue = async (itemId: string) => {
+      await queueItem(itemId);
+      phases.set(itemId, []);
+    };
+    /* Why: Each phase that a write leaves is one that the pages can show. */
+    const watched: Db = Object.create(db, {
+      transaction: {
+        async value(...args: Parameters<Db["transaction"]>) {
+          const result = await db.transaction(...args);
+          for (const itemId of phases.keys()) await note(itemId);
+          return result;
+        },
+      },
+    });
+    const drivers = createIssueVmDrivers(watched, undefined, {
       ...testOwnVms({
         exeDev: createExeDevVmPlugin(exeDev, () => false).adapter,
         boat: fakeBoatAdapter(createFakeBoat()),
       }),
       now: () => now,
-      onPhase,
-
       bootstrap: async () => ({
         ...bootstrap,
         startRunner(vm, mode) {
@@ -96,7 +105,11 @@ export default {
       readToken: () => "fake-token",
       clock: { now: () => now, sleep: async () => {} },
     });
-    const sweep = createIssueVmSweep(db, { drivers, now: () => now, onPhase });
+    const sweepVms = createIssueVmSweep(watched, { drivers, now: () => now });
+    const sweep = async () => {
+      for (const itemId of phases.keys()) await note(itemId);
+      await sweepVms();
+    };
     const placement =
       (off = false, cpus = 4, disk_gb?: number, packages = ["binutils"]) =>
       (q: Q, itemId = "first") =>
@@ -161,14 +174,16 @@ export default {
       ) === true,
       packageCommand,
     );
-    const provisioned = ["requested", "creating", "packages", "installing", "connecting", "online"];
+    const provisioned = [
+      ...["requested", "creating", "securing", "packages", "installing", "connecting", "online"],
+    ];
     proof.expect(
       "exe.dev reports each provisioning phase and waits online until dispatch",
       Bun.deepEquals(phases.get("first"), provisioned),
       [...phases.get("first")!],
     );
     await place();
-    for (let poll = 0; poll < 3; poll++) await db.transaction((q) => onPhase(q, "first", now));
+    for (let poll = 0; poll < 3; poll++) await note("first");
     proof.expect(
       "dispatch moves the connected VM from online to ready",
       Bun.deepEquals(phases.get("first"), [...provisioned, "ready"]),
@@ -320,7 +335,8 @@ export default {
       );
       await sweep();
       const seen = phases.get(itemId);
-      const expected = provisioned.filter((phase) => packages.length || phase !== "packages");
+      const booted = provisioned.toSpliced(provisioned.indexOf("securing") + 1, 0, "booting");
+      const expected = booted.filter((phase) => packages.length || phase !== "packages");
       proof.expect(
         `Boat reports the provisioning phases for ${itemId}`,
         Bun.deepEquals(seen, expected),
@@ -328,28 +344,6 @@ export default {
       );
       await setState(itemId, "cancelled");
       await sweep();
-    }
-    for (let index = 0; index < provisioned.length; index += 1) {
-      clock.advance(31_000);
-      await proof.flushPosts();
-    }
-    for (const [itemId, count] of [
-      ["first", 1],
-      ["third", 0],
-      ["boat-packages", 1],
-      ["boat-plain", 0],
-    ] as const) {
-      const lines = (await proof.posts()).filter(
-        ({ itemId: posted, kind, body }) =>
-          posted === itemId &&
-          kind === "thought" &&
-          body === "Installing the repository's packages on the issue VM.",
-      );
-      proof.expect(
-        `The session gets the package phase ${count} time(s) for ${itemId}`,
-        lines.length === count,
-        lines,
-      );
     }
   },
 } satisfies Proof;

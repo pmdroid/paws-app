@@ -10,7 +10,7 @@ src/host/index.ts 1
 src/install/usage.ts 1
 src/issue-vm/lifecycle.ts 3
 src/live-preview/runtime.ts 3
-src/loop/orchestrator.ts 5
+src/loop/orchestrator.ts 4
 src/runner-journal/sqlite.ts 1
 src/runner-runtime/index.ts 2
 src/runner-worker/index.ts 2

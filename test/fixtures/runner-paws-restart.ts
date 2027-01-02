@@ -669,20 +669,15 @@ try {
     );
     const old = [...commands.values()].find((c) => c.type === "run")!;
     assert(old.type === "run");
-    const preparingRows = async () =>
-      (await postedTexts(paws.store, "thought")).filter(
-        ({ body }) => body === "Preparing the checkout and runtimes on fixture.",
+    const received = () =>
+      commandRows((q) =>
+        and(eq(q.t.runnerCommand.id, old.id), isNotNull(q.t.runnerCommand.acknowledgedAt)),
       );
-    await waitFor(async () => (await preparingRows()).length > 0, {
-      what: "preparation thought before the agent reports activity",
+    await waitFor(async () => (await received()) === 1, {
+      what: "the runner's receipt for the command",
     });
     const oldExecution = executions.get(old.id);
     const branch = (await getWorkItem(paws.store, code))?.branchName;
-    assert(
-      (await commandRows((q) =>
-        and(eq(q.t.runnerCommand.id, old.id), isNotNull(q.t.runnerCommand.acknowledgedAt)),
-      )) === 1,
-    );
     await seed(paws.store, (q) =>
       q.orm
         .update(q.t.runnerCommand)
@@ -738,7 +733,6 @@ try {
     assert(!accepted.some((r) => r.commandId === old.id));
     assert(replacement.generation > old.generation);
     assert.equal(replacement.runId, old.runId);
-    assert.equal((await preparingRows()).length, 1);
     assert.notEqual((await getWorkItem(paws.store, code))?.state, "failed");
     if (oldExecution) assert(stops > 0, "old worker must be stopped before replacement");
     finish(replacement);

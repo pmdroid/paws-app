@@ -19,7 +19,9 @@ import {
 } from "../db";
 
 import { flowHoldSteps, type HeldStep } from "../issue-flows";
-import type { WaitingCiCheck } from "./readiness";
+import type { ReviewAsks } from "./ask-words";
+import type { UnreadPart } from "./decide";
+import type { Readiness, WaitingCiCheck } from "./readiness";
 
 const MISSING_CI_NOTE_MS = 30 * 60_000;
 const MERGE_RETRY_POLL_MS = 10_000;
@@ -32,12 +34,10 @@ export const GITHUB_QUEUE_WAIT_MS = MERGE_WAITS.github_queue.deadlineAfter!;
 export const retryDelay = (tries: number) =>
   Math.min(MERGE_RETRY_POLL_MS * 2 ** Math.min(tries, 5), MERGE_OUTCOME_MAX_POLL_MS);
 
-export const UNREADABLE_REVIEW = "Could not read the pull request's reviews.";
 export type GitHubQueueWatch = {
   queued: boolean;
   position?: number | null;
   state?: string;
-  line?: string;
 };
 
 export type CiWaitVerification = {
@@ -58,8 +58,14 @@ export type MergeWaitReason =
 /* Invariant: What the workflow of the issue was asked: may this step run for exactly this commit. */
 export type FlowGate = Readonly<{ at: HeldStep; head: string }>;
 export type MergeWait = {
-  message: string;
+  /* Invariant: Only for what Paws alone can word, such as a policy that doesn't load. The step words everything else. */
+  line?: string;
   fact?: MergeWaitFact;
+  /* Invariant: What a question about this wait names. */
+  ci?: Readiness;
+  asks?: ReviewAsks;
+  unread?: UnreadPart | "queue" | "main";
+  checkPending?: true;
   base?: string;
   head?: string;
   summary?: string;
@@ -67,7 +73,7 @@ export type MergeWait = {
   missingChecks?: string[];
   noChecks?: true;
   waitReason?: MergeReason;
-  githubReview?: { link: string; said: string };
+  githubReview?: { link: string; said?: string };
   queued?: boolean;
   reason: MergeWaitReason;
   githubQueue?: GitHubQueueWatch;
@@ -166,7 +172,7 @@ export async function parkMerge(
       q,
       itemId,
       reason,
-      dependencies?.line ?? hold?.message ?? wait.message ?? MERGE_WAITS[reason].line,
+      dependencies?.line ?? hold?.message ?? wait.line ?? MERGE_WAITS[reason].line,
       now,
       runAt,
       {
@@ -176,6 +182,7 @@ export async function parkMerge(
         blockers: dependencies?.stopped,
         ...wait.githubReview,
         missingChecks: wait.missingChecks,
+        ...(wait.asks ? { asks: wait.asks } : {}),
       },
       since,
     );
@@ -239,7 +246,6 @@ export function githubQueueWatch(payload: unknown): GitHubQueueWatch | undefined
       ? { position: record.position as number | null }
       : {}),
     ...(typeof record.state === "string" ? { state: record.state } : {}),
-    ...(typeof record.line === "string" ? { line: record.line } : {}),
   };
 }
 

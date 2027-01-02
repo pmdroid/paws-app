@@ -252,6 +252,11 @@ function standalone(): Record<string, unknown> {
         kind: "response",
         body: "Jamie Chen sent a message: Please keep the surrounding text and formatting intact.",
         personMessage: true,
+        message: {
+          name: "Jamie Chen",
+          text: "Please keep the surrounding text and formatting intact.",
+          queued: false,
+        },
       },
     ],
   };

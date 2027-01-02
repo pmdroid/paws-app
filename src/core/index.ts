@@ -250,7 +250,7 @@ export {
   SavedWorkRewritten,
   transientRetryDelayMs,
 } from "./failure";
-export { mergeQueueLine, ordinal, OWNER_CAP_WAIT, queueLine } from "./queue-line";
+export { githubQueueLine, mergeQueueLine, ordinal, OWNER_CAP_WAIT, queueLine } from "./queue-line";
 
 export {
   journal,

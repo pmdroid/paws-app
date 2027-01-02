@@ -26,7 +26,7 @@ const ALLOWED: Record<string, readonly [reads: number, why: string]> = {
   "packages/plugin-linear/src/linear/source.ts": [1, "session starts that Linear sent"],
   "packages/plugin-linear/src/linear/session-mirror.ts": [2, "how a mirror shows an event"],
   "src/session-mirror/mirror.ts": [3, "how a mirror shows an event"],
-  "src/loop/activity-policy.ts": [3, "how a mirror shows an event"],
+  "src/loop/activity-policy.ts": [2, "how a mirror shows an event"],
 };
 
 function keyReads(file: string, source: string): string[] {

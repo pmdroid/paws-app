@@ -27,7 +27,6 @@ import {
 import { replaceOldIssueVmSteps } from "../issue-vm";
 import type { RepositoryConfig } from "../repository-config";
 import type { IssueVmPlacement } from "../scheduler";
-import { reportIssueVmPhaseSteps } from "./issue-vm-progress";
 import { missingAgentAccountSteps } from "./item-reads";
 import { missingModelReason } from "./runner-wait";
 import { settleItemAwake, type RunnerWaitState } from "./runner-waits";
@@ -145,16 +144,13 @@ export function* placeAndReportIssueVmSteps(
       });
     }
   }
-  const placement = yield* state.options.issueVm!(q, itemId, now, {
+  return yield* state.options.issueVm!(q, itemId, now, {
     ...(profiles && issueVmProbes(q, profiles)),
     ...options,
     ...(item?.brief?.issueVmIntake
       ? { repository: state.repositoryAdmissions.get(itemId)?.repository ?? null }
       : {}),
   });
-  if (placement && options?.create !== false)
-    yield* reportIssueVmPhaseSteps(q, itemId, now, "wait" in placement ? placement : null);
-  return placement;
 }
 
 const probeProfile = ({ agent, model, effort }: AgentProfile): ProbeProfile => ({

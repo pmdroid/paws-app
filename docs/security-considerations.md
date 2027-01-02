@@ -26,6 +26,19 @@ A [workflow](workflows.md) step can let a coding agent look into something on a 
 
 The agent gets a checkout of one commit without a remote, the workspace's API key for its model provider, and no way to push. Paws takes only its answer and the list of commands that it ran, and then deletes the machine. The workspace pays, for at most 2 of these machines at once and 10 a day.
 
+## What leaves Paws about the status of work
+
+Linear and the plugins that listen for it get the status of work: a sentence, the steps of the workflow and what kind of person has to act. The sentence is one that Paws or the plugin of a step wrote. Names of people and machines, errors, the reason behind a wait and buttons stay in Paws.
+
+Three settings let more out. Each place has its own, they are off at first, and only an admin can turn them on, on the plugin's page:
+
+- `share_workflow_words` sends the titles and lines from your workflow files. Check that they name no customer or system that the place shouldn't know.
+- `share_issue_keys` and `share_issue_titles` send the key and the title of the issue to a plugin. Linear has them already.
+
+A plugin gets the status only from repositories that choose it, and only parts that it asks for. It can send what it gets to another service.
+
+An app that is connected [over MCP](mcp.md#the-status-of-work) signs in as a person. It reads the sentence that this person sees in Paws, without the longer reason behind it.
+
 ## Verify a downloaded package
 
 ```sh

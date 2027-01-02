@@ -1,5 +1,5 @@
 import { FakeClock } from "../../src/core";
-import { getPolicyOutage, syncSteps } from "../../src/db";
+import { getPolicyOutage, listWaitsSteps, syncSteps } from "../../src/db";
 import { createRepositoryReader } from "../../src/git";
 import {
   readMirrorRepositoryConfig,
@@ -52,9 +52,8 @@ export default {
     const waitsFor = (issue: TestIssue, message: string) =>
       proof.waitFor(`${issue.identifier} waits for ${message}`, async () => {
         const id = (await proof.item(issue))?.id;
-        return (await proof.posts()).some(
-          ({ itemId, body }) => itemId === id && body.includes(message),
-        );
+        const waits = id ? await proof.store.run((q) => listWaitsSteps(q, [id])) : [];
+        return waits.some(({ line }) => line?.includes(message));
       });
     await proof.start();
     if (!(await waitsFor(ACME, "HTTP 429"))) throw new Error("The first read never failed");

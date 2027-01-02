@@ -101,7 +101,6 @@ async function fixture(
     gitAccess: async () => ({ state: "refused", message: "unused" }),
     bot: async () => ({ state: "refused", message: "unused" }),
   });
-  const status: string[] = [];
   const journal: string[] = [];
   const controller = new AbortController();
   if (options.stored === false)
@@ -131,11 +130,10 @@ async function fixture(
       repository: { owner: "acme", repo: "monorepo" },
       host,
       now: 2,
-      status: (line) => status.push(line),
       journal: (line) => journal.push(line),
     });
   };
-  return { db, itemId, requests, status, journal, apply, controller };
+  return { db, itemId, requests, journal, apply, controller };
 }
 
 const draft = {
@@ -184,12 +182,9 @@ test("before a pull request exists the draft waits for the pull request to open"
   expect(f.requests).toEqual([]);
 });
 
-test("a refused update keeps the tool's success and records one status line", async () => {
+test("a refused update keeps the tool's success and is in the journal once", async () => {
   const f = await fixture({ status: 422 });
   expect(await f.apply(draft)).toBe("failed");
-  expect(f.status).toEqual([
-    "Couldn't update the pull request title: GitHub HTTP 422: Validation Failed",
-  ]);
   expect(f.journal).toHaveLength(1);
   expect((await getPullRequestText(f.db, f.itemId))?.title).toBe("Grade release races");
 });
@@ -220,7 +215,6 @@ test("stopping the run during the update records nothing", async () => {
   f.controller.abort();
   patch.resolve();
   expect(await work).toBe("stopped");
-  expect(f.status).toEqual([]);
   expect((await getPullRequestText(f.db, f.itemId))?.title).toBe("Grade release races");
 });
 

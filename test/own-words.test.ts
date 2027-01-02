@@ -8,7 +8,14 @@ import {
   type WorkItemState,
 } from "../src/core";
 import { beginImplementRun, type Db, type FixReason } from "../src/db";
-import { itemDetailedStatusesSteps, type OwnWords, type StatusReads } from "../src/item-phase";
+import {
+  itemDetailedStatusesSteps,
+  itemLeavingStatusesSteps,
+  outsideOf,
+  PLAIN,
+  type OwnWords,
+  type StatusReads,
+} from "../src/item-phase";
 import { Refused } from "../src/executions";
 import { dashboardPath } from "../src/dashboard-links";
 import { FLOW_RULES, SHIPPED_FLOW } from "../src/issue-flows";
@@ -243,6 +250,11 @@ const CASES: Readonly<Record<string, readonly [Saved, line: string]>> = {
     waits("ci", { code: "checks", passed: 6, total: 8 }),
     "6 of 8 CI checks passed",
   ],
+  "paws/merge.ci_wait": [waits("ci"), "Waiting for CI"],
+  "paws/merge.feedback": [
+    waits("review", { code: "feedback" }),
+    "The agent gets the feedback before the merge",
+  ],
   "paws/merge.review": [
     waits("review", { code: "approval" }),
     "Somebody has to approve #88 in GitHub",
@@ -324,6 +336,20 @@ test("every state of Paws' four steps is reached from saved rows, and a workflow
     const id = stepIdOf(stateOf(code).use);
     expect(changed.get(code)!.steps.find((step) => step.id === id)!.line).toBe(code);
   }
+
+  const leaving = await at.db.run((q) =>
+    itemLeavingStatusesSteps(
+      q,
+      all,
+      NOW + 1,
+      readsOf({ flows: { ...FLOW_RULES, shipped: definition } }),
+    ),
+  );
+  for (const code of all.filter((one) => stateOf(one).means !== "result")) {
+    const status = leaving.get(code)!;
+    expect(outsideOf(status, { workflowWords: false }).line).toBe(outside.get(code)!);
+    expect(outsideOf(status, { workflowWords: true }).line).toBe(code);
+  }
 });
 
 test("a running check is named with its newest line only for who may see the issue", async () => {
@@ -403,7 +429,7 @@ test("only a saved wait asks somebody at the code host, and a call that is out a
     queued: ["working", "paws/merge.running", null],
     looks: ["waiting", "paws/merge.confirming", null],
     lane: ["waiting", "paws/merge.lane", null],
-    feedback: ["waiting", "review", null],
+    feedback: ["waiting", "paws/merge.feedback", null],
     position: ["waiting", "paws/merge.host_lane", null],
     nothing: ["waiting", "merge_turn", null],
   });
@@ -421,14 +447,16 @@ test("a pull request stays at its step while it gets a new commit, and an early 
   expect(found.get("merged")!.steps.find(({ id }) => id === "pr")!.line).toBe("Done");
 });
 
-test("without the numbers a wait keeps Paws' own words, and never those of the saved sentence", async () => {
+test("without the numbers a wait keeps its step's words or the plain line, and never those of the saved sentence", async () => {
   const at = await world();
   await save(at, "ci", waits("ci", { code: "no_checks" }));
   await save(at, "review", { ...waits("review"), pull: undefined });
   const found = await statuses(at.db, ["ci", "review"]);
-  expect(found.get("ci")).toMatchObject({ means: "waiting", code: "ci", line: "Waiting for CI" });
+  expect(found.get("ci")).toMatchObject({
+    ...{ means: "waiting", code: "paws/merge.ci_wait", line: "Waiting for CI" },
+  });
   expect(found.get("review")).toMatchObject({
-    ...{ means: "person", code: "review", line: "Waiting for an approving review" },
+    ...{ means: "person", code: "review", line: PLAIN.person },
   });
 });
 

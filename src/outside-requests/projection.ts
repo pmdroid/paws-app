@@ -147,78 +147,35 @@ const HELD_WAIT: Record<NonNullable<WorkFacts["held"]>["reason"], Wait["kind"]> 
   paused: "paused",
 };
 
-const HELD_TEXT: Record<NonNullable<WorkFacts["held"]>["reason"], string> = {
-  blocked: "Waits for its blocking work to finish.",
-  project: "Waits for its project's earlier work.",
-  cap: "Waits for the owner's cap of running work.",
-  slot: "Waits for a free runner slot.",
-  workspace: "Waits for the workspace to be ready.",
-  overlap: "Waits for overlapping work to merge first.",
-  paused: "Paused by a person.",
-};
-
 export function waitOf(item: WorkFacts): Wait | null {
   if (FINISHED.has(item.state)) return null;
   const blockers = item.blockers.slice(0, 20);
-  if (item.state === "awaiting_input" || item.doing?.kind === "person") {
-    return {
-      kind: "person",
-      text: clip(item.doing?.question ?? "Waits for a person's answer."),
-      until: null,
-      blockers: [],
-    };
-  }
-  if (item.usageWait !== undefined || item.doing?.kind === "paused") {
-    return {
-      kind: "quota",
-      text: clip(
-        `Waits for ${item.usageWait?.agent ?? item.doing?.agent ?? "the agent"}'s usage limit to reset.`,
-      ),
-      until: iso(item.usageWait?.until ?? item.doing?.until),
-      blockers: [],
-    };
-  }
-  if (item.doing?.kind === "vm") {
-    return {
-      kind: "runner",
-      text: "Waits for its issue VM to start.",
-      until: null,
-      blockers: item.held?.blockers.slice(0, 20) ?? [],
-    };
-  }
-  if (item.held !== undefined) {
-    return {
-      kind: HELD_WAIT[item.held.reason],
-      text: HELD_TEXT[item.held.reason],
-      until: null,
-      blockers: item.held.blockers.slice(0, 20),
-    };
-  }
-  const waitingFor = item.queue?.waitingFor;
-  if (waitingFor !== undefined) {
-    const kind = waitingFor.kind === "slots" ? "slot" : waitingFor.kind;
-    return { kind, text: clip(waitingFor.text), until: iso(waitingFor.until), blockers: [] };
-  }
-  if (item.queue !== undefined || item.doing?.kind === "slot") {
-    return {
-      kind: "slot",
-      text: item.queue
-        ? `Number ${item.queue.position} in line; ${item.queue.busySlots} of ${item.queue.totalSlots} slots busy.`
-        : "Waits for a free runner slot.",
-      until: null,
-      blockers: [],
-    };
-  }
-  if (item.state === "merge_queue") {
-    if (item.pr?.ci?.state === "pending") {
-      return { kind: "ci", text: "Waits for required CI.", until: null, blockers: [] };
-    }
-    return { kind: "merge", text: "Waits in the merge lane.", until: null, blockers: [] };
-  }
-  if (blockers.length > 0) {
-    return { kind: "blocked", text: "Waits for its blocking work.", until: null, blockers };
-  }
-  return null;
+  if (item.state === "awaiting_input" || item.doing?.kind === "person")
+    return { kind: "person", blockers: [] };
+  if (item.usageWait !== undefined || item.doing?.kind === "paused")
+    return { kind: "quota", blockers: [] };
+  if (item.doing?.kind === "vm") return { kind: "runner", blockers: [] };
+  if (item.held !== undefined)
+    return { kind: HELD_WAIT[item.held.reason], blockers: item.held.blockers.slice(0, 20) };
+  const waitingFor = item.queue?.waitingFor?.kind;
+  if (waitingFor !== undefined)
+    return { kind: waitingFor === "slots" ? "slot" : waitingFor, blockers: [] };
+  if (item.queue !== undefined || item.doing?.kind === "slot")
+    return { kind: "slot", blockers: [] };
+  if (item.state === "merge_queue")
+    return { kind: item.pr?.ci?.state === "pending" ? "ci" : "merge", blockers: [] };
+  return blockers.length > 0 ? { kind: "blocked", blockers } : null;
+}
+
+/* Security: Field by field, so that the detail, the buttons and the numbers of the dashboard's status stay there. */
+function statusOf({ status }: WorkFacts): WorkSummary["status"] {
+  const { means, code, line, outcome, who, step, since, until, lastSignalAt } = status;
+  return {
+    ...{ means, code, line: clip(line), outcome },
+    who: who && { kind: who.kind, name: who.name },
+    step: step && { id: step.id, title: clip(step.title) },
+    ...{ since, until, lastSignalAt },
+  };
 }
 
 function lastEventAt(item: WorkFacts): string | null {
@@ -250,6 +207,7 @@ export function summaryOf(item: WorkFacts, now: number): WorkSummary {
       since: lastEventAt(item) ?? item.stateTimes?.since ?? null,
       version: item.version ?? null,
     },
+    status: statusOf(item),
     execution: executionOf(item, now),
     wait: waitOf(item),
     attempt: {
@@ -276,14 +234,9 @@ export function detailOf(detail: IssueDetail, now: number): WorkDetail {
   const verdict = latestVerdict(detail.verdicts, item.runId ?? null);
   return {
     ...summaryOf(item, now),
-    phase: item.currentPhase
-      ? {
-          code: item.currentPhase.code,
-          text: clip(item.currentPhase.text),
-          since: item.currentPhase.since,
-          lastSignalAt: item.currentPhase.lastSignalAt,
-        }
-      : null,
+    steps: detail.statusParts.steps
+      .slice(0, 50)
+      .map(({ id, title, means, line }) => ({ id, title: clip(title), means, line: clip(line) })),
     blocks: detail.blocks.slice(0, 50),
     followUps: detail.followUps.slice(0, 50).map((followUp) => ({
       id: followUp.identifier,

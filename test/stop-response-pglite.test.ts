@@ -1,15 +1,15 @@
 import { expect, test } from "bun:test";
 import {
-  enqueueEndedSessionFaceSteps,
+  cancelAgentListSteps,
   getItemBranchStateSteps,
   getItemPullRequestSteps,
-  listOutboxSteps,
   recordItemBranchStateSteps,
   recordItemPullRequestSteps,
   stoppedResponseSteps,
   type WorkItemRecord,
 } from "../src/db";
 import { describePglite, insertWorkItem, seed } from "./pglite-fixtures";
+import { agentList } from "./status-world";
 
 const item = {
   id: "item",
@@ -73,44 +73,30 @@ describePglite((open) => {
     }
   });
 
-  test("an ended session cancels its unfinished plan steps once", async () => {
+  test("an ended session cancels the steps that its agent left open", async () => {
     const { db, close } = await open();
     try {
-      const plan = [
+      const agentSteps = [
         { content: "Read", status: "completed" },
         { content: "Write", status: "inProgress" },
       ];
       const owner = { sessionId: "session", generation: 0 };
       await seed(db, (q) =>
         q.orm.insert(q.t.sessionProgress).values([
-          { ...owner, identifier: "PAS-1", progress: { plan } },
-          { ...owner, identifier: "PAS-2", progress: { plan: [] } },
+          { ...owner, identifier: "PAS-1", progress: { agentSteps } },
+          { ...owner, identifier: "PAS-2", progress: { agentSteps: [] } },
         ]),
       );
-      const input = {
-        sessionId: "session",
-        generation: 1,
-        item,
-        outcome: "stopped" as const,
-        now: 3,
-      };
-      await db.transaction((q) => enqueueEndedSessionFaceSteps(q, input));
-      await db.transaction((q) => enqueueEndedSessionFaceSteps(q, input));
-      const ended = (await db.run((q) => listOutboxSteps(q, "session"))).filter(
-        (row) => row.idempotencyKey === "session-end:stopped:session:1",
-      );
-      expect(ended.map((row) => row.payload)).toEqual([
-        {
-          sessionId: "session",
-          plan: [
-            { content: "Read", status: "completed" },
-            { content: "Write", status: "canceled" },
-          ],
-          summary: "PAS-1: stopped",
-          identifier: "PAS-1",
-          itemId: "item",
-        },
+      for (const identifier of ["PAS-1", "PAS-1", "PAS-2"])
+        await db.transaction((q) =>
+          cancelAgentListSteps(q, { sessionId: "session", generation: 1, identifier }),
+        );
+      const list = (key: string) => agentList(db, { sessionId: "session", key });
+      expect(await list("PAS-1")).toEqual([
+        { content: "Read", status: "completed" },
+        { content: "Write", status: "canceled" },
       ]);
+      expect(await list("PAS-2")).toEqual([]);
     } finally {
       await close();
     }

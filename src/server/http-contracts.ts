@@ -37,6 +37,8 @@ const settings = z.object({
   events: z.array(z.string()),
   sources: z.record(z.string(), z.object({ source: z.enum(["settings", "unset"]) })),
 });
+/* Invariant: `pending` says that a new secret is saved and waits for another try. */
+const pending = errorBody.extend({ pending: z.literal(true).optional() });
 const failures = { 403: denied, 409: errorBody, 503: errorBody };
 export const gitHubContracts = {
   status: route({
@@ -90,7 +92,13 @@ export const gitHubContracts = {
     method: "POST",
     path: "/api/workspaces/github-app/webhook-secret",
     summary: "Rotate the GitHub webhook secret",
-    responses: { 200: z.object({ rotated: z.literal(true) }), 502: errorBody, ...failures },
+    responses: {
+      200: z.object({ rotated: z.literal(true) }),
+      403: denied,
+      409: pending,
+      502: pending,
+      503: pending,
+    },
   }),
 };
 

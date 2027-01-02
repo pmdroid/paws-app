@@ -239,9 +239,7 @@ function conversation({
   if (!session) return entries.sort((a, b) => Date.parse(a.entry.at) - Date.parse(b.entry.at));
   for (const [i, post] of session.activities.entries()) {
     if (repeats(post)) continue;
-    const sender = post.personMessage
-      ? /^(.+?) (sent a message|queued a message|started fresh): ([\s\S]+)$/.exec(post.body)
-      : null;
+    const { message } = post;
     const kind = post.personMessage
       ? "prompt"
       : post.kind === "error"
@@ -250,13 +248,11 @@ function conversation({
           ? "action"
           : "thought";
     entries.push({
-      entry: { at: post.at, kind, text: sender?.[3] ?? post.body },
+      entry: { at: post.at, kind, text: message?.text ?? post.body },
       key: `session:${post.at}:${i}`,
       ...(post.personMessage
         ? {
-            author: sender
-              ? `${sender[1]}${sender[2] === "queued a message" ? " · Queued" : ""}`
-              : "Message",
+            author: message ? `${message.name}${message.queued ? " · Queued" : ""}` : "Message",
           }
         : {}),
     });

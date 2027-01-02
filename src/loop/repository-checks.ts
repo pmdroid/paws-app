@@ -33,7 +33,6 @@ const checkOf = (itemId: string) => `closeout:${itemId}`;
 export async function runRepositoryChecks(
   options: AskOptions & {
     signal?: AbortSignal;
-    report(body: string): void;
     need(skipped: readonly string[]): Promise<TestNeed | null>;
     toolchain(): Promise<Pick<ChecksCommand, "runtimes" | "languages">>;
     sessionPath: string;
@@ -59,7 +58,6 @@ export async function runRepositoryChecks(
 ): Promise<string | undefined> {
   const { itemId, base, head } = commit;
   const { since, route, draft } = input;
-  const short = head.slice(0, 7);
   const digest = (...parts: unknown[]) =>
     createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 24);
   const drawn = pullRequestDraftKey(draft);
@@ -73,7 +71,6 @@ export async function runRepositoryChecks(
       async input(before) {
         // Why: CI can finish while the command runs, so the first ask says what the runner leaves out.
         if (before) return before;
-        options.report(`Running the Closeout checks for ${commit.key} on its runner at ${short}.`);
         return {
           room: { need: await options.need([...input.fromCi, ...input.carried]) },
           command: {

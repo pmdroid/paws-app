@@ -1,9 +1,7 @@
 import type { StatusCheck, StatusCheckWait, StatusPrCiWait } from "../contract";
-import { pastAgentName } from "./agents";
-import { durationLabel, esc, safeHref, utcClock } from "./format";
+import { durationLabel, esc, safeHref } from "./format";
 
 const QUIET_MS = 10 * 60_000;
-const WEEKDAY_UTC = new Intl.DateTimeFormat("en-GB", { weekday: "short", timeZone: "UTC" });
 
 function age(ms: number): string {
   return ms < 60_000 ? `${Math.floor(ms / 1000)} s` : `${Math.floor(ms / 60_000)} min`;
@@ -57,18 +55,6 @@ export function ciWaitLine(
   return `${label} · ${liveTime("wait", Date.parse(wait.since), now)}${href ? ` · <a class="issue-text-action" href="${esc(href)}">${run ? `run #${run[1]}` : "CI run"}</a>` : ""}`;
 }
 
-function waitingText(wait: StatusCheckWait, now: number): string {
-  if (wait.kind === "ci") return ciWaitLine(wait, now);
-  if (wait.kind === "slot") return "waiting for a free runner slot";
-  const agent = pastAgentName(wait.agent);
-  if (wait.kind === "sign_in") return esc(`waiting: ${agent} not signed in on its runner`);
-  const reset = wait.resetsAt ? Date.parse(wait.resetsAt) : NaN;
-  const until = Number.isFinite(reset)
-    ? ` until ${WEEKDAY_UTC.format(reset)} ${utcClock(wait.resetsAt!)} UTC`
-    : "";
-  return esc(`waiting: ${agent} usage limit${until}`);
-}
-
 export function liveCheckDetails(check: StatusCheck, snapshotTime: number, now: number): string {
   const elapsed =
     typeof check.elapsedMs === "number"
@@ -76,7 +62,11 @@ export function liveCheckDetails(check: StatusCheck, snapshotTime: number, now: 
       : "";
   return [
     check.runner && esc(check.runner),
-    check.waiting ? waitingText(check.waiting, now) : elapsed,
+    check.waiting
+      ? check.waiting.kind === "ci"
+        ? ciWaitLine(check.waiting, now)
+        : esc(check.waiting.line)
+      : elapsed,
     check.lastActivityAt && liveTime("activity", Date.parse(check.lastActivityAt), now),
     check.kind === "review" && check.lastAction && `last: ${esc(check.lastAction)}`,
     check.state === "running" &&

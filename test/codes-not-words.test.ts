@@ -20,6 +20,7 @@ import {
 } from "../src/db";
 import { currentPhasesForItemsSteps } from "../src/item-phase";
 import { queuedNoticeSteps } from "../src/loop/fix-round-notice";
+import type { MergeFacts } from "../src/merge/mergeable";
 import { laneTurn, serialMergeStep } from "../src/merge/step";
 import { tempStore } from "./pglite";
 import { NOW, workspaceWithRunners } from "./runner-slot-fixture";
@@ -29,6 +30,12 @@ const WORDS = [
   "Zzyzx",
   "could not read. No Closeout policy. Waiting for a free runner. Waiting for an issue VM: the workspace already has 1 of 2. Closed: Closeout: blocked. timed out. Waiting for CI on main abc1234",
 ];
+
+const MERGEABLE: MergeFacts = {
+  ...{ head: "a", headMoved: false, containsMain: true, ci: "green", unresolvedThreads: 0 },
+  ...{ accept: { head: "a", policyDigest: "p" }, policyDigest: "p" },
+  ...{ protection: "satisfied", riskApproval: "not_required" },
+};
 
 const closers: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -42,7 +49,7 @@ async function store(): Promise<Db> {
 }
 
 test.each(WORDS)("a merge asks again or stops by the code, not by the words: %s", async (words) => {
-  const step = async (why: "unreadable" | "closed") =>
+  const step = async (unreadable: boolean) =>
     serialMergeStep({
       turn: await laneTurn({
         read: async () => ({
@@ -51,12 +58,15 @@ test.each(WORDS)("a merge asks again or stops by the code, not by the words: %s"
           head: "a",
           base: "b",
           containsMain: true,
-          readiness: { outcome: "blocked", why, message: words },
+          readiness: { outcome: "ready" },
           review: "none",
         }),
-        facts: () => expect.unreachable(),
+        facts: () => MERGEABLE,
         rebase: () => expect.unreachable(),
-        squash: () => expect.unreachable(),
+        squash: async (head) => ({
+          ...{ merged: false, outcome: "blocked", branch: "paws/eng-1", head, message: words },
+          ...(unreadable ? { why: "unreadable" as const } : {}),
+        }),
       }),
       queued: true,
       mainMoved: "closeout",
@@ -64,8 +74,8 @@ test.each(WORDS)("a merge asks again or stops by the code, not by the words: %s"
       ciFixLimit: 3,
       rebaseBudget: { allowed: true, spent: 0 },
     });
-  expect((await step("unreadable")).step).toEqual({ kind: "unreadable", message: words });
-  expect((await step("closed")).step).toEqual({ kind: "failed", message: words });
+  expect((await step(true)).step).toEqual({ kind: "unreadable", message: words });
+  expect((await step(false)).step).toEqual({ kind: "failed", message: words });
 });
 
 test.each(WORDS)(
@@ -147,7 +157,6 @@ test.each(WORDS)("the phase of work with a ready VM follows the code, not: %s", 
         ["item"],
         NOW,
         {
-          kind: "dashboard",
           workspaceId: workspace.id,
           runnerNames: "all",
           issues: "all",

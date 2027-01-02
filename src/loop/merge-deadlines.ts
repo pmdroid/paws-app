@@ -1,16 +1,17 @@
-import { WAIT_QUESTION, WAIT_REASONS } from "../core";
+import { repositoryIdOf, WAIT_QUESTION, WAIT_REASONS } from "../core";
 import {
   type Q,
   type WorkItemRecord,
   type WaitRecord,
   getItemPullRequestSteps,
+  getWorkItemRepositorySteps,
   leaveMergeQueueSteps,
   wakeMergesBehindSteps,
   openQuestionRowSteps,
   sharedWaitQuestionSteps,
   updateWaitSteps,
 } from "../db";
-import { askMergeHelpSteps, MERGE_REVIEW_REASON } from "../merge";
+import { askMergeHelpSteps, MERGE_REVIEW_REASON, reviewWords } from "../merge";
 import { mergeBlockersSteps } from "../intake";
 import { askSteps } from "./operations";
 
@@ -35,12 +36,16 @@ export function* askMergeDeadlineSteps(q: Q, item: WorkItemRecord, wait: WaitRec
   }
   if (yield* openQuestionRowSteps(q, item.sessionId)) return;
   const pull = yield* getItemPullRequestSteps(q, item.id);
+  const bound = yield* getWorkItemRepositorySteps(q, item.id);
   const link = pull?.pullUrl ?? (pull ? "Pull request #" + pull.pullNumber : item.key);
   const native = wait.reason === "github_review";
   const message =
     wait.reason === "merge_outcome"
       ? "The merge may have gone through. Paws will keep checking GitHub before trying again."
-      : wait.line;
+      : reviewWords(
+          wait,
+          pull && bound ? { number: pull.pullNumber, repository: repositoryIdOf(bound) } : null,
+        );
   const scope = rule.shared
     ? " Your answer applies to your work waiting for this reason in this repository."
     : "";

@@ -13,9 +13,9 @@ import {
   type RunnerVerdictsMissing,
   type Steps,
 } from "../db";
+import { PLAIN } from "./status";
 
-export const PHASE_KINDS = ["working", "waiting", "attention", "inactive", "unknown"] as const;
-export type PhaseKind = (typeof PHASE_KINDS)[number];
+type PhaseKind = "working" | "waiting" | "attention" | "inactive" | "unknown";
 
 export type CurrentPhase = {
   code: string;
@@ -27,15 +27,12 @@ export type CurrentPhase = {
 
 export type ItemPhase = { currentPhase: CurrentPhase; occurrence: string };
 
-export type PhaseAudience =
-  | {
-      kind: "dashboard";
-      workspaceId: string | null;
-      runnerNames: "all" | ReadonlySet<string>;
-      issues: "all" | ReadonlySet<string>;
-      accessDetail: boolean;
-    }
-  | { kind: "linear"; workspaceId: string };
+export type PhaseAudience = {
+  workspaceId: string | null;
+  runnerNames: "all" | ReadonlySet<string>;
+  issues: "all" | ReadonlySet<string>;
+  accessDetail: boolean;
+};
 
 type Selected = {
   code: string;
@@ -71,18 +68,16 @@ const HOLD_TEXT: Record<Exclude<ItemHoldReason, "blocked" | "overlap" | "slot">,
 };
 
 function seesRunner(audience: PhaseAudience, name: string | null): name is string {
-  if (audience.kind !== "dashboard" || name === null) return false;
+  if (name === null) return false;
   return audience.runnerNames === "all" || audience.runnerNames.has(name);
 }
 
 function seesIssue(audience: PhaseAudience, identifier: string): boolean {
-  return (
-    audience.kind === "dashboard" && (audience.issues === "all" || audience.issues.has(identifier))
-  );
+  return audience.issues === "all" || audience.issues.has(identifier);
 }
 
 function fullDetail(audience: PhaseAudience): boolean {
-  return audience.kind === "dashboard" && audience.accessDetail && audience.runnerNames === "all";
+  return audience.accessDetail && audience.runnerNames === "all";
 }
 
 function issueList(audience: PhaseAudience, identifiers: readonly string[]): string {
@@ -130,6 +125,8 @@ export type ItemVmPhase = Readonly<{
   since: number;
   /* Invariant: The provider's words, or those of the core for a stage without any. */
   line: string;
+  /* Security: What may leave Paws in place of `line`, when that also holds an error. */
+  outside?: string;
   /* Invariant: Only while `line` says what went wrong. */
   failure?: VmFailure;
 }>;
@@ -314,7 +311,7 @@ function queuedPhase(
   );
   if (observed) {
     const { vmDetail, ...rest } = observed.context as RunnerVerdictsMissing;
-    const detail = audience.kind === "dashboard" && audience.accessDetail ? { vmDetail } : {};
+    const detail = audience.accessDetail ? { vmDetail } : {};
     const text = runnerVerdictsMissingLine({ ...rest, ...detail });
     if (text)
       return {
@@ -361,7 +358,7 @@ function statePhase(
   if (wait && (item.state === "verifying" || item.state === "merge_queue"))
     return {
       code: wait.reason,
-      text: fullDetail(audience) ? wait.line : WAIT_REASONS[wait.reason].line,
+      text: (fullDetail(audience) ? wait.line : WAIT_REASONS[wait.reason].line) || PLAIN.waiting,
       kind: "waiting",
       since: wait.since,
     };

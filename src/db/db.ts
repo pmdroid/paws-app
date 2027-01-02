@@ -90,6 +90,8 @@ export type Q = {
   readonly trackerLabels?: ReadonlyMap<string, string>;
   /* Why: The trackers' plugins declare these settings, and the database module knows no plugins. */
   readonly trackerSession?: (q: Q, itemId: string) => Steps<TrackerSession>;
+  /* Security: Which of this work is from a tracker that an admin allows to get words of workflow files. Without it, none. */
+  readonly trackerWords?: (q: Q, itemIds: readonly string[]) => Steps<ReadonlySet<string>>;
   readonly signIns?: (agent: string) => readonly SignInFacts[] | undefined;
   readonly orm: PgOrm;
   readonly t: typeof pgSchema;
@@ -128,6 +130,7 @@ type ProviderContext = Pick<
   | "inference"
   | "trackerLabels"
   | "trackerSession"
+  | "trackerWords"
 >;
 function queries(handle: unknown, hooks: (() => void)[], providers: ProviderContext): Q {
   const q: Q = {
@@ -207,10 +210,11 @@ export function postgresDb(
   inference?: InferenceCatalogue,
   trackerLabels?: Q["trackerLabels"],
   trackerSession?: Q["trackerSession"],
+  trackerWords?: Q["trackerWords"],
 ): Db {
   const providers = {
     ...{ agentProviders, vmProviders, signIns, workspaceAgents, inference, trackerLabels },
-    trackerSession,
+    ...{ trackerSession, trackerWords },
   };
   return {
     orm: pg,

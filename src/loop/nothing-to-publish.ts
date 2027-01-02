@@ -2,6 +2,7 @@ import { COMPLETE_WITHOUT_CHANGE, JOB_KIND, type WorkItemState } from "../core";
 import {
   applyWorkItemEventSteps,
   cancelAdvancingJobsSteps,
+  endAnswerKindSteps,
   enqueueJobOnceSteps,
   enqueueOutboxOnceSteps,
   getItemPullRequestSteps,
@@ -81,17 +82,18 @@ export function* completeWithoutPullSteps(
       now,
     });
   const sessionId = questionSession(item);
-  if (from === "awaiting_input")
+  if (from === "awaiting_input") {
+    const kind = yield* endAnswerKindSteps(q, itemId);
     yield* enqueueOutboxOnceSteps(q, {
       target: "linear",
       op: "activity",
       orderingKey: sessionId,
       idempotencyKey: `${pull ? "closed:completed" : "completed-without-pull"}:${itemId}`,
-      ...(pull ? { about: "closed" } : {}),
+      ...(pull || kind === "thought" ? { about: "closed" } : {}),
       payload: {
         sessionId,
         itemId,
-        kind: "response",
+        kind,
         body: pull
           ? `Completed without merging, as asked: PR #${pull.pullNumber} is closed and branch \`${item.branchName}\` is deleted.`
           : item.delivery === "local_branch"
@@ -100,5 +102,6 @@ export function* completeWithoutPullSteps(
       },
       now,
     });
+  }
   return true;
 }

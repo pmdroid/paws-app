@@ -86,11 +86,9 @@ export const WAIT_KINDS = [
   "other",
 ] as const;
 
-/* Why: Why the work is not moving, and what would unblock it. */
+/* Why: What kind of thing holds the work, and the work it waits for. The words are in the status. */
 export const WaitSchema = z.object({
   kind: z.enum(WAIT_KINDS),
-  text: Text,
-  until: Iso.nullable(),
   blockers: z.array(z.string()).max(20),
 });
 
@@ -109,12 +107,45 @@ export const PullRequestSchema = z.object({
   mergedAt: Iso.nullable(),
 });
 
+const Meaning = z.enum([
+  "not_started",
+  "waiting",
+  "working",
+  "person",
+  "paused",
+  "failed",
+  "done",
+  "cancelled",
+  "unknown",
+]);
+
+export const StatusSchema = z
+  .object({
+    means: Meaning,
+    code: z.string(),
+    line: Text,
+    outcome: z.enum(["merged", "completed", "cancelled", "failed"]).nullable(),
+    who: z
+      .object({
+        kind: z.enum(["you", "starter", "team", "admin", "outside"]),
+        name: z.string().nullable(),
+      })
+      .nullable()
+      .describe("Whom the work waits for, when that is a person."),
+    step: z.object({ id: z.string(), title: Text }).nullable(),
+    since: Iso.nullable(),
+    until: Iso.nullable(),
+    lastSignalAt: Iso.nullable(),
+  })
+  .describe("What the work does now, in the words the person reads in Paws. For telling only.");
+
 export const WorkSummarySchema = z.object({
   id: z.string(),
   title: Text,
   repository: z.string().nullable(),
   intake: IntakeSchema,
   engine: EngineSchema,
+  status: StatusSchema,
   execution: ExecutionSchema,
   wait: WaitSchema.nullable(),
   attempt: AttemptSchema,
@@ -123,9 +154,7 @@ export const WorkSummarySchema = z.object({
 });
 
 export const WorkDetailSchema = WorkSummarySchema.extend({
-  phase: z
-    .object({ code: z.string(), text: Text, since: Iso.nullable(), lastSignalAt: Iso.nullable() })
-    .nullable(),
+  steps: z.array(z.object({ id: z.string(), title: Text, means: Meaning, line: Text })).max(50),
   blocks: z.array(z.string()).max(50),
   followUps: z
     .array(z.object({ id: z.string(), title: Text.nullable(), state: z.string().nullable() }))

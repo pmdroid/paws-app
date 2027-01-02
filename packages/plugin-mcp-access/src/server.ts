@@ -140,7 +140,7 @@ export function createToolServer(member: PluginMember): McpServer {
     {
       title: "List work",
       description:
-        "Work items you can see, newest state first, with engine state, proven execution and why each waits.",
+        "Work items you can see, newest state first, with engine state, the status line of the dashboard and proven execution.",
       inputSchema: ListWorkInput,
       outputSchema: ListWorkOutput,
       annotations: READ_ONLY,
@@ -170,7 +170,7 @@ export function createToolServer(member: PluginMember): McpServer {
     {
       title: "Get work",
       description:
-        "One work item: intake, engine state, proven execution, wait, attempt, head and Closeout decision.",
+        "One work item: intake, engine state, status with its steps, proven execution, wait, attempt, head and Closeout decision.",
       inputSchema: GetWorkInput,
       outputSchema: GetWorkOutput,
       annotations: READ_ONLY,

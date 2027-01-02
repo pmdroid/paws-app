@@ -279,13 +279,20 @@ test("work that runs while a live database gets its new columns goes on", async 
     await waitFor(async () => (await w.executions()).some(({ errors }) => errors === 1));
     stopNow();
 
-    const migration = readFileSync(join(PG_MIGRATIONS_FOLDER, "0265_step_looks.sql"), "utf8");
+    const statements = (file: string) =>
+      readFileSync(join(PG_MIGRATIONS_FOLDER, file), "utf8").split("--> statement-breakpoint");
+    const later = statements("0266_status_places.sql").filter((one) =>
+      /TRIGGER (?:execution|workflow_step)_status_changed/.test(one),
+    );
+    expect(later).toHaveLength(2);
     const before = [
+      "DROP TRIGGER execution_status_changed ON execution",
+      "DROP TRIGGER workflow_step_status_changed ON workflow_step",
       "DROP INDEX workflow_step_ready",
       "ALTER TABLE execution DROP COLUMN ends_by, DROP COLUMN looks_at, DROP COLUMN setup_since",
       "ALTER TABLE workflow_step DROP COLUMN setup_since",
     ];
-    for (const one of [...before, ...migration.split("--> statement-breakpoint")])
+    for (const one of [...before, ...statements("0265_step_looks.sql"), ...later])
       await w.db.orm.execute(sql.raw(one));
     expect((await w.executions()).map(({ endsBy }) => endsBy)).not.toContain(w.clock.now() + HOUR);
 

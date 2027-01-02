@@ -832,7 +832,7 @@ describe("review apps still checking the head", () => {
         );
     expect(
       await advanceMerge(f.db, { itemId: "eng-1", payload: {}, jobId: 1 }, laneCapabilities()),
-    ).toMatchObject({ kind: "wait", message: "Waiting for review checks on h: Acme Lint." });
+    ).toMatchObject({ kind: "wait", asks: { checks: { head: "h", names: ["Acme Lint"] } } });
 
     f.tick(120_000);
     f.checkRuns.runs.h = f.checkRuns.runs.h.map((check) => ({ ...check, status: "completed" }));

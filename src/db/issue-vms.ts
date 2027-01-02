@@ -954,14 +954,12 @@ export function* markIssueVmPackagesSteps(
   { id, generation, now }: { id: string; generation: number; now: number },
 ) {
   const { issueVm: v } = q.t;
-  const row = yield* q.one(
+  yield* q.exec(
     q.orm
       .update(v)
       .set({ packagesAt: now })
-      .where(and(eq(v.id, id), eq(v.generation, generation), eq(v.operation, "create")))
-      .returning({ itemId: v.itemId }),
+      .where(and(eq(v.id, id), eq(v.generation, generation), eq(v.operation, "create"))),
   );
-  return row?.itemId ?? null;
 }
 
 export function* setIssueVmProviderIdSteps(

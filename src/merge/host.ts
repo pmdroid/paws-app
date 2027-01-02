@@ -1,6 +1,7 @@
 import { logTail } from "../core";
 import { journalCaught } from "../journal";
 import type { ChangeState, ChangeStateResult, ReadyToMerge } from "../plugins";
+import { ciWords, decisionWords } from "./ask-words";
 import { decideMerge, type MergeDecision } from "./decide";
 import {
   readinessOf,
@@ -30,10 +31,7 @@ const LANDS_MS = 30_000;
 const BASE_MODIFIED_RETRIES = 3;
 const BASE_MODIFIED_RETRY_MS = 30_000;
 const PAWS_BASE_BRANCH = "main";
-const HEAD_MOVED: Readiness = {
-  outcome: "sha_moved",
-  message: "pull request head changed before merge",
-};
+const HEAD_MOVED: Readiness = { outcome: "sha_moved" };
 
 const publishedAt = async (lane: StateLane, head: string) =>
   (await lane.publishedAt?.(head)) ?? null;
@@ -115,10 +113,7 @@ const behindUnread = ({ state, readiness }: LaneRead) =>
 export async function readState(lane: StateLane, head: string): Promise<LaneRead> {
   for (let read = 1; ; read++) {
     if (await lane.isCancelled())
-      return {
-        state: null,
-        readiness: { outcome: "blocked", why: "cancelled", message: "merge cancelled" },
-      };
+      return { state: null, readiness: { outcome: "blocked", why: "cancelled" } };
     const now = await readOnce(lane, head);
     const unread = now.readiness === UNREADABLE || behindUnread(now);
     if (!unread || now.noAnswer?.retryAt !== undefined || read === STATE_READS) return now;
@@ -134,7 +129,7 @@ async function readAnswered(lane: StateLane, head: string): Promise<LaneRead> {
   if (state?.missingRuns.known && !state.rules.known && noAnswer.retryAt === undefined)
     return {
       state,
-      readiness: askAgain("Waiting for GitHub to show the merge rules.", lane.now()),
+      readiness: askAgain("rules", lane.now()),
     };
   const unanswered = state ? retryLater(noAnswer, lane.now()) : await hostOutage(lane, noAnswer);
   if (unanswered) throw unanswered;
@@ -156,9 +151,9 @@ export async function hostOutage(
   return retryLater({ message, retryAt: change.retryAt }, lane.now()) ?? new HostReadError(message);
 }
 
-const askAgain = (message: string, now: number): Readiness => ({
+const askAgain = (unshown: NonNullable<Readiness["unshown"]>, now: number): Readiness => ({
   outcome: "pending",
-  message,
+  unshown,
   recheckAt: now + MERGES_UNKNOWN_RECHECK_MS,
 });
 
@@ -219,15 +214,11 @@ async function readOverlap(
   lane: MergeLane,
   state: ChangeState | null,
   heads: { main: string; head: string },
-): Promise<Pick<PullFacts, "apart" | "shared" | "upToDateRule">> {
+): Promise<Pick<PullFacts, "apart">> {
   const { anyFiles = false, packages = [] } = lane.overlap ?? {};
-  const shared = anyFiles ? [] : await lane.git.shared(heads, packages);
-  if (shared.length > 0) return { apart: false, shared };
+  if (!anyFiles && (await lane.git.shared(heads, packages)).length > 0) return { apart: false };
   const rules = state?.rules;
-  if (!rules?.known) return { apart: false, shared };
-  return rules.value.upToDate
-    ? { apart: false, shared, upToDateRule: true }
-    : { apart: true, shared };
+  return { apart: rules?.known === true && !rules.value.upToDate };
 }
 
 const unreadWhy = (readiness: Readiness): Pick<SerialMergeResult, "why"> =>
@@ -253,7 +244,7 @@ async function checkAgain(lane: MergeLane, expected: Expected): Promise<Checked>
   if (readiness.outcome !== "ready" || !state)
     return stop({
       outcome: readiness.outcome === "sha_moved" ? "sha_moved" : "blocked",
-      message: readiness.message,
+      message: ciWords(readiness),
       ...unreadWhy(readiness),
       readiness: await withLogs(lane, read),
     });
@@ -277,13 +268,13 @@ function refusal(
   state: ChangeState,
   now: number,
 ): Omit<SerialMergeResult, "merged" | "branch"> {
-  const { message } = decision;
+  const message = decisionWords(decision);
   const base = state.change.base.commit;
   if (decision.outcome !== "blocked")
     return {
       outcome: "blocked",
       message,
-      readiness: askAgain(message, now),
+      readiness: askAgain("merges", now),
     };
   switch (decision.why) {
     case "conflict":
@@ -300,7 +291,7 @@ function refusal(
         why: "unreadable",
         message,
         ...(state.review.known
-          ? { readiness: askAgain("Waiting for GitHub to show whether the branch is behind.", now) }
+          ? { readiness: askAgain("behind", now) }
           : { review: "unreadable" as const }),
       };
     case "draft":
@@ -467,7 +458,7 @@ async function refused(
     if (readiness.outcome === "ci_failed" || readiness.outcome === "pending")
       return {
         outcome: "blocked",
-        message: readiness.message,
+        message: ciWords(readiness),
         readiness: await withLogs(lane, read),
       };
     if (why === "behind" && state?.behindBase.known && state.behindBase.value) return behind(state);

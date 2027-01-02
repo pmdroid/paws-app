@@ -20,7 +20,6 @@ import {
   fixWorkPayerSteps,
   runnerStandingSteps,
   runnerOccupancySteps,
-  undeletedFailedIssueVmsSteps,
   workspaceVmHostsSteps,
   type Db,
   type IssueVm,
@@ -67,9 +66,7 @@ import {
   createIssueVmLifecycle,
   requestIssueVmAsleepSteps,
   requestIssueVmAwakeSteps,
-  tellIssueVmPhaseSteps,
   type IssueVmDriver,
-  type IssueVmPhaseObserver,
 } from "./lifecycle";
 import { issueVmAgentSteps } from "./agent-ready";
 import { createHostIssueVmDriver } from "./host";
@@ -607,11 +604,9 @@ export function* issueVmRunnerWaitSteps(q: Q, runnerId: string, now: number): St
 function* followIssueVmItemsSteps(
   q: Q,
   now: number,
-  onPhase?: IssueVmPhaseObserver,
   canPlace?: (provider: string) => boolean | undefined,
 ) {
   for (const { vm, itemState, itemStateSince } of yield* liveIssueVmItemsSteps(q)) {
-    if (onPhase) yield* onPhase(q, vm.itemId, now);
     const drain = itemState === "queued" && canPlace?.(vm.provider) === false;
     if (drain || !ISSUE_VM_KEEP_ITEM_STATES.includes(itemState)) {
       if (
@@ -671,7 +666,6 @@ export function createIssueVmSweep(
   options: {
     drivers: IssueVmDrivers;
     now?: () => number;
-    onPhase?: IssueVmPhaseObserver;
     // Why: Answers only for providers that keep their own settings. Their queued VMs stop when it says no.
     canPlace?: (provider: string) => boolean | undefined;
   },
@@ -685,20 +679,12 @@ export function createIssueVmSweep(
   const sweep = async () => {
     if (stopping) return;
     await deleter.claim();
-    await store.transaction((q) =>
-      followIssueVmItemsSteps(q, now(), options.onPhase, options.canPlace),
-    );
+    await store.transaction((q) => followIssueVmItemsSteps(q, now(), options.canPlace));
     if (stopping) return;
     await overtime.sweep();
     if (stopping) return;
     await Promise.all([lifecycle.sweep(), deleter.sweep()]);
     if (stopping) return;
-    const { onPhase } = options;
-    if (onPhase) {
-      const failed = await store.run(undeletedFailedIssueVmsSteps);
-      for (const vm of failed)
-        await store.transaction((q) => tellIssueVmPhaseSteps(q, onPhase, vm, now()));
-    }
     await replacer.sweep().catch((error: unknown) => {
       journal(`issue_vm_replace_sweep_failed error=${JSON.stringify(errorText(error))}`);
     });
