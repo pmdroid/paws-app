@@ -55,7 +55,7 @@ import { showsCancelled, shownTab } from "./board-view";
 import { themedMarkup } from "./theme";
 import { ISSUE_START_PANEL, NEW_WORK_PANEL } from "./work-panel";
 import { flowHref, waitText } from "./issue-flow";
-import type { createNewWork, ProposedWork } from "./new-work";
+import { startLabel, type createNewWork, type ProposedWork } from "./new-work";
 import { journalCaught } from "../journal";
 import {
   LANES,
@@ -386,7 +386,7 @@ function Preview({
   const press = w.proposal
     ? w.proposal.flow
       ? undefined
-      : (["Start work", Play] as const)
+      : ([w.proposal.newIssue ? startLabel(w.proposal.newIssue) : "Start work", Play] as const)
     : w.blocker
       ? (["View blocker", ArrowRight] as const)
       : w.control && w.canControl
@@ -443,6 +443,7 @@ function Preview({
           <h3>{w.result ? "Result" : "Now"}</h3>
           <p>{w.status ? statusLine(w.status) : w.detail}</p>
           {notes.length > 0 && <small>{notes.join(" · ")}</small>}
+          {w.proposal?.newIssue && <p>{w.proposal.newIssue.line}</p>}
           {w.proposal?.flow && <a href={flowHref(w.proposal.flow)}>{waitText(w.proposal.flow)}</a>}
           {shortcut && (
             <Button variant="outline" onClick={() => action(w)}>

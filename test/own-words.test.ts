@@ -7,7 +7,7 @@ import {
   type WaitReason,
   type WorkItemState,
 } from "../src/core";
-import { beginImplementRun, type Db, type FixReason } from "../src/db";
+import { beginImplementRun, insertStartedRunSteps, type Db, type FixReason } from "../src/db";
 import {
   itemDetailedStatusesSteps,
   itemLeavingStatusesSteps,
@@ -71,6 +71,13 @@ type Saved = Readonly<{
     input?: object;
   }>;
 }>;
+/* Invariant: How many of the four steps are behind the work. A pull request that gets a new commit isn't. */
+function doneOf({ state, pull, call }: Saved): number {
+  if (state === "merged") return 4;
+  if (state !== "merge_queue") return state === "verifying" ? 1 : 0;
+  const opens = call?.kind === "pull-request" && !(call.input && "early" in call.input);
+  return pull === undefined || opens ? 2 : 3;
+}
 async function save({ db, queue, pair, workspace }: World, id: string, saved: Saved) {
   await queue(id);
   const { run } = await beginImplementRun(db, id, NOW, undefined, saved.agent ?? "claude");
@@ -79,6 +86,10 @@ async function save({ db, queue, pair, workspace }: World, id: string, saved: Sa
   const set = (values: object) =>
     seed(db, (q) => q.orm.update(q.t.workItem).set(values).where(eq(q.t.workItem.id, id)));
   await set({ state, acceptedHead });
+  await db.transaction(function* (q) {
+    yield* q.exec(q.orm.delete(q.t.workflowRun).where(eq(q.t.workflowRun.itemId, id)));
+    yield* insertStartedRunSteps(q, id, NOW, doneOf(saved));
+  });
   if (live)
     await seed(db, (q) =>
       q.orm.insert(q.t.job).values({
@@ -331,20 +342,14 @@ test("every state of Paws' four steps is reached from saved rows, and a workflow
     ),
   };
   expect(problems(kit, definition as unknown as Definition)).toEqual([]);
-  const changed = await statuses(at.db, all, { flows: { ...FLOW_RULES, shipped: definition } });
+  await seed(at.db, (q) => q.orm.update(q.t.workflowRun).set({ definition }));
+  const changed = await statuses(at.db, all);
   for (const code of all) {
     const id = stepIdOf(stateOf(code).use);
     expect(changed.get(code)!.steps.find((step) => step.id === id)!.line).toBe(code);
   }
 
-  const leaving = await at.db.run((q) =>
-    itemLeavingStatusesSteps(
-      q,
-      all,
-      NOW + 1,
-      readsOf({ flows: { ...FLOW_RULES, shipped: definition } }),
-    ),
-  );
+  const leaving = await at.db.run((q) => itemLeavingStatusesSteps(q, all, NOW + 1, readsOf()));
   for (const code of all.filter((one) => stateOf(one).means !== "result")) {
     const status = leaving.get(code)!;
     expect(outsideOf(status, { workflowWords: false }).line).toBe(outside.get(code)!);

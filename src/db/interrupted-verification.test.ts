@@ -14,13 +14,12 @@ import {
   getRun,
   getWorkItem,
   insertQueuedItem,
-  listJobs,
   prepareShutdown,
   recoverOnStartup,
   restartHold,
   saveCheckpoint,
 } from "./index";
-import { json, seed, withoutForeignKeys } from "../../test/pglite-fixtures";
+import { json, seed, withoutForeignKeys, workJobs } from "../../test/pglite-fixtures";
 import { tempStore } from "../../test/pglite";
 
 const NOW = 1_000_000;
@@ -40,7 +39,7 @@ async function verifying(candidate = true) {
 }
 
 const pending = async (db: Awaited<ReturnType<typeof verifying>>["db"]) =>
-  (await listJobs(db)).filter((job) => job.status === "pending");
+  (await workJobs(db)).filter((job) => job.status === "pending");
 
 describe("interrupted verification", () => {
   test("startup preserves the check while its runner still owns it", async () => {

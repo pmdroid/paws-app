@@ -5,6 +5,10 @@ export const SETTINGS_ROUTES: RouteEntry[] = [
     sample: "/api/settings/network-setup",
     member: 403,
   }),
+  api("GET PUT", "/api/settings/new-issue-place", "canonical", "PAS-5076", {
+    sample: "/api/settings/new-issue-place",
+    member: 403,
+  }),
   api("GET PUT", "/api/settings/helpers", "canonical", "src/helper-models", {
     view: "helpers",
     sample: "/api/settings/helpers",

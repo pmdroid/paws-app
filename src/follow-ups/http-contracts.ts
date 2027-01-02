@@ -8,10 +8,20 @@ const saved = z.object({
   identifier: z.string(),
   state: z.enum(WORK_ITEM_STATES),
   started: z.boolean(),
+  waits: z.string().optional(),
 });
 const refusal = errorBody.extend({
   reason: z
-    .enum(["invalid", "actor", "repository", "not_found", "not_proposed", "approval", "changed"])
+    .enum([
+      "invalid",
+      "actor",
+      "repository",
+      "not_found",
+      "not_proposed",
+      "approval",
+      "changed",
+      "flow",
+    ])
     .optional(),
 });
 const responses = {

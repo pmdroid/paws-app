@@ -23,6 +23,7 @@ import {
   wakeFlowSteps,
   workStartSteps,
   type Db,
+  type Q,
   type WorkflowRunRow,
 } from "../src/db";
 import { Refused, registerExecutions } from "../src/executions";
@@ -48,6 +49,7 @@ import { startWorkFromIssue } from "../src/work-start";
 import type { IssueStart } from "../src/work-start/from-issue";
 import { serverPostgres, tempStore } from "./pglite";
 import { seed } from "./pglite-fixtures";
+import { withNewIssues } from "./tracker-settings";
 
 export const FLOWS = join(import.meta.dir, "fixtures/issue-flows");
 export const flowFile = (name: string) => readFileSync(join(FLOWS, `${name}.yaml`), "utf8");
@@ -102,14 +104,17 @@ type WorldOptions = Readonly<{
   plugins?: readonly Extension[];
   sourceOf?: WorkflowOptions["sourceOf"];
   hostOf?: (db: Db) => WorkflowOptions["helper"]["host"];
+  /* Invariant: Says whether work that begins in Paws gets a tracker issue. Without it, no tracker is there. */
+  newIssues?: Q["newIssues"];
 }>;
 
 /* Invariant: One workspace with a configuration repository, and as many control planes as a test wants. */
 export async function issueWorld(
   files: Files | null,
-  { connections = 1, plugins = [], sourceOf = () => null, hostOf }: WorldOptions = {},
+  { connections = 1, plugins = [], sourceOf = () => null, hostOf, newIssues }: WorldOptions = {},
 ) {
-  const { db, close: end } = await issueStore(connections);
+  const { db: opened, close: end } = await issueStore(connections);
+  const db = newIssues ? withNewIssues(opened, newIssues) : opened;
   const clock = new FakeClock(START);
   const told: string[] = [];
   const looked: string[] = [];
@@ -257,7 +262,7 @@ export async function issueWorld(
     db.run((q) => q.all(q.orm.select().from(q.t.workflowRun).orderBy(q.t.workflowRun.version)));
   const items = () => listWorkItems(db);
   const itemOf = async (key: string) => {
-    const [item] = (await items()).filter(({ issue }) => issue?.key === key).slice(-1);
+    const [item] = (await items()).filter((row) => (row.issue?.key ?? row.key) === key).slice(-1);
     if (!item) throw new Error(`No work for ${key}`);
     return item;
   };

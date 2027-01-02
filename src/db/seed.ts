@@ -9,6 +9,7 @@ import {
   type WorkItemRecord,
 } from "./items";
 import { insertRunSteps, type StoredRun } from "./runs";
+import { addWorkflowRunSteps } from "./workflows";
 
 type QueuedItemInput = {
   id?: string;
@@ -32,6 +33,60 @@ function* configureQueuedItemSteps(q: Q, id: string, input: QueuedItemInput) {
   return item;
 }
 
+const step = (use: string, takes: Record<string, string>) => ({
+  use,
+  with: {},
+  takes,
+  optional: false,
+});
+/* Invariant: The workflow that is part of Paws, which a test compares. */
+const FLOW = {
+  title: "Normal issue",
+  trigger: [{ use: "paws/issue", with: {} }],
+  steps: {
+    implement: step("paws/implement", { plan: "trigger" }),
+    closeout: step("paws/closeout", { change: "implement" }),
+    pr: step("paws/pull-request", { passed: "closeout" }),
+    merge: step("paws/merge", { pull: "pr" }),
+  },
+  repositories: [],
+};
+
+/* Why: Work that started has a run, in the workspace there is or in one of its own. `done` steps are behind it. */
+export function* insertStartedRunSteps(q: Q, itemId: string, now: number, done = 0) {
+  const { workspace } = q.t;
+  const only = yield* q.one(q.orm.select({ id: workspace.id }).from(workspace).limit(1));
+  const workspaceId = only?.id ?? "seed";
+  if (!only)
+    yield* q.exec(
+      q.orm.insert(workspace).values({ id: workspaceId, name: "Seed", createdAt: now }),
+    );
+  yield* addWorkflowRunSteps(
+    q,
+    {
+      workspaceId,
+      workflow: "paws/issue-to-merge",
+      team: null,
+      subject: `paws:${itemId}`,
+      version: 1,
+      trigger: "paws/issue",
+      definition: FLOW,
+      commit: null,
+      input: { title: "Work item", text: "", repository: "" },
+      content: "seed",
+      itemId,
+      why: "shipped",
+    },
+    Object.fromEntries(
+      Object.keys(FLOW.steps).map((name, index) => [
+        name,
+        { state: index < done ? "done" : index === done ? "running" : "open" },
+      ]),
+    ),
+    Math.max(0, now),
+  );
+}
+
 export async function insertQueuedItem(
   db: Db,
   input: QueuedItemInput = {},
@@ -49,6 +104,7 @@ export async function insertQueuedItem(
   };
   return await db.transaction(function* (q) {
     yield* q.exec(q.orm.insert(q.t.workItem).values({ ...row, state: "queued", position: 0 }));
+    yield* insertStartedRunSteps(q, id, row.createdAt);
     return yield* configureQueuedItemSteps(q, id, input);
   });
 }

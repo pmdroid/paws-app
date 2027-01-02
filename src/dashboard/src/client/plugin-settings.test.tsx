@@ -85,6 +85,15 @@ let calls: { method: string; path: string; body: unknown }[];
 let refusal: string | null;
 let packages: object;
 let rowAnswer: { status: number; body: object };
+type Place = { id: string; name: string };
+type NewIssuePlace = {
+  connection: string;
+  revision: number;
+  chosen: Place | null;
+  elsewhere: string | null;
+  places: Place[];
+};
+let newIssuePlace: NewIssuePlace | null;
 
 beforeEach(() => {
   window = new Window({ url: `${ENGINE}/dashboard/workspace/plugins/vm-provider/harbor` });
@@ -96,6 +105,7 @@ beforeEach(() => {
   packages = {};
   calls = [];
   refusal = null;
+  newIssuePlace = null;
   switches = undefined;
   health = {};
   log = [];
@@ -153,6 +163,13 @@ beforeEach(() => {
         plugins: [{ package: "@acme/paws-harbor", rows: 1200 }],
         ...packages,
       });
+    if (pathname === "/api/settings/new-issue-place") {
+      if (method === "GET") return Response.json(newIssuePlace);
+      if (refusal) return Response.json({ error: refusal }, { status: 409 });
+      const chosen = newIssuePlace!.places.find(({ id }) => id === body.placeId) ?? null;
+      newIssuePlace = { ...newIssuePlace!, chosen, elsewhere: null, revision: 8 };
+      return Response.json({ revision: 8 });
+    }
     if (pathname === "/api/settings/probes/collect")
       return Response.json(rowAnswer.body, { status: rowAnswer.status });
     if (pathname === "/api/settings/plugins/values")
@@ -848,4 +865,49 @@ test("a plugin that Paws turned off says why, and an admin turns it on again", a
     body: { package: "@acme/paws-harbor" },
   });
   expect(status()).not.toContain("Turn on again");
+});
+
+test("an admin chooses the place for new issues on a tracker's page, and the page reads it again", async () => {
+  const orbit = { ...harbor, id: "issue-provider:orbit", label: "Orbit" };
+  entries = [orbit];
+  const label = "Place for new issues";
+  const select = async (value: string) => {
+    const row = [...document.querySelectorAll("#plugin-page .ds-setting")].find((entry) =>
+      entry.textContent?.startsWith(label),
+    )!;
+    const field = row.querySelector("select")!;
+    Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, "value")!.set!.call(
+      field,
+      value,
+    );
+    field.dispatchEvent(new window.Event("change", { bubbles: true }) as never);
+    await settleReactWork();
+  };
+  // Why: A tracker that isn't connected has no places.
+  await open(orbit.id);
+  expect(text()).not.toContain(label);
+
+  const places = [
+    { id: "eng", name: "Engineering" },
+    { id: "art", name: "Art" },
+  ];
+  newIssuePlace = { connection: "c", revision: 7, chosen: null, elsewhere: "Quill", places };
+  await open(orbit.id);
+  await shows(label);
+  expect(text()).toContain("New issues go to Quill now.");
+  const reads = calls.filter(({ path }) => path === "/api/settings/plugins").length;
+  await select("art");
+  await waitFor(() => !text().includes("Quill"), { what: "the new choice" });
+  expect(puts()).toEqual([
+    { source: "orbit", connection: "c", placeId: "art", expectedRevision: 7 },
+  ]);
+  expect(calls.filter(({ path }) => path === "/api/settings/plugins").length).toBe(reads + 1);
+
+  newIssuePlace = { ...newIssuePlace!, places: places.slice(0, 1) };
+  await open(orbit.id);
+  await shows("Art · gone");
+  refusal = "The place changed.";
+  await select("");
+  await shows("The place changed.");
+  expect(puts().at(-1)).toMatchObject({ placeId: null, expectedRevision: 8 });
 });

@@ -1,49 +1,24 @@
-import { PGlite } from "@electric-sql/pglite";
-import { citext } from "@electric-sql/pglite/contrib/citext";
 import { afterEach, expect, test } from "bun:test";
 import { getTableConfig } from "drizzle-orm/pg-core";
-import { drizzle } from "drizzle-orm/pglite";
-import { migrate } from "drizzle-orm/pglite/migrator";
-import { cpSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { PG_MIGRATIONS_FOLDER } from "../src/db";
+import { beforeMigration } from "./before-migration";
 import { schemaTables } from "./fixtures/state-columns";
-import { tempHome } from "./helpers";
 
-const MIGRATION = "0263_state_word_checks";
 const closers: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const close of closers.splice(0)) await close();
 });
 
-/* Why: The database as it was right before the migration. Foreign keys and triggers are off, so a test adds only the rows it is about. */
 async function before() {
-  const folder = join(tempHome(), "drizzle-pg");
-  cpSync(PG_MIGRATIONS_FOLDER, folder, { recursive: true });
-  const file = join(folder, "meta/_journal.json");
-  const journal = JSON.parse(readFileSync(file, "utf8")) as { entries: { tag: string }[] };
-  const at = journal.entries.findIndex(({ tag }) => tag === MIGRATION);
-  expect(at).toBeGreaterThan(0);
-  const upTo = (end: number) =>
-    writeFileSync(file, JSON.stringify({ ...journal, entries: journal.entries.slice(0, end) }));
-  upTo(at);
-  const client = new PGlite({ extensions: { citext } });
-  closers.push(() => client.close());
-  const pg = drizzle({ client });
-  await migrate(pg, { migrationsFolder: folder });
-  upTo(at + 1);
-  await client.exec("SET session_replication_role = replica");
-  const read = async <Row>(query: string) => (await client.query<Row>(query)).rows;
+  const db = await beforeMigration("state_word_checks");
+  closers.push(db.close);
   return {
-    read,
-    exec: (statement: string) => client.exec(statement),
-    update: () => migrate(pg, { migrationsFolder: folder }),
+    ...db,
     checks: () =>
-      read(
+      db.read(
         `SELECT conrelid::regclass::text AS tab, conname, pg_get_constraintdef(oid) AS definition FROM pg_constraint
          WHERE contype = 'c' ORDER BY 1, 2`,
       ),
-    applied: () => read("SELECT * FROM drizzle.__drizzle_migrations ORDER BY id"),
+    applied: () => db.read("SELECT * FROM drizzle.__drizzle_migrations ORDER BY id"),
   };
 }
 

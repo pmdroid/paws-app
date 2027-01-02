@@ -1,7 +1,9 @@
+import { expect } from "bun:test";
 import { eq } from "drizzle-orm";
 import { bindWorkItemRepository, type Db } from "../src/db";
 import { createPluginIssues, type Owner } from "../src/extensions";
 import type { IssueProvider, NewIssue } from "../src/plugins";
+import { sendNewIssue } from "../src/tracker-issues";
 import { insertWorkItemSteps, insertWorkStartSteps } from "./pglite-fixtures";
 
 export const OWNER: Owner = { workspaceId: "w", package: "@acme/paws-notes", plugin: "notes" };
@@ -60,6 +62,29 @@ export function issueClock(at: number) {
     },
   };
   return clock;
+}
+
+/* Why: The first answer gets lost, then the same request comes again, as after a restart. `count` is how many issues the tracker made. */
+export async function sendTwice(
+  provider: IssueProvider,
+  place: string,
+  clock: ReturnType<typeof issueClock>,
+  answers: { lose(): void; keep(): void; count(): number },
+) {
+  const request = {
+    ...{ id: crypto.randomUUID(), place, title: "Fix the shelf", body: "It is crooked." },
+    workUrl: "https://paws.example.test/issues/work",
+  };
+  const before = answers.count();
+  const began = clock.at;
+  answers.lose();
+  const made = await sendNewIssue(provider, request, null, clock);
+  expect(made).toMatchObject({ kind: "created" });
+  answers.keep();
+  expect(await sendNewIssue(provider, request, began, clock)).toEqual(made);
+  expect(answers.count() - before).toBe(1);
+  expect(clock.waits).toEqual([]);
+  return made;
 }
 
 const signal = new AbortController().signal;

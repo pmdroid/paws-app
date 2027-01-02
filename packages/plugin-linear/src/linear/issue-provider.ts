@@ -326,6 +326,11 @@ export function createLinearIssueProvider(options: LinearIssueProviderOptions): 
       };
     },
 
+    named(text) {
+      const key = /^(?:https:\/\/linear\.app\/[^/]+\/issue\/)?([a-z][a-z0-9]*-\d+)(?=$|[/?#])/i;
+      return key.exec(text)?.[1]?.toUpperCase() ?? null;
+    },
+
     async load(externalId) {
       try {
         const epic = await options.tracker.loadEpic(externalId);

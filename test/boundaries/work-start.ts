@@ -7,4 +7,6 @@ export default [
   "workspace",
   "intake",
   "issue-flows",
+  "dashboard-links",
+  "item-phase",
 ];

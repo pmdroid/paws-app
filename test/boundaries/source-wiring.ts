@@ -15,5 +15,6 @@ export default [
   "plugins",
   "session-mirror",
   "settings",
+  "tracker-issues",
   "work-start",
 ];

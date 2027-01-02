@@ -215,6 +215,14 @@ describe("the split proposal on the parent issue", () => {
       ...{ means: "waiting", code: "sub_issues", line: "Waiting for its sub-issues" },
       outcome: null,
     });
+    await db.run((q) =>
+      q.exec(
+        q.orm
+          .update(q.t.workflowRun)
+          .set({ state: "done", endedAt: NOW + 4 })
+          .where(eq(q.t.workflowRun.itemId, "ENG-1")),
+      ),
+    );
     for (const { id } of parts) await db.transaction((q) => closeMergedSplitSteps(q, id, NOW + 4));
     expect(await status()).toMatchObject({ means: "done", outcome: "completed" });
   });

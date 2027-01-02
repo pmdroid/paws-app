@@ -10,6 +10,7 @@ import {
   parseProposals,
   renderChosenFiles,
   renderNewWork,
+  startLabel,
   createNewWork,
   type NewWorkFields,
   type NewWorkSend,
@@ -54,6 +55,18 @@ describe("New work form", () => {
     expect(html).toContain("acme/&lt;b&gt;gadgets");
     expect(html).not.toContain("<b>gadgets");
     expect(html).not.toContain('name="mode"');
+  });
+
+  test("the button beside waiting work says what it does", () => {
+    const labels = (["creating", "lost", "stopped"] as const).map((state) =>
+      startLabel({ state, line: "" }),
+    );
+    expect([startLabel(undefined), ...labels]).toEqual([
+      "Start",
+      "Try now",
+      "Name the issue",
+      "Start",
+    ]);
   });
 
   test("preselects the only repository", () => {
@@ -154,6 +167,26 @@ describe("New work form", () => {
     const bodies = sent.map((entry) => JSON.parse(entry.init.body as string));
     expect(bodies.map((body) => body.clientToken)).toEqual(["token-1", "token-1", "token-2"]);
     expect(bodies[2].repository).toBeNull();
+  });
+
+  test("work that stayed saved after a refusal is not sent again with other text", async () => {
+    const tokens = ["token-1", "token-2"];
+    const waits = { message: "The work waits for a yes.", path: "/dashboard/workflows/runs/1" };
+    const { sent, send } = stubFetch([
+      json({ error: "Two flows fit.", saved: "PAWS-1" }, 409),
+      json({ itemId: "01K", key: "PAWS-2", created: false, admission: "accepted", waits }, 200),
+    ]);
+    const submit = createNewWorkSubmit(
+      send,
+      () => "csrf",
+      () => tokens.shift()!,
+    );
+    expect(await submit(fields)).toEqual({ ok: false, error: "Two flows fit.", saved: "PAWS-1" });
+    expect(await submit(fields)).toEqual({
+      ...{ ok: true, key: "PAWS-2", admission: "accepted", waits },
+    });
+    const bodies = sent.map((entry) => JSON.parse(entry.init.body as string));
+    expect(bodies.map((body) => body.clientToken)).toEqual(["token-1", "token-2"]);
   });
 
   test("a network error says Paws could not be reached", async () => {
@@ -666,6 +699,50 @@ describe("New work panel", () => {
     } finally {
       setWorkspaceReader(previous, standalone);
     }
+  });
+
+  test("work whose tracker issue got lost asks a person which one it is", async () => {
+    const proposal = {
+      ...{ itemId: "01J", key: "PAWS-1", version: 2, title: "Sort", brief: "Sort." },
+      ...{ acceptanceCriteria: "", repository: "acme/web" },
+      newIssue: { state: "lost", line: "Paws can't find the <issue> in Linear" },
+    };
+    const initial = globalThis.fetch;
+    const sent: unknown[] = [];
+    globalThis.fetch = (async (input: URL | string, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        sent.push(JSON.parse(String(init.body)));
+        return Response.json({ error: "There is no such issue." }, { status: 409 });
+      }
+      return String(input).endsWith("/api/work/proposals")
+        ? Response.json({ proposals: [proposal] })
+        : initial(input);
+    }) as unknown as typeof fetch;
+    const { root, form } = await mounted();
+    await until(() => form.saved?.length === 1);
+    // Why: Start opens the question, because only a person can answer it.
+    form.openProposal("01J", "start");
+    await until(() => root.querySelector("[data-lost-issue]") !== null);
+    expect(root.querySelector("[data-lost-issue] p")?.textContent).toStartWith(
+      "Paws can't find the <issue> in Linear. If you find it there",
+    );
+    const error = root.querySelector<HTMLElement>("[data-panel-error]")!;
+    const click = async (action: string, text: string) => {
+      error.hidden = true;
+      root.querySelector<HTMLButtonElement>(`[data-proposal-action="${action}"]`)!.click();
+      await until(() => !error.hidden);
+      expect(error.textContent).toContain(text);
+    };
+    await click("name-issue", "Write the key or the address");
+    expect(sent).toEqual([]);
+    root.querySelector<HTMLInputElement>("[data-lost-issue-key]")!.value = " ENG-7 ";
+    await click("name-issue", "There is no such issue.");
+    await click("new-issue", "There is no such issue.");
+    const press = { itemId: "01J", version: 2, action: "start" };
+    expect(sent).toEqual([
+      { ...press, lostIssue: "ENG-7" },
+      { ...press, lostIssue: null },
+    ]);
   });
 
   test("an old New work permission reply cannot reopen the panel after sign-out", async () => {

@@ -157,7 +157,7 @@ export function* waitingForSteps(q: Q, workspaceId: string, userId: string): Ste
 export function* personRefusalSteps(q: Q, run: Run, userId: string): Steps<string | null> {
   if (!(yield* seesRunSteps(q, run, userId)))
     return run.team === null && run.itemId !== null
-      ? "Only people who may see this issue and start work can do this."
+      ? "Only people who may see this work and start work can do this."
       : "Only the people of this team and admins can do this.";
   const may = canStartWork(yield* workspaceMemberSteps(q, run.workspaceId, userId));
   return may.allowed ? yield* runRefusalSteps(q, run) : may.reason;

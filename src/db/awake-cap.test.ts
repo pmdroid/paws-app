@@ -17,7 +17,6 @@ import {
   JobLoop,
   getWorkItem,
   insertQueuedItem,
-  listJobs,
   listOpenQuestions,
   listOutbox,
   markCloseoutAccepted,
@@ -31,7 +30,7 @@ import {
   type Db,
 } from "./index";
 import { eq, sql, type SQL } from "drizzle-orm";
-import { seed } from "../../test/pglite-fixtures";
+import { seed, workJobs } from "../../test/pglite-fixtures";
 import { tempStore } from "../../test/pglite";
 
 const MINUTE = 60_000;
@@ -76,7 +75,7 @@ const insertRunnerWork = (db: Db, runId: string, leaseUntil: number) =>
 
 async function jobStatuses(db: Db): Promise<Record<string, string>> {
   return Object.fromEntries(
-    (await listJobs(db))
+    (await workJobs(db))
       .filter((job) => job.status !== "done")
       .map((job) => [job.queue, job.status]),
   );
@@ -281,7 +280,7 @@ describe("awake-time cap after Closeout accepted the work", () => {
     const restarted = await getWorkItem(db, item.id);
     expect(restarted?.state).toBe("verifying");
     expect(restarted?.checkpoint?.phase).toBe("verifying");
-    expect((await listJobs(db)).some((job) => job.queue === "run.reverify")).toBe(true);
+    expect((await workJobs(db)).some((job) => job.queue === "run.reverify")).toBe(true);
 
     await accrueAwake(db, item.id, clock.mono(), clock.now());
     clock.advance(32 * MINUTE);
@@ -353,7 +352,7 @@ describe("awake-time cap after Closeout accepted the work", () => {
     });
     expect(result.item).toMatchObject({ state: "running", cancelRequested: false });
     expect((await getRun(db, run.id))?.status).toBe("ended");
-    const request = (await listJobs(db)).find((job) => job.queue === "item.ask")?.payload;
+    const request = (await workJobs(db)).find((job) => job.queue === "item.ask")?.payload;
     expect(request).toMatchObject({
       kind: "time-limit",
       options: ["Merge the accepted work", "Continue", "Stop"],
@@ -456,7 +455,7 @@ describe("awake-time cap after Closeout accepted the work", () => {
     ({ running } = await verify());
     clock.advance(4 * MINUTE);
     expect(await accrue()).toMatchObject({ capped: false, asked: true, stopAgent: true });
-    expect((await listJobs(db)).find((job) => job.queue === "item.ask")?.payload).toMatchObject({
+    expect((await workJobs(db)).find((job) => job.queue === "item.ask")?.payload).toMatchObject({
       body: expect.stringContaining(
         "Counted: implementation 41 min, Closeout 19 min. Not counted: waiting 4 h.",
       ),
@@ -552,7 +551,7 @@ describe("awake-time cap after Closeout accepted the work", () => {
       implementMs: 10 * MINUTE,
       waitingMs: 50 * MINUTE,
     });
-    expect((await listJobs(db)).some((job) => job.queue === "item.ask")).toBe(false);
+    expect((await workJobs(db)).some((job) => job.queue === "item.ask")).toBe(false);
     await close();
   });
 
@@ -590,7 +589,7 @@ describe("awake-time cap after Closeout accepted the work", () => {
       agentMs: 50 * MINUTE,
       waitingMs: 12 * MINUTE,
     });
-    expect((await listJobs(db)).some((job) => job.queue === "item.ask")).toBe(false);
+    expect((await workJobs(db)).some((job) => job.queue === "item.ask")).toBe(false);
     await close();
   });
 
@@ -607,7 +606,7 @@ describe("awake-time cap after Closeout accepted the work", () => {
       awakeMs: 22 * MINUTE,
       implementMs: 22 * MINUTE,
     });
-    expect((await listJobs(db)).some((job) => job.queue === "item.ask")).toBe(false);
+    expect((await workJobs(db)).some((job) => job.queue === "item.ask")).toBe(false);
     await close();
   });
 
@@ -618,7 +617,7 @@ describe("awake-time cap after Closeout accepted the work", () => {
     clock.advance(4 * MINUTE);
     await refundLostTurnAsync(db, item.id, clock.mono(), clock.now(), MINUTE);
     expect((await getWorkItem(db, item.id))!.awakeMs).toBe(61 * MINUTE);
-    expect((await listJobs(db)).some((job) => job.queue === "item.ask")).toBe(true);
+    expect((await workJobs(db)).some((job) => job.queue === "item.ask")).toBe(true);
     await close();
   });
 

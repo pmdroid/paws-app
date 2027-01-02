@@ -1,5 +1,5 @@
 import { linearSourceDefinition } from "../packages/plugin-linear/src/linear";
-import { postgresDb, type Db } from "../src/db";
+import { postgresDb, type Db, type Q } from "../src/db";
 import {
   readScopedPluginSettingsSteps,
   savePluginSettingsSteps,
@@ -30,6 +30,13 @@ export function withTrackers(db: Db, trackers: readonly PluginDefinition[] = [TE
     trackerWordsReader(trackers),
   );
 }
+
+/* Why: The database as Paws opens it while a tracker takes new issues. */
+export const withNewIssues = (db: Db, newIssues: Q["newIssues"]): Db =>
+  postgresDb(
+    ...([db.orm, TEST_AGENTS, TEST_VMS, TEST_SIGN_INS, undefined, TEST_INFERENCE] as const),
+    ...([undefined, undefined, undefined, newIssues] as const),
+  );
 
 type Saved = { definition?: PluginDefinition; workspaceId?: string; now?: number };
 

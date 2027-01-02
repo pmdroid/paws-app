@@ -104,7 +104,7 @@ export function splitCard(input: SplitCardInput): string {
       ? ""
       : `${draftList(split)}${draftDetail(split, selectedSplitDraft(split))}`;
   const form = pending ? decisionForm(input) : "";
-  return `<section id="${SPLIT_ANCHOR}" class="issue-line-section issue-split" aria-labelledby="${SPLIT_ANCHOR}-heading" data-split="${esc(split.id)}" data-split-status="${split.status}${split.stale ? "-stale" : ""}"><h2 id="${SPLIT_ANCHOR}-heading">${esc(heading)}</h2><p class="issue-split-lede">${esc(lede(input))}</p>${body}${form}</section>`;
+  return `<section id="${SPLIT_ANCHOR}" class="issue-line-section issue-split" aria-labelledby="${SPLIT_ANCHOR}-heading" data-split="${esc(split.id)}" data-split-status="${split.status}${split.stale ? "-stale" : ""}"><h2 id="${SPLIT_ANCHOR}-heading">${esc(heading)}</h2><p class="issue-split-lede">${esc(lede(input))}</p>${pending && input.question!.context ? `<p class="muted">${esc(input.question!.context)}</p>` : ""}${body}${form}</section>`;
 }
 
 function lede(input: SplitCardInput): string {

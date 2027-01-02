@@ -123,6 +123,13 @@ export function* decideIssueSplitSteps(
   yield* q.exec(q.orm.update(table).set({ status, decidedBy }).where(eq(table.id, id)));
 }
 
+/* Why: A split that could not start goes back to the person, who answers a new question about it. */
+export function* askIssueSplitAgainSteps(q: Q, id: string, questionId: string): Steps<void> {
+  const table = q.t.issueSplit;
+  const asked = { status: "asked", questionId, decidedBy: null } as const;
+  yield* q.exec(q.orm.update(table).set(asked).where(eq(table.id, id)));
+}
+
 export function* approvedSplitCountSteps(q: Q, workspaceId: string | null): Steps<number> {
   if (workspaceId === null) return 0;
   const table = q.t.issueSplit;

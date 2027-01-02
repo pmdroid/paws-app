@@ -3,6 +3,7 @@ export {
   saveAndStartSplitChildrenSteps,
   followUpActorSteps,
   saveFollowUpsSteps,
+  SplitRefused,
   type FollowUpKind,
   type SaveFollowUpsResult,
 } from "./save";

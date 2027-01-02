@@ -10,6 +10,7 @@ import {
 import {
   applyWorkItemEventSteps,
   approvedSplitCountSteps,
+  askIssueSplitAgainSteps,
   cancelAdvancingJobsSteps,
   connectedRepositorySteps,
   decideIssueSplitSteps,
@@ -38,7 +39,7 @@ import {
 } from "../db";
 import { dashboardIssuePath } from "../dashboard-links";
 import { followUpSummary } from "./left-for-later";
-import { followUpActorSteps, saveAndStartSplitChildrenSteps } from "../follow-ups";
+import { followUpActorSteps, saveAndStartSplitChildrenSteps, SplitRefused } from "../follow-ups";
 import { type StoredQuestion } from "../questions";
 import { questionSession } from "./item-reads";
 import { type HostTools } from "./host-tools";
@@ -333,7 +334,7 @@ function* startSplitSteps(q: Q, split: IssueSplit, item: WorkItemRecord, now: nu
     runId: item.currentRunId,
     now,
   });
-  if (!saved.ok) throw new Error(saved.refusal.message);
+  if (!saved.ok) throw new SplitRefused(saved.refusal.message);
   const parts = saved.items.map(({ id, identifier }) => ({
     id,
     identifier,
@@ -347,13 +348,42 @@ function* startSplitSteps(q: Q, split: IssueSplit, item: WorkItemRecord, now: nu
     );
 }
 
+/* Invariant: All parts start, or nothing changes and the parent asks again with the reason. Gives whether they started. */
+function* startSplitOrAskSteps(
+  q: Q,
+  split: IssueSplit,
+  item: WorkItemRecord,
+  now: number,
+): Steps<boolean> {
+  try {
+    yield* q.transaction((tx) => startSplitSteps(tx, split, item, now));
+    return true;
+  } catch (error) {
+    if (!(error instanceof SplitRefused)) throw error;
+    const { question } = yield* askSteps(
+      q,
+      { itemId: item.id, runId: item.currentRunId, sessionId: questionSession(item) },
+      "split",
+      splitQuestionBody(item.key, split.drafts),
+      {
+        options: [splitApprove(split.drafts.length), SPLIT_REJECT],
+        context: `Paws could not start the sub-issues, so none of them exists yet. ${error.message}`,
+        reason: "split",
+        now,
+      },
+    );
+    yield* askIssueSplitAgainSteps(q, split.id, question.id);
+    return false;
+  }
+}
+
+/* Invariant: False when the parent still waits for somebody. */
 export function* fileAutoSplitSteps(q: Q, itemId: string, now: number): Steps<boolean> {
   const split = yield* unfiledAutoSplitSteps(q, itemId);
   const item = yield* getWorkItemSteps(q, itemId);
   if (!split || !item || item.cancelRequested) return false;
   if (item.state !== "running" && item.state !== "awaiting_input") return false;
-  yield* startSplitSteps(q, split, item, now);
-  return true;
+  return yield* startSplitOrAskSteps(q, split, item, now);
 }
 
 export function* answerSplitSteps(q: Q, question: StoredQuestion, now: number): Steps<void> {
@@ -380,14 +410,14 @@ export function* answerSplitSteps(q: Q, question: StoredQuestion, now: number): 
         (split.filedAt === null || parts.length < split.drafts.length) &&
         !(yield* outboxKeyExistsSteps(q, `split-filed:${split.id}`))
       )
-        yield* startSplitSteps(q, split, item, now);
+        yield* startSplitOrAskSteps(q, split, item, now);
     }
     return;
   }
   if (item.state !== "awaiting_input") return;
   if (approved) {
     yield* decideIssueSplitSteps(q, split.id, "approved", question.answeredBy);
-    yield* startSplitSteps(q, split, item, now);
+    yield* startSplitOrAskSteps(q, split, item, now);
     return;
   }
   const rejected = answer === SPLIT_REJECT.toLowerCase() || answer === "reject";

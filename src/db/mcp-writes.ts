@@ -2,7 +2,7 @@ import { storedRow } from "./stored-row";
 import type { WorkItemState } from "../core";
 import type { McpWriteStatus } from "./schema-pg";
 import { and, desc, eq, isNull, or } from "drizzle-orm";
-import { itemKeySql } from "./item-key";
+import { itemGoesBy } from "./item-key";
 import type { Q, Steps } from "./db";
 import { mcpWriteRequest as requestTable } from "./schema-pg";
 
@@ -149,11 +149,7 @@ export function* mcpWorkItemIdsSteps(q: Q, workId: string): Steps<string[]> {
       .select({ id: workItem.id })
       .from(workItem)
       .where(
-        or(
-          eq(workItem.id, workId),
-          eq(workItem.issueKey, workId),
-          eq(itemKeySql(workItem), workId),
-        ),
+        or(eq(workItem.id, workId), eq(workItem.issueKey, workId), itemGoesBy(workItem, workId)),
       )
       .orderBy(desc(workItem.createdAt), desc(workItem.id)),
   );

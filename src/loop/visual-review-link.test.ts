@@ -7,7 +7,6 @@ import {
   getLinkAsk,
   getWorkItem,
   getWorkItemSteps,
-  listJobs,
   listVisualReviewMarks,
   saveEvidence,
   type Db,
@@ -19,7 +18,7 @@ import { awaitQuestionSteps } from "./operations";
 import { approvalGivenSteps, openStageReview } from "./stage-review";
 import { pendingVisualReviewSteps } from "./visual-review";
 import { eq } from "drizzle-orm";
-import { seed } from "../../test/pglite-fixtures";
+import { seed, workJobs } from "../../test/pglite-fixtures";
 import { tempStore } from "../../test/pglite";
 import { addTestMember, insertSavedWork } from "../../test/saved-work-item";
 import { askedQuestions, postedTexts, TEST_STARTER, TEST_WORKSPACE } from "../../test/start-work";
@@ -142,7 +141,7 @@ test("the visual review is a link ask with options, asked once", async () => {
   );
   expect(await askedQuestions(db)).toHaveLength(1);
   expect(question.options).toEqual([`Approve ${HEAD.slice(0, 7)}`, "Request changes", "Stop"]);
-  expect(await listJobs(db)).toEqual([]);
+  expect(await workJobs(db)).toEqual([]);
 });
 
 test("Approve on the page passes the check for that head and those files", async () => {
@@ -162,7 +161,7 @@ test("Approve on the page passes the check for that head and those files", async
     headCommit: HEAD,
   });
   expect((await getWorkItem(db, itemId))?.state).toBe("verifying");
-  expect((await listJobs(db)).filter((job) => job.queue === JOB_KIND.resume)).toEqual([]);
+  expect((await workJobs(db)).filter((job) => job.queue === JOB_KIND.resume)).toEqual([]);
   expect((await postedTexts(db)).map(({ body }) => body)).toContain(
     "Ada approved 4b317d5 in Paws.",
   );
@@ -183,7 +182,7 @@ test("Approve after the other checks finished completes the evaluation of the sa
   });
   expect((await getWorkItem(db, itemId))?.state).toBe("verifying");
   expect(
-    (await listJobs(db))
+    (await workJobs(db))
       .filter((job) => job.queue === JOB_KIND.reverify)
       .map((job) => [job.jobKey, job.payload]),
   ).toEqual([[`visual-review-accepted:${question.id}`, { itemId, decide: true }]]);
@@ -233,7 +232,7 @@ test("Request changes on the page restarts the item with the marks and the note"
   });
   expect((await listVisualReviewMarks(db, question.id)).map((mark) => mark.id)).toEqual(["mark-1"]);
   expect((await getWorkItem(db, itemId))?.state).toBe("queued");
-  const [resume] = (await listJobs(db)).filter((job) => job.queue === JOB_KIND.resume);
+  const [resume] = (await workJobs(db)).filter((job) => job.queue === JOB_KIND.resume);
   const handoff = (resume!.payload as { handoff: string }).handoff;
   expect(handoff).toContain("The Retry button wraps under the row.");
   expect(handoff).toContain("Settings · Audit · 390px (evidence ev-2");
@@ -283,7 +282,7 @@ test("a decision rechecks the review head, item and evidence binding before stor
   expect(await listVisualReviewMarks(db, question.id)).toEqual([]);
   expect((await getVisualReview(db, question.id))?.outcome).toBeNull();
   expect((await getWorkItem(db, itemId))?.state).toBe("verifying");
-  expect((await listJobs(db)).filter((job) => job.queue === JOB_KIND.resume)).toEqual([]);
+  expect((await workJobs(db)).filter((job) => job.queue === JOB_KIND.resume)).toEqual([]);
 });
 
 test("Request changes with a note that says approve never approves", async () => {
@@ -306,7 +305,7 @@ test("Request changes with a note that says approve never approves", async () =>
     await db.run((q) => approvalGivenSteps(q, itemId, "visual-proof", HEAD, { digest: DIGEST })),
   ).toBe(false);
   expect((await getWorkItem(db, itemId))?.state).toBe("queued");
-  const [resume] = (await listJobs(db)).filter((job) => job.queue === JOB_KIND.resume);
+  const [resume] = (await workJobs(db)).filter((job) => job.queue === JOB_KIND.resume);
   expect((resume!.payload as { handoff: string }).handoff).toContain(
     "The person asked for changes:\napprove\n",
   );
@@ -354,9 +353,9 @@ test("an approved request counts for its own check, commit and list only", async
       now: NOW + 100,
     }),
   ).toBe("answered");
-  expect((await listJobs(db)).filter((job) => job.queue === JOB_KIND.resume)).toEqual([]);
+  expect((await workJobs(db)).filter((job) => job.queue === JOB_KIND.resume)).toEqual([]);
   expect(
-    (await listJobs(db))
+    (await workJobs(db))
       .filter((job) => job.queue === JOB_KIND.reverify)
       .map((job) => [job.jobKey, job.payload]),
   ).toEqual([[`visual-review-accepted:${question.id}`, { itemId, decide: true }]]);
@@ -410,7 +409,7 @@ test("a request from an older Paws closes at the start and its check runs again"
     yield* awaitQuestionSteps(q, (yield* getWorkItemSteps(q, itemId))!, question, NOW + 50);
   });
   const rechecks = async () =>
-    (await listJobs(db))
+    (await workJobs(db))
       .filter((job) => job.queue === JOB_KIND.reverify)
       .map((job) => [job.jobKey, job.payload]);
   await closeOldVisualReviews(db, NOW + 100);
@@ -451,5 +450,5 @@ test("the start leaves a request in today's form alone, and paused work paused",
   await closeOldVisualReviews(paused.db, NOW + 100);
   expect((await getQuestion(paused.db, paused.question.id))?.status).toBe("cancelled");
   expect((await getWorkItem(paused.db, paused.itemId))?.state).toBe("paused");
-  expect((await listJobs(paused.db)).filter((job) => job.queue === JOB_KIND.reverify)).toEqual([]);
+  expect((await workJobs(paused.db)).filter((job) => job.queue === JOB_KIND.reverify)).toEqual([]);
 });

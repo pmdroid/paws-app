@@ -5,12 +5,15 @@ import type { Q, Steps } from "./db";
 import type { WorkItemRecord } from "./items";
 import { workspaceMemberSteps, workspaceMemberUsable } from "./workspace";
 
+/* Invariant: Work that began in Paws, also once it has the tracker issue that was made for it. */
 export function isNativeWorkItem(item: {
+  pawsKey: string | null;
   issue: unknown | null;
   linearIssueId: string | null;
   sessionKey: string | null;
 }): boolean {
-  return item.issue === null && item.linearIssueId === null && item.sessionKey === null;
+  if (item.sessionKey !== null) return false;
+  return item.pawsKey !== null || (item.issue === null && item.linearIssueId === null);
 }
 
 export function* itemHasOpenDecisionsSteps(q: Q, itemId: string): Steps<boolean> {
@@ -73,7 +76,7 @@ export function* itemInUnfinishedGroupSteps(q: Q, itemId: string): Steps<boolean
 
 export type ArchiveEligibleItem = Pick<
   WorkItemRecord,
-  "id" | "issue" | "linearIssueId" | "sessionKey" | "state"
+  "id" | "pawsKey" | "issue" | "linearIssueId" | "sessionKey" | "state"
 >;
 
 export type ArchiveEligibilityViewer = { workspaceId: string; userId: string };

@@ -104,6 +104,16 @@ test("Suggest edits opens the feedback panel in place of the buttons, and Cancel
   expect(closed).toContain('<div class="issue-split-feedback" hidden>');
 });
 
+test("a split that could not start says why beside the drafts", () => {
+  const html = splitCard({
+    split: split(),
+    identifier: "ENG-102",
+    question: question(1, { context: "PAWS-2 waits. Two flows fit." }),
+    tracker: "Linear",
+  });
+  expect(text(html)).toContain("PAWS-2 waits. Two flows fit.");
+});
+
 test("drafts that touch the same files chain, and selecting one shows it in full", () => {
   const chained = split({
     id: "split-chain",

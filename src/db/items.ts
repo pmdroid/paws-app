@@ -3,7 +3,7 @@ import { pauseCiSteps } from "./merge-waits";
 import { clearWaitSteps } from "./wait-record";
 import { closeHoldIntervalSteps } from "./item-hold";
 import { itemVisibleSql } from "./visible-items";
-import { itemKeySql, pawsSessionIdOf } from "./item-key";
+import { itemGoesBy, itemKeySql, pawsSessionIdOf } from "./item-key";
 import { type RunnerAccountLimit, hostAddress, repositoryIdOf, WORK_ITEM_STATES } from "../core";
 import { pendingRestartHandoffSteps } from "./restart";
 import { supersedeCloseoutProgressSteps } from "./closeout-progress";
@@ -1993,7 +1993,7 @@ export function itemKeyOf(row: {
   issueKey: string | null;
   linearIdentifier: string | null;
 }): string {
-  return row.pawsKey ?? row.issueKey ?? row.linearIdentifier ?? row.id;
+  return row.issueKey ?? row.linearIdentifier ?? row.pawsKey ?? row.id;
 }
 
 function mapItem({
@@ -2067,7 +2067,7 @@ export function* itemIdsWithKeySteps(q: Q, key: string) {
     q.orm
       .select({ id: workItem.id })
       .from(workItem)
-      .where(eq(itemKeySql(workItem), key))
+      .where(itemGoesBy(workItem, key))
       .orderBy(desc(workItem.createdAt), desc(workItem.id)),
   );
   return rows.map((row) => row.id);

@@ -16,7 +16,8 @@ import {
   type WorkStartRecord,
 } from "../../../db";
 import { dashboardIssuePath } from "../../../dashboard-links";
-import type { StatusFiledFrom, StatusFollowUp, WorkStatus } from "../contract";
+import { waitingFlowSteps } from "../../../issue-flows";
+import type { StatusFiledFrom, StatusFollowUp, StatusItemFlow, WorkStatus } from "../contract";
 import type { StatusesOf } from "./statuses";
 import { pullFactsFor, type PullFacts } from "./pull-facts";
 import { itemState, latestByIssue, publicId, type LiveStatusOptions } from "./provider";
@@ -50,7 +51,9 @@ export async function followUpsFor(
     if (row.sourceKind === ITEM_DEPENDENCY && !native.has(row.sourceRef)) {
       const found = await store.run(function* (q) {
         const item = yield* getWorkItemSteps(q, row.sourceRef);
-        return item && { item, start: yield* workStartSteps(q, item.id) };
+        if (!item) return null;
+        const waits = yield* waitingFlowSteps(q, item.id);
+        return { item, start: yield* workStartSteps(q, item.id), ...waits };
       });
       if (found && visible(found.item)) native.set(row.sourceRef, found);
     }
@@ -119,7 +122,11 @@ export async function followUpsFor(
   };
 }
 
-type NativeFollowUp = { item: WorkItemRecord; start: WorkStartRecord | null };
+type NativeFollowUp = {
+  item: WorkItemRecord;
+  start: WorkStartRecord | null;
+  flow?: StatusItemFlow;
+};
 
 /* Invariant: A follow-up kept in Paws. Until someone starts it, it is proposed: it has no page yet, and the row carries what the Start and Dismiss buttons send. */
 function nativeFollowUp(
@@ -127,7 +134,7 @@ function nativeFollowUp(
   pull: PullFacts | undefined,
   status: WorkStatus,
 ): StatusFollowUp {
-  const { item, start } = found;
+  const { item, start, flow } = found;
   const identifier = publicId(item);
   const title = item.title?.trim() || identifier;
   if (item.state === "proposed")
@@ -135,7 +142,7 @@ function nativeFollowUp(
       identifier,
       title,
       started: false,
-      proposed: { itemId: item.id, version: start?.version ?? 0 },
+      proposed: { itemId: item.id, version: start?.version ?? 0, ...(flow && { flow }) },
     };
   const dismissed = item.state === "cancelled" && start !== null && start.startedAt === null;
   return {

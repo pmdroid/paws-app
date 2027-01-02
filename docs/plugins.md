@@ -1186,15 +1186,19 @@ worksWith: [
 
 ### Let your tracker create issues
 
-An issue provider can offer `create(request, options)`, so extensions can create issues in your tracker. Without it, they get the answer `unsupported`.
+An issue provider can offer `create(request, options)`, so extensions can create issues in your tracker. Without it, they get the answer `unsupported`. With `places(cursor, options)` as well, an admin can also [choose a place for new issues](setup-without-an-issue-source.md#choose-the-place-for-new-issues) in your tracker.
 
-- Put the new issue next to the one with the ID `request.sourceId`, and link to that one and to `request.workUrl` if it isn't `null`. Assign it to nobody, and leave out whatever makes Paws start work.
+- A request has either `sourceId` or `place`. Put the new issue next to the one with the ID `request.sourceId`, and link to that one. Or put it in `request.place`, one of your places, where it stands on its own.
+- Link to `request.workUrl` if it isn't `null`. Assign the issue to nobody, and leave out whatever makes Paws start work.
+- `places` gives pages of `{ id, name }` in `items`, with `next` for the next page or `null`. Offer only places that the plugin's settings allow. An ID and a name have up to 200 characters, and an ID stays the same when somebody renames the place.
+- `load` must be able to read an issue that you made, although nothing in it asks for work. Say in `accepts(issue)` whether an issue asks for work. Paws asks it before an event starts any.
+- `named(text)` turns what a person types, the key or the address of an issue, into the ID that `load` takes, or `null`. Without it, `load` gets the text as it is.
 - Store `request.id` on the issue. It is the same in every try.
-- Answer `{ kind: "created", key, url }`, or `{ kind: "refused", reason }` when you are sure that no issue was made. Throw an error when you can't tell.
+- Answer `{ kind: "created", externalId, key, url }`, with the `team` or `project` if your tracker has one. `externalId` is the ID that `load` takes. Or answer `{ kind: "refused", reason }` when you are sure that no issue was made. Throw an error when you can't tell.
 - `request.checkSince` means that an earlier try may have made the issue, at that time or later. Look for `request.id` first, and count only issues that Paws' own account made. Answer `{ kind: "missing" }` when you find none. Send the issue again only if your tracker can't make the same ID twice.
 - `createProblem()` may return a sentence for the tracker's page that says what an admin has to change. Read only what is saved, because the page waits for it.
 
-The contract check creates an issue and looks for it again.
+The contract check creates an issue, looks for it again, and does the same in the first of your places.
 
 ### Read secrets for other plugins
 

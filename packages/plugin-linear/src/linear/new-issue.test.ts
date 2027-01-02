@@ -21,7 +21,10 @@ const REQUEST = {
   body: "It is crooked.",
   workUrl: "https://paws.example.test/dashboard/issues/work",
 };
-const CREATED = { kind: "created", key: "ACME-8", url: "https://linear.app/acme/issue/ACME-8" };
+const CREATED = {
+  ...{ kind: "created", externalId: REQUEST.id, key: "ACME-8" },
+  url: "https://linear.app/acme/issue/ACME-8",
+};
 
 function linear() {
   const issues = new Map<string, Record<string, unknown>>([["source", SOURCE]]);
@@ -40,7 +43,8 @@ function linear() {
       const input = variables!["input"] as Record<string, unknown>;
       if (issues.has(String(input["id"]))) throw new LinearGraphQLError("id already exists", []);
       inputs.push(input);
-      const issue = { id: input["id"], identifier: "ACME-8", url: CREATED.url };
+      const team = { id: input["teamId"], name: "Team" };
+      const issue = { id: input["id"], identifier: "ACME-8", url: CREATED.url, team };
       issues.set(String(input["id"]), issue);
       if (fail.after) throw fail.after;
       return { issueCreate: { success: true, issue } };
@@ -52,7 +56,7 @@ function linear() {
 
 test("a new issue lands in the original one's team, links back, and belongs to nobody", async () => {
   const { create, inputs } = linear();
-  expect(await create(REQUEST)).toEqual(CREATED as Awaited<ReturnType<typeof create>>);
+  expect(await create(REQUEST)).toMatchObject(CREATED);
   expect(inputs).toEqual([
     {
       id: REQUEST.id,
@@ -66,6 +70,30 @@ test("a new issue lands in the original one's team, links back, and belongs to n
   ]);
   await create({ ...REQUEST, id: "another", body: "", workUrl: null });
   expect(inputs[1]!["description"]).toBe("From [ACME-7](https://linear.app/acme/issue/ACME-7).");
+});
+
+test("a new issue in a team stands on its own, and a lost answer or a repeat makes no second one", async () => {
+  const { create, inputs, fail } = linear();
+  const { sourceId: _source, ...request } = { ...REQUEST, place: "team-other" };
+  fail.after = new Error("socket closed");
+  await expect(create(request)).rejects.toThrow("socket closed");
+  fail.after = undefined;
+  for (const again of [{ ...request, checkSince: 0 }, request])
+    expect(await create(again)).toEqual({
+      ...(CREATED as Extract<Awaited<ReturnType<typeof create>>, { kind: "created" }>),
+      team: { id: "team-other", name: "Team" },
+    });
+  expect(inputs).toEqual([
+    {
+      id: REQUEST.id,
+      teamId: "team-other",
+      title: "Fix the shelf",
+      description:
+        "It is crooked.\n\n[Work in Paws](https://paws.example.test/dashboard/issues/work).",
+      assigneeId: null,
+      delegateId: null,
+    },
+  ]);
 });
 
 test("a lost answer is found by the issue's own id, and nothing is sent twice", async () => {

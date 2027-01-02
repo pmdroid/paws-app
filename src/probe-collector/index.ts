@@ -19,7 +19,7 @@ import {
 import { helperStatus, type HelperHost } from "../helper-models";
 import { localRequest, sameToken } from "../settings";
 import { isWorkspaceAdmin } from "../workspace";
-import { retryRacedWrite, saveAndStartWorkSteps } from "../work-start";
+import { retryRacedWrite, saveAndStartWorkSteps, waitNotice } from "../work-start";
 import type { AgentToolPlugin, ReviewCompletedEvent } from "../plugins";
 import { CollectionRefused, collectProbes, type Located } from "./collect";
 import {
@@ -131,35 +131,49 @@ export function createProbeCollection(
             repository,
             title: "Add Closeout rule checks for " + repository,
             brief: plugin.brief(collection.main, rules),
+            // Security: Only people who see every work behind the rules may read this text, and a tracker knows no such limit.
+            inPaws: true,
             idempotencyKey:
               "probes:" +
               id +
               ":" +
               Bun.SHA256.hash(JSON.stringify(rules.map((r) => r.id).sort()), "hex"),
           });
-          if (!result.ok) return { status: 409, body: { error: result.refusal.message } };
+          // Invariant: Work whose flow was refused stays saved, so the suggestion has its work also then.
+          const work = result.ok ? result : result.saved;
+          if (!result.ok && !work) return { status: 409, body: { error: result.refusal.message } };
+          const { item, start } = work!;
+          const notice = result.ok && result.waits ? waitNotice(result.waits) : null;
+          const says = result.ok
+            ? (notice?.message ?? "")
+            : `It is saved but did not start. ${result.refusal.message}`;
           // Security: A helper can quote any example in any suggestion. Inherit every input's visibility.
           yield* recordItemFiledIssuesSteps(
             q,
             [...new Set(itemIds)].map((itemId) => ({
               itemId,
               sourceKind: ITEM_DEPENDENCY,
-              sourceRef: result.item.id,
-              identifier: result.item.key,
-              title: result.item.title,
+              sourceRef: item.id,
+              identifier: item.key,
+              title: item.title,
               url: null,
-              started: true,
+              started: start.startedAt !== null,
               runId: null,
-              filedAt: result.start.proposedAt,
+              filedAt: start.proposedAt,
             })),
           );
-          collection.itemId = result.item.id;
+          collection.itemId = item.id;
           collection.kept = rules.map((rule) => rule.id);
           collection.revision++;
           yield* saveSteps(q, actor, row);
           return {
             status: 200,
-            body: { collection, itemId: result.item.id, message: "Work item " + result.item.id },
+            body: {
+              collection,
+              itemId: item.id,
+              message: `Work item ${item.id}${says && `. ${says}`}`,
+              ...(notice?.path && { waitsAt: notice.path }),
+            },
           };
         }
         if (busy) return { status: 202, body: { jobId, message } };

@@ -20,7 +20,13 @@ import {
   type WorkItemRecord,
   type WorkStartRecord,
 } from "../db";
-import { saveWorkSteps, startWorkSteps, type StartActor, type StartRefusal } from "../work-start";
+import {
+  childRefusal,
+  saveWorkSteps,
+  startWorkSteps,
+  type StartActor,
+  type StartRefusal,
+} from "../work-start";
 
 export type FollowUpKind = "finding" | "left_for_later";
 
@@ -72,6 +78,7 @@ function* saveDraftItemsSteps(q: Q, input: DraftItemsInput) {
       acceptanceCriteria: acceptance(draft.acceptanceCriteria),
       repository: input.repository,
       idempotencyKey: `${input.key}:${index + 1}`,
+      inPaws: true,
       // Why: A later draft is saved later, so the group lists the drafts in order.
       now: input.now + index,
     });
@@ -89,7 +96,6 @@ function* saveDraftItemsSteps(q: Q, input: DraftItemsInput) {
 type DraftGroupingInput = {
   drafts: readonly SubIssueDraft[];
   group: boolean;
-  started: boolean;
   runId: string | null;
   now: number;
 };
@@ -114,7 +120,7 @@ function* groupDraftItemsSteps(
       identifier: item.key,
       title: item.title,
       url: null,
-      started: input.started,
+      started: item.state !== "proposed",
       runId: input.runId,
       filedAt: input.now + index,
     };
@@ -186,7 +192,6 @@ export function* saveFollowUpsSteps(q: Q, input: SaveFollowUpsInput): Steps<Save
   yield* groupDraftItemsSteps(q, origin.id, saved.items, {
     drafts: input.drafts,
     group: false,
-    started: false,
     runId: input.runId ?? null,
     now: input.now,
   });
@@ -207,7 +212,10 @@ export type SaveSplitChildrenResult =
   | { ok: true; created: boolean; items: SavedFollowUp[] }
   | { ok: false; refusal: StartRefusal };
 
-/* Why: Apply an approved native split: save each draft as child work in Paws in the parent's group, link dependencies from `blockedBy`, then start each child through the core start command. Saving and starting are keyed by the split and position, so a repeated call creates and starts nothing twice and finishes anything an earlier partial attempt left undone. */
+/* Invariant: Thrown when a part can't start, so that nothing of the split is saved. */
+export class SplitRefused extends Error {}
+
+/* Why: Apply an approved native split: save each draft as child work in Paws in the parent's group, link dependencies from `blockedBy`, start each child through the core start command and record whether it started or waits for its flow. Saving and starting are keyed by the split and position, so a repeated call creates and starts nothing twice and finishes anything an earlier partial attempt left undone. */
 export function* saveAndStartSplitChildrenSteps(
   q: Q,
   input: SaveSplitChildrenInput,
@@ -228,13 +236,6 @@ export function* saveAndStartSplitChildrenSteps(
   // Invariant: Moving a split child to another group must not enable automatic merging.
   const ids = saved.items.map((item) => item.id);
   yield* inheritPersonMergeSteps(q, origin, ids, input.now);
-  yield* groupDraftItemsSteps(q, origin.id, saved.items, {
-    drafts: input.drafts,
-    group: true,
-    started: true,
-    runId: input.runId ?? null,
-    now: input.now,
-  });
   const items = [...saved.items];
   for (const [index, item] of saved.items.entries()) {
     const started = yield* startWorkSteps(q, {
@@ -243,8 +244,14 @@ export function* saveAndStartSplitChildrenSteps(
       expectedVersion: saved.starts[index]!.version,
       now: input.now + index,
     });
-    if (!started.ok) return started;
+    if (!started.ok) throw new SplitRefused(childRefusal(item, started.refusal).message);
     items[index] = started.item;
   }
+  yield* groupDraftItemsSteps(q, origin.id, items, {
+    drafts: input.drafts,
+    group: true,
+    runId: input.runId ?? null,
+    now: input.now,
+  });
   return { ok: true, created: saved.created, items: savedFollowUps(items) };
 }

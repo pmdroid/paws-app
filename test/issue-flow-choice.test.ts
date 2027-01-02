@@ -191,7 +191,7 @@ describe("which flow fits an issue", () => {
     expect(pickFlow([flow("a/default", NORMAL), flow("b/default", NORMAL)], at([]))).toEqual({
       kind: "refused",
       reason:
-        'Two teams have a default.yaml for this issue: a/default, b/default. Each needs "from" with its team in the tracker.',
+        'Two teams have a default.yaml for this work: a/default, b/default. Each needs "from" with its team in the tracker.',
     });
     const hotfix = flow("hotfix", ASK.replace("ask first", "hotfix"));
     expect(pickFlow([...all, hotfix], at(["hotfix", "ask first"]))).toMatchObject({

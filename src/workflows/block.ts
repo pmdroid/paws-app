@@ -10,9 +10,7 @@ import {
   getItemPullRequestSteps,
   getWorkItemRepositorySteps,
   getWorkItemSteps,
-  listWorkGroupChildrenSteps,
   mergeExecutionSteps,
-  openFlowSteps,
   outsideOriginSteps,
   pullExecutionSteps,
   wakeMergeCallSteps,
@@ -35,7 +33,13 @@ import {
   sameWorkSteps,
 } from "../issue-flows";
 import type { Merged, Passed, Work } from "../plugins";
-import { reviseWorkSteps, startWorkSteps, type StartRefusal } from "../work-start";
+import {
+  reviseWorkSteps,
+  startWorkSteps,
+  waitingChildrenSteps,
+  waitNotice,
+  type StartRefusal,
+} from "../work-start";
 import type { z } from "zod";
 import { decidersOf, personRefusalSteps, repositoryRefusalSteps } from "./access";
 import { askStepSteps } from "./ask";
@@ -319,24 +323,28 @@ function* approvedTextSteps(
   const text = plan.text !== was.text;
   // Why: The person saw only the beginning, so an edit of it would drop the rest.
   if (text && shown && was.text.length >= MOST_TEXT)
-    throw new NotStarted("This issue is too long to change it here. Change it in the tracker.");
+    throw new NotStarted(
+      "This text is too long to change it here. Change it where it was written.",
+    );
   const flag = plan.flag ? `\n\nPut the new code behind the feature flag \`${plan.flag}\`.` : "";
-  if (!text && !flag && plan.title === was.title && plan.repository === was.repository) return;
+  const changes = text || flag || plan.title !== was.title || plan.repository !== was.repository;
   // Why: The plan may hold only the beginning of a long text, so a flag alone is added to the whole one.
   const whole = (yield* getWorkItemSteps(q, itemId))?.brief?.issue?.description ?? "";
-  const changed = must(
-    yield* reviseWorkSteps(q, {
-      ...{ actor, itemId, title: plan.title, decided: true, byFlow: true, now },
-      ...(text || flag ? { brief: `${text ? plan.text : whole}${flag}` } : {}),
-      ...(text ? { acceptanceCriteria: null } : {}),
-      ...(plan.repository === was.repository ? {} : { repository: plan.repository || null }),
-    }),
-  );
-  const { needsApproval, version } = changed.start;
+  const start = changes
+    ? must(
+        yield* reviseWorkSteps(q, {
+          ...{ actor, itemId, title: plan.title, decided: true, byFlow: true, now },
+          ...(text || flag ? { brief: `${text ? plan.text : whole}${flag}` } : {}),
+          ...(text ? { acceptanceCriteria: null } : {}),
+          ...(plan.repository === was.repository ? {} : { repository: plan.repository || null }),
+        }),
+      ).start
+    : (yield* workStartSteps(q, itemId))!;
+  const { needsApproval, version } = start;
   if (needsApproval) yield* approveProposedWorkSteps(q, { itemId, approvedBy: by, version, now });
 }
 
-/* Security: The only way to the agent for an issue with a flow. Whoever handed the issue over stays the one who pays, and the
+/* Security: The only way to the agent for work with a flow. Whoever started the work stays the one who pays, and the
  * yes counts for exactly the text that it showed. */
 function* startWorkOfSteps(q: Q, run: Run, implement: string, now: number): Steps<void> {
   const itemId = run.itemId!;
@@ -344,31 +352,17 @@ function* startWorkOfSteps(q: Q, run: Run, implement: string, now: number): Step
   const workOf = function* () {
     const item = yield* getWorkItemSteps(q, itemId);
     const start = yield* workStartSteps(q, itemId);
-    if (!item || !start) throw new NotStarted("The work of this issue is gone.");
+    if (!item || !start) throw new NotStarted("This work is gone.");
     return issueWork({ item, start });
   };
   const { plan, by, shown } = yield* planSteps(q, run, implement);
   if ((yield* workOf()).content !== run.content)
-    throw new NotStarted("The issue changed. Hand it over again.");
+    throw new NotStarted("The work changed. Start it again.");
   if (by !== null) yield* approvedTextSteps(q, run, { plan, by, shown }, now);
   const { content } = yield* workOf();
-  must(yield* startWorkSteps(q, { actor, itemId, flow: { run: run.id, content }, now }));
-  for (const id of yield* waitingChildrenSteps(q, itemId))
-    must(yield* startWorkSteps(q, { actor, itemId: id, now }));
-}
-
-/* Invariant: The sub-issues that wait together with this issue. One that was closed meanwhile isn't among them, and neither is
- * one that waits for a flow of its own. */
-function* waitingChildrenSteps(q: Q, itemId: string): Steps<string[]> {
-  const waiting: string[] = [];
-  for (const { id, state } of yield* listWorkGroupChildrenSteps(q, itemId)) {
-    if (state !== "proposed") continue;
-    const item = yield* getWorkItemSteps(q, id);
-    const start = yield* workStartSteps(q, id);
-    if (!item?.issue || !start || start.needsApproval || (yield* openFlowSteps(q, id))) continue;
-    waiting.push(id);
-  }
-  return waiting;
+  const own = yield* startWorkSteps(q, { actor, itemId, flow: { run: run.id, content }, now });
+  const { waits } = must(own);
+  if (waits) throw new NotStarted(waitNotice(waits).message);
 }
 
 export function* startBlockSteps(q: Q, run: Run, now: number): Steps<Run> {
@@ -419,7 +413,8 @@ export function* dropWorkSteps(q: Q, run: Run, now: number): Steps<void> {
   }
   if (state !== "proposed") return;
   if (run.closed !== "stopped" && run.steps[block.implement]!.state !== "skipped") return;
-  for (const id of [...(yield* waitingChildrenSteps(q, itemId)), itemId])
+  const children = yield* waitingChildrenSteps(q, itemId);
+  for (const id of [...children.map((child) => child.id), itemId])
     if (yield* claimProposedWorkSteps(q, id))
       yield* applyWorkItemEventSteps(q, id, "cancel", { now });
 }
@@ -435,5 +430,5 @@ export function* tellWorkSteps(q: Q, run: Run, now: number): Steps<void> {
 export function stopRefusal(run: Run): string | null {
   const block = blockOfRun(run);
   if (!block || !begunWork(run, block)) return null;
-  return "Paws works on this issue. Stop it on the page of the work.";
+  return "Paws works on this already. Stop it on the page of the work.";
 }

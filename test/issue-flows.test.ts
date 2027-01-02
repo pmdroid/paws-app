@@ -207,11 +207,11 @@ describe("which flow an issue takes", () => {
     ] as const)
       expect(await world.hand(key, more)).toEqual({
         kind: "refused",
-        reason: `The workflow ${flow} is only for Acme/API, and this issue is in ${REPOSITORY}. Change the issue or the workflow and hand it over again.`,
+        reason: `The workflow ${flow} is only for Acme/API, and this work is in ${REPOSITORY}. Change the work or the workflow and start it again.`,
         url: "https://paws.test/workflows",
       });
     expect(await world.hand("A-3", { repository: undefined })).toMatchObject({
-      reason: expect.stringContaining("this issue has no repository"),
+      reason: expect.stringContaining("this work has no repository"),
     });
     expect(await world.items()).toEqual([]);
     expect(await world.runs()).toEqual([]);
@@ -262,14 +262,19 @@ describe("which flow an issue takes", () => {
     expect(JSON.stringify(answer)).toContain("could not read the workflows of a/b");
   });
 
-  test("work without an issue takes no flow", async () => {
-    const world = await open({ "default.yaml": ALWAYS_ASK });
+  test("work without an issue takes the default, and never one that asks for a label or a place", async () => {
+    const world = await open({});
+    await world.team("payments");
+    await world.write({
+      ...{ "default.yaml": DEFAULT, "ask-first.yaml": ASK },
+      "payments/default.yaml": ASK.replace("label: ask first", "from: Payments"),
+    });
     const did = await saveAndStartWork(world.db, {
       ...{ actor: actor("bo"), title: "By hand", brief: "Do it.", repository: REPOSITORY },
       idempotencyKey: "signal:sentry",
     });
     expect(did).toMatchObject({ ok: true, started: true });
-    expect(await world.runs()).toEqual([]);
+    expect(await world.runs()).toMatchObject([{ workflow: "default", why: "default" }]);
   });
 });
 
@@ -333,7 +338,7 @@ describe("an issue that waits for a yes", () => {
     expect(await world.decide("A-1", "go")).toEqual({ kind: "saved" });
     await world.settle();
     expect((await world.runOf("A-1")).steps.implement).toMatchObject({
-      ...{ state: "failed", reason: "The issue changed. Hand it over again." },
+      ...{ state: "failed", reason: "The work changed. Start it again." },
     });
     expect(await world.itemOf("A-1")).toMatchObject({ state: "proposed" });
   });
@@ -433,7 +438,7 @@ describe("an issue that waits for a yes", () => {
     const { implement } = (await world.runOf("A-1")).steps;
     expect(implement).toMatchObject({
       ...{ state: "failed", by: "bo" },
-      reason: "Only people who may see this issue and start work can do this.",
+      reason: "Only people who may see this work and start work can do this.",
     });
     await revoke(world, "cy", null);
     await world.hand("A-1", ASKED);
@@ -527,44 +532,127 @@ describe("sub-issues", () => {
   };
   const children = ["B-1", "B-2", "B-3"].map(child);
 
-  test("start with their parent", async () => {
+  const statesByKey = async (world: IssueWorld) =>
+    Object.fromEntries((await world.items()).map(({ issue: of, state }) => [of!.key, state]));
+
+  test("start with their parent, each with the four steps of its own flow", async () => {
     const world = await open({ "default.yaml": DEFAULT });
     expect(await world.hand("A-1", { children })).toEqual({ kind: "started" });
-    expect((await world.items()).map(({ state }) => state)).toEqual(Array(4).fill("queued"));
-    expect(await world.runs()).toHaveLength(1);
+    expect(await world.runs()).toHaveLength(4);
+    for (const key of ["A-1", "B-1", "B-2", "B-3"]) {
+      expect((await world.itemOf(key)).state).toBe("queued");
+      expect(statesOf(await world.runOf(key))).toEqual(BEGUN);
+    }
   });
 
-  test("wait with their parent, and one that was closed meanwhile doesn't start", async () => {
+  test("wait with their parent, and its yes doesn't count for them", async () => {
     const world = await open({ "default.yaml": ALWAYS_ASK });
     expect(await world.hand("A-1", { children })).toMatchObject({ kind: "waits" });
     await world.settle();
     expect((await world.items()).map(({ state }) => state)).toEqual(Array(4).fill("proposed"));
+    expect(await world.runs()).toHaveLength(1);
     const { id } = await world.itemOf("B-1");
     expect(await startWork(world.db, { actor: actor("ada"), itemId: id })).toMatchObject({
-      refusal: { reason: "flow", message: "This belongs to an issue that waits for its flow." },
+      refusal: { reason: "flow", message: "This belongs to work that waits for its flow." },
     });
     await goTo(world, "B-2", "cancelled");
     expect(await world.decide("A-1", "go")).toEqual({ kind: "saved" });
-    const states = Object.fromEntries(
-      (await world.items()).map(({ issue: one, state }) => [one!.key, state]),
-    );
-    expect(states).toEqual({
-      "A-1": "queued",
-      "B-1": "queued",
-      "B-2": "cancelled",
-      "B-3": "queued",
-    });
-    expect(await world.runs()).toHaveLength(1);
+    await world.settle();
+    const waiting: Awaited<ReturnType<typeof statesByKey>> = {
+      ...{ "A-1": "queued", "B-1": "proposed", "B-2": "cancelled", "B-3": "proposed" },
+    };
+    expect(await statesByKey(world)).toEqual(waiting);
+    expect(await world.runs()).toHaveLength(3);
+    expect(await world.decide("B-1", "go")).toEqual({ kind: "saved" });
+    expect(await statesByKey(world)).toEqual({ ...waiting, "B-1": "queued" });
   });
 
-  test("a sub-issue that waited for its own yes starts with its new parent", async () => {
+  test("a label on one picks another flow for that one alone, and the others go on", async () => {
+    const world = await open({ "default.yaml": DEFAULT, "ask-first.yaml": ASK });
+    const asks = { ...children[1]!, brief: labelled("B-2", "ask first").brief! };
+    const given = [children[0]!, asks, children[2]!];
+    expect(await world.hand("A-1", { children: given })).toEqual({ kind: "started" });
+    await world.settle();
+    expect(await statesByKey(world)).toEqual({
+      ...{ "A-1": "queued", "B-1": "queued", "B-2": "proposed", "B-3": "queued" },
+    });
+    expect((await world.runOf("B-2")).workflow).toBe("ask-first");
+    expect((await world.runOf("B-1")).workflow).toBe("default");
+    const work = await workOn(world, "B-1");
+    await work.begin();
+    await work.event("turn_ended");
+    await work.pass(HEAD);
+    expect(await work.states()).toMatchObject({ implement: "done", closeout: "done" });
+    expect(await world.decide("B-2", "nothing")).toEqual({ kind: "saved" });
+    await world.settle();
+    expect(await statesByKey(world)).toMatchObject({ "A-1": "queued", "B-2": "cancelled" });
+  });
+
+  test("two flows that fit one of them start nothing, and a hand-over after the fix starts all", async () => {
+    const files = { "default.yaml": DEFAULT, "ask-first.yaml": ASK, "flagged.yaml": FLAGGED };
+    const world = await open(files);
+    const both = { ...children[1]!, brief: labelled("B-2", "ask first", "flagged").brief! };
+    const refused = await world.hand("A-1", { children: [children[0]!, both, children[2]!] });
+    expect(refused).toMatchObject({
+      kind: "refused",
+      reason: expect.stringContaining("B-2 can't start. Two flows fit the labels of this issue"),
+    });
+    expect(await world.items()).toEqual([]);
+    expect(await world.hand("A-1", { children })).toEqual({ kind: "started" });
+    expect(await world.runs()).toHaveLength(4);
+  });
+
+  test("the refusal of one holds back the yes for its parent, and Retry starts all", async () => {
+    const world = await open({ "default.yaml": ALWAYS_ASK, "ask-first.yaml": ASK });
+    const label = { ...children[0]!, brief: labelled("B-1", "ask first").brief! };
+    await world.hand("A-1", { children: [label, children[1]!] });
+    await world.settle();
+    await world.write({ "default.yaml": ALWAYS_ASK, "ask-first.yaml": ASK, "more.yaml": ASK });
+    await world.decide("A-1", "go");
+    expect((await world.runOf("A-1")).steps.implement).toMatchObject({
+      state: "failed",
+      reason: expect.stringContaining("B-1 can't start."),
+    });
+    expect((await world.items()).map(({ state }) => state)).toEqual(Array(3).fill("proposed"));
+    expect(await world.runs()).toHaveLength(1);
+    await world.write({ "default.yaml": DEFAULT, "ask-first.yaml": ASK });
+    expect(await world.retry("A-1", "implement")).toEqual({ kind: "saved" });
+    await world.settle();
+    expect(await statesByKey(world)).toEqual({
+      ...{ "A-1": "queued", "B-1": "proposed", "B-2": "queued" },
+    });
+  });
+
+  test("one that waited for its own yes begins again with its new parent", async () => {
     const world = await open({ "default.yaml": DEFAULT, "ask-first.yaml": ASK });
     await world.hand("B-1", labelled("B-1", "ask first"));
     await world.settle();
+    const alone = await world.runOf("B-1");
+    world.clock.advance(1_000);
     expect(await world.hand("A-1", { children })).toEqual({ kind: "started" });
     await world.settle();
     expect((await world.items()).map(({ state }) => state)).toEqual(Array(4).fill("queued"));
-    expect(await world.runOf("B-1")).toMatchObject({ closed: "replaced" });
+    expect((await world.runs()).find(({ id }) => id === alone.id)).toMatchObject({
+      closed: "replaced",
+    });
+    expect(await world.runOf("B-1")).toMatchObject({ workflow: "default", endedAt: null });
+  });
+
+  test("one that comes to a started parent gets one run, also from two control planes", async () => {
+    const world = await open({ "default.yaml": DEFAULT }, 2);
+    expect(await world.hand("A-1")).toEqual({ kind: "started" });
+    const given = { children: [children[0]!] };
+    const handed = await Promise.all([world.hand("A-1", given), world.hand("A-1", given)]);
+    expect(handed).toEqual([{ kind: "started" }, { kind: "started" }]);
+    expect(await statesByKey(world)).toEqual({ "A-1": "queued", "B-1": "queued" });
+    const { id } = await world.itemOf("B-1");
+    expect((await world.runs()).filter(({ itemId }) => itemId === id)).toHaveLength(1);
+
+    expect(await world.hand("A-1", { children: children.slice(0, 2) })).toEqual({
+      kind: "started",
+    });
+    expect(await statesByKey(world)).toEqual({ "A-1": "queued", "B-1": "queued", "B-2": "queued" });
+    expect(await world.runs()).toHaveLength(3);
   });
 
   test("Not now closes them too", async () => {
@@ -656,7 +744,7 @@ describe("how the work ends its flow", () => {
     await world.hand("A-1");
     expect(await world.stop("A-1")).toEqual({
       ...{ kind: "refused" },
-      reason: "Paws works on this issue. Stop it on the page of the work.",
+      reason: "Paws works on this already. Stop it on the page of the work.",
     });
   });
 

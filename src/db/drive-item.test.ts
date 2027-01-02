@@ -1,5 +1,6 @@
 import { expect, onTestFinished, test } from "bun:test";
 import { eq } from "drizzle-orm";
+import { workJobs } from "../../test/pglite-fixtures";
 import { openQuestionPg } from "../../test/questions";
 import {
   leaseRunnerWork,
@@ -9,7 +10,7 @@ import {
   type Fixture,
 } from "../../test/workflow-world";
 import { JOB_KIND } from "../core";
-import { enqueueJob, getWorkItem, listJobs, markRun, pgSchema, saveCheckpoint } from "./index";
+import { enqueueJob, getWorkItem, markRun, pgSchema, saveCheckpoint } from "./index";
 import { driveItemSteps } from "./recovery";
 
 async function setup(...items: Fixture[]) {
@@ -18,7 +19,7 @@ async function setup(...items: Fixture[]) {
   const { db } = world;
   const drive = (id: string) => db.transaction((q) => driveItemSteps(q, id, world.now));
   const finish = () => db.orm.update(pgSchema.job).set({ status: "done", finishedAt: world.now });
-  const pending = async () => (await listJobs(db)).filter((j) => j.status === "pending");
+  const pending = async () => (await workJobs(db)).filter((j) => j.status === "pending");
   return { db, world, drive, finish, pending };
 }
 

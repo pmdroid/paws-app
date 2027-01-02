@@ -200,6 +200,7 @@ export * from "./run-file-chunks";
 export * from "./runner-transcripts";
 export * from "./work-item-fields";
 export { freezeAcceptance } from "./acceptance";
+export * from "./work-issue";
 export * from "./work-start";
 export * from "./work-template";
 export * from "./work-schedules";

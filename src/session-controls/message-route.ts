@@ -52,8 +52,10 @@ import {
   type IssueStartContent,
   retryRacedWrite,
   saveAndStartWorkSteps,
+  type SaveAndStartResult,
   startIssueWorkSteps,
-  type StartWorkResult,
+  type StartWait,
+  waitNotice,
   withFollowUp,
 } from "../work-start";
 import { canAct } from "../workspace";
@@ -148,7 +150,7 @@ export type SessionMessagePermission =
   | { status: "allowed"; item: WorkItemRecord; actorId: string; name: string };
 
 type DeliverResult =
-  | { outcome: "sent" }
+  | { outcome: "sent"; waits?: StartWait }
   | { outcome: "rejected" }
   | { outcome: "conflict"; error: string }
   | { outcome: "refused"; error: string };
@@ -248,14 +250,14 @@ function* freshWorkSteps(
   const repository = bound ? repositoryIdOf(bound) : (start?.repository ?? null);
   const instructions = `${message.message}${continued ? `\n\n${NEWEST_COMMITS}` : ""}`;
   const owner = { workspaceId: message.workspaceId, userId: message.userId };
-  let started: StartWorkResult;
+  let started: SaveAndStartResult;
   if (issue) {
     const open = yield* issueItemsCreatedBySteps(q, issue.issue, Number.MAX_SAFE_INTEGER);
     if (open.some(({ state }) => !isTerminalWorkItemState(state)))
       return { outcome: "conflict", error: START_FRESH_ISSUE_BUSY };
     const { brief } = issue;
     const text = brief.description?.trim() || brief.title.trim() || brief.key;
-    const { itemId } = yield* startIssueWorkSteps(
+    const { itemId, waits } = yield* startIssueWorkSteps(
       q,
       {
         ...issue,
@@ -269,7 +271,9 @@ function* freshWorkSteps(
     );
     const item = (yield* getWorkItemSteps(q, itemId))!;
     const saved = (yield* workStartSteps(q, itemId))!;
-    started = { ok: true, started: saved.startedAt !== null, item, start: saved };
+    started = waits
+      ? { ok: true, started: false, waits, item, start: saved }
+      : { ok: true, started: saved.startedAt !== null, item, start: saved };
   } else {
     const original = current.brief?.issue;
     const title = (current.title.trim() || current.key).slice(0, 200);
@@ -280,13 +284,15 @@ function* freshWorkSteps(
       acceptanceCriteria: original?.acceptanceCriteria ?? null,
       repository,
       source: null,
+      inPaws: start?.inPaws === true,
       idempotencyKey: key,
       createOnly: true,
       needsApproval: false,
       now: message.requestedAt,
     });
   }
-  if (!started.ok) {
+  const work = started.ok ? started : started.saved;
+  if (!started.ok && !work) {
     if (started.refusal.reason === "actor") {
       const subject = `${current.key} ${message.key}`;
       yield* auditWorkspaceAccessSteps(q, {
@@ -312,7 +318,7 @@ function* freshWorkSteps(
     }
     return { outcome: "conflict", error: started.refusal.message };
   }
-  const fresh = started.item;
+  const { item: fresh, start: freshStart } = work!;
   if (continued) yield* insertItemContinuationSteps(q, fresh.id, current.id, continued);
   yield* recordItemFiledIssueSteps(q, {
     itemId: current.id,
@@ -321,7 +327,7 @@ function* freshWorkSteps(
     identifier: fresh.key,
     title: fresh.title,
     url: null,
-    started: started.start.startedAt !== null,
+    started: freshStart.startedAt !== null,
     runId: null,
     filedAt: message.requestedAt,
   });
@@ -335,7 +341,12 @@ function* freshWorkSteps(
     message: true,
     now: message.requestedAt,
   });
-  return { outcome: "sent" };
+  if (!started.ok)
+    return {
+      outcome: "conflict",
+      error: `${fresh.key} is saved but did not start. ${started.refusal.message}`,
+    };
+  return { outcome: "sent", ...(started.waits && { waits: started.waits }) };
 }
 
 type FreshContent = { content: IssueStartContent | null } | { error: string };
@@ -797,7 +808,11 @@ export async function handleSessionMessage(
       return reply(contract, 202, { ok: true, queued: true });
     }
     const delivered = await deliverFresh(store, queued, permission, options.freshIssue);
-    if (delivered.outcome === "sent") return reply(contract, 200, { ok: true });
+    if (delivered.outcome === "sent")
+      return reply(contract, 200, {
+        ok: true,
+        ...(delivered.waits && { waits: waitNotice(delivered.waits).message }),
+      });
     if (delivered.outcome === "conflict") return reply(contract, 409, { error: delivered.error });
     if (delivered.outcome === "refused")
       return reply(contract, 403, { error: delivered.error || SESSION_MESSAGE_REFUSED });

@@ -9,13 +9,12 @@ import {
   enqueueJob,
   getWorkItem,
   insertQueuedItem,
-  listJobs,
   markRun,
   recoverOnStartup,
   registerInstance,
   type Db,
 } from "./index";
-import { seed } from "../../test/pglite-fixtures";
+import { seed, workJobs } from "../../test/pglite-fixtures";
 import { tempStore } from "../../test/pglite";
 
 const MINUTE = 60_000;
@@ -47,7 +46,7 @@ async function runningWithoutRun() {
 }
 
 const runless = async (db: Db) =>
-  (await listJobs(db)).filter((job) => job.jobKey?.startsWith("runless:item:"));
+  (await workJobs(db)).filter((job) => job.jobKey?.startsWith("runless:item:"));
 
 test("a running item without an active run gets one fresh run from the sweep after 10 minutes", async () => {
   const { db, runId } = await runningWithoutRun();
@@ -72,7 +71,7 @@ test("a second runless breach within the hour asks instead of restarting", async
   expect(await runless(db)).toHaveLength(1);
   expect((await getWorkItem(db, "item"))?.state).toBe("recovering");
   expect(
-    (await listJobs(db)).find((job) => job.queue === "item.ask" && job.status === "pending")
+    (await workJobs(db)).find((job) => job.queue === "item.ask" && job.status === "pending")
       ?.payload,
   ).toMatchObject({ itemId: "item", reason: "restart" });
 });
@@ -138,7 +137,7 @@ for (const kind of ["live", "expired start", "expired reverify"]) {
     await recoverOnStartup(db, clock.now(), { instanceId });
     clock.advance(6 * MINUTE);
     expect(await pickUpWork(db, clock.now())).toEqual([]);
-    expect((await listJobs(db)).filter((j) => j.status !== "done")).toMatchObject([{ id: job }]);
+    expect((await workJobs(db)).filter((j) => j.status !== "done")).toMatchObject([{ id: job }]);
   });
 }
 
@@ -161,7 +160,7 @@ test.each([true, false])(
     clock.advance(6 * MINUTE);
     expect(await pickUpWork(db, clock.now())).toEqual(same ? [] : [id]);
     expect(
-      (await listJobs(db)).filter((j) => j.queue === JOB_KIND.reverify && j.status === "pending"),
+      (await workJobs(db)).filter((j) => j.queue === JOB_KIND.reverify && j.status === "pending"),
     ).toHaveLength(same ? 0 : 1);
   },
 );

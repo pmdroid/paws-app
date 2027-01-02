@@ -78,7 +78,7 @@ export type WorkFact = Readonly<{
 export type StatusFacts = Readonly<{
   /* Invariant: Null for a run that belongs to no piece of work. */
   work: WorkFact | null;
-  /* Invariant: Null for work that Paws' own flow leads without a run. */
+  /* Invariant: Null for work that has not started, or that ended before each work had a run. */
   run: Readonly<{
     id: string;
     ended: "done" | "stopped" | "replaced" | null;
@@ -284,8 +284,10 @@ export function resolve(facts: StatusFacts) {
     head?.now ??
     (facts.work?.state === "failed"
       ? { ...plain("failed", "failed", since), ...fixed("Work stopped") }
-      : /* Why: Between two steps nothing is open until the run takes in what just ended. */
-        plain("waiting", "between_steps", since));
+      : facts.run === null
+        ? { ...plain("unknown", "no_run", since), ...fixed("Its workflow run is missing") }
+        : /* Why: Between two steps nothing is open until the run takes in what just ended. */
+          plain("waiting", "between_steps", since));
   return { steps, head, now, outcome: outcomeOf(facts, head) };
 }
 

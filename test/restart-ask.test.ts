@@ -20,7 +20,6 @@ import {
   insertRun,
   jobVersionCurrent,
   joinMergeQueue,
-  listJobs,
   listOutbox,
   listRuns,
   listWorkItemEventRows,
@@ -41,7 +40,7 @@ import { itemReadiness } from "../src/intake";
 import { findOpenQuestion } from "../src/questions";
 import { createAdmission, dispatch } from "../src/scheduler";
 import { answerPg, askPg } from "./questions";
-import { seed } from "./pglite-fixtures";
+import { seed, workJobs } from "./pglite-fixtures";
 import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
 import { beginMergeCall, endMergeCall } from "./merge-calls";
@@ -155,7 +154,7 @@ describe("restart and ask", () => {
     await joinMergeQueue(db, { itemId: "item", repository: "owner/repo", now: 2 });
     const queue = await listMergeQueues(db);
     await beginMergeCall(db, "item", "head", 3);
-    const jobs = (await listJobs(db)).length;
+    const jobs = (await workJobs(db)).length;
     expect(
       await restart(db, (await getWorkItem(db, "item"))!, {
         reason: "review",
@@ -164,7 +163,7 @@ describe("restart and ask", () => {
       }),
     ).toBeNull();
     expect((await getWorkItem(db, "item"))?.state).toBe("merge_queue");
-    expect(await listJobs(db)).toHaveLength(jobs);
+    expect(await workJobs(db)).toHaveLength(jobs);
     expect(await listMergeQueues(db)).toEqual(queue);
     await endMergeCall(db, "item");
     expect(
@@ -234,12 +233,12 @@ describe("restart and ask", () => {
       expect(event).toMatchObject({ kind: "restart", reason, version: queued.version });
       expect(event.payloadDigest).toMatch(/^[a-f0-9]{64}$/);
       expect(await dispatch(db, { now: 3, admission: createAdmission({ db }) })).toEqual([item.id]);
-      expect((await claimNextJob(db, { now: 3 }))?.id).toBe(jobId!);
+      expect((await claimNextJob(db, { now: 3, queues: [JOB_KIND.resume] }))?.id).toBe(jobId!);
       expect((await getJob(db, jobId!))?.payload).toMatchObject({
         handoff: "Keep the branch and fix this.",
         runId: item.currentRunId,
       });
-      expect((await listJobs(db)).filter((job) => job.queue === JOB_KIND.start)).toHaveLength(0);
+      expect((await workJobs(db)).filter((job) => job.queue === JOB_KIND.start)).toHaveLength(0);
     },
   );
 
@@ -284,7 +283,7 @@ describe("restart and ask", () => {
       }),
     ).toBeNull();
     expect(await fixRounds(db, item.id)).toBe(2);
-    expect(await listJobs(db)).toHaveLength(1);
+    expect(await workJobs(db)).toHaveLength(1);
 
     await restart(db, (await getWorkItem(db, item.id))!, {
       reason: "answer",
@@ -327,7 +326,7 @@ describe("restart and ask", () => {
     await setItem(db, { recoveryAttempts: 1, resumedAt: 1 });
     await recoverOnStartup(db, 100);
     await recoverOnStartup(db, 200);
-    const pending = (await listJobs(db)).filter((job) => job.queue === "item.ask");
+    const pending = (await workJobs(db)).filter((job) => job.queue === "item.ask");
     expect(pending).toHaveLength(1);
     expect(pending[0]?.status).toBe("pending");
     const clock = new FakeClock(300);
@@ -417,7 +416,7 @@ describe("restart and ask", () => {
     const before = {
       events: await listWorkItemEventRows(db, item.id),
       outbox: await listOutbox(db),
-      jobs: await listJobs(db),
+      jobs: await workJobs(db),
     };
     expect(
       await acceptCloseout(db, {
@@ -447,7 +446,7 @@ describe("restart and ask", () => {
     expect({
       events: await listWorkItemEventRows(db, item.id),
       outbox: await listOutbox(db),
-      jobs: await listJobs(db),
+      jobs: await workJobs(db),
     }).toEqual(before);
     await setJob(db, oldId, { status: "pending", runAt: 0 });
     const clock = new FakeClock(3);
@@ -508,7 +507,7 @@ describe("restart and ask", () => {
       currentRunId: item.currentRunId,
       sessionKey: "session",
     });
-    const resumes = (await listJobs(db)).filter((job) => job.queue === JOB_KIND.resume);
+    const resumes = (await workJobs(db)).filter((job) => job.queue === JOB_KIND.resume);
     expect(resumes).toHaveLength(1);
     expect((resumes[0]!.payload as { handoff: string }).handoff).toContain("Answer: Use A");
     expect((resumes[0]!.payload as { handoff: string }).handoff).toContain("Answer: Continue");
@@ -558,6 +557,6 @@ describe("restart and ask", () => {
     await recoverOnStartup(db, 3);
     expect((await getWorkItem(db, item.id))?.state).toBe("awaiting_input");
     expect((await findOpenQuestion(db, "session"))?.body).toBe("Continue?");
-    expect(await listJobs(db)).toEqual([]);
+    expect(await workJobs(db)).toEqual([]);
   });
 });

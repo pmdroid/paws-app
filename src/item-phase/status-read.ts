@@ -16,6 +16,7 @@ import {
   workflowWordsSteps,
   type ItemPhaseItem,
   type ItemPhaseSources,
+  type NewIssueFact,
   type Q,
   type StatusExecution,
   type StatusItem,
@@ -529,30 +530,6 @@ const states = (own: Own, [a, b, c, d]: readonly [State, State, State, State]) =
   ]);
 
 const STAYS = new Set<string>(["recovering", "awaiting_input", "failed", "paused", "manual"]);
-/* Invariant: How far the work is, as the run places it. Work that waits for a person or stopped stays where it was. */
-function placeOf({ item: { state }, facts }: Work): 0 | 1 | 2 {
-  const was = STAYS.has(state) ? facts.checkpoint : state;
-  if (was === "merge_queue" || (was === "awaiting_input" && facts.acceptedHead !== null)) return 2;
-  return was === "verifying" ? 1 : 0;
-}
-
-/* Why: Work without a run goes through Paws' own flow, and only the work says how far it is. */
-function ownStates(work: Work, own: Own): Map<string, State> {
-  const { state } = work.item;
-  if (state === "planning" || state === "proposed")
-    return states(own, ["open", "open", "open", "open"]);
-  if (state === "merged") return states(own, ["done", "done", "done", "done"]);
-  if (state === "completed") return states(own, ["done", "done", "skipped", "skipped"]);
-  const now = state === "cancelled" ? "skipped" : "running";
-  const later = state === "cancelled" ? "skipped" : "open";
-  const place = placeOf(work);
-  if (place === 0) return states(own, [now, later, later, later]);
-  if (place === 1) return states(own, ["done", now, later, later]);
-  return work.facts.pull === "open" && !work.facts.publishes
-    ? states(own, ["done", "done", "done", now])
-    : states(own, ["done", "done", now, later]);
-}
-
 /* Why: The run takes in where its work is a moment later, so the work itself says it. */
 function placedStates({ reads }: Context, work: Work, own: Own, rows: StatusRun<Flow>["steps"]) {
   const row = (id: string): State => rows[id]?.state ?? "open";
@@ -567,11 +544,11 @@ function placedStates({ reads }: Context, work: Work, own: Own, rows: StatusRun<
     return states(own, [row(own.implement), row(own.closeout), row(own.pull), row(own.merge)]);
   const held = (id: string): State =>
     row(id) === "running" || row(id) === "done" ? row(id) : "open";
-  const place = placeOf(work);
-  if (place === 0) return states(own, ["running", "open", "open", "open"]);
-  return place === 1
+  if (state === "merge_queue")
+    return states(own, ["done", "done", held(own.pull), held(own.merge)]);
+  return state === "verifying"
     ? states(own, ["done", "running", "open", "open"])
-    : states(own, ["done", "done", held(own.pull), held(own.merge)]);
+    : states(own, ["running", "open", "open", "open"]);
 }
 
 /* Invariant: What one of Paws' four steps came to, once it is done. */
@@ -597,6 +574,39 @@ const WORK_STATE: Readonly<Record<WorkItemState, WorkFact["state"]>> = {
   cancelled: "cancelled",
 };
 
+/* Invariant: What a start waits for that needs the tracker issue first. */
+export function newIssueLine({ state, label, reason }: NewIssueFact): string {
+  const place = label ?? "its tracker";
+  if (state === "lost") return `Paws can't find the issue that it made in ${place}`;
+  if (state === "stopped") return reason!;
+  return reason === null
+    ? `Creating the issue in ${place}`
+    : `Waiting to create the issue in ${place}: ${reason}`;
+}
+
+function issueSpeaks(context: Context, work: Work): Pick<StatusFacts["work"] & {}, "ask" | "hold"> {
+  const { newIssue } = work.facts;
+  if (newIssue === null) return { ask: null, hold: null };
+  const { state, reason, since, nextAt } = newIssue;
+  const line = newIssueLine(newIssue);
+  if (state === "creating")
+    return {
+      ask: null,
+      hold:
+        reason === null
+          ? { code: "issue_creating", ...fixed(line), since }
+          : {
+              ...{ code: "issue_retry", line, since, until: nextAt },
+              outside: newIssueLine({ ...newIssue, reason: null }),
+            },
+    };
+  const said =
+    state === "lost"
+      ? { code: "issue_lost", ...fixed(line) }
+      : { code: "issue_stopped", line, outside: "Could not start yet" };
+  return { hold: null, ask: { ...said, ...starterOf(context, work), since } };
+}
+
 function workFact(context: Context, work: Led): StatusFacts["work"] {
   const { item, phase } = work;
   const state = WORK_STATE[item.state];
@@ -609,10 +619,11 @@ function workFact(context: Context, work: Led): StatusFacts["work"] {
   if (state !== "planned") return { state, since, ask: null, hold: null };
   const spoken = waitsOf(work).map((row) => waitSpeaks(context, work, row.reason, row));
   const held = spoken.find(({ hold, said }) => hold ?? said);
+  const issue = issueSpeaks(context, work);
   return {
     ...{ state, since: at(phase.since) ?? since },
-    ask: questionOf(context, work) ?? spoken.find(({ ask }) => ask)?.ask ?? null,
-    hold: held?.hold ?? held?.said ?? null,
+    ask: questionOf(context, work) ?? issue.ask ?? spoken.find(({ ask }) => ask)?.ask ?? null,
+    hold: issue.hold ?? held?.hold ?? held?.said ?? null,
   };
 }
 
@@ -622,14 +633,13 @@ function factsOf(context: Context, found: Work | null, run: Run | null): StatusF
   const work = found && { ...found, flow: definition };
   const rows = run?.stored.steps ?? {};
   const own = flows.blockOf(definition);
-  const placed =
-    work && own ? (run ? placedStates(context, work, own, rows) : ownStates(work, own)) : null;
+  const placed = run && work && own ? placedStates(context, work, own, rows) : null;
   const live = work !== null && WORK_STATE[work.item.state] !== "planned";
   const speaking = live && !isTerminalWorkItemState(work.item.state) && own !== null;
   const order = own ? [own.implement, own.closeout, own.pull, own.merge] : [];
   const there = order.find((id) => placed?.get(id) === "running");
   /* Why: Between two of the four another step can hold the next one. A question or a failure of the work must show also then,
-   * and so must work that goes on without its run. */
+   * and so must work that goes on after its run was stopped. */
   const needed = run?.head.closed || work?.item.state === "failed" || work?.facts.questions.length;
   const speaker = speaking
     ? (there ?? (needed ? order.find((id) => placed?.get(id) !== "done") : undefined))
@@ -639,7 +649,9 @@ function factsOf(context: Context, found: Work | null, run: Run | null): StatusF
   const fixing = rounds.some(({ endedAt }) => endedAt === null);
   const tries = (fixing && work?.facts.tries) || null;
 
-  const steps = flows.inOrder(definition).map((id): StepFact => {
+  /* Invariant: Nobody guesses a step. Work shows the built-in flow only before it starts, and its run after that. */
+  const ids = run === null && live ? [] : flows.inOrder(definition);
+  const steps = ids.map((id): StepFact => {
     const { use, optional, title } = definition.steps[id]!;
     const words = run?.words.get(id);
     const row: StatusStep = rows[id] ?? { state: "open", execution: null };
@@ -752,7 +764,7 @@ function* factsSteps(
         }
       : null;
   };
-  /* Why: Work whose newest run was replaced begins with its parent and goes on without a run. */
+  /* Why: Work whose newest run was replaced waits for its parent, and gets a run of its own then. */
   const leads = (itemId: string) => {
     const head = newest.get(itemId);
     return head?.closed === "replaced" ? undefined : head;

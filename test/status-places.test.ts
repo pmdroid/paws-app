@@ -36,6 +36,8 @@ describe("the number of a piece of work", () => {
 
   test("rises once with each change that can show, in its own transaction", async () => {
     const item = await w.work("one");
+    /* Why: The test adds the only run itself. */
+    await write((q) => q.orm.delete(q.t.workflowRun));
     const member = await putWorkspaceUser(db, {
       ...{ id: "pat", linearUserId: "linear-pat", name: "Pat", email: "pat@example.invalid" },
     });
@@ -255,11 +257,18 @@ describe("a look", () => {
 
   test("leaves work alone that ended more than a day ago", async () => {
     const item = await w.work("one");
-    await seed(db, (q) =>
-      q.orm
-        .update(q.t.workItem)
-        .set({ state: "merged", createdAt: w.at.now })
-        .where(eq(q.t.workItem.id, item.id)),
+    await seed(
+      db,
+      (q) =>
+        q.orm
+          .update(q.t.workItem)
+          .set({ state: "merged", createdAt: w.at.now })
+          .where(eq(q.t.workItem.id, item.id)),
+      (q) =>
+        q.orm
+          .update(q.t.workflowRun)
+          .set({ state: "done", endedAt: w.at.now })
+          .where(eq(q.t.workflowRun.itemId, item.id)),
     );
     expect((await getWorkItem(db, "one"))!.state).toBe("merged");
     await w.look.due();

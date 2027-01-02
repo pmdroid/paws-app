@@ -22,6 +22,7 @@ const ALLOWED: Record<string, readonly [reads: number, why: string]> = {
   "src/db/work-start.ts": [4, "work starts"],
   "src/probe-collector/storage.ts": [1, "work starts"],
   "src/work-start/start.ts": [1, "work starts"],
+  "src/tracker-issues/work.ts": [2, "work starts"],
   "src/outside-requests/live-writer.ts": [1, "the form of a key that a client sends"],
   "packages/plugin-linear/src/linear/source.ts": [1, "session starts that Linear sent"],
   "packages/plugin-linear/src/linear/session-mirror.ts": [2, "how a mirror shows an event"],

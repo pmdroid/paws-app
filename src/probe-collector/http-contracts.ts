@@ -47,7 +47,12 @@ export const collectContract = route({
     userId: z.unknown().optional(),
   }),
   responses: {
-    200: z.object({ message: text, collection: collection.optional(), itemId: text.optional() }),
+    200: z.object({
+      message: text,
+      collection: collection.optional(),
+      itemId: text.optional(),
+      waitsAt: text.optional(),
+    }),
     202: z.object({ message: text, jobId: z.number().optional() }),
     400: errorBody,
     403: errorBody,

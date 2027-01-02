@@ -15,7 +15,7 @@ import {
   type IssueSourceState,
   type JsonValue,
 } from "../../../../src/plugins/api";
-import { createLinearAccessReads } from "./access";
+import { createLinearAccessReads, inTeam } from "./access";
 import { parseLinearAdministration } from "./administration";
 import { createIntakePollSource } from "./catchup";
 import { createLinearClient, LinearHttpError, type LinearClient } from "./graphql";
@@ -918,6 +918,13 @@ export function createLinearSource(options: LinearSourceOptions = {}) {
         const app = installationOf(await state.get(INSTALLATION));
         if (!app || !access.projects) throw new Error("Connect this tracker again.");
         return access.projects({ ...app, cursor, team: settings.team }, request);
+      },
+      async places(_cursor, request) {
+        const teams = await access.teams!(request);
+        const items = teams
+          .filter(inTeam(settings.team))
+          .map(({ id, name, key }) => ({ id, name: `${name} (${key})` }));
+        return { items, next: null };
       },
       files: {
         origin: "https://uploads.linear.app",

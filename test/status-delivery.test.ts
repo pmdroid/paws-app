@@ -7,6 +7,7 @@ import {
   type Db,
 } from "../src/db";
 import { IssueSourceRateLimit } from "../src/core";
+import { seed } from "./pglite-fixtures";
 import { serverPostgres, tempStore } from "./pglite";
 import { postgres } from "./postgres-races";
 import { answerQuestionPg, askPg } from "./questions";
@@ -78,6 +79,10 @@ describe("a status that fails", () => {
     });
     await w.work("one");
     await applyWorkItemEvent(db, "one", "cancel");
+    /* Why: Its run ends with it, which the workflows do in a real Paws. */
+    await seed(db, (q) =>
+      q.orm.update(q.t.workflowRun).set({ closed: "stopped", endedAt: Date.now() }),
+    );
     w.at.now = Date.now() + 23 * 60 * MINUTE;
     await w.mirror.deliver();
     expect(await w.waiting()).toHaveLength(1);

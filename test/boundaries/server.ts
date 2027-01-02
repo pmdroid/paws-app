@@ -48,4 +48,5 @@ export default [
   "mcp-oauth",
   "mcp-writes",
   "plugin-settings",
+  "tracker-issues",
 ];

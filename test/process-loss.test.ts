@@ -230,11 +230,16 @@ test("a web replaced after acknowledging and a killed worker lose no accepted wo
   await installPackagedPlugin(db, "github");
   const now = Date.now();
   await insertQueuedItem(db, { id: "acme-1", sessionKey: "acme-session", now });
-  await seed(db, (q) =>
-    q.orm
-      .update(q.t.workItem)
-      .set({ issueInstance: "linear" })
-      .where(eq(q.t.workItem.id, "acme-1")),
+  await seed(
+    db,
+    (q) =>
+      q.orm
+        .update(q.t.workItem)
+        .set({ issueInstance: "linear" })
+        .where(eq(q.t.workItem.id, "acme-1")),
+    /* Why: The worker reads CI with the stored installation only while there is no workspace. */
+    (q) => q.orm.delete(q.t.workflowRun),
+    (q) => q.orm.delete(q.t.workspace),
   );
   await bindWorkItemRepository(db, "acme-1", {
     owner: "acme",

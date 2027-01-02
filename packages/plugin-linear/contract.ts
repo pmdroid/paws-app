@@ -44,12 +44,13 @@ const ISSUE = {
 };
 
 const PAWS = { id: "app-user", app: true, organization: { id: "org-1", name: "Acme" } };
+const TEAM = { id: "team-1", name: "Engineering", key: "ENG" };
 const USER = { id: "linear-user-1", name: "Sam", email: null, active: true, app: false };
 
 /* Why: The answers Linear gives, by the name of the query. A query without one fails its check. */
 function linearApi(options: { limited?: boolean; accountId?: string } = {}): typeof fetch {
   const attachments = new Map<unknown, unknown>();
-  const created = new Map<unknown, unknown>();
+  const created = new Map<unknown, Record<string, unknown>>();
   const answers: Record<string, (variables: Record<string, unknown>) => unknown> = {
     PawsSourceInstallation: () => ({
       viewer: {
@@ -66,7 +67,10 @@ function linearApi(options: { limited?: boolean; accountId?: string } = {}): typ
       comments: page(),
       agentActivities: page(),
     }),
-    IssueSnapshot: () => ({ issue: ISSUE }),
+    PawsInstallation: () => ({ viewer: PAWS }),
+    PawsRepositoryTeams: () => ({ viewer: PAWS, teams: page([TEAM]) }),
+    PawsIssueDelegation: ({ id }) => ({ issue: created.get(id) }),
+    IssueSnapshot: ({ id }) => ({ issue: created.get(id) ?? ISSUE }),
     IssueRelations: () => ({ issue: ISSUE }),
     IssueBlockers: () => ({ issues: page() }),
     IssueStates: () => ({ issue: ISSUE }),
@@ -74,8 +78,13 @@ function linearApi(options: { limited?: boolean; accountId?: string } = {}): typ
       issue: created.get(id) ?? { ...ISSUE, url: "https://linear.app/acme/issue/PAS-1" },
     }),
     NewIssueCreate: ({ input }) => {
-      const { id } = input as { id: string };
-      const issue = { id, identifier: "PAS-2", url: "https://linear.app/acme/issue/PAS-2" };
+      const { id, title, assigneeId, delegateId } = input as Record<string, unknown>;
+      assert.deepEqual([assigneeId, delegateId], [null, null]);
+      const key = `PAS-${created.size + 2}`;
+      const issue = {
+        ...{ ...ISSUE, id, title, team: TEAM, state: { type: "backlog" } },
+        ...{ identifier: key, url: `https://linear.app/acme/issue/${key}` },
+      };
       created.set(id, issue);
       return { issueCreate: { success: true, issue } };
     },
@@ -102,7 +111,10 @@ function linearApi(options: { limited?: boolean; accountId?: string } = {}): typ
       variables: Record<string, unknown>;
     };
     const name = /^\s*(?:query|mutation)\s+(\w+)/.exec(query)?.[1] ?? "";
-    if (name === "IssueSnapshot" && variables["id"] !== ISSUE.id)
+    if (
+      name === "IssueSnapshot" &&
+      ![ISSUE.id, ...created.keys()].includes(String(variables["id"]))
+    )
       return Response.json({ errors: [{ message: "Entity not found: Issue" }] }, { status: 400 });
     const data = answers[name]?.(variables);
     if (data === undefined) throw new Error(`The contract has no answer for Linear's ${name}`);

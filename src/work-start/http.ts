@@ -2,13 +2,14 @@ import { projectRoutesRequest, type ProjectDiscovery } from "./project-routes";
 import type { z } from "zod";
 import { ContractBodyError, readBody, send } from "../http-contract";
 import { workContracts as routes } from "./http-contracts";
-import { itemFlowSteps } from "../issue-flows";
+import { waitingFlowSteps } from "../issue-flows";
 import { PROPOSED_PRIORITIES, ulid, type ProposedPriority, repositoryIdOf } from "../core";
 import {
   auditWorkspaceAccessSteps,
   connectedRepositoriesSteps,
   connectedRepositorySteps,
   deleteWorkTemplateSteps,
+  FORM_KEY,
   insertWorkTemplateSteps,
   listLocalRepositoriesSteps,
   lockWorkTemplateMemberSteps,
@@ -34,12 +35,14 @@ import { journalCaught } from "../journal";
 import { createBodyReader } from "../webhook-body";
 import { canAct, validWorkspaceCsrf, type WorkspacePrincipal } from "../workspace";
 import {
+  approveWork,
   missingRepositorySteps,
   dismissWork,
   reviseWork,
   saveAndStartWork,
   saveWork,
   startWork,
+  type SaveAndStartResult,
   type SaveWorkInput,
   type StartRefusal,
   type StartWorkResult,
@@ -50,6 +53,7 @@ import {
   scheduleView,
   updateWorkSchedule,
 } from "./schedules";
+import { newIssueWaitSteps, waitNotice, type WaitNotice } from "./waits";
 
 /* Why: `GET /api/work`: whether the signed-in person may start work, and the repositories the New work form offers. `POST /api/work`: save and start one work item from the form, sent as JSON, or as a multipart form with the fields as JSON in `work` and the attached files in `file`. A form with files answers 429 as `POST /api/work/files` does: with `retry-after` in seconds and `{ error: "Too many uploads. Try again later." }` when its files would take the member past 120 in an hour, and with `retry-after: 5` and `{ error: "Too many uploads at once. Try again in a few seconds." }` while 4 uploads are being read. Neither saves or starts work. `/api/work/proposals` lists, saves, revises, starts and dismisses saved proposals. `/api/work/templates` lists and saves the caller's brief templates and `/api/work/templates/:id` updates and removes them. */
 export const PROJECT_ROUTES_PATH = routes.projects.path;
@@ -87,6 +91,8 @@ export type StartedWork = {
   key: string;
   created: boolean;
   admission?: "queued" | "accepted";
+  /* Invariant: There when the agent waits for something first. */
+  waits?: WaitNotice;
 };
 
 const MAX_BODY = 64 * 1024;
@@ -127,6 +133,8 @@ export type WorkRequestOptions = {
   files?: WorkFormFiles;
   /* Invariant: Whether the person has a machine that can run their work. */
   machineReady?: (q: Q, member: Member) => Steps<boolean>;
+  /* Invariant: The word of a person on an issue that Paws may have made and can't find. Gives what stands in the way, or null. */
+  lostIssue?: (work: { itemId: string; issue: string | null }) => Promise<string | null>;
   now?: () => number;
 };
 
@@ -178,7 +186,7 @@ export async function handleWorkRequest(
 }
 
 function immediateKey(clientToken: string): string {
-  return `form-files:${clientToken}`;
+  return FORM_KEY + clientToken;
 }
 
 function proposalKey(clientToken: string): string {
@@ -187,12 +195,6 @@ function proposalKey(clientToken: string): string {
 
 function csrfAllowed(request: Request, options: WorkRequestOptions): boolean {
   return options.session === undefined || validWorkspaceCsrf(request, options.session);
-}
-
-function* flowFieldSteps(q: Q, itemId: string) {
-  const flow = yield* itemFlowSteps(q, itemId);
-  /* Security: The steps of a run are only for who may see the run. Its page checks that. */
-  return flow?.waits ? { flow: { ...flow, waits: [] } } : {};
 }
 
 async function proposalView(store: Db, item: WorkItemRecord, start: WorkStartRecord) {
@@ -215,7 +217,8 @@ async function proposalView(store: Db, item: WorkItemRecord, start: WorkStartRec
     proposedBy: start.proposedBy,
     proposedAt: start.proposedAt,
     proposedByName: proposer?.name ?? null,
-    ...(await store.run((q) => flowFieldSteps(q, item.id))),
+    ...(await store.run((q) => waitingFlowSteps(q, item.id))),
+    ...(await store.run((q) => newIssueWaitSteps(q, item.id))),
   };
 }
 
@@ -290,7 +293,8 @@ async function handleProposalsRequest(
             visible.push({
               ...row,
               proposedByName: names.get(row.proposedBy) ?? null,
-              ...(yield* flowFieldSteps(q, row.itemId)),
+              ...(yield* waitingFlowSteps(q, row.itemId)),
+              ...(yield* newIssueWaitSteps(q, row.itemId)),
             });
         return visible;
       }),
@@ -354,6 +358,10 @@ async function handleProposalsRequest(
       : refused(revised);
   }
   if (action === "start") {
+    if (record.lostIssue !== undefined && options.lostIssue) {
+      const problem = await options.lostIssue({ itemId, issue: record.lostIssue });
+      if (problem !== null) return send(contract, 409, { error: problem });
+    }
     const started = await startWork(store, {
       actor,
       itemId,
@@ -605,7 +613,7 @@ async function startFromForm(
     actor,
     ...input,
     idempotencyKey: immediateKey(input.idempotencyKey),
-    needsApproval: false,
+    needsApproval: true,
     ...(now !== undefined ? { now } : {}),
   });
   if (!saved.ok)
@@ -614,23 +622,29 @@ async function startFromForm(
     const kept = await files.keep(saved.item.id, principal.userId, now);
     if (kept !== null) return send(routes.start, 400, { error: kept });
   }
+  const { version, approvedVersion, startedAt } = saved.start;
+  const timing = now !== undefined ? { now } : {};
+  // Security: The person who sends the form approves it, and only once all of its files are there.
+  if (startedAt === null && approvedVersion === null)
+    await approveWork(options.store, { actor, itemId: saved.item.id, version, ...timing });
   const result = await startWork(options.store, {
-    actor,
-    itemId: saved.item.id,
-    expectedVersion: saved.start.version,
-    ...(now !== undefined ? { now } : {}),
+    ...{ actor, itemId: saved.item.id, expectedVersion: version, ...timing },
   });
-  return startedResponse(result);
+  return startedResponse(result.ok ? result : { ...result, saved });
 }
 
-function startedResponse(result: Awaited<ReturnType<typeof startWork>>): Response {
+function startedResponse(result: SaveAndStartResult): Response {
   if (!result.ok)
-    return send(routes.start, refusalStatus(result.refusal), { error: result.refusal.message });
+    return send(routes.start, refusalStatus(result.refusal), {
+      error: result.refusal.message,
+      ...(result.saved?.item.state === "proposed" && { saved: result.saved.item.key }),
+    });
   const started: StartedWork = {
     itemId: result.item.id,
     key: result.item.key,
     created: result.started,
     admission: result.item.state === "queued" ? "queued" : "accepted",
+    ...(result.waits && { waits: waitNotice(result.waits) }),
   };
   return send(routes.start, result.started ? 201 : 200, started);
 }

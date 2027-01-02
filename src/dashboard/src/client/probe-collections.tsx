@@ -28,6 +28,7 @@ export function ProbeCollections({ engine, choices }: { engine: string; choices:
   const [keep, choose] = useState<string[]>([]);
   const [busy, wait] = useState(false);
   const [status, setStatus] = useState("");
+  const [waitsAt, showWait] = useState<string>();
   const [collecting, collect] = useState(false);
   async function request(action: "read" | "collect" | "keep", id = repository) {
     wait(true);
@@ -46,6 +47,7 @@ export function ProbeCollections({ engine, choices }: { engine: string; choices:
       const data = await response.json();
       collect(response.status === 202);
       setStatus(data.error ?? data.message);
+      showWait(data.waitsAt);
       show(response.ok ? data.collection : undefined);
       choose(response.ok ? (data.collection?.kept ?? []) : []);
     } catch (error) {
@@ -103,7 +105,9 @@ export function ProbeCollections({ engine, choices }: { engine: string; choices:
                 Refresh
               </Button>
             </div>
-            <small role="status">{status}</small>
+            <small role="status">
+              {status} {waitsAt && <a href={waitsAt}>Open</a>}
+            </small>
           </div>
         ) : (
           <p>Connect a repository or add a local folder first.</p>

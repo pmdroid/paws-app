@@ -2,7 +2,7 @@ import { boardSetting, saveBoardSetting, SHOW_CANCELLED, showsCancelled } from "
 import { useState } from "react";
 import { Menu } from "@base-ui/react/menu";
 import { Check, Inbox, Play, SlidersHorizontal } from "lucide-react";
-import type { ProposedWork, createNewWork } from "./new-work";
+import { startLabel, type ProposedWork, type createNewWork } from "./new-work";
 import { workContext } from "./overview-rail";
 import { GridRow } from "./ui/design";
 import { gridRow, statusGlyph } from "./ui/design-markup";
@@ -142,7 +142,7 @@ export function BacklogRow({
         <small>{workContext({ repository: entry.repo })}</small>
       </button>
       <span className="overview-detail" title={entry.brief}>
-        {priority.charAt(0).toUpperCase() + priority.slice(1)} priority
+        {entry.newIssue?.line ?? priority.charAt(0).toUpperCase() + priority.slice(1) + " priority"}
       </span>
       <span className="overview-action">
         {entry.flow ? (
@@ -152,11 +152,11 @@ export function BacklogRow({
         ) : (
           <button
             type="button"
-            aria-label={"Start " + entry.key}
+            aria-label={startLabel(entry.newIssue) + " " + entry.key}
             className="overview-wait-link"
             onClick={() => work.openProposal(entry.itemId, "start")}
           >
-            <Play size={12} /> Start
+            <Play size={12} /> {startLabel(entry.newIssue)}
           </button>
         )}
       </span>
@@ -179,7 +179,8 @@ export function listBacklog(work: Controller) {
     const item = esc(entry.itemId),
       id = esc(entry.key);
     const button = 'type="button" data-item="' + item + '" ';
-    const detail = workContext({ repository: entry.repo });
+    const detail = entry.newIssue?.line ?? workContext({ repository: entry.repo });
+    const start = esc(startLabel(entry.newIssue));
     return gridRow(
       {
         className: "issue-columns issue-row backlog-issue",
@@ -226,9 +227,13 @@ export function listBacklog(work: Controller) {
             ? '<a href="' + esc(flowHref(entry.flow)) + '">' + esc(waitText(entry.flow)) + "</a>"
             : "<button " +
               button +
-              'class="btn sm" aria-label="Start ' +
+              'class="btn sm" aria-label="' +
+              start +
+              " " +
               id +
-              '" data-action="backlog-start">Start</button>') +
+              '" data-action="backlog-start">' +
+              start +
+              "</button>") +
           "</span>",
         '<span role="cell" class="issue-age"><button ' +
           button +

@@ -107,6 +107,22 @@ const row = (html: string, index: number) =>
     new RegExp(`data-split-child="${index}"[^]*?(?=<li class="issue-family-child|</ul>)`),
   )?.[0] ?? "";
 
+test("a child that waits for its flow says so and links to its run", () => {
+  const flow = { title: "Ask first", file: "default.yaml", why: "default" as const, waits: [] };
+  const split = filed([
+    child(0, "planning", { flow: { ...flow, run: "run-1" } }),
+    child(1, "queued"),
+  ]);
+  expect(splitTally(split).kinds).toEqual(new Map([["flow", 1] as const, ["waiting", 1] as const]));
+  const html = card(split);
+  expect(html).toMatch(
+    /data-split-child="0" data-child-progress="flow" href="[^"]*\/workflows\/runs\/run-1"/,
+  );
+  const waiting = text(row(html, 0));
+  expect(waiting).toContain("Waits for its flow Open workflow →");
+  expect(waiting).not.toContain("Runs in parallel.");
+});
+
 describe("merged count and Done", () => {
   test("no child merged", () => {
     const split = filed([child(0, "running"), child(1, "queued")]);

@@ -13,12 +13,12 @@ export function questionTarget(id: string, body: unknown): { issueId: string; ha
   };
 }
 
-/* Why: Links in trackers, webhooks and other apps name the work by its id. The page shows it under its key. */
+/* Why: Links in trackers, webhooks and other apps name the work by its id, and work from Paws gets another key with its issue. The page shows it under its key. `detail` is the answer for this route. */
 export function itemLinkTarget(
   route: Route,
   detail: Pick<IssueDetailResponse, "issue"> | null,
 ): string | null {
   if (route.view !== "issues" || route.id === null || !detail) return null;
-  const { id, workItemId } = detail.issue;
-  return id !== route.id && workItemId === route.id ? id : null;
+  const { id } = detail.issue;
+  return id === route.id ? null : id;
 }

@@ -13,7 +13,6 @@ import {
   getRun,
   getWorkItem,
   insertQueuedItem,
-  listJobs,
   markRun,
   recoverOnStartup,
   restartHold,
@@ -22,7 +21,7 @@ import {
   setJournalSink,
   type Db,
 } from "./index";
-import { seed, withoutForeignKeys } from "../../test/pglite-fixtures";
+import { seed, withoutForeignKeys, workJobs } from "../../test/pglite-fixtures";
 import { tempStore } from "../../test/pglite";
 
 const START = 1_000_000;
@@ -67,7 +66,7 @@ async function leased() {
   return { db, item, run };
 }
 
-const pending = async (db: Db) => (await listJobs(db)).filter((job) => job.status === "pending");
+const pending = async (db: Db) => (await workJobs(db)).filter((job) => job.status === "pending");
 const runnerWork = async (db: Db, runId: string) =>
   (
     await db.run((q) =>

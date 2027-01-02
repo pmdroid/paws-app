@@ -436,7 +436,8 @@ test("the blockers of work that came from an issue can't be changed in Paws", as
     ),
   );
   const call = await connect(db);
-  expect((await call(target.key, [other.key])).body.code).toBe("managed_relation");
+  for (const key of ["ACME-1", target.key])
+    expect((await call(key, [other.key])).body.code).toBe("managed_relation");
   expect(await blockersOf(db, target.id)).toEqual([]);
 });
 

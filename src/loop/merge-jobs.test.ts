@@ -16,7 +16,6 @@ import {
   enterMergeQueue,
   insertQueuedItem,
   joinMergeQueue,
-  listJobs,
   listOutbox,
   listRuns,
   listWorkItemEventRows,
@@ -44,6 +43,7 @@ import { worktreeBranch } from "./sources";
 import { tempStore } from "../../test/pglite";
 import { beginMergeCall } from "../../test/merge-calls";
 import { answerOpenSteps } from "../../test/questions";
+import { workJobs } from "../../test/pglite-fixtures";
 
 const opened: (() => Promise<void>)[] = [];
 
@@ -801,7 +801,7 @@ describe("main moving", () => {
   }
 
   async function sweeps(db: Awaited<ReturnType<typeof queue>>["db"]) {
-    return (await listJobs(db))
+    return (await workJobs(db))
       .filter((job) => job.queue === JOB_KIND.queueConflicts)
       .map((job) => job.payload);
   }
@@ -1074,6 +1074,6 @@ describe("slow CI question", () => {
         /^Stopped while GitHub CI was pending, as asked\. The accepted work is on branch `.+`\.$/,
       ),
     });
-    expect((await listJobs(db)).some((job) => job.status === "pending")).toBe(false);
+    expect((await workJobs(db)).some((job) => job.status === "pending")).toBe(false);
   });
 });

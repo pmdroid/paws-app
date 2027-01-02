@@ -32,6 +32,8 @@ import {
   retryRacedWrite,
   saveWorkSteps,
   startWorkSteps,
+  waitNotice,
+  type StartWait,
 } from "../work-start";
 import { IDEMPOTENCY_KEY_PATTERN, WORK_WRITE_LIMITS, type RuntimeReadScope } from "./contract";
 import {
@@ -186,11 +188,11 @@ function started(item: WorkItemRecord, already: boolean): StartWorkResult {
   };
 }
 
-function waiting(item: WorkItemRecord, origin: string | null): StartWorkResult {
+function waiting(item: WorkItemRecord, waits: StartWait, origin: string | null): StartWorkResult {
   return {
     id: item.key,
     status: "requested",
-    message: "The issue waits for a yes in Paws before the agent starts.",
+    message: waitNotice(waits).message,
     approvalUrl: itemUrl(origin, item),
     state: item.state,
   };
@@ -293,7 +295,9 @@ function* startSteps(
       reason: null,
       now,
     });
-  return result.waits ? waiting(result.item, origin) : started(result.item, !result.started);
+  return result.waits
+    ? waiting(result.item, result.waits, origin)
+    : started(result.item, !result.started);
 }
 
 /* Why: The item and repository of a start that would go ahead on the member's advance approval, read now; null when this call would not start work on an advance approval. */
@@ -471,7 +475,13 @@ export function createLiveWorkWriter(options: LiveWorkWriterOptions): WorkWriter
 export type StartDecision = "approve" | "refuse";
 
 export type StartDecisionResult =
-  | { ok: true; item: WorkItemRecord; start: WorkStartRecord; request: McpStartRequestRow }
+  | {
+      ok: true;
+      item: WorkItemRecord;
+      start: WorkStartRecord;
+      request: McpStartRequestRow;
+      waits?: StartWait;
+    }
   | { ok: false; status: 403 | 404 | 409 | 503; message: string };
 
 type DecisionInput = {
@@ -651,6 +661,7 @@ export async function decideMcpStart(
         item: result.item,
         start: result.start,
         request: (yield* mcpStartRequestSteps(q, input.itemId))!,
+        ...(result.waits && { waits: result.waits }),
       };
     });
   } catch (error) {

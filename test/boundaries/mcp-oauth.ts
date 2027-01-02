@@ -6,5 +6,6 @@ export default [
   "outside-requests",
   "webhook-body",
   "work-files",
+  "work-start",
   "workspace",
 ];

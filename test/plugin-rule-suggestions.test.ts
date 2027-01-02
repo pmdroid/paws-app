@@ -26,6 +26,7 @@ import {
   workStartsForKeyPrefixSteps,
   type Db,
   type Q,
+  workStartSteps,
 } from "../src/db";
 import type { ReviewCompletedEvent, RuleSource } from "../src/plugins";
 import plugin from "../packages/plugin-rule-suggestions/src";
@@ -447,6 +448,20 @@ test("rules keep only the outside pull requests that the helper read", async () 
     expect(prompts[0]!.includes("Outside words")).toBe(linked.length > 0);
     expect(await sources(await keep())).toEqual([...linked]);
   }
+});
+
+test("rules whose work can't start yet stay saved with everything they came from", async () => {
+  const { db, collect, keep, sources } = await outsidePull([
+    { number: 8, comments: ["Outside words"] },
+  ]);
+  await grantTeam(db, "ada", "private");
+  await seed(db, (q) =>
+    q.orm.insert(q.t.workflowSource).values({ workspaceId: "w", repository: "acme/mono" }),
+  );
+  await collect("S1");
+  const itemId = await keep();
+  expect(await sources(itemId)).toEqual(["private"]);
+  expect((await db.run((q) => workStartSteps(q, itemId)))!.startedAt).toBeNull();
 });
 
 test("rules keep an outside item whose merged pull request isn't the one it recorded", async () => {

@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { seed } from "../../test/pglite-fixtures";
+import { seed, workJobs } from "../../test/pglite-fixtures";
 import { tempStore } from "../../test/pglite";
 import { waitFor } from "../../test/wait-for";
 import { FakeClock, JOB_KIND } from "../core";
@@ -13,7 +13,6 @@ import {
   insertQueuedItem,
   JobLoop,
   listEvidenceUploadsSteps,
-  listJobs,
   recordItemPullRequest,
   retryEvidenceUploadSteps,
   saveEvidence,
@@ -440,5 +439,5 @@ test("a file that is gone from storage fails without a call to the host", async 
   await f.drain();
   expect(await f.states()).toEqual([[id, "failed", 1]]);
   expect(f.calls).toEqual([]);
-  expect((await listJobs(f.db)).every(({ status }) => status === "done")).toBe(true);
+  expect((await workJobs(f.db)).every(({ status }) => status === "done")).toBe(true);
 });

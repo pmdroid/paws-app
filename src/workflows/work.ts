@@ -3,6 +3,8 @@ import {
   emitJobReady,
   getWorkItemSteps,
   markPluginWorkSteps,
+  newIssueFact,
+  workIssueSteps,
   workStartForKeySteps,
   type Db,
   type Q,
@@ -67,6 +69,9 @@ export function workFor(store: Db, workspaceId: string, now: () => number): Work
       return { refused: "The work for this was cancelled, so nothing starts." };
     if (!item || known.startedAt !== null || item.state !== "proposed")
       return { work: known.itemId };
+    // Why: The text went to the tracker as it was, and the work starts once its issue is there.
+    if (newIssueFact(yield* workIssueSteps(q, known.itemId))?.state === "creating")
+      return { work: known.itemId, waits: { issue: true } };
     const did = yield* reviseWorkSteps(q, {
       ...{ actor, itemId: known.itemId, ...text, repository: plan.repository, now: at },
       decided: true,
@@ -83,8 +88,7 @@ export function workFor(store: Db, workspaceId: string, now: () => number): Work
     async start(by, subject, plan) {
       const did = await retryRacedWrite(store, function* (q): Steps<Did> {
         const saved = yield* savedSteps(q, by, subject, plan);
-        if ("refused" in saved || saved.version === undefined)
-          return "refused" in saved ? saved : { work: saved.work };
+        if ("refused" in saved || saved.version === undefined) return saved;
         const started = yield* startWorkSteps(q, {
           actor: { workspaceId, userId: by },
           itemId: saved.work,
@@ -92,7 +96,9 @@ export function workFor(store: Db, workspaceId: string, now: () => number): Work
           now: now(),
         });
         /* Why: The text stays saved, so a person can start it once the reason is gone. */
-        return started.ok ? { work: saved.work } : refusedBy(started.refusal, plan);
+        return started.ok
+          ? { work: saved.work, ...(started.waits && { waits: started.waits }) }
+          : refusedBy(started.refusal, plan);
       });
       emitJobReady(store);
       return did;

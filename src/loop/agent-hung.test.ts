@@ -5,7 +5,6 @@ import {
   consecutiveHangsSteps,
   getWorkItem,
   insertQueuedItem,
-  listJobs,
   recordRunHangSteps,
   saveRunResult,
   type Db,
@@ -14,7 +13,7 @@ import { findOpenQuestion } from "../questions";
 import { askSteps } from "./operations";
 import { questionEffects } from "./question-effects";
 import { AGENT_HUNG_REASON, AGENT_HUNG_RETRY, AGENT_HUNG_STOP } from "./runner-wait";
-import { seed } from "../../test/pglite-fixtures";
+import { seed, workJobs } from "../../test/pglite-fixtures";
 import { tempStore } from "../../test/pglite";
 import { answerOpenSteps } from "../../test/questions";
 
@@ -77,7 +76,7 @@ async function askHung(answer: string, reason = AGENT_HUNG_REASON) {
     }),
   );
   expect((await getWorkItem(db, item.id))?.state).toBe("awaiting_input");
-  expect((await listJobs(db)).filter((job) => job.status === "pending")).toEqual([]);
+  expect((await workJobs(db)).filter((job) => job.status === "pending")).toEqual([]);
   clock.advance(60_000);
   const outcome = await db.transaction((q) =>
     answerOpenSteps(
@@ -96,7 +95,7 @@ async function askHung(answer: string, reason = AGENT_HUNG_REASON) {
   return {
     state: (await getWorkItem(db, item.id))?.state,
     asked: await findOpenQuestion(db, "ses"),
-    jobs: await listJobs(db),
+    jobs: await workJobs(db),
   };
 }
 

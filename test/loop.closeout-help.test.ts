@@ -7,7 +7,6 @@ import {
   getWorkItem,
   insertQueuedItem,
   listCloseoutRecoveries,
-  listJobs,
   listOpenQuestions,
   saveCheckpoint,
   saveCloseoutRecovery,
@@ -20,6 +19,7 @@ import { recoveryOptions } from "../src/loop/closeout-recovery";
 import { findOpenQuestion, getQuestion, handoffNote } from "../src/questions";
 import { answerPg as answer, askPg as ask } from "./questions";
 import { tempStore } from "./pglite";
+import { workJobs } from "./pglite-fixtures";
 
 const NOW = 1_700_000_000_000;
 
@@ -74,7 +74,7 @@ const reply = (body: string) => ({
 });
 
 const jobs = async (db: Db) =>
-  (await listJobs(db)).map((job) => ({
+  (await workJobs(db)).map((job) => ({
     queue: job.queue,
     jobKey: job.jobKey,
     payload: job.payload,

@@ -95,7 +95,10 @@ test("a healthy run keeps its lease before and after the usage deadline", async 
     payload: { itemId: id },
     now: clock.now(),
   });
-  await claimNextJob(db, { now: clock.now(), leaseMs: 60 * minute });
+  await claimNextJob(db, {
+    ...{ now: clock.now(), leaseMs: 60 * minute },
+    queues: [JOB_KIND.resume],
+  });
   await pause(clock.now() + 20 * minute);
   clock.advance(20 * minute - 1);
   await sweep();

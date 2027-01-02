@@ -15,7 +15,7 @@ import {
 } from "../core";
 import { type Q, type Steps } from "./db";
 import { filedIssueOriginsSteps } from "./item-filed-issues";
-import { getWorkItemSteps, type WorkItemRecord } from "./items";
+import { getWorkItemSteps, itemKeyOf, type WorkItemRecord } from "./items";
 import {
   activeLocalRepositorySteps,
   localRepositoryBinding,
@@ -42,6 +42,7 @@ export type WorkStartRecord = {
   approvedAt: number | null;
   startedBy: string | null;
   startedAt: number | null;
+  inPaws: boolean;
 };
 
 export class WorkStartKeyTakenError extends Error {
@@ -65,6 +66,7 @@ function startRecordOf(row: typeof workStartTable.$inferSelect): WorkStartRecord
     approvedAt: row.approvedAt,
     startedBy: row.startedBy,
     startedAt: row.startedAt,
+    inPaws: row.inPaws,
   };
 }
 
@@ -174,8 +176,52 @@ export type ProposedWorkInsert = {
   needsApproval: boolean;
   proposedBy: string;
   proposedPriority?: ProposedPriority | null;
+  /* Invariant: This work never gets a tracker issue of its own. */
+  inPaws?: boolean;
   now: number;
 };
+
+function issueBranch(itemId: string, issue: IssueRef | null, instance: string | null): string {
+  const key = issue && isIssueKey(issue.key) ? issue.key : itemId;
+  return `paws/${instance && issue?.provider !== LINEAR_PROVIDER ? key : key.toLowerCase()}`;
+}
+
+/* Invariant: Gives unstarted work the issue that was made for it, as if it had come from there. Its text stays its own. False when it began or ended meanwhile. */
+export function* linkProposedWorkSteps(
+  q: Q,
+  itemId: string,
+  link: { issue: IssueRef; instance: string; scope: ProposedWorkScope; brief: WorkBrief },
+): Steps<boolean> {
+  const { workItem } = q.t;
+  const { issue, instance, scope, brief } = link;
+  const rows = yield* q.all(
+    q.orm
+      .update(workItem)
+      .set({
+        issueProvider: issue.provider,
+        issueExternalId: issue.externalId,
+        issueKey: issue.key,
+        issueInstance: instance,
+        issueUrl: issue.url ?? null,
+        teamId: scope.team?.id ?? null,
+        teamName: scope.team?.name ?? null,
+        projectId: scope.project?.id ?? null,
+        projectName: scope.project?.name ?? null,
+        labels: scope.labels,
+        branchName: issueBranch(itemId, issue, instance),
+        brief,
+      })
+      .where(
+        and(
+          eq(workItem.id, itemId),
+          eq(workItem.state, "proposed"),
+          isNull(workItem.issueExternalId),
+        ),
+      )
+      .returning({ id: workItem.id }),
+  );
+  return rows.length > 0;
+}
 
 /* Why: Store a proposed work item and its start request. A proposed item has no session yet: its session id is its own id until it starts, and no question or conversation is stored under it. Throws WorkStartKeyTakenError when another save took the key first, so the caller's transaction rolls back and the caller reads the winner. */
 export function* insertProposedWorkSteps(
@@ -184,10 +230,6 @@ export function* insertProposedWorkSteps(
 ): Steps<{ item: WorkItemRecord; start: WorkStartRecord }> {
   const { workItem, workStart } = q.t;
   const native = input.issue ? null : yield* nativeWorkItemKeySteps(q);
-  const key = input.issue && isIssueKey(input.issue.key) ? input.issue.key : input.itemId;
-
-  const branchKey =
-    input.issueInstance && input.issue?.provider !== LINEAR_PROVIDER ? key : key.toLowerCase();
   yield* q.exec(
     q.orm.insert(workItem).values({
       id: input.itemId,
@@ -214,7 +256,8 @@ export function* insertProposedWorkSteps(
       title: input.title,
       state: "proposed",
       ...(native ? { pawsKey: native.pawsKey } : {}),
-      branchName: native?.branchName ?? `paws/${branchKey}`,
+      branchName:
+        native?.branchName ?? issueBranch(input.itemId, input.issue, input.issueInstance ?? null),
       position: 0,
       version: 0,
       createdAt: input.now,
@@ -234,6 +277,7 @@ export function* insertProposedWorkSteps(
         needsApproval: input.needsApproval ? 1 : 0,
         proposedBy: input.proposedBy,
         proposedAt: input.now,
+        inPaws: input.inPaws ?? false,
       })
       .onConflictDoNothing({ target: [workStart.workspaceId, workStart.idempotencyKey] })
       .returning({ itemId: workStart.itemId }),
@@ -402,6 +446,9 @@ export function* claimProposedWorkSteps(q: Q, itemId: string, version?: number):
   return rows.length > 0;
 }
 
+/* Invariant: How the key of work from the New work form begins. */
+export const FORM_KEY = "form-files:";
+
 const PROPOSED_PRIORITY_RANK: Record<ProposedPriority, number> = { high: 0, normal: 1, low: 2 };
 
 export function* proposedWorkSteps(q: Q, workspaceId: string) {
@@ -416,7 +463,12 @@ export function* proposedWorkSteps(q: Q, workspaceId: string) {
           eq(workStart.workspaceId, workspaceId),
           eq(workItem.state, "proposed"),
           isNull(workStart.startedAt),
-          not(like(workStart.idempotencyKey, "form-files:%")),
+          /* Invariant: The same rule as `unfinishedForm`. */
+          or(
+            not(like(workStart.idempotencyKey, `${FORM_KEY}%`)),
+            eq(workStart.needsApproval, 0),
+            isNotNull(workStart.approvedVersion),
+          ),
         ),
       )
       .orderBy(workStart.proposedAt, workStart.itemId),
@@ -430,7 +482,7 @@ export function* proposedWorkSteps(q: Q, workspaceId: string) {
           : "normal";
       return {
         itemId: item.id,
-        key: item.pawsKey ?? item.issueKey ?? item.linearIdentifier ?? item.id,
+        key: itemKeyOf(item),
         title: item.title,
         brief: brief?.description ?? "",
         acceptanceCriteria: brief?.acceptanceCriteria ?? null,
@@ -450,8 +502,15 @@ export function* proposedWorkSteps(q: Q, workspaceId: string) {
     );
 }
 
+/* Why: The form saves the work first and then its files. Until they are all kept, nobody may find the work and start it. */
+const unfinishedForm = (start: WorkStartRecord | null) =>
+  start !== null &&
+  start.idempotencyKey.startsWith(FORM_KEY) &&
+  start.needsApproval &&
+  start.approvedVersion === null;
+
 export function* proposalVisibleSteps(q: Q, itemId: string, sessionIds: readonly string[]) {
-  if ((yield* workStartSteps(q, itemId))?.idempotencyKey.startsWith("form-files:")) return false;
+  if (unfinishedForm(yield* workStartSteps(q, itemId))) return false;
   const item = yield* getWorkItemSteps(q, itemId);
   if (item?.issue?.provider === LINEAR_PROVIDER && !itemVisibleWith(item, sessionIds)) return false;
   const origins = yield* filedIssueOriginsSteps(q, ITEM_DEPENDENCY, itemId);

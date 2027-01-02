@@ -52,7 +52,7 @@ export function issueProblems(id: string, definition: Doors): string[] {
   return [];
 }
 
-/* Security: The repositories that a flow names bind the issue too, not only its steps. Null when the flow may work there. */
+/* Security: The repositories that a flow names bind the work too, not only its steps. Null when the flow may work there. */
 export function elsewhere(
   id: string,
   { repositories }: Pick<FlowShape, "repositories">,
@@ -60,7 +60,7 @@ export function elsewhere(
 ): string | null {
   if (!repositories.length || repositories.some((one) => same(one, repository))) return null;
   const where = repository ? `is in ${repository}` : "has no repository";
-  return `The workflow ${id} is only for ${repositories.join(", ")}, and this issue ${where}. Change the issue or the workflow and hand it over again.`;
+  return `The workflow ${id} is only for ${repositories.join(", ")}, and this work ${where}. Change the work or the workflow and start it again.`;
 }
 
 export function pickFlow(flows: readonly Flow[], issue: Issue): Picked {
@@ -86,7 +86,7 @@ export function pickFlow(flows: readonly Flow[], issue: Issue): Picked {
           kind: "refused",
           reason: label
             ? `Two flows fit the labels of this issue: ${ids.join(", ")}. Take one label off and hand it over again.`
-            : `Two teams have a default.yaml for this issue: ${ids.join(", ")}. Each needs "from" with its team in the tracker.`,
+            : `Two teams have a default.yaml for this work: ${ids.join(", ")}. Each needs "from" with its team in the tracker.`,
         };
       if (ids[0])
         return {

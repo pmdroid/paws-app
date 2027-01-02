@@ -1,4 +1,11 @@
-import { getWorkItem, pgSchema, type Db, type WorkItemRecord } from "../src/db";
+import { isTerminalWorkItemState } from "../src/core";
+import {
+  getWorkItem,
+  insertStartedRunSteps,
+  pgSchema,
+  type Db,
+  type WorkItemRecord,
+} from "../src/db";
 import { seed } from "./pglite-fixtures";
 import { seedTestWorkspace, TEST_STARTER, TEST_WORKSPACE } from "./start-work";
 
@@ -51,7 +58,10 @@ export async function insertSavedWork(db: Db, input: SavedWorkItem): Promise<Wor
         ...input.start,
       }),
   );
-  return (await getWorkItem(db, input.id))!;
+  const item = (await getWorkItem(db, input.id))!;
+  if (item.state !== "proposed" && !isTerminalWorkItemState(item.state))
+    await db.transaction((q) => insertStartedRunSteps(q, item.id, now));
+  return item;
 }
 
 /* Why: Another member of the test workspace, who did not start the work. */
