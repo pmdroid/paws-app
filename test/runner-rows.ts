@@ -12,6 +12,7 @@ export function seedRunner(
     lastSeenAt?: number;
     liveReportedAt?: number;
     ownerUserId?: string;
+    workspaceId?: string;
     isolation?: "none" | "issue_vm";
   } = {},
 ) {
