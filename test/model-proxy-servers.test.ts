@@ -18,16 +18,23 @@ const at = (work: Work) => `/v1/runs/${work.runId}/1/model/chat/completions`;
 
 /* Why: Like a server that lost its power. Nothing it still wants to write reaches the database. */
 function powered(db: Db) {
-  let on = true;
+  let state: boolean | "hangs" = true;
+  let back = Promise.withResolvers<void>();
   const check = async () => {
-    if (!on) throw new Error("This server is off.");
+    if (state === "hangs") await back.promise;
+    if (!state) throw new Error("This server is off.");
   };
   const wrapped: Db = {
     ...db,
     run: (steps) => check().then(() => db.run(steps)),
     transaction: (steps) => check().then(() => db.transaction(steps)),
   };
-  return { db: wrapped, turn: (value: boolean) => (on = value) };
+  const turn = (value: typeof state) => {
+    state = value;
+    back.resolve();
+    back = Promise.withResolvers();
+  };
+  return { db: wrapped, turn };
 }
 
 async function servers() {
@@ -110,5 +117,26 @@ test.each(["dashboard", "linear"] as const)(
     }
     await waitFor(async () => (await w.rows()).every(({ state }) => state === "cut"));
     expect(await w.rows()).toHaveLength(2);
+  },
+);
+
+test.each([
+  ["fails", false],
+  ["hangs", "hangs"],
+] as const)(
+  "a server whose database %s ends its calls, and takes new ones later",
+  async (_, off) => {
+    const { w, connection, open } = await servers();
+    const power = powered(connection());
+    const server = await w.server("first", { db: power.db });
+    const { call, slow } = await open(server.port);
+    power.turn(off);
+    await slow.aborted;
+    await waitFor(() => call.state.closed);
+    power.turn(true);
+    const next = await open(server.port);
+    const stop = { type: "stop", itemId: "item", requestedAt: Date.now() } as const;
+    await applyWorkCommand(connection(), { ...stop, source: "dashboard" });
+    await next.slow.aborted;
   },
 );

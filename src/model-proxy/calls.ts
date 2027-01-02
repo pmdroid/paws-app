@@ -13,6 +13,8 @@ import { journal, journalCaught } from "../journal";
 import type { HeldCall, ModelAccess, ModelTarget } from "./access";
 
 const CHECK_MS = 1_000;
+/* Security: A server that can't ask whether the work still runs may have missed a Stop, so it ends its calls. */
+const BLIND_MS = 5_000;
 const SEEN_MS = 15_000;
 const LOST_MS = 60_000;
 
@@ -38,6 +40,7 @@ export function createModelCalls({ store, ...options }: ModelCallsOptions) {
   const held = new Map<string, HeldCall & { controller: AbortController }>();
   const writes = new Set<Promise<unknown>>();
   let checking = false;
+  let checkedAt = performance.now();
   const save = (work: Promise<unknown>, reader: string) => {
     const saved = work
       .catch((error: unknown) => journalCaught(error, `model-proxy.${reader}`, null))
@@ -46,12 +49,22 @@ export function createModelCalls({ store, ...options }: ModelCallsOptions) {
   };
 
   async function check() {
+    const at = performance.now();
+    if (held.size === 0) checkedAt = at;
+    if (at - checkedAt > BLIND_MS) {
+      journal(`model calls ended because their work could not be checked count=${held.size}`);
+      for (const { controller } of held.values()) controller.abort();
+      // Why: A check that hangs may never return, and the next calls need one.
+      checking = false;
+      checkedAt = at;
+    }
     if (checking || held.size === 0) return;
     checking = true;
     const asked = new Map(held);
     try {
       const running = await store.run((q) => options.running(q, asked));
       for (const [id, { controller }] of asked) if (!running.has(id)) controller.abort();
+      checkedAt = Math.max(checkedAt, at);
     } finally {
       checking = false;
     }
