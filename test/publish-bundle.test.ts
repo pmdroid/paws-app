@@ -42,7 +42,8 @@ let http: ReturnType<typeof bundles.createRunBundlesHttp>;
 let itemId: string, base: string, main: string, head: string;
 let run: { id: string; commandId: string; token: string };
 let rebase: { id: string; token: string };
-let beforeChecks: () => Promise<void> | void, beforePush: () => Promise<void> | void;
+let beforeChecks: () => Promise<void> | void;
+let beforePush: (unpacked: Parameters<bundles.PublicationCheck>[0]) => Promise<void> | void;
 let tick = 0;
 
 function git(args: string, cwd = clone): string {
@@ -233,7 +234,7 @@ const handler = () =>
         async beforePush(unpacked) {
           await beforeChecks();
           await publication.beforePush(unpacked);
-          await beforePush();
+          await beforePush(unpacked);
         },
       });
     },
@@ -595,6 +596,16 @@ test("a host without an answer keeps the bundle waiting, and other failures end 
   expect(await answer("failed_run", next)).toEqual({
     ...{ state: "refused", reason: "host_refused", message: "no access" },
   });
+});
+
+test("commits that Paws can't stage for the push are refused at once", async () => {
+  const id = await handOver("failed_run", work1("failed_run"));
+  beforePush = async (unpacked) => {
+    await unpacked.git(["update-ref", "-d", "refs/paws/stored-bundle"]);
+  };
+  await publish(id);
+  expect(await answer("failed_run", id)).toEqual(refusedAs("host_refused"));
+  expect(pushes()).toBe(0);
 });
 
 test("a bundle is read and written only under its own address", async () => {

@@ -56,13 +56,22 @@ export function relayAccess(address: string): { remoteUrl: string; token: string
   return token && rest ? { remoteUrl: `http://${rest}`, token } : null;
 }
 
-export const PUBLICATION_STAGING_FAILURE = "Paws could not stage the candidate for publication";
+const PUBLICATION_STAGING_FAILURE = "Paws could not stage the candidate for publication";
 
-class PublicationStagingError extends GitCommandError {
+export class PublicationStagingError extends GitCommandError {
   constructor(args: string[], stderr: string) {
     super(args, `${PUBLICATION_STAGING_FAILURE}: ${stderr.trim() || "git failed"}`);
     this.name = "PublicationStagingError";
   }
+}
+
+/* Why: The push wraps Git's error to take the token out of its text, so the class is in a cause. */
+export function isPublicationStagingFailure(error: unknown): boolean {
+  for (let current = error, depth = 0; current instanceof Error && depth < 5; depth++) {
+    if (current instanceof PublicationStagingError) return true;
+    current = current.cause;
+  }
+  return false;
 }
 
 class UnusableRepositoryError extends GitCommandError {}

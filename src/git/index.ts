@@ -19,7 +19,7 @@ export {
   pushOutageProbeDelayMs,
 } from "./transport";
 export {
-  PUBLICATION_STAGING_FAILURE,
+  isPublicationStagingFailure,
   relayAccess,
   usePublicationRepositories,
 } from "./publication";
