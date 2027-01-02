@@ -135,6 +135,7 @@ items:
       - "packages/plugin-github/src/github/webhook.ts"
       - "packages/plugin-linear/src/linear/oauth.ts"
       - "packages/plugin-linear/src/linear/webhook.ts"
+      - "src/model-proxy/**"
       - "src/onboarding/**"
       - "src/process/**"
       - "src/questions/**"

@@ -15,5 +15,9 @@
   "src/dashboard/src/client/react-roots.ts": "React test cleanup",
   "src/dashboard/src/client/settle-react.ts": "Waits for React updates in dashboard client tests",
   "src/dashboard/test/fixtures.ts": "Dashboard fixtures and UI verification",
-  "src/dashboard/test/issue-records.ts": "Dashboard fixtures and UI verification"
+  "src/dashboard/test/issue-records.ts": "Dashboard fixtures and UI verification",
+  "src/model-proxy/answer.ts": "Model calls through Paws, not wired yet",
+  "src/model-proxy/formats.ts": "Model calls through Paws, not wired yet",
+  "src/model-proxy/index.ts": "Model calls through Paws, not wired yet",
+  "src/model-proxy/memory.ts": "Model calls through Paws, not wired yet"
 }
