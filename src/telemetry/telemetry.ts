@@ -13,6 +13,7 @@ import {
   type MonitoringSignal,
   type PluginFact,
 } from "../plugins";
+import { sendJournalLines } from "./journal";
 import { markTracesSince } from "./traces";
 
 export type TelemetrySignal = MonitoringSignal;
@@ -72,6 +73,7 @@ const NOTHING_SENT: MonitoringSettings = {
   metrics: { enabled: false, intervalMinutes: 1, durations: "histogram" },
   alerts: { enabled: false, minSeverity: "warning", sendCleared: true },
   items: { enabled: false, scope: "all", includeRepositoryAndRunner: true },
+  journal: { enabled: false, minLevel: "warning" },
   traces: { enabled: false, which: "all", detail: "stages_and_checks", slowHours: 4 },
   connection: { protocol: "http/protobuf", headerName: "Authorization", temporality: "delta" },
 };
@@ -94,13 +96,13 @@ const exportMessage = ({ error, body = "" }: Failure, headerValue: string | null
 const stamp = (at: number) => `${new Date(at).toISOString().slice(0, 16).replace("T", " ")} UTC`;
 /* Why: The plugin's page shows how the export goes. Only core knows it, because it counts every answer. */
 export function telemetryFacts(telemetry: Pick<Telemetry, "settings" | "status">): PluginFact[] {
-  const { enabled, metrics, alerts, items, traces } = telemetry.settings();
+  const { enabled, metrics, alerts, items, journal: lines, traces } = telemetry.settings();
   if (!enabled) return [];
   const { error, ...status } = telemetry.status();
   if (error !== null) return [{ name: "Problem", text: error }];
   const signals = [
     ["Metrics", metrics.enabled, status.metrics],
-    ["Alerts and item updates", alerts.enabled || items.enabled, status.logs],
+    ["Logs", alerts.enabled || items.enabled || lines.enabled, status.logs],
     ["Traces", traces.enabled, status.traces],
   ] as const;
   return signals.flatMap(([name, on, { lastExportAt, failuresLastHour }]) => {
@@ -147,6 +149,13 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
   let current = NOTHING_SENT;
   let header: string | null = null;
   let active = OFF;
+  let stopJournal: (() => void) | undefined;
+  const turnOff = () => {
+    stopJournal?.();
+    stopJournal = undefined;
+    close(active);
+    active = OFF;
+  };
 
   const prune = (signal: TelemetrySignal) => {
     const since = now() - HOUR_MS;
@@ -207,8 +216,7 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
     async apply(settings, headerValue) {
       applied = fingerprint(settings, headerValue);
       const mine = ++generation;
-      close(active);
-      active = OFF;
+      turnOff();
       current = settings;
       header = headerValue;
       loadError = null;
@@ -221,6 +229,7 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
       const { protocol, headerName, temporality } = settings.connection;
       const { intervalMinutes, durations } = metrics;
       const exporter = monitoring;
+      if (settings.journal.enabled) stopJournal = sendJournalLines(telemetry, settings.journal);
       const opening = Promise.try(() =>
         exporter.open({
           endpoint,
@@ -234,7 +243,7 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
           metrics: { intervalMinutes, temporality, durations, bucketBoundsMs: BUCKET_BOUNDS_MS },
           signals: {
             metrics: metrics.enabled,
-            logs: items.enabled,
+            logs: items.enabled || settings.journal.enabled,
             alerts: alerts.enabled,
             traces: traces.enabled,
           },
@@ -258,8 +267,7 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
       if (next === monitoring) return;
       reads++;
       generation++;
-      close(active);
-      active = OFF;
+      turnOff();
       monitoring = next;
       applied = undefined;
       current = NOTHING_SENT;
@@ -307,8 +315,7 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
     async shutdown() {
       reads++;
       generation++;
-      close(active);
-      active = OFF;
+      turnOff();
     },
   };
   return telemetry;

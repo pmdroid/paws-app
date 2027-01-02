@@ -1,8 +1,8 @@
 {
   "name": "@pmdroid/paws-plugin-opentelemetry",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "Metrics, alerts, issue logs and traces of Paws over OTLP",
+  "description": "Metrics, alerts, issue logs, journal lines and traces of Paws over OTLP",
   "type": "module",
   "paws": {
     "label": "OpenTelemetry",

@@ -26,8 +26,10 @@ import { createMinuteProducer, type MinuteTotals } from "./minutes";
 
 const SEVERITY = {
   critical: [SeverityNumber.ERROR, "ERROR"],
+  error: [SeverityNumber.ERROR, "ERROR"],
   warning: [SeverityNumber.WARN, "WARN"],
   info: [SeverityNumber.INFO, "INFO"],
+  debug: [SeverityNumber.DEBUG, "DEBUG"],
 } as const;
 
 type Sender = { export(items: unknown, done: (result: ExportResult) => void): void };

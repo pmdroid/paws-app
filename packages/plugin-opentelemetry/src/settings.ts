@@ -62,6 +62,18 @@ const values = z.strictObject({
     })
     .default({ enabled: true, scope: "all", includeRepositoryAndRunner: true })
     .meta({ title: "Item updates" }),
+  journal: z
+    .strictObject({
+      enabled: onOff("Send journal lines"),
+      minLevel: choice([
+        ["debug", "Debug"],
+        ["info", "Info"],
+        ["warning", "Warning"],
+        ["error", "Error"],
+      ]).meta({ title: "Lowest level" }),
+    })
+    .default({ enabled: false, minLevel: "warning" })
+    .meta({ title: "Journal" }),
   traces: z
     .strictObject({
       enabled: onOff("Send traces"),

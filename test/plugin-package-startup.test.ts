@@ -636,10 +636,7 @@ test("saved OpenTelemetry settings take effect in the running Paws", async () =>
     expect(received).toEqual(["/v1/metrics"]);
     expect((await entry()).status.facts).toEqual([]);
     await send("PUT", path, { id, expectedRevision: revision, values });
-    expect((await entry()).status.facts).toMatchObject([
-      { name: "Metrics" },
-      { name: "Alerts and item updates" },
-    ]);
+    expect((await entry()).status.facts).toMatchObject([{ name: "Metrics" }, { name: "Logs" }]);
   } finally {
     await paws.stop();
   }

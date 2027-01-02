@@ -39,7 +39,7 @@ export type MonitoringLog = Readonly<{
   attributes: MonitoringAttributes;
   event?: string;
   at?: number;
-  severity?: "info" | "warning" | "critical";
+  severity?: "debug" | "info" | "warning" | "error" | "critical";
 }>;
 
 export type TraceSpan = Readonly<{
@@ -77,6 +77,10 @@ export type MonitoringSettings = Readonly<{
     enabled: boolean;
     scope: "all" | "final" | "failures_and_questions";
     includeRepositoryAndRunner: boolean;
+  }>;
+  journal: Readonly<{
+    enabled: boolean;
+    minLevel: "debug" | "info" | "warning" | "error";
   }>;
   traces: Readonly<{
     enabled: boolean;

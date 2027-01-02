@@ -17,7 +17,7 @@ export function createOpenTelemetryExporter(loaders?: ExporterLoaders): Exporter
       kind: "exporter",
       name: "opentelemetry",
       apiVersion: PLUGIN_API_VERSION,
-      implementationVersion: "0.1.0",
+      implementationVersion: "0.2.0",
       needs: [],
       settings,
     },
