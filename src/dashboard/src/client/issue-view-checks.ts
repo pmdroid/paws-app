@@ -295,7 +295,7 @@ export function issueChecks(input: ChecksInput): { main: string; rail: string; a
     : "";
   const group = (html: string) => (html ? `<div class="issue-checks">${html}</div>` : "");
   const pending =
-    !closeout && ["running", "verifying", "awaiting_input"].includes(item.state)
+    !agent && !closeout && ["running", "verifying", "awaiting_input"].includes(item.state)
       ? `<section id="issue-closeout" class="issue-checks-group" aria-label="Closeout checks"><div id="issue-closeout-body"><p class="issue-fold-note">No Closeout checks have been reported yet.</p></div></section>`
       : "";
   return {

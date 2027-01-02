@@ -1,3 +1,5 @@
+import { ChevronDown } from "lucide-react";
+import { issueIcon } from "./issue-icons";
 import { runMilestones } from "./run-summary";
 import { issueTimestamp, originalRequest } from "./issue-details";
 import { issueProgress, hasConversation, progressHeader } from "./issue-tracker";
@@ -593,7 +595,7 @@ function issuePage(
       expanded: sectionOpen(
         closeout,
         `setup:${item.id}`,
-        Boolean(snapshot.agentChecks?.some((check) => check.state !== "passed")),
+        !checks.main || Boolean(snapshot.agentChecks?.some((check) => check.state !== "passed")),
       ),
     });
     const showProgress = !splitParked;
@@ -603,7 +605,9 @@ function issuePage(
     const pending = tabbed && !vmPage ? asks : "";
     const showTranscript = reader || (tabbed && tab === "transcript");
     const jump =
-      (openQuestion || waitingReview) && action !== "#issue-questions"
+      (openQuestion || waitingReview) &&
+      action !== "#issue-questions" &&
+      !(pending && openQuestion?.linkAsk?.kind === "rounds")
         ? { target: action.slice(1), label: "Review" }
         : undefined;
     const runEntries =
@@ -661,9 +665,10 @@ function issuePage(
     const files = workFilesSlot(snapshot);
     const gallery = recorded ? evidenceSlot(snapshot, recorded.id) : "";
     const artifacts = `<div class="issue-artifacts">${files}${gallery}${gallery || files ? "" : '<p class="issue-meta">No artifacts yet.</p>'}</div>`;
+    const passedSetup = snapshot.agentChecks?.every((check) => check.state === "passed");
     const checkPanel =
       agentChecks || checks.main
-        ? `<div class="work-evidence">${agentChecks}${checks.main}</div>`
+        ? `<div class="work-evidence">${passedSetup ? checks.main + agentChecks : agentChecks + checks.main}</div>`
         : '<p class="issue-meta">No checks have run yet.</p>';
     const selected = tabbed ? tab : undefined;
     const panels = {
@@ -705,7 +710,7 @@ function issuePage(
     if (selected === "history") {
       const events = historySection(snapshot, item, run, closeout);
       const diagnostics = detailed
-        ? riskCard(snapshot.risk) + (verdict ? reviewFindingsSection(verdict, closeout) : "")
+        ? riskCard(snapshot.risk, true) + (verdict ? reviewFindingsSection(verdict, closeout) : "")
         : "";
       panels.history = `<div id="issue-history">${runSummary}${events || '<p class="issue-meta">No run history yet.</p>'}${diagnostics}${steer ? session : ""}</div>`;
     }
@@ -736,9 +741,10 @@ function issuePage(
         ? ""
         : showProgress
           ? issueProgress(snapshot, {
+              question: pending && action === "#issue-questions" ? openQuestion : undefined,
               jump,
               stagesKey,
-              stagesOpen: sectionOpen(closeout, stagesKey, !run || status.means === "failed"),
+              stagesOpen: sectionOpen(closeout, stagesKey, false),
             }) +
             (outcome || queued ? "" : next) +
             setup +
@@ -1298,7 +1304,7 @@ function historySection(
       '<section class="issue-line-section history-section" aria-label="History">' +
       milestones +
       (more
-        ? '<details id="history-transitions"><summary>State changes and timing</summary>' +
+        ? `<details id="history-transitions" class="work-disclosure"><summary>State changes and timing${issueIcon(ChevronDown)}</summary>` +
           more +
           "</details>"
         : "") +

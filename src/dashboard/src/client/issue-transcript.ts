@@ -1,4 +1,4 @@
-import { reviewNotice } from "./agent-mark";
+import { matchesReviewer, reviewNotice } from "./agent-mark";
 import { pastAgentName } from "./agents";
 import { ArrowUp, ChevronDown, SlidersHorizontal, LoaderCircle } from "lucide-react";
 import { issueIcon } from "./issue-icons";
@@ -255,6 +255,12 @@ function conversation({
       .filter((post) => post.pawsUpdate)
       .map((post) => post.at + "\n" + post.body.trim()),
   );
+  // Why: Deduplication can retain the copy without the runner’s attribution.
+  const progress = new Set(
+    transcript.filter((entry) => entry.pawsUpdate).map((entry) => entry.text.trim()),
+  );
+  const runnerNotice = (text: string) =>
+    progress.has(text.trim()) || (!!run?.reviewer && matchesReviewer(text.trim(), run.reviewer));
   const known = new Set(activity.map((entry) => entry.at + "\n" + entry.text.trim()));
   const repeats = (post: StatusSessionTimeline["activities"][number]) =>
     known.has(post.at + "\n" + post.body.trim());
@@ -270,9 +276,11 @@ function conversation({
   ];
   const entries: ChatEntry[] = [
     ...activity.map((entry, index) => ({
-      entry: notices.has(entry.at + "\n" + entry.text.trim())
-        ? { ...entry, pawsUpdate: true }
-        : entry,
+      entry:
+        notices.has(entry.at + "\n" + entry.text.trim()) ||
+        (entry.kind === "thought" && runnerNotice(entry.text))
+          ? { ...entry, pawsUpdate: true }
+          : entry,
       key: `transcript:${run!.id}:${index}`,
     })),
     ...transcriptEntries(transcript, run?.id ?? "", said, mirroredCalls(calls, transcript)),
@@ -289,7 +297,14 @@ function conversation({
           ? "action"
           : "thought";
     entries.push({
-      entry: { at: post.at, kind, text: message?.text ?? post.body, pawsUpdate: post.pawsUpdate },
+      entry: {
+        at: post.at,
+        kind,
+        text: message?.text ?? post.body,
+        pawsUpdate:
+          post.pawsUpdate ||
+          (post.kind === "thought" && !post.personMessage && runnerNotice(post.body)),
+      },
       key: `session:${post.at}:${i}`,
       ...(post.personMessage
         ? {

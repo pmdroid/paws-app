@@ -8,6 +8,7 @@ import {
   issueResource,
   workStep,
 } from "../src/dashboard/test/fixtures";
+import decisions from "../test/dashboard-screens/issue-decision";
 import closeout from "../test/dashboard-screens/issue-closeout";
 import { localSessionResponse } from "../test/local-session";
 
@@ -33,6 +34,7 @@ const question = {
 };
 snapshot.questions = [question];
 const detail = issueResource(snapshot, id);
+detail.statusParts.detail = question.body;
 detail.statusParts.steps = [
   workStep({
     id: "implement",
@@ -46,6 +48,15 @@ detail.request = {
   acceptanceCriteria: "The export must include a header.",
 };
 detail.costItemId = "work-103";
+detail.risk = {
+  tier: null,
+  head: null,
+  base: null,
+  classifiedAt: null,
+  paths: [],
+  securityReview: null,
+};
+
 detail.session = {
   messageItemId: id,
   pawsOnly: false,
@@ -152,6 +163,7 @@ try {
     await expect(chat).toHaveCount(0);
     const card = page.locator("#issue-questions");
     await expect(card.getByText(prompt, { exact: true })).toBeVisible();
+    await expect(page.locator(".work-progress")).not.toContainText(prompt);
     const context = card.locator(".issue-ask-background summary");
     const why = card.getByText(explanation, { exact: true });
     await expect(why).toBeHidden();
@@ -250,6 +262,12 @@ try {
     const paws = page.getByLabel("Paws updates", { exact: true });
     const review = chat.getByText("Codex review started");
     await expect(review).toBeVisible();
+    const author = chat.locator(".issue-paws-update > b").first();
+    expect(
+      await author.evaluate(
+        (el) => el.clientHeight <= Math.ceil(parseFloat(getComputedStyle(el).lineHeight)),
+      ),
+    ).toBe(true);
     await paws.uncheck();
     await expect(review).toHaveCount(0);
     await expect(chat.getByText("Export it.")).toBeVisible();
@@ -314,6 +332,12 @@ try {
     await expect(page.locator("#issue-history .history-list")).toBeVisible();
     await expect(page.getByRole("heading", { name: "History", exact: true })).toHaveCount(0);
     await expect(page.getByText(/Every event/)).toHaveCount(0);
+    const risk = page.locator("#issue-history #risk-tier");
+    await expect(risk.locator("summary")).toContainText("Not classified");
+    await expect(risk.locator("p").first()).toBeHidden();
+    await risk.locator("summary").click();
+    await expect(risk.locator("p").first()).toBeVisible();
+    await risk.locator("summary").click();
     const events = page.locator(".history-list > li summary").first();
     await events.click();
     const log = page.locator("#issue-history [data-log]");
@@ -374,6 +398,9 @@ try {
     await expect(logs.locator(".issue-attempt")).toHaveText("Attempt 1 of 3");
     await expect(logs.locator(".attempt-bars > span")).toHaveCount(3);
     await expect(logs.locator(".attempt-bars > span").first()).toHaveClass("current");
+    await expect(
+      page.locator(".work-evidence > .issue-checks + .issue-setup:not([open])"),
+    ).toHaveCount(1);
     const runningCheck = logs.locator('[data-check-progress="running"] > summary');
     await expect(logs.locator("#issue-live-output")).toBeVisible();
     await expect(logs.locator(".issue-live-log .output-command")).toHaveText("$ bun test");
@@ -485,6 +512,28 @@ try {
       "true",
     );
     await page.screenshot({ path: join(out, `failed-${width}.png`) });
+    const rounds = decisions.find((screen) => screen.name === "issue-decision-rounds-detailed")!;
+    await page.route("**/api/issues/ENG-103", (route) =>
+      route.fulfill({ json: rounds.api!["/api/issues/ENG-103"] }),
+    );
+    await page.goto(base + rounds.path);
+    const decision = page.locator("#review-rounds");
+    await expect(decision.getByRole("heading")).toBeInViewport({ ratio: 1 });
+    await expect(page.locator(".work-progress a")).toHaveCount(0);
+    const stepToggle = page.getByRole("button", { name: "Issue stages" });
+    await expect(stepToggle).toHaveAttribute("aria-expanded", "false");
+    await stepToggle.click();
+    await expect(page.locator("#issue-stages strong")).toHaveText("The fixes need another look.");
+    await stepToggle.click();
+    if (width === 390) await page.setViewportSize({ width: 320, height: 640 });
+    await expect(decision.getByRole("button", { name: "Rethink approach" })).toBeInViewport({
+      ratio: 1,
+    });
+    await expect(page.locator("#issue-stages")).toBeHidden();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+      true,
+    );
+    await page.screenshot({ path: join(out, `decision-${page.viewportSize()!.width}.png`) });
     expect(errors).toEqual([]);
     await page.close();
     console.log(`Issue detail passed at ${width}px`);

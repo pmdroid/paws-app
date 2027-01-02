@@ -138,6 +138,9 @@
   color: var(--g9);
   text-decoration: underline;
 }
+[data-work-view]:has(.work-progress) .ds-topbar .view-status .status-detail {
+  display: none;
+}
 @media (max-width: 1090px) and (min-width: 761px) {
   .view-status .status-detail {
     display: none;
