@@ -25,10 +25,11 @@ import {
 } from "./access";
 import { answerHeaders, isCompressed, keyRemover, providerHeaders } from "./answer";
 import { createModelCalls, type ModelCall } from "./calls";
+import { createRequestMemory } from "./memory";
 import { modelPath, ModelRequestRefused, readModelRequest, type ModelPath } from "./formats";
 
 const ARRIVAL_MS = 2 * 60_000;
-const SERVER_BODIES = 256 * 1024 * 1024;
+const SERVER_MEMORY = 256 * 1024 * 1024;
 const ADDRESS =
   /^\/v1\/(?:runs\/([A-Za-z0-9][\w-]{0,127})\/([1-9]\d{0,14})|helpers\/([A-Za-z0-9][\w-]{0,127}))\/model\/(.+)$/;
 const Size = z
@@ -52,7 +53,7 @@ export type ModelProxyOptions = AccessOptions & {
   store: Db;
   now?: () => number;
   fetch?: typeof fetch;
-  limits?: { arrivalMs?: number; serverBodies?: number; seenMs?: number };
+  limits?: { arrivalMs?: number; serverMemory?: number; seenMs?: number };
 };
 
 // Why: The agents read this shape in the formats of both Anthropic and OpenAI.
@@ -87,8 +88,13 @@ function bodySize(request: Request): number {
   return size.data;
 }
 
-async function readBody(request: Request, size: number, signal: AbortSignal, arrivalMs: number) {
-  const bytes = new Uint8Array(size);
+async function readBody(
+  request: Request,
+  bytes: Uint8Array,
+  signal: AbortSignal,
+  arrivalMs: number,
+) {
+  const size = bytes.byteLength;
   const reader = request.body?.getReader();
   const ended = Promise.withResolvers<never>();
   ended.promise.catch(() => undefined);
@@ -118,7 +124,6 @@ async function readBody(request: Request, size: number, signal: AbortSignal, arr
     void reader?.cancel().catch(() => undefined);
   }
   if (length !== size) throw new ModelRequestRefused("The request has another size.");
-  return bytes;
 }
 
 /* Security: A plugin gets the key or the prompt, and its error can quote them. */
@@ -137,7 +142,7 @@ export function createModelProxy(options: ModelProxyOptions) {
     ...{ store, now, seenMs: limits.seenMs },
     running: (q, held) => stillRunningSteps(q, options, held),
   });
-  let bodies = 0;
+  const memory = createRequestMemory(limits.serverMemory ?? SERVER_MEMORY);
 
   /* Security: A refused request can hold the grant, and a provider's error the key, so only its kind is journaled. */
   function notSent(error: unknown): Response {
@@ -159,19 +164,22 @@ export function createModelProxy(options: ModelProxyOptions) {
     signal: AbortSignal,
   ) {
     const size = bodySize(request);
-    if (bodies + size > (limits.serverBodies ?? SERVER_BODIES))
+    const taken = memory.take(size);
+    if (!taken)
       throw new ModelRequestRefused("Paws has too many requests to pass on. Try again.", 503);
-    bodies += size;
-    const release = () => {
-      bodies -= size;
-    };
+    const { bytes, release } = taken;
     try {
-      const bytes = await readBody(request, size, signal, limits.arrivalMs ?? ARRIVAL_MS);
-      const body = readModelRequest(path.protocol, bytes, access.model);
+      await readBody(request, bytes, signal, limits.arrivalMs ?? ARRIVAL_MS);
       const provider = passingProvider(options, access.provider);
-      const field = fromPlugin(() => Refused.parse(provider.refused(path.protocol, body)));
-      if (field !== null)
-        throw new ModelRequestRefused(`${provider.label} may not get \`${field}\` from this work.`);
+      taken.check(() => {
+        const { body, parts } = readModelRequest(path.protocol, bytes, access.model);
+        const field = fromPlugin(() => Refused.parse(provider.refused(path.protocol, body)));
+        if (field !== null)
+          throw new ModelRequestRefused(
+            `${provider.label} may not get \`${field}\` from this work.`,
+          );
+        return parts;
+      });
       const key = await store.transaction((q) =>
         openKeySteps(q, options, { callId: call.id, runnerId, target, access }),
       );

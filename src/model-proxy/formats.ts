@@ -21,10 +21,11 @@ export function modelPath(path: string, query: string): ModelPath | null {
 }
 
 type Body = Readonly<Record<string, unknown>>;
-/* Security: What a parsed request takes depends on its parts and not on its size, up to 60 times as much. Long texts
- * and pictures are one part each, so an agent's request stays far below this.
+/* Security: What a parsed request takes depends more on its parts than on its size. Long texts and pictures are one
+ * part each, so an agent's request stays far below this. A long name counts as several parts, because it is kept twice.
  */
-const MOST_PARTS = 200_000;
+export const MOST_PARTS = 100_000;
+const NAME_PART = 32;
 
 /* Security: Names what is wrong. The text goes to the agent, so it never repeats a value of the request. */
 export class ModelRequestRefused extends Error {
@@ -46,18 +47,20 @@ const refuseField = (field: string) =>
  * the other. Names are compared as they are read, because an escape can hide a repetition. This runs before the text is
  * parsed, so it also meets text that is no JSON.
  */
-function checkText(text: string) {
+function checkText(text: string): number {
   const names: (Set<string> | null)[] = [];
   let atName = false;
   let parts = 0;
   for (let at = 0; at < text.length; at++) {
     const char = text.charCodeAt(at);
-    if ((char === 0x7b || char === 0x5b || char === 0x2c) && ++parts > MOST_PARTS)
-      refuse("The request has too many parts.");
+    if (char === 0x7b || char === 0x5b || char === 0x2c) parts++;
+    if (parts > MOST_PARTS) refuse("The request has too many parts.");
     switch (char) {
       case 0x22: {
         const end = stringEnd(text, at);
         if (atName) {
+          parts += Math.floor((end - at) / NAME_PART);
+          if (parts > MOST_PARTS) refuse("The request has too many parts.");
           const name = JSON.parse(text.slice(at, end + 1)) as string;
           const seen = names.at(-1)!;
           if (seen.has(name)) refuse("The request has the same field twice.");
@@ -85,6 +88,7 @@ function checkText(text: string) {
         break;
     }
   }
+  return parts;
 }
 
 function stringEnd(text: string, start: number): number {
@@ -133,11 +137,12 @@ export function readModelRequest(
   protocol: InferenceProtocol,
   bytes: Uint8Array,
   only: string | null,
-): Body {
+): { body: Body; parts: number } {
   let value: unknown;
+  let parts: number;
   try {
     const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
-    checkText(text);
+    parts = checkText(text);
     value = JSON.parse(text);
   } catch (error) {
     if (error instanceof ModelRequestRefused) throw error;
@@ -152,5 +157,5 @@ export function readModelRequest(
   if (protocol === "anthropic-messages") checkMessages(body, model);
   else if (protocol === "openai-responses") checkResponses(body);
   else checkChat(body);
-  return body;
+  return { body, parts };
 }

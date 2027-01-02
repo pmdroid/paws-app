@@ -12,6 +12,7 @@ import {
 import { takesKey, type InferenceProvider, type KeyProvider } from "../plugins";
 import { HelperFencedError, type RunnerHelpers } from "../runner-helpers";
 import { runnerAccountRouteSteps, type RunnerWork } from "../runner-work";
+import { isRemovable } from "./answer";
 
 export type ModelTarget =
   | Readonly<{ kind: "run"; runId: string; generation: number; token: string }>
@@ -160,5 +161,6 @@ export function* openKeySteps(
     throw new Error("The saved key could not be read.");
   }
   if (!key) throw new ModelAccessRefused("The account has no key.");
+  if (!isRemovable(key)) throw new ModelAccessRefused("The key has characters that no key has.");
   return key;
 }

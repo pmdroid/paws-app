@@ -186,7 +186,7 @@ test("a request needs a size, arrives in time and waits for room in memory", asy
   unsized.outgoing.end(chat);
   expect((await unsized.answered).status).toBe(411);
 
-  const small = await w.server("small", { limits: { serverBodies: 1_000, arrivalMs: 400 } });
+  const small = await w.server("small", { limits: { serverMemory: 106_000, arrivalMs: 400 } });
   const late = w.open(
     at(work),
     { grant: work.grant, headers: { "content-length": "900" } },

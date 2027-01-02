@@ -3,15 +3,17 @@ import type { InferenceProtocol } from "../src/core";
 import {
   answerHeaders,
   isCompressed,
+  isRemovable,
   keyRemover,
   KEY_REMOVED,
   providerHeaders,
 } from "../src/model-proxy/answer";
+import { createRequestMemory } from "../src/model-proxy/memory";
 import { modelPath, ModelRequestRefused, readModelRequest } from "../src/model-proxy/formats";
 
 const read = (protocol: InferenceProtocol, body: unknown, only: string | null = null) => {
   const text = typeof body === "string" ? body : JSON.stringify(body);
-  return readModelRequest(protocol, new TextEncoder().encode(text), only);
+  return readModelRequest(protocol, new TextEncoder().encode(text), only).body;
 };
 const model = "m";
 const kept = { model, store: false };
@@ -107,9 +109,29 @@ test("a request with too many parts is refused before it is parsed", () => {
     expect(() => read("openai-chat", `{"model":"m","a":${a}}`)).toThrow("too many parts");
 });
 
+test("many long names are refused like many parts", () => {
+  expect(() => read("openai-chat", { model, ["n".repeat(7_000_000)]: 1 })).toThrow(
+    "too many parts",
+  );
+});
+
+test("a server takes one request of the full size, and what it takes counts until it is gone", () => {
+  const MB = 1024 * 1024;
+  const memory = createRequestMemory(256 * MB);
+  const big = memory.take(32 * MB)!;
+  expect(memory.take(32 * MB)).toBeNull();
+  const small = memory.take(MB)!;
+  big.check(() => 10);
+  expect(memory.take(32 * MB)).toBeNull();
+  small.check(() => 10);
+  big.release();
+  small.release();
+  expect(memory.take(32 * MB)).not.toBeNull();
+});
+
 const KEY = "sk-abcabcabd";
-const pieces = (parts: string[]) => {
-  const remover = keyRemover(KEY);
+const pieces = (parts: string[], key = KEY) => {
+  const remover = keyRemover(key);
   const out = parts.map((part) => Buffer.from(remover.push(Buffer.from(part))).toString());
   return { out, all: out.join("") + Buffer.from(remover.rest()).toString() };
 };
@@ -135,6 +157,37 @@ test("a key that JSON escapes is replaced too, wherever it is split", () => {
   for (let at = 0; at <= text.length; at++)
     expect(pieces([text.slice(0, at), text.slice(at)]).all).toBe(clean);
   expect(pieces([...text]).all).toBe(clean);
+});
+
+test.each([KEY, String.raw`\a"b/c\\d\\\"u005ce`, 'uu"n', "nbu0", "/u0075"])(
+  "the key %s is found in any JSON, and the JSON stays valid",
+  (key) => {
+    const all = [...key].map((c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`).join("");
+    const once = JSON.stringify(key);
+    const inner = [once, `"${all}"`, once.replaceAll("/", "\\/")];
+    for (const text of [...inner, ...inner.map((json) => JSON.stringify({ json }))]) {
+      const answer = `{"before":"\\\\","a":${text},"after":"\\n"}`;
+      const { all: whole } = pieces([answer], key);
+      expect(JSON.parse(whole)).toMatchObject({ before: "\\", after: "\n" });
+      expect(whole).toContain(KEY_REMOVED);
+      expect(whole.split(KEY_REMOVED)[1]).toMatch(/^[\\"}]+,"after/);
+      expect(pieces([...answer], key).all).toBe(whole);
+    }
+    expect(pieces([`plain ${key} text`], key).all).toBe(`plain ${KEY_REMOVED} text`);
+  },
+);
+
+test("a key that can't be found in an answer is not used", () => {
+  expect([KEY, "a\\b", "", "\\", "kéy", "a b"].map(isRemovable)).toEqual([
+    ...[true, true, false, false, false, false],
+  ]);
+});
+
+test("text with many backslashes stays as it is and is passed on at once", () => {
+  const text = "\\".repeat(1_000_001);
+  const { out, all } = pieces([text, "x"]);
+  expect(all).toBe(`${text}x`);
+  expect(out[0]!.length).toBeGreaterThan(text.length - 70);
 });
 
 test("a piece that can't start the key goes on at once", () => {
@@ -168,6 +221,7 @@ test("an answer keeps its type, retry times, request ID and rate limits, without
     new Headers({
       ...{ "content-type": "text/event-stream", "retry-after": "3", "request-id": `r-${KEY}` },
       ...{ "anthropic-ratelimit-tokens-limit": "5", "x-ratelimit-reset": "9" },
+      ...{ [`x-ratelimit-${KEY}`]: "1", [`x-ratelimit-limit-${KEY}`]: "1" },
       ...{ "set-cookie": "a=b", server: "s", location: "https://x", "openai-organization": "o" },
     }),
     KEY,
