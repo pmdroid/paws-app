@@ -113,24 +113,32 @@ export async function loadRootFilesAt(
   return { ok: true, files };
 }
 
+export type FileFault = { ok: false; message: string; unread?: true; unusable?: true };
+
 export async function loadFileAt(
   input: { repo: string; git: Pick<GitReader, "listBlobs" | "readBlob"> },
   commit: string,
   path: string,
-): Promise<{ ok: true; bytes: Uint8Array | null } | { ok: false; message: string; unread?: true }> {
+): Promise<{ ok: true; bytes: Uint8Array | null } | FileFault> {
   if (repoPath(path) === undefined) return { ok: false, message: `not a repository file: ${path}` };
   const listed = await input.git.listBlobs(input.repo, commit, path);
   if (!listed.ok) return { ok: false, message: `could not read ${path}`, unread: true };
   const blob = listed.blobs.find((entry) => entry.path === path);
   if (blob === undefined) {
-    if (listed.blobs.length > 0) return { ok: false, message: `${path} is not a file` };
+    if (listed.blobs.length > 0)
+      return { ok: false, message: `${path} is not a file`, unusable: true };
     return { ok: true, bytes: null };
   }
-  if (!regularMode(blob.mode)) return { ok: false, message: `${path} is not a file` };
+  if (!regularMode(blob.mode))
+    return { ok: false, message: `${path} is not a file`, unusable: true };
   const read = await input.git.readBlob(input.repo, blob.object);
   if (!read.ok) return { ok: false, message: `could not read ${path}`, unread: true };
   if (read.bytes.byteLength > ROOT_FILE_MAX_BYTES)
-    return { ok: false, message: `${path} is larger than ${ROOT_FILE_MAX_BYTES} bytes` };
+    return {
+      ok: false,
+      message: `${path} is larger than ${ROOT_FILE_MAX_BYTES} bytes`,
+      unusable: true,
+    };
   return { ok: true, bytes: read.bytes };
 }
 

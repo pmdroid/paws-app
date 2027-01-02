@@ -168,8 +168,7 @@ function repositoryConfigFrom(
 ): RepositoryConfig {
   if (!read.ok) {
     const answered = "kind" in read ? read.kind : undefined;
-    const unread = read.message === `could not read ${REPOSITORY_CONFIG_PATH}`;
-    const unusable = read.message.startsWith(`${REPOSITORY_CONFIG_PATH} is `);
+    const { unread, unusable } = read;
     return {
       vm: { packages: [] },
       ...(unusable

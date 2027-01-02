@@ -68,3 +68,13 @@ test("a Git object that can't be read says nothing about the settings in it", as
   expect(file).toMatchObject({ kind: "unavailable" });
   expect(file.mainRefused).toBeUndefined();
 });
+
+test.each([
+  ["a folder", { ".agents/paws.yaml/x": "version: 1" }],
+  ["too large", { ".agents/paws.yaml": `version: 1\n#${"x".repeat(65_536)}` }],
+])("settings that are %s are broken, not unavailable", async (_, files) => {
+  const file = await readMirrorRepositoryConfig("mirror", createFakeGitReader(files));
+  expect(file.error).toContain("`.agents/paws.yaml` could not be read: .agents/paws.yaml is ");
+  expect(file.kind).toBeUndefined();
+  expect(file.mainRefused).toBeUndefined();
+});
