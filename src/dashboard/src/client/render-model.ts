@@ -19,6 +19,7 @@ import { routeResource, type Route } from "./route";
 
 export interface RenderModel {
   backlog?: string;
+  showCancelled?: boolean;
   route: Route;
   phase: "loading" | "ready" | "error";
   overview?: OverviewResponse | null;

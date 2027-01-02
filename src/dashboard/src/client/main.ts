@@ -1,5 +1,5 @@
 import { createCheckReaders } from "./check-reader";
-import { showsBacklog, showsBoard } from "./board-view";
+import { showsBacklog, showsBoard, showsCancelled, shownTab } from "./board-view";
 import { viewBoard } from "./issues-board";
 import { createElement, type ReactElement } from "react";
 import { typing } from "./shortcuts";
@@ -1154,6 +1154,7 @@ function paint(): void {
                         ? null
                         : pageRenderer.value?.render({
                             ...model,
+                            showCancelled: showsCancelled(),
                             backlog:
                               route.view === "issues" && !route.id ? listBacklog(newWork) : "",
                           })) ?? {
@@ -2058,6 +2059,7 @@ function applyIssueFilter(search = router.state.location.search): void {
   const root = document.querySelector(".issue-list");
   if (!root) return;
   const filter = issueFilterFromSearch(search, savedIssueOwner());
+  filter.state = shownTab(filter.state);
   const viewerId = signedInUserId();
   const mine = root.querySelector<HTMLButtonElement>("[data-issue-owner]");
   if (mine) {

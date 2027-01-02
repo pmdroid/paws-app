@@ -1,5 +1,6 @@
 import { workspaceReader } from "./workspace-identity";
 import { journalCaught } from "../journal";
+import type { IssueStateFilter } from "./issue-filter";
 import type { Route } from "./route";
 
 export function showsBoard(route: Route, search: string) {
@@ -31,6 +32,11 @@ export function boardSetting(key: string) {
     return null;
   }
 }
+export const SHOW_CANCELLED = "paws.issues.showCancelled";
+export const showsCancelled = () => boardSetting(SHOW_CANCELLED) === "yes";
+// Why: A link to the Cancelled tab would otherwise open an empty list without its tab.
+export const shownTab = (tab: IssueStateFilter) =>
+  tab === "cancelled" && !showsCancelled() ? "all" : tab;
 export function saveBoardSetting(key: string, value: string) {
   try {
     localStorage.setItem(key + "." + workspaceReader(), value);
