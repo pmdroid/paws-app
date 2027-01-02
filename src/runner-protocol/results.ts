@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { REJECTED_COMMITS } from "../core";
+import { REJECTED_COMMITS, usageLimitCause } from "../core";
 import { RunnerAccountSchema } from "./accounts";
 import { RunnerArtifactSchema } from "./artifacts";
 import { RUNNER_HANDOVER_FAILURES } from "./commands";
@@ -44,6 +44,28 @@ export const AgentFailureSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("refusal") }),
   z.strictObject({ kind: z.literal("unknown") }),
 ]);
+
+export function agentCause(failure: z.infer<typeof AgentFailureSchema>): string {
+  switch (failure.kind) {
+    case "usage_limit":
+      return usageLimitCause(failure.resetsAt ?? null);
+    case "signed_out":
+      return "the agent is not signed in.";
+    case "provider":
+    case "unknown":
+      return "api_error: temporary provider failure.";
+    case "model_missing":
+      return "the agent's account can't use this model.";
+    case "model_not_listed":
+      return `Agent does not advertise model ${failure.model}.`;
+    case "context_too_long":
+      return "the session is too long for the agent's model.";
+    case "refusal":
+      return "the agent's provider refused this request.";
+    default:
+      return failure satisfies never;
+  }
+}
 
 export const RunnerResultSchema = z.strictObject({
   executionId: z.string().regex(/^[0-7][0-9A-HJKMNP-TV-Z]{25}$/),

@@ -14,6 +14,7 @@ import {
   journalRunnerFailure,
 } from "../src/runner-cli";
 import { RunnerRequestError, RunnerTransportError, transportFailure } from "../src/runner-daemon";
+import { agentCause } from "../src/runner-protocol";
 import { commitRejection } from "./commit-rejection";
 
 const TOKEN = "Q2xvc2VvdXRUb2tlbl9mb3JfdGVzdHNfMDEyMzQ1Njc4OQ";
@@ -304,7 +305,7 @@ test("worker reasons reject plain-sentence secrets and name the agent's failure 
     [{ kind: "context_too_long" }, "the session is too long for the agent's model."],
     [{ kind: "refusal" }, "the agent's provider refused this request."],
   ] as const)
-    expect(describeRunnerFailure(new Error("API Error: 503 secret"), [], true, failure)).toBe(
-      reason,
-    );
+    expect(
+      describeRunnerFailure(new Error("API Error: 503 secret"), [], true, agentCause(failure)),
+    ).toBe(reason);
 });

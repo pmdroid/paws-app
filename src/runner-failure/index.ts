@@ -1,8 +1,7 @@
-import { CommitAttributionRejected, usageLimitCause } from "../core";
+import { CommitAttributionRejected } from "../core";
 import { journalCaught } from "../journal";
 import { ZodError } from "zod";
 import { RunnerRequestError, RunnerTransportError } from "../runner-daemon";
-import type { RunnerResult } from "../runner-protocol";
 
 export const RUNNER_FAILURE =
   "Runner command failed. Check the service identity, configuration and enrollment.";
@@ -89,33 +88,11 @@ function errorClass(error: unknown): string {
     : "Error";
 }
 
-function agentCause(failure: NonNullable<RunnerResult["agentFailure"]>): string {
-  switch (failure.kind) {
-    case "usage_limit":
-      return usageLimitCause(failure.resetsAt ?? null);
-    case "signed_out":
-      return "the agent is not signed in.";
-    case "provider":
-    case "unknown":
-      return "api_error: temporary provider failure.";
-    case "model_missing":
-      return "the agent's account can't use this model.";
-    case "model_not_listed":
-      return `Agent does not advertise model ${failure.model}.`;
-    case "context_too_long":
-      return "the session is too long for the agent's model.";
-    case "refusal":
-      return "the agent's provider refused this request.";
-    default:
-      return failure satisfies never;
-  }
-}
-
 export function describeRunnerFailure(
   error: unknown,
   secrets: readonly string[] = [],
   preserveMessage = false,
-  agentFailure?: RunnerResult["agentFailure"],
+  agentCause?: string,
 ): string {
   let cause: string;
   if (error instanceof CommitAttributionRejected) cause = "Commit attribution rejected.";
@@ -127,9 +104,9 @@ export function describeRunnerFailure(
     const exit = /\b(?:exit(?:ed)?(?: with)?(?: code)?|exit code)[: ]+(-?\d{1,3})(?!\d)/i.exec(
       error.message,
     );
-    cause = agentFailure
-      ? agentCause(agentFailure)
-      : abort
+    cause =
+      agentCause ??
+      (abort
         ? `turn aborted: ${abort[1]!.toLowerCase()}`
         : exit
           ? `agent exited with code ${exit[1]}`
@@ -138,7 +115,7 @@ export function describeRunnerFailure(
                 "ACP process cleanup could not be verified",
               ].includes(error.message)
             ? error.message
-            : "Error.";
+            : "Error.");
   } else if (error instanceof RunnerCliFailure) cause = error.message;
   else if (error instanceof RunnerTransportError) cause = transportCause(error);
   else if (error instanceof RunnerRequestError) cause = requestCause(error);

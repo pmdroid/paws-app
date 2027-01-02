@@ -28,6 +28,7 @@ import {
   type NetworkLoader,
 } from "../live-preview";
 import {
+  agentCause,
   commandAgent,
   externalProvider,
   redactAgentText,
@@ -1380,7 +1381,7 @@ async function executeParsedCommand(
       rejected ? error : new Error(message),
       [],
       true,
-      agentFailure,
+      agentFailure && agentCause(agentFailure),
     );
     const redacted = redactAgentText(message, secrets).trim();
     if (cause === "Error." && ended === undefined && redacted) {

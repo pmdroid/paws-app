@@ -102,6 +102,7 @@ export {
 } from "./events";
 
 export {
+  agentCause,
   agentNotReady,
   agentNotReadyMessage,
   RUNNER_RESULT_BODY_LIMIT,
