@@ -88,7 +88,6 @@ const SLEEPING_TESTS = new Set([
   "job-workers.test.ts",
   "linear-files.test.ts",
   "linear-transport.test.ts",
-  "loop-agent-update.test.ts",
   "loop.closeout-stall.test.ts",
   "loop.e2e.delegation.test.ts",
   "loop.e2e.merge.test.ts",
