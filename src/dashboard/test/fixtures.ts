@@ -85,7 +85,8 @@ export function statusFixture(work: StatusFacts): WorkStatus {
   const phase = work.currentPhase;
   if (phase)
     return workStatus({
-      ...{ means: KINDS[phase.kind], code: phase.code, line: phase.text, outcome },
+      ...{ means: outcome ? "done" : KINDS[phase.kind], code: phase.code, line: phase.text },
+      outcome,
       ...{ since: phase.since, lastSignalAt: phase.lastSignalAt },
     });
   if (work.state === "queued" && work.blockers.length)

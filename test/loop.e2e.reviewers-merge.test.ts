@@ -35,7 +35,7 @@ import {
   wakeJobs,
   setState,
   reopenable,
-  savedPhases,
+  savedMoves,
   itemOf,
   settled,
   debug,
@@ -53,12 +53,7 @@ test("by default a rebased head merges on green CI without running Closeout agai
   expect(result.mergedOnMovedMain, result.detail).toBe(true);
   expect(result.rounds, result.detail).toEqual([]);
   expect(result.reviews, result.detail).toBe(result.reviewsBeforeUpdate);
-  expect(afterPullRequest(result.phases), result.detail).toEqual([
-    "merging",
-    "waiting_ci",
-    "merging",
-    "completed",
-  ]);
+  expect(afterPullRequest(result.moves), result.detail).toEqual(["wait: ci", "merged"]);
 }, 120_000);
 
 test("with main_moved set to closeout a rebased head is verified again before it merges", async () => {
@@ -486,7 +481,7 @@ test.each([false, true])(
       },
     ];
     const { db, close } = await tempStore();
-    const phases = await savedPhases(db);
+    const moves = await savedMoves(db);
     const jobs = new JobLoop(db, systemClock);
     const outbox = new OutboxDispatcher(db, systemClock);
     const github = createFakeGitHub();
@@ -578,12 +573,11 @@ test.each([false, true])(
       expect((await postedTexts(db)).map((update) => update.body)).not.toContain(
         "CI: `test` failed. Sent back to the agent, fix 1 of 3.",
       );
-      expect(await phases()).toEqual([
-        "implementing",
-        "verifying",
-        "publishing",
-        "merging",
-        "completed",
+      expect(await moves()).toEqual([
+        ...["queued", "running", "verifying", "merge_queue"],
+        ...["again: ci", "running"],
+        ...(ask ? ["awaiting_input", "again: answer", "running"] : []),
+        ...["verifying", "merge_queue", "merged"],
       ]);
       expect((await postedTexts(db)).filter((update) => update.kind === "response")).toHaveLength(
         2,

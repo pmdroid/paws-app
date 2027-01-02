@@ -1867,6 +1867,10 @@ function* itemReadsSteps(
     edges,
     items: itemsByRef,
     merges: yield* listConfirmedMergeShasSteps(q, blockers),
+    repositories: yield* itemRepositoryNamesSteps(
+      q,
+      records.filter(({ state }) => state === "merge_queue").map(({ id }) => id),
+    ),
     events: yield* listWorkItemEventRowsForItemsSteps(q, ids, HISTORY_LIMIT),
     reruns: yield* listCiRerunsForItemsSteps(q, ids),
     activity: yield* itemActivityFactsForItemsSteps(q, records, now),
@@ -2021,7 +2025,10 @@ function toItem(
       : undefined;
   const githubQueue =
     record.state === "merge_queue"
-      ? githubQueueOf(mergeJob(record.id, jobs), pullRepository(pr?.url) ?? repo ?? "")
+      ? githubQueueOf(
+          mergeJob(record.id, jobs),
+          reads.repositories.get(record.id) ?? pullRepository(pr?.url) ?? repo ?? "",
+        )
       : undefined;
   const blockers = blockersFrom(reads, record);
   const noControls = NO_CONTROL_STATES.includes(record.state) && !reads.blocked.has(record.id);
