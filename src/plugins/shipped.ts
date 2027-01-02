@@ -21,6 +21,7 @@ export const SHIPPED_PLUGIN_IDS: Readonly<Record<PluginDefinition["kind"], reado
     "ci-main",
     "findings",
     "high-risk",
+    "issue-match",
     "mcp",
     "mcp-access",
     "page-speed",

@@ -239,7 +239,7 @@ async function site(file: string, { enabled = true, answer = '{"note":"Bad."}' }
   if (enabled) await world.model.enable();
   const { secretsDir } = world.model.host;
   const key = (provider: string) =>
-    savedProviderKey(world.db, secretsDir, { workspaceId: "w", provider, key: "east-key" });
+    savedProviderKey(world.db, secretsDir, { workspaceId: "w", provider, key: "south-key" });
   const asked: Asked[] = [];
   const plane = world.plane({
     host: {
@@ -261,11 +261,14 @@ async function site(file: string, { enabled = true, answer = '{"note":"Bad."}' }
 }
 
 test("two steps of one run ask different providers, and the plugin sees only its own settings", async () => {
-  const f = await site(flow(on("east-large", "east"), on("north-large")));
-  await f.key("east");
+  const f = await site(flow(on("south-large", "south"), on("north-large")));
+  await f.key("south");
   const run = (await f.go())!;
-  expect(f.asked.map(({ model }) => model).sort()).toEqual(["east-large", "north-large"]);
-  expect(run.steps.first).toMatchObject({ state: "done", gives: { text: "Bad. east east-large" } });
+  expect(f.asked.map(({ model }) => model).sort()).toEqual(["north-large", "south-large"]);
+  expect(run.steps.first).toMatchObject({
+    state: "done",
+    gives: { text: "Bad. south south-large" },
+  });
   expect(run.steps.second!.gives).toMatchObject({ text: "Bad. north north-large" });
   expect(seen).toEqual(Array(2).fill({ about: "the shop", parts: ["helper"] }));
 });
@@ -338,8 +341,8 @@ test("an answer in the wrong form fails the step with its reason", async () => {
 });
 
 test("without helpers, or while they are off or at the limit, no step calls a model", async () => {
-  const f = await site(flow(on("east-large", "east")), { enabled: false });
-  await f.key("east");
+  const f = await site(flow(on("south-large", "south")), { enabled: false });
+  await f.key("south");
   await f.go();
   expect(await f.reasons()).toContain("The background helpers aren't set up.");
 
@@ -367,14 +370,14 @@ const shown = async (f: Awaited<ReturnType<typeof site>>) => {
 
 for (const [pick, problem] of [
   [on("m", "nowhere"), "no installed plugin has the provider nowhere"],
-  [on("m", "east"), "the workspace has no API key for east"],
-  [on("m", "south"), "the provider south can't answer helper questions"],
+  [on("m", "south"), "the workspace has no API key for south"],
+  [on("m", "openai"), "the provider openai can't answer helper questions"],
   [on("old", "north"), "north doesn't offer this model for helper questions"],
   [on("sk-ant-a1a1a1a1a1a1a1a1a1a1a1a1"), "north doesn't offer this model for helper questions"],
 ] as const)
   test(`a pick that can't work stops the next run and says so: ${problem}`, async () => {
     const f = await site(flow(pick));
-    await f.key("south");
+    await f.key("openai");
     await seed(f.db, inferenceModels("north", { model: "north-small" }));
     expect(await shown(f)).toMatchObject({ problem: `first: ${problem}.`, runs: false });
     expect(await f.go()).toBeNull();
@@ -395,24 +398,24 @@ test("a model that goes away fails an optional step, and the run goes on without
 });
 
 test("a provider that an admin switched off is said as that", async () => {
-  const f = await site(flow(on("east-large", "east")));
-  await f.key("east");
+  const f = await site(flow(on("south-large", "south")));
+  await f.key("south");
   await f.db.transaction((q) =>
     setWorkspacePluginSwitchSteps(
       q,
       { workspaceId: "w", userId: "admin" },
-      { id: "inference-provider:east", enabled: false, expectedRevision: 0 },
+      { id: "inference-provider:south", enabled: false, expectedRevision: 0 },
       1,
     ),
   );
   expect(await shown(f)).toMatchObject({
-    ...{ problem: "first: the provider east is off in this workspace.", runs: false },
+    ...{ problem: "first: the provider south is off in this workspace.", runs: false },
   });
 });
 
 for (const [pick, problem] of [
   [", with: { model: m, effort: high }", "effort: a helper question has none"],
-  [", with: { provider: east }", "a step that names a provider also names its model"],
+  [", with: { provider: south }", "a step that names a provider also names its model"],
   [", with: { provider: EAST, model: m }", "use the name of an inference provider"],
   [", with: { model: 5 }", "use the ID of one model"],
 ] as const)

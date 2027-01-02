@@ -50,7 +50,7 @@ export const TEST_INFERENCE: InferenceCatalogue = {
       },
     },
     {
-      name: "east",
+      name: "south",
       helpers: {
         text: [
           {
@@ -59,13 +59,11 @@ export const TEST_INFERENCE: InferenceCatalogue = {
           },
         ],
       },
-      label: "East",
-      endpoints: { "openai-chat": "https://east.example/v1" },
-    },
-    {
-      name: "south",
       label: "South",
-      endpoints: { "openai-responses": "https://south.example/v1" },
+      endpoints: {
+        "openai-responses": "https://south.example/v1",
+        "openai-chat": "https://south.example/v1",
+      },
     },
   ],
 };

@@ -199,25 +199,25 @@ test("without the step in a file nobody asks the helper", async () => {
 });
 
 test("the file picks the provider and the model, and the page names both", async () => {
-  const own = "    with: { provider: east, model: east-large }\n";
+  const own = "    with: { provider: south, model: south-large }\n";
   const w = await world(NOTE.replace("    use: issue-match/check\n", `$&${own}`));
   await savedProviderKey(w.db, w.helper.host.secretsDir, {
-    ...{ workspaceId: "workspace", provider: "east", key: "other-key" },
+    ...{ workspaceId: "workspace", provider: "south", key: "other-key" },
   });
   w.says(sure(90));
   const sha = w.git.commit({ "sort.ts": "export const sort = 2;\n" });
   const work = await w.passed("A-1", sha);
   expect(await work.states()).toMatchObject({ match: "done" });
-  expect(JSON.stringify(await w.shown("A-1"))).toContain("east, east-large");
+  expect(JSON.stringify(await w.shown("A-1"))).toContain("south, south-large");
 });
 
 test("an issue doesn't start with a step that has to ask a model which isn't there", async () => {
   const bad = NOTE.replace("    optional: true\n", "").replace(
     "    use: issue-match/check\n",
-    "$&    with: { provider: east, model: east-large }\n",
+    "$&    with: { provider: south, model: south-large }\n",
   );
   const w = await world(bad);
   const answer = await w.hand("A-1", labelled("A-1"));
-  expect(JSON.stringify(answer)).toContain("the workspace has no API key for east");
+  expect(JSON.stringify(answer)).toContain("the workspace has no API key for south");
   expect(w.helper.prompts).toEqual([]);
 });
