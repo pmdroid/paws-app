@@ -67,3 +67,5 @@ probes:
     paths: [".rulecheck/**"]
     failOn: P1
     onFail: fix
+splits:
+  max_sub_issues: 4
