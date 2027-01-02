@@ -45,7 +45,7 @@ function match(state: "met" | "missing" | "settled" | "empty"): Screen {
   };
   return {
     name: "issue-match-" + state,
-    path: "/issues/" + itemId,
+    path: "/issues/" + itemId + "#issue",
     widths: [1440, 390],
     api: statusApi(full),
     async act(page) {

@@ -209,9 +209,13 @@ function api(scenario: Scenario): Record<string, unknown> {
       : scenario === "stopped"
         ? agentChecks("failed", "Cancelled")
         : agentChecks("passed", null);
+  const detail = issueResource(full, ID);
+  if (scenario === "conflict") {
+    detail.statusParts.rounds = [{ cause: "conflict", round: 1, most: 3, outcome: null }];
+  }
   return {
     ...statusApi(full),
-    [`/api/issues/${ID}`]: { ...issueResource(full, ID), agentChecks: checks },
+    [`/api/issues/${ID}`]: { ...detail, agentChecks: checks },
   };
 }
 
@@ -223,7 +227,7 @@ const READY: Record<Scenario, { initial: string; target: string }> = {
   closeout: { initial: ".issue-layout .issue-title", target: "#issue-agent-checks" },
   ready: { initial: ".work-progress", target: ".work-progress" },
   queue: { initial: ".work-progress, #issue-outcome", target: ".work-progress, #issue-outcome" },
-  conflict: { initial: ".work-progress", target: ".work-progress" },
+  conflict: { initial: ".work-progress", target: ".issue-outcome-row" },
   merged: { initial: "#issue-outcome", target: "#issue-outcome" },
   paused: { initial: ".issue-layout", target: "#issue-agent-checks" },
   stopped: { initial: ".issue-layout", target: "#issue-agent-checks" },
@@ -242,14 +246,16 @@ const SCENARIOS: readonly Scenario[] = [
 
 export default SCENARIOS.map((scenario): Screen => ({
   name: `issue-closeout-${scenario}-detailed`,
-  path: PATH,
+  path:
+    PATH +
+    (READY[scenario].target === "#issue-agent-checks" || scenario === "verify"
+      ? "#checks"
+      : "#issue"),
   api: api(scenario),
   widths: WIDTHS,
   ready: READY[scenario].initial,
   act: async (page) => {
     await waitForIssueView(page);
-    if (READY[scenario].target === "#issue-agent-checks" || scenario === "verify")
-      await page.locator("#issue-tab-checks").click();
     const target = page.locator(READY[scenario].target).first();
     const setup = page.locator("details.issue-setup:not([open]) > summary");
     if (await setup.isVisible()) await setup.click();

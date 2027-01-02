@@ -11,6 +11,7 @@ import {
   issueList,
   mergeQueueOf,
   overviewOf,
+  statusFixture,
   workStatus,
 } from "../src/dashboard/test/fixtures";
 import { createProvider as createAnthropicProvider } from "../packages/plugin-anthropic/src/plugin";
@@ -1111,7 +1112,10 @@ async function verifyIssuesList() {
       pullNumber: Number(number),
       finishedAt: at((index + 1) * 60),
     })),
-  ].map((item): IssueListItem => ({ blockers: [], ...item }) as IssueListItem);
+  ].map((item): IssueListItem => {
+    const row = { blockers: [], ...item } as IssueListItem;
+    return { ...row, status: statusFixture(row) };
+  });
 
   for (const width of [1440, 390]) {
     current = `grouped-issues@${width}`;
@@ -1121,19 +1125,15 @@ async function verifyIssuesList() {
     const rows = page.locator(".il-row");
     const groups = page.locator(".il-group .ov-group-head");
     const tabs = page.locator(".issue-browser .ov-tabs button");
-    await expect(groups).toHaveText([
-      "Needs you5",
-      "In flight3",
-      "Merge queue2",
-      "Queued3",
-      "Finished6",
-    ]);
+    await expect(groups).toHaveText(["Needs you5", "In progress3", "Waiting5", "Done6"]);
     await expect(tabs).toHaveText([
       "All 19",
       "Needs you 5",
-      "Active 8",
+      "In progress 3",
+      "Waiting 5",
+      "Paused 0",
       "Backlog 0",
-      "Finished 6",
+      "Done 6",
       "Archived 0",
     ]);
     await expect(rows).toHaveCount(19);

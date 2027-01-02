@@ -337,8 +337,11 @@ export default Object.entries(SCENARIOS).map(([scenario, { full, ready }]) => {
     name: `issue-decision-${scenario}-detailed`,
     act: async (page: Page) => {
       await waitForIssueView(page);
-      if (scenario === "reminder")
+      if (scenario === "reminder") {
+        const transcript = page.locator("#issue-tab-transcript");
+        if (await transcript.isVisible()) await transcript.click();
         await page.getByText("This has been waiting").first().scrollIntoViewIfNeeded();
+      }
     },
   };
 }) satisfies Screen[];

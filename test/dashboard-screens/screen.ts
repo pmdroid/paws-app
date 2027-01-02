@@ -27,6 +27,12 @@ export interface Screen {
 }
 
 export async function waitForIssueView(page: Page): Promise<void> {
+  // Why: The comparison also runs against the base dashboard, which may start in Simple view.
+  const layout = page.locator(".issue-layout[data-issue-view]");
+  await layout.waitFor();
+  if ((await layout.getAttribute("data-issue-view")) === "simple") {
+    await page.locator('#issue-view-toggle[data-mode="detailed"]').click();
+  }
   await page.locator('.issue-layout[data-issue-view="detailed"]').waitFor();
 }
 

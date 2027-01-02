@@ -96,7 +96,7 @@ const detailed = async (page: Page) => {
 };
 
 const common = {
-  path: `/issues/${ID}`,
+  path: `/issues/${ID}#issue`,
   widths: [1440, 390],
   ready: "#issue-split .issue-split-draft",
 };

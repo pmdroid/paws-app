@@ -137,7 +137,6 @@ async function showSteer(page: Page): Promise<void> {
 
 async function detailed(page: Page): Promise<void> {
   await waitForIssueView(page);
-  await page.locator("#issue-tab-transcript").click();
   await page.locator(".issue-feed-entry").first().waitFor();
   await showSteer(page);
 }
@@ -374,7 +373,7 @@ export default [
   },
   {
     name: "issue-transcript-start-fresh",
-    path: `/issues/${ID}`,
+    path: `/issues/${ID}#issue`,
     api: startFresh(),
     widths: [1440, 390],
     ready: "[data-issue-session]",
@@ -385,10 +384,10 @@ export default [
   },
   ...SCENARIOS.map(([name, change]): Screen => ({
     name: `issue-transcript-${name}-detailed`,
-    path: `/issues/${ID}`,
+    path: `/issues/${ID}#transcript`,
     api: scenario(change),
     widths: [1440, 390],
-    ready: "#issue-tab-transcript",
+    ready: ".issue-layout",
     act: detailed,
   })),
   {

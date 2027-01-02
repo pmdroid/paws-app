@@ -32,7 +32,7 @@ export default [
   },
   {
     name: "issue-shell-description-detailed",
-    path: "/issues/ENG-102",
+    path: "/issues/ENG-102#issue",
     api,
     widths,
     ready: ".issue-layout .issue-title",
@@ -43,13 +43,12 @@ export default [
   },
   {
     name: "issue-shell-running-full-transcript",
-    path: "/issues/ENG-102",
+    path: "/issues/ENG-102#transcript",
     api,
     widths,
     ready: ".issue-layout .issue-title",
     act: async (page: Page) => {
       await waitForIssueView(page);
-      await page.locator("#issue-tab-transcript").click();
       await page.locator(".issue-chat").waitFor();
     },
   },
