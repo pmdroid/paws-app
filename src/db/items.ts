@@ -5,7 +5,7 @@ import { closeHoldIntervalSteps } from "./item-hold";
 import { itemVisibleSql } from "./visible-items";
 import { itemKeySql, pawsSessionIdOf } from "./item-key";
 import { type RunnerAccountLimit, hostAddress, repositoryIdOf, WORK_ITEM_STATES } from "../core";
-import { pendingRestartHandoffSteps } from "./restart";
+import { pendingRestartHandoffSteps, replacedVmSteps } from "./restart";
 import { supersedeCloseoutProgressSteps } from "./closeout-progress";
 import {
   and,
@@ -1672,6 +1672,7 @@ type DeferInput = {
   usageLimitUntil?: number | null;
   usageLimitSwitch?: { agent: string; until: number };
   databaseUnavailableSince?: number;
+  replacedVm?: string;
   closeoutFault?: CloseoutFaults & { jobId: number; reviewer?: string };
 };
 
@@ -1697,6 +1698,7 @@ export function* deferWorkItemSteps(q: Q, item: WorkItemRecord, input: DeferInpu
     ...(input.databaseUnavailableSince === undefined
       ? {}
       : { databaseUnavailableSince: input.databaseUnavailableSince }),
+    ...(input.replacedVm === undefined ? {} : { replacedVm: input.replacedVm }),
   };
   const lastError = input.lastError === undefined ? {} : { lastError: input.lastError };
   const fault = input.closeoutFault;
@@ -1753,6 +1755,7 @@ export function* deferWorkItemSteps(q: Q, item: WorkItemRecord, input: DeferInpu
               reason: "transient_failure",
               retry: input.retry,
               ...(yield* pendingRestartHandoffSteps(q, item.id)),
+              ...(yield* replacedVmSteps(q, item.id)),
               ...(input.handoff === null ? {} : { handoff: input.handoff }),
               ...waits,
               ...lastError,

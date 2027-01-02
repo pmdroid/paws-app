@@ -23,6 +23,7 @@ export type RestartHandoff = {
   unfinishedCloseout?: string;
   carried?: Record<string, unknown>;
   keepFixRounds?: boolean;
+  sameTry?: boolean;
 };
 
 export async function restart(
@@ -85,6 +86,7 @@ export function* restartSteps(
     ...(handoff.carried
       ? { ...handoff.carried, ...(handoff.keepFixRounds ? {} : { fixRounds: 0 }) }
       : {}),
+    ...(handoff.sameTry ? yield* replacedVmSteps(q, item.id) : {}),
   };
   const job = yield* reenqueueJobSteps(
     q,
@@ -123,6 +125,7 @@ type Payload =
   | "fixRoundsAfter"
   | "limit"
   | "recoveryAgent"
+  | "replacedVm"
   | "spendSplit";
 
 function text(q: Q, key: Payload): SQL {
@@ -175,6 +178,26 @@ export function* restartsSinceHumanTurnSteps(q: Q, itemId: string, prefix: strin
       ),
   );
   return row!.count;
+}
+
+/* Why: Each retry gets a new run, and finished jobs are pruned. So every job that goes on with the same try
+ * takes the mark from the one before it, and a restart for something new starts without it. */
+export function* replacedVmSteps(q: Q, itemId: string): Steps<{ replacedVm?: string }> {
+  const { job } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select({ replacedVm: sql<string | null>`${text(q, "replacedVm")}` })
+      .from(job)
+      .where(
+        and(
+          inArray(job.queue, [JOB_KIND.start, JOB_KIND.resume]),
+          sql`${text(q, "itemId")} = ${itemId}`,
+        ),
+      )
+      .orderBy(desc(job.activationId))
+      .limit(1),
+  );
+  return row?.replacedVm ? { replacedVm: row.replacedVm } : {};
 }
 
 // Why: Latest human retry window, ordered by activation rather than reusable row id.

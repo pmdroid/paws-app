@@ -1,4 +1,4 @@
-import { issueVmLimitSteps } from "../issue-vm";
+import { issueVmLimitSteps, replaceUnpreparedIssueVmSteps } from "../issue-vm";
 import { livePreviewFor } from "../repository-config";
 import type { RunExtensions } from "../extensions";
 import { assertReviewerInstalledSteps, ReviewerNotInstalled } from "./missing-reviewer";
@@ -96,6 +96,7 @@ import {
 import {
   clearConversationBlockSteps,
   deferWorkItem,
+  deferWorkItemSteps,
   enqueueJobOnce,
   enqueueOutboxOnceSteps,
   usageLimitLine,
@@ -588,6 +589,7 @@ import {
   workspaceKeyWaitLine,
   workspaceMemberSteps,
   lockWorkRelationsSteps,
+  replacedVmSteps,
   workStartSteps,
   landedItemBlockersSteps,
   afterCommit,
@@ -759,6 +761,7 @@ import { conflictCarried, conflictChecksFor, type ConflictChecks } from "./confl
 import { ciCarried, ciChecksFor, type CiChecks, type CiSince } from "./ci-checks";
 import {
   capacityWaitIn,
+  failedRunnerIn,
   nextRunnerWait,
   readString,
   runnerWaitMs,
@@ -2323,7 +2326,13 @@ export class Orchestrator {
         );
         return;
       }
-      if (item.state === "queued") {
+      // Why: The agent is prepared before the work is assigned, so a broken VM fails work that is still queued.
+      const unprepared =
+        this.preparationFailures.has(error as object) &&
+        failedRunnerIn(error) !== null &&
+        !capacityWaitIn(error) &&
+        !(error instanceof RunnerCommandRejectedError);
+      if (item.state === "queued" && !unprepared) {
         if (await this.askAboutUnchangingError(item, error)) return;
         const now = this.now();
         if (item.currentRunId)
@@ -2463,13 +2472,19 @@ export class Orchestrator {
         return;
       }
       if (startup || isTransient(error)) {
-        const retry = retryCount(job.payload) + 1;
-        if (startup && retry > MAX_STARTUP_RETRIES) {
-          await this.askPreparationHelp(
-            item,
-            `${PREPARATION_FAILED}. Paws couldn't start the agent after ${MAX_STARTUP_RETRIES} tries: ${message}`,
-            { cause: "preparation_failed" },
-          );
+        let retry = retryCount(job.payload) + 1;
+        const vm =
+          startup && retry > MAX_STARTUP_RETRIES
+            ? await this.replaceUnpreparedVm(item, job, context, error)
+            : null;
+        if (vm === "stopped") throw error;
+        if (vm !== null && vm !== "busy") {
+          if (vm !== "replaced")
+            await this.askPreparationHelp(
+              item,
+              `${PREPARATION_FAILED}. Paws couldn't start the agent after ${MAX_STARTUP_RETRIES} tries${vm === "replaced before" ? " and already replaced the VM once" : ""}: ${message}`,
+              { cause: "preparation_failed" },
+            );
           journalCaught(
             error,
             "orchestrator.executeRetried.executeQueued",
@@ -2479,6 +2494,8 @@ export class Orchestrator {
           );
           return;
         }
+        // Why: The lease of the open work ends, so this wait does too. A question would stop it for good.
+        if (vm === "busy") retry = Math.min(retry, MAX_TRANSIENT_RETRIES);
         if (retry > MAX_TRANSIENT_RETRIES) {
           await this.fail(
             item,
@@ -2561,6 +2578,50 @@ export class Orchestrator {
     }
   }
 
+  private async replaceUnpreparedVm(
+    item: WorkItemRecord,
+    job: Job,
+    context: JobContext,
+    error: unknown,
+  ): Promise<"replaced" | "replaced before" | "busy" | "stopped" | "kept"> {
+    await settleItemAwake(this.runnerWaitState(), item.id);
+    const now = this.now();
+    const outcome = await this.store.transaction(function* (q) {
+      const current = yield* getWorkItemSteps(q, item.id, true);
+      if (
+        !current ||
+        current.cancelRequested ||
+        current.version !== item.version ||
+        !(yield* context.isCurrentSteps(q, true))
+      )
+        return "stopped";
+      if (current.state !== "running" && current.state !== "queued") return "kept";
+      if (readString(job.payload, "replacedVm")) return "replaced before";
+      // Why: Trouble of Paws' own database or disk, or before anything reached a runner, says nothing about the VM.
+      const sent =
+        current.currentRunId && !isTransientDatabaseError(error) && !isHostDiskFull(error)
+          ? yield* runPlacementCommandSteps(q, current.currentRunId)
+          : undefined;
+      const runnerId = failedRunnerIn(error) ?? sent?.runnerId;
+      if (!runnerId) return "kept";
+      const vm = yield* replaceUnpreparedIssueVmSteps(q, item.id, runnerId, now);
+      if (vm === null) return "kept";
+      if (vm === "busy") return vm;
+      yield* deferWorkItemSteps(q, current, {
+        retry: 0,
+        delayMs: 0,
+        handoff: readString(job.payload, "handoff"),
+        message:
+          "The agent couldn't start on this VM. Paws replaces the VM and continues from the saved session.",
+        now,
+        replacedVm: vm.replaced,
+      });
+      return "replaced";
+    });
+    if (outcome === "replaced") emitJobReady(this.store);
+    return outcome;
+  }
+
   private async holdForRunnerSetup(item: WorkItemRecord, need: RunnerSetupNeed): Promise<boolean> {
     const now = this.now();
     const held = await this.store.transaction((q) =>
@@ -2612,6 +2673,7 @@ export class Orchestrator {
           reason: "follow_up",
           body: handoff ?? body,
           now,
+          sameTry: true,
           ...(capacityWait || carried
             ? { carried: { ...carried, ...(capacityWait && { capacityWait }) } }
             : {}),
@@ -2644,6 +2706,7 @@ export class Orchestrator {
       reason: "follow_up",
       body: "Retry runner setup.",
       now,
+      sameTry: true,
     });
     yield* this.recordRunnerSetupHoldSteps(q, current, need, now, current.currentRunId);
     return true;
@@ -6236,7 +6299,7 @@ export class Orchestrator {
       summary,
       `${current.currentRunId ?? current.id}:preparation`,
     );
-    await this.askCloseoutHelp(current, undefined, summary, undefined, false, false, false, cause);
+    await this.askCloseoutHelp(current, undefined, summary, undefined, true, false, false, cause);
   }
 
   private async recheckCi(
@@ -10164,7 +10227,11 @@ export class Orchestrator {
     await enqueueJobOnce(this.store, {
       queue: item.state === "running" ? JOB_KIND.resume : JOB_KIND.reverify,
       jobKey: key,
-      payload: { itemId: item.id, reason: "rate-limit" },
+      payload: {
+        itemId: item.id,
+        reason: "rate-limit",
+        ...(await this.store.run((q) => replacedVmSteps(q, item.id))),
+      },
       runAt: this.now() + Math.max(retryAfterMs, RATE_LIMIT_RETRY_MS),
       now: this.now(),
     });

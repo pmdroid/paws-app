@@ -11,6 +11,8 @@ import {
   errorText,
   getWorkItemSteps,
   issueVmWasAwakeSteps,
+  itemOpenRunnerWorkRunsSteps,
+  itemRunnerIssueVmSteps,
   latestItemIssueVmSteps,
   latestSealedSnapshotSteps,
   markFailedIssueVmGoneSteps,
@@ -85,6 +87,28 @@ export function* requestIssueVmReplacementSteps(
   // Why: Re-enter normal admission after deletion so the next VM uses current settings.
   if (!(yield* retireForReplacementSteps(q, vm, now)))
     throw new Error("The VM changed while answering. Please try again.");
+}
+
+/* Why: A preparation leaves no run command on the VM, so `requestIssueVmReplacementSteps` would skip it.
+ * The failure can come late, so only the VM of its runner counts. One that is already on its way out needs no second replacement. */
+export function* replaceUnpreparedIssueVmSteps(
+  q: Q,
+  itemId: string,
+  runnerId: string,
+  now: number,
+): Steps<{ replaced: string } | "busy" | null> {
+  const latest = yield* latestItemIssueVmSteps(q, itemId);
+  const vm = yield* itemRunnerIssueVmSteps(q, itemId, runnerId);
+  if (!vm?.runnerId || vm.provider === "host") return null;
+  if (vm.id !== latest?.id || !["awake", "asleep", "unknown"].includes(vm.state))
+    return { replaced: vm.id };
+  // Why: Each retry gets a new run, so work that is still open can belong to an earlier one.
+  for (const { runId } of yield* itemOpenRunnerWorkRunsSteps(q, itemId))
+    if (!(yield* runnerWorkSettledSteps(q, runId, now))) return "busy";
+  // Why: Something else changed the VM meanwhile, so the next retry looks again.
+  if (!(yield* retireForReplacementSteps(q, vm, now))) return "busy";
+  afterCommit(q, () => journal(`issue_vm_recycled vm=${vm.id} item=${itemId} reason=prepare`));
+  return { replaced: vm.id };
 }
 
 /* Invariant: A VM keeps the agents and the runner it was made with. When its issue's next turn needs another agent, or its runner is not the release Paws puts on new VMs, the VM is deleted as soon as nothing runs on it, and placement makes a new VM with the agents and runner of now. */

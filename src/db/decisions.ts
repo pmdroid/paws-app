@@ -18,7 +18,7 @@ import {
 } from "./restart-hold";
 import { queueMergeSteps } from "./queue-merge";
 import { getRunSteps, markRunSteps, releaseRunCapacitySteps } from "./runs";
-import { pendingRestartHandoffSteps } from "./restart";
+import { pendingRestartHandoffSteps, replacedVmSteps } from "./restart";
 
 export async function applyDecision(
   store: Db,
@@ -96,6 +96,7 @@ function* applyResumeSteps(
       ...(restartHandoff === null ? {} : { handoff: restartHandoff }),
       reason: "process_restart",
       ...(yield* pendingRestartHandoffSteps(q, item.id)),
+      ...(yield* replacedVmSteps(q, item.id)),
     },
     runAt,
     now,

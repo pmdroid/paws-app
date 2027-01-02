@@ -430,7 +430,7 @@ test("all 15 issue VM phases survive reopening the store and reject stale progre
   const ids = Object.keys(phases) as (keyof typeof phases)[];
   const snapshot = async (db: Db) => {
     for (const id of ids) {
-      const wait = id === "waiting" ? "Waiting for a VM host" : undefined;
+      const wait = id === "waiting" ? { wait: "Waiting for a VM host" } : undefined;
       const { phase } = await db.run((q) => itemIssueVmStatusSteps(q, id, now, wait));
       expect(phase?.phase, id).toBe(id);
     }

@@ -59,6 +59,7 @@ export { createProviderIssueVmDriver, issueVmName } from "./driver";
 export {
   createIssueVmReplacer,
   replaceOldIssueVmSteps,
+  replaceUnpreparedIssueVmSteps,
   requestIssueVmReplacementSteps,
 } from "./replace";
 export { createNewVmRunnerRelease } from "./runner-release";
