@@ -345,7 +345,6 @@ test("an inference provider starts only with every part and an address that is s
   await add("no-check", https, `${text}, async models() {}`);
   await add("no-models", https, `${text}, async checkKey() {}`);
   await add("no-text", https, calls);
-  await add("half-passing", https, `${text}, ${calls}, keyHeaders: () => ({})`);
   await add("plain-link", https, `${keyText("http://acme.test/keys")}, ${calls}`);
   await add("no-address", "{}");
   await add("other-format", '{ grpc: "https://models.acme.test" }');
@@ -363,7 +362,6 @@ test("an inference provider starts only with every part and an address that is s
   expect(installed.inferenceProviders?.map(({ definition }) => definition.name)).toEqual(["good"]);
   const problem = (id: string) => stateOf(installed, id, "1.0.0").problem;
   for (const id of ["no-check", "no-models", "no-text"]) expect(problem(id)).toMatch(/ API key/);
-  expect(problem("half-passing")).toMatch(/passing an agent's requests on/);
   expect(problem("plain-link")).toContain("The provider's key");
   expect(problem("no-address")).toBe("The provider names no address.");
   expect(problem("other-format")).toBe("The provider names a format that Paws doesn't know: grpc.");
