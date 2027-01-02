@@ -416,6 +416,9 @@ try {
     await expect(lint.locator("pre")).toHaveText("Lint complete");
     await agentToggle.click();
     const runningCheck = logs.locator('[data-check-progress="running"] > summary');
+    await expect(
+      runningCheck.locator('.check-duration [data-closeout-clock="elapsed"]'),
+    ).toHaveCount(1);
     await expect(logs.locator("#issue-live-output")).toBeVisible();
     await expect(logs.locator(".issue-live-log .output-command")).toHaveText("$ bun test");
     await expect(page.locator(".work-evidence > .issue-checks").first()).toHaveCSS(
@@ -452,6 +455,16 @@ try {
     await expect(search).toHaveValue("");
     await expect(reader.locator("[data-line]").last()).toHaveAttribute("data-line", "4097");
     await page.screenshot({ path: join(out, `checks-${width}.png`) });
+    const reused = logs.locator("summary").filter({ hasText: "Reused from agent" });
+    await reused.click();
+    await expect(logs.locator("details.issue-fold[open]")).toHaveCount(1);
+    await expect(runningCheck).toHaveAttribute("data-open", "false");
+    await expect(reused).toHaveAttribute("data-open", "true");
+    const header = (await reused.boundingBox())!;
+    const logBox = (await logs.locator(".check-terminal").boundingBox())!;
+    expect(Math.abs(logBox.y - header.y - header.height)).toBeLessThan(1);
+    await runningCheck.click();
+    await expect(logs.locator("details.issue-fold[open]")).toHaveCount(1);
     await issue.click();
     await page.locator("#issue-tab-checks").click();
     await expect(logs.locator("#issue-closeout-body")).toBeVisible();

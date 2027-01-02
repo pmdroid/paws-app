@@ -140,6 +140,9 @@
   .issue-fold:is(:last-child, :has(.check-terminal), :has(+ .issue-fold-note)) {
   border-bottom: 0;
 }
+.issue-layout .work-evidence .issue-fold:has(+ .issue-fold[open]) {
+  border-color: transparent;
+}
 .work-evidence .issue-folds > .issue-fold-note:not(:last-child) {
   margin-block: 0;
   padding-bottom: var(--s-2);

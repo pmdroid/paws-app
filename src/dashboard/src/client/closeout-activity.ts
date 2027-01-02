@@ -55,18 +55,26 @@ export function ciWaitLine(
   return `${label} · ${liveTime("wait", Date.parse(wait.since), now)}${href ? ` · <a class="issue-text-action" href="${esc(href)}">${run ? `run #${run[1]}` : "CI run"}</a>` : ""}`;
 }
 
-export function liveCheckDetails(check: StatusCheck, snapshotTime: number, now: number): string {
-  const elapsed =
-    typeof check.elapsedMs === "number"
-      ? liveTime("elapsed", snapshotTime - check.elapsedMs, now)
-      : "";
+export function elapsedClock(check: StatusCheck, snapshotTime: number, now: number): string {
+  return typeof check.elapsedMs === "number"
+    ? liveTime("elapsed", snapshotTime - check.elapsedMs, now)
+    : "";
+}
+
+export function liveCheckDetails(
+  check: StatusCheck,
+  snapshotTime: number | null,
+  now: number,
+): string {
   return [
     check.runner && esc(check.runner),
     check.waiting
       ? check.waiting.kind === "ci"
         ? ciWaitLine(check.waiting, now)
         : esc(check.waiting.line)
-      : elapsed,
+      : snapshotTime === null
+        ? ""
+        : elapsedClock(check, snapshotTime, now),
     check.lastActivityAt && liveTime("activity", Date.parse(check.lastActivityAt), now),
     check.kind === "review" && check.lastAction && `last: ${esc(check.lastAction)}`,
     check.state === "running" &&

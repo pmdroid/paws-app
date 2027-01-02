@@ -20,7 +20,7 @@ import { parseEngineUrl } from "./format";
 import { detailGlyph } from "./issue-detail";
 import { liveCheckDetails } from "./closeout-activity";
 import { ansiToHtml } from "./ansi";
-import { durationLabel, esc, utcClock } from "./format";
+import { durationLabel, esc } from "./format";
 
 /* Why: What the reader changed on the Closeout checks. It lives outside the snapshot so the
  * five-second poll does not fold rows back up.
@@ -307,9 +307,8 @@ export function checkBody(
     },
   );
   const anchor = checkAnchor(attempt.number, check.id, verdict.itemId);
-  const detail = check.reusedFromAgentAt
-    ? `<p class="issue-fold-note">Passed at <time datetime="${esc(check.reusedFromAgentAt)}">${utcClock(check.reusedFromAgentAt)} UTC</time></p>`
-    : check.detail
+  const detail =
+    check.detail && !(inline && check.reusedFromAgentAt)
       ? `<p class="closeout-check-reason">${esc(check.detail)}</p>`
       : "";
   const command = checkCommand(check);

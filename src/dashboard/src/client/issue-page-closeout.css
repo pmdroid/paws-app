@@ -107,17 +107,25 @@
 .issue-layout .issue-fold {
   border-bottom: 1px solid var(--g3);
 }
-.issue-layout .issue-fold > summary,
 .issue-layout .issue-fold-row {
   display: flex;
   align-items: center;
   gap: var(--s-2);
   min-height: var(--row);
+  border-bottom: var(--hair);
 }
-.issue-layout .issue-fold-row {
-  border-bottom: 1px solid var(--g3);
+.issue-layout .issue-fold-row > small {
+  margin-left: auto;
+  white-space: nowrap;
 }
 .issue-layout .issue-fold > summary {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr) auto 64px 15px;
+  align-items: center;
+  gap: 10px;
+  min-height: 42px;
+  margin: 0;
+  padding: var(--s-1) var(--s-3);
   cursor: pointer;
   list-style: none;
 }
@@ -125,59 +133,98 @@
   display: none;
 }
 .issue-layout .issue-fold > summary:hover {
-  background: var(--g2);
+  text-decoration: none;
+  background: var(--g1);
 }
 .issue-layout .issue-fold > summary:focus-visible {
   outline: 2px solid var(--accent);
 }
-.issue-layout .issue-fold > summary::after {
-  content: "";
-  flex: none;
-  width: 5px;
-  height: 5px;
-  margin: 0 6px 3px 4px;
-  border: solid var(--g7);
-  border-width: 0 1.5px 1.5px 0;
-  transform: rotate(45deg);
+.issue-layout .issue-fold > summary > svg:last-child {
+  color: var(--g7);
 }
-.issue-layout .issue-fold[open] > summary::after {
-  margin-bottom: -3px;
-  transform: rotate(225deg);
+.issue-layout .issue-fold[open] > summary > svg:last-child {
+  transform: rotate(180deg);
 }
 .issue-layout .issue-fold-label {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.issue-layout .issue-fold-label:has(.check-reused) {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 2px var(--s-2);
-  padding-block: var(--s-1);
+  gap: var(--s-1) var(--s-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
-@container (max-width: 340px) {
-  .issue-layout .issue-fold-label:has(.check-reused) {
-    flex-direction: column;
-    align-items: flex-start;
-  }
-}
-.check-reused {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 6px;
-  border-radius: var(--radius-s);
-  color: var(--g8);
-  background: var(--g2);
-  font-size: var(--t-meta);
-  line-height: 1.45;
+.check-name {
+  min-width: min(9rem, 100%);
   font-weight: 500;
 }
-.issue-layout :is(.issue-fold > summary, .issue-fold-row) > small {
-  margin-left: auto;
+.check-reused {
+  padding: 2px 7px;
+  border-radius: var(--radius-s);
+  background: var(--g2);
+  color: var(--g8);
+  font-size: var(--t-meta);
+  line-height: 1.4;
+}
+.issue-fold:where([open]) .check-reused {
+  background: var(--g0);
+}
+.issue-layout :is(.issue-fold-row, .issue-fold > summary) > small,
+.check-finished {
   color: var(--g7);
   font-size: var(--t-meta);
-  white-space: nowrap;
   font-variant-numeric: tabular-nums;
+}
+.check-duration {
+  text-align: right;
+}
+.check-status {
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.issue-layout .issue-fold[open] > summary {
+  border-radius: var(--radius-m);
+  background: var(--accent-bg);
+}
+.issue-layout .issue-fold:has(> .issue-fold-body > .check-terminal:first-child) > summary {
+  border-radius: var(--radius-m) var(--radius-m) 0 0;
+}
+.issue-layout .issue-fold-body > .check-terminal:first-child {
+  border-top: 0;
+  border-radius: 0 0 var(--radius-m) var(--radius-m);
+}
+@container (max-width: 560px) {
+  .issue-layout .issue-fold > summary {
+    grid-template-columns: 14px minmax(0, 1fr) auto 50px 15px;
+    padding-inline: var(--s-2);
+    gap: var(--s-2);
+  }
+  .check-name {
+    min-width: min(5rem, 100%);
+  }
+  .issue-layout .issue-fold-label {
+    row-gap: 2px;
+  }
+}
+@container (max-width: 380px) {
+  .issue-layout .issue-fold > summary {
+    gap: 5px;
+    padding-inline: 6px;
+    grid-template-columns: 14px minmax(0, 1fr) auto 46px 15px;
+  }
+  .issue-layout .issue-fold-label {
+    gap: 1px 6px;
+    padding-block: 2px;
+  }
+  .check-name {
+    min-width: 0;
+  }
+  .issue-fold .check-reused {
+    order: 1;
+    flex-basis: 100%;
+    padding: 0;
+    background: transparent;
+    color: var(--g7);
+  }
 }
 .issue-layout .issue-fold pre:not(:where(.check-terminal pre)) {
   margin: 0 0 var(--s-2);
@@ -190,6 +237,9 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.issue-layout .issue-fold .issue-fold-body:empty {
+  display: none;
+}
 .issue-layout .issue-fold .issue-fold-body {
   gap: 0;
   padding: 0 0 var(--s-2);
@@ -199,7 +249,7 @@
   overflow: auto;
 }
 .issue-layout .issue-fold-note {
-  margin: var(--s-1) 0 var(--s-2);
+  margin: var(--s-1) var(--s-3) var(--s-2);
   color: var(--g7);
   font-size: var(--t-meta);
 }
@@ -270,25 +320,22 @@
 .issue-main .issue-checks h2 code {
   color: var(--g7);
 }
-.issue-main .issue-fold[data-check-progress="running"] summary small {
+.issue-main .issue-fold[data-check-progress="running"] summary .check-status {
   color: var(--accent-fg);
 }
-.issue-main .issue-fold[data-check-progress="failed"] summary small {
+.issue-main .issue-fold[data-check-progress="failed"] summary .check-status {
   color: var(--bad-text);
 }
-#issue-closeout {
+#issue-closeout,
+#issue-agent-checks {
   container-type: inline-size;
 }
 .issue-main .issue-folds .issue-fold {
   margin-block: 0;
 }
-.issue-main .issue-fold > summary {
-  margin-block: 0;
-  min-height: calc(var(--row) + var(--s-2));
-}
 .issue-check-stream {
   display: grid;
-  padding: 4px 0 15px;
+  padding-bottom: var(--s-3);
   gap: var(--s-2);
 }
 .issue-check-stream > * {
@@ -334,8 +381,8 @@
   width: fit-content;
   max-width: 100%;
   gap: 10px;
-  margin-top: var(--s-2);
-  padding-inline: 12px;
+  margin-block: var(--s-3) 0;
+  padding-inline: var(--s-3);
   min-height: 34px;
   border-radius: var(--radius-round);
   background: var(--accent-bg);
@@ -386,13 +433,6 @@
   position: absolute;
   right: 2px;
   color: currentColor;
-}
-.issue-checks-group .issue-fold > summary[data-open="true"] {
-  background: var(--accent-bg);
-  border-radius: var(--radius-m);
-}
-.issue-checks-group .issue-fold > summary {
-  padding-inline: var(--s-2);
 }
 @container issue-detail (max-width:850px) {
   .issue-conversation .issue-checks {

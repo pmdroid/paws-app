@@ -23,7 +23,7 @@ import {
   transcriptHref,
   type CloseoutView,
 } from "./closeout";
-import { liveCheckDetails } from "./closeout-activity";
+import { elapsedClock, liveCheckDetails } from "./closeout-activity";
 import { RULECHECK_RESULT_ID, RULECHECK_RESULT_LABEL } from "../rulecheck-report";
 import { renderRecordedRulecheck } from "./rulecheck-result";
 import { evidencePageHref } from "./evidence";
@@ -92,20 +92,31 @@ function checkRow(
   attributes: string,
   action: string,
   body: string,
+  snapshotTime: number,
+  finishedAt = check.reusedFromAgentAt,
 ) {
-  const end =
-    check.state !== "pending" && check.state !== "running" && typeof check.elapsedMs === "number"
-      ? `${progress.label} · ${durationLabel(check.elapsedMs)}`
-      : progress.label;
+  const elapsed =
+    check.state === "running"
+      ? elapsedClock(check, snapshotTime, Date.now())
+      : check.state !== "pending" && typeof check.elapsedMs === "number"
+        ? durationLabel(check.elapsedMs)
+        : "";
   const reused = check.reusedFromAgentAt
     ? '<span class="check-reused">Reused from agent</span>'
     : "";
+  const time =
+    open && finishedAt
+      ? `<time class="check-finished" datetime="${esc(finishedAt)}" title="${esc(finishedAt)}">${utcClock(finishedAt)} UTC</time>`
+      : "";
   const broken = progress.kind === "failed" || progress.kind === "inconclusive";
   const detail =
     !open && broken && check.detail
       ? `<p class="issue-fold-note">${esc(check.detail.trim().split("\n")[0]?.slice(0, 250) ?? "")}</p>`
       : "";
-  const head = `${detailGlyph(GLYPHS[progress.kind])}<span class="issue-fold-label">${esc(label(check))}${reused}</span><small>${esc(end)}</small>`;
+  const head = `${detailGlyph(GLYPHS[progress.kind])}
+    <span class="issue-fold-label"><span class="check-name">${esc(label(check))}</span>${reused}${time}</span>
+    <small class="check-status">${esc(progress.label)}</small>
+    <small class="check-duration">${elapsed}</small>${issueIcon(ChevronDown)}`;
   return `<details class="issue-fold" role="listitem" ${attributes} data-check-progress="${progress.kind}"${open ? " open" : ""}><summary ${action} data-open="${open}">${head}</summary>${open ? `<div class="issue-fold-body">${body}</div>` : ""}</details>${detail}`;
 }
 
@@ -145,7 +156,7 @@ export function issueViewChecks(
     .map(({ check, progress }) => {
       const live = check.state === "running" || check.state === "pending";
       const meta = [
-        live ? liveCheckDetails(check, time, Date.now()) : "",
+        live ? liveCheckDetails(check, null, Date.now()) : "",
         typeof check.attempt === "number" && check.attempt > 1 ? `attempt ${check.attempt}` : "",
         check.runId
           ? `<a href="${esc(transcriptHref(check.runId, engineUrl))}" target="_blank" rel="noopener">Transcript</a>`
@@ -167,7 +178,7 @@ export function issueViewChecks(
           ? foldOutput(verdict, attempt, check, view, engineUrl, context.evidence)
           : "";
       const action = `data-action="issue-check-select" data-item="${esc(verdict.itemId)}" data-attempt="${attempt.number}" data-check="${esc(check.id)}"${open && liveOutput ? ' aria-controls="issue-live-output"' : ""}`;
-      return checkRow(check, progress, open, `id="${id}"`, action, notes + output);
+      return checkRow(check, progress, open, `id="${id}"`, action, notes + output, time);
     })
     .join("");
   const indicator = attemptIndicator(verdict, attempt.number, detailed);
@@ -245,6 +256,7 @@ function foldOutput(
 function agentChecksGroup(checks: readonly StatusAgentCheck[], input: ChecksInput): string {
   if (!checks.length) return "";
   const item = `agent:${input.item.id}`;
+  const time = Date.parse(input.snapshot.generatedAt);
   const rows = checks.map((agent) => {
     const { startedAt, finishedAt } = agent;
     const elapsed = Date.parse(finishedAt ?? input.snapshot.generatedAt) - Date.parse(startedAt);
@@ -258,20 +270,20 @@ function agentChecksGroup(checks: readonly StatusAgentCheck[], input: ChecksInpu
   });
   const html = orderChecks(rows)
     .map(({ check, progress }) => {
-      const { id, state, startedAt, finishedAt, attempt, detail } = check;
+      const { id, state, finishedAt, attempt, detail } = check;
       const key = checkKey(item, attempt, id);
       const open = input.open(key, state !== "passed");
       let body = "";
       if (open) {
-        const span =
-          state === "running"
-            ? liveCheckDetails(check, Date.parse(input.snapshot.generatedAt), Date.now())
-            : `${utcClock(startedAt)}${finishedAt ? ` – ${utcClock(finishedAt)}` : ""} UTC`;
-        const timing = attempt > 1 ? `${span} · Attempt ${attempt}` : span;
-        const message = detail && !check.stderr && !check.stdout ? ` · ${esc(detail)}` : "";
-        const note = check.truncated ? " · Showing the end of the output" : "";
+        const notes = [
+          attempt > 1 && `Attempt ${attempt}`,
+          detail && !check.stderr && !check.stdout && esc(detail),
+          check.truncated && "Showing the end of the output",
+        ]
+          .filter(Boolean)
+          .join(" · ");
         body =
-          `<p class="issue-fold-note">${timing}${message}${note}</p>` +
+          (notes ? `<p class="issue-fold-note">${notes}</p>` : "") +
           checkTerminal(item, attempt, check, input.view, {
             inline: true,
             download: false,
@@ -285,6 +297,8 @@ function agentChecksGroup(checks: readonly StatusAgentCheck[], input: ChecksInpu
         `data-agent-check="${state}"`,
         `data-action="section-toggle" data-item="${esc(key)}" data-attempt="${attempt}"`,
         body,
+        time,
+        finishedAt ?? undefined,
       );
     })
     .join("");

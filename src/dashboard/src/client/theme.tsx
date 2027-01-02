@@ -220,7 +220,8 @@ export function renderMarkup(
   );
   for (const id of opened) {
     const details = root.querySelector<HTMLDetailsElement>(`details[id="${id}"]`);
-    if (details) details.open = true;
+    // Why: Controlled disclosures already reflect the current selection after a refresh.
+    if (details && !details.querySelector(":scope > summary[data-open]")) details.open = true;
   }
   if (refocus)
     [...root.querySelectorAll<HTMLElement>("summary, [id], [name]")]
