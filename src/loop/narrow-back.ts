@@ -25,6 +25,8 @@ export const DOUBLING_FLOOR = 200;
 
 const LISTED = 40;
 
+const SNAPSHOTS = ":(exclude,glob)**/drizzle*/meta/*_snapshot.json";
+
 export async function candidateSize(
   git: GitRead,
   repo: string,
@@ -32,12 +34,7 @@ export async function candidateSize(
   head: string,
   resolve: MergeBase = (a, b) => mergeBaseOf(repo, a, b),
 ): Promise<CandidateSize> {
-  const fork = await resolve(base, head);
-  const [reviewed, changed] = await Promise.all([
-    reviewedPaths(git, repo, fork, head),
-    git(["-C", repo, "diff", "--numstat", "--no-renames", "-z", `${fork}..${head}`, "--"]),
-  ]);
-  const files = numstat(changed).filter((file) => reviewed.has(file.path));
+  const files = await reviewedFiles(git, repo, await resolve(base, head), head);
   return {
     head,
     lines: files.reduce((total, file) => total + file.added + file.removed, 0),
@@ -45,43 +42,31 @@ export async function candidateSize(
   };
 }
 
-async function reviewedPaths(
+async function reviewedFiles(
   git: GitRead,
   repo: string,
   fork: string,
   head: string,
-): Promise<Set<string>> {
-  const snapshots = ":(exclude,glob)**/drizzle*/meta/*_snapshot.json";
-  const range = `${fork}..${head}`;
-  const input = await git([
-    "-C",
-    repo,
-    "diff",
-    "--name-only",
-    "--no-renames",
-    "-z",
-    range,
-    "--",
-    snapshots,
-  ]);
-  const paths = new Set(input.split("\0").filter((path) => path !== ""));
-  if (paths.size === 0) return paths;
+  from = fork,
+): Promise<GrownFile[]> {
   const folder = await gitTempDirectory("paws-attributes-");
   try {
     /* Why: Git before 2.43 ignores attr.tree, and a newer one reads the attributes of a bare
-     * mirror from its HEAD. An index of the commit and a work tree make each read that commit. */
+     * mirror from its HEAD. An index of the commit and an empty work tree make each read that commit. */
     const env = { ...process.env, GIT_INDEX_FILE: join(folder, "index"), GIT_WORK_TREE: folder };
-    await git(["-C", repo, "read-tree", head], { env });
-    const attributes = await git(
-      ["-C", repo, "check-attr", "--cached", "--stdin", "-z", "diff", "linguist-generated"],
-      { env, input },
-    );
-    const fields = attributes.split("\0");
+    const run = (args: string[], input?: string) => git(["-C", repo, ...args], { env, input });
+    const diff = (format: string, since: string) =>
+      run(["diff", format, "--no-renames", "-z", since, head, "--", SNAPSHOTS]);
+    await run(["read-tree", head]);
+    const names = await diff("--name-only", fork);
+    const paths = new Set(names.split("\0"));
+    const check = ["check-attr", "--cached", "--stdin", "-z", "diff", "linguist-generated"];
+    const fields = (await run(check, names)).split("\0");
     for (let at = 0; at + 2 < fields.length; at += 3) {
       const [path = "", name, value = ""] = fields.slice(at, at + 3);
       if (name === "diff" ? value === "unset" : ["set", "true"].includes(value)) paths.delete(path);
     }
-    return paths;
+    return numstat(await diff("--numstat", from)).filter((file) => paths.has(file.path));
   } finally {
     await rm(folder, { recursive: true, force: true });
   }
@@ -118,14 +103,13 @@ export async function narrowBackHandoff(
   const { current, smaller } = growth;
   const fork = await resolve(base, current.head);
   const from = smaller?.head ?? base;
-  const [candidateFiles, grown, log] = await Promise.all([
-    reviewedPaths(git, repo, fork, current.head),
-    git(["-C", repo, "diff", "--numstat", "--no-renames", "-z", from, current.head, "--"]),
+  const [grown, log] = await Promise.all([
+    reviewedFiles(git, repo, fork, current.head, from),
     git(["-C", repo, "log", "--no-merges", "--format=%h %s", current.head, `^${from}`, `^${base}`]),
   ]);
-  const files = numstat(grown)
-    .filter((file) => candidateFiles.has(file.path))
-    .sort((left, right) => right.added + right.removed - (left.added + left.removed));
+  const files = grown.sort(
+    (left, right) => right.added + right.removed - (left.added + left.removed),
+  );
   const commits = log
     .split("\n")
     .map((line) => line.trim())
