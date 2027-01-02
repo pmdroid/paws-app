@@ -6,6 +6,14 @@ import { extension, type Collection, type DataPart } from "../src/plugins/api";
 import { storePlugin } from "./packaged-plugin";
 import { insertWorkItem, insertWorkStartSteps, seed } from "./pglite-fixtures";
 
+const WORK = [
+  ["one", "app", "w"],
+  ["two", "app", "w"],
+  ["web", "web", "w"],
+  ["else", "app", "other"],
+] as const;
+export const isSeededWork = (id: string | null) => WORK.some(([one]) => one === id);
+
 /* Why: Two workspaces, an admin and a member, and work in two repositories. */
 export async function seedWork(db: Db) {
   for (const [id, role] of [
@@ -31,12 +39,7 @@ export async function seedWork(db: Db) {
         });
     }
   }
-  for (const [id, repo, workspaceId] of [
-    ["one", "app", "w"],
-    ["two", "app", "w"],
-    ["web", "web", "w"],
-    ["else", "app", "other"],
-  ] as const) {
+  for (const [id, repo, workspaceId] of WORK) {
     await insertWorkItem(db, id, 1);
     await bindWorkItemRepository(db, id, {
       ...{ owner: "acme", repo, remoteUrl: `https://github.com/acme/${repo}` },

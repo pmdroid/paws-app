@@ -1,4 +1,6 @@
+import { placeAllWork } from "./place-work";
 import { afterEach, describe, expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
 import { DEFAULT_LEASE_MS, FakeClock } from "../src/core";
 import {
   insertQueuedItem,
@@ -20,7 +22,6 @@ import { createFakeCodeHost, type Change, type CodeHost } from "../src/plugins";
 import { BEFORE_MERGE, WHOLE, withFlow } from "./flow-run";
 import { joinFakeWorkspaceSteps } from "./fake-workspace";
 import { serverPostgres, tempStore } from "./pglite";
-import { seed } from "./pglite-fixtures";
 import { dying } from "./stopping-store";
 import { waitFor } from "./wait-for";
 
@@ -68,7 +69,7 @@ async function world() {
   };
   const hostOf = () => host;
   const accepts = (acceptedHead: string | null) =>
-    seed(db, (q) => q.orm.update(q.t.workItem).set({ state: "merge_queue", acceptedHead }));
+    placeAllWork(db, "merge_queue", { acceptedHead });
   /* Invariant: Closeout let the commit pass before, unless it is an early draft for its CI. */
   const publish = async (more: Partial<PublishChangeInput> = {}, store: Db = db) => {
     const head = more.head ?? HEAD;
@@ -322,7 +323,11 @@ describe("the pull request execution", () => {
       const more = { title: "Better title", head: NEXT, recordedPull: 1 };
       expect(await w.publish(more)).toMatchObject({ outcome: "published", pull: { number: 1 } });
       const executions = () =>
-        w.db.run((q) => q.all(q.orm.select().from(q.t.execution).orderBy(q.t.execution.number)));
+        w.db.run((q) => {
+          const { execution: e } = q.t;
+          const calls = q.orm.select().from(e).where(eq(e.kind, "pull-request"));
+          return q.all(calls.orderBy(e.number));
+        });
       const before = await executions();
       expect(before).toMatchObject([{ state: "done" }, { state: "done", input: { head: NEXT } }]);
       gate.resolve();

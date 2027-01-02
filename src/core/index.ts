@@ -84,6 +84,9 @@ export {
   WORK_ITEM_EVENTS,
   WORK_ITEM_STATES,
   holdsExecution,
+  holdsSlot,
+  lifeOf,
+  type WorkLife,
   isBlockerSatisfied,
   isTerminalWorkItemState,
 } from "./states";
@@ -108,7 +111,30 @@ export * from "./issue-vm-states";
 export * from "./closeout-states";
 export * from "./shown-states";
 export { PLUGIN_KINDS, type PluginKind } from "./plugin-kinds";
-export { WORK_ITEM_EDGES, transition } from "./transition";
+export {
+  WORK_ITEM_EDGES,
+  isWorkPlace,
+  stepOf,
+  stepsAt,
+  takesEvent,
+  transition,
+  type WorkPlace,
+} from "./transition";
+export {
+  BLOCK,
+  RUN_MOVES,
+  STEP_MOVES,
+  WORK_STEPS,
+  assertRunMove,
+  assertStepMove,
+  blockOf,
+  list,
+  namesOf,
+  wantsMerge,
+  type Block,
+  type StepsOfWork,
+  type WorkStep,
+} from "./work-steps";
 export {
   RUN_KINDS,
   RUN_STATUSES,

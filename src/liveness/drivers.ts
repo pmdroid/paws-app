@@ -3,17 +3,18 @@ import { isLocalRepository, repositoryIdOf } from "../core";
 import {
   type CheckHold,
   type Job,
-  itemDriverFactsSteps,
+  heldChecksSteps,
   itemPhaseSourcesSteps,
-  listWaitsSteps,
   listLastWorkItemEventTimesSteps,
   listPolicyOutagesSteps,
   listStartupPausesSteps,
   listWorkItemRepositoriesSteps,
   questionDeliverySteps,
   runnerCapacityWait,
+  stepLifeSteps,
   unfinishedItemIdsSteps,
   type Q,
+  type StepLife,
   type Steps,
 } from "../db";
 import { itemIssueVmStatusSteps } from "../issue-vm";
@@ -46,9 +47,8 @@ function parkedJobWait(
 function firstDriver(
   state: ItemDriver["state"],
   stateSince: number,
-  job: { createdAt: number } | undefined,
+  { jobs: [job], questions: [question], execution }: StepLife,
   work: { live: boolean; acknowledgedAt: number | null } | undefined,
-  question: { createdAt: number } | undefined,
   wait: { since: number } | null,
 ): Pick<ItemDriver, "driver" | "since"> {
   if (job) return { driver: "job", since: job.createdAt };
@@ -57,6 +57,9 @@ function firstDriver(
   if (wait) return { driver: "wait", since: wait.since };
   if (state === "proposed" || state === "paused" || state === "planning")
     return { driver: "person", since: stateSince };
+  // Why: The scheduler drives a turn that has no command yet, so that one still needs somebody who wakes it.
+  if (execution && !execution.held)
+    return { driver: execution.state === "away" ? "runner" : "job", since: execution.createdAt };
   return { driver: "none", since: stateSince };
 }
 
@@ -69,12 +72,12 @@ export function* itemDriversSteps(
   const items: ItemDriver[] = [];
   const ids = yield* unfinishedItemIdsSteps(q, options.workspaceId);
   if (!ids.length) return { counts, items };
-  const records = Map.groupBy(yield* listWaitsSteps(q, ids), (row) => row.itemId);
   const sources = yield* itemPhaseSourcesSteps(q, ids, now);
-  const { jobs, questions, checks } = yield* itemDriverFactsSteps(q, ids, now);
+  const lives = yield* stepLifeSteps(q, ids, now);
+  const checks = yield* heldChecksSteps(q);
   const failed = yield* questionDeliverySteps(
     q,
-    [...questions.values()].flat().map((row) => row.id),
+    [...lives.values()].flatMap(({ questions }) => questions.map((row) => row.id)),
   );
   const events = yield* listLastWorkItemEventTimesSteps(q, ids);
   const bindings = yield* listWorkItemRepositoriesSteps(q, ids);
@@ -105,24 +108,22 @@ export function* itemDriversSteps(
       const stateSince = item.stateSince ?? item.createdAt;
       const phase = phases.get(id)?.currentPhase;
       const work = sources.work.get(id);
-      const job = jobs.get(id)?.[0];
-      const open = questions.get(id);
-      const question = open?.[0];
+      const life = lives.get(id)!;
+      const [job] = life.jobs;
+      const open = life.questions;
       const wait = (reason: string, since: number | null, text: string | null) => ({
         reason,
         since: since ?? stateSince,
         text,
       });
       const waiting = () => {
-        const record = records
-          .get(id)
-          ?.find(
-            (row) =>
-              row.itemState === state &&
-              row.detail.pausedAt === undefined &&
-              row.reason !== "item_clock" &&
-              row.reason !== sources.holds.get(id)?.reason,
-          );
+        const record = life.waits.find(
+          (row) =>
+            row.itemState === state &&
+            row.detail.pausedAt === undefined &&
+            row.reason !== "item_clock" &&
+            row.reason !== sources.holds.get(id)?.reason,
+        );
         if (record?.reason === "issue_vm" && phase?.code.startsWith("issue_vm_"))
           return wait(record.reason, record.since, phase.text);
         if (record) return wait(record.reason, record.since, record.line || null);
@@ -164,7 +165,7 @@ export function* itemDriversSteps(
         return null;
       };
       const parked = waiting();
-      const { driver, since } = firstDriver(state, stateSince, job, work, question, parked);
+      const { driver, since } = firstDriver(state, stateSince, life, work, parked);
       const signal = phase?.lastSignalAt ? Date.parse(phase.lastSignalAt) : stateSince;
       counts[driver]++;
       items.push({
@@ -180,7 +181,7 @@ export function* itemDriversSteps(
         waitText: parked?.text ?? (phase?.kind === "waiting" ? phase.text : null),
         jobId: job?.id ?? null,
         jobKind: job?.queue ?? null,
-        questionDeliveryFailed: open?.some((row) => failed.has(row.id)) ?? false,
+        questionDeliveryFailed: open.some((row) => failed.has(row.id)),
       });
     }
   }

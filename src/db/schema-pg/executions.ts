@@ -73,9 +73,10 @@ export const execution = pgTable(
   },
   (table) => [
     unique("execution_number").on(table.workspaceId, table.key, table.number),
+    /* Invariant: The next number may wait while the one before it still saves its work. */
     uniqueIndex("execution_open")
       .on(table.workspaceId, table.key)
-      .where(sql`${table.endedAt} IS NULL`),
+      .where(sql`${table.endedAt} IS NULL AND ${table.state} <> 'stopping'`),
     index("execution_unfinished")
       .on(table.id)
       .where(sql`${table.endedAt} IS NULL`),

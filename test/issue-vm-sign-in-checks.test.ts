@@ -1,3 +1,4 @@
+import { placeWork } from "./place-work";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
@@ -97,12 +98,8 @@ async function fixture(isolation: "none" | "issue_vm" = "issue_vm") {
             },
             updatedAt: NOW,
           }),
-        (q) =>
-          q.orm
-            .update(q.t.workItem)
-            .set({ currentRunId: "run", state: "verifying" })
-            .where(eq(q.t.workItem.id, "one")),
       );
+      await placeWork(db, "one", "verifying", { currentRunId: "run" });
     },
   } as const;
 }

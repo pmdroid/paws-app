@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, ne, notInArray, sql } from "drizzle-orm";
 import { DEFAULT_LEASE_MS, type CloseoutStepState } from "../core";
 import { redactAgentText } from "../runner-protocol";
 import { agentLabel } from "./agent-id";
@@ -16,7 +16,7 @@ import { executionJobKey } from "./jobs";
 import { fixTriesSteps, type FixTries } from "./restart";
 import { listWaitsSteps, type WaitRecord } from "./wait-record";
 import { newIssueFact, type NewIssueFact } from "./work-issue";
-import type { WorkflowRunHead, WorkflowStepRow } from "./workflows";
+import { WORK_KINDS, type WorkflowRunHead, type WorkflowStepRow } from "./workflows";
 
 export type StatusItem = Readonly<{
   acceptedHead: string | null;
@@ -342,7 +342,7 @@ export function* statusRunsSteps<D>(
         ...{ setupSince: s.setupSince, heldSince: e.setupSince },
       })
       .from(s)
-      .leftJoin(e, eq(e.id, s.executionId))
+      .leftJoin(e, and(eq(e.id, s.executionId), notInArray(e.kind, WORK_KINDS)))
       .where(inArray(s.runId, [...ids])),
   );
   const keys = rows.flatMap(({ id }) => (id === null ? [] : executionJobKey(id)));
@@ -362,7 +362,7 @@ export function* statusRunsSteps<D>(
       q.orm
         .select({ runId: s.runId, name: s.name, reason: s.reason, execution: e.reason })
         .from(s)
-        .leftJoin(e, eq(e.id, s.executionId))
+        .leftJoin(e, and(eq(e.id, s.executionId), notInArray(e.kind, WORK_KINDS)))
         .where(inArray(s.runId, [...seen])),
     )).map((row) => [JSON.stringify([row.runId, row.name]), row]),
   );

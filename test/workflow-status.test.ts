@@ -476,6 +476,9 @@ test("many runs at once are seen by exactly the people who see each one alone", 
   ];
   const { id: itemId } = await world.itemOf("A-1");
   await insertWorkItem(world.db, "other");
+  await seed(world.db, (q) =>
+    q.orm.delete(q.t.workflowRun).where(eq(q.t.workflowRun.itemId, "other")),
+  );
   ids.push(await seedRun(world.db, "Web", steps, "other", { repository: "acme/api" }));
   ids.push(await seedRun(world.db, "Web", steps, undefined, { repository: "acme/api" }));
   const heads = await world.db.run(function* (q) {

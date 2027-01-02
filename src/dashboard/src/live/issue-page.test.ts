@@ -1,3 +1,4 @@
+import { placeWork } from "../../../../test/place-work";
 import { afterEach, describe, expect, test } from "bun:test";
 import { eq, inArray, sql } from "drizzle-orm";
 import {
@@ -55,9 +56,7 @@ function identify(db: Db, id: string, identifier: string, issueId = "lin-367") {
 }
 
 function cancelled(db: Db, id: string) {
-  return seed(db, (q) =>
-    q.orm.update(q.t.workItem).set({ state: "cancelled" }).where(eq(q.t.workItem.id, id)),
-  );
+  return placeWork(db, id, "cancelled");
 }
 
 async function activity(

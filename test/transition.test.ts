@@ -3,78 +3,107 @@ import {
   WORK_ITEM_EDGES,
   WORK_ITEM_EVENTS,
   WORK_ITEM_STATES,
+  WORK_STEPS,
   isTerminalWorkItemState,
+  isWorkPlace,
+  stepOf,
+  stepsAt,
+  takesEvent,
   transition,
+  type WorkItemEvent,
   type WorkItemState,
+  type WorkStep,
 } from "../src/core";
+
+const PLACES = WORK_ITEM_STATES.flatMap((state) =>
+  [null, ...WORK_STEPS].map((step) => ({ state, step })),
+);
+/* Invariant: The steps where work in this state can be. */
+const places = (...states: WorkItemState[]) =>
+  PLACES.filter((place) => states.includes(place.state) && isWorkPlace(place));
 
 describe("transition", () => {
   test("follows a legal edge", () => {
-    expect(transition("queued", "dispatched")).toEqual({
+    expect(transition({ state: "queued", step: "implement" }, "dispatched")).toEqual({
       ok: true,
-      from: "queued",
-      to: "running",
+      from: { state: "queued", step: "implement" },
+      to: { state: "running", step: "implement" },
       event: "dispatched",
     });
   });
 
-  test("acceptance enters the merge queue and spent budgets await input", () => {
-    expect(transition("verifying", "closeout_accepted")).toMatchObject({
-      ok: true,
-      to: "merge_queue",
-    });
-    for (const state of ["verifying", "merge_queue"] as const)
-      expect(transition(state, "blocking_question")).toMatchObject({
-        ok: true,
-        to: "awaiting_input",
+  test("each pair of a state and a step that doesn't exist is refused", () => {
+    const impossible = PLACES.filter((place) => !isWorkPlace(place));
+    expect(impossible).toContainEqual({ state: "running", step: "merge" });
+    expect(impossible).toContainEqual({ state: "merge_queue", step: "implement" });
+    expect(impossible).toContainEqual({ state: "running", step: null });
+    for (const place of impossible)
+      for (const event of WORK_ITEM_EVENTS.filter((one) => one !== "cancel"))
+        expect(transition(place, event)).toEqual({
+          ...{ ok: false, from: place, event },
+          reason: "illegal_transition",
+        });
+  });
+
+  test("no event leads to a pair that doesn't exist", () => {
+    for (const place of PLACES)
+      for (const event of WORK_ITEM_EVENTS) {
+        const result = transition(place, event);
+        if (result.ok && isWorkPlace(place)) expect(isWorkPlace(result.to)).toBe(true);
+      }
+  });
+
+  test("the step says where work is that waits, stopped or failed", () => {
+    for (const step of ["implement", "closeout"] as const) {
+      const state = step === "implement" ? "running" : "verifying";
+      const ends: [WorkItemEvent, WorkItemState][] = [
+        ["blocking_question", "awaiting_input"],
+        ["pause", "paused"],
+        ["lease_expired", "recovering"],
+        [step === "implement" ? "run_failed" : "closeout_infra_failed", "failed"],
+      ];
+      for (const [event, to] of ends)
+        expect(transition({ state, step }, event)).toMatchObject({ to: { state: to, step } });
+    }
+    for (const step of ["pull_request", "merge"] as const)
+      expect(transition({ state: "merge_queue", step }, "work_failed")).toMatchObject({
+        to: { state: "failed", step },
       });
   });
 
-  test("recovery fails a merge closed and restarts onto the queue", () => {
-    expect(transition("verifying", "lease_expired")).toMatchObject({ ok: true, to: "recovering" });
-    expect(transition("merge_queue", "lease_expired")).toMatchObject({ ok: true, to: "verifying" });
-    expect(transition("running", "restart")).toMatchObject({ ok: true, to: "queued" });
-    expect(transition("merge_queue", "restart")).toMatchObject({ ok: true, to: "queued" });
+  test("acceptance brings work to its pull request, and the merge ends it", () => {
+    for (const place of places(
+      ...(["queued", "running", "paused", "recovering", "awaiting_input", "verifying"] as const),
+    ))
+      expect(transition(place, "closeout_accepted")).toMatchObject({
+        to: { state: "merge_queue", step: "pull_request" },
+      });
+    for (const place of places("merge_queue"))
+      expect(transition(place, "merge_accepted")).toMatchObject({
+        to: { state: "merged", step: "merge" },
+      });
   });
 
-  test("explicit reverify returns queued merges and answered approvals to verification", () => {
+  test("a restart or an answer goes back to the agent from each step", () => {
+    for (const place of places("failed", "paused", "awaiting_input", "merge_queue", "recovering"))
+      expect(transition(place, "restart")).toMatchObject({
+        to: { state: "queued", step: "implement" },
+      });
+    for (const place of places("awaiting_input"))
+      expect(transition(place, "answer_received")).toMatchObject({
+        to: { state: "running", step: "implement" },
+      });
+  });
+
+  test("explicit reverify returns queued merges and answered approvals to Closeout", () => {
     const eligible: WorkItemState[] = ["merge_queue", "awaiting_input", "verifying"];
-    for (const state of eligible)
-      expect(transition(state, "reverify_requested")).toMatchObject({ ok: true, to: "verifying" });
-    for (const state of WORK_ITEM_STATES.filter((candidate) => !eligible.includes(candidate)))
-      expect(transition(state, "reverify_requested").ok).toBe(false);
-  });
-
-  test("operations without an agent turn take one direct edge", () => {
-    for (const state of [
-      "queued",
-      "running",
-      "paused",
-      "recovering",
-      "awaiting_input",
-      "verifying",
-    ] as const)
-      expect(transition(state, "closeout_accepted")).toMatchObject({ ok: true, to: "merge_queue" });
-    for (const state of ["awaiting_input", "running", "verifying"] as const)
-      expect(transition(state, "answer_completed")).toMatchObject({ ok: true, to: "completed" });
-    expect(transition("awaiting_input", "answer_stopped")).toMatchObject({
-      ok: true,
-      to: "failed",
-    });
-    for (const state of WORK_ITEM_STATES) {
-      const failure = transition(state, "work_failed");
-      if (state === "queued" || state === "merge_queue")
-        expect(failure).toMatchObject({ ok: true, to: "failed" });
-      else expect(failure.ok).toBe(false);
+    for (const place of PLACES.filter(isWorkPlace)) {
+      const result = transition(place, "reverify_requested");
+      expect(result.ok).toBe(eligible.includes(place.state));
+      if (result.ok) expect(result.to).toEqual({ state: "verifying", step: "closeout" });
     }
-  });
-
-  test("rejects an edge the table does not list", () => {
-    expect(transition("failed", "closeout_accepted")).toEqual({
-      ok: false,
-      from: "failed",
-      event: "closeout_accepted",
-      reason: "illegal_transition",
+    expect(transition({ state: "merge_queue", step: "merge" }, "lease_expired")).toMatchObject({
+      to: { state: "verifying", step: "closeout" },
     });
   });
 
@@ -83,17 +112,23 @@ describe("transition", () => {
       expect(edge.from).not.toBe("planning");
       expect(edge.to).not.toBe("planning");
     }
-    expect(transition("planning", "cancel")).toMatchObject({ ok: true, to: "cancelled" });
+    expect(transition({ state: "planning", step: null }, "cancel")).toMatchObject({
+      ok: true,
+      to: { state: "cancelled", step: null },
+    });
   });
 
-  test("cancel leaves every non-terminal state and stops on a terminal one", () => {
-    for (const state of WORK_ITEM_STATES) {
-      const result = transition(state, "cancel");
-      if (isTerminalWorkItemState(state)) {
-        expect(result).toEqual({ ok: false, from: state, event: "cancel", reason: "terminal" });
-      } else {
-        expect(result).toEqual({ ok: true, from: state, to: "cancelled", event: "cancel" });
-      }
+  test("cancel leaves every non-terminal state at its step and stops on a terminal one", () => {
+    for (const from of PLACES) {
+      const result = transition(from, "cancel");
+      expect(takesEvent(from.state, "cancel")).toBe(result.ok);
+      if (isTerminalWorkItemState(from.state))
+        expect(result).toEqual({ ok: false, from, event: "cancel", reason: "terminal" });
+      else
+        expect(result).toEqual({
+          ...{ ok: true, from, event: "cancel" },
+          to: { state: "cancelled", step: from.step },
+        });
     }
   });
 
@@ -110,5 +145,36 @@ describe("transition", () => {
       expect(seen.has(key)).toBe(false);
       seen.add(key);
     }
+  });
+});
+
+describe("the four steps", () => {
+  test("say the same step as the work wherever they change", () => {
+    for (const place of PLACES.filter(isWorkPlace)) {
+      const steps = stepsAt(place, false);
+      if (!steps || isTerminalWorkItemState(place.state)) continue;
+      expect(stepOf(steps)).toBe(place.step as WorkStep);
+    }
+  });
+
+  test("only a move changes them, and a failure stays on its step", () => {
+    for (const place of places("paused", "awaiting_input", "recovering", "manual", "cancelled"))
+      expect(stepsAt(place, false)).toBeNull();
+    expect(stepsAt({ state: "failed", step: "closeout" }, false)).toEqual({
+      ...{ implement: "done", closeout: "failed", pull_request: "open", merge: "open" },
+    });
+    expect(stepsAt({ state: "merge_queue", step: "pull_request" }, false)).toEqual({
+      ...{ implement: "done", closeout: "done", pull_request: "open", merge: "open" },
+    });
+  });
+
+  test("the merge waits for its commit only when a later step takes it", () => {
+    const merged = { state: "merged", step: "merge" } as const;
+    expect(stepsAt(merged, false)!.merge).toBe("done");
+    expect(stepsAt(merged, true)!.merge).toBe("ready");
+    expect(stepsAt({ state: "completed", step: "closeout" }, true)).toMatchObject({
+      pull_request: "skipped",
+      merge: "skipped",
+    });
   });
 });

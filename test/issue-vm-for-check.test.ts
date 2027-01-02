@@ -1,5 +1,5 @@
+import { placeWork } from "./place-work";
 import { afterEach, expect, test } from "bun:test";
-import { eq } from "drizzle-orm";
 import { FakeClock } from "../src/core";
 import { JobLoop, OutboxDispatcher, syncSteps, type WorkItemRecord } from "../src/db";
 import { Orchestrator, type OrchestratorOptions } from "../src/loop";
@@ -40,12 +40,7 @@ async function setup() {
   });
   cleanups.push(() => orchestrator.shutdown());
   const set = (state: WorkItemRecord["state"], more: { cancelRequested?: number } = {}) =>
-    seed(db, (q) =>
-      q.orm
-        .update(q.t.workItem)
-        .set({ state, ...more })
-        .where(eq(q.t.workItem.id, "one")),
-    );
+    placeWork(db, "one", state, { ...more });
   return { db, asked, set, forCheck: () => orchestrator.issueVmForCheck("one") };
 }
 

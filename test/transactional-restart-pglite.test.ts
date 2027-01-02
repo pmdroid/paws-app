@@ -1,5 +1,5 @@
+import { placeWork } from "./place-work";
 import { expect, test } from "bun:test";
-import { eq } from "drizzle-orm";
 import {
   applyDecisionSteps,
   endUsagePauseSteps,
@@ -10,25 +10,23 @@ import {
   startUsagePauseSteps,
   usagePauseSteps,
 } from "../src/db";
-import { describePglite, insertWorkItem, seed, withoutForeignKeys } from "./pglite-fixtures";
+import { describePglite, insertWorkItem, withoutForeignKeys } from "./pglite-fixtures";
 
 describePglite((open) => {
   test("restart fences stale callers, persists its handoff and rolls back failed admission", async () => {
     const { db, close } = await open();
     try {
       await insertWorkItem(db, "item");
-      await seed(db, (q) =>
-        q.orm.update(q.t.workItem).set({ state: "verifying" }).where(eq(q.t.workItem.id, "item")),
-      );
+      await placeWork(db, "item", "verifying");
       const item = (await db.run((q) => getWorkItemSteps(q, "item")))!;
       const handoff = { reason: "ci" as const, body: "Fix CI", now: 10 };
       const result = await db.transaction((q) => restartSteps(q, item, handoff));
       expect(result?.armed).toBe(true);
       expect(await db.run((q) => fixRoundsSteps(q, "item"))).toBe(1);
-      expect((await db.run((q) => listJobsSteps(q)))[0]?.payload).toMatchObject({
-        handoff: "Fix CI",
-        reason: "ci",
-      });
+      const jobs = await db.run((q) => listJobsSteps(q));
+      expect(jobs.filter((job) => "handoff" in (job.payload as object))).toMatchObject([
+        { payload: { handoff: "Fix CI", reason: "ci" } },
+      ]);
       expect(await db.transaction((q) => restartSteps(q, item, handoff))).toBeNull();
       const current = (await db.run((q) => getWorkItemSteps(q, "item")))!;
       await expect(
@@ -73,12 +71,7 @@ describePglite((open) => {
     const { db, close } = await open();
     try {
       for (const id of ["resume", "verify", "merge", "ask", "none"]) await insertWorkItem(db, id);
-      await seed(db, (q) =>
-        q.orm
-          .update(q.t.workItem)
-          .set({ state: "recovering", sessionKey: "session" })
-          .where(eq(q.t.workItem.id, "ask")),
-      );
+      await placeWork(db, "ask", "recovering", { sessionKey: "session" });
       for (const [id, decision] of [
         ["resume", { type: "resume", freshSession: true, checkpoint: null }],
         ["verify", { type: "reverify" }],

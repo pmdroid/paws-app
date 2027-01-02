@@ -1,3 +1,4 @@
+import { placeWork } from "./place-work";
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 import { eq } from "drizzle-orm";
@@ -7,11 +8,11 @@ import { confirmFakeMergePg, workspaceAdmission } from "./fake-workspace";
 import { tempStore } from "./pglite";
 import type { WorkItemState } from "../src/core";
 
-function item(
+async function item(
   db: Db,
   input: { id: string; delegationId?: string; state?: WorkItemState; position?: number },
 ) {
-  return seed(db, (q) =>
+  await seed(db, (q) =>
     q.orm.insert(q.t.workItem).values({
       id: input.id,
       delegationId: input.delegationId ?? "delegation",
@@ -24,6 +25,7 @@ function item(
       createdAt: 0,
     }),
   );
+  await placeWork(db, input.id, input.state ?? "queued");
 }
 
 function block(db: Db, blocker: string, blocked: string) {
@@ -38,7 +40,7 @@ function block(db: Db, blocker: string, blocked: string) {
 }
 
 function setState(db: Db, id: string, state: WorkItemState) {
-  return seed(db, (q) => q.orm.update(q.t.workItem).set({ state }).where(eq(q.t.workItem.id, id)));
+  return placeWork(db, id, state);
 }
 
 test("an Item starts once its blocker in the delegation merged", async () => {

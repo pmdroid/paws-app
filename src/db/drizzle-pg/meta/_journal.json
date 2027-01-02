@@ -1912,6 +1912,20 @@
       "when": 1798886472607,
       "tag": "0272_work_issue",
       "breakpoints": true
+    },
+    {
+      "idx": 273,
+      "version": "7",
+      "when": 1798888075575,
+      "tag": "0273_work_event_steps",
+      "breakpoints": true
+    },
+    {
+      "idx": 274,
+      "version": "7",
+      "when": 1798890859298,
+      "tag": "0274_step_life",
+      "breakpoints": true
     }
   ]
 }

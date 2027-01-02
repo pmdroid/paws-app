@@ -38,7 +38,7 @@ import {
 import { mockHelperModel } from "./mock-helper-model";
 import { serverPostgres, tempStore } from "./pglite";
 import { seed } from "./pglite-fixtures";
-import { seedWork } from "./plugin-rows-fixture";
+import { isSeededWork, seedWork } from "./plugin-rows-fixture";
 import { examplePlugins } from "./workflow-plugins";
 
 export const MONDAY = Date.UTC(2027, 0, 4, 7, 0);
@@ -232,10 +232,12 @@ export async function workflowWorld(
     const heads = await db.run((q) =>
       workflowRunHeadsSteps(q, { workspaceId, teams: null, limit: 1_000 }),
     );
-    return heads.toSorted(
-      (a, b) =>
-        a.createdAt - b.createdAt || a.version - b.version || (a.workflow < b.workflow ? 1 : -1),
-    );
+    return heads
+      .filter(({ itemId }) => !isSeededWork(itemId))
+      .toSorted(
+        (a, b) =>
+          a.createdAt - b.createdAt || a.version - b.version || (a.workflow < b.workflow ? 1 : -1),
+      );
   };
   const run = async (id?: string): Promise<Run> => {
     const wanted = id ?? (await runs())[0]!.id;

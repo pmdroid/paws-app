@@ -17,6 +17,7 @@ import { jsonField, jsonFromText } from "./json-text";
 import { getWorkItemRepositorySteps } from "./repositories";
 import { itemOwnerScopeRowSteps } from "./runner-eligibility";
 import { getItemPullRequestSteps } from "./stop-response";
+import { linkStepSteps } from "./work-place";
 
 export const MERGE_EXECUTION = "merge";
 export const PULL_EXECUTION = "pull-request";
@@ -92,14 +93,26 @@ export function* askDeliverySteps(
   yield* getWorkItemSteps(q, itemId, true);
   const last = yield* newestSteps(q, itemId, kind);
   if (last && isOpenExecution(last.state)) return last.id;
-  if (last) return yield* retryExecutionSteps(q, last.id, null, now, input);
-  const scope = yield* itemOwnerScopeRowSteps(q, itemId);
+  const id = last
+    ? yield* retryExecutionSteps(q, last.id, null, now, input)
+    : yield* firstAskSteps(q, kind, input, now);
+  yield* linkStepSteps(q, itemId, kind === MERGE_EXECUTION ? "merge" : "pull_request", id);
+  return id;
+}
+
+function* firstAskSteps(
+  q: Q,
+  kind: Kind,
+  input: MergeInput | PullInput,
+  now: number,
+): Steps<string> {
+  const scope = yield* itemOwnerScopeRowSteps(q, input.itemId);
   if (!scope?.workspaceId) throw new Error("This work belongs to no workspace.");
   return yield* startExecutionSteps(
     q,
     {
       ...{ workspaceId: scope.workspaceId, team: scope.teamId, allowedBy: null },
-      ...{ kind, key: `${kind}:${itemId}`, input, changes: true, limitMs: LIMIT_MS },
+      ...{ kind, key: `${kind}:${input.itemId}`, input, changes: true, limitMs: LIMIT_MS },
     },
     now,
   );

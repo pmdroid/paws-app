@@ -1,5 +1,5 @@
+import { placeWork } from "../../../../test/place-work";
 import { afterEach, describe, expect, test } from "bun:test";
-import { eq } from "drizzle-orm";
 import {
   appendCloseoutOutput,
   applyWorkItemEvent,
@@ -182,10 +182,7 @@ describe("evidence gallery budget", () => {
     for (let index = 0; index < 110; index += 1) {
       const item = `PAS-${1000 + index}`;
       await insertQueuedItem(db, { id: item, now: now - index });
-      if (index >= 10)
-        await seed(db, (q) =>
-          q.orm.update(q.t.workItem).set({ state: "merged" }).where(eq(q.t.workItem.id, item)),
-        );
+      if (index >= 10) await placeWork(db, item, "merged");
       for (let file = 0; file < 8; file += 1)
         await saveEvidence(db, {
           id: `01J${String(index).padStart(3, "0")}${file}`.padEnd(26, "Z"),

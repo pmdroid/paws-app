@@ -3,6 +3,7 @@ import { and, eq, isNull } from "drizzle-orm";
 import {
   beginGitHubAttribution,
   consumeGitHubAttributionRequest,
+  insertStartedRunSteps,
   ownerWorkspaceSteps,
   linkedIdentityMemberSteps,
   linkIdentitySteps,
@@ -111,7 +112,10 @@ export async function startWithReviewers(
       ...issue,
     }),
   );
-  await db.run((q) => insertWorkStartSteps(q, itemId, owner));
+  await db.transaction(function* (q) {
+    yield* insertWorkStartSteps(q, itemId, owner);
+    yield* insertStartedRunSteps(q, itemId, 1);
+  });
 }
 
 export async function linkReviewers(

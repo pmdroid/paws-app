@@ -1,6 +1,6 @@
+import { placeWorkSteps } from "./place-work";
 import { afterEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { eq } from "drizzle-orm";
 import { ExportResultCode, hrTimeToMilliseconds, type ExportResult } from "@opentelemetry/core";
 import { InMemorySpanExporter, type ReadableSpan } from "@opentelemetry/sdk-trace";
 import { createOpenTelemetryExporter, type ExporterSet } from "./plugin-sources";
@@ -84,7 +84,7 @@ function seedItem(db: Db, id: string, states: [WorkItemState, number][]) {
       );
       from = to;
     }
-    yield* q.exec(q.orm.update(q.t.workItem).set({ state: from }).where(eq(q.t.workItem.id, id)));
+    yield* placeWorkSteps(q, id, from);
   });
 }
 

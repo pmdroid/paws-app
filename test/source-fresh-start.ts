@@ -1,5 +1,5 @@
+import { placeWork } from "./place-work";
 import { expect } from "bun:test";
-import { eq } from "drizzle-orm";
 import type { WorkItemState } from "../src/core";
 import {
   beginImplementRun,
@@ -15,7 +15,6 @@ import {
   SESSION_MESSAGE_PATH,
   type ReadFreshIssue,
 } from "../src/session-controls";
-import { seed } from "./pglite-fixtures";
 import { sessionTimeline } from "./session-timeline";
 
 type Principal = { workspaceId: string; userId: string };
@@ -32,7 +31,7 @@ export const labelledDb = (db: Db, labels: Record<string, string>): Db =>
   );
 
 export const setState = (db: Db, itemId: string, state: WorkItemState) =>
-  seed(db, (q) => q.orm.update(q.t.workItem).set({ state }).where(eq(q.t.workItem.id, itemId)));
+  placeWork(db, itemId, state);
 
 /* Why: Presses Start fresh on the session page. */
 export async function pressStartFresh(

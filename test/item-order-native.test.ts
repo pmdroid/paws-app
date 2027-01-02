@@ -1,3 +1,4 @@
+import { placeWork } from "./place-work";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
@@ -42,9 +43,7 @@ function native(
 }
 
 function setState(db: Db, id: string, state: "merged" | "cancelled" | "running") {
-  return db.transaction((q) =>
-    q.exec(q.orm.update(q.t.workItem).set({ state }).where(eq(q.t.workItem.id, id))),
-  );
+  return placeWork(db, id, state);
 }
 
 test("two work items with no outside issue run in order", async () => {

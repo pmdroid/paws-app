@@ -1,3 +1,4 @@
+import { placeWork } from "../../test/place-work";
 import { deliverGitHub } from "../../test/github-delivery";
 import {
   memberGitHubCommit,
@@ -434,9 +435,7 @@ describe("changes-requested reviews", () => {
 
   test("wait for a running turn or evaluation, and hold the merge until the restart", async () => {
     const { db, caps, deliver, setBusy } = await setup();
-    await seed(db, (q) =>
-      q.orm.update(q.t.workItem).set({ state: "verifying" }).where(eq(q.t.workItem.id, "eng-1")),
-    );
+    await placeWork(db, "eng-1", "verifying");
     await deliver({ id: 501, state: "changes_requested" });
     expect(await handlePullReview(db, 501, caps)).toBe("wait");
 
@@ -514,9 +513,7 @@ describe("changes-requested reviews", () => {
   test("a review of an ended item is dropped", async () => {
     const { db, caps, deliver } = await setup();
     await deliver({ id: 501, state: "changes_requested" });
-    await seed(db, (q) =>
-      q.orm.update(q.t.workItem).set({ state: "cancelled" }).where(eq(q.t.workItem.id, "eng-1")),
-    );
+    await placeWork(db, "eng-1", "cancelled");
     expect(await handlePullReview(db, 501, caps)).toBe("dropped");
     expect(await resumeJobs(db)).toHaveLength(0);
   });

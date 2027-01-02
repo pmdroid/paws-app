@@ -1,3 +1,4 @@
+import { placeAllWork, placeAllWorkSteps } from "./place-work";
 import { and, asc, eq, like, sql } from "drizzle-orm";
 import { afterEach, describe, expect, test } from "bun:test";
 import {
@@ -38,7 +39,7 @@ async function opened(
   const db = withTrackers(store.db);
   await saveTrackerValues(db, { sessionDone: "ci_green", sessionQuietMinutes: 10, ...settings });
   const item = await startTestWork(db, testIssue("ACME-7"));
-  await seed(db, (q) => q.orm.update(q.t.workItem).set({ state, acceptedHead: "head-1" }));
+  await placeAllWork(db, state, { acceptedHead: "head-1" });
   await recordItemPullRequest(db, {
     itemId: item.id,
     pullNumber: 7,
@@ -159,7 +160,7 @@ describe("when Paws finishes the session", () => {
   test("a merged pull request keeps its merged response and gets no ready one", async () => {
     const { db } = await opened({ sessionDone: "ci_green" });
     await db.run(function* (q) {
-      yield* q.exec(q.orm.update(q.t.workItem).set({ state: "merged" }));
+      yield* placeAllWorkSteps(q, "merged");
     });
     expect(await finish(db, "green", OPENED + 5 * 60 * MINUTE)).toEqual([]);
     expect(await responses(db)).toEqual([]);
@@ -285,9 +286,7 @@ describe("when Paws finishes the session", () => {
       now: () => OPENED + MINUTE,
       readPullCi: async () => {
         await db.run(function* (q) {
-          yield* q.exec(
-            q.orm.update(q.t.workItem).set({ state: "running", version: sql`version + 1` }),
-          );
+          yield* placeAllWorkSteps(q, "running", { version: sql`version + 1` });
         });
         return { state: "green", checks: [] } as PullCi;
       },

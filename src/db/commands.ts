@@ -6,7 +6,7 @@ import {
   isTerminalWorkItemState,
   OUTBOX_ACTIVITY,
   parseWorkCommand,
-  transition,
+  takesEvent,
   type WorkCommand,
 } from "../core";
 import { applyWorkItemEventSteps, getWorkItemSteps, type WorkItemRecord } from "./items";
@@ -140,10 +140,10 @@ export function* applyCommandRowsSteps(
       command.source !== "dashboard" &&
       response === undefined &&
       options.keepPullRequest !== false &&
-      (item.state === "paused" || transition(item.state, "pause").ok)
+      (item.state === "paused" || takesEvent(item.state, "pause"))
     )
       return yield* pauseFromTrackerSteps(tx0, item, now, lost);
-    if (!transition(item.state, "cancel").ok) return { applied: false };
+    if (!takesEvent(item.state, "cancel")) return { applied: false };
     try {
       yield* tx0.transaction(function* (tx1) {
         if (!(yield* haltSteps(tx1, item, now))) throw new Error("Stop owner changed");

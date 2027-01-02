@@ -1,3 +1,4 @@
+import { placeWork } from "../../../../test/place-work";
 import { afterEach, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
@@ -271,9 +272,7 @@ describe("overview resource", () => {
       for (let index = 1; index <= 6; index += 1) {
         const id = `ENG-${index}`;
         await item(db, id, id, NOW - index * 10_000);
-        await seed(db, (q) =>
-          q.orm.update(q.t.workItem).set({ state: "merged" }).where(eq(q.t.workItem.id, id)),
-        );
+        await placeWork(db, id, "merged");
       }
       expect((await read(db)).issues.map(({ id }) => id).sort()).toEqual(
         ["ENG-1", "ENG-2", "ENG-3", "ENG-4", "ENG-5", "ENG-3D", "ENG-NOW"].sort(),
@@ -313,9 +312,7 @@ describe("overview resource", () => {
       ["ENG-10", "merged"],
     ] as const) {
       await insertQueuedItem(db, { id, title: state, sessionKey: "s1", now: NOW - 500 });
-      await seed(db, (q) =>
-        q.orm.update(q.t.workItem).set({ state }).where(eq(q.t.workItem.id, id)),
-      );
+      await placeWork(db, id, state);
     }
 
     const live = createLiveStatusProvider(db, { now: () => new Date(NOW), env: {} });

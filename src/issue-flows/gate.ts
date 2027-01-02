@@ -1,3 +1,4 @@
+import { blockOf, type Block } from "../core";
 import {
   carriedAcceptForSteps,
   getWorkItemSteps,
@@ -8,9 +9,8 @@ import {
   type Steps,
 } from "../db";
 import type { IssueRun } from "./flows";
-import { before, blockOf, inOrder, SHIPPED_FLOW, type FlowShape } from "./shape";
+import { before, inOrder, SHIPPED_FLOW, type FlowShape } from "./shape";
 
-type Block = NonNullable<ReturnType<typeof blockOf>>;
 export type HeldStep = "pull" | "merge";
 /* Invariant: Why the work waits, in words for a person. */
 export type FlowHold = Readonly<{ run: string; revision: number; message: string }>;
@@ -20,18 +20,22 @@ export const commitOf = ({ steps }: Pick<IssueRun, "steps">, id: string): string
   (steps[id]?.gives as { commit?: string } | undefined)?.commit ?? null;
 
 /* Invariant: The agent has begun, and nobody knows yet how the work ends. */
-export function begunWork({ steps }: Pick<IssueRun, "steps">, { implement, merge }: Block) {
+export function begunWork(
+  { started, steps }: Pick<IssueRun, "started" | "steps">,
+  { implement, merge }: Block,
+) {
   const { state, execution } = steps[merge]!;
   return (
-    ["running", "done"].includes(steps[implement]!.state) &&
+    started &&
+    steps[implement]!.state !== "skipped" &&
     !execution &&
-    ["open", "ready", "running"].includes(state)
+    ["open", "ready", "running", "failed"].includes(state)
   );
 }
 
 /* Why: The status of work lies below the flows and can't read them itself, so whoever asks for one gives it these. */
 export const FLOW_RULES = {
-  ...{ shipped: SHIPPED_FLOW, blockOf, inOrder, begunWork },
+  ...{ shipped: SHIPPED_FLOW, blockOf, inOrder },
 };
 
 export const hasHold = (
@@ -65,6 +69,7 @@ export function heldBy({ definition, steps }: IssueRun, block: Block, id: string
 export function heldNow(run: IssueRun, block: Block): string[] {
   if (!begunWork(run, block) || run.steps[block.closeout]!.state !== "done") return [];
   const next = run.steps[block.pull]!.state === "open" ? block.pull : block.merge;
+  if ([block.pull, block.merge].some((id) => run.steps[id]!.state === "failed")) return [];
   return heldBy(run, block, next).filter((id) => run.steps[id]!.state !== "open");
 }
 
@@ -107,7 +112,7 @@ export function* flowHoldSteps(
   if (!block || !hasHold(seen.definition, block, at)) return null;
   yield* getWorkItemSteps(q, itemId, true);
   const run = (yield* newestFlowSteps<FlowShape>(q, itemId))!;
-  if (!["running", "done"].includes(run.steps[block.implement]!.state)) return null;
+  if (!run.started || run.steps[block.implement]!.state === "skipped") return null;
   const commit = commitOf(run, block.closeout);
   const same = commit !== null && (yield* sameWorkSteps(q, itemId, commit, head));
   const { state } = run.steps[block[at]]!;

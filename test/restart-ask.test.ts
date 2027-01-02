@@ -44,6 +44,7 @@ import { seed, workJobs } from "./pglite-fixtures";
 import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
 import { beginMergeCall, endMergeCall } from "./merge-calls";
+import { setWork } from "./place-work";
 
 const opened: (() => Promise<void>)[] = [];
 
@@ -52,7 +53,7 @@ afterEach(async () => {
 });
 
 const setItem = (db: Db, set: Partial<typeof pgSchema.workItem.$inferInsert>) =>
-  seed(db, (q) => q.orm.update(q.t.workItem).set(set).where(eq(q.t.workItem.id, "item")));
+  setWork(db, "item", set);
 
 const setJob = (db: Db, id: number, set: Partial<typeof pgSchema.job.$inferInsert>) =>
   seed(db, (q) => q.orm.update(q.t.job).set(set).where(eq(q.t.job.id, id)));

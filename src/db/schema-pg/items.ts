@@ -5,6 +5,7 @@ import {
   RUN_STATUSES,
   WORK_ITEM_EVENT_KINDS,
   WORK_ITEM_STATES,
+  WORK_STEPS,
 } from "../../core";
 import {
   type AnyPgColumn,
@@ -388,6 +389,9 @@ export const workItemEvent = pgTable(
     at: bigint({ mode: "number" }).notNull(),
     fromState: text("from_state", { enum: WORK_ITEM_STATES }).notNull(),
     toState: text("to_state", { enum: WORK_ITEM_STATES }).notNull(),
+    /* Invariant: At which of its four steps the work was, and where the event brought it. Null before the agent begins. */
+    fromStep: text("from_step", { enum: WORK_STEPS }),
+    toStep: text("to_step", { enum: WORK_STEPS }),
     event: text().notNull(),
     kind: text({ enum: WORK_ITEM_EVENT_KINDS }).default("transition").notNull(),
     reason: text(),
@@ -402,6 +406,14 @@ export const workItemEvent = pgTable(
       sql`kind<>'restart' OR reason IN ('findings','ci','review','conflict','follow_up','answer')`,
     ),
     check("work_item_event_check_3", sql`kind<>'ask' OR reason IS NOT NULL`),
+    check(
+      "work_item_event_from_step",
+      sql`${table.fromStep} IN ('implement', 'closeout', 'pull_request', 'merge')`,
+    ),
+    check(
+      "work_item_event_to_step",
+      sql`${table.toStep} IN ('implement', 'closeout', 'pull_request', 'merge')`,
+    ),
     check(
       "work_item_event_from_state",
       sql`${table.fromState} IN ('planning', 'proposed', 'queued', 'running', 'paused', 'awaiting_input', 'recovering', 'verifying', 'failed', 'merge_queue', 'manual', 'completed', 'merged', 'cancelled')`,
@@ -567,6 +579,8 @@ export const waitRecord = pgTable(
       .references(() => workItem.id),
     reason: text().$type<WaitReason>().notNull(),
     itemState: text("item_state", { enum: WORK_ITEM_STATES }).notNull(),
+    /* Invariant: The step that waits. Null for work that nobody started. */
+    step: text({ enum: WORK_STEPS }),
     line: text().notNull(),
     detail: jsonb().$type<Record<string, unknown>>().notNull(),
     since: bigint({ mode: "number" }).notNull(),
@@ -585,6 +599,10 @@ export const waitRecord = pgTable(
     check(
       "wait_record_item_state",
       sql`${table.itemState} IN ('planning', 'proposed', 'queued', 'running', 'paused', 'awaiting_input', 'recovering', 'verifying', 'failed', 'merge_queue', 'manual', 'completed', 'merged', 'cancelled')`,
+    ),
+    check(
+      "wait_record_step",
+      sql`${table.step} IN ('implement', 'closeout', 'pull_request', 'merge')`,
     ),
     check("wait_record_at_deadline", sql`${table.atDeadline} IN ('ask', 'retry', 'fail')`),
   ],

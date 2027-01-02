@@ -56,6 +56,7 @@ import { seedRunnerLease } from "./runner-lease-seed";
 import { waitFor } from "./wait-for";
 import { fixtureRepositoryConfig } from "./fixture-agents";
 import { forGitHub } from "./github-repository";
+import { setWork } from "./place-work";
 
 const fakeAgent = new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
 
@@ -1057,7 +1058,7 @@ function setRun(db: Db, id: string, values: Values<"run">): Promise<void> {
 }
 
 function setItem(db: Db, id: string, values: Values<"workItem">): Promise<void> {
-  return seed(db, (q) => q.orm.update(q.t.workItem).set(values).where(eq(q.t.workItem.id, id)));
+  return setWork(db, id, values);
 }
 
 function setRunnerWork(db: Db, runId: string, values: Values<"runnerWork">): Promise<void> {

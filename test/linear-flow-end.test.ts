@@ -447,22 +447,11 @@ describe("a choice that somebody saved", () => {
   });
 });
 
-describe("the work and its run end in either order", () => {
-  test("a run that ends first leaves the end to the work", async () => {
-    const work = await delegated(PLAIN);
-    await work.db.run((q) =>
-      q.exec(q.orm.update(q.t.workflowRun).set({ state: "done", endedAt: START })),
-    );
-    expect(await ended(work)).toEqual([]);
-    await merge(work);
-    expect(await ended(work)).toHaveLength(1);
-    expect(await closing(work)).toEqual([MERGED, expect.stringMatching(/^ended:/)]);
-  });
-
+describe("the work and its run end at once", () => {
   /* Invariant: A race needs real PostgreSQL with several connections. */
-  test.skipIf(!postgres).each(["work", "run"] as const)(
-    "two servers that end both at once send one end, the %s first",
-    async (first) => {
+  test.skipIf(!postgres)(
+    "two servers that end both at once send one end, and the run waits for the work",
+    async () => {
       const work = await delegated(FLOW, { connections: 4 });
       work.world.afterFails(true);
       await work.states();
@@ -474,11 +463,10 @@ describe("the work and its run end in either order", () => {
         });
       const endWork = (db: Db) => completeMergedItem(db, { itemId: work.id, now: START });
       await confirm(work);
-      const [one, other] = first === "work" ? [endWork, endRun] : [endRun, endWork];
       const held = stopAfter(work.db, (text) => text.includes("for update"));
-      const winner = one(held.db);
+      const winner = endWork(held.db);
       await held.seen;
-      const loser = other(work.db);
+      const loser = endRun(work.db);
       expect(await blocked(work.db, loser)).toBe(true);
       held.go();
       await Promise.all([winner, loser]);

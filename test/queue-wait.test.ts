@@ -1,3 +1,4 @@
+import { placeWork } from "./place-work";
 import { fixtureRepositoryConfig } from "./fixture-agents";
 import { expect, test } from "bun:test";
 import { useMemorySettings } from "../src/config";
@@ -564,9 +565,7 @@ test("a place outside is told of paused and recovering work, and nothing is post
     await orchestrator.reconcileExecution();
     expect((await listOutbox(db, "session")).filter((row) => row.op === "activity")).toEqual([]);
 
-    await seed(db, (q) =>
-      q.orm.update(q.t.workItem).set({ state: "recovering" }).where(eq(q.t.workItem.id, "paused")),
-    );
+    await placeWork(db, "paused", "recovering");
     clock.advance(5 * 60_000);
     await orchestrator.reconcileExecution();
     expect(await toldOutside(db, item.id, clock.now())).toMatchObject({

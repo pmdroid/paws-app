@@ -16,6 +16,7 @@ import { createFakeCodeHost, type CodeHostPlugin } from "../src/plugins";
 import { insertWorkItemSteps, seed, withoutForeignKeys } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { NOW as RUNNER_NOW, workspaceWithRunners } from "./runner-slot-fixture";
+import { placeWork } from "./place-work";
 
 const MINUTE = 60_000;
 const NOW = Date.UTC(2026, 10, 26, 6, 0, 0);
@@ -596,9 +597,9 @@ test("readAlerts raises agent_quota_exhausted until the account's quota row clea
       q.orm
         .insert(q.t.agentAccountHealth)
         .values({ ...scope, ...health, state: "exhausted", sourceId: "s", observedAt: NOW }),
-    (q) => q.orm.update(q.t.workItem).set({ currentRunId: "run-1" }),
     (q) => q.orm.insert(q.t.usagePause).values(pause),
   );
+  await placeWork(db, "PAS-1", "paused", { currentRunId: "run-1" });
   expect((await readAlerts(db, NOW)).map((alert) => [alert.id, alert.count])).toEqual([
     ["agent_quota_exhausted:codex:acct-1", 1],
   ]);

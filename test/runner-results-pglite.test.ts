@@ -1,3 +1,4 @@
+import { placeWork } from "./place-work";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { JOB_KIND } from "../src/core";
@@ -291,19 +292,13 @@ describePglite((connect) => {
         }),
     );
     await db.run((q) => insertWorkItemSteps(q, "item"));
-    await seed(db, (q) =>
-      q.orm
-        .update(q.t.workItem)
-        .set({
-          linearIssueId: null,
-          linearIdentifier: null,
-          sessionKey: null,
-          state: "running",
-          currentRunId: "run",
-          ownerUserId: "sender",
-        })
-        .where(eq(q.t.workItem.id, "item")),
-    );
+    await placeWork(db, "item", "running", {
+      linearIssueId: null,
+      linearIdentifier: null,
+      sessionKey: null,
+      currentRunId: "run",
+      ownerUserId: "sender",
+    });
     await seedWork(db, "run", "box", { leaseUntil: 100 });
     const item = (await getWorkItem(db, "item"))!;
     const { message: row } = await insertSessionMessageOnce(db, {

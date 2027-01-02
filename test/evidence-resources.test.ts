@@ -1,5 +1,5 @@
+import { placeWork } from "./place-work";
 import { afterEach, expect, test } from "bun:test";
-import { eq } from "drizzle-orm";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -89,9 +89,7 @@ async function fixture() {
     );
   await insertQueuedItem(db, { id: "PAS-1", sessionKey: "session-mine", now: Date.now() });
   await insertQueuedItem(db, { id: "PAS-OLD", sessionKey: "session-mine" });
-  await seed(db, (q) =>
-    q.orm.update(q.t.workItem).set({ state: "merged" }).where(eq(q.t.workItem.id, "PAS-OLD")),
-  );
+  await placeWork(db, "PAS-OLD", "merged");
   await insertQueuedItem(db, { id: "PAS-2", sessionKey: "session-other", now: Date.now() });
 
   const home = mkdtempSync(join(tmpdir(), "paws-evidence-resources-"));

@@ -1,3 +1,4 @@
+import { placeWork } from "./place-work";
 import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
@@ -334,9 +335,7 @@ describeSharedPglite((store) => {
       teardownConfirmedAt: number | null,
     ) => {
       await insertWorkItem(db, name);
-      await seed(db, (q) =>
-        q.orm.update(q.t.workItem).set({ state }).where(eq(q.t.workItem.id, name)),
-      );
+      await placeWork(db, name, state);
       await seedRun(db, `run-${name}`, name, "ended");
       await seedWork(db, `run-${name}`, runner);
       await seed(db, (q) =>

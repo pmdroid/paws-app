@@ -1,3 +1,4 @@
+import { placeWork } from "./place-work";
 import { afterEach, expect, test } from "bun:test";
 import { eq, like } from "drizzle-orm";
 import { getWorkItemSteps, outsideOriginSteps, readSettingSteps, workStartSteps } from "../src/db";
@@ -181,9 +182,7 @@ test.each(["go", "later"])(
     await f.press(one!, "admin", first);
     await f.work();
     const [{ id }] = (await saved(f)) as [{ id: string }];
-    await f.db.run((q) =>
-      q.exec(q.orm.update(q.t.workItem).set({ state: "cancelled" }).where(eq(q.t.workItem.id, id))),
-    );
+    await placeWork(f.db, id, "cancelled");
     await f.press(two!, "member", "go");
     await f.work();
     expect((await f.runOf(two!)).steps.start).toMatchObject({

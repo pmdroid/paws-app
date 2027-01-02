@@ -3,12 +3,12 @@ import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test } from "bun:test";
-import { eq } from "drizzle-orm";
 import { createWorktree, ensureBareMirror, git, worktreePath } from "../acp";
 import { insertQueuedItem, insertRun, type Db, type WorkItemRecord } from "../db";
 import { setJournalSink } from "../journal";
 import { RETIRED_WORKTREE_MS, sweepWorktrees, type WorktreeSweep } from "./worktree-sweep";
 import { tempStore } from "../../test/pglite";
+import { setWork } from "../../test/place-work";
 
 const roots: string[] = [];
 const open: (() => Promise<void>)[] = [];
@@ -149,9 +149,7 @@ function updateItem(
   id: string,
   values: { state?: WorkItemRecord["state"]; linearIdentifier?: string },
 ) {
-  return db.run((q) =>
-    q.exec(q.orm.update(q.t.workItem).set(values).where(eq(q.t.workItem.id, id))),
-  );
+  return setWork(db, id, values);
 }
 
 test("removes leftover worktrees of runner-backed items unless their work runs here", async () => {

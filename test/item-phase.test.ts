@@ -1,3 +1,4 @@
+import { placeWorkSteps, placeWork } from "./place-work";
 import { afterEach, expect, test } from "bun:test";
 import { eq, sql } from "drizzle-orm";
 import {
@@ -19,7 +20,6 @@ import {
   fixTriesSteps,
   getWorkItem,
   holdForRunnerSetup,
-  insertStartedRunSteps,
   itemPhaseOperation,
   restart,
   restartLimitSteps,
@@ -54,7 +54,7 @@ import { itemIssueVmPhasesSteps } from "../src/issue-vm";
 import { dispatch } from "../src/scheduler";
 import { ownWords, runsSeenSteps } from "../src/workflows";
 import { workspaceAdmission } from "./fake-workspace";
-import { insertWorkItemSteps, seed } from "./pglite-fixtures";
+import { insertWorkItem, insertWorkItemSteps, seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { NOW, REPOSITORY, workspaceWithRunners } from "./runner-slot-fixture";
 
@@ -85,7 +85,7 @@ async function world() {
 }
 
 function setState(db: Db, id: string, state: WorkItemState) {
-  return seed(db, (q) => q.orm.update(q.t.workItem).set({ state }).where(eq(q.t.workItem.id, id)));
+  return placeWork(db, id, state);
 }
 
 const iso = (at: number) => new Date(at).toISOString();
@@ -776,7 +776,6 @@ test("somebody who may not see the run gets its meaning and a plain line", () =>
 });
 
 /* Invariant: How many of the four steps are behind the work. */
-const DONE: Partial<Record<WorkItemState, number>> = { verifying: 1, merge_queue: 2 };
 const PERSON: Partial<Record<WaitReason, string>> = {
   ...{ start_request: "starter", head_approval: "starter" },
   ...{ review: "outside", github_review: "outside" },
@@ -810,8 +809,7 @@ test("each of the 58 reasons has its meaning, the step it holds and who has to a
     for (const reason of reasons) {
       const state = stateFor(reason);
       yield* insertWorkItemSteps(q, reason, NOW);
-      if (state !== "proposed") yield* insertStartedRunSteps(q, reason, NOW, DONE[state]);
-      yield* q.exec(q.orm.update(q.t.workItem).set({ state }).where(eq(q.t.workItem.id, reason)));
+      yield* placeWorkSteps(q, reason, state);
       const scheduler = (QUEUE_WAITS as readonly string[]).includes(reason);
       yield* q.exec(
         q.orm.insert(q.t.waitRecord).values({
@@ -929,8 +927,7 @@ test("a merge wait brings its numbers, and what the agent has to do asks no pers
     for (const [id, { reason, ...detail }] of Object.entries(details)) {
       yield* insertWorkItemSteps(q, id, NOW);
       const state = "merge_queue";
-      yield* insertStartedRunSteps(q, id, NOW, DONE[state]);
-      yield* q.exec(q.orm.update(q.t.workItem).set({ state }).where(eq(q.t.workItem.id, id)));
+      yield* placeWorkSteps(q, id, state);
       yield* q.exec(
         q.orm
           .insert(q.t.waitRecord)
@@ -956,11 +953,7 @@ test("a fix round shows its try, its limit and what runs again", async () => {
     const item = (await getWorkItem(db, id))!;
     await restart(db, item, { reason, body: reason, now, limit: 3 });
   };
-  for (const id of ["one", "two", "three"])
-    await db.transaction(function* (q) {
-      yield* insertWorkItemSteps(q, id, NOW);
-      yield* insertStartedRunSteps(q, id, NOW);
-    });
+  for (const id of ["one", "two", "three"]) await insertWorkItem(db, id, NOW);
   await sendBack("one", "ci", NOW);
   await sendBack("two", "ci", NOW);
   await sendBack("two", "review", NOW + 1);
@@ -1000,8 +993,7 @@ test("work shows the steps of Paws' own flow in every state, and is a fault with
   await db.transaction(function* (q) {
     for (const state of WORK_ITEM_STATES) {
       yield* insertWorkItemSteps(q, state, NOW);
-      if (live.includes(state)) yield* insertStartedRunSteps(q, state, NOW, DONE[state]);
-      yield* q.exec(q.orm.update(q.t.workItem).set({ state }).where(eq(q.t.workItem.id, state)));
+      yield* placeWorkSteps(q, state, state);
     }
     yield* q.exec(
       q.orm.insert(q.t.job).values({
@@ -1031,9 +1023,9 @@ test("work shows the steps of Paws' own flow in every state, and is a fault with
     failed: ["failed", "failed", "implement", "fnnn"],
     merge_queue: ["waiting", null, "pr", "ddwn"],
     manual: ["paused", null, null, "wnnn"],
-    completed: ["done", "completed", null, ""],
-    merged: ["done", "merged", null, ""],
-    cancelled: ["cancelled", "cancelled", null, ""],
+    completed: ["done", "completed", null, "ddcc"],
+    merged: ["done", "merged", null, "dddd"],
+    cancelled: ["cancelled", "cancelled", null, "cccc"],
   });
   await seed(db, (q) => q.orm.delete(q.t.workflowRun));
   const lost = await read();
@@ -1057,6 +1049,8 @@ test("the status of 200 items takes as many queries as that of one, and writes n
   await db.transaction(function* (q) {
     for (const id of ids) {
       yield* insertWorkItemSteps(q, id, NOW);
+      // Why: The work has this flow in place of Paws' own.
+      yield* q.exec(q.orm.delete(q.t.workflowRun).where(eq(q.t.workflowRun.itemId, id)));
       const run = yield* addWorkflowRunSteps(
         q,
         {

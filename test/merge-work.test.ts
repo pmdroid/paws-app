@@ -1,5 +1,6 @@
+import { placeWork } from "./place-work";
 import { expect, test } from "bun:test";
-import { eq, sql } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 import { isMergeWork, JOB_KIND } from "../src/core";
 import {
   cancelOpenJobs,
@@ -11,7 +12,6 @@ import {
   recordRebaseReturn,
   type Db,
 } from "../src/db";
-import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 
 const samples = [
@@ -58,9 +58,7 @@ test("cancelling the merge lane cancels a merge job", async () => {
 
 async function insertMergeQueueItem(db: Db, id: string): Promise<void> {
   await insertQueuedItem(db, { id });
-  await seed(db, (q) =>
-    q.orm.update(q.t.workItem).set({ state: "merge_queue" }).where(eq(q.t.workItem.id, id)),
-  );
+  await placeWork(db, id, "merge_queue");
 }
 
 async function userTurn(db: Db, itemId: string, now: number): Promise<number> {

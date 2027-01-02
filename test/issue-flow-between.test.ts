@@ -25,7 +25,8 @@ afterEach(async () => {
 const FIRST = "a".repeat(40);
 const FIXED = "b".repeat(40);
 const LANDED = "c".repeat(40);
-const MOVED = "The work went on, so this no longer counts. Look at it again.";
+const MOVED = "The run went on. Look at it again.";
+const WENT_ON = "The work went on, so this no longer counts. Look at it again.";
 const LATER = 900_000;
 
 async function open(text = flowFile("ask-after"), connections = 1) {
@@ -119,6 +120,10 @@ describe("a decision after Closeout and one after the pull request", () => {
     await work.pass(FIXED);
     expect(await world.answer("A-1", "land", "go", "bo", land)).toEqual({
       ...{ kind: "refused", reason: MOVED },
+    });
+    const between = await world.runOf("A-1");
+    expect(await world.answer("A-1", "land", "go", "bo", between)).toEqual({
+      ...{ kind: "refused", reason: WENT_ON },
     });
     expect(await work.states()).toEqual({ ...CLOSED, ok: "asking", after: "open" });
     expect((await world.runOf("A-1")).steps.ok).toEqual({ state: "asking" });

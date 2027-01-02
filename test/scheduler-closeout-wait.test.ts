@@ -1,3 +1,4 @@
+import { placeWork } from "./place-work";
 import { expect, test } from "bun:test";
 import { JOB_KIND } from "../src/core";
 import {
@@ -57,10 +58,7 @@ async function fixture(waits: { id: string; since: number }[]) {
     await insertQueuedItem(db, { id: wait.id, now: 1 + index });
     await saveSchedulingContext(db, { itemId: wait.id, priority: 4 });
     const run = (await insertRun(db, { itemId: wait.id, now: 1, status: "active" })).id;
-    await exec(
-      db,
-      sql`UPDATE work_item SET state='verifying',current_run_id=${run} WHERE id=${wait.id}`,
-    );
+    await placeWork(db, wait.id, "verifying", { currentRunId: run });
     jobs.set(
       wait.id,
       await enqueueJob(db, {

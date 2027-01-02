@@ -472,9 +472,26 @@ const list = {
     ...listed,
   ],
 };
+const placesOf = (
+  source: string,
+  label: string,
+  chosen: number | null,
+  ...names: readonly string[]
+) => {
+  const places = names.map((name) => ({ id: name, name }));
+  return {
+    [`/api/settings/new-issue-place?source=${source}`]: {
+      ...{ source, label, connection: `${source}-1`, revision: 4, places },
+      ...{ chosen: chosen === null ? null : places[chosen]!, elsewhere: null },
+    },
+  };
+};
 const api = {
   ...statusApi(),
   [PACKAGES]: packages,
+  ...placesOf("linear", "Linear", 0, "Platform", "Website"),
+  ...placesOf("jira", "Jira", null, "Web (WEB)", "Billing (BILL)"),
+  ...placesOf("github-issues", "GitHub Issues", 0, "acme/site"),
   "/api/settings/restart": RESTART,
   [LIST]: list,
   [`${LIST}?health=1`]: { health },

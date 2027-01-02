@@ -1,3 +1,4 @@
+import { placeWork } from "./place-work";
 import { TEST_AGENTS } from "./agent-facts";
 import { fixtureRepositoryConfig, useFixtureAgents } from "./fixture-agents";
 import { afterEach, expect, test } from "bun:test";
@@ -24,7 +25,7 @@ import { useMemorySettings } from "../src/config";
 import { Orchestrator } from "../src/loop";
 import { tempStore } from "./pglite";
 import { workspaceWithRunners, NOW } from "./runner-slot-fixture";
-import { bindFixtureRepository, seed } from "./pglite-fixtures";
+import { bindFixtureRepository } from "./pglite-fixtures";
 import { eq } from "drizzle-orm";
 
 const cleanups: (() => Promise<void> | void)[] = [];
@@ -102,9 +103,7 @@ test("a second worker whose paws.yaml names other agents goes on with the saved 
   const a = worker(db, one);
   const run = await a.ensureRun((await getWorkItem(db, queued.id))!);
   await a.saveCandidate(run.id, candidate);
-  await seed(db, (q) =>
-    q.orm.update(q.t.workItem).set({ state: "running" }).where(eq(q.t.workItem.id, queued.id)),
-  );
+  await placeWork(db, queued.id, "running");
   const b = worker(db, two);
   expect((await b.ensureRun((await getWorkItem(db, queued.id))!)).id).toBe(run.id);
   expect(await b.profileSnapshot(run.id)).toEqual({

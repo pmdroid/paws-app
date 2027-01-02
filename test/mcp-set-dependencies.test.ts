@@ -1,3 +1,4 @@
+import { placeWork } from "./place-work";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
@@ -323,9 +324,7 @@ test("A waits for B until B merges, and the tool answers each blocker's key and 
   const started = await startWork(db, { actor: ADA, itemId: a.id });
   expect(started.ok).toBe(true);
   expect(await itemReadiness(db, a.id, "start")).toBe("blocked");
-  await db.transaction((q) =>
-    q.exec(q.orm.update(q.t.workItem).set({ state: "merged" }).where(eq(q.t.workItem.id, b.id))),
-  );
+  await placeWork(db, b.id, "merged");
   await seed(db, (q) =>
     q.orm.insert(q.t.remoteMergeFact).values({
       itemId: b.id,
@@ -358,9 +357,7 @@ test("a cycle through finished work is refused, not an error", async () => {
   const [a, b] = [await add(db), await add(db)];
   const call = await connect(db);
   expect((await call(a.key, [b.key])).isError).toBe(false);
-  await db.transaction((q) =>
-    q.exec(q.orm.update(q.t.workItem).set({ state: "cancelled" }).where(eq(q.t.workItem.id, a.id))),
-  );
+  await placeWork(db, a.id, "cancelled");
   expect((await call(b.key, [a.key])).body.code).toBe("dependency_cycle");
   expect(await blockersOf(db, b.id)).toEqual([]);
 });
@@ -406,11 +403,7 @@ test("more than 20 blockers, finished work and a read-only connection are refuse
   const call = await connect(db);
   expect((await call(target.key, many)).body.code).toBe("too_many_dependencies");
   expect((await call(target.key, many.slice(0, 20))).isError).toBe(false);
-  await db.transaction((q) =>
-    q.exec(
-      q.orm.update(q.t.workItem).set({ state: "completed" }).where(eq(q.t.workItem.id, target.id)),
-    ),
-  );
+  await placeWork(db, target.id, "completed");
   expect((await call(target.key, [])).body.code).toBe("work_finished");
   const readOnly = await connect(db, [RUNTIME_READ_SCOPE]);
   expect(await readOnly.tools()).not.toContain("set_dependencies");
@@ -568,9 +561,7 @@ test("follow-up links can change by hand", async () => {
 test("an MCP blocker edit keeps a queued reverify job on the new item version", async () => {
   const db = await openStore();
   const [a, b] = [await add(db), await add(db)];
-  await db.transaction((q) =>
-    q.exec(q.orm.update(q.t.workItem).set({ state: "verifying" }).where(eq(q.t.workItem.id, a.id))),
-  );
+  await placeWork(db, a.id, "verifying");
   const jobId = await enqueueJob(db, {
     queue: "run.reverify",
     payload: { itemId: a.id },

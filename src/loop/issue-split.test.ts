@@ -1,3 +1,4 @@
+import { placeWork } from "../../test/place-work";
 import { afterEach, expect, test } from "bun:test";
 import { wireSources } from "../../test/wire-sources";
 import { FakeClock } from "../core";
@@ -117,14 +118,7 @@ async function workspace(splits: Partial<SplitSettings> = {}) {
       );
     });
     const run = await db.run((q) => insertRunSteps(q, { itemId: id, now: 0 }));
-    await db.run((q) =>
-      q.exec(
-        q.orm
-          .update(q.t.workItem)
-          .set({ state: "running", currentRunId: run.id })
-          .where(eq(q.t.workItem.id, id)),
-      ),
-    );
+    await placeWork(db, id, "running", { currentRunId: run.id });
     const record = (await db.run((q) => getWorkItemSteps(q, id)))!;
     const asked: string[] = [];
     const tools = await splitToolsFor({
@@ -215,14 +209,7 @@ test("a part of a split cannot split, and its rounds question offers no Split", 
   expect(await db.transaction((q) => fileAutoSplitSteps(q, "parent", 30))).toBe(true);
   const [child] = await db.run((q) => listWorkGroupChildrenSteps(q, "parent"));
   const run = await db.run((q) => insertRunSteps(q, { itemId: child!.id, now: 40 }));
-  await db.run((q) =>
-    q.exec(
-      q.orm
-        .update(q.t.workItem)
-        .set({ state: "running", currentRunId: run.id })
-        .where(eq(q.t.workItem.id, child!.id)),
-    ),
-  );
+  await placeWork(db, child!.id, "running", { currentRunId: run.id });
   const record = (await db.run((q) => getWorkItemSteps(q, child!.id)))!;
   const tools = await splitToolsFor({
     ...{ store: db, item: record, runId: run.id, repository: "acme/app", settings },
@@ -421,14 +408,7 @@ test("a split parent closes with links only after every part merges", async () =
       ),
     );
   for (const [index, child] of children.entries()) {
-    await db.run((q) =>
-      q.exec(
-        q.orm
-          .update(q.t.workItem)
-          .set({ state: "merge_queue" })
-          .where(eq(q.t.workItem.id, child.id)),
-      ),
-    );
+    await placeWork(db, child.id, "merge_queue");
     await recordConfirmedRemoteMerge(db, {
       ...{
         itemId: child.id,

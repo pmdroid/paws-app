@@ -8,8 +8,8 @@ import {
   FLOW_QUEUE,
   recordConfirmedRemoteMergeSteps,
 } from "../src/db";
-import type { WorkItemState } from "../src/core";
-import { BLOCK, SHIPPED, SHIPPED_FLOW } from "../src/issue-flows";
+import { BLOCK, type WorkItemState } from "../src/core";
+import { SHIPPED, SHIPPED_FLOW } from "../src/issue-flows";
 import { MOST_TEXT } from "../src/issue-flows/flows";
 import { closeClosedIssueTasks } from "../src/loop";
 import {
@@ -730,7 +730,10 @@ describe("how the work ends its flow", () => {
     await world.hand("A-2");
     await goTo(world, "A-2", "failed");
     await world.settle();
-    expect(await world.runOf("A-2")).toMatchObject({ state: "running", endedAt: null });
+    expect(await world.runOf("A-2")).toMatchObject({
+      ...{ state: "stopped", closed: null, endedAt: null },
+      steps: { implement: { state: "failed" } },
+    });
     const { id } = await world.itemOf("A-2");
     await applyWorkItemEvent(world.db, id, "restart", { now: world.clock.now() });
     await merge(world, "A-2", "c".repeat(40));
@@ -761,7 +764,8 @@ describe("how the work ends its flow", () => {
     expect(statesOf(await world.runOf("A-2")).go).toBe("open");
     await world.workflows.repair();
     await world.settle();
-    expect(world.told).toEqual([]);
+    expect(world.told).toEqual(["d".repeat(40)]);
+    expect(statesOf(await world.runOf("A-2")).go).toBe("open");
     world.clock.advance(61_000);
     await world.workflows.repair();
     await world.workflows.repair();

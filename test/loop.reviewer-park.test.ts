@@ -1,3 +1,4 @@
+import { placeAllWork } from "./place-work";
 import {
   askedQuestions,
   attachTestWork,
@@ -255,7 +256,7 @@ async function verified(
         await seedCredential(db, id, agent, clock.now());
       }
       await this.reattach(true);
-      await db.run((q) => q.exec(q.orm.update(q.t.workItem).set({ state: "verifying" })));
+      await placeAllWork(db, "verifying");
       const jobId = await this.enqueueReverify();
       await this.drainReverify();
       return (await this.reverifyJobs()).find((job) => job.id === jobId)!;

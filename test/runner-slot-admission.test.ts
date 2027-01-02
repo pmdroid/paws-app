@@ -1,3 +1,4 @@
+import { placeWork } from "./place-work";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { JOB_KIND, type RunnerStatus } from "../src/core";
@@ -400,9 +401,7 @@ test("admission includes teardown occupancy that placement still considers full"
   const id = await pair("agentbox");
   await queue("old");
   const run = await insertRun(db, { itemId: "old", now: NOW, status: "ended" });
-  await seed(db, (q) =>
-    q.orm.update(q.t.workItem).set({ state: "completed" }).where(eq(q.t.workItem.id, "old")),
-  );
+  await placeWork(db, "old", "completed");
   await insertRunnerWork(db, {
     runId: run.id,
     runnerId: id,
@@ -740,8 +739,8 @@ test("waiting for a full runner does not name the previous runner", async () => 
         .set({ endedAt: NOW, leaseUntil: NOW - 1, teardownConfirmedAt: NOW })
         .where(eq(q.t.runnerWork.runId, occupant.id)),
     (q) => q.orm.update(q.t.run).set({ status: "ended" }).where(eq(q.t.run.id, occupant.id)),
-    (q) => q.orm.update(q.t.workItem).set({ state: "merged" }).where(eq(q.t.workItem.id, "busy")),
   );
+  await placeWork(db, "busy", "merged");
   expect(await pass()).toEqual(["pinned"]);
   expect(
     (await schedulerRunnerSlots(db, NOW)).find((row) => row.itemId === "pinned")?.runnerId,
@@ -780,8 +779,8 @@ async function pinnedBehindFullRunner(pinnedWaits: boolean) {
       teardownConfirmedAt: NOW - 1,
     });
   }
-  const free = (runId: string, itemId: string) =>
-    seed(
+  const free = async (runId: string, itemId: string) => {
+    await seed(
       db,
       (q) =>
         q.orm
@@ -789,8 +788,9 @@ async function pinnedBehindFullRunner(pinnedWaits: boolean) {
           .set({ endedAt: NOW, leaseUntil: NOW - 1, teardownConfirmedAt: NOW })
           .where(eq(q.t.runnerWork.runId, runId)),
       (q) => q.orm.update(q.t.run).set({ status: "ended" }).where(eq(q.t.run.id, runId)),
-      (q) => q.orm.update(q.t.workItem).set({ state: "merged" }).where(eq(q.t.workItem.id, itemId)),
     );
+    await placeWork(db, itemId, "merged");
+  };
   return { db, pair, pass, agentbox, occupy, free: () => free(occupant, "busy") };
 }
 
@@ -846,8 +846,8 @@ test("a resume takes a freed slot and newer work goes elsewhere", async () => {
     });
     return run.id;
   };
-  const free = (runId: string, itemId: string) =>
-    seed(
+  const free = async (runId: string, itemId: string) => {
+    await seed(
       db,
       (q) =>
         q.orm
@@ -855,8 +855,9 @@ test("a resume takes a freed slot and newer work goes elsewhere", async () => {
           .set({ endedAt: NOW, leaseUntil: NOW - 1, teardownConfirmedAt: NOW })
           .where(eq(q.t.runnerWork.runId, runId)),
       (q) => q.orm.update(q.t.run).set({ status: "ended" }).where(eq(q.t.run.id, runId)),
-      (q) => q.orm.update(q.t.workItem).set({ state: "merged" }).where(eq(q.t.workItem.id, itemId)),
     );
+    await placeWork(db, itemId, "merged");
+  };
   const busy: string[] = [];
   busy.push(await occupy("h1", hetzner));
   busy.push(await occupy("a1", agentbox));

@@ -137,6 +137,8 @@ export async function seedWorkflows(db: Db) {
     ...{ workspaceId: "other", userId: "admin", role: "admin", active: true, teamIds: [], now: 1 },
   });
   await db.transaction(function* (q) {
+    /* Why: These tests look at the runs they begin, not at those of the seeded work. */
+    yield* q.exec(q.orm.delete(q.t.workflowRun));
     yield* saveWorkflowSourceSteps(q, "w", "acme/app");
     yield* saveWorkflowTeamSteps(q, "w", {
       ...{ name: "support", people: ["member"], repositories: ["acme/app", "acme/web"] },

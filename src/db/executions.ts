@@ -1,5 +1,19 @@
 import { storedRow } from "./stored-row";
-import { and, desc, eq, gt, gte, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
+import {
+  and,
+  desc,
+  eq,
+  gt,
+  gte,
+  inArray,
+  isNotNull,
+  isNull,
+  lte,
+  ne,
+  not,
+  or,
+  sql,
+} from "drizzle-orm";
 import { DEFAULT_LEASE_MS, storable, ulid } from "../core";
 import { journalCaught } from "../journal";
 import type { Q, Steps } from "./db";
@@ -14,7 +28,7 @@ import {
   reenqueueJobSteps,
   type Job,
 } from "./jobs";
-import { executionHooks } from "./execution-kinds";
+import { executionHooks, heldForSending, neverSent, wasNeverSent } from "./execution-kinds";
 import { releaseExecutionIssueVmSteps } from "./issue-vms";
 import { jsonField, jsonFromText } from "./json-text";
 import { endExecutionHelperSteps } from "./runner-helpers";
@@ -194,10 +208,29 @@ function* addExecutionSteps(
   now: number,
   sent?: Sent,
 ): Steps<string | null> {
+  const id = yield* insertExecutionSteps(q, input, number, now, sent);
+  if (id !== null) yield* enqueueExecutionJobSteps(q, id, now, sent?.until);
+  return id;
+}
+
+const enqueueExecutionJobSteps = (q: Q, id: string, now: number, runAt?: number) =>
+  enqueueJobOnceSteps(q, {
+    queue: EXECUTION_QUEUE,
+    jobKey: executionJobKey(id),
+    payload: { execution: id },
+    ...(runAt === undefined ? {} : { runAt }),
+    now,
+  });
+
+function* insertExecutionSteps(
+  q: Q,
+  input: NewExecution,
+  number: number,
+  now: number,
+  sent?: Sent,
+): Steps<string | null> {
   const id = ulid(now);
-  const state = sent
-    ? { state: "away" as const, starts: 1, dispatchId: sent.dispatchId, deadlineAt: sent.until }
-    : { state: "waiting" as const };
+  const state = sent ? sentState(sent) : { state: "waiting" as const };
   const made = yield* q.one(
     q.orm
       .insert(q.t.execution)
@@ -205,16 +238,67 @@ function* addExecutionSteps(
       .onConflictDoNothing()
       .returning({ id: q.t.execution.id }),
   );
-  if (!made) return null;
-  yield* enqueueJobOnceSteps(q, {
-    queue: EXECUTION_QUEUE,
-    jobKey: executionJobKey(id),
-    payload: { execution: id },
-    ...(sent ? { runAt: sent.until } : {}),
-    now,
-  });
+  return made ? id : null;
+}
+
+/* Invariant: For work that waits until whoever drives it can send its command. It has no job, since nothing is to be done for it
+ * here. The caller has ended the number before it, or that one only saves its work.
+ */
+export function* holdForSendingSteps(q: Q, input: NewExecution, now: number): Steps<string> {
+  const last = yield* newestExecutionSteps(q, input.workspaceId, input.key);
+  const id = yield* insertExecutionSteps(q, input, (last?.number ?? 0) + 1, now);
+  if (id === null) throw new Error("The execution before is still open");
   return id;
 }
+
+/* Invariant: `working` says that its turn has come, and its command is being made. */
+export function* setHeldStateSteps(q: Q, id: string, state: "waiting" | "working"): Steps<void> {
+  const { execution: e } = q.t;
+  yield* q.exec(
+    q.orm
+      .update(e)
+      .set({ state })
+      .where(and(eq(e.id, id), isNull(e.dispatchId), isNull(e.endedAt))),
+  );
+}
+
+/* Invariant: Gives the one that waited its command, in the transaction that saves that. Its time counts from here, and it gets
+ * the next number when another one of its key failed in between.
+ */
+export function* sendHeldExecutionSteps(
+  q: Q,
+  id: string,
+  {
+    team,
+    input,
+    allowedBy,
+    limitMs,
+  }: Pick<NewExecution, "team" | "input" | "allowedBy" | "limitMs">,
+  sent: Sent,
+  now: number,
+): Steps<void> {
+  const row = yield* lockExecutionSteps(q, id);
+  if (!row || !isOpenExecution(row.state) || row.dispatchId !== null)
+    throw new Error("This execution doesn't wait to be sent");
+  const newest = (yield* newestExecutionSteps(q, row.workspaceId, row.key))!;
+  const { execution: e } = q.t;
+  yield* q.exec(
+    q.orm
+      .update(e)
+      .set({
+        ...{ team, input: input ?? {}, allowedBy, limitMs },
+        number: newest.id === id ? row.number : newest.number + 1,
+        ...sentState(sent),
+      })
+      .where(eq(e.id, id)),
+  );
+  yield* enqueueExecutionJobSteps(q, id, now, sent.until);
+}
+
+const sentState = ({ dispatchId, until }: Sent) => ({
+  ...{ state: "away" as const, starts: 1 },
+  ...{ dispatchId, deadlineAt: until },
+});
 
 /* Invariant: For a command whose preparation somebody else did. It is saved in the transaction that saves the command,
  * so a control plane that dies before leaves nothing behind. The caller has ended the number before it.
@@ -366,7 +450,7 @@ function* endExecutionSteps(
   yield* endExecutionHelperSteps(q, row.id, now);
   yield* releaseExecutionIssueVmSteps(q, row.id, now);
   yield* closeExecutionJobSteps(q, row.id, now);
-  yield* wakeForEndSteps(q, row.id, now);
+  if (!wasNeverSent(row)) yield* wakeForEndSteps(q, row.id, now);
 }
 
 function* wakeForEndSteps(q: Q, id: string, now: number) {
@@ -851,7 +935,10 @@ export function* repairExecutionsSteps(q: Q, now: number, limit = 200): Steps<nu
       .from(e)
       .leftJoin(j, jobOf("execution:"))
       .where(
-        and(isNull(e.endedAt), or(isNull(j.id), inArray(j.status, ["done", "cancelled", "dead"]))),
+        and(
+          ...[isNull(e.endedAt), not(heldForSending(e))],
+          or(isNull(j.id), inArray(j.status, ["done", "cancelled", "dead"])),
+        ),
       )
       .limit(limit),
   );
@@ -884,7 +971,12 @@ export function* repairExecutionsSteps(q: Q, now: number, limit = 200): Steps<nu
       .select({ id: e.id })
       .from(e)
       .leftJoin(j, jobOf("ended:"))
-      .where(and(lte(e.endedAt, now), gt(e.endedAt, now - WAKE_KEPT_MS), isNull(j.id)))
+      .where(
+        and(
+          ...[lte(e.endedAt, now), gt(e.endedAt, now - WAKE_KEPT_MS)],
+          ...[isNull(j.id), not(neverSent(e))],
+        ),
+      )
       .limit(limit),
   );
   const givenUp = yield* q.all(

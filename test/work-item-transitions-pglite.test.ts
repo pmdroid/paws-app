@@ -31,6 +31,7 @@ import {
 } from "../src/db";
 import { insertWorkItem, json, withoutForeignKeys } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
+import { placeWork } from "./place-work";
 
 function parsed(value: unknown): Record<string, unknown> {
   return (typeof value === "string" ? JSON.parse(value) : value) as Record<string, unknown>;
@@ -53,18 +54,11 @@ type ItemValues = {
 async function item(db: Db, id: string, values: ItemValues = {}): Promise<WorkItemRecord> {
   await withoutForeignKeys(db);
   await insertWorkItem(db, id);
-  const { checkpoint, ...columns } = { state: "running" as const, ...values };
-  await db.run((q) =>
-    q.exec(
-      q.orm
-        .update(q.t.workItem)
-        .set({
-          ...columns,
-          ...(checkpoint === undefined ? {} : { checkpoint: json(db, checkpoint) }),
-        })
-        .where(eq(q.t.workItem.id, id)),
-    ),
-  );
+  const { checkpoint, state = "running", ...columns } = values;
+  await placeWork(db, id, state, {
+    ...columns,
+    ...(checkpoint === undefined ? {} : { checkpoint: json(db, checkpoint) }),
+  });
   return (await db.run((q) => getWorkItemSteps(q, id)))!;
 }
 
@@ -571,7 +565,7 @@ describe("postgres", () => {
       expect(await db.transaction((q) => deferWorkItemSteps(q, running, input))).toBe(true);
       expect((await read(db, "d")).state).toBe("recovering");
       expect((await db.run((q) => getRunSteps(q, "d-run")))?.status).toBe("lost");
-      const [job] = await jobs(db);
+      const job = (await jobs(db)).find(({ queue }) => queue === JOB_KIND.resume);
       expect(job).toMatchObject({ queue: JOB_KIND.resume, jobKey: "resume:d:1", runAt: 150 });
       expect(job!.payload).toMatchObject({
         itemId: "d",

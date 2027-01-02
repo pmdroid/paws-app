@@ -1,3 +1,4 @@
+import { placeWork } from "./place-work";
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -10,6 +11,7 @@ import {
   nativeItemVisibilityKey,
   openLocalWorkspace,
   saveCheckpoint,
+  insertStartedRunSteps,
   saveItemDependenciesSteps,
   type Db,
   type WorkspaceSession,
@@ -63,12 +65,7 @@ let made = 0;
 
 const pass = (id: string, baseSha: string, headSha: string) =>
   saveCheckpoint(store, id, { phase: "verifying", baseSha, wipCommit: headSha }).then(() =>
-    seed(store, (q) =>
-      q.orm
-        .update(q.t.workItem)
-        .set({ state: "completed", acceptedHead: headSha })
-        .where(eq(q.t.workItem.id, id)),
-    ),
+    placeWork(store, id, "completed", { acceptedHead: headSha }),
   );
 
 // Why: Started as the owner starts it, because more work begins like the work that it goes on from.
@@ -211,6 +208,7 @@ test("more work goes on from the change, and accepting it finishes both", async 
       ...{ position: 0, branchName: `paws/${waiting}`, createdAt: 1 },
     }),
   );
+  await store.transaction((q) => insertStartedRunSteps(q, waiting, 1));
   await store.transaction((q) =>
     saveItemDependenciesSteps(q, waiting, [{ kind: "item", ref: first.item.id }]),
   );
@@ -245,9 +243,7 @@ test("the owner can ask again after more work was cancelled", async () => {
   expect((await ask(item.id)).status).toBe(200);
   const { moreWork } = (await api("GET", { item: item.id })).body;
   const next = (await listWorkItems(store)).find(({ key }) => key === moreWork.key)!;
-  await seed(store, (q) =>
-    q.orm.update(q.t.workItem).set({ state: "cancelled" }).where(eq(q.t.workItem.id, next.id)),
-  );
+  await placeWork(store, next.id, "cancelled");
   expect((await api("GET", { item: item.id })).body.moreWork).toBeNull();
   expect((await ask(item.id)).status).toBe(200);
   expect((await api("GET", { item: item.id })).body.moreWork.key).not.toBe(moreWork.key);

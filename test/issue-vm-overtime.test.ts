@@ -1,3 +1,4 @@
+import { placeWork } from "./place-work";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { JOB_KIND, type WorkItemState } from "../src/core";
@@ -90,8 +91,7 @@ const vms = (db: Db) =>
     IssueVm[]
   >;
 
-const setState = (db: Db, state: WorkItemState) =>
-  seed(db, (q) => q.orm.update(q.t.workItem).set({ state }).where(eq(q.t.workItem.id, ITEM)));
+const setState = (db: Db, state: WorkItemState) => placeWork(db, ITEM, state);
 
 async function sweepUntil(w: World, until: number) {
   while (w.clock.t < until) {
@@ -137,11 +137,6 @@ async function turn(w: World, command = "turn-1") {
   await seed(
     w.db,
     (q) =>
-      q.orm
-        .update(q.t.workItem)
-        .set({ currentRunId: run.id, state: "running" })
-        .where(eq(q.t.workItem.id, ITEM)),
-    (q) =>
       q.orm.insert(q.t.runnerCommand).values({
         id: command,
         runnerId: "vm-runner",
@@ -163,6 +158,7 @@ async function turn(w: World, command = "turn-1") {
         leaseUntil: expiresAt + 60 * MINUTE,
       }),
   );
+  await placeWork(w.db, ITEM, "running", { currentRunId: run.id });
   return { runId: run.id, command, expiresAt };
 }
 
@@ -207,8 +203,9 @@ test("a runner that never reports a result loses its VM 10 minutes after the com
   });
   expect(await getRun(w.db, runId)).toMatchObject({ status: "lost" });
   expect(await getWorkItem(w.db, ITEM)).toMatchObject({ state: "recovering" });
-  expect((await listJobs(w.db)).filter(({ status }) => status === "pending")).toMatchObject([
-    { queue: JOB_KIND.resume, payload: { itemId: ITEM, runId, reason: "transient_failure" } },
+  const resumes = (await listJobs(w.db)).filter(({ queue }) => queue === JOB_KIND.resume);
+  expect(resumes).toMatchObject([
+    { status: "pending", payload: { itemId: ITEM, runId, reason: "transient_failure" } },
   ]);
   expect(await notes(w.db)).toEqual([
     "The VM gave no result 10 minutes after its turn's time was over, so Paws deleted it.",

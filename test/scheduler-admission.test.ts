@@ -1,3 +1,4 @@
+import { placeWork } from "./place-work";
 import { pickUpWork } from "./pickup";
 import assert from "node:assert/strict";
 import { test } from "bun:test";
@@ -189,7 +190,7 @@ test("work blocked by an issue is admitted only after that issue's work is merge
     const blocked = await startTestWork(db, testIssue("DEP-3", { id: "b", blockedBy: ["a"] }));
     for (const { id } of [blocker, blocked]) await bindWorkItemRepository(db, id, repository);
     assert.deepEqual(await workspaceDispatch(db, { now: 1000 }), [blocker.id]);
-    await exec(db, sql`UPDATE work_item SET state='merged' WHERE id=${blocker.id}`);
+    await placeWork(db, blocker.id, "merged");
     assert.deepEqual(await workspaceDispatch(db, { now: 1001 }), []);
     await confirmFakeMergePg(db, blocker.id);
     assert.deepEqual(await workspaceDispatch(db, { now: 1002 }), [blocked.id]);

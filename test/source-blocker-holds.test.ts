@@ -1,3 +1,4 @@
+import { placeWork } from "./place-work";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
@@ -133,9 +134,7 @@ async function waiting(labels: readonly string[]) {
         mergeSha: MERGE,
         confirmedAt: Date.now(),
       });
-      await seed(db, (q) =>
-        q.orm.update(q.t.workItem).set({ state: "merged" }).where(eq(q.t.workItem.id, blocker)),
-      );
+      await placeWork(db, blocker, "merged");
     },
     closeBlocker: async (
       outcome: "completed" | "cancelled" | "withdrawn",

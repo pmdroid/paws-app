@@ -1,3 +1,4 @@
+import { placeWork } from "./place-work";
 import { followTurn } from "./followed-turn";
 import { runnerAgentRules } from "../src/plugins";
 import { answeredCandidate } from "./published-candidate";
@@ -666,7 +667,7 @@ async function mergeQueueItemOnFullRunner(snapshot = false) {
   await exec(sql`UPDATE runner SET status='active' WHERE id=${runners.b}`);
   await context.work.heartbeat(runners.a);
   await context.work.heartbeat(runners.b);
-  await exec(sql`UPDATE work_item SET state='verifying' WHERE id=${record.id}`);
+  await placeWork(context.db, record.id, "verifying");
   await exec(
     sql`INSERT INTO merge_queue_entry(item_id,repository,ready_at) VALUES(${record.id},'fixture/repository',${context.now})`,
   );

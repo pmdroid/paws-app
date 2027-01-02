@@ -17,6 +17,7 @@ import { getWorkItemSteps, type WorkItemRecord } from "./items";
 import { itemOwnerScopeRowSteps } from "./runner-eligibility";
 import { RUNNER_EXECUTION, runExecutionSteps } from "./runner-executions";
 import type { workExecution } from "./schema-pg";
+import { linkStepSteps } from "./work-place";
 import { itemWorkRunSteps } from "./turn-executions";
 
 export type WorkExecution = typeof workExecution.$inferSelect;
@@ -65,6 +66,7 @@ export function* askWorkSteps(q: Q, ask: WorkAsk, now: number): Steps<string> {
         now,
       );
   yield* q.exec(q.orm.insert(q.t.workExecution).values({ ...work, executionId: id }));
+  yield* linkStepSteps(q, work.itemId, "closeout", id);
   return id;
 }
 

@@ -1,4 +1,5 @@
 import type { Delivery } from "./delivery";
+import type { WorkStep } from "./work-steps";
 
 export const WORK_ITEM_STATES = [
   "planning",
@@ -95,4 +96,33 @@ export function holdsExecution(row: {
     row.state === "verifying" ||
     row.state === "recovering"
   );
+}
+
+export type WorkLife = "open" | "waiting" | "done" | "cancelled";
+
+/* Invariant: Whether the work goes on, waits for a person or is over. Where it is, its steps say. */
+export function lifeOf(state: WorkItemState): WorkLife {
+  if (state === "cancelled") return "cancelled";
+  if (state === "merged" || state === "completed") return "done";
+  return OPEN.has(state) ? "open" : "waiting";
+}
+const OPEN: ReadonlySet<WorkItemState> = new Set([
+  "queued",
+  "running",
+  "recovering",
+  "verifying",
+  "merge_queue",
+]);
+
+/* Invariant: The same as `holdsExecution`, from the life of the work and its step. Work whose next turn waits has no slot. */
+export function holdsSlot(row: {
+  life: WorkLife;
+  running: WorkStep | null;
+  waitsForTurn: boolean;
+  liveRun: boolean | number;
+  liveJob: boolean | number;
+}): boolean {
+  if (row.liveRun || row.liveJob) return true;
+  if (row.life !== "open") return false;
+  return row.running === "closeout" || (row.running === "implement" && !row.waitsForTurn);
 }

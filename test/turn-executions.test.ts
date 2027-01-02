@@ -1,3 +1,4 @@
+import { placeAllWork } from "./place-work";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { FakeClock } from "../src/core";
@@ -7,10 +8,15 @@ import {
   claimNextJobSteps,
   closeExpiredRunnerLeases,
   driveItemSteps,
+  EXECUTION_ENDED_QUEUE,
   EXECUTION_EVENT_QUEUE,
+  executionSteps,
   EXECUTION_QUEUE,
   getWorkItem,
   haltSteps,
+  heldTurnSteps,
+  holdForSendingSteps,
+  holdTurnSteps,
   insertRunSteps,
   followedTurnSteps,
   itemTurnSteps,
@@ -115,6 +121,83 @@ test("a turn is an open execution of its item until the runner answers, and the 
   expect((await turn())?.number).toBe(1);
 });
 
+test("a turn that waits an hour for its slot still gets its whole time, and nothing ends it meanwhile", async () => {
+  const { fixture, turn, started, otherPlane, item, clock, now } = await setup();
+  await placeAllWork(fixture.db, "running");
+  const hold = (state: "queued" | "running") =>
+    fixture.db.transaction((q) => holdTurnSteps(q, item.id, state, now()));
+  await hold("queued");
+  const waiting = await fixture.db.run((q) => heldTurnSteps(q, item.id));
+  expect(waiting).toMatchObject({ state: "waiting", deadlineAt: null, dispatchId: null });
+  clock.at += 60 * 60_000;
+  expect(await otherPlane()).toBe(false);
+  expect(await fixture.db.run((q) => repairExecutionsSteps(q, now()))).toBe(0);
+  await hold("running");
+  const { command } = await started();
+  expect(await turn()).toMatchObject({
+    ...{ id: waiting!.id, number: 1, state: "away", dispatchId: command.id },
+    ...{ limitMs: TURN_MS, deadlineAt: command.issuedAt + TURN_MS },
+  });
+});
+
+test("two control planes that start the same work open one turn, and that one alone gets a command", async () => {
+  const { fixture, started, item, now } = await setup();
+  await placeAllWork(fixture.db, "running");
+  const turns = () =>
+    fixture.db.run(function* (q) {
+      const { execution: e } = q.t;
+      const { id, state } = e;
+      return yield* q.all(
+        q.orm
+          .select({ id, state })
+          .from(e)
+          .where(eq(e.key, `turn:${item.id}`)),
+      );
+    });
+  const hold = (state: "queued" | "running") =>
+    fixture.db.transaction((q) => holdTurnSteps(q, item.id, state, now()));
+  await Promise.all([hold("queued"), hold("queued")]);
+  const [one, ...others] = await turns();
+  expect([one!.state, others]).toEqual(["waiting", []]);
+  await Promise.all([hold("running"), hold("running")]);
+  await started();
+  await hold("running");
+  expect(await turns()).toEqual([{ id: one!.id, state: "away" }]);
+  const again = fixture.db.transaction((q) =>
+    holdForSendingSteps(
+      q,
+      {
+        ...{ workspaceId: fixture.workspaceId, team: null, kind: "runner" },
+        ...{ key: `turn:${item.id}`, input: {}, changes: false, limitMs: 1, allowedBy: null },
+      },
+      now(),
+    ),
+  );
+  await expect(again).rejects.toThrow("still open");
+});
+
+test("work that stops before its turn lets go of it without waking anybody", async () => {
+  const { fixture, item, now } = await setup();
+  await placeAllWork(fixture.db, "running");
+  const hold = (state: "queued" | "paused") =>
+    fixture.db.transaction((q) => holdTurnSteps(q, item.id, state, now()));
+  await hold("queued");
+  const held = await fixture.db.run((q) => heldTurnSteps(q, item.id));
+  await hold("paused");
+  expect(await fixture.db.run((q) => executionSteps(q, held!.id))).toMatchObject({
+    ...{ state: "cancelled", reason: "The work stopped before this turn." },
+  });
+  const wakes = () =>
+    fixture.db.transaction((q) =>
+      claimNextJobSteps(q, {
+        ...{ now: now(), queues: [EXECUTION_ENDED_QUEUE], leaseMs: 30_000, workerId: "other" },
+      }),
+    );
+  expect(await wakes()).toBeNull();
+  expect(await fixture.db.run((q) => repairExecutionsSteps(q, now()))).toBe(0);
+  expect(await wakes()).toBeNull();
+});
+
 test("the next command of the run is the next number, which says why the one before ended", async () => {
   const { fixture, turn, started, run, runnerId, workspaceId, now } = await setup();
   await started();
@@ -128,7 +211,7 @@ test("the next command of the run is the next number, which says why the one bef
   const ended = await turn();
   expect(ended).toMatchObject({ id: first!.id, state: "cancelled" });
   const followed = (id: string) => fixture.db.run((q) => followedTurnSteps(q, fixture.item.id, id));
-  expect(await followed(first!.id)).toMatchObject({ createdAt: first!.createdAt });
+  expect(await followed(first!.id)).toMatchObject({ issuedAt: first!.createdAt });
   const [cancel] = (await fixture.work.commands(runnerId)).filter(
     ({ payload }) => payload.type === "cancel",
   );
@@ -427,7 +510,7 @@ test("a run that ends without a runner ends its turn at once", async () => {
 test("while a turn is open it says who works on the item, whatever run the item links to", async () => {
   const { fixture, turn, started, report, saved, db, item, now, clock } = await setup();
   const { command, submit } = await started();
-  await seed(db, (q) => q.orm.update(q.t.workItem).set({ currentRunId: null, state: "running" }));
+  await placeAllWork(db, "running", { currentRunId: null });
   await report(command, { type: "checkpoint", reason: "interval", sha });
   expect(await saved()).toBe(sha);
   await db.run((q) => q.exec(q.orm.delete(q.t.job)));

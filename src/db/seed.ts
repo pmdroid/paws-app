@@ -9,6 +9,7 @@ import {
   type WorkItemRecord,
 } from "./items";
 import { insertRunSteps, type StoredRun } from "./runs";
+import { holdTurnSteps } from "./turn-executions";
 import { addWorkflowRunSteps } from "./workflows";
 
 type QueuedItemInput = {
@@ -105,6 +106,7 @@ export async function insertQueuedItem(
   return await db.transaction(function* (q) {
     yield* q.exec(q.orm.insert(q.t.workItem).values({ ...row, state: "queued", position: 0 }));
     yield* insertStartedRunSteps(q, id, row.createdAt);
+    yield* holdTurnSteps(q, id, "queued", Math.max(0, row.createdAt));
     return yield* configureQueuedItemSteps(q, id, input);
   });
 }

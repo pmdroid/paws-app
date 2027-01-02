@@ -1,3 +1,4 @@
+import { placeWork } from "../../test/place-work";
 import { recordWaitSteps, startUsagePause } from "../db";
 import { afterEach, expect, test } from "bun:test";
 import { eq, sql } from "drizzle-orm";
@@ -36,9 +37,7 @@ async function fixture() {
     });
   const add = async (id: string, state: WorkItemState = "queued", createdAt = NOW) => {
     await queue(id);
-    await seed(db, (q) =>
-      q.orm.update(q.t.workItem).set({ state, createdAt }).where(eq(q.t.workItem.id, id)),
-    );
+    await placeWork(db, id, state, { createdAt });
   };
   const startRunner = async (itemId: string) => {
     const { run } = await beginImplementRun(db, itemId, NOW);

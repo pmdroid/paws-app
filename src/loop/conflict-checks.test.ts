@@ -1,5 +1,5 @@
+import { placeWork } from "../../test/place-work";
 import { afterEach, expect, test } from "bun:test";
-import { eq } from "drizzle-orm";
 import type { CiResult, RerunPolicy, TurnPass } from "../closeout-spec";
 import { JOB_KIND } from "../core";
 import {
@@ -57,14 +57,7 @@ async function setup(input: Setup = {}): Promise<Db> {
   close = store.close;
   const { db } = store;
   await insertWorkItem(db, ITEM);
-  await db.run((q) =>
-    q.exec(
-      q.orm
-        .update(q.t.workItem)
-        .set({ acceptedHead: ACCEPTED, state: "running" })
-        .where(eq(q.t.workItem.id, ITEM)),
-    ),
-  );
+  await placeWork(db, ITEM, "running", { acceptedHead: ACCEPTED });
   const item = (await getWorkItem(db, ITEM))!;
   for (let n = 0; n < (input.records ?? 1); n++)
     await db.run((q) =>

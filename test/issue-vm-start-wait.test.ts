@@ -1,3 +1,4 @@
+import { placeWork } from "./place-work";
 import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
@@ -89,9 +90,7 @@ test("a connected issue VM shows the scheduler's wait and is ready only at dispa
       detail: "Its issue VM is online: waiting for its slot to free up.",
     });
 
-    await seed(db, (q) =>
-      q.orm.update(q.t.workItem).set({ state: "completed" }).where(eq(q.t.workItem.id, "busy")),
-    );
+    await placeWork(db, "busy", "completed");
     expect(await pass(true)).toEqual(["a"]);
     expect((await status()).phase).toMatchObject({ phase: "ready" });
     expect(await pass(true)).toEqual([]);

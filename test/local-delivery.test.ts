@@ -1,3 +1,4 @@
+import { placeWork } from "./place-work";
 import { afterEach, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { readdirSync, readFileSync } from "node:fs";
@@ -54,7 +55,7 @@ async function itemIn(db: Db, state: WorkItemState, delivery: Delivery, id = "it
   await bindWorkItemRepository(db, id, REPOSITORY[delivery]);
   const run = await insertRun(db, { itemId: id, kind: "implement", status: "active", now: 1 });
   await setCurrentRun(db, id, run.id);
-  await seed(db, (q) => q.orm.update(q.t.workItem).set({ state }).where(eq(q.t.workItem.id, id)));
+  await placeWork(db, id, state);
   await saveCheckpoint(db, id, { phase: "verifying", baseSha: BASE, wipCommit: HEAD });
   return (await getWorkItem(db, id))!;
 }

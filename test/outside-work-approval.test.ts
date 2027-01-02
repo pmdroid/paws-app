@@ -1,3 +1,4 @@
+import { placeWork } from "./place-work";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import type { SubIssueDraft } from "../src/core";
@@ -181,11 +182,7 @@ async function followUp(db: Db, originItemId: string) {
 }
 
 async function continuation(db: Db, itemId: string) {
-  await db.run((q) =>
-    q.exec(
-      q.orm.update(q.t.workItem).set({ state: "completed" }).where(eq(q.t.workItem.id, itemId)),
-    ),
-  );
+  await placeWork(db, itemId, "completed");
   const response = await handleSessionMessage(
     new Request(`https://paws.example.test${SESSION_MESSAGE_PATH}`, {
       method: "POST",

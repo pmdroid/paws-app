@@ -1,3 +1,4 @@
+import { placeWork } from "./place-work";
 import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { insertQueuedItem, syncWorkspaceMember, type Db } from "../src/db";
@@ -208,19 +209,17 @@ test("recent results follow the requester, current state, visibility and latest 
     await workspace(db);
     const at = Date.now() - 10000;
     async function end(id: string, state: WorkItemState, version = 1) {
-      await seed(
-        db,
-        (q) => q.orm.update(q.t.workItem).set({ state, version }).where(eq(q.t.workItem.id, id)),
-        (q) =>
-          q.orm.insert(q.t.workItemEvent).values({
-            itemId: id,
-            version,
-            at: id === "old" ? at - 14 * 86400000 : at + version,
-            fromState: "running",
-            toState: state,
-            event: "work_failed",
-          }),
+      await seed(db, (q) =>
+        q.orm.insert(q.t.workItemEvent).values({
+          itemId: id,
+          version,
+          at: id === "old" ? at - 14 * 86400000 : at + version,
+          fromState: "running",
+          toState: state,
+          event: "work_failed",
+        }),
       );
+      await placeWork(db, id, state, { version });
     }
     for (const id of ["failed", "completed", "merged", "cancelled", "old", "hidden"] as const) {
       await item(db, id, "user-1", id === "hidden" ? "ses-private" : null);
@@ -245,9 +244,7 @@ test("recent results follow the requester, current state, visibility and latest 
     await end("failed", "failed", 2);
     await see("user-1");
     expect(await results()).toContain("failed");
-    await seed(db, (q) =>
-      q.orm.update(q.t.workItem).set({ state: "queued" }).where(eq(q.t.workItem.id, "failed")),
-    );
+    await placeWork(db, "failed", "queued");
     expect(await results()).toEqual(["completed", "merged"]);
     await member(db, "user-1", false);
     expect(await results()).toEqual([]);

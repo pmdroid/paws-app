@@ -28,6 +28,7 @@ import {
 import { alias } from "drizzle-orm/pg-core";
 import { afterCommit, type Db, type Q, type Steps } from "./db";
 import { wakeFlowSteps } from "./issue-flows";
+import { lockPlaceSteps, savePlaceSteps } from "./work-place";
 import { journalCaught } from "../journal";
 import { haltSteps } from "./halt";
 import { jsonField } from "./json-text";
@@ -79,7 +80,7 @@ import { cancelOpenJobsSteps, emitJobReady, enqueueJobOnceSteps, type Job } from
 import { endMergeExecutionSteps, leaveHostQueueSteps } from "./delivery-executions";
 import { cancelItemExecutionsSteps } from "./work-executions";
 import { cancelExecutionSteps, isOpenExecution } from "./executions";
-import { itemTurnSteps, TURN_TAKEN_OVER, turnRunId } from "./turn-executions";
+import { holdTurnSteps, itemTurnSteps, TURN_TAKEN_OVER, turnRunId } from "./turn-executions";
 import { closeFixRecordsSteps, type FixOutcome } from "./fix-records";
 import { journal } from "./journal";
 import { enqueueOutboxOnceSteps } from "./outbox";
@@ -311,11 +312,13 @@ export function* applyWorkItemEventSteps(
   record: WorkItemEventRecord = {},
 ): Steps<WorkItemRecord> {
   const { workItem, workItemEvent, itemReconciliationRequest } = q.t;
-  const current = yield* requireWorkItemSteps(q, id);
-  const result = transition(current.state, event);
+  const current = yield* requireWorkItemSteps(q, id, true);
+  const { place, run } = yield* lockPlaceSteps(q, current);
+  const result = transition(place, event);
   if (!result.ok) {
     throw new TransitionRejectedError(result.reason);
   }
+  const { from, to } = result;
   let expectedVersion = current.version;
   if (event === "take_over") {
     const halted = yield* haltSteps(q, current, record.now ?? Date.now());
@@ -323,12 +326,12 @@ export function* applyWorkItemEventSteps(
     expectedVersion = halted.version;
   }
   // Why: A state whose time is not tracked at all (queued, the merge queue) drops the awake clock's baseline, so the next counted state starts from its own first tick. Otherwise hours in the merge queue would count as agent time once a review sends the item back to the agent.
-  const untracked = awakeCategory(result.to, null) === null;
+  const untracked = awakeCategory(to.state, null) === null;
   const updated = yield* q.all(
     q.orm
       .update(workItem)
       .set({
-        state: result.to,
+        state: to.state,
         version: sql`${workItem.version} + 1`,
         ...(event === "turn_ended"
           ? { turnCount: sql`${workItem.turnCount} + 1`, recoveryAttempts: 0 }
@@ -350,18 +353,18 @@ export function* applyWorkItemEventSteps(
   if (
     event === "restart" ||
     event === "closeout_accepted" ||
-    result.to === "failed" ||
-    isTerminalWorkItemState(result.to)
+    to.state === "failed" ||
+    isTerminalWorkItemState(to.state)
   ) {
     yield* supersedeCloseoutProgressSteps(q, id, record.now ?? Date.now());
   }
-  if (current.state !== result.to) {
+  if (current.state !== to.state) {
     const now = record.now ?? Date.now();
     const rechecking =
-      (current.state === "merge_queue" && result.to === "verifying") ||
-      (current.state === "verifying" && result.to === "merge_queue");
+      (current.state === "merge_queue" && to.state === "verifying") ||
+      (current.state === "verifying" && to.state === "merge_queue");
     if (rechecking) yield* pauseCiSteps(q, id, now);
-    const stopped = result.to === "cancelled" || result.to === "paused";
+    const stopped = to.state === "cancelled" || to.state === "paused";
     const leaves = stopped || current.state === "merge_queue";
     if (leaves && !(yield* getConfirmedRemoteMergeSteps(q, id)))
       yield* leaveHostQueueSteps(q, id, now);
@@ -369,11 +372,13 @@ export function* applyWorkItemEventSteps(
     if (current.state === "queued" && cleared.length) yield* closeHoldIntervalSteps(q, id, now);
     yield* wakeMergesBehindSteps(q, now);
   }
-  if (result.to === "cancelled")
+  if (to.state === "cancelled")
     yield* q.exec(
       q.orm.delete(itemReconciliationRequest).where(eq(itemReconciliationRequest.itemId, id)),
     );
   if (event === "reverify_requested") yield* dropFailedAsksSteps(q, id);
+  if (run) yield* savePlaceSteps(q, run, to, record.now ?? Date.now());
+  yield* holdTurnSteps(q, id, to.state, record.now ?? Date.now());
   const next = yield* requireWorkItemSteps(q, id);
   if (current.state !== next.state)
     yield* wakeFlowSteps(q, id, String(next.version), record.now ?? Date.now());
@@ -400,6 +405,8 @@ export function* applyWorkItemEventSteps(
       at: record.now ?? Date.now(),
       fromState: current.state,
       toState: next.state,
+      fromStep: from.step,
+      toStep: to.step,
       event,
       kind: record.kind ?? "transition",
       reason: record.reason ?? null,
@@ -484,7 +491,7 @@ export function onCommittedTransition(
   };
 }
 
-/* Why: The only writer of `work_item.state`. Throws when `transition` rejects the event. The
+/* Why: The only writer of `work_item.state` and of the step that the work is at. Throws when `transition` rejects the event. The
  * state change and its `work_item_event` row commit in one immediate transaction, or a savepoint
  * of the caller's, so a rolled-back transition leaves no row.
  */

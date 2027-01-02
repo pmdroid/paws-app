@@ -1,3 +1,4 @@
+import { placeWork } from "./place-work";
 import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { JOB_KIND } from "../src/core";
@@ -140,19 +141,13 @@ describePglite((open) => {
       await db.run((q) => releaseRunnerSetupHoldSteps(q, "stopped", 3));
       await hold("stopped", 4);
       await hold("started", 4);
-      await seed(
-        db,
-        (q) =>
-          q.orm
-            .update(q.t.workItem)
-            .set({ cancelRequested: 1 })
-            .where(eq(q.t.workItem.id, "stopped")),
-        (q) =>
-          q.orm
-            .update(q.t.workItem)
-            .set({ state: "running" })
-            .where(eq(q.t.workItem.id, "started")),
+      await seed(db, (q) =>
+        q.orm
+          .update(q.t.workItem)
+          .set({ cancelRequested: 1 })
+          .where(eq(q.t.workItem.id, "stopped")),
       );
+      await placeWork(db, "started", "running");
       expect(await db.run((q) => getRunnerSetupHoldSteps(q, "stopped"))).toBeNull();
       expect(await db.run((q) => getRunnerSetupHoldSteps(q, "started"))).toBeNull();
       expect(await db.run((q) => takeRunnerSetupResumeSteps(q, "stopped", run.id))).toBe(false);

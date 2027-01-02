@@ -4,9 +4,13 @@ import { matrixTable } from "./workflow-matrix";
 import {
   WORK_ITEM_EVENTS,
   WORK_ITEM_STATES,
+  WORK_STEPS,
   decideStartup,
+  isTerminalWorkItemState,
+  isWorkPlace,
   transition,
   type WorkItemState,
+  type WorkStep,
 } from "../src/core";
 
 test("workflow IDs stay unique and every family links to runnable checks", () => {
@@ -71,28 +75,34 @@ test("selection rejects unknown workflows and runs shared checks once", () => {
 test("the workflow matrix predicts every transition and rejection", () => {
   const states = matrixTable("Stored").map(([state]) => state!);
   const events = new Set<string>();
-  const destinations = new Map<string, WorkItemState>();
-  for (const [name, sources, destination] of matrixTable("Event")) {
+  const destinations = new Map<string, Readonly<{ state: WorkItemState; step: WorkStep | null }>>();
+  for (const [name, sources, destination, place] of matrixTable("Event")) {
     if (!name || !sources) throw new Error("Missing transition event or source");
     events.add(name);
     const to = WORK_ITEM_STATES.find((state) => destination === state);
     if (!to) throw new Error(`Invalid destination for ${name}: ${destination}`);
+    const step = WORK_STEPS.find((one) => place === one) ?? null;
+    if (!step && place !== "stays") throw new Error(`Invalid step for ${name}: ${place}`);
     for (const from of sources.split(", ")) {
       expect(states).toContain(from);
       const key = `${from} ${name}`;
       expect(destinations.has(key)).toBe(false);
-      destinations.set(key, to);
+      destinations.set(key, { state: to, step });
     }
   }
   expect(states.sort()).toEqual([...WORK_ITEM_STATES].sort());
   expect([...events].sort()).toEqual([...WORK_ITEM_EVENTS].sort());
-  for (const from of WORK_ITEM_STATES) {
-    for (const event of WORK_ITEM_EVENTS) {
-      const to = destinations.get(`${from} ${event}`);
-      const reason = event === "cancel" ? "terminal" : "illegal_transition";
-      expect(transition(from, event)).toEqual(
-        to ? { ok: true, from, event, to } : { ok: false, from, event, reason },
-      );
-    }
-  }
+  for (const state of WORK_ITEM_STATES)
+    for (const step of [null, ...WORK_STEPS])
+      for (const event of WORK_ITEM_EVENTS) {
+        const from = { state, step };
+        const to = destinations.get(`${state} ${event}`);
+        const reason =
+          event === "cancel" && isTerminalWorkItemState(state) ? "terminal" : "illegal_transition";
+        expect(transition(from, event)).toEqual(
+          to && (event === "cancel" || isWorkPlace(from))
+            ? { ok: true, from, event, to: { state: to.state, step: to.step ?? step } }
+            : { ok: false, from, event, reason },
+        );
+      }
 });

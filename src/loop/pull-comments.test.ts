@@ -1,3 +1,4 @@
+import { placeWork } from "../../test/place-work";
 import { deliverGitHub } from "../../test/github-delivery";
 import {
   createFakeCheckRuns,
@@ -112,9 +113,7 @@ const FILTER: PullCommentFilter = {
 };
 
 function setState(db: Db, state: WorkItemState) {
-  return seed(db, (q) =>
-    q.orm.update(q.t.workItem).set({ state }).where(eq(q.t.workItem.id, "eng-1")),
-  );
+  return placeWork(db, "eng-1", state);
 }
 
 async function setup(threads = THREADS, start?: "dashboard" | "linear") {

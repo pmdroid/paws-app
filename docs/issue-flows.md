@@ -155,6 +155,7 @@ To ask before the merge instead, let the decision show `pr` and give `merge` the
 - A yes replaces nothing. The checks, the reviews and the approvals that a merge needs stay as they are.
 - While the pull request waits for a person, other pull requests merge. A red CI or a conflict still goes to the agent.
 - When a step in between fails, the work waits and the page says why. Somebody can try the step again there.
+- When the work itself fails, its step fails with it and the run stops there. Start the work again on its own page, and the run goes on at `paws/implement`.
 - When somebody merges the pull request on GitHub, the question goes away and the run goes on after the merge.
 - A draft that Paws opens early for [checks that run in CI](closeout-policy.md) doesn't wait. It stays a draft until the yes, and no step after `paws/pull-request` begins on it.
 - Closeout always starts right after the agent, so nothing can hold it up.

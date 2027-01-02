@@ -20,7 +20,7 @@ import { bindingName } from "../../../src/plugin-settings";
 import { createWorkflows } from "../../../src/workflows";
 import { storePlugin } from "../../../test/packaged-plugin";
 import { tempStore } from "../../../test/pglite";
-import { rowsOf, seedWork } from "../../../test/plugin-rows-fixture";
+import { rowsOf, isSeededWork, seedWork } from "../../../test/plugin-rows-fixture";
 import createPlugin from "./index";
 
 const cleanups: (() => unknown)[] = [];
@@ -129,10 +129,12 @@ async function setup(files: readonly string[] = ["checkout"]) {
       workflowRunHeadsSteps(q, { workspaceId, teams: null, limit: 100 }),
     );
     const all = await Promise.all(heads.map(({ id }) => db.run((q) => workflowRunSteps(q, id))));
-    return all.map((run) => ({
-      ...{ id: run!.id, workflow: run!.workflow, subject: run!.subject, closed: run!.closed },
-      input: run!.input as Record<string, string>,
-    }));
+    return all
+      .filter((run) => !isSeededWork(run!.itemId))
+      .map((run) => ({
+        ...{ id: run!.id, workflow: run!.workflow, subject: run!.subject, closed: run!.closed },
+        input: run!.input as Record<string, string>,
+      }));
   };
   const open = async () => (await runs()).filter(({ closed }) => !closed);
   return { ...one, db, open, plane, runs };

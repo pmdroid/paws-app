@@ -26,8 +26,12 @@ type StepRowOf = typeof workflowStep.$inferSelect;
 export type WorkflowStepRow = {
   state: StepRowOf["state"];
   choice?: string;
-  /* Invariant: The newest execution of this step. It knows the errors, the limit and the cost. */
+  /* Invariant: The newest execution that the step itself asked for: a plugin's, or the one that reads what was merged. It knows
+   * the errors, the limit and the cost. */
   execution?: string;
+  /* Invariant: The newest execution of the work at one of its four steps: the turn, a check or review, the pull request or the
+   * merge. The step takes no result from it, because the work itself says when that step is over. */
+  work?: string;
   /* Invariant: The last result. It stays readable while the step runs again. */
   gives?: unknown;
   reason?: string;
@@ -44,19 +48,25 @@ export type WorkflowRunRow<D = unknown> = WorkflowRunHead & {
   definition: D;
   input: unknown;
   content: string;
+  /* Invariant: The agent has begun with the work of this run. Only work that waits has a saved start without a time. */
+  started: boolean;
   steps: Readonly<Record<string, WorkflowStepRow>>;
 };
 
 const boxed = (value: unknown) => ({ value: value ?? null });
 const unboxed = (value: unknown) => (value as { value?: unknown } | null)?.value;
 
-function mapStep(row: StepRowOf): WorkflowStepRow {
+/* Invariant: The kinds of executions that do the work of an item. A workflow never asks for one of them. */
+export const WORK_KINDS = ["runner", "pull-request", "merge"];
+
+function mapStep(row: StepRowOf, kind: string | null): WorkflowStepRow {
   storedRow(workflowStep, row, `${row.runId} ${row.name}`);
   const { state, choice, executionId, gives, reason, hint, by, setupSince } = row;
+  const own = kind !== null && WORK_KINDS.includes(kind) ? "work" : "execution";
   return {
     state,
     ...(choice === null ? {} : { choice }),
-    ...(executionId === null ? {} : { execution: executionId }),
+    ...(executionId === null ? {} : { [own]: executionId }),
     ...(gives === null ? {} : { gives: unboxed(gives) }),
     ...(reason === null ? {} : { reason }),
     ...(hint === null ? {} : { hint }),
@@ -66,13 +76,28 @@ function mapStep(row: StepRowOf): WorkflowStepRow {
 }
 
 function* mapRunSteps<D>(q: Q, row: RunRow): Steps<WorkflowRunRow<D>> {
-  const { workflowRun: r, workflowStep: s } = q.t;
-  const steps = yield* q.all(q.orm.select().from(s).where(eq(s.runId, row.id)));
+  const { workflowRun: r, workflowStep: s, workStart: w, execution: e } = q.t;
+  const steps = yield* q.all(
+    q.orm
+      .select({ step: s, kind: e.kind })
+      .from(s)
+      .leftJoin(e, eq(e.id, s.executionId))
+      .where(eq(s.runId, row.id)),
+  );
+  const waiting =
+    row.itemId === null ||
+    (yield* q.one(
+      q.orm
+        .select({ at: w.startedAt })
+        .from(w)
+        .where(and(eq(w.itemId, row.itemId), isNull(w.startedAt))),
+    ));
   return {
     ...storedRow(r, row, row.id),
     definition: row.definition as D,
     input: unboxed(row.input),
-    steps: Object.fromEntries(steps.map((step) => [step.name, mapStep(step)])),
+    started: !waiting,
+    steps: Object.fromEntries(steps.map(({ step, kind }) => [step.name, mapStep(step, kind)])),
   };
 }
 
@@ -179,9 +204,9 @@ export function* saveWorkflowRunSteps(
   let changed = before.closed !== after.closed || before.state !== after.state;
   if (changed && over !== null) refuse(`it can't become ${after.closed ?? after.state}`);
   for (const [name, row] of Object.entries(after.steps)) {
-    if (Bun.deepEquals(row, before.steps[name])) continue;
-    if (over !== null)
-      refuse(`its step ${name} can't change from ${before.steps[name]?.state} to ${row.state}`);
+    const was = before.steps[name];
+    if (Bun.deepEquals({ ...row, work: null }, { ...was, work: null })) continue;
+    if (over !== null) refuse(`its step ${name} can't change from ${was?.state} to ${row.state}`);
     changed = true;
     yield* q.exec(
       q.orm
@@ -189,7 +214,8 @@ export function* saveWorkflowRunSteps(
         .set({
           state: row.state,
           choice: row.choice ?? null,
-          executionId: row.execution ?? null,
+          // Why: Whoever starts work at the step links that one itself, and a save may not know it yet.
+          ...(row.execution === was?.execution ? {} : { executionId: row.execution ?? null }),
           gives: row.gives === undefined ? null : boxed(row.gives),
           reason: row.reason ?? null,
           hint: row.hint ?? null,

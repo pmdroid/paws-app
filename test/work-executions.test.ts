@@ -1,3 +1,4 @@
+import { placeAllWork, placeWork, setWork } from "./place-work";
 import { afterEach, describe, expect, test } from "bun:test";
 import { eq, inArray, sql } from "drizzle-orm";
 import {
@@ -72,8 +73,10 @@ describe("who may work for an item", () => {
   type Scene = { f: Fixture; runId: string; command: RunnerCommand };
   type Rows = (q: Parameters<Parameters<typeof seed>[1]>[0], scene: Scene) => PromiseLike<unknown>;
   const row = (change: Rows) => (scene: Scene) => seed(scene.f.db, (q) => change(q, scene));
-  const item = (set: Record<string, unknown>) =>
-    row((q, { f }) => q.orm.update(q.t.workItem).set(set).where(eq(q.t.workItem.id, f.item.id)));
+  const item =
+    (set: Record<string, unknown>) =>
+    ({ f }: Scene) =>
+      setWork(f.db, f.item.id, set);
   const runRow = (set: Record<string, unknown>) =>
     row((q, { runId }) => q.orm.update(q.t.run).set(set).where(eq(q.t.run.id, runId)));
   const work = (set: Record<string, unknown>) =>
@@ -533,7 +536,7 @@ const deadlocks = (settled: PromiseSettledResult<unknown>[]) =>
 async function turnStarter() {
   const f = await fixture(4);
   await f.addAgent("codex");
-  await seed(f.db, (q) => q.orm.update(q.t.workItem).set({ state: "running" }));
+  await placeAllWork(f.db, "running");
   const [binding] = await listAgentBindings(f.db, f.workspaceId);
   const at = { runnerId: f.runnerId, runId: f.run.id, workspaceId: f.workspaceId };
   const start = (generation: number) =>
@@ -573,12 +576,7 @@ test("a stop while the agent's next turn starts on the same runner blocks nobody
 test("Stop, an expired lease, a publication, an answer and a heartbeat at once end it once", async () => {
   const f = await fixture(8);
   for (let round = 0; round < (process.env.PAWS_TEST_DATABASE_URL ? 25 : 2); round++) {
-    await seed(f.db, (q) =>
-      q.orm
-        .update(q.t.workItem)
-        .set({ state: "verifying", cancelRequested: 0, currentRunId: f.run.id })
-        .where(eq(q.t.workItem.id, f.item.id)),
-    );
+    await placeWork(f.db, f.item.id, "verifying", { cancelRequested: 0, currentRunId: f.run.id });
     const { id, command, token } = await sent(f, `round-${round}`);
     await f.ask(`round-${round}-next`);
     f.clock.advance(RUNNER_LEASE_MS + RUNNER_LEASE_GRACE_MS + 1);

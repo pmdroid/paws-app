@@ -19,6 +19,7 @@ import {
   type TestIssue,
 } from "./start-work";
 import type { WorkItemState } from "../src/core";
+import { setWork } from "./place-work";
 
 const SHA = "c".repeat(40);
 const BLOCKER = testIssue("DEP-3", { id: "a", title: "Code blocker" });
@@ -34,7 +35,7 @@ function setItem(
     issueExternalId?: string;
   },
 ): Promise<void> {
-  return seed(db, (q) => q.orm.update(q.t.workItem).set(set).where(eq(q.t.workItem.id, id)));
+  return setWork(db, id, set);
 }
 
 function recordMerge(db: Db, itemId: string, pullNumber: number, sha: string, at: number) {

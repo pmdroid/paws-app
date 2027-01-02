@@ -1,7 +1,7 @@
+import { placeWork, placeAllWork } from "./place-work";
 import { deliverGitHub, verifiedFixture } from "./github-delivery";
 import { openStoreWithAgents } from "./agent-facts";
 import { afterEach, expect, test } from "bun:test";
-import { eq } from "drizzle-orm";
 import { readAlerts } from "../src/alerts";
 import { JOB_KIND, type WorkItemState } from "../src/core";
 import {
@@ -71,8 +71,7 @@ async function fail(
     );
 }
 
-const setState = (db: Db, id: string, state: WorkItemState) =>
-  seed(db, (q) => q.orm.update(q.t.workItem).set({ state }).where(eq(q.t.workItem.id, id)));
+const setState = (db: Db, id: string, state: WorkItemState) => placeWork(db, id, state);
 const start = (db: Db, itemId: string, now: number) =>
   db.transaction((q) => startupPausedSteps(q, itemId, now));
 const pauses = (db: Db) => db.run((q) => listStartupPausesSteps(q));
@@ -210,7 +209,7 @@ test("two startup failures committing at once still pause the repository", async
 
 test("a pause with nothing queued still alerts, and a main commit or a restart lifts it", async () => {
   const db = await database();
-  await seed(db, (q) => q.orm.update(q.t.workItem).set({ state: "recovering" }));
+  await placeAllWork(db, "recovering");
   await fail(db, ["a1", "a2", "a3"]);
   await workspaceDispatchPg(db, { now: NOW + 3 * MIN });
   expect(await pauseAlerts(db, NOW + 3 * MIN)).toEqual([

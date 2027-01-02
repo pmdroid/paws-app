@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import {
   getWorkItem,
   insertRun,
-  startExecutionSteps,
+  sendExecutionSteps,
   startUsagePause,
   upsertCloseoutStep,
   type CloseoutStepWrite,
@@ -114,12 +114,13 @@ test("the pages follow the open turn, not the link to a run", async () => {
   const { id: turn } = await insertRun(f.db, { itemId: f.item.id, now: f.clock.now() });
   const now = f.clock.now();
   await f.db.transaction(function* (q) {
-    const executionId = yield* startExecutionSteps(
+    const executionId = yield* sendExecutionSteps(
       q,
       {
         ...{ workspaceId: f.workspaceId, team: "team", kind: "runner", key: `turn:${f.item.id}` },
         ...{ input: { runId: turn }, changes: false, allowedBy: null, limitMs: 1 },
       },
+      { dispatchId: "command", until: now + 1 },
       now,
     );
     yield* q.exec(

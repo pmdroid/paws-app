@@ -1,3 +1,4 @@
+import { placeWork } from "../../test/place-work";
 import { expect, test } from "bun:test";
 import { createHmac, randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -19,6 +20,7 @@ import {
 import { manageWorkspaceWebhooks } from "./admin";
 import { workspaceWebhookDeliverer } from "./delivery";
 import type { WorkItemState } from "../core";
+import { placeWorkSteps } from "../../test/place-work";
 
 const ORIGIN = "https://paws.example.com";
 const itemFields = (entry: { id: string; key: string }) => ({
@@ -74,6 +76,7 @@ test("admin challenge enables only scoped, minimal delivery and rotation fences 
           acceptedHead: head,
         }),
       );
+      yield* placeWorkSteps(q, "i1", "merge_queue");
       yield* q.exec(
         q.orm.insert(question).values({
           id: "q1",
@@ -299,6 +302,7 @@ async function fixture() {
             ...(options.acceptedHead ? { acceptedHead: options.acceptedHead } : {}),
           }),
         );
+        yield* placeWorkSteps(q, id, options.state ?? "running");
         yield* q.exec(
           q.orm.insert(question).values({
             id: `q${n}`,
@@ -344,6 +348,7 @@ async function fixture() {
           ...(options.acceptedHead ? { acceptedHead: options.acceptedHead } : {}),
         }),
       );
+      yield* placeWorkSteps(q, id, options.state ?? "running");
       yield* q.exec(
         q.orm.insert(question).values({
           id: `q${n}`,
@@ -715,14 +720,7 @@ test("the added events fire once at their point with only their listed data and 
 
     const restarted = await f.item({});
     await applyWorkItemEvent(f.db, restarted.id, "run_failed", { now: 20 });
-    await f.db.run((q) =>
-      q.exec(
-        q.orm
-          .update(q.t.workItem)
-          .set({ state: "running" })
-          .where(eq(q.t.workItem.id, restarted.id)),
-      ),
-    );
+    await placeWork(f.db, restarted.id, "running");
     const replaced = await f.item({});
     await recordItemPullRequest(f.db, {
       itemId: replaced.id,

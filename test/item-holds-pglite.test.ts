@@ -1,5 +1,5 @@
+import { placeWork } from "./place-work";
 import { afterEach, expect, test } from "bun:test";
-import { eq } from "drizzle-orm";
 import {
   getItemCandidateSteps,
   itemPhaseSourcesSteps,
@@ -133,11 +133,7 @@ describePglite((open) => {
     await db.run((q) => saveItemHoldsSteps(q, [overlap], 600));
     expect(await db.run((q) => listOverlapHoldAgesSteps(q))).toEqual(new Map([["a", 100]]));
     await db.run((q) => saveItemHoldsSteps(q, [], 700));
-    await db.run((q) =>
-      q.exec(
-        q.orm.update(q.t.workItem).set({ state: "cancelled" }).where(eq(q.t.workItem.id, "a")),
-      ),
-    );
+    await placeWork(db, "a", "cancelled");
     await db.run((q) => saveItemHoldsSteps(q, [], 800));
     expect(await db.run((q) => listOverlapHoldAgesSteps(q))).toEqual(new Map());
   });

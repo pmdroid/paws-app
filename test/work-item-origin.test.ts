@@ -1,3 +1,4 @@
+import { placeWork } from "./place-work";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
@@ -423,9 +424,7 @@ test("archive keeps evidence and merge history discoverable", async () => {
 test("the overview keeps only recent finished native work", async () => {
   const db = await openStore();
   const item = await finishedNative(db, "old-merged-native", "Old native merge");
-  await seed(db, (q) =>
-    q.orm.update(q.t.workItem).set({ state: "merged" }).where(eq(q.t.workItem.id, item.id)),
-  );
+  await placeWork(db, item.id, "merged");
   const fresh = await provider(db, NOW).overview();
   expect(fresh.issues.map((issue) => issue.id)).toContain(item.key);
   const old = await provider(db, NOW + 2 * 24 * 60 * 60 * 1000).overview();

@@ -383,6 +383,8 @@ test("a row with two sources stays when the work of one is deleted", async () =>
   await data.add(findings, "a", open("A"), "two");
   await seed(db, (q) => q.orm.delete(q.t.workItemRepository));
   await seed(db, (q) => q.orm.delete(q.t.workStart));
+  await seed(db, (q) => q.orm.delete(q.t.workExecution));
+  await seed(db, (q) => q.orm.delete(q.t.workflowRun));
   await seed(db, (q) => q.orm.delete(q.t.workItem).where(eq(q.t.workItem.id, "one")));
   expect(await data.get(findings, "a")).toMatchObject({ value: open("A"), itemIds: ["two"] });
 });

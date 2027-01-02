@@ -3,9 +3,13 @@ import {
   IN_FLIGHT_ITEM_STATES,
   WORK_ITEM_STATES,
   holdsExecution,
+  holdsSlot,
+  lifeOf,
   isBlockerSatisfied,
   type WorkItemState,
 } from "./states";
+import { stepsAt } from "./transition";
+import { WORK_STEPS } from "./work-steps";
 
 describe("isBlockerSatisfied", () => {
   test("a no-change decision only releases completed local code", () => {
@@ -49,6 +53,28 @@ describe("holdsExecution", () => {
       expect(holdsExecution({ state, liveRun: 0, liveJob: 0 })).toBe(executing.has(state));
     });
   }
+});
+
+test("the step and its turn give a slot to the same work as the old state", () => {
+  for (const state of WORK_ITEM_STATES)
+    for (const at of WORK_STEPS)
+      for (const live of [false, true]) {
+        // Why: Work that waits for a person keeps the step it was at, here one that ran.
+        const steps =
+          stepsAt({ state, step: at }, false) ?? stepsAt({ state: "running", step: at }, false)!;
+        if (["queued", "running", "recovering"].includes(state) && at !== "implement") continue;
+        if (state === "verifying" && at !== "closeout") continue;
+        const running = WORK_STEPS.find((step) => steps[step] === "running") ?? null;
+        const facts = { life: lifeOf(state), running, waitsForTurn: state === "queued" };
+        for (const row of [
+          { liveRun: live, liveJob: false },
+          { liveRun: false, liveJob: live },
+        ])
+          expect([state, at, holdsSlot({ ...facts, ...row })]).toEqual([
+            ...[state, at],
+            holdsExecution({ state, ...row }),
+          ]);
+      }
 });
 
 test("in-flight states", () => {

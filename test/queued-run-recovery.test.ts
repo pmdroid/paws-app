@@ -1,3 +1,4 @@
+import { placeWork } from "./place-work";
 import { FakeClock } from "../src/core";
 import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
@@ -94,10 +95,7 @@ describePglite((open) => {
             event: "resume",
           }),
         );
-      if (scenario === "running item")
-        await seed(db, (q) =>
-          q.orm.update(q.t.workItem).set({ state: "running" }).where(eq(q.t.workItem.id, "item")),
-        );
+      if (scenario === "running item") await placeWork(db, "item", "running");
       if (scenario === "runner setup") {
         await db.run((q) =>
           holdForRunnerSetupSteps(q, {

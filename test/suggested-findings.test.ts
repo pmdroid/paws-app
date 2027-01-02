@@ -1,3 +1,4 @@
+import { placeWork } from "./place-work";
 import { expect, test } from "bun:test";
 import { JOB_KIND } from "../src/core";
 import {
@@ -9,7 +10,6 @@ import {
   recordPullComment,
   type Db,
 } from "../src/db";
-import { eq } from "drizzle-orm";
 import {
   openFindingsSection,
   parseFindingDecisions,
@@ -19,7 +19,6 @@ import {
   withDecisions,
   type OpenFinding,
 } from "../src/loop";
-import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 
 const HOUR = 3_600_000;
@@ -30,12 +29,7 @@ function closeStore(db: Db): Promise<void> {
 }
 
 function toMergeQueue(db: Db, id: string, awakeMs?: number): Promise<void> {
-  return seed(db, (q) =>
-    q.orm
-      .update(q.t.workItem)
-      .set({ state: "merge_queue", awakeMs })
-      .where(eq(q.t.workItem.id, id)),
-  );
+  return placeWork(db, id, "merge_queue", { awakeMs });
 }
 
 async function mergeQueueItem(id: string, awakeMs = 0) {
