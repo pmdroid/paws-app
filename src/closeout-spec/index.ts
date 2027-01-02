@@ -1,7 +1,8 @@
 export { anyPathMatches } from "./policy/paths";
-export { DraftCiTimeout, DraftConflict, SPEC_COMMIT, SPEC_VERSION } from "./types";
+export { blockReason, DraftCiTimeout, DraftConflict, SPEC_COMMIT, SPEC_VERSION } from "./types";
 
 export type {
+  BlockReason,
   CandidateIdentity,
   CiProvenance,
   CiResult,
@@ -93,7 +94,6 @@ export {
   trustedRulecheckPass,
   checkoutPolicyFiles,
   createGitReader,
-  COMMIT_LOOKUP_UNREACHABLE,
   neededStages,
   type NeededStage,
   readMainPolicy,
@@ -184,6 +184,6 @@ export { PolicyReadUnavailable, type PolicyReadError } from "./policy/git";
 export { checkedVerdict } from "./verify";
 export type { AcceptedEvidence, VerifyReceipt, VerifyStages } from "./verify";
 export { approvalFiles, ApprovalRefused, parseApproval, titleLine } from "./approval";
-export type { PolicyCheck } from "./checks-view";
+export type { PolicyCheck, PolicyChecks } from "./checks-view";
 export { loadMemoryPolicy } from "./policy/resolve";
 export { withLanguageSelection } from "./tests/select";

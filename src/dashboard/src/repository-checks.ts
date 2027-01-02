@@ -30,11 +30,19 @@ export type ChecksPreview = {
   checks: { id: string; runs: boolean; reason?: string }[];
 };
 
+/* Why: `error` is for people. What the pages mark comes from here. `setting` is the key that the schema refused. */
+export type RepositoryProblem = {
+  file: ".agents/paws.yaml" | ".agents/closeout.yaml";
+  kind: "missing" | "unreadable" | "invalid" | "install";
+  setting?: string;
+};
+
 export type RepositoryChecksView = {
   repository: string;
   mainCommit: string;
   policyDigest: string | null;
   error?: string;
+  problem?: RepositoryProblem;
   checks: CheckView[];
   folder?: { name: string; branch: string };
   policy?: {

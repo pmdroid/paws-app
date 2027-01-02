@@ -1,5 +1,6 @@
-import { SavedWorkNotOnBranch, UserFacingError } from "../core";
+import { SavedWorkNotOnBranch } from "../core";
 import { agentLabel, type Q } from "../db";
+import { NoRunnerError } from "../executions";
 
 export const UNCHANGING_ERROR_REASON = "unchanging_error";
 // Invariant: Open questions store this value.
@@ -21,8 +22,6 @@ export function savedWorkQuestion(error: SavedWorkNotOnBranch, identifier: strin
   return `${identifier} can't continue: ${error.message} Waiting won't change this. Choose ${CONTINUE_FROM_TIP} to drop the saved work and start from ${error.tip.slice(0, 7)}, or stop.`;
 }
 
-const NO_RUNNER = /^No runner can run (\S+) for this issue right now: (.+)\. Check runner/;
-const SIGNED_OUT = /^(agent not signed in|agent account sign-in needs repair)$/;
 const ACCESS_DENIED =
   /authentication failed|repository not found|\baccess denied\b|permission to \S+ denied|could not read username|returned error: 40[134]\b/i;
 
@@ -43,12 +42,15 @@ export function unchangingErrorQuestion(
 }
 
 function signedOut(q: Pick<Q, "agentProviders">, error: object, owner: string): string | null {
-  if (!(error instanceof UserFacingError)) return null;
-  const match = NO_RUNNER.exec(error.message);
-  if (!match) return null;
-  const reasons = match[2]!.split(/[;,] /).map((part) => part.split(": ").at(-1)!.trim());
-  if (!reasons.every((reason) => SIGNED_OUT.test(reason))) return null;
-  return `no runner has a signed-in ${match[1]} account (${match[2]}). Sign in a ${agentLabel(q, match[1]!)} account for ${owner} in Settings › Agent accounts.`;
+  if (!(error instanceof NoRunnerError)) return null;
+  const { agent, refusals, details } = error;
+  // Why: An eligibility refusal can be about another member's runner, and Paws can still make a VM for this work.
+  const signIn = refusals.every(
+    ({ code, eligibilityReason }) =>
+      !eligibilityReason && (code === "not_signed_in" || code === "sign_in_broken"),
+  );
+  if (!refusals.length || !signIn) return null;
+  return `no runner has a signed-in ${agent} account (${details.join("; ")}). Sign in a ${agentLabel(q, agent)} account for ${owner} in Settings › Agent accounts.`;
 }
 
 function accessDenied(error: object): string | null {

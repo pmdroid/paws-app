@@ -155,6 +155,17 @@ export class TransitionRejectedError extends Error {
   }
 }
 
+/* Invariant: Another write changed the item between the read and the write of this event. */
+export class WorkItemChangedError extends Error {
+  override readonly name = "WorkItemChangedError";
+  constructor(
+    id: string,
+    readonly event: WorkItemEvent,
+  ) {
+    super(`work item ${id} changed before ${event}`);
+  }
+}
+
 function selectItems(q: Q, columns: object = q.t.workItem) {
   const { workItem, itemContinuation, workItemLinkedPull: linked } = q.t;
   return q.orm
@@ -308,7 +319,7 @@ export function* applyWorkItemEventSteps(
   let expectedVersion = current.version;
   if (event === "take_over") {
     const halted = yield* haltSteps(q, current, record.now ?? Date.now());
-    if (halted === null) throw new Error(`work item ${id} changed before take_over`);
+    if (halted === null) throw new WorkItemChangedError(id, event);
     expectedVersion = halted.version;
   }
   // Why: A state whose time is not tracked at all (queued, the merge queue) drops the awake clock's baseline, so the next counted state starts from its own first tick. Otherwise hours in the merge queue would count as agent time once a review sends the item back to the agent.
@@ -334,7 +345,7 @@ export function* applyWorkItemEventSteps(
       .returning({ id: workItem.id }),
   );
   if (updated.length === 0) {
-    throw new Error(`work item ${id} changed before ${event}`);
+    throw new WorkItemChangedError(id, event);
   }
   if (
     event === "restart" ||

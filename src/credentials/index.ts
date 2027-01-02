@@ -11,6 +11,7 @@ export {
   sealSecret,
   decodeSecretEnvelope,
   envelopeSubkey,
+  UndecryptableSecretError,
 } from "./files";
 export { checkSecrets, useDatabaseSecrets } from "./secret-table";
 export { GITHUB_APP_RECORD, isOwnedSecretName } from "./names";

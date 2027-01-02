@@ -90,6 +90,7 @@ export const question = pgTable(
     body: text().notNull(),
     context: text(),
     options: jsonb(),
+    commits: jsonb(),
     status: text({ enum: QUESTION_STATUSES }).notNull(),
     answer: text(),
     answeredBy: text("answered_by"),

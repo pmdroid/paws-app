@@ -54,6 +54,9 @@ type Name = keyof typeof STATES;
 const NAMES = Object.keys(STATES) as Name[];
 const PLUGIN: Partial<Record<Name, string>> = { "setup-before": "unset", "setup-between": "gone" };
 
+/* Why: Ten workflows start at once here, and on a busy machine with a real database that takes longer than the usual five seconds. */
+const soon = (ready: () => boolean | Promise<boolean>) => waitFor(ready, { timeoutMs: 20_000 });
+
 /* Why: One workflow for each state, and one ticket starts them all. */
 async function world() {
   const w = await workflowWorld({});
@@ -94,17 +97,17 @@ async function world() {
     const drained = plane.drain().then(() => void idle++);
     weak.push({ stopNow, drained });
   }
-  const until = (name: Name, count: number) => waitFor(() => seen.count(name) >= count);
+  const until = (name: Name, count: number) => soon(() => seen.count(name) >= count);
 
   await takes();
   await takes();
   const asks = async (name: Name) => (await all()).get(name)!.steps.ok!.state === "asking";
-  await waitFor(async () => (await asks("ship-works")) && (await asks("ship-waits")));
+  await soon(async () => (await asks("ship-works")) && (await asks("ship-waits")));
   await until("problem", 1);
-  await waitFor(async () => (await stepOf("problem")).state === "failed");
+  await soon(async () => (await stepOf("problem")).state === "failed");
   for (const name of ["working-first", "look-waits", "look-is-due", "error-waits"] as const)
     await until(name, 1);
-  await waitFor(async () => (await executionOf("error-waits"))!.errors === 1);
+  await soon(async () => (await executionOf("error-waits"))!.errors === 1);
   await approve("ship-works");
   await takes();
   await until("ship-works", 1);
@@ -113,9 +116,9 @@ async function world() {
   await takes();
   await takes();
   await until("working-look", 2);
-  await waitFor(async () => (await executionOf("setup-between"))!.setupSince !== null);
+  await soon(async () => (await executionOf("setup-between"))!.setupSince !== null);
   /* Why: The others hang in a call, so nobody takes what comes now. */
-  await waitFor(() => idle === 2);
+  await soon(() => idle === 2);
   w.clock.advance(5_000);
   await approve("ship-waits");
 

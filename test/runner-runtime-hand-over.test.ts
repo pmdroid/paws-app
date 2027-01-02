@@ -6,6 +6,7 @@ import { RunnerRequestError } from "../src/runner-daemon";
 import { openRunnerRuntime } from "../src/runner-runtime";
 import type { RunnerCommand, RunnerResult, RunPublication } from "../src/runner-protocol";
 import { acceptedBundles, publishingTo } from "./run-bundle-fake";
+import { commitRejection } from "./commit-rejection";
 import { waitFor } from "./wait-for";
 
 const BRANCH = "refs/heads/paws/fixture";
@@ -278,9 +279,12 @@ runs("a finished turn hands its commits to Paws and never talks to a host", {}, 
   for (const call of f.network) expect(call).toMatchObject({ token: null, remoteUrl: relay });
 });
 
+const { message, attribution } = commitRejection("author", "a".repeat(40));
+const WRONG_AUTHOR = { state: "refused", reason: "wrong_author", message, attribution } as const;
+
 runs(
   "commits that Paws refuses are handed over once, and the result says why",
-  { settle: () => ({ state: "refused", reason: "wrong_author", message: "Wrong author." }) },
+  { settle: () => WRONG_AUTHOR },
   async (f) => {
     await f.untilPosted();
     await f.run(2);
@@ -288,8 +292,9 @@ runs(
     expect(f.posted).toHaveLength(1);
     expect(f.posted[0]!.stopReason).toBe("error");
     expect(f.posted[0]!.errorMessage).toContain(
-      "Paws refused to publish the candidate: Wrong author.",
+      "Paws refused to publish the candidate: Candidate attribution rejected",
     );
+    expect(f.posted[0]!.attribution).toEqual(attribution);
     expect(f.posted[0]!.candidateSha).toBeUndefined();
   },
 );

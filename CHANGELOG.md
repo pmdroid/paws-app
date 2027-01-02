@@ -2,6 +2,14 @@
 
 Changes that need action on upgrade come first in each entry. Settings are in the [configuration reference](docs/configuration.md).
 
+## 2027-01-02: Paws and the runner tell each other codes
+
+### Changed
+
+- **Release the runner first and update Paws right after it, with no work running.** Paws and the runner now send a code when a request is refused, a commit is rejected or a check tool fails, and nothing falls back to the older sentences. Until both are updated, a turn whose commits Paws rejects can hang or fail instead of going back to the agent.
+- **Answers to questions that were open before the update can be asked for once more**, when Closeout asked because the branch was rewritten. Paws didn't save the cause of those questions.
+- **The repositories page marks the file that is broken**, `closeout.yaml` too, and shows **Missing policy** only when the file isn't there.
+
 ## 2027-01-02: Each repository says where its VMs run
 
 ### Changed

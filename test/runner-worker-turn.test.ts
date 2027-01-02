@@ -17,6 +17,7 @@ import { setJournalSink } from "../src/journal";
 import { openExecutionJournal } from "../src/runner-journal";
 import { executeRunnerCommand } from "../src/runner-worker";
 import { sourceRepository } from "./local/source-repository";
+import { commitRejection } from "./commit-rejection";
 import { RUNNER_ACCOUNT, signInRunnerAccount } from "./runner-account-home";
 
 const executionId = "0".repeat(26);
@@ -426,15 +427,14 @@ test("a thrown provider error still qualifies for a retry", async () => {
 });
 
 test("a thrown worker failure keeps provider credentials out of result.json", async () => {
-  const thrown = await thrownTurn(
-    () =>
-      new Error(
-        "Candidate attribution rejected: unexpected Co-authored-by: account-key-0123456789",
-      ),
+  const commit = "a".repeat(40);
+  const thrown = await thrownTurn(() =>
+    commitRejection("coauthor", commit, "account-key-0123456789 <key@localhost>"),
   );
   try {
     const written = readFileSync(join(thrown.outputDirectory, "result.json"), "utf8");
     expect(written).toContain("Run failed during agent: Commit attribution rejected.");
+    expect(JSON.parse(written).run.attribution).toEqual({ kind: "coauthor", commits: [commit] });
     expect(written).not.toContain(thrown.key);
   } finally {
     rmSync(thrown.root, { recursive: true, force: true });

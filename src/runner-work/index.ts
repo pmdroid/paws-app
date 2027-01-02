@@ -3,7 +3,12 @@ export { createRunnerWork, RunnerTeardownPending, STOP_CHECKPOINT_WINDOW_MS } fr
 export { RUNNER_LIVE_GRACE_MS } from "../runner-protocol";
 export type { RunnerWork } from "./control";
 export { createRunnerWorkHttp } from "./http";
-export { RunnerWorkFencedError, runnerFailureStatus, runnerRequestUnavailable } from "./failure";
+export {
+  RunnerWorkFencedError,
+  runnerFailureStatus,
+  runnerRefusal,
+  runnerRequestUnavailable,
+} from "./failure";
 export {
   encryptRunnerEvents,
   loadRunnerEventKey,

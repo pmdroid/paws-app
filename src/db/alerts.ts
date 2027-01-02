@@ -664,7 +664,7 @@ export function* failureOccurrencesSteps(q: Q, since: number): Steps<FailureOccu
         and(
           gte(question.createdAt, since),
           inArray(question.kind, ERROR_QUESTION_KINDS),
-          sql`(coalesce(${question.reason}, '') not in ('budget_spent', 'rule_approval') or ${closeoutRecovery.summary} like 'Agent preparation failed%')`,
+          sql`(coalesce(${question.reason}, '') not in ('budget_spent', 'rule_approval') or ${closeoutRecovery.cause} in ('preparation_failed', 'branch_rewritten'))`,
         ),
       ),
   );

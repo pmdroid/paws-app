@@ -1,5 +1,6 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import { eq } from "drizzle-orm";
+import { RunnerCapacityWait, UserFacingError } from "../src/core";
 import {
   bindAgentAccount,
   bindLinearSessionTask,
@@ -16,6 +17,8 @@ import {
   itemOwnerHasEligibleRunnerSteps,
   type PlacementRequest,
 } from "../src/runner-placement";
+import { createAgentPlaces, NoRunnerError } from "../src/executions";
+import { unchangingErrorQuestion } from "../src/loop/unchanging-error";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
 import {
   currentRunnerHost,
@@ -304,4 +307,115 @@ for (const state of ["exhausted", "restricted"] as const)
     const { placed, rejected } = await f.place();
     expect(placed).toEqual([]);
     expect(rejected.some((r) => r.runnerId === "acme-1" && (r.until ?? 0) > f.now)).toBe(true);
+  });
+
+const signInCases = {
+  /* Why: No account is connected, so each runner says that the agent isn't signed in. */
+  "signed out": { asks: true, prepare: async () => {} },
+  "a broken sign-in": {
+    asks: true,
+    prepare: async (f: Awaited<ReturnType<typeof acme>>) => {
+      const account = await f.createAccount();
+      for (const runnerId of ["acme-1", "acme-2"]) await f.bind(runnerId, account.id);
+      await seed(f.db, (q) => q.orm.delete(q.t.agentAccountCredential));
+    },
+  },
+  "a spent account beside a signed-out runner": {
+    asks: false,
+    prepare: async (f: Awaited<ReturnType<typeof acme>>) => {
+      const binding = await f.bind("acme-1", (await f.createAccount()).id);
+      await recordAccountObservation(f.db, {
+        ...{ bindingId: binding.id, state: "exhausted", resetsAt: f.now + 60_000 },
+        ...{ source: "result", sourceId: "spent", observedAt: f.now, now: f.now },
+      });
+    },
+  },
+  "a full account beside a signed-out runner": {
+    asks: false,
+    waits: true,
+    prepare: async (f: Awaited<ReturnType<typeof acme>>) => {
+      const account = await f.createAccount();
+      const binding = await f.bind("acme-1", account.id);
+      const use = { runnerId: "acme-1", accountId: account.id, bindingId: binding.id };
+      await f.place();
+      await seed(
+        f.db,
+        (q) => q.orm.update(q.t.agentAccount).set({ concurrency: 1 }),
+        (q) =>
+          q.orm.insert(q.t.runnerCommand).values({
+            id: "cmd",
+            runnerId: use.runnerId,
+            kind: "run",
+            envelope: {},
+            expiresAt: f.now + 3_600_000,
+          }),
+      );
+      await f.db.transaction((q) =>
+        f.placement.startedSteps(q, {
+          commandId: "cmd",
+          runnerId: use.runnerId,
+          itemId: f.item.id,
+          profile: { agent: "claude", model: "opus" },
+          account: { accountId: use.accountId, bindingId: use.bindingId, named: true },
+          role: "implementer",
+          purpose: "work",
+          startedAt: f.now,
+        }),
+      );
+      await seed(f.db, (q) =>
+        q.orm.insert(q.t.runnerCommandAccount).values({
+          ...{ ...use, commandId: "cmd", workspaceId: f.workspaceId, agent: "claude" },
+          ...{ named: 1, recordedAt: f.now },
+        }),
+      );
+    },
+  },
+  "runners that may belong to another member": {
+    asks: false,
+    purpose: "work",
+    prepare: async () => {},
+  },
+} as const;
+
+for (const [name, { asks, prepare, ...rest }] of Object.entries(signInCases))
+  test(`${name} ${asks ? "asks at once" : "doesn't ask"}, whatever the error says`, async () => {
+    const f = await acme();
+    await prepare(f);
+    const warn = spyOn(console, "warn").mockImplementation(() => undefined);
+    const places = createAgentPlaces({
+      store: f.db,
+      now: () => f.now,
+      placement: {
+        ...f.placement,
+        setupNeed: async () => ({ reason: "no-runner" }),
+        canCreateIssueVm: async () => true,
+      },
+    });
+    const error = await places
+      .withRoom({
+        itemId: f.item.id,
+        profile: { agent: "claude" },
+        role: "implementer",
+        purpose: "prepare",
+        ...("purpose" in rest ? { purpose: rest.purpose } : {}),
+      })
+      .then(
+        () => null,
+        (caught: Error) => caught,
+      );
+    warn.mockRestore();
+    const question = () => unchangingErrorQuestion(f.db, error, "ENG-7");
+    const asked = question();
+    expect(error).toBeInstanceOf("waits" in rest ? RunnerCapacityWait : NoRunnerError);
+    if (asks)
+      expect(asked).toStartWith(
+        "ENG-7 can't continue: no runner has a signed-in claude account (acme-1: agent ",
+      );
+    else expect(asked).toBeNull();
+    error!.message = "Zzyzx";
+    expect(question()).toBe(asked);
+    const sameWords = new UserFacingError(
+      new NoRunnerError("claude", [], ["acme-1: agent not signed in"]).message,
+    );
+    expect(unchangingErrorQuestion(f.db, sameWords, "ENG-7")).toBeNull();
   });

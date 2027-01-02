@@ -33,6 +33,7 @@ import {
 import {
   createPluginRegistry,
   PluginConfigError,
+  PluginSettingsChanged,
   resolvePluginInputs,
   runSettingsOf,
   secretSlots,
@@ -659,8 +660,8 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
     return send(op, 200, { saved: true });
   } catch (error) {
     if (error instanceof ContractResponseError) throw error;
-    if (error instanceof PluginConfigError)
-      return error.message.includes("revision conflict") ? stale() : failure(400, error.message);
+    if (error instanceof PluginSettingsChanged) return stale();
+    if (error instanceof PluginConfigError) return failure(400, error.message);
     return failure(503, "Plugin settings unavailable. Reload and try again.");
   }
 }

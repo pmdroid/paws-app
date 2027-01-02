@@ -7,6 +7,7 @@ import {
 import {
   createPluginRegistry,
   PluginConfigError,
+  PluginSettingsChanged,
   resolvePluginInputs,
   settingNames,
   settingsPart,
@@ -100,6 +101,6 @@ export function* saveScopedPluginSettingsSteps(
   const { values } = yield* checkScopedPluginSettingsSteps(q, target, given);
   const pluginId = pluginIdOf(target.definition);
   const revision = yield* savePluginScopedValueSteps(q, { ...target, pluginId, values });
-  if (revision === null) throw new PluginConfigError("Plugin settings revision conflict");
+  if (revision === null) throw new PluginSettingsChanged();
   return { revision, values };
 }

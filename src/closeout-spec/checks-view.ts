@@ -3,6 +3,7 @@ import { evaluate, ruleRequirement, type RuleRequirement } from "./evaluate/eval
 import { applyProfile, type CloseoutRoute } from "./evaluate/profile";
 import { PolicyReadUnavailable } from "./policy/git";
 import type { PolicyLoadOutcome } from "./policy/load";
+import { PUBLIC_POLICY_PATH } from "./policy/resolve";
 import type {
   PolicyProfiles,
   ResolvedPolicyPresent,
@@ -44,6 +45,10 @@ export type ChecksPreview = {
 export type PolicyChecks = {
   digest: string | null;
   error?: string;
+  problem?: {
+    file: typeof REPOSITORY_CONFIG_PATH | typeof PUBLIC_POLICY_PATH;
+    kind: "unreadable" | "invalid";
+  };
   checks: PolicyCheck[];
   preparation?: PolicyCheck[];
   retry?: { attempts: number; fixRounds: number; scope: string };
@@ -55,7 +60,16 @@ export type PreviewChange = { paths: readonly string[]; route?: CloseoutRoute };
 
 export function viewChecks(loaded: PolicyLoadOutcome, change?: PreviewChange): PolicyChecks {
   if (!loaded.ok && loaded.unread) throw new PolicyReadUnavailable(loaded.message);
-  if (!loaded.ok) return { digest: null, error: loaded.message, checks: [] };
+  if (!loaded.ok)
+    return {
+      digest: null,
+      error: loaded.message,
+      problem: {
+        file: loaded.config ? REPOSITORY_CONFIG_PATH : PUBLIC_POLICY_PATH,
+        kind: loaded.unreadable ? "unreadable" : "invalid",
+      },
+      checks: [],
+    };
   const { policy } = loaded;
   if (policy.source === "none") return { digest: null, checks: [] };
   return {

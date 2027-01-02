@@ -34,6 +34,7 @@ import type {
   RetryPolicy,
   ReviewFirstPolicy,
 } from "../types";
+import { blockReason } from "../types";
 
 export const PUBLIC_POLICY_PATH = ".agents/closeout.yaml";
 
@@ -88,10 +89,22 @@ export type TreePolicy = {
   unknownKeys: string[];
 };
 
+/* Why: The fault is in `.agents/closeout.yaml` or what it names, unless `config` or `probes` says that it is
+   in `.agents/paws.yaml`. `unreadable` is for the file itself, not for one that it names. */
+export type PolicyFault = {
+  ok: false;
+  message: string;
+  probes?: boolean;
+  config?: true;
+  unreadable?: boolean;
+  unread?: true;
+  unsupportedField?: string;
+};
+
 export type TreeLoad =
   | { ok: true; absent: true }
   | { ok: true; absent: false; policy: TreePolicy }
-  | { ok: false; message: string; probes?: boolean };
+  | PolicyFault;
 
 export function loadMemoryPolicy(files: ReadonlyMap<string, Uint8Array>): TreeLoad {
   return loadTree(memoryTree(files));
@@ -103,15 +116,13 @@ export function loadHomePolicy(home: string): TreeLoad {
 
 export function readRepositoryChecks(
   bytes: Uint8Array | null,
-):
-  | { ok: true; probes?: RepositoryProbe[]; setup?: RepositorySetupItem[] }
-  | { ok: false; message: string } {
+): { ok: true; probes?: RepositoryProbe[]; setup?: RepositorySetupItem[] } | PolicyFault {
   if (bytes === null) return { ok: true };
   const text = decodeUtf8(bytes);
   if (text === undefined)
-    return { ok: false, message: `${REPOSITORY_CONFIG_PATH}: not UTF-8 text` };
+    return { ok: false, message: `${REPOSITORY_CONFIG_PATH}: not UTF-8 text`, config: true };
   const config = parseRepositoryConfig(text, "checks");
-  if (config.error !== undefined) return { ok: false, message: config.error };
+  if (config.error !== undefined) return { ok: false, message: config.error, config: true };
   const { probes, setup } = config;
   return { ok: true, ...(probes ? { probes } : {}), ...(setup ? { setup } : {}) };
 }
@@ -122,10 +133,10 @@ function loadTree(tree: PolicyTree): TreeLoad {
   if (entry.status === "error")
     return { ok: false, message: `${PUBLIC_POLICY_PATH}: ${entry.message}` };
   if (tree.symlink(REPOSITORY_CONFIG_PATH))
-    return { ok: false, message: `${REPOSITORY_CONFIG_PATH} is a symlink` };
+    return { ok: false, message: `${REPOSITORY_CONFIG_PATH} is a symlink`, config: true };
   const config = tree.read(REPOSITORY_CONFIG_PATH);
   if (config.status === "error")
-    return { ok: false, message: `${REPOSITORY_CONFIG_PATH}: ${config.message}` };
+    return { ok: false, message: `${REPOSITORY_CONFIG_PATH}: ${config.message}`, config: true };
   const repository = readRepositoryChecks(config.status === "file" ? config.bytes : null);
   if (!repository.ok) return repository;
   const state: WalkState = {
@@ -147,7 +158,12 @@ function loadTree(tree: PolicyTree): TreeLoad {
     unknownKeys: [],
   };
   const walked = walk(state, PUBLIC_POLICY_PATH, "", []);
-  if (walked !== undefined) return { ok: false, message: walked };
+  if (walked !== undefined)
+    return {
+      ok: false,
+      message: walked,
+      ...blockReason({ unsupportedField: state.unsupportedField }),
+    };
   for (const [index, raw] of (repository.probes ?? []).entries()) {
     const probe = parseProbe(raw, index, state.unknownKeys);
     if (typeof probe === "string")
@@ -157,7 +173,8 @@ function loadTree(tree: PolicyTree): TreeLoad {
     state.rules.push(rule);
   }
   const setup = resolveSetup(state, repository.setup ?? []);
-  if (setup !== undefined) return { ok: false, message: `${REPOSITORY_CONFIG_PATH}: ${setup}` };
+  if (setup !== undefined)
+    return { ok: false, message: `${REPOSITORY_CONFIG_PATH}: ${setup}`, config: true };
   const crossed =
     checkAfter(state.items, new Set(state.setup.map((step) => step.id))) ??
     checkRerun(state) ??
@@ -235,6 +252,7 @@ type WalkState = {
   evidenceNames: { by: ResolvedVerify; name: string; line: () => string }[];
   importFiles: Record<string, string>;
   unknownKeys: string[];
+  unsupportedField?: string;
 };
 
 function walk(
@@ -254,8 +272,10 @@ function walk(
   if (text === undefined) return `${safe}: could not read the policy file`;
   const parsed = parsePolicy(text);
   if (!parsed.ok && parsed.moved) return `\`${safe}\`: ${parsed.message}`;
-  if (!parsed.ok)
+  if (!parsed.ok) {
+    state.unsupportedField = parsed.unsupportedField;
     return `${safe}${parsed.line === undefined ? "" : `:${parsed.line}`}: ${parsed.message}`;
+  }
   for (const key of parsed.unknownKeys) state.unknownKeys.push(`${safe}:${key}`);
   const document = parsed.document;
   if (prefix.length > 0 && document.retry !== undefined) {

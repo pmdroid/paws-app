@@ -8,6 +8,7 @@ import type {
   ResolvedPolicy,
   ResolvedPolicyPresent,
 } from "../types";
+import { blockReason } from "../types";
 import { decodeUtf8, tryParseYamlValue } from "./document";
 import type { GitBlob, GitReader, PolicyReadError } from "./git";
 import { repoPath } from "./paths";
@@ -17,6 +18,7 @@ import {
   loadMemoryPolicy,
   PUBLIC_POLICY_PATH,
   readRepositoryChecks,
+  type PolicyFault,
   type TreePolicy,
   unknownKeysWarning,
 } from "./resolve";
@@ -39,10 +41,10 @@ export async function loadPolicy(input: LoadPolicyInput): Promise<PolicyLoadOutc
       "repo",
       staged.message,
       staged,
-      staged.message === UNREAD_POLICY && !staged.kind ? undefined : confirmed.commit,
+      staged.unread && !staged.kind ? undefined : confirmed.commit,
     );
   const loaded = loadMemoryPolicy(staged.files);
-  if (!loaded.ok) return blocked("repo", loaded.message, {}, confirmed.commit);
+  if (!loaded.ok) return blocked("repo", loaded.message, loaded, confirmed.commit);
   if (loaded.absent) return { ok: true, policy: ABSENT_POLICY, warnings: [] };
   return {
     ok: true,
@@ -115,10 +117,10 @@ export async function loadFileAt(
   input: { repo: string; git: Pick<GitReader, "listBlobs" | "readBlob"> },
   commit: string,
   path: string,
-): Promise<{ ok: true; bytes: Uint8Array | null } | { ok: false; message: string }> {
+): Promise<{ ok: true; bytes: Uint8Array | null } | { ok: false; message: string; unread?: true }> {
   if (repoPath(path) === undefined) return { ok: false, message: `not a repository file: ${path}` };
   const listed = await input.git.listBlobs(input.repo, commit, path);
-  if (!listed.ok) return { ok: false, message: `could not read ${path}` };
+  if (!listed.ok) return { ok: false, message: `could not read ${path}`, unread: true };
   const blob = listed.blobs.find((entry) => entry.path === path);
   if (blob === undefined) {
     if (listed.blobs.length > 0) return { ok: false, message: `${path} is not a file` };
@@ -126,7 +128,7 @@ export async function loadFileAt(
   }
   if (!regularMode(blob.mode)) return { ok: false, message: `${path} is not a file` };
   const read = await input.git.readBlob(input.repo, blob.object);
-  if (!read.ok) return { ok: false, message: `could not read ${path}` };
+  if (!read.ok) return { ok: false, message: `could not read ${path}`, unread: true };
   if (read.bytes.byteLength > ROOT_FILE_MAX_BYTES)
     return { ok: false, message: `${path} is larger than ${ROOT_FILE_MAX_BYTES} bytes` };
   return { ok: true, bytes: read.bytes };
@@ -255,12 +257,16 @@ function isSha(value: string): boolean {
   return (value.length === 40 || value.length === 64) && /^[0-9a-f]+$/.test(value);
 }
 
-const UNREAD_POLICY = "could not read the policy file";
+const UNREAD_POLICY = {
+  ok: false,
+  message: "could not read the policy file",
+  unread: true,
+} as const;
 
 function blocked(
   source: "repo",
   message: string,
-  error: PolicyReadError = {},
+  error: PolicyReadError & Partial<PolicyFault>,
   main?: string,
 ): Extract<PolicyLoadOutcome, { ok: false }> {
   return {
@@ -270,6 +276,9 @@ function blocked(
     kind: error.kind ?? "invalid",
     retryAfterMs: error.retryAfterMs,
     main,
+    ...(error.config || error.probes ? { config: true } : {}),
+    ...(error.unreadable ? { unreadable: true } : {}),
+    ...blockReason(error),
   };
 }
 
@@ -281,9 +290,7 @@ async function materialize(
   git: GitReader,
   repo: string,
   commit: string,
-): Promise<
-  { ok: true; files: Map<string, Uint8Array> } | { ok: false; message: string; probes?: boolean }
-> {
+): Promise<{ ok: true; files: Map<string, Uint8Array> } | PolicyFault> {
   const files = new Map<string, Uint8Array>();
   const pending = [PUBLIC_POLICY_PATH];
   const seen = new Set<string>();
@@ -295,7 +302,7 @@ async function materialize(
     seen.add(relative);
     if (repoPath(relative) === undefined) continue;
     const listed = await git.listBlobs(repo, commit, relative);
-    if (!listed.ok) return { ok: false, message: UNREAD_POLICY };
+    if (!listed.ok) return { ...UNREAD_POLICY };
     const blob = listed.blobs.find((entry) => entry.path === relative);
     if (blob === undefined) continue;
     if (blob.mode === "120000" && probes.has(relative))
@@ -305,9 +312,10 @@ async function materialize(
         ok: false,
         message: `policy path is not a file: ${relative}`,
         probes: probes.has(relative),
+        unreadable: relative === PUBLIC_POLICY_PATH,
       };
     const read = await git.readBlob(repo, blob.object);
-    if (!read.ok) return { ok: false, message: UNREAD_POLICY };
+    if (!read.ok) return { ...UNREAD_POLICY };
     files.set(relative, read.bytes);
     if (relative.endsWith("/SKILL.md")) {
       const slash = relative.lastIndexOf("/");
@@ -318,7 +326,8 @@ async function materialize(
         relative === PUBLIC_POLICY_PATH
           ? await loadFileAt({ repo, git }, commit, REPOSITORY_CONFIG_PATH)
           : { ok: true as const, bytes: null };
-      if (!config.ok) return config;
+      // Why: `unread` is about the policy file, and this is another one.
+      if (!config.ok) return { ok: false, message: config.message, config: true, unreadable: true };
       const repository = readRepositoryChecks(config.bytes);
       if (!repository.ok) return repository;
       if (config.bytes !== null && (repository.probes ?? repository.setup) !== undefined)
@@ -339,9 +348,9 @@ async function copyTree(
   commit: string,
   files: Map<string, Uint8Array>,
   dir: string,
-): Promise<{ ok: true } | { ok: false; message: string }> {
+): Promise<{ ok: true } | { ok: false; message: string; unread?: true }> {
   const listed = await git.listBlobs(repo, commit, dir);
-  if (!listed.ok) return { ok: false, message: UNREAD_POLICY };
+  if (!listed.ok) return { ...UNREAD_POLICY };
   for (const blob of listed.blobs) {
     const stored = await storeSkillBlob(git, repo, files, blob);
     if (!stored.ok) return stored;
@@ -354,13 +363,13 @@ async function storeSkillBlob(
   repo: string,
   files: Map<string, Uint8Array>,
   blob: GitBlob,
-): Promise<{ ok: true } | { ok: false; message: string }> {
+): Promise<{ ok: true } | { ok: false; message: string; unread?: true }> {
   if (blob.mode === "120000")
     return { ok: false, message: `skill file is a symlink: ${blob.path}` };
   if (!regularMode(blob.mode))
     return { ok: false, message: `skill path is not a file: ${blob.path}` };
   const read = await git.readBlob(repo, blob.object);
-  if (!read.ok) return { ok: false, message: UNREAD_POLICY };
+  if (!read.ok) return { ...UNREAD_POLICY };
   if (repoPath(blob.path) === undefined) {
     return { ok: false, message: `import path is not repository-relative: ${blob.path}` };
   }

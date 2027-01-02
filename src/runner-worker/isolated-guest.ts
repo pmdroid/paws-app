@@ -1,5 +1,6 @@
 import { lstatSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { toolError } from "./tool-safety";
 
 /* Security: Only root-owned installation files can be mounted into a check. A
  * same-UID agent must not swap a parent directory, package module or executable. */
@@ -34,7 +35,7 @@ export function trustedCheckInstall(path: string, tree = false): string {
 export function assertIsolatedCheckGuest(marker: string, proc = "/proc", uid = process.getuid?.()) {
   const info = lstatSync(marker, { throwIfNoEntry: false });
   if (uid === undefined || uid === 0 || !info?.isFile() || info.uid !== 0 || info.mode & 0o022)
-    throw new Error("Isolated checks require a dedicated issue VM.");
+    throw toolError("shared_runner", "Isolated checks require a dedicated issue VM.");
   const unit = readFileSync(join(proc, String(process.pid), "cgroup"), "utf8").trim();
   if (!unit.includes("/paws-agent@") || !unit.endsWith(".service"))
     throw new Error("Isolated checks require a dedicated runner execution service.");

@@ -27,6 +27,7 @@ import {
   RUNNER_INPUT_MAX_BYTES,
   RunnerInputFilesSchema,
   type RunnerInputFile,
+  runnerRefusal,
 } from "../runner-protocol";
 import { RunnerWorkFencedError, runnerFailureStatus, type RunnerWork } from "../runner-work";
 import {
@@ -529,7 +530,7 @@ export function createRunnerInputStore(options: {
       } catch (error) {
         journalCaught(error, "runner-inputs.fetch.get", null);
         return Response.json(
-          { error: "Runner input request failed" },
+          { error: "Runner input request failed", ...runnerRefusal(error) },
           {
             status: error instanceof RunnerInputStorageError ? 503 : runnerFailureStatus(error),
             headers: { "cache-control": "no-store" },

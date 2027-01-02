@@ -8,6 +8,7 @@ import type {
   StatusActivity,
   StatusSessionTimeline,
   StatusRun,
+  TranscriptEntry,
 } from "../contract";
 import { clock24, esc, decisionNote } from "./format";
 import { feedDiff, feedEntry, feedFold, feedKind } from "./issue-feed";
@@ -47,7 +48,7 @@ export interface TranscriptPreviewInput {
   setupAt?: number;
   checks?: string;
   session?: StatusSessionTimeline;
-  transcript?: readonly ChatActivity[];
+  transcript?: readonly TranscriptEntry[];
   filters: readonly TranscriptGroup[];
 }
 
@@ -197,8 +198,6 @@ function filterControls(input: TranscriptPreviewInput): string {
 
 type ChatEntry = { entry: ChatActivity; key: string; author?: string };
 
-const TURN_END = "Agent turn ended";
-
 /* Why: Paws stamps a post itself, not with the time of the agent's own line. The same text further apart is another call. */
 const MIRROR_MS = 60_000;
 
@@ -223,7 +222,7 @@ function mirroredCalls(
 }
 
 function transcriptEntries(
-  transcript: readonly StatusActivity[],
+  transcript: readonly TranscriptEntry[],
   runId: string,
   said: Set<string>,
   mirrored: Set<StatusActivity>,
@@ -235,7 +234,7 @@ function transcriptEntries(
       : [
           {
             entry:
-              entry.kind === "system" && !entry.text.startsWith(TURN_END)
+              entry.kind === "system" && !entry.turnEnded
                 ? { ...entry, kind: "thought" as const }
                 : entry,
             key: `run-transcript:${runId}:${index}`,

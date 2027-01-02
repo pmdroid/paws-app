@@ -185,18 +185,21 @@ export {
   checkpointRef,
   checkpointStart,
   cleanMainMerge,
-  COAUTHOR_REJECTION,
+  CommitAttributionRejected,
   commitAttributionCheck,
   commitUsesAppBot,
   commitCoauthorTrailers,
   commitSessionTrailer,
   sessionTrailer,
-  IDENTITY_REJECTION,
+  identityViolationText,
+  rejectedAttribution,
+  REJECTED_COMMITS,
   commitPolicyMessage,
   policyCoauthors,
   policyPullRequestCredit,
   validateCommitAttribution,
   assertDescendsFromAny,
+  type CommitAttribution,
   type GitCommitPolicy,
 } from "./commit-policy";
 
@@ -261,7 +264,12 @@ export {
   setJournalItemSource,
   setJournalSink,
 } from "./journal";
-export { errorSummary, isTransientDatabaseError, withPostgresReason } from "./error-summary";
+export {
+  errorSummary,
+  isTransientDatabaseError,
+  isUniqueViolation,
+  withPostgresReason,
+} from "./error-summary";
 export { startPhaseClock } from "./start-phases";
 export {
   BUILT_IN_HIGH_RISK_GLOBS,
@@ -341,7 +349,11 @@ export {
   type HostAddresses,
 } from "./host-address";
 export { CodeHostError, isCodeHostError } from "./code-host-error";
-export { IssueSourceRateLimit, isIssueSourceRateLimit } from "./issue-source-rate-limit";
+export {
+  IssueSourceRateLimit,
+  isIssueSourceRateLimit,
+  issueSourceRateLimitIn,
+} from "./issue-source-rate-limit";
 export * from "./merge-wait";
 export * from "./closeout-result";
 export * from "./slot-wait";

@@ -11,11 +11,11 @@ import { GitError } from "../src/acp";
 import type { FakeScript } from "../src/acp/testing/script";
 
 import {
+  IssueSourceRateLimit,
   FakeClock,
   JOB_KIND,
   ReviewerModelConflict,
   RunnerCapacityWait,
-  UserFacingError,
   systemClock,
 } from "../src/core";
 
@@ -39,7 +39,7 @@ import { LinearRateLimitError } from "../packages/plugin-linear/src/linear";
 
 import { createFakeGitHub, type GitHubClient } from "../packages/plugin-github/src/github";
 
-import { UsageLimitPause } from "../src/executions";
+import { NoRunnerError, UsageLimitPause } from "../src/executions";
 
 import { and, eq, inArray } from "drizzle-orm";
 
@@ -73,6 +73,10 @@ export const rateLimit = () =>
     complexity: null,
   });
 
+/* Why: What a tracker that Paws doesn't know may throw, wrapped by whoever called it. */
+export const otherTrackerLimit = () =>
+  new Error("Zzyzx", { cause: new IssueSourceRateLimit(10, "Zzyzx") });
+
 export const mirrorFetch = (stderr: string) => () =>
   new GitError(
     [
@@ -98,8 +102,12 @@ export type Row = {
   faults: number | "many";
 };
 
-export const signedOut =
-  "No runner can run claude for this issue right now: box: agent not signed in. Check runner availability and usage limits, then retry.";
+export const signedOut = () =>
+  new NoRunnerError(
+    "claude",
+    [{ runnerId: "box", code: "not_signed_in" }],
+    ["box: agent not signed in"],
+  );
 
 export const errorRows: [string, Row][] = [
   [
@@ -136,7 +144,7 @@ export const errorRows: [string, Row][] = [
   [
     "an expired sign-in on every runner",
     {
-      fault: { error: () => new UserFacingError(signedOut), times: Infinity },
+      fault: { error: signedOut, times: Infinity },
       ...{ state: "awaiting_input", asks: /no runner has a signed-in claude account/, faults: 1 },
     },
   ],

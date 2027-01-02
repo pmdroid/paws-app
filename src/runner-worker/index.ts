@@ -89,6 +89,8 @@ import {
   checkpointStart,
   CHECKPOINT_COMMIT_MESSAGE,
   ArtifactRejectedError,
+  CommitAttributionRejected,
+  rejectedAttribution,
   commitCheckpoint,
   commitPolicyMessage,
   snapshotWorktree,
@@ -204,6 +206,7 @@ import { AGENT_SESSION_MAX_BYTES } from "../agent-sessions";
 import { excludeRunnerInputs } from "./input-exclude";
 import { agentWaitTracker } from "./agent-wait";
 import { runTool, type ToolTransport } from "./tool";
+import { toolError, toolFailureOf } from "./tool-safety";
 import { BrowserCheckFailure, runBrowser } from "./browser";
 import { assertIsolatedCheckGuest } from "./isolated-guest";
 import { compactAcpEvent } from "./compact";
@@ -1368,7 +1371,8 @@ async function executeParsedCommand(
     const message = redactGitHubTokens(
       redaction.text(error instanceof Error ? error.message : String(error)),
     );
-    const cause = describeRunnerFailure(new Error(message), [], true);
+    const rejected = error instanceof CommitAttributionRejected;
+    const cause = describeRunnerFailure(rejected ? error : new Error(message), [], true);
     const redacted = redactAgentText(message, secrets).trim();
     if (cause === "Error." && ended === undefined && redacted) {
       const nameFromError =
@@ -1390,11 +1394,11 @@ async function executeParsedCommand(
     const said = redacted
       .replace(/\s+/g, " ")
       .trim()
-      .slice(0, /attribution rejected/.test(message) ? 2000 : 500)
+      .slice(0, rejected ? 2000 : 500)
       .replace(/[^.!?]$/, "$&.");
     const kept = said.replace(/[.!?]$/, "") === cause.replace(/[.!?]$/, "") ? "" : said;
     return `Run failed during ${name}: ${[
-      ended === undefined && !/attribution rejected/.test(message)
+      ended === undefined && !rejected
         ? cause
         : cause === "Error."
           ? said
@@ -1427,7 +1431,7 @@ async function executeParsedCommand(
     if (checks && command.tool?.stage) {
       if (options.toolTransport?.dedicatedIssueVm) {
         if (!options.toolTransport.dedicatedIssueVm())
-          throw new Error("This isolated check requires a dedicated issue VM.");
+          throw toolError("shared_runner", "This isolated check requires a dedicated issue VM.");
       } else {
         assertIsolatedCheckGuest(issueVmMarkerFile());
       }
@@ -1710,7 +1714,8 @@ async function executeParsedCommand(
         }
         if (base !== head) await complete(head, [base]);
       } catch {
-        throw new Error(
+        throw toolError(
+          "history",
           "The check requires complete candidate history; the Git relay could not supply it.",
         );
       }
@@ -2985,9 +2990,10 @@ async function executeParsedCommand(
       ((run.stopReason === "error" && run.errorMessage) || run.timedOut) &&
       !(command.type === "review" && command.reviewCommand)
     ) {
+      const said = pluginStopMessage(run.errorMessage ?? "", declared?.program.limitPhrases);
       run.errorMessage = workerFailure(
         "agent",
-        new Error(pluginStopMessage(run.errorMessage ?? "", declared?.program.limitPhrases)),
+        run.attribution ? new CommitAttributionRejected(said, run.attribution) : new Error(said),
         turnEnded(run, lifetime.signal.aborted && !options.signal?.aborted),
         agentKeys(agentEnv.HOME ?? home),
       );
@@ -3284,6 +3290,7 @@ async function executeParsedCommand(
       (!repository || failurePhase === "checkout" || failurePhase === "mise")
     )
       throw error;
+    const toolFailure = toolFailureOf(error);
     const result: RunnerWorkerResult = {
       executionId: job.executionId,
       commandId: command.id,
@@ -3299,6 +3306,8 @@ async function executeParsedCommand(
         ...(error instanceof MissingObjectsError
           ? { missingObjects: { commit: error.commit, objects: error.objects.slice(0, 100) } }
           : {}),
+        ...rejectedAttribution(error),
+        ...(toolFailure ? { toolFailure } : {}),
         cancelled: false,
         timedOut: false,
         authRequired: false,

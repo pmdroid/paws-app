@@ -76,8 +76,8 @@ export function* openRunnerExecutionsSteps(q: Q, runnerId: string): Steps<string
 
 /* Invariant: Only a command that ran to its end is a result, whatever it found. Anything else has a reason. */
 export function runnerAnswer(at: RunnerExecutionResult, result: RunnerResult): ExecutionAnswer {
-  if (result.errorMessage) return { failed: result.errorMessage };
-  if (result.timedOut) return { failed: "The command ran longer than allowed." };
+  if (result.errorMessage) return { failed: result.errorMessage, code: result.toolFailure };
+  if (result.timedOut) return { failed: "The command ran longer than allowed.", code: "timed_out" };
   if (result.cancelled) return { failed: "The runner stopped the command." };
   if (result.authRequired) return { failed: "The agent has to sign in again." };
   if (result.handedOver) return { failed: "The work moved to another runner." };

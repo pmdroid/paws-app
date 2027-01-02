@@ -33,8 +33,10 @@ import {
 } from "./types";
 import { isSha, readHead, readRef } from "./worktree";
 import {
+  blockReason,
   prepareReview,
   type AddReviewResult,
+  type BlockReason,
   createEvidenceStore,
   credentialSecrets,
   policyUnread,
@@ -102,7 +104,7 @@ export type EvaluateInput = {
   route?: CloseoutRoute;
 };
 
-export type Evaluation = {
+export type Evaluation = BlockReason & {
   rulecheck?: RulecheckEvaluation;
   outcome: "accepted" | "rejected" | "exhausted" | "blocked" | "invalid";
   exitCode: number | null;
@@ -1238,7 +1240,7 @@ async function addReviewEvidence(
         null,
         metrics.get(item.id),
       );
-      return failure("blocked", null, detail, input.head);
+      return { ...failure("blocked", null, detail, input.head), ...blockReason(added) };
     }
     const findings = added.record.findings;
     const preExisting = await preExistingFindings(
@@ -1755,6 +1757,7 @@ async function finalResult(
     evaluations,
     exitCode: evaluation?.exitCode ?? null,
     decision,
+    ...blockReason(decision ?? evaluation ?? {}),
     summary: summaryParts.join("\n"),
     ...(evaluation?.bypasses ? { bypasses: evaluation.bypasses } : {}),
     ...(approvals.length > 0 ? { ruleApprovals: approvals } : {}),

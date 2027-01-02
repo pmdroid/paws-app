@@ -1,6 +1,8 @@
 import { evidenceModel, sameModel, type CloseoutCheckCode } from "../../core";
 import {
+  blockReason,
   SPEC_VERSION,
+  type BlockReason,
   type CandidateIdentity,
   type Independence,
   type ReviewProducer,
@@ -50,7 +52,7 @@ const BLOCKING: readonly ItemState[] = [
   "independence",
 ];
 
-export type EvaluateRequest = {
+export type EvaluateRequest = BlockReason & {
   base: string;
   head: string;
   gate: Gate;
@@ -104,6 +106,7 @@ export function evaluate(
       base: request.base,
       head: request.head,
       message: clip(request.policyLoadError),
+      ...blockReason(request),
       candidate,
       policy: { path: null, digest: null, absent: false },
       items: [],
@@ -124,6 +127,7 @@ export function evaluate(
     base: request.base,
     head: request.head,
     message: clip(message),
+    ...blockReason(request),
     candidate,
     policy: decisionPolicy,
     items: [],

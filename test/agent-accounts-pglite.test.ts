@@ -320,13 +320,16 @@ describePglite((connect) => {
     const named = { accountId: a.id, bindingId: bound.id };
     const unsupported = () =>
       db.run((q) => runnerAccountUnsupportedSteps(q, "R1", bound.id, "claude"));
-    expect(await unsupported()).toBe("The runner has not reported agent account support");
+    expect(await unsupported()).toEqual({
+      code: "no_account_support",
+      reason: "The runner has not reported agent account support",
+    });
     const report = (bindings: { bindingId: string; agent: "claude" | "codex" }[] | undefined) =>
       db.run((q) =>
         recordRunnerAccountCapabilitySteps(q, "R1", bindings && { protocol: 1, bindings }, NOW),
       );
     await report([{ bindingId: bound.id, agent: "codex" }]);
-    expect(await unsupported()).toBe("The runner has not reported this account binding");
+    expect(await unsupported()).toMatchObject({ code: "binding_missing" });
     await report([{ bindingId: bound.id, agent: "claude" }]);
     expect(await unsupported()).toBeNull();
     expect(await code(record(probe("N1", { ...named, accountId: "other" })))).toBe(
@@ -340,7 +343,10 @@ describePglite((connect) => {
     });
     expect(await db.run((q) => commandAccountSteps(q, "unknown"))).toBeNull();
     await report(undefined);
-    expect(await unsupported()).toBe("The runner has not reported agent account support");
+    expect(await unsupported()).toEqual({
+      code: "no_account_support",
+      reason: "The runner has not reported agent account support",
+    });
   });
 
   test("a control-plane account needs no reported binding on a runner that takes access credentials", async () => {
@@ -400,9 +406,10 @@ describePglite((connect) => {
       sealedCredentialSecret(pasted.id, NOW),
     );
     expect(await unsupported((await bind(pasted.id)).id)).toBeNull();
-    expect(await unsupported(localBinding.id)).toBe(
-      "The runner has not reported this account binding",
-    );
+    expect(await unsupported(localBinding.id)).toEqual({
+      code: "binding_missing",
+      reason: "The runner has not reported this account binding",
+    });
   });
 
   test("an account's slots count open commands", async () => {
