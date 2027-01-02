@@ -1,5 +1,11 @@
 import { TEST_AGENTS } from "./agent-facts";
-import { postedTexts, askedQuestions, attachTestWork, type TestIssue } from "./start-work";
+import {
+  postedTexts,
+  askedQuestions,
+  attachTestWork,
+  TEST_WORKSPACE,
+  type TestIssue,
+} from "./start-work";
 import { readFileSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
@@ -16,8 +22,11 @@ import {
 } from "../src/core";
 import {
   JobLoop,
+  applyWorkItemEvent,
   OutboxDispatcher,
   listCloseoutRecoveries,
+  pruneFinishedJobsSteps,
+  latestItemIssueVmSteps,
   listItemHolds,
   listJobs,
   listOutbox,
@@ -30,12 +39,17 @@ import {
   type StartupPause,
 } from "../src/db";
 import { NoRunnerError } from "../src/executions";
+import { setIssueVmStateSteps } from "../src/issue-vm";
+import { setJournalSink } from "../src/journal";
 import { startupPauseLine } from "../src/intake";
 import { RemotePreparationTimeout } from "../src/runner-backend";
 import { rejectedResult } from "./commit-rejection";
 import { emptyReview, repoLayout, stateOfPg, tickWithRestartsPg, writeOk } from "./e2e-harness";
 import { workspaceAdmission, workspaceDispatchPg } from "./fake-workspace";
 import { tempStore } from "./pglite";
+import { insertTestVmSteps, placeTestVmSteps, seedTestAccounts } from "./issue-vm-place";
+import { seed as seedRows } from "./pglite-fixtures";
+import { seedWork } from "./runner-rows";
 
 const fakeAgent = new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
 
@@ -78,6 +92,87 @@ test("a remote preparation that keeps timing out asks once, naming preparation, 
   expect(question).not.toContain("Closeout");
   expect(question).not.toContain("Base: .");
   expect(result.causes, result.detail).toEqual(["preparation_failed"]);
+}, 90_000);
+
+const MINUTE = 60_000;
+
+for (const queued of [false, true])
+  test(`an issue VM whose preparation keeps failing ${queued ? "before" : "after"} the work is assigned is replaced, and the work goes on without a question`, async () => {
+    const result = await runPreflight({ preparation: true, times: 4, queued, vm: {} });
+    expect(result.state, result.detail).toBe("running");
+    expect(result.implemented, result.detail).toBe(true);
+    expect(result.failures, result.detail).toEqual([]);
+    expect(result.questions, result.detail).toEqual([]);
+    expect(result.vms.map((vm) => vm.state)).toEqual(["deleted", "awake"]);
+    expect(result.replacements[0]).toEqual({ replacedVm: result.vms[0]!.id, retry: 0 });
+    const line = `issue_vm_recycled vm=${result.vms[0]!.id} item=\\S+ reason=prepare`;
+    expect(result.recycled.join("\n")).toMatch(new RegExp(`^${line}$`));
+  }, 90_000);
+
+test("a second issue VM whose preparation keeps failing asks once and is kept, also after finished jobs are pruned", async () => {
+  const pruned = { prune: true };
+  const result = await runPreflight({
+    preparation: true,
+    times: Infinity,
+    queued: true,
+    vm: pruned,
+  });
+  expect(result.state, result.detail).toBe("awaiting_input");
+  expect(result.vms.map((vm) => vm.state)).toEqual(["deleted", "awake"]);
+  expect(result.recycled).toHaveLength(1);
+  expect(result.questions, result.detail).toHaveLength(1);
+  expect(result.questions[0]).toContain("and already replaced the VM once");
+}, 90_000);
+
+for (const [label, fault, states] of [
+  ["a VM host's VM", { preparation: true, queued: true, vm: { provider: "host" } }, ["awake"]],
+  ["a personal runner", { preparation: true, queued: true }, []],
+  [
+    "a VM that no failed command reached",
+    { preparation: failedInsert("40P01"), vm: {} },
+    ["awake"],
+  ],
+] as const)
+  test(`${label} is kept, and the failing preparation asks`, async () => {
+    const result = await runPreflight({ ...fault, times: Infinity });
+    expect(result.state, result.detail).toBe("awaiting_input");
+    expect(result.retries, result.detail).toEqual([1, 2, 3]);
+    expect(result.vms.map((vm) => vm.state)).toEqual([...states]);
+    expect(result.recycled).toEqual([]);
+    expect(result.questions, result.detail).toHaveLength(1);
+    expect(result.questions[0]).not.toContain("replaced");
+  }, 90_000);
+
+test("an issue VM with unsettled work of an earlier try is replaced once that work ends, without a question", async () => {
+  const result = await runPreflight({ preparation: true, times: 8, vm: { workEndsAtFailure: 8 } });
+  expect(result.state, result.detail).toBe("running");
+  expect(result.retries, result.detail).toEqual([1, 2, 3, 4, 5, 5, 5]);
+  expect(result.vms.map((vm) => vm.state)).toEqual(["deleted", "awake"]);
+  expect(result.recycled).toHaveLength(1);
+  expect(result.questions, result.detail).toEqual([]);
+}, 90_000);
+
+for (const successor of [false, true])
+  test(`an issue VM that ${successor ? "already has a successor" : "is being deleted"} when its failure arrives leads to no question and no second replacement`, async () => {
+    const vm = { goneAtFailure: 4, successor };
+    const result = await runPreflight({ preparation: true, times: 4, vm });
+    expect(result.state, result.detail).toBe("running");
+    expect(result.vms.map((row) => row.state)).toEqual(["deleted", "awake"]);
+    expect(result.replacements[0]).toEqual({ replacedVm: result.vms[0]!.id, retry: 0 });
+    expect(result.recycled).toEqual([]);
+    expect(result.questions, result.detail).toEqual([]);
+  }, 90_000);
+
+test("a Stop while the preparation fails for the last time replaces no VM", async () => {
+  const result = await runPreflight({
+    preparation: true,
+    times: Infinity,
+    vm: { stopAtFailure: 4 },
+    until: async (db) => (await listWorkItems(db)).some((item) => item.cancelRequested),
+  });
+  expect(result.vms.map((vm) => vm.state)).toEqual(["awake"]);
+  expect(result.recycled).toEqual([]);
+  expect(result.questions, result.detail).toEqual([]);
 }, 90_000);
 
 const INSTALL_FAILED =
@@ -355,7 +450,20 @@ async function runPreflight(fault: {
   installed?: string[];
   pause?: (db: Db) => Promise<unknown>;
   until?: (db: Db) => Promise<boolean>;
+  // Why: Production assigns the work only after the agent is prepared, so the item is still queued until then.
+  queued?: boolean;
+  vm?: {
+    provider?: string;
+    workEndsAtFailure?: number;
+    stopAtFailure?: number;
+    prune?: boolean;
+    goneAtFailure?: number;
+    successor?: boolean;
+  };
 }): Promise<{
+  vms: { id: string; state: string }[];
+  replacements: { replacedVm: string; retry: number }[];
+  recycled: string[];
   pauses: StartupPause[];
   holds: Awaited<ReturnType<typeof listItemHolds>>;
   state: string | null;
@@ -411,6 +519,9 @@ async function runPreflight(fault: {
   const jobs = new JobLoop(db, clock);
   const outbox = new OutboxDispatcher(db, systemClock);
   let remaining = fault.times;
+  let failures = 0;
+  const logged: string[] = [];
+  const restoreJournal = setJournalSink((line) => logged.push(line));
   let sequence = 0;
   let implemented = false;
   let onStarted = () => {};
@@ -427,6 +538,7 @@ async function runPreflight(fault: {
     repositories: [{ owner: "acme", repo: "widgets", remoteUrl: mirror?.remoteUrl ?? layout.bare }],
     ...(mirror ? { repositoryToken: async () => "acme-token" } : {}),
     retryBaseMs: 10,
+    ...(fault.vm ? { issueVm: placeTestVmSteps } : {}),
     async reviewRequirements(...args) {
       if (fault.policy !== undefined && remaining > 0) {
         remaining -= 1;
@@ -437,12 +549,35 @@ async function runPreflight(fault: {
     ...(fault.preparation || fault.startup || mirror
       ? {
           remoteExecution: {
+            dispatchOnAssignment: fault.queued === true,
             agentForItem() {
               return async (options: RunAgentOptions) => {
                 if (fault.preparation && options.prepareOnly && remaining > 0) {
                   remaining -= 1;
+                  failures += 1;
+                  if (fault.vm?.prune)
+                    await db.transaction((q) =>
+                      pruneFinishedJobsSteps(q, Number.MAX_SAFE_INTEGER, 1_000),
+                    );
+                  if (failures === 1 && fault.vm?.workEndsAtFailure) await seedVmWork(db);
+                  if (failures === fault.vm?.workEndsAtFailure)
+                    await seedRows(db, (q) =>
+                      q.orm.update(q.t.runnerWork).set({ endedAt: Date.now() }),
+                    );
+                  if (failures === fault.vm?.stopAtFailure)
+                    await seedRows(db, (q) =>
+                      q.orm.update(q.t.workItem).set({ cancelRequested: 1 }),
+                    );
+                  const [item] = await listWorkItems(db);
+                  const vm = await db.run((q) => latestItemIssueVmSteps(q, item!.id));
+                  if (failures === fault.vm?.goneAtFailure)
+                    await db.transaction(function* (q) {
+                      const state = fault.vm?.successor ? "deleted" : "deleting";
+                      yield* setIssueVmStateSteps(q, { ...vm!, state, now: Date.now() });
+                      if (fault.vm?.successor) yield* insertTestVmSteps(q, item!.id);
+                    });
                   throw fault.preparation === true
-                    ? new RemotePreparationTimeout()
+                    ? new RemotePreparationTimeout(vm?.runnerId ?? "own-runner")
                     : fault.preparation();
                 }
                 if (options.prepareOnly) {
@@ -472,6 +607,8 @@ async function runPreflight(fault: {
                     agentExited: true,
                   };
                 }
+                if (fault.queued)
+                  await applyWorkItemEvent(db, (await listWorkItems(db))[0]!.id, "dispatched");
                 implemented = true;
                 onStarted();
                 return new Promise<never>((_resolve, reject) => {
@@ -508,6 +645,11 @@ async function runPreflight(fault: {
   try {
     await fault.pause?.(db);
     await orchestrator.startIssue();
+    if (fault.vm) {
+      await seedTestAccounts(db);
+      const [item] = await listWorkItems(db);
+      await db.transaction((q) => insertTestVmSteps(q, item!.id, fault.vm!.provider));
+    }
     const deadline = Date.now() + 60_000;
     while (
       Date.now() < deadline &&
@@ -516,6 +658,7 @@ async function runPreflight(fault: {
       )
     ) {
       if (await fault.until?.(db)) break;
+      if (fault.vm || fault.queued) await orchestrator.reconcileExecution();
       ticking = tickWithRestartsPg(jobs, orchestrator, db);
       const job = await Promise.race([ticking, started]);
       if (implemented) break;
@@ -564,6 +707,22 @@ async function runPreflight(fault: {
       )
         .flat()
         .map(({ cause }) => cause),
+      vms: await db.run((q) =>
+        q.all(
+          q.orm
+            .select({ id: q.t.issueVm.id, state: q.t.issueVm.state })
+            .from(q.t.issueVm)
+            .orderBy(q.t.issueVm.createdAt, q.t.issueVm.id),
+        ),
+      ),
+      replacements: (await listJobs(db))
+        .map((job) => job.payload as { replacedVm?: string; retry?: number } | null)
+        .flatMap((payload) =>
+          payload?.replacedVm
+            ? [{ replacedVm: payload.replacedVm, retry: payload.retry ?? -1 }]
+            : [],
+        ),
+      recycled: logged.filter((line) => line.startsWith("issue_vm_recycled")),
       pauses: await db.run((q) => listStartupPausesSteps(q)),
       holds: await listItemHolds(db),
       detail: JSON.stringify({
@@ -578,12 +737,22 @@ async function runPreflight(fault: {
       }),
     };
   } finally {
+    restoreJournal();
     await orchestrator.shutdown().catch(() => undefined);
     await ticking?.catch(() => undefined);
     await close();
     mirror?.close();
     await layout.cleanup();
   }
+}
+
+async function seedVmWork(db: Db) {
+  const [item] = await listWorkItems(db);
+  const vm = await db.run((q) => latestItemIssueVmSteps(q, item!.id));
+  await seedWork(db, item!.currentRunId!, vm!.runnerId!, {
+    workspaceId: TEST_WORKSPACE,
+    leaseUntil: Date.now() + 60 * MINUTE,
+  });
 }
 
 async function serveMirror(

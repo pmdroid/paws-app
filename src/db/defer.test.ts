@@ -9,6 +9,7 @@ import {
   insertQueuedItem,
   listJobs,
   listOutbox,
+  restart,
   saveCheckpoint,
   setJournalSink,
 } from "./index";
@@ -51,6 +52,25 @@ test("deferring a running item loses its run, moves it to recovering, and schedu
       body: "Linear GraphQL: RATELIMITED. Paws tries again in 5 s.",
     }),
   );
+});
+
+test("retries remember the replaced VM, and a restart for something new forgets it", async () => {
+  const db = (await tempStore()).db;
+  await insertQueuedItem(db, { id: "item-1", now: 1_000 });
+  await beginImplementRun(db, "item-1", 1_000);
+  const item = async () => (await getWorkItem(db, "item-1"))!;
+  const input = { retry: 0, delayMs: 0, handoff: null, message: null, now: 2_000 };
+  const latest = async () =>
+    (await listJobs(db)).reduce((a, b) => (a.activationId > b.activationId ? a : b)).payload;
+  await deferWorkItem(db, await item(), { ...input, replacedVm: "vm-1" });
+  const body = "Go on.";
+  await restart(db, await item(), { reason: "follow_up", body, now: 3_000, sameTry: true });
+  expect(await latest()).toMatchObject({ handoff: body, replacedVm: "vm-1" });
+  await applyWorkItemEvent(db, "item-1", "dispatched");
+  await deferWorkItem(db, await item(), { ...input, retry: 1 });
+  expect(await latest()).toMatchObject({ retry: 1, replacedVm: "vm-1" });
+  await restart(db, await item(), { reason: "ci", body, now: 4_000 });
+  expect(await latest()).not.toHaveProperty("replacedVm");
 });
 
 test("deferring the same item version twice schedules one resume", async () => {

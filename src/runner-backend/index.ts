@@ -203,7 +203,7 @@ import {
  */
 export class RemotePreparationTimeout extends Error {
   override readonly name = "TimeoutError";
-  constructor() {
+  constructor(readonly runnerId: string) {
     super("Remote agent preparation timed out");
   }
 }
@@ -828,7 +828,7 @@ export function createRemoteAgentRunner(options: {
               )
                 deadline += at - checked;
               checked = at;
-              if (at >= deadline) throw new RemotePreparationTimeout();
+              if (at >= deadline) throw new RemotePreparationTimeout(selected.id);
               if (at >= issuedAt + PREPARATION_QUEUE_MS)
                 throw new RunnerSlotsBusyError(HELPER_LANE_BUSY);
               signal.throwIfAborted();

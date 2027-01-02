@@ -150,6 +150,14 @@ export function readString(payload: unknown, key: string): string | null {
   return typeof value === "string" && value.length > 0 ? value : null;
 }
 
+export function failedRunnerIn(error: unknown): string | null {
+  for (let current = error, depth = 0; current instanceof Error && depth < 5; depth++) {
+    if ("runnerId" in current && typeof current.runnerId === "string") return current.runnerId;
+    current = current.cause;
+  }
+  return null;
+}
+
 export function capacityWaitIn(error: unknown): RunnerCapacityWait | null {
   for (let current = error, depth = 0; current instanceof Error && depth < 5; depth++) {
     if (current instanceof RunnerCapacityWait) return current;

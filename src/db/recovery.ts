@@ -65,7 +65,7 @@ import { publicationHoldsRunSteps } from "./runner-backend-reads";
 import { PUBLISH_BUNDLE_JOB } from "./run-bundles";
 import { ensureRestartQuestionSteps } from "./restart-hold";
 import { getRunSteps, markRunSteps, releaseRunCapacitySteps } from "./runs";
-import { pendingRestartHandoffSteps, restartSteps } from "./restart";
+import { pendingRestartHandoffSteps, replacedVmSteps, restartSteps } from "./restart";
 import { dropSchedulerAdmissionSteps, lockSchedulerAdmissionSteps } from "./scheduling";
 import { jsonField } from "./json-text";
 import type { Db, Q, Steps } from "./db";
@@ -630,6 +630,7 @@ export function* driveItemSteps(
             reason: "orphaned",
             ...(runless === null ? {} : { freshRun: true }),
             ...(yield* pendingRestartHandoffSteps(q, item.id)),
+            ...(yield* replacedVmSteps(q, item.id)),
           },
     now,
   });
@@ -685,6 +686,7 @@ export function* requeueUnplacedRunsSteps(
         reason: "follow_up",
         body: pending.handoff ?? UNPLACED_HANDOFF,
         now,
+        sameTry: true,
         ...(pending.limit === undefined ? {} : { limit: pending.limit }),
         ...(pending.spendSplit ? { carried: { spendSplit: pending.spendSplit } } : {}),
       });
@@ -913,6 +915,7 @@ function* followExpiredLeaseSteps(
           reason: "transient_failure",
           retry,
           ...(yield* pendingRestartHandoffSteps(q, item.id)),
+          ...(yield* replacedVmSteps(q, item.id)),
         },
         now,
       });
