@@ -34,6 +34,7 @@ import type {
   RetryPolicy,
   ReviewFirstPolicy,
 } from "../types";
+import { blockReason } from "../types";
 
 export const PUBLIC_POLICY_PATH = ".agents/closeout.yaml";
 
@@ -97,6 +98,7 @@ export type PolicyFault = {
   config?: true;
   unreadable?: boolean;
   unread?: true;
+  unsupportedField?: string;
 };
 
 export type TreeLoad =
@@ -156,7 +158,12 @@ function loadTree(tree: PolicyTree): TreeLoad {
     unknownKeys: [],
   };
   const walked = walk(state, PUBLIC_POLICY_PATH, "", []);
-  if (walked !== undefined) return { ok: false, message: walked };
+  if (walked !== undefined)
+    return {
+      ok: false,
+      message: walked,
+      ...blockReason({ unsupportedField: state.unsupportedField }),
+    };
   for (const [index, raw] of (repository.probes ?? []).entries()) {
     const probe = parseProbe(raw, index, state.unknownKeys);
     if (typeof probe === "string")
@@ -256,6 +263,7 @@ type WalkState = {
   evidenceNames: { by: ResolvedVerify; name: string; line: () => string }[];
   importFiles: Record<string, string>;
   unknownKeys: string[];
+  unsupportedField?: string;
 };
 
 function walk(
@@ -275,8 +283,10 @@ function walk(
   if (text === undefined) return `${safe}: could not read the policy file`;
   const parsed = parsePolicy(text);
   if (!parsed.ok && parsed.moved) return `\`${safe}\`: ${parsed.message}`;
-  if (!parsed.ok)
+  if (!parsed.ok) {
+    state.unsupportedField = parsed.unsupportedField;
     return `${safe}${parsed.line === undefined ? "" : `:${parsed.line}`}: ${parsed.message}`;
+  }
   for (const key of parsed.unknownKeys) state.unknownKeys.push(`${safe}:${key}`);
   const document = parsed.document;
   if (prefix.length > 0 && document.retry !== undefined) {

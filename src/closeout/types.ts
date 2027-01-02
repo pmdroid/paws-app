@@ -1,4 +1,5 @@
 import type {
+  BlockReason,
   DecisionDocument,
   DecisionItem,
   Finding,
@@ -34,7 +35,7 @@ export type GateOutcome = import("../core").CloseoutOutcome;
 
 export type RulecheckEvaluation = RulecheckResult & { mode: "shadow" | "enforce" };
 
-export type GateResult = {
+export type GateResult = BlockReason & {
   rulecheck?: RulecheckEvaluation;
   outcome: GateOutcome;
   taskId: string;

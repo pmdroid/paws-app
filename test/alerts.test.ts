@@ -2,10 +2,11 @@ import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { agentQuotaExhausted, readAlerts, sharedCheckFailures } from "../src/alerts";
 import { codeHostCallsLow } from "../src/alerts/alerts";
-import { FakeClock, JOB_KIND, type CloseoutStepState } from "../src/core";
+import { FakeClock, JOB_KIND, type CloseoutHelpCause, type CloseoutStepState } from "../src/core";
 import {
   enqueueJob,
   insertMetricMinutesSteps,
+  saveCloseoutRecovery,
   setWorkspacePayerSteps,
   type Db,
   type Q,
@@ -712,6 +713,26 @@ test("shared_failure_cause raises one alert for three items with one preparation
     "Agent preparation failed after # retries. implementer preparation failed: claude (default model) did not report a concrete session model. They share agent account Claude · Workspace, profile claude, runner Astra.",
   );
   expect(await sharedCauses(db, NOW + 29 * MINUTE)).toEqual([]);
+});
+
+test("shared_failure_cause counts a failed preparation with a spent budget for its cause, not its words", async () => {
+  const db = await store();
+  const asked = async (id: string, minutes: number, cause: CloseoutHelpCause | null) => {
+    await preparationFailure(db, id, NOW - minutes * MINUTE, "budget");
+    await saveCloseoutRecovery(db, {
+      ...{ questionId: id, taskId: id, itemId: id, base: "", head: "", policyDigest: "" },
+      ...{ failedChecks: [], retryBaseline: [], summary: cause ? "Zzyzx" : PREPARATION, cause },
+      causeCommit: cause === "branch_rewritten" ? "b".repeat(40) : null,
+    });
+  };
+  await asked("PAS-1", 5, null);
+  await asked("PAS-2", 4, "host_unreachable");
+  await asked("PAS-3", 3, "no_session_model");
+  await asked("PAS-4", 2, "preparation_failed");
+  await asked("PAS-5", 1, "branch_rewritten");
+  expect((await sharedCauses(db, NOW)).map(({ title }) => title)).toEqual([
+    "One error failed or stopped 2 items: PAS-4, PAS-5",
+  ]);
 });
 
 test("shared_failure_cause stays while the error recurs for more than a day", async () => {

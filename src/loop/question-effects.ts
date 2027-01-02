@@ -267,7 +267,7 @@ export function questionEffects(
         );
       return;
     }
-    const restartFrom = rewrittenRestart(recovery.summary, question.answer);
+    const restartFrom = rewrittenRestart(recovery, question.answer);
     const item = restartFrom ? yield* getWorkItemSteps(q, question.itemId) : null;
     if (restartFrom && item)
       yield* saveCheckpointSteps(q, item.id, { phase: "running", ...item.checkpoint, restartFrom });

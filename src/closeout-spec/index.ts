@@ -1,7 +1,8 @@
 export { anyPathMatches } from "./policy/paths";
-export { DraftCiTimeout, DraftConflict, SPEC_COMMIT, SPEC_VERSION } from "./types";
+export { blockReason, DraftCiTimeout, DraftConflict, SPEC_COMMIT, SPEC_VERSION } from "./types";
 
 export type {
+  BlockReason,
   CandidateIdentity,
   CiProvenance,
   CiResult,
@@ -95,7 +96,6 @@ export {
   trustedRulecheckPass,
   checkoutPolicyFiles,
   createGitReader,
-  COMMIT_LOOKUP_UNREACHABLE,
   neededStages,
   type NeededStage,
   readMainPolicy,

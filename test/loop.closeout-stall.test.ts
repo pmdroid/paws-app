@@ -865,6 +865,34 @@ function reviewExhausted(head: string): CloseoutVerdict {
   };
 }
 
+test("a code host that didn't answer is asked about for the field of the result, not for its words", async () => {
+  const f = await verifyingWithHeldGate();
+  try {
+    const item = (await listWorkItems(f.db))[0]!;
+    const verdict = withCheck(f.gate.runs[0]!.headSha, "blocked", {
+      state: "missing",
+      message: "",
+    });
+    f.gate.next = {
+      ...verdict,
+      summary: "Zzyzx",
+      result: { ...verdict.result!, hostUnreachable: true, unsupportedField: "until" },
+    };
+    f.release();
+    await f.turn;
+    await f.flush();
+    expect(await f.openQuestion()).toMatchObject({
+      options: ["Retry Closeout", "Stop"],
+      body: expect.stringContaining("uses `until`, which this version of Paws does not support"),
+    });
+    expect(await listCloseoutRecoveries(f.db, item.id)).toMatchObject([
+      { summary: "Zzyzx", cause: "host_unreachable", causeCommit: null },
+    ]);
+  } finally {
+    await f.close();
+  }
+}, 90_000);
+
 test("running out of review attempts asks on the item page instead of failing", async () => {
   const f = await verifyingWithHeldGate({ publicUrl: "https://paws.example" });
   try {

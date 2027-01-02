@@ -18,6 +18,7 @@ import {
 import {
   JobLoop,
   OutboxDispatcher,
+  listCloseoutRecoveries,
   listItemHolds,
   listJobs,
   listOutbox,
@@ -76,6 +77,7 @@ test("a remote preparation that keeps timing out asks once, naming preparation, 
   );
   expect(question).not.toContain("Closeout");
   expect(question).not.toContain("Base: .");
+  expect(result.causes, result.detail).toEqual(["preparation_failed"]);
 }, 90_000);
 
 const INSTALL_FAILED =
@@ -224,6 +226,7 @@ test("a policy that does not parse still asks for Closeout help right away", asy
   expect(result.questions, result.detail).toHaveLength(1);
   expect(result.questions[0]).toStartWith("Closeout needs your help.");
   expect(result.questions[0]).toContain("Closeout: blocked\n.agents/closeout.yaml: invalid YAML");
+  expect(result.causes, result.detail).toEqual([null]);
 }, 90_000);
 
 for (const scope of ["paths: [src/**]", "minChangedLines: 100"] as const) {
@@ -363,6 +366,7 @@ async function runPreflight(fault: {
   deferrals: number[];
   failures: string[];
   questions: string[];
+  causes: unknown[];
   detail: string;
   preparations: Array<Pick<RunAgentOptions, "role">>;
 }> {
@@ -556,6 +560,11 @@ async function runPreflight(fault: {
         .map((row) => /^fail:[^:]+:\d+:(.+)$/.exec(row.idempotencyKey)?.[1])
         .filter((reason): reason is string => reason !== undefined),
       questions: (await askedQuestions(db)).map((question) => question.body),
+      causes: (
+        await Promise.all((await listWorkItems(db)).map(({ id }) => listCloseoutRecoveries(db, id)))
+      )
+        .flat()
+        .map(({ cause }) => cause),
       pauses: await db.run((q) => listStartupPausesSteps(q)),
       holds: await listItemHolds(db),
       detail: JSON.stringify({

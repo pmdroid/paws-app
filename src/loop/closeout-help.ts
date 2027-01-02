@@ -14,9 +14,7 @@ import type { BypassRequest, CloseoutCheckCode, CloseoutItemState } from "../cor
 import { shortCommit } from "../questions";
 import { askSteps } from "./operations";
 import {
-  githubUnreachable,
-  NO_SESSION_MODEL,
-  PREPARATION_FAILED,
+  preparationFailed,
   RESTART_IMPLEMENTATION,
   RETRY_CLOSEOUT,
   RETRY_REVIEW,
@@ -34,8 +32,8 @@ function retryCloseoutOffered(
   input: { reason?: string; checks?: readonly CloseoutHelpCheck[] },
 ): boolean {
   if (input.reason === "budget_spent" || input.reason === "rule_approval") return false;
-  if (help.head === "" || help.summary.startsWith(PREPARATION_FAILED)) return false;
-  if (help.summary.startsWith(NO_SESSION_MODEL)) return false;
+  if (help.head === "" || preparationFailed(help) || help.cause === "no_session_model")
+    return false;
   return !(input.checks ?? []).some(
     (check) =>
       (check.kind === "evidence" && check.state !== "passed") ||
@@ -69,6 +67,7 @@ export async function askCloseoutHelp(
     unfinished?: string;
     checks?: readonly CloseoutHelpCheck[];
     requested?: BypassRequest;
+    unsupportedField?: string;
     rules?: readonly RuleApproval[];
     policyBlock?: { repository: string; unreadable: MainPolicyError; cause?: PolicyBlock["cause"] };
   },
@@ -86,16 +85,16 @@ export async function askCloseoutHelp(
     const unfinished = input.unfinished
       ? `The required check ${help.failedChecks[0]} is still unfinished on ${shortCommit(help.head)} after two agent turns.\n\n${input.unfinished}`
       : undefined;
-    const body = recoveryQuestion(help, unfinished ?? input.error);
+    const body = recoveryQuestion(help, unfinished ?? input.error, input.unsupportedField);
     const retryNote = `Choose ${RETRY_CLOSEOUT}, or reply retry, to run Closeout again on this head without the agent.`;
-    const fresh = help.summary.startsWith(NO_SESSION_MODEL);
-    const rewritten = rewrittenOptions(help.summary);
+    const fresh = help.cause === "no_session_model";
+    const rewritten = rewrittenOptions(help);
     const freshNote = `Choose ${RESTART_IMPLEMENTATION}, or reply with guidance, to start a fresh implementation turn.`;
     const link =
       linkAskAvailable(input.publicUrl) &&
       help.failedChecks.length > 0 &&
       help.head !== "" &&
-      !help.summary.startsWith(PREPARATION_FAILED);
+      !preparationFailed(help);
     const question = link
       ? (yield* askWithLinkSteps(q, {
           item,
@@ -138,7 +137,7 @@ export async function askCloseoutHelp(
                 : retry
                   ? {
                       options:
-                        unjudged || githubUnreachable(help, input.error)
+                        unjudged || help.cause === "host_unreachable"
                           ? [RETRY_CLOSEOUT, "Stop"]
                           : [RETRY_CLOSEOUT],
                     }

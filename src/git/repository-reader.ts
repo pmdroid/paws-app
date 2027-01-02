@@ -50,7 +50,9 @@ export type RepositoryReader = {
   resolveCommit(
     repo: string,
     rev: string,
-  ): Promise<{ sha: string } | { sha: null; outcome: string; repository?: string }>;
+  ): Promise<
+    { sha: string } | { sha: null; outcome: string; repository?: string; unreachable?: true }
+  >;
 };
 
 const NOT_LOADED = "not read from the repository yet";
@@ -174,8 +176,9 @@ export function createRepositoryReader(options: {
         return { sha: rev.toLowerCase() };
       } catch (caught) {
         journalCaught(caught, "git.repositoryReader.resolveCommit", null);
-        const outcome = failure(caught).kind === "not_found" ? "not found" : "error: unreachable";
-        return { sha: null, outcome, repository };
+        return failure(caught).kind === "not_found"
+          ? { sha: null, outcome: "not found", repository }
+          : { sha: null, outcome: "error: unreachable", repository, unreachable: true };
       }
     },
     async changedPaths(repo, base, head) {

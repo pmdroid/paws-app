@@ -8,6 +8,7 @@ import type {
   ResolvedPolicy,
   ResolvedPolicyPresent,
 } from "../types";
+import { blockReason } from "../types";
 import { decodeUtf8, tryParseYamlValue } from "./document";
 import type { GitBlob, GitReader, PolicyReadError } from "./git";
 import { repoPath } from "./paths";
@@ -277,6 +278,7 @@ function blocked(
     main,
     ...(error.config || error.probes ? { config: true } : {}),
     ...(error.unreadable ? { unreadable: true } : {}),
+    ...blockReason(error),
   };
 }
 
