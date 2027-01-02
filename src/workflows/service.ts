@@ -2,6 +2,8 @@ import type { GitReader, MainFolder } from "../closeout-spec";
 import type { Clock } from "../core";
 import {
   emitJobReady,
+  readyWorkflowStepsSteps,
+  wakeForSetupSteps,
   overlookedFlowsSteps,
   workflowRunSteps,
   workflowSourcesSteps,
@@ -15,6 +17,7 @@ import type { HelperHost } from "../helper-models";
 import { journalCaught } from "../journal";
 import { askKind, type HELPER_LIMITS, type HelperTools } from "./helper-step";
 import { MERGED } from "./block";
+import { missesPlugin } from "./definition";
 import { offeredKit } from "./kit";
 import { lookStepKind, type LookMachines } from "./look-step";
 import { mergedKind, type ReadMerge } from "./merged-step";
@@ -74,12 +77,28 @@ export function createWorkflows(options: WorkflowOptions) {
       }
     }
   }
+  /* Invariant: Every run with a step that can start now. Those that still miss their plugin stay as they are. */
+  async function takeUp(name: string, workspaceId?: string): Promise<void> {
+    const steps = await store.run((q) => readyWorkflowStepsSteps(q, workspaceId));
+    await each(name, [...new Set(steps.map((one) => one.workspaceId))], async (id) => {
+      const kit = await kitOf(id);
+      const free = steps.filter(
+        ({ workspaceId: of, held, use }) => of === id && !(held && missesPlugin(kit, use)),
+      );
+      await each(name, [...new Set(free.map(({ run }) => run))], (run) => advance(id, run));
+    });
+  }
+  async function setupChanged(workspaceId?: string): Promise<void> {
+    await each("setup", ["held"], () => store.run((q) => wakeForSetupSteps(q, workspaceId, now())));
+    await each("setup", ["ready"], () => takeUp("setup", workspaceId));
+    emitJobReady(store);
+  }
   const sources = () => store.run(workflowSourcesSteps);
 
   const kinds: ExecutionKinds = {
     [STEP]: stepKind({ store, own, kitOf, ended, now }),
     [ASK]: askKind({ store, kitOf, ended, now, ...helper }),
-    [LOOK]: lookStepKind({ store, kitOf, ended, machines }),
+    [LOOK]: lookStepKind({ store, kitOf, ended, machines, now }),
     [MERGED]: mergedKind({ store, readMerge, ended, now }),
   };
   const start: StartWorkflows = async ({ workspaceId, plugin }, trigger, event) =>
@@ -115,19 +134,24 @@ export function createWorkflows(options: WorkflowOptions) {
       const run = await store.run((q) => workflowRunSteps(q, runId));
       if (run && run.endedAt === null) await advance(run.workspaceId, run.id);
     },
+    /* Invariant: An admin changed what the plugins of this workspace need, or the installed plugins. It never throws, and
+     * a notice that got lost is made up for by `repair`. */
+    setupChanged,
     async repair(): Promise<void> {
       const before = now() - OVERLOOKED_MS;
       const runs = await store.run((q) => overlookedFlowsSteps(q, before));
       const workspaces = new Map(runs.map(({ id, workspaceId }) => [id, workspaceId]));
       await each("repair", [...workspaces.keys()], (id) => advance(workspaces.get(id)!, id));
+      await takeUp("repair");
     },
-    /* Invariant: Runs stay as they are. A step of a plugin that is gone fails with the reason, and Retry works once it is back. */
+    /* Invariant: Runs stay as they are. A step of a plugin that is gone waits, and goes on once it is back. */
     async pluginsChanged(): Promise<void> {
       const ids = await store.run(workspacesWithWorkflowsSteps);
       await each("plugins", ids, async (id) => {
         const context = await contextOf(id);
         await checkFilesAgain(store, id, context.kit, context.now);
       });
+      await setupChanged();
     },
   };
 }

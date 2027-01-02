@@ -7,7 +7,7 @@ import {
   type IssueVm,
 } from "../db";
 import { journalCaught } from "../journal";
-import type { VmLifecycleReporter } from "../plugins";
+import type { VmLifecycleReporter, VmWords } from "../plugins";
 import {
   isProvisioningError,
   type EnrolledRunner,
@@ -56,6 +56,7 @@ export type IssueVmDriverOptions = {
   now?: () => number;
   onPhase?: IssueVmPhaseObserver;
   reportProviderProgress?: boolean;
+  words?: VmWords | undefined;
   verifyWake?: (name: string) => Promise<void>;
   getVm(name: string): Promise<ProviderVm>;
   snapshot: (id: string) => string | null | Promise<string | null>;
@@ -103,7 +104,7 @@ export function createProviderIssueVmDriver(
     call: IssueVmCall,
   ) =>
     options.reportProviderProgress
-      ? createIssueVmProgressReporter(options.store, id, operation, call, clock)
+      ? createIssueVmProgressReporter(options.store, id, operation, call, clock, options.words)
       : undefined;
 
   return {
@@ -183,6 +184,7 @@ export function createProviderIssueVmDriver(
       if (!recorded) throw new IssueVmCreateAbandonedError(id, call.generation);
     },
     retireInsteadOfSleep: provider.reuseSleeping === false,
+    words: options.words,
     recheckWake:
       provider.recheckWake || options.verifyWake ? (id) => checkWake(nameFor(id)) : undefined,
     async wake(id, call) {

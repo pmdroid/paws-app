@@ -18,6 +18,7 @@ import {
   type VmNetwork,
   type VmRemoteInstall,
   type VmRunnerBootstrap,
+  type VmWords,
 } from "../../../src/plugins/api";
 
 type BoatState = Exclude<ProviderVmState, "missing">;
@@ -101,7 +102,7 @@ export const boatVmDefinition = definePlugin({
   },
   name: "boat",
   apiVersion: PLUGIN_API_VERSION,
-  implementationVersion: "0.2.0",
+  implementationVersion: "0.3.0",
   needs: [],
   hosts: ["boat.dev", "docs.boat.dev"],
   settings: pluginSettings({
@@ -118,6 +119,29 @@ export const boatVmDefinition = definePlugin({
     ],
   }),
 });
+
+const boatVmWords: VmWords = {
+  stages: {
+    allocating: "Boat makes the VM",
+    securing_network: "Boat closes the VM to the internet",
+    booting: "Boat starts the VM",
+    installing_packages: "Boat installs the packages of the repository",
+    installing_runner: "Boat installs what the agent needs",
+    waiting_for_runner: "The VM at Boat connects to Paws",
+    sleeping: "Boat puts the VM to sleep",
+    waking: "Boat wakes the VM",
+    removing: "Boat deletes the VM",
+  },
+  failures: {
+    install_failed: { line: "Boat could not install what the agent needs" },
+    timed_out: { line: "The VM at Boat was not ready in time" },
+    network_policy: {
+      line: "Boat could not confirm that the VM is closed to the internet",
+      who: "admin",
+      act: "plugin-settings",
+    },
+  },
+};
 
 export function createBoatVmPlugin(client: BoatTransport, isMissing: (error: unknown) => boolean) {
   async function inspect(name: string) {
@@ -254,6 +278,7 @@ export function createBoatVmPlugin(client: BoatTransport, isMissing: (error: unk
       exec: true,
       snapshot: true,
     } as const,
+    words: boatVmWords,
     adapter: {
       ...adapter,
       createRunnerVm(

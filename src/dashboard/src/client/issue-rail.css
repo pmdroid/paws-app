@@ -75,13 +75,6 @@ div#issue-details .issue-rail:not(.issue-vm-rail) {
 .issue-rail .issue-stages [aria-current] svg {
   color: var(--accent);
 }
-[data-issue-status="decision"] .issue-rail .issue-stages [aria-current] :is(svg, small) {
-  color: var(--wait-text);
-  font-weight: 500;
-}
-[data-issue-status="failed"] .issue-rail .issue-stages [aria-current] :is(svg, small) {
-  color: var(--bad-text);
-}
 .issue-rail .issue-stages small,
 .issue-fact dd,
 .issue-rail-usage > summary span,

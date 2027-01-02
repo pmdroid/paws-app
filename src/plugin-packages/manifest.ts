@@ -11,8 +11,11 @@ import {
   worksWithProblem,
   SHIPPED_PLUGIN_IDS,
   isPluginHost,
+  VmWordsForm,
+  vmWordsProblem,
   type PluginDefinition,
   type PluginSettingsDeclaration,
+  type VmWords,
 } from "../plugins";
 import { ExtensionManifest, extensionPartNames, extensionPartsProblem } from "./extension-parts";
 
@@ -109,6 +112,8 @@ const Manifest = z.strictObject({
   settings: z.custom<PluginSettingsDeclaration>(validSettings).optional(),
   /* Security: The only sites that the plugin's links and its "connect" buttons may open. */
   hosts: z.array(z.string().refine(isPluginHost)).max(16).optional(),
+  /* Invariant: What a VM provider calls the stages of its VMs. */
+  words: VmWordsForm.optional(),
   worksWith: z.custom<NonNullable<PluginDefinition["worksWith"]>>(Array.isArray).optional(),
   /* Security: A plain file name, so it can't point outside the package. */
   entry: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.js$/),
@@ -164,6 +169,11 @@ export function parsePluginManifest(bytes: Uint8Array): PluginManifest {
       'A check is part of a general plugin. Give the plugin the kind "extension" and export the check as "check".',
     );
   requireExtensionParts(parsed.data);
+  const { kind, words } = parsed.data;
+  if (words && kind !== "vm-provider")
+    throw new PluginPackageError("Only a VM provider can word the stages of a VM.");
+  const unfitWords = words && vmWordsProblem(words as VmWords);
+  if (unfitWords) throw new PluginPackageError(`${PLUGIN_MANIFEST} is invalid: ${unfitWords}.`);
   const unfit = worksWithProblem(parsed.data.kind, parsed.data.worksWith);
   if (unfit) throw new PluginPackageError(unfit);
   refuseReserved(parsed.data.kind, parsed.data.id, parsed.data.package);

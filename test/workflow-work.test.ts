@@ -216,6 +216,11 @@ test("a repository that isn't connected is refused in Paws' own words", async ()
   const { state, reason } = (await f.runOf(run!)).steps.start!;
   expect(state).toBe("failed");
   expect(reason).toContain("acme/secret");
+  /* Invariant: The step says it as a problem with the repository, which an admin can connect. */
+  const did = await workFor(f.db, "w", () => f.clock.now()).start(
+    ...(["member", "desk:b", plan({ repository: "acme/secret" })] as const),
+  );
+  expect(did).toEqual({ refused: expect.any(String), repository: "acme/secret" });
   expect(await saved(f)).toEqual([]);
 });
 

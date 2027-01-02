@@ -210,7 +210,7 @@ test("a person starts the machine, reads what it ran, and ends an unclear step",
   const ui = await show(at, `/workflows/runs/${id}`);
   await ui.shows("for up to 60 minutes");
   await ui.click("Start the virtual machine");
-  await ui.shows("Running");
+  await ui.shows("Waiting to start");
   await at.end(id, "look", { gives: null }, { answer: {}, commands: ["bun test"], commit: "abc" });
   await at.end(id, "words", { gives: { title: "Hello", text: "We fix it." } });
   const { body: page } = await at.ask("member", "GET", `/runs/${id}`);
@@ -220,7 +220,7 @@ test("a person starts the machine, reads what it ran, and ends an unclear step",
   await at.end(id, "tell", { state: "unclear", reason: "No answer came." });
   await cleanups.pop()!();
   const later = await show(at, `/workflows/runs/${id}`);
-  await later.shows("Nobody knows if it worked");
+  await later.shows("Nobody knows how it ended");
   expect(later.text()).toContain("bun test");
   await later.click("It worked");
   await later.enter("Text", "Sent by hand.");

@@ -2,11 +2,14 @@ export { registerExecutionEvents, toolAnswerText, type RunnerEventHandlers } fro
 export { actHere, canLand, ExecutionTaken, lookHere } from "./act";
 export { lookKind, type LookStep } from "./look";
 export {
+  NoRoom,
+  NotSetUp,
   Refused,
   registerExecutions,
   workOnExecution,
   type ExecutionKind,
   type ExecutionKinds,
+  type HoldExecution,
   type SendExecution,
 } from "./work";
 export {

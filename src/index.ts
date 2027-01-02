@@ -88,7 +88,12 @@ import {
   restoreForRun,
 } from "./executions";
 import { parseRuntimeFiles, RUNTIME_FILES } from "./runtimes";
-import { createWorkflows, createWorkflowsRoute, WORKFLOWS_FOLDER } from "./workflows";
+import {
+  createRunSights,
+  createWorkflows,
+  createWorkflowsRoute,
+  WORKFLOWS_FOLDER,
+} from "./workflows";
 import { useEvidenceRecordObjects } from "./closeout-spec";
 import {
   closeoutRecordObjects,
@@ -2495,6 +2500,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       closeoutHome: paths.home,
       readAgentTranscript: async (runId) => (await runnerReady)?.transcripts?.readAccepted(runId),
       trackerAlerts: issueSources.alerts,
+      runSights: createRunSights({ contextOf: workflows.contextOf, codeHost: codeHost?.label }),
       checkActivity: {
         openEvent: async (row) => (await runnerReady)?.work.openEvent(row),
         reviewerPlacement: (itemId, profile, now) =>
@@ -2556,7 +2562,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       }),
       workflows: createWorkflowsRoute({
         ...{ store, clock: systemClock, own: extensions.own },
-        ...{ contextOf: workflows.contextOf, readNow: readWorkflowsNow },
+        ...{ contextOf: workflows.contextOf, readNow: readWorkflowsNow, codeHost: codeHost?.label },
       }),
       issueStarts,
       agentSettings: {
@@ -2622,7 +2628,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                 journalCaught(error, "index.savedTelemetry", null),
               );
           },
-          changed: issueSources.settingsChanged,
+          async changed(workspaceId, id) {
+            await issueSources.settingsChanged(workspaceId, id);
+            await workflows.setupChanged(workspaceId);
+          },
+          switched: workflows.setupChanged,
           get actions() {
             const exporter = costExport();
             const monitoring = monitoringPlugin();

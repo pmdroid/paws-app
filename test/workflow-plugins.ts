@@ -11,6 +11,7 @@ import {
   Report,
   step,
   trigger,
+  type PluginSettingsDeclaration,
   type Says,
   type StepHost,
   type StepStates,
@@ -103,7 +104,7 @@ const sentry = {
   },
 } satisfies WorkflowKit;
 
-const plugin = (name: string, workflows: WorkflowKit, settings?: ReturnType<typeof declared>) =>
+const plugin = (name: string, workflows: WorkflowKit, settings?: PluginSettingsDeclaration) =>
   extension({
     definition: {
       ...{ kind: "extension", name, apiVersion: PLUGIN_API_VERSION },
@@ -141,7 +142,7 @@ export const deploysPlugin = (run: (paws: Watching) => Promise<z.output<typeof E
     },
   });
 
-export const examplePlugin = (name: string, workflows: WorkflowKit) => plugin(name, workflows);
+export const examplePlugin = plugin;
 export const examplePlugins = () => [
   plugin("incidents", incidents, declared()),
   plugin("checker", checker),

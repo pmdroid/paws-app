@@ -12,6 +12,7 @@ import {
   type VmCreateSpec,
   type VmLifecycleReporter,
   type VmNetwork,
+  type VmWords,
 } from "../../../src/plugins/api";
 import {
   createHetznerTransport,
@@ -235,11 +236,22 @@ export const hetznerVmDefinition = definePlugin({
   },
   name: "hetzner",
   apiVersion: PLUGIN_API_VERSION,
-  implementationVersion: "0.3.0",
+  implementationVersion: "0.4.0",
   needs: [],
   hosts: ["docs.hetzner.com"],
   settings: hetznerVmSettings,
 });
+
+const hetznerVmWords: VmWords = {
+  stages: {
+    allocating: "Hetzner makes the server",
+    securing_network: "Hetzner puts its firewall around the server",
+    booting: "Hetzner starts the server",
+    waiting_for_runner: "The server at Hetzner installs what the agent needs",
+    removing: "Hetzner deletes the server",
+  },
+  failures: { timed_out: { line: "The server at Hetzner was not ready in time" } },
+};
 
 export type HetznerVmConfig = {
   size?: Readonly<{ vcpus: number; memoryGb: number; diskGb: number }>;
@@ -944,6 +956,7 @@ export function createHetznerVmPlugin(
       snapshot: false,
       startupData: true,
     } as const,
+    words: hetznerVmWords,
     adapter,
     runnerBootstrap,
     checkKey,

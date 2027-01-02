@@ -34,6 +34,8 @@ export type WorkflowStepRow = {
   hint?: string;
   /* Invariant: Who started the virtual machine, went on without it or wrote the result. */
   by?: string;
+  /* Invariant: Since when a ready step waits for an admin to set up its plugin. */
+  setupSince?: number;
 };
 
 export type WorkflowRunHead = Omit<RunRow, "definition" | "input" | "content">;
@@ -49,7 +51,7 @@ const unboxed = (value: unknown) => (value as { value?: unknown } | null)?.value
 
 function mapStep(row: StepRowOf): WorkflowStepRow {
   storedRow(workflowStep, row, `${row.runId} ${row.name}`);
-  const { state, choice, executionId, gives, reason, hint, by } = row;
+  const { state, choice, executionId, gives, reason, hint, by, setupSince } = row;
   return {
     state,
     ...(choice === null ? {} : { choice }),
@@ -58,6 +60,7 @@ function mapStep(row: StepRowOf): WorkflowStepRow {
     ...(reason === null ? {} : { reason }),
     ...(hint === null ? {} : { hint }),
     ...(by === null ? {} : { by }),
+    ...(setupSince === null ? {} : { setupSince }),
   };
 }
 
@@ -190,6 +193,7 @@ export function* saveWorkflowRunSteps(
           reason: row.reason ?? null,
           hint: row.hint ?? null,
           by: row.by ?? null,
+          setupSince: row.setupSince ?? null,
         })
         .where(and(eq(s.runId, before.id), eq(s.name, name))),
     );
@@ -209,6 +213,31 @@ export function* saveWorkflowRunSteps(
       .where(eq(r.id, before.id)),
   );
   return true;
+}
+
+/* Invariant: The steps of open runs that could start and didn't: for want of a place, or of their plugin. */
+export function* readyWorkflowStepsSteps(
+  q: Q,
+  workspaceId?: string,
+): Steps<{ workspaceId: string; run: string; use: string; held: boolean }[]> {
+  const { workflowRun: r, workflowStep: s } = q.t;
+  return yield* q.all(
+    q.orm
+      .select({
+        ...{ workspaceId: r.workspaceId, run: r.id },
+        use: sql<string>`${r.definition}->'steps'->${s.name}->>'use'`,
+        held: sql<boolean>`${isNotNull(s.setupSince)}`,
+      })
+      .from(s)
+      .innerJoin(r, eq(r.id, s.runId))
+      .where(
+        and(
+          ...[sql`${s.state} = 'ready'`, isNull(r.endedAt)],
+          workspaceId === undefined ? undefined : eq(r.workspaceId, workspaceId),
+        ),
+      )
+      .orderBy(r.id),
+  );
 }
 
 /* Invariant: Called with the lock of the run. Nothing of it goes on. */

@@ -112,6 +112,7 @@ Steps that write or look for something use the [background helper](configuration
 - **Plan again** asks the helper for a new text. You can say what should be different.
 - **Write it yourself** shows up when the helper is off, failed or has no tokens left this month.
 - **Retry** runs a failed step again.
+- When the plugin of a step is off, is not installed or misses a setting, the step waits. It goes on by itself once an admin has set the plugin up.
 - When a step may have changed something outside of Paws and no answer came, Paws doesn't try again by itself. Look there first. Then press **It worked** or **Retry**.
 - **Stop** ends the run.
 

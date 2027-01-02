@@ -392,6 +392,7 @@ const isContract = (value: unknown) =>
   typeof value.schema.safeParse === "function";
 const STEP = ["title", "takes", "gives", "settings", "choices", "needs", "outside", "states"];
 const WAYS = ["run", "ask", "agent"];
+const Minutes = z.number().int().min(1).max(1440).optional();
 
 function workflowShapeProblem(kit: Readonly<Record<string, unknown>>): string | null {
   const { triggers = {}, steps = {} } = kit;
@@ -412,12 +413,16 @@ function workflowShapeProblem(kit: Readonly<Record<string, unknown>>): string | 
   }
   for (const [name, one] of Object.entries(steps)) {
     const step = one as Readonly<Record<string, unknown>>;
-    const extra = others(step, [...STEP, ...WAYS]);
+    const extra = others(step, [...STEP, ...WAYS, "minutes"]);
     if (extra.length) return `The step "${name}" can't hold ${extra.join(", ")}.`;
     if (WAYS.filter((way) => step[way] !== undefined).length !== 1)
       return `The step "${name}" has to have one of run, ask and agent.`;
     if (step.run !== undefined && typeof step.run !== "function")
       return `The run of the step "${name}" isn't a function.`;
+    if (step.minutes !== undefined && step.run === undefined)
+      return `The step "${name}" has no run, so it can't have minutes.`;
+    if (!Minutes.safeParse(step.minutes).success)
+      return `The minutes of the step "${name}" have to be a whole number from 1 to 1440.`;
     for (const way of ["ask", "agent"]) {
       const part = step[way];
       if (part === undefined) continue;

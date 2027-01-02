@@ -8,7 +8,13 @@ import {
   type Q,
   type Steps,
 } from "../db";
-import { retryRacedWrite, reviseWorkSteps, saveWorkSteps, startWorkSteps } from "../work-start";
+import {
+  retryRacedWrite,
+  reviseWorkSteps,
+  saveWorkSteps,
+  startWorkSteps,
+  type StartRefusal,
+} from "../work-start";
 import type { Did, Plan, Work } from "./own-steps";
 
 /* Why: A ticket id can be longer than a key of work may be. */
@@ -23,6 +29,11 @@ const briefOf = (plugin: string, { problem, evidence, scope }: Plan) =>
     ...(evidence ? [`Evidence:\n${evidence}`] : []),
     ...(scope ? [`Scope:\n${scope}`] : []),
   ].join("\n\n");
+
+const refusedBy = ({ reason, message }: StartRefusal, { repository }: Plan): Did => ({
+  refused: message,
+  ...(reason === "repository" ? { repository } : {}),
+});
 
 /* Invariant: The only way from a workflow to work. The same ticket gives the same piece of work, whatever asks for it. */
 export function workFor(store: Db, workspaceId: string, now: () => number): Work {
@@ -46,7 +57,7 @@ export function workFor(store: Db, workspaceId: string, now: () => number): Work
       const did = yield* saveWorkSteps(q, {
         ...{ actor, ...text, repository: plan.repository, idempotencyKey: key, now: at },
       });
-      if (!did.ok) return { refused: did.refusal.message };
+      if (!did.ok) return refusedBy(did.refusal, plan);
       yield* markPluginWorkSteps(q, { itemId: did.item.id, plugin, now: at });
       return { work: did.item.id, version: did.start.version };
     }
@@ -60,7 +71,7 @@ export function workFor(store: Db, workspaceId: string, now: () => number): Work
       ...{ actor, itemId: known.itemId, ...text, repository: plan.repository, now: at },
       decided: true,
     });
-    if (!did.ok) return { refused: did.refusal.message };
+    if (!did.ok) return refusedBy(did.refusal, plan);
     return { work: did.item.id, version: did.start.version };
   }
 
@@ -81,7 +92,7 @@ export function workFor(store: Db, workspaceId: string, now: () => number): Work
           now: now(),
         });
         /* Why: The text stays saved, so a person can start it once the reason is gone. */
-        return started.ok ? { work: saved.work } : { refused: started.refusal.message };
+        return started.ok ? { work: saved.work } : refusedBy(started.refusal, plan);
       });
       emitJobReady(store);
       return did;

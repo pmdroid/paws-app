@@ -514,7 +514,7 @@ test("the issue page states the verified revision in the outcome and keeps PR an
   expect(html).toContain('data-outcome="ready"');
   expect(html).toContain("Closeout passed. Paws is adding PR #479 to the merge queue.");
   expect(html).toContain("All 1 check passed on <code>aaaaaaa</code>.");
-  expect(html).toContain('data-phase="merge"');
+  expect(html).toContain('data-means="waiting"');
   const outcome = html.slice(html.indexOf('id="issue-outcome"'));
   expect(outcome.slice(0, outcome.indexOf("</section>"))).not.toContain("linear.app");
   expect(html).not.toMatch(/>Merge now<|>Request changes</);

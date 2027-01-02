@@ -45,6 +45,13 @@ export const execution = pgTable(
     allowedBy: text("allowed_by").references(() => workspaceUser.id),
     limitMs: bigint("limit_ms", { mode: "number" }).notNull(),
     deadlineAt: bigint("deadline_at", { mode: "number" }),
+    /* Invariant: The end of a step over all its looks and tries. It is set with the first call, and only a wait for the plugin
+     * moves it. */
+    endsBy: bigint("ends_by", { mode: "number" }),
+    /* Invariant: When the next look of a step is due. Until then it takes none of the places for work. */
+    looksAt: bigint("looks_at", { mode: "number" }),
+    /* Invariant: Since when it waits for its plugin. The next call moves the end by that time. */
+    setupSince: bigint("setup_since", { mode: "number" }),
     dispatchId: text("dispatch_id"),
     state: text({ enum: EXECUTION_STATES }).notNull(),
     errors: integer().notNull().default(0),

@@ -26,6 +26,13 @@ import { journalCaught } from "../journal";
 /* Why: Nothing happened and another try is no use, such as a request that was refused. */
 export class Refused extends Error {}
 
+/* Why: The plugin that does it isn't there or isn't set up. It goes on once an admin changed that. */
+export class NotSetUp extends Error {}
+
+/* Why: As many others work as may at once. Nothing was called, so it only waits for its turn. */
+export class NoRoom extends Error {}
+const NO_ROOM_MS = 10_000;
+
 /* Invariant: Marks the execution as sent, in the transaction that saves the command. It throws when another control plane
  * took the execution over or its time is up, so the command is rolled back with it.
  */
@@ -44,7 +51,8 @@ export type ExecutionKind = {
     send: SendExecution,
     hold: HoldExecution,
   ): Promise<ExecutionOutcome>;
-  /* Invariant: Wakes the one who asked. It can come twice, so it reads the state and never counts. */
+  /* Invariant: Wakes the one who asked, at the end and when it gives its place back. It can come twice, so it reads the state
+   * and never counts. */
   ended?(execution: Execution): Promise<void>;
 };
 
@@ -93,7 +101,9 @@ export async function workOnExecution(
     );
   } catch (error) {
     const refused = error instanceof Refused;
-    if (signal.aborted && !refused && (!execution.changes || looksOf(execution)))
+    if (error instanceof NotSetUp) came = { setup: error.message };
+    else if (error instanceof NoRoom) came = { noRoomUntil: clock.now() + NO_ROOM_MS };
+    else if (signal.aborted && !refused && (!execution.changes || looksOf(execution)))
       came = { later: clock.now() + AFTER_STOP_MS, reason: "Paws was stopped meanwhile." };
     else {
       if (!refused) journalCaught(error, "executions.run", null, id);
@@ -105,6 +115,9 @@ export async function workOnExecution(
   }
   await store.transaction((q) => saveExecutionSteps(q, claim, came, clock.now()));
   emitJobReady(store);
+  if (came === "away" || !("lookAt" in came || "setup" in came)) return;
+  // Why: Something that waits for its place can go on. The sweep of its kind makes up for a lost one.
+  await kind?.ended?.(execution).catch((error) => journalCaught(error, "executions.place", null));
 }
 
 export async function registerExecutions(

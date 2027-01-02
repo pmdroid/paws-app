@@ -26,12 +26,22 @@ import {
 } from "../../core";
 import { journalCaught } from "./journal";
 import { readTimeCost, type StatusTimeCost } from "./time-cost-contract";
+import {
+  MEANINGS,
+  ROUND_CAUSES,
+  ROUND_OUTCOMES,
+  STATUS_OUTCOMES,
+  STATUS_WHO,
+  type WorkStatus,
+  type WorkStatusParts,
+} from "./work-status";
 import type { z } from "zod";
 import type { statusContracts } from "../../server-status";
 import type { dashboardContracts } from "..";
 import type { needsInputContract } from "../../questions";
 
 export * from "./time-cost-contract";
+export * from "./work-status";
 /* Why: Dashboard resource responses served by the local Paws engine. Each page reads its own resource (`/api/overview`, `/api/issues`, `/api/questions`, `/api/merge-queue`, `/api/evidence`); `source` is `"live"` because the body comes from the serving process. */
 
 export const ITEM_STATES = [
@@ -143,6 +153,7 @@ export interface StatusItem {
   id: string;
   title: string;
   state: ItemState;
+  status: WorkStatus;
   mergePhase?: (typeof MERGE_PHASES)[number];
   agent: string;
   assignee: string;
@@ -809,6 +820,7 @@ export type IssueListItem = Pick<
   | "id"
   | "title"
   | "state"
+  | "status"
   | "project"
   | "blockers"
   | "queue"
@@ -839,6 +851,7 @@ export function issueListItem(item: StatusItem): IssueListItem {
     id,
     title,
     state,
+    status,
     project,
     blockers,
     queue,
@@ -861,6 +874,7 @@ export function issueListItem(item: StatusItem): IssueListItem {
     id,
     title,
     state,
+    status,
     project,
     blockers,
     agent,
@@ -919,6 +933,8 @@ export type StatusIssueVm = {
   phase?: (typeof ISSUE_VM_PHASES)[number];
   since?: string;
   detail?: string | null;
+  /* Invariant: What to show for the phase, in the provider's words or the core's. */
+  line?: string;
   wait?: IssueVmWait;
   waitText?: string;
 };
@@ -938,6 +954,8 @@ export type StatusIssueVmAttempt = {
   runnerOnlineAt: string | null;
   endedAt: string | null;
   failure: string | null;
+  /* Invariant: The failure in the provider's words or the core's. Only when one of them named it. */
+  line?: string;
   timedOut?: true;
 };
 
@@ -967,6 +985,7 @@ function readIssueVmAttempt(input: unknown, path: string): StatusIssueVmAttempt 
     runnerOnlineAt: nullableDate(body, "runnerOnlineAt", path),
     endedAt: nullableDate(body, "endedAt", path),
     failure: nullableText(body, "failure", path),
+    ...(body.line === undefined ? {} : { line: string(body, "line", path) }),
     ...(body.timedOut === true ? { timedOut: true } : {}),
   };
 }
@@ -1051,6 +1070,7 @@ export interface StatusSplitChild {
   mergedAt?: string;
   path?: string;
   state?: ItemState;
+  status?: WorkStatus;
   questions?: StatusQuestion[];
 }
 
@@ -1080,6 +1100,7 @@ export interface StatusFollowUp {
   /* Invariant: Follow-up work kept in Paws that a person dismissed before it started. */
   dismissed?: boolean;
   state?: ItemState;
+  status?: WorkStatus;
   path?: string;
   pull?: { number: number; url: string; state: PullState } & Pick<StatusPullRequest, "ci" | "size">;
 }
@@ -1209,6 +1230,7 @@ export function parseIssueDetailResponse(input: unknown): IssueDetailParseResult
       return {
         ...head,
         issue: readItem(body.issue, 0),
+        statusParts: readStatusParts(body.statusParts, `${path}.statusParts`),
         ...(search
           ? {
               sessionSearch: {
@@ -1249,6 +1271,9 @@ export function parseIssueDetailResponse(input: unknown): IssueDetailParseResult
                       ),
                       since: dateString(vm, "since", "issue.issueVm"),
                       detail: nullableText(vm, "detail", "issue.issueVm"),
+                      ...(vm.line === undefined
+                        ? {}
+                        : { line: string(vm, "line", "issue.issueVm") }),
                       ...(vm.wait === undefined
                         ? {}
                         : { wait: readIssueVmWait(vm.wait, "issue.issueVm.wait") }),
@@ -1412,6 +1437,9 @@ export function parseSetupResponse(input: unknown) {
 
 export const OVERVIEW_API_PATH = "/api/overview";
 
+export const INBOX_EVENT_KINDS = ["pull", "merged", "completed", "closed"] as const;
+export type InboxEventKind = (typeof INBOX_EVENT_KINDS)[number];
+
 export interface OverviewIssue extends Pick<
   StatusItem,
   | "workItemId"
@@ -1419,6 +1447,7 @@ export interface OverviewIssue extends Pick<
   | "id"
   | "title"
   | "state"
+  | "status"
   | "project"
   | "blockers"
   | "pr"
@@ -1432,7 +1461,8 @@ export interface OverviewIssue extends Pick<
   | "activeMs"
   | "currentPhase"
 > {
-  message?: { id: number; at: string; preview: string };
+  /* Invariant: The newest event that the inbox speaks of by itself. Questions and what needs a person come from `questions` and `status`. */
+  inbox?: { kind: InboxEventKind; id: string; at: string; text: string };
   repository?: string;
   workState?: "paused" | "failed";
   visualReviews?: Pick<StatusVisualReview, "round" | "state">[];
@@ -1542,6 +1572,7 @@ function readListItem(input: unknown, path: string): IssueListItem {
     id: text(body, "id", path),
     title: text(body, "title", path),
     state: oneOf(string(body, "state", path), ITEM_STATES, `${path}.state`),
+    status: readStatus(body.status, `${path}.status`),
     project: readItemProject(body.project, `${path}.project`),
     blockers: stringArray(body, "blockers", path),
     ...(body.ownerId === undefined ? {} : { ownerId: text(body, "ownerId", path) }),
@@ -1611,17 +1642,19 @@ function readOverviewIssue(input: unknown, path: string): OverviewIssue {
     id: text(body, "id", path),
     title: text(body, "title", path),
     state: oneOf(string(body, "state", path), ITEM_STATES, `${path}.state`),
+    status: readStatus(body.status, `${path}.status`),
     project: readItemProject(body.project, `${path}.project`),
     blockers: stringArray(body, "blockers", path),
     pr: readPr(body.pr, `${path}.pr`),
     ...(body.workItemId === undefined ? {} : { workItemId: text(body, "workItemId", path) }),
     ...(body.version === undefined ? {} : { version: count(body, "version", path) }),
-    ...optional("message", (inputMessage, at) => {
-      const message = object(inputMessage, at);
+    ...optional("inbox", (raw, at) => {
+      const event = object(raw, at);
       return {
-        id: count(message, "id", at),
-        at: dateString(message, "at", at),
-        preview: text(message, "preview", at),
+        kind: oneOf(string(event, "kind", at), INBOX_EVENT_KINDS, `${at}.kind`),
+        id: text(event, "id", at),
+        at: dateString(event, "at", at),
+        text: text(event, "text", at),
       };
     }),
     ...listContext(body, path),
@@ -1850,7 +1883,7 @@ export function parseQuestionDetailResponse(input: unknown) {
 
 export const MERGE_QUEUE_API_PATH = "/api/merge-queue";
 
-export interface MergeQueueIssue extends Pick<StatusItem, "mergePhase" | "currentPhase"> {
+export interface MergeQueueIssue extends Pick<StatusItem, "mergePhase" | "status"> {
   id: string;
   title: string;
   owner: string | null;
@@ -1900,7 +1933,7 @@ function readMergeQueueIssue(input: unknown, path: string): MergeQueueIssue {
     project: readItemProject(body.project, `${path}.project`),
     pr: readPr(body.pr, `${path}.pr`),
     branch: body.branch === undefined ? null : nullableText(body, "branch", path),
-    ...readCurrentPhase(body, path),
+    status: readStatus(body.status, `${path}.status`),
   };
 }
 
@@ -2287,6 +2320,7 @@ function readFollowUp(input: unknown, path: string): StatusFollowUp {
     ...(body.state === undefined
       ? {}
       : { state: oneOf(string(body, "state", path), ITEM_STATES, `${path}.state`) }),
+    ...(body.status === undefined ? {} : { status: readStatus(body.status, `${path}.status`) }),
     ...(body.path === undefined ? {} : { path: text(body, "path", path) }),
     ...(body.pull === undefined ? {} : { pull: readFollowUpPull(body.pull, `${path}.pull`) }),
     ...(body.proposed === undefined
@@ -2401,6 +2435,7 @@ function readSplitChild(input: unknown, path: string): StatusSplitChild {
     ...(body.state === undefined
       ? {}
       : { state: oneOf(string(body, "state", path), ITEM_STATES, `${path}.state`) }),
+    ...(body.status === undefined ? {} : { status: readStatus(body.status, `${path}.status`) }),
     ...(body.questions === undefined
       ? {}
       : {
@@ -2591,6 +2626,7 @@ function readItem(input: unknown, index: number): StatusItem {
     id: text(body, "id", path),
     title: text(body, "title", path),
     state: oneOf(string(body, "state", path), ITEM_STATES, `${path}.state`),
+    status: readStatus(body.status, `${path}.status`),
     ...readMergePhase(body, path),
     agent: text(body, "agent", path),
     assignee: text(body, "assignee", path),
@@ -2674,6 +2710,89 @@ function readWorkRelations(input: unknown, path: string): StatusWorkRelations {
     blocking: stringArray(body, "blocking", path),
     canEdit: boolean(body, "canEdit", path),
     reason: nullableText(body, "reason", path),
+  };
+}
+
+function readStatusLine(body: Record<string, unknown>, path: string) {
+  const named = <T>(key: string, read: (entry: Record<string, unknown>, at: string) => T) =>
+    body[key] === null ? null : read(object(body[key], `${path}.${key}`), `${path}.${key}`);
+  return {
+    means: oneOf(string(body, "means", path), MEANINGS, `${path}.means`),
+    code: text(body, "code", path),
+    line: text(body, "line", path),
+    facts: Object.fromEntries(
+      Object.entries(object(body.facts, `${path}.facts`)).map(([key, value]) => {
+        if (typeof value === "number" || typeof value === "string") return [key, value];
+        throw new DashboardContractError(`${path}.facts.${key} must be a number or a string`);
+      }),
+    ),
+    who: named("who", (who, at) => ({
+      kind: oneOf(string(who, "kind", at), STATUS_WHO, `${at}.kind`),
+      name: nullableText(who, "name", at),
+    })),
+    act: named("act", (act, at) => ({
+      ...{ kind: text(act, "kind", at), label: text(act, "label", at) },
+      href: text(act, "href", at),
+    })),
+    since: nullableDate(body, "since", path),
+    until: nullableDate(body, "until", path),
+    lastSignalAt: nullableDate(body, "lastSignalAt", path),
+  };
+}
+
+function readStatus(input: unknown, path: string): WorkStatus {
+  const body = object(input, path);
+  const step = body.step === null ? null : object(body.step, `${path}.step`);
+  return {
+    ...readStatusLine(body, path),
+    outcome:
+      body.outcome === null
+        ? null
+        : oneOf(string(body, "outcome", path), STATUS_OUTCOMES, `${path}.outcome`),
+    step: step && {
+      run: nullableText(step, "run", `${path}.step`),
+      id: text(step, "id", `${path}.step`),
+      title: text(step, "title", `${path}.step`),
+      plugin: nullableText(step, "plugin", `${path}.step`),
+    },
+    silent: count(body, "silent", path),
+  };
+}
+
+function readStatusParts(input: unknown, path: string): WorkStatusParts {
+  const body = object(input, path);
+  const most = (entry: Record<string, unknown>, at: string) =>
+    entry.most === null ? null : count(entry, "most", at);
+  return {
+    detail: nullableText(body, "detail", path),
+    steps: array(body, "steps", path).map((entry, index) => {
+      const at = `${path}.steps[${index}]`;
+      const step = object(entry, at);
+      const tries = step.tries === null ? null : object(step.tries, `${at}.tries`);
+      return {
+        ...readStatusLine(step, at),
+        ...{ id: text(step, "id", at), title: text(step, "title", at) },
+        ...{ plugin: nullableText(step, "plugin", at), optional: boolean(step, "optional", at) },
+        ...{ again: boolean(step, "again", at), asks: boolean(step, "asks", at) },
+        silent: boolean(step, "silent", at),
+        tries: tries && {
+          round: count(tries, "round", `${at}.tries`),
+          most: most(tries, `${at}.tries`),
+        },
+      };
+    }),
+    rounds: array(body, "rounds", path).map((entry, index) => {
+      const at = `${path}.rounds[${index}]`;
+      const round = object(entry, at);
+      return {
+        cause: oneOf(string(round, "cause", at), ROUND_CAUSES, `${at}.cause`),
+        ...{ round: count(round, "round", at), most: most(round, at) },
+        outcome:
+          round.outcome === null
+            ? null
+            : oneOf(string(round, "outcome", at), ROUND_OUTCOMES, `${at}.outcome`),
+      };
+    }),
   };
 }
 

@@ -35,6 +35,7 @@ import {
 import { startupFailedSteps } from "../intake";
 import { journal } from "../journal";
 import { networkFor, networkLabel } from "../network";
+import type { VmWords } from "../plugins";
 import { isBootstrapError, isProvisioningError } from "../provisioning";
 import { redactAgentText } from "../runner-protocol";
 import {
@@ -105,6 +106,7 @@ export type IssueVmDriver = {
    * acknowledgement.
    */
   retireInsteadOfSleep?: boolean;
+  words?: VmWords | undefined;
   create(name: string, call: IssueVmCall): Promise<void>;
   recheckWake?(name: string): Promise<void>;
   wake(name: string, call: IssueVmCall): Promise<void>;
@@ -526,7 +528,8 @@ export function createIssueVmLifecycle(
       if (set.state === "failed" && isVmTimeout(error)) {
         const { generation } = begun;
         const failed = { stage: "failed", code: "timed_out", at: now() };
-        set.providerProgress = { generation, operation: op, ...failed };
+        const words = driver.words?.failures?.timed_out;
+        set.providerProgress = { generation, operation: op, ...failed, ...words };
       }
       const hold = op === "create" ? createHold(error) : undefined;
       await stopped(begun, set, errorText(error), hold);
@@ -602,8 +605,13 @@ export function createIssueVmLifecycle(
               ? { state: "failed", failure: `The VM woke after its ${vm.operation} deadline` }
               : missedCreate
                 ? { state: "failed", failure: vm.failure }
-                : { state: found, failure: null, providerProgress: null };
-    return move(vm, { ...set, operation: null, deadlineAt: null }, `found=${found}`);
+                : { state: found, failure: null };
+    // Why: A stage or failure from before says nothing about what this look found.
+    return move(
+      vm,
+      { ...set, operation: null, deadlineAt: null, providerProgress: null },
+      `found=${found}`,
+    );
   }
 
   async function retire(vm: IssueVm) {

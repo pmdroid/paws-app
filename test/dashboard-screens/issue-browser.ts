@@ -45,6 +45,7 @@ const issues: IssueListItem[] = rows.map((row, index) => {
     project: { id: "notes", name: "Notebooks" },
     blockers: row.blockers,
     agent: "claude",
+    status: row.status,
     repository: row.repository,
     currentPhase: row.currentPhase && {
       ...row.currentPhase,

@@ -5,10 +5,10 @@ import {
   itemWorkRunsSteps,
   itemActivityFactsForItemsSteps,
   listCiRerunsForItemsSteps,
-  latestSessionMessagesSteps,
   listCloseoutProgressStatesSteps,
   listConfirmedMergeShasSteps,
   listItemHoldsSteps,
+  listItemPullRequestsSteps,
   listLastWorkItemEventTimesSteps,
   listMergeJobsForItemsSteps,
   listMergeQueuesSteps,
@@ -19,6 +19,7 @@ import {
   listTaskBlockersOfSteps,
   listVisualReviewsForItemsSteps,
   listWorkItemEventRowsForItemsSteps,
+  pullAndEndMessagesSteps,
   runnerWorkActiveForRunsSteps,
   usagePausesSteps,
   type CloseoutProgressState,
@@ -32,14 +33,15 @@ import {
   type WorkItemRecord,
 } from "../../../db";
 import type {
+  InboxEventKind,
   OverviewIssue,
   OverviewResponse,
   StatusCurrentPhase,
   StatusMergeQueue,
 } from "../contract";
-import { isPawsSession } from "./session";
 import { overviewQuestion } from "../contract";
 import { currentPhasesFor } from "./phases";
+import { statusesFor } from "./statuses";
 import {
   blockersFrom,
   dependencyRefs,
@@ -61,8 +63,6 @@ import {
   questionsFor,
   queueOf,
   outboxForRecords,
-  indexActivityRows,
-  recentAgentMessage,
   iso,
   readPushOutages,
   runState,
@@ -98,11 +98,7 @@ export async function readOverview(
   const asked = new Set(questions.map((question) => question.itemId));
   const finished = new Set(
     listed
-      .filter(
-        (record) =>
-          record.state === "merged" ||
-          (isNativeWorkItem(record) && FINISHED_ITEM_STATES.has(record.state)),
-      )
+      .filter((record) => FINISHED_ITEM_STATES.has(record.state))
       .sort((left, right) => (changed.get(right.id) ?? 0) - (changed.get(left.id) ?? 0))
       .slice(0, OVERVIEW_RECENTLY_FINISHED),
   );
@@ -131,7 +127,6 @@ export async function readOverview(
     generatedAt,
     facts,
     rows,
-    activityIndex: indexActivityRows(rows),
     changed,
     jobs,
     progress: await store.run(listCloseoutProgressStatesSteps),
@@ -144,8 +139,11 @@ export async function readOverview(
     storedRuns,
   };
   const phases = await currentPhasesFor(store, shown, options.sessionIds, nowMs);
-  const issues: OverviewIssue[] = [];
-  for (const record of shown) issues.push(overviewIssue(record, context, phases.get(record.id)));
+  const statuses = await statusesFor(store, options, shown, visible, nowMs);
+  const issues = shown.map((record) => ({
+    ...overviewIssue(record, context, phases.get(record.id)),
+    status: statuses.get(record.id)!,
+  }));
   return {
     source: "live",
     generatedAt,
@@ -214,10 +212,8 @@ function* overviewReadsSteps(
     events: yield* listWorkItemEventRowsForItemsSteps(q, ids, HISTORY_LIMIT),
     reruns: yield* listCiRerunsForItemsSteps(q, ids),
     activity: yield* itemActivityFactsForItemsSteps(q, records, now),
-    messages: yield* latestSessionMessagesSteps(
-      q,
-      records.map((record) => ({ id: record.id, pawsOnly: isPawsSession(record) })),
-    ),
+    pulls: new Map((yield* listItemPullRequestsSteps(q, ids)).map((row) => [row.itemId, row])),
+    said: Map.groupBy(yield* pullAndEndMessagesSteps(q, ids), (row) => row.itemId),
     active: yield* runnerWorkActiveForRunsSteps(
       q,
       records.flatMap((record) => (record.state === "running" ? (works.get(record.id) ?? []) : [])),
@@ -232,7 +228,6 @@ type IssueContext = {
   generatedAt: string;
   facts: ReadonlyMap<string, WorkItemFact>;
   rows: readonly OutboxRow[];
-  activityIndex: ReturnType<typeof indexActivityRows>;
   changed: ReadonlyMap<string, number>;
   jobs: readonly Job[];
   progress: readonly CloseoutProgressState[];
@@ -243,11 +238,45 @@ type IssueContext = {
   storedRuns: ReadonlyMap<string, readonly StoredRun[]>;
 };
 
+const ENDS: Readonly<Record<string, readonly [InboxEventKind, string]>> = {
+  merged: ["merged", "Merged"],
+  completed: ["completed", "Completed"],
+  cancelled: ["closed", "Closed"],
+};
+
+const speaksOfEnd = ({ about }: { about: string | null }) =>
+  about === "merged" || about === "closed";
+
+/* Invariant: How the work ended, or else its announced pull request. The kind and the id stay the same until the next event,
+ * so a ready pull request or a fix round on it is no news. */
+function inboxEvent(
+  record: WorkItemRecord,
+  { said, pulls, events }: OverviewReads,
+  lastChange: number,
+): OverviewIssue["inbox"] {
+  const rows = said.get(record.id) ?? [];
+  const pull = pulls.get(record.id);
+  const end = ENDS[record.state];
+  if (end) {
+    const [kind, plain] = end;
+    const moved = (events.get(record.id) ?? []).findLast(({ toState }) => toState === record.state);
+    const at = moved?.at ?? lastChange;
+    const words = rows.findLast((row) => speaksOfEnd(row) && row.at >= at);
+    const text = kind === "completed" && !pull ? `${plain} without a pull request` : plain;
+    return { kind, id: record.id, at: iso(at), text: words?.text ?? text };
+  }
+  const opened = rows.find((row) => !speaksOfEnd(row));
+  if (!pull || !opened) return undefined;
+  const { pullNumber } = pull;
+  const text = `Pull request #${pullNumber} is open`;
+  return { kind: "pull", id: String(pullNumber), at: iso(opened.at), text };
+}
+
 function overviewIssue(
   record: WorkItemRecord,
   context: IssueContext,
   currentPhase: StatusCurrentPhase | undefined,
-): OverviewIssue {
+): Omit<OverviewIssue, "status"> {
   const { reads, nowMs } = context;
   const id = publicId(record);
   const work = reads.works.get(record.id) ?? "";
@@ -262,9 +291,9 @@ function overviewIssue(
       : undefined;
   const mergeDetail = record.state === "merge_queue" ? reads.waits.get(record.id)?.line : null;
   const blockers = blockersFrom(reads, record);
-  const message =
-    reads.messages.get(record.id) ??
-    recentAgentMessage(record, context.storedRuns.get(record.id) ?? [], context.activityIndex);
+  const lastChange =
+    context.changed.get(record.id) ?? context.facts.get(record.id)?.createdAt ?? nowMs;
+  const inbox = inboxEvent(record, reads, lastChange);
   const held = heldOf(record, context.holds);
   const history = historyFrom(
     record,
@@ -279,8 +308,7 @@ function overviewIssue(
     {
       hold: context.holds.get(record.id),
       question: context.firstQuestion.get(record.id) ?? null,
-      lastChange:
-        context.changed.get(record.id) ?? context.facts.get(record.id)?.createdAt ?? nowMs,
+      lastChange,
       now: nowMs,
     },
     reads.activity.get(record.id)!,
@@ -290,7 +318,7 @@ function overviewIssue(
   return {
     id,
     title: textOr(record.title, id),
-    ...(message ? { message } : {}),
+    ...(inbox ? { inbox } : {}),
     repository: reads.names.get(record.id) ?? place?.repository,
     ...(["paused", "running", "queued", "verifying"].includes(record.state) ||
     (record.state === "failed" && isNativeWorkItem(record) && record.archivedAt === null)

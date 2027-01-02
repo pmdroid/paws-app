@@ -2,6 +2,7 @@ import {
   fixtureProvider,
   fullStatusFixture,
   withRuleResults,
+  workStatus,
 } from "../src/dashboard/test/fixtures";
 import { chromium, expect } from "@playwright/test";
 import { mkdirSync } from "node:fs";
@@ -45,6 +46,10 @@ item.timeline = [
 ];
 item.doing = { kind: "running", runners: ["agentbox"], since: at(8), stalled: false };
 item.activeMs = 74 * 60_000;
+item.status = workStatus({
+  ...{ line: "Fixing merge conflicts", since: at(8), lastSignalAt: at(1) },
+  step: { id: "fix", title: "Fix what was found", plugin: null, run: null },
+});
 
 const server = Bun.serve({
   hostname: "127.0.0.1",
@@ -82,16 +87,11 @@ try {
     await page.goto(`http://127.0.0.1:${server.port}/dashboard/issues/ENG-101`);
     await expect(page.getByRole("heading", { level: 1, name: /Export job worker/ })).toBeVisible();
     if (!before) {
-      const stepper = page.getByRole("list", { name: "Issue progress" });
-      await expect(stepper.locator("li")).toHaveText([
-        "✓ Queued",
-        "Working · 3 turns · 2 fixes",
-        "Closeout · 2 rounds",
-        "Merge queue",
-        "Merged",
-      ]);
-      await expect(stepper.locator('[aria-current="step"]')).toHaveText(/^Working/);
-      await expect(page.locator("#journey-now")).toHaveText("Fixing merge conflicts");
+      const progress = page.getByRole("region", { name: "Issue progress" });
+      await expect(progress).toHaveAttribute("data-means", "working");
+      await expect(progress.getByRole("status")).toHaveText(
+        "Fix what was found · Fixing merge conflicts",
+      );
       await expect(page.getByRole("button", { name: /Run details/ })).toHaveCount(0);
       await expect(page.getByRole("link", { name: "Open full agent transcript" })).toHaveText(
         "Transcript",
@@ -123,9 +123,8 @@ try {
       await page.goto(`http://127.0.0.1:${server.port}/dashboard/issues/ENG-100`);
       await expect(page.getByRole("heading", { level: 1, name: /Retention policy/ })).toBeVisible();
       if (!before) {
-        const stepper = page.getByRole("list", { name: "Issue progress" });
-        await expect(stepper.locator('[aria-current="step"]')).toHaveClass(/needs/);
-        await expect(page.locator("#journey-now")).toHaveText("Closeout exhausted");
+        const progress = page.getByRole("region", { name: "Issue progress" });
+        await expect(progress).toHaveAttribute("data-means", "person");
         await expect(page.locator(".issue-blocking")).toContainText("Closeout needs a decision");
       }
       await page.screenshot({

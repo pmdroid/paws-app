@@ -93,6 +93,7 @@ describe("follow-ups on the issue page", () => {
         started: true,
         state: "running",
         path: "/dashboard/issues/ENG-2",
+        status: expect.objectContaining({ means: "unknown", code: "no_activity" }),
       },
       {
         identifier: "ENG-9",
@@ -108,7 +109,7 @@ describe("follow-ups on the issue page", () => {
     expect(lines).toHaveLength(2);
     expect(lines[0]).toContain('href="/issues/ENG-2"');
     expect(lines[0]).toContain("Fix the cache");
-    expect(lines[0]).toContain(">Running<");
+    expect(lines[0]).toContain("Build it · No current activity reported");
     expect(lines[1]).toContain('href="https://linear.app/acme/issue/ENG-9"');
     expect(lines[1]).toContain("Document the flag");
     expect(lines[1]).toContain("Not handed to Paws");

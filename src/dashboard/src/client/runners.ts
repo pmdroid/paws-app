@@ -19,7 +19,8 @@ import { OVERVIEW_API_PATH, parseOverviewResponse, type OverviewIssue } from "..
 import { journalCaught } from "../journal";
 import { renderMarkup } from "./theme";
 import type { ItemState } from "../contract";
-import { waitReason, durationLabel, esc } from "./format";
+import { durationLabel, esc } from "./format";
+import { statusText } from "./meaning";
 import { detailGlyph } from "./issue-detail";
 import { keyboardFooter, toolbar } from "./ui/design-markup";
 import { readCsrfToken } from "./csrf";
@@ -375,7 +376,7 @@ function currentTitle(line: RunnerLine, key: string, view: RunnerListView) {
 }
 function queueMarkup(items: OverviewIssue[] | null) {
   if (!items?.length) return "";
-  return `<section class="op-queue"><h2>Queued work</h2>${items.map((w) => `<a href="${esc(routeHref({ view: "issues", id: w.id }))}" class="line">${icon("Clock3")}<code>${esc(w.id)}</code><span>${esc(w.title)}<small>${esc(waitReason(w) ?? "")}</small></span>${icon("ArrowRight")}</a>`).join("")}</section>`;
+  return `<section class="op-queue"><h2>Queued work</h2>${items.map((w) => `<a href="${esc(routeHref({ view: "issues", id: w.id }))}" class="line">${icon("Clock3")}<code>${esc(w.id)}</code><span>${esc(w.title)}<small>${esc(statusText(w.status))}</small></span>${icon("ArrowRight")}</a>`).join("")}</section>`;
 }
 function matchesState(line: RunnerLine, filter: string) {
   if (filter === "All" || stateName(line) === filter) return true;

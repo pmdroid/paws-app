@@ -2,7 +2,6 @@ import type { Page } from "@playwright/test";
 import type {
   IssueDetailResponse,
   StatusActivity,
-  StatusItem,
   StatusRun,
   TranscriptEntry,
 } from "../../src/dashboard/src/contract";
@@ -11,6 +10,7 @@ import {
   fullStatusFixture,
   issueResource,
   type FullStatus,
+  type FixtureItem,
 } from "../../src/dashboard/test/fixtures";
 import { showIssueView, standaloneSession, statusApi, type Screen } from "./screen";
 
@@ -64,7 +64,7 @@ const ACTIVITY: StatusActivity[] = [
   { at: at("22:08"), kind: "ok", text: "typecheck: 0 errors" },
 ];
 
-type Change = (item: StatusItem, run: StatusRun, full: FullStatus) => void;
+type Change = (item: FixtureItem, run: StatusRun, full: FullStatus) => void;
 
 function scenario(change: Change = () => {}): Record<string, unknown> {
   const full = fullStatusFixture();

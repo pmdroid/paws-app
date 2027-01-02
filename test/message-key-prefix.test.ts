@@ -12,7 +12,7 @@ const SQL_READS =
 
 /* Invariant: The reads that don't ask what a session message means. Lower a number when a read goes, and never raise one. */
 const ALLOWED: Record<string, readonly [reads: number, why: string]> = {
-  "src/dashboard/src/live/provider.ts": [11, "the item or run that an outbox row belongs to"],
+  "src/dashboard/src/live/provider.ts": [9, "the item or run that an outbox row belongs to"],
   "src/db/alerts.ts": [1, "the item that an outbox row belongs to"],
   "src/db/outbox.ts": [2, "the item or run that an outbox row belongs to"],
   "src/db/session-done.ts": [1, "the next number for a new key"],

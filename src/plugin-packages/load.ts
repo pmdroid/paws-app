@@ -315,6 +315,11 @@ function partsProblem(plugin: Extension, manifest: PluginManifest) {
   return wrong.length ? `The plugin's code and its manifest differ in: ${wrong.join(", ")}.` : null;
 }
 
+const wordsProblem = (plugin: VmProviderPlugin, manifest: PluginManifest) =>
+  Bun.deepEquals(plugin.words, manifest.words)
+    ? null
+    : "The plugin's code and its manifest differ in: words.";
+
 /* Security: Runs the checked bytes, not whatever is in the package folder by now. `folder` must be private to Paws. */
 export async function loadPluginPackage(
   { manifest, code }: PluginPackage,
@@ -331,7 +336,8 @@ export async function loadPluginPackage(
   );
   const problem =
     definitionProblem(plugin.definition, manifest) ??
-    (manifest.kind === "extension" ? partsProblem(plugin as Extension, manifest) : null);
+    (manifest.kind === "extension" ? partsProblem(plugin as Extension, manifest) : null) ??
+    (manifest.kind === "vm-provider" ? wordsProblem(plugin as VmProviderPlugin, manifest) : null);
   if (problem) throw new PluginPackageError(problem);
   return plugin;
 }

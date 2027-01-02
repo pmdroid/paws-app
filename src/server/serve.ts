@@ -345,6 +345,7 @@ export type ServerOptions = {
   readAgentTranscript?: StatusServerOptions["readAgentTranscript"];
   checkActivity?: LiveStatusOptions["checkActivity"];
   trackerAlerts?: LiveStatusOptions["trackerAlerts"];
+  runSights?: LiveStatusOptions["runSights"];
   evidenceRoot?: string;
   evidenceDir?: string;
   evidenceObjects?: EvidenceObjects;
@@ -605,6 +606,7 @@ export function startServer(options: ServerOptions = {}): TlsServer {
           ...(statusEnv ? { statusEnv } : {}),
           ...(options.checkActivity ? { checkActivity: options.checkActivity } : {}),
           ...(options.trackerAlerts ? { trackerAlerts: options.trackerAlerts } : {}),
+          ...(options.runSights ? { runSights: options.runSights } : {}),
           ...(closeoutHome ? { closeoutHome } : {}),
           readAgentTranscript: options.readAgentTranscript,
           ...(evidenceRoot ? { evidenceRoot } : {}),
@@ -750,6 +752,7 @@ type Secrets = {
   readAgentTranscript?: StatusServerOptions["readAgentTranscript"];
   checkActivity?: LiveStatusOptions["checkActivity"];
   trackerAlerts?: LiveStatusOptions["trackerAlerts"];
+  runSights?: LiveStatusOptions["runSights"];
   evidenceRoot?: string;
   evidenceDir?: string;
   evidenceObjects?: EvidenceObjects;
@@ -1567,6 +1570,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
           ...(secrets.statusEnv ? { env: secrets.statusEnv } : {}),
           ...(secrets.checkActivity ? { checkActivity: secrets.checkActivity } : {}),
           ...(secrets.trackerAlerts ? { trackerAlerts: secrets.trackerAlerts } : {}),
+          ...(secrets.runSights ? { runSights: secrets.runSights } : {}),
           ...(secrets.closeoutHome
             ? {
                 closeoutHome: secrets.closeoutHome,

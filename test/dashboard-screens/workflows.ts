@@ -9,6 +9,7 @@ import {
   type WorkflowsResponse,
   type WorkflowsWaitingResponse,
 } from "../../src/dashboard/src/workflows";
+import { workStatus, workStep } from "../../src/dashboard/test/fixtures";
 import { SCREEN_NOW, statusApi, type Screen } from "./screen";
 
 const now = Date.parse(SCREEN_NOW);
@@ -85,8 +86,37 @@ const text = (name: string, title: string, maxLength: number) => ({
   ...{ name, kind: "text" as const, required: true },
   schema: { type: "string", title, maxLength },
 });
+const steps = [
+  step("same", "Find work that already exists", { state: "done", optional: true }),
+  step("look", "Look for the cause", {
+    ...{ state: "done", choice: "unsure", optional: true },
+    result: shown({ parts: [part("Text", plan.evidence)] }),
+  }),
+  step("try", "Try it in the repository", {
+    ...{ state: "done", optional: true, by: "Jamie Chen" },
+    looked: { commands: ["bun test test/checkout.test.ts"], commit: COMMIT },
+  }),
+  step("plan", "Write a plan", { state: "done", after: ["same", "look", "try"] }),
+  step("decide", "Ask a person", { state: "asking", after: ["plan"] }),
+  step("start", "Start the coding agent", { after: ["decide"] }),
+  step("save", "Save the work for later", { after: ["decide"] }),
+];
+const MEANS = {
+  done: { means: "done", code: "done", line: "Done" },
+  asking: { means: "person", code: "decision", line: "Waiting for a decision", asks: true },
+} as const;
 const page: WorkflowRunPage = {
   ...first,
+  generatedAt: new Date(now).toISOString(),
+  status: {
+    ...workStatus({ means: "person", code: "decision", line: "Waiting for a decision" }),
+    ...{ who: { kind: "you", name: null }, since: new Date(first.since).toISOString() },
+    step: { run: first.id, id: "decide", title: "Ask a person", plugin: null },
+    ...{ detail: null, rounds: [] },
+    steps: steps.map(({ name, title, state, optional }) =>
+      workStep({ id: name, title, optional, ...(state in MEANS ? MEANS[state as "done"] : {}) }),
+    ),
+  },
   ...{ revision: 4, open: true, replacedBy: null, why: null, machines: [], work: null },
   file: { path: ".paws/workflows/support/tickets.yaml", commit: COMMIT, link: null },
   blocked: null,
@@ -136,21 +166,7 @@ const page: WorkflowRunPage = {
       ],
     },
   ],
-  steps: [
-    step("same", "Find work that already exists", { state: "done", optional: true }),
-    step("look", "Look for the cause", {
-      ...{ state: "done", choice: "unsure", optional: true },
-      result: shown({ parts: [part("Text", plan.evidence)] }),
-    }),
-    step("try", "Try it in the repository", {
-      ...{ state: "done", optional: true, by: "Jamie Chen" },
-      looked: { commands: ["bun test test/checkout.test.ts"], commit: COMMIT },
-    }),
-    step("plan", "Write a plan", { state: "done", after: ["same", "look", "try"] }),
-    step("decide", "Ask a person", { state: "asking", after: ["plan"] }),
-    step("start", "Start the coding agent", { after: ["decide"] }),
-    step("save", "Save the work for later", { after: ["decide"] }),
-  ],
+  steps,
 };
 const settings: WorkflowSettingsResponse = {
   ...{ repository: CONFIG, repositories: [CONFIG, SHOP, WEB] },

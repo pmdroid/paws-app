@@ -129,7 +129,7 @@ describe("dashboard resource cache", () => {
     expect(builds).toBe(3);
   });
 
-  test("viewers sharing a reader share non-issue resources but not archive controls", async () => {
+  test("viewers sharing a reader share no status and no archive controls", async () => {
     let overviews = 0;
     let issues = 0;
     const provider = {
@@ -175,7 +175,7 @@ describe("dashboard resource cache", () => {
       sessionIds: ["s"],
       viewer: one,
     });
-    expect([overviews, issues]).toEqual([1, 2]);
+    expect([overviews, issues]).toEqual([2, 2]);
   });
 
   test("without a cache every poll builds the payload", async () => {

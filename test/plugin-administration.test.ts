@@ -240,21 +240,22 @@ test("a plugin that can't start is listed with its reason and log for admins onl
   }
 }, 30000);
 
+const listed = (name: string, changingTools: string[]) => ({
+  id: "extension:" + name,
+  package: "@acme/" + name,
+  label: name,
+  version: "1.0.0",
+  state: "running" as const,
+  problem: null,
+  runningVersion: "1.0.0",
+  definition: definePlugin({
+    ...{ kind: "extension", name, apiVersion: 1, implementationVersion: "1.0.0" },
+    needs: changingTools.length ? ["tools.write"] : [],
+  }),
+  ...{ ownSettings: false, changingTools },
+});
+
 test("only an admin allows a plugin's tools to change things, and two at once conflict", async () => {
-  const listed = (name: string, changingTools: string[]) => ({
-    id: "extension:" + name,
-    package: "@acme/" + name,
-    label: name,
-    version: "1.0.0",
-    state: "running" as const,
-    problem: null,
-    runningVersion: "1.0.0",
-    definition: definePlugin({
-      ...{ kind: "extension", name, apiVersion: 1, implementationVersion: "1.0.0" },
-      needs: changingTools.length ? ["tools.write"] : [],
-    }),
-    ...{ ownSettings: false, changingTools },
-  });
   const plugins = [listed("findings", ["file_issue"]), listed("reader", [])];
   const site = await pluginFixture(async () => ({ plugins, removed: [] }));
   const allow = async (name: string, expectedRevision: number, member = false) => {
@@ -297,6 +298,33 @@ test("only an admin allows a plugin's tools to change things, and two at once co
     expect(audited.map(({ subject }) => subject)).toContain(
       "Allowed changes by extension:findings",
     );
+  } finally {
+    await site.close();
+  }
+}, 30000);
+
+test("the steps that wait for a plugin hear at once that an admin switched it", async () => {
+  const heard: string[] = [];
+  const switched = async (workspaceId: string) => void heard.push(workspaceId);
+  const plugins = [listed("deploys", [])];
+  const packages = async () => ({ plugins, removed: [] });
+  const site = await pluginFixture(packages, undefined, [], { switched });
+  const turn = async (enabled: boolean, expectedRevision: number) => {
+    const response = await fetch(site.origin + "/api/settings/plugins", {
+      method: "PUT",
+      headers: {
+        ...{ cookie: site.adminCookie, origin: site.origin, "x-paws-csrf": site.adminCsrfToken },
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ id: "extension:deploys", enabled, expectedRevision }),
+    });
+    return response.status;
+  };
+  try {
+    expect([await turn(false, 0), await turn(false, 0), await turn(true, 1)]).toEqual([
+      200, 409, 200,
+    ]);
+    expect(heard).toEqual(["workspace", "workspace"]);
   } finally {
     await site.close();
   }

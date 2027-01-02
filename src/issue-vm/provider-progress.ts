@@ -6,7 +6,12 @@ import {
   type IssueVmProviderProgress,
 } from "../db";
 import { journal } from "../journal";
-import type { VmLifecycleFailureCode, VmLifecycleReporter, VmLifecycleStage } from "../plugins";
+import type {
+  VmLifecycleFailureCode,
+  VmLifecycleReporter,
+  VmLifecycleStage,
+  VmWords,
+} from "../plugins";
 import type { IssueVmCall } from "./lifecycle";
 
 const STAGES = {
@@ -31,10 +36,14 @@ const FAILURE_CODES = {
   timed_out: "The provider did not finish in time.",
 } satisfies Record<VmLifecycleFailureCode, string>;
 
-export function providerProgressFailure(code: string | undefined) {
-  return typeof code === "string" && Object.hasOwn(FAILURE_CODES, code)
-    ? FAILURE_CODES[code as VmLifecycleFailureCode]
-    : null;
+/* Invariant: What the failure says in the provider's words, or in the core's. Null when none was reported. */
+export function providerProgressFailure(progress: Partial<IssueVmProviderProgress> | null) {
+  const { stage, code, line, who, act } = progress ?? {};
+  if (stage !== "failed" || code === undefined || !Object.hasOwn(FAILURE_CODES, code)) return null;
+  return {
+    line: line ?? FAILURE_CODES[code as VmLifecycleFailureCode],
+    toAct: { ...(who ? { who } : {}), ...(act ? { act } : {}) },
+  };
 }
 
 export function activeProviderProgress(
@@ -52,6 +61,7 @@ export function createIssueVmProgressReporter(
   operation: IssueVmProviderProgress["operation"],
   call: IssueVmCall,
   now: () => number,
+  words: VmWords = {},
 ): VmLifecycleReporter {
   const stages: readonly string[] = STAGES[operation];
   return {
@@ -61,7 +71,8 @@ export function createIssueVmProgressReporter(
       const rank = stages.indexOf(stage);
       if (rank < 0) return;
       const code = event.stage === "failed" ? event.code : undefined;
-      if (stage === "failed" && !providerProgressFailure(code)) return;
+      if (stage === "failed" && !providerProgressFailure({ stage, code })) return;
+      const line = event.stage === "failed" ? undefined : words.stages?.[event.stage];
       try {
         await store.transaction(function* (q) {
           const vm = yield* lockIssueVmSteps(q, id);
@@ -84,9 +95,14 @@ export function createIssueVmProgressReporter(
             operation,
             stage,
             at,
+            ...(line === undefined ? {} : { line }),
             ...(code === undefined
               ? {}
-              : { code, ...(previous ? { previousStage: previous.stage } : {}) }),
+              : {
+                  code,
+                  ...(previous ? { previousStage: previous.stage } : {}),
+                  ...words.failures?.[code],
+                }),
           });
         });
       } catch {

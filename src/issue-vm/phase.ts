@@ -11,6 +11,7 @@ import {
 } from "../db";
 import { ISSUE_VM_WAIT, issueVmWaitKind, issueVmWaitOf, type IssueVmWait } from "../core";
 import { RUNNER_ONLINE_MS } from "../runner-placement";
+import type { VmFailureWords, VmLifecycleStage } from "../plugins";
 import { redactAgentText } from "../runner-protocol";
 import { issueVmAgentSteps } from "./agent-ready";
 import { activeProviderProgress, providerProgressFailure } from "./provider-progress";
@@ -38,9 +39,31 @@ export type IssueVmPhase = {
   provider: IssueVmProvider | null;
   since: number;
   detail: string | null;
+  // Invariant: What to show for the phase. The provider can word its own stages and failures, and the core has a line for each.
+  line: string;
+  // Invariant: Only while `line` says what went wrong. Who has to act is the provider's word, and can be missing.
+  failure?: Pick<VmFailureWords, "who" | "act">;
   // Why: Only while the phase is "waiting". The text is the detail without the words every such wait starts with.
   wait?: IssueVmWait;
   waitText?: string;
+};
+
+const LINES: Record<IssueVmPhase["phase"], string> = {
+  waiting: "Waiting for an issue VM",
+  requested: "Requesting its issue VM",
+  creating: "Creating its issue VM",
+  securing: "Checking its issue VM's network protection",
+  booting: "Starting its issue VM",
+  packages: "Installing packages on its issue VM",
+  installing: "Installing the runner on its issue VM",
+  connecting: "Waiting for its issue VM's runner to connect",
+  online: "Starting work on its issue VM",
+  ready: "Starting work on its issue VM",
+  waking: "Waking its issue VM",
+  sleeping: "Putting its issue VM to sleep",
+  asleep: "Its issue VM is asleep",
+  failed: "Its issue VM failed",
+  removing: "Removing its issue VM",
 };
 
 const PROVIDER_PHASES = {
@@ -53,7 +76,12 @@ const PROVIDER_PHASES = {
   sleeping: "sleeping",
   waking: "waking",
   removing: "removing",
-} as const satisfies Record<string, IssueVmPhase["phase"]>;
+} as const satisfies Record<VmLifecycleStage, IssueVmPhase["phase"]>;
+
+const providerPhase = (stage: string | undefined) =>
+  stage !== undefined && Object.hasOwn(PROVIDER_PHASES, stage)
+    ? PROVIDER_PHASES[stage as VmLifecycleStage]
+    : null;
 
 export function issueVmProviderPhase(
   vm: Pick<IssueVm, "providerProgress" | "generation" | "operation" | "state" | "provider">,
@@ -63,8 +91,8 @@ export function issueVmProviderPhase(
     return null;
   const stage = progress.stage;
   if (stage === "failed") {
-    const detail = providerProgressFailure(progress.code);
-    if (detail === null) return null;
+    const failure = providerProgressFailure(progress);
+    if (failure === null) return null;
     const phase =
       progress.operation === "create"
         ? "creating"
@@ -73,23 +101,23 @@ export function issueVmProviderPhase(
           : progress.operation === "wake"
             ? "waking"
             : "removing";
-    const previous = progress.previousStage;
     return {
-      phase:
-        previous && Object.hasOwn(PROVIDER_PHASES, previous)
-          ? PROVIDER_PHASES[previous as keyof typeof PROVIDER_PHASES]
-          : phase,
+      phase: providerPhase(progress.previousStage) ?? phase,
       provider: vm.provider,
       since: progress.at,
-      detail,
+      detail: failure.line,
+      line: failure.line,
+      failure: failure.toAct,
     };
   }
-  if (!Object.hasOwn(PROVIDER_PHASES, stage)) return null;
+  const phase = providerPhase(stage);
+  if (phase === null) return null;
   return {
-    phase: PROVIDER_PHASES[stage as keyof typeof PROVIDER_PHASES],
+    phase,
     provider: vm.provider,
     since: progress.at,
     detail: null,
+    line: progress.line ?? LINES[phase],
   };
 }
 
@@ -147,6 +175,7 @@ export function* issueVmPhaseSteps(
       provider: null,
       since: wait.since,
       detail,
+      line: LINES.waiting,
       ...(wait.why ? { wait: wait.why } : {}),
       waitText: detail.replace(ISSUE_VM_WAIT, ""),
     };
@@ -156,15 +185,18 @@ export function* issueVmPhaseSteps(
     name: IssueVmPhase["phase"],
     since = vm.stateAt,
     detail: string | null = null,
-  ): IssueVmPhase => ({ phase: name, provider: vm.provider, since, detail });
+  ): IssueVmPhase => ({ phase: name, provider: vm.provider, since, detail, line: LINES[name] });
   const observed = issueVmProviderPhase(vm);
   if (vm.state === "deleting") return observed ?? phase("removing");
-  if (vm.state === "failed")
-    return phase(
+  if (vm.state === "failed") {
+    const failed = phase(
       "failed",
       vm.stateAt,
       vm.failure ? redactAgentText(vm.failure).trim() || null : null,
     );
+    const failure = providerProgressFailure(vm.providerProgress ?? null);
+    return failure ? { ...failed, line: failure.line, failure: failure.toAct } : failed;
+  }
   if (vm.operation === "wake") return observed ?? phase("waking");
   if (vm.operation === "sleep") return observed ?? phase("sleeping");
   if (vm.state === "asleep") return phase("asleep");
@@ -180,12 +212,18 @@ export function* issueVmPhaseSteps(
       return phase("ready");
     const agent = vm.state === "creating" ? yield* read.agent(q, vm) : null;
     if (agent && !agent.ready)
-      return phase(
-        "connecting",
-        vm.tokenMintedAt ?? vm.stateAt,
-        agent.line[0]!.toUpperCase() + agent.line.slice(1),
-      );
-    return phase("connecting", Math.max(vm.stateAt, vm.tokenMintedAt ?? 0));
+      return {
+        ...phase(
+          "connecting",
+          vm.tokenMintedAt ?? vm.stateAt,
+          agent.line[0]!.toUpperCase() + agent.line.slice(1),
+        ),
+        line: `Setting up its issue VM: ${agent.line}`,
+      };
+    const connecting = phase("connecting", Math.max(vm.stateAt, vm.tokenMintedAt ?? 0));
+    return observed?.phase === "connecting" && !observed.failure
+      ? { ...connecting, line: observed.line }
+      : connecting;
   }
   if (observed && vm.state === "creating") return observed;
   if (vm.tokenMintedAt !== null) return phase("installing", vm.tokenMintedAt);

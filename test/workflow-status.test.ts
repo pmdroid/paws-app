@@ -23,7 +23,7 @@ import {
 } from "../src/item-phase";
 import { dashboardPath } from "../src/dashboard-links";
 import { FLOW_RULES, leaveFlowSteps } from "../src/issue-flows";
-import { runsSeenSteps } from "../src/workflows";
+import { ownWords, runsSeenSteps } from "../src/workflows";
 import { personRefusalSteps, seesRunSteps } from "../src/workflows/access";
 import type { Definition } from "../src/workflows/definition";
 import { ownParts } from "../src/workflows/own-steps";
@@ -43,6 +43,7 @@ async function open(files: Record<string, string> | null = null) {
 const readsFor = (userId: string, over: Partial<StatusReads> = {}): StatusReads => ({
   ...{ runnerNames: "all", issues: "all", accessDetail: false },
   ...{ viewer: { userId, admin: userId === "ada" }, flows: FLOW_RULES, path: dashboardPath },
+  ...{ words: ownWords, codeHost: "GitHub" },
   runs: (q, runs) => runsSeenSteps(q, runs, userId),
   ...over,
 });
@@ -126,6 +127,32 @@ test("the status follows the work past a step that stands between Closeout and t
   await world.answer("A-1", "ok", "go");
   await world.settle();
   expect((await status()).step?.id).toBe("pr");
+});
+
+test("the lines of Paws' four steps come from the workflow file of the run, and only the status has them", async () => {
+  const file = flowFile("ask-first").replace(
+    "implement: { use: paws/implement,",
+    'implement: { use: paws/implement, says: { running: "The shop is opened" },',
+  );
+  const world = await open({ "ask-first.yaml": file });
+  await world.hand("A-1", labelled("A-1", "ask first"));
+  await world.settle();
+  await world.decide("A-1", "go");
+  await world.settle();
+  const work = await workOn(world, "A-1");
+  await work.begin();
+  await seed(world.db, (q) =>
+    q.orm.insert(q.t.job).values({
+      ...{ queue: "item.start", payload: { itemId: work.id }, status: "running" },
+      ...{ runAt: START, lockedUntil: world.clock.now() + 60_000, createdAt: START },
+    }),
+  );
+  expect(await reader(world, work.id)()).toMatchObject({
+    ...{ means: "working", code: "paws/implement.running", line: "The shop is opened" },
+  });
+  /* Invariant: The page of the run would show this line as long as the agent builds. */
+  const shown = (await world.page("A-1")).steps.find(({ name }) => name === "implement")!;
+  expect(shown.says).toBeNull();
 });
 
 test("work whose run was replaced goes on without it, and the old run asks nobody any more", async () => {
@@ -243,10 +270,103 @@ test("an approval stays the headline while another branch waits and a third is s
   expect(await status(ready)).toMatchObject({
     ...{ means: "waiting", detail: "Words of the plugin", silent: 0 },
   });
-  const missing = { ...readsFor("ada"), missing: (use: string) => use === "test/scan" };
-  const unset = await world.db.run((q) => runStatusesSteps(q, [quiet], START, missing));
-  expect(unset.get(quiet)).toMatchObject({
-    ...{ means: "person", code: "plugin_missing", act: { kind: "plugin-settings" } },
+});
+
+test("a step that waits for its plugin shows an admin what to do, before and between two calls", async () => {
+  const world = await open();
+  await world.team("Web");
+  const status = async (id: string, userId = "ada") =>
+    (await world.db.run((q) => runStatusesSteps(q, [id], START, readsFor(userId)))).get(id);
+  const done = { state: "done" } as const;
+  const id = await seedRun(world.db, "Web", {
+    ...{ approve: done, scan: done, deploy: { state: "ready" } },
+  });
+  const held = { setupSince: START - 60_000 };
+  await seed(world.db, (q) =>
+    q.orm
+      .update(q.t.workflowStep)
+      .set(held)
+      .where(and(eq(q.t.workflowStep.runId, id), eq(q.t.workflowStep.name, "deploy"))),
+  );
+  const missing = {
+    ...{ means: "person", code: "plugin_missing", line: "Its plugin is not set up" },
+    ...{ since: new Date(held.setupSince).toISOString(), step: { id: "deploy" } },
+  };
+  expect(await status(id)).toMatchObject({
+    ...{ ...missing, who: { kind: "you" } },
+    act: { kind: "plugin-settings", href: "/dashboard/workspace/plugins" },
+  });
+  expect(await status(id, "bo")).toMatchObject({ ...missing, who: { kind: "admin" }, act: null });
+
+  const between = await seedRun(world.db, "Web", {
+    ...{ approve: done, scan: done, deploy: { state: "running", execution: "waiting" } },
+  });
+  expect(await status(between)).toMatchObject({ code: "step_queued" });
+  await seed(world.db, (q) =>
+    q.orm
+      .update(q.t.execution)
+      .set(held)
+      .where(eq(q.t.execution.id, `${between}-deploy`)),
+  );
+  expect(await status(between)).toMatchObject(missing);
+});
+
+test("a problem shows its own words in place of 'Failed', with who has to act and where", async () => {
+  const world = await open();
+  await world.team("Web");
+  const read = async (userId: string) =>
+    (await world.db.run((q) => runStatusesSteps(q, [id], START, readsFor(userId)))).get(id);
+  const ended = { state: "running", execution: "working" } as const;
+  const id = await seedRun(world.db, "Web", {
+    ...{ approve: { state: "done" }, scan: { state: "done" }, deploy: ended },
+  });
+  const say = (said: Partial<WorkflowSaid>) =>
+    world.db.transaction((q) =>
+      sayWorkflowStepSteps(
+        q,
+        { run: id, step: "deploy", execution: `${id}-deploy` },
+        {
+          ...{ state: "refused", means: "problem", line: "The server refused the key" },
+          ...{ detail: "Error 403", facts: {}, until: null, outside: null, outsideFile: null },
+          ...{ who: "admin", act: "plugin-settings", ...said },
+        },
+        START,
+      ),
+    );
+  const end = (state: "failed" | "unclear") =>
+    seed(world.db, (q) =>
+      q.orm
+        .update(q.t.workflowStep)
+        .set({ state, reason: "The server refused the key" })
+        .where(and(eq(q.t.workflowStep.runId, id), eq(q.t.workflowStep.name, "deploy"))),
+    );
+  await end("failed");
+  expect(await read("bo")).toMatchObject({ means: "failed", code: "failed", line: "Failed" });
+  await say({});
+  const words = {
+    ...{ means: "failed", code: "test/deploy.refused", line: "The server refused the key" },
+    detail: "Error 403",
+  };
+  expect(await read("ada")).toMatchObject({
+    ...{ ...words, who: { kind: "you" } },
+    act: { kind: "plugin-settings", href: "/dashboard/workspace/plugins" },
+  });
+  expect(await read("bo")).toMatchObject({ ...words, who: { kind: "admin" }, act: null });
+  const run = { kind: "open-run", href: `/dashboard/workflows/runs/${id}` };
+  await say({ who: "team", act: "open-run" });
+  expect(await read("bo")).toMatchObject({ ...words, who: { kind: "you" }, act: run });
+  await say({ who: "outside", act: null });
+  expect(await read("bo")).toMatchObject({ ...words, who: { kind: "outside" }, act: run });
+  await say({ who: "team", act: "connections" });
+  expect(await read("bo")).toMatchObject({
+    act: { kind: "connections", href: "/dashboard/settings/connections" },
+  });
+
+  /* Why: It may have changed something, so a person looks there first, whatever the step says. */
+  await end("unclear");
+  expect(await read("bo")).toMatchObject({
+    ...{ code: "unclear", line: "Nobody knows how it ended", act: run },
+    detail: "The server refused the key",
   });
 });
 
