@@ -43,30 +43,53 @@ export function isCompressed(headers: Headers): boolean {
   return encoding !== undefined && encoding !== "" && encoding !== "identity";
 }
 
-/* Security: Replaces the key, also when it comes in several pieces. It holds back only bytes that can be the start of
- * the key, so an answer that streams is never late.
+/* Security: Where the key that starts here ends, 0 when it is not the key, or null when the text ends too early to
+ * know. JSON can write each character as an escape, and who reads the answer would get the key back.
+ */
+function keyEnd(text: string, at: number, key: string): number | null {
+  for (const char of key) {
+    if (at === text.length) return null;
+    if (text[at] === char) {
+      at++;
+      continue;
+    }
+    if (text[at] !== "\\") return 0;
+    const escape = `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`;
+    const found = text.slice(at, at + 6).toLowerCase();
+    if (found === escape) at += 6;
+    else if (char === "/" && found[1] === char) at += 2;
+    else return found.length < 6 && escape.startsWith(found) ? null : 0;
+  }
+  return at;
+}
+
+/* Security: Replaces the key, also when it comes in several pieces. It holds back only what can be the start of the
+ * key, so an answer that streams is never late.
  */
 export function keyRemover(key: string) {
-  const secret = Buffer.from(key);
-  const removed = Buffer.from(KEY_REMOVED);
-  let held: Buffer = Buffer.alloc(0);
+  // Why: Latin-1 has one character for each byte, so a piece may end inside a character of the answer.
+  const secret = Buffer.from(key).toString("latin1");
+  let held = "";
   return {
     push(piece: Uint8Array): Uint8Array {
-      const bytes = Buffer.concat([held, piece]);
-      const parts: Buffer[] = [];
+      const text = held + Buffer.from(piece).toString("latin1");
+      let passed = "";
       let from = 0;
-      for (let at = bytes.indexOf(secret); at !== -1; at = bytes.indexOf(secret, from)) {
-        parts.push(bytes.subarray(from, at), removed);
-        from = at + secret.length;
+      held = "";
+      for (let at = 0; at < text.length;) {
+        const end = keyEnd(text, at, secret);
+        if (end === 0) {
+          at++;
+          continue;
+        }
+        passed += text.slice(from, at);
+        if (end === null) held = text.slice(at);
+        else passed += KEY_REMOVED;
+        from = at = end ?? text.length;
       }
-      let keep = Math.min(secret.length - 1, bytes.length - from);
-      while (keep > 0 && !bytes.subarray(bytes.length - keep).equals(secret.subarray(0, keep)))
-        keep--;
-      parts.push(bytes.subarray(from, bytes.length - keep));
-      held = bytes.subarray(bytes.length - keep);
-      return Buffer.concat(parts);
+      return Buffer.from(passed + text.slice(from), "latin1");
     },
-    // Why: The answer ended, so these bytes were not the key.
-    rest: (): Uint8Array => held,
+    // Why: The answer ended, so this was not the key.
+    rest: (): Uint8Array => Buffer.from(held, "latin1"),
   };
 }

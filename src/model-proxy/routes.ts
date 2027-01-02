@@ -29,11 +29,8 @@ import { modelPath, ModelRequestRefused, readModelRequest, type ModelPath } from
 
 const ARRIVAL_MS = 2 * 60_000;
 const SERVER_BODIES = 256 * 1024 * 1024;
-const Id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/);
-const Generation = z
-  .string()
-  .regex(/^[1-9]\d{0,14}$/)
-  .transform(Number);
+const ADDRESS =
+  /^\/v1\/(?:runs\/([A-Za-z0-9][\w-]{0,127})\/([1-9]\d{0,14})|helpers\/([A-Za-z0-9][\w-]{0,127}))\/model\/(.+)$/;
 const Size = z
   .string()
   .regex(/^\d{1,15}$/)
@@ -53,68 +50,40 @@ const NOT_CONNECTED = new Set([
 
 export type ModelProxyOptions = AccessOptions & {
   store: Db;
-  serverId: string;
   now?: () => number;
   fetch?: typeof fetch;
-  limits?: { arrivalMs?: number; serverBodies?: number; checkMs?: number; seenMs?: number };
-};
-
-const TYPES: Readonly<Record<number, string>> = {
-  401: "authentication_error",
-  403: "permission_error",
-  404: "not_found_error",
-  413: "request_too_large",
+  limits?: { arrivalMs?: number; serverBodies?: number; seenMs?: number };
 };
 
 // Why: The agents read this shape in the formats of both Anthropic and OpenAI.
 function answerError(status: number, message: string, sent = false): Response {
-  const type = TYPES[status] ?? (status < 500 ? "invalid_request_error" : "api_error");
+  const type = status < 500 ? "invalid_request_error" : "api_error";
   const headers = new Headers({ "cache-control": "no-store" });
   if (!sent) headers.set(MODEL_CALL_NOT_SENT_HEADER, "1");
   return Response.json({ type: "error", error: { type, message } }, { status, headers });
 }
 
-class NotSent extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-  ) {
-    super(message);
-  }
-}
-
 function asked(request: Request): { path: ModelPath; target: ModelTarget | null } | null {
   const { pathname, search } = new URL(request.url);
   if (request.method !== "POST") return null;
-  const match =
-    /^\/v1\/(?:runs\/([^/]+)\/([^/]+)|helpers\/([^/]+))\/model\/(.+)$/.exec(pathname) ?? [];
-  const [, run, number, helper, rest] = match;
+  const [, runId, generation, commandId, rest] = ADDRESS.exec(pathname) ?? [];
   const path = rest === undefined ? null : modelPath(rest, search);
   if (!path) return null;
-  if (helper !== undefined) {
-    const commandId = Id.safeParse(helper);
-    return commandId.success
-      ? { path, target: { kind: "helper", commandId: commandId.data } }
-      : null;
-  }
-  const runId = Id.safeParse(run);
-  const generation = Generation.safeParse(number);
-  if (!runId.success || !generation.success) return null;
+  if (commandId !== undefined) return { path, target: { kind: "helper", commandId } };
   const token = runnerGrantToken(request);
-  const target = token && {
-    ...{ kind: "run" as const, runId: runId.data, generation: generation.data, token },
-  };
-  return { path, target: target || null };
+  if (token === null) return { path, target: null };
+  return { path, target: { kind: "run", runId: runId!, generation: Number(generation), token } };
 }
 
 /* Security: The size is known before the first byte is kept, so runners can't fill this server's memory. */
 function bodySize(request: Request): number {
   const encoding = request.headers.get("content-encoding")?.trim().toLowerCase();
   if (encoding && encoding !== "identity")
-    throw new NotSent(415, "Paws takes only requests that are not compressed.");
+    throw new ModelRequestRefused("Paws takes only requests that are not compressed.", 415);
   const size = Size.safeParse(request.headers.get("content-length"));
-  if (!size.success) throw new NotSent(411, "The request names no size.");
-  if (size.data > MODEL_CALL_BODY_LIMIT) throw new NotSent(413, "The request is over 32 MB.");
+  if (!size.success) throw new ModelRequestRefused("The request names no size.", 411);
+  if (size.data > MODEL_CALL_BODY_LIMIT)
+    throw new ModelRequestRefused("The request is over 32 MB.", 413);
   return size.data;
 }
 
@@ -124,7 +93,7 @@ async function readBody(request: Request, size: number, signal: AbortSignal, arr
   const ended = Promise.withResolvers<never>();
   ended.promise.catch(() => undefined);
   const late = setTimeout(
-    () => ended.reject(new NotSent(408, "The request took too long to arrive.")),
+    () => ended.reject(new ModelRequestRefused("The request took too long to arrive.", 408)),
     arrivalMs,
   );
   const stopped = () => ended.reject(signal.reason);
@@ -138,7 +107,8 @@ async function readBody(request: Request, size: number, signal: AbortSignal, arr
         ended.promise,
       ]);
       if (done) break;
-      if (length + value.byteLength > size) throw new NotSent(400, "The request has another size.");
+      if (length + value.byteLength > size)
+        throw new ModelRequestRefused("The request has another size.");
       bytes.set(value, length);
       length += value.byteLength;
     }
@@ -147,24 +117,31 @@ async function readBody(request: Request, size: number, signal: AbortSignal, arr
     signal.removeEventListener("abort", stopped);
     void reader?.cancel().catch(() => undefined);
   }
-  if (length !== size) throw new NotSent(400, "The request has another size.");
+  if (length !== size) throw new ModelRequestRefused("The request has another size.");
   return bytes;
+}
+
+/* Security: A plugin gets the key or the prompt, and its error can quote them. */
+function fromPlugin<T>(ask: () => T): T {
+  try {
+    return ask();
+  } catch {
+    throw new Error("The provider's plugin could not prepare the request.");
+  }
 }
 
 export function createModelProxy(options: ModelProxyOptions) {
   const { store, limits = {} } = options;
   const now = options.now ?? Date.now;
   const calls = createModelCalls({
-    ...{ store, serverId: options.serverId, now },
-    running: (q, held, at) => stillRunningSteps(q, options, held, at),
-    ...{ checkMs: limits.checkMs, seenMs: limits.seenMs },
+    ...{ store, now, seenMs: limits.seenMs },
+    running: (q, held) => stillRunningSteps(q, options, held),
   });
   let bodies = 0;
 
   /* Security: A refused request can hold the grant, and a provider's error the key, so only its kind is journaled. */
   function notSent(error: unknown): Response {
-    if (error instanceof NotSent) return answerError(error.status, error.message);
-    if (error instanceof ModelRequestRefused) return answerError(400, error.message);
+    if (error instanceof ModelRequestRefused) return answerError(error.status, error.message);
     if (error instanceof ModelAccessRefused) journal(`model call refused: ${error.message}`);
     else journalCaught(error, "model-proxy.access", null);
     return runnerFailureStatus(error) === 503
@@ -183,27 +160,27 @@ export function createModelProxy(options: ModelProxyOptions) {
   ) {
     const size = bodySize(request);
     if (bodies + size > (limits.serverBodies ?? SERVER_BODIES))
-      throw new NotSent(503, "Paws has too many requests to pass on. Try again.");
+      throw new ModelRequestRefused("Paws has too many requests to pass on. Try again.", 503);
     bodies += size;
     const release = () => {
       bodies -= size;
     };
     try {
       const bytes = await readBody(request, size, signal, limits.arrivalMs ?? ARRIVAL_MS);
-      const { model, body } = readModelRequest(path.protocol, bytes, access.model);
+      const body = readModelRequest(path.protocol, bytes, access.model);
       const provider = passingProvider(options, access.provider);
-      const field = Refused.parse(provider.refused(path.protocol, body));
+      const field = fromPlugin(() => Refused.parse(provider.refused(path.protocol, body)));
       if (field !== null)
         throw new ModelRequestRefused(`${provider.label} may not get \`${field}\` from this work.`);
       const key = await store.transaction((q) =>
-        openKeySteps(q, options, {
-          ...{ callId: call.id, runnerId, target, access, model, now: now() },
-        }),
+        openKeySteps(q, options, { callId: call.id, runnerId, target, access }),
       );
-      const headers = providerHeaders(
-        request.headers,
-        access.model === null,
-        provider.keyHeaders(path.protocol, key),
+      const headers = fromPlugin(() =>
+        providerHeaders(
+          request.headers,
+          access.model === null,
+          provider.keyHeaders(path.protocol, key),
+        ),
       );
       signal.throwIfAborted();
       return { bytes, key, headers, release };
@@ -227,7 +204,7 @@ export function createModelProxy(options: ModelProxyOptions) {
 
   async function pass(request: Request, runnerId: string, path: ModelPath, target: ModelTarget) {
     const startedAt = now();
-    const { access, call } = await calls.begin(runnerId, target, path.path, (q) =>
+    const { access, call } = await calls.begin(runnerId, target, (q) =>
       modelAccessSteps(q, options, runnerId, target, path.protocol),
     );
     const upstream = new AbortController();
@@ -258,7 +235,7 @@ export function createModelProxy(options: ModelProxyOptions) {
     const { status } = answer;
     const unusable = (why: string) => {
       upstream.abort();
-      call.end("failed", status);
+      call.end("failed");
       journal(`model call answer refused provider=${access.provider} reason=${why}`);
       return answerError(502, "The provider gave an answer that Paws can't pass on.", true);
     };
@@ -271,10 +248,10 @@ export function createModelProxy(options: ModelProxyOptions) {
     const ended: EndedModelCall = answer.ok ? "done" : "failed";
     const back = { status, headers: answerHeaders(answer.headers, key) };
     if (!answer.body) {
-      call.end(ended, status);
+      call.end(ended);
       return new Response(null, back);
     }
-    const stream = { body: answer.body, key, call, ended, status, signal, upstream };
+    const stream = { body: answer.body, key, call, ended, signal, upstream };
     return new Response(passedBack(stream), back);
   }
 
@@ -298,15 +275,14 @@ function passedBack(stream: {
   key: string;
   call: ModelCall;
   ended: EndedModelCall;
-  status: number;
   signal: AbortSignal;
   upstream: AbortController;
 }): ReadableStream<Uint8Array> {
-  const { call, status, signal, upstream } = stream;
+  const { call, signal, upstream } = stream;
   const reader = stream.body.getReader();
   const remover = keyRemover(stream.key);
   // Why: A runner that stopped reading asks for no piece, and its call must end too.
-  const cut = () => call.end("cut", status);
+  const cut = () => call.end("cut");
   signal.addEventListener("abort", cut, { once: true });
   return new ReadableStream<Uint8Array>(
     {
@@ -318,7 +294,7 @@ function passedBack(stream: {
             const piece = done ? remover.rest() : remover.push(value);
             if (piece.byteLength > 0) controller.enqueue(piece);
             if (done) {
-              call.end(stream.ended, status);
+              call.end(stream.ended);
               return controller.close();
             }
             if (piece.byteLength > 0) return;

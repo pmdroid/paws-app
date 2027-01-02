@@ -20,30 +20,23 @@ export type ModelCall = Readonly<{
   id: string;
   /* Security: Aborts when the work is stopped, whichever server took the stop. */
   signal: AbortSignal;
-  end(state: EndedModelCall, httpStatus?: number | null): void;
+  end(state: EndedModelCall): void;
 }>;
-
-export class ModelCallStopped extends Error {
-  override readonly name = "ModelCallStopped";
-}
 
 export type ModelCallsOptions = {
   store: Db;
-  serverId: string;
-  running(q: Q, held: ReadonlyMap<string, HeldCall>, now: number): Steps<Set<string>>;
+  running(q: Q, held: ReadonlyMap<string, HeldCall>): Steps<Set<string>>;
   now?: () => number;
-  checkMs?: number;
   seenMs?: number;
 };
 
 /* Invariant: The rows of the calls that this server holds. It says every 15 seconds that it is alive, and any server
  * closes the rows of one that stopped saying so.
  */
-export function createModelCalls({ store, serverId, ...options }: ModelCallsOptions) {
+export function createModelCalls({ store, ...options }: ModelCallsOptions) {
   const now = options.now ?? Date.now;
   const held = new Map<string, HeldCall & { controller: AbortController }>();
   const writes = new Set<Promise<unknown>>();
-  let checkedAt = now();
   let checking = false;
   const save = (work: Promise<unknown>, reader: string) => {
     const saved = work
@@ -53,24 +46,12 @@ export function createModelCalls({ store, serverId, ...options }: ModelCallsOpti
   };
 
   async function check() {
-    if (checking) return;
-    if (held.size === 0) {
-      checkedAt = now();
-      return;
-    }
+    if (checking || held.size === 0) return;
     checking = true;
     const asked = new Map(held);
-    const at = now();
     try {
-      const running = await store.run((q) => options.running(q, asked, at));
-      checkedAt = at;
-      for (const [id, { controller }] of asked)
-        if (!running.has(id)) controller.abort(new ModelCallStopped());
-    } catch (error) {
-      // Security: Without the database Paws can't see a stop, and after this time another server closes the rows.
-      if (now() - checkedAt > LOST_MS)
-        for (const { controller } of held.values()) controller.abort(new ModelCallStopped());
-      throw error;
+      const running = await store.run((q) => options.running(q, asked));
+      for (const [id, { controller }] of asked) if (!running.has(id)) controller.abort();
     } finally {
       checking = false;
     }
@@ -81,7 +62,7 @@ export function createModelCalls({ store, serverId, ...options }: ModelCallsOpti
     if (lost.length > 0) journal(`model calls closed without their server count=${lost.length}`);
   }
   const timers = [
-    setInterval(() => save(check(), "check"), options.checkMs ?? CHECK_MS),
+    setInterval(() => save(check(), "check"), CHECK_MS),
     setInterval(() => save(seen(), "seen"), options.seenMs ?? SEEN_MS),
   ];
   for (const timer of timers) timer.unref();
@@ -91,19 +72,15 @@ export function createModelCalls({ store, serverId, ...options }: ModelCallsOpti
     async begin(
       runnerId: string,
       target: ModelTarget,
-      path: string,
       access: (q: Q) => Steps<ModelAccess>,
     ): Promise<{ access: ModelAccess; call: ModelCall }> {
       const startedAt = now();
       const id = ulid(startedAt);
       const allowed = await store.transaction(function* (q) {
         const found = yield* access(q);
-        const { workspaceId, commandId, agent, accountId, keyRevision, provider } = found;
+        const { workspaceId, commandId, accountId, provider } = found;
         yield* openModelCallSteps(q, {
-          ...{ id, workspaceId, runnerId, commandId, agent, accountId, keyRevision, provider },
-          runId: target.kind === "run" ? target.runId : null,
-          generation: target.kind === "run" ? target.generation : null,
-          ...{ path, serverId, startedAt },
+          ...{ id, workspaceId, runnerId, commandId, accountId, provider, startedAt },
         });
         return found;
       });
@@ -114,9 +91,9 @@ export function createModelCalls({ store, serverId, ...options }: ModelCallsOpti
         call: {
           id,
           signal: controller.signal,
-          end(state, httpStatus = null) {
+          end(state) {
             if (!held.delete(id)) return;
-            const ended = { id, state, httpStatus, now: now() };
+            const ended = { id, state, now: now() };
             save(
               store.run((q) => endModelCallSteps(q, ended)),
               "end",

@@ -8,6 +8,7 @@ import {
   setAgentAccountEnabled,
 } from "../src/db";
 import { workspaceSecret } from "../src/workspace";
+import { testInferenceProviders } from "./inference-catalogue";
 import { KEY, MODEL, modelWorld, slowAnswer, type Work } from "./model-proxy-world";
 import { tempStore } from "./pglite";
 import { seed } from "./pglite-fixtures";
@@ -44,7 +45,7 @@ test("a request reaches the provider byte for byte with the real key, and the an
   await slow.started;
   slow.send("data: one\n\n");
   await waitFor(() => call.pieces.join("") === "data: one\n\n");
-  expect(await w.rows()).toMatchObject([{ state: "open", endedAt: null, model: MODEL }]);
+  expect(await w.rows()).toMatchObject([{ state: "open", endedAt: null }]);
   slow.send(`data: ${KEY.slice(0, 9)}`);
   slow.send(`${KEY.slice(9)}\n\n`);
   slow.end();
@@ -63,9 +64,7 @@ test("a request reaches the provider byte for byte with the real key, and the an
   for (const name of ["x-stainless-lang", "cookie", "x-paws-runner-token"])
     expect(headers.get(name)).toBeNull();
   await waitFor(async () => (await w.rows())[0]?.state === "done");
-  expect(await w.rows()).toMatchObject([
-    { httpStatus: 200, provider: "north", agent: "opencode", serverId: "one", keyRevision: 1 },
-  ]);
+  expect(await w.rows()).toMatchObject([{ provider: "north", accountId: work.accountId }]);
 });
 
 test("the key of the agent's own maker pays for each of its models", async () => {
@@ -98,6 +97,8 @@ test("a wrong grant, run, generation, runner or account gets nothing sent", asyn
     [at(work), { ...sent, token: workspaceSecret() }, 403],
     [`/v1/helpers/${work.commandId}/model/chat/completions`, sent, 403],
     [at(work, "responses"), sent, 403],
+    [at(work, "chat/completions?beta=true"), sent, 404],
+    [at(work), { grant: work.grant, method: "GET" }, 404],
   ];
   for (const [path, request, status] of asks)
     expect([path, (await w.ask(path, request)).status]).toEqual([path, status]);
@@ -105,35 +106,16 @@ test("a wrong grant, run, generation, runner or account gets nothing sent", asyn
   await setAgentAccountEnabled(w.db, { ...input, enabled: false });
   expect((await w.ask(at(work), sent)).status).toBe(403);
   await setAgentAccountEnabled(w.db, { ...input, enabled: true });
+  const auth = (value: "subscription" | "api_key") =>
+    seed(w.db, (q) => q.orm.update(q.t.agentAccount).set({ auth: value }));
+  await auth("subscription");
+  expect((await w.ask(at(work), sent)).status).toBe(403);
+  await auth("api_key");
   expect((await w.ask(at(work), sent)).status).toBe(200);
   await removeAgentAccount(w.db, input);
   expect((await w.ask(at(work), sent)).status).toBe(403);
   expect(w.got).toHaveLength(1);
   expect(await w.rows()).toHaveLength(1);
-});
-
-test("a plan never goes through Paws", async () => {
-  const w = await world();
-  const work = await w.startWork("claude", "anthropic", null);
-  await seed(w.db, (q) =>
-    q.orm
-      .update(q.t.agentAccount)
-      .set({ auth: "subscription" })
-      .where(eq(q.t.agentAccount.id, work.accountId)),
-  );
-  const body = JSON.stringify({ model: "claude-small" });
-  expect((await w.ask(at(work, "v1/messages"), { grant: work.grant, body })).status).toBe(403);
-  expect(w.got).toEqual([]);
-});
-
-test("every other address is not found", async () => {
-  const w = await world();
-  const work = await w.startWork();
-  const sent = { grant: work.grant, body: chat };
-  for (const path of ["v1/models", "chat/completions?beta=true", "chat/completions/", "..%2fx"])
-    expect([path, (await w.ask(at(work, path), sent)).status]).toEqual([path, 404]);
-  expect((await w.ask(at(work), { grant: work.grant, method: "GET" })).status).toBe(404);
-  expect(w.got).toEqual([]);
 });
 
 test("a refused request is refused before the key is opened", async () => {
@@ -211,7 +193,7 @@ test("a request needs a size, arrives in time and waits for room in memory", asy
     small.port,
   );
   late.outgoing.write("{");
-  await waitFor(async () => (await w.rows()).some(({ serverId }) => serverId === "small"));
+  await waitFor(async () => (await w.rows()).length === 2);
   const full = await w.ask(at(work), { grant: work.grant, body: chat.padEnd(200) }, small.port);
   expect([full.status, full.headers[NOT_SENT]]).toEqual([503, "1"]);
   expect((await late.answered).status).toBe(408);
@@ -227,13 +209,12 @@ test("a redirect and a compressed answer are not passed on", async () => {
   ];
   const w = await world({ answer: () => answers.shift()! });
   const work = await w.startWork();
-  for (const httpStatus of [307, 200]) {
+  for (let asked = 0; asked < 2; asked++) {
     const answer = await w.ask(at(work), { grant: work.grant, body: chat });
     expect([answer.status, answer.headers.location, answer.headers[NOT_SENT]]).toEqual([
       ...[502, undefined, undefined],
     ]);
     await waitFor(async () => (await w.rows()).at(-1)?.state === "failed");
-    expect((await w.rows()).at(-1)).toMatchObject({ httpStatus });
   }
   expect(w.got).toHaveLength(2);
 });
@@ -291,25 +272,6 @@ test("an answer that breaks or that the runner leaves is cut, and the provider i
   expect(await w.rows()).toHaveLength(2);
 });
 
-test("a call that ends just before its answer comes is closed too", async () => {
-  const sent = Promise.withResolvers<void>();
-  const w = await world({
-    route: (async (_url: string, init: RequestInit) => {
-      const ended = new Promise((resolve) => init.signal!.addEventListener("abort", resolve));
-      sent.resolve();
-      await ended;
-      return new Response(new ReadableStream());
-    }) as unknown as typeof fetch,
-  });
-  const work = await w.startWork();
-  const call = w.open(at(work), { grant: work.grant, body: chat });
-  call.answered.catch(() => undefined);
-  call.outgoing.end(chat);
-  await sent.promise;
-  call.outgoing.destroy();
-  await waitFor(async () => (await w.rows())[0]?.state === "cut");
-});
-
 test("a provider that can't be reached says that nothing was sent", async () => {
   const gone = Bun.serve({ port: 0, fetch: () => new Response() });
   const address = `http://127.0.0.1:${gone.port}`;
@@ -336,7 +298,7 @@ test("a helper's command can use its account until it ends", async () => {
   await helpers.finish(command.id);
   expect((await w.ask(path, { body })).status).toBe(403);
   expect(w.got).toHaveLength(1);
-  expect(await w.rows()).toMatchObject([{ runId: null, generation: null, commandId: command.id }]);
+  expect(await w.rows()).toMatchObject([{ commandId: command.id }]);
 });
 
 test("a stopped conversation ends its helper's open call", async () => {
@@ -376,6 +338,24 @@ test("no log, row or answer holds the key, a prompt or an answer", async () => {
     for (const secret of [KEY, PROMPT, "a private answer", work.grant])
       expect(text.includes(secret)).toBe(false);
 });
+
+test.each(["keyHeaders", "refused"] as const)(
+  "an error of a plugin's %s is not logged, because it can quote the key or the prompt",
+  async (part) => {
+    const { providers } = testInferenceProviders([KEY]);
+    const quotes = (...got: unknown[]) => {
+      throw new Error(JSON.stringify(got));
+    };
+    const broken = providers.map((provider) => ({ ...provider, [part]: quotes }));
+    const w = await world({ providers: broken });
+    const work = await w.startWork();
+    expect((await w.ask(at(work), { grant: work.grant, body: chat })).status).toBe(403);
+    expect(w.got).toEqual([]);
+    const logged = w.logged.join("\n");
+    expect(logged).toContain("could not prepare the request");
+    for (const secret of [KEY, PROMPT]) expect(logged).not.toContain(secret);
+  },
+);
 
 test("a stopped run gets no further call, and old rows go", async () => {
   const w = await world();

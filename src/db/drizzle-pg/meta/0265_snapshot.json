@@ -1,5 +1,5 @@
 {
-  "id": "c9d59a24-ae37-48df-a57e-236e6f2cd9a3",
+  "id": "0c0a44e8-a5fc-46c3-86f5-607b0276a4cd",
   "prevId": "47556a33-f2aa-4796-97f1-10de49f09afe",
   "version": "7",
   "dialect": "postgresql",
@@ -30649,33 +30649,9 @@
           "primaryKey": false,
           "notNull": true
         },
-        "run_id": {
-          "name": "run_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "generation": {
-          "name": "generation",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "agent": {
-          "name": "agent",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
         "account_id": {
           "name": "account_id",
           "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "key_revision": {
-          "name": "key_revision",
-          "type": "bigint",
           "primaryKey": false,
           "notNull": true
         },
@@ -30685,36 +30661,12 @@
           "primaryKey": false,
           "notNull": true
         },
-        "path": {
-          "name": "path",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "model": {
-          "name": "model",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "state": {
           "name": "state",
           "type": "text",
           "primaryKey": false,
           "notNull": true,
           "default": "'open'"
-        },
-        "http_status": {
-          "name": "http_status",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "server_id": {
-          "name": "server_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
         },
         "started_at": {
           "name": "started_at",
@@ -30790,10 +30742,6 @@
         "model_call_ended": {
           "name": "model_call_ended",
           "value": "(state = 'open') = (ended_at IS NULL)"
-        },
-        "model_call_run": {
-          "name": "model_call_run",
-          "value": "(run_id IS NULL) = (generation IS NULL)"
         }
       },
       "isRLSEnabled": false

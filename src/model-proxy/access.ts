@@ -4,7 +4,6 @@ import {
   commandAccountSteps,
   getAgentAccountSteps,
   getAgentBindingSteps,
-  modelCallSendsSteps,
   runningModelCallsSteps,
   workspacePluginOffSteps,
   type Q,
@@ -121,9 +120,8 @@ export function* stillRunningSteps(
   q: Q,
   { helpers }: Pick<AccessOptions, "helpers">,
   held: ReadonlyMap<string, HeldCall>,
-  now: number,
 ): Steps<Set<string>> {
-  const running = yield* runningModelCallsSteps(q, [...held.keys()], now);
+  const running = yield* runningModelCallsSteps(q, [...held.keys()]);
   for (const [id, { runnerId, target }] of held) {
     if (target.kind !== "helper" || !running.has(id)) continue;
     try {
@@ -147,18 +145,13 @@ export function* openKeySteps(
     runnerId: string;
     target: ModelTarget;
     access: ModelAccess;
-    model: string;
-    now: number;
   },
 ): Steps<string> {
-  const { callId, runnerId, target, access, now } = input;
+  const { callId, runnerId, target, access } = input;
   const current = yield* modelAccessSteps(q, options, runnerId, target, access.protocol);
   if (!Bun.deepEquals(current, access)) throw new ModelAccessRefused("The access changed.");
-  if (!(yield* runningModelCallsSteps(q, [callId], now)).has(callId))
+  if (!(yield* runningModelCallsSteps(q, [callId])).has(callId))
     throw new ModelAccessRefused("The work was stopped.");
-  const model = /^[\w.:/@[\]-]{1,128}$/.test(input.model) ? input.model : null;
-  if (!(yield* modelCallSendsSteps(q, callId, model)))
-    throw new ModelAccessRefused("The call was closed.");
   let key: string | null;
   try {
     key = yield* savedProviderKeySteps(q, options.secretsDir, [access.accountId]);

@@ -42,15 +42,15 @@ export type Work = {
   accountId: string;
   account: { accountId: string; bindingId: string };
 };
-export type Answer = { status: number; body: string; headers: Record<string, unknown> };
-export type Sent = {
+type Answer = { status: number; body: string; headers: Record<string, unknown> };
+type Sent = {
   body?: string | Uint8Array;
   headers?: Record<string, string>;
   token?: string;
   grant?: string | null;
   method?: string;
 };
-export type Got = { url: string; headers: Headers; body: string };
+type Got = { url: string; headers: Headers; body: string };
 
 /* Security: Offline. The made-up addresses of the providers all lead to one server on this computer. */
 function providerServer(answer: (got: Got, signal: AbortSignal) => Response | Promise<Response>) {
@@ -178,7 +178,6 @@ export async function modelWorld(
         ...{
           providers,
           secretsDir,
-          serverId: name,
           fetch: (options.route ?? upstream.route) as typeof fetch,
         },
         limits: settings.limits,
@@ -294,7 +293,7 @@ export async function modelWorld(
   };
 
   return {
-    ...{ db, workspace, userId, principal, runner, main, logged, got: upstream.got },
+    ...{ db, workspace, runner, main, logged, got: upstream.got },
     ...{ addRunner, saveKey, startWork, startHelper, server, open, ask },
     /* Why: Everything that Paws saved, to look for what may not be in there. */
     async stored() {
@@ -312,8 +311,6 @@ export async function modelWorld(
     },
   };
 }
-export type ModelWorld = Awaited<ReturnType<typeof modelWorld>>;
-
 /* Why: An answer that the test sends piece by piece and can leave open. */
 export function slowAnswer(headers: Record<string, string> = {}) {
   const aborted = Promise.withResolvers<void>();

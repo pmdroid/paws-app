@@ -105,8 +105,7 @@ export function createRunnerApi<Runner extends { id: string }>(options: {
       },
       elapsed,
     );
-    // Why: A model often answers for minutes, so a long call says nothing.
-    if (status < 500 && status !== 403 && (elapsed < SLOW_MS || isModelCallPath(path))) return;
+    if (status < 500 && status !== 403 && elapsed < SLOW_MS) return;
     // Security: Anyone can reach this address, so requests without a valid token can't fill the log.
     if (!known) {
       if (now() - unknownLoggedAt < UNKNOWN_LOGGED_EVERY_MS) return;

@@ -76,7 +76,7 @@ test("when a server stops mid-answer, another one closes its row once", async ()
   const limits = { seenMs: 20 };
   await w.server("second", { db: connection(), limits });
   await w.server("third", { db: connection(), limits });
-  expect(await w.rows()).toMatchObject([{ state: "open", serverId: "first" }]);
+  expect(await w.rows()).toMatchObject([{ state: "open" }]);
 
   power.turn(false);
   // Why: This is the row as it is a minute after the server's last sign of life.
@@ -109,6 +109,6 @@ test.each(["dashboard", "linear"] as const)(
       await waitFor(() => call.state.closed);
     }
     await waitFor(async () => (await w.rows()).every(({ state }) => state === "cut"));
-    expect((await w.rows()).map(({ serverId }) => serverId)).toEqual(["first", "second"]);
+    expect(await w.rows()).toHaveLength(2);
   },
 );

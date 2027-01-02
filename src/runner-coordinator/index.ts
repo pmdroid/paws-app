@@ -87,10 +87,7 @@ export type RunnerHttpOptions = {
   observeRequest?: (labels: RunnerRequestLabels, elapsedMs: number) => void;
   hostWarnings?: (runnerId: string) => readonly string[];
   latestRunnerVersion?: () => Promise<string | null>;
-  modelCalls?: Pick<
-    ModelProxyOptions,
-    "providers" | "secretsDir" | "serverId" | "fetch" | "limits"
-  >;
+  modelCalls?: Pick<ModelProxyOptions, "providers" | "secretsDir" | "fetch" | "limits">;
 };
 
 export async function openRunnerServices(options: RunnerServiceOptions) {

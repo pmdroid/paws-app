@@ -20,11 +20,21 @@ export function modelPath(path: string, query: string): ModelPath | null {
   return passes ? { path, query, protocol } : null;
 }
 
-export type ModelRequest = Readonly<{ model: string; body: Readonly<Record<string, unknown>> }>;
+type Body = Readonly<Record<string, unknown>>;
+/* Security: What a parsed request takes depends on its parts and not on its size, up to 60 times as much. Long texts
+ * and pictures are one part each, so an agent's request stays far below this.
+ */
+const MOST_PARTS = 200_000;
 
 /* Security: Names what is wrong. The text goes to the agent, so it never repeats a value of the request. */
 export class ModelRequestRefused extends Error {
   override readonly name = "ModelRequestRefused";
+  constructor(
+    message: string,
+    readonly status = 400,
+  ) {
+    super(message);
+  }
 }
 const refuse = (why: string): never => {
   throw new ModelRequestRefused(why);
@@ -33,19 +43,24 @@ const refuseField = (field: string) =>
   refuse(`Paws doesn't pass requests on with \`${field}\` as it is here.`);
 
 /* Security: Two readers can choose different values of a repeated field, so Paws could check one and the provider use
- * the other. Names are compared as they are read, because an escape can hide a repetition. The text is valid JSON.
+ * the other. Names are compared as they are read, because an escape can hide a repetition. This runs before the text is
+ * parsed, so it also meets text that is no JSON.
  */
-function repeatsField(text: string): boolean {
+function checkText(text: string) {
   const names: (Set<string> | null)[] = [];
   let atName = false;
+  let parts = 0;
   for (let at = 0; at < text.length; at++) {
-    switch (text.charCodeAt(at)) {
+    const char = text.charCodeAt(at);
+    if ((char === 0x7b || char === 0x5b || char === 0x2c) && ++parts > MOST_PARTS)
+      refuse("The request has too many parts.");
+    switch (char) {
       case 0x22: {
         const end = stringEnd(text, at);
         if (atName) {
           const name = JSON.parse(text.slice(at, end + 1)) as string;
           const seen = names.at(-1)!;
-          if (seen.has(name)) return true;
+          if (seen.has(name)) refuse("The request has the same field twice.");
           seen.add(name);
           atName = false;
         }
@@ -70,18 +85,18 @@ function repeatsField(text: string): boolean {
         break;
     }
   }
-  return false;
 }
 
 function stringEnd(text: string, start: number): number {
   for (let end = text.indexOf('"', start + 1); ; end = text.indexOf('"', end + 1)) {
+    if (end === -1) return refuse("The request is not valid JSON.");
     let slashes = 0;
     while (text.charCodeAt(end - 1 - slashes) === 0x5c) slashes++;
     if (slashes % 2 === 0) return end;
   }
 }
 
-const Body = z.record(z.string(), z.unknown());
+const AnyBody = z.record(z.string(), z.unknown());
 const Model = z.looseObject({ model: z.string().min(1) });
 const Tools = z.looseObject({ tools: z.array(z.unknown()).nullish() });
 const Fallbacks = z
@@ -90,7 +105,7 @@ const Fallbacks = z
   )
   .nullish();
 
-function checkMessages(body: ModelRequest["body"], model: string) {
+function checkMessages(body: Body, model: string) {
   for (const field of ["mcp_servers", "container"])
     if (Object.hasOwn(body, field)) refuseField(field);
   const fallbacks = Fallbacks.safeParse(body.fallbacks);
@@ -100,7 +115,7 @@ function checkMessages(body: ModelRequest["body"], model: string) {
 
 const HOSTED_TOOLS = ["mcp", "file_search", "code_interpreter"];
 
-function checkResponses(body: ModelRequest["body"]) {
+function checkResponses(body: Body) {
   // Why: OpenAI keeps an answer unless the request says no.
   if (body.store !== false) refuse("Paws passes this request on only with `store` set to false.");
   for (const field of ["background", "previous_response_id", "conversation", "prompt"])
@@ -109,7 +124,7 @@ function checkResponses(body: ModelRequest["body"]) {
   if (hosted) refuse(`Paws doesn't pass requests on with the tool \`${hosted}\`.`);
 }
 
-function checkChat(body: ModelRequest["body"]) {
+function checkChat(body: Body) {
   if (![undefined, null, false].includes(body.store as null)) refuseField("store");
 }
 
@@ -118,19 +133,18 @@ export function readModelRequest(
   protocol: InferenceProtocol,
   bytes: Uint8Array,
   only: string | null,
-): ModelRequest {
+): Body {
   let value: unknown;
-  let repeated: boolean;
   try {
     const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+    checkText(text);
     value = JSON.parse(text);
-    repeated = repeatsField(text);
-  } catch {
+  } catch (error) {
+    if (error instanceof ModelRequestRefused) throw error;
     // Security: The parser's message quotes the request.
     return refuse("The request is not valid JSON.");
   }
-  if (repeated) refuse("The request has the same field twice.");
-  const body = Body.safeParse(value).data ?? refuse("The request is not a JSON object.");
+  const body = AnyBody.safeParse(value).data ?? refuse("The request is not a JSON object.");
   const model = Model.safeParse(body).data?.model ?? refuse("The request names no model.");
   if (only !== null && model !== only)
     refuse("This work may use only the model that Paws chose for it.");
@@ -138,5 +152,5 @@ export function readModelRequest(
   if (protocol === "anthropic-messages") checkMessages(body, model);
   else if (protocol === "openai-responses") checkResponses(body);
   else checkChat(body);
-  return { model, body };
+  return body;
 }

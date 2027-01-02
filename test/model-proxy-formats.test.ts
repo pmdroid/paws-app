@@ -101,6 +101,12 @@ test("a big request with many nested parts is read without a stack overflow", ()
   expect(read("openai-chat", nested).model).toBe("m");
 });
 
+test("a request with too many parts is refused before it is parsed", () => {
+  const nested = `${'{"a":'.repeat(200_000)}1${"}".repeat(200_000)}`;
+  for (const a of [nested, `[${"{},".repeat(200_000)}{}]`])
+    expect(() => read("openai-chat", `{"model":"m","a":${a}}`)).toThrow("too many parts");
+});
+
 const KEY = "sk-abcabcabd";
 const pieces = (parts: string[]) => {
   const remover = keyRemover(KEY);
@@ -116,6 +122,18 @@ test("the key never comes back, wherever an answer is split", () => {
       expect(
         pieces([text.slice(0, first), text.slice(first, second), text.slice(second)]).all,
       ).toBe(clean);
+  expect(pieces([...text]).all).toBe(clean);
+});
+
+test("a key that JSON escapes is replaced too, wherever it is split", () => {
+  const hex = (char: string) => char.charCodeAt(0).toString(16).padStart(4, "0");
+  const all = [...KEY].map((char) => `\\u${hex(char)}`).join("");
+  const some = KEY.replace("-", "\\u002D").replace("s", "\\u0073");
+  const text = `{"a":"${all}","b":"${some}","c":"\\u0073k-\\n"}`;
+  expect(JSON.parse(text)).toMatchObject({ a: KEY, b: KEY });
+  const clean = `{"a":"${KEY_REMOVED}","b":"${KEY_REMOVED}","c":"\\u0073k-\\n"}`;
+  for (let at = 0; at <= text.length; at++)
+    expect(pieces([text.slice(0, at), text.slice(at)]).all).toBe(clean);
   expect(pieces([...text]).all).toBe(clean);
 });
 
