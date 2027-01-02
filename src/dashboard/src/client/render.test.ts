@@ -407,6 +407,7 @@ describe("status views", () => {
       ...setup,
       codeHost: true,
       issueVmAllowance: true,
+      vmProviders: ["host"],
       agent: false,
       delegated: false,
     };
@@ -417,6 +418,7 @@ describe("status views", () => {
     const example = /<pre class="setup-step-code"><code>([^<]*)</.exec(html)![1]!;
     expect(parse(example)).toEqual({
       version: 1,
+      vm: { providers: ["host"] },
       agents: { implementer: { agent: "claude" }, reviewer: { agent: "codex" } },
     });
     expect(html).toContain('href="/workspace/virtual-machines"');

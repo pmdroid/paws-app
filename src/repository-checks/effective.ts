@@ -49,6 +49,7 @@ export function effectivePolicy(
     ]),
     group("Execution", [
       fact("Default command execution", "runner", "Default"),
+      fact("VM providers", vm.providers?.join(", ") ?? "None named, so no new VM starts"),
       ...policy.checks
         .filter((check) => !local && check.runInCi)
         .map((check) => fact("Run in CI", check.id, check.file)),

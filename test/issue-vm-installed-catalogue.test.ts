@@ -1,6 +1,6 @@
 import { TEST_AGENTS } from "./agent-facts";
 import { beforeEach, afterEach, expect, test } from "bun:test";
-import { postgresDb, openIssueVmAwakeSteps, updateSettingSteps, type Db } from "../src/db";
+import { postgresDb, openIssueVmAwakeSteps, type Db } from "../src/db";
 import type { VmProviderCatalogue } from "../src/core";
 import {
   handleIssueVmGrantRequest,
@@ -125,23 +125,6 @@ test("a removed plugin still costs its recorded price even after a price change"
   await interval(0.4);
   for (const providers of [[], [fake], [allocation]])
     expect(await read("spend", providers)).toMatchObject({ spentUsd: 0.8 });
-});
-
-test("provider order survives a missing plugin and puts newcomers last", async () => {
-  await db.run((q) =>
-    updateSettingSteps(q, "issue_vm.provider_order:w", () => "fake,missing,second", now),
-  );
-  const second = { ...fake, id: "second" };
-  const added = { ...fake, id: "new" };
-  const current = [added, second, fake];
-  const restored = [...current, { ...fake, id: "missing" }];
-  const order = (providers: VmProviderCatalogue[], change?: string[]) =>
-    read("provider-order", providers, change);
-  expect(await order(current)).toEqual(["fake", "second", "new"]);
-  expect(await order(restored)).toEqual(["fake", "missing", "second", "new"]);
-  const changed = ["new", "second", "fake"];
-  expect(await order(current, changed)).toEqual(changed);
-  expect(await order(restored)).toEqual(["new", "missing", "second", "fake"]);
 });
 
 test("admission prices requested capacity on create and actual capacity on wake", async () => {

@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
-import { loadSettings, pawsPaths, readVmProviderToken, useSettingsStore } from "../src/config";
+import { pawsPaths, readVmProviderToken, useSettingsStore } from "../src/config";
 import { useDatabaseSecrets } from "../src/credentials";
 import { savedSettingsText, sectionSettings, seedSettings } from "./saved-settings";
 import { createFakeExeDev } from "./fake-exe-dev";
@@ -93,34 +93,26 @@ const send = (method: string, path: string, body: unknown, withCsrf = true) =>
   });
 const list = () => new Request(`${base}/vm-providers`);
 
-test("GET lists each provider, PUT turns boat off and on, and tailscale can't be turned off", async () => {
-  const { db, home, audits, providers } = await instance();
-  const status = { set: false, off: false, check: null };
+test("GET lists each provider, and PUT refuses to turn one off", async () => {
+  const { db, audits, providers } = await instance();
+  const status = { set: false, check: null };
   expect(await (await providers(list())).json()).toEqual({
     plugins: BOTH()!.map((plugin) => ({ ...plugin, status })),
   });
-  const turn = (provider: string, off: boolean) =>
-    providers(send("PUT", "/vm-providers", { provider, off }));
-  expect(await (await turn("boat", true)).json()).toMatchObject({
-    plugins: [
-      { id: "exe-dev", status: { off: false } },
-      { id: "boat", status: { off: true } },
-    ],
-  });
-  expect(loadSettings(home).vmSizes?.offProviders).toEqual(["boat"]);
-  expect((await turn("tailscale", true)).status).toBe(400);
-  await turn("boat", false);
-  expect(loadSettings(home).vmSizes?.offProviders).toBeUndefined();
+  const off = send("PUT", "/vm-providers", { provider: "boat", off: true });
+  expect((await providers(off)).status).toBe(400);
   expect(await savedSettingsText(db)).toBe("");
-  expect(audits).toEqual(["Turned boat off", "Turned boat on"]);
+  expect(audits).toEqual([]);
 });
 
 test("a non-admin gets 403, and PUT without a CSRF token gets 403", async () => {
   const { providers } = await instance();
   expect((await providers(list(), { role: "member" })).status).toBe(403);
-  const off = { provider: "boat", off: true };
-  expect((await providers(send("PUT", "/vm-providers", off), { role: "member" })).status).toBe(403);
-  expect((await providers(send("PUT", "/vm-providers", off, false))).status).toBe(403);
+  const body = { network: "fake-network" };
+  expect((await providers(send("PUT", "/vm-providers", body), { role: "member" })).status).toBe(
+    403,
+  );
+  expect((await providers(send("PUT", "/vm-providers", body, false))).status).toBe(403);
 });
 
 test("two checks within 30 s call the provider once, and a later one calls it again", async () => {
@@ -151,38 +143,21 @@ test("overlapping checks of one key call the provider once", async () => {
   expect(exe.calls).toHaveLength(2);
 });
 
-test("overlapping toggles of different providers both stay saved", async () => {
-  const { home, providers } = await instance();
-  await Promise.all([
-    providers(send("PUT", "/vm-providers", { provider: "boat", off: true })),
-    providers(send("PUT", "/vm-providers", { provider: "exe-dev", off: true })),
-  ]);
-  expect(loadSettings(home).vmSizes?.offProviders?.toSorted()).toEqual(["boat", "exe-dev"]);
-});
-
-test("the list shows no key, and a provider with its own on and off setting isn't switched here", async () => {
+test("the list shows no key", async () => {
   const { providers, page } = await instance();
   await (await page()).bind("vm-provider:exe-dev", "exe-token-1");
   const catalogue: VmPluginCatalogue = () => [
     { id: "exe-dev", label: "exe.dev", canPlace: true },
-    {
-      id: "hetzner",
-      label: "Hetzner Cloud",
-      canPlace: false,
-      operatorStatus: { set: true, off: true },
-    },
+    { id: "hetzner", label: "Hetzner Cloud", canPlace: false, set: true },
   ];
   const body = await (await providers(list(), { catalogue })).json();
   expect(body).toMatchObject({
     plugins: [
-      { id: "exe-dev", status: { set: true, off: false, check: { state: "working" } } },
-      { id: "hetzner", managed: true, status: { set: true, off: true, check: null } },
+      { id: "exe-dev", status: { set: true, check: { state: "working" } } },
+      { id: "hetzner", status: { set: true, check: null } },
     ],
   });
   expect(JSON.stringify(body)).not.toContain("exe-token-1");
-  expect(JSON.stringify(body)).not.toContain("operatorStatus");
-  const off = send("PUT", "/vm-providers", { provider: "hetzner", off: true });
-  expect((await providers(off, { catalogue })).status).toBe(400);
 });
 
 test("a key is saved, replaced and removed on the provider's page, and stays without the plugin", async () => {
@@ -200,7 +175,7 @@ test("a key is saved, replaced and removed on the provider's page, and stays wit
     (await providers(list(), { catalogue })).json();
   const running = () => [{ id: "fake", label: "Fake", canPlace: false }];
   expect(await view(running)).toMatchObject({
-    plugins: [{ id: "fake", status: { set: true, off: false } }],
+    plugins: [{ id: "fake", status: { set: true } }],
   });
   expect(await view(() => [])).toMatchObject({
     plugins: [{ id: "fake", installed: false, status: { set: true } }],

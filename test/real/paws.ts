@@ -125,12 +125,18 @@ async function configure(paws: RealPaws, options: Options) {
   await allowWork(paws, accounts);
 }
 
-/* Why: A kept home may still have the provider of an earlier run, and Paws would choose between both. */
+/* Why: The test repository allows every provider that runs can use. A kept home may still have the key of an earlier run's provider, and Paws would choose between both. */
 async function useOnly({ send }: RealPaws, name: string) {
-  const path = "/api/settings/vm-providers";
-  const { plugins } = (await send(path)) as { plugins: { id: string; status: { off: boolean } }[] };
-  for (const { id, status } of plugins)
-    if (status.off !== (id !== name)) await send(path, { provider: id, off: id !== name }, "PUT");
+  const settings = "/api/settings/plugins";
+  const { plugins } = (await send("/api/settings/vm-providers")) as {
+    plugins: { id: string; status: { set: boolean } }[];
+  };
+  const { entries } = (await send(settings)) as { entries: Entry[] };
+  for (const other of plugins.filter(({ id, status }) => status.set && id !== name)) {
+    const id = `vm-provider:${other.id}`;
+    const token = entries.find((one) => one.id === id)?.bindings.find((one) => one.id === "token");
+    if (token) await send(settings, { id, slot: "token", version: token.version }, "DELETE");
+  }
 }
 
 /* Why: Work starts only with a signed-in agent, and only for a member who may use VMs. */

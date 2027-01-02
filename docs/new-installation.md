@@ -107,13 +107,17 @@ agents:
     agent: claude
   reviewer:
     agent: codex
+vm:
+  providers: [boat]
 ```
+
+`vm.providers` lists [where the repository's VMs run](create-vm.md#choose-providers-for-a-repository), tried from left to right: `boat`, `exe-dev`, `hetzner`, or `host` for your own computer. Name the ones that you [set up below](#give-paws-somewhere-to-run). It is required, and work waits without it.
 
 The file can hold [more settings](closeout-policy.md#configure-a-repository-in-agentspawsyaml). To set a model or an effort, or to use only one agent, see [Choose the agents in paws.yaml](configuration.md#choose-the-agents-in-pawsyaml). Paws [installs](plugins.md#plugins-that-paws-installs-itself) an agent that the file names if it is one of ours. Work that finds no agents, or one that Paws can't install, waits and says what to change.
 
 ## Give Paws somewhere to run
 
-Work runs in VMs. Set up one of these:
+Work runs in VMs. Set up one of these, and name it in `vm.providers` of [each repository's file](#choose-the-agents):
 
 - **Boat:** [install its plugin](#install-plugins), `packages/plugin-boat`. Boat's trial plan doesn't work with Paws, and zero data retention must be off in the Boat account. Then save a [key](create-vm.md#boat) on the Boat page under **Workspace › Plugins**.
 

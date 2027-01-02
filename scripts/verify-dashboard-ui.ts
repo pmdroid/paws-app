@@ -1574,11 +1574,6 @@ async function verifyDashboard() {
       if (body) issueVmLimits = body;
       await route.fulfill({ json: issueVmLimits });
     });
-    let cloudOrder = ["exe-dev", "boat", "hetzner"];
-    await admin.route("**/api/settings/issue-vm/provider-order", (route) => {
-      if (route.request().method() === "PUT") cloudOrder = route.request().postDataJSON();
-      return route.fulfill({ json: cloudOrder });
-    });
     await admin.route("**/api/settings/issue-vm/members", (route) => {
       const limit = (vmGrant?.limit as number | undefined) ?? issueVmLimits.perMember;
       const robin = { userId: "user-2", name: "Robin Example", role: "member", limit };
@@ -1635,8 +1630,7 @@ async function verifyDashboard() {
     );
     await machineTab("vm-providers");
     await expect(admin.locator("#vm-sizes :is(select, input)")).toHaveCount(0);
-    await admin.getByRole("button", { name: "Move boat up" }).click();
-    await expect(admin.locator("#vm-sizes ol li").first()).toContainText("1. Boat");
+    await expect(admin.locator("#vm-sizes")).toContainText("vm.providers");
     await admin.screenshot({ path: join(out, `issue-vms-${width}.png`), fullPage: true });
     await admin.locator("#vm-sizes").scrollIntoViewIfNeeded();
     await admin.screenshot({ path: join(out, `vm-sizes-${width}.png`) });
@@ -1669,22 +1663,20 @@ async function verifyDashboard() {
     const checked = (state: string, message: string, facts: unknown[]) => ({
       ...{ state, message, facts, checkedAt: Date.now() - 600_000, lastWorkingAt: null },
     });
-    let exeDevOff = false;
     let boatVersion = 1;
     let boatCheck = checked("rejected", "boat answered 401: the key was revoked.", [
       fact("key", "boat answered 401", "error"),
     ]);
     const working = checked("working", "The key works.", [fact("key", "The key works")]);
     await admin.route("**/api/settings/vm-providers", async (route) => {
-      if (route.request().method() === "PUT") exeDevOff = route.request().postDataJSON().off;
       const plugin = (id: string, label: string, status: object) => ({
         ...{ id, label, canPlace: true, status },
       });
       await route.fulfill({
         json: {
           plugins: [
-            plugin("exe-dev", "exe.dev", { set: true, off: exeDevOff, check: working }),
-            plugin("boat", "Boat", { set: true, off: false, check: boatCheck }),
+            plugin("exe-dev", "exe.dev", { set: true, check: working }),
+            plugin("boat", "Boat", { set: true, check: boatCheck }),
           ],
         },
       });
@@ -1694,7 +1686,7 @@ async function verifyDashboard() {
     await visit(admin, width, "vm-providers", ...machines);
     await machineTab("vm-providers");
     const vmProvider = (id: string) => admin.locator(`[data-vm-provider="${id}"]`);
-    await expect(vmProvider("exe-dev")).toContainText("On for new VMs");
+    await expect(vmProvider("exe-dev")).toContainText("Ready for VMs");
     await expect(vmProvider("boat").getByRole("alert")).toHaveText(
       "boat answered 401: the key was revoked.",
     );
@@ -1705,8 +1697,6 @@ async function verifyDashboard() {
     await expect(admin.locator("[data-vm-provider]")).toHaveCount(2);
     await admin.screenshot({ path: join(out, `vm-providers-dark-${width}.png`), fullPage: true });
     await admin.emulateMedia({ colorScheme: "light" });
-    await admin.locator('[data-provider-on="exe-dev"]').press("Space");
-    await expect(vmProvider("exe-dev")).toContainText("Paws still cleans up the VMs");
     await admin.route("**/api/settings/plugins*", (route) => {
       const { id, secret } = route.request().postDataJSON() ?? {};
       if (route.request().method() === "DELETE") boatVersion = 0;

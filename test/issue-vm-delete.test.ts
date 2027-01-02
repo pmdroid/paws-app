@@ -100,7 +100,7 @@ const place = (
         kind: "repository",
         source: {
           name: "test/repo",
-          read: () => ({ packages }),
+          read: () => ({ providers: [provider], packages }),
         },
       },
       create,

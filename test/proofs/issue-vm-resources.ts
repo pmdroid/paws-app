@@ -92,7 +92,10 @@ export default {
       (await db.run((q) => q.all(q.orm.select().from(q.t.issueVm)))).find((vm) => vm.itemId === id)
         ?.spec;
     await queue("default");
-    repo.files.set(REPOSITORY, "version: 1\nvm:\n  resources: {cpus: 24, memory_gb: 32}\n");
+    repo.files.set(
+      REPOSITORY,
+      "version: 1\nvm:\n  providers: [host]\n  resources: {cpus: 24, memory_gb: 32}\n",
+    );
     await pass();
     const [oversize] = await db.run((q) => listIssueVmOversizeSteps(q, workspace.id));
     const hold = (await listItemHolds(db)).find((entry) => entry.itemId === "default");
@@ -141,7 +144,7 @@ export default {
     );
     repo.files.set(
       REPOSITORY,
-      "version: 1\nvm:\n  resources: {cpus: 3, memory_gb: 14, disk_gb: 45}\n  packages: [binutils]",
+      "version: 1\nvm:\n  providers: [host]\n  resources: {cpus: 3, memory_gb: 14, disk_gb: 45}\n  packages: [binutils]",
     );
     await queue("large");
     git.put(".agents/paws.yaml", repo.files.get(REPOSITORY)!);
@@ -189,15 +192,16 @@ export default {
     repo.files.delete(REPOSITORY);
     await queue("missing-config");
     await pass();
-    const missingConfig = await spec("missing-config");
+    const missing = (await listItemHolds(db)).find((entry) => entry.itemId === "missing-config");
     proof.expect(
-      "a missing paws.yaml gives 4 vCPU and 8 GB",
-      missingConfig?.vcpus === 4 && missingConfig.memoryGb === 8,
-      missingConfig,
+      "a missing paws.yaml creates no VM and the item names the lines to add",
+      (await spec("missing-config")) === undefined &&
+        missing?.blockers[0]?.includes("`providers: [host]`") === true,
+      missing,
     );
     repo.files.set(
       REPOSITORY,
-      "version: 1\nvm:\n  resources: {cpus: 4, memory_gb: 8}\n  max: {cpus: 2}\n  pinned: {memory_gb: 4}\n",
+      "version: 1\nvm:\n  providers: [host]\n  resources: {cpus: 4, memory_gb: 8}\n  max: {cpus: 2}\n  pinned: {memory_gb: 4}\n",
     );
     await queue("file-settings");
     await pass();

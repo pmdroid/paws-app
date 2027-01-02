@@ -14,6 +14,7 @@ import {
   chosenProviderSteps,
   creatingWaitSteps,
   issueVmRunnerWaitSteps,
+  missingProvidersWaitSteps,
   noIssueVmSteps,
   refusalWait,
   testSizedSteps,
@@ -37,7 +38,7 @@ const DAY_MS = 86_400_000;
 type NotYet = { later: number; reason: string } | { failed: string } | { unclear: string };
 export type ExecutionIssueVm = { runnerId: string; since: number } | NotYet;
 
-export type ExecutionIssueVmInput = IssueVmChoiceInput & {
+export type ExecutionIssueVmInput = Omit<IssueVmChoiceInput, "listed"> & {
   executionId: string;
   memberUserId: string;
   profile: ProbeProfile;
@@ -79,6 +80,9 @@ export function* executionIssueVmPlacementSteps(
   const file = repository.read();
   if (!file) return { later: now + SOON_MS, reason: "Reading the repository VM requirements" };
   if (file.error !== undefined) return wait(unreadableWait(file.error).wait);
+  const listed = file.providers;
+  if (!listed)
+    return wait((yield* missingProvidersWaitSteps(q, given, repository.name, file)).wait);
   const { on, made } = yield* countExecutionIssueVmsSteps(q, { workspaceId, since: dayStart(now) });
   if (on >= EXECUTION_VMS.atOnce)
     return wait(`Waiting for a virtual machine: ${on} of ${EXECUTION_VMS.atOnce} run now`);
@@ -87,13 +91,12 @@ export function* executionIssueVmPlacementSteps(
       later: dayStart(now) + DAY_MS,
       reason: `Waiting for tomorrow: workflows started ${made} virtual machines today`,
     };
-  const listed = file.providers;
   const allowed = allowedProviders(given.providers, listed);
   const providers = yield* availableProvidersSteps(q, workspaceId, allowed, now);
   if (!providers.length) return wait((yield* noIssueVmSteps(q, { ...given, listed })).wait);
   const input = { ...given, listed, providers, held: providers.length < allowed.length };
   const spec = yield* testSizedSteps(q, input, [repository], [file]);
-  const chosen = yield* chosenProviderSteps(q, input, spec, null, repository.name);
+  const chosen = yield* chosenProviderSteps(q, input, spec, repository.name);
   if (chosen === null) return wait((yield* noIssueVmSteps(q, { ...given, listed }, spec)).wait);
   if ("wait" in chosen) return wait(chosen.wait);
   const { provider, hostRunnerId } = chosen;
@@ -106,7 +109,7 @@ export function* executionIssueVmPlacementSteps(
     ...{ workspaceId, executionId, memberUserId, provider, hostRunnerId, now },
     spec: {
       ...spec,
-      ...(listed ? { providers: listed } : {}),
+      providers: listed,
       probeAgent: profile.agent,
       probeProfiles: [profile],
     },

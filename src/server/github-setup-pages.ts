@@ -31,6 +31,7 @@ export function createGitHubSetupPages(options: {
   host: () => CodeHostPlugin | null;
   repositories: Parameters<typeof createInstallationRepositoryCache>[0]["read"];
   workspace: () => Promise<Workspace>;
+  vmProviders: (workspaceId: string) => Promise<string[]>;
   /* Why: Where webhooks reach Paws, from PAWS_WEBHOOK_URL. Null when they can't. Without it, the page's own address. */
   webhookOrigin?: string | null;
 }) {
@@ -59,6 +60,7 @@ export function createGitHubSetupPages(options: {
           host.host(createCodeHostContext({ db: options.store, home: options.home }), connection),
         signIn: gitHubUserSignIn(),
         installations,
+        vmProviders: options.vmProviders,
         teams: (setupRequest, signal) => workspace.repositoryTeams(setupRequest, signal),
       });
       return (

@@ -26,6 +26,7 @@ type Access = Pick<CodeHost, "gitAccess" | "repositories"> & {
 export async function hostedPolicy(
   input: Request,
   host: Access,
+  vmProviders: readonly string[],
   generation: number,
   permitted: () => Promise<boolean>,
   signal: AbortSignal,
@@ -63,7 +64,14 @@ export async function hostedPolicy(
       username: read.signIn?.username,
       signal,
     });
-    const inspected = await inspectProjectPolicy(cwd, head, branch, repository, proposal);
+    const inspected = await inspectProjectPolicy(
+      cwd,
+      head,
+      branch,
+      repository,
+      vmProviders,
+      proposal,
+    );
     if (!inspected.preview) return { error: inspected.error };
     const preview = inspected.preview;
     if (!(await permitted())) return denied;

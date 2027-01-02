@@ -60,7 +60,7 @@ Set `PAWS_DEFAULT_CI_FIX_ATTEMPTS`, from 1 to 10, in the Paws service environmen
 
 Paws takes every agent from the repository that it changes, or from the folder on this computer: from [`.agents/paws.yaml`](closeout-policy.md#configure-a-repository-in-agentspawsyaml) in it, as committed on the repository's main branch or on the folder's branch. There is no setting for it in the dashboard, and **New work** has no agent to choose. Two agents have a part in each piece of work: the implementer does it, and the reviewer reviews its changes.
 
-The smallest file names the two agents:
+The smallest file names the two agents and [where the work's VMs run](create-vm.md#choose-providers-for-a-repository):
 
 ```yaml
 version: 1
@@ -69,6 +69,8 @@ agents:
     agent: claude
   reviewer:
     agent: codex
+vm:
+  providers: [host]
 ```
 
 - `agent` is the ID of an [installed](plugins.md) coding agent: `claude`, `codex` or `opencode`. `model` and `effort` are optional; without them the agent uses its own default.
@@ -249,7 +251,7 @@ Paws reads repositories through the GitHub API and keeps no local repository mir
 
 ### VM providers
 
-`[vm_sizes]` names the providers turned off for new issue VMs (`off_providers`). Save each provider's API key, and the Tailscale OAuth client or auth key, on the plugin's page under Workspace › Plugins.
+Each repository lists the providers for its issue VMs in [`vm.providers`](create-vm.md#choose-providers-for-a-repository) of `.agents/paws.yaml`. There is no setting for it, and a saved `[vm_sizes]` section is ignored. Save each provider's API key, and the Tailscale OAuth client or auth key, on the plugin's page under Workspace › Plugins.
 
 ### OpenTelemetry
 

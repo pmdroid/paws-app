@@ -1239,7 +1239,7 @@ export function createRunners(report?: (value: ViewStatus) => void) {
       issueVms = issueVmListing?.vms ?? issueVms;
       issueVmsNeedSetup =
         providers !== null &&
-        !providers.plugins?.some(({ canPlace, status }) => canPlace && status.set && !status.off);
+        !providers.plugins?.some(({ canPlace, status }) => canPlace && status.set);
       allowance = issueVmListing?.allowance?.limit ?? allowance;
       if (current !== generation) return;
       work = issues;

@@ -110,7 +110,11 @@ agents:
   reviewer:
     agent: claude
     model: claude-sonnet-5-6
+vm:
+  providers: [host]
 ```
+
+`vm.providers` says [where the work's VMs run](create-vm.md#choose-providers-for-a-repository). `host` is the VM host that you set up on this computer, and without the list work waits.
 
 You commit the file in [the next step](#work-on-a-folder-of-this-computer). A change to it applies to new work once it is committed, without a restart. [Choose the agents in paws.yaml](configuration.md#choose-the-agents-in-pawsyaml) lists what you can set.
 
@@ -118,7 +122,7 @@ You commit the file in [the next step](#work-on-a-folder-of-this-computer). A ch
 
 Paws can work on a Git repository that is on the same computer. It makes its own copy of one branch and works there. It writes to your folder only when you accept a change, and then it adds one new branch.
 
-1. Commit two files to the branch: `.agents/paws.yaml`, which [names the agents](#choose-your-agents), and a [Closeout policy](closeout-policy.md) in `.agents/closeout.yaml`. Work on code waits until the branch has both.
+1. Commit two files to the branch: `.agents/paws.yaml`, which [names the agents and the VM host](#choose-your-agents), and a [Closeout policy](closeout-policy.md) in `.agents/closeout.yaml`. Work on code waits until the branch has both.
 2. Open **New work**. Under **Folders on this computer**, select **Choose a folder**. The list starts in the home folder of the user that Paws runs as. Select a name to open that folder, or **Up** to leave it.
 3. Folders marked **Git folder** hold a repository. Select **Use** next to one, and Paws adds it and chooses it as the repository of the new work. If Paws can already see that it can't use a Git folder, the list says why.
 

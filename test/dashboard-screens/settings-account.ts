@@ -8,6 +8,7 @@ const api = (local: boolean) => ({
     codeHost: !local,
     issueVms: true,
     issueVmAllowance: true,
+    vmProviders: ["host"],
     agent: true,
     delegated: true,
   },

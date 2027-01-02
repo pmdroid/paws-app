@@ -1,7 +1,6 @@
 import { send, readBody, ContractBodyError } from "../http-contract";
 import { issueVmContracts as routes, MAX_USD } from "./http-contracts";
 import { issueVmAllowanceSteps } from "./admission";
-import { isProviderOrder, providerOrderSteps, saveProviderOrderSteps } from "./provider-order";
 import { issueVmProviderPhase } from "./phase";
 import { configFromSections, issueVmSettings } from "../config";
 import {
@@ -32,7 +31,6 @@ import { DEFAULT_MONTHLY_LIMIT_USD, issueVmMemberSpendSteps, issueVmSpendSteps }
 export const ISSUE_VMS_PATH = "/api/runners/issue-vms";
 export const ISSUE_VM_MEMBERS_PATH = "/api/settings/issue-vm/members";
 export const ISSUE_VM_GRANTS_PATH = "/api/settings/issue-vm/grants";
-export const ISSUE_VM_ORDER_PATH = "/api/settings/issue-vm/provider-order";
 export const ISSUE_VM_SPEND_PATH = "/api/settings/issue-vm/spend";
 export const ISSUE_VM_OWN_SPEND_PATH = "/api/settings/issue-vm/own-spend";
 const GRANT_PATH = /^\/api\/settings\/issue-vm\/grants\/([0-9A-Za-z]+)$/;
@@ -138,7 +136,6 @@ export function isIssueVmGrantPath(path: string): boolean {
   return (
     path === ISSUE_VM_MEMBERS_PATH ||
     path === ISSUE_VM_GRANTS_PATH ||
-    path === ISSUE_VM_ORDER_PATH ||
     path === ISSUE_VM_SPEND_PATH ||
     path === ISSUE_VM_OWN_SPEND_PATH ||
     GRANT_PATH.test(path)
@@ -248,7 +245,6 @@ export async function handleIssueVmGrantRequest(
   const op =
     {
       [ISSUE_VM_MEMBERS_PATH]: routes.members,
-      [ISSUE_VM_ORDER_PATH]: put ? routes.saveOrder : routes.order,
       [ISSUE_VM_SPEND_PATH]: put ? routes.saveSpend : routes.spend,
       [ISSUE_VM_OWN_SPEND_PATH]: routes.ownSpend,
       [ISSUE_VM_GRANTS_PATH]: routes.create,
@@ -262,22 +258,6 @@ export async function handleIssueVmGrantRequest(
   if (path === ISSUE_VM_MEMBERS_PATH) {
     if (request.method !== "GET") return send(op, 405, { error: "Method not allowed" });
     return send(op, 200, await db.run((q) => membersSteps(q, principal.workspaceId, now)));
-  }
-  if (path === ISSUE_VM_ORDER_PATH) {
-    const { workspaceId, userId } = principal;
-    if (request.method === "GET")
-      return send(op, 200, await db.run((q) => providerOrderSteps(q, workspaceId)));
-    if (request.method !== "PUT") return send(op, 405, { error: "Method not allowed" });
-    if (!sameToken(request.headers.get("x-paws-csrf"), options.csrfToken))
-      return send(op, 403, { error: "CSRF token missing" });
-    const order = await readBody(routes.saveOrder, request, 128 * 1024).catch(() => null);
-    const saved = await db.transaction(function* (q) {
-      if (!isProviderOrder(q, order)) return false;
-      yield* saveProviderOrderSteps(q, workspaceId, userId, order, now);
-      return true;
-    });
-    if (!saved) return send(op, 400, { error: "List each cloud VM provider once." });
-    return send(op, 200, order);
   }
   if (path === ISSUE_VM_OWN_SPEND_PATH) {
     if (request.method !== "GET") return send(op, 405, { error: "Method not allowed" });

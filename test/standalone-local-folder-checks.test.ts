@@ -43,6 +43,7 @@ const folders = (uid?: number) =>
   createLocalRepositories({
     store,
     root: join(root, "copies"),
+    vmProviders: async () => ["host", "boat"],
     ...(uid === undefined ? {} : { uid }),
   });
 const ask = (path: string, more: { branch?: string; uid?: number } = {}) =>
@@ -638,7 +639,7 @@ test("inspecting commits neither registers the folder nor accepts a stale head",
   const { path, head } = await ownersFolder(fresh());
   const service = folders();
   const before = await service.list(actor.workspaceId);
-  const result = await service.inspect({ path, branch: null });
+  const result = await service.inspect({ workspaceId: actor.workspaceId, path, branch: null });
   expect(result).toMatchObject({ ok: true, head, config: "missing", checks: "missing" });
   expect(await service.list(actor.workspaceId)).toEqual(before);
   expect(JSON.stringify(result)).not.toContain(path);
@@ -658,16 +659,28 @@ test("the policy patch validates both files and is pinned to the inspected commi
     reviewer: { agent: "reader", model: null },
     command: ["bun", "test"],
   };
-  const result = await service.inspect({ path, branch: null, proposal });
+  const result = await service.inspect({
+    workspaceId: actor.workspaceId,
+    path,
+    branch: null,
+    proposal,
+  });
   if (!result.ok) throw new Error(result.message);
   expect(result.patch).toContain("+++ b/.agents/paws.yaml");
+  expect(result.patch).toContain("+vm:\n+  providers: [host, boat]\n");
   expect(result.patch).toContain("+++ b/.agents/closeout.yaml");
   expect(result.patch).toContain('exec: ["bun","test"]');
   expect(
-    await service.inspect({ path, branch: null, proposal: { ...proposal, head: "0".repeat(40) } }),
+    await service.inspect({
+      workspaceId: actor.workspaceId,
+      path,
+      branch: null,
+      proposal: { ...proposal, head: "0".repeat(40) },
+    }),
   ).toMatchObject({ ok: false });
   expect(
     await service.inspect({
+      workspaceId: actor.workspaceId,
       path,
       branch: null,
       proposal: { ...proposal, reviewer: proposal.implementer },
@@ -682,6 +695,7 @@ test("a policy proposal preserves committed roles and only adds a missing checks
       "version: 1\nagents:\n  implementer:\n    agent: writer\n    model: example\n    provider: cloud\n",
   });
   const result = await folders().inspect({
+    workspaceId: actor.workspaceId,
     path,
     branch: null,
     proposal: { head, command: ["bun", "test"] },
@@ -704,7 +718,7 @@ test("explicit approval adds one setup branch and preserves the checkout and dir
     reviewer: { agent: "reader", model: null },
     command: ["bun", "test"],
   };
-  const input = { path, branch: null, proposal };
+  const input = { workspaceId: actor.workspaceId, path, branch: null, proposal };
   const preview = await service.inspect(input);
   if (!preview.ok || !preview.approval) throw new Error("missing approval key");
   await Bun.write(path + "/dirty", "keep");
@@ -726,6 +740,7 @@ test("explicit approval adds one setup branch and preserves the checkout and dir
 test("an invalid committed policy is never replaced or approved", async () => {
   const { path, head } = await ownersFolder(fresh(), { ".agents/paws.yaml": "agents: [" });
   const preview = await folders().inspect({
+    workspaceId: actor.workspaceId,
     path,
     branch: null,
     proposal: { head, command: ["bun", "test"] },

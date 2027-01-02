@@ -1,8 +1,6 @@
-import { providerOrderSteps } from "./provider-order";
 import { RUNNER_ONLINE_MS } from "../runner-placement";
 import {
   activeIssueVmProviderHoldsSteps,
-  afterCommit,
   deleteIssueVmOversizeSteps,
   errorText,
   getWorkItemRepositorySteps,
@@ -35,7 +33,7 @@ import {
   type RepositoryBinding,
   type VmProviderCatalogue,
 } from "../core";
-import { readVmProviderToken, type VmSizes } from "../config";
+import { readVmProviderToken } from "../config";
 import { journal, journalCaught } from "../journal";
 import {
   DEFAULT_VM_DISK_GB,
@@ -139,12 +137,12 @@ export type IssueVmChoiceInput = {
   // Why: The one server type of a provider that keeps its own settings.
   ownSizes?: Readonly<Record<string, NonNullable<IssueVm["provisionedSize"]>>>;
   /* Invariant: The list of the repository's file. Nothing else takes the VM, and it is tried from left to right. */
-  listed?: readonly string[];
+  listed: readonly string[];
   now: number;
   create?: boolean;
 };
 
-type IssueVmDispatchInput = IssueVmChoiceInput & {
+type IssueVmDispatchInput = Omit<IssueVmChoiceInput, "listed"> & {
   probeAgent?: string;
   probeProfiles?: ProbeProfile[];
   itemId: string;
@@ -179,8 +177,8 @@ export const unreadableWait = (error: string) =>
 
 export const allowedProviders = (
   providers: readonly IssueVmProvider[],
-  listed: readonly string[] | undefined,
-) => (listed ? providers.filter((provider) => listed.includes(provider)) : providers);
+  listed: readonly string[],
+) => providers.filter((provider) => listed.includes(provider));
 
 export function refusalWait(refusal: Exclude<IssueVmAdmission, { ok: true }>): VmWait {
   if ("message" in refusal) return waits(ISSUE_VM_WAIT + refusal.message, "refused");
@@ -224,13 +222,13 @@ function* configuredProvidersSteps(
   return { configuredHosts, cloudProviders };
 }
 
-/* Why: The list wins over the workspace's order, so each of its providers says why it can't take the VM. */
-function* listedProvidersWaitSteps(
+/* Why: Work never falls back to another kind of machine, so each provider of the list says why it can't take the VM. */
+export function* noIssueVmSteps(
   q: Q,
   given: IssueVmChoiceInput,
-  listed: readonly string[],
-  spec: IssueVmSpec | undefined,
+  spec?: IssueVmSpec,
 ): Steps<VmWait> {
+  const { listed } = given;
   const holds = yield* activeIssueVmProviderHoldsSteps(q, given.workspaceId, given.now);
   const hosts = listed.includes("host") ? yield* workspaceVmHostsSteps(q, given.workspaceId) : [];
   const names: string[] = [];
@@ -247,7 +245,7 @@ function* listedProvidersWaitSteps(
         : !own
           ? `${name} isn't installed`
           : !given.providers.includes(id) &&
-            `${name} is off or has no ${own.onlyAdminServers ? "server set up" : "key"}`;
+            `${name} has no ${own.onlyAdminServers ? "server set up" : "key"}`;
     if (missing) {
       reasons.push(missing);
       next.add("An admin can change this under Workspace › Virtual machines");
@@ -265,28 +263,34 @@ function* listedProvidersWaitSteps(
   );
 }
 
-/* Why: Work never falls back to another kind of machine, so an item with no VM to run in always says what it waits for. */
-export function* noIssueVmSteps(
+/* Why: The file alone says where new VMs run. Without its list the work gets none, and this names the line to add. */
+export function* missingProvidersWaitSteps(
   q: Q,
-  given: IssueVmChoiceInput,
-  spec?: IssueVmSpec,
+  given: Pick<IssueVmChoiceInput, "workspaceId" | "providers">,
+  name: string,
+  file: RepositoryVmRead,
 ): Steps<VmWait> {
-  if (given.listed) return yield* listedProvidersWaitSteps(q, given, given.listed, spec);
-  const { configuredHosts, cloudProviders } = yield* configuredProvidersSteps(q, given);
-  if (configuredHosts.length === 0 && cloudProviders.length === 0)
-    return waits(
-      `${ISSUE_VM_WAIT}no VM host or cloud provider is set up. An admin can add one under Workspace › Virtual machines`,
-      "no_provider",
-    );
-  const held = (yield* activeIssueVmProviderHoldsSteps(q, given.workspaceId, given.now)).filter(
-    ({ provider }) => given.providers.includes(provider),
+  const list = `providers: [${(yield* usableProvidersSteps(q, given)).join(", ")}]`;
+  return waits(
+    ISSUE_VM_WAIT +
+      (file.missing
+        ? `${name} has no ${REPOSITORY_CONFIG_PATH} on main. Add the file with \`version: 1\` and \`vm: {${list}}\``
+        : `${REPOSITORY_CONFIG_PATH} of ${name} doesn't say where its VMs run. Add \`${list}\` under \`vm:\` on main`),
+    "providers_missing",
   );
-  return held.length
-    ? waits(
-        `${ISSUE_VM_WAIT}${held.map(issueVmHoldReason).join(". ")}. Paws tries again within 30 minutes`,
-        "provider_held",
-      )
-    : waits(`${ISSUE_VM_WAIT}no VM provider can take this item right now`, "no_free_provider");
+}
+
+/* Why: What an example of the list names. A new Paws has nothing to run VMs yet, and its own machine is the first choice. */
+export function* usableProvidersSteps(
+  q: Q,
+  input: Pick<IssueVmChoiceInput, "workspaceId" | "providers">,
+): Steps<string[]> {
+  const { configuredHosts, cloudProviders } = yield* configuredProvidersSteps(q, input);
+  const usable = [
+    ...(configuredHosts.length ? ["host"] : []),
+    ...cloudProviders.map(({ id }) => id),
+  ];
+  return usable.length ? usable : ["host"];
 }
 
 export function* canCreateIssueVmSteps(
@@ -345,19 +349,12 @@ export function* chosenProviderSteps(
   q: Q,
   input: IssueVmChoiceInput & { held?: boolean },
   spec: IssueVmSpec,
-  latest: IssueVm | null,
-  repository?: string | null,
+  repository: string | null,
 ): Steps<
   | { provider: IssueVmProvider; hostRunnerId: string | null }
   | (VmWait & { provider?: IssueVmProvider })
   | null
 > {
-  if (
-    latest !== null &&
-    input.providers.includes(latest.provider) &&
-    (LIVE.includes(latest.state) || (latest.state === "failed" && latest.deletedAt === null))
-  )
-    return { provider: latest.provider, hostRunnerId: null };
   const { configuredHosts, cloudProviders } = yield* configuredProvidersSteps(q, input);
   const fittingHosts = configuredHosts.filter((machine) => vmHostFits(machine, spec, []));
   const hostRooms = configuredHosts.flatMap((machine) => vmHostRoom(machine) ?? []);
@@ -365,10 +362,10 @@ export function* chosenProviderSteps(
   const fits = new Set(choices.filter((p) => p.fits).map((p) => p.id));
   const { workspaceId, now } = input;
   const write = input.create !== false;
-  if (write && typeof repository === "string" && (fits.size || fittingHosts.length > 0))
+  if (write && repository !== null && (fits.size || fittingHosts.length > 0))
     yield* deleteIssueVmOversizeSteps(q, workspaceId, repository);
   if (
-    typeof repository === "string" &&
+    repository !== null &&
     !input.held &&
     !fits.size &&
     fittingHosts.length === 0 &&
@@ -386,16 +383,15 @@ export function* chosenProviderSteps(
     return waits(new IssueVmTooLargeError(spec, largest).message, "too_large");
   }
   let hostWait: VmWait | null = null;
-  for (const provider of input.listed ?? ["host", ...(yield* providerOrderSteps(q, workspaceId))]) {
+  for (const provider of input.listed) {
     if (provider !== "host") {
       if (fits.has(provider)) return { provider, hostRunnerId: null };
       continue;
     }
     if (configuredHosts.length === 0) continue;
     const online = yield* workspaceVmHostsSteps(q, input.workspaceId, input.now);
-    const candidates = online.filter(
-      (host) =>
-        repository === undefined || fittingHosts.some((fit) => fit.runnerId === host.runnerId),
+    const candidates = online.filter((host) =>
+      fittingHosts.some((fit) => fit.runnerId === host.runnerId),
     );
     const hostRunnerId = yield* freeVmHostSteps(q, candidates, spec);
     if (hostRunnerId !== null) return { provider: "host", hostRunnerId };
@@ -440,31 +436,57 @@ export function* creatingWaitSteps(q: Q, vm: IssueVm) {
     : waits(`Waiting for its issue VM: ${agent.line}`, "installing_agent");
 }
 
-type VmRequirements = {
-  files: readonly (RepositoryVmRead | undefined)[];
-  listed?: string[];
-  /* Why: The repository decides which providers the work may use, so the work gets no VM before it has one. */
-  pickFirst: boolean;
+type NewIssueVm = {
+  provider: IssueVmProvider;
+  hostRunnerId: string | null;
+  spec: IssueVmSpec;
+  // Why: Set for a new VM. One that exists keeps what its spec has.
+  listed?: readonly string[];
 };
 
-/* Invariant: What the files of the repositories that this work can run in allow together. */
-function vmRequirements(repository: IssueVmRepository): VmRequirements {
-  const sources =
-    repository.kind === "repository"
-      ? [repository.source]
-      : repository.kind === "choosing"
-        ? repository.candidates
-        : [];
-  if (sources.length > MAX_SIZED_CANDIDATES) return { files: [], pickFirst: true };
-  const files = sources.map((source) => source.read());
-  const lists = files.flatMap((file) => (file?.providers ? [file.providers] : []));
-  const [first] = lists;
-  const common = first?.filter((id) => lists.every((list) => list.includes(id)));
-  const pickFirst =
-    repository.kind === "choosing" &&
-    (common?.length === 0 || files.some((file) => file?.error !== undefined));
-  const listed = common?.length && !files.includes(undefined) ? common : undefined;
-  return { files, ...(listed ? { listed } : {}), pickFirst };
+/* Why: The repository's file decides which providers the work may use. Work that can still run in several repositories
+ * gets a VM only where all of them allow it, and otherwise picks its repository first.
+ */
+function* newIssueVmSteps(
+  q: Q,
+  given: IssueVmDispatchInput,
+): Steps<NewIssueVm | VmWait | { prepare: true }> {
+  const { workspaceId, itemId, repository, now } = given;
+  if ((yield* issueVmAllowanceSteps(q, { ...given, at: now })) === 0)
+    return waits(
+      `${ISSUE_VM_WAIT}its owner may not use any. An admin can raise the limit under Workspace › Virtual machines`,
+      "not_allowed",
+    );
+  const pick = { prepare: true } as const;
+  const own = repository.kind === "repository" ? repository.source : null;
+  const sources = own ? [own] : repository.kind === "choosing" ? repository.candidates : [];
+  if (sources.length === 0 || sources.length > MAX_SIZED_CANDIDATES) return pick;
+  const reads = sources.map((source) => source.read());
+  const files = reads.filter((file) => file !== undefined);
+  const lists = files.flatMap((file) =>
+    file.error === undefined && file.providers ? [file.providers] : [],
+  );
+  const [file] = files;
+  if (lists.length < files.length) {
+    if (!own || !file) return pick;
+    return file.error !== undefined
+      ? unreadableWait(file.error)
+      : yield* missingProvidersWaitSteps(q, given, own.name, file);
+  }
+  if (files.length < reads.length) return READING;
+  const listed = lists[0]!.filter((id) => lists.every((list) => list.includes(id)));
+  const allowed = allowedProviders(given.providers, listed);
+  const providers = yield* availableProvidersSteps(q, workspaceId, allowed, now);
+  const input = { ...given, listed, providers, held: providers.length < allowed.length };
+  if (providers.length === 0) return own ? yield* noIssueVmSteps(q, { ...given, listed }) : pick;
+  const spec = yield* testSizedSteps(q, input, sources, files);
+  const chosen = yield* chosenProviderSteps(q, input, spec, own?.name ?? null);
+  // Why: A provider that only one of these repositories allows can still be free.
+  if (!own && (chosen === null || "wait" in chosen)) return pick;
+  if (chosen === null) return yield* noIssueVmSteps(q, { ...given, listed }, spec);
+  if (given.create !== false && chosen.provider !== undefined)
+    yield* fixWorkPayerSteps(q, workspaceId, itemId);
+  return "wait" in chosen ? { wait: chosen.wait, why: chosen.why } : { ...chosen, spec, listed };
 }
 
 export function* issueVmPlacementSteps(q: Q, given: IssueVmDispatchInput): Steps<IssueVmPlacement> {
@@ -487,69 +509,18 @@ export function* issueVmPlacementSteps(q: Q, given: IssueVmDispatchInput): Steps
       : waits("Waiting for its issue VM provider to be enabled", "provider_disabled");
   }
   // Why: A VM that exists keeps its provider, whatever the file says now.
-  const needs: VmRequirements =
-    !latest || latest.deletedAt !== null
-      ? vmRequirements(given.repository)
-      : { files: [], pickFirst: false };
-  const { listed } = needs;
-  // Why: A provider that only one of these repositories allows can still be free, so the work picks its repository first.
-  const pickOnWait = listed !== undefined && given.repository.kind === "choosing";
-  const allowed = allowedProviders(given.providers, listed);
-  const providers = hasLiveIssueVm(latest)
-    ? allowed
-    : yield* availableProvidersSteps(q, given.workspaceId, allowed, given.now);
-  const input = { ...given, listed, providers, held: providers.length < allowed.length };
-  if (input.providers.length === 0)
-    return pickOnWait ? { prepare: true } : yield* noIssueVmSteps(q, { ...given, listed });
-  const { workspaceId, itemId, memberUserId, now } = input;
-  const write = input.create !== false;
-  if (!hasLiveIssueVm(latest) && (yield* issueVmAllowanceSteps(q, { ...input, at: now })) === 0)
-    return waits(
-      `${ISSUE_VM_WAIT}its owner may not use any. An admin can raise the limit under Workspace › Virtual machines`,
-      "not_allowed",
-    );
-  let spec = issueVmBuild(latest?.spec ?? DEFAULT_ISSUE_VM);
-  let chosen = yield* chosenProviderSteps(q, input, spec, latest);
-  if (
-    (!latest || latest.deletedAt !== null) &&
-    (chosen ||
-      input.repository.kind === "repository" ||
-      (input.repository.kind === "choosing" && input.repository.candidates.length > 0))
-  ) {
-    const { repository } = input;
-    if (repository.kind === "choosing" && repository.candidates.length === 0)
-      return { prepare: true };
-    if (needs.pickFirst) return { prepare: true };
-    if (repository.kind === "repository") {
-      const { name } = repository.source;
-      const [file] = needs.files;
-      if (!file) return READING;
-      if (file.error !== undefined) return unreadableWait(file.error);
-      spec = yield* testSizedSteps(q, input, [repository.source], [file]);
-      chosen = yield* chosenProviderSteps(q, input, spec, latest, name);
-    } else if (repository.kind === "choosing") {
-      const files = needs.files.filter((file) => file !== undefined);
-      if (files.length < needs.files.length) return READING;
-      const merged = yield* testSizedSteps(q, input, repository.candidates, files);
-      const sized = yield* chosenProviderSteps(q, input, merged, latest, null);
-      if (sized?.provider !== undefined) {
-        spec = merged;
-        chosen = sized;
-      } else if (write)
-        afterCommit(q, () =>
-          journal(
-            `issue_vm_candidates_too_large item=${itemId} vcpus=${merged.vcpus} memory_gb=${merged.memoryGb} disk_gb=${merged.diskGb}`,
-          ),
-        );
-    }
-  }
-  if (pickOnWait && (chosen === null || "wait" in chosen)) return { prepare: true };
-  if (chosen === null) return yield* noIssueVmSteps(q, { ...given, listed }, spec);
-  if (write && !hasLiveIssueVm(latest) && chosen.provider !== undefined)
-    yield* fixWorkPayerSteps(q, workspaceId, itemId);
-  if ("wait" in chosen) return { wait: chosen.wait, why: chosen.why };
-  const { provider, hostRunnerId } = chosen;
-  if (input.create === false) {
+  const chosen =
+    latest && latest.deletedAt === null
+      ? {
+          provider: latest.provider,
+          hostRunnerId: null,
+          spec: issueVmBuild(latest.spec ?? DEFAULT_ISSUE_VM),
+        }
+      : yield* newIssueVmSteps(q, given);
+  if (!("provider" in chosen)) return chosen;
+  const { provider, hostRunnerId, spec, listed }: NewIssueVm = chosen;
+  const { workspaceId, itemId, memberUserId, now } = given;
+  if (given.create === false) {
     if (latest?.state === "failed" && latest.deletedAt === null) return REPLACING;
     if (latest?.state === "deleting") return DELETING_OLD;
     if (latest !== null && LIVE.includes(latest.state)) {
@@ -572,9 +543,9 @@ export function* issueVmPlacementSteps(q: Q, given: IssueVmDispatchInput): Steps
     hostRunnerId,
     spec: {
       ...spec,
-      ...(listed ? { providers: listed } : {}),
-      ...(input.probeAgent ? { probeAgent: input.probeAgent } : {}),
-      ...(input.probeProfiles ? { probeProfiles: input.probeProfiles } : {}),
+      ...(listed ? { providers: [...listed] } : {}),
+      ...(given.probeAgent ? { probeAgent: given.probeAgent } : {}),
+      ...(given.probeProfiles ? { probeProfiles: given.probeProfiles } : {}),
     },
   });
   if (!readiness.ok)
@@ -586,7 +557,7 @@ export function* issueVmPlacementSteps(q: Q, given: IssueVmDispatchInput): Steps
       : vm.state === "deleting"
         ? DELETING_OLD
         : WAKING;
-  const wait = yield* issueVmRunnerWaitSteps(q, vm.runnerId, input.now);
+  const wait = yield* issueVmRunnerWaitSteps(q, vm.runnerId, given.now);
   return wait ?? { runnerId: vm.runnerId };
 }
 
@@ -636,12 +607,11 @@ function* followIssueVmItemsSteps(
 
 export type IssueVmDrivers = Partial<Record<IssueVmProvider, IssueVmDriver>>;
 
-export function enabledIssueVmProviders(drivers: IssueVmDrivers, home: string, sizes?: VmSizes) {
+export function enabledIssueVmProviders(drivers: IssueVmDrivers, home: string) {
   return (Object.keys(drivers) as IssueVmProvider[]).filter((provider) => {
     if (provider === "host") return true;
     if (drivers[provider]?.onlyAdminServers) return false; // Invariant: An admin sets up and prices its server first.
-    if (drivers[provider]?.placementProblem || sizes?.offProviders?.includes(provider))
-      return false;
+    if (drivers[provider]?.placementProblem) return false;
     try {
       return readVmProviderToken(home, provider) !== null;
     } catch (error) {

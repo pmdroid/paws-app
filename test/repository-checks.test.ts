@@ -237,6 +237,11 @@ test("a CI mapping alone keeps the runner default and only run_in opts a command
   const result = await view("?policy=1");
   expect(result.policy?.groups.find((group) => group.title === "Execution")?.facts).toEqual([
     { label: "Default command execution", value: "runner", source: "Default" },
+    {
+      label: "VM providers",
+      value: "None named, so no new VM starts",
+      source: ".agents/paws.yaml",
+    },
     { label: "Run in CI", value: "types", source: ".agents/closeout.yaml" },
   ]);
 });

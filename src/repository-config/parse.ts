@@ -25,12 +25,12 @@ export type RepositoryVm = {
   max?: VmSize;
   pinned?: VmSize;
   packages: string[];
-  /* Invariant: New VMs come only from these, tried from left to right. Without it, the workspace's order applies. */
+  /* Invariant: New VMs come only from these, tried from left to right. Without the list, the repository gets none. */
   providers?: string[];
 };
 
 /* Why: With an error, nobody knows which providers the file allows. A file that is missing is no error. */
-export type RepositoryVmRead = RepositoryVm & { error?: string };
+export type RepositoryVmRead = RepositoryVm & { error?: string; missing?: true };
 
 export type RepositoryRulecheck = { mode?: "shadow" | "enforce" };
 export type RepositoryProbe = Record<string, unknown>;

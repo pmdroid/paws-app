@@ -245,7 +245,6 @@ const settings = {
   location: "fsn1",
   serverType: "cx23",
   firewallId: "",
-  placement: true,
 };
 
 async function configured(db: Db) {
@@ -324,7 +323,7 @@ test("a price change keeps the installation, and a token that can't be stored le
   expect(await create("vm")).toEqual({ ok: false, reason: "settings_changed" });
   expect((await openHetznerUiSetup(db, dashboard)).config!.placement).toBe(false);
   failToken(false);
-  await running.save({ token: "new-project", placement: true }, deps);
+  await running.save({ token: "new-project" }, deps);
   expect((await openHetznerUiSetup(db, dashboard)).config!.placement).toBe(true);
 });
 
@@ -333,10 +332,10 @@ test("two admins saving at once don't overwrite each other", async () => {
   const { deps, running, during } = await configured(db);
   during(async () => {
     during(async () => {});
-    await running.save({ placement: false }, deps);
+    await running.save({ serverType: "cpx21" }, deps);
   });
   await expect(running.save({ location: "nbg1" }, deps)).rejects.toThrow("Someone else changed");
-  expect(await running.values()).toMatchObject({ location: "fsn1", placement: false });
+  expect(await running.values()).toMatchObject({ location: "fsn1", serverType: "cpx21" });
 });
 
 test("an interrupted token change cannot re-enable placement with the previous project", async () => {
@@ -350,9 +349,9 @@ test("an interrupted token change cannot re-enable placement with the previous p
   expect(restarted.config!.placement).toBe(false);
   expect(token()).toBe("old-project");
   failToken(false);
-  await expect(restarted.save({ placement: true }, deps)).rejects.toThrow("token");
+  await expect(restarted.save({}, deps)).rejects.toThrow("token");
   expect((await openHetznerUiSetup(db, dashboard)).config!.placement).toBe(false);
-  await restarted.save({ token: "new-project", placement: true }, deps);
+  await restarted.save({ token: "new-project" }, deps);
   expect(token()).toBe("new-project");
   expect((await openHetznerUiSetup(db, dashboard)).config!.placement).toBe(true);
 });

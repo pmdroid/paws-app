@@ -27,6 +27,7 @@ function screen(mode: (typeof modes)[number], member: boolean, fresh: boolean): 
       agent: !fresh,
       issueVms: !fresh,
       issueVmAllowance: true,
+      vmProviders: ["host"],
       delegated: !fresh,
     },
     "/api/settings/plugins": {

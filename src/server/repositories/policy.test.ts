@@ -78,6 +78,7 @@ test("hosted policy proposals need current access, create one review branch and 
       hostedPolicy(
         { repository, proposal, approval },
         host,
+        ["boat"],
         generation,
         async () => allowed,
         AbortSignal.timeout(10000),
@@ -86,6 +87,7 @@ test("hosted policy proposals need current access, create one review branch and 
     const read = await inspect();
     expect(read.preview?.approval).toBeUndefined();
     expect(read.preview?.patch).toContain(".agents/paws.yaml");
+    expect(read.preview?.patch).toContain("+vm:\n+  providers: [boat]\n");
     readOnly = false;
     const initial = await inspect();
     const key = initial.preview?.approval;

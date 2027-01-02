@@ -122,7 +122,11 @@ export function createRepositoryVmReader(
       const result = await Promise.race([read, timeout]);
       const config = "ok" in result ? repositoryConfigFrom(result) : result;
       if (config.error) onError(new Error(config.error));
-      file = config.error && !config.missing ? { ...config.vm, error: config.error } : config.vm;
+      file = config.missing
+        ? { ...config.vm, missing: true }
+        : config.error
+          ? { ...config.vm, error: config.error }
+          : config.vm;
       if ("ok" in result && result.ok) {
         const checks = await Promise.race([
           mainTestChecks(mirror, undefined, result.commit, remote),

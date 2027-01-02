@@ -18,6 +18,7 @@ import { waitFor } from "./wait-for";
 import { offerFixtureModels, seed } from "./pglite-fixtures";
 import { pgliteDb } from "./pglite";
 import { NOW, workspaceWithRunners } from "./runner-slot-fixture";
+import { listing } from "./vm-providers";
 
 test("a steady-state scheduler tick over 20 queued items stays within its query budget", async () => {
   let queries = 0;
@@ -85,7 +86,7 @@ test("a steady-state scheduler tick over 20 queued items stays within its query 
           workspaceId: workspace.id,
           itemId,
           memberUserId: userId,
-          repository: { kind: "none" },
+          repository: listing("host"),
           providers: ["host"],
           now,
         }),

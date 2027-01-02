@@ -6,12 +6,12 @@ import { REPOSITORY_CONFIG_PATH, type RepositoryConfig } from "../repository-con
 import { missingAgentAccountSteps } from "./item-reads";
 
 // Why: One line, so that it reads the same inside a sentence, a question and a note.
-function agentsExample(q: Pick<db.Q, "agentProviders">) {
+function fileExample(q: Pick<db.Q, "agentProviders">) {
   const agents = [...(q.agentProviders?.() ?? [])];
   const implementer = agents[0]?.[0] ?? "<agent>";
   const reviewers = agents.flatMap(([id, { review }]) => (review ? [id] : []));
   const reviewer = reviewers.find((id) => id !== implementer) ?? reviewers[0] ?? "<agent>";
-  return `\`{version: 1, agents: {implementer: {agent: ${implementer}}, reviewer: {agent: ${reviewer}}}}\``;
+  return `\`{version: 1, vm: {providers: [host]}, agents: {implementer: {agent: ${implementer}}, reviewer: {agent: ${reviewer}}}}\``;
 }
 
 /* Why: The agent of the run is no longer installed, and these can continue in its place. */
@@ -76,12 +76,12 @@ export function repositoryAgents(
   file: RepositoryConfig,
 ): AgentProfiles | string {
   if (file.missing)
-    return `\`${REPOSITORY_CONFIG_PATH}\` is not committed on the branch that work starts from. Paws takes its agents from this file. Add it, for example with ${agentsExample(q)}.`;
+    return `\`${REPOSITORY_CONFIG_PATH}\` is not committed on the branch that work starts from. Paws takes its agents and where its VMs run from this file. Add it, for example with ${fileExample(q)}. \`host\` is your own Linux machine. To use a cloud provider, put its name there.`;
   if (file.error) return file.error;
   const { implementer, reviewer } = file.agents ?? {};
   if (implementer && reviewer) return { implementer, reviewer };
   const missing = implementer ? "reviewer" : reviewer ? "implementer" : "agents";
-  return `\`${REPOSITORY_CONFIG_PATH}\` names no ${missing}. Name an implementer and a reviewer, for example ${agentsExample(q)}.`;
+  return `\`${REPOSITORY_CONFIG_PATH}\` names no ${missing}. Name an implementer and a reviewer, for example ${fileExample(q)}.`;
 }
 
 type FileUse = { profile: AgentProfile; role: keyof AgentProfiles; preset?: string };

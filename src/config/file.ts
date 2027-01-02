@@ -20,7 +20,6 @@ import {
   type SettingSections,
 } from "./settings-store";
 import { parseTimeLimitTables, type StoredTimeLimits } from "./time-limits";
-import { assignMemberVmKey, memberVmSection, type VmSizes } from "./member-vm";
 import { assignIssueVmKey, type StoredIssueVmSettings } from "./issue-vm";
 
 /* Security: Parsed saved settings. No saved settings is empty. Secret values are paths, never the
@@ -36,7 +35,6 @@ export type PawsConfigFile = {
   overlapHold?: boolean;
   queueStartTimeoutHours?: number;
   queueMaxRunningPerOwner?: number;
-  vmSizes?: VmSizes;
   issueVm?: StoredIssueVmSettings;
   briefTemplate?: string | null;
   timeLimits?: StoredTimeLimits;
@@ -72,6 +70,8 @@ function isTable(value: unknown): value is Record<string, unknown> {
 }
 
 function assignTable(config: PawsConfigFile, section: string, table: Record<string, unknown>) {
+  // Why: Paws once saved VM switches here. They mean nothing now, and refusing them would keep Paws from starting.
+  if (section === "vm_sizes") return;
   const values = Object.values(table);
   if (!knownConfigSection(section) && !(values.length > 0 && values.every(isTable)))
     throw new Error(`Saved settings have an unknown section: ${section}`);
@@ -124,10 +124,6 @@ function assignConfig(
     if (key === "max_running_per_owner") config.queueMaxRunningPerOwner = asInt(value, at);
     return;
   }
-  if (section === "vm_sizes") {
-    assignMemberVmKey((config.vmSizes ??= {}), key, value);
-    return;
-  }
   if (section === "issue_vm") {
     assignIssueVmKey((config.issueVm ??= {}), key, value);
     return;
@@ -160,27 +156,6 @@ export function saveSettingsSection(
   value: unknown,
 ): Promise<void> {
   return saveSettingsSections(path, { [name]: value });
-}
-
-export function writeMemberVmProviderOff(
-  path: string,
-  provider: string,
-  off: boolean,
-): Promise<void> {
-  return updateMemberVmProvidersOff(path, (saved) => {
-    const others = saved.filter((name) => name !== provider);
-    return off ? [...others, provider] : others;
-  });
-}
-
-function updateMemberVmProvidersOff(
-  path: string,
-  change: (saved: string[]) => string[],
-): Promise<void> {
-  return saveSettingsSections(path, (stored) => {
-    const saved = configFromSections(stored).vmSizes?.offProviders ?? [];
-    return { vm_sizes: memberVmSection({ offProviders: change(saved) }) };
-  });
 }
 
 function oneOf<T extends string>(

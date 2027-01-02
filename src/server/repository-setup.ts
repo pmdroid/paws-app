@@ -86,6 +86,7 @@ export function createRepositorySetup(options: {
   origin: string;
   mode?: WorkspaceMode;
   host: SetupHost;
+  vmProviders: (workspaceId: string) => Promise<string[]>;
   policyHost?: (connection: HostConnection) => CodeHost;
   signIn: HostUserSignIn;
   /* Invariant: The dashboard page where the sign-in started. */
@@ -406,6 +407,7 @@ export function createRepositorySetup(options: {
         const response = await hostedPolicy(
           input,
           projectHost,
+          await options.vmProviders(workspaceId),
           connected.generation,
           current,
           signal,

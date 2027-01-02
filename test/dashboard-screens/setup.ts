@@ -13,6 +13,7 @@ const setup: SetupResponse = {
   codeHost: false,
   issueVms: false,
   issueVmAllowance: true,
+  vmProviders: ["host"],
   agent: false,
   delegated: false,
 };
@@ -168,7 +169,10 @@ export default [
   {
     name: "setup-overview-member",
     path: "/",
-    api: { ...api, "/api/setup": { ...setup, role: "member", issueVmAllowance: false } },
+    api: {
+      ...api,
+      "/api/setup": { ...setup, role: "member", issueVmAllowance: false, vmProviders: ["host"] },
+    },
     ready: "[data-setup-checklist]",
   },
   {

@@ -117,20 +117,12 @@ beforeEach(() => {
     }
     if (path === "/api/settings/restart")
       return Response.json({ refusal: null, instance: "one", live: ["one"], working: 0 });
-    if (path === "/api/settings/issue-vm/provider-order")
-      return Response.json(method === "PUT" ? body : ["acme-vm", "harbor", "hetzner"]);
     if (path === "/api/settings/vm-providers") {
       const plugins = providers ?? [
         { id: "acme-vm", label: "Acme VMs", canPlace: true, status: { set: providerKeySet } },
         { id: "harbor", label: "harbor", canPlace: true, status: { set: providerKeySet } },
       ];
       if (method === "PUT" && body.direct) network = { ...network, settings: body };
-      if (method === "PUT" && body.provider)
-        providers = plugins.map((plugin) =>
-          plugin.id === body.provider
-            ? { ...plugin, status: { ...(plugin.status as object), off: body.off } }
-            : plugin,
-        );
       return Response.json({ plugins: providers ?? plugins, network });
     }
     if (path === "/api/settings/issue-vm/spend") {
@@ -564,7 +556,7 @@ test("Cost keeps the prices when no VM provider plugin can start a VM", async ()
   providerKeySet = false;
   const root = await mount();
   expect(root.querySelector("[data-spend-unavailable]")?.textContent).toBe(
-    "No VM provider plugin is enabled for new cloud issue VMs.",
+    "No VM provider is ready for new cloud issue VMs.",
   );
   expect(root.querySelector('[data-price="harbor"]')).not.toBeNull();
 });
@@ -671,30 +663,23 @@ test("a search for a collapsed grant field opens Add grant", async () => {
   }
 });
 
-test("admins can change placement order without editing provider configuration", async () => {
+test("the providers say where a repository picks them, with no order and no switch", async () => {
   const root = await mount();
   const cards = root.querySelector("#vm-sizes")!;
+  expect(cards.textContent).toContain(
+    "Each repository lists its providers under vm.providers in .agents/paws.yaml.",
+  );
   expect(cards.querySelector('[data-vm-provider="harbor"] a')?.getAttribute("href")).toEndWith(
     "/workspace/plugins/vm-provider/harbor",
   );
-  expect(cards.querySelector("select, input:not([type=checkbox])")).toBeNull();
-  await press(root, '[aria-label="Move harbor up"]');
-  expect(puts()).toEqual([
-    {
-      method: "PUT",
-      path: "/api/settings/issue-vm/provider-order",
-      body: ["harbor", "acme-vm", "hetzner"],
-    },
-  ]);
-  expect(root.querySelector("ol li")?.textContent).toContain("1. harbor");
-  expect(root.querySelector("[data-note=order]")?.textContent).toContain("moved to position 1");
   expect(cards.querySelector('[data-vm-provider="harbor"]')?.textContent).toBe(
-    "On for new VMsMake new VMs hereharbor",
+    "Ready for VMsharbor",
   );
-  expect(calls.some(({ path }) => path.endsWith("/vm-sizes"))).toBe(false);
+  expect(cards.querySelector("select, input, button")).toBeNull();
+  expect(puts()).toEqual([]);
 });
 
-test("an admin turns a provider off and on, and sees why one can't be used", async () => {
+test("an admin sees why a provider can't be used", async () => {
   providers = [
     { id: "acme-vm", label: "Acme VMs", canPlace: true, status: { set: true } },
     {
@@ -702,47 +687,22 @@ test("an admin turns a provider off and on, and sees why one can't be used", asy
       status: { set: true, check: { state: "rejected", message: "harbor refused the key." } },
     },
     {
-      ...{ id: "hetzner", label: "Hetzner Cloud", canPlace: false, managed: true },
-      ...{ note: "Restart Paws to apply the settings.", status: { set: true, off: false } },
+      ...{ id: "hetzner", label: "Hetzner Cloud", canPlace: false },
+      ...{ note: "Restart Paws to apply the settings.", status: { set: true } },
     },
     {
       ...{ id: "lagoon", label: "Lagoon", canPlace: false, installed: false },
-      status: { set: true, off: false },
+      status: { set: true },
     },
   ];
   const root = await mount();
   const card = (id: string) => root.querySelector(`[data-vm-provider="${id}"]`)!;
-  const toggle = (id: string) => root.querySelector<HTMLInputElement>(`[data-provider-on="${id}"]`);
   expect(card("harbor").querySelector('[role="alert"]')?.textContent).toBe(
     "harbor refused the key.",
   );
   expect(card("hetzner").textContent).toContain("Restart Paws to apply the settings.");
   expect(card("lagoon").closest(".ds-setting")?.textContent).toContain(
     "Its key and settings are kept.",
-  );
-  expect([toggle("hetzner"), toggle("lagoon")]).toEqual([null, null]);
-  const turn = async (checked: boolean) => {
-    toggle("acme-vm")!.checked = checked;
-    change(toggle("acme-vm"));
-    await settle();
-  };
-  await turn(false);
-  expect(card("acme-vm").textContent).toContain("Off for new VMs");
-  expect(card("acme-vm").textContent).toContain(
-    "Paws still cleans up the VMs it already made here.",
-  );
-  expect(toggle("acme-vm")!.checked).toBe(false);
-  await turn(true);
-  expect(card("acme-vm").textContent).toContain("On for new VMs");
-  expect(puts().map(({ body }) => body)).toEqual([
-    { provider: "acme-vm", off: true },
-    { provider: "acme-vm", off: false },
-  ]);
-  failing.add("PUT /api/settings/vm-providers");
-  await turn(false);
-  expect(toggle("acme-vm")!.checked).toBe(true);
-  expect(card("acme-vm").querySelector('[role="alert"]')?.textContent).toContain(
-    "Paws is restarting.",
   );
 });
 
@@ -916,17 +876,6 @@ test("tracking errors and unsafe response links do not leave a misleading run li
   await submit(root, "[data-vm-debug]");
   expect(panel().querySelector('[role="alert"]')?.textContent).toBe("The issue is out of scope.");
   expect(panel().textContent).not.toContain("Delegated to Paws");
-});
-
-test("a refused order change keeps the current order and other unsaved edits", async () => {
-  const root = await mount();
-  type(root, "#issue-vm-spend-limit", "41");
-  failing.add("PUT /api/settings/issue-vm/provider-order");
-  await press(root, '[aria-label="Move Acme VMs down"]');
-  expect(root.querySelector("ol li")?.textContent).toContain("1. Acme VMs");
-  expect(root.querySelector("[data-note=order]")?.textContent).toContain("Paws is restarting.");
-  expect(root.querySelector<HTMLInputElement>("#issue-vm-spend-limit")!.value).toBe("41");
-  expect(puts()).toHaveLength(1);
 });
 
 test("machine tabs retain drafts and reveal fields matched in hidden panels", async () => {
