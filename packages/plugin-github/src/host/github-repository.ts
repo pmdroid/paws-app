@@ -218,21 +218,32 @@ export function guardedGitHub(
       owner: repository.owner,
       repo: repository.repo,
     });
+  const guarded = async <T>(
+    purpose: TokenPurpose,
+    signal: AbortSignal | undefined,
+    signIn: (within: AbortSignal) => Promise<T>,
+  ) => {
+    await guard.check(purpose);
+    await guard.current();
+    const signedIn = await signIn(guard.within(signal));
+    await guard.check(purpose, false, true);
+    await guard.current();
+    return signedIn;
+  };
   return {
     ...github,
     client,
     gitExec: guard.gitExec,
     tokenProvider: {
       mode: provider.mode,
-      appId: async () => (await provider.appId?.()) ?? github.appId,
-      async tokenFor(purpose, signal) {
-        await guard.check(purpose);
-        await guard.current();
-        const token = await provider.tokenFor(purpose, guard.within(signal));
-        await guard.check(purpose, false, true);
-        await guard.current();
-        return token;
-      },
+      tokenFor: (purpose, signal) =>
+        guarded(purpose, signal, (within) => provider.tokenFor(purpose, within)),
+      ...(provider.signIn
+        ? {
+            signIn: (purpose, signal) =>
+              guarded(purpose, signal, (within) => provider.signIn!(purpose, within)),
+          }
+        : {}),
     },
   };
 }

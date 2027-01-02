@@ -94,7 +94,7 @@ export {
   failedAnswer,
   gitHubAppBot,
 } from "./auth";
-export type { GitHubTokenProvider, TokenPurpose, TokenSignIn } from "./auth";
+export type { AppSignIn, GitHubTokenProvider, TokenPurpose } from "./auth";
 export { INSTALLATION_PERMISSIONS, missingPermissions } from "./types";
 export type { GitHubClient } from "./types";
 export type { GitHubBinding } from "./binding";

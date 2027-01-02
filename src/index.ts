@@ -296,6 +296,7 @@ import {
 import { runInstallCli } from "./installer";
 import {
   createCodeHostContext,
+  createDatabaseTurn,
   createWorkspaceGitHubActivation,
   type ActiveGitHubApp,
 } from "./auth";
@@ -303,6 +304,7 @@ import {
   activeCodeHost,
   codeHostEngineOf,
   codeHostRuntime,
+  createCodeHostTurns,
   NO_CODE_HOST,
   noRepositoryAccess,
   type CodeHostEngine,
@@ -1008,7 +1010,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     home: runtime.env.home,
   });
   const resolveApp = (repository: string) => appActivation.resolve(repository);
-  const gitHub = codeHostEngine?.connect({ resolve: resolveApp, host: codeHostRuntime }) ?? null;
+  const gitHub =
+    codeHostEngine?.connect({
+      resolve: resolveApp,
+      host: { ...codeHostRuntime, inTurn: createCodeHostTurns(createDatabaseTurn(store)) },
+    }) ?? null;
   const setupPages =
     codeHostEngine &&
     createGitHubSetupPages({

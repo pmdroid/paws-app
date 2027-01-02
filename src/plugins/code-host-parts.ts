@@ -32,6 +32,14 @@ export interface CodeHostRuntime {
     sleep: ((ms: number) => Promise<void>) | undefined,
     scrub: (text: string) => string,
   ): GitExec;
+  /* Invariant: One at a time for each key, also between Paws processes that share a database. Calls of one
+   * process keep their order. `act` has to stop when its signal does.
+   */
+  inTurn<T>(
+    key: string,
+    signal: AbortSignal | undefined,
+    act: (signal: AbortSignal) => Promise<T>,
+  ): Promise<T>;
 }
 
 type ResolveApp = (repository: string) => Promise<CodeHostApp>;

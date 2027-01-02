@@ -2,12 +2,16 @@ import { type GitHubResponse, GitHubHttpError } from "../packages/plugin-github/
 import { describe, expect, test } from "bun:test";
 import { createHmac, generateKeyPairSync } from "node:crypto";
 import { boundGitHubHost, createGitHubCodeHost } from "../packages/plugin-github/src/host";
+import { createDatabaseTurn } from "../src/auth";
 import { createFakeRepositoryAccess } from "../src/git";
+import { host as services, useHost } from "../packages/plugin-github/src/runtime";
 import { packagedPlugin } from "./packaged-plugin";
+import { tempStore } from "./pglite";
 import {
   activeCodeHost,
   codeHostEngineOf,
   codeHostRuntime,
+  createCodeHostTurns,
   CODE_HOST_PARTS,
   hostPart,
   type CodeHostPart,
@@ -814,7 +818,10 @@ function reporting(extra: Extra = {}) {
   const fixture = gitHubFixture({}, extra);
   const commit = fixture.remote.branches.get("paws/contract")!;
   /* Why: A new host each time, as after a restart. */
-  const report = (next: Report, over: { commit?: string; text?: string; url?: string } = {}) =>
+  const report = (
+    next: Report,
+    over: { commit?: string; text?: string; url?: string | null } = {},
+  ) =>
     fixture.plugin.host(fixture.context, fixture.connection).checkReport!("acme/widgets", {
       commit,
       ...next,
@@ -864,6 +871,29 @@ describe("GitHub's check report", () => {
     const { report, rows } = reporting();
     await Promise.all([report(RUNNING), report(RUNNING), report(finished("passed"))]);
     expect(rows()).toMatchObject([{ status: "completed" }]);
+  });
+
+  test("two Paws processes with one database make one run", async () => {
+    const previous = services();
+    const { db, close } = await tempStore();
+    const processes = [
+      createCodeHostTurns(createDatabaseTurn(db)),
+      createCodeHostTurns(createDatabaseTurn(db)),
+    ];
+    let calls = 0;
+    useHost({
+      ...codeHostRuntime,
+      inTurn: (...args) => processes[calls++ % 2]!(...args),
+    });
+    try {
+      const { report, rows } = reporting();
+      await Promise.all([report(RUNNING), report(RUNNING)]);
+      expect(calls).toBe(2);
+      expect(rows()).toMatchObject([{ id: 1, status: "in_progress" }]);
+    } finally {
+      useHost(previous);
+      await close();
+    }
   });
 
   test("running after a finished report is a new run, and later reports update that one", async () => {
@@ -917,8 +947,11 @@ describe("GitHub's check report", () => {
         client: remote.client,
         tokenProvider: {
           mode: "app",
-          tokenFor: async () => "provider-token",
-          appId: async () => "7",
+          // Why: A token that comes without its app could belong to another one.
+          tokenFor: async () => {
+            throw new Error("The token has to come with its app.");
+          },
+          signIn: async () => ({ token: "provider-token", expiresAt: NOW, appId: "7" }),
         },
       },
       createFakeRepositoryAccess({}),
@@ -928,10 +961,19 @@ describe("GitHub's check report", () => {
     expect(rows()).toMatchObject([{ id: 1, conclusion: "success" }]);
   });
 
-  test("only an https address becomes the link", async () => {
-    const { report, rows } = reporting();
-    await report(RUNNING, { url: "http://127.0.0.1:8787/work/1" });
-    expect(rows()[0]).not.toHaveProperty("details_url");
+  test("only an https address becomes the link, and an update takes an old one away", async () => {
+    const { commit, report, rows } = reporting();
+    const checks = `https://github.com/acme/widgets/commit/${commit}/checks`;
+    const local = "http://127.0.0.1:8787/work/1";
+    await report(RUNNING, { url: local });
+    expect(rows()).toMatchObject([{ details_url: checks }]);
+    await report(RUNNING);
+    expect(rows()).toMatchObject([{ details_url: REPORT.url }]);
+    for (const url of [local, null]) {
+      await report(RUNNING);
+      await report(RUNNING, { url });
+      expect(rows()).toMatchObject([{ details_url: checks }]);
+    }
   });
 
   test("a text over GitHub's limit is refused before anything is sent", async () => {
@@ -983,6 +1025,16 @@ describe("GitHub's check report", () => {
           : null,
     });
     expect(await report(RUNNING)).toMatchObject({ state: "unavailable", retryAt });
+  });
+
+  test("a secondary rate limit without a time waits a minute", async () => {
+    const { report } = reporting({
+      answer: ({ method, path }) =>
+        method === "POST" && path.endsWith("/check-runs")
+          ? refuse(403, "You have exceeded a secondary rate limit.")
+          : null,
+    });
+    expect(await report(RUNNING)).toMatchObject({ state: "unavailable", retryAt: NOW + 60_000 });
   });
 });
 

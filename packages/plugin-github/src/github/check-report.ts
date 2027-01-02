@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { GitHubHttpError, GitHubTokenError, type GitHubResponse } from "../host-fault";
 import type { CheckReport } from "../../../../src/plugins/api";
+import { host } from "../runtime";
 import { repoApiPath } from "./client";
 import type { GitHubClient } from "./types";
 
@@ -27,23 +28,6 @@ type Target = {
   appId: string;
   signal?: AbortSignal;
 };
-
-const turns = new Map<string, Promise<void>>();
-
-/* Invariant: Two reports for one row never look for it at the same time, or both would create it. */
-async function inTurn<T>(row: string, act: () => Promise<T>): Promise<T> {
-  const mine = (turns.get(row) ?? Promise.resolve()).then(act);
-  const ended = mine.then(
-    () => undefined,
-    () => undefined,
-  );
-  turns.set(row, ended);
-  try {
-    return await mine;
-  } finally {
-    if (turns.get(row) === ended) turns.delete(row);
-  }
-}
 
 export function checkReportProblem({ text }: Pick<CheckReport, "text">): string | null {
   return text.length > MAX_SUMMARY_LENGTH
@@ -73,25 +57,27 @@ export async function writeCheckReport(
 ): Promise<{ url: string | null }> {
   const { owner, repo } = target;
   const row = JSON.stringify([owner.toLowerCase(), repo.toLowerCase(), report.commit, report.key]);
-  return inTurn(row, async () => {
-    const last = await newestRun(target, report);
+  // Invariant: Two reports for one row never look for it at the same time, or both would create it.
+  return host().inTurn(`check-report:${row}`, target.signal, async (signal) => {
+    const at = { ...target, signal };
+    const last = await newestRun(at, report);
     // Why: GitHub shows the newest run of a name, and a finished one isn't opened again.
     const reopened = report.state === "running" && last?.status === "completed";
     const written =
       last && !reopened
-        ? await send(target, "PATCH", `/check-runs/${last.id}`, body(report))
-        : await send(target, "POST", "/check-runs", {
+        ? await send(at, "PATCH", `/check-runs/${last.id}`, body(at, report))
+        : await send(at, "POST", "/check-runs", {
             name: ROW_NAME,
             head_sha: report.commit,
             external_id: report.key,
-            ...body(report),
+            ...body(at, report),
           });
     if (written.status !== 200 && written.status !== 201) throw refusal(target, report, written);
     return { url: read(written, runSchema).html_url ?? null };
   });
 }
 
-function body(report: CheckReport) {
+function body({ owner, repo }: Target, report: CheckReport) {
   const { title, text, url, startedAt } = report;
   return {
     ...(report.state === "running"
@@ -103,7 +89,10 @@ function body(report: CheckReport) {
         }),
     started_at: new Date(startedAt).toISOString(),
     output: { title, summary: text },
-    ...(url?.startsWith("https://") ? { details_url: url } : {}),
+    // Why: GitHub keeps the old link when an update names none, so a row without an address gets its commit's checks.
+    details_url: url?.startsWith("https://")
+      ? url
+      : `https://github.com/${owner}/${repo}/commit/${report.commit}/checks`,
   };
 }
 

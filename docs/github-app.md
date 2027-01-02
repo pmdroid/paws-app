@@ -82,7 +82,7 @@ If you started the work and turned this on, Paws uses your linked account's toke
 
 The GitHub plugin can show a report from Paws as one row named **Paws** in a commit's checks list. This release doesn't send reports yet, so you won't see the row.
 
-The App writes the row with its own token, also on a pull request that Paws opened under your account. This needs **Checks** with **Read and write** access, which the App already asks for. The row is in progress while Paws works, and then shows success, failure or skipped. Its **Details** lead to the work in Paws when your dashboard has an `https` address. If the checks run again on the same commit, GitHub shows the newest row.
+The App writes the row with its own token, also on a pull request that Paws opened under your account. This needs **Checks** with **Read and write** access, which the App already asks for. The row is in progress while Paws works, and then shows success, failure or skipped. Its **Details** lead to the work in Paws when your dashboard has an `https` address, and otherwise to the checks of the commit. If the checks run again on the same commit, GitHub shows the newest row.
 
 ## Screenshots and videos on the pull request
 

@@ -1,6 +1,6 @@
 import { type AppBotIdentity } from "../../../../src/plugins/api";
 import { createAppTokenProvider, createFetchGitHubClient, gitHubAppBot } from "../github";
-import type { GitHubClient, TokenPurpose, TokenSignIn } from "../github";
+import type { AppSignIn, GitHubClient, TokenPurpose } from "../github";
 
 type GitHubAuthSource = "app";
 
@@ -11,7 +11,7 @@ export const MISSING_GITHUB_APP_MESSAGE =
 
 export type GitHubTokenProvider = {
   token(purpose?: TokenPurpose, signal?: AbortSignal): Promise<string>;
-  signIn(purpose: TokenPurpose, signal?: AbortSignal): Promise<TokenSignIn>;
+  signIn(purpose: TokenPurpose, signal?: AbortSignal): Promise<AppSignIn>;
   user(): Promise<{ login: string; id: number }>;
   readonly source: GitHubAuthSource;
   botIdentity(): Promise<AppBotIdentity>;

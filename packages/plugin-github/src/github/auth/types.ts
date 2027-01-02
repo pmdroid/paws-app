@@ -4,6 +4,9 @@ export type TokenPurpose = "push" | "pr" | "merge" | "ci_rerun" | "ci_read" | "a
 
 export type TokenSignIn = Readonly<{ token: string; expiresAt: number }>;
 
+/* Invariant: The app that the token belongs to, read together with it. */
+export type AppSignIn = TokenSignIn & Readonly<{ appId: string }>;
+
 export type GitHubAuthMode = "app" | "token";
 
 /* Invariant: Supplies a token for one push, pull request, or merge. Implementations must not
@@ -13,7 +16,7 @@ export interface GitHubTokenProvider {
   readonly mode: GitHubAuthMode;
   tokenFor(purpose: TokenPurpose, signal?: AbortSignal): Promise<string>;
   /* Why: A binding that signs in through a provider doesn't know the app itself. */
-  appId?(): Promise<string>;
+  signIn?(purpose: TokenPurpose, signal?: AbortSignal): Promise<AppSignIn>;
 }
 
 export type AppCredentialInput = {

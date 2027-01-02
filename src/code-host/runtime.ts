@@ -9,6 +9,7 @@ import {
   setGauge,
 } from "../metrics";
 import type { CodeHostRuntime } from "../plugins";
+import { createCodeHostTurns } from "./turns";
 
 export const codeHostRuntime: CodeHostRuntime = Object.freeze({
   log: journal,
@@ -22,4 +23,5 @@ export const codeHostRuntime: CodeHostRuntime = Object.freeze({
   gitTempDirectory,
   defaultGitExec,
   publicationExec: publicationGitExec,
+  inTurn: createCodeHostTurns(),
 });

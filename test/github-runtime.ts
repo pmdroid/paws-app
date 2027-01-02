@@ -17,4 +17,5 @@ useHost({
   gitTempDirectory: (...args) => services().gitTempDirectory(...args),
   defaultGitExec: (...args) => services().defaultGitExec(...args),
   publicationExec: (...args) => services().publicationExec(...args),
+  inTurn: (...args) => services().inTurn(...args),
 });

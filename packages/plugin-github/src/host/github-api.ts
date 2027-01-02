@@ -2,6 +2,7 @@ import {
   GitHubHttpError,
   GitHubTokenError,
   githubRateLimitResetAt,
+  gitHubReadFault,
   type GitHubResponse,
 } from "../host-fault";
 import { journalCaught } from "../runtime";
@@ -44,6 +45,8 @@ export type SignedIn = {
   owner: string;
   repo: string;
   token: string;
+  /* Invariant: The app that made `token`. Empty when the sign-in names none. */
+  appId: string;
   tokenProvider: GitHubTokenProvider;
   signal?: AbortSignal;
   send(method: Method, suffix: string, body?: unknown, as?: string): Promise<GitHubResponse>;
@@ -131,8 +134,11 @@ function signedInAccount({
     async signIn(repository, { signal } = {}) {
       signal?.throwIfAborted();
       const { owner, repo } = splitRepository(repository);
-      const { client } = await app();
-      const token = await (await provider({ owner, repo })).tokenFor("merge", signal);
+      const { client, appId: boundApp } = await app();
+      const tokens = await provider({ owner, repo });
+      const { token, appId } = tokens.signIn
+        ? await tokens.signIn("merge", signal)
+        : { token: await tokens.tokenFor("merge", signal), appId: boundApp };
       const send: SignedIn["send"] = (method, suffix, body, as = token) =>
         client.request({
           method,
@@ -148,6 +154,7 @@ function signedInAccount({
         owner,
         repo,
         token,
+        appId,
         tokenProvider: { mode: "app", tokenFor: async () => token },
         ...(signal ? { signal } : {}),
         send,
@@ -172,10 +179,17 @@ const errorText = (error: unknown) => (error instanceof Error ? error.message : 
 /* Why: GitHub would never take it, so nobody should try it again. */
 export class Refusal extends Error {}
 
+// Why: GitHub asks for a wait of at least a minute when a secondary rate limit names no time.
+const UNTIMED_LIMIT_MS = 60_000;
+
 type Failed = Exclude<HostAnswer<never>, { state: "ready" }>;
 
 export function gitHubFailure(error: unknown, now: number): Failed {
   const failed = failedAnswer(error, now);
+  if (failed?.state === "unavailable" && failed.retryAt === undefined)
+    return gitHubReadFault(error)?.code === "rate_limited"
+      ? { ...failed, retryAt: now + UNTIMED_LIMIT_MS }
+      : failed;
   if (failed) return failed;
   if (error instanceof TreeTooLargeError || error instanceof Refusal)
     return { state: "refused", message: error.message };
