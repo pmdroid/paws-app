@@ -664,14 +664,28 @@ async function rebaseOnto(
 }
 
 const COMMIT_MESSAGE_LIMIT = 32 * 1024;
+const TRAILERS_LIMIT = 4 * 1024;
 const TRUNCATED_LINE = "… message truncated by Paws";
 
 export function capCommitMessage(message: string): string {
   const bytes = Buffer.from(message);
   if (bytes.length <= COMMIT_MESSAGE_LIMIT) return message;
-  const room = COMMIT_MESSAGE_LIMIT - Buffer.byteLength(`\n${TRUNCATED_LINE}`);
+  const ending = `\n${TRUNCATED_LINE}${lastTrailers(message)}`;
+  const room = COMMIT_MESSAGE_LIMIT - Buffer.byteLength(ending);
   const kept = new TextDecoder().decode(bytes.subarray(0, room)).replace(/\uFFFD+$/, "");
-  return `${kept}\n${TRUNCATED_LINE}`;
+  return `${kept}${ending}`;
+}
+
+/* Why: Git reads the credit and the session line only from the last block, so a cut message keeps it. */
+function lastTrailers(message: string): string {
+  const text = message.trimEnd();
+  const start = text.lastIndexOf("\n\n");
+  const block = start === -1 ? "" : text.slice(start);
+  const trailers = block
+    .trim()
+    .split("\n")
+    .every((line) => /^[A-Za-z0-9-]+:[ \t]+\S/.test(line));
+  return trailers && Buffer.byteLength(block) <= TRAILERS_LIMIT ? `${block}\n` : "";
 }
 
 function operationToken(

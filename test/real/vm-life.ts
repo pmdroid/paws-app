@@ -13,8 +13,6 @@ import type { VmAccount } from "./vm-account";
 const MINUTE = 60_000;
 const MARK = "/var/tmp/paws-real-run";
 
-const machineOf = (vmId: string) => `paws-iv-${vmId.toLowerCase()}`;
-
 type VmLife = {
   store: Db;
   workspaceId: string;
@@ -87,7 +85,7 @@ export async function vmLife(run: VmLife): Promise<void> {
       );
     });
     await step(`Paws deleted it, at ${title} and in the network`, async () => {
-      const machine = machineOf(made.id);
+      const machine = account.vmName(made.id);
       check(
         (await run.network.machines()).includes(machine),
         `The network doesn't show ${machine}.`,
@@ -183,7 +181,7 @@ export async function removeVmNow(
       await goneAtProvider(account, id);
       say(`Deleted ${id}.`);
     }
-    await network.remove(machineOf(vm.id));
+    await network.remove(name);
   } catch {
     say(
       `The VM may still run and cost money. Delete it at ${account.title}, or run clean-up in 3 hours.`,

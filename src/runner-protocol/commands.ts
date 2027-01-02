@@ -114,6 +114,7 @@ export const RunnerCommitBotSchema = z.strictObject({
 export const RunnerCommitPolicySchema = z.strictObject({
   bot: RunnerCommitBotSchema,
   credit: RunnerCommitBotSchema.nullable(),
+  session: oneLine(128).optional(),
 });
 
 export const RunnerProfileSchema = z.strictObject({

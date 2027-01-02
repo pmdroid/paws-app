@@ -8519,11 +8519,13 @@ export class Orchestrator {
         );
         if (refused !== null) return { answer: refused };
         const repository = await this.repositoryForItem(item);
+        const policy = await this.store.run((q) => getItemRunCommitPolicySteps(q, item.id));
         const toolchain = await toolchainPullContext({
           question: request.question,
           item,
           repository,
           host: repository && this.codeHost(repository),
+          session: policy?.session,
           ...(this.options.journal ? { journal: this.options.journal } : {}),
         });
         await this.store.transaction((q) =>

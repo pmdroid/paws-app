@@ -189,6 +189,8 @@ export {
   commitAttributionCheck,
   commitUsesAppBot,
   commitCoauthorTrailers,
+  commitSessionTrailer,
+  sessionTrailer,
   IDENTITY_REJECTION,
   commitPolicyMessage,
   policyCoauthors,
