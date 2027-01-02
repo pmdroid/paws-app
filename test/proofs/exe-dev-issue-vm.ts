@@ -325,7 +325,10 @@ export default {
           providers: [provider],
           repository: {
             kind: "repository",
-            source: { name: REPOSITORY, read: () => ({ packages: [...packages] }) },
+            source: {
+              name: REPOSITORY,
+              read: () => ({ providers: ["boat"], packages: [...packages] }),
+            },
           },
         }),
       );

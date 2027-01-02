@@ -95,7 +95,11 @@ function* placing(q: Q, itemId: string) {
       configured: [],
       source: ({ owner, repo }) => ({
         name: `${owner}/${repo}`,
-        read: () => ({ resources: { cpus: 2, memory_gb: 4, disk_gb: 30 }, packages: ["jq"] }),
+        read: () => ({
+          providers: ["boat"],
+          resources: { cpus: 2, memory_gb: 4, disk_gb: 30 },
+          packages: ["jq"],
+        }),
       }),
     }),
   });
@@ -114,7 +118,7 @@ test("work that names a repository gets that repository's VM", async () => {
   expect(await vms()).toEqual([
     expect.objectContaining({
       itemId,
-      spec: { vcpus: 2, memoryGb: 4, diskGb: 30, packages: ["jq"] },
+      spec: { vcpus: 2, memoryGb: 4, diskGb: 30, packages: ["jq"], providers: ["boat"] },
     }),
   ]);
 });

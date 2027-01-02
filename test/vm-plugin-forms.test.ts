@@ -248,7 +248,6 @@ test("a plugin that keeps its own settings gets its key and settings together an
     location: "fsn1",
     serverType: "cpx31",
     firewallId: "",
-    placement: false,
     installationId: "paws-1",
   };
   const saves: unknown[] = [];
@@ -271,7 +270,7 @@ test("a plugin that keeps its own settings gets its key and settings together an
   expect(before).toMatchObject({
     canEdit: true,
     secrets: [{ id: "token" }],
-    workspace: { location: "fsn1", placement: false },
+    workspace: { location: "fsn1" },
   });
   const form = { ...before.workspace };
   expect(JSON.stringify(before)).not.toContain("paws-1");
@@ -296,20 +295,20 @@ test("a plugin that keeps its own settings gets its key and settings together an
   expect(saves).toEqual([]);
 
   const saved = await save("hetzner", {
-    values: { ...form, placement: true },
+    values: form,
     secrets: { token: " private-marker " },
   });
   expect(saved.status).toBe(200);
   expect(saves).toEqual([
     {
-      values: { ...form, firewallId: "", placement: true, token: "private-marker" },
+      values: { ...form, firewallId: "", token: "private-marker" },
       shown: { ...form, firewallId: "", installationId: "paws-1" },
     },
   ]);
   const stale = await save("hetzner", { values: form, expectedRevision: before.revision });
   expect(stale.status).toBe(409);
   expect((await save("hetzner", { values: { ...form, location: "nbg1" } })).status).toBe(200);
-  expect(saves[1]).toMatchObject({ values: { location: "nbg1", placement: false } });
+  expect(saves[1]).toMatchObject({ values: { location: "nbg1" } });
   expect(JSON.stringify(saves[1])).not.toContain("private-marker");
   expect(await (await send("GET")).text()).not.toContain("private-marker");
 

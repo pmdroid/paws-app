@@ -186,7 +186,7 @@ const place = (w: World) =>
       now: w.clock.t,
       repository: {
         kind: "repository",
-        source: { name: "test/repo", read: () => ({ packages: [] }) },
+        source: { name: "test/repo", read: () => ({ providers: ["boat"], packages: [] }) },
       },
     }),
   );
