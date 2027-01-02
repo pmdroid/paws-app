@@ -13,7 +13,6 @@ import {
   enqueueOutboxOnce,
   getWorkItem,
   insertQueuedItem,
-  publishSessionMetadataSteps,
   insertIssueVmSteps,
   sessionMirrorEventsSteps,
   sessionMirrorInboundSteps,
@@ -46,6 +45,7 @@ import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { wireSources } from "./wire-sources";
 import { sessionTimeline } from "./session-timeline";
+import { SAYS } from "./status-world";
 
 const START = 1_700_000_000_000;
 const ISSUE = { externalId: "iss-1", key: "FAKE-1" };
@@ -129,6 +129,10 @@ async function paws(options: { works?: boolean; acts?: SessionMirrorActs } = {})
   const { intake, sessionMirror: mirror } = await wireSources(db, {
     issueProviders: [mirroring(provider)],
     now,
+    *statuses(_q, asks) {
+      yield* [];
+      return new Map([...asks.keys()].map((id) => [id, SAYS]));
+    },
     acts:
       options.acts ??
       sessionPageActs({
@@ -172,22 +176,6 @@ const says = (itemId: string, kind: "thought" | "action" | "response" | "error",
     payload: { kind, body, itemId },
     now: clock,
   });
-
-const publishes = (itemId: string, field: "plan" | "summary", value: unknown) =>
-  db.transaction((q) =>
-    publishSessionMetadataSteps(q, {
-      sessionId: itemId,
-      generation: 0,
-      op: `linear.session.${field}`,
-      field,
-      value,
-      payload: { [field]: value },
-      final: false,
-      idempotencyKey: `${field}:${itemId}:${JSON.stringify(value)}`,
-      intervalMs: 0,
-      at: clock,
-    }),
-  );
 
 const stored = (sessionId: string) => db.run((q) => sessionMirrorEventsSteps(q, sessionId));
 const inbound = (eventId: string) => db.run((q) => sessionMirrorInboundSteps(q, `fake:${eventId}`));
@@ -250,17 +238,13 @@ describe("the session mirror contract", () => {
     };
 
     await says(item.id, "thought", "Reading the issue.");
-    await publishes(item.id, "plan", [
-      { content: "Implement", status: "inProgress" },
-      { content: "Verify", status: "pending" },
-    ]);
     await says(item.id, "action", "Ran the tests.");
     await mirror.deliver();
     expect(shown(item.sessionId).map((event) => event.kind)).toEqual([
       "session_started",
       "thought",
-      "plan",
       "action",
+      "status",
     ]);
 
     const said = provider.recordSessionEvent({
@@ -311,7 +295,6 @@ describe("the session mirror contract", () => {
 
     await says(item.id, "error", "The first push was refused.");
     await says(item.id, "response", "The change is ready.");
-    await publishes(item.id, "summary", "Made the widget blue.");
 
     const stop = provider.recordSessionEvent({
       sessionId: item.sessionId,
@@ -326,9 +309,11 @@ describe("the session mirror contract", () => {
 
     await mirror.deliver();
     const events = shown(item.sessionId);
-    const kinds = events.map((event) => event.kind);
-    expect(pgSchema.SESSION_MIRROR_EVENT_KINDS).toHaveLength(11);
-    for (const kind of pgSchema.SESSION_MIRROR_EVENT_KINDS) expect(kinds).toContain(kind);
+    const kinds: string[] = events.map((event) => event.kind);
+    const retired = ["plan", "summary", "waiting_on_person"];
+    expect(pgSchema.SESSION_MIRROR_EVENT_KINDS).toHaveLength(12);
+    for (const kind of pgSchema.SESSION_MIRROR_EVENT_KINDS)
+      expect(kinds.includes(kind)).toBe(!retired.includes(kind));
     expect(kinds[0]).toBe("session_started");
     expect(kinds.at(-1)).toBe("session_ended");
     expect(events.at(-1)).toMatchObject({ kind: "session_ended", outcome: "cancelled" });
@@ -356,11 +341,13 @@ describe("the session mirror contract", () => {
     expect(shown(item.sessionId).map((event) => event.kind)).toEqual([
       "session_started",
       "response",
+      "status",
     ]);
     expect(provider.sessionMirror.deliveries.map((event) => event.kind)).toEqual([
       "session_started",
       "thought",
       "response",
+      "status",
     ]);
   });
 });
@@ -573,7 +560,7 @@ describe("a failing mirror", () => {
     expect(shown(item.sessionId).map((event) => event.kind)).toEqual([
       "session_started",
       "thought",
-      "waiting_on_person",
+      "status",
     ]);
   });
 
@@ -597,11 +584,13 @@ describe("a failing mirror", () => {
     expect(shown(item.sessionId).map((event) => event.kind)).toEqual([
       "session_started",
       "thought",
+      "status",
     ]);
     expect(provider.sessionMirror.deliveries.map((event) => event.kind)).toEqual([
       "session_started",
       "session_started",
       "thought",
+      "status",
     ]);
   });
 

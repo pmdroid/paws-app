@@ -79,6 +79,7 @@ import { useFixtureAgents } from "./fixture-agents";
 import { workspaceAdmission } from "./fake-workspace";
 
 import { tempStore } from "./pglite";
+import { toldOutside } from "./status-world";
 import { forGitHub } from "./github-repository";
 
 export const exec = promisify(execFile);
@@ -115,8 +116,8 @@ export const checksOnPush =
     return result;
   };
 
-export function afterPullRequest(summaries: readonly string[]): string[] {
-  return summaries.slice(summaries.findIndex((line) => line.endsWith(": publishing")) + 1);
+export function afterPullRequest(phases: readonly string[]): string[] {
+  return phases.slice(phases.indexOf("publishing") + 1);
 }
 
 export async function runGitHubQueue(
@@ -146,7 +147,7 @@ export async function runGitHubQueue(
     },
   ];
   const { db, close } = await tempStore();
-  const queuedSummary = await queuedSummaries(db);
+  const told = toldLines(db, "ENG-95");
   const jobs = new JobLoop(db, systemClock);
   const outbox = new OutboxDispatcher(db, systemClock);
   const github = createFakeGitHub();
@@ -245,6 +246,7 @@ export async function runGitHubQueue(
     let lastEnqueued = 0;
     while (Date.now() < deadline) {
       const state = (await stateOf(db, "ENG-95")) ?? "";
+      await told.look();
       if (["merged", "failed", "awaiting_input"].includes(state)) break;
       if (queue.enqueued.length !== lastEnqueued) {
         lastEnqueued = queue.enqueued.length;
@@ -268,13 +270,14 @@ export async function runGitHubQueue(
       await Bun.sleep(25);
     }
     while ((await outbox.tick()).length > 0) await outbox.idle();
+    await told.look();
     return {
       state: await stateOf(db, "ENG-95"),
       implementRuns,
       enqueued: queue.enqueued.length,
       selfMerges: github.merged.length,
       lines: (await postedTexts(db)).map((update) => update.body),
-      summaries: await queuedSummary(),
+      summaries: told.lines,
       questions: (await askedQuestions(db)).map((question) => question.body),
       prompts,
       dashboard,
@@ -315,7 +318,7 @@ export async function runCiFix(options: {
   state: string | null;
   implementRuns: number;
   reviewerLaunches: number;
-  lines: string[];
+  phases: string[];
   bodies: string[];
   activities: { kind: string; body: string }[];
   questions: string[];
@@ -347,7 +350,7 @@ export async function runCiFix(options: {
     await withGitIdentity(() => commitOnMain(layout.bare, text, file));
   const issues = [testIssue("ENG-94", { id: "ci-rounds", title: "Write ok.txt" })];
   const { db, close } = await tempStore();
-  const queuedSummary = await queuedSummaries(db);
+  const phases = await savedPhases(db);
   const jobs = new JobLoop(db, systemClock);
   const outbox = new OutboxDispatcher(db, systemClock);
   const github = createFakeGitHub();
@@ -511,7 +514,7 @@ export async function runCiFix(options: {
       state: await stateOf(db, "ENG-94"),
       implementRuns,
       reviewerLaunches,
-      lines: (await queuedSummary()).filter((body) => body.startsWith("CI: ")),
+      phases: await phases(),
       bodies: posted.map((entry) => entry.body),
       activities: posted.map(({ kind, body }) => ({ kind, body })),
       questions: (await askedQuestions(db)).map((question) => question.body),
@@ -557,7 +560,7 @@ export async function runRebaseConflict(merging?: { toml: string }): Promise<{
   mergedOnMovedMain: boolean;
   movedMain: string;
   thoughts: string[];
-  summaries: string[];
+  phases: string[];
   prompts: string[];
   requeuedBases: (string | null)[];
   merged: number;
@@ -576,7 +579,7 @@ export async function runRebaseConflict(merging?: { toml: string }): Promise<{
   ];
   if (merging !== undefined) useMemorySettings(layout.pawsRoot, merging.toml);
   const { db, close } = await tempStore();
-  const queuedSummary = await queuedSummaries(db);
+  const phases = await savedPhases(db);
   const jobs = new JobLoop(db, systemClock);
   const outbox = new OutboxDispatcher(db, systemClock);
   const github = createFakeGitHub();
@@ -670,7 +673,7 @@ export async function runRebaseConflict(merging?: { toml: string }): Promise<{
         (await isAncestor(layout.bare, movedMain, github.merged[0]!.expectedHeadSha)),
       movedMain,
       thoughts: (await postedTexts(db)).map((update) => update.body),
-      summaries: await queuedSummary(),
+      phases: await phases(),
       prompts,
       requeuedBases,
       merged: github.merged.length,
@@ -871,26 +874,38 @@ export async function reopenable(_layout: { pawsRoot: string }) {
   });
 }
 
-export const summaryTable = pgTable("queued_summary", {
-  id: serial().primaryKey(),
-  summary: textColumn(),
-});
+const phaseTable = pgTable("saved_phase", { id: serial().primaryKey(), phase: textColumn() });
 
-export async function queuedSummaries(db: Db): Promise<() => Promise<string[]>> {
+/* Why: How far Paws said that the work is, in order, each time it changed. */
+export async function savedPhases(db: Db): Promise<() => Promise<string[]>> {
   for (const statement of [
-    sql`CREATE TABLE queued_summary (id serial PRIMARY KEY, summary text)`,
-    sql`CREATE FUNCTION queue_summary() RETURNS trigger AS $$ BEGIN
-      IF NEW.op = 'linear.session.summary' THEN
-        INSERT INTO queued_summary (summary) VALUES (NEW.payload->>'summary');
+    sql`CREATE TABLE saved_phase (id serial PRIMARY KEY, phase text)`,
+    sql`CREATE FUNCTION keep_phase() RETURNS trigger AS $$ BEGIN
+      IF TG_OP = 'INSERT' OR NEW.progress->>'phase' <> OLD.progress->>'phase' THEN
+        INSERT INTO saved_phase (phase) VALUES (NEW.progress->>'phase');
       END IF; RETURN NEW; END $$ LANGUAGE plpgsql`,
-    sql`CREATE TRIGGER queue_summary AFTER INSERT OR UPDATE OF payload ON outbox
-      FOR EACH ROW EXECUTE FUNCTION queue_summary()`,
+    sql`CREATE TRIGGER keep_phase AFTER INSERT OR UPDATE ON session_progress
+      FOR EACH ROW EXECUTE FUNCTION keep_phase()`,
   ])
     await write(db, (q) => q.orm.execute(statement));
   return async () =>
-    (await db.run((q) => q.all(q.orm.select().from(summaryTable).orderBy(summaryTable.id)))).map(
-      (row) => row.summary ?? "",
+    (await db.run((q) => q.all(q.orm.select().from(phaseTable).orderBy(phaseTable.id)))).map(
+      (row) => row.phase ?? "",
     );
+}
+
+/* Why: The lines that a place outside is told of this work, each time it changed. */
+export function toldLines(db: Db, identifier: string) {
+  const lines: string[] = [];
+  return {
+    lines,
+    async look() {
+      const item = await itemOf(db, identifier);
+      if (!item) return;
+      const { line } = await toldOutside(db, item.id, Date.now());
+      if (lines.at(-1) !== line) lines.push(line);
+    },
+  };
 }
 
 export async function itemOf(db: Db, identifier: string) {

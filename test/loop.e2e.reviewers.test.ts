@@ -47,7 +47,7 @@ import {
   setState,
   cancelPendingJobs,
   reopenable,
-  queuedSummaries,
+  savedPhases,
   debug,
   taskPath,
 } from "./loop-e2e-support";
@@ -557,7 +557,7 @@ for (const movedHead of [false, true]) {
       await close();
       ({ store: db, close } = await reopen());
       await recoverOnStartup(db);
-      const titleWrites = await queuedSummaries(db);
+      const phases = await savedPhases(db);
       const restarted = attach();
       expect((await getWorkItem(db, item.id))?.state).toBe("merge_queue");
       for (turn = 1; turn <= 5; turn++) {
@@ -567,11 +567,10 @@ for (const movedHead of [false, true]) {
       expect((await getWorkItem(db, item.id))?.state, await debug(layout, db)).toBe("merged");
       expect(github.merged).toHaveLength(1);
       expect([...movedTurns]).toEqual(movedHead ? [1, 2] : []);
-      expect(await titleWrites()).toEqual([
-        "ENG-31: publishing",
-        "ENG-31: waiting to merge",
-        ...(movedHead ? ["ENG-31: waiting for GitHub CI", "ENG-31: waiting to merge"] : []),
-        "ENG-31: merged",
+      expect(await phases()).toEqual([
+        ...["publishing", "merging"],
+        ...(movedHead ? ["waiting_ci", "merging"] : []),
+        "completed",
       ]);
       expect(github.opened).toHaveLength(1);
       expect(

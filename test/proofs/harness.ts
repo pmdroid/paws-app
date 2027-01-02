@@ -533,13 +533,6 @@ export const ACME_B = {
   description: "Write the empty shelf report to empty.txt.",
 } satisfies TestIssue;
 
-type SessionUpdate = {
-  op: string;
-  sessionId: string;
-  plan?: { content: string; status: string }[];
-  summary?: string;
-};
-
 export type Assertion = { name: string; passed: boolean; observed: unknown };
 
 type StartOptions = {
@@ -586,7 +579,6 @@ export type ProofContext = {
   openQuestion(issue?: TestIssue): ReturnType<typeof findOpenQuestion>;
   questions(issue?: TestIssue): ReturnType<typeof askedQuestions>;
   posts(kind?: SessionActivityKind): ReturnType<typeof postedTexts>;
-  sessionUpdates(): Promise<SessionUpdate[]>;
   /* Why: Rows that still wait for a delivery to Linear. Paws has no such delivery, so there are none. */
   rowsForLinear(): Promise<{ op: string; status: string }[]>;
   issueUpdates: IssueSourceDelivery[];
@@ -1045,11 +1037,6 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       return (await listOutbox(db))
         .filter((row) => row.target === "linear" && row.status !== "dropped")
         .map(({ op, status }) => ({ op, status }));
-    },
-    async sessionUpdates() {
-      return (await listOutbox(db))
-        .filter((row) => row.op.startsWith("linear.session."))
-        .map((row) => ({ op: row.op, ...(row.payload as Omit<SessionUpdate, "op">) }));
     },
     executionControls: () =>
       createExecutionControls({ db, bus: orchestrator.bus, getPort: () => orchestrator }),

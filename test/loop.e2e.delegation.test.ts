@@ -35,10 +35,9 @@ import {
   syncSteps,
   workItemFilesSteps,
   listEvidence,
-  listOutbox,
 } from "../src/db";
 import { createFakeGitHub } from "../packages/plugin-github/src/github";
-import type { SessionUpdate } from "../src/core";
+import { agentList, toldOutside } from "./status-world";
 import { createEvidenceStore } from "../src/evidence";
 import { getQuestion } from "../src/questions";
 import { handleStatusRequest, parseIssueDetailResponse } from "../src/dashboard";
@@ -57,6 +56,7 @@ import { workspaceAdmission } from "./fake-workspace";
 import { tempStore } from "./pglite";
 import {
   exec,
+  itemOf,
   fakeAgent,
   PRIVATE_KEY,
   publicationGitExec,
@@ -196,18 +196,13 @@ test.each([false, true, "cap"] as const)(
         what: "the fix turn to start",
         observe: () => debug(layout, db),
       });
-      const metadata = async (op: string) =>
-        (await listOutbox(db)).findLast((row) => row.op === op)?.payload as
-          | SessionUpdate
-          | undefined;
+      const list = async () => agentList(db, (await itemOf(db, "ENG-302"))!);
+      const repairs = { content: "Repair missing output", status: "inProgress" };
       const progressDeadline = performance.now() + 10_000;
       while (
         performance.now() < progressDeadline &&
         (!(await postedTexts(db)).some((update) => /fix attempt 1 of 2/i.test(update.body)) ||
-          (await metadata("linear.session.summary"))?.summary !==
-            "ENG-302: fixing Closeout findings (1 of 2)" ||
-          (await metadata("linear.session.plan"))?.plan?.[0]?.status !== "inProgress" ||
-          (await metadata("linear.session.plan"))?.plan?.[0]?.content !== "Repair missing output")
+          !Bun.deepEquals((await list())[0], repairs))
       ) {
         while ((await outbox.tick()).length > 0) await outbox.idle();
         await new Promise<void>((resolve) => setImmediate(resolve));
@@ -221,13 +216,9 @@ test.each([false, true, "cap"] as const)(
       expect(
         (await postedTexts(db)).some((update) => /fix attempt 1 of 2/i.test(update.body)),
       ).toBe(true);
-      expect((await metadata("linear.session.summary"))?.summary).toBe(
-        "ENG-302: fixing Closeout findings (1 of 2)",
-      );
-      expect((await metadata("linear.session.plan"))?.plan?.[0]).toEqual({
-        content: "Repair missing output",
-        status: "inProgress",
-      });
+      expect((await list())[0]).toEqual(repairs as never);
+      const fixing = await toldOutside(db, (await itemOf(db, "ENG-302"))!.id, Date.now());
+      expect(fixing).toMatchObject({ means: "working", line: "The agent starts" });
       for (const heartbeat of heartbeats) heartbeat();
       await orchestrator.flushPosts();
       while ((await outbox.tick()).length > 0) await outbox.idle();
@@ -652,19 +643,18 @@ test("two dependent issues bound to a repository ask, verify and merge there one
     expect((await postedTexts(db)).some((update) => update.body.includes("Epic abandoned"))).toBe(
       false,
     );
-    const completedPlan = (await listOutbox(db))
-      .filter((row) => row.op === "linear.session.plan")
-      .map((row) => (row.payload as SessionUpdate).plan)
-      .at(-1);
-    expect(
-      completedPlan
-        ?.filter((step) =>
-          ["Verify changes", "Open pull request", "Merge verified changes"].includes(step.content),
-        )
-        .map((step) => step.content),
-    ).toEqual(["Verify changes", "Open pull request", "Merge verified changes"]);
-    expect(completedPlan?.map((step) => step.content)).toContain("Wait for GitHub CI");
-    expect(completedPlan?.every((step) => step.status === "completed")).toBe(true);
+    for (const item of await listWorkItems(db)) {
+      const status = await toldOutside(db, item.id, Date.now());
+      expect(status.outcome).toBe("merged");
+      expect(status.steps.map((step) => step.title)).toEqual([
+        "Build it",
+        "Check and review it",
+        "Open the pull request",
+        "Merge the commit that passed",
+      ]);
+      const list = await agentList(db, item);
+      expect(list.every((step) => step.status === "completed")).toBe(true);
+    }
 
     expect(
       (await postedTexts(db)).some((update) => update.body.includes("Need a product decision.")),

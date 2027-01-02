@@ -130,6 +130,8 @@ export type ItemVmPhase = Readonly<{
   since: number;
   /* Invariant: The provider's words, or those of the core for a stage without any. */
   line: string;
+  /* Security: What may leave Paws in place of `line`, when that also holds an error. */
+  outside?: string;
   /* Invariant: Only while `line` says what went wrong. */
   failure?: VmFailure;
 }>;

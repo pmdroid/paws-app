@@ -512,13 +512,46 @@ on: {
 | ------------------ | ------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
 | `review.completed` | Paws accepted a review                                              | the work, the repository, the commit and up to 200 findings that didn't stop it, most serious first |
 | `branch.checked`   | a check on the newest commit of the default branch started or ended | the repository, the branch, the commit and its checks                                               |
+| `status.changed`   | the status of a piece of work changed                               | the work, its repository, a link, the status and what an admin allows of the issue                  |
 
 - Only repositories that choose the plugin send events to it.
 - Return nothing when you are done. Throw to try again later. Return `{ again: false, reason }` when trying again can't help. Admins see the reason on the plugin's page.
-- One try may take 60 seconds, and Paws tries up to 5 times. Pass `paws.signal` on, so your work stops in time. The signal also comes when Paws stops. The event then arrives again after the start, and that costs no try.
+- One try may take 60 seconds, and Paws tries up to 5 times. [A status](#show-the-status-of-work) is tried for longer. Pass `paws.signal` on, so your work stops in time. The signal also comes when Paws stops. The event then arrives again after the start, and that costs no try.
 - An event can arrive more than once, and in another order. `meta.id` is the same each time, so use it, or a finding's `key`, to do things once.
 - Long work without an `await` stops all of Paws, also other plugins. After 30 seconds [Paws turns the plugin off](#when-a-plugin-keeps-paws-from-working).
 - When `truncated` is set on a review, some findings are missing. Don't treat a missing finding as solved.
+
+### Show the status of work
+
+With `status.changed`, a plugin can show in another place how work is going, such as in a chat. It gets the same status that Paws shows in Linear.
+
+```ts
+on: {
+  "status.changed": async (paws, { sequence, itemId, issue, link, status }) => {
+    const shown = await paws.data.get(cards, itemId);
+    if (shown && shown.value.sequence >= sequence) return;
+    await showCard(itemId, [issue.key, issue.title, status.line], link);
+    await saveShown(itemId, sequence);
+  },
+},
+```
+
+- `status.line` says in one sentence how the work is going. `status.means` is one of a few fixed words, such as `working`, `person`, `done` and `failed`. `status.steps` has the steps of the workflow, and `status.who` says what kind of person has to act, never who. Only show a status. Don't decide anything from its words.
+- Each event holds the whole newest status, so drop the ones before it. `sequence` counts up for each piece of work. Drop an event with a lower number than the one that you show.
+- Two events of the same work never arrive at the same time. A change of a number alone, such as how many checks passed, arrives at most every 2 minutes.
+- When you throw, Paws tries again every 10 minutes with the status of that moment, as long as the work is open and for a day after that. While your plugin is off or its repository doesn't choose it, it gets nothing. After that it gets the newest status.
+- `link` is the page of the work in Paws. It is `null` when Paws has no public address.
+- Work without a repository sends no status, and neither do workflow runs without work.
+
+Words that can name something private stay in Paws until an admin allows them. Declare a setting for each part that your plugin can use, with `z.boolean().default(false)`:
+
+| Setting                | What it lets into the event                                                           |
+| ---------------------- | ------------------------------------------------------------------------------------- |
+| `share_workflow_words` | the titles and lines from your workflow files. Without it, Paws uses words of its own |
+| `share_issue_keys`     | `issue.key`                                                                           |
+| `share_issue_titles`   | `issue.title`                                                                         |
+
+A part is `null` while its setting is off or your plugin doesn't declare it. Only what an admin saves for the workspace counts. A default of `true` turns nothing on. The reason behind a wait, errors, names of people and buttons are never in an event.
 
 ### Take signed messages
 
@@ -644,7 +677,7 @@ agent: {
 - A call holds a `key`. The same call in the same work always has the same key, so pass it on to services that accept one. After a call of a changing tool throws or takes too long, Paws reports it as uncertain and never runs it again for this work.
 - An answer with `isError: true` is an answer too. The same call gets it again.
 - Paws removes secrets that you read with `paws.secret` from the answer.
-- If you declare them, Paws reads three settings of your plugin: `default_for_repositories`, `roles` for tools that only read, and `data_may_leave_item`.
+- If you declare them, Paws reads three settings of your plugin for its tools: `default_for_repositories`, `roles` for tools that only read, and `data_may_leave_item`.
 
 ### Bring tool servers
 

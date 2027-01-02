@@ -3930,9 +3930,7 @@ export class Orchestrator {
               : returned.reason === "conflict"
                 ? "merge conflicts"
                 : "Closeout findings";
-        const counter = returned.reason === "conflict" ? "" : ` (${round} of ${limit})`;
-        await sessionProgress?.restart(returned.reason, round, returned.version, limit);
-        await sessionProgress?.restartWait(`${item.key}: fixing ${label}${counter}`);
+        await sessionProgress?.phase("fixing");
         live.progress =
           returned.reason === "conflict"
             ? `Resolving merge conflicts for ${item.key}.`
@@ -7896,7 +7894,6 @@ export class Orchestrator {
     const sessionProgress = await openSessionProgress(this.sessionActivityState(), item);
     await sessionProgress?.link("Pull request", published.pull.url);
     if (newPublication || published.head !== candidateHead) await sessionProgress?.phase("merging");
-    else await sessionProgress?.reach("merging");
     await this.flush(live.controller.signal);
     if (
       (await this.repositoryMerge(item.id, repository)).suggestedFindings === "own_turn" &&
@@ -8389,7 +8386,7 @@ export class Orchestrator {
     if (!(yield* this.jobCurrentSteps(q, item.id))) return;
     if ((yield* getWorkItemSteps(q, item.id))?.state === "cancelled") return;
     const progress = yield* sessionProgressSteps(this.sessionActivityState(), q, item);
-    if (progress) yield* progress.mergeStatus(q, body, reason);
+    if (progress && reason) yield* progress.phase(q, reason === "ci" ? "waiting_ci" : "merging");
     void this.flush().catch((caughtError10) => {
       journalCaught(
         caughtError10,
@@ -9784,7 +9781,6 @@ export class Orchestrator {
       now: () => this.now(),
       jobCurrentSteps: (q, itemId) => this.jobCurrentSteps(q, itemId),
       askMissingModelSteps: (q, item, missing) => this.askMissingModelSteps(q, item, missing),
-      fixAttemptLimitSteps: (q, item, reason) => this.fixAttemptLimitSteps(q, item, reason),
     };
   }
 

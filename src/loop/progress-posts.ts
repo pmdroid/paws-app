@@ -13,7 +13,7 @@ import type { ProgressUpdate, SessionActivityKind } from "../core";
 import { findOpenQuestionSteps } from "../questions";
 import { KEEPALIVE_MS } from "./activity";
 import { CLOSEOUT_KEEPALIVE_PREFIX } from "./activity-policy";
-import { sessionProgressSteps, type Deferred } from "./session-activity";
+import { type Deferred } from "./session-activity";
 import {
   CLOSEOUT_KEEPALIVE_MS,
   closeoutKeepaliveLine,
@@ -206,14 +206,11 @@ export function startKeepalive(
     timer.unref?.();
   };
   live.refreshCloseout = async () => {
-    const session = (q: Q) => sessionProgressSteps(state, q, item);
     await queuePost(state, item.id, function* (q) {
       const next = checkKey(yield* runningCloseoutSteps(q, item.id));
       if (!live.refreshCloseout || live.controller.signal.aborted || next === active) return;
       active = next;
       schedule();
-      const progress = yield* session(q);
-      if (progress) yield* progress.refreshCloseout(q);
     });
   };
   schedule();

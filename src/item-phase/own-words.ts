@@ -11,11 +11,13 @@ export type OwnState = Readonly<{
   /* Invariant: The detail of the state doesn't fit now. */
   quiet?: boolean;
 }>;
-/* Invariant: What a step says in such a state. `outside` is the line that may leave Paws. */
+/* Invariant: What a step says in such a state. `outside` is the line that may leave Paws, and `outsideFile` the one of the
+ * workflow file, which an admin allows apart. */
 export type OwnWords = Readonly<{
   means: "working" | "waiting" | "person" | "result" | "problem";
   line: string;
   outside: string | null;
+  outsideFile: string | null;
   detail: string | null;
   facts: Numbers;
 }>;

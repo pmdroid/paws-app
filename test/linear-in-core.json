@@ -90,7 +90,6 @@
   "src/db/seed.ts": 2,
   "src/db/session-progress-rows.ts": 8,
   "src/db/startup-times.ts": 1,
-  "src/db/stop-response.ts": 4,
   "src/db/visible-items.ts": 2,
   "src/db/visual-reviews.ts": 21,
   "src/db/work-archive.ts": 3,
