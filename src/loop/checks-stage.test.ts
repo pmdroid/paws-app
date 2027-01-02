@@ -151,6 +151,7 @@ test("one runner batch supplies Rulecheck, command and probe receipts and a repe
       actorName: "Operator",
       questionId: "q",
       reason: "approved",
+      at: 1,
     },
   ];
   expect(await runChecksStage(request, host)).toBe(accepted);

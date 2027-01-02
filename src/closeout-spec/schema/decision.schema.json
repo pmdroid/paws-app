@@ -149,6 +149,11 @@
             }
           },
           "attempt": { "type": "integer", "minimum": 1 },
+          "skippedBy": { "type": "object" },
+          "ci": { "type": "object" },
+          "withoutReuse": { "type": "string" },
+          "unrun": { "const": true },
+          "output": { "type": "string" },
           "code": {
             "enum": ["setup_failed", "no_path_matches", "paths_unreadable", "policy_changed", "timed_out", "not_started", "carried", "from_turn"]
           },

@@ -231,6 +231,7 @@ async function scenario(items: string[], options: Scenario = {}) {
           checkIds: options.bypass,
           actor: "linear-user",
           reason: "known flaky",
+          at: 1,
         },
       ];
       result = await gate(bypasses);

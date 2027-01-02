@@ -161,6 +161,7 @@ describe("rules set to approve", () => {
       actor: "lead",
       actorName: "Lea Lead",
       reason: "The contract change is intended.",
+      at: 1,
     };
 
     const approved = await runCloseoutGate({ ...gateInput(repo), bypasses: [approval] });

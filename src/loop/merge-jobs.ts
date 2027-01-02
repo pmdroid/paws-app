@@ -29,6 +29,7 @@ import {
   getConfirmedRemoteMergeSteps,
   nudgeJobRunAtSteps,
   saveCheckpointSteps,
+  saveCheckRecordSteps,
   parkLeasedJob,
   parkLeasedJobSteps,
   recordGitHubDeliverySteps,
@@ -45,6 +46,7 @@ import {
   itemWorkspaceGitHubMembersSteps,
 } from "../db";
 import { MERGE_CI_ASK_AFTER_MS, MergeCallError, githubQueueWatch, mainMovedSteps } from "../merge";
+import type { CheckRecord } from "../closeout";
 import { enqueueItemCiSteps } from "./item-ci";
 import { askSteps } from "./operations";
 import {
@@ -446,8 +448,10 @@ function* applyCloseoutAcceptanceSteps(
     expected,
     head,
     now,
+    record,
     ...report
-  }: Omit<VerifiedMerge, "summary"> & ReviewReport & { expected: VerificationOwner },
+  }: Omit<VerifiedMerge, "summary"> &
+    ReviewReport & { expected: VerificationOwner; record?: CheckRecord },
 ) {
   const current = yield* getWorkItemSteps(q, itemId);
   if (
@@ -463,12 +467,14 @@ function* applyCloseoutAcceptanceSteps(
   if (current.delivery === "local_branch") {
     if (yield* completeWithoutPullSteps(q, itemId, now, "verifying")) {
       yield* markCloseoutAcceptedSteps(q, itemId, head);
+      if (record) yield* saveCheckRecordSteps(q, { itemId, record, now });
       yield* reportReviewSteps(q, report);
     }
     return false;
   }
   if (current.state === "verifying")
     yield* applyWorkItemEventSteps(q, current.id, "closeout_accepted");
+  if (record) yield* saveCheckRecordSteps(q, { itemId, record, now });
   yield* reportReviewSteps(q, report);
   return true;
 }
@@ -482,6 +488,7 @@ export async function acceptCloseout(
     head: string;
     summary: string;
     result?: CloseoutResult;
+    record?: CheckRecord;
     rulecheckParagraph?: string;
     now: number;
     reverifyJobId?: number;

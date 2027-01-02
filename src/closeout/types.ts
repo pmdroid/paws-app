@@ -45,6 +45,7 @@ export type GateResult = BlockReason & {
   exitCode: number | null;
   decision: DecisionDocument | null;
   summary: string;
+  error?: string;
   handoff?: string;
   fixesLeft?: number;
   reportPath?: string;

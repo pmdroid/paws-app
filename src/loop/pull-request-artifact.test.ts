@@ -6,7 +6,7 @@ import {
   type GitHubBinding,
 } from "../../test/github-fixture";
 import { expect, test } from "bun:test";
-import { formatStoredPullRequestCloseout } from "../closeout";
+import { formatPullRequestCloseout, type CheckRecord } from "../closeout";
 import { publishedPullRequestBody } from "../core";
 import {
   closeoutEvidence,
@@ -14,11 +14,18 @@ import {
   type CloseoutReport,
 } from "./pull-request-artifact";
 
-const SUMMARY =
-  "Closeout: accepted\nTask: task\nBase: 0a1b2c3d\nHead: 474f2d1b\nFix attempts: 0\nEvaluations: 1\nExit: 0\nItems:\n- test (command): passed — 12 tests passed";
+const RECORD: CheckRecord = {
+  commit: "474f2d1b",
+  base: "0a1b2c3d",
+  result: "accepted",
+  notes: [],
+  checks: [
+    { id: "test", name: "test", kind: "command", result: "passed", note: "12 tests passed" },
+  ],
+};
 
 const REPORT: CloseoutReport = {
-  closeout: formatStoredPullRequestCloseout(SUMMARY, "Risk: normal"),
+  closeout: formatPullRequestCloseout(RECORD, null, "Risk: normal", "https://paws.example/item"),
   visualReview: "Visual review approved by Ada Reviewer.",
   screenshots:
     "![shot-1.png](<https://github.com/acme/monorepo/raw/refs/paws/evidence/shot-1.png>)",

@@ -211,6 +211,7 @@ test("policy-valid cannot be bypassed", () => {
     checkIds: [POLICY_VALID_ID],
     actor: "person",
     reason: "ship it",
+    at: 1,
   };
   const evaluation = {
     outcome: "rejected" as const,

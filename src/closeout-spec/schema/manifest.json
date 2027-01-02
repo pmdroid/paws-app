@@ -5,7 +5,7 @@
   "repository": "https://github.com/pmdroid/closeout",
   "license": "Apache-2.0",
   "files": {
-    "decision.schema.json": "a75be8ae527cdc3235ddcf0016ea502b603c09d03e7e38ec33395d31a9d3c3bd",
+    "decision.schema.json": "b72a1d36b6013b3e0c051afd78fbbd57aefa914f95d0ef5ffc12bf583726898f",
     "evidence.schema.json": "066978c36cc0ec566d06eb43c2a934c376b7a54516068a7399c746e7880cc5df",
     "policy.schema.json": "699be4af046ad5ca4daf91383c283d47d31ea1fce722f52f833313c9bcb44190"
   },
@@ -37,6 +37,11 @@
     "optional",
     "profiles",
     "decision.items.waiting",
+    "decision.items.skippedBy",
+    "decision.items.ci",
+    "decision.items.withoutReuse",
+    "decision.items.unrun",
+    "decision.items.output",
     "decision.items.code",
     "decision.items.reviewLimit",
     "decision.hostUnreachable",

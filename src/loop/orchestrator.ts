@@ -352,7 +352,8 @@ import { resolveModelFamily, type AgentModelCatalog } from "../runner-models";
 import {
   awaitsVisualReview,
   createCloseoutGate,
-  formatStoredPullRequestCloseout,
+  buildCheckRecord,
+  formatPullRequestCloseout,
   savedCloseoutResult,
   formatRulecheckFindings,
   PolicyFetchError,
@@ -449,6 +450,7 @@ import {
   commitPolicyMessage,
   type GitCommitPolicy,
   JOB_KIND,
+  closeoutResult,
   OUTBOX_ACTIVITY,
   isLocalRepository,
   settledCheck,
@@ -598,6 +600,8 @@ import {
   listCloseoutProgressSteps,
   getPublishedHeadSteps,
   carriedAcceptForSteps,
+  getCheckRecordSteps,
+  saveCheckRecordSteps,
   latestRunningAnswerSteps,
   listCloseoutRecoveriesSteps,
   listCloseoutRoundsSteps,
@@ -4723,7 +4727,12 @@ export class Orchestrator {
           base,
           head: acceptedHead,
           summary: verdict.summary,
-          ...(verdict.result ? { result: savedCloseoutResult(verdict.result) } : {}),
+          ...(verdict.result
+            ? {
+                result: savedCloseoutResult(verdict.result),
+                record: buildCheckRecord(verdict.result),
+              }
+            : {}),
           rulecheckParagraph:
             verdict.result?.head === acceptedHead
               ? monitorRulecheckParagraph(verdict.result.rulecheck, this.rulecheckItemUrl(item))
@@ -4831,6 +4840,8 @@ export class Orchestrator {
         false,
         false,
         spent,
+        {},
+        result,
       );
       return true;
     }
@@ -5602,10 +5613,10 @@ export class Orchestrator {
       published: () => publishedEvidence(this.store, item.id),
       approvals: () => this.store.run((q) => previewApprovalsSteps(q, item.id, itemPathId(item))),
       ...(fromCi.length > 0 ? { fromCi } : {}),
-      ciFailureDetails: async (ci) => {
+      ciFailureDetails: async (ci, orLog) => {
         const host = repository && this.codeHost(repository);
         return host
-          ? ciFailureDetails(host, repositoryIdOf(repository), head, ci, deps.signal)
+          ? ciFailureDetails(host, repositoryIdOf(repository), head, ci, deps.signal, orLog)
           : [];
       },
       ...(fromTurn.length > 0 ? { fromTurn } : {}),
@@ -6507,6 +6518,7 @@ export class Orchestrator {
     fromTurn = false,
     spent = false,
     cause: CloseoutCause = {},
+    checked = result,
   ): Promise<void> {
     if ((await this.closeoutStopped(item.id, preparation)) !== null) return;
     await this.assertJobCurrent(item.id);
@@ -6666,7 +6678,25 @@ export class Orchestrator {
     const rules =
       !failed && !exhausted && !setupFailed && result?.outcome === "exhausted" ? held : [];
     if (rules.length > 0) context.failedChecks = rules.map((rule) => rule.id);
+    const now = this.now();
+    const rejected = checked?.outcome === "accepted" ? undefined : checked;
+    const record =
+      preparation || (checked?.head ?? context.head) === "" || cause.cause === "preparation_failed"
+        ? undefined
+        : buildCheckRecord(
+            {
+              ...{ base: context.base, head: context.head, decision: null, ...checked },
+              // Why: Work that needs a person is not accepted, also when every check of its commit passed.
+              outcome: rejected?.outcome ?? "blocked",
+            },
+            rejected ? undefined : summary,
+          );
     await this.assertJobCurrent(item.id);
+    if (record)
+      await this.store.transaction(function* (q) {
+        if ((yield* getWorkItemSteps(q, item.id, true))?.version === current.version)
+          yield* saveCheckRecordSteps(q, { itemId: item.id, record, now });
+      });
     if (escalate.length > 0) {
       const help = { ...context, summary: result?.handoff ?? summary };
       const options = { now: this.now(), version: current.version, reviews: escalate };
@@ -7563,6 +7593,12 @@ export class Orchestrator {
         artifacts: storedExperimental(yield* readSettingSectionsSteps(q, ["experimental"]))
           .pullRequestArtifacts,
         text: yield* getPullRequestTextSteps(q, item.id),
+        // Why: A rebase can carry an accepted commit's checks to a new one. The merge job keeps the commit they ran on.
+        checks: yield* getCheckRecordSteps(
+          q,
+          item.id,
+          readString(run.payload, "head") ?? candidateHead,
+        ),
       };
     });
     if (facts === null) return { kind: "obsolete" };
@@ -7582,9 +7618,18 @@ export class Orchestrator {
       ...(this.options.journal ? { journal: this.options.journal } : {}),
     });
     if (await this.stopped(item.id)) return { kind: "obsolete" };
+    const ran = closeoutResult((run.payload as { result?: unknown } | null)?.result);
     const knownPull = item.linkedPull?.number ?? facts.pull?.pullNumber;
     const report = {
-      closeout: formatStoredPullRequestCloseout(summary, riskLine(risk)),
+      closeout:
+        facts.checks?.result === "accepted"
+          ? formatPullRequestCloseout(
+              facts.checks,
+              ran?.head === facts.checks.commit ? ran : null,
+              riskLine(risk),
+              this.rulecheckItemUrl(item),
+            )
+          : `Closeout accepted.\n\n${riskLine(risk)}`,
       visualReview: await visualReviewPullRequestNote(
         this.store,
         item,

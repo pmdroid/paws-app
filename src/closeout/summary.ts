@@ -1,10 +1,11 @@
 import { PROFILE_KEPT_ALL_CODE } from "../closeout-spec";
-import type { CloseoutResult } from "../core";
+import type { CheckEntry, CheckRecord, CloseoutResult } from "../core";
 import { dashboardIssuePath } from "../dashboard-links";
-import type { DecisionDocument, GateResult, ReviewFindings, RulecheckEvaluation } from "./types";
+import { bypassSummary } from "./bypass";
+import type { DecisionDocument, GateResult, ReviewFindings } from "./types";
 
 export function formatRulecheckFindings(
-  check: RulecheckEvaluation,
+  check: Required<Pick<CheckEntry, "findings">> & Pick<CheckEntry, "findingsOmitted">,
   itemUrl: string,
 ): { count: number; lines: string[] } {
   const count = check.findings.length + (check.findingsOmitted ?? 0);
@@ -94,95 +95,57 @@ export function savedCloseoutResult(
   };
 }
 
-type SummaryItem = Omit<DecisionDocument["items"][number], "state"> & { state: string };
-type SummaryInput = Parameters<typeof formatEvidenceSummary>[0];
-type PullRequestSummary = Omit<SummaryInput, "decision" | "taskId" | "exitCode"> &
-  Partial<Pick<SummaryInput, "taskId" | "exitCode">> & {
-    decision: {
-      items: readonly SummaryItem[];
-      message?: string;
-      warnings?: DecisionDocument["warnings"];
-    } | null;
-  };
-
-export function formatStoredPullRequestCloseout(summary: string, riskLine: string): string {
-  const header =
-    /^Closeout: accepted\nTask: [^\n]*\nBase: ([^\n]*)\nHead: ([^\n]*)\nFix attempts: (\d+)\nEvaluations: (\d+)\nExit: (?:none|-?\d+)(?:\n|$)/.exec(
-      summary,
-    );
-  if (!header) return `${summary}\n\n${riskLine}`;
-  const [, base = "", head = "", fixAttempts, evaluations] = header;
-  const [verdict = "", ...bypasses] = summary.slice(header[0].length).split(/^Bypassed checks:$/m);
-  const [notes = "", rows = ""] = verdict.split(/^Items:\n/m, 2);
-  const items: SummaryItem[] = [];
-  let current: SummaryItem | undefined;
-  for (const line of rows.trimEnd().split("\n")) {
-    const item = /^- (.+?) \(([^)]+)\): (\w+)(?: attempt (\d+))? — ([\s\S]*)$/.exec(line);
-    if (item) {
-      const [, id = "", kind = "", state = "", attempt, message = ""] = item;
-      current = { id, kind, state, message };
-      if (attempt) current.attempt = Number(attempt);
-      items.push(current);
-    } else if (line.startsWith("rulecheck: ")) {
-      current = { id: "rulecheck", kind: "rulecheck", state: "passed", message: line };
-      items.push(current);
-    } else if (current) {
-      current.message += `\n${line}`;
-    }
-  }
-  return formatPullRequestCloseout(
-    {
-      outcome: "accepted",
-      base,
-      head,
-      fixAttempts: Number(fixAttempts),
-      evaluations: Number(evaluations),
-      decision: {
-        items,
-        message: [notes, ...bypasses.map((text) => `Bypassed checks:${text}`)].join("\n").trim(),
-      },
-    },
-    riskLine,
-  );
-}
-
-export function formatPullRequestCloseout(result: PullRequestSummary, riskLine: string): string {
-  const { outcome, head, base, fixAttempts, evaluations } = result;
+export function formatPullRequestCloseout(
+  record: CheckRecord,
+  result: Pick<CloseoutResult, "fixAttempts" | "evaluations"> | null,
+  riskLine: string,
+  itemUrl: string,
+): string {
   const sections = [
-    `**Closeout: ${outcome}** at \`${head}\` (base \`${base}\`) · ${fixAttempts} fix attempts · ${evaluations} evaluations · ${riskLine.replace(/^Risk: /, "")}`,
+    [
+      `**Closeout: ${record.result}** at \`${record.commit}\` (base \`${record.base}\`)`,
+      ...(result
+        ? [`${result.fixAttempts} fix attempts`, `${result.evaluations} evaluations`]
+        : []),
+      riskLine.replace(/^Risk: /, ""),
+    ].join(" · "),
   ];
   const visible: string[] = [];
   const passed: string[] = [];
   const skipped = new Map<string, string[]>();
   let skippedCount = 0;
-  for (const { id, kind, state, attempt, message } of result.decision?.items ?? []) {
-    if (state === "skipped" && PROFILE_SKIP.test(message)) continue;
+  for (const check of record.checks) {
+    if (check.skippedBy) continue;
+    const { id, kind, waiver } = check;
+    const message = checkMessage(check, itemUrl);
     if (kind === "rulecheck" && message.includes("\n")) {
       visible.push(message.replaceAll("<", "&lt;").replaceAll("\n", "  \n"));
-    } else if (state === "passed") {
-      passed.push(`| ${tableCell(id)} | ${tableCell(compactCiMessage(message))} |`);
-    } else if (state === "skipped") {
+    } else if (check.result === "passed") {
+      passed.push(`| ${tableCell(id)} | ${tableCell(check.ci ? ciText(check.ci) : message)} |`);
+    } else if (check.result === "not_needed") {
       const group = skipped.get(message) ?? [];
       group.push(id);
       skipped.set(message, group);
       skippedCount++;
     } else {
-      const attemptText = attempt === undefined ? "" : ` attempt ${attempt}`;
+      const attemptText = waiver?.attempt === undefined ? "" : ` attempt ${waiver.attempt}`;
       visible.push(
-        `- ${id} (${kind}): ${state}${attemptText} — ${message.replace(/\r?\n/g, "\n  ")}`,
+        `- ${id} (${kind}): ${waiver?.state ?? check.result}${attemptText} — ${message.replace(/\r?\n/g, "\n  ")}`,
       );
     }
   }
   if (visible.length) sections.push(visible.join("\n"));
-  if (result.decision?.message) sections.push(result.decision.message);
+  const notes = [...(record.message ? [`Message: ${record.message}`] : []), ...record.notes];
+  if (notes.length) sections.push(notes.join("\n"));
+  const waived = record.checks.flatMap(({ id, waiver }) =>
+    waiver ? [{ ...waiver, checkIds: [id], actor: waiver.by, head: record.commit }] : [],
+  );
+  if (waived.length) sections.push(bypassSummary(waived));
   if (passed.length)
     sections.push(
       `<details><summary>${passed.length} checks passed</summary>\n\n| Check | Result |\n| --- | --- |\n${passed.join("\n")}\n\n</details>`,
     );
-  const profile = [
-    ...profileSkipLines(result.decision?.items ?? []),
-    ...profileNotes(result.decision),
-  ];
+  const profile = profileSkipLines(record.checks);
   if (profile.length) sections.push(profile.join("\n"));
   if (skippedCount) {
     const groups = Array.from(skipped, ([message, ids]) => {
@@ -196,16 +159,19 @@ export function formatPullRequestCloseout(result: PullRequestSummary, riskLine: 
   return sections.join("\n\n");
 }
 
-const PROFILE_SKIP = /^skipped by profile (\S+) of route (.+)$/;
+function checkMessage(check: CheckEntry, itemUrl: string): string {
+  const { note, output, findings = [], findingsOmitted } = check;
+  const { lines } = formatRulecheckFindings({ findings, findingsOmitted }, itemUrl);
+  return [note, ...(output === undefined ? [] : [output]), ...lines].join("\n");
+}
 
 export function profileSkipLines(
-  items: readonly { id: string; state: string; message: string }[],
+  checks: readonly { id: string; skippedBy?: CheckEntry["skippedBy"] }[],
 ): string[] {
   const groups = new Map<string, string[]>();
-  for (const { id, state, message } of items) {
-    const match = state === "skipped" ? PROFILE_SKIP.exec(message) : null;
-    if (!match) continue;
-    const by = `Skipped by profile \`${match[1]}\` of route \`${match[2]}\``;
+  for (const { id, skippedBy } of checks) {
+    if (!skippedBy) continue;
+    const by = `Skipped by profile \`${skippedBy.profile}\` of route \`${skippedBy.route}\``;
     groups.set(by, [...(groups.get(by) ?? []), `\`${id}\``]);
   }
   return Array.from(groups, ([by, ids]) => `${by}: ${ids.join(", ")}.`);
@@ -227,15 +193,12 @@ function tableCell(text: string): string {
     .replace(/\r\n?|\n/g, "<br>");
 }
 
-function compactCiMessage(message: string): string {
-  const ci = /^from CI run (https?:\/\/[^\s]+|\(no link\)): ([\s\S]*)$/.exec(message);
-  if (!ci) return message;
-  const [, url = "", jobs = ""] = ci;
-  const count = [...jobs.matchAll(/(?:^|, )`[\s\S]*?` [^,]+/g)].length;
-  const runId = /\/actions\/runs\/(\d+)(?=\/|[?#]|$)/.exec(url)?.[1];
-  const destination = url.replaceAll("(", "%28").replaceAll(")", "%29");
-  const run = url === "(no link)" ? url : `[${runId ?? "details"}](${destination})`;
-  return `from CI run ${run} (${count} ${count === 1 ? "job" : "jobs"})`;
+function ciText({ run, jobs }: NonNullable<CheckEntry["ci"]>): string {
+  const count = `(${jobs} ${jobs === 1 ? "job" : "jobs"})`;
+  if (run === null) return `from CI run (no link) ${count}`;
+  const runId = /\/actions\/runs\/(\d+)(?=\/|[?#]|$)/.exec(run)?.[1];
+  const destination = run.replaceAll("(", "%28").replaceAll(")", "%29");
+  return `from CI run [${runId ?? "details"}](${destination}) ${count}`;
 }
 
 export function formatFixFeedback(

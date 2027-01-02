@@ -87,6 +87,7 @@ export * from "./agent-closeout";
 export * from "./closeout-output";
 export * from "./closeout-recovery";
 export * from "./closeout-bypass";
+export * from "./check-records";
 export * from "./closeout-rounds";
 export * from "./ci-rounds";
 export * from "./untrusted-feedback";
