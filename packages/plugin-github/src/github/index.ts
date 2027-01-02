@@ -48,6 +48,7 @@ export {
   createFakePullRequestArtifactAttachments,
   uploadPullRequestArtifactAttachment,
 } from "./pull-artifact-attachments";
+export { checkReportProblem, checkReportSignInProblem, writeCheckReport } from "./check-report";
 export { storeEvidenceFiles } from "./evidence-ref";
 export {
   adoptRunnerRebase,

@@ -12,6 +12,8 @@ export type GitHubAuthMode = "app" | "token";
 export interface GitHubTokenProvider {
   readonly mode: GitHubAuthMode;
   tokenFor(purpose: TokenPurpose, signal?: AbortSignal): Promise<string>;
+  /* Why: A binding that signs in through a provider doesn't know the app itself. */
+  appId?(): Promise<string>;
 }
 
 export type AppCredentialInput = {

@@ -1,5 +1,6 @@
 import type {
   ChangeRef,
+  CheckReport,
   CodeHost,
   CodeHostContext,
   CodeHostPlugin,
@@ -52,6 +53,7 @@ const OPTIONAL_PARTS = {
   memberAccess: [],
   mergedSince: [],
   attach: [],
+  checkReport: [],
   agentRead: [],
   health: [],
 } as const satisfies Partial<Record<keyof CodeHost, readonly string[]>>;
@@ -207,6 +209,28 @@ export const runCodeHostContract: RunCodeHostContract = async (fixture) => {
     return old.outcome === "head_moved" && old.head === change.head.commit
       ? null
       : `an old head gave ${old.outcome}`;
+  });
+
+  await check("a check report keeps its row and can run again", async () => {
+    if (!host.checkReport) return null;
+    const now = context.now();
+    const report = {
+      commit: await branchHead(CONTRACT_BRANCH),
+      key: "contract",
+      title: "Contract report",
+      text: "Sent by the shared test.",
+      url: null,
+      startedAt: now,
+    };
+    const running: CheckReport = { ...report, state: "running", completedAt: null };
+    const send = async (next: CheckReport) => ready(await host.checkReport!(repository, next)).url;
+    const first = await send(running);
+    if ((await send(running)) !== first) return "the same report made a second row";
+    for (const state of ["passed", "failed", "not_needed"] as const)
+      if ((await send({ ...report, state, completedAt: now })) !== first)
+        return `${state} made a second row`;
+    const again = await send(running);
+    return (await send(running)) === again ? null : "running again made more than one row";
   });
 
   await check("a closed change isn't opened again at the same head", async () => {

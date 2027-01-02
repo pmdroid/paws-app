@@ -224,6 +224,7 @@ export function guardedGitHub(
     gitExec: guard.gitExec,
     tokenProvider: {
       mode: provider.mode,
+      appId: async () => (await provider.appId?.()) ?? github.appId,
       async tokenFor(purpose, signal) {
         await guard.check(purpose);
         await guard.current();

@@ -1,7 +1,8 @@
 import { type GitHubResponse, GitHubHttpError } from "../packages/plugin-github/src/host-fault";
 import { describe, expect, test } from "bun:test";
 import { createHmac, generateKeyPairSync } from "node:crypto";
-import { createGitHubCodeHost } from "../packages/plugin-github/src/host";
+import { boundGitHubHost, createGitHubCodeHost } from "../packages/plugin-github/src/host";
+import { createFakeRepositoryAccess } from "../src/git";
 import { packagedPlugin } from "./packaged-plugin";
 import {
   activeCodeHost,
@@ -95,6 +96,7 @@ function createFakeGitHubRemote(scenario: HostScenario, extra: Extra) {
     headOf: () => branches.get("paws/contract")!,
   });
   const runs = createFakeCheckRuns();
+  runs.commits = () => [...branches.values()];
 
   const show = (pull: Pull) => ({
     ...pull,
@@ -313,6 +315,7 @@ function createFakeGitHubRemote(scenario: HostScenario, extra: Extra) {
     pulls,
     requests,
     queue,
+    runs,
     push: (branch: string) => branches.set(branch, commit()),
   };
 }
@@ -792,6 +795,197 @@ const actions =
     return path.includes("/actions/runs?") ? ok({ total_count: total, workflow_runs: runs }) : null;
   };
 
+const REPORT = {
+  key: "work-1",
+  title: "3 checks passed",
+  text: "| Check | Result |",
+  url: "https://paws.example/work/1",
+  startedAt: NOW,
+};
+const RUNNING = { ...REPORT, state: "running", completedAt: null } as const;
+const finished = (state: "passed" | "failed" | "not_needed") => ({
+  ...REPORT,
+  state,
+  completedAt: NOW + 1_000,
+});
+type Report = typeof RUNNING | ReturnType<typeof finished>;
+
+function reporting(extra: Extra = {}) {
+  const fixture = gitHubFixture({}, extra);
+  const commit = fixture.remote.branches.get("paws/contract")!;
+  /* Why: A new host each time, as after a restart. */
+  const report = (next: Report, over: { commit?: string; text?: string; url?: string } = {}) =>
+    fixture.plugin.host(fixture.context, fixture.connection).checkReport!("acme/widgets", {
+      commit,
+      ...next,
+      ...over,
+    });
+  const { remote } = fixture;
+  return { remote, commit, report, rows: () => remote.runs.runs[commit] ?? [] };
+}
+
+describe("GitHub's check report", () => {
+  test.each([
+    [RUNNING, "in_progress", undefined],
+    [finished("passed"), "completed", "success"],
+    [finished("failed"), "completed", "failure"],
+    [finished("not_needed"), "completed", "skipped"],
+  ] as const)("a report is one check run: %#", async (next, status, conclusion) => {
+    const { report, rows } = reporting();
+    const first = await report(next);
+    expect(first).toEqual({
+      state: "ready",
+      value: { url: "https://github.com/acme/widgets/runs/1" },
+    });
+    const [created] = structuredClone(rows());
+    expect(created).toMatchObject({
+      name: "Paws",
+      external_id: "work-1",
+      status,
+      details_url: REPORT.url,
+      started_at: "2026-01-02T00:00:00.000Z",
+      output: { title: REPORT.title, summary: REPORT.text },
+    });
+    expect(created!.conclusion).toBe(conclusion);
+    expect(created!.completed_at).toBe(conclusion && "2026-01-02T00:00:01.000Z");
+    expect(await report(next)).toEqual(first);
+    expect(rows()).toEqual([created!]);
+  });
+
+  test("a new process updates the run that an earlier one made", async () => {
+    const { report, rows } = reporting();
+    await report(RUNNING);
+    await report(finished("failed"));
+    await report(finished("passed"));
+    expect(rows()).toMatchObject([{ id: 1, status: "completed", conclusion: "success" }]);
+  });
+
+  test("two reports at once make one run", async () => {
+    const { report, rows } = reporting();
+    await Promise.all([report(RUNNING), report(RUNNING), report(finished("passed"))]);
+    expect(rows()).toMatchObject([{ status: "completed" }]);
+  });
+
+  test("running after a finished report is a new run, and later reports update that one", async () => {
+    const { report, rows } = reporting();
+    await report(finished("failed"));
+    await report(RUNNING);
+    await report(RUNNING);
+    expect(rows()).toMatchObject([
+      { id: 1, conclusion: "failure" },
+      { id: 2, name: "Paws", external_id: "work-1", status: "in_progress" },
+    ]);
+    await report(finished("passed"));
+    expect(rows()).toMatchObject([
+      { id: 1, conclusion: "failure" },
+      { id: 2, conclusion: "success" },
+    ]);
+  });
+
+  test("it finds its run behind a full page and leaves other apps and keys alone", async () => {
+    const { remote, commit, report, rows } = reporting();
+    const row = { name: "Paws", app: "paws", appId: 7, status: "in_progress" } as const;
+    remote.runs.runs[commit] = [
+      { ...row, id: 900, app: "other", appId: 8, external_id: "work-1" },
+      ...Array.from({ length: 100 }, (_, id) => ({ ...row, id: 300 + id, external_id: "work-2" })),
+      { ...row, id: 200, external_id: "work-1" },
+    ];
+    expect(await report(finished("passed"))).toMatchObject({ state: "ready" });
+    expect(rows()).toHaveLength(102);
+    expect(rows().filter(({ status }) => status === "completed")).toMatchObject([{ id: 200 }]);
+  });
+
+  test("it signs in as the app on a pull request that a member opened", async () => {
+    const { host, remote, change } = await opened({}, {}, "ada");
+    expect(remote.requests.some(({ token }) => token === "member-token")).toBe(true);
+    const before = remote.requests.length;
+    await host.checkReport!("acme/widgets", { ...RUNNING, commit: change.head.commit });
+    const sent = remote.requests
+      .slice(before)
+      .filter(({ path }) => path.startsWith("/repos/"))
+      .map(({ method, token }) => `${method} ${token}`);
+    expect(sent).toEqual(["GET installation-token", "POST installation-token"]);
+  });
+
+  test("a host that signs in through a provider asks it for the app", async () => {
+    const { remote, commit, rows } = reporting();
+    const host = boundGitHubHost(
+      {
+        appId: "",
+        installationId: "",
+        privateKeyPem: "",
+        client: remote.client,
+        tokenProvider: {
+          mode: "app",
+          tokenFor: async () => "provider-token",
+          appId: async () => "7",
+        },
+      },
+      createFakeRepositoryAccess({}),
+    );
+    await host.checkReport!("acme/widgets", { ...RUNNING, commit });
+    await host.checkReport!("acme/widgets", { ...finished("passed"), commit });
+    expect(rows()).toMatchObject([{ id: 1, conclusion: "success" }]);
+  });
+
+  test("only an https address becomes the link", async () => {
+    const { report, rows } = reporting();
+    await report(RUNNING, { url: "http://127.0.0.1:8787/work/1" });
+    expect(rows()[0]).not.toHaveProperty("details_url");
+  });
+
+  test("a text over GitHub's limit is refused before anything is sent", async () => {
+    const { remote, report, rows } = reporting();
+    expect(await report(RUNNING, { text: "a".repeat(65_536) })).toEqual({
+      state: "refused",
+      message: "The report has 65536 characters, and GitHub takes at most 65535.",
+    });
+    expect(remote.requests).toEqual([]);
+    expect(await report(RUNNING, { text: "a".repeat(65_535) })).toMatchObject({ state: "ready" });
+    expect(rows()).toHaveLength(1);
+  });
+
+  test.each<[string, NonNullable<Extra["answer"]>]>([
+    [
+      "the token",
+      ({ path }) =>
+        path.endsWith("/access_tokens")
+          ? refuse(422, "The permissions requested are not granted to this installation.")
+          : null,
+    ],
+    [
+      "the check run",
+      ({ method, path }) =>
+        method === "POST" && path.endsWith("/check-runs")
+          ? refuse(403, "Resource not accessible by integration")
+          : null,
+    ],
+  ])("a missing permission for %s is named", async (_name, answer) => {
+    expect(await reporting({ answer }).report(RUNNING)).toEqual({
+      state: "refused",
+      message: expect.stringContaining("may not write checks on acme/widgets"),
+    });
+  });
+
+  test("a missing commit is named", async () => {
+    expect(await reporting().report(RUNNING, { commit: HEAD })).toEqual({
+      state: "refused",
+      message: `acme/widgets has no commit ${HEAD}.`,
+    });
+  });
+
+  test("a rate limit says when to try again", async () => {
+    const retryAt = NOW + 60_000;
+    const { report } = reporting({
+      answer: ({ method, path }) =>
+        method === "POST" && path.endsWith("/check-runs")
+          ? { ...refuse(403, "API rate limit exceeded"), rateLimitResetAt: retryAt }
+          : null,
+    });
+    expect(await report(RUNNING)).toMatchObject({ state: "unavailable", retryAt });
+  });
+});
+
 describe("GitHub's optional parts", () => {
   test("GitHub has every part", () => {
     const { plugin, context, connection } = gitHubFixture();
@@ -1206,7 +1400,7 @@ test("the installed GitHub package opens a pull request, reads its checks and re
     }) as typeof fetch;
     const checks = await runCodeHostContract({ ...fixture, plugin: parts.plugin({}) });
     expect(checks.filter((check) => !check.ok)).toEqual([]);
-    expect(checks).toHaveLength(13);
+    expect(checks).toHaveLength(14);
     expect(fixture.remote.pulls.some((pull) => pull.merged_at !== null)).toBe(true);
   } finally {
     globalThis.fetch = previous;

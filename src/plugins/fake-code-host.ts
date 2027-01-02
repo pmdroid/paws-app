@@ -4,6 +4,7 @@ import {
   type Change,
   type ChangeComment,
   type ChangeRef,
+  type CheckReport,
   type CodeHost,
   type CodeHostContext,
   type CodeHostPlugin,
@@ -40,6 +41,7 @@ type FakeHostRepository = {
   changes: Change[];
   comments: Map<number, ChangeComment[]>;
   checks: readonly FakeHostCheck[];
+  reports: CheckReport[];
   rules: HostRules;
   /* Why: What goes wrong with the next answers. `page` leaves out the last page of the checks. */
   fault: "checks" | "page" | "rules" | "merge" | null;
@@ -152,6 +154,7 @@ export function createFakeCodeHost(
     changes: [],
     comments: new Map(),
     checks: [],
+    reports: [],
     rules: { upToDate: false, queue: false, requiredChecks: [] },
     fault: null,
     behind: false,
@@ -334,6 +337,16 @@ export function createFakeCodeHost(
     },
     async setLabels() {
       return answer(null);
+    },
+    async checkReport(repository, report) {
+      if (![...remote.branches.values()].includes(report.commit))
+        return refused("The commit doesn't exist.");
+      const at = remote.reports.findIndex(
+        ({ commit: on, key }) => on === report.commit && key === report.key,
+      );
+      const index = at === -1 ? remote.reports.length : at;
+      remote.reports[index] = report;
+      return answer({ url: `https://fake.example/${repository}/reports/${index + 1}` });
     },
   };
 

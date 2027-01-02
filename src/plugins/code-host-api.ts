@@ -210,6 +210,14 @@ export interface CodeHost extends RepositoryAccess {
     file: HostAttachment,
     call?: HostCall,
   ): Promise<HostAnswer<AttachResult>>;
+  /* Invariant: Writes one row in the checks list of a commit. The same key on the same commit is the
+   * same row, also after a restart. It is written as Paws, never as a member.
+   */
+  checkReport?(
+    repository: RepositoryId,
+    report: CheckReport,
+    call?: HostCall,
+  ): Promise<HostAnswer<Readonly<{ url: string | null }>>>;
   /* Security: One read that the agent's command line tool asked for. The host decides what counts as a
    * read and refuses the rest, and its sign-in stays out of the answer.
    */
@@ -522,6 +530,22 @@ export type HostAttachment = Readonly<{ name: string; contentType: string; bytes
 export type AttachResult =
   | Readonly<{ outcome: "attached"; url: string; id?: string }>
   | Readonly<{ outcome: "unsupported" | "unknown"; message: string }>;
+
+export type CheckReport = Readonly<{
+  commit: string;
+  /* Invariant: Paws chooses it. It names the row and nobody sees it. */
+  key: string;
+  title: string;
+  /* Invariant: Markdown. The host refuses a text that is too long for it and never cuts it. */
+  text: string;
+  /* Invariant: The work on the Paws dashboard. */
+  url: string | null;
+  startedAt: number;
+}> &
+  (
+    | Readonly<{ state: "running"; completedAt: null }>
+    | Readonly<{ state: "passed" | "failed" | "not_needed"; completedAt: number }>
+  );
 
 export type HostReadRequest = Readonly<{
   method: string;

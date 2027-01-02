@@ -69,7 +69,20 @@ export function codeHostContract(
       const example = fixture();
       const checks = await runCodeHostContract(example);
       expect(checks.filter(({ ok }) => !ok)).toEqual([]);
-      expect(checks).toHaveLength(example.completedSuite ? 13 : 12);
+      expect(checks).toHaveLength(example.completedSuite ? 14 : 13);
+    });
+
+    test("a host without check reports passes the contract", async () => {
+      const example = fixture();
+      const full = example.plugin.host(example.context, example.connection);
+      const host = { ...full, checkReport: undefined };
+      const plugin = { ...example.plugin, host: () => host };
+      const checks = await runCodeHostContract({ ...example, plugin });
+      expect(checks.filter(({ ok }) => !ok)).toEqual([]);
+      expect(hostPart(host, "checkReport")).toEqual({
+        state: "not_available",
+        part: "checkReport",
+      });
     });
 
     test("a part that the host lacks is not available, by name", async () => {

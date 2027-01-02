@@ -485,6 +485,15 @@ export type FakeCheckRun = {
   name: string;
   app: string | null;
   status: "queued" | "in_progress" | "completed";
+  id?: number;
+  appId?: number;
+  external_id?: string;
+  html_url?: string;
+  conclusion?: string;
+  details_url?: string;
+  started_at?: string;
+  completed_at?: string;
+  output?: { title: string; summary: string };
 };
 
 export function createFakeCheckRuns(runs: Record<string, FakeCheckRun[]> = {}): {
@@ -492,14 +501,47 @@ export function createFakeCheckRuns(runs: Record<string, FakeCheckRun[]> = {}): 
   pushedAt: Record<string, number>;
   failing: boolean;
   reads: number;
-  respond(request: { method: string; path: string }): GitHubResponse | null;
+  /* Why: Null knows every commit. */
+  commits: (() => readonly string[]) | null;
+  respond(request: { method: string; path: string; body?: unknown }): GitHubResponse | null;
 } {
+  let lastId = 0;
+  const noCommit = (sha: string): GitHubResponse => ({
+    status: 422,
+    body: { message: `No commit found for SHA: ${sha}` },
+  });
+  const show = (run: FakeCheckRun) => {
+    const { app, appId, ...shown } = run;
+    return { ...shown, app: app === null ? null : { slug: app, ...(appId ? { id: appId } : {}) } };
+  };
+  const write = (method: string, path: string, body: unknown): GitHubResponse | null => {
+    const match = /^(\/repos\/[^/]+\/[^/]+)\/check-runs(?:\/(\d+))?$/.exec(path);
+    if (!match) return null;
+    if (method === "PATCH") {
+      const run = Object.values(fake.runs)
+        .flat()
+        .find(({ id }) => id === Number(match[2]));
+      if (!run) return { status: 404, body: { message: "Not Found" } };
+      return { status: 200, body: show(Object.assign(run, body)) };
+    }
+    if (method !== "POST" || match[2]) return null;
+    const { head_sha: head, ...fields } = body as FakeCheckRun & { head_sha: string };
+    if (fake.commits && !fake.commits().includes(head)) return noCommit(head);
+    const id = ++lastId;
+    const html_url = `https://github.com${match[1]!.slice("/repos".length)}/runs/${id}`;
+    const run: FakeCheckRun = { ...fields, id, app: "paws", appId: 7, html_url };
+    (fake.runs[head] ??= []).push(run);
+    return { status: 201, body: show(run) };
+  };
   const fake = {
     runs,
     pushedAt: {} as Record<string, number>,
     failing: false,
     reads: 0,
-    respond(request: { method: string; path: string }): GitHubResponse | null {
+    commits: null as (() => readonly string[]) | null,
+    respond(request: { method: string; path: string; body?: unknown }): GitHubResponse | null {
+      const written = write(request.method, request.path, request.body);
+      if (written) return written;
       const match = /\/commits\/([^/]+)\/(check-runs|check-suites)/.exec(request.path);
       if (request.method !== "GET" || !match) return null;
       if (fake.failing) return { status: 502, body: null };
@@ -515,18 +557,17 @@ export function createFakeCheckRuns(runs: Record<string, FakeCheckRun[]> = {}): 
         };
       }
       fake.reads += 1;
-      const list = fake.runs[head] ?? [];
-      return {
-        status: 200,
-        body: {
-          total_count: list.length,
-          check_runs: list.map((run) => ({
-            name: run.name,
-            status: run.status,
-            app: run.app === null ? null : { slug: run.app },
-          })),
-        },
-      };
+      if (fake.commits && !fake.commits().includes(head)) return noCommit(head);
+      const query = new URLSearchParams(request.path.split("?")[1]);
+      const name = query.get("check_name");
+      const app = query.get("app_id");
+      const list = (fake.runs[head] ?? []).filter(
+        (run) => (!name || run.name === name) && (!app || run.appId === Number(app)),
+      );
+      const size = Number(query.get("per_page") ?? 30);
+      const page = query.get("page");
+      const shown = page ? list.slice((Number(page) - 1) * size, Number(page) * size) : list;
+      return { status: 200, body: { total_count: list.length, check_runs: shown.map(show) } };
     },
   };
   return fake;

@@ -67,6 +67,7 @@ export function createGitHubAccess(resolve: (repository: string) => Promise<Inst
       tokenProvider: {
         mode: signedIn.source,
         tokenFor: (purpose, signal) => signedIn.token(purpose, signal),
+        appId: async () => (await resolve(`${repository.owner}/${repository.repo}`)).appId,
       },
     };
   }

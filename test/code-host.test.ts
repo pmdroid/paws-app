@@ -28,7 +28,7 @@ test("the fake host names every part that it lacks", () => {
   const host = plugin.host(context, connection);
   const parts = Object.keys(CODE_HOST_PARTS) as CodeHostPart[];
   expect(parts.filter((part) => "state" in hostPart(host, part))).toEqual(
-    parts.filter((part) => part !== "setLabels"),
+    parts.filter((part) => part !== "setLabels" && part !== "checkReport"),
   );
   expect(hostPart(host, "setLabels")).toBe(host.setLabels!);
 });

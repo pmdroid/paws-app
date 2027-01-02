@@ -2,6 +2,8 @@ import { z } from "zod";
 import {
   addPullRequestLabels,
   attachmentProblem,
+  checkReportProblem,
+  checkReportSignInProblem,
   enqueuePullRequest,
   leaveGitHubMergeQueue,
   parseCodeowners,
@@ -15,6 +17,7 @@ import {
   splitRepository,
   updateBranchOnGitHub,
   uploadPullRequestArtifactAttachment,
+  writeCheckReport,
 } from "../github";
 import type {
   ChangeRef,
@@ -51,6 +54,7 @@ type Parts = Required<
     | "memberAccess"
     | "mergedSince"
     | "attach"
+    | "checkReport"
   >
 >;
 
@@ -275,6 +279,19 @@ export function gitHubParts(
           repositoryId: id,
           number: ref.number,
         });
+      }),
+    checkReport: (repository, report, call) =>
+      answered(now, call, async () => {
+        const problem = checkReportProblem(report);
+        if (problem) throw new Refusal(problem);
+        const at = splitRepository(repository);
+        const appId = (await (await account.provider(at)).appId?.()) ?? (await account.app()).appId;
+        // Security: The app's own sign-in, also when a member's token opened the pull request.
+        const repo = await account.signIn(repository, call).catch((error: unknown) => {
+          const reason = checkReportSignInProblem(error, at);
+          throw reason ? new Refusal(reason) : error;
+        });
+        return writeCheckReport({ ...repo, appId }, report);
       }),
   };
 }
