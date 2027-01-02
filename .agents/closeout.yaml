@@ -145,6 +145,18 @@ items:
       - "src/dashboard/src/server/**"
       - "src/workspace/**"
       - "src/worktree-checkout/**"
+  - id: high-risk
+    kind: high-risk
+    gate: beforePR
+    after: [independent-review, security-review]
+    paths:
+      - ".github/workflows/**"
+      - "deploy/**"
+      - "src/auth/**"
+      - "src/credentials/**"
+      - "src/runner-repository-access/**"
+    config:
+      approve_when_reviews_are_clean: true
 profiles:
   docs:
     skip: [lint, typecheck, build-dashboard, knip]
