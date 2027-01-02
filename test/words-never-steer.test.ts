@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
+import { rmSync } from "node:fs";
 import { eq, isNotNull, ne } from "drizzle-orm";
-import { JOB_KIND, WAIT_REASONS } from "../src/core";
+import { FakeClock, JOB_KIND, WAIT_REASONS } from "../src/core";
 import {
   claimNextJob,
   enqueueJob,
@@ -8,24 +9,29 @@ import {
   listCiRounds,
   listJobs,
   listMergeQueues,
+  putWorkspaceUser,
   recordItemPullRequest,
   recordSessionActivitySteps,
   sessionFinishedSteps,
+  syncWorkspaceMember,
   type Db,
 } from "../src/db";
 import { applyBypasses } from "../src/closeout/bypass";
 import type { CommandExec, EvidenceRecord, ResolvedPolicyPresent } from "../src/closeout-spec";
 import { evaluate, PAWS_CLOSEOUT_NAME, PAWS_CLOSEOUT_VERSION } from "../src/closeout-spec/evaluate";
 import { openAfter } from "../src/closeout-spec/policy/after";
-import { mergeWaitActions } from "../src/loop";
+import { mergeWaitActions, pluginSettings } from "../src/loop";
 import { finishOpenedSessions } from "../src/loop/session-done";
 import { parkMerge } from "../src/merge";
 import type { PullCi } from "../src/merge/readiness";
 import type { MergeStep } from "../src/merge/step";
-import type { CodeHost } from "../src/plugins";
+import { definePlugin, type CodeHost } from "../src/plugins";
 import { findOpenQuestion } from "../src/questions";
+import { handlePluginSettings } from "../src/settings";
 import { ownParts } from "../src/workflows/own-steps";
+import { fakeVmProvider } from "./fake-vm-provider";
 import { BEFORE_MERGE, withFlow } from "./flow-run";
+import { tempHome } from "./helpers";
 import { activityFacts } from "./message-keys";
 import {
   createFakeMergeQueue,
@@ -36,8 +42,16 @@ import {
 } from "./merge/advance-harness";
 import { tempStore } from "./pglite";
 import { seed } from "./pglite-fixtures";
+import { workspaceWithRunners } from "./runner-slot-fixture";
 import { startTestWork, testIssue } from "./start-work";
 import { saveTrackerValues, withTrackers } from "./tracker-settings";
+import {
+  busyRunner,
+  HOUR_MS,
+  otherTrackerLimit,
+  runWithFault,
+  signedOut,
+} from "./transient-faults-support";
 
 /* Invariant: Each story runs twice, once with Paws' words and once with every word below replaced.
    The facts stay the same, so the decisions have to be the same. */
@@ -424,3 +438,105 @@ test("a check that never ran stays open, and one that isn't needed doesn't, with
     late: ["timed_out", "not_started"],
   });
 });
+
+/* Why: Only what an error says. Whoever catches it may still read what it is. */
+function saying(words: Words, error: Error): Error {
+  if (words.changed)
+    for (let current: unknown = error; current instanceof Error; current = current.cause)
+      current.message = OTHER;
+  return error;
+}
+
+test("a signed-out agent asks, and a busy runner and a tracker's limit wait, with other words", async () => {
+  const story = async (words: Words) => {
+    const after = async (
+      error: () => Error,
+      fault: Partial<Parameters<typeof runWithFault>[0]>,
+    ) => {
+      const given = { times: Infinity, ...fault, error: () => saying(words, error()) };
+      const { state, states, questions, errors, faults } = await runWithFault(given);
+      return {
+        state: state === "recovering" ? "running" : state,
+        failed: states.includes("failed"),
+        asked: questions.length,
+        errors: errors.length,
+        again: faults > 1,
+      };
+    };
+    return {
+      signedOut: await after(signedOut, {}),
+      busy: await after(busyRunner, { clock: new FakeClock(Date.now()), untilMs: HOUR_MS }),
+      limited: await after(otherTrackerLimit, { times: 1 }),
+    };
+  };
+  const quiet = { failed: false, asked: 0, errors: 0 };
+  expect(await sameDecisions(story)).toMatchObject({
+    signedOut: { state: "awaiting_input", failed: false, asked: 1, again: false },
+    busy: { ...quiet, state: "running", again: true },
+    limited: { ...quiet, state: "merge_queue" },
+  });
+}, 240_000);
+
+test("settings that someone else changed are refused, and wrong ones too, with other words", async () => {
+  const definition = definePlugin({
+    ...fakeVmProvider().plugin.definition,
+    settings: {
+      ...{ schemaVersion: 1, scope: "workspace", defaults: {}, repoOverrideKeys: [], secrets: [] },
+      schema: {
+        type: "object",
+        properties: { count: { type: "integer", minimum: 1 } },
+        additionalProperties: false,
+      },
+    },
+  });
+  const story = async (words: Words) => {
+    const { db, close } = await tempStore();
+    const home = tempHome();
+    try {
+      const { workspace } = await workspaceWithRunners(db);
+      const person = { linearUserId: "linear-u1", name: "Ada", email: "ada@example.test" };
+      await putWorkspaceUser(db, { id: "u1", ...person });
+      await syncWorkspaceMember(db, {
+        ...{ workspaceId: workspace.id, userId: "u1", role: "admin" },
+        ...{ active: true, teamIds: [], now: 1 },
+      });
+      const installations = [{ definition }];
+      const settings = pluginSettings(db, async () => workspace.id, { installations });
+      const origin = "http://127.0.0.1:8787";
+      const save = async (expectedRevision: number, count: number) => {
+        const body = JSON.stringify({
+          id: "vm-provider:fake",
+          expectedRevision,
+          values: { count },
+        });
+        const headers = { "content-type": "application/json", "x-paws-csrf": "csrf", origin };
+        const request = new Request(origin + "/api/settings/plugins", {
+          ...{ method: "PUT", headers, body },
+        });
+        const answer = await handlePluginSettings(request, {
+          ...{ home, store: db, csrfToken: "csrf", trustedOrigin: origin },
+          principal: {
+            ...{ workspaceId: workspace.id, userId: "u1", role: "admin" },
+            ...{ authenticatedAt: 0, teamIds: [] },
+          },
+          plugins: {
+            installations,
+            forWorkspace: () => ({
+              ...settings,
+              update: (...saved) =>
+                settings.update(...saved).catch((error: Error) => {
+                  throw saying(words, error);
+                }),
+            }),
+          },
+        });
+        return answer.status;
+      };
+      return [await save(0, 3), await save(0, 4), await save(1, 4), await save(2, 0)];
+    } finally {
+      await close();
+      rmSync(home, { recursive: true, force: true });
+    }
+  };
+  expect(await sameDecisions(story)).toEqual([200, 409, 200, 400]);
+}, 60_000);
