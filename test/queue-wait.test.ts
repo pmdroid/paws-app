@@ -156,7 +156,7 @@ test("a queued VM has a session wait without a slot position and the timeout use
     waitFaces: () => new Map(),
     jobCurrentSteps: () => syncSteps(() => true),
     askMissingModelSteps: () => syncSteps(() => false),
-    fixAttemptLimitSteps: () => syncSteps(() => 3),
+    fixAttemptLimit: async () => 3,
   };
   try {
     const item = await insertQueuedItem(db, {

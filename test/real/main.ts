@@ -14,6 +14,8 @@ const USAGE = `Usage: bun run verify:real <command> [--on boat|exe-dev]
   clean-up [--dry]        delete the VMs that stopped runs left behind
   vm [--agent scripted]   one VM's whole life
   issue                   one issue to its merge on a real VM, with no Linear or GitHub
+  issue <case>            the same with trouble around its pull request: conflict, comments or
+                          failed-check, or with -stuck after it, which ends as a question
   paws                    keep the test Paws open, to connect GitHub and Linear
   linear finished         one Linear issue, from Paws' start to its merge
 
@@ -25,7 +27,8 @@ async function main(args: string[]): Promise<boolean> {
   const at = args.indexOf("--on");
   const only = at < 0 ? undefined : (args[at + 1] ?? "");
   const command = args.filter((_, index) => at < 0 || (index !== at && index !== at + 1)).join(" ");
-  switch (command) {
+  const rest = /^issue (.+)$/.exec(command)?.[1];
+  switch (rest ? "issue" : command) {
     case "clean-up":
     case "clean-up --dry": {
       const accounts = realSettings("provider", process.env, only).map((one) => vmAccount(one));
@@ -44,7 +47,11 @@ async function main(args: string[]): Promise<boolean> {
       const settings = realSettings("vm", process.env, only);
       // Why: The stand-ins bring much of the test code, and the hourly clean-up needs none of it.
       const { issueCommand } = await import("./issue-command");
-      return realRuns(settings, issueCommand, started());
+      const { PULL_REQUEST_CASES } = await import("./pull-request-run");
+      const names = Object.keys(PULL_REQUEST_CASES) as (keyof typeof PULL_REQUEST_CASES)[];
+      const name = names.find((one) => one === rest) ?? null;
+      if (rest && !name) throw new Error(USAGE);
+      return realRuns(settings, (run) => issueCommand({ ...run, name }), started());
     }
     case "linear finished":
       return realRuns(realSettings("linear", process.env, only), linearCommand, started());

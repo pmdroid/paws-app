@@ -40,6 +40,12 @@ export function* rebaseBudgetForSteps(
   return rebaseBudget(yield* listRebaseReturnsSteps(q, itemId, turn), conflict, now);
 }
 
+/* Invariant: Reads what the restart needs from the repository before the transaction starts. */
+export type PrepareRestart = (
+  item: WorkItemRecord,
+  reason: (typeof RESTART_REASONS)[MergeReturnReason],
+) => Promise<MergeRestart>;
+
 const RESTART_REASONS = {
   "rebase-conflict": "conflict",
   "ci-failed": "ci",
@@ -82,7 +88,7 @@ export function* postMergeConflictSteps(
 }
 
 type MergeReturn = {
-  itemId: string;
+  item: WorkItemRecord;
   reason: MergeReturnReason;
   admit: (q: Q, returns: number) => Steps<boolean>;
   handoff: string;
@@ -92,18 +98,23 @@ type MergeReturn = {
   announce: (q: Q, running: WorkItemRecord, attempt: number, key: string) => Steps<unknown>;
   failedChecks?: readonly FailedCiCheck[];
   pullNumber?: number | null;
-  restart?: MergeRestart;
+  prepareRestart?: PrepareRestart;
   conflict?: MergeConflictNotice;
 };
 
 export async function returnToAgent(store: Db, input: MergeReturn): Promise<boolean> {
-  const returned = await store.transaction((q) => returnToAgentSteps(q, input));
+  const restart = await input.prepareRestart?.(input.item, RESTART_REASONS[input.reason]);
+  const returned = await store.transaction((q) => returnToAgentSteps(q, input, restart));
   if (returned?.armed) emitJobReady(store);
   return returned !== null;
 }
 
-function* returnToAgentSteps(q: Q, input: MergeReturn): Steps<{ armed: boolean } | null> {
-  const current = yield* getWorkItemSteps(q, input.itemId);
+function* returnToAgentSteps(
+  q: Q,
+  input: MergeReturn,
+  restart: MergeRestart = restartSteps,
+): Steps<{ armed: boolean } | null> {
+  const current = yield* getWorkItemSteps(q, input.item.id);
   if (!current || current.state !== "merge_queue" || current.cancelRequested) return null;
   const turn = yield* latestHumanTurnSteps(q, current.id);
   const returns =
@@ -130,7 +141,7 @@ function* returnToAgentSteps(q: Q, input: MergeReturn): Steps<{ armed: boolean }
       ...(input.conflict && { headBefore: input.conflict.head }),
     },
   };
-  const restarted = (yield* (input.restart ?? restartSteps)(q, current, handoff)) ?? {
+  const restarted = (yield* restart(q, current, handoff)) ?? {
     id: null,
     armed: false,
   };

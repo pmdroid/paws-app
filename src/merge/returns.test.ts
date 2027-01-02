@@ -45,7 +45,7 @@ async function queued() {
 async function sendBack(db: Awaited<ReturnType<typeof queued>>, limit = 3) {
   const announced: string[] = [];
   const sent = await returnToAgent(db, {
-    itemId: "eng-1",
+    item: (await getWorkItem(db, "eng-1"))!,
     reason: "rebase-conflict",
     admit: (_q, returns) => syncSteps(() => returns < limit),
     handoff: "rebase",
@@ -62,7 +62,7 @@ describe("merge returns", () => {
     const db = await queued();
     expect(
       await returnToAgent(db, {
-        itemId: "eng-1",
+        item: (await getWorkItem(db, "eng-1"))!,
         reason: "ci-failed",
         admit: () => syncSteps(() => true),
         handoff: "fix ci",

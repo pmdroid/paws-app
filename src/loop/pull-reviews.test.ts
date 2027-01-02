@@ -28,7 +28,6 @@ import {
   recordItemPullRequest,
   listJobs,
   listOutbox,
-  syncSteps,
 } from "../db";
 import { advanceMerge, type MergeCapabilities } from "../merge";
 import { findOpenQuestion } from "../questions";
@@ -132,7 +131,7 @@ async function setup(
       });
       return left === "left" ? "removed" : left;
     },
-    fixRoundLimit: () => syncSteps(() => limit),
+    fixAttemptLimit: async () => limit,
     closeoutFindings: async () => findings,
     session: (item) => item.sessionKey,
     flush: async () => {},

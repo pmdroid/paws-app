@@ -164,7 +164,7 @@ export async function removeVmNow(
   },
 ): Promise<void> {
   const { store, account, network, itemId, say } = run;
-  say("Deleting the VM, because the run stopped early.");
+  say("Deleting the VM of this run.");
   try {
     // Why: Paws must not make the VM again while this run deletes it. Work that ended can't be cancelled.
     await applyWorkItemEvent(store, itemId, "cancel").catch((error) => {

@@ -32,7 +32,7 @@ type Case = { title: string; description: string };
  * through without a second try. Linear, GitHub and the VM provider say whether it really happened.
  */
 export async function linearRun(run: LinearRun): Promise<void> {
-  const { store, runId, linear, github, account, steps, say, wait } = run;
+  const { store, runId, linear, github, steps, say, wait } = run;
   const { step } = steps;
   const file = `runs/${runId}.txt`;
   let itemId: string | undefined;
@@ -80,16 +80,8 @@ export async function linearRun(run: LinearRun): Promise<void> {
           throw new Error(`${error.message} It shows ${JSON.stringify(seen)}.`);
         });
       });
-    await step(`The VM is gone, in Paws and at ${account.title}`, async () => {
-      await until(
-        "Paws' delete of the VM",
-        async () => (await pawsRecords(store, id)).vms.every(({ deletedAt }) => deletedAt !== null),
-        { withinMs: 10 * MINUTE, wait },
-      );
-      for (const { providerVmId } of (await pawsRecords(store, id)).vms)
-        if (providerVmId) await goneAtProvider(account, providerVmId, wait);
-      ended = true;
-    });
+    await vmGone(run, id);
+    ended = true;
   } finally {
     // Why: An issue can become work after the run gave up waiting for it.
     itemId ??= (await itemOf(issueId)) ?? undefined;
@@ -100,16 +92,7 @@ export async function linearRun(run: LinearRun): Promise<void> {
   }
 
   function itemOf(externalId: string) {
-    return store.run(function* (q) {
-      const { workItem } = q.t;
-      const row = yield* q.one(
-        q.orm
-          .select({ id: workItem.id })
-          .from(workItem)
-          .where(eq(workItem.issueExternalId, externalId)),
-      );
-      return row?.id ?? null;
-    });
+    return itemOfIssue(store, externalId);
   }
 
   // Why: A question or a failure waits for a person, and this run has none.
@@ -120,4 +103,34 @@ export async function linearRun(run: LinearRun): Promise<void> {
     if (item?.state === "failed") throw new Error("The work failed.");
     return TERMINAL_WORK_ITEM_STATES.some((state) => state === item?.state) ? records : null;
   }
+}
+
+/* Why: Paws itself deletes the VM of finished work. */
+export async function vmGone(
+  { store, account, steps, wait }: Pick<LinearRun, "store" | "account" | "steps" | "wait">,
+  itemId: string,
+) {
+  await steps.step(`The VM is gone, in Paws and at ${account.title}`, async () => {
+    const vms = async () => (await pawsRecords(store, itemId)).vms;
+    await until(
+      "Paws' delete of the VM",
+      async () => (await vms()).every(({ deletedAt }) => deletedAt !== null),
+      { withinMs: 10 * MINUTE, wait },
+    );
+    for (const { providerVmId } of await vms())
+      if (providerVmId) await goneAtProvider(account, providerVmId, wait);
+  });
+}
+
+export function itemOfIssue(store: Db, externalId: string) {
+  return store.run(function* (q) {
+    const { workItem } = q.t;
+    const row = yield* q.one(
+      q.orm
+        .select({ id: workItem.id })
+        .from(workItem)
+        .where(eq(workItem.issueExternalId, externalId)),
+    );
+    return row?.id ?? null;
+  });
 }

@@ -8,7 +8,9 @@ import { gitForGitHub, gitHubOverFetch } from "../proofs/fixtures/github-over-fe
 import { connectGitHub } from "../proofs/fixtures/standalone-github";
 import { fixtureGitHub, type ProofContext } from "../proofs/harness";
 import { publicRepository } from "./github";
+import { caseGitHub, pullRequestRepository, type PullRequestCaseName } from "./pull-request-run";
 import type { RealPaws } from "./paws";
+import { check } from "./steps";
 
 const REPOSITORY = "acme/widgets";
 const FOLDER = join(import.meta.dir, "repository");
@@ -25,13 +27,18 @@ type Code = Pick<ProofContext, "github" | "origin">;
 /* Why: A VM asks only Paws for code and GitHub's answers, so the stand-in can stay in this process.
  * Every other address keeps its real answer.
  */
-export async function standInGitHub(root: string) {
+export async function standInGitHub(
+  root: string,
+  runId: string,
+  name: PullRequestCaseName | null = null,
+) {
   mkdirSync(root, { recursive: true, mode: 0o700 });
   const origin = join(root, "origin.git");
-  await copySeededRepo(repositoryFiles, origin);
+  await copySeededRepo(pullRequestRepository(repositoryFiles), origin);
   const pulls = createFakeGitHub();
-  const code = { origin, github: fixtureGitHub({ pulls, origin, repository: REPOSITORY }) };
-  const github = gitHubOverFetch(code, root);
+  const fixture = fixtureGitHub({ pulls, origin, repository: REPOSITORY });
+  const live = caseGitHub({ origin, github: fixture }, name, runId);
+  const github = gitHubOverFetch(live.code, root);
   const realGit = gitForGitHub(root, origin);
   const native = globalThis.fetch;
   globalThis.fetch = Object.assign(
@@ -41,8 +48,9 @@ export async function standInGitHub(root: string) {
     { preconnect: native.preconnect },
   );
   return {
-    ...{ code, fields: github.fields },
+    ...{ live, fields: github.fields },
     async stop() {
+      await live.stop();
       globalThis.fetch = native;
       realGit();
       await github.stop();
@@ -58,6 +66,25 @@ export async function connectStandIn(
   await send("/api/workspaces/github-app", fields);
   const ask = (path: string) => request(path, { redirect: "manual" });
   await connectGitHub({ ask, send }, workspaceId);
+}
+
+/* Why: Paws hears a comment only from a member whose GitHub account it knows. The stand-in signs in
+ * everybody as its one person.
+ */
+export async function linkPerson({ cookie, request }: RealPaws) {
+  const pressed = await request("/api/settings/plugins/actions", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ pluginId: "code-host:github", action: "link" }),
+  });
+  check(pressed.ok, `Paws answered ${pressed.status} to the link of a GitHub account.`);
+  const { result } = (await pressed.json()) as { result: { url: string } };
+  const [browser] = pressed.headers.getSetCookie()[0]!.split(";");
+  const state = new URL(result.url).searchParams.get("state");
+  const back = await request(`/auth/github-attribution/callback?state=${state}&code=fixture`, {
+    ...{ redirect: "manual", headers: { cookie: `${cookie}; ${browser}` } },
+  });
+  check(back.status === 303, `Paws answered ${back.status} after the sign-in at GitHub.`);
 }
 
 /* Why: What a run needs in place of Linear's and GitHub's own answers. */
