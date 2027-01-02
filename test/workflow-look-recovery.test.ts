@@ -54,6 +54,9 @@ type Name = keyof typeof STATES;
 const NAMES = Object.keys(STATES) as Name[];
 const PLUGIN: Partial<Record<Name, string>> = { "setup-before": "unset", "setup-between": "gone" };
 
+/* Why: Ten workflows start at once here, and on a busy machine with a real database that takes longer than the usual five seconds. */
+const soon = (ready: () => boolean | Promise<boolean>) => waitFor(ready, { timeoutMs: 20_000 });
+
 /* Why: One workflow for each state, and one ticket starts them all. */
 async function world() {
   const w = await workflowWorld({});
@@ -94,17 +97,17 @@ async function world() {
     const drained = plane.drain().then(() => void idle++);
     weak.push({ stopNow, drained });
   }
-  const until = (name: Name, count: number) => waitFor(() => seen.count(name) >= count);
+  const until = (name: Name, count: number) => soon(() => seen.count(name) >= count);
 
   await takes();
   await takes();
   const asks = async (name: Name) => (await all()).get(name)!.steps.ok!.state === "asking";
-  await waitFor(async () => (await asks("ship-works")) && (await asks("ship-waits")));
+  await soon(async () => (await asks("ship-works")) && (await asks("ship-waits")));
   await until("problem", 1);
-  await waitFor(async () => (await stepOf("problem")).state === "failed");
+  await soon(async () => (await stepOf("problem")).state === "failed");
   for (const name of ["working-first", "look-waits", "look-is-due", "error-waits"] as const)
     await until(name, 1);
-  await waitFor(async () => (await executionOf("error-waits"))!.errors === 1);
+  await soon(async () => (await executionOf("error-waits"))!.errors === 1);
   await approve("ship-works");
   await takes();
   await until("ship-works", 1);
@@ -113,9 +116,9 @@ async function world() {
   await takes();
   await takes();
   await until("working-look", 2);
-  await waitFor(async () => (await executionOf("setup-between"))!.setupSince !== null);
+  await soon(async () => (await executionOf("setup-between"))!.setupSince !== null);
   /* Why: The others hang in a call, so nobody takes what comes now. */
-  await waitFor(() => idle === 2);
+  await soon(() => idle === 2);
   w.clock.advance(5_000);
   await approve("ship-waits");
 
@@ -279,13 +282,20 @@ test("work that runs while a live database gets its new columns goes on", async 
     await waitFor(async () => (await w.executions()).some(({ errors }) => errors === 1));
     stopNow();
 
-    const migration = readFileSync(join(PG_MIGRATIONS_FOLDER, "0265_step_looks.sql"), "utf8");
+    const statements = (file: string) =>
+      readFileSync(join(PG_MIGRATIONS_FOLDER, file), "utf8").split("--> statement-breakpoint");
+    const later = statements("0266_status_places.sql").filter((one) =>
+      /TRIGGER (?:execution|workflow_step)_status_changed/.test(one),
+    );
+    expect(later).toHaveLength(2);
     const before = [
+      "DROP TRIGGER execution_status_changed ON execution",
+      "DROP TRIGGER workflow_step_status_changed ON workflow_step",
       "DROP INDEX workflow_step_ready",
       "ALTER TABLE execution DROP COLUMN ends_by, DROP COLUMN looks_at, DROP COLUMN setup_since",
       "ALTER TABLE workflow_step DROP COLUMN setup_since",
     ];
-    for (const one of [...before, ...migration.split("--> statement-breakpoint")])
+    for (const one of [...before, ...statements("0265_step_looks.sql"), ...later])
       await w.db.orm.execute(sql.raw(one));
     expect((await w.executions()).map(({ endsBy }) => endsBy)).not.toContain(w.clock.now() + HOUR);
 

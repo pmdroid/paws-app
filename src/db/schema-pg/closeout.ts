@@ -1,5 +1,7 @@
 import {
   CLOSEOUT_ITEM_STATES,
+  CLOSEOUT_CHECK_CODES,
+  CLOSEOUT_HELP_CAUSES,
   CLOSEOUT_STEP_KINDS,
   CLOSEOUT_STEP_STATES,
   EVIDENCE_UPLOAD_STATES,
@@ -53,6 +55,7 @@ export const closeoutStep = pgTable(
     state: text({ enum: CLOSEOUT_STEP_STATES }).notNull(),
     command: text().notNull(),
     detail: text(),
+    code: text({ enum: CLOSEOUT_CHECK_CODES }),
     attempt: bigint({ mode: "number" }).notNull(),
     timeoutSeconds: bigint("timeout_seconds", { mode: "number" }),
     startedAt: bigint("started_at", { mode: "number" }),
@@ -92,6 +95,10 @@ export const closeoutStep = pgTable(
       sql`state IN ( 'pending', 'running', 'passed', 'failed', 'blocked', 'skipped', 'exhausted' )`,
     ),
     check("closeout_step_check_3", sql`timed_out IN (0, 1)`),
+    check(
+      "closeout_step_code",
+      sql`code IS NULL OR code IN ( 'setup_failed', 'no_path_matches', 'paths_unreadable', 'policy_changed', 'timed_out', 'not_started', 'carried', 'from_turn' )`,
+    ),
     check("closeout_step_check_4", sql`truncated IN (0, 1)`),
     check("closeout_step_check_5", sql`duration_ms IS NULL OR duration_ms >= 0`),
     check("closeout_step_check_6", sql`tokens IS NULL OR tokens >= 0`),
@@ -118,8 +125,20 @@ export const closeoutRecovery = pgTable(
     failedChecks: jsonb("failed_checks").notNull(),
     retryBaseline: jsonb("retry_baseline").notNull(),
     summary: text().notNull(),
+    cause: text({ enum: CLOSEOUT_HELP_CAUSES }),
+    causeCommit: text("cause_commit"),
   },
-  (table) => [index("closeout_recovery_item").on(table.itemId)],
+  (table) => [
+    index("closeout_recovery_item").on(table.itemId),
+    check(
+      "closeout_recovery_cause",
+      sql`cause IS NULL OR cause IN ( 'preparation_failed', 'branch_rewritten', 'no_session_model', 'host_unreachable' )`,
+    ),
+    check(
+      "closeout_recovery_cause_commit",
+      sql`(cause IS NOT DISTINCT FROM 'branch_rewritten') = (cause_commit IS NOT NULL)`,
+    ),
+  ],
 );
 
 export const evidence = pgTable(

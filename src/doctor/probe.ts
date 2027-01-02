@@ -155,8 +155,11 @@ async function pawsConfigFact(
       if (!repo) return `${name}: repository must be owner/name`;
       try {
         const path = mirrorPath(home, repo.owner, repo.repo);
-        const { error } = await readRepositoryConfig(path, { git });
-        return error === undefined ? null : `${name}: ${error}`;
+        const { error, vm } = await readRepositoryConfig(path, { git });
+        if (error !== undefined) return `${name}: ${error}`;
+        return vm.providers
+          ? null
+          : `${name}: ${REPOSITORY_CONFIG_PATH} has no vm.providers, so it gets no new VM`;
       } catch (error) {
         journalCaught(error, "probe.pawsConfigFact.read", null);
         const detail = error instanceof Error ? error.message : String(error);

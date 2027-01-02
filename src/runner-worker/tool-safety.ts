@@ -1,5 +1,12 @@
 import { gunzipSync } from "node:zlib";
-import type { RunnerTool } from "../runner-protocol";
+import type { RunnerTool, RunnerToolFailure } from "../runner-protocol";
+
+/* Why: It stays a plain error, so the message for people keeps its words. */
+export const toolError = (kind: RunnerToolFailure, message: string) =>
+  Object.assign(new Error(message), { toolFailure: kind });
+
+export const toolFailureOf = (error: unknown): RunnerToolFailure | undefined =>
+  (error as Partial<ReturnType<typeof toolError>> | null)?.toolFailure;
 
 /* Security: We never extract paths onto the host. Read one regular member from a checked,
  * bounded gzip archive, rejecting ambiguities and extended headers rather than interpreting them. */
@@ -58,7 +65,8 @@ type Fields = NonNullable<NonNullable<RunnerTool["stage"]>["outputJsonFields"]>;
 /* Security: A scanner that declares an exact row format never persists arbitrary stdout. */
 export function validateToolOutput(bytes: Buffer, fields?: Fields): Buffer {
   if (!fields) return bytes;
-  const fail = () => new Error("The check tool did not return its declared safe JSON rows.");
+  const fail = () =>
+    toolError("output_format", "The check tool did not return its declared safe JSON rows.");
   let rows: unknown;
   try {
     rows = JSON.parse(bytes.toString("utf8"));

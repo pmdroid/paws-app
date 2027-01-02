@@ -1,11 +1,6 @@
 export { deliveryKinds } from "./delivery-kinds";
 export { languageRepositoryReader } from "./language-repositories";
-export {
-  KEEPALIVE_MS,
-  LINEAR_STALE_MS,
-  activityFromAcpEvent,
-  createAcpActivityReporter,
-} from "./activity";
+export { activityFromAcpEvent, createAcpActivityReporter } from "./activity";
 export { activityDetail } from "./activity-policy";
 export { hintedRepository, repositoryAnswer } from "./repository-selection";
 export {
@@ -79,7 +74,6 @@ export { publishingCloseoutProgress } from "./closeout-progress";
 
 export { askMergeDeadlineSteps, mergeWaitActions } from "./merge-deadlines";
 export { repositoryAtPath } from "./repository-location";
-export { reportIssueVmPhaseSteps } from "./issue-vm-progress";
 export { refreshCloseoutPolicySummary } from "./closeout-policy-summary";
 export { closeoutRouteFor } from "./closeout-route";
 

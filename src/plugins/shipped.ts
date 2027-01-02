@@ -21,6 +21,7 @@ export const SHIPPED_PLUGIN_IDS: Readonly<Record<PluginDefinition["kind"], reado
     "ci-main",
     "findings",
     "high-risk",
+    "issue-match",
     "mcp",
     "mcp-access",
     "page-speed",
@@ -172,6 +173,13 @@ export const MOVED_PLUGINS: readonly MovedPlugin[] = [
     id: "workflows",
     label: "Workflows",
     package: "@pmdroid/paws-plugin-workflows",
+    release: null,
+  },
+  {
+    kind: "extension",
+    id: "issue-match",
+    label: "Issue match",
+    package: "@pmdroid/paws-plugin-issue-match",
     release: null,
   },
   {

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { REJECTED_COMMITS } from "../core";
 import { RunnerAccountSchema } from "./accounts";
 import { RunnerArtifactSchema } from "./artifacts";
 import { RUNNER_HANDOVER_FAILURES } from "./commands";
@@ -7,6 +8,26 @@ import { HostToolArgumentsSchema } from "./host-tools";
 export const RUNNER_RESULT_BODY_LIMIT = 1_048_576;
 const resultMetadataBudget = 131_072;
 const usageCount = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
+
+export const RUNNER_TOOL_FAILURES = [
+  "timed_out",
+  "checksum",
+  "download",
+  "size_limit",
+  "configuration",
+  "history",
+  "https_destination",
+  "output_format",
+  "shared_runner",
+  "sandbox",
+] as const;
+export type RunnerToolFailure = (typeof RUNNER_TOOL_FAILURES)[number];
+
+/* Security: The kind and the commits only. Names and addresses of their authors stay in the message. */
+export const CommitAttributionSchema = z.strictObject({
+  kind: z.enum(["author", "coauthor"]),
+  commits: z.array(z.string().regex(/^[a-f0-9]{40}$/)).max(REJECTED_COMMITS),
+});
 
 export const RunnerResultSchema = z.strictObject({
   executionId: z.string().regex(/^[0-7][0-9A-HJKMNP-TV-Z]{25}$/),
@@ -108,6 +129,8 @@ export const RunnerResultSchema = z.strictObject({
         .max(100),
     })
     .optional(),
+  attribution: CommitAttributionSchema.optional(),
+  toolFailure: z.enum(RUNNER_TOOL_FAILURES).optional(),
 });
 
 export type RunnerResult = z.infer<typeof RunnerResultSchema>;
@@ -146,6 +169,8 @@ export const RunnerHelperResultSchema = RunnerResultSchema.omit({
   handedOver: true,
   handoverFailure: true,
   missingObjects: true,
+  attribution: true,
+  toolFailure: true,
 }).extend({
   role: z.literal("implementer"),
   text: z

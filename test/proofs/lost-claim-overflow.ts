@@ -15,6 +15,7 @@ import {
 import { NOW, workspaceWithRunners } from "../runner-slot-fixture";
 import { seedSettings } from "../saved-settings";
 import type { Proof } from "./harness";
+import { listing } from "../vm-providers";
 
 const clock = new FakeClock(NOW);
 let store: Db;
@@ -39,7 +40,7 @@ export default {
             memberUserId: scope.ownerUserId,
             itemId,
             now,
-            repository: { kind: "none" },
+            repository: listing("exe-dev"),
             providers: ["exe-dev"],
             create: options?.create,
           })

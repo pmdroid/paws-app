@@ -10,6 +10,7 @@ import {
   type Step,
   type Trigger,
 } from "../plugins";
+import { checkedSettings } from "./model-pick";
 
 export { after, before, FAILED, list, ways };
 export const DECISION = "paws/decision";
@@ -122,14 +123,15 @@ export function problems(kit: Kit, definition: Definition): string[] {
       say(`No installed plugin has the step ${own.use}.`);
       continue;
     }
-    const checked = (part.settings ?? z.strictObject({})).safeParse(own.with);
+    const { checked, wrong } = checkedSettings(part, own.with);
+    if (wrong) say(wrong);
     if (!checked.success) say(words(checked.error));
     if (own.title !== undefined && !isPlain(own.title)) say("its title has to be plain text.");
     for (const [name, line] of Object.entries(own.says ?? {})) {
       const { states = {} } = part;
-      const wrong = Object.hasOwn(states, name) ? lineProblem(states[name]!, line) : null;
+      const odd = Object.hasOwn(states, name) ? lineProblem(states[name]!, line) : null;
       if (!Object.hasOwn(states, name)) say(`${own.use} has no state ${name}.`);
-      else if (wrong) say(`what it says for ${name} ${wrong}.`);
+      else if (odd) say(`what it says for ${name} ${odd}.`);
     }
     for (const name of Object.keys(own.takes))
       if (!Object.hasOwn(part.takes, name)) say(`${own.use} has no input ${name}.`);
@@ -168,7 +170,7 @@ export function problems(kit: Kit, definition: Definition): string[] {
     for (const { step: from, choice } of ways(own.when)) {
       const source = steps[from];
       const about = source && kit.steps.get(source.use);
-      const settings = about && (about.settings ?? z.strictObject({})).safeParse(source.with);
+      const settings = about && checkedSettings(about, source.with).checked;
       const choices = settings?.success ? (about?.choices?.(settings.data) ?? []) : [];
       if (choices.includes(FAILED)) say(`${from} can't have a choice named ${FAILED}.`);
       else if (choice === FAILED && source) {

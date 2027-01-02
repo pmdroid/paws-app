@@ -1,6 +1,7 @@
 import { storedRow } from "./stored-row";
 import {
   CLOSEOUT_STEP_STATES,
+  type CloseoutCheckCode,
   type CloseoutStepCause,
   type CloseoutStepKind,
   type CloseoutStepState,
@@ -70,6 +71,7 @@ export type CloseoutStepWrite = {
   state: CloseoutStepState;
   command: string;
   detail: string | null;
+  code?: CloseoutCheckCode | null;
   attempt: number;
   timeoutSeconds: number | null;
   startedAt: number | null;
@@ -131,6 +133,7 @@ export function* stopRunningCloseoutSteps(
       .set({
         state: "blocked",
         detail: `Stopped: ${reason}`,
+        code: null,
         finishedAt: now,
         liveTail: null,
         liveAt: null,
@@ -376,6 +379,7 @@ export function* upsertCloseoutStepSteps(
     state: step.state,
     command,
     detail: step.detail,
+    code: step.code ?? null,
     attempt,
     timeoutSeconds: step.timeoutSeconds,
     startedAt,
@@ -852,6 +856,7 @@ function mapStep(row: StepRow): CloseoutStepRecord {
     state: row.state,
     command: row.command,
     detail: row.detail,
+    code: row.code,
     attempt: row.attempt,
     timeoutSeconds: row.timeoutSeconds,
     startedAt: row.startedAt,
@@ -1102,6 +1107,7 @@ export function* applyRunnerCloseoutStepSteps(
           timedOut: 0,
           durationMs: null,
           detail: null,
+          code: null,
           failedTests: null,
           testSelection: null,
         }

@@ -12,8 +12,20 @@ import {
   type RunnerAgentCredential,
   type RunnerAgentCredentialStore,
   type RunnerCommand,
+  type RunnerRefusal,
 } from "../runner-protocol";
 import { RunnerRequestError, isTemporaryFailure } from "./transport";
+
+export type AgentSignInCode = Extract<RunnerRefusal, "sign_in_refused" | "sign_in_retry">;
+
+export class AgentSignInError extends Error {
+  constructor(
+    readonly code: AgentSignInCode,
+    options?: ErrorOptions,
+  ) {
+    super(code === "sign_in_refused" ? SIGN_IN_REFUSED : SIGN_IN_RETRY, options);
+  }
+}
 
 type Target = {
   account: RunnerAccount;
@@ -103,7 +115,7 @@ export function commandCredentials(
     const { id } = command;
     const target = commandTarget(command);
     if (!target || !files || (!target.own && (!files.writeProvider || !files.removeProvider)))
-      throw Error(SIGN_IN_RETRY);
+      throw new AgentSignInError("sign_in_retry");
     const { own, account, margin } = target;
     const entry: Held = held.get(id) ?? { target, own, version: -1, expiresAt: 0 };
     held.set(id, entry);
@@ -150,17 +162,16 @@ export function commandCredentials(
     };
     entry.pending = refresh()
       .catch((error: unknown) => {
-        if (
-          error instanceof RunnerRequestError &&
-          error.status === 409 &&
-          error.reason === SIGN_IN_REFUSED
-        )
-          throw Error(SIGN_IN_REFUSED);
+        if (error instanceof RunnerRequestError && error.code === "sign_in_refused")
+          throw new AgentSignInError("sign_in_refused");
         const transient = isTemporaryFailure(error);
         if (transient && held.get(id) === entry && entry.version >= 0 && entry.expiresAt > now())
           return;
         // Security: An error from a plugin's sign-in can hold the sign-in itself.
-        throw Error(SIGN_IN_RETRY, own || transient ? { cause: error } : undefined);
+        throw new AgentSignInError(
+          "sign_in_retry",
+          own || transient ? { cause: error } : undefined,
+        );
       })
       .finally(() => {
         entry.pending = undefined;

@@ -81,6 +81,50 @@ for (const [reason, duration] of [
     expect(await listOpenQuestions(db)).toHaveLength(0);
   });
 }
+const QUESTION = " What should Paws do?";
+const WAITED =
+  " Paws keeps checking. Reply with guidance to send the task back to its agent, or stop the task.";
+test.each<[string, MergeReason, object, string]>([
+  [
+    "an approval",
+    "review",
+    { fact: { code: "approval" } },
+    `${link}\n\nWaiting for an approving review on the pull request.${QUESTION}`,
+  ],
+  [
+    "an approval before the merge queue",
+    "review",
+    { fact: { code: "approval", queue: true } },
+    `${link}\n\nWaiting for an approving review on pull request #11. It joins the pmdroid/paws-app merge queue once approved.${QUESTION}`,
+  ],
+  [
+    "open threads",
+    "review",
+    { fact: { code: "threads", open: 1 }, asks: { threads: [`${link}#discussion_r1`] } },
+    `Waiting for 1 unresolved review thread: ${link}#discussion_r1${QUESTION}`,
+  ],
+  [
+    "reviews it can't read",
+    "review_unreadable",
+    {},
+    `${link}\n\nCould not read the pull request's reviews.${QUESTION}`,
+  ],
+  [
+    "the code host's own rule",
+    "github_review",
+    { link, said: "Waiting on code owner review from acme/web.", fact: { code: "approval" } },
+    `${link} has waited 24 hours for a review before it can join the GitHub merge queue. Waiting on code owner review from acme/web.${WAITED}`,
+  ],
+])("a wait without a line still asks in full about %s", async (_name, reason, detail, body) => {
+  const { db, sweep } = await fixture();
+  await db.transaction((q) =>
+    saveMergeWaitSteps(q, "a", reason, null, NOW, NOW + 60_000, {
+      ...{ repository: "acme/app", ...detail },
+    }),
+  );
+  await sweep(NOW + 24 * hour);
+  expect((await listOpenQuestions(db)).map((question) => question.body)).toEqual([body]);
+});
 test("three blocked merges share a single provider question", async () => {
   const { db, add, sweep, record } = await fixture();
   await add("b");

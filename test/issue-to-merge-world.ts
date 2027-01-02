@@ -124,6 +124,7 @@ export async function issueToMergeWorld(
         ),
       }),
       readMerge: (itemId) => orchestrator.readMerge(itemId),
+      sourceOf: () => null,
       own: { list: () => [] } as unknown as WorkflowOptions["own"],
       helper: {} as WorkflowOptions["helper"],
       machines: {} as WorkflowOptions["machines"],

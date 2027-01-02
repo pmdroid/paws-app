@@ -1,5 +1,6 @@
 import type { GitHubResponse } from "../host-fault";
 import { expect, spyOn, test } from "bun:test";
+import { IssueSourceRateLimit } from "../../../../src/plugins/api";
 import { logTail } from "../helpers";
 import { setJournalSink } from "../../../../src/journal";
 import { fakeMergeReadiness, fakeRequiredChecks, type FakeCheckContext } from "./fake";
@@ -932,14 +933,14 @@ test("a failed read logs the error message with GitHub tokens redacted", async (
   expect(logged.join("\n")).not.toContain("synthetic-token-");
 });
 
-test("a Linear rate limit while minting the token waits instead of blocking the merge", async () => {
+test("a tracker's rate limit while minting the token waits instead of blocking the merge", async () => {
   const f = fixture(() => withChecks([run("build", "SUCCESS")]));
   let mints = 0;
   const waits: string[] = [];
   const result = await waitForReadiness(readMergeReadiness, {
     ...f.input,
     token: async () => {
-      if (++mints <= 4) throw new Error("Linear GraphQL: RATELIMITED");
+      if (++mints <= 4) throw new IssueSourceRateLimit(1_000, "Zzyzx");
       return "synthetic-token-after-reset";
     },
     onWait: async (message) => {

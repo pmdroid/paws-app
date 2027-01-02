@@ -72,7 +72,7 @@ export function* saveMergeWaitSteps(
   q: Q,
   itemId: string,
   reason: MergeReason,
-  line: string,
+  line: string | null,
   now: number,
   lookAt: number,
   detail: Record<string, unknown> = {},

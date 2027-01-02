@@ -12,7 +12,7 @@ import {
   type FullStatus,
   type FixtureItem,
 } from "../../src/dashboard/test/fixtures";
-import { showIssueView, standaloneSession, statusApi, type Screen } from "./screen";
+import { waitForIssueView, standaloneSession, statusApi, type Screen } from "./screen";
 
 const ID = "ENG-102";
 const RUN = "r-102";
@@ -136,13 +136,8 @@ async function showSteer(page: Page): Promise<void> {
 }
 
 async function detailed(page: Page): Promise<void> {
-  await showIssueView(page, "detailed");
+  await waitForIssueView(page);
   await page.locator(".issue-feed-entry").first().waitFor();
-  await showSteer(page);
-}
-
-async function simple(page: Page): Promise<void> {
-  await showIssueView(page, "simple");
   await showSteer(page);
 }
 
@@ -154,7 +149,7 @@ const SCENARIOS: [string, Change][] = [
 ];
 
 const TRANSCRIPT: TranscriptEntry[] = [
-  { at: at("21:20"), kind: "system", text: "Agent turn ended.", session: 1 },
+  { at: at("21:20"), kind: "system", text: "Agent turn ended.", session: 1, turnEnded: true },
   ...ACTIVITY.map((entry) => ({
     ...entry,
     kind: entry.kind === "thought" ? ("system" as const) : entry.kind,
@@ -248,10 +243,21 @@ function standalone(): Record<string, unknown> {
     questions: [],
     activities: [
       {
+        at: at("10:26"),
+        kind: "thought",
+        pawsUpdate: true,
+        body: "Running codex exec review of 6c5932f..d326fc0.",
+      },
+      {
         at: at("10:27"),
         kind: "response",
         body: "Jamie Chen sent a message: Please keep the surrounding text and formatting intact.",
         personMessage: true,
+        message: {
+          name: "Jamie Chen",
+          text: "Please keep the surrounding text and formatting intact.",
+          queued: false,
+        },
       },
     ],
   };
@@ -346,6 +352,7 @@ function standalone(): Record<string, unknown> {
       codeHost: true,
       issueVms: true,
       issueVmAllowance: true,
+      vmProviders: ["host"],
       agent: true,
       delegated: true,
     },
@@ -361,42 +368,29 @@ export default [
     now: NOW,
     ready: ".issue-layout",
     act: async (page: Page) => {
-      await showIssueView(page, "detailed");
+      await waitForIssueView(page);
       await page.locator("#issue-questions").waitFor();
     },
   },
   {
     name: "issue-transcript-start-fresh",
-    path: `/issues/${ID}`,
+    path: `/issues/${ID}#issue`,
     api: startFresh(),
     widths: [1440, 390],
     ready: "[data-issue-session]",
     act: async (page: Page) => {
-      await showIssueView(page, "detailed");
+      await waitForIssueView(page);
       await page.locator("[data-issue-session]").scrollIntoViewIfNeeded();
     },
   },
-  ...SCENARIOS.flatMap(([name, change]): Screen[] => {
-    const api = scenario(change);
-    return [
-      {
-        name: `issue-transcript-${name}-detailed`,
-        path: `/issues/${ID}`,
-        api,
-        widths: [1440, 390],
-        ready: "#issue-steer",
-        act: detailed,
-      },
-      {
-        name: `issue-transcript-${name}-simple`,
-        path: `/issues/${ID}`,
-        api,
-        widths: [1440, 390],
-        ready: "#issue-steer",
-        act: simple,
-      },
-    ];
-  }),
+  ...SCENARIOS.map(([name, change]): Screen => ({
+    name: `issue-transcript-${name}-detailed`,
+    path: `/issues/${ID}#transcript`,
+    api: scenario(change),
+    widths: [1440, 390],
+    ready: ".issue-layout",
+    act: detailed,
+  })),
   {
     name: "issue-transcript-full",
     path: `/runs/${RUN}/transcript`,

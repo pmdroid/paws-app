@@ -13,6 +13,7 @@ import {
 } from "../db";
 import type { ExecutionKinds } from "../executions";
 import type { OwnExtensions, StartWorkflows } from "../extensions";
+import type { RepositorySource } from "../git";
 import type { HelperHost } from "../helper-models";
 import { journalCaught } from "../journal";
 import { askKind, type HELPER_LIMITS, type HelperTools } from "./helper-step";
@@ -41,12 +42,14 @@ export type WorkflowOptions = Readonly<{
     openReader(signal: AbortSignal): { reader: GitReader; pathOf(repository: string): string };
     limits?: Partial<typeof HELPER_LIMITS>;
   }>;
+  /* Invariant: Null for a repository that this Paws doesn't know. */
+  sourceOf(repository: string): RepositorySource | null;
   machines: LookMachines;
   readMerge: ReadMerge;
 }>;
 
 export function createWorkflows(options: WorkflowOptions) {
-  const { store, clock, own, readFolder, helper, machines, readMerge } = options;
+  const { store, clock, own, readFolder, helper, sourceOf, machines, readMerge } = options;
   const now = () => clock.now();
   const kitOf = (workspaceId: string) =>
     offeredKit(own, workspaceId, workFor(store, workspaceId, now));
@@ -96,7 +99,10 @@ export function createWorkflows(options: WorkflowOptions) {
   const sources = () => store.run(workflowSourcesSteps);
 
   const kinds: ExecutionKinds = {
-    [STEP]: stepKind({ store, own, kitOf, ended, now }),
+    [STEP]: stepKind({
+      ...{ store, own, kitOf, ended, host: helper.host, sourceOf, now },
+      ...(helper.limits?.busyMs === undefined ? {} : { busyMs: helper.limits.busyMs }),
+    }),
     [ASK]: askKind({ store, kitOf, ended, now, ...helper }),
     [LOOK]: lookStepKind({ store, kitOf, ended, machines, now }),
     [MERGED]: mergedKind({ store, readMerge, ended, now }),

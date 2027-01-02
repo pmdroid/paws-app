@@ -9,6 +9,8 @@ import {
   and,
   desc,
   eq,
+  exists,
+  gt,
   inArray,
   isNull,
   isNotNull,
@@ -22,10 +24,14 @@ import {
 } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { openQuestionFilter } from "./question-handoffs";
+import { flowOpenSteps } from "./session-done";
 import { itemTrackerSessionSteps } from "./tracker-session";
 import { ulid } from "../core";
 import { afterCommit, type Q, type Steps } from "./db";
+import { itemKeySql } from "./item-key";
 import { sessionMirrorEvent, sessionMirrorInbound } from "./schema-pg";
+import type { SavedSessionProgress } from "./session-progress-rows";
+import { forgetSentStatusSteps, type StatusAsk, type StatusPlace } from "./status-places";
 
 export type {
   SessionMirrorEventKind,
@@ -51,6 +57,7 @@ export type SessionMirrorEventRecord = {
 };
 
 const listeners = new Set<() => void>();
+const waitingStatus = sql`kind = 'status' AND delivered_at IS NULL`;
 
 export function onSessionMirrorEvent(listener: () => void): () => void {
   listeners.add(listener);
@@ -202,7 +209,11 @@ export function* emitSessionMirrorEventSteps(
 ): Steps<boolean> {
   const item = yield* mirroredItemSteps(q, { itemId: event.itemId });
   if (item === null) return false;
-  return yield* insertEventSteps(q, item, { ...event, payload: event.payload ?? {} });
+  const payload = event.payload ?? {};
+  /* Invariant: The last status is saved before the closing answer and the end. It goes out apart, so a status that fails holds up neither. */
+  if (event.kind === "session_ended" || (event.kind === "response" && !("interim" in payload)))
+    yield* waitForStatusSteps(q, event.itemId, event.now, event.now);
+  return yield* insertEventSteps(q, item, { ...event, payload });
 }
 
 const ENDED_STATES: readonly string[] = ["completed", "merged", "cancelled", "failed"];
@@ -231,46 +242,21 @@ export function sessionMirrorTransitions(change: SessionStateChange) {
   }
   if ((from === "queued" || from === "planning" || wasEnded) && to !== "queued")
     events.push({ kind: "session_started", eventId: `started:${itemId}:${version}` });
-  if (to === "awaiting_input")
-    events.push({
-      kind: "waiting_on_person",
-      eventId: `waiting:${itemId}:${version}`,
-      payload: { reason: change.event },
-    });
   return events;
 }
 
+/* Invariant: Called with the lock of the item. Work that is merged or completed ends its session with its run, so an open run
+ * sends the end later, when `saveWorkflowRunSteps` ends it. That needs the same lock, so exactly one of the two sends it. */
 export function* emitSessionMirrorTransitionSteps(
   q: Q,
   change: SessionStateChange & { now: number },
 ): Steps<void> {
+  const waits =
+    (change.to === "merged" || change.to === "completed") &&
+    (yield* flowOpenSteps(q, change.itemId));
   for (const event of sessionMirrorTransitions(change))
-    yield* emitSessionMirrorEventSteps(q, { ...event, itemId: change.itemId, now: change.now });
-}
-
-export function* emitSessionMirrorUpdateSteps(
-  q: Q,
-  update: { sessionKey: string; kind: "plan" | "summary"; payload: object; now: number },
-): Steps<boolean> {
-  const item = yield* mirroredItemSteps(q, { sessionKey: update.sessionKey });
-  if (item === null) return false;
-  const table = q.t.sessionMirrorEvent;
-  const payload = JSON.stringify(update.payload);
-  const last = yield* q.one(
-    q.orm
-      .select({ payload: table.payload })
-      .from(table)
-      .where(and(eq(table.sessionId, item.sessionId), eq(table.kind, update.kind)))
-      .orderBy(desc(table.id))
-      .limit(1),
-  );
-  if (last?.payload === payload) return false;
-  return yield* insertEventSteps(q, item, {
-    kind: update.kind,
-    eventId: `${update.kind}:${item.sessionId}:${ulid(update.now)}`,
-    payload: update.payload,
-    now: update.now,
-  });
+    if (!waits || event.kind !== "session_ended")
+      yield* emitSessionMirrorEventSteps(q, { ...event, itemId: change.itemId, now: change.now });
 }
 
 export function* sessionMirrorEventsSteps(
@@ -282,6 +268,110 @@ export function* sessionMirrorEventsSteps(
     q.orm.select().from(table).where(eq(table.sessionId, sessionId)).orderBy(table.id),
   );
   return rows.map(eventRecord);
+}
+
+/* Invariant: The work of this source whose session began there. Of work that shares a session only the newest shows its status. */
+function* statusAsksSteps(
+  q: Q,
+  provider: string,
+  itemIds: readonly string[],
+): Steps<Map<string, StatusAsk>> {
+  const { workItem: i, sessionMirrorEvent: event, sessionProgress: p } = q.t;
+  const { sessionMirrorProvider: known } = q.t;
+  const newer = alias(i, "newer");
+  const started = and(
+    eq(event.itemId, i.id),
+    eq(event.kind, "session_started"),
+    isNotNull(event.deliveredAt),
+  );
+  const items = yield* q.all(
+    q.orm
+      .select({ id: i.id, sessionId: i.sessionId, key: itemKeySql(i) })
+      .from(i)
+      .innerJoin(known, eq(known.provider, i.issueProvider))
+      .where(
+        and(
+          ...[inArray(i.id, [...itemIds]), eq(i.issueProvider, provider), isNull(i.sessionKey)],
+          exists(
+            q.orm
+              .select({ one: sql`1` })
+              .from(event)
+              .where(started),
+          ),
+          notExists(
+            q.orm
+              .select({ one: sql`1` })
+              .from(newer)
+              .where(and(eq(newer.sessionId, i.sessionId), gt(newer.id, i.id))),
+          ),
+        ),
+      ),
+  );
+  if (items.length === 0) return new Map();
+  const ids = items.map(({ id }) => id);
+  const shared = q.trackerWords ? yield* q.trackerWords(q, ids) : new Set<string>();
+  const plans = yield* q.all(
+    q.orm
+      .selectDistinctOn([p.sessionId, p.identifier])
+      .from(p)
+      .where(
+        inArray(
+          p.sessionId,
+          items.map(({ sessionId }) => sessionId),
+        ),
+      )
+      .orderBy(p.sessionId, p.identifier, desc(p.generation)),
+  );
+  return new Map(
+    items.map(({ id, sessionId, key }) => {
+      const own = plans.find((one) => one.sessionId === sessionId && one.identifier === key);
+      const plan = (own?.progress as SavedSessionProgress | undefined)?.agentSteps ?? [];
+      return [id, { shares: { workflowWords: shared.has(id) }, plan }];
+    }),
+  );
+}
+
+function* waitForStatusSteps(q: Q, itemId: string, at: number, now: number): Steps<void> {
+  const item = yield* mirroredItemSteps(q, { itemId });
+  if (item === null) return;
+  const table = q.t.sessionMirrorEvent;
+  yield* q.exec(
+    q.orm
+      .insert(table)
+      .values({
+        ...{ eventId: `status:${item.id}:${ulid(now)}`, provider: item.provider },
+        ...{ sessionId: item.sessionId, itemId: item.id, kind: "status", payload: "{}" },
+        ...{ issueExternalId: item.externalId, issueKey: item.key },
+        ...{ occurredAt: now, nextAttemptAt: at },
+      })
+      .onConflictDoUpdate({
+        target: table.itemId,
+        targetWhere: waitingStatus,
+        set: { nextAttemptAt: sql`least(${table.nextAttemptAt}, ${at})` },
+        setWhere: and(eq(table.attempts, 0), isNull(table.claimedBy)),
+      }),
+  );
+  if (at > now) return;
+  afterCommit(q, () => {
+    for (const listener of listeners) listener();
+  });
+}
+
+/* Why: The session in the tracker of the work. It is not the plugin itself, which can be another place. */
+export const mirrorStatusPlace = (provider: string): StatusPlace => ({
+  id: `session:${provider}`,
+  asks: (q, itemIds) => statusAsksSteps(q, provider, itemIds),
+  wait: waitForStatusSteps,
+});
+
+/* Invariant: The tracker just began to show this session, so it has no status of it. */
+export function* sessionShownSteps(
+  q: Q,
+  { itemId, provider }: Pick<SessionMirrorEventRecord, "itemId" | "provider">,
+  now: number,
+): Steps<void> {
+  yield* forgetSentStatusSteps(q, itemId, mirrorStatusPlace(provider).id);
+  yield* waitForStatusSteps(q, itemId, now, now);
 }
 
 function openDelivery(q: Q) {
@@ -366,10 +456,16 @@ export function* retryFailedQuestionsSteps(
   );
 }
 
-/* Why: Claim the next undelivered event of one of these plugins. A session's events are claimed one at a time, oldest first, so the mirror sees them in order. */
+/* Why: Claim the next undelivered event of one of these plugins. A session's events are claimed one at a time, oldest first, so the mirror sees them in order. A status is claimed apart and holds up none of them. */
 export function* claimNextSessionMirrorEventSteps(
   q: Q,
-  claim: { owner: string; now: number; leaseMs: number; providers: readonly string[] },
+  claim: {
+    owner: string;
+    now: number;
+    leaseMs: number;
+    providers: readonly string[];
+    statuses?: boolean;
+  },
 ): Steps<SessionMirrorEventRecord | null> {
   if (claim.providers.length === 0) return null;
   const table = q.t.sessionMirrorEvent;
@@ -381,26 +477,30 @@ export function* claimNextSessionMirrorEventSteps(
     .where(
       and(
         isNull(candidate.deliveredAt),
+        claim.statuses ? eq(candidate.kind, "status") : ne(candidate.kind, "status"),
         inArray(candidate.provider, [...claim.providers]),
         or(isNull(candidate.claimExpiresAt), lte(candidate.claimExpiresAt, claim.now)),
         or(isNull(candidate.nextAttemptAt), lte(candidate.nextAttemptAt, claim.now)),
-        notExists(
-          q.orm
-            .select({ one: sql`1` })
-            .from(earlier)
-            .where(
-              and(
-                isNull(earlier.deliveredAt),
-                or(
-                  ne(earlier.kind, "question_opened"),
-                  isNull(earlier.nextAttemptAt),
-                  lte(earlier.nextAttemptAt, claim.now),
+        claim.statuses
+          ? undefined
+          : notExists(
+              q.orm
+                .select({ one: sql`1` })
+                .from(earlier)
+                .where(
+                  and(
+                    isNull(earlier.deliveredAt),
+                    ne(earlier.kind, "status"),
+                    or(
+                      ne(earlier.kind, "question_opened"),
+                      isNull(earlier.nextAttemptAt),
+                      lte(earlier.nextAttemptAt, claim.now),
+                    ),
+                    eq(earlier.sessionId, candidate.sessionId),
+                    lt(earlier.id, candidate.id),
+                  ),
                 ),
-                eq(earlier.sessionId, candidate.sessionId),
-                lt(earlier.id, candidate.id),
-              ),
             ),
-        ),
       ),
     )
     .orderBy(candidate.id)
@@ -441,6 +541,21 @@ export function* settleSessionMirrorEventSteps(
       .returning({ id: table.id }),
   );
   return rows.length > 0;
+}
+
+/* Invariant: Gives the row back until `at` and counts no failure. */
+export function* postponeSessionMirrorEventSteps(
+  q: Q,
+  id: number,
+  input: { owner: string; at: number },
+): Steps<void> {
+  const table = q.t.sessionMirrorEvent;
+  yield* q.exec(
+    q.orm
+      .update(table)
+      .set({ nextAttemptAt: input.at, claimedBy: null, claimExpiresAt: null })
+      .where(and(eq(table.id, id), eq(table.claimedBy, input.owner), isNull(table.deliveredAt))),
+  );
 }
 
 /* Why: Count a failed delivery. Below `maxAttempts` the claim is released until `nextAttemptAt`; at the limit the delivery is settled as failed, so the session's later events can go out. */

@@ -138,20 +138,21 @@ test("unknown words stop the update, which names all of them and changes nothing
 
 test("a column that may be empty stays empty", async () => {
   const db = await before();
-  /* Why: The schema is today's, and a later migration can bring tables that this one doesn't know. */
+  /* Why: The schema is today's, and a later migration can bring tables and columns that this one doesn't know. */
   const there = new Set(
     (
-      await db.read<{ table_name: string }>(
-        "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'",
+      await db.read<{ place: string }>(
+        "SELECT table_name || '.' || column_name AS place FROM information_schema.columns WHERE table_schema = 'public'",
       )
-    ).map((row) => row.table_name),
+    ).map((row) => row.place),
   );
   const tables = schemaTables
     .map((table) => getTableConfig(table))
-    .filter(
-      ({ name, columns }) =>
-        there.has(name) && columns.some((column) => column.enumValues && !column.notNull),
-    );
+    .map(({ name, columns }) => ({
+      name,
+      columns: columns.filter((column) => there.has(`${name}.${column.name}`)),
+    }))
+    .filter(({ columns }) => columns.some((column) => column.enumValues && !column.notNull));
   expect(tables.length).toBeGreaterThan(10);
   const fill = { boolean: "false", jsonb: "'{}'", bytea: "''", ARRAY: "'{}'", text: "'x'" };
   for (const { name, columns } of tables) {

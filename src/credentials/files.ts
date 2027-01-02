@@ -91,13 +91,18 @@ export async function removeSecret(path: string): Promise<void> {
   store.rows.delete(name);
 }
 
+export class UndecryptableSecretError extends Error {
+  override readonly name = "UndecryptableSecretError";
+  constructor() {
+    super("Could not decrypt Paws credentials. Restore the envelope key and secret together.");
+  }
+}
+
 export function openSecretAt(path: string, text: string): string {
   try {
     return decodeSecretEnvelope(basename(path), text, secretKey(dirname(path)));
   } catch {
-    throw new Error(
-      "Could not decrypt Paws credentials. Restore the envelope key and secret together.",
-    );
+    throw new UndecryptableSecretError();
   }
 }
 
@@ -128,9 +133,7 @@ export function decodeSecretEnvelope(name: string, text: string, key: Buffer): s
     const dataKey = decrypt(key, envelope.key, context);
     return decrypt(dataKey, envelope.value, context).toString("utf8");
   } catch {
-    throw new Error(
-      "Could not decrypt Paws credentials. Restore the envelope key and secret together.",
-    );
+    throw new UndecryptableSecretError();
   }
 }
 

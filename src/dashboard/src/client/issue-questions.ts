@@ -1,5 +1,5 @@
 import type { StatusQuestion } from "../contract";
-import { CornerDownLeft } from "lucide-react";
+import { ChevronDown, CornerDownLeft } from "lucide-react";
 import { reviewDecision } from "./review-decision";
 import { issueIcon } from "./issue-icons";
 import { pruneTextDrafts } from "./draft-store";
@@ -123,24 +123,35 @@ export function questionOptions(question: StatusQuestion, disabled: string): str
     .join("");
 }
 
+function questionParts(question: StatusQuestion) {
+  const title = plainTask(question.title).trim();
+  const body = plainTask(question.body).trim();
+  // Why: Agents may repeat the prompt in both fields and append an explanation to the title.
+  // Invariant: A second question in the title must remain visible.
+  const prompt = !title || (!/[?？]/u.test(title) && /[?？]/u.test(body)) ? body : title;
+  const split = prompt.match(/^([^?？]+[?？])\s+([^?？\s][^?？]*)$/u);
+  const heading = split?.[1] ?? prompt;
+  const notes = new Set([split?.[2] ?? "", title, body, plainTask(question.context ?? "").trim()]);
+  notes.delete(heading);
+  notes.delete(prompt);
+  const paragraphs = [...notes]
+    .filter(Boolean)
+    .map((line) => `<p class="issue-ask-reason">${esc(line)}</p>`)
+    .join("");
+  const context = paragraphs
+    ? `<details class="issue-ask-background" data-question-context="${esc(question.id)}"><summary id="question-context-${esc(question.id)}">${issueIcon(ChevronDown)}Agent context</summary>${paragraphs}</details>`
+    : "";
+  return { heading: esc(heading), context };
+}
+
 function staticQuestion(question: StatusQuestion): string {
   const id = esc(question.id);
-  const body = plainTask(question.body);
+  const { heading, context } = questionParts(question);
   const options = questionOptions(question, "");
   const links = question.links.length
     ? `<div class="row wrap">${linkList(question.links)}</div>`
     : '<p class="muted">Answer in the source conversation to continue.</p>';
-  return `<section class="issue-ask" id="question-${id}" aria-labelledby="question-title-${id}" data-question="${id}"><h2 class="issue-ask-prompt" id="question-title-${id}">${esc(plainTask(question.title))}</h2>${body && body !== question.title ? `<p>${esc(body)}</p>` : ""}${question.context ? `<p class="muted">${esc(plainTask(question.context))}</p>` : ""}${options ? `<div class="opts">${options}</div>` : ""}${links}</section>`;
-}
-
-function reason(question: StatusQuestion): string {
-  const body = plainTask(question.body);
-  const prompt =
-    body && body !== question.title ? `<p class="issue-ask-reason">${esc(body)}</p>` : "";
-  const context = question.context
-    ? `<p class="issue-ask-reason muted">${esc(plainTask(question.context))}</p>`
-    : "";
-  return `${prompt}${context}`;
+  return `<section class="issue-ask" id="question-${id}" aria-labelledby="question-title-${id}" data-question="${id}"><h2 class="issue-ask-prompt" id="question-title-${id}">${heading}</h2>${options ? `<div class="opts">${options}</div>` : ""}${context}${links}</section>`;
 }
 
 // Why: An empty radio value selects Other. Only an untouched form should default to the recommendation.
@@ -187,19 +198,21 @@ function askForm(
   const first = questions[0]!;
   const id = esc(first.id);
   const choices = questions.some((question) => question.options.length > 0);
+  const parts = questionParts(first);
   const heading = group
     ? `<h2 class="issue-ask-prompt" id="question-title-${id}">The agent has ${questions.length} questions</h2><p class="issue-ask-reason">Answer ${questions.length === 2 ? "both" : "all"} questions to resume.</p>`
-    : `<h2 class="issue-ask-prompt" id="question-title-${id}">${esc(plainTask(first.title))}</h2>${reason(first)}`;
+    : `<h2 class="issue-ask-prompt" id="question-title-${id}">${parts.heading}</h2>`;
   const sets = group
     ? questions
         .map((question, index) => {
+          const item = questionParts(question);
           const ownDraft = questionAnswerDraft(question.id);
           const typed = `<textarea name="answer-${esc(question.id)}" data-question-draft="${esc(question.id)}" rows="2" maxlength="10000" aria-label="Answer to question ${index + 1}" placeholder="Type your answer…"${lock(question)}>${esc(ownDraft)}</textarea>${ownDraft ? `<button class="btn" type="button" data-discard-question-answer="${esc(question.id)}">Discard draft</button>` : ""}`;
           const own = question.options.length
             ? radios(question, lock(question), inline) +
               (inline ? `<div class="issue-custom-answer">${typed}</div>` : "")
             : typed;
-          return `<fieldset id="question-${esc(question.id)}" data-question="${esc(question.id)}"${lock(question)}><legend>${index + 1}. ${esc(plainTask(question.title))}</legend>${reason(question)}${own}</fieldset>`;
+          return `<fieldset id="question-${esc(question.id)}" data-question="${esc(question.id)}"${lock(question)}><legend>${index + 1}. ${item.heading}</legend>${own}${item.context}</fieldset>`;
         })
         .join("")
     : first.options.length
@@ -218,7 +231,7 @@ function askForm(
   const input = `<textarea name="answer" rows="2" maxlength="10000" aria-label="${context ? "Context for the agent" : "Your answer"}" placeholder="${placeholder}"${locked ? ' disabled=""' : ""}>${esc(shared)}</textarea>`;
   const extra =
     inline && choices
-      ? `<details class="issue-ask-context"${shared || custom ? " open" : ""}><summary>Add context</summary>${input}</details>`
+      ? `<details class="issue-ask-context"${shared || custom ? " open" : ""}><summary>Add a note</summary>${input}</details>`
       : input;
   const submit = inline ? `Submit answer${issueIcon(CornerDownLeft)}` : "Reply and resume";
   const box = `<div class="issue-ask-box">${extra}<button class="btn primary" type="submit"${locked || !ready ? ' disabled=""' : ""}>${submit}</button>${discard}</div>`;
@@ -228,7 +241,7 @@ function askForm(
       ? `<small class="issue-ask-note">Answering here also posts your answer in ${esc(tracker)}.</small>`
       : "";
   const attr = group ? `data-question-group="${esc(key)}"` : `data-question-answer="${id}"`;
-  return `<form class="issue-ask question-answer" id="${group ? "questions" : `question-${id}`}" aria-labelledby="question-title-${id}" ${attr}>${heading}${sets}${box}<small class="issue-ask-status" role="status">${esc(questionAnswerMessage(key))}</small>${note}${links.length ? `<div class="row wrap issue-ask-links">${linkList(links)}</div>` : ""}</form>`;
+  return `<form class="issue-ask question-answer" id="${group ? "questions" : `question-${id}`}" aria-labelledby="question-title-${id}" ${attr}>${heading}${sets}${group ? "" : parts.context}${box}<small class="issue-ask-status" role="status">${esc(questionAnswerMessage(key))}</small>${note}${links.length ? `<div class="row wrap issue-ask-links">${linkList(links)}</div>` : ""}</form>`;
 }
 
 export function issueLimits(questions: readonly StatusQuestion[]): string {

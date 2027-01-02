@@ -7,6 +7,7 @@ export type PlacementRefusalCode =
   | "model_not_offered"
   | "not_signed_in"
   | "auth_expired"
+  | "sign_in_broken"
   | "offline"
   | "paused"
   | "runner_fault"
@@ -38,7 +39,6 @@ export type ItemRunnerVerdicts = {
   model?: string | null;
   runners: ItemRunnerVerdict[];
   sessionWaitRunnerId?: string;
-  runnerHold?: { text: string; reminderKey?: string };
 };
 
 export type RunnerVerdictsMissingCode =

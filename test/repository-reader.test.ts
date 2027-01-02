@@ -20,6 +20,7 @@ import { createFakeRepositoryAccess, createRepositoryReader } from "../src/git";
 import {
   COMMIT_LOOKUP_UNREACHABLE,
   decision,
+  prepareReview,
   run,
   reviewRequirements,
   createGitReader,
@@ -32,6 +33,7 @@ import {
   useGitReader,
 } from "../src/closeout-spec/facade";
 import { filled, loadCommitPolicy, loadPolicy } from "../src/closeout-spec/policy/load";
+import { runCloseoutGate } from "../src/closeout";
 import { ensureCandidateCommits, git as runGit, mergeBaseOf, mirrorPath } from "../src/acp";
 
 const temps: string[] = [];
@@ -593,40 +595,55 @@ async function missingHead(outage?: string) {
   const git = hostReader(access);
   useGitReader({
     ...git,
-    resolveCommit: (repo, rev) => {
+    resolveCommit: async (repo, rev) => {
+      const { read } = access.answers;
       if (outage && rev === missing)
         access.answers.read = { state: "unavailable", message: outage };
-      return git.resolveCommit(repo, rev);
+      try {
+        return await git.resolveCommit(repo, rev);
+      } finally {
+        access.answers.read = read;
+      }
     },
   });
+  const candidate = { session: "impl", model: "claude", provider: "anthropic" };
+  const input = { repo: MIRROR, base: head, head: missing, gate: "beforePR" as const, candidate };
   try {
-    return (
-      await run({
-        repo: MIRROR,
-        base: head,
-        head: missing,
-        gate: "beforePR",
-        candidate: { session: "impl", model: "claude", provider: "anthropic" },
-        evidenceDir: join(home, "evidence"),
-        pawsHome: home,
-      })
-    ).message;
+    const gate = await runCloseoutGate({
+      ...{ worktree: MIRROR, taskId: "ENG-7", base: head, head: missing, candidate },
+      mirror: { path: MIRROR, ref: "refs/heads/work", head: async () => missing },
+      pawsHome: home,
+      reviewer: { review: async () => Promise.reject(new Error("no review")) },
+    });
+    return {
+      decided: await run({ ...input, evidenceDir: join(home, "evidence"), pawsHome: home }),
+      review: await prepareReview({ ...input, itemId: "review" }),
+      gate,
+    };
   } finally {
     useGitReader(null);
   }
 }
 
 test("a head commit GitHub doesn't have is named with where Paws looked", async () => {
-  const message = await missingHead();
+  const { decided, review, gate } = await missingHead();
+  const { message } = decided;
   expect(message).toContain("could not find the head commit eeeeeeeeeeee… in acme/app");
   expect(message).toContain("local git (no mirror), GitHub (not found)");
   expect(message).toContain("may not be pushed, or the branch was force-pushed");
+  for (const answer of [decided, review, gate])
+    expect(answer).not.toHaveProperty("hostUnreachable");
 });
 
 test("a GitHub error while looking up the head asks for a retry", async () => {
-  const message = await missingHead("GitHub answered with an error (502).");
+  const { decided, review, gate } = await missingHead("GitHub answered with an error (502).");
+  const { message } = decided;
   expect(message).toContain("GitHub (error: unreachable)");
   expect(message).toContain(COMMIT_LOOKUP_UNREACHABLE);
+  expect(decided.hostUnreachable).toBe(true);
+  expect(review).toMatchObject({ ok: false, message, hostUnreachable: true });
+  expect(gate).toMatchObject({ outcome: "blocked", hostUnreachable: true });
+  expect(gate.summary).toContain(COMMIT_LOOKUP_UNREACHABLE);
 });
 
 test("with a local checkout, Closeout never asks GitHub for the commit", async () => {

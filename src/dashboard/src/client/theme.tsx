@@ -58,6 +58,7 @@ function fieldKey(field: HTMLElement): string | null {
   const name = field.getAttribute("name");
   const form = field.closest("form");
   if (!name || !form) return null;
+  if (form.dataset.questionGroup) return `group=${form.dataset.questionGroup}|${name}`;
   if (form.id) return `${form.id}|${name}`;
   const data = [...form.attributes].find((attribute) => attribute.name.startsWith("data-"));
   return data ? `${data.name}=${data.value}|${name}` : null;
@@ -105,6 +106,8 @@ function restoreFields(root: globalThis.Element, held: HeldField[]): void {
     const field = byKey.get(entry.key);
     if (!field) continue;
     const [value, initial] = fieldValue(field);
+    if (initial !== entry.initial && textField(field) && value === entry.value && value !== initial)
+      field.value = initial;
     if (initial === entry.initial && value !== entry.value) {
       if (textField(field)) field.value = entry.value;
       else field.textContent = entry.value;
@@ -112,6 +115,12 @@ function restoreFields(root: globalThis.Element, held: HeldField[]): void {
     if (!entry.focused) continue;
     field.focus({ preventScroll: true });
     if (!entry.selection || !textField(field) || field.value !== entry.value) continue;
+    if (
+      field.selectionStart === entry.selection[0] &&
+      field.selectionEnd === entry.selection[1] &&
+      field.selectionDirection === entry.selection[2]
+    )
+      continue;
     try {
       field.setSelectionRange(
         entry.selection[0],
@@ -159,13 +168,13 @@ function sameControl(
 export function renderMarkup(
   root: globalThis.Element,
   html: string | ReactElement,
-  { preserveEdits = true } = {},
+  { preserveEdits = true, markupKey = ++revision } = {},
 ): void {
   const held = preserveEdits && typeof document !== "undefined" ? captureFields(root) : [];
   const opened = [...root.querySelectorAll("details[id][open]")].map((details) => details.id);
   const refocus = sameControl(
     root,
-    typeof document === "undefined" ? null : document.activeElement,
+    !preserveEdits || typeof document === "undefined" ? null : document.activeElement,
   );
   if (!revealing.has(root)) {
     revealing.add(root);
@@ -193,7 +202,7 @@ export function renderMarkup(
         content
       ) : (
         <div
-          key={typeof html === "string" ? ++revision : "react"}
+          key={typeof html === "string" ? markupKey : "react"}
           className={
             root.classList.contains("settings-section")
               ? SETTINGS_SECTION_LAYOUT
@@ -275,6 +284,15 @@ function replace(node: DOMNode): ReactElement | undefined {
   const children = () => domToReact(node.children as DOMNode[], options);
   const styled = (className: string) =>
     createElement(name, { ...props, className: cn(attribs.class, className) }, children());
+  if (name === "form") {
+    const target =
+      attribs["data-question-answer"] ?? attribs["data-question-group"] ?? attribs["data-link-ask"];
+    if (target) return createElement(name, { ...props, key: target }, children());
+  }
+  if (name === "div" && has("issue-pending"))
+    return createElement(name, { ...props, key: "issue-pending" }, children());
+  if (name === "div" && attribs["data-reader"])
+    return createElement(name, { ...props, key: attribs["data-reader"] }, children());
   if ("data-issue-glyph" in attribs)
     return (
       <StatusGlyph
@@ -508,6 +526,8 @@ function replace(node: DOMNode): ReactElement | undefined {
       },
       children(),
     );
+  // Why: The log reader replaces the raw text with visible rows. Give it fresh output on every snapshot.
+  if (name === "pre" && "data-log" in attribs) props.key = `log-${++revision}`;
   if (name === "pre")
     return styled(
       "max-h-120 overflow-auto rounded-base border border-border bg-secondary-background p-4 font-mono text-xs",
@@ -768,6 +788,12 @@ const options: HTMLReactParserOptions = { replace };
 const designOptions: HTMLReactParserOptions = {
   replace(node) {
     if (!(node instanceof Element)) return;
+    if (node.name === "div" && node.attribs.class === "issue-steer-box")
+      return (
+        <div key="issue-steer-box" className="issue-steer-box">
+          {domToReact(node.children as DOMNode[], designOptions)}
+        </div>
+      );
     if ("data-settings-help" in node.attribs) {
       const tip = node.children.find(
         (child) => child instanceof Element && child.attribs.role === "tooltip",

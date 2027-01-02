@@ -182,7 +182,7 @@ const INPUTS: Record<string, { accepted: object[]; refused: object[] }> = {
     accepted: [
       hetzner,
       { ...hetzner, firewallId: "" },
-      { ...hetzner, firewallId: "1234567890123456", placement: true },
+      { ...hetzner, firewallId: "1234567890123456" },
     ],
     refused: [
       {},
@@ -192,7 +192,7 @@ const INPUTS: Record<string, { accepted: object[]; refused: object[] }> = {
       { ...hetzner, serverType: "a".repeat(64) },
       { ...hetzner, firewallId: "0" },
       { ...hetzner, firewallId: 12 },
-      { ...hetzner, placement: "on" },
+      { ...hetzner, placement: true },
       { ...hetzner, token: "x" },
     ],
   },

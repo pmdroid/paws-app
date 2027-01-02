@@ -9,6 +9,7 @@ import {
   isTransient,
   isTransientGitError,
   RunnerCommandRejectedError,
+  settledCheck,
   VERIFY_STAGE_PREFIX,
 } from "../core";
 import { applyBypasses, bypassSummary, type CloseoutBypass } from "./bypass";
@@ -32,8 +33,10 @@ import {
 } from "./types";
 import { isSha, readHead, readRef } from "./worktree";
 import {
+  blockReason,
   prepareReview,
   type AddReviewResult,
+  type BlockReason,
   createEvidenceStore,
   credentialSecrets,
   policyUnread,
@@ -64,6 +67,7 @@ import {
   type CiSource,
   type CiProvenance,
   type EvidenceRecord,
+  type ReviewRecord,
   type TurnPass,
   type CarriedPass,
   type CloseoutRoute,
@@ -101,7 +105,7 @@ export type EvaluateInput = {
   route?: CloseoutRoute;
 };
 
-export type Evaluation = {
+export type Evaluation = BlockReason & {
   rulecheck?: RulecheckEvaluation;
   outcome: "accepted" | "rejected" | "exhausted" | "blocked" | "invalid";
   exitCode: number | null;
@@ -744,12 +748,21 @@ export async function reviewRecordsAt(
 export async function taskReviewRecords(
   taskId: string,
   pawsHome?: string,
-): Promise<Array<{ itemId: string; head: string; attempt: number; findings: Finding[] }>> {
+): Promise<
+  Array<
+    Pick<ReviewRecord, "itemId" | "base" | "head" | "policyDigest" | "attempt" | "findings"> & {
+      carried: boolean;
+    }
+  >
+> {
   const records = await reviewRecordsSince(evidencePath(taskId, pawsHome), []);
   return records.map((record) => ({
     itemId: record.itemId,
+    base: record.base,
     head: record.head,
+    policyDigest: record.policyDigest,
     attempt: record.attempt,
+    carried: record.carried !== undefined,
     findings: record.findings.map((finding) => ({
       severity: finding.severity,
       location: scrub(finding.location),
@@ -918,7 +931,7 @@ function checksLeft(
     const row = current.items.find((entry) => entry.id === item.id);
     if (item.after === undefined || freed.has(item.id) || !row) return false;
     if (row.state === "exhausted" || row.stage?.visualReview === true) return false;
-    if (row.state === "skipped" && row.message !== "setup failed") return false;
+    if (row.state === "skipped" && settledCheck(row)) return false;
     if (item.kind === "command" && failed.length > 0 && awaitsCi(item.id)) return false;
     return (
       (item.kind === "verify" && row.state !== "passed") ||
@@ -1236,7 +1249,7 @@ async function addReviewEvidence(
         null,
         metrics.get(item.id),
       );
-      return failure("blocked", null, detail, input.head);
+      return { ...failure("blocked", null, detail, input.head), ...blockReason(added) };
     }
     const findings = added.record.findings;
     const preExisting = await preExistingFindings(
@@ -1374,6 +1387,7 @@ async function publishReviews(
           command: `${VERIFY_STAGE_PREFIX}${stage?.displayName ?? item.id}`,
           // Why: A check without a result has no list, which is not the same as an empty one.
           findingSeverities: stage ? findings.map((f) => f.severity) : null,
+          code: item.code ?? null,
         },
       );
       continue;
@@ -1417,6 +1431,7 @@ async function publishReviews(
             }
           : {}),
         preExisting: found ? preExistingIndexes(found) : null,
+        code: item.code ?? null,
       },
     );
   }
@@ -1762,6 +1777,7 @@ async function finalResult(
     evaluations,
     exitCode: evaluation?.exitCode ?? null,
     decision,
+    ...blockReason(decision ?? evaluation ?? {}),
     summary: summaryParts.join("\n"),
     ...(evaluation?.bypasses ? { bypasses: evaluation.bypasses } : {}),
     ...(approvals.length > 0 ? { ruleApprovals: approvals } : {}),

@@ -211,7 +211,6 @@ test("projects share running capacity across people and queued starts, without a
     expect(wait).toMatchObject({ reason: "project_limit", line, deadlineAt: deadline });
     const phases = await db.run((q) =>
       currentPhasesForItemsSteps(q, ["task-1"], NOW + 1, {
-        kind: "dashboard",
         workspaceId,
         runnerNames: "all",
         issues: "all",

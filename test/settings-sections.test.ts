@@ -21,9 +21,6 @@ parallel = 2
 [queue]
 start_timeout_hours = 12
 
-[vm_sizes]
-off_providers = ["boat"]
-
 [issue_vm]
 per_member = 2
 

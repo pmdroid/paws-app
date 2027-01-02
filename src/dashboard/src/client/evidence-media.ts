@@ -134,7 +134,7 @@ export function createEvidenceMedia(changed: () => void): EvidenceMedia {
       key,
       root,
       list: evidenceVersions(list).map((version) => version.latest),
-      filter: gallery?.filter ?? "all",
+      filter: gallery && filterEvidence(list, gallery.filter).length ? gallery.filter : "all",
     };
     root.innerHTML = galleryHtml(list, info, engineUrl);
     root.addEventListener("click", (event) => {
@@ -181,17 +181,23 @@ export function galleryHtml(
       ...{ "data-evidence-filter": entry.id },
     }),
   ).join("");
+  const first = latest[0];
+  const common =
+    first &&
+    latest.every((entry) => entry.attempt === first.attempt && entry.checkId === first.checkId)
+      ? `<span class="evidence-meta">${esc(first.checkId)} · Attempt ${first.attempt}</span>`
+      : "";
   const tiles = versions
     .map(
       ({ latest: entry, earlier }) =>
         `<li data-evidence-tile="${esc(entry.id)}" data-evidence-kind="${entry.kind}">
           ${thumbnail(entry, engineUrl)}
           <span class="evidence-caption" title="${esc(entry.displayName)}">${esc(entry.displayName)}</span>
-          <span class="evidence-meta"><span data-evidence-measure="${esc(entry.id)}" data-evidence-kind="${entry.kind}">${esc(mediaSummary(entry.kind, info.get(entry.id)))}</span><span>${esc(entry.checkId)}</span><span>Attempt ${entry.attempt}</span><button type="button" class="evidence-copy" data-evidence-copy="${esc(entry.id)}">Copy link</button>${uploadStatus(entry)}</span>${uploadProblem(entry)}${earlierVersions(earlier)}
+          <span class="evidence-meta"><span data-evidence-measure="${esc(entry.id)}" data-evidence-kind="${entry.kind}">${esc(mediaSummary(entry.kind, info.get(entry.id)))}</span>${common ? "" : `<span>${esc(entry.checkId)} · Attempt ${entry.attempt}</span>`}<button type="button" class="evidence-copy" data-evidence-copy="${esc(entry.id)}">Copy link</button>${uploadStatus(entry)}</span>${uploadProblem(entry)}${earlierVersions(earlier)}
         </li>`,
     )
     .join("");
-  return `<div class="evidence-gallery-head"><h2>Evidence</h2><div class="ds-tabs" role="group" aria-label="Filter evidence">${filters}</div></div><p class="evidence-note">Videos, screenshots and reports published with Closeout. Visible to signed-in members with repository access.</p><ul class="evidence-more">${tiles}</ul>`;
+  return `<div class="evidence-gallery-head"><h2>Run artifacts</h2>${common}<div class="ds-tabs" role="group" aria-label="Filter evidence"${new Set(latest.map((entry) => entry.kind)).size > 1 ? "" : " hidden"}>${filters}</div></div><ul class="evidence-more">${tiles}</ul>`;
 }
 
 function thumbnail(entry: StatusEvidence, engineUrl: string | null): string {

@@ -1,11 +1,10 @@
-import type { Page } from "@playwright/test";
 import type {
   IssueDetailResponse,
   StatusIssueVm,
   StatusIssueVmAttempt,
 } from "../../src/dashboard/src/contract";
 import { fullStatusFixture, issueResource } from "../../src/dashboard/test/fixtures";
-import { showIssueView, statusApi, type Screen } from "./screen";
+import { waitForIssueView, statusApi, type Screen } from "./screen";
 
 const ID = "ENG-104";
 const QUEUED = Date.parse("2026-10-09T21:34:00.000Z");
@@ -105,6 +104,31 @@ function phase(index: number) {
   return { now, api: detail(now, issueVm, index === 0 ? [] : [attempt(index)]) };
 }
 
+/* Why: The repository's .agents/paws.yaml names the providers, so the page says where the choice came from. */
+const LISTED_WAIT =
+  ".agents/paws.yaml allows only Boat. Boat isn't installed. An admin can change this under Workspace › Virtual machines";
+
+function listed(index: number) {
+  const { now } = phase(index);
+  const line = LINES[PHASES[index]!];
+  const since = iso(starts[index]!);
+  const issueVm: StatusIssueVm =
+    index === 0
+      ? {
+          ...{ provider: "unknown", state: "unknown", phase: "waiting", since, line },
+          detail: `Waiting for an issue VM: ${LISTED_WAIT}`,
+          wait: { code: "listed_providers" },
+          waitText: LISTED_WAIT,
+        }
+      : {
+          ...{ provider: "boat", providerLabel: "Boat", state: "creating", since, line },
+          ...{ phase: PHASES[index]!, detail: null },
+        };
+  const attempts =
+    index === 0 ? [] : [attempt(index, { provider: "boat", providerLabel: "Boat", listed: true })];
+  return { now, api: detail(now, issueVm, attempts) };
+}
+
 function failed() {
   // Invariant: The runner was enrolled at the Connect runner step and never connected within 2 minutes.
   const ended = starts[5]! + 120;
@@ -128,35 +152,20 @@ function failed() {
   return { now, api: detail(now, issueVm, [vm]) };
 }
 
-const detailed = async (page: Page) => await showIssueView(page, "detailed");
 const READY = ".work-progress, [data-issue-vm-page]";
 
 const scenarios: [string, { now: string; api: Record<string, unknown> }][] = [
   ...PHASES.map((name, index) => [`vm${name}`, phase(index)] as [string, ReturnType<typeof phase>]),
   ["vmfailed", failed()],
+  ["vmlistedwaiting", listed(0)],
+  ["vmlistedpackages", listed(3)],
 ];
-const SIMPLE = new Set(["vmwaiting", "vmfailed"]);
-
-export default scenarios.flatMap(([scenario, { now, api }]) => [
-  ...(SIMPLE.has(scenario)
-    ? [
-        {
-          name: `issue-vm-${scenario}-simple`,
-          path: `/issues/${ID}`,
-          api,
-          now,
-          widths: [1440, 390],
-          ready: READY,
-        },
-      ]
-    : []),
-  {
-    name: `issue-vm-${scenario}-detailed`,
-    path: `/issues/${ID}`,
-    api,
-    now,
-    widths: [1440, 390],
-    ready: READY,
-    act: detailed,
-  },
-]) satisfies Screen[];
+export default scenarios.map(([scenario, { now, api }]) => ({
+  name: `issue-vm-${scenario}-detailed`,
+  path: `/issues/${ID}`,
+  api,
+  now,
+  widths: [1440, 390],
+  ready: READY,
+  act: waitForIssueView,
+})) satisfies Screen[];

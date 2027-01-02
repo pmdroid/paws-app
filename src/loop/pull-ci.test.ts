@@ -207,7 +207,6 @@ async function setup(wait: PullFeedbackWait = { quietMs: 60_000, maxMs: 300_000 
     mergeLane: async () => "",
     voice: {
       thought: () => syncSteps(() => {}),
-      status: () => syncSteps(() => {}),
       afterPullRequest: () => {},
       flush: async () => {},
     },

@@ -25,7 +25,12 @@ export type RepositoryVm = {
   max?: VmSize;
   pinned?: VmSize;
   packages: string[];
+  /* Invariant: New VMs come only from these, tried from left to right. Without the list, the repository gets none. */
+  providers?: string[];
 };
+
+/* Why: With an error, nobody knows which providers the file allows. A file that is missing is no error. */
+export type RepositoryVmRead = RepositoryVm & { error?: string; missing?: true };
 
 export type RepositoryRulecheck = { mode?: "shadow" | "enforce" };
 export type RepositoryProbe = Record<string, unknown>;
@@ -83,6 +88,8 @@ export type RepositoryConfig = import("../closeout-spec").PolicyReadError &
     /* Security: Main itself couldn't be read, and not for a moment only, such as after Paws lost its access. An older copy must not start work then. */
     mainRefused?: true;
     error?: string;
+    // Why: The key that the schema refused, so that nobody has to look for it in `error`.
+    setting?: string;
     /* Why: Paws tried to install the plugins that the file names, and this stopped it. */
     installProblem?: string;
   };
@@ -229,7 +236,10 @@ export function parseRepositoryConfig(
     typeof value.description === "string"
   )
     value.description = value.description.trim();
-  if (!validate(value)) return invalidRepositoryConfig(schemaMessage(validate.errors?.[0]));
+  if (!validate(value)) {
+    const refused = validate.errors?.[0];
+    return invalidRepositoryConfig(schemaMessage(refused), schemaKey(refused));
+  }
   if (value.secrets?.default_for?.includes("agent"))
     return invalidRepositoryConfig("Choose the agent target explicitly for each secret.");
   if (value.preview && !livePreviewFor(value))
@@ -316,8 +326,18 @@ export function ruleFileChoice(text: string): string | null {
   return JSON.stringify(Object.entries(file.merge?.ruleFiles ?? {}).sort());
 }
 
-export function invalidRepositoryConfig(reason: string): RepositoryConfig {
-  return { vm: { packages: [] }, error: `\`${REPOSITORY_CONFIG_PATH}\` is invalid: ${reason}` };
+export function invalidRepositoryConfig(reason: string, setting?: string): RepositoryConfig {
+  return {
+    vm: { packages: [] },
+    error: `\`${REPOSITORY_CONFIG_PATH}\` is invalid: ${reason}`,
+    ...(setting === undefined ? {} : { setting }),
+  };
+}
+
+function schemaKey(error: ErrorObject | undefined): string | undefined {
+  if (error?.keyword === "additionalProperties") return String(error.params.additionalProperty);
+  if (error?.keyword === "required") return String(error.params.missingProperty);
+  return error?.instancePath.split("/").findLast((part) => part !== "" && !/^\d+$/.test(part));
 }
 
 function schemaMessage(error: ErrorObject | undefined): string {

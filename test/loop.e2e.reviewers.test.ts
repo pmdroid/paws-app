@@ -15,6 +15,7 @@ import { JOB_KIND, systemClock } from "../src/core";
 import {
   type Db,
   JobLoop,
+  listCloseoutRecoveries,
   listWorkItems,
   OutboxDispatcher,
   getWorkItem,
@@ -47,7 +48,7 @@ import {
   setState,
   cancelPendingJobs,
   reopenable,
-  queuedSummaries,
+  savedMoves,
   debug,
   taskPath,
 } from "./loop-e2e-support";
@@ -473,6 +474,9 @@ test("a verifying candidate with no commit and no session model restarts impleme
     expect(await stateOf(db, "ENG-32"), await debug(layout, db)).toBe("awaiting_input");
     const question = (await openQuestion(db))!;
     expect(question.body).toContain("no recorded ACP session model");
+    expect((await listCloseoutRecoveries(db, item.id)).map(({ cause }) => cause)).toEqual([
+      "no_session_model",
+    ]);
     expect(question.options).toEqual(["Restart implementation"]);
     expect(question.body).not.toContain("Retry Closeout");
   } finally {
@@ -557,7 +561,7 @@ for (const movedHead of [false, true]) {
       await close();
       ({ store: db, close } = await reopen());
       await recoverOnStartup(db);
-      const titleWrites = await queuedSummaries(db);
+      const moves = await savedMoves(db);
       const restarted = attach();
       expect((await getWorkItem(db, item.id))?.state).toBe("merge_queue");
       for (turn = 1; turn <= 5; turn++) {
@@ -567,12 +571,7 @@ for (const movedHead of [false, true]) {
       expect((await getWorkItem(db, item.id))?.state, await debug(layout, db)).toBe("merged");
       expect(github.merged).toHaveLength(1);
       expect([...movedTurns]).toEqual(movedHead ? [1, 2] : []);
-      expect(await titleWrites()).toEqual([
-        "ENG-31: publishing",
-        "ENG-31: waiting to merge",
-        ...(movedHead ? ["ENG-31: waiting for GitHub CI", "ENG-31: waiting to merge"] : []),
-        "ENG-31: merged",
-      ]);
+      expect(await moves()).toEqual([...(movedHead ? ["wait: ci"] : []), "merged"]);
       expect(github.opened).toHaveLength(1);
       expect(
         (await listJobs(db))

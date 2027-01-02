@@ -307,7 +307,7 @@ export function createRunnerKind(options: {
       }
     }
     if (runnerId === null || (!own && !ask.room && !profile))
-      throw new Refused(DEDICATED_CHECK_RUNNER_REQUIRED);
+      throw new Refused(DEDICATED_CHECK_RUNNER_REQUIRED, { code: "no_issue_vm" });
     if (!own && inputs.secrets) throw new Refused("Run secrets require an isolated issue VM.");
     if (yield* itemHasCommandAwaySteps(q, itemId)) return later(OTHER_COMMAND);
     const until = at + execution.limitMs;

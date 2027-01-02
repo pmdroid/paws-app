@@ -29,6 +29,7 @@ import {
 } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { NOW, workspaceWithRunners } from "./runner-slot-fixture";
+import { listing } from "./vm-providers";
 
 const closers: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -145,7 +146,7 @@ test("issue VM enrollment activates the runner, sets issue_vm isolation, binds s
       workspaceId: workspace.id,
       memberUserId: userId,
       itemId: "PAS-1",
-      repository: { kind: "none" },
+      repository: listing("exe-dev"),
       providers: ["exe-dev"],
       now: NOW + 3,
     }),
@@ -178,7 +179,7 @@ test("issue VM enrollment activates the runner, sets issue_vm isolation, binds s
       workspaceId: workspace.id,
       memberUserId: userId,
       itemId: "PAS-1",
-      repository: { kind: "none" },
+      repository: listing("exe-dev"),
       providers: ["exe-dev"],
       now: NOW + 5,
     }),

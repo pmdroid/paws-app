@@ -167,7 +167,10 @@ export function createHostedGitHubConnect(options: {
       };
       const saved = savedGitHubWebhookSecrets(options.home);
       const refused = () =>
-        send(contracts.rotate, 409, { error: "A previous rotation is still pending. Try again." });
+        send(contracts.rotate, 409, {
+          error: "A previous rotation is still pending. Try again.",
+          pending: true,
+        });
       if (saved.rotatingUntil > now()) return refused();
       const until = now() + 120000;
       let state: Record<"webhookSecret" | "pendingWebhookSecret", string | null> = saved;
@@ -196,9 +199,15 @@ export function createHostedGitHubConnect(options: {
             error: "Paws could not save the new webhook secret. Try again.",
           });
         if (!(await saveAtGitHub(next)))
-          return send(contracts.rotate, 502, { error: "GitHub refused the new secret. Retry." });
+          return send(contracts.rotate, 502, {
+            error: "GitHub refused the new secret. Retry.",
+            pending: true,
+          });
         if (!(await save({ webhookSecret: next, pendingWebhookSecret: null }, false)))
-          return send(contracts.rotate, 503, { error: "Rotation is pending. Retry." });
+          return send(contracts.rotate, 503, {
+            error: "Rotation is pending. Retry.",
+            pending: true,
+          });
         await audit("github.webhook_secret.rotated");
         return send(contracts.rotate, 200, { rotated: true });
       } finally {

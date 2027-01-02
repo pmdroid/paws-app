@@ -6,7 +6,7 @@ import { tailscalePlugin } from "./network-fixture";
 import { createVmProviderChecks, vmPluginPageChecks } from "../src/vm-provider-checks";
 import { fakeBoatAdapter } from "./fake-boat-plugin";
 import { createExeDevVmPlugin } from "../packages/plugin-exe-dev/src/plugin";
-import { testOwnVms } from "./vm-providers";
+import { listing, testOwnVms } from "./vm-providers";
 import { afterEach, expect, test } from "bun:test";
 import { activeIssueVmProviderHoldsSteps, vmProviderCheckSteps, type IssueVm } from "../src/db";
 import {
@@ -80,7 +80,7 @@ async function world({ forgetNetworkMachine, checkNetwork, network }: WorldOptio
         workspaceId: "ws",
         memberUserId: "owner",
         itemId,
-        repository: { kind: "none" },
+        repository: listing("boat"),
         providers: ["boat"],
         now: Date.now(),
       }),
@@ -122,9 +122,9 @@ test("a refused tailnet join holds the provider, so another item waits without a
   expect(admission).toMatchObject({ ok: false, reason: "provider_hold" });
   expect(await w.place("PAS-2")).toEqual({
     wait: expect.stringMatching(
-      /^Waiting for an issue VM: VMs at boat can't reach this Paws\. Tailscale network: paws-\w+: tailnet: the Tailscale auth key is expired or revoked\. Paws tries again within 30 minutes$/,
+      /^Waiting for an issue VM: \.agents\/paws\.yaml allows only Boat\. VMs at Boat can't reach this Paws\. Tailscale network: paws-\w+: tailnet: the Tailscale auth key is expired or revoked\. Paws tries again within 30 minutes$/,
     ),
-    why: { code: "provider_held" },
+    why: { code: "listed_providers" },
   });
   await w.sweep();
   expect(await w.vms()).toEqual([expect.objectContaining({ itemId: "PAS-1", state: "failed" })]);
@@ -299,8 +299,8 @@ test("with Tailscale stopped, Paws asks for no VM and the item says what to fix"
     expect.objectContaining({ state: "failed", deletedAt: expect.any(Number), runnerId: null }),
   ]);
   expect(await w.place("PAS-2")).toEqual({
-    wait: "Waiting for an issue VM: VMs at boat can't reach this Paws. Tailscale network: Tailscale isn't running on this computer. Run `tailscale up`. Paws tries again within 30 minutes",
-    why: { code: "provider_held" },
+    wait: "Waiting for an issue VM: .agents/paws.yaml allows only Boat. VMs at Boat can't reach this Paws. Tailscale network: Tailscale isn't running on this computer. Run `tailscale up`. Paws tries again within 30 minutes",
+    why: { code: "listed_providers" },
   });
 });
 

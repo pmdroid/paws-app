@@ -1,4 +1,4 @@
-import type { HostCheck, JsonValue } from "./api";
+import type { HostCheck, JsonValue, SessionMirrorStatus } from "./api";
 import type { DataPart } from "./store";
 import type { WorkflowsPart } from "./workflow-parts";
 
@@ -64,7 +64,22 @@ export type ReviewNote = Readonly<{
   reason: "pre-existing" | "below failOn";
 }>;
 
+export type StatusChanged = Readonly<{
+  /* Invariant: Counts up for one piece of work. A plugin drops an event with a lower number than the last one that it showed. */
+  sequence: number;
+  repository: string;
+  itemId: string;
+  /* Invariant: The page of the work, when Paws has an address. */
+  link: string | null;
+  /* Security: Empty until an admin allows each of them. */
+  issue: Readonly<{ key: string | null; title: string | null }>;
+  /* Invariant: Only for telling people. Nothing may decide from its words. */
+  status: SessionMirrorStatus;
+}>;
+
 export interface ExtensionEvents {
+  /* Invariant: The newest status of a piece of work, in place of the one before. Two of the same work never come at the same time. */
+  "status.changed": StatusChanged;
   /* Why: The checks on the default branch's newest commit, sent on each update. */
   "branch.checked": Readonly<{
     repository: string;

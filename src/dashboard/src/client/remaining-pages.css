@@ -445,8 +445,7 @@ a.adm-row:hover {
   gap: 8px;
 }
 .adm-themes svg,
-.adm-appearance svg,
-#account-settings .ds-setting:has(#issue-view-mode) svg {
+.adm-appearance svg {
   width: 16px;
   height: 16px;
   stroke-width: 1.7;

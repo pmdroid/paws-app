@@ -32,7 +32,7 @@ export default {
         const wait = (await proof.store.run((q) => mergeWaitsSteps(q, [item.id]))).get(item.id);
         return (
           wait?.reason === "github_review" &&
-          wait.line?.startsWith("Waiting for code owner review from acme/widget-owners.") === true
+          String(wait.detail.said).includes("code owner review from acme/widget-owners.")
         );
       },
       30_000,

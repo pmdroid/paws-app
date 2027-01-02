@@ -1,24 +1,5 @@
 import { journalCaught } from "../journal";
-import type {
-  HeldReason,
-  ItemState,
-  StatusLink,
-  StatusItem,
-  StatusQueuePosition,
-} from "../contract";
-
-const ITEM_LABEL: Record<ItemState, string> = {
-  queued: "Queued",
-  planning: "Planning",
-  running: "Running",
-  awaiting_input: "Awaiting input",
-  verifying: "Verifying",
-  merge_queue: "In merge queue",
-  merged: "Merged",
-  completed: "Completed",
-  stopped: "Stopped",
-  needs_human: "Needs a person",
-};
+import type { StatusLink } from "../contract";
 
 export function esc(value: string): string {
   return value.replace(/[&<>"']/g, (char) => {
@@ -35,10 +16,6 @@ export function esc(value: string): string {
         return "&#39;";
     }
   });
-}
-
-export function itemLabel(state: ItemState): string {
-  return ITEM_LABEL[state];
 }
 
 export function durationLabel(ms: number): string {
@@ -113,85 +90,6 @@ export function safeHref(href: string): string | null {
 export function httpsHref(href: string): string | null {
   const url = URL.canParse(href) ? new URL(href) : null;
   return url?.protocol === "https:" && !url.username && !url.password ? url.href : null;
-}
-
-const PLACES = [
-  "First",
-  "Second",
-  "Third",
-  "Fourth",
-  "Fifth",
-  "Sixth",
-  "Seventh",
-  "Eighth",
-  "Ninth",
-  "Tenth",
-];
-
-export function mergeQueueLine(queue: { position: number; repository: string }): string {
-  const tens = queue.position % 100;
-  const suffix =
-    tens >= 11 && tens <= 13 ? "th" : (["th", "st", "nd", "rd"][queue.position % 10] ?? "th");
-  return `${PLACES[queue.position - 1] ?? `${queue.position}${suffix}`} in the ${queue.repository} queue`;
-}
-
-type WaitingItem = Pick<StatusItem, "state" | "held" | "blockers" | "queue" | "project">;
-
-export function waitReason(item: WaitingItem): string | null {
-  if (item.state !== "queued") return null;
-  const held = heldLine(item);
-  if (held) return held;
-  const blockers = item.blockers;
-  if (blockers.length) return `Blocked by ${blockers.join(", ")}`;
-  if (item.queue?.ownerCap) return `Waiting: ${capLine(item, item.queue.ownerCap)}`;
-  return item.queue?.waitingFor?.kind === "slots"
-    ? "Waiting for a free runner"
-    : "Waiting to start";
-}
-
-const HELD_LINES: Record<HeldReason, string> = {
-  blocked: "blocked by another issue",
-  project: "its project has not released it yet",
-  cap: "its owner already runs the most items at once",
-  slot: "no free slot on any runner",
-  workspace: "its workspace is not ready",
-  overlap: "another item that changes the same conflict-prone files has to merge first",
-  paused: "new starts in its repository are paused",
-};
-
-export function heldLine(item: WaitingItem): string | null {
-  const held = item.state === "queued" ? item.held : undefined;
-  if (!held) return null;
-  if (held.reason === "blocked" && held.blockers.length)
-    return `Waiting: blocked by ${held.blockers.join(", ")}`;
-  if (held.reason === "overlap" && held.blockers[0]) {
-    const names = [...new Set((held.files ?? []).map((path) => path.split("/").pop()!))];
-    return `Held: waiting for ${held.blockers[0]} to merge${names.length ? ` (both change ${names.join(", ")})` : ""}`;
-  }
-  if (held.reason === "slot" && held.blockers[0]) return `Waiting: ${held.blockers[0]}`;
-  if (held.reason === "paused" && held.blockers[0]) return held.blockers[0];
-  if (held.reason === "cap" && item.queue?.ownerCap)
-    return `Waiting: ${capLine(item, item.queue.ownerCap)}`;
-  return `Waiting: ${HELD_LINES[held.reason]}`;
-}
-
-export function capLine(item: Pick<StatusItem, "project">, cap: number): string {
-  return `its ${item.project ? "project" : "owner"} already runs ${cap} ${cap === 1 ? "item" : "items"}, the most at once`;
-}
-
-export function queueLine(queue: StatusQueuePosition): string {
-  const tens = queue.position % 100;
-  const suffix =
-    tens >= 11 && tens <= 13 ? "th" : (["th", "st", "nd", "rd"][queue.position % 10] ?? "th");
-  const slots = queue.totalSlots === 1 ? "runner slot" : "runner slots";
-  return `Queued, ${queue.position}${suffix} in line. ${queue.busySlots} of ${queue.totalSlots} ${slots} ${queue.busySlots === 1 ? "is" : "are"} busy.`;
-}
-
-export function queueHeading(queue: StatusQueuePosition): string {
-  const waiting = queue.waitingFor;
-  if (!waiting) return queueLine(queue);
-  const until = waiting.until === undefined ? "" : clock24(new Date(waiting.until).toISOString());
-  return until ? `${waiting.text} until ${until}` : waiting.text;
 }
 
 export function clock24(iso: string): string {

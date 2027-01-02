@@ -6,6 +6,7 @@ import { FakeClock } from "../src/core";
 import {
   JobLoop,
   OutboxDispatcher,
+  getQueuePosition,
   getWorkItem,
   insertQueuedItem,
   listOutbox,
@@ -129,7 +130,7 @@ test("a delegator with no runner they may use is not queued behind busy slots an
     await paws.reconcileExecution();
     await paws.reconcileExecution();
     expect(await startJobs(db, "busy")).toBe(1);
-    expect((await bodies(db, "thought")).filter((body) => body.startsWith("Queued"))).toEqual([]);
+    expect(await getQueuePosition(db, "mine")).toBeNull();
     expect(
       (await bodies(db, "thought")).filter((body) => body.includes("runner you can use")),
     ).toEqual([
@@ -144,7 +145,7 @@ test("a delegator with no runner they may use is not queued behind busy slots an
     expect(
       (await bodies(db, "thought")).filter((body) => body.includes("runner you can use")),
     ).toHaveLength(1);
-    expect((await bodies(db, "thought")).filter((body) => body.startsWith("Queued"))).toEqual([]);
+    expect(await getQueuePosition(db, "mine")).toBeNull();
 
     await addRunner(db, "own", users.me!, clock.now());
     await paws.reconcileExecution();
@@ -155,7 +156,7 @@ test("a delegator with no runner they may use is not queued behind busy slots an
   }
 });
 
-test("a delegator whose only runner is busy still gets the queue notice with the position", async () => {
+test("a delegator whose only runner is busy has a place in the queue", async () => {
   const { db, close } = await tempStore();
   const clock = new FakeClock(START);
   const paws = orchestrator(db, clock);
@@ -168,9 +169,9 @@ test("a delegator whose only runner is busy still gets the queue notice with the
     await paws.reconcileExecution();
     expect(await startJobs(db, "busy")).toBe(1);
     expect(await startJobs(db, "mine")).toBe(0);
-    expect(await bodies(db, "thought")).toContain(
-      "Queued, 1st in line. 1 of 1 runner slot is busy. Paws starts PAS-1 when a slot frees.",
-    );
+    expect(await getQueuePosition(db, "mine")).toMatchObject({
+      ...{ position: 1, busySlots: 1, totalSlots: 1 },
+    });
     expect(
       (await bodies(db, "thought")).filter((body) => body.includes("runner you can use")),
     ).toEqual([]);

@@ -243,7 +243,6 @@ describe("overview resource", () => {
     expect(pausedItem.workItemId).toBe(paused);
     expect(pausedItem.version).toBeNumber();
     expect(overview.issues.find((issue) => issue.id === failed)?.workItemId).toBeUndefined();
-    pausedItem.run = { state: "done" };
     const attention = () => section(overviewHtml(overview), "needs-heading", "active-heading");
     const resting = section(overviewHtml(overview), "paused-heading", "done-heading");
     const html = attention();

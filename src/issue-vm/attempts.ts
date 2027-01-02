@@ -15,6 +15,8 @@ const FAILURE_SHOWN = 300;
 export type IssueVmAttempt = {
   attempt: number;
   provider: IssueVmProvider;
+  /* Why: The issue page says that the repository's file chose the provider. */
+  listed?: true;
   state: IssueVmState;
   runner: string | null;
   host: string | null;
@@ -36,6 +38,7 @@ export function* itemIssueVmAttemptsSteps(q: Q, itemId: string): Steps<IssueVmAt
   return rows.map((row) => ({
     attempt: row.attempt,
     provider: row.provider,
+    ...(row.spec?.providers ? { listed: true } : {}),
     state: row.state,
     runner: row.runnerName,
     host: row.hostName,

@@ -38,7 +38,7 @@ items:
           if (options.role === "implementer" && !options.prepareOnly && !checksOf(options)) {
             const split = options.prompt.includes("call propose_split");
             if (split && stagingFailures++ === 0) throw new Error("input staging failed");
-            await store.transaction((q) => onDispatch!(q, options.runId!, "agentbox"));
+            await store.transaction((q) => onDispatch!(q));
             const [item] = await db.listWorkItems(store);
             const amount = turns.push(split ? "split" : "turn") === 1 ? 60 : 0;
             await store.transaction((q) =>

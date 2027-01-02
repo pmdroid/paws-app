@@ -131,6 +131,8 @@ const BLOCK_STATES = {
       line: "{passed} of {all} CI checks passed",
       facts: { passed: "count", all: "count" },
     },
+    ci_wait: { means: "waiting", line: "Waiting for CI" },
+    feedback: { means: "waiting", line: "The agent gets the feedback before the merge" },
     review: {
       means: "person",
       line: "Somebody has to approve #{number} in {host}",

@@ -383,21 +383,17 @@ export function isTransient(error: unknown, depth = 0): boolean {
     code,
     status,
     message,
-    body,
     stderr,
     cause,
     retryAfterMs: retryAfter,
-    rateLimitResetAt,
   } = error as {
     name?: unknown;
     code?: unknown;
     status?: unknown;
     message?: unknown;
-    body?: unknown;
     stderr?: unknown;
     cause?: unknown;
     retryAfterMs?: unknown;
-    rateLimitResetAt?: unknown;
   };
   if (isIssueSourceRateLimit(error)) return true;
   if (typeof name === "string" && TRANSIENT_ERROR_NAMES.has(name)) return true;
@@ -405,19 +401,11 @@ export function isTransient(error: unknown, depth = 0): boolean {
   if (isCodeHostError(error)) return code === "rate_limited" || code === "unavailable";
   if (typeof status === "number" && (status === 429 || (status >= 500 && status < 600)))
     return true;
+  // Why: A tracker can answer a spent limit with 403. Only then does it say when to ask again.
+  if (status === 403 && typeof retryAfter === "number") return true;
   if (typeof stderr === "string" && isTransientGitError(stderr)) return true;
   if (depth === 0 && isHostDiskFull(error)) return true;
   if (depth === 0 && isTransientDatabaseError(error)) return true;
-  if (
-    name === "LinearHttpError" &&
-    ((status === 403 &&
-      (rateLimitedBody(body) ||
-        typeof retryAfter === "number" ||
-        typeof rateLimitResetAt === "number")) ||
-      rateLimitedBody((body as { errors?: unknown } | null)?.errors))
-  )
-    return true;
-  if (typeof message === "string" && /Linear GraphQL: RATELIMITED/i.test(message)) return true;
   if (message === "fetch failed" && cause === undefined) return true;
   if (error instanceof UserFacingError && cause instanceof RunnerUnavailableError) return false;
   return isTransient(cause, depth + 1);
@@ -433,20 +421,6 @@ export function isFailedCall(error: unknown): boolean {
     current = cause;
   }
   return true;
-}
-
-function rateLimitedBody(body: unknown, depth = 0): boolean {
-  if (depth > 4) return false;
-  if (typeof body === "string")
-    return /\bRATELIMITED\b|\bsecondary rate limit\b|\brate limit exceeded\b|\brate limited\b/i.test(
-      body,
-    );
-  if (typeof body !== "object" || body === null) return false;
-  if (Array.isArray(body)) return body.some((entry) => rateLimitedBody(entry, depth + 1));
-  const { message, type, code, errors, extensions } = body as Record<string, unknown>;
-  return [message, type, code, errors, extensions].some((value) =>
-    rateLimitedBody(value, depth + 1),
-  );
 }
 
 export function transientRetryDelayMs(

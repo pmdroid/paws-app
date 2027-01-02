@@ -23,17 +23,15 @@ const WAITS: [line: string, facts: WorkStatus["facts"], shown: string][] = [
 
 test.each(WAITS)("a row says the status of its issue: %s", (line, facts, shown) => {
   const status = workStatus({ means: "waiting", line, facts });
-  const html = rendered({ detail: "Zzyzx" }, status);
+  const html = rendered({}, status);
   expect(html).toContain(esc(statusText(status)));
   expect(html).toContain(shown);
-  expect(html).not.toContain("Zzyzx");
 });
 
 test("the steps of a row name the main commit from its field", () => {
   mergeRows.opened.set("ENG-101", true);
   const wait = { code: "branch_updated", main: "b2d0f18" } as const;
-  const html = rendered({ waitingFor: "ci", wait, detail: "Zzyzx onto main a1c9e07", steps: [] });
+  const html = rendered({ waitingFor: "ci", wait, steps: [] });
   mergeRows.opened.clear();
   expect(html).toContain("<code>b2d0f18</code>");
-  expect(html).not.toContain("<code>a1c9e07</code>");
 });

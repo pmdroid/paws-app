@@ -3,7 +3,7 @@ import type { RunnerAccountLimit } from "../core";
 import type { PlacementRefusalCode, ProviderRoute, Q, Steps } from "../db";
 import type { RunnerProfile, RunnerResult, RunnerHelperResult } from "../runner-protocol";
 
-export { accountLimitClearedSteps, capacityWaitReadySteps } from "./fit";
+export { accountLimitClearedSteps, capacityWaitReadySteps, EXCLUDED_AFTER_FAILURE } from "./fit";
 
 export { bindingReadinessSteps, classifyAgentFailure, quotaOnlyRefusal } from "./account-health";
 
@@ -75,6 +75,8 @@ export type PlacementRefusal = {
   code: PlacementRefusalCode;
   detail: string;
   eligibilityReason?: EligibleRunnerReason;
+  /* Invariant: This work already failed here, so the refusal passes with no wait. */
+  failedHere?: true;
   models?: string[];
   until?: number;
   accountLimit?: RunnerAccountLimit;

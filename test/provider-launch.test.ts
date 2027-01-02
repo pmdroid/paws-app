@@ -459,11 +459,11 @@ test("provider commands require a dedicated current binding, frozen profile and 
       );
       return [response!.status, await response!.json()];
     };
-    expect(await refreshHttp()).toEqual([503, { error: SIGN_IN_RETRY }]);
+    expect(await refreshHttp()).toEqual([503, { error: SIGN_IN_RETRY, code: "sign_in_retry" }]);
     refused = true;
     expect(await refreshHttp()).toEqual([
       409,
-      { error: "Agent sign-in unavailable. Sign in again." },
+      { error: "Agent sign-in unavailable. Sign in again.", code: "sign_in_refused" },
     ]);
     expect(await refreshHttp("other")).toEqual([
       409,

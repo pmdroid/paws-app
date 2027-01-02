@@ -8,8 +8,6 @@ const LISTS: Record<RiskList, string> = {
   "rule-files": "the choice of who approves Paws' rule files",
 };
 
-const NO_PATH_MATCHES = "no changed path matches";
-
 export function riskCard(risk: StatusItemRisk | null | undefined): string {
   if (!risk) return "";
   const tier =
@@ -54,7 +52,7 @@ export function securityReviewLine(risk: StatusItemRisk): string {
   switch (review.state) {
     case "skipped":
       return `Security review skipped${commit}: ${
-        review.detail === null || review.detail === NO_PATH_MATCHES
+        review.detail === null || review.code === "no_path_matches"
           ? "no high-risk path"
           : esc(review.detail.replace(/\.$/, ""))
       }.`;

@@ -1,4 +1,9 @@
-import type { CloseoutStepCause, CloseoutStepKind, CloseoutStepState } from "../../core";
+import type {
+  CloseoutCheckCode,
+  CloseoutStepCause,
+  CloseoutStepKind,
+  CloseoutStepState,
+} from "../../core";
 import type { StoredFailedTests, StoredTestSelection } from "../tests";
 
 export type CloseoutOutputStream = "stdout" | "stderr";
@@ -19,6 +24,7 @@ export type CloseoutProgressStep = {
   state: CloseoutStepState;
   command: string;
   detail: string | null;
+  code?: CloseoutCheckCode | null;
   attempt: number;
   timeoutSeconds: number | null;
   startedAt: number | null;

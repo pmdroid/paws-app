@@ -55,6 +55,7 @@ test("an item with a tracker session shows its agent's updates and people's mess
       {
         kind: "action",
         personMessage: true,
+        message: { name: "Pat", text: "Keep it small.", queued: false },
         body: "Pat sent a message: Keep it small.",
         at: new Date(NOW + 2).toISOString(),
       },
@@ -76,6 +77,8 @@ test("an item with no tracker session still shows every post of its own, the tem
     );
     const page = await sessionTimeline(db, "PAS-1");
     expect(page.pawsOnly).toBe(true);
+    expect(page.activities[0]?.pawsUpdate).toBe(true);
+    expect(page.activities[1]?.pawsUpdate).toBeUndefined();
     expect(page.activities.map((entry) => entry.body)).toEqual([
       "Preparing the checkout.",
       "Found the cause in the sorter.",

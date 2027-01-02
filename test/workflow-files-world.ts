@@ -83,6 +83,7 @@ export type WorldOptions = {
   machines?: "off" | "ask" | "automatic";
   limits?: WorkflowOptions["helper"]["limits"];
   tools?: WorkflowOptions["helper"]["tools"];
+  sourceOf?: WorkflowOptions["sourceOf"];
 };
 
 /* Why: Real rows, files, plugins, runs, jobs and work. The model, the repository and the machines are pretend. */
@@ -177,6 +178,7 @@ export async function workflowWorld(
     const service = createWorkflows({
       ...{ store, clock, own, readFolder },
       readMerge: async () => null,
+      sourceOf: rest.sourceOf ?? (() => null),
       helper: {
         host: { ...host, store },
         tools: rest.tools ?? (async () => ({ definitions: [], call: async () => ({ text: "" }) })),

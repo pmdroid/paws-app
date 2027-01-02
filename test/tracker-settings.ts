@@ -5,6 +5,7 @@ import {
   savePluginSettingsSteps,
   saveScopedPluginSettingsSteps,
   trackerSessionReader,
+  trackerWordsReader,
   type PluginValues,
 } from "../src/plugin-settings";
 import type { PluginDefinition } from "../src/plugins";
@@ -26,6 +27,7 @@ export function withTrackers(db: Db, trackers: readonly PluginDefinition[] = [TE
     TEST_INFERENCE,
     undefined,
     trackerSessionReader(trackers),
+    trackerWordsReader(trackers),
   );
 }
 

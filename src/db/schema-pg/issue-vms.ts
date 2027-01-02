@@ -25,6 +25,8 @@ export type IssueVmSpec = {
   memoryGb: number;
   diskGb: number | null;
   packages: string[];
+  /* Why: The list in the repository's file that this VM was placed by, so that the issue can say where the choice came from. */
+  providers?: string[];
   probeAgent?: string;
   probeProfiles?: ProbeProfile[];
 };

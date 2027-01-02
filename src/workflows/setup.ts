@@ -26,6 +26,7 @@ import { canStartWork } from "../workspace";
 import { teamsOfSteps } from "./access";
 import { problems, type Definition, type Kit } from "./definition";
 import { DEFAULT } from "../issue-flows";
+import { pickProblemsSteps } from "../helper-models";
 import { foundFiles, type FoundFile } from "./reading";
 import type { With } from "./runner";
 
@@ -49,10 +50,18 @@ const settingText = (value: unknown) =>
       ? JSON.stringify(value)
       : String(value);
 
-function fileOf(kit: Kit, { row, found }: FoundFile, repository: string | null): WorkflowFile {
+function* fileSteps(
+  q: Q,
+  kit: Kit,
+  { row, found }: FoundFile,
+  { workspaceId, repository }: { workspaceId: string; repository: string | null },
+): Steps<WorkflowFile> {
   const definition = row.definition as Definition | null;
   /* Why: A plugin can go after a file was read. Then the file is right, and still nothing can start it. */
-  const missing = found.kind === "file" && definition ? problems(kit, definition) : [];
+  const live = found.kind === "file" ? definition : null;
+  const missing = live ? problems(kit, live) : [];
+  const picks = live ? yield* pickProblemsSteps(q, workspaceId, live.steps) : [];
+  const shown = [...missing, ...picks.map(({ text }) => text)];
   const { workflow, team, path, commit, problem } = row;
   return {
     ...{ id: workflow, team, path, title: definition?.title ?? null },
@@ -63,8 +72,8 @@ function fileOf(kit: Kit, { row, found }: FoundFile, repository: string | null):
         ...{ name, value: settingText(value) },
       })),
     })),
-    problem: problem ?? (found.kind === "none" ? found.reason : missing.join(" ") || null),
-    runs: found.kind === "file" && !missing.length,
+    problem: problem ?? (found.kind === "none" ? found.reason : shown.join(" ") || null),
+    runs: found.kind === "file" && !missing.length && picks.every(({ optional }) => optional),
   };
 }
 
@@ -85,10 +94,13 @@ export function createSetup({ store, clock, contextOf, readNow }: SetupOptions) 
         const source = yield* workflowSourceSteps(q, workspaceId);
         const rows = yield* workflowFilesSteps(q, workspaceId);
         const repository = source?.repository ?? null;
-        const files = foundFiles(rows, teams)
-          .filter(({ row: { team } }) => !mine || team === null || mine.includes(team))
-          .map((file) => fileOf(kit, file, repository))
-          .toSorted((a, b) => Number(isDefault(b)) - Number(isDefault(a)));
+        const files: WorkflowFile[] = [];
+        for (const file of foundFiles(rows, teams)) {
+          const { team } = file.row;
+          if (!mine || team === null || mine.includes(team))
+            files.push(yield* fileSteps(q, kit, file, { workspaceId, repository }));
+        }
+        files.sort((a, b) => Number(isDefault(b)) - Number(isDefault(a)));
         return {
           source: source && {
             ...{ repository: source.repository, commit: source.commit },

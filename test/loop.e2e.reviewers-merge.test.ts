@@ -35,7 +35,7 @@ import {
   wakeJobs,
   setState,
   reopenable,
-  queuedSummaries,
+  savedMoves,
   itemOf,
   settled,
   debug,
@@ -53,12 +53,7 @@ test("by default a rebased head merges on green CI without running Closeout agai
   expect(result.mergedOnMovedMain, result.detail).toBe(true);
   expect(result.rounds, result.detail).toEqual([]);
   expect(result.reviews, result.detail).toBe(result.reviewsBeforeUpdate);
-  expect(afterPullRequest(result.summaries), result.detail).toEqual([
-    "ENG-73: waiting to merge",
-    "ENG-73: waiting for GitHub CI",
-    "ENG-73: waiting to merge",
-    "ENG-73: merged",
-  ]);
+  expect(afterPullRequest(result.moves), result.detail).toEqual(["wait: ci", "merged"]);
 }, 120_000);
 
 test("with main_moved set to closeout a rebased head is verified again before it merges", async () => {
@@ -71,7 +66,6 @@ test("with main_moved set to closeout a rebased head is verified again before it
   expect(result.rounds, result.detail).toHaveLength(1);
   expect(result.reviews, result.detail).toBeGreaterThan(result.reviewsBeforeUpdate);
   const rebased = `Rebased onto main ${result.movedMain.slice(0, 7)}, re-verifying.`;
-  expect(result.summaries, result.detail).not.toContain(rebased);
   expect(result.thoughts, result.detail).not.toContain(rebased);
 }, 120_000);
 
@@ -487,7 +481,7 @@ test.each([false, true])(
       },
     ];
     const { db, close } = await tempStore();
-    const queuedSummary = await queuedSummaries(db);
+    const moves = await savedMoves(db);
     const jobs = new JobLoop(db, systemClock);
     const outbox = new OutboxDispatcher(db, systemClock);
     const github = createFakeGitHub();
@@ -579,10 +573,12 @@ test.each([false, true])(
       expect((await postedTexts(db)).map((update) => update.body)).not.toContain(
         "CI: `test` failed. Sent back to the agent, fix 1 of 3.",
       );
-      expect(await queuedSummary()).not.toContain(
-        "CI: `test` failed. Sent back to the agent, fix 1 of 3.",
-      );
-      expect(await queuedSummary()).toContain("ENG-91: fixing CI");
+      expect(await moves()).toEqual([
+        ...["queued", "running", "verifying", "merge_queue"],
+        ...["again: ci", "running"],
+        ...(ask ? ["awaiting_input", "again: answer", "running"] : []),
+        ...["verifying", "merge_queue", "merged"],
+      ]);
       expect((await postedTexts(db)).filter((update) => update.kind === "response")).toHaveLength(
         2,
       );

@@ -85,7 +85,8 @@ export function statusFixture(work: StatusFacts): WorkStatus {
   const phase = work.currentPhase;
   if (phase)
     return workStatus({
-      ...{ means: KINDS[phase.kind], code: phase.code, line: phase.text, outcome },
+      ...{ means: outcome ? "done" : KINDS[phase.kind], code: phase.code, line: phase.text },
+      outcome,
       ...{ since: phase.since, lastSignalAt: phase.lastSignalAt },
     });
   if (work.state === "queued" && work.blockers.length)
@@ -443,11 +444,9 @@ const FIXTURE: FullStatus = {
       position: 1,
       itemId: "ENG-101",
       repository: "acme/platform",
-      enqueuedAt: "2026-10-09T21:05:00.000Z",
       acceptedAt: "2026-10-09T21:05:00.000Z",
       waitingFor: "ci",
       wait: { code: "branch_updated", main: "a1c9e07" },
-      detail: "Branch updated onto main a1c9e07, waiting for CI.",
       settings: { order: "queue", mainMoved: "ci", rule: null },
       steps: [
         { name: "Rebase onto main", state: "run", detail: "a1c9e07 → main" },
@@ -874,21 +873,17 @@ function inboxFixture(work: FixtureItem, at: string): OverviewIssue["inbox"] {
 
 export function overviewOf(full: FullStatus): OverviewResponse {
   const mergeEntries = new Map(full.mergeQueue.map((entry) => [entry.itemId, entry]));
-  const runs = new Map(full.runs.map((run) => [run.id, run]));
   const parsed = parseOverviewResponse(
     JSON.parse(
       JSON.stringify({
         source: full.source,
         generatedAt: full.generatedAt,
         issues: full.items.map((issue) => {
-          const run = issue.runId ? runs.get(issue.runId) : undefined;
           const verdict = full.verdicts.find((entry) => entry.itemId === issue.id);
           return {
             ...withStatus(issue),
             inbox: inboxFixture(issue, full.generatedAt),
-            mergeDetail: mergeEntries.get(issue.id)?.detail ?? undefined,
             ciWait: mergeEntries.get(issue.id)?.ciWait,
-            run: run ? { state: run.state, usagePause: run.usagePause } : null,
             verdict: verdict
               ? {
                   decision: verdict.decision,

@@ -91,7 +91,7 @@ export async function createHetznerPackage({ vm }: PluginHost): Promise<SetupVmP
         : "";
       return plugin?.canPlace()
         ? `New issue VMs use ${config.serverType} in ${config.location}${hourly}, from Hetzner's price list when the settings were saved. Restart Paws after changing the settings.`
-        : "Turn on Allow new Hetzner issue VMs, save, and restart Paws to start using Hetzner.";
+        : "Paws can't read the saved Hetzner Cloud API token. Enter it again, save and restart Paws.";
     },
     values: saved.values,
     async save(values, shown) {

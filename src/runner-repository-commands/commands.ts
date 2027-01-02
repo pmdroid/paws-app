@@ -24,6 +24,7 @@ import {
   RunnerRepositoryCommandResultSchema,
   type RunnerRepositoryCommand,
   type RunnerRepositoryCommandResult,
+  RunnerGrantExpired,
 } from "../runner-protocol";
 import { workspaceId, workspaceSecret, workspaceTokenHash } from "../workspace";
 
@@ -252,7 +253,7 @@ export function* authorizeRepositoryCommandSteps(
     row.grantHash !== workspaceTokenHash(input.token) ||
     (row.grantExpiresAt ?? 0) <= at
   )
-    throw new RepositoryCommandDeniedError("Repository command grant is invalid or expired.");
+    throw new RunnerGrantExpired("Repository command grant is invalid or expired.");
   return command;
 }
 

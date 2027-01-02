@@ -14,6 +14,7 @@ const setup = z.object({
   codeHost: flag,
   issueVms: flag,
   issueVmAllowance: flag,
+  vmProviders: z.array(text),
   agent: flag,
   delegated: flag,
   local: flag.optional(),

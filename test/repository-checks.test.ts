@@ -1,146 +1,22 @@
 import { afterEach, expect, test } from "bun:test";
-import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { rmSync, symlinkSync } from "node:fs";
+import { join } from "node:path";
 import { decision } from "../src/closeout-spec";
-import {
-  claimWorkspaceModeSteps,
-  addLocalRepositorySteps,
-  putWorkspaceUser,
-  syncWorkspaceMember,
-  type Db,
-} from "../src/db";
-import { closeoutRouteFor, verifyStageInfo } from "../src/loop";
-import type { RepositoryChecksView } from "../src/dashboard";
+import { claimWorkspaceModeSteps, addLocalRepositorySteps } from "../src/db";
+import { closeoutRouteFor } from "../src/loop";
 import { createRepositoryChecksHandler } from "../src/repository-checks";
 import { parseRepositoryConfig } from "../src/repository-config";
-import type { WorkspacePrincipal } from "../src/workspace";
-import { seed } from "./pglite-fixtures";
-import { tempStore } from "./pglite";
+import {
+  CONFIG,
+  closeRepositoryChecks,
+  FILES,
+  opened,
+  POLICY,
+  repositoryWith,
+  workspace,
+} from "./repository-checks-fixture";
 
-const closers: (() => unknown)[] = [];
-afterEach(async () => {
-  for (const close of closers.splice(0).reverse()) await close();
-});
-
-const command = (id: string, extra = "") =>
-  `  - { id: ${id}, kind: command, gate: beforePR, exec: [${id}], timeoutSeconds: 30${extra} }\n`;
-const POLICY = `specVersion: "0.1"
-imports:
-  - { as: web, path: apps/web/checks.yaml }
-items:
-${command("test", ', paths: ["**"], except: ["docs/**"]')}${command("types")}${command("plan", ', paths: ["infra/**"], optional: true')}\
-  - { id: blackbox, kind: black-box-verifier, gate: beforePR, after: [test], paths: ["src/**"], config: {} }
-profiles:
-  docs: { skip: [types], add: [plan] }
-`;
-const CONFIG = `version: 1
-agents:
-  presets: { small: { implementer: { agent: claude, model: haiku }, reviewer: { agent: codex } } }
-  routing:
-    - { name: docs, preset: small, paths: ["docs/**"], max_files: 3, max_lines: 50, checks: docs }
-    - { name: wide, preset: small, paths: ["**"], max_files: 30, max_lines: 500 }
-    - { name: lost, preset: small, paths: ["**"], max_files: 30, max_lines: 500, checks: gone }
-merge:
-  high_risk_paths: ["docs/legal/**"]
-`;
-const FILES = {
-  ".agents/closeout.yaml": POLICY,
-  "apps/web/checks.yaml": `specVersion: "0.1"\nitems:\n${command("e2e", ', paths: ["apps/web/**"]')}`,
-};
-
-function repositoryWith(files: Record<string, string>) {
-  const root = mkdtempSync(join(tmpdir(), "paws-repository-checks-"));
-  closers.push(() => rmSync(root, { recursive: true, force: true }));
-  const repo = join(root, "repo");
-  const git = (...args: string[]) => execFileSync("git", args, { stdio: "pipe" }).toString().trim();
-  const commit = (changed: Record<string, string>) => {
-    for (const [path, text] of Object.entries(changed)) {
-      mkdirSync(dirname(join(repo, path)), { recursive: true });
-      writeFileSync(join(repo, path), text);
-    }
-    git("-C", repo, "add", ".");
-    git("-C", repo, "-c", "user.name=A", "-c", "user.email=a@b.c", "commit", "-qm", "change");
-    return git("-C", repo, "rev-parse", "HEAD");
-  };
-  git("init", "-q", "--bare", "-b", "main", join(root, "origin.git"));
-  git("clone", "-q", join(root, "origin.git"), repo);
-  const main = commit(files);
-  git("-C", repo, "push", "-q", "origin", "HEAD:main");
-  return { repo, main, commit };
-}
-
-async function workspace(): Promise<{ db: Db; as(userId: string): WorkspacePrincipal }> {
-  const store = await tempStore();
-  closers.push(() => store.close());
-  const { db } = store;
-  await seed(db, (q) =>
-    q.orm
-      .insert(q.t.workspace)
-      .values({ id: "ws-1", linearOrganizationId: "org-1", name: "Workspace", createdAt: 1 }),
-  );
-  await seed(db, (q) =>
-    q.orm
-      .insert(q.t.workspaceRepository)
-      .values({ workspaceId: "ws-1", repository: "acme/web", teamId: "team" }),
-  );
-  for (const [name, role, teamIds] of [
-    ["ada", "admin", []],
-    ["bea", "member", ["team"]],
-    ["cy", "member", ["other"]],
-  ] as const) {
-    const userId = await putWorkspaceUser(db, {
-      id: name,
-      linearUserId: `linear-${name}`,
-      name,
-      email: `${name}@example.invalid`,
-    });
-    await syncWorkspaceMember(db, {
-      workspaceId: "ws-1",
-      userId,
-      role,
-      active: true,
-      teamIds: [...teamIds],
-      now: 1,
-    });
-  }
-  return { db, as: (userId) => ({ workspaceId: "ws-1", userId }) as WorkspacePrincipal };
-}
-
-async function opened(files: Record<string, string>, config: string | null = CONFIG) {
-  const git = repositoryWith(files);
-  const { db, as } = await workspace();
-  const parsed =
-    config === null
-      ? { ...parseRepositoryConfig(""), missing: true as const }
-      : parseRepositoryConfig(config);
-  const read = { ...parsed, mainCommit: git.main };
-  const configs = new Map<string, unknown>();
-  const handler = createRepositoryChecksHandler({
-    store: db,
-    mirror: () => git.repo,
-    readConfig: async () => read,
-    plugin: ({ id, stage }) => {
-      configs.set(id, stage.config);
-      return verifyStageInfo(
-        [],
-        { id, stage },
-        {
-          missing: async () => "which isn't installed.",
-        },
-      );
-    },
-  });
-  const ask = (path: string, userId = "bea", init?: RequestInit) =>
-    handler(new Request(`https://paws.example.test/api/repositories${path}`, init), as(userId));
-  const view = async (query = "", userId?: string) => {
-    const response = await ask(`/acme/web/checks${query}`, userId);
-    expect(response.status).toBe(200);
-    return (await response.json()) as RepositoryChecksView;
-  };
-  return { ...git, handler, ask, view, read, configs };
-}
+afterEach(closeRepositoryChecks);
 
 test("lists the checks on main with their file, plugin and profiles", async () => {
   const { view, main, configs } = await opened(FILES);
@@ -259,10 +135,66 @@ test("an invalid policy gives Closeout's message, and no policy gives none", asy
   expect(broken.checks).toEqual([]);
   expect(broken.error).toBeTruthy();
   expect(JSON.stringify(judged)).toContain(JSON.stringify(broken.error).slice(1, -1));
+  expect(broken.problem).toEqual({ file: ".agents/closeout.yaml", kind: "invalid" });
 
   const none = await (await opened({ "README.md": "hello\n" }, null)).view();
   expect(none).toMatchObject({ policyDigest: null, checks: [], routes: [] });
   expect(none.error).toBeUndefined();
+  expect(none.problem).toBeUndefined();
+});
+
+const PROBE = "probes: [{ id: gone, probe: gone.ts, summary: Gone, failOn: P1 }]\n";
+const PAWS = ".agents/paws.yaml";
+
+test.each([
+  ["names closeout.yaml", "closeout: { test: ci }\n", ".agents/closeout.yaml", {}],
+  [
+    "asks for too many fixes",
+    "limits: { ci_fix_attempts: 0 }\n",
+    "ci_fix_attempts",
+    "ci_fix_attempts",
+  ],
+  ["has an unknown key", "extras: 1\n", "extras", "extras"],
+  ["isn't YAML", "a: [\n", "invalid YAML", {}],
+])("a paws.yaml that %s is the file with the problem", async (_, added, said, setting) => {
+  const { view } = await opened(FILES, `version: 1\n${added}`);
+  const shown = await view("?policy=1");
+  expect(shown.error).toContain(said);
+  expect(shown.problem).toEqual({
+    ...{ file: PAWS, kind: "invalid" },
+    ...(typeof setting === "string" ? { setting } : {}),
+  });
+  expect(shown.policyDigest).not.toBeNull();
+});
+
+test("a fault that Closeout finds in paws.yaml is not one of closeout.yaml", async () => {
+  const config = `version: 1\n${PROBE}`;
+  const { view } = await opened({ ...FILES, [PAWS]: config }, config);
+  const shown = await view("?policy=1");
+  expect(shown.error).toBe("probe is missing: gone.ts");
+  expect(shown.problem).toEqual({ file: PAWS, kind: "invalid" });
+});
+
+test("a closeout.yaml that isn't a file can't be read", async () => {
+  const { repo, commit, read, view } = await opened(FILES);
+  const file = join(repo, ".agents/closeout.yaml");
+  rmSync(file);
+  symlinkSync("paws.yaml", file);
+  read.mainCommit = commit({});
+  const shown = await view("?policy=1");
+  expect(shown.problem).toEqual({ file: ".agents/closeout.yaml", kind: "unreadable" });
+});
+
+test("an install that failed is the problem only while the files are fine", async () => {
+  const fine = await opened(FILES);
+  fine.read.installProblem = "OpenCode isn't on npm yet.";
+  expect(await fine.view("?policy=1")).toMatchObject({
+    error: "OpenCode isn't on npm yet.",
+    problem: { file: PAWS, kind: "install" },
+  });
+  const broken = await opened({ ".agents/closeout.yaml": "items: nope\n" });
+  broken.read.installProblem = "OpenCode isn't on npm yet.";
+  expect((await broken.view("?policy=1")).problem?.file).toBe(".agents/closeout.yaml");
 });
 
 test("members see what admins see, and nobody else can open it", async () => {
@@ -305,6 +237,11 @@ test("a CI mapping alone keeps the runner default and only run_in opts a command
   const result = await view("?policy=1");
   expect(result.policy?.groups.find((group) => group.title === "Execution")?.facts).toEqual([
     { label: "Default command execution", value: "runner", source: "Default" },
+    {
+      label: "VM providers",
+      value: "None named, so no new VM starts",
+      source: ".agents/paws.yaml",
+    },
     { label: "Run in CI", value: "types", source: ".agents/closeout.yaml" },
   ]);
 });
@@ -334,6 +271,7 @@ test("a missing repository configuration cannot report a healthy policy", async 
   const { view } = await opened(FILES, null);
   const result = await view("?policy=1");
   expect(result.error).toContain(".agents/paws.yaml is missing");
+  expect(result.problem).toEqual({ file: PAWS, kind: "missing" });
   expect(result.policy).toBeUndefined();
 });
 test("only registered local folders are listed and checked by their owner, without paths", async () => {

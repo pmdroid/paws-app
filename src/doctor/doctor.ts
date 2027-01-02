@@ -59,7 +59,8 @@ const FIX = {
   localWorkspace:
     "Restart Paws with PAWS_SIGN_IN=local, then read its log if the owner is still missing.",
   closeout: "Fix .agents/closeout.yaml on origin/main.",
-  pawsConfig: "Add a valid .agents/paws.yaml on origin/main (at least `version: 1`)",
+  pawsConfig:
+    "Add a valid .agents/paws.yaml on origin/main with `version: 1` and `vm.providers`, such as `vm: {providers: [host]}`",
   repo: "Install a code host plugin under Workspace › Plugins, then choose repositories on its page.",
   codeHost: "Install a code host plugin under Workspace › Plugins, then restart Paws.",
   publicUrl: "Set PAWS_PUBLIC_URL to the public https origin.",

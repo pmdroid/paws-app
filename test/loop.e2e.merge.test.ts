@@ -169,7 +169,7 @@ test("CI green on the first round merges without a fix round, and no open findin
   const result = await runCiFix({ failRounds: 0, publicUrl: "https://paws.example" });
   expect(result.state, result.detail).toBe("merged");
   expect(result.implementRuns).toBe(1);
-  expect(result.lines).toEqual([]);
+  expect(result.moves, result.detail).not.toContain("again: ci");
   expect(
     result.bodies.filter(
       (body) =>

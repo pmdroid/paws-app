@@ -715,7 +715,6 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
       },
       voice: {
         thought: (_q, _, body, key) => syncSteps(() => say("thought", body, key)),
-        status: (_q, _, body, key) => syncSteps(() => say("status", body, key)),
         afterPullRequest: (_, body, key) => say("afterPullRequest", body, key),
         flush: async () => {},
       },

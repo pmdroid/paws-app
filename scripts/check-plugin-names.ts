@@ -47,6 +47,11 @@ export const ALLOWED: readonly AllowedName[] = [
     name: "Claude",
     reason: "The example command of a client that connects to Paws.",
   },
+  {
+    path: `${CLIENT}/review-findings.ts`,
+    name: "Issue match",
+    reason: "The old review in Closeout. It leaves with that review.",
+  },
 ];
 
 const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

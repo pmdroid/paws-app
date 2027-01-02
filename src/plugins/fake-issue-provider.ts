@@ -57,8 +57,7 @@ const MILESTONES: ReadonlySet<SessionMirrorEventKind> = new Set([
   "error",
   "question_opened",
   "question_answered",
-  "waiting_on_person",
-  "summary",
+  "status",
   "session_ended",
 ]);
 

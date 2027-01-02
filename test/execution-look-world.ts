@@ -171,7 +171,7 @@ export async function lookWorld({
   const wanted: Omit<IssueVmLook, "workspaceId" | "executionId" | "now"> = {
     memberUserId: userId,
     providers: [PROVIDER],
-    repository: { name: REPOSITORY, read: () => ({ packages: [] }) },
+    repository: { name: REPOSITORY, read: () => ({ packages: [], providers: [PROVIDER] }) },
     profile: { agent: "claude", model, ...(provider === "anthropic" ? {} : { provider }) },
     prompt: "Why does it fail?",
     look: {

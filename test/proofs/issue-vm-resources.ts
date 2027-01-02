@@ -15,7 +15,7 @@ import {
 import {
   createFakeRepositoryConfigReader,
   createRepositoryVmReader,
-  type RepositoryVm,
+  type RepositoryVmRead,
 } from "../../src/repository-config";
 import { dispatch } from "../../src/scheduler";
 import { handleVmHostRunnerRequest, type VmHostRunnerView } from "../../src/vm-hosts";
@@ -68,7 +68,7 @@ export default {
     );
     const repo = createFakeRepositoryConfigReader();
     const driver = createFakeIssueVmDriver();
-    const pass = async (read?: () => RepositoryVm | undefined, readOnly?: string) => {
+    const pass = async (read?: () => RepositoryVmRead | undefined, readOnly?: string) => {
       const { vm: file } = await repo.read(REPOSITORY);
       const options = {
         now: NOW,
@@ -92,7 +92,10 @@ export default {
       (await db.run((q) => q.all(q.orm.select().from(q.t.issueVm)))).find((vm) => vm.itemId === id)
         ?.spec;
     await queue("default");
-    repo.files.set(REPOSITORY, "version: 1\nvm:\n  resources: {cpus: 24, memory_gb: 32}\n");
+    repo.files.set(
+      REPOSITORY,
+      "version: 1\nvm:\n  providers: [host]\n  resources: {cpus: 24, memory_gb: 32}\n",
+    );
     await pass();
     const [oversize] = await db.run((q) => listIssueVmOversizeSteps(q, workspace.id));
     const hold = (await listItemHolds(db)).find((entry) => entry.itemId === "default");
@@ -114,19 +117,34 @@ export default {
     git.fetchOriginMain = () => Promise.reject(new Error("fake git failure"));
     const rejected = await waitFor(() => reader("throwing-mirror"));
     proof.expect("both read failures log once", errors.length === 2, errors.map(String));
-    proof.expect("a rejected read supplies defaults", Bun.deepEquals(rejected, { packages: [] }));
+    proof.expect(
+      "a rejected read says that the file could not be read",
+      rejected?.error === "`.agents/paws.yaml` could not be read",
+      rejected,
+    );
     await pass(readDefault);
+    const unread = (await listItemHolds(db)).find((entry) => entry.itemId === "default");
+    proof.expect(
+      "a timed-out config creates no VM and the item says why",
+      (await spec("default")) === undefined &&
+        unread?.blockers[0]?.includes("could not be read in time") === true,
+      unread,
+    );
+    repo.files.set(REPOSITORY, "version: 1\nvm:\n  providers: [host]\n");
+    await pass();
     const remaining = await db.run((q) => listIssueVmOversizeSteps(q, workspace.id));
     proof.expect("a fitting request clears the record", remaining.length === 0, remaining);
     const defaultSize = await spec("default");
     proof.expect(
-      "a timed-out config gives 4 vCPU and 8 GB",
-      defaultSize?.vcpus === 4 && defaultSize.memoryGb === 8,
+      "the next good read gives 4 vCPU and 8 GB on a listed provider",
+      defaultSize?.vcpus === 4 &&
+        defaultSize.memoryGb === 8 &&
+        Bun.deepEquals(defaultSize.providers, ["host"]),
       defaultSize,
     );
     repo.files.set(
       REPOSITORY,
-      "version: 1\nvm:\n  resources: {cpus: 3, memory_gb: 14, disk_gb: 45}\n  packages: [binutils]",
+      "version: 1\nvm:\n  providers: [host]\n  resources: {cpus: 3, memory_gb: 14, disk_gb: 45}\n  packages: [binutils]",
     );
     await queue("large");
     git.put(".agents/paws.yaml", repo.files.get(REPOSITORY)!);
@@ -174,15 +192,16 @@ export default {
     repo.files.delete(REPOSITORY);
     await queue("missing-config");
     await pass();
-    const missingConfig = await spec("missing-config");
+    const missing = (await listItemHolds(db)).find((entry) => entry.itemId === "missing-config");
     proof.expect(
-      "a missing paws.yaml gives 4 vCPU and 8 GB",
-      missingConfig?.vcpus === 4 && missingConfig.memoryGb === 8,
-      missingConfig,
+      "a missing paws.yaml creates no VM and the item names the lines to add",
+      (await spec("missing-config")) === undefined &&
+        missing?.blockers[0]?.includes("`providers: [host]`") === true,
+      missing,
     );
     repo.files.set(
       REPOSITORY,
-      "version: 1\nvm:\n  resources: {cpus: 4, memory_gb: 8}\n  max: {cpus: 2}\n  pinned: {memory_gb: 4}\n",
+      "version: 1\nvm:\n  providers: [host]\n  resources: {cpus: 4, memory_gb: 8}\n  max: {cpus: 2}\n  pinned: {memory_gb: 4}\n",
     );
     await queue("file-settings");
     await pass();

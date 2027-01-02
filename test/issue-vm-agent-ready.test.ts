@@ -43,6 +43,7 @@ import { CURRENT_RUNNER_RELEASE, seed, withoutForeignKeys } from "./pglite-fixtu
 import { NOW, workspaceWithRunners } from "./runner-slot-fixture";
 import { workspaceSettings } from "./plugin-values";
 import { declaredProgram } from "./agent-package";
+import { listing } from "./vm-providers";
 
 const AGENT = "sample-agent";
 
@@ -125,7 +126,7 @@ async function world(agent: string = AGENT) {
   };
   const place = async () => {
     const own = { workspaceId: workspace.id, itemId: "item", memberUserId: userId, now: clock.t };
-    const ask = { ...own, repository: { kind: "none" }, providers: ["host"] } as const;
+    const ask = { ...own, repository: listing("host"), providers: ["host"] } as const;
     const placed = await db.run((q) => issueVmPlacementSteps(q, { ...ask, probeAgent: AGENT }));
     return "wait" in placed && placed.wait;
   };
@@ -166,7 +167,7 @@ async function world(agent: string = AGENT) {
             issueVm: (tx: Q, itemId: string, now: number) =>
               issueVmPlacementSteps(tx, {
                 ...{ workspaceId: workspace.id, memberUserId: userId, itemId, now },
-                ...{ repository: { kind: "none" }, providers: ["host"] },
+                ...{ repository: listing("host"), providers: ["host"] },
               }),
           },
           admissionProfilesSteps: () =>

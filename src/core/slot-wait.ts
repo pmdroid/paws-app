@@ -2,9 +2,6 @@ type WaitKind = "new" | "starting" | "leaving" | "other";
 
 /* Why: `new` has no VM yet, `starting` has one that can't take work so far, and `leaving` waits for its old one to go. */
 const VM_WAITS = {
-  no_provider: "new",
-  provider_held: "new",
-  no_free_provider: "new",
   not_allowed: "new",
   refused: "new",
   member_limit: "new",
@@ -13,6 +10,9 @@ const VM_WAITS = {
   host_full: "new",
   too_large: "new",
   reading_requirements: "new",
+  unreadable_requirements: "new",
+  providers_missing: "new",
+  listed_providers: "new",
   creating: "starting",
   installing_agent: "starting",
   finishing: "starting",

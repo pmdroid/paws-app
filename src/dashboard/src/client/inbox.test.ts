@@ -19,7 +19,7 @@ test("the inbox leaves silent work on the board and a blocker must be visible to
   const overview = overviewOf(fullStatusFixture());
   const item = overview.issues[0]!;
   overview.questions = [];
-  overview.issues = [{ ...item, state: "queued", run: null, blockers: ["HIDDEN"] }];
+  overview.issues = [{ ...item, state: "queued", blockers: ["HIDDEN"] }];
   expect(conversations(overview)).toHaveLength(0);
   overview.issues[0]!.status = workStatus({ means: "person", line: "Stopped and needs a person" });
   const [thread] = conversations(overview);

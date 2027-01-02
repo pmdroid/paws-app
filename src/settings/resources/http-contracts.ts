@@ -116,8 +116,7 @@ const plugin = z.object({
   installed: flag.optional(),
   canPlace: flag,
   note: text.optional(),
-  managed: z.literal(true).optional(),
-  status: z.object({ set: flag, off: flag, check: providerCheck }),
+  status: z.object({ set: flag, check: providerCheck }),
 });
 const providers = z.object({ plugins: plugin.array(), network: network.optional() });
 
@@ -313,12 +312,8 @@ export const resourceContracts = {
   saveProviders: route({
     method: "PUT",
     path: "/api/settings/vm-providers",
-    summary: "Change network or provider",
-    request: z.looseObject({
-      network: z.unknown().optional(),
-      provider: z.unknown().optional(),
-      off: z.unknown().optional(),
-    }),
+    summary: "Change the network",
+    request: z.looseObject({ network: z.unknown().optional() }),
     responses: { 200: providers, ...write },
   }),
 };

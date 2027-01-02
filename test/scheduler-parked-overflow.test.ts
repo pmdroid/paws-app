@@ -99,7 +99,6 @@ test.each(["model", "runner_fault"] as const)(
     expect(wait).toMatchObject({ reason, line, deadlineAt: deadline });
     const phases = await db.run((q) =>
       currentPhasesForItemsSteps(q, [item], now, {
-        kind: "dashboard",
         workspaceId: workspace.id,
         runnerNames: "all",
         issues: "all",

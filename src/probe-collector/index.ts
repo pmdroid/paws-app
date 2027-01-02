@@ -21,7 +21,7 @@ import { localRequest, sameToken } from "../settings";
 import { isWorkspaceAdmin } from "../workspace";
 import { retryRacedWrite, saveAndStartWorkSteps } from "../work-start";
 import type { AgentToolPlugin, ReviewCompletedEvent } from "../plugins";
-import { collectProbes, type Located } from "./collect";
+import { CollectionRefused, collectProbes, type Located } from "./collect";
 import {
   configuredSteps,
   outsidePullItemsSteps,
@@ -205,7 +205,7 @@ export function createProbeCollection(
           const row = yield* current(q);
           if (!row) return null;
           const plugin = yield* allowed(q, actor);
-          if (!plugin) throw new Error("Access changed.");
+          if (!plugin) throw new CollectionRefused("Access changed.");
           const rows = row.state.examples?.rows ?? [];
           const visible = yield* visibleSteps(
             q,
@@ -220,14 +220,14 @@ export function createProbeCollection(
         });
         if (!inputs) return;
         const located = options.locate(repository);
-        if (!located) throw new Error("Repository unavailable.");
+        if (!located) throw new CollectionRefused("Repository unavailable.");
         const ids = inputs.examples.flatMap((r) => r.items.map((i) => i.itemId));
         const authorize = function* (q: Q) {
           const row = yield* current(q);
           if (!row || (yield* allowed(q, actor)) !== inputs.plugin)
-            throw new Error("Access changed.");
+            throw new CollectionRefused("Access changed.");
           const visible = yield* visibleSteps(q, actor, clientId, ids);
-          if (ids.some((id) => !visible.has(id))) throw new Error("Access changed.");
+          if (ids.some((id) => !visible.has(id))) throw new CollectionRefused("Access changed.");
           return row;
         };
         const result = await collectProbes({
@@ -261,7 +261,7 @@ export function createProbeCollection(
           const row = yield* authorize(q);
           const collection = collectionSchema.parse({ ...result.collection, revision: 1 });
           if (Buffer.byteLength(JSON.stringify(collection)) > 1024 * 1024)
-            throw new Error("Collection too large.");
+            throw new CollectionRefused("Collection too large.");
           Object.assign(row.state, {
             collection,
             itemIds: result.itemIds,
@@ -271,14 +271,10 @@ export function createProbeCollection(
           yield* saveSteps(q, actor, row);
         });
       } catch (error) {
-        const detail = error instanceof Error ? error.message : "";
         const failure = signal.aborted
           ? "Collection cancelled."
-          : /^Rule suggestion failed \([a-z-]+\)\.$/.test(detail) ||
-              ["Access changed.", "Repository unavailable.", "Collection too large."].includes(
-                detail,
-              )
-            ? detail
+          : error instanceof CollectionRefused
+            ? error.message
             : "Collection failed. Check repository access and Background helpers.";
         await store.transaction(function* (q) {
           const row = yield* current(q);

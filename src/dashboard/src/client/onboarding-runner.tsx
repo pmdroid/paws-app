@@ -22,7 +22,6 @@ type Local = {
   restart: boolean;
 };
 const localPath = "/api/settings/network-setup?host=1";
-const orderPath = "/api/settings/issue-vm/provider-order";
 const runners = routeHref({ view: "runners", id: null });
 const settings = routeHref({ view: "workspace", page: "virtual-machines" });
 
@@ -207,9 +206,7 @@ export function RunnerSetup({
   const [local, setLocal] = useState<Local>();
   const [capacity, setCapacity] = useState<Capacity>();
   const [catalog, setCatalog] = useState<VmProviderStatus>();
-  const [order, setOrder] = useState<string[]>([]);
   const [problem, fail] = useState(false);
-  const [saving, save] = useState(false);
   const refresh = () => retry((x) => x + 1);
   useEffect(() => {
     let active = true;
@@ -229,7 +226,6 @@ export function RunnerSetup({
     };
     load<VmProviderStatus>("/api/settings/vm-providers", setCatalog);
     if (choice !== "later") {
-      load<string[]>(orderPath, setOrder);
       load<{ hosts: VmHost[] }>("/api/vm-hosts", ({ hosts }) =>
         setCapacity((previous) => ({ ...previous, hosts })),
       );
@@ -252,31 +248,12 @@ export function RunnerSetup({
     (h) => h.online && h.status === "active" && h.hasRoom,
   ).length;
   const allowance = capacity?.allowance;
-  async function prioritize(id: string) {
-    save(true);
-    fail(false);
-    try {
-      const response = await fetch(orderPath, {
-        method: "PUT",
-        headers: { "content-type": "application/json", "x-paws-csrf": readCsrfToken(document) },
-        body: JSON.stringify([id, ...order.filter((x) => x !== id)]),
-      });
-      if (!response.ok) throw new Error("Unable to change provider order");
-      setOrder((await response.json()) as string[]);
-    } catch (error) {
-      journalCaught(error, "runnerSetup.order", null);
-      fail(true);
-    } finally {
-      save(false);
-    }
-  }
   return (
     <div className="grid gap-2 text-sm">
       <label className="grid gap-1">
-        Default runner
+        Where VMs run
         <NativeSelect
           value={choice}
-          disabled={saving}
           onChange={(event) => {
             const value = event.target.value;
             choose(value);
@@ -321,7 +298,7 @@ export function RunnerSetup({
                 <div>
                   <strong>{selected.label}</strong>
                   <small>
-                    {!selected.status.set || selected.status.off
+                    {!selected.status.set
                       ? "Configure the VM provider."
                       : (selected.status.check?.message ??
                         "Check provider credentials in Virtual machines.")}
@@ -335,28 +312,13 @@ export function RunnerSetup({
                   Check provider
                 </Button>
               </div>
-              {order[0] === selected.id ? (
-                <span>First cloud provider</span>
-              ) : (
-                <Button
-                  disabled={
-                    saving ||
-                    !order.includes(selected.id) ||
-                    !selected.canPlace ||
-                    !selected.status.set ||
-                    selected.status.off ||
-                    selected.status.check?.state !== "working" ||
-                    !network?.check.ok ||
-                    !network.reach?.ok
-                  }
-                  onClick={() => void prioritize(selected.id)}
-                >
-                  Use first for cloud VMs
-                </Button>
-              )}
               <p>Running cloud VMs can incur charges. These checks create no resources.</p>
             </>
           )}
+          <p>
+            A repository uses it once its <code>.agents/paws.yaml</code> on main has{" "}
+            <code>{`vm: {providers: [${choice.replace("provider:", "")}]}`}</code>.
+          </p>
           <div className="guide-row">
             <a href={runners}>VM hosts with room</a>
             <span>{ready ?? "Unknown"}</span>

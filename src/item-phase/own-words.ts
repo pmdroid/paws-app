@@ -11,11 +11,13 @@ export type OwnState = Readonly<{
   /* Invariant: The detail of the state doesn't fit now. */
   quiet?: boolean;
 }>;
-/* Invariant: What a step says in such a state. `outside` is the line that may leave Paws. */
+/* Invariant: What a step says in such a state. `outside` is the line that may leave Paws, and `outsideFile` the one of the
+ * workflow file, which an admin allows apart. */
 export type OwnWords = Readonly<{
   means: "working" | "waiting" | "person" | "result" | "problem";
   line: string;
   outside: string | null;
+  outsideFile: string | null;
   detail: string | null;
   facts: Numbers;
 }>;
@@ -102,7 +104,7 @@ export function waitState(
   if (fact?.code === "host_queue") return own(MERGE, "host_lane", at);
   if (fact?.code === "lane") return own(MERGE, "lane", { ahead: fact.ahead });
   if (fact?.code === "by_hand") return own(MERGE, "by_hand", { ...at, number: fact.number });
-  if (fact?.code === "feedback") return null;
+  if (fact?.code === "feedback") return own(MERGE, "feedback");
   switch (reason) {
     case "check_hold":
       return typeof detail.checkId === "string"
@@ -111,7 +113,7 @@ export function waitState(
     case "ci":
       return fact?.code === "checks"
         ? own(MERGE, "ci", { passed: fact.passed, all: fact.total })
-        : null;
+        : own(MERGE, "ci_wait");
     case "review":
     case "github_review":
       return pullNumber === null ? null : own(MERGE, "review", { ...at, number: pullNumber });

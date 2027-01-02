@@ -84,6 +84,7 @@ export async function deskWorld(extension: Extension, ...files: string[]) {
     const workflows = createWorkflows({
       ...{ store: db, clock, own: createOwnExtensions(db, dir, () => [installed]) },
       readMerge: async () => null,
+      sourceOf: () => null,
       readFolder: async () => ({
         ...{ ok: true, commit: "c1" },
         files: files.map((text, place) => ({

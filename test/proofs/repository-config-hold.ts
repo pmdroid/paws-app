@@ -22,7 +22,7 @@ export default {
     });
     try {
       await proof.start();
-      const message = `${ACME.repository} has no usable \`${path}\` on main (\`${path}\` is not committed on the branch that work starts from. Paws takes its agents from this file.`;
+      const message = `${ACME.repository} has no usable \`${path}\` on main (\`${path}\` is not committed on the branch that work starts from. Paws takes its agents and where its VMs run from this file.`;
       const held = (id: string) =>
         [...holdLines].some((line) => line.startsWith(`item ${id} held: ${message}`));
       const firstObserved = await proof.waitFor(

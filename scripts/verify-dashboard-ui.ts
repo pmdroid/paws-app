@@ -11,6 +11,7 @@ import {
   issueList,
   mergeQueueOf,
   overviewOf,
+  statusFixture,
   workStatus,
 } from "../src/dashboard/test/fixtures";
 import { createProvider as createAnthropicProvider } from "../packages/plugin-anthropic/src/plugin";
@@ -548,10 +549,8 @@ async function verifyMergeCi() {
       itemId: `PAS-${id}`,
       repository: "acme/app",
       acceptedAt: at,
-      enqueuedAt: at,
       position: phase === "ci" ? null : phase === "merging" ? 1 : 2,
       waitingFor: phase === "ci" ? "ci" : "ahead",
-      detail: null,
       settings: { order: "queue", mainMoved: "ci", rule: null },
       steps: phase === "merging" ? [{ name: "GitHub CI", state: "done", detail: null }] : [],
       ...(phase === "ci"
@@ -777,8 +776,12 @@ async function verifyCosts() {
     await short;
 
     await page.goto(`${f.origin}/dashboard/issues/${issueId}`);
+    await page.getByRole("tab", { name: "Run history" }).click();
     const summary = page.locator(".issue-time-cost summary");
     if (admin) {
+      await page.locator(".issue-rail-usage > summary").click();
+      await page.getByRole("button", { name: "Time and cost breakdown" }).click();
+      await expect(summary.locator(".total b")).toBeVisible();
       await expect(summary.locator(".total b")).toHaveText("$3.20");
       await expect(
         summary.locator("span").filter({ hasText: "Agent cost" }).locator("b"),
@@ -803,6 +806,7 @@ async function verifyCosts() {
     });
     await page.screenshot({ path: join(out, `issue-costs-${width}.png`) });
     await page.goto(`${f.origin}/dashboard/issues/PAS-1`);
+    await page.getByRole("tab", { name: "Run history" }).click();
     expect((await readCosts("PAS-1")).entries).toEqual([]);
     if (admin)
       await expect(
@@ -871,7 +875,8 @@ async function verifyIssueCi() {
       });
     });
     await page.goto(`${f.origin}/dashboard/issues/PAS-1`);
-    const closeout = page.getByRole("region", { name: "Closeout" });
+    await page.getByRole("tab", { name: "Checks" }).click();
+    const closeout = page.getByRole("region", { name: /Closeout checks/ });
     await expect(closeout).toContainText("CI failed for this commit while tests are pending.");
     if (width <= 1050) await page.locator(".work-details-open").click();
     const ci = page.getByRole("region", { name: "CI", exact: true });
@@ -942,7 +947,7 @@ async function verifyIssueLayout() {
     if (width <= 1050) {
       expect(documentBox.width).toBeCloseTo(gridBox.width);
       await expect(rail).toBeHidden();
-      const details = frame.getByRole("button", { name: "Details", exact: true });
+      const details = page.getByRole("button", { name: "Details", exact: true });
       await details.focus();
       await page.keyboard.press("Enter");
       const dialog = frame.getByRole("dialog", { name: "Issue details" });
@@ -1107,7 +1112,10 @@ async function verifyIssuesList() {
       pullNumber: Number(number),
       finishedAt: at((index + 1) * 60),
     })),
-  ].map((item): IssueListItem => ({ blockers: [], ...item }) as IssueListItem);
+  ].map((item): IssueListItem => {
+    const row = { blockers: [], ...item } as IssueListItem;
+    return { ...row, status: statusFixture(row) };
+  });
 
   for (const width of [1440, 390]) {
     current = `grouped-issues@${width}`;
@@ -1117,19 +1125,15 @@ async function verifyIssuesList() {
     const rows = page.locator(".il-row");
     const groups = page.locator(".il-group .ov-group-head");
     const tabs = page.locator(".issue-browser .ov-tabs button");
-    await expect(groups).toHaveText([
-      "Needs you5",
-      "In flight3",
-      "Merge queue2",
-      "Queued3",
-      "Finished6",
-    ]);
+    await expect(groups).toHaveText(["Needs you5", "In progress3", "Waiting5", "Done6"]);
     await expect(tabs).toHaveText([
       "All 19",
       "Needs you 5",
-      "Active 8",
+      "In progress 3",
+      "Waiting 5",
+      "Paused 0",
       "Backlog 0",
-      "Finished 6",
+      "Done 6",
       "Archived 0",
     ]);
     await expect(rows).toHaveCount(19);
@@ -1481,7 +1485,7 @@ async function verifyDashboard() {
       );
       if (name === "issue")
         await expect(page.locator("[data-follow-up]")).toHaveText([
-          /PAS-3\s*Fixture PAS-3\s*In merge queue/,
+          /PAS-3\s*Fixture PAS-3\s*Merge the commit that passed · Waiting for its merge turn/,
           "PAS-4",
           /PAS-9.*Not handed to Paws/,
         ]);
@@ -1536,22 +1540,18 @@ async function verifyDashboard() {
     ).toBeVisible();
     await expect(page.locator("[data-result-follow-ups]")).toHaveCount(0);
     await visit(page, width, "history", "/dashboard/issues/PAS-7", "Issues");
-    if (width <= 1050) await page.locator(".work-details-open").click();
-    await page.getByRole("button", { name: "Run history" }).click();
+    await page.getByRole("tab", { name: "Run history" }).click();
     const history = page.locator('#issue-history section[aria-label="History"]');
-    await expect(history.locator(".history-list [role=listitem] > span:nth-child(3)")).toHaveText([
-      /Started$/,
-      /Closeout round 1: sent back for Closeout findings$/,
-      /Closeout round 2: asked a person$/,
-      /Asked: rule approval · answered \d\d:\d\d$/,
-      /Closeout round 3: accepted$/,
-      /Opened pull request #15$/,
-    ]);
+    const steps = history.locator(".history-list > li");
+    await expect(steps.first()).toContainText("Opened pull request #15");
+    await expect(steps.last()).toContainText("started work");
+    await expect(history.getByText("Closeout round 3", { exact: true })).toBeVisible();
+    await expect(history.getByText("Closeout round 1", { exact: true })).toBeVisible();
     await expect(page.locator('section.issue-fold[aria-label="Timeline"]')).toHaveCount(0);
     await expect(page.locator('section.issue-fold[aria-label="Fix rounds"]')).toHaveCount(0);
     await history.screenshot({ path: join(out, `history-${width}.png`) });
-    await history.getByRole("button", { name: /^Every event \(\d+\)/ }).click();
-    await expect(history.locator('[data-log^="activity-"]')).toBeVisible();
+    await history.locator(".history-list > li summary").first().click();
+    await expect(history.locator("[data-log]").first()).toBeVisible();
     await history.screenshot({ path: join(out, `history-every-event-${width}.png`) });
     const admin = await open(width, f.adminCookie);
     await admin.route("**/api/runners", (route) =>
@@ -1575,11 +1575,6 @@ async function verifyDashboard() {
       const body = route.request().method() === "PUT" ? route.request().postDataJSON() : null;
       if (body) issueVmLimits = body;
       await route.fulfill({ json: issueVmLimits });
-    });
-    let cloudOrder = ["exe-dev", "boat", "hetzner"];
-    await admin.route("**/api/settings/issue-vm/provider-order", (route) => {
-      if (route.request().method() === "PUT") cloudOrder = route.request().postDataJSON();
-      return route.fulfill({ json: cloudOrder });
     });
     await admin.route("**/api/settings/issue-vm/members", (route) => {
       const limit = (vmGrant?.limit as number | undefined) ?? issueVmLimits.perMember;
@@ -1637,8 +1632,7 @@ async function verifyDashboard() {
     );
     await machineTab("vm-providers");
     await expect(admin.locator("#vm-sizes :is(select, input)")).toHaveCount(0);
-    await admin.getByRole("button", { name: "Move boat up" }).click();
-    await expect(admin.locator("#vm-sizes ol li").first()).toContainText("1. Boat");
+    await expect(admin.locator("#vm-sizes")).toContainText("vm.providers");
     await admin.screenshot({ path: join(out, `issue-vms-${width}.png`), fullPage: true });
     await admin.locator("#vm-sizes").scrollIntoViewIfNeeded();
     await admin.screenshot({ path: join(out, `vm-sizes-${width}.png`) });
@@ -1671,22 +1665,20 @@ async function verifyDashboard() {
     const checked = (state: string, message: string, facts: unknown[]) => ({
       ...{ state, message, facts, checkedAt: Date.now() - 600_000, lastWorkingAt: null },
     });
-    let exeDevOff = false;
     let boatVersion = 1;
     let boatCheck = checked("rejected", "boat answered 401: the key was revoked.", [
       fact("key", "boat answered 401", "error"),
     ]);
     const working = checked("working", "The key works.", [fact("key", "The key works")]);
     await admin.route("**/api/settings/vm-providers", async (route) => {
-      if (route.request().method() === "PUT") exeDevOff = route.request().postDataJSON().off;
       const plugin = (id: string, label: string, status: object) => ({
         ...{ id, label, canPlace: true, status },
       });
       await route.fulfill({
         json: {
           plugins: [
-            plugin("exe-dev", "exe.dev", { set: true, off: exeDevOff, check: working }),
-            plugin("boat", "Boat", { set: true, off: false, check: boatCheck }),
+            plugin("exe-dev", "exe.dev", { set: true, check: working }),
+            plugin("boat", "Boat", { set: true, check: boatCheck }),
           ],
         },
       });
@@ -1696,7 +1688,7 @@ async function verifyDashboard() {
     await visit(admin, width, "vm-providers", ...machines);
     await machineTab("vm-providers");
     const vmProvider = (id: string) => admin.locator(`[data-vm-provider="${id}"]`);
-    await expect(vmProvider("exe-dev")).toContainText("On for new VMs");
+    await expect(vmProvider("exe-dev")).toContainText("Ready for VMs");
     await expect(vmProvider("boat").getByRole("alert")).toHaveText(
       "boat answered 401: the key was revoked.",
     );
@@ -1707,8 +1699,6 @@ async function verifyDashboard() {
     await expect(admin.locator("[data-vm-provider]")).toHaveCount(2);
     await admin.screenshot({ path: join(out, `vm-providers-dark-${width}.png`), fullPage: true });
     await admin.emulateMedia({ colorScheme: "light" });
-    await admin.locator('[data-provider-on="exe-dev"]').press("Space");
-    await expect(vmProvider("exe-dev")).toContainText("Paws still cleans up the VMs");
     await admin.route("**/api/settings/plugins*", (route) => {
       const { id, secret } = route.request().postDataJSON() ?? {};
       if (route.request().method() === "DELETE") boatVersion = 0;
@@ -2234,6 +2224,7 @@ async function verifyDashboard() {
           json: {
             error:
               "the notebook would hold 12040 characters, over its 12000 limit; remove or shorten entries in the same call",
+            fault: { code: "full", line: "the notebook would hold 12040 characters" },
             operation: null,
             notebook,
           },
@@ -2565,7 +2556,6 @@ async function verifyDashboard() {
       questionId: "q-PAS-1",
       answer: "Retry Closeout",
       answeredBy: "member",
-      answeredByName: "Member",
     },
   ]);
 

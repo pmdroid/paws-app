@@ -51,12 +51,17 @@ export async function helperReady(store: data.Db, workspaceId: string) {
 
 const name = (id: string) => "helper-" + id;
 
-function* read(q: data.Q, id: string) {
+/* Invariant: What one question uses in place of the admin's choice. Without a provider it is another model of the chosen one. */
+export type HelperPick = Readonly<{ provider?: string | undefined; model: string }>;
+
+function* read(q: data.Q, id: string, pick?: HelperPick) {
   const { busy, used } = yield* data.helperBudgetSteps(q, id);
   const settings = savedSettings(yield* data.readSettingSteps(q, name(id)));
-  const { provider, enabled, limit } = settings;
-  if (provider === null)
+  const { enabled, limit } = settings;
+  if (settings.provider === null)
     return { settings, busy, used, status: "no-provider", accountIds: [] } as const;
+  const provider = pick?.provider ?? settings.provider;
+  const model = pick?.model ?? settings.model;
   const { state, accountIds } = yield* data.workspaceProviderKeySteps(q, id, provider);
   const usable = state === "ready" || state === "refused" || state === "used-up";
   const selected = q.inference?.providers.find((p) => p.name === provider);
@@ -67,12 +72,46 @@ function* read(q: data.Q, id: string) {
         ? state
         : !selected || !capabilities(selected)
           ? "no-helpers"
-          : !(yield* validTextModel(q, selected, settings.model))
+          : !(yield* validTextModel(q, selected, model))
             ? "model-unavailable"
             : used >= limit
               ? "limit"
               : state;
-  return { settings, busy, used, status, accountIds } as const;
+  return { settings, provider, model, busy, used, status, accountIds } as const;
+}
+
+/* Security: The words never repeat the model, because somebody can paste a key there. */
+const PICK_PROBLEMS: Readonly<Record<string, (provider: string) => string>> = {
+  "not-installed": (provider) => `no installed plugin has the provider ${provider}`,
+  "provider-off": (provider) => `the provider ${provider} is off in this workspace`,
+  "no-key": (provider) => `the workspace has no API key for ${provider}`,
+  "no-helpers": (provider) => `the provider ${provider} can't answer helper questions`,
+  "model-unavailable": (provider) => `${provider} doesn't offer this model for helper questions`,
+};
+/* Invariant: Null when a question could use this provider and model. Switched off helpers and a used up limit are no problem of the pick. */
+function* pickProblemSteps(q: data.Q, workspaceId: string, pick: HelperPick) {
+  const { status, provider = "" } = yield* read(q, workspaceId, pick);
+  return PICK_PROBLEMS[status]?.(provider) ?? null;
+}
+type PickingSteps = Readonly<
+  Record<string, Readonly<{ with: Readonly<Record<string, unknown>>; optional: boolean }>>
+>;
+/* Invariant: Of the steps of a workflow that name a model. Looked up each time and never saved with the file, because a provider,
+ * a key or a model can go without a new commit. */
+export function* pickProblemsSteps(
+  q: data.Q,
+  workspaceId: string,
+  steps: PickingSteps,
+): data.Steps<Readonly<{ optional: boolean; text: string }>[]> {
+  const found = [];
+  for (const [id, { with: saved, optional }] of Object.entries(steps)) {
+    const { provider, model } = saved;
+    if (typeof model !== "string") continue;
+    const from = typeof provider === "string" ? { provider } : {};
+    const problem = yield* pickProblemSteps(q, workspaceId, { ...from, model });
+    if (problem) found.push({ optional, text: `${id}: ${problem}.` });
+  }
+  return found;
 }
 function* modelsSteps(q: data.Q, provider: Provider) {
   return (yield* data.codingModelsSteps(q, provider.name))
@@ -195,6 +234,8 @@ type Input = {
   signal: AbortSignal;
   /* Why: A run of several steps counts what each of them used, also a step without an answer. */
   spent?: (tokens: number) => void;
+  pick?: HelperPick | undefined;
+  usedBy?: (route: Readonly<{ provider: string; model: string }>) => void;
 };
 /* Why: A workflow's step reads long texts and writes long answers. */
 const LONG_STEP_MS = 60_000;
@@ -235,9 +276,10 @@ export async function callHelper(
   const { workspaceId, purpose, prompt, schema, signal } = input;
   const long = purpose === "workflow";
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(long ? LONG_STEP_MS : 30000)]);
-  const call = await admit(host, workspaceId, purpose, signal, deadline);
+  const call = await admit(host, workspaceId, purpose, signal, deadline, { pick: input.pick });
   if (call.reason) return { reason: call.reason };
   const { key, route, usage } = call;
+  input.usedBy?.({ provider: call.provider, model: route.model });
   try {
     if (!("generate" in route) || Buffer.byteLength(prompt) > 1024 * 1024)
       return { reason: "unavailable" };
@@ -292,29 +334,29 @@ async function admit(
   purpose: Purpose | "session_embedding",
   signal: AbortSignal,
   deadline: AbortSignal,
-  profile?: string,
+  { profile, pick }: { profile?: string; pick?: HelperPick | undefined } = {},
 ) {
   const id = ulid();
   const startedAt = Date.now();
 
   const call = await host.store.transaction(function* (q) {
-    const { settings, status, busy, accountIds } = yield* read(q, workspaceId);
+    const { settings, status, busy, accountIds, ...chosen } = yield* read(q, workspaceId, pick);
     if (status !== "ready") return { reason: status } as const;
     if (busy >= 4) return { reason: "busy" } as const;
     if (deadline.aborted) return { reason: signal.aborted ? "cancelled" : "timeout" } as const;
-    const model = profile ? settings.embeddingModel : settings.model;
+    const model = profile ? settings.embeddingModel : chosen.model;
     if (!model || (profile && profile !== embeddingProfile(settings)))
       return { reason: "off" } as const;
-    const provider = q.inference!.providers.find((entry) => entry.name === settings.provider)!;
+    const provider = q.inference!.providers.find((entry) => entry.name === chosen.provider)!;
     const known = profile ? undefined : yield* data.inferenceModelSteps(q, provider.name, model);
     const adapter = profile ? embeddingRoute(provider) : textRoute(provider, known?.protocols);
     if (!adapter || ("embed" in adapter && !adapter.models.includes(model)))
       return { reason: "unavailable" } as const;
     yield* data.startHelperSteps(q, { id, workspaceId, purpose, provider: provider.name, model });
-    return { route: { ...adapter, model }, accountIds };
+    return { route: { ...adapter, model }, provider: provider.name, accountIds };
   });
   if (call.reason) return { reason: call.reason };
-  const { route, accountIds } = call;
+  const { route, provider, accountIds } = call;
   const usage = { tokens: 0, refused: false, usedUp: false };
   const finish = () =>
     host.store.transaction(function* (q) {
@@ -332,7 +374,12 @@ async function admit(
     const key = await host.store.transaction((q) =>
       savedProviderKeySteps(q, host.secretsDir, accountIds),
     );
-    if (key?.trim()) return { key, route, usage, finish };
+    /* Security: A key pasted as the model of a workflow file must not be sent as one. */
+    if (key?.trim() && route.model.includes(key)) {
+      await finish();
+      return { reason: "model-unavailable" } as const;
+    }
+    if (key?.trim()) return { key, route, provider, usage, finish };
   } catch {
     await finish();
     return { reason: "unavailable" } as const;
@@ -407,7 +454,7 @@ export async function embedSessionText(
   const { workspaceId, profile, texts, signal = new AbortController().signal } = input;
   if (!texts.length || texts.length > 16) return null;
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(input.query ? 2500 : 30000)]);
-  const call = await admit(host, workspaceId, "session_embedding", signal, deadline, profile);
+  const call = await admit(host, workspaceId, "session_embedding", signal, deadline, { profile });
   if (call.reason) return null;
   const { key, route, usage } = call;
   try {

@@ -138,6 +138,7 @@ export const workDependency = pgTable(
   {
     blockerKind: text("blocker_kind").notNull(),
     blockerRef: text("blocker_ref").notNull(),
+    blockerKey: text("blocker_key"),
     blockedKind: text("blocked_kind").notNull(),
     blockedRef: text("blocked_ref").notNull(),
     hold: text(),

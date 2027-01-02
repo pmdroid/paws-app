@@ -52,7 +52,6 @@ async function fixture(checks?: Parameters<typeof workExecutionFixture>[1]) {
         async assertCurrent() {},
         async ready() {},
         read: (at) => readRunnerCommand(f.db, { results, artifacts }, at),
-        report() {},
         need: async () => null,
         toolchain: async () => ({}),
       },

@@ -12,6 +12,8 @@
     "base": { "type": "string" },
     "head": { "type": "string" },
     "message": { "type": "string", "maxLength": 4000 },
+    "hostUnreachable": { "const": true },
+    "unsupportedField": { "type": "string" },
     "candidate": {
       "type": "object",
       "additionalProperties": false,
@@ -146,7 +148,11 @@
               }
             }
           },
-          "attempt": { "type": "integer", "minimum": 1 }
+          "attempt": { "type": "integer", "minimum": 1 },
+          "code": {
+            "enum": ["setup_failed", "no_path_matches", "paths_unreadable", "policy_changed", "timed_out", "not_started", "carried", "from_turn"]
+          },
+          "reviewLimit": { "type": "integer", "minimum": 1 }
         }
       }
     },

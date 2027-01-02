@@ -37,7 +37,7 @@ export type ParsedPolicy =
       document: PolicyDocument;
       unknownKeys: string[];
     }
-  | { ok: false; message: string; line?: number; moved?: true };
+  | { ok: false; message: string; line?: number; moved?: true; unsupportedField?: string };
 
 export type PolicyParser = (text: string) => ParsedPolicy;
 
@@ -87,7 +87,14 @@ export function createPolicyParser(schemaDocument: AnySchema): PolicyParser {
       return { ok: false, message: `${misplaced} is only allowed on kind: command items` };
     }
     const schemaError = schemaMessage(validators, known);
-    if (schemaError !== undefined) return { ok: false, message: schemaError };
+    if (schemaError !== undefined) {
+      const unsupportedField = additionalProperty(structuralError(validators));
+      return {
+        ok: false,
+        message: schemaError,
+        ...(unsupportedField === undefined ? {} : { unsupportedField }),
+      };
+    }
     const asking = evidenceApproval(known);
     if (asking !== undefined)
       return {
@@ -224,12 +231,14 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function schemaMessage(validators: Validators, value: unknown): string | undefined {
-  const validatePolicy = validators.policy;
-  if (validatePolicy(value)) return undefined;
-  const errors = validatePolicy.errors ?? [];
-  const structural = errors.find((error) => !error.instancePath.startsWith("/items/"));
+  if (validators.policy(value)) return undefined;
+  const structural = structuralError(validators);
   if (structural) return formatError(structural);
-  return itemSchemaMessage(validators, value) ?? formatError(errors[0]);
+  return itemSchemaMessage(validators, value) ?? formatError(validators.policy.errors?.[0]);
+}
+
+function structuralError({ policy }: Validators): ErrorObject | undefined {
+  return policy.errors?.find((error) => !error.instancePath.startsWith("/items/"));
 }
 
 function itemSchemaMessage(
@@ -290,9 +299,9 @@ function errorDetail(error: ErrorObject): string {
   return error.message ?? "document does not match the schema";
 }
 
-function additionalProperty(error: ErrorObject): string | undefined {
-  const params = error.params;
-  if (!("additionalProperty" in params)) return undefined;
+function additionalProperty(error: ErrorObject | undefined): string | undefined {
+  const params = error?.params;
+  if (params === undefined || !("additionalProperty" in params)) return undefined;
   const property = params.additionalProperty;
   return typeof property === "string" ? property : undefined;
 }

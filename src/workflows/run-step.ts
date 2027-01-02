@@ -15,12 +15,17 @@ import {
 } from "../db";
 import { NoRoom, NotSetUp, Refused, type ExecutionKind, type HoldExecution } from "../executions";
 import { bounded, type OwnExtensions } from "../extensions";
+import type { RepositorySource } from "../git";
+import type { HelperHost } from "../helper-models";
 import { redactAgentText } from "../runner-protocol";
 import { errorSummary } from "../core";
 import type { LookAgain, Step } from "../plugins";
 import { decidersOf, personRefusalSteps, repositoryRefusalSteps, runRefusalSteps } from "./access";
+import { changePart, handedCommits } from "./change-part";
 import { list, missesPlugin, type Definition } from "./definition";
+import { helperPart } from "./helper-part";
 import type { Offered } from "./kit";
+import { settingsOf } from "./model-pick";
 import { checkedResult, withoutSecrets } from "./results";
 import { callOf, SIDE_BY_SIDE, type AnyCall, type Run, type StepInput } from "./runner";
 import { createSpeaker } from "./step-says";
@@ -122,9 +127,12 @@ export function stepKind(options: {
   own: Pick<OwnExtensions, "ready" | "stepHostOf">;
   kitOf(workspaceId: string): Promise<Offered>;
   ended(execution: Execution): Promise<void>;
+  host: HelperHost;
+  sourceOf(repository: string): RepositorySource | null;
+  busyMs?: number;
   now(): number;
 }): ExecutionKind {
-  const { store, own, kitOf, ended, now } = options;
+  const { store, own, kitOf, ended, host, sourceOf, busyMs, now } = options;
   return {
     ended,
     async run(execution, signal, _send, hold) {
@@ -143,16 +151,23 @@ export function stepKind(options: {
       );
       const end = AbortSignal.timeout(Math.max(0, until - now()));
       const limit = AbortSignal.any([signal, end]);
-      const { repositories } = run.definition;
+      const { repositories, steps } = run.definition;
+      const file = steps[id]!;
       const secrets: string[] = [];
-      const about = { workspaceId, signal: limit, repositories, needs: step.needs };
+      const helper = helperPart(host, {
+        ...{ workspaceId, pick: settingsOf(step, file.with).pick, signal: limit },
+        ...(busyMs === undefined ? {} : { busyMs }),
+      });
+      const change = changePart(sourceOf, handedCommits(step, file, steps, call.takes), limit);
+      const given = { change, helper: { ask: helper.ask } };
+      const about = { workspaceId, signal: limit, repositories, needs: step.needs, given };
       const parts =
         installed && ready
           ? own.stepHostOf(installed, { ...about, values: ready.values }, secrets)
           : { signal: limit, now: Date.now, repositories };
       const at = { run: run.id, step: id, execution: execution.id };
       const speaker = createSpeaker({
-        ...{ states: step.states, file: run.definition.steps[id]!, secrets, now },
+        ...{ states: step.states, file, secrets, now },
         save: (said) =>
           store.transaction(function* (q) {
             yield* hold(q);
@@ -176,6 +191,7 @@ export function stepKind(options: {
           const result = checkedResult(step, call.settings, withoutSecrets(came as Gave, secrets));
           return { result, ...words(await speaker.close()) };
         }
+        if (helper.asked()) throw new Error("A step that asked the helper can't look again.");
         const said = await speaker.close();
         return { lookAt: now() + wait, ...words(said?.means === "result" ? null : said) };
       } catch (error) {

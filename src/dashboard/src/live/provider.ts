@@ -147,6 +147,7 @@ import {
   riskCarryOverReason,
   repositoryIdOf,
   VERIFY_STAGE_PREFIX,
+  githubQueueLine,
   type ApprovalItem,
   WORK_ITEM_STATES,
 } from "../../../core";
@@ -239,7 +240,6 @@ import {
 const MERGE_QUEUE = JOB_KIND.merge;
 const RESUME_QUEUE = "run.resume";
 const REVERIFY_QUEUE = "run.reverify";
-const SLOT_WAIT_DETAIL = "Waiting for a runner slot (next in line).";
 const DAY_MS = 24 * 60 * 60 * 1000;
 const BACK_WITH_AGENT_STATES = new Set<string>([
   "queued",
@@ -1055,10 +1055,14 @@ async function itemRisk(
     ? {
         state: checkState(step.state),
         detail: step.detail?.trim() || null,
+        code: step.code ?? null,
         head: blank(current.progress!.head),
       }
     : check
-      ? { state: check.state, detail: check.detail?.trim() || null, head: current.verdict!.headSha }
+      ? {
+          ...{ state: check.state, detail: check.detail?.trim() || null, code: null },
+          head: current.verdict!.headSha,
+        }
       : null;
   if (stored === null && securityReview === null && display == null) return null;
   const lists = new Map((stored?.matches ?? []).map((match) => [match.path, match.lists]));
@@ -1867,6 +1871,10 @@ function* itemReadsSteps(
     edges,
     items: itemsByRef,
     merges: yield* listConfirmedMergeShasSteps(q, blockers),
+    repositories: yield* itemRepositoryNamesSteps(
+      q,
+      records.filter(({ state }) => state === "merge_queue").map(({ id }) => id),
+    ),
     events: yield* listWorkItemEventRowsForItemsSteps(q, ids, HISTORY_LIMIT),
     reruns: yield* listCiRerunsForItemsSteps(q, ids),
     activity: yield* itemActivityFactsForItemsSteps(q, records, now),
@@ -2020,7 +2028,12 @@ function toItem(
       ? merging.get(record.id)
       : undefined;
   const githubQueue =
-    record.state === "merge_queue" ? githubQueueOf(mergeJob(record.id, jobs)) : undefined;
+    record.state === "merge_queue"
+      ? githubQueueOf(
+          mergeJob(record.id, jobs),
+          reads.repositories.get(record.id) ?? pullRepository(pr?.url) ?? repo ?? "",
+        )
+      : undefined;
   const blockers = blockersFrom(reads, record);
   const noControls = NO_CONTROL_STATES.includes(record.state) && !reads.blocked.has(record.id);
   const visualReviews = visualReviewsOf(reads, record);
@@ -2325,7 +2338,7 @@ function visualReviewsOf(
   return { visualReviews };
 }
 
-export function visualReviewRounds(reviews: readonly VisualReviewRecord[]): number[] {
+function visualReviewRounds(reviews: readonly VisualReviewRecord[]): number[] {
   const rounds = new Map<string, number>();
   return reviews.map((review) => {
     const full =
@@ -2337,20 +2350,19 @@ export function visualReviewRounds(reviews: readonly VisualReviewRecord[]): numb
   });
 }
 
-function githubQueueOf(job: Job | undefined): StatusGitHubQueue | undefined {
+function githubQueueOf(job: Job | undefined, repository: string): StatusGitHubQueue | undefined {
   if (job === undefined || (job.status !== "pending" && job.status !== "running")) return undefined;
   const payload = job.payload;
   if (typeof payload !== "object" || payload === null) return undefined;
   const value = (payload as Record<string, unknown>).githubQueue;
   if (typeof value !== "object" || value === null) return undefined;
   const watch = value as Record<string, unknown>;
-  if (watch.queued !== true || typeof watch.line !== "string" || typeof watch.state !== "string")
-    return undefined;
+  if (watch.queued !== true || typeof watch.state !== "string") return undefined;
   const position =
     typeof watch.position === "number" && Number.isInteger(watch.position) && watch.position >= 1
       ? watch.position
       : null;
-  return { position, state: watch.state, line: watch.line };
+  return { position, state: watch.state, line: githubQueueLine(repository, position) };
 }
 
 async function runsFor(
@@ -2495,11 +2507,7 @@ function runRoute(
   return typeof none === "string" && none.trim() ? { none } : undefined;
 }
 
-export function usagePauseOf(
-  reads: AgentNames,
-  pause: UsagePause,
-  generatedAt: string,
-): StatusUsagePause {
+function usagePauseOf(reads: AgentNames, pause: UsagePause, generatedAt: string): StatusUsagePause {
   return { agent: reads.agentName(pause.agent), resumeAt: iso(pause.resumeAt, generatedAt) };
 }
 
@@ -3314,9 +3322,6 @@ async function mergeQueueFor(store: Db, input: MergeQueueInput) {
       ? records.find((candidate) => candidate.id === place.nextItemId)
       : undefined;
     const repository = repositoryOf(record);
-    const enqueued = place
-      ? iso(place.readyAt, generatedAt)
-      : enqueuedAt(record.id, jobs, generatedAt);
     const accepted = acceptedAt(record.id, jobs, generatedAt);
     const diskFull = hostDiskFullReason(job?.lastError ?? null);
     const needsSlot = waitsForRunnerSlot(record.id, jobs);
@@ -3327,17 +3332,6 @@ async function mergeQueueFor(store: Db, input: MergeQueueInput) {
         : reason === "ahead" || reason === "closeout" || !wait
           ? null
           : mergeWaitFact(wait.detail);
-    const detail =
-      diskFull ??
-      (needsSlot
-        ? SLOT_WAIT_DETAIL
-        : reason === "ahead"
-          ? ahead
-            ? `Starts when ${aheadLabel(ahead, items)} merges`
-            : null
-          : reason === "closeout"
-            ? "Re-checking, keeps its place."
-            : (wait?.line ?? null));
     const ciWait = mergeStatuses.get(record.id)?.ciWait;
     waiting.push({
       ...(ciWait ? { ciWait } : {}),
@@ -3345,10 +3339,8 @@ async function mergeQueueFor(store: Db, input: MergeQueueInput) {
       position: place?.position ?? null,
       itemId: publicId(record),
       repository,
-      enqueuedAt: enqueued,
       acceptedAt: accepted,
       waitingFor: reason,
-      detail,
       settings: settingsOf(record.id),
       steps: mergeSteps(job),
       ...(reason === "ahead" && ahead
@@ -3408,14 +3400,6 @@ function compareRepositories(left: string | null, right: string | null): number 
   if (left === null) return 1;
   if (right === null) return -1;
   return left.localeCompare(right);
-}
-
-function aheadLabel(
-  record: WorkItemRecord,
-  items: ReadonlyMap<string, Pick<StatusItem, "pr">>,
-): string {
-  const pr = items.get(publicId(record))?.pr;
-  return pr ? `#${pr.number}` : publicId(record);
 }
 
 function pullRepository(url: string | undefined): string | null {
@@ -3774,7 +3758,7 @@ export function itemState(state: WorkItemRecord["state"]): ItemState {
   }
 }
 
-export function runState(record: WorkItemRecord, status: string): RunState {
+function runState(record: WorkItemRecord, status: string): RunState {
   if (record.state === "awaiting_input") return "awaiting_input";
   if (record.state === "paused") return "paused";
   if (status === "lost" || record.state === "cancelled" || record.state === "failed")

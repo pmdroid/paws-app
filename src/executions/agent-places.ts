@@ -53,6 +53,18 @@ import { USAGE_LIMIT_RESUME_SLACK_MS, UsageLimitPause, type UsageLimit } from ".
 /* Invariant: What placement said about each runner, so the wait or the refusal can name it. */
 export type HeardRunners = { rejected: PlacementRefusal[]; offered: string[]; untils: number[] };
 
+/* Why: Whoever catches it decides by the codes. The details are only for people. */
+export class NoRunnerError extends UserFacingError {
+  constructor(
+    readonly agent: string,
+    readonly refusals: readonly Pick<PlacementRefusal, "runnerId" | "code" | "eligibilityReason">[],
+    readonly details: readonly string[],
+  ) {
+    const message = `No runner can run ${agent} for this issue right now: ${details.join("; ")}. Check runner availability and usage limits, then retry.`;
+    super(message, { cause: new RunnerUnavailableError(message) });
+  }
+}
+
 export const heardNothing = (): HeardRunners => ({ rejected: [], offered: [], untils: [] });
 
 type PlacedRequest = PlacementRequest & { itemId: string };
@@ -184,7 +196,11 @@ export function createAgentPlaces(options: {
         vm.state === "awake" &&
         rejected.some(({ runnerId, code }) => runnerId === vm.runnerId && code === "not_signed_in")
       )
-        throw noRunnerError(agent, [`${await runnerName(vm.runnerId)}: agent not signed in`]);
+        throw new NoRunnerError(
+          agent,
+          [{ runnerId: vm.runnerId, code: "not_signed_in" }],
+          [`${await runnerName(vm.runnerId)}: agent not signed in`],
+        );
     }
     if (!busy.length && offers.length && !limit && waitsOutRefusals(rejected))
       throw new RunnerCapacityWait([], undefined, placementReasons);
@@ -193,7 +209,11 @@ export function createAgentPlaces(options: {
     if (need && !(await startedWork(itemId))) {
       // Why: Setup is complete when Paws can make a VM. A setup hold would wait for a runner that nobody starts.
       if (need.reason === "no-runner" && (await options.placement?.canCreateIssueVm?.(placement)))
-        throw noRunnerError(agent ?? "the agent", details);
+        throw new NoRunnerError(
+          agent ?? "the agent",
+          rejected.filter(({ runnerId }) => names.has(runnerId)),
+          details,
+        );
       throw new RunnerSetupRequired(need);
     }
     const accountCheck = untils.filter((until) => until > now()).sort((a, b) => a - b)[0];
@@ -359,10 +379,4 @@ export function createAgentPlaces(options: {
     ...{ offered, withRoom, fullSteps, refused, modelMissing, signInWait, runnerName },
     ...{ readyRunners, unassigned, unassignedSteps },
   };
-}
-
-function noRunnerError(agent: string, details: readonly string[]): UserFacingError {
-  const named = details.length ? `: ${details.join("; ")}.` : ".";
-  const message = `No runner can run ${agent} for this issue right now${named} Check runner availability and usage limits, then retry.`;
-  return new UserFacingError(message, { cause: new RunnerUnavailableError(message) });
 }

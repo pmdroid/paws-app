@@ -137,6 +137,7 @@ export * from "./queue-wait";
 export * from "./item-hold";
 export * from "./item-phase-observations";
 export * from "./item-phase-sources";
+export * from "./status-places";
 export * from "./status-sources";
 export * from "./liveness";
 export * from "./startup-pause";
@@ -208,6 +209,7 @@ export {
   inheritPersonMergeSteps,
   personMergeRequiredSteps,
 } from "./person-merge";
+export { personMessageBody, personMessageOf } from "./person-message";
 export {
   hootWorkSteps,
   markHootWorkSteps,

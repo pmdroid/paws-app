@@ -43,18 +43,39 @@ export function commitPolicyMessage(message: string, policy: GitCommitPolicy): s
   return `${text}${trailers.length ? `\n\n${trailers.join("\n")}` : ""}\n`;
 }
 
-export const COAUTHOR_REJECTION =
+const COAUTHOR_REJECTION =
   "Candidate attribution rejected: Co-authored-by trailers must match the consenting identities in the run policy.";
 
-export const IDENTITY_REJECTION =
+const IDENTITY_REJECTION =
   "Candidate attribution rejected: every new commit must use the authorized App bot as author and committer.";
 
-type CommitIdentityViolation = {
+/* Why: The message names no more than these, so a question and the next turn are about the same commits. */
+export const REJECTED_COMMITS = 5;
+
+export type CommitIdentityViolation = {
   commit: string;
   author: string;
   committer: string;
   failed: ("author" | "committer")[];
 };
+
+export type CommitAttribution = { kind: "author" | "coauthor"; commits: string[] };
+
+export class CommitAttributionRejected extends Error {
+  constructor(
+    message: string,
+    readonly attribution: CommitAttribution,
+    readonly identities: readonly CommitIdentityViolation[] = [],
+  ) {
+    super(message);
+  }
+}
+
+export const rejectedAttribution = (error: unknown): { attribution?: CommitAttribution } =>
+  error instanceof CommitAttributionRejected ? { attribution: error.attribution } : {};
+
+export const identityViolationText = (v: CommitIdentityViolation) =>
+  `commit=${v.commit.slice(0, 12) || "unknown"} author=${v.author} committer=${v.committer} failed=${v.failed.join(",")}`;
 
 function commitIdentityViolation(
   policy: GitCommitPolicy,
@@ -71,7 +92,7 @@ function commitIdentityViolation(
   ];
   if (failed.length === 0) return null;
   return {
-    commit: commit.slice(0, 12),
+    commit,
     author: `${author} <${authorEmail}>`,
     committer: `${committer} <${committerEmail}>`,
     failed,
@@ -79,12 +100,7 @@ function commitIdentityViolation(
 }
 
 function commitIdentityRejection(violations: readonly CommitIdentityViolation[]): string {
-  const named = violations
-    .slice(0, 5)
-    .map(
-      (v) =>
-        `commit=${v.commit || "unknown"} author=${v.author} committer=${v.committer} failed=${v.failed.join(",")}`,
-    );
+  const named = violations.slice(0, REJECTED_COMMITS).map(identityViolationText);
   const more = violations.length - named.length;
   return `${IDENTITY_REJECTION} Rejected ${named.join("; ")}${more > 0 ? `; and ${more} more` : ""}. Repair metadata before verification; no candidate was rewritten.`;
 }
@@ -117,20 +133,32 @@ export function commitUsesAppBot(
 
 export function commitAttributionCheck(policy: GitCommitPolicy) {
   const identities: CommitIdentityViolation[] = [];
-  let trailer: string | null = null;
+  let trailer: { commit: string; message: string } | null = null;
+  const addTrailers = (trailers: readonly string[], commit = "") => {
+    const message = trailer === null ? commitTrailerRejection(policy, trailers, commit) : null;
+    if (message !== null) trailer = { commit, message };
+  };
   return {
     add(metadata: readonly (string | undefined)[], trailers: readonly string[], commit?: string) {
       const identity = commitIdentityViolation(policy, metadata, commit);
       if (identity) identities.push(identity);
-      else trailer ??= commitTrailerRejection(policy, trailers, commit);
+      else addTrailers(trailers, commit);
     },
     member(trailers: readonly string[], commit?: string) {
       const expected = policyCoauthors(policy).map((human) => `${human.name} <${human.email}>`);
-      trailer ??= commitTrailerRejection(policy, [...trailers, ...expected], commit);
+      addTrailers([...trailers, ...expected], commit);
     },
     assert() {
-      if (identities.length > 0) throw new Error(commitIdentityRejection(identities));
-      if (trailer !== null) throw new Error(trailer);
+      if (identities.length > 0) {
+        const named = identities.slice(0, REJECTED_COMMITS);
+        const commits = named.map(({ commit }) => commit).filter(Boolean);
+        const message = commitIdentityRejection(identities);
+        throw new CommitAttributionRejected(message, { kind: "author", commits }, named);
+      }
+      if (trailer !== null) {
+        const commits = [trailer.commit].filter(Boolean);
+        throw new CommitAttributionRejected(trailer.message, { kind: "coauthor", commits });
+      }
     },
   };
 }

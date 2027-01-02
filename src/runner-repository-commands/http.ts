@@ -2,7 +2,11 @@ import { z } from "zod";
 import { jsonResponse, readBoundedJson } from "../webhook-body";
 import type { Db } from "../db";
 import { journalCaught } from "../journal";
-import { runnerFailureStatus, RunnerRepositoryCommandResultSchema } from "../runner-protocol";
+import {
+  runnerFailureStatus,
+  runnerRefusal,
+  RunnerRepositoryCommandResultSchema,
+} from "../runner-protocol";
 import { issueRepositoryCommandGrant, recordRepositoryCommandResult } from "./commands";
 
 const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/);
@@ -33,7 +37,7 @@ export function createRepositoryCommandsHttp(options: { store: Db; now?: () => n
     } catch (error) {
       journalCaught(error, "runner-repository-commands.http", null);
       return jsonResponse(
-        { error: "Repository command request is denied or invalid." },
+        { error: "Repository command request is denied or invalid.", ...runnerRefusal(error) },
         runnerFailureStatus(error),
       );
     }

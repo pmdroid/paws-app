@@ -314,6 +314,7 @@ describe("the runner that a command goes to", () => {
     expect(await f.main.pass()).toBe(id);
     expect(await f.read(id)).toMatchObject({
       ...{ state: "failed", reason: "Check plugins require this work's awake VM." },
+      reasonCode: "no_issue_vm",
     });
     expect([await f.commands(), await f.commands(other)]).toEqual([[], []]);
   });

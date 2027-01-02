@@ -41,6 +41,8 @@ export type IssueVmPhase = {
   detail: string | null;
   // Invariant: What to show for the phase. The provider can word its own stages and failures, and the core has a line for each.
   line: string;
+  // Security: What may leave Paws in place of `line`, when that also holds an error.
+  outside?: string;
   // Invariant: Only while `line` says what went wrong. Who has to act is the provider's word, and can be missing.
   failure?: Pick<VmFailureWords, "who" | "act">;
   // Why: Only while the phase is "waiting". The text is the detail without the words every such wait starts with.
@@ -219,6 +221,7 @@ export function* issueVmPhaseSteps(
           agent.line[0]!.toUpperCase() + agent.line.slice(1),
         ),
         line: `Setting up its issue VM: ${agent.line}`,
+        outside: `Setting up its issue VM: installing ${agent.name}`,
       };
     const connecting = phase("connecting", Math.max(vm.stateAt, vm.tokenMintedAt ?? 0));
     return observed?.phase === "connecting" && !observed.failure

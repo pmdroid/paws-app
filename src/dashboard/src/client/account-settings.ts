@@ -1,6 +1,6 @@
 import { journalCaught } from "../journal";
 import { esc } from "./format";
-import { initializeIssueViewPreference } from "./issue-view-preference";
+import { AppearanceChoices } from "./appearance";
 import { createElement } from "react";
 import { AccountSummary } from "./account-summary";
 import { onSettingsVisit } from "./settings-loads";
@@ -58,5 +58,8 @@ export function initializeAccountSettings(
   onSettingsVisit("account", (shown) =>
     renderMarkup(summary, shown ? createElement(AccountSummary, { local: account.local }) : ""),
   );
-  initializeIssueViewPreference(root);
+  const appearance = document.createElement("section");
+  appearance.className = "adm-appearance";
+  renderMarkup(appearance, createElement(AppearanceChoices));
+  root.append(appearance);
 }

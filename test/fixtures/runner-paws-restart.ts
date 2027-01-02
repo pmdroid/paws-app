@@ -40,12 +40,13 @@ import { readRunnerJob } from "../../src/runner-execution";
 import type { RunnerCommand, RunnerResult } from "../../src/runner-protocol";
 import { createRunnerResults } from "../../src/runner-results";
 import { openRunnerRuntime } from "../../src/runner-runtime";
-import { createRunnerWork, RUNNER_LIVE_GRACE_MS, runnerFailureStatus } from "../../src/runner-work";
+import { createRunnerWork, RUNNER_LIVE_GRACE_MS } from "../../src/runner-work";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../../src/workspace";
 import { githubClient } from "../e2e-harness";
 import { workspaceAdmission } from "../fake-workspace";
 import { runtimeProcess } from "./runner-runtime-process";
 import { ownAgents, ownInferenceProviders } from "../plugin-sources";
+import { workRefusal } from "../paws-refusal";
 import { postedTexts } from "../start-work";
 import { waitFor } from "../wait-for";
 import { forGitHub } from "../github-repository";
@@ -415,13 +416,7 @@ const runtimeOptions: Parameters<typeof openRunnerRuntime>[0] = {
       try {
         return await services.work.issueGrant({ runnerId, runId, ...request });
       } catch (error) {
-        throw new RunnerRequestError(
-          runnerFailureStatus(error),
-          "POST",
-          "/grant",
-          0,
-          String(error),
-        );
+        throw await workRefusal(error as Error, "/grant");
       }
     },
     async sendEvent(event, token) {
@@ -669,20 +664,15 @@ try {
     );
     const old = [...commands.values()].find((c) => c.type === "run")!;
     assert(old.type === "run");
-    const preparingRows = async () =>
-      (await postedTexts(paws.store, "thought")).filter(
-        ({ body }) => body === "Preparing the checkout and runtimes on fixture.",
+    const received = () =>
+      commandRows((q) =>
+        and(eq(q.t.runnerCommand.id, old.id), isNotNull(q.t.runnerCommand.acknowledgedAt)),
       );
-    await waitFor(async () => (await preparingRows()).length > 0, {
-      what: "preparation thought before the agent reports activity",
+    await waitFor(async () => (await received()) === 1, {
+      what: "the runner's receipt for the command",
     });
     const oldExecution = executions.get(old.id);
     const branch = (await getWorkItem(paws.store, code))?.branchName;
-    assert(
-      (await commandRows((q) =>
-        and(eq(q.t.runnerCommand.id, old.id), isNotNull(q.t.runnerCommand.acknowledgedAt)),
-      )) === 1,
-    );
     await seed(paws.store, (q) =>
       q.orm
         .update(q.t.runnerCommand)
@@ -738,7 +728,6 @@ try {
     assert(!accepted.some((r) => r.commandId === old.id));
     assert(replacement.generation > old.generation);
     assert.equal(replacement.runId, old.runId);
-    assert.equal((await preparingRows()).length, 1);
     assert.notEqual((await getWorkItem(paws.store, code))?.state, "failed");
     if (oldExecution) assert(stops > 0, "old worker must be stopped before replacement");
     finish(replacement);

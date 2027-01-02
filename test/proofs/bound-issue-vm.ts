@@ -43,7 +43,7 @@ import {
   type IssueVmDrivers,
 } from "../../src/issue-vm";
 import { createLiveStatusProvider, parseIssueDetailResponse } from "../../src/dashboard";
-import { attachOrchestrator, reportIssueVmPhaseSteps } from "../../src/loop";
+import { attachOrchestrator } from "../../src/loop";
 import { createRemoteAgentRunner } from "../../src/runner-backend";
 import { createRunnerHealth } from "../../src/runner-health";
 import { createRunnerModels } from "../../src/runner-models";
@@ -74,14 +74,12 @@ export default {
     "src/db/agent-accounts.ts",
     "src/runner-placement/*.ts",
     "src/loop/orchestrator.ts",
-    "src/loop/issue-vm-progress.ts",
     "src/issue-vm/*.ts",
     "src/runner-backend/index.ts",
     "src/db/runner-capacity.ts",
     "src/dashboard/src/live/provider.ts",
   ],
-  summary:
-    "A repository-bound item requests an issue VM and reports its phases in its session and the status API.",
+  summary: "A repository-bound item requests an issue VM and reports its phases in the status API.",
   agent: () => [],
   async run(proof) {
     const store = proof.store;
@@ -140,7 +138,6 @@ export default {
     const sweep = createIssueVmSweep(store, {
       drivers: issueVmDrivers,
       now,
-      onPhase: reportIssueVmPhaseSteps,
     });
     const provider = createLiveStatusProvider(store, { now: () => new Date(now()), env: {} });
     const issueDetail = async (id: string) => {
@@ -153,13 +150,6 @@ export default {
       const { issue } = await issueDetail(id);
       return { phase: issue.currentPhase, doing: issue.doing };
     };
-    const thoughts = async (id: string) =>
-      (await proof.posts())
-        .filter(
-          ({ itemId, kind, body }) =>
-            itemId === id && kind === "thought" && /issue VM|Paws runner on/.test(body),
-        )
-        .map(({ body }) => body);
     const attach = (jobLoop: JobLoop) =>
       attachOrchestrator({
         store,
@@ -202,7 +192,7 @@ export default {
               : [],
             repository: {
               kind: "repository",
-              source: { name: repository, read: () => ({ packages: [] }) },
+              source: { name: repository, read: () => ({ providers: ["exe-dev"], packages: [] }) },
             },
           });
         },
@@ -428,7 +418,7 @@ export default {
         "With no provider the item waits with the reason and no VM",
         (await vms("disabled")).length === 0 &&
           (await wait("disabled")) &&
-          disabledHold?.blockers[0]?.includes("no VM host or cloud provider is set up") === true,
+          disabledHold?.blockers[0]?.includes("allows only exe.dev. exe.dev has no key") === true,
         { disabledHold, journal: journal.filter((line) => line.includes("item=disabled ")) },
       );
       await applyWorkItemEvent(store, "disabled", "cancel");
@@ -678,34 +668,6 @@ export default {
       );
       await outbox.idle();
       while ((await outbox.tick()).length) await outbox.idle();
-      const refused = await thoughts("over-limit");
-      proof.expect(
-        "The session reports the admission wait once",
-        refused.filter((line) => line === waiting?.detail).length === 1,
-        refused,
-      );
-      const emitted = await thoughts(boundId);
-      proof.expect(
-        "Five VM phases reach the session in order, once each, without announcing a start before dispatch",
-        Bun.deepEquals(emitted, [
-          "Requested an issue VM on exe-dev.",
-          "exe-dev is creating the issue VM.",
-          "Installing the Paws runner on the issue VM.",
-          "Waiting for the issue VM's runner to connect.",
-          "The issue VM is online; waiting for the scheduler to start the agent.",
-        ]),
-        emitted,
-      );
-      const failures = (await thoughts("recovering")).filter((line) =>
-        line.startsWith("The issue VM failed"),
-      );
-      proof.expect(
-        "The session reports the stored failure once before replacement",
-        Bun.deepEquals(failures, [
-          "The issue VM failed: The runner install failed. Paws replaces it.",
-        ]),
-        failures,
-      );
       const failed = await vmStatus("recovering");
       proof.expect(
         "The status API preserves the VM failure detail",

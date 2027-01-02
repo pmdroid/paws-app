@@ -37,6 +37,7 @@ import {
   step,
   Work,
   works,
+  type Extension,
   type WorkflowKit,
 } from "../src/plugins";
 import { createRunSights, createWorkflows, type WorkflowOptions } from "../src/workflows";
@@ -96,13 +97,24 @@ const Told = contract("told@1", z.strictObject({ merged: z.string() }));
 
 export type Files = Readonly<Record<string, string>>;
 
+type WorldOptions = Readonly<{
+  connections?: number;
+  plugins?: readonly Extension[];
+  sourceOf?: WorkflowOptions["sourceOf"];
+  hostOf?: (db: Db) => WorkflowOptions["helper"]["host"];
+}>;
+
 /* Invariant: One workspace with a configuration repository, and as many control planes as a test wants. */
-export async function issueWorld(files: Files | null, { connections = 1 } = {}) {
+export async function issueWorld(
+  files: Files | null,
+  { connections = 1, plugins = [], sourceOf = () => null, hostOf }: WorldOptions = {},
+) {
   const { db, close: end } = await issueStore(connections);
   const clock = new FakeClock(START);
   const told: string[] = [];
   const looked: string[] = [];
   let lookFails = false;
+  let afterFails = false;
   let whileLooking: (() => Promise<unknown>) | null = null;
   let folder: Files = files ?? {};
   let merged: string | null = null;
@@ -141,6 +153,7 @@ export async function issueWorld(files: Files | null, { connections = 1 } = {}) 
         takes: { merged: one(Merged) },
         gives: Told,
         run: async (_, { takes }) => {
+          if (afterFails) throw new Refused("The server refused the key.");
           told.push(takes.merged.merged);
           return { gives: { merged: takes.merged.merged } };
         },
@@ -165,11 +178,13 @@ export async function issueWorld(files: Files | null, { connections = 1 } = {}) 
       }),
     },
   } satisfies WorkflowKit;
-  const installed = { extension: { definition: { name: "test" }, workflows: parts } };
+  const installed = [{ definition: { name: "test" }, workflows: parts }, ...plugins].map(
+    (extension) => ({ extension }),
+  );
   const own = {
-    list: () => [installed],
+    list: () => installed,
     ready: async () => ({ values: {} }),
-    stepHostOf: async (_: unknown, given: object) => given,
+    stepHostOf: (_: unknown, call: { given: object }) => ({ ...call, ...call.given }),
   } as unknown as WorkflowOptions["own"];
 
   async function plane(name = "one", { stopped = false, store = db } = {}) {
@@ -181,6 +196,7 @@ export async function issueWorld(files: Files | null, { connections = 1 } = {}) 
           ...{ path: `.paws/workflows/${path}`, object: String(Bun.hash(text)), text },
         })),
       }),
+      sourceOf,
       readMerge: async () =>
         merged === null
           ? null
@@ -189,7 +205,7 @@ export async function issueWorld(files: Files | null, { connections = 1 } = {}) 
               ...{ pullUrl: "https://example.test/7", mergeSha: merged },
             },
       helper: {
-        host: {},
+        host: hostOf?.(db) ?? {},
         tools: {},
         openReader: () => ({}),
       } as unknown as WorkflowOptions["helper"],
@@ -278,6 +294,9 @@ export async function issueWorld(files: Files | null, { connections = 1 } = {}) 
     lookFails(fails: boolean) {
       lookFails = fails;
     },
+    afterFails(fails: boolean) {
+      afterFails = fails;
+    },
     ...{ db, clock, end, told, looked, plane, team, write, runs, items, itemOf, runOf },
     workflows: main.workflows,
     sights: createRunSights(main.workflows),
@@ -343,7 +362,7 @@ export async function issueWorld(files: Files | null, { connections = 1 } = {}) 
 export type IssueWorld = Awaited<ReturnType<typeof issueWorld>>;
 
 /* Invariant: Takes the work of one issue through the engine, without an agent and without a code host. */
-export async function workOn(world: IssueWorld, key: string) {
+export async function workOn(world: IssueWorld, key: string, baseSha = "base") {
   const { id } = await world.itemOf(key);
   const now = () => world.clock.now();
   const event = (name: Parameters<typeof applyWorkItemEvent>[2]) =>
@@ -363,8 +382,7 @@ export async function workOn(world: IssueWorld, key: string) {
   };
   return {
     ...{ id, event, commit, states },
-    begin: () =>
-      beginImplementRun(world.db, id, now(), { phase: "running", baseSha: "base", turn: 1 }),
+    begin: () => beginImplementRun(world.db, id, now(), { phase: "running", baseSha, turn: 1 }),
     /* Invariant: Closeout lets exactly this commit pass, as `acceptCloseout` saves it. */
     pass: (sha: string) =>
       world.db.transaction(function* (q) {

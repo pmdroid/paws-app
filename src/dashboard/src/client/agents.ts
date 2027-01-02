@@ -12,11 +12,13 @@ export function agentName(agents: readonly InstalledAgent[], id: string): string
 export const pastAgentName = (id: string): string => agentName(lastLoaded, id);
 
 /* Why: Any agent can write the code, and only one that can review can be the reviewer. */
-export function agentsExample(): string {
+export function pawsFileExample(vmProviders: readonly string[]): string {
   const reviewers = lastLoaded.filter((agent) => agent.supports.review).map(({ id }) => id);
   const implementer = lastLoaded[0]?.id ?? "<agent>";
   const reviewer = reviewers.find((id) => id !== implementer) ?? reviewers[0] ?? "<agent>";
   return `version: 1
+vm:
+  providers: [${vmProviders.join(", ")}]
 agents:
   implementer:
     agent: ${implementer}

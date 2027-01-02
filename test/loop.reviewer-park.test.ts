@@ -24,7 +24,6 @@ import {
   latestItemIssueVmSteps,
   listJobs,
   listWaitsSteps,
-  listOutbox,
   listWorkItems,
   OutboxDispatcher,
   updateLiveIssueVmStateSteps,
@@ -44,9 +43,11 @@ import * as h from "./e2e-harness";
 import { workspaceAdmission } from "./fake-workspace";
 import { runnerCheckout } from "./helpers";
 import { tempStore } from "./pglite";
+import { toldOutside } from "./status-world";
 import { answerQuestionPg, openQuestionPg } from "./questions";
 import { seedCredential, withoutForeignKeys } from "./pglite-fixtures";
 import { checksOf, countedVerdicts } from "./closeout-runner";
+import { listing } from "./vm-providers";
 
 const fakeAgent = new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
 const issue: TestIssue = { id: "issue", identifier: "ENG-9", title: "Ok" };
@@ -201,7 +202,7 @@ async function verified(
               return issueVmPlacementSteps(q, {
                 ...owner,
                 itemId,
-                repository: { kind: "none" },
+                repository: listing(...vm.providers),
                 providers: vm.providers,
                 now,
               });
@@ -259,12 +260,7 @@ async function verified(
       await this.drainReverify();
       return (await this.reverifyJobs()).find((job) => job.id === jobId)!;
     },
-    async thoughts() {
-      return (await listOutbox(db, (await state()).sessionId!)).flatMap(({ payload }) => {
-        const { kind, body } = payload as { kind?: string; body?: string };
-        return kind === "thought" && body ? [body] : [];
-      });
-    },
+    told: async () => toldOutside(db, (await state()).id, clock.now()),
     now: clock.now,
     advance: (ms: number) => (elapsed += ms),
     state,
@@ -410,7 +406,7 @@ test("a recheck with no runner and no issue VM asks for the item's issue VM", as
   expect(await f.issueVm()).toMatchObject({ state: "creating", want: "awake" });
   expect(parked.status).toBe("pending");
   expect(await f.waits()).toMatchObject([{ reason: "offline" }]);
-  expect(await f.thoughts()).toContain("Requested an issue VM on boat.");
+  expect(await f.told()).toMatchObject({ means: "waiting", code: "offline" });
   expect(await listOpenQuestions(f.db)).toEqual([]);
 });
 

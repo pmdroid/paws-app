@@ -19,7 +19,6 @@ export {
   ISSUE_VMS_PATH,
   isIssueVmGrantPath,
   ISSUE_VM_MEMBERS_PATH,
-  ISSUE_VM_ORDER_PATH,
   ISSUE_VM_OWN_SPEND_PATH,
   ISSUE_VM_SPEND_PATH,
 } from "./http";
@@ -69,6 +68,7 @@ export {
   canCreateIssueVmSteps,
   createIssueVmDrivers,
   enabledIssueVmProviders,
+  usableProvidersSteps,
   createIssueVmSweep,
   ISSUE_VM_SWEEP_EVERY_MS,
   ISSUE_VM_SWEEP_JOB,

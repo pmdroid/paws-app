@@ -20,6 +20,7 @@ import { COMMIT, KEY, lookWorld, PROVIDER, type LookWorld } from "./execution-lo
 import { inferenceModels } from "./inference-catalogue";
 import { seed } from "./pglite-fixtures";
 import { waitFor } from "./wait-for";
+import { listing } from "./vm-providers";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -589,6 +590,33 @@ describe("limits and costs", () => {
     expect(await at.vms()).toEqual([]);
   });
 
+  test("a repository that allows other providers only, or has an unreadable file, makes no machine", async () => {
+    const at = await world();
+    at.wanted.repository = {
+      ...at.wanted.repository,
+      read: () => ({ packages: [], providers: ["other-cloud"] }),
+    };
+    const id = await at.start("a");
+    await at.pass();
+    expect((await at.read(id)).reason).toContain("other-cloud isn't installed");
+    at.wanted.repository = {
+      ...at.wanted.repository,
+      read: () => ({ packages: [], error: "`.agents/paws.yaml` could not be read" }),
+    };
+    await at.later(MINUTE);
+    await at.pass();
+    expect((await at.read(id)).reason).toContain("`.agents/paws.yaml` could not be read");
+    expect(await at.vms()).toEqual([]);
+
+    at.wanted.repository = {
+      ...at.wanted.repository,
+      read: () => ({ packages: [], providers: [PROVIDER] }),
+    };
+    await at.later(MINUTE);
+    await at.pass();
+    expect((await at.vmOf(id))?.spec?.providers).toEqual([PROVIDER]);
+  });
+
   test("the database refuses a second machine, also after the first was deleted", async () => {
     const at = await world();
     const id = await at.start("a");
@@ -653,7 +681,7 @@ test("the machine of an execution takes no issue's work", async () => {
   const placed = await at.db.transaction((q) =>
     issueVmPlacementSteps(q, {
       ...{ workspaceId: at.workspaceId, memberUserId: at.userId, itemId: "PAS-1" },
-      ...{ repository: { kind: "none" }, providers: [PROVIDER], now: at.now() },
+      ...{ repository: listing(PROVIDER), providers: [PROVIDER], now: at.now() },
     }),
   );
   expect(placed).not.toEqual({ runnerId: vm!.runnerId });

@@ -469,7 +469,13 @@ export type IssueScopeRef = Readonly<{ id: string; name: string | null }>;
 
 export type IssueDependency =
   | string
-  | Readonly<{ externalId: string; labels?: readonly string[]; closed?: boolean }>;
+  | Readonly<{
+      externalId: string;
+      /* Why: The key a person knows the issue by, such as PAS-5114. Paws shows it until the issue is work in Paws. */
+      key?: string;
+      labels?: readonly string[];
+      closed?: boolean;
+    }>;
 
 export type ResolvedIssueActor = Readonly<{
   id: string;
@@ -625,6 +631,35 @@ export type SessionMirrorPlanStep = Readonly<{
   status: "pending" | "inProgress" | "completed" | "canceled";
 }>;
 
+/* Security: All that a place outside of Paws gets to know of a piece of work. It has no text of an issue, no raw error and no name of
+ * a person. */
+export type SessionMirrorStatus = Readonly<{
+  means:
+    | "not_started"
+    | "waiting"
+    | "working"
+    | "person"
+    | "paused"
+    | "failed"
+    | "done"
+    | "cancelled"
+    | "unknown";
+  code: string;
+  /* Invariant: The headline, one line. */
+  line: string;
+  outcome: "merged" | "completed" | "cancelled" | "failed" | null;
+  /* Invariant: The id of the step that the line speaks of. */
+  step: string | null;
+  steps: readonly Readonly<{
+    id: string;
+    title: string;
+    means: SessionMirrorStatus["means"];
+  }>[];
+  /* Invariant: The kind of person who has to act, as `starter` or `admin`. */
+  who: string | null;
+  until: string | null;
+}>;
+
 export type SessionMirrorEvent = SessionMirrorEventBase &
   (
     | Readonly<{
@@ -643,7 +678,13 @@ export type SessionMirrorEvent = SessionMirrorEventBase &
         /* Why: The body links to Paws pages by path, so a mirror outside of Paws adds the public address. */
         pawsLinks?: true;
       }>
-    | Readonly<{ kind: "plan"; steps: readonly SessionMirrorPlanStep[] }>
+    /* Invariant: The newest status, which replaces the one before. Only one comes at a time, and it can pass the other events. Nothing
+     * may decide from its words. `plan` is the list that the agent made for itself. */
+    | Readonly<{
+        kind: "status";
+        status: SessionMirrorStatus;
+        plan: readonly SessionMirrorPlanStep[];
+      }>
     | Readonly<{
         kind: "question_opened";
         questionId: string;
@@ -657,8 +698,6 @@ export type SessionMirrorEvent = SessionMirrorEventBase &
         answer: string;
         answeredByName?: string | null;
       }>
-    | Readonly<{ kind: "waiting_on_person"; reason: string }>
-    | Readonly<{ kind: "summary"; body: string }>
     | Readonly<{
         kind: "session_ended";
         outcome: "completed" | "merged" | "cancelled" | "failed";
@@ -682,8 +721,8 @@ export type SessionMirrorInboundEvent = Readonly<{
   );
 
 export interface SessionMirror {
-  /* Invariant: Show one session event in the outside system. Core calls it for one session at a time, in order, away from the work: a throw is retried later and never delays or fails the work item. The event's `level` says how much of the session to show; a mirror may ignore it. */
-  deliver(event: SessionMirrorEvent, options?: IssueRequestOptions): Promise<void>;
+  /* Invariant: Show one session event in the outside system. Core calls it for one session at a time, in order, away from the work: a throw is retried later and never delays or fails the work item. The event's `level` says how much of the session to show; a mirror may ignore it. `not_started` is for a status of work whose session the outside system doesn't show yet, and then it counts as not sent. */
+  deliver(event: SessionMirrorEvent, options?: IssueRequestOptions): Promise<void | "not_started">;
 }
 
 export type IssueProviderInstance = Readonly<{

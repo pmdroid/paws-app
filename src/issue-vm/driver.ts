@@ -15,7 +15,7 @@ import {
   type RequestedVmSize,
   type ProviderVm,
 } from "../provisioning";
-import type { IssueVmCall, IssueVmDriver, IssueVmFound, IssueVmPhaseObserver } from "./lifecycle";
+import type { IssueVmCall, IssueVmDriver, IssueVmFound } from "./lifecycle";
 import { createIssueVmProgressReporter } from "./provider-progress";
 
 import type { VmProviderCatalogue } from "../core";
@@ -54,7 +54,6 @@ export type ProviderIssueVms = {
 export type IssueVmDriverOptions = {
   store: Db;
   now?: () => number;
-  onPhase?: IssueVmPhaseObserver;
   reportProviderProgress?: boolean;
   words?: VmWords | undefined;
   verifyWake?: (name: string) => Promise<void>;
@@ -157,14 +156,9 @@ export function createProviderIssueVmDriver(
         recordPackages: async () => {
           call.signal.throwIfAborted();
           const now = clock();
-          await options.store.transaction(function* (q) {
-            const itemId = yield* markIssueVmPackagesSteps(q, {
-              id,
-              generation: call.generation,
-              now,
-            });
-            if (itemId && options.onPhase) yield* options.onPhase(q, itemId, now);
-          });
+          await options.store.transaction((q) =>
+            markIssueVmPackagesSteps(q, { id, generation: call.generation, now }),
+          );
         },
         ...(spec.packages.length > 0 ? { packages: spec.packages } : {}),
         agentsSha256: vm?.agentsSha256 ?? null,

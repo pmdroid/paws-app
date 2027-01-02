@@ -1,4 +1,4 @@
-export { PHASE_KINDS, currentPhasesForItemsSteps, type PhaseAudience } from "./phase";
+export { currentPhasesForItemsSteps, type PhaseAudience } from "./phase";
 export {
   detailedStatusOf,
   MEANINGS,
@@ -17,10 +17,13 @@ export {
 } from "./status";
 export {
   itemDetailedStatusesSteps,
+  itemLeavingStatusesSteps,
   itemStatusesSteps,
   OWN_TITLES,
   runStatusesSteps,
+  type LeavingReads,
   type StatusReads,
 } from "./status-read";
+export { outsideOf, type LeavingStatus, type OutsideStatus, type Shares } from "./outside";
 export type { OwnState, OwnWords } from "./own-words";
 export { WAITS, type WaitFact } from "./waits";

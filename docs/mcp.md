@@ -18,16 +18,33 @@ A connection gets `paws:work:write` or `paws:work:control` only when the client 
 
 Every connection can use these read-only tools:
 
-| Tool               | Answers                                                                     |
-| ------------------ | --------------------------------------------------------------------------- |
-| `list_work`        | Work you can see, with its state, proven execution and why it waits         |
-| `get_work`         | One work item: intake, engine state and version, attempt, head and Closeout |
-| `get_work_events`  | A work item's state changes, restarts, questions and CI re-runs             |
-| `get_work_checks`  | Closeout's checks for each attempt, and GitHub's required CI                |
-| `get_capacity`     | Runner slots, online runners and agent account limits, as totals            |
-| `list_questions`   | Open questions on work you can see, oldest first                            |
-| `list_attachments` | The files of one work item, with a link on its page                         |
-| `get_attachment`   | One file's details, and the start of a text file on work you started        |
+| Tool               | Answers                                                                                            |
+| ------------------ | -------------------------------------------------------------------------------------------------- |
+| `list_work`        | Work you can see, with its state, [status](#the-status-of-work) and proven execution               |
+| `get_work`         | One work item: intake, engine state and version, status with its steps, attempt, head and Closeout |
+| `get_work_events`  | A work item's state changes, restarts, questions and CI re-runs                                    |
+| `get_work_checks`  | Closeout's checks for each attempt, and GitHub's required CI                                       |
+| `get_capacity`     | Runner slots, online runners and agent account limits, as totals                                   |
+| `list_questions`   | Open questions on work you can see, oldest first                                                   |
+| `list_attachments` | The files of one work item, with a link on its page                                                |
+| `get_attachment`   | One file's details, and the start of a text file on work you started                               |
+
+### The status of work
+
+`status` says what the work does now, with the line that you read on the dashboard: an MCP client gets it with your access, so it can name other issues and people that you can see.
+
+| Field          | Holds                                                                                                                         |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `means`        | `not_started`, `waiting`, `working`, `person`, `paused`, `failed`, `done`, `cancelled` or `unknown`                           |
+| `line`, `code` | The line, and a name for it that stays the same when the words change                                                         |
+| `who`          | Whom the work waits for: `you`, its `starter`, its `team`, an `admin` or someone `outside` Paws, and a name if Paws knows one |
+| `step`         | The step of the workflow that the line speaks of                                                                              |
+| `until`        | When Paws expects it to go on                                                                                                 |
+| `since`        | When this began                                                                                                               |
+| `lastSignalAt` | The last sign of life                                                                                                         |
+| `outcome`      | How the work ended: `merged`, `completed`, `cancelled` or `failed`                                                            |
+
+`get_work` also lists the `steps` of the workflow, each with its meaning and line. If you may see the work but not its run, the steps stay empty. The longer detail of an error, such as the output of a command, stays on the dashboard. `wait` names only what kind of thing holds the work and which work it waits for. Use `status` to tell someone about the work, and `engine` and `execution` to act.
 
 ## Add and start work
 

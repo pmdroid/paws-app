@@ -43,6 +43,7 @@ export function renderEarlierFindings(earlier: readonly EarlierFinding[]): strin
     "# Earlier findings",
     "Earlier review rounds of this item reported these findings. An open finding was reported in the last round and the fixer has changed the code since. A fixed finding was not reported again in a later round.",
     "An earlier finding that a listed decision or the issue brief puts out of scope, or into another issue, is settled: do not report it again, even when the code still lacks it.",
+    "When an earlier finding comes back in a new place, the design behind it is wrong: name that flaw, and report every place in the change where it fails, in this round. Don't report only the first.",
     "Do not report an earlier finding again unless the problem is still present at this head. When any other open finding is still present, report it again with its current path:line. Report new problems as usual.",
     ...earlier.map(
       (entry) =>

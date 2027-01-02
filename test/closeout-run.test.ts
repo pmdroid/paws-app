@@ -510,8 +510,20 @@ describe("closeout command runner", () => {
       });
       expect(result.dispositions).toEqual([
         { id: "js", kind: "setup", state: "ran", message: "command exited 1" },
-        { id: "worker", kind: "setup", state: "skipped", message: "setup failed" },
-        { id: "typecheck", kind: "command", state: "skipped", message: "setup failed" },
+        {
+          id: "worker",
+          kind: "setup",
+          state: "skipped",
+          message: "setup failed",
+          code: "setup_failed",
+        },
+        {
+          id: "typecheck",
+          kind: "command",
+          state: "skipped",
+          message: "setup failed",
+          code: "setup_failed",
+        },
       ]);
       expect(existsSync(later)).toBe(false);
       expect(existsSync(commandMarker)).toBe(false);
@@ -678,7 +690,13 @@ describe("closeout command runner", () => {
         ],
       });
       expect(result.dispositions).toEqual([
-        { id: "engine", kind: "command", state: "skipped", message: "no changed path matches" },
+        {
+          id: "engine",
+          kind: "command",
+          state: "skipped",
+          message: "no changed path matches",
+          code: "no_path_matches",
+        },
         { id: "always", kind: "command", state: "ran", message: "exited 0" },
       ]);
       expect(existsSync(marker)).toBe(false);
@@ -729,7 +747,13 @@ describe("closeout command runner", () => {
         items: [command("typecheck", [process.execPath, "-e", "process.exit(0)"])],
       });
       expect(result.dispositions).toEqual([
-        { id: "worker", kind: "setup", state: "skipped", message: "no changed path matches" },
+        {
+          id: "worker",
+          kind: "setup",
+          state: "skipped",
+          message: "no changed path matches",
+          code: "no_path_matches",
+        },
         { id: "typecheck", kind: "command", state: "ran", message: "exited 0" },
       ]);
       expect(existsSync(marker)).toBe(false);
@@ -824,7 +848,7 @@ describe("closeout command runner", () => {
         id: "typecheck",
         kind: "command",
         state: "skipped",
-        message: "setup failed",
+        ...{ message: "setup failed", code: "setup_failed" },
       });
       expect(existsSync(marker)).toBe(false);
     } finally {

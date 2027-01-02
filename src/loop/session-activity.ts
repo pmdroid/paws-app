@@ -1,9 +1,6 @@
-import { COAUTHOR_REJECTION, IDENTITY_REJECTION } from "../core";
+import { CommitAttributionRejected } from "../core";
 import {
-  attachSessionUpdatesSteps,
-  dropUnsentSessionActivitySteps,
   getItemCandidateSteps,
-  getOutboxSteps,
   getWorkItemSteps,
   lastPostSequenceSteps,
   type Db,
@@ -18,7 +15,7 @@ import type { ActivityOrigin } from "./activity";
 import { fixRoundFinishedSteps, fixRoundNoticeSteps } from "./fix-round-notice";
 import { questionSession } from "./item-reads";
 import { capacityWaitIn, readString } from "./runner-waits";
-import { createLinearSessionProgress, linearSessionProgressSteps } from "./session-progress";
+import { createLinearSessionProgress } from "./session-progress";
 
 export type Deferred<T> = T | ((q: Q) => Steps<T>);
 
@@ -33,21 +30,6 @@ function itemEntries<V>(byItem: Map<string, Map<string, V>>, itemId: string): Ma
   const entries = byItem.get(itemId) ?? new Map<string, V>();
   byItem.set(itemId, entries);
   return entries;
-}
-
-export async function startPost(state: SessionActivityState, id: number): Promise<void> {
-  const row = await state.store.run((q) => getOutboxSteps(q, id));
-  const orderingKey = row?.orderingKey;
-  if (orderingKey == null) return;
-  await state.store.transaction((q) => attachSessionUpdatesSteps(q, id, state.now()));
-  await state.store.run((q) =>
-    dropUnsentSessionActivitySteps(q, {
-      orderingKey,
-      body: "Picked up this issue.",
-      error: `Sent as outbox ${id}.`,
-      now: state.now(),
-    }),
-  );
 }
 
 export async function announceFixRound(state: SessionActivityState, job: Job): Promise<void> {
@@ -92,32 +74,15 @@ export async function startupFailure(
   workBefore?: string[],
 ) {
   if (typeof error !== "object" || error === null || capacityWaitIn(error)) return false;
-  const message = error instanceof Error ? error.message : "";
-  if (message.includes(IDENTITY_REJECTION) || message.includes(COAUTHOR_REJECTION)) return false;
+  if (error instanceof CommitAttributionRejected) return false;
   return (
     workBefore === undefined ||
     (await workMark(state, itemId)).every((sha) => workBefore.includes(sha))
   );
 }
 
-export async function sessionProgress(state: SessionActivityState, item: WorkItemRecord) {
-  const sessionId = questionSession(item);
-  return await createLinearSessionProgress(
-    state.store,
-    sessionId,
-    item.key,
-    () => state.now(),
-    item.id,
-  );
-}
-
-export function* sessionProgressSteps(
-  state: Pick<SessionActivityState, "now">,
-  q: Q,
-  item: WorkItemRecord,
-) {
-  const sessionId = questionSession(item);
-  return yield* linearSessionProgressSteps(q, sessionId, item.key, () => state.now(), item.id);
+export function sessionProgress(state: SessionActivityState, item: WorkItemRecord) {
+  return createLinearSessionProgress(state.store, questionSession(item), item.key);
 }
 
 export function activityKey(

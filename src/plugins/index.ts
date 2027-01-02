@@ -81,6 +81,7 @@ export {
   type VmWords,
   type IssueLifecycleEvent,
   type IssuePollResult,
+  isIssueSourceRateLimit,
   type IssueConnectionChange,
   type IssueCreateRequest,
   type IssueCreateResult,
@@ -119,7 +120,7 @@ export {
   type SessionMirrorEventKind,
   type SessionMirrorLevel,
   type SessionMirrorInboundEvent,
-  type SessionMirrorPlanStep,
+  type SessionMirrorStatus,
 } from "./api";
 
 const metadata = z.object({
@@ -248,6 +249,7 @@ export {
   type SessionMirrorContractFixture,
 } from "./session-mirror-contract";
 export {
+  blockerKeyProblem,
   runIssueProviderContract,
   type IssueProviderContractCheck,
   type IssueProviderContractFixture,
@@ -385,6 +387,7 @@ export type * from "./member";
 export { PAGE_ICONS, type ExtensionPage, type PageButton, type Press, type Pressed } from "./page";
 export type { Collection, DataPart, Removed, Row, Saved } from "./store";
 export * from "./workflow-parts";
+export { HELPER_SETTINGS } from "./helper-settings";
 export {
   isPlain,
   lineOutside,
@@ -405,6 +408,7 @@ export {
   resolvePluginInputs,
   PluginConfigError,
   PluginNotSetUp,
+  PluginSettingsChanged,
   type PluginInputs,
 } from "./configuration";
 

@@ -7,7 +7,11 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { defaultGitExec, gitEnv } from "./git";
 import { setJournalSink } from "../journal";
-import { PUBLICATION_STAGING_FAILURE, publicationExec } from "./publication";
+import {
+  isPublicationStagingFailure,
+  publicationExec,
+  PublicationStagingError,
+} from "./publication";
 import { GitCommandError, type GitExec } from "./types";
 
 const exec = promisify(execFile);
@@ -423,9 +427,13 @@ for (const failures of [1, 2]) {
         expect(await remoteBranch(f, "paws/acme-1")).toBe(head);
         expect(await Bun.file(marker).exists()).toBe(false);
       } else {
-        await expect(push).rejects.toMatchObject({
-          stderr: expect.stringContaining(`${PUBLICATION_STAGING_FAILURE}: fatal: update_ref`),
-        });
+        const error = await push.catch((caught: unknown) => caught);
+        expect(error).toBeInstanceOf(PublicationStagingError);
+        expect(error).toHaveProperty(
+          "stderr",
+          expect.stringContaining("Paws could not stage the candidate for publication: fatal: "),
+        );
+        expect(isPublicationStagingFailure(new Error("Zzyzx", { cause: error }))).toBe(true);
         expect(network).toBe(0);
       }
     } finally {

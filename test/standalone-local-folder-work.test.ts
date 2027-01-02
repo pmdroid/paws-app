@@ -63,7 +63,11 @@ async function api(principal: Partial<WorkspacePrincipal> | null = {}) {
   await openLocalWorkspace(store, { ...actor, now: 1 });
   const printed: string[] = [];
   cleanup.push(setJournalSink((line) => printed.push(line)));
-  const folders = createLocalRepositories({ store, root: join(root, "copies") });
+  const folders = createLocalRepositories({
+    store,
+    root: join(root, "copies"),
+    vmProviders: async () => ["host"],
+  });
   const session = { csrfToken: "csrf-token-0123456789" } as WorkspaceSession;
   const send = async (
     method: string,

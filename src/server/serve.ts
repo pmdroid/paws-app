@@ -185,12 +185,12 @@ import {
 import {
   canCreateIssueVmSteps,
   issueVmAllowanceSteps,
+  usableProvidersSteps,
   handleIssueVmGrantRequest,
   handleIssueVmListRequest,
   ISSUE_VMS_PATH,
   isIssueVmGrantPath,
   ISSUE_VM_MEMBERS_PATH,
-  ISSUE_VM_ORDER_PATH,
   ISSUE_VM_OWN_SPEND_PATH,
   ISSUE_VM_SPEND_PATH,
 } from "../issue-vm";
@@ -489,6 +489,7 @@ export function startServer(options: ServerOptions = {}): TlsServer {
           linearClientId: () => access.clientId(),
           pawsHome: home,
           env,
+          ...(options.runSights ? { dashboard: { runSights: options.runSights } } : {}),
         }),
         ...(options.workFiles
           ? { files: createLiveAttachmentStore({ store, storage: options.workFiles }) }
@@ -860,7 +861,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         (path.startsWith("/api/settings/") &&
           !(
             (path === ISSUE_VM_MEMBERS_PATH ||
-              path === ISSUE_VM_ORDER_PATH ||
               path === ISSUE_VM_SPEND_PATH ||
               path === PLUGINS_SETTINGS_PATH ||
               path === EXPERIMENTAL_SETTINGS_PATH ||
@@ -963,6 +963,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
               : yield* viewerAccountNeedsSteps(q, workspaceId, userId)),
             issueVms: yield* canCreateIssueVmSteps(q, { ...viewer, providers }),
             issueVmAllowance: (yield* issueVmAllowanceSteps(q, viewer)) > 0,
+            vmProviders: yield* usableProvidersSteps(q, { workspaceId, providers }),
           };
         });
         if (setup.local && admin) {

@@ -1,6 +1,5 @@
 import { join } from "node:path";
 import type { FakeStep } from "../../src/acp/testing/script";
-import { CARRIED_PREFIX } from "../../src/closeout-spec";
 import { getCloseoutProgress, listWorkItemsByStates } from "../../src/db";
 import { WORK_ITEM_STATES } from "../../src/core";
 import { type Proof } from "./harness";
@@ -112,16 +111,15 @@ export default {
     proof.expect(
       "Closeout records proof as carried from the accepted commit on the merged head",
       step("proof")?.state === "passed" &&
-        (step("proof")?.detail ?? "").startsWith(CARRIED_PREFIX) &&
-        !(step("lint")?.detail ?? "").startsWith(CARRIED_PREFIX),
+        step("proof")?.code === "carried" &&
+        step("lint")?.code !== "carried",
       run?.steps.map((entry) => [entry.id, entry.state, entry.detail]),
     );
     proof.expect(
       "both reviews are carried from the accepted commit, not run again",
       reviews.length === reviewsBefore &&
         ["independent-review", "security-review"].every(
-          (id) =>
-            step(id)?.state === "passed" && (step(id)?.detail ?? "").startsWith(CARRIED_PREFIX),
+          (id) => step(id)?.state === "passed" && step(id)?.code === "carried",
         ),
       {
         reviews: reviews.length - reviewsBefore,

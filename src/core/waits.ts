@@ -30,8 +30,9 @@ function reminder(line: string) {
   return { ...wait(line), deadlineAfter: 24 * 60 * 60_000, atDeadline: "ask" as const };
 }
 
-function wait(
-  line: string,
+/* Invariant: Without a line, the step that the work is at says this wait itself. */
+function wait<Line extends string | null>(
+  line: Line,
   shared = false,
   deadlineAfter: number | null = null,
   atDeadline: DeadlineAction | null = deadlineAfter === null ? null : "ask",
@@ -49,24 +50,24 @@ function wait(
 
 const hour = 60 * 60_000;
 export const MERGE_WAITS = {
-  ci: wait("Waiting for CI", false, 6 * hour),
-  github_queue: wait("Waiting in the GitHub merge queue", false, 24 * hour, "retry"),
-  review: wait("Waiting for an approving review", false, 24 * hour),
-  review_unreadable: wait("Could not read reviews", false, hour),
-  github_review: wait("Waiting for GitHub review", false, 24 * hour),
-  merge_outcome: wait("Waiting for confirmation of the merge", false, hour),
-  leaving_queue: wait("Waiting until GitHub takes the pull request out of its merge queue"),
+  ci: wait(null, false, 6 * hour),
+  github_queue: wait(null, false, 24 * hour, "retry"),
+  review: wait(null, false, 24 * hour),
+  review_unreadable: wait(null, false, hour),
+  github_review: wait(null, false, 24 * hour),
+  merge_outcome: wait(null, false, hour),
+  leaving_queue: wait(null),
   dependencies: wait("Waiting for dependencies", false, 24 * hour),
   stopped_dependency: wait("A blocker stopped", false, 0),
   repository_config: wait("Cannot read pull request settings", false, 0),
   merge_unavailable: wait("GitHub is unavailable", true, hour),
   merge_installation: wait("The GitHub App installation is unavailable", true, hour),
   merge_plugin: wait("The GitHub plugin is missing", true, hour),
-  ahead: wait("Waiting for the item ahead", false, 15 * 60_000, "retry"),
+  ahead: wait(null, false, 15 * 60_000, "retry"),
   policy: wait("Waiting for policy on main"),
   flow: wait("Waiting for its workflow"),
-  branch_update: wait("Waiting for the branch update"),
-  rate_limit: wait("Waiting for GitHub quota"),
+  branch_update: wait(null),
+  rate_limit: wait(null),
   push_outage: wait("Waiting to push"),
 };
 export type MergeReason = keyof typeof MERGE_WAITS;
@@ -75,7 +76,11 @@ function queued(line: string, shared = false) {
   return { ...wait(line, shared), onQueueDeadline: "ask" as const };
 }
 
-function closeout(line: string, minutes: number, atDeadline: DeadlineAction = "ask") {
+function closeout<Line extends string | null>(
+  line: Line,
+  minutes: number,
+  atDeadline: DeadlineAction = "ask",
+) {
   return { ...wait(line), deadlineAfter: minutes * 60_000, atDeadline };
 }
 
@@ -94,7 +99,7 @@ export const CLOSEOUT_WAITS = {
   quota_cooldown: closeout("Waiting for the reviewer’s quota to reset", 5, "retry"),
   task_runner: closeout("The task’s runner is unavailable", 30),
   no_runner: closeout("No runner is available for this item's Closeout", 20),
-  check_hold: closeout("A Closeout check is failing on several items", 120),
+  check_hold: closeout(null, 120),
   model_not_offered: closeout("The requested model is unavailable", 60),
   verification_runner_fault: closeout("A runner fault is preventing verification", 60),
   no_free_capacity: closeout("All runners are busy", 240),

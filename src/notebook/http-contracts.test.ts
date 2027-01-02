@@ -86,6 +86,7 @@ for (const key of Object.keys(examples) as (keyof typeof examples)[]) {
   });
 }
 test("a refused notebook edit keeps the operation and current notebook", async () => {
-  const conflict = { error: "Changed", notebook, operation: 2 };
+  const fault = { code: "too_long" as const, line: "Too long", size: 1_200, limit: 1_000 };
+  const conflict = { error: "operation 2: Too long", fault, notebook, operation: 2 };
   expect(await send(routes.edits, 409, conflict).json()).toEqual(conflict);
 });

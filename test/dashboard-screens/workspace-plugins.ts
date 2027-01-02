@@ -122,7 +122,7 @@ const sample = {
     schema: {
       type: "object",
       properties: {
-        allow: { type: "boolean", title: "Make new VMs here" },
+        allow: { type: "boolean", title: "Use spare capacity" },
         count: { type: "integer", minimum: 1 },
         region: { type: "string", enum: ["Europe", "USA"] },
       },
@@ -481,7 +481,7 @@ const api = {
   [`${LIST}?log=${encodeURIComponent("vm-provider:sample")}`]: {
     log: [
       entry(3, "settings.plugins", "Updated settings of vm-provider:sample", 2),
-      entry(2, "settings.plugins", "Saved credential for vm-provider:sample access", 26),
+      entry(2, "settings.plugins", 'Saved credential for vm-provider:sample "access"', 26),
       entry(1, "plugin.installed", "@acme/paws-sample@1.0.0", 27),
     ],
   },

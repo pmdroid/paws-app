@@ -18,6 +18,7 @@ export {
   type IssueVmPackageFailure,
   type IssueVmUnits,
 } from "./issue-vm-machines";
+export { AgentSignInError, type AgentSignInCode } from "./provider-credentials";
 export { createCodeHostRelay, type CodeHostRelay } from "./code-host-relay";
 export { createGitRelay, type GitRelay } from "./git-relay";
 export { createRunnerHostSampler } from "./host";

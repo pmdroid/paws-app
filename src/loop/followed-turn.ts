@@ -15,9 +15,6 @@ export type KeptLoop = {
   toolCalled: boolean;
   turnStart: number;
   workBefore?: string[];
-  progress?: string;
-  keptAt: number;
-  liveAt: number;
   /* Invariant: The turn waited before it was asked for anything, so the next look prepares it again. */
   preparing?: boolean;
 };

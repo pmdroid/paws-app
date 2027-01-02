@@ -5,7 +5,6 @@ import { type Q, type Steps, type Db } from "./db";
 import type { WorkItemRecord } from "./items";
 import { pullExecutionSteps } from "./delivery-executions";
 import { enqueueIssuePullUpdateSteps } from "./issue-source-updates";
-import { enqueueOutboxOnceSteps } from "./outbox";
 import { saveSessionProgressSteps, sessionProgressRowSteps } from "./session-progress-rows";
 import { enqueueWorkspaceWebhookSteps } from "./workspace-webhooks";
 import type { itemBranchState, itemPullRequest } from "./schema-pg";
@@ -252,38 +251,17 @@ export function* stoppedResponseSteps(
   return `${lead} Branch ${item.branchName} ${branch}; ${pr}.`;
 }
 
-type EndedSession = {
-  sessionId: string;
-  generation: number;
-  item: WorkItemRecord;
-  outcome: "stopped" | "manual";
-  now: number;
-};
-
-export function* enqueueEndedSessionFaceSteps(q: Q, input: EndedSession): Steps<void> {
-  const { sessionId, generation } = input;
-  const identifier = input.item.key;
-  const saved = yield* sessionProgressRowSteps(q, { sessionId, identifier });
-  const planned = (saved?.cancels ?? saved?.plan ?? []).map((step): SessionPlanStep => ({
+/* Why: A stop starts a new generation, and the list that the agent made for itself ends with the old one. */
+export function* cancelAgentListSteps(
+  q: Q,
+  owner: { sessionId: string; generation: number; identifier: string },
+): Steps<void> {
+  const saved = yield* sessionProgressRowSteps(q, {
+    ...{ sessionId: owner.sessionId, identifier: owner.identifier },
+  });
+  const agentSteps = (saved?.agentSteps ?? []).map((step): SessionPlanStep => ({
     content: step.content,
     status: step.status === "completed" ? "completed" : "canceled",
   }));
-  if (planned.length)
-    yield* saveSessionProgressSteps(q, { sessionId, generation, identifier }, { plan: planned });
-  yield* enqueueOutboxOnceSteps(q, {
-    target: "linear",
-    op: "linear.session.plan",
-    orderingKey: input.sessionId,
-    delivery: "stop",
-    generation: input.generation,
-    idempotencyKey: `session-end:${input.outcome}:${input.sessionId}:${input.generation}`,
-    payload: {
-      sessionId: input.sessionId,
-      ...(planned.length ? { plan: planned } : {}),
-      summary: `${input.item.key}: ${input.outcome}`,
-      identifier: input.item.key,
-      itemId: input.item.id,
-    },
-    now: input.now,
-  });
+  if (agentSteps.length) yield* saveSessionProgressSteps(q, owner, { agentSteps });
 }

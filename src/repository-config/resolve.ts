@@ -1,6 +1,6 @@
 import { BUILT_IN_HIGH_RISK_GLOBS } from "../core";
 import { DEFAULT_IGNORED_COMMENT_BOTS } from "./merge";
-import type { RepositoryConfig, RepositoryRulecheck, RepositoryVm } from "./parse";
+import type { RepositoryConfig, RepositoryRulecheck, RepositoryVmRead } from "./parse";
 import type { RepositoryConfigReader } from "./read";
 
 type RuleMode = NonNullable<RepositoryRulecheck["mode"]>;
@@ -21,7 +21,7 @@ function resolve<T>(file: T | undefined, fallback: T): { value: T; source: Setti
   };
 }
 
-export function resolveRepositoryVmSettings(file: RepositoryVm & { error?: string }) {
+export function resolveRepositoryVmSettings(file: RepositoryVmRead) {
   const vm = file.error === undefined ? file : undefined;
   return {
     maxCpus: vm?.max?.cpus ?? null,

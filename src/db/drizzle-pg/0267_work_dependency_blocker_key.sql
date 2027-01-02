@@ -1,0 +1,1 @@
+ALTER TABLE "work_dependency" ADD COLUMN "blocker_key" text;

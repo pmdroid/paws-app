@@ -1772,6 +1772,11 @@ class AgentUnit(unittest.TestCase):
         self.assertIn("d /run/paws-runner/agent 0700 paws-runner paws-runner -", lines)
         self.assertLess(lines.index("d /run/paws-runner 0755 root root -"), lines.index("d /run/paws-runner/agent 0700 paws-runner paws-runner -"))
 
+    def test_the_runner_service_makes_its_directories_before_it_starts(self):
+        lines = (self.assets / "paws-runner.service").read_text().splitlines()
+        self.assertIn("ExecStartPre=+/usr/bin/systemd-tmpfiles --create /usr/lib/tmpfiles.d/paws-runner.conf", lines)
+        self.assertNotIn("RuntimeDirectory", self.unit("paws-runner.service"))
+
     def test_the_agent_unit_runs_as_paws_runner_and_can_gain_no_rights(self):
         unit = self.unit("paws-agent@.service")
         self.assertEqual((unit["User"], unit["Group"]), (["paws-runner"], ["paws-runner"]))

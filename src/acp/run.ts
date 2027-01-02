@@ -28,7 +28,12 @@ import { loadImplementationSkills } from "./skills";
 import { buildAgentPrompt, snapshotAgentInputs } from "./input-files";
 import { commitCheckpoint } from "./checkpoint";
 import { validateCandidateAttribution } from "./commit-policy";
-import { commitIdentityEnv, policyCoauthors, commitPolicyMessage } from "../core";
+import {
+  commitIdentityEnv,
+  policyCoauthors,
+  commitPolicyMessage,
+  rejectedAttribution,
+} from "../core";
 import { git } from "./git";
 import { assertSafeSegment, runDir } from "./paths";
 import { sandboxedLaunch, writeSandboxed } from "./sandbox";
@@ -793,6 +798,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
       journalCaught(redaction.caught(error), "run.runAgent.trim", options.itemId);
       result.stopReason = "error";
       result.errorMessage = error instanceof Error ? error.message : String(error);
+      Object.assign(result, rejectedAttribution(error));
     }
   }
   return redaction.turn(result);

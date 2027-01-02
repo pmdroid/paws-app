@@ -956,7 +956,7 @@ test("an account command on an issue VM runner that keeps sign-ins on disk is re
   await report(RUNNER_MEMORY_ACCOUNT_PROTOCOL - 1);
   expect(await unsupported()).toBeNull();
   await issueVm(db, "R1", null);
-  expect(await unsupported()).toContain("memory only");
+  expect(await unsupported()).toMatchObject({ code: "sign_ins_on_disk" });
   await report(RUNNER_MEMORY_ACCOUNT_PROTOCOL);
   expect(await unsupported()).toBeNull();
 });

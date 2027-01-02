@@ -32,6 +32,30 @@ export interface MemberEvidence {
   missing?: string[] | undefined;
 }
 
+export type MemberMeaning =
+  | "not_started"
+  | "waiting"
+  | "working"
+  | "person"
+  | "paused"
+  | "failed"
+  | "done"
+  | "cancelled"
+  | "unknown";
+
+/* Invariant: What the work does now, in the words that this member reads in Paws. It only tells: act on `engine` and `execution`, never on these words. */
+export interface MemberStatus {
+  means: MemberMeaning;
+  code: string;
+  line: string;
+  outcome: "merged" | "completed" | "cancelled" | "failed" | null;
+  who: { kind: "you" | "starter" | "team" | "admin" | "outside"; name: string | null } | null;
+  step: { id: string; title: string } | null;
+  since: string | null;
+  until: string | null;
+  lastSignalAt: string | null;
+}
+
 export interface MemberWork {
   id: string;
   title: string;
@@ -52,6 +76,7 @@ export interface MemberWork {
     since: string | null;
     version: number | null;
   };
+  status: MemberStatus;
   /* Invariant: `executing` needs a live runner lease or a claimed job; an old `running` state with neither is `not_executing` or `unknown`. */
   execution: {
     state: "executing" | "waiting" | "not_executing" | "finished" | "unknown";
@@ -75,8 +100,6 @@ export interface MemberWork {
       | "ci"
       | "merge"
       | "other";
-    text: string;
-    until: string | null;
     blockers: string[];
   } | null;
   attempt: MemberAttempt;
@@ -100,7 +123,7 @@ export interface MemberAttempt {
 export type MemberDecision = "accepted" | "rejected" | "exhausted" | "running" | "blocked";
 
 export interface MemberWorkDetail extends MemberWork {
-  phase: { code: string; text: string; since: string | null; lastSignalAt: string | null } | null;
+  steps: { id: string; title: string; means: MemberMeaning; line: string }[];
   blocks: string[];
   followUps: { id: string; title: string | null; state: string | null }[];
   closeout: {

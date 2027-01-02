@@ -60,7 +60,7 @@ Set `PAWS_DEFAULT_CI_FIX_ATTEMPTS`, from 1 to 10, in the Paws service environmen
 
 Paws takes every agent from the repository that it changes, or from the folder on this computer: from [`.agents/paws.yaml`](closeout-policy.md#configure-a-repository-in-agentspawsyaml) in it, as committed on the repository's main branch or on the folder's branch. There is no setting for it in the dashboard, and **New work** has no agent to choose. Two agents have a part in each piece of work: the implementer does it, and the reviewer reviews its changes.
 
-The smallest file names the two agents:
+The smallest file names the two agents and [where the work's VMs run](create-vm.md#choose-providers-for-a-repository):
 
 ```yaml
 version: 1
@@ -69,6 +69,8 @@ agents:
     agent: claude
   reviewer:
     agent: codex
+vm:
+  providers: [host]
 ```
 
 - `agent` is the ID of an [installed](plugins.md) coding agent: `claude`, `codex` or `opencode`. `model` and `effort` are optional; without them the agent uses its own default.
@@ -174,7 +176,7 @@ Workspace › Merging. Every item uses these choices. A save applies to items th
 - **Pull request comments**: how long Paws collects pull request comments and changes-requested reviews before it sends them to the agent in one fix round is set per repository, in `merge.comment_quiet_seconds` and `merge.comment_max_wait_seconds` of the repository's `.agents/paws.yaml` ([Closeout policy](closeout-policy.md#configure-a-repository-in-agentspawsyaml)). Without them Paws waits 60 seconds after the latest one and at most 300 seconds after the first.
 - Pull request comments and changes-requested reviews wait at most 900 seconds, counted from the head's push, for review apps still checking the head. Past it, Paws restarts with what has arrived. While GitHub's checks can't be read, the wait holds until this long after the feedback arrived.
 - **Pull request checks** › **CI fix attempts**, from 1 to 10: `PAWS_DEFAULT_CI_FIX_ATTEMPTS` in the [service environment](#deployment-defaults), default 3. The Merging page shows it read-only. A repository's [`limits.ci_fix_attempts`](closeout-policy.md#configure-a-repository-in-agentspawsyaml) overrides it. Red CI counts as a fix round.
-- **When Paws finishes the issue's session**: **When the pull request opens** (default), **When CI is green**, or **When CI is green and the pull request has been quiet** for **Quiet for, minutes** (1 to 120, default 10). Paws keeps fixing review comments and CI either way.
+- **When Paws finishes the issue's session**: **When the whole flow is over** (default), **When the pull request opens**, **When CI is green**, or **When CI is green and the pull request has been quiet** for **Quiet for, minutes** (1 to 120, default 10). Paws keeps fixing review comments and CI either way. [When the session finishes](linear-agent-sessions.md#when-the-session-finishes) explains each choice.
 - **Changes to rule files** › **Approval before the merge**: with `PAWS_PUBLIC_URL` set to an https address, a pull request that changes a file in an `.agents`, `.paws` or `.rulecheck` folder, at the root or deeper, or a file that `.agents/closeout.yaml` loads from elsewhere, waits for a person's approval on its issue page. A repository can leave these folders to its checks with [`merge.rule_files`](closeout-policy.md#choose-who-approves-rule-files) in its `.agents/paws.yaml` on main, except for the [workflows](issue-flows.md#change-a-flow) in your configuration repository: they always need a person. To ask a person about other files, add the [High-risk files check](closeout-policy.md#high-risk-files).
 - **Ignored PR comments**. Paws accepts reviews, comments and replies from active workspace members who can push to the repository and from bots listed in `merge.review_apps`. For each member, Paws uses the account on their [credit link](github-app.md#credit-link) or, if they have no link, the account they signed in with. Unlinking excludes both accounts. GitHub organization membership alone doesn't count. `merge.ignore_comment_bots` and `merge.ignore_comment_markers` in the repository file control which of those are still ignored. Edits and deletions never restart the item. Paws writes a journal line for each one it drops as untrusted.
 - **Conflict-prone files**: a file is conflict-prone after **Conflicts before a file holds work** (1 to 20, default 2) merge-queue conflicts within **Counted over the last** days (1 to 30, default 7). While a running or merge-queue item changes one, a queued item that changes it too waits. **Hold work that changes conflict-prone files**, on by default, turns this off for every repository. A file listed in the repository's `merge.parallel_files` never holds work.
@@ -214,6 +216,8 @@ Helpers need Anthropic or OpenAI from version 0.3.0, or OpenRouter from version 
 
 The default limit is 10 million tokens per workspace per UTC month. It counts only what helpers use and stops only helpers. Calls already in progress can take usage over the limit. Set a spending limit at the provider too.
 
+Switching the helpers on also lets a workflow file ask another provider that has a workspace key. See [Choose the model of a step](workflows.md#choose-the-model-of-a-step). Those calls count toward the same limit.
+
 ### Closeout
 
 Each repository's [Closeout policy](closeout-policy.md) is `.agents/closeout.yaml` on its `origin/main`. Paws has no setting that replaces it.
@@ -249,7 +253,7 @@ Paws reads repositories through the GitHub API and keeps no local repository mir
 
 ### VM providers
 
-`[vm_sizes]` names the providers turned off for new issue VMs (`off_providers`). Save each provider's API key, and the Tailscale OAuth client or auth key, on the plugin's page under Workspace › Plugins.
+Each repository lists the providers for its issue VMs in [`vm.providers`](create-vm.md#choose-providers-for-a-repository) of `.agents/paws.yaml`. There is no setting for it, and a saved `[vm_sizes]` section is ignored. Save each provider's API key, and the Tailscale OAuth client or auth key, on the plugin's page under Workspace › Plugins.
 
 ### OpenTelemetry
 

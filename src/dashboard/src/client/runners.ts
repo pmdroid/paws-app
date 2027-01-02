@@ -18,7 +18,6 @@ import {
 import { OVERVIEW_API_PATH, parseOverviewResponse, type OverviewIssue } from "../contract";
 import { journalCaught } from "../journal";
 import { renderMarkup } from "./theme";
-import type { ItemState } from "../contract";
 import { durationLabel, esc } from "./format";
 import { statusText } from "./meaning";
 import { detailGlyph } from "./issue-detail";
@@ -87,7 +86,6 @@ export type RunningSession = {
   runId: string;
   identifier: string;
   title: string;
-  phase: "working" | "closeout" | "fixing" | "merging";
   startedAt: number;
   movable?: boolean;
 };
@@ -202,6 +200,7 @@ type RunnerListView = {
   serverVersion: string | null;
   latestRunnerVersion?: string | null;
   issueVms?: readonly IssueVmRow[] | null;
+  work?: readonly OverviewIssue[] | null;
   selected?: string | null;
 };
 type RowTag = [tone: string, text: string, href?: string];
@@ -596,15 +595,10 @@ function lineRailMarkup(
       const session = sessions.find((r) => r.identifier === key);
       const vm = view.issueVms?.find((v) => v.identifier === key);
       const title = currentTitle(line, key, view);
-      const phase = session
-        ? { working: "Working", closeout: "Closeout", fixing: "Fixing checks", merging: "Merging" }[
-            session.phase
-          ]
-        : vm
-          ? issueVmStatus(vm)[1]
-          : "";
+      const now = session && view.work?.find((issue) => issue.id === key)?.status;
+      const says = now ? statusText(now) : vm && !session ? issueVmStatus(vm)[1] : "";
       const at = session?.startedAt ?? vm?.stateSince;
-      return `<a class="op-session" href="${esc(routeHref({ view: "issues", id: key }))}"><span class="line"><code>${esc(key)}</code><small>${at ? esc(agoLabel(at, view.now)) : ""}</small>${icon("ArrowRight")}</span><b>${esc(title ?? "")}</b><small>${esc(phase)}</small></a>`;
+      return `<a class="op-session" href="${esc(routeHref({ view: "issues", id: key }))}"><span class="line"><code>${esc(key)}</code><small>${at ? esc(agoLabel(at, view.now)) : ""}</small>${icon("ArrowRight")}</span><b>${esc(title ?? "")}</b><small>${esc(says)}</small></a>`;
     })
     .join("");
   const usage = metrics
@@ -695,13 +689,6 @@ export function runnerRuntimesMarkup(runtimes: readonly RunnerRuntime[]): string
   return `<ul class="runner-tool-list" role="list" aria-label="Installed runtimes">${rows}</ul>`;
 }
 
-const PHASES: Record<RunningSession["phase"], [ItemState, string]> = {
-  working: ["running", "Working"],
-  closeout: ["verifying", "Closeout"],
-  fixing: ["running", "Fixing"],
-  merging: ["merge_queue", "Merging"],
-};
-
 function issueLink(identifier: string, title: string): string {
   return `<a class="work-title" href="${esc(routeHref({ view: "issues", id: identifier }))}"><span class="lin-id">${esc(identifier)}</span> ${esc(title)}</a>`;
 }
@@ -717,6 +704,7 @@ export function runnerRunningMarkup(
   sessions: readonly RunningSession[],
   now: number,
   slots?: { used: number; total: number },
+  work: readonly OverviewIssue[] = [],
 ): string {
   const total = Math.max(slots?.total ?? 0, sessions.length);
   const free = total - Math.max(slots?.used ?? 0, sessions.length);
@@ -725,8 +713,8 @@ export function runnerRunningMarkup(
     .map((session) => {
       if (session.movable === false)
         return `<li class="slot-row" data-waiting-run="${esc(session.runId)}">${detailGlyph("queued")}${issueLink(session.identifier, session.title)}<span class="slot-facts">Waiting for a free runner</span></li>`;
-      const [glyph, phase] = PHASES[session.phase] ?? PHASES.working;
-      return `<li class="slot-row" data-running-run="${esc(session.runId)}">${detailGlyph(glyph)}${issueLink(session.identifier, session.title)}<span class="slot-facts"><span>${phase}</span><span class="muted" title="Started ${esc(new Date(session.startedAt).toLocaleString())}">${esc(elapsedLabel(now - session.startedAt))}</span></span></li>`;
+      const status = work.find(({ id }) => id === session.identifier)?.status;
+      return `<li class="slot-row" data-running-run="${esc(session.runId)}">${detailGlyph(status?.means ?? "running")}${issueLink(session.identifier, session.title)}<span class="slot-facts">${status ? `<span>${esc(statusText(status))}</span>` : ""}<span class="muted" title="Started ${esc(new Date(session.startedAt).toLocaleString())}">${esc(elapsedLabel(now - session.startedAt))}</span></span></li>`;
     })
     .join("");
   const other = Math.max(0, (slots?.used ?? 0) - sessions.length);
@@ -990,6 +978,7 @@ export function runnerDetailMarkup(
     role: string | null;
     busy: boolean;
     open?: ReadonlySet<string>;
+    work?: readonly OverviewIssue[];
   },
 ): string {
   const host = view.host;
@@ -1060,7 +1049,7 @@ export function runnerDetailMarkup(
                 "</ul>"
               : draining?.vmsInUse
                 ? ""
-                : runnerRunningMarkup(runner.running ?? [], view.now, slots)),
+                : runnerRunningMarkup(runner.running ?? [], view.now, slots, view.work)),
         )
   }${
     revoked || host
@@ -1108,6 +1097,7 @@ export function createRunners(report?: (value: ViewStatus) => void) {
   let query = "";
   let filter = "All";
   let queued: OverviewIssue[] | null = null;
+  let work: OverviewIssue[] | null = null;
   let confirmingStatus: { id: string; status: "paused" | "draining" } | null = null;
 
   function manages() {
@@ -1121,6 +1111,7 @@ export function createRunners(report?: (value: ViewStatus) => void) {
     query = "";
     filter = "All";
     queued = null;
+    work = null;
     confirmingStatus = null;
     loaded = false;
     runners = [];
@@ -1210,7 +1201,7 @@ export function createRunners(report?: (value: ViewStatus) => void) {
               return null;
             })
           : null;
-      const [identity, activity, hostListing, queue] = await Promise.all([
+      const [identity, activity, hostListing, issues] = await Promise.all([
         api<Session>("/api/auth/session"),
         target === null
           ? { usage: [] }
@@ -1219,19 +1210,15 @@ export function createRunners(report?: (value: ViewStatus) => void) {
           journalCaught(caught, "runners.load.hosts", null);
           return null;
         }),
-        target === null
-          ? api<unknown>(OVERVIEW_API_PATH)
-              .then((input) => {
-                const data = parseOverviewResponse(input);
-                return data.ok
-                  ? data.response.issues.filter((w) => w.state === "queued" && !w.workState)
-                  : null;
-              })
-              .catch((cause) => {
-                journalCaught(cause, "runners.load.queue", null);
-                return null;
-              })
-          : null,
+        api<unknown>(OVERVIEW_API_PATH)
+          .then((input) => {
+            const data = parseOverviewResponse(input);
+            return data.ok ? data.response.issues : null;
+          })
+          .catch((cause) => {
+            journalCaught(cause, "runners.load.queue", null);
+            return null;
+          }),
       ]);
       const issueVmListing = await listedIssueVms;
       if (current !== generation) return;
@@ -1252,10 +1239,14 @@ export function createRunners(report?: (value: ViewStatus) => void) {
       issueVms = issueVmListing?.vms ?? issueVms;
       issueVmsNeedSetup =
         providers !== null &&
-        !providers.plugins?.some(({ canPlace, status }) => canPlace && status.set && !status.off);
+        !providers.plugins?.some(({ canPlace, status }) => canPlace && status.set);
       allowance = issueVmListing?.allowance?.limit ?? allowance;
       if (current !== generation) return;
-      queued = queue;
+      work = issues;
+      queued =
+        target === null
+          ? (issues?.filter((w) => w.state === "queued" && !w.workState) ?? null)
+          : null;
       runners = listedRunners(list.runners);
       loaded = true;
       serverVersion = list.serverVersion ?? null;
@@ -1340,6 +1331,7 @@ export function createRunners(report?: (value: ViewStatus) => void) {
       serverVersion,
       latestRunnerVersion,
       issueVms,
+      work,
       tab,
       selected: highlighted,
     };
@@ -1424,6 +1416,7 @@ export function createRunners(report?: (value: ViewStatus) => void) {
         userId: session?.userId ?? null,
         role: session?.role ?? null,
         busy,
+        work: work ?? [],
       },
     )}<section class="runner-block" aria-labelledby="runner-history-heading"><div class="runner-block-head"><h3 id="runner-history-heading">Execution history</h3></div>${usageRunner === id ? runnerHistoryMarkup(usage) : '<p class="muted">Loading execution history…</p>'}</section></div>`;
   }

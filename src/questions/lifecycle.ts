@@ -83,6 +83,7 @@ type AskInput = {
   reason?: string;
   options?: readonly QuestionOption[];
   context?: string;
+  commits?: readonly string[];
   now?: number;
   amend?: (
     q: Q,
@@ -121,6 +122,7 @@ export function* askSteps(
     reason: input.reason ?? kind,
     body,
     ...(input.options === undefined ? {} : { options: input.options }),
+    ...(input.commits === undefined ? {} : { commits: input.commits }),
     ...(input.context === undefined ? {} : { context: input.context }),
     status: waits ? "queued" : "open",
     now,

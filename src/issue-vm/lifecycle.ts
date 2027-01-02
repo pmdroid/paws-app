@@ -30,7 +30,6 @@ import {
   type IssueVmProvider,
   type IssueVmSpec,
   type Q,
-  type Steps,
 } from "../db";
 import { startupFailedSteps } from "../intake";
 import { journal } from "../journal";
@@ -184,22 +183,9 @@ export function* requestIssueVmAsleepSteps(q: Q, input: { itemId: string; now: n
   return true;
 }
 
-export type IssueVmPhaseObserver = (q: Q, itemId: string, now: number) => Steps<void>;
-
-/* Why: The VM of an execution has no item to report on. */
-export function* tellIssueVmPhaseSteps(
-  q: Q,
-  onPhase: IssueVmPhaseObserver | undefined,
-  { itemId }: Pick<IssueVm, "itemId">,
-  now: number,
-) {
-  if (onPhase && itemId !== null) yield* onPhase(q, itemId, now);
-}
-
 export type IssueVmLifecycleOptions = {
   drivers: Partial<Record<IssueVmProvider, IssueVmDriver>>;
   now?: () => number;
-  onPhase?: IssueVmPhaseObserver;
   deadlineMs?: Partial<Record<IssueVmOperation | "reconcile" | "presence", number>>;
   wait?: (ms: number, signal: AbortSignal) => Promise<unknown>;
 };
@@ -328,8 +314,6 @@ export function createIssueVmLifecycle(
       if (!(yield* moveIssueVmSteps(q, { id: vm.id, generation: vm.generation, set, now: at })))
         return false;
       if (set.state !== undefined) yield* followIssueVmSpendSteps(q, vm.id, set.state, at);
-      if (set.state === "failed" && !hold?.gone)
-        yield* tellIssueVmPhaseSteps(q, options.onPhase, vm, at);
       if (oversize) {
         const binding = vm.itemId ? yield* getWorkItemRepositorySteps(q, vm.itemId) : null;
         if (binding) {
@@ -397,7 +381,6 @@ export function createIssueVmLifecycle(
       const current = yield* lockIssueVmSteps(q, vm.id);
       if (current === null || current.generation !== vm.generation) return "stale" as const;
       if (at > vm.deadlineAt!) return "late" as const;
-      if (op === "create") yield* tellIssueVmPhaseSteps(q, options.onPhase, vm, at);
       const set = {
         providerState,
         state: SETTLED[op],
@@ -408,7 +391,6 @@ export function createIssueVmLifecycle(
       if (!(yield* moveIssueVmSteps(q, { id: vm.id, generation: vm.generation, set, now: at })))
         return "ended" as const;
       yield* followIssueVmSpendSteps(q, vm.id, set.state, at);
-      yield* tellIssueVmPhaseSteps(q, options.onPhase, vm, at);
       if (set.state === "awake" && current.runnerId !== null)
         woke = yield* wakeRunnerSlotWaitsSteps(q, current.runnerId, at);
       return "moved" as const;
@@ -430,7 +412,6 @@ export function createIssueVmLifecycle(
       });
       if (found.outcome === "retired") {
         yield* followIssueVmSpendSteps(q, vm.id, "deleted", at);
-        yield* tellIssueVmPhaseSteps(q, options.onPhase, vm, at);
       }
       return found;
     });
@@ -635,7 +616,6 @@ export function createIssueVmLifecycle(
         return false;
       yield* closeIssueVmAwakeSteps(q, { issueVmId: vm.id, now: at });
       yield* revokeIssueVmRunnerSteps(q, lockedVm, at);
-      yield* tellIssueVmPhaseSteps(q, options.onPhase, vm, at);
       return true;
     });
   }

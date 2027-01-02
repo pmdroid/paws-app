@@ -13,7 +13,7 @@ import {
   parseRepositoryConfig,
   REPOSITORY_CONFIG_PATH,
   type RepositoryConfig,
-  type RepositoryVm,
+  type RepositoryVmRead,
 } from "./parse";
 
 // Invariant: Reads the file at the newest `main` unless a commit is given.
@@ -98,6 +98,8 @@ export async function readMirrorRepositoryConfig(
   }
 }
 
+const unreadable = `\`${REPOSITORY_CONFIG_PATH}\` could not be read`;
+
 export function createRepositoryVmReader(
   remote: Parameters<typeof trustedMainFile>[2],
   onError: (error: unknown) => void,
@@ -107,20 +109,24 @@ export function createRepositoryVmReader(
   type Need = { cpus: number; memoryGb: number };
   const cache = new Map<
     string,
-    { file: RepositoryVm; need?: Need; expires: number } | Promise<void>
+    { file: RepositoryVmRead; need?: Need; expires: number } | Promise<void>
   >();
   const load = async (mirror: string) => {
     const timer = new AbortController();
     let need: Need | undefined;
-    let file: RepositoryVm = { packages: [] };
+    let file: RepositoryVmRead = { packages: [], error: unreadable };
     try {
-      const fallback = { vm: file, error: "repository VM requirements read timed out" };
+      const fallback: RepositoryConfig = { vm: { packages: [] }, error: `${unreadable} in time` };
       const timeout = setTimeout(timeoutMs, fallback, { signal: timer.signal });
       const read = trustedMainFile(mirror, REPOSITORY_CONFIG_PATH, remote);
       const result = await Promise.race([read, timeout]);
       const config = "ok" in result ? repositoryConfigFrom(result) : result;
       if (config.error) onError(new Error(config.error));
-      file = config.vm;
+      file = config.missing
+        ? { ...config.vm, missing: true }
+        : config.error
+          ? { ...config.vm, error: config.error }
+          : config.vm;
       if ("ok" in result && result.ok) {
         const checks = await Promise.race([
           mainTestChecks(mirror, undefined, result.commit, remote),
@@ -141,7 +147,7 @@ export function createRepositoryVmReader(
     }
   };
 
-  const read = (mirror: string): RepositoryVm | undefined => {
+  const read = (mirror: string): RepositoryVmRead | undefined => {
     const cached = cache.get(mirror);
     if (cached instanceof Promise) return undefined;
     if (cached && Date.now() < cached.expires) return cached.file;

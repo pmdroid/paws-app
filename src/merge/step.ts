@@ -1,9 +1,10 @@
 import type { TaskMergeSettings } from "../db";
+import { ciWords } from "./ask-words";
 import type { RebaseBudget } from "./budget";
 import { closeoutAccepted, mergeable, type MergeBlock, type MergeFacts } from "./mergeable";
 import type { Readiness } from "./readiness";
 import type { PullFacts, PullFactsRead, RebaseResult, SerialMergeResult } from "./result";
-import { UNREADABLE_REVIEW, type MergeWait } from "./wait";
+import type { MergeWait } from "./wait";
 
 export type LaneActions = {
   read(): Promise<PullFactsRead>;
@@ -39,7 +40,7 @@ export async function laneTurn(actions: LaneActions): Promise<LaneTurn> {
         branch: pull.branch,
         head: pull.head,
         ...(pull.readiness.why === "unreadable" ? { why: "unreadable" as const } : {}),
-        message: pull.readiness.message,
+        message: ciWords(pull.readiness),
       },
     };
   const facts = await actions.facts(pull);
@@ -99,7 +100,7 @@ export type SerialMergeStep =
   | { kind: "unreadable"; message: string }
   | { kind: "hold_policy"; head: string; base: string }
   | { kind: "reverify"; head: string; base: string; rebased: boolean }
-  | { kind: "carry"; head: string; base: string; message: string }
+  | { kind: "carry"; head: string; base: string }
   | { kind: "return"; reason: "rebase-conflict" | "ci-failed" }
   | { kind: "ask_ci" }
   | { kind: "ask_risk" }
@@ -128,12 +129,7 @@ function step(facts: SerialMergeFacts): SerialMergeStep {
       return { kind: "merged" };
     case "rebased":
       return turn.accepted && facts.mainMoved !== "closeout"
-        ? {
-            kind: "carry",
-            head: turn.head,
-            base: turn.base,
-            message: carriedMessage(facts.mainMoved, turn.base, turn.pull),
-          }
+        ? { kind: "carry", head: turn.head, base: turn.base }
         : { kind: "reverify", head: turn.head, base: turn.base, rebased: true };
     case "blocked":
       return blocked(facts, turn.block, turn.pull);
@@ -150,22 +146,6 @@ function step(facts: SerialMergeFacts): SerialMergeStep {
   }
 }
 
-function carriedMessage(
-  mainMoved: TaskMergeSettings["mainMoved"],
-  base: string,
-  pull: PullFacts,
-): string {
-  const updated = `Branch updated onto main ${base.slice(0, 7)}, waiting for CI.`;
-  if (mainMoved !== "overlap" && mainMoved !== "green")
-    return `${updated} Closeout does not run again, because "When main moved before the merge" for this task is set to wait for CI in Workspace → Merging.`;
-  if (pull.upToDateRule)
-    return `${updated} GitHub requires branches to be up to date before merging, so Paws updates the branch and waits for CI even when main changed other files. Turn off "Require branches to be up to date before merging" for the base branch to merge without an update.`;
-  const shared = pull.shared ?? [];
-  if (shared.length === 0) return updated;
-  const listed = shared.slice(0, 5).join(", ") + (shared.length > 5 ? ", …" : "");
-  return `Main changed ${listed}, which this pull request changes too. ${updated}`;
-}
-
 function recheckOf({ pullRunDueAt, recheckAt = pullRunDueAt }: Readiness): { recheckAt?: number } {
   return recheckAt === undefined ? {} : { recheckAt };
 }
@@ -174,18 +154,10 @@ function blocked(facts: SerialMergeFacts, block: LaneBlock, pull: PullFacts): Se
   const candidate = { base: pull.base, head: pull.head };
   switch (block) {
     case "main_moved":
-      return {
-        kind: "wait",
-        reason: "ci",
-        message: "Main moved before the merge. Reading it again.",
-        reread: true,
-        ...candidate,
-      };
     case "head_moved":
       return {
         kind: "wait",
         reason: "ci",
-        message: "The pull request head changed before the merge. Reading it again.",
         reread: true,
         ...candidate,
       };
@@ -203,8 +175,8 @@ function blocked(facts: SerialMergeFacts, block: LaneBlock, pull: PullFacts): Se
       return {
         kind: "wait",
         reason: "ci",
-        message: pull.readiness.message || "Waiting for CI on the candidate commit.",
-        ...(pull.readiness.noChecks || !pull.readiness.message ? { noChecks: true as const } : {}),
+        ci: pull.readiness,
+        ...(pull.readiness.noChecks ? { noChecks: true as const } : {}),
         ...(pull.readiness.outcome === "pending" && pull.readiness.checks
           ? { checks: pull.readiness.checks }
           : {}),
@@ -218,8 +190,8 @@ function blocked(facts: SerialMergeFacts, block: LaneBlock, pull: PullFacts): Se
         kind: "wait",
         reason: "review",
         queued: true,
-        message: pull.readiness.message,
         fact: { code: "threads", open: pull.readiness.unresolvedThreads ?? 0 },
+        asks: { threads: pull.readiness.threads ?? [] },
         ...candidate,
       };
     case "review_unreadable":
@@ -227,7 +199,6 @@ function blocked(facts: SerialMergeFacts, block: LaneBlock, pull: PullFacts): Se
         kind: "wait",
         reason: "review",
         queued: true,
-        message: UNREADABLE_REVIEW,
         waitReason: "review_unreadable",
         ...candidate,
       };
@@ -236,10 +207,6 @@ function blocked(facts: SerialMergeFacts, block: LaneBlock, pull: PullFacts): Se
         kind: "wait",
         reason: "review",
         queued: true,
-        message:
-          pull.review === "changes_requested"
-            ? "Changes were requested on the pull request. It merges once approved."
-            : "Waiting for an approving review on the pull request.",
         fact: { code: pull.review === "changes_requested" ? "changes_requested" : "approval" },
         ...candidate,
       };

@@ -4,7 +4,7 @@ import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { expect, test } from "bun:test";
 import { runAgent, type RunAgentOptions, type RunAgentResult } from "../src/acp";
-import { IDENTITY_REJECTION, systemClock } from "../src/core";
+import { systemClock } from "../src/core";
 import { JobLoop, OutboxDispatcher, getWorkItem, listWorkItems, saveCheckpoint } from "../src/db";
 import {
   cloneRunnerPg,
@@ -14,6 +14,7 @@ import {
   tickWithRestartsPg,
   writeOk,
 } from "./e2e-harness";
+import { rejectedResult } from "./commit-rejection";
 import { workspaceAdmission } from "./fake-workspace";
 import { tempStore } from "./pglite";
 
@@ -66,7 +67,7 @@ test("a second attribution refusal of the same candidate fails the item with it"
   expect(result.detail).toContain("has unexpected Co-authored-by: Claude <noreply@anthropic.com>");
 }, 90_000);
 
-test("an older runner's identity rejection of the agent's own commit still fails the item", async () => {
+test("a runner's rejection of the agent's own commit for its author still fails the item", async () => {
   const result = await handOver({ identity: true });
   expect(result.state, result.detail).toBe("failed");
   expect(result.prompts.length, result.detail).toBe(1);
@@ -172,7 +173,7 @@ async function handOver(options: {
               return {
                 role: input.role,
                 stopReason: "error",
-                errorMessage: `Run failed during push: Commit attribution rejected. Candidate attribution rejected: Co-authored-by trailers must match the consenting identities in the run policy. Commit ${wip.slice(0, 12)} has unexpected Co-authored-by: Claude <noreply@anthropic.com>; expected no Co-authored-by trailers. No candidate was rewritten.`,
+                ...rejectedResult("coauthor", wip),
                 cancelled: false,
                 timedOut: false,
                 authRequired: false,
@@ -197,7 +198,7 @@ async function handOver(options: {
               return {
                 role: input.role,
                 stopReason: "error",
-                errorMessage: `Run failed during agent: Commit attribution rejected. ${IDENTITY_REJECTION} Rejected commit=${wip.slice(0, 12)} author=Paws <paws@localhost> committer=Paws <paws@localhost> failed=author,committer. Repair metadata before verification; no candidate was rewritten.`,
+                ...rejectedResult("author", wip),
                 cancelled: false,
                 timedOut: false,
                 authRequired: false,

@@ -49,7 +49,6 @@ const runner = z.object({
       runId: text,
       identifier: text,
       title: text,
-      phase: z.enum(["working", "closeout", "fixing", "merging"]),
       startedAt: number,
       movable: z.boolean(),
     }),

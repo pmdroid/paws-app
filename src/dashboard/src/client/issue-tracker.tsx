@@ -1,3 +1,4 @@
+import { ChevronDown, ArrowDown } from "lucide-react";
 import { renderToStaticMarkup } from "react-dom/server.browser";
 import type {
   IssueDetailResponse,
@@ -57,7 +58,19 @@ const HALTED: ReadonlySet<Means> = new Set(["paused", "cancelled"]);
 const haltReason = ({ timeline }: StatusItem) =>
   timeline?.findLast(({ event }) => event === "pause" || event === "cancel")?.reason;
 
-function Progress({ snapshot }: { snapshot: IssueDetailResponse }) {
+type ProgressOptions = {
+  jump?: { target: string; label: string } | undefined;
+  stagesKey: string;
+  stagesOpen: boolean;
+};
+
+function Progress({
+  snapshot,
+  options,
+}: {
+  snapshot: IssueDetailResponse;
+  options?: ProgressOptions | undefined;
+}) {
   const { issue, statusParts, generatedAt: now } = snapshot;
   const { status, blockers } = issue;
   const { steps, rounds } = statusParts;
@@ -76,7 +89,25 @@ function Progress({ snapshot }: { snapshot: IssueDetailResponse }) {
           <StatusGlyph state={status.means} glyphOnly />
         </span>
         <div className="work-progress-copy">
-          <h2 role="status">{statusLine(status)}</h2>
+          <h2 role="status">
+            {statusLine(status)}
+            {options && (steps.length > 0 || rounds.length > 0) && (
+              <button
+                type="button"
+                className="issue-link-button work-stages-toggle"
+                id="issue-stages-toggle"
+                aria-label="Issue stages"
+                aria-controls="issue-stages"
+                aria-expanded={options.stagesOpen}
+                data-action="section-toggle"
+                data-item={options.stagesKey}
+                data-attempt="1"
+                data-open={options.stagesOpen}
+              >
+                <ChevronDown size={16} aria-hidden="true" />
+              </button>
+            )}
+          </h2>
           <p>
             {notes.length > 0 && <span>{notes.join(" · ")}</span>}
             <Times status={status} now={now} />
@@ -97,38 +128,53 @@ function Progress({ snapshot }: { snapshot: IssueDetailResponse }) {
             {status.act.label}
           </a>
         )}
-        <span className="work-progress-metric">{label}</span>
+        {options?.jump ? (
+          <button
+            type="button"
+            className="issue-link-button work-progress-jump"
+            data-issue-jump={options.jump.target}
+          >
+            {options.jump.label}
+            <ArrowDown size={14} aria-hidden="true" />
+          </button>
+        ) : (
+          <span className="work-progress-metric">{label}</span>
+        )}
       </div>
-      {steps.length > 0 && (
-        <ol aria-label="Steps">
-          {steps.map((step) => (
-            <Step key={step.id} step={step} here={step.id === status.step?.id} now={now} />
-          ))}
-        </ol>
-      )}
-      {rounds.length > 0 && (
-        <div className="work-rounds">
-          <h3>Rounds</h3>
-          <ol aria-label="Rounds">
-            {rounds.map((round, index) => {
-              const { number, cause, result } = roundWords(round);
-              return (
-                <li key={index} data-round={round.cause} data-outcome={round.outcome ?? "open"}>
-                  <span>{number}</span>
-                  <span>{cause}</span>
-                  <span>{result}</span>
-                </li>
-              );
-            })}
-          </ol>
+      {(steps.length > 0 || rounds.length > 0) && (
+        <div id="issue-stages">
+          {steps.length > 0 && (
+            <ol aria-label="Steps">
+              {steps.map((step) => (
+                <Step key={step.id} step={step} here={step.id === status.step?.id} now={now} />
+              ))}
+            </ol>
+          )}
+          {rounds.length > 0 && (
+            <div className="work-rounds">
+              <h3>Rounds</h3>
+              <ol aria-label="Rounds">
+                {rounds.map((round, index) => {
+                  const { number, cause, result } = roundWords(round);
+                  return (
+                    <li key={index} data-round={round.cause} data-outcome={round.outcome ?? "open"}>
+                      <span>{number}</span>
+                      <span>{cause}</span>
+                      <span>{result}</span>
+                    </li>
+                  );
+                })}
+              </ol>
+            </div>
+          )}
         </div>
       )}
     </section>
   );
 }
 
-export const issueProgress = (snapshot: IssueDetailResponse) =>
-  renderToStaticMarkup(<Progress snapshot={snapshot} />);
+export const issueProgress = (snapshot: IssueDetailResponse, options?: ProgressOptions) =>
+  renderToStaticMarkup(<Progress snapshot={snapshot} options={options} />);
 
 export function hasConversation(
   snapshot: IssueDetailResponse,

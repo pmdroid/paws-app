@@ -120,6 +120,7 @@ export default [
         checks: [],
         policyDigest: null,
         error: ".agents/closeout.yaml: items.0.kind is missing.",
+        problem: { file: ".agents/closeout.yaml", kind: "invalid" },
       },
     },
     widths,

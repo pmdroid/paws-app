@@ -30,11 +30,12 @@ import {
   currentPhasesForItemsSteps,
   type CurrentPhase,
   type ItemVmPhase,
-  type VmFailure,
   type PhaseAudience,
 } from "./phase";
 import {
   detailedStatusOf,
+  fixed,
+  PLAIN,
   statusOf,
   type Act,
   type DetailedStatus,
@@ -47,7 +48,8 @@ import {
   type WorkFact,
 } from "./status";
 import { doneState, ownState, PULL, waitState, type OwnState, type OwnWords } from "./own-words";
-import { ruleOf, waitFactOf } from "./waits";
+import { leavingStatusOf, type LeavingStatus } from "./outside";
+import { leavesAsSaid, ruleOf, waitFactOf } from "./waits";
 
 type State = StepFact["state"];
 type Flow = Readonly<{
@@ -81,10 +83,7 @@ type FlowRules = Readonly<{
 }>;
 /* Security: Why nobody can press the buttons of a run now, and whether this person may. */
 type RunSight = Readonly<{ stopped: string | null; presses: boolean }>;
-export type StatusReads = Pick<
-  Extract<PhaseAudience, { kind: "dashboard" }>,
-  "runnerNames" | "issues" | "accessDetail"
-> &
+export type StatusReads = Pick<PhaseAudience, "runnerNames" | "issues" | "accessDetail"> &
   Readonly<{
     flows: FlowRules;
     /* Invariant: `ownWords` of the workflows, which lie above this module. Null when the step can't say this state. */
@@ -121,8 +120,8 @@ type Work = Readonly<{
   facts: StatusItem;
   phase: CurrentPhase;
   sources: ItemPhaseSources;
-  /* Invariant: What went wrong with its virtual machine, while the phase says so. */
-  vmFailure?: VmFailure | undefined;
+  /* Invariant: What its virtual machine does, and what went wrong with it while the phase says so. */
+  vm?: ItemVmPhase | undefined;
 }>;
 type Run = Readonly<{
   head: StatusRunHead;
@@ -165,7 +164,7 @@ function starterOf(context: Context, { item, facts }: Work) {
 
 /* Security: The provider says who has to act. Paws decides who that is and which button they get. */
 function vmFailureOf(context: Context, work: Work): Pick<Said, "who" | "act"> {
-  const { who, act } = work.vmFailure ?? {};
+  const { who, act } = work.vm?.failure ?? {};
   if (!who) return {};
   const admin = adminOf(context);
   const person: Who =
@@ -199,9 +198,12 @@ function ownSpeaks(context: Context, { item, flow }: Led, state: OwnState | null
   const { issues, codeHost } = context.reads;
   const seen = issues === "all" || issues.has(item.identifier);
   /* Why: Without a name the code host can begin the line. A real name stays as it is written. */
-  const line = state.facts.host && !codeHost ? sentence(words.line) : words.line;
+  const begun = (line: string) => (state.facts.host && !codeHost ? sentence(line) : line);
+  const { line, outside, outsideFile, facts } = words;
   return {
-    ...{ code: `${state.use}.${state.state}`, line, facts: words.facts },
+    ...{ code: `${state.use}.${state.state}`, line: begun(line), facts },
+    outside: outside && begun(outside),
+    outsideFile: outsideFile && begun(outsideFile),
     ...{ means: words.means, detail: seen && !state.quiet ? (words.detail?.trim() ?? null) : null },
   };
 }
@@ -227,10 +229,17 @@ function waitSpeaks(
   const state = waitState(reason, fact, row?.detail ?? {}, work.facts, context.reads.codeHost);
   const own = ownSpeaks(context, work, state);
   const ofStep = rule === "step" || who === "outside";
-  const line = text ?? (full && row ? row.line : WAIT_REASONS[reason].line);
+  const means = rule === "person" ? "person" : "waiting";
+  const ours = WAIT_REASONS[reason].line;
+  /* Invariant: A wait without a line is the step's. When the step has no words for it, the plain line is the only one. */
+  const line = (ofStep ? ours : (text ?? (full && row ? row.line : ours))) || PLAIN[means];
   const said: Said = {
     code: own?.code ?? reason,
-    line: own?.line ?? sentence(ofStep ? WAIT_REASONS[reason].line : line),
+    line: own?.line ?? sentence(line),
+    /* Security: The saved line can name a runner, an issue or a file. The one of its reason is always the same. */
+    ...(own
+      ? { outside: own.outside, outsideFile: own.outsideFile }
+      : { outside: ours && sentence(ours) }),
     facts: { ...(fact ? { ...numbersOf(fact), why: fact.code } : {}), ...own?.facts },
     since: row?.since ?? null,
     until: typeof until === "number" ? until : null,
@@ -261,27 +270,32 @@ function questionOf(context: Context, work: Work): StepFact["ask"] {
   const { facts, item, phase, sources } = work;
   const who = starterOf(context, work);
   const line = who.who === YOU ? "Waiting for your answer" : "Waiting for an answer";
+  const asked = { line, outside: "Waiting for an answer" };
   const open = facts.questions.find(({ status }) => status === "open");
   const seen = context.reads.issues === "all" || context.reads.issues.has(item.identifier);
   if (open)
     return {
-      ...{ code: "question", line, ...who, since: open.createdAt, answerable: true },
+      ...{ code: "question", ...asked, ...who, since: open.createdAt, answerable: true },
       detail: seen ? open.body : null,
     };
   if (item.state !== "awaiting_input") {
     const setup = sources.setupHolds.get(item.id);
     if (!setup || setup.workspacePays || setup.reason === "no-runner") return null;
     if (!phase.code.startsWith("setup_")) return null;
-    const asks = who.who === YOU ? phase.text : "Waiting for its starter to sign in";
-    return { code: phase.code, line: asks, ...who, since: setup.since, answerable: true };
+    const asks = fixed("Waiting for its starter to sign in");
+    return {
+      ...{ code: phase.code, ...asks, ...(who.who === YOU ? { line: phase.text } : {}) },
+      ...{ ...who, since: setup.since, answerable: true },
+    };
   }
   const since = at(phase.since);
   return facts.questions.length
     ? {
-        ...{ code: "question_queued", line: "Its question waits until another one is answered" },
+        code: "question_queued",
+        ...fixed("Its question waits until another one is answered"),
         ...{ since, answerable: false },
       }
-    : { code: "awaiting_input", line, ...who, since, answerable: true };
+    : { code: "awaiting_input", ...asked, ...who, since, answerable: true };
 }
 
 /* Invariant: What is known of the work itself, for the one of Paws' four steps that it is at. */
@@ -289,15 +303,17 @@ function workSpeaks(context: Context, work: Led, use: string): Speaks {
   const { item, phase, sources } = work;
   const { code, kind, text } = phase;
   const since = at(phase.since);
+  const ofVm = code.startsWith("issue_vm_") ? work.vm?.outside : undefined;
+  const outside = leavesAsSaid(code) ? sentence(ofVm ?? text) : null;
   const ask = questionOf(context, work);
   if (item.state === "failed")
     return {
       ...{ ...SILENCE, ask },
-      stuck: { code, line: text, since, ...starterOf(context, work) },
+      stuck: { code, line: text, outside, since, ...starterOf(context, work) },
     };
   if (item.state === "awaiting_input") return { ...SILENCE, ask };
   if (item.state === "paused" || item.state === "manual")
-    return { ...SILENCE, ask, hold: { code, line: text, since, means: "waiting" } };
+    return { ...SILENCE, ask, hold: { code, line: text, outside, since, means: "waiting" } };
   const doing = ownState(item.state, work.facts, use, code, context.reads.codeHost);
   const own = ownSpeaks(context, work, doing);
   /* Invariant: Paws asked the code host for the pull request or for the merge, and this goes on without the work's own job. */
@@ -312,7 +328,7 @@ function workSpeaks(context: Context, work: Led, use: string): Speaks {
   });
   const slot = sources.holds.get(item.id)?.slot;
   const spoken: Partial<Speaks>[] = rows.map((row) => waitSpeaks(context, work, row.reason, row));
-  const said = { code, line: sentence(text), since } as const;
+  const said = { code, line: sentence(text), outside, since } as const;
   const setup = sources.setupHolds.get(item.id);
   if (code.startsWith("setup_") && setup) {
     const { who } = adminOf(context);
@@ -343,7 +359,9 @@ function workSpeaks(context: Context, work: Led, use: string): Speaks {
     spoken.push(
       own && (kind === "working" || calls)
         ? { said: { ...own, since, means: own.means === "waiting" ? "waiting" : "working" } }
-        : { hold: { code: "merge_turn", line: "Waiting for its merge turn", means: "waiting" } },
+        : {
+            hold: { code: "merge_turn", ...fixed("Waiting for its merge turn"), means: "waiting" },
+          },
     );
   } else if (!rows.length) {
     /* Invariant: An agent's turn owes a sign. What waits for something known owes none. */
@@ -368,8 +386,8 @@ function workSpeaks(context: Context, work: Led, use: string): Speaks {
 }
 
 type Says = NonNullable<WorkflowStepWords["says"]>;
-const sayingOf = (use: string, { state, line, facts, detail }: Says) =>
-  ({ code: `${use}.${state}`, line, facts, detail }) as const;
+const sayingOf = (use: string, { state, line, outside, outsideFile, facts, detail }: Says) =>
+  ({ code: `${use}.${state}`, line, outside, outsideFile, facts, detail }) as const;
 function saidOf(use: string, says: Says | null, since: number | null): StepFact["said"] {
   if (says === null || says.means === "person" || says.means === "problem") return null;
   const { means, until, saidAt } = says;
@@ -388,7 +406,7 @@ function executionSpeaks(
 ): Partial<Speaks> {
   const { state, starts, errors, reason, nextAt, lease, createdAt, deadlineAt } = execution;
   const word = (code: string, line: string) =>
-    ({ code, line, detail: reason, since: createdAt }) as const;
+    ({ code, ...fixed(line), detail: reason, since: createdAt }) as const;
   const said = saidOf(use, says, createdAt);
   if (state === "waiting") {
     if (execution.setupSince !== null) return {};
@@ -462,10 +480,10 @@ function flowSpeaks(
   if (state === "asking") {
     const word =
       use === DECISION
-        ? { code: "decision", line: "Waiting for a decision" }
+        ? { code: "decision", ...fixed("Waiting for a decision") }
         : says?.means === "person"
           ? sayingOf(use, says)
-          : { code: "machine", line: "Waiting for a person to allow its virtual machine" };
+          : { code: "machine", ...fixed("Waiting for a person to allow its virtual machine") };
     const stopped = sight?.stopped ?? null;
     return {
       ...SILENCE,
@@ -487,14 +505,14 @@ function flowSpeaks(
     return {
       ...SILENCE,
       stuck: {
-        ...{ code: state, line: state === "failed" ? "Failed" : "Nobody knows how it ended" },
+        ...{ code: state, ...fixed(state === "failed" ? "Failed" : "Nobody knows how it ended") },
         ...{ ...person, detail: reason ?? null, since },
       },
     };
   if (state === "done" && says) return { ...SILENCE, said: saidOf(use, says, since) };
   if (state !== "ready" && state !== "running") return SILENCE;
   const held = setupSince ?? execution?.setupSince ?? null;
-  const missing = { code: "plugin_missing", line: "Its plugin is not set up", since: held };
+  const missing = { code: "plugin_missing", ...fixed("Its plugin is not set up"), since: held };
   return {
     ...SILENCE,
     setup: held === null ? null : { ...missing, ...adminOf(context) },
@@ -585,7 +603,7 @@ function workFact(context: Context, work: Led): StatusFacts["work"] {
   const since = state === "planned" ? item.createdAt : (item.stateSince ?? item.createdAt);
   /* Invariant: The work of a split issue is over, and the issue goes on until its sub-issues are merged. */
   if (state === "completed" && work.facts.parts) {
-    const hold = { code: "sub_issues", line: "Waiting for its sub-issues", since };
+    const hold = { code: "sub_issues", ...fixed("Waiting for its sub-issues"), since };
     return { state, since, ask: null, hold };
   }
   if (state !== "planned") return { state, since, ask: null, hold: null };
@@ -629,13 +647,15 @@ function factsOf(context: Context, found: Work | null, run: Run | null): StatusF
     const number = row.execution?.number ?? 1;
     const over = state === "done" || state === "skipped";
     const plugin = use.split("/")[0]!;
+    const named = words?.title ?? OWN_TITLES[use] ?? context.reads.titleOf?.(use);
     const reopened = own
       ? ((id === own.implement || id === own.closeout) && rounds.length > 0) ||
         (id === own.pull && rounds.length > 0 && work?.facts.pull === "open")
       : false;
     return {
       ...{ id, state, optional, closed: !!ended && id !== speaker },
-      title: title ?? words?.title ?? OWN_TITLES[use] ?? context.reads.titleOf?.(use) ?? id,
+      title: title ?? named ?? id,
+      titles: { outside: named ?? "Step", outsideFile: title ?? null },
       plugin: plugin === "paws" ? null : plugin,
       again:
         !over &&
@@ -710,9 +730,7 @@ function* factsSteps(
   const phases = new Map<string, CurrentPhase>();
   const { runnerNames, issues, accessDetail } = reads;
   for (const workspaceId of new Set(sources.items.map((item) => item.workspaceId))) {
-    const audience: PhaseAudience = {
-      ...{ kind: "dashboard", workspaceId, runnerNames, issues, accessDetail },
-    };
+    const audience: PhaseAudience = { workspaceId, runnerNames, issues, accessDetail };
     const found = yield* currentPhasesForItemsSteps(q, sources, now, audience, (_, id) =>
       syncSteps(() => vms.get(id) ?? null),
     );
@@ -723,8 +741,7 @@ function* factsSteps(
   for (const item of sources.items) {
     const facts = items.get(item.id);
     const phase = phases.get(item.id);
-    if (facts && phase)
-      works.set(item.id, { item, facts, phase, sources, vmFailure: vms.get(item.id)?.failure });
+    if (facts && phase) works.set(item.id, { item, facts, phase, sources, vm: vms.get(item.id) });
   }
   const runOf = (head: StatusRunHead | undefined): Run | null => {
     const found = head && stored.get(head.id);
@@ -786,4 +803,23 @@ export function* runStatusesSteps(
 ): Steps<Map<string, DetailedStatus>> {
   const { runs } = yield* factsSteps(q, { items: [], runs: ids }, { reads, now });
   return all(runs, detailedStatusOf);
+}
+
+/* Security: What a place outside is told comes from what nobody in particular may see: no name of a runner or an issue, no person
+ * and no button. So whoever asks can't widen it. */
+export type LeavingReads = Pick<StatusReads, "flows" | "words" | "codeHost" | "vms" | "titleOf">;
+const NOBODY = {
+  ...{ runnerNames: new Set<string>(), issues: new Set<string>(), accessDetail: false },
+  ...{ viewer: { userId: null, admin: false }, runs: "all" as const, path: () => "" },
+};
+
+export function* itemLeavingStatusesSteps(
+  q: Q,
+  ids: readonly string[],
+  now: number,
+  reads: LeavingReads,
+): Steps<Map<string, LeavingStatus>> {
+  const context = { reads: { ...reads, ...NOBODY }, now };
+  const { items } = yield* factsSteps(q, { items: ids, runs: [] }, context);
+  return new Map([...items].map(([id, facts]) => [id, leavingStatusOf(facts)]));
 }

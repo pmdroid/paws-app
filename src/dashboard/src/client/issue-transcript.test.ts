@@ -1,15 +1,20 @@
 import { expect, test } from "bun:test";
-import type { StatusActivity, StatusRun, StatusSessionTimeline } from "../contract";
+import type {
+  StatusActivity,
+  StatusRun,
+  StatusSessionTimeline,
+  TranscriptEntry,
+} from "../contract";
 import type { TranscriptGroup } from "./transcript-filter";
 import { transcriptPreview } from "./issue-transcript";
 
 const at = (minute: number) => `2026-12-31T20:0${minute}:00.000Z`;
 
-const transcript: StatusActivity[] = [
-  { at: at(1), kind: "tool", text: "git status --short" },
-  { at: at(2), kind: "system", text: "The README change is committed." },
-  { at: at(3), kind: "system", text: "Agent turn ended: end_turn" },
-  { at: at(4), kind: "elicitation", text: "How should the test check pass?" },
+const transcript: TranscriptEntry[] = [
+  { at: at(1), kind: "tool", text: "git status --short", session: 1 },
+  { at: at(2), kind: "system", text: "The README change is committed.", session: 1 },
+  { at: at(3), kind: "system", text: "Agent turn ended: end_turn", session: 1, turnEnded: true },
+  { at: at(4), kind: "elicitation", text: "How should the test check pass?", session: 1 },
 ];
 
 const preview = (filters: TranscriptGroup[]) =>
@@ -28,6 +33,31 @@ const preview = (filters: TranscriptGroup[]) =>
       activities: [{ at: at(0), kind: "thought", body: "Starting on paws-vm-1" }],
     },
   });
+
+test("the Transcript tab can reveal earlier updates without leaving the issue", () => {
+  const draw = (earlier: number) =>
+    transcriptPreview({
+      run: undefined,
+      disconnected: false,
+      transcriptHref: null,
+      open: () => false,
+      plain: (text) => text,
+      filters: ["messages"],
+      earlier,
+      transcript: Array.from({ length: 25 }, (_, i) => ({
+        at: at(1),
+        kind: "thought",
+        text: "Update " + i,
+        session: 1,
+      })),
+    });
+  const recent = draw(0);
+  expect(recent).toContain("Show earlier updates");
+  expect(recent).not.toContain("Update 0");
+  expect(recent).toContain("Update 24");
+  expect(draw(50)).toContain("Update 0");
+  expect(draw(50)).not.toContain("Show earlier updates");
+});
 
 test("the issue transcript shows the run's agent messages under Messages", () => {
   const html = preview(["messages"]);
@@ -58,7 +88,7 @@ test("the issue transcript shows a line once when the session already has it", (
     open: () => false,
     plain: (text) => text,
     filters: ["messages"],
-    transcript: [{ at: at(1), kind: "system", text: "Starting on paws-vm-1" }],
+    transcript: [{ at: at(1), kind: "system", text: "Starting on paws-vm-1", session: 1 }],
     session: {
       pawsOnly: true,
       mirrorQuestions: false,
@@ -75,7 +105,7 @@ const shownRows = (
   rows: StatusActivity[],
   posts: Post[] = [],
   activity: StatusActivity[] = [],
-  filters: TranscriptGroup[] = ["messages", "tools"],
+  filters: TranscriptGroup[] = ["messages", "tools", "replies"],
 ) =>
   [
     ...transcriptPreview({
@@ -85,7 +115,7 @@ const shownRows = (
       open: () => false,
       plain: (text) => text,
       filters,
-      transcript: rows,
+      transcript: rows.map((row) => ({ ...row, session: 1 })),
       session: { pawsOnly: true, mirrorQuestions: false, questions: [], activities: posts },
     }).matchAll(/data-feed-kind="(\w+)".*?datetime="[^"]*T20:(\d\d):/g),
   ].map(([, kind, minute]) => `${kind} ${Number(minute)}`);
@@ -140,4 +170,64 @@ test("equal tool calls with another between them stay, in the order they ran", (
 test("a message that Paws also posted shows once, whatever kind the post has", () => {
   for (const kind of ["thought", "action"] as const)
     expect(shownRows([{ ...call(1), kind: "system" }], [post(4, kind)])).toEqual([`${kind} 4`]);
+});
+
+test("Paws progress and review notices stay distinct from the coding agent's messages", () => {
+  const example = (agent: string, filters: TranscriptGroup[] = ["messages", "paws"]) =>
+    transcriptPreview({
+      run: { id: "run", agent, activity: [] as StatusActivity[] } as StatusRun,
+      disconnected: false,
+      transcriptHref: null,
+      open: () => false,
+      plain: (text) => text,
+      filters,
+      transcript: [
+        {
+          at: at(1),
+          kind: "system",
+          text: "Running codex exec review of 962c93d..f3dcbfa.",
+          session: 1,
+          pawsUpdate: true,
+        },
+        { at: at(2), kind: "system", text: "I checked Closeout.", session: 1 },
+      ],
+      session: {
+        pawsOnly: true,
+        mirrorQuestions: false,
+        questions: [],
+        activities: [
+          {
+            at: at(3),
+            kind: "thought",
+            body: "Running the Closeout checks for ENG-3.",
+            pawsUpdate: true,
+          },
+          {
+            at: at(4),
+            kind: "thought",
+            body: "Closeout: exhausted\nMore details",
+            pawsUpdate: true,
+          },
+          { at: at(5), kind: "thought", body: "Running codex exec review of ffffffa..f3dcbfa." },
+        ],
+      },
+    });
+  const justAgent = example("Claude", ["messages"]);
+  expect(justAgent).toContain("I checked Closeout.");
+  expect(justAgent).not.toContain('data-feed-kind="paws"');
+  expect(justAgent).not.toContain("Closeout: exhausted");
+  const justPaws = example("Claude", ["paws"]);
+  expect(justPaws).toContain("Codex review started");
+  expect(justPaws).not.toContain("I checked Closeout.");
+  const html = example("Claude");
+  expect(html.match(/data-feed-kind="paws"/g)).toHaveLength(3);
+  expect(html).toContain("Codex review started");
+  expect(html).toContain("962c93d..f3dcbfa");
+  expect(html).toContain('data-agent-mark="code"');
+  expect(html.match(/data-agent-mark="burst"/g)).toHaveLength(2);
+  expect(html).toContain("Running codex exec review of");
+  expect(html).toContain("Full update");
+  expect(example("opencode")).toContain('data-agent-mark="frame"');
+  expect(example("codex").match(/data-agent-mark="code"/g)).toHaveLength(3);
+  expect(example("external")).toContain('data-feed-icon="agent"');
 });

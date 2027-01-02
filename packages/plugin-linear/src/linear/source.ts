@@ -65,7 +65,7 @@ const level = (value: (typeof LINEAR_MIRROR_DETAILS)[number], description: strin
   z.literal(value).meta({ title: value[0]!.toUpperCase() + value.slice(1), description });
 const sessionEnd = (value: string, title: string) => z.literal(value).meta({ title });
 
-/* Invariant: Paws reads these four by name from any tracker that declares them. */
+/* Invariant: Paws reads these by name from any tracker that declares them. */
 const sessionValues = {
   updates: z
     .union([
@@ -88,20 +88,27 @@ const sessionValues = {
   }),
   sessionDone: z
     .union([
+      sessionEnd("flow", "When the whole flow is over"),
       sessionEnd("pull_request", "When the pull request opens"),
       sessionEnd("ci_green", "When CI is green"),
       sessionEnd("settled", "When CI is green and the pull request has been quiet"),
     ])
-    .default("pull_request")
+    .default("flow")
     .meta({
       title: "When Paws finishes the Linear session",
       description:
-        "Linear notifies you when the session finishes. Paws keeps fixing review comments and CI either way.",
+        "Linear notifies you when the session finishes. The whole flow is over after the merge and every step behind it. Paws keeps fixing review comments and CI either way.",
     }),
   sessionQuietMinutes: z.int().min(1).max(120).default(10).meta({
     title: "Quiet minutes",
     description:
       "How long the pull request has to be quiet, from 1 to 120 minutes. Counts only when the session waits for a quiet pull request.",
+  }),
+  /* Security: Paws reads the saved value itself and leaves the words out, so this plugin never gets them while it is off. */
+  share_workflow_words: z.boolean().default(false).meta({
+    title: "Share words from workflow files",
+    description:
+      "Shows step titles and lines from your workflow files in the Linear session. While this is off, Linear gets the words of Paws and of its plugins.",
   }),
 };
 const values = z.strictObject({

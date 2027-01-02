@@ -1,5 +1,11 @@
 import type { NeedsInputResponse, SetupResponse } from "../../src/dashboard/src/contract";
-import { fullStatusFixture, overviewOf, type FullStatus } from "../../src/dashboard/test/fixtures";
+import {
+  fullStatusFixture,
+  overviewOf,
+  statusFixture,
+  workStatus,
+  type FullStatus,
+} from "../../src/dashboard/test/fixtures";
 import { SCREEN_NOW, standaloneSession, statusApi, type Screen } from "./screen";
 
 type Item = FullStatus["items"][number];
@@ -13,6 +19,7 @@ const setup: SetupResponse = {
   codeHost: true,
   issueVms: true,
   issueVmAllowance: true,
+  vmProviders: ["host"],
   agent: true,
   delegated: true,
 };
@@ -40,6 +47,7 @@ function row(
       since: ago(since),
       lastSignalAt: null,
     },
+    status: { ...statusFixture({ state, blockers: [], ...more }), since: ago(since) },
     ...more,
   };
 }
@@ -59,20 +67,30 @@ const blockedBy = (...blockers: string[]): Partial<Item> => ({
   blockers,
   held: { reason: "blocked", blockers },
 });
+const startsVm = (since: number): Partial<Item> => ({
+  doing: { kind: "vm", runners: [], since: ago(since) },
+  currentPhase: {
+    code: "issue_vm_installing",
+    text: "Installing the runner on its issue VM",
+    kind: "working",
+    since: ago(since),
+    lastSignalAt: null,
+  },
+});
+const waitsForSlot = (since: number): Partial<Item> => ({
+  doing: { kind: "slot", runners: [], since: ago(since) },
+  held: { reason: "slot", blockers: [] },
+  currentPhase: {
+    code: "runner_wait",
+    text: "Waiting for a runner",
+    kind: "waiting",
+    since: ago(since),
+    lastSignalAt: null,
+  },
+});
 const merged = (id: string, title: string, number: number, since: number) =>
   row(id, title, "merged", since, {
     pr: pull(number),
-    timeline: [
-      {
-        at: ago(since),
-        kind: "transition",
-        from: "merge_queue",
-        to: "merged",
-        event: "merged",
-        reason: null,
-        actor: null,
-      },
-    ],
   });
 
 const recentlyMerged = [
@@ -111,7 +129,6 @@ busy.items = [
   }),
   row("ENG-106", "Enroll build runners with a narrow identity", "merge_queue", 18 * MINUTE, {
     pr: pull(481),
-    mergeQueue: { position: 2, total: 2, ahead: "ENG-101", repository: "acme/platform" },
   }),
   row("ENG-104", "Admin export UI", "queued", 3 * HOUR, blockedBy("ENG-101", "ENG-102", "ENG-103")),
   row("ENG-118", "Sign in through the https callback", "queued", 34 * MINUTE, blockedBy("ENG-115")),
@@ -122,6 +139,8 @@ busy.items = [
     52 * MINUTE,
     blockedBy("ENG-116", "ENG-119"),
   ),
+  row("ENG-121", "Rotate signing keys every month", "queued", 2 * MINUTE, startsVm(2 * MINUTE)),
+  row("ENG-122", "Trim old export previews", "queued", 4 * MINUTE, waitsForSlot(4 * MINUTE)),
   ...recentlyMerged,
 ];
 busy.mergeQueue[0]!.ciWait = {
@@ -194,6 +213,8 @@ const standalone = overviewOf({
       pr: pull(86, "rulecheck"),
     }),
     row("PAW-288", "Document the setup flow", "queued", 2 * MINUTE, blockedBy("PAW-287")),
+    row("PAW-289", "Group check results by folder", "queued", 2 * MINUTE, startsVm(2 * MINUTE)),
+    row("PAW-292", "Shorten runner names in logs", "queued", 4 * MINUTE, waitsForSlot(4 * MINUTE)),
     merged("PAW-277", "Keep scroll position on refresh", 314, 32 * MINUTE),
     row("PAW-276", "Explain the retry policy", "completed", 54 * MINUTE),
     merged("PAW-275", "Improve check failure messages", 81, HOUR),
@@ -226,49 +247,17 @@ standalone.trackerAlerts = [
 for (const issue of standalone.issues) {
   issue.repository = ["PAW-286", "PAW-278", "PAW-275"].includes(issue.id) ? other : repository;
   if (issue.id === "PAW-281") {
-    Object.assign(issue, { workState: "paused", workItemId: "paused", version: 1 });
-    issue.timeline = [
-      {
-        at: ago(18 * MINUTE),
-        kind: "transition",
-        from: "running",
-        to: "paused",
-        event: "pause",
-        actor: "Jamie Chen",
-        reason: null,
-      },
-    ];
-  }
-  if (issue.id === "PAW-287" || issue.id === "PAW-278") {
-    const start = issue.id === "PAW-287";
-    issue.timeline = [
-      {
-        at: ago((start ? 6 : 9) * MINUTE),
-        kind: "transition",
-        from: start ? "queued" : "verifying",
-        to: issue.state,
-        event: start ? "dispatched" : "closeout_accepted",
-        actor: null,
-        reason: null,
-      },
-    ];
+    Object.assign(issue, {
+      ...{ workState: "paused", workItemId: "paused", version: 1 },
+      status: workStatus({ means: "paused", code: "paused", line: "Paused" }),
+    });
   }
   if (issue.id === "PAW-279")
     Object.assign(issue, {
       workState: "failed",
+      status: workStatus({ means: "failed", code: "failed", line: "Failed" }),
       workItemId: "failed",
       version: 2,
-      timeline: [
-        {
-          at: ago(24 * MINUTE),
-          kind: "transition",
-          from: "verifying",
-          to: "failed",
-          event: "run_failed",
-          actor: null,
-          reason: "Notebook tests failed in Closeout",
-        },
-      ],
     });
   const update =
     issue.id === "PAW-287"
