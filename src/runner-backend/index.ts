@@ -1667,6 +1667,7 @@ export function createRemoteAgentRunner(options: {
                   await restored("session_new", restorePlan.failure);
                   await emit({
                     type: "progress",
+                    sessionStart: true,
                     text: await sessionMoveNotice({
                       store,
                       ...restoreNotice,
@@ -1678,12 +1679,14 @@ export function createRemoteAgentRunner(options: {
                 await emit({
                   type: "progress",
                   temporary: true,
+                  sessionStart: true,
                   text: `Starting a new session on ${where}; ${await runnerName(previousRunnerId)} is unavailable.\n`,
                 });
               else if (resumes && freshSession && preferRunnerId && profile?.provider)
                 await emit({
                   type: "progress",
                   temporary: true,
+                  sessionStart: true,
                   text: `Starting a new session on ${where}; ${agentName(profile.agent)} can't continue an earlier one through ${providerLabel(store, profile.provider)}.\n`,
                 });
               else if (
@@ -1694,6 +1697,7 @@ export function createRemoteAgentRunner(options: {
                 await emit({
                   type: "progress",
                   temporary: true,
+                  sessionStart: true,
                   text: resumeSessionId
                     ? `Continuing the agent's session on ${where}.\n`
                     : selected.id === session.runnerId &&
@@ -1705,7 +1709,12 @@ export function createRemoteAgentRunner(options: {
                         : `Starting a new session on ${where}; ${await runnerName(session.runnerId)} is ${sessionBusy ? "busy" : "unavailable"}.\n`,
                 });
               else
-                await emit({ type: "progress", text: `Starting on ${where}.\n`, temporary: true });
+                await emit({
+                  type: "progress",
+                  temporary: true,
+                  sessionStart: true,
+                  text: `Starting on ${where}.\n`,
+                });
               const modelNote = profile && !resumeSessionId && providerModelNote(store, profile);
               if (modelNote) await emit({ type: "progress", text: `${modelNote}\n` });
               return {
@@ -2096,6 +2105,7 @@ export function createRemoteAgentRunner(options: {
                 await emit(
                   {
                     type: "progress",
+                    sessionStart: true,
                     text: await sessionMoveNotice({
                       store,
                       ...notice,

@@ -403,6 +403,7 @@ export interface StatusActivity {
 
 export interface TranscriptEntry extends StatusActivity {
   session: number;
+  turnEnded?: true;
 }
 
 export interface StatusRun {

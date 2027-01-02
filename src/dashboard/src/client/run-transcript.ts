@@ -14,7 +14,10 @@ export function parseTranscript(body: unknown): TranscriptEntry[] | null {
       entry.session < 1
     )
       return null;
-    entries.push({ at: entry.at, kind: entry.kind, text: entry.text, session: entry.session });
+    entries.push({
+      ...{ at: entry.at, kind: entry.kind, text: entry.text, session: entry.session },
+      ...(entry.turnEnded === true ? { turnEnded: true } : {}),
+    });
   }
   return entries;
 }
@@ -40,7 +43,8 @@ function same(a: TranscriptEntry[], b: TranscriptEntry[]): boolean {
         entry.at === next.at &&
         entry.kind === next.kind &&
         entry.text === next.text &&
-        entry.session === next.session
+        entry.session === next.session &&
+        entry.turnEnded === next.turnEnded
       );
     })
   );

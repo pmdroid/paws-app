@@ -1,15 +1,20 @@
 import { expect, test } from "bun:test";
-import type { StatusActivity, StatusRun, StatusSessionTimeline } from "../contract";
+import type {
+  StatusActivity,
+  StatusRun,
+  StatusSessionTimeline,
+  TranscriptEntry,
+} from "../contract";
 import type { TranscriptGroup } from "./transcript-filter";
 import { transcriptPreview } from "./issue-transcript";
 
 const at = (minute: number) => `2026-12-31T20:0${minute}:00.000Z`;
 
-const transcript: StatusActivity[] = [
-  { at: at(1), kind: "tool", text: "git status --short" },
-  { at: at(2), kind: "system", text: "The README change is committed." },
-  { at: at(3), kind: "system", text: "Agent turn ended: end_turn" },
-  { at: at(4), kind: "elicitation", text: "How should the test check pass?" },
+const transcript: TranscriptEntry[] = [
+  { at: at(1), kind: "tool", text: "git status --short", session: 1 },
+  { at: at(2), kind: "system", text: "The README change is committed.", session: 1 },
+  { at: at(3), kind: "system", text: "Agent turn ended: end_turn", session: 1, turnEnded: true },
+  { at: at(4), kind: "elicitation", text: "How should the test check pass?", session: 1 },
 ];
 
 const preview = (filters: TranscriptGroup[]) =>
@@ -58,7 +63,7 @@ test("the issue transcript shows a line once when the session already has it", (
     open: () => false,
     plain: (text) => text,
     filters: ["messages"],
-    transcript: [{ at: at(1), kind: "system", text: "Starting on paws-vm-1" }],
+    transcript: [{ at: at(1), kind: "system", text: "Starting on paws-vm-1", session: 1 }],
     session: {
       pawsOnly: true,
       mirrorQuestions: false,
@@ -85,7 +90,7 @@ const shownRows = (
       open: () => false,
       plain: (text) => text,
       filters,
-      transcript: rows,
+      transcript: rows.map((row) => ({ ...row, session: 1 })),
       session: { pawsOnly: true, mirrorQuestions: false, questions: [], activities: posts },
     }).matchAll(/data-feed-kind="(\w+)".*?datetime="[^"]*T20:(\d\d):/g),
   ].map(([, kind, minute]) => `${kind} ${Number(minute)}`);

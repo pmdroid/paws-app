@@ -7,7 +7,7 @@ import { waitFor } from "../../../../test/wait-for";
 const GLOBALS = [
   ...["window", "document", "Element", "HTMLElement", "HTMLInputElement", "HTMLTextAreaElement"],
   ...["HTMLSelectElement", "Node", "getComputedStyle", "requestAnimationFrame", "MutationObserver"],
-  ...["cancelAnimationFrame", "location", "navigator"],
+  ...["cancelAnimationFrame", "location", "navigator", "history"],
 ];
 const host = globalThis as Record<string, unknown>;
 
