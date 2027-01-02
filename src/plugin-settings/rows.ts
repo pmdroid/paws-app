@@ -8,6 +8,7 @@ import {
 } from "../db";
 import {
   PluginConfigError,
+  PluginSettingsChanged,
   settingNames,
   settingScope,
   vmSettingsOf,
@@ -137,7 +138,7 @@ export function* savePluginSettingsSteps(
   yield* lockSettingSectionsSteps(q);
   const rows = yield* rowsSteps(q, input);
   if (expectedRevision !== undefined && expectedRevision !== revisionOf(rows))
-    throw new PluginConfigError("Plugin settings revision conflict");
+    throw new PluginSettingsChanged();
   const current = visible(definition, rows);
   const next = input.next(current);
   const schemaVersion = definition.settings?.schemaVersion ?? 1;

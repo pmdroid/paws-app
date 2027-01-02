@@ -26,6 +26,13 @@ export class PluginConfigError extends Error {}
 /* Why: An admin didn't finish the plugin's settings. It is no mistake of the repository's paws.yaml. */
 export class PluginNotSetUp extends PluginConfigError {}
 
+/* Why: Someone else saved the same form in between, so the answer is to reload it. */
+export class PluginSettingsChanged extends PluginConfigError {
+  constructor() {
+    super("Plugin settings revision conflict");
+  }
+}
+
 function record(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype;
 }

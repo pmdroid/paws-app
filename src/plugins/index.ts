@@ -406,6 +406,7 @@ export {
   resolvePluginInputs,
   PluginConfigError,
   PluginNotSetUp,
+  PluginSettingsChanged,
   type PluginInputs,
 } from "./configuration";
 
