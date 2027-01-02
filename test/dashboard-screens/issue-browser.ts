@@ -5,6 +5,7 @@ import type {
 } from "../../src/dashboard/src/contract";
 import overview from "./overview";
 import transcript from "./issue-transcript";
+import { workStatus } from "../../src/dashboard/test/fixtures";
 import type { Screen } from "./screen";
 
 const base: Record<string, unknown> = overview.find((s) => s.name === "issues-board")!.api!;
@@ -21,6 +22,7 @@ const rows: IssueListItem[] = [
   {
     ...detail.issue,
     repository: detail.project.repo,
+    status: workStatus({ means: "person", code: "question", line: question.title }),
     currentPhase: {
       code: "awaiting_input",
       kind: "waiting",
