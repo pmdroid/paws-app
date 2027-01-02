@@ -148,10 +148,6 @@ export function issueViewChecks(
         failed[0] ??
         checks.find((check) => check.state === "running" && check.kind !== "review") ??
         active[0]);
-  const liveOutput =
-    selected?.state === "running" && selected.liveTail
-      ? foldOutput(verdict, attempt, selected, view, engineUrl, context.evidence)
-      : "";
   const rows = ordered
     .map(({ check, progress }) => {
       const live = check.state === "running" || check.state === "pending";
@@ -173,12 +169,12 @@ export function issueViewChecks(
       const notes = `${meta ? `<p class="issue-fold-note">${meta}</p>` : ""}${guidance ? `<p class="issue-fold-note" data-check-guidance>${esc(guidance)}</p>` : ""}`;
       const id = checkAnchor(attempt.number, check.id, verdict.itemId);
       const open = selected?.id === check.id;
-      const output =
-        open && !liveOutput
-          ? foldOutput(verdict, attempt, check, view, engineUrl, context.evidence)
-          : "";
-      const action = `data-action="issue-check-select" data-item="${esc(verdict.itemId)}" data-attempt="${attempt.number}" data-check="${esc(check.id)}"${open && liveOutput ? ' aria-controls="issue-live-output"' : ""}`;
-      return checkRow(check, progress, open, `id="${id}"`, action, notes + output, time);
+      const output = open
+        ? foldOutput(verdict, attempt, check, view, engineUrl, context.evidence)
+        : "";
+      const body = check.state === "running" && check.liveTail ? output + notes : notes + output;
+      const action = `data-action="issue-check-select" data-item="${esc(verdict.itemId)}" data-attempt="${attempt.number}" data-check="${esc(check.id)}"`;
+      return checkRow(check, progress, open, `id="${id}"`, action, body, time);
     })
     .join("");
   const indicator = attemptIndicator(verdict, attempt.number, detailed);
@@ -186,10 +182,7 @@ export function issueViewChecks(
     ? '<p class="issue-fold-note" role="status">CI failed for this commit while tests are pending.</p>'
     : "";
   const list = rows ? `<div role="list" class="issue-folds">${rows}</div>` : "";
-  const body = liveOutput
-    ? `<div class="issue-check-stream">${list}<div id="issue-live-output">${liveOutput}</div></div>`
-    : list;
-  return `<section id="issue-closeout" class="issue-checks-group" data-closeout-item="${esc(verdict.itemId)}" aria-label="Closeout checks">${indicator}${warning}<div id="issue-closeout-body">${body}${keptDecisionsList(context.decisions ?? [])}</div></section>`;
+  return `<section id="issue-closeout" class="issue-checks-group" data-closeout-item="${esc(verdict.itemId)}" aria-label="Closeout checks">${indicator}${warning}<div id="issue-closeout-body">${list}${keptDecisionsList(context.decisions ?? [])}</div></section>`;
 }
 
 function attemptIndicator(verdict: StatusVerdict, current: number, detailed: boolean): string {
@@ -230,7 +223,7 @@ function foldOutput(
   const stdout = log?.status === "loaded" ? log.stdout : check.stdout;
   const live =
     check.state === "running" && check.liveTail
-      ? `<div class="issue-live-log"><strong>Live log · ${esc(label(check))}</strong>${testProgress(check.liveTail)}${checkOutput(key + "-live", check.liveTail, "Latest check output", true, { command: checkCommand(check) })}</div><p class="issue-fold-note">Latest runner output. Full log is available after this check finishes.</p>`
+      ? `<div class="check-terminal">${testProgress(check.liveTail)}${checkOutput(key + "-live", check.liveTail, "Latest check output", true, { command: checkCommand(check) })}</div><p class="issue-fold-note">Full log available when the check finishes.</p>`
       : "";
   const body =
     live ||

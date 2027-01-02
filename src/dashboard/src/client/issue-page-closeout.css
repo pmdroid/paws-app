@@ -333,36 +333,6 @@
 .issue-main .issue-folds .issue-fold {
   margin-block: 0;
 }
-.issue-check-stream {
-  display: grid;
-  padding-bottom: var(--s-3);
-  gap: var(--s-2);
-}
-.issue-check-stream > * {
-  min-width: 0;
-}
-.issue-main .issue-live-log {
-  display: grid;
-  min-width: 0;
-  border: 1px solid var(--g4);
-  border-radius: var(--radius-m);
-  overflow: hidden;
-  background: var(--g1);
-}
-.issue-live-log strong {
-  padding: var(--s-2) var(--s-3);
-  font-size: var(--t-meta);
-  padding-bottom: 0;
-}
-.issue-layout .issue-live-log pre {
-  padding: var(--s-2) var(--s-3);
-  background: var(--g1);
-  color: var(--g8);
-  min-height: calc(4 * var(--control));
-  max-height: min(36vh, 320px);
-  margin: 0;
-  overflow: auto;
-}
 .issue-conversation .issue-checks {
   padding: 0;
   margin: 12px 0 0 40px;

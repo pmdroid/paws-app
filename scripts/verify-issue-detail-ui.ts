@@ -419,14 +419,20 @@ try {
     await expect(
       runningCheck.locator('.check-duration [data-closeout-clock="elapsed"]'),
     ).toHaveCount(1);
-    await expect(logs.locator("#issue-live-output")).toBeVisible();
-    await expect(logs.locator(".issue-live-log .output-command")).toHaveText("$ bun test");
+    const liveLog = logs.locator(
+      '[data-check-progress="running"] > .issue-fold-body > .check-terminal',
+    );
+    await expect(liveLog.locator(".output-command")).toHaveText("$ bun test");
+    await expect(liveLog.getByRole("progressbar")).toBeVisible();
+    const runningHeader = (await runningCheck.boundingBox())!;
+    const liveBox = (await liveLog.boundingBox())!;
+    expect(Math.abs(liveBox.y - runningHeader.y - runningHeader.height)).toBeLessThan(1);
     await expect(page.locator(".work-evidence > .issue-checks").first()).toHaveCSS(
       "border-top-width",
       "0px",
     );
     await runningCheck.click();
-    await expect(logs.locator("#issue-live-output")).toHaveCount(0);
+    await expect(logs.locator('.check-reader[data-live="true"]')).toHaveCount(0);
     await expect(logs.locator("#issue-closeout-body")).toBeVisible();
     await runningCheck.click();
     const reader = logs.locator(".check-reader");
