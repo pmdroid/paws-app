@@ -78,6 +78,15 @@ function nameProblem(field: string, value: unknown): string | null {
   return value.length > MAX_NAME ? `${field} is over ${MAX_NAME} characters` : null;
 }
 
+/* Security: The key is only shown, so it may have any form, such as acme/app#12. It stays one short, visible line, because it goes into the journal. Intake drops a key that has a problem here. */
+export function blockerKeyProblem(key: unknown): string | null {
+  const problem = nameProblem("a blocker key", key);
+  if (problem) return problem;
+  return /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(String(key))
+    ? "a blocker key has control or invisible characters"
+    : null;
+}
+
 function labelsProblem(labels: readonly string[] | undefined): string | null {
   if (labels === undefined) return null;
   if (labels.length > MAX_LABELS) return `there are over ${MAX_LABELS} labels`;
@@ -194,9 +203,14 @@ export async function runIssueProviderContract(
     await check("dependencies name the blocking issues", async () => {
       const blockers = await provider.dependencies!(fixture.issue.externalId);
       for (const blocker of blockers) {
-        const { externalId, labels } =
-          typeof blocker === "string" ? { externalId: blocker, labels: undefined } : blocker;
-        const problem = nameProblem("a blocker id", externalId) ?? labelsProblem(labels);
+        const { externalId, key, labels } =
+          typeof blocker === "string"
+            ? { externalId: blocker, key: undefined, labels: undefined }
+            : blocker;
+        const problem =
+          nameProblem("a blocker id", externalId) ??
+          (key === undefined ? null : blockerKeyProblem(key)) ??
+          labelsProblem(labels);
         if (problem) return problem;
       }
       return null;

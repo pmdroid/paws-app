@@ -59,7 +59,7 @@ export type IssueStart = {
     project?: SourceRef | null;
     labels?: readonly string[];
   };
-  blockedBy?: readonly { externalId: string; hold?: BlockerHold | null }[];
+  blockedBy?: readonly { externalId: string; key?: string; hold?: BlockerHold | null }[];
   blockersReadAt?: number;
   owner: { workspaceId: string; userId: string };
   projectLead?: { workspaceId: string; userId: string } | null;
@@ -96,10 +96,14 @@ function issuesBlocking({
   issue: { externalId: string };
   blockedBy?: IssueContent["blockedBy"];
 }) {
-  const found = new Map<string, { externalId: string; hold: BlockerHold | null }>();
-  for (const { externalId, hold } of blockedBy ?? [])
+  const found = new Map<string, { externalId: string; key?: string; hold: BlockerHold | null }>();
+  for (const { externalId, key = found.get(externalId)?.key, hold } of blockedBy ?? [])
     if (externalId !== issue.externalId)
-      found.set(externalId, { externalId, hold: hold ?? found.get(externalId)?.hold ?? null });
+      found.set(externalId, {
+        externalId,
+        ...(key ? { key } : {}),
+        hold: hold ?? found.get(externalId)?.hold ?? null,
+      });
   return [...found.values()];
 }
 

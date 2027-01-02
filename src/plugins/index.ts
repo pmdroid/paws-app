@@ -249,6 +249,7 @@ export {
   type SessionMirrorContractFixture,
 } from "./session-mirror-contract";
 export {
+  blockerKeyProblem,
   runIssueProviderContract,
   type IssueProviderContractCheck,
   type IssueProviderContractFixture,

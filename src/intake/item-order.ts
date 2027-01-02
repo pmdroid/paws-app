@@ -40,7 +40,7 @@ export function* itemOrderBlockersSteps(
   const unmet: ItemOrderBlocker[] = [];
   for (const node of nodes) {
     const blocker = activeBlocker(found.get(dependencyNodeKey(node)) ?? []);
-    const key = blocker?.key ?? node.ref;
+    const key = blocker?.key ?? node.key ?? node.ref;
     if (node.hold) {
       if (
         node.holdMet &&
