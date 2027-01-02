@@ -96,7 +96,6 @@ export {
   trustedRulecheckPass,
   checkoutPolicyFiles,
   createGitReader,
-  COMMIT_LOOKUP_UNREACHABLE,
   neededStages,
   type NeededStage,
   readMainPolicy,

@@ -815,10 +815,11 @@ import {
 } from "../merge";
 import { createAcpActivityReporter, publicToolText } from "./activity";
 import {
-  NO_SESSION_MODEL,
+  NoSessionModel,
   PREPARATION_FAILED,
   recoveryOptions,
   rewrittenSummary,
+  type CloseoutCause,
 } from "./closeout-recovery";
 import { askCloseoutHelp, type CloseoutHelp } from "./closeout-help";
 import { saveMirrorPolicySummary } from "./closeout-policy-summary";
@@ -2469,6 +2470,7 @@ export class Orchestrator {
           await this.askPreparationHelp(
             item,
             `${PREPARATION_FAILED}. Paws couldn't start the agent after ${MAX_STARTUP_RETRIES} tries: ${message}`,
+            { cause: "preparation_failed" },
           );
           journalCaught(
             error,
@@ -4425,7 +4427,10 @@ export class Orchestrator {
             await this.fail(current, "run_error", message, error);
         } else if (rewritten) {
           await this.store.run((q) => closeActiveRunSteps(q, run.id, this.now()));
-          await this.askPreparationHelp(current, rewrittenSummary(rewritten));
+          await this.askPreparationHelp(current, rewrittenSummary(rewritten), {
+            cause: "branch_rewritten",
+            causeCommit: rewritten.tip,
+          });
         } else if (
           this.preparationFailures.has(error as object) &&
           !unchangingErrorQuestion(this.store, error, current.key)
@@ -6215,7 +6220,11 @@ export class Orchestrator {
     );
   }
 
-  private async askPreparationHelp(item: WorkItemRecord, summary: string): Promise<void> {
+  private async askPreparationHelp(
+    item: WorkItemRecord,
+    summary: string,
+    cause: CloseoutCause,
+  ): Promise<void> {
     const current = await this.store.run((q) => getWorkItemSteps(q, item.id));
     if (!current) return;
     await this.post(
@@ -6224,7 +6233,7 @@ export class Orchestrator {
       summary,
       `${current.currentRunId ?? current.id}:preparation`,
     );
-    await this.askCloseoutHelp(current, undefined, summary);
+    await this.askCloseoutHelp(current, undefined, summary, undefined, false, false, false, cause);
   }
 
   private async recheckCi(
@@ -6494,6 +6503,7 @@ export class Orchestrator {
     preparation = false,
     fromTurn = false,
     spent = false,
+    cause: CloseoutCause = {},
   ): Promise<void> {
     if ((await this.closeoutStopped(item.id, preparation)) !== null) return;
     await this.assertJobCurrent(item.id);
@@ -6639,6 +6649,7 @@ export class Orchestrator {
           )
           .map((check) => check.id) ?? [],
       retryBaseline,
+      ...(result?.hostUnreachable ? { cause: "host_unreachable" as const } : cause),
       summary: [
         summary,
         ...checks
@@ -6714,6 +6725,7 @@ export class Orchestrator {
       ...(rules.length > 0 ? { rules } : {}),
       ...(unfinishedReason ? { unfinished: unfinishedReason } : {}),
       ...(asked ? { requested: asked } : {}),
+      ...(result?.unsupportedField ? { unsupportedField: result.unsupportedField } : {}),
       checks: checks.map((check) => ({
         id: check.id,
         kind: check.kind,
@@ -11629,7 +11641,7 @@ export class Orchestrator {
       const humanTurn = await this.store.run((q) => latestHumanTurnSteps(q, item.id));
       const jobKey = `restart:no-implementation:${item.id}:${humanTurn}`;
       if (
-        summary === NO_SESSION_MODEL &&
+        error instanceof NoSessionModel &&
         base !== "" &&
         base === head &&
         (await jobStatusByKey(this.store, jobKey)) === null
@@ -11642,14 +11654,23 @@ export class Orchestrator {
         });
         return null;
       }
-      await this.askCloseoutHelp(item, undefined, summary);
+      await this.askCloseoutHelp(
+        item,
+        undefined,
+        summary,
+        undefined,
+        false,
+        false,
+        false,
+        error instanceof NoSessionModel ? { cause: "no_session_model" } : {},
+      );
       return null;
     }
   }
 
   private async candidateFor(runId: string): Promise<CandidateIdentity> {
     const saved = await this.readProfileSnapshot(runId);
-    if (!saved?.candidate) throw new Error(NO_SESSION_MODEL);
+    if (!saved?.candidate) throw new NoSessionModel();
     return saved.candidate;
   }
 

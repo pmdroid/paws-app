@@ -1,29 +1,39 @@
 import { expect, test } from "bun:test";
 import { eq, isNotNull, ne } from "drizzle-orm";
-import { JOB_KIND, WAIT_REASONS } from "../src/core";
+import { JOB_KIND, SavedWorkRewritten, WAIT_REASONS, type CloseoutHelpCause } from "../src/core";
 import {
   claimNextJob,
   enqueueJob,
+  FLOW_QUEUE,
   getWorkItem,
   listCiRounds,
+  listCloseoutRecoveries,
   listJobs,
   listMergeQueues,
   recordItemPullRequest,
   recordSessionActivitySteps,
+  saveCheckpoint,
   sessionFinishedSteps,
   type Db,
 } from "../src/db";
 import { applyBypasses } from "../src/closeout/bypass";
 import type { CommandExec, EvidenceRecord, ResolvedPolicyPresent } from "../src/closeout-spec";
+import { COMMIT_LOOKUP_UNREACHABLE } from "../src/closeout-spec/facade";
 import { evaluate, PAWS_CLOSEOUT_NAME, PAWS_CLOSEOUT_VERSION } from "../src/closeout-spec/evaluate";
 import { openAfter } from "../src/closeout-spec/policy/after";
-import { mergeWaitActions } from "../src/loop";
+import { askCloseoutHelp, mergeWaitActions, questionEffects } from "../src/loop";
+import {
+  NoSessionModel,
+  PREPARATION_FAILED,
+  rewrittenSummary,
+  type CloseoutCause,
+} from "../src/loop/closeout-recovery";
 import { finishOpenedSessions } from "../src/loop/session-done";
 import { parkMerge } from "../src/merge";
 import type { PullCi } from "../src/merge/readiness";
 import type { MergeStep } from "../src/merge/step";
 import type { CodeHost } from "../src/plugins";
-import { findOpenQuestion } from "../src/questions";
+import { findOpenQuestion, getQuestion } from "../src/questions";
 import { ownParts } from "../src/workflows/own-steps";
 import { BEFORE_MERGE, withFlow } from "./flow-run";
 import { activityFacts } from "./message-keys";
@@ -35,6 +45,7 @@ import {
   type MergeHarnessPg,
 } from "./merge/advance-harness";
 import { tempStore } from "./pglite";
+import { answerPg } from "./questions";
 import { seed } from "./pglite-fixtures";
 import { startTestWork, testIssue } from "./start-work";
 import { saveTrackerValues, withTrackers } from "./tracker-settings";
@@ -88,6 +99,7 @@ async function rewordSaved(db: Db): Promise<void> {
   await seed(db, (q) =>
     q.orm.update(q.t.question).set({ context: OTHER }).where(isNotNull(q.t.question.context)),
   );
+  await seed(db, (q) => q.orm.update(q.t.closeoutRecovery).set({ summary: OTHER }));
   await seed(db, (q) => q.orm.update(q.t.workItem).set({ title: OTHER }));
   await seed(db, (q) => q.orm.update(q.t.workflowStep).set({ title: OTHER }));
   await seed(db, (q) => q.orm.update(q.t.workflowStepSaid).set({ line: OTHER, detail: OTHER }));
@@ -424,3 +436,85 @@ test("a check that never ran stays open, and one that isn't needed doesn't, with
     late: ["timed_out", "not_started"],
   });
 });
+
+const TIP = "b".repeat(40);
+const ASKED: Record<CloseoutHelpCause, CloseoutCause & { head: string; summary: string }> = {
+  preparation_failed: {
+    ...{ cause: "preparation_failed", head: "" },
+    summary: `${PREPARATION_FAILED}. Paws couldn't start the agent after 3 tries: no model.`,
+  },
+  branch_rewritten: {
+    ...{ cause: "branch_rewritten", causeCommit: TIP, head: "" },
+    summary: rewrittenSummary(new SavedWorkRewritten("paws/acme-7", "a".repeat(40), TIP)),
+  },
+  no_session_model: {
+    ...{ cause: "no_session_model", head: "a".repeat(40) },
+    summary: new NoSessionModel().message,
+  },
+  host_unreachable: {
+    ...{ cause: "host_unreachable", head: "a".repeat(40) },
+    summary: `Closeout: blocked\nMessage: Closeout could not find the head commit.\n${COMMIT_LOOKUP_UNREACHABLE}`,
+  },
+};
+
+test("each cause of a Closeout question offers and does the same with other words", async () => {
+  const ask = async (words: Words, cause: CloseoutHelpCause, reply: string) => {
+    const { db, close } = await tempStore();
+    try {
+      const { id, sessionId } = await startTestWork(db, testIssue("ACME-7"));
+      await seed(db, (q) => q.orm.update(q.t.workItem).set({ state: "awaiting_input" }));
+      await saveCheckpoint(db, id, { phase: "awaiting_input", baseSha: "", wipCommit: "" });
+      const help = {
+        ...{ itemId: id, taskId: "ACME-7", base: "", policyDigest: "" },
+        ...{ failedChecks: [], retryBaseline: [], ...ASKED[cause] },
+      };
+      const said = words.changed ? { ...help, summary: OTHER } : help;
+      const reason = cause === "host_unreachable" ? "blocked_check" : undefined;
+      await askCloseoutHelp(db, sessionId!, said, { now: 1, reason });
+      await words.saved(db);
+      const [recovery] = await listCloseoutRecoveries(db, id);
+      const { options } = (await getQuestion(db, recovery!.questionId))!;
+      const before = new Set((await listJobs(db)).map((job) => job.id));
+      await answerPg(
+        db,
+        { sessionId: sessionId!, deliveryId: "reply", body: reply, answeredBy: "person", now: 2 },
+        questionEffects(db, { now: 2 }),
+      );
+      const { state, checkpoint } = (await getWorkItem(db, id))!;
+      const jobs = (await listJobs(db)).filter(
+        (job) => job.queue !== FLOW_QUEUE && !before.has(job.id),
+      );
+      return {
+        options: options.map((option) => (typeof option === "string" ? option : option.value)),
+        did: [state, jobs.map((job) => job.queue), checkpoint?.restartFrom ?? null],
+      };
+    } finally {
+      await close();
+    }
+  };
+  const story = async (words: Words) => {
+    const causes: Record<string, unknown> = {};
+    for (const cause of Object.keys(ASKED) as CloseoutHelpCause[]) {
+      const { options, did } = await ask(words, cause, "Use the other model");
+      const answers: Record<string, unknown> = { guidance: did };
+      for (const option of options) answers[option] = (await ask(words, cause, option)).did;
+      causes[cause] = answers;
+    }
+    return causes;
+  };
+  const again = ["queued", [JOB_KIND.resume], null] as const;
+  expect(await sameDecisions(story)).toEqual({
+    preparation_failed: { guidance: again },
+    branch_rewritten: {
+      guidance: again,
+      "Continue from bbbbbbb": ["queued", [JOB_KIND.resume], { tip: TIP }],
+      "Start over from main": ["queued", [JOB_KIND.resume], "main"],
+    },
+    no_session_model: { guidance: again, "Restart implementation": again },
+    host_unreachable: {
+      guidance: again,
+      "Retry Closeout": ["verifying", [JOB_KIND.reverify], null],
+      Stop: ["failed", [], null],
+    },
+  });
+}, 60_000);

@@ -31,6 +31,15 @@ export function settledCheck(check: { state: string; code?: CloseoutCheckCode })
   return check.state === "passed" || (check.state === "skipped" && check.code !== "setup_failed");
 }
 
+/* Invariant: Why Closeout asked a person. Code decides with this and never with the question, which is only for people. */
+export const CLOSEOUT_HELP_CAUSES = [
+  "preparation_failed",
+  "branch_rewritten",
+  "no_session_model",
+  "host_unreachable",
+] as const;
+export type CloseoutHelpCause = (typeof CLOSEOUT_HELP_CAUSES)[number];
+
 export const CLOSEOUT_STEP_STATES = [
   "pending",
   "running",

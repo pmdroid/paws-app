@@ -15,6 +15,7 @@ import { JOB_KIND, systemClock } from "../src/core";
 import {
   type Db,
   JobLoop,
+  listCloseoutRecoveries,
   listWorkItems,
   OutboxDispatcher,
   getWorkItem,
@@ -473,6 +474,9 @@ test("a verifying candidate with no commit and no session model restarts impleme
     expect(await stateOf(db, "ENG-32"), await debug(layout, db)).toBe("awaiting_input");
     const question = (await openQuestion(db))!;
     expect(question.body).toContain("no recorded ACP session model");
+    expect((await listCloseoutRecoveries(db, item.id)).map(({ cause }) => cause)).toEqual([
+      "no_session_model",
+    ]);
     expect(question.options).toEqual(["Restart implementation"]);
     expect(question.body).not.toContain("Retry Closeout");
   } finally {
