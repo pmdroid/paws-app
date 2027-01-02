@@ -3,17 +3,20 @@ import { afterAll, beforeAll, beforeEach, describe } from "bun:test";
 import { and, asc, eq, is, sql } from "drizzle-orm";
 import { PgTable, getTableConfig } from "drizzle-orm/pg-core";
 import {
+  FLOW_QUEUE,
   bindAgentAccount,
   bindWorkItemRepository,
   createAgentAccount,
   insertIssueVmSteps,
   listAgentBindings,
+  listJobs,
   latestModelCatalogSteps,
   postgresDb,
   recordRunnerAccountCapability,
   saveAgentModelCatalog,
   pgSchema,
   type Db,
+  type Job,
   type Q,
 } from "../src/db";
 import { RUNNER_MEMORY_ACCOUNT_PROTOCOL } from "../src/runner-protocol";
@@ -86,6 +89,10 @@ export function* insertWorkStartSteps(
 export function insertWorkItem(db: Db, id: string, now = 0): Promise<void> {
   return db.run((q) => insertWorkItemSteps(q, id, now));
 }
+
+/* Why: Every change of started work also wakes its workflow, which most tests don't look at. */
+export const workJobs = async (db: Db): Promise<Job[]> =>
+  (await listJobs(db)).filter(({ queue }) => queue !== FLOW_QUEUE);
 
 export async function withoutForeignKeys(db: Db): Promise<void> {
   await rows(db, sql`SET session_replication_role = replica`);

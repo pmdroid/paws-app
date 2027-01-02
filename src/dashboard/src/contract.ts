@@ -1071,6 +1071,8 @@ export interface StatusSplitChild {
   path?: string;
   state?: ItemState;
   status?: WorkStatus;
+  /* Invariant: There while the sub-issue waits for its flow, so no agent has it yet. */
+  flow?: StatusItemFlow;
   questions?: StatusQuestion[];
 }
 
@@ -1096,7 +1098,8 @@ export interface StatusFollowUp {
   title?: string;
   url?: string | null;
   started?: boolean;
-  proposed?: { itemId: string; version: number };
+  /* Invariant: `flow` is there while the work waits for its run. Then Start does nothing, because the run starts the agent. */
+  proposed?: { itemId: string; version: number; flow?: StatusItemFlow };
   /* Invariant: Follow-up work kept in Paws that a person dismissed before it started. */
   dismissed?: boolean;
   state?: ItemState;
@@ -2311,7 +2314,8 @@ function readFollowUpProposal(
   const version = body.version;
   if (typeof version !== "number" || !Number.isInteger(version) || version < 0)
     throw new DashboardContractError(`${path}.version must be an integer >= 0`);
-  return { itemId: text(body, "itemId", path), version };
+  const flow = body.flow === undefined ? {} : { flow: readFlow(body.flow, `${path}.flow`) };
+  return { itemId: text(body, "itemId", path), version, ...flow };
 }
 
 function readFollowUpPull(input: unknown, path: string): NonNullable<StatusFollowUp["pull"]> {
@@ -2409,6 +2413,7 @@ function readSplitChild(input: unknown, path: string): StatusSplitChild {
       ? {}
       : { state: oneOf(string(body, "state", path), ITEM_STATES, `${path}.state`) }),
     ...(body.status === undefined ? {} : { status: readStatus(body.status, `${path}.status`) }),
+    ...(body.flow === undefined ? {} : { flow: readFlow(body.flow, `${path}.flow`) }),
     ...(body.questions === undefined
       ? {}
       : {

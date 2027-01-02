@@ -22,6 +22,7 @@ import type { WorkFileStorage } from "../work-files";
 import { JsonBodyError, jsonResponse } from "../webhook-body";
 import { readBody, send, type RouteContract } from "../http-contract";
 import { connectionContracts as routes } from "./http-contracts";
+import { waitNotice } from "../work-start";
 import type { WorkspacePrincipal } from "../workspace";
 import type { SignedInRequests } from "../extensions";
 import { addressOf } from "./endpoint";
@@ -297,6 +298,7 @@ async function decideStart(request: Request, options: McpConnectionsOptions): Pr
     id: result.item.key,
     state: result.item.state,
     resolution: result.request.resolution,
+    ...(result.waits && { waits: waitNotice(result.waits).message }),
   });
 }
 

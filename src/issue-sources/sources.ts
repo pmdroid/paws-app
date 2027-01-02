@@ -68,6 +68,8 @@ export type IssueSourcesOptions = {
   webhookUrl?: string | null;
   /* Why: A local Paws takes webhooks at an address of their own, and its dashboard has no public address. */
   local?: Readonly<{ webhookUrl: string | null; dashboardUrl: () => string }>;
+  /* Why: What an admin has to do before new issues have a place, for the tracker's page. */
+  placeFacts?: (workspaceId: string) => Promise<readonly { name: string; text: string }[]>;
   now?: () => number;
 };
 
@@ -527,6 +529,7 @@ export function createIssueSources(options: IssueSourcesOptions) {
           ...(account ? [{ name: "Account", text: account }] : []),
           ...(listing.problem ? [{ name: "Problem", text: listing.problem }] : []),
           ...(newIssues ? [{ name: "New issues", text: newIssues }] : []),
+          ...(served ? ((await options.placeFacts?.(workspaceId)) ?? []) : []),
         ],
       };
     },

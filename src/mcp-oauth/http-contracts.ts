@@ -62,6 +62,8 @@ const resolution = z.object({
   id: z.string(),
   state: z.string(),
   resolution: z.enum(MCP_START_RESOLUTIONS).nullable(),
+  /* Invariant: What the agent waits for after an approved start. */
+  waits: z.string().optional(),
 });
 const fileStatus = z.object({
   id: z.string(),

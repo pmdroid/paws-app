@@ -89,6 +89,31 @@ Select **Unlink your account** in the same place to remove the link. This leaves
 
 Paws credits work to the GitHub account you sign in with unless you link another account or remove the link in [Settings › Connections](github-app.md#credit-link).
 
+## Choose the place for new issues
+
+With a tracker connected, Paws needs to know where the issue of new work goes that doesn't come from one. An admin chooses it under **Place for new issues** on the page of the tracker in **Workspace › Plugins**: a team in Linear, a project and an issue type in Jira, or the repository of the work in GitHub Issues. A workspace has one such place, so with several trackers this also says which one Paws uses.
+
+Paws finds the place in this order:
+
+1. If Linear is the chosen tracker, or the only one, and the repository belongs to exactly one of its teams, that team.
+2. The place that the admin chose.
+3. Without a choice, the only place there is.
+
+If there are several places and no choice, or the chosen one is gone, the tracker's page says so. The choice ends when the tracker is disconnected. GitHub Issues counts only for repositories where **Take issues** is on. Issues that a plugin [creates beside another one](plugins.md#create-issues) stay next to that one.
+
+## Issues for work that begins in Paws
+
+With a tracker connected, work that begins in Paws gets its own issue there right before it starts. That counts for **New work**, a schedule, a plugin's report, a workflow, a connected app and an MCP client, whether a person starts it or it starts by itself. From then on it is work on that issue: it has the issue's key, branch and status, and its labels and team pick its [flow](issue-flows.md). The first Paws key still opens it. In a workspace of a Linear organization, only the people of the issue's Linear team see the work from then on.
+
+- Nothing leaves Paws before the start. A saved proposal, a report or a schedule run that nobody started makes no issue.
+- The issue holds the title, the text, the acceptance criteria and a link to the work. Paws creates it, nobody is assigned and it names no person. Names in the text of a plugin or an app notify nobody. Assigning the issue to Paws later starts nothing twice.
+- Follow-ups, review findings and the parts of a [split](issue-flows.md#sub-issues) stay in Paws and get no issue.
+- In a repository where no connected tracker has a place for it, the work starts without an issue.
+
+Until the issue exists, the backlog says what the work waits for, and its agent doesn't start. When the tracker doesn't answer, Paws tries again after 1, 5 and 15 minutes and then every hour. **Try now** does it at once. When somebody has to do something first, such as choosing the place, the backlog says what. Select **Start** again after that.
+
+If the tracker's answer got lost, Paws looks for the issue before it makes another. If it finds none, or the issue was closed before Paws read it, it can't be sure, and a person decides with **Name the issue** in the backlog: enter the key or address of the issue that is there, or select **Make a new issue**.
+
 ## Start work from GitHub Issues
 
 An admin first [installs the plugin](plugins.md#install-a-plugin) `@pmdroid/paws-plugin-github-issues`. Then open **Workspace › Plugins › GitHub Issues**, select **Edit** next to a repository, turn on **Take issues** and save. The table lists the repositories of your GitHub connection. The GitHub App needs read and write access to Issues and a subscription to Issues events. Paws checks this when you save, and the repository stays off with the reason in its row if something is missing. Use the same App for sign-in, installation and webhook delivery. Save the App credentials and webhook secret in **Workspace › Plugins › GitHub**.

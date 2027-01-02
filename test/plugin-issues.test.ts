@@ -117,7 +117,8 @@ test("an issue that shows up late is found on the second look", async () => {
   tracker.failures.set("create", [new Error("lost")]);
   clock.onWait = () =>
     void tracker.createdIssues.set(tracker.createRequests[0]!.id, {
-      ...{ kind: "created", key: "FAKE-9", url: "https://issues.example.test/FAKE-9" },
+      ...{ kind: "created", externalId: "9", key: "FAKE-9" },
+      url: "https://issues.example.test/FAKE-9",
     });
   expect(await ask()).toMatchObject({ kind: "created", key: "FAKE-9" });
   expect(clock.waits).toEqual([30_000]);

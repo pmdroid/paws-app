@@ -17,6 +17,8 @@ Connecting registers a signed webhook on the site. Jira may let only an account 
 
 A plugin can ask Paws to [create an issue](plugins.md#create-issues). Paws fills in the summary and the description. If the project asks for another field in a new issue, Paws creates none, and Jira's page in Paws names the field. Give the field a default value in Jira, or make it optional. The note goes away after the next issue that Paws can create there. The Jira account needs permission to create issues in the project.
 
+An admin can also [choose a project for new issues](setup-without-an-issue-source.md#choose-the-place-for-new-issues) on Jira's page, together with the type of the issue. The list has the projects under **Projects**, or every project that the account sees if that field is empty. Subtask types aren't in it.
+
 The person who connects Jira is linked to the token's account. Anyone else who adds the start label must be an active workspace member who has linked their Jira account. A label added by an app or an automation starts nothing.
 
 ## Link Jira accounts

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   CODE_NEEDS_REPOSITORY,
   isLocalRepository,
@@ -18,10 +19,13 @@ import {
   bindWorkItemRepositorySteps,
   connectedRepositoriesSteps,
   connectedRepositorySteps,
+  FORM_KEY,
   getWorkItemSteps,
   insertProposedWorkSteps,
   listLocalRepositoriesSteps,
+  listWorkGroupChildrenSteps,
   markWorkStartedSteps,
+  openFlowSteps,
   reviseProposedWorkSteps,
   storedWorkspaceModeSteps,
   workspaceMemberSteps,
@@ -30,6 +34,11 @@ import {
   resolveMcpStartRequestSteps,
   workStartForKeySteps,
   workStartSteps,
+  askWorkIssueSteps,
+  sayWorkIssueSteps,
+  stopWorkIssueSteps,
+  workIssueSteps,
+  workItemParentSteps,
   trackerLabel,
   WorkItemChangedError,
   WorkStartKeyTakenError,
@@ -50,9 +59,11 @@ import {
   beginFlowSteps,
   flowElsewhereSteps,
   flowFrontSteps,
+  handedAgainSteps,
   issueChangedSteps,
 } from "../issue-flows";
 import { canStartWork } from "../workspace";
+import type { StartWait } from "./waits";
 
 export type StartRefusal = {
   reason:
@@ -63,7 +74,8 @@ export type StartRefusal = {
     | "not_proposed"
     | "approval"
     | "changed"
-    | "flow";
+    | "flow"
+    | "issue";
   message: string;
 };
 
@@ -89,6 +101,8 @@ export type SaveWorkInput = {
   createOnly?: boolean;
   needsApproval?: boolean;
   proposedPriority?: ProposedPriority | null;
+  /* Invariant: Part of other work, so it stays in Paws and gets no tracker issue. */
+  inPaws?: boolean;
   now?: number;
 };
 
@@ -103,19 +117,21 @@ export type StartWorkInput = {
   itemId: string;
   expectedVersion?: number;
   fromDashboardProposals?: boolean;
-  /* Security: Only the run of the issue's flow names itself, once it has come to the agent. */
+  /* Security: Only the run of the work's flow names itself, once it has come to the agent. */
   flow?: { run: string; content: string };
+  /* Invariant: Only the search for a place, which found no tracker for this work, says so. */
+  withoutIssue?: true;
   now?: number;
 };
 
 export type StartWorkResult =
   | ({ ok: true; started: boolean; waits?: never } & SavedWork)
-  /* Invariant: The issue has its flow, and the flow asks for something before the agent starts. */
-  | ({ ok: true; started: false; waits: { run: string } } & SavedWork)
+  /* Invariant: The start counts, and the agent begins by itself once this is over. */
+  | ({ ok: true; started: false; waits: StartWait } & SavedWork)
   | { ok: false; refusal: StartRefusal };
 
-/* Security: The kinds of saved work that a member's Start in the dashboard approves: a person's proposal, a scheduled run and a plugin's report of a failure. Any other kind, such as work added through MCP, needs its own approval first. */
-const START_APPROVES = ["proposal:", "schedule:", "signal:"];
+/* Security: The kinds of saved work that a member's Start in the dashboard approves: a person's proposal or form, a scheduled run and a plugin's report of a failure. Any other kind, such as work added through MCP, needs its own approval first. */
+const START_APPROVES = ["proposal:", FORM_KEY, "schedule:", "signal:"];
 
 const MAX_TITLE = 200;
 const MAX_KEY = 200;
@@ -237,6 +253,7 @@ export function* saveWorkSteps(q: Q, input: SaveWorkInput): Steps<SaveWorkResult
     needsApproval: input.needsApproval === true,
     proposedBy: input.actor.userId,
     proposedPriority: input.proposedPriority ?? null,
+    inPaws: input.inPaws === true,
     now,
   });
   if (input.sourceScope?.leadUserId)
@@ -333,8 +350,88 @@ function* resolveSupersededStartRequestSteps(
   });
 }
 
+/* Why: Starting work that waits for its flow is the way on when the agent could not start, as `handedAgainSteps` says. Gives
+ * the run that it waits for, or null. */
+export function* startAgainSteps(
+  q: Q,
+  actor: StartActor,
+  itemId: string,
+  now: number,
+): Steps<string | null> {
+  const usable = function* (tx: Q, userId: string): Steps<boolean> {
+    return (yield* actorRefusalSteps(tx, { ...actor, userId })) === null;
+  };
+  return yield* handedAgainSteps(q, itemId, actor.userId, usable, now);
+}
+
 /* Invariant: Start a proposed work item: check the caller, the approval where one is needed, the repository, and that the request did not change since it was approved. Then give the item its session, make the caller its owner and queue it, exactly once. A second start returns the started item. */
+/* Invariant: The sub-issues that wait together with this work. One that was closed meanwhile or still needs an approval isn't
+ * among them, and neither is one that waits for a flow of its own. */
+export function* waitingChildrenSteps(q: Q, itemId: string): Steps<WorkItemRecord[]> {
+  const waiting: WorkItemRecord[] = [];
+  for (const { id, state } of yield* listWorkGroupChildrenSteps(q, itemId)) {
+    if (state !== "proposed") continue;
+    const item = yield* getWorkItemSteps(q, id);
+    const start = yield* workStartSteps(q, id);
+    if (!item || !start || (yield* openFlowSteps(q, id))) continue;
+    if (start.needsApproval && start.approvedVersion !== start.version) continue;
+    waiting.push(item);
+  }
+  return waiting;
+}
+
+class ChildRefused extends Error {
+  constructor(readonly refusal: StartRefusal) {
+    super(refusal.message);
+  }
+}
+
+/* Why: The reason shows up where the whole work was started, so it says which part it is about. */
+export const childRefusal = (child: WorkItemRecord, refusal: StartRefusal): StartRefusal => ({
+  ...refusal,
+  message: `${child.issue?.key ?? child.key} can't start. ${refusal.message}`,
+});
+
+/* Invariant: Starts the work together with the sub-issues that wait for it, or nothing. Each has a flow of its own, and one that
+ * waits for its flow doesn't hold up the others. */
 export function* startWorkSteps(q: Q, input: StartWorkInput): Steps<StartWorkResult> {
+  const { actor, itemId } = input;
+  try {
+    return yield* q.transaction(function* (tx): Steps<StartWorkResult> {
+      const own = yield* startOwnSteps(tx, input);
+      if (!own.ok || !own.started) return own;
+      const now = input.now ?? Date.now();
+      for (const child of yield* waitingChildrenSteps(tx, itemId)) {
+        const started = yield* startWorkSteps(tx, { actor, itemId: child.id, now });
+        if (!started.ok) throw new ChildRefused(childRefusal(child, started.refusal));
+      }
+      return own;
+    });
+  } catch (error) {
+    if (!(error instanceof ChildRefused)) throw error;
+    return { ok: false, refusal: error.refusal };
+  }
+}
+
+const BEING_MADE = "Paws is creating the tracker issue right now. Try again in a moment.";
+
+/* Why: While the tracker is asked, the text and the work must stay as they were sent. */
+function* issueBeingMadeSteps(q: Q, itemId: string, now: number): Steps<boolean> {
+  return ((yield* workIssueSteps(q, itemId))?.lockedUntil ?? 0) > now;
+}
+
+/* Invariant: Work that begins here gets its tracker issue before anything else of its start, because the labels and the team of the issue pick its workflow. */
+function* issueComesFirstSteps(
+  q: Q,
+  { item, start }: SavedWork,
+  input: StartWorkInput,
+): Steps<boolean> {
+  if (!q.newIssues || item.issue || start.inPaws || input.flow || input.withoutIssue) return false;
+  if ((yield* openFlowSteps(q, item.id)) || (yield* workItemParentSteps(q, item.id))) return false;
+  return yield* q.newIssues(q, start.workspaceId);
+}
+
+function* startOwnSteps(q: Q, input: StartWorkInput): Steps<StartWorkResult> {
   // Invariant: The lock order is the work item, then the run of its flow, then its start request.
   yield* lockWorkItemStateSteps(q, input.itemId);
   const saved = yield* savedWorkSteps(q, input.actor.workspaceId, input.itemId);
@@ -363,12 +460,16 @@ export function* startWorkSteps(q: Q, input: StartWorkInput): Steps<StartWorkRes
     return refuse("changed", "The work changed after you looked at it. Check it again first.");
   const checked = yield* repositoryCheckSteps(q, input.actor.workspaceId, start.repository);
   if (!checked.ok) return checked;
-  const front = yield* flowFrontSteps(q, saved, input.flow);
-  if (front.kind === "refused") return refuse("flow", front.message);
   const now = input.now ?? Date.now();
+  const issueFirst = yield* issueComesFirstSteps(q, saved, input);
+  if (issueFirst && (yield* workIssueSteps(q, start.itemId))?.state === "uncertain")
+    return refuse(
+      "issue",
+      "The tracker may have made an issue for this work, and Paws can't find it. Open the work to name that issue, or to have a new one made.",
+    );
+  const front = issueFirst ? null : yield* flowFrontSteps(q, saved, input.flow);
+  if (front?.kind === "refused") return refuse("flow", front.message);
   if (start.needsApproval && start.approvedVersion !== start.version) {
-    if (start.approvedVersion !== null)
-      return refuse("changed", "The work changed after it was approved. It needs a new approval.");
     if (
       input.fromDashboardProposals &&
       START_APPROVES.some((kind) => start.idempotencyKey.startsWith(kind))
@@ -381,6 +482,8 @@ export function* startWorkSteps(q: Q, input: StartWorkInput): Steps<StartWorkRes
       });
       if (!approved)
         return refuse("changed", "The work changed after you looked at it. Check it again first.");
+    } else if (start.approvedVersion !== null) {
+      return refuse("changed", "The work changed after it was approved. It needs a new approval.");
     } else {
       return refuse("approval", "This work waits for an approval before it starts.");
     }
@@ -389,6 +492,19 @@ export function* startWorkSteps(q: Q, input: StartWorkInput): Steps<StartWorkRes
     resolveSupersededStartRequestSteps(q, {
       ...{ actor: input.actor, itemId: start.itemId, resolution: "started" as const, now },
     });
+  if (front === null) {
+    const { itemId, workspaceId, version } = start;
+    const startedBy = input.actor.userId;
+    const ask = { itemId, workspaceId, startedBy, version, requestId: randomUUID() };
+    yield* askWorkIssueSteps(q, ask, now);
+    if (input.fromDashboardProposals) yield* resolved();
+    return { ok: true, started: false, waits: { issue: true }, ...saved };
+  }
+  if (saved.item.issue) yield* sayWorkIssueSteps(q, start.itemId, null, now);
+  if (front.kind === "again") {
+    yield* startAgainSteps(q, input.actor, start.itemId, now);
+    return { ok: true, started: false, waits: { run: front.run }, ...saved };
+  }
   if (front.kind === "take" && !front.first) {
     const { userId } = input.actor;
     const run = yield* beginFlowSteps(q, saved, front.flow, { userId, first: false }, now);
@@ -423,17 +539,25 @@ class SaveAndStartRefused extends Error {
   }
 }
 
-export function* saveAndStartWorkSteps(q: Q, input: SaveWorkInput): Steps<StartWorkResult> {
+/* Invariant: `saved` is there when the work stays proposed, so a person can start it once the reason is gone. */
+export type SaveAndStartResult =
+  | Extract<StartWorkResult, { ok: true }>
+  | { ok: false; refusal: StartRefusal; saved?: SavedWork };
+
+export function* saveAndStartWorkSteps(q: Q, input: SaveWorkInput): Steps<SaveAndStartResult> {
   try {
-    return yield* q.transaction(function* (tx) {
+    return yield* q.transaction(function* (tx): Steps<SaveAndStartResult> {
       const saved = yield* saveWorkSteps(tx, { ...input, needsApproval: false });
       if (!saved.ok) return saved;
+      const { item, start } = saved;
       const started = yield* startWorkSteps(tx, {
         actor: input.actor,
-        itemId: saved.item.id,
-        expectedVersion: saved.start.version,
+        itemId: item.id,
+        expectedVersion: start.version,
         ...(input.now !== undefined ? { now: input.now } : {}),
       });
+      if (!started.ok && started.refusal.reason === "flow")
+        return { ...started, saved: { item, start } };
       // Invariant: A new proposal that fails admission (repository or actor changed) must not commit.
       if (saved.created && !started.ok) throw new SaveAndStartRefused(started);
       return started;
@@ -467,6 +591,8 @@ export function* reviseWorkSteps(q: Q, input: ReviseWorkInput): Steps<StartWorkR
   if (saved === null) return refuse("not_found", "Paws has no such work in this workspace.");
   if (saved.item.state !== "proposed" || saved.start.startedAt !== null)
     return refuse("not_proposed", "Only work that has not started can change.");
+  const now = input.now ?? Date.now();
+  if (yield* issueBeingMadeSteps(q, input.itemId, now)) return refuse("issue", BEING_MADE);
   const actor = yield* actorRefusalSteps(q, input.actor);
   if (actor) return { ok: false, refusal: actor };
   const member = yield* workspaceMemberSteps(q, input.actor.workspaceId, input.actor.userId);
@@ -504,7 +630,6 @@ export function* reviseWorkSteps(q: Q, input: ReviseWorkInput): Steps<StartWorkR
     const no = input.byFlow ? null : yield* flowElsewhereSteps(q, input.itemId, repository);
     if (no) return refuse("flow", no);
   }
-  const now = input.now ?? Date.now();
   const expectedVersion = input.expectedVersion ?? saved.start.version;
   const changed = yield* reviseProposedWorkSteps(
     q,
@@ -548,6 +673,7 @@ export function* reviseWorkSteps(q: Q, input: ReviseWorkInput): Steps<StartWorkR
     resolution: "changed",
     now,
   });
+  yield* stopWorkIssueSteps(q, input.itemId, now);
   if (!input.byFlow) yield* issueChangedSteps(q, input.itemId, now);
   return { ok: true, started: false, ...latest };
 }
@@ -592,6 +718,8 @@ export function* dismissWorkSteps(
     return { ok: true, started: false, ...saved };
   if (saved.item.state !== "proposed" || saved.start.startedAt !== null)
     return refuse("not_proposed", "Only work that has not started can be dismissed.");
+  const now = input.now ?? Date.now();
+  if (yield* issueBeingMadeSteps(q, input.itemId, now)) return refuse("issue", BEING_MADE);
   const actor = yield* actorRefusalSteps(q, input.actor);
   if (actor) return { ok: false, refusal: actor };
   if (input.requireProposer) {
@@ -604,7 +732,7 @@ export function* dismissWorkSteps(
   }
   if (!(yield* claimProposedWorkSteps(q, input.itemId, input.expectedVersion)))
     return refuse("changed", "The work changed after you looked at it. Check it again first.");
-  const now = input.now ?? Date.now();
+  yield* stopWorkIssueSteps(q, input.itemId, now);
   const item = yield* applyWorkItemEventSteps(q, input.itemId, "cancel", { now });
   yield* resolveSupersededStartRequestSteps(q, {
     actor: input.actor,
@@ -637,7 +765,7 @@ export function startWork(store: Db, input: StartWorkInput): Promise<StartWorkRe
   return retryRacedWrite(store, (q) => startWorkSteps(q, input));
 }
 
-export function saveAndStartWork(store: Db, input: SaveWorkInput): Promise<StartWorkResult> {
+export function saveAndStartWork(store: Db, input: SaveWorkInput): Promise<SaveAndStartResult> {
   return retryRacedWrite(store, (q) => saveAndStartWorkSteps(q, input));
 }
 

@@ -13,7 +13,7 @@ import {
 } from "../db";
 import { journal } from "../journal";
 import type { JsonValue, Signal, SignalAnswer, SignalsPart } from "../plugins";
-import { saveAndStartWorkSteps, saveWorkSteps } from "../work-start";
+import { saveWorkSteps, startWorkSteps } from "../work-start";
 
 type Values = Readonly<Record<string, JsonValue>>;
 type Seen = { itemId: string; at: number };
@@ -82,17 +82,16 @@ export async function acceptSignal(
     const used = count?.day === today ? count.count : 0;
     if (used >= cap) return "cap";
     const start = values.start === "start" && !previous;
-    const input = {
-      actor: { workspaceId, userId: String(values.start_as) },
+    const actor = { workspaceId, userId: String(values.start_as) };
+    const result = yield* saveWorkSteps(q, {
+      actor,
       repository,
-      mode: "code" as const,
       title: title.replace(/[\r\n]+/g, " ").slice(0, 200),
       brief,
       needsApproval: !start,
       now,
       idempotencyKey: `signal:${source}:${hash(fingerprint)}:${Math.floor(now / HOUR)}`,
-    };
-    const result = start ? yield* saveAndStartWorkSteps(q, input) : yield* saveWorkSteps(q, input);
+    });
     if (!result.ok) return "refused";
     const itemId = result.item.id;
     /* Security: People outside Paws can shape what a plugin reports, so a person approves the exact commit before it merges. */
@@ -102,7 +101,10 @@ export async function acceptSignal(
     yield* save(key + "cap", { day: today, count: used + 1 });
     yield* save(seenKey, { itemId, at: now });
     yield* save(detailsKey(itemId), { source, fingerprint });
-    return start ? "started" : "proposed";
+    if (!start) return "proposed";
+    // Why: A report must not get lost, so work that can't start now stays for a person to start.
+    const did = yield* startWorkSteps(q, { actor, itemId, now });
+    return did.ok && !did.waits ? "started" : "proposed";
   });
 }
 

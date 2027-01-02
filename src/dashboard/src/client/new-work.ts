@@ -79,7 +79,19 @@ export type ProposedWork = {
   proposedByName?: string | null;
   /* Invariant: Set while the issue waits for its flow. Then Start does nothing, because the flow starts the agent. */
   flow?: StatusItemFlow;
+  /* Invariant: Set while the work waits for its tracker issue, or when somebody has to start it again. */
+  newIssue?: NewIssueWait;
 };
+
+export type NewIssueWait = { state: "creating" | "lost" | "stopped"; line: string };
+
+const WAIT_STATES: readonly string[] = ["creating", "lost", "stopped"];
+
+/* Why: What the button beside waiting work does. */
+export function startLabel(wait: NewIssueWait | undefined): string {
+  if (wait?.state === "creating") return "Try now";
+  return wait?.state === "lost" ? "Name the issue" : "Start";
+}
 
 export type WorkTemplate = {
   id: string;
@@ -212,6 +224,7 @@ function parsedProposal(value: unknown): ProposedWork | null {
   const itemId = text("itemId");
   const key = text("key");
   const version = value["version"];
+  const wait = value["newIssue"];
   if (itemId === null || key === null || typeof version !== "number") return null;
   return {
     itemId,
@@ -226,6 +239,9 @@ function parsedProposal(value: unknown): ProposedWork | null {
     ...(typeof value.proposedAt === "number" ? { proposedAt: value.proposedAt } : {}),
     proposedByName: text("proposedByName"),
     ...(value.flow === undefined ? {} : { flow: readFlow(value.flow, "proposal.flow") }),
+    ...(record(wait) && WAIT_STATES.includes(String(wait["state"]))
+      ? { newIssue: { state: wait["state"] as NewIssueWait["state"], line: String(wait["line"]) } }
+      : {}),
   };
 }
 
@@ -435,10 +451,12 @@ function proposalFieldBody(fields: NewWorkFields) {
   };
 }
 
-export type NewWorkSubmit = ((
-  fields: NewWorkFields,
-) => Promise<
-  { ok: true; key: string; admission?: "queued" | "accepted" } | { ok: false; error: string }
+type WaitNotice = { message: string; path: string | null };
+
+export type NewWorkSubmit = ((fields: NewWorkFields) => Promise<
+  | { ok: true; key: string; admission?: "queued" | "accepted"; waits?: WaitNotice }
+  /* Invariant: `saved` names the work when it could not start but stays in the backlog. */
+  | { ok: false; error: string; saved?: string }
 >) & {
   reset(): void;
 };
@@ -468,22 +486,34 @@ export function createNewWorkSubmit(
           typeof answer === "object" && answer !== null ? (answer as Record<string, unknown>) : {};
         if (!response.ok) {
           if (response.status === 401) clearAllTextDrafts();
+          const saved = answerRecord["saved"];
+          if (typeof saved === "string") clientToken = null;
           return {
             ok: false as const,
             error:
               typeof answerRecord["error"] === "string"
                 ? answerRecord["error"]
                 : "The work could not start.",
+            ...(typeof saved === "string" ? { saved } : {}),
           };
         }
         if (typeof answerRecord["key"] !== "string")
           return { ok: false as const, error: "Paws returned no work item." };
         clientToken = null;
         const admission = answerRecord["admission"];
+        const waits = answerRecord["waits"];
         return {
           ok: true as const,
           key: answerRecord["key"],
           ...(admission === "queued" || admission === "accepted" ? ({ admission } as const) : {}),
+          ...(record(waits) && typeof waits["message"] === "string"
+            ? {
+                waits: {
+                  message: waits["message"],
+                  path: typeof waits["path"] === "string" ? waits["path"] : null,
+                },
+              }
+            : {}),
         };
       } catch (error) {
         journalCaught(error, "new-work.submit.fetch", null);
@@ -517,6 +547,14 @@ function newWorkRequest(
   for (const file of files) form.append("file", file, file.name);
   return { method: "POST", headers: { "x-paws-csrf": csrf }, body: form };
 }
+
+/* Why: The tracker may have made the issue before its answer got lost. Only a person can say which one it is. */
+export function renderLostIssue({ itemId, newIssue }: ProposedWork): string {
+  if (newIssue?.state !== "lost") return "";
+  return `<div class="work-panel-note" data-lost-issue data-proposal-item="${esc(itemId)}"><p>${esc(newIssue.line)}. If you find it there, name it here. If it isn't there, have a new one made.</p><label>Key or address of the issue<input type="text" data-lost-issue-key maxlength="500"></label><button type="button" class="btn sm" data-proposal-action="name-issue">Use this issue</button> <button type="button" class="btn sm" data-proposal-action="new-issue">Make a new issue</button></div>`;
+}
+
+const waiting = (work: ProposedWork) => work.flow !== undefined || work.newIssue !== undefined;
 
 async function postProposal(
   body: unknown,
@@ -1309,7 +1347,7 @@ function readerPanel(open: (key: string) => Promise<void>, onProposalsChanged?: 
       renderMarkup(
         slot,
         editing
-          ? `<div class="backlog-editing" data-proposal-item="${esc(editing.itemId)}"><strong>Editing ${esc(editing.key)}</strong><button type="button" data-proposal-action="dismiss">Remove from backlog</button></div>`
+          ? `<div class="backlog-editing" data-proposal-item="${esc(editing.itemId)}"><strong>Editing ${esc(editing.key)}</strong><button type="button" data-proposal-action="dismiss">Remove from backlog</button></div>${renderLostIssue(editing)}`
           : "",
       );
   }
@@ -1414,7 +1452,7 @@ function readerPanel(open: (key: string) => Promise<void>, onProposalsChanged?: 
         });
         if (!root) return;
         if (!started.ok) return showError(started.error);
-        updateProposal(started.proposal, !started.proposal.flow);
+        updateProposal(started.proposal, !waiting(started.proposal));
         if (editing?.itemId === target.itemId) clearEditing();
         showFiles([]);
         closeWorkPanel(NEW_WORK_PANEL);
@@ -1423,6 +1461,16 @@ function readerPanel(open: (key: string) => Promise<void>, onProposalsChanged?: 
       }
       const result = await submit(fields);
       if (!root) return;
+      if (!result.ok && result.saved) {
+        clearNewDraft();
+        form.reset();
+        showFiles([]);
+        editingTemplate = null;
+        await loadProposals();
+        return showError(
+          `${result.saved} is saved in the backlog but did not start. ${result.error}`,
+        );
+      }
       if (!result.ok) return showError(result.error);
       clearNewDraft();
       form.reset();
@@ -1435,11 +1483,18 @@ function readerPanel(open: (key: string) => Promise<void>, onProposalsChanged?: 
         notice.className =
           "fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-lg border bg-background px-4 py-3 text-sm shadow-md";
         notice.setAttribute("role", "status");
-        notice.textContent =
-          result.key +
-          (result.admission === "queued"
-            ? " accepted and queued."
-            : " accepted. Open the issue for its current status.");
+        notice.textContent = result.waits
+          ? `${result.key}: ${result.waits.message}`
+          : result.key +
+            (result.admission === "queued"
+              ? " accepted and queued."
+              : " accepted. Open the issue for its current status.");
+        if (result.waits?.path) {
+          const link = document.createElement("a");
+          link.href = result.waits.path;
+          link.textContent = "Open";
+          notice.append(" ", link);
+        }
         document.body.append(notice);
         setTimeout(() => notice.remove(), 5000);
       }
@@ -1455,6 +1510,18 @@ function readerPanel(open: (key: string) => Promise<void>, onProposalsChanged?: 
     if (action === "start" && editing?.itemId === itemId) return sendFields("start");
     const proposal = proposals.find((entry) => entry.itemId === itemId);
     if (!proposal) return;
+    if (action === "start" && proposal.newIssue?.state === "lost") {
+      editProposal(itemId);
+      root?.querySelector<HTMLInputElement>("[data-lost-issue-key]")?.focus();
+      return;
+    }
+    const named = root?.querySelector<HTMLInputElement>("[data-lost-issue-key]")?.value.trim();
+    if (action === "name-issue" && !named)
+      return showError("Write the key or the address of the issue.");
+    const answer =
+      action === "name-issue" || action === "new-issue"
+        ? { action: "start", lostIssue: action === "new-issue" ? null : named }
+        : { action };
     showError(null);
     showStatus("");
     setBusy(true);
@@ -1462,11 +1529,11 @@ function readerPanel(open: (key: string) => Promise<void>, onProposalsChanged?: 
       const result = await postProposal({
         itemId: proposal.itemId,
         version: proposal.version,
-        action,
+        ...answer,
       });
       if (!root) return;
       if (!result.ok) return showError(result.error);
-      updateProposal(result.proposal, action === "dismiss" || !result.proposal.flow);
+      updateProposal(result.proposal, action === "dismiss" || !waiting(result.proposal));
       if (editing?.itemId === itemId) clearEditing();
       if (action === "dismiss") {
         showStatus("Removed from backlog.");

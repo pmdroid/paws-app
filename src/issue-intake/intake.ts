@@ -13,6 +13,7 @@ import {
   commitIssueProviderEventsSteps,
   dashboardStart,
   DELEGATION_REFUSAL,
+  issueMadeHereSteps,
   issueProviderCursorSteps,
   nextIssueProviderAttemptSteps,
   newerIssueProviderEventHandledSteps,
@@ -443,9 +444,25 @@ export function createIssueIntake(options: IssueIntakeOptions) {
     const { provider } = entry;
     if (!(await provider.connection()).connected) return { kind: "not_connected" };
     const reading = await readIssue(entry, work.issue, "start_requested");
-    if (reading === null || (await provider.accepts?.(reading.brief)) === false)
+    if (reading === null) return { kind: "not_accepted" };
+    const madeHere = await options.db.run((q) => issueMadeHereSteps(q, work.issue));
+    if (!madeHere && (await provider.accepts?.(reading.brief)) === false)
       return { kind: "not_accepted" };
     return readStart(entry, reading);
+  }
+
+  /* Invariant: The issue that Paws just made for its own work. Nobody assigned it, so the source isn't asked whether it accepts the work. */
+  async function newIssue(made: {
+    instance: string;
+    issue: IssueRef;
+  }): Promise<
+    Awaited<ReturnType<typeof readStart>> | { kind: "not_connected" } | { kind: "not_accepted" }
+  > {
+    const entry = instances.get(made.instance);
+    if (!entry || (await hooks.get(entry.instance)?.active?.()) === false)
+      return { kind: "not_connected" };
+    const reading = await readIssue(entry, made.issue, "start_requested");
+    return reading ? readStart(entry, reading) : { kind: "not_accepted" };
   }
 
   async function dispatch(
@@ -516,6 +533,9 @@ export function createIssueIntake(options: IssueIntakeOptions) {
     }
     const reading = await read();
     if (reading === null) return { outcome: "refused", reason: "the issue can't be read" };
+    // Why: `startAllowed` already answered this, with its own rule for a source that doesn't answer.
+    if (!provider.startAllowed && (await provider.accepts?.(reading.brief)) === false)
+      return { outcome: "refused", reason: "the issue doesn't ask Paws for work" };
     const ready = await readStart(entry, reading);
     if (ready.kind === "refused") return { outcome: "refused", reason: ready.reason };
     if (
@@ -656,6 +676,21 @@ export function createIssueIntake(options: IssueIntakeOptions) {
     provider(instance: string): IssueProvider | undefined {
       return instances.get(instance)?.provider;
     },
+    /* Why: The sources that each take the issues of one repository of this workspace. */
+    repositorySources: (workspaceId: string) =>
+      [...instances.values()].flatMap(({ instance, provider }) => {
+        const own = hooks.get(instance);
+        return own?.repository !== undefined && own.install?.workspaceId === workspaceId
+          ? [
+              {
+                instance,
+                provider,
+                repository: own.repository,
+                active: async () => (await own.active?.()) !== false,
+              },
+            ]
+          : [];
+      }),
     register(entry: IssueProviderInstance, instanceHooks: IssueInstanceHooks = {}) {
       add(entry);
       hooks.set(entry.instance, instanceHooks);
@@ -673,6 +708,7 @@ export function createIssueIntake(options: IssueIntakeOptions) {
     },
     handleWebhook,
     freshIssue,
+    newIssue,
     pollOnce,
     drain: wake,
     start() {

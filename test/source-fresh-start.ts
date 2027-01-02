@@ -55,8 +55,8 @@ export async function pressStartFresh(
       ...(freshIssue ? { freshIssue } : {}),
     },
   );
-  const { error } = (await response!.json()) as { error?: string };
-  return { status: response!.status, error: error ?? null };
+  const { error, waits } = (await response!.json()) as { error?: string; waits?: string };
+  return { status: response!.status, error: error ?? null, ...(waits && { waits }) };
 }
 
 /* Invariant: What holds for Start fresh on work of any issue source. The store holds one started work item of that source. */

@@ -9,7 +9,8 @@ import { reachable } from "./standalone-paws";
 import { startVmHost, type PawsAddresses } from "./standalone-vms";
 
 export const PRICES = ["https://models.dev", "https://openrouter.ai"];
-const COUNT = `echo 12 > widgets.txt && git add -A && git commit -q -m 'Count widgets per shelf' -m '${ADMIN_TRAILER}'`;
+export const commitFile = (file: string) =>
+  `echo 12 > ${file} && git add -A && git commit -q -m 'Count widgets per shelf' -m '${ADMIN_TRAILER}'`;
 const AGENT = `
 import { createFakeAgentProvider } from "${import.meta.resolve("../../../src/plugins")}";
 const agent = createFakeAgentProvider("sample-agent", "plugin");
@@ -101,6 +102,7 @@ export async function addMachine(
   root: string,
   memberUserId: string,
   closers: Closers,
+  command = () => commitFile("widgets.txt"),
 ) {
   const accounts = "/api/runners/agent-accounts";
   const account = await send(accounts, { agent: "sample-agent" });
@@ -113,8 +115,8 @@ export async function addMachine(
   });
   const host = await startVmHost({
     ...{ root, token: offered.token, paws: offered.config as PawsAddresses, agents: installer },
-    steps: (command) =>
-      command.type === "run" ? [{ type: "terminal", command: "sh", args: ["-c", COUNT] }] : [],
+    steps: ({ type }) =>
+      type === "run" ? [{ type: "terminal", command: "sh", args: ["-c", command()] }] : [],
   });
   closers.unshift(host.stop);
   const { runners } = await send("/api/runners");

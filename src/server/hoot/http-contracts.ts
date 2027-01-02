@@ -8,6 +8,8 @@ const work = z.object({
   key: z.string(),
   status: z.union([z.enum(WORK_ITEM_STATES).exclude(["proposed"]), z.literal("not_started")]),
   url: z.string(),
+  /* Invariant: There when the work waits before its agent starts. `url` is the page where a person goes on. */
+  waits: z.object({ message: z.string(), url: z.string().nullable() }).optional(),
 });
 const start = z.strictObject({
   request_id: z.string().regex(/^[0-9a-f]{64}$/),

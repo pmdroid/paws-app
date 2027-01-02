@@ -15,6 +15,7 @@ import {
   workflowFilesSteps,
   workflowSourceSteps,
   workflowTeamsSteps,
+  workIssueSteps,
   workItemParentSteps,
   workStartSteps,
   type Q,
@@ -69,7 +70,7 @@ export function waitsForFlow({ definition, steps }: IssueRun): boolean {
   return ["open", "ready", "failed"].includes(steps[implement]!.state);
 }
 
-/* Why: A file that was never right may stand for a yes that the team wants, so an issue that would have taken it must not
+/* Why: A file that was never right may stand for a yes that the team wants, so work that would have taken it must not
  * silently take another flow. */
 function doorsOf({ definition, text, workflow }: WorkflowFileRow): Pick<FlowShape, "trigger"> {
   if (definition !== null) return definition as FlowShape;
@@ -110,7 +111,7 @@ function* chooseSteps(q: Q, { item, start }: Saved): Steps<Chosen | { refused: s
   if (!source) return { ...shipped, why: "shipped" };
   if (source.commit === null)
     return {
-      refused: `Paws could not read the workflows of ${source.repository} yet. ${source.problem ?? "Hand the issue over again in a few minutes."}`,
+      refused: `Paws could not read the workflows of ${source.repository} yet. ${source.problem ?? "Start the work again in a few minutes."}`,
     };
   const rows = yield* workflowFilesSteps(q, workspaceId);
   const byName = new Map(
@@ -155,8 +156,10 @@ function* chooseSteps(q: Q, { item, start }: Saved): Steps<Chosen | { refused: s
 }
 
 export type Front =
-  /* Invariant: Nothing stands before the start: it takes no flow, or its flow has come to the agent. */
+  /* Invariant: Nothing stands before the start: its flow has come to the agent. */
   | { kind: "none" }
+  /* Invariant: The work waits for this run already, and no tracker can hand it over again. */
+  | { kind: "again"; run: string }
   | { kind: "refused"; message: string }
   /* Invariant: `first` says that the agent is the first step, so the work starts now. */
   | { kind: "take"; flow: Chosen; first: boolean };
@@ -171,20 +174,19 @@ export function* flowFrontSteps(
   flow?: Readonly<{ run: string; content: string }>,
 ): Steps<Front> {
   const { item } = saved;
-  if (!item.issue) return { kind: "none" };
   const open = yield* lockOpenFlowSteps<FlowShape>(q, item.id);
   if (flow)
     return open?.id === flow.run && issueWork(saved).content === flow.content
       ? { kind: "none" }
-      : refused("The issue changed after this step. Its flow has to begin again.");
-  if (open) return refused("This work waits for its flow.");
-  const parent = yield* workItemParentSteps(q, item.id);
-  if (parent) {
-    if (parent.state === "proposed" && (yield* openFlowSteps(q, parent.id)))
-      return refused("This belongs to an issue that waits for its flow.");
-    const begun = yield* workStartSteps(q, parent.id);
-    if (!begun || begun.startedAt !== null) return { kind: "none" };
+      : refused("The work changed after this step. Its flow has to begin again.");
+  if (open) {
+    // Why: Work that began in Paws can change while it waits, and then a person starts it here again.
+    const begunHere = !item.issue || (yield* workIssueSteps(q, item.id)) !== null;
+    return begunHere ? { kind: "again", run: open.id } : refused("This work waits for its flow.");
   }
+  const parent = yield* workItemParentSteps(q, item.id);
+  if (parent?.state === "proposed" && (yield* openFlowSteps(q, parent.id)))
+    return refused("This belongs to work that waits for its flow.");
   const chosen = yield* chooseSteps(q, saved);
   if ("refused" in chosen) return refused(chosen.refused);
   const { when, takes } = chosen.definition.steps[blockOf(chosen.definition)!.implement]!;
@@ -192,7 +194,7 @@ export function* flowFrontSteps(
   return { kind: "take", flow: chosen, first };
 }
 
-/* Invariant: Called with the lock of the item, which has no open run. `userId` handed the issue over, and pays for the work. */
+/* Invariant: Called with the lock of the item, which has no open run. `userId` started the work, and pays for it. */
 export function* beginFlowSteps(
   q: Q,
   saved: Saved,
@@ -220,7 +222,7 @@ export function* beginFlowSteps(
     steps,
     now,
   );
-  if (!run) throw new Error("Another start already gave this issue a flow");
+  if (!run) throw new Error("Another start already gave this work a flow");
   if (!how.first || names.length > 4) yield* wakeRunSteps(q, run.id, "start", now);
   return run.id;
 }
@@ -234,14 +236,14 @@ export function* issueChangedSteps(q: Q, itemId: string, now: number): Steps<voi
   const start = yield* workStartSteps(q, itemId);
   if (!item || !start || issueWork({ item, start }).content === run.content) return;
   assertRunMove(run, "replaced");
-  yield* endWorkflowRunSteps(q, run, "replaced", "The issue changed.", now);
+  yield* endWorkflowRunSteps(q, run, "replaced", "The work changed.", now);
   const { workflow: id, team, definition, commit } = run;
   const flow = { id, team, definition, commit, why: run.why as Chosen["why"] };
   const userId = run.steps[blockOf(definition)!.implement]!.by!;
   yield* beginFlowSteps(q, { item, start }, flow, { userId, first: false }, now);
 }
 
-/* Security: Asked before somebody moves an issue that waits. Null when its flow may work there, or when it has none. */
+/* Security: Asked before somebody moves work that waits. Null when its flow may work there, or when it has none. */
 export function* flowElsewhereSteps(
   q: Q,
   itemId: string,
@@ -259,7 +261,7 @@ export function* flowElsewhereSteps(
     : `The workflow ${run.workflow} is only for the repositories of the team ${run.team}.`;
 }
 
-/* Why: An issue that becomes a sub-issue of another hand-over starts with it, so a question of its own is over. */
+/* Why: Work that becomes a sub-issue begins again together with its parent, so what it waited for alone is over. */
 export function* leaveFlowSteps(q: Q, itemId: string, now: number): Steps<void> {
   const run = yield* lockOpenFlowSteps<FlowShape>(q, itemId);
   if (!run || !waitsForFlow(run)) return;
@@ -267,8 +269,8 @@ export function* leaveFlowSteps(q: Q, itemId: string, now: number): Steps<void> 
   yield* endWorkflowRunSteps(q, run, "replaced", "It now starts with its parent.", now);
 }
 
-/* Why: Handing the issue over again is the way on when the agent could not start, also for somebody else when the first person
- * lost access. It never answers what the flow asks. Gives the run that the issue waits for, or null. */
+/* Why: Starting the work again is the way on when the agent could not start, also for somebody else when the first person
+ * lost access. It never answers what the flow asks. Gives the run that the work waits for, or null. */
 export function* handedAgainSteps(
   q: Q,
   itemId: string,

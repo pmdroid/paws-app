@@ -207,6 +207,7 @@ import {
   WORK_RELATIONS_API_PATH,
   WORK_TEMPLATES_PATH,
 } from "../work-start";
+import { NEW_ISSUE_PLACE_PATH, type LostIssueAnswer } from "../tracker-issues";
 import {
   handleWorkFilesRequest,
   isWorkFilesPath,
@@ -324,6 +325,8 @@ export type ServerOptions = {
   signedInRequests?: SignedInRequests;
   issueIntake?: Pick<IssueIntake, "handleWebhook">;
   issueSources?: Pick<IssueSources, "list" | "callback" | "identity" | "identities">;
+  newIssuePlace?: (request: Request, principal: WorkspacePrincipal) => Promise<Response>;
+  lostIssue?: LostIssueAnswer;
   riskApproval?: (itemId: string) => Promise<{ head: string; detail: string } | null>;
   webhooks?: boolean | (() => boolean);
   db?: Db;
@@ -557,6 +560,8 @@ export function startServer(options: ServerOptions = {}): TlsServer {
           ...(options.signedInRequests ? { signedInRequests: options.signedInRequests } : {}),
           ...(options.issueIntake ? { issueIntake: options.issueIntake } : {}),
           ...(options.issueSources ? { issueSources: options.issueSources } : {}),
+          ...(options.newIssuePlace ? { newIssuePlace: options.newIssuePlace } : {}),
+          ...(options.lostIssue ? { lostIssue: options.lostIssue } : {}),
           issueVmDebug: options.issueVmDebug,
           issueVmProviders: options.issueVmProviders,
           networkSetup: options.networkSetup,
@@ -733,6 +738,8 @@ type Secrets = {
   codeHost?: ServerCodeHost;
   issueIntake?: Pick<IssueIntake, "handleWebhook">;
   issueSources?: ServerOptions["issueSources"];
+  newIssuePlace?: ServerOptions["newIssuePlace"];
+  lostIssue?: ServerOptions["lostIssue"];
   dashboardNow?: ServerOptions["dashboardNow"];
   issueVmDebug?: IssueVmDebug;
   issueVmProviders?: ServerOptions["issueVmProviders"];
@@ -1097,6 +1104,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
           session: access.session,
           sessionIds,
           ...(secrets.workFiles ? { files: workFormFiles(store, secrets.workFiles) } : {}),
+          ...(secrets.lostIssue ? { lostIssue: secrets.lostIssue } : {}),
           machineReady: (q, member) =>
             canCreateIssueVmSteps(q, {
               workspaceId: member.workspaceId,
@@ -1205,6 +1213,11 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       setupRequired: true,
       workspaceReady: workspace !== undefined,
     });
+  if (path === NEW_ISSUE_PLACE_PATH && secrets.newIssuePlace) {
+    if (principal === undefined)
+      return Response.json({ error: "Sign in to Paws." }, { status: 401 });
+    return secrets.newIssuePlace(request, principal);
+  }
   if (
     (path === ISSUE_SOURCES_PATH || path.startsWith(`${ISSUE_SOURCES_PATH}/`)) &&
     secrets.issueSources &&

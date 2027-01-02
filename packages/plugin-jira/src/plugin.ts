@@ -585,7 +585,12 @@ export function createJiraIssueSource(options: JiraIssueSourceOptions = {}): Iss
       }
 
       return {
-        ...jiraNewIssues({ client, context, browse }),
+        ...jiraNewIssues({
+          client,
+          context,
+          browse,
+          allowed: (key) => inProjects(key, settings().projects),
+        }),
 
         async webhook(request) {
           const refused = await verify(context, request.headers, request.body);
@@ -669,6 +674,12 @@ export function createJiraIssueSource(options: JiraIssueSourceOptions = {}): Iss
           return { events, cursor: String(since) };
         },
 
+        named(typed) {
+          const page = browse(client().host, "");
+          const key = typed.toLowerCase().startsWith(page) ? typed.slice(page.length) : typed;
+          const found = /^[a-z][a-z0-9_]*-\d+(?=$|[/?#])/i.exec(key)?.[0].toUpperCase();
+          return found && inProjects(found, settings().projects) ? found : null;
+        },
         async load(externalId, requestOptions) {
           const jira = client();
           const issue = object(

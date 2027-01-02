@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { listJobs, pgSchema, syncSteps, type JobContext, type JobHandler } from "../src/db";
 import { registerInfraCosts } from "../src/infra-costs";
 import { startDashboardFixture } from "./dashboard-fixture";
-import { seed } from "./pglite-fixtures";
+import { seed, workJobs } from "./pglite-fixtures";
 
 const HOUR = 3_600_000;
 const DAY = HOUR * 24;
@@ -101,7 +101,7 @@ test("the daily ledger charges VMs at their plugin's price and runners at nothin
       },
       () => now,
     );
-    const jobs = await listJobs(db);
+    const jobs = await workJobs(db);
     const startup = jobs.find((job) => job.jobKey === "infra-costs.backfill")!;
     const daily = jobs.find((job) => job.jobKey !== "infra-costs.backfill")!;
     expect(daily.runAt).toBe(TODAY + HOUR / 2);

@@ -102,7 +102,8 @@ export function* flowHoldSteps(
   head: string,
 ): Steps<FlowHold | null> {
   const seen = yield* newestFlowSteps<FlowShape>(q, itemId);
-  const block = seen && blockOf(seen.definition);
+  if (!seen) throw new Error(`The work ${itemId} has started and has no workflow run.`);
+  const block = blockOf(seen.definition);
   if (!block || !hasHold(seen.definition, block, at)) return null;
   yield* getWorkItemSteps(q, itemId, true);
   const run = (yield* newestFlowSteps<FlowShape>(q, itemId))!;

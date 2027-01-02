@@ -1,3 +1,4 @@
+import { checkNewWorkIssue } from "./source-new-work";
 import {
   createJiraIssueSource,
   jiraIssueSourceDefinition,
@@ -27,7 +28,7 @@ import {
 } from "../src/plugins";
 import { tempStore } from "./pglite";
 import { seed } from "./pglite-fixtures";
-import { issueAsker, issueClock, seedWork } from "./plugin-issue-fixture";
+import { issueAsker, issueClock, seedWork, sendTwice } from "./plugin-issue-fixture";
 import { savePastSiteCheck } from "./trackers";
 import { wireSourceHost, type TestSourceHost } from "./wire-sources";
 
@@ -75,6 +76,7 @@ type NewIssue = {
 };
 const TASK = { id: "31", name: "Task", subtask: false };
 const SUBTASK = { id: "32", name: "Sub-task", subtask: true };
+const PROJECT = { id: "20001", key: "PAS", name: "Widgets" };
 const field = (fieldId: string, name: string, required = false, hasDefaultValue = false) => ({
   ...{ fieldId, name, required, hasDefaultValue },
 });
@@ -93,6 +95,7 @@ function fakeJira() {
   const newIssues = {
     type: TASK,
     types: [SUBTASK, TASK],
+    project: true,
     screen: [
       field("summary", "Summary", true),
       field("description", "Description"),
@@ -187,12 +190,24 @@ function fakeJira() {
             : { startAt: 0, total: types.length, issueTypes: types },
         );
       }
+      if (path === "/rest/api/3/project/search") {
+        const start = Number(parsed.searchParams.get("startAt"));
+        const projects = [{ id: "20002", key: "OPS", name: "Operations" }, PROJECT];
+        // Why: One project a page, so the next page counts.
+        const values = projects.slice(start, start + 1).map((project) => ({
+          ...project,
+          issueTypes: newIssues.types,
+        }));
+        return Response.json({ startAt: start, isLast: start + 1 >= projects.length, values });
+      }
+      if (path === "/rest/api/3/project/20001" && newIssues.project) return Response.json(PROJECT);
       if (path === "/rest/api/3/issue" && method === "POST") {
         if (newIssues.lose === "before") throw new TypeError("socket closed");
         if (newIssues.status !== 201) return new Response("", { status: newIssues.status });
         const id = String(++sequence);
         const made = { id, key: `PAS-${id}`, creator: "bot-account", created: NOW, ...body };
         newIssues.made.unshift(made);
+        jira.addIssue({ ...body.fields, id, key: made.key });
         if (newIssues.lose === "after") throw new TypeError("socket closed");
         return Response.json({ id, key: made.key }, { status: 201 });
       }
@@ -245,6 +260,7 @@ function fakeJira() {
             issues: (newIssues.shows() ? rows : []).slice(start, end).map((issue) => ({
               id: issue.id,
               key: issue.key,
+              fields: { project: PROJECT },
               properties: Object.fromEntries(
                 issue.properties
                   .filter((entry) => body.properties.includes(entry.key))
@@ -286,7 +302,7 @@ function fakeJira() {
                 { ...link("inwardIssue", issue.id), type: { name: "Relates" } },
               ],
               labels: issue.labels,
-              project: { id: "20001", key: "PAS", name: "Widgets" },
+              project: PROJECT,
               issuetype: newIssues.type,
             },
           });
@@ -717,6 +733,77 @@ describe.each([
     expect((await intake.handleWebhook(INSTANCE, request)).status).toBe(200);
     await intake.drain();
     expect(starts).toEqual([]);
+  });
+
+  test("a new issue goes to the chosen project and type, has no label and nobody assigned, and is made once", async () => {
+    const jira = fakeJira();
+    const { host, intake } = await boot(jira);
+    await connect(host);
+    const provider = intake.provider(INSTANCE)!;
+    const { newIssues } = jira;
+    const first = await provider.places!(null);
+    expect(first).toEqual({ items: [], next: "1" });
+    const { items, next } = await provider.places!(first.next);
+    expect([items, next]).toEqual([[{ id: "20001:31", name: "PAS · Task · Widgets" }], null]);
+
+    const made = await sendTwice(provider, "20001:31", issueClock(NOW), {
+      lose: () => (newIssues.lose = "after"),
+      keep: () => (newIssues.lose = null),
+      count: () => newIssues.made.length,
+    });
+    const { id, key, fields } = newIssues.made[0]!;
+    expect(made as object).toEqual({
+      ...{ kind: "created", externalId: id, key, url: `https://${HOST}/browse/${key}` },
+      project: { id: "20001", name: "Widgets" },
+    });
+    expect(fields).toMatchObject({
+      ...{ project: { id: "20001" }, issuetype: { id: "31" }, assignee: null },
+      summary: "Fix the shelf",
+    });
+    expect(fields).not.toHaveProperty("labels");
+    expect(JSON.stringify(fields["description"])).not.toContain("From ");
+  });
+
+  test("work that begins in Paws gets its issue in the project, and starts from it", async () => {
+    const jira = fakeJira();
+    const { host, intake } = await boot(jira);
+    await connect(host);
+    const { newIssues } = jira;
+    const provider = intake.provider(INSTANCE)!;
+    const source = {
+      instance: INSTANCE,
+      definition: createSource({ fetch: async () => new Response() }).definition,
+      provider,
+    };
+    const { key } = await checkNewWorkIssue(source, "20001:31", {
+      at: NOW,
+      lose: () => (newIssues.lose = "after"),
+      count: () => newIssues.made.length,
+    });
+    expect(key).toBe(newIssues.made[0]!.key);
+  });
+
+  test("a place that is gone, not allowed or asks for more fields makes no issue", async () => {
+    const jira = fakeJira();
+    const { host, intake } = await boot(jira);
+    await connect(host);
+    const { newIssues } = jira;
+    const createIn = (place: string) =>
+      intake.provider(INSTANCE)!.create!({
+        ...{ id: crypto.randomUUID(), place, title: "Fix the shelf", body: "", workUrl: null },
+      });
+    const refused = (text: string) => ({ kind: "refused", reason: expect.stringContaining(text) });
+    expect(await createIn("20009:31")).toMatchObject(refused("project for new issues is gone"));
+    for (const type of ["32", "33"])
+      expect(await createIn(`20001:${type}`)).toMatchObject(refused("issue type for new issues"));
+    newIssues.screen.push(field("customfield_1", "Cost center", true));
+    expect(await createIn("20001:31")).toMatchObject(refused("Cost center"));
+    newIssues.screen.pop();
+    expect(await host.saveSettings("workspace", "jira", { ...SETTINGS, projects: "OPS" })).toEqual(
+      expect.objectContaining({ ok: true }),
+    );
+    expect(await createIn("20001:31")).toMatchObject(refused("may not work in"));
+    expect(newIssues.made).toEqual([]);
   });
 
   test("a subtask as the original gives an ordinary issue", async () => {

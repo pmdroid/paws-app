@@ -23,7 +23,7 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
     delete process.env[EXECUTION_TAG_ENV];
     const result = await runProof("standalone-issue-flow", issueFlow, root);
     expect(result.assertions.filter((entry) => !entry.passed)).toEqual([]);
-    expect(result.assertions.length).toBe(11);
+    expect(result.assertions.length).toBe(13);
   },
   240_000,
 );

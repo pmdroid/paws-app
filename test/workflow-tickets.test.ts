@@ -25,6 +25,12 @@ async function waiting(files = triage, options?: WorldOptions) {
   return w;
 }
 
+/* Invariant: The runs of the ticket and, apart from them, those of the work that one of them started. */
+async function splitRuns(w: World) {
+  const all = await w.runs();
+  return { ticket: all.filter((run) => !run.itemId), work: all.filter((run) => run.itemId) };
+}
+
 test("the same ticket again changes nothing, and a changed one replaces the run that waits", async () => {
   const w = await waiting();
   const [first] = await w.start("pylon", "ticket", ticket());
@@ -44,7 +50,8 @@ test("the same ticket again changes nothing, and a changed one replaces the run 
   expect(await w.start("pylon", "ticket", ticket("storefront", { text: "Third" }))).toEqual([
     second!,
   ]);
-  expect([(await w.runs()).length, (await w.work()).length]).toEqual([2, 1]);
+  const runs = await splitRuns(w);
+  expect([runs.ticket.length, runs.work.length, (await w.work()).length]).toEqual([2, 1, 1]);
 });
 
 test("the old text again after a change starts a third version", async () => {
@@ -90,12 +97,12 @@ test("a press and a changed ticket at the same moment: only one of them counts",
     const change = () => w.start("pylon", "ticket", changed);
     await Promise.all(first === "press" ? [go(), change()] : [change(), go()]);
     await w.drain();
-    const runs = await w.runs();
+    const runs = await splitRuns(w);
     if ((await w.look(id)).state === "replaced") {
-      expect(runs).toHaveLength(2);
+      expect([runs.ticket.length, runs.work.length]).toEqual([2, 0]);
       expect(await w.work()).toEqual([]);
     } else {
-      expect(runs).toHaveLength(1);
+      expect([runs.ticket.length, runs.work.length]).toEqual([1, 1]);
       expect((await w.look(id)).state).toBe("done");
       expect(await w.work()).toHaveLength(1);
     }
@@ -134,7 +141,9 @@ test("two workflows on one ticket, pressed at once on two control planes", async
   for (const { id } of await w.runs()) await w.decide("decide", "go", plan, { id });
   await Promise.all([w.first.drain(), second.drain()]);
   await w.drainTries();
-  expect((await w.runs()).map(({ state }) => state)).toEqual(["done", "done"]);
+  const runs = await splitRuns(w);
+  expect(runs.ticket.map(({ state }) => state)).toEqual(["done", "done"]);
+  expect(runs.work).toHaveLength(1);
   expect(await w.work()).toHaveLength(1);
 });
 

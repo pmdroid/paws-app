@@ -8,7 +8,6 @@ import {
   beginImplementRun,
   getWorkItem,
   insertQueuedItem,
-  listJobs,
   listWorkItemEventRows,
   recoverOnStartup,
   type WorkItemRecord,
@@ -18,6 +17,7 @@ import { workspaceAdmission } from "./fake-workspace";
 import { fixtureRepositoryConfig } from "./fixture-agents";
 import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
+import { workJobs } from "./pglite-fixtures";
 
 async function fixture(stopBeforeChecks = false) {
   const { db, close } = await tempStore();
@@ -83,7 +83,7 @@ for (const stop of ["before checks", "none"]) {
     expect(await recoverOnStartup(db, clock.now() + 1)).toEqual([
       { type: "reverify", resumed: true },
     ]);
-    expect((await listJobs(db)).filter((j) => j.status === "pending").map((j) => j.queue)).toEqual([
+    expect((await workJobs(db)).filter((j) => j.status === "pending").map((j) => j.queue)).toEqual([
       JOB_KIND.reverify,
     ]);
   });

@@ -131,6 +131,8 @@ export function createFakeIssueSource(
           remote.postSessionLink(externalId, link, requestOptions),
         linkPullRequest: (externalId, pull, requestOptions) =>
           remote.linkPullRequest(externalId, pull, requestOptions),
+        places: (cursor, requestOptions) => remote.places!(cursor, requestOptions),
+        create: (issue, requestOptions) => remote.create!(issue, requestOptions),
         closingKeyword: (issue) => remote.closingKeyword(issue),
         async connection() {
           if ((await account()) === null)

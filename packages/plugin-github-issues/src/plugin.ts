@@ -147,15 +147,17 @@ function createGitHubIssuesProvider(options: RepositoryTrackerOptions): IssuePro
     return found.success && found.data.number === n ? found.data : null;
   }
   const address = (n: number) => "https://github.com/" + repository + "/issues/" + n;
-  const created = (n: number): IssueCreateResult => ({
+  /* Why: Work on an issue uses the key of its events. Beside another issue, the key only names the new one in a text. */
+  const created = (n: number, { place }: IssueCreateRequest): IssueCreateResult => ({
     kind: "created",
-    key: external(n),
+    externalId: external(n),
+    key: place === undefined ? external(n) : key(n),
     url: address(n),
   });
   const markOf = (requestId: string) => "<!-- paws-id: " + requestId + " -->";
   /* Invariant: It reads the newest 300 issues at most. With more of them, the answer stays open. */
   async function find(
-    requestId: string,
+    request: IssueCreateRequest,
     since: number,
     opts?: IssueRequestOptions,
   ): Promise<IssueCreateResult> {
@@ -173,26 +175,35 @@ function createGitHubIssuesProvider(options: RepositoryTrackerOptions): IssuePro
           found.success &&
           found.data.performed_via_github_app.id === appId &&
           Date.parse(found.data.created_at) >= since &&
-          found.data.body.includes(markOf(requestId))
+          found.data.body.includes(markOf(request.id))
         )
-          return created(found.data.number);
+          return created(found.data.number, request);
       }
       if (rows.length < 100) break;
     }
     return { kind: "missing" };
   }
-  async function send(request: IssueCreateRequest, opts?: IssueRequestOptions) {
-    const n = numberOf(request.sourceId);
-    let source;
+  /* Invariant: It answers why there can be no new issue, or null. */
+  async function problemOf({ place, sourceId }: IssueCreateRequest, opts?: IssueRequestOptions) {
+    if (place !== undefined && place !== repository)
+      return refused("This repository isn't the place for the new issue.");
     try {
-      source = await read(n, opts);
+      if (sourceId === undefined) await check(opts);
+      else if (!(await read(numberOf(sourceId), opts)))
+        return refused("The original issue is gone on GitHub.");
     } catch (error) {
       return limited(error) ? LIMITED : refused("GitHub didn't answer. Ask again later.");
     }
-    if (!source) return refused("The original issue is gone on GitHub.");
-    if (!(await ready())) return refused("GitHub Issues is disabled or lacks access.");
+    return (await ready()) ? null : refused("GitHub Issues is disabled or lacks access.");
+  }
+  async function send(request: IssueCreateRequest, opts?: IssueRequestOptions) {
+    const problem = await problemOf(request, opts);
+    if (problem) return problem;
+    const { sourceId } = request;
     const links = [
-      "From [" + external(n) + "](" + address(n) + ").",
+      ...(sourceId === undefined
+        ? []
+        : ["From [" + sourceId + "](" + address(numberOf(sourceId)) + ")."]),
       ...(request.workUrl ? ["[Work in Paws](" + request.workUrl + ")."] : []),
     ].join(" ");
     const result = await options.request({
@@ -206,14 +217,17 @@ function createGitHubIssuesProvider(options: RepositoryTrackerOptions): IssuePro
     });
     if (result.status >= 400 && result.status < 500)
       return refused("GitHub refused the new issue (" + result.status + ").");
-    return created(z.object({ number: id }).parse(result.body).number);
+    return created(z.object({ number: id }).parse(result.body).number, request);
   }
   const provider: IssueProvider = {
+    async places() {
+      return { items: [{ id: repository, name: repository }], next: null };
+    },
     async create(request, opts) {
       try {
         return request.checkSince === undefined
           ? await send(request, opts)
-          : await find(request.id, request.checkSince, opts);
+          : await find(request, request.checkSince, opts);
       } catch (error) {
         if (limited(error)) return LIMITED;
         throw error;
@@ -322,11 +336,18 @@ function createGitHubIssuesProvider(options: RepositoryTrackerOptions): IssuePro
         ? { id: actor.id, name: account.data.login, email: null }
         : null;
     },
+    named(text) {
+      const typed = text.toLowerCase();
+      const start = [address, external, key, () => "#0"]
+        .map((write) => write(0).slice(0, -1).toLowerCase())
+        .find((prefix) => typed.startsWith(prefix));
+      const n = Number(/^\d+(?=$|[#?])/.exec(typed.slice(start?.length ?? 0))?.[0]);
+      return id.safeParse(n).success ? external(n) : null;
+    },
     async load(externalId, opts) {
       const n = numberOf(externalId);
       const row = await read(n, opts);
-      if (!row || row.state !== "open" || !row.labels.some((l) => l.name === labels.startLabel))
-        return null;
+      if (!row || row.state !== "open") return null;
       return {
         externalId,
         key: key(n),
@@ -338,6 +359,9 @@ function createGitHubIssuesProvider(options: RepositoryTrackerOptions): IssuePro
           .slice(0, 100),
         url: address(n),
       };
+    },
+    async accepts(brief) {
+      return (brief.labels ?? []).includes(labels.startLabel);
     },
     async setStatus(externalId, status, opts) {
       const n = numberOf(externalId);

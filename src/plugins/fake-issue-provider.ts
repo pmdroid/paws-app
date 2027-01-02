@@ -32,6 +32,7 @@ export const fakeIssueProviderDefinition = definePlugin({
 export const FAKE_SIGNATURE_HEADER = "x-fake-signature";
 export const FAKE_DELIVERY_HEADER = "x-fake-delivery";
 const STALE_MS = 60_000;
+const PLACES_PER_PAGE = 2;
 
 type FakeEventInput = {
   externalId: string;
@@ -88,6 +89,8 @@ export type FakeIssueProvider = IssueProvider & {
   createRequests: IssueCreateRequest[];
   /* Why: The issues that it made, by the id of the request. */
   createdIssues: Map<string, Extract<IssueCreateResult, { kind: "created" }>>;
+  /* Why: Where a new issue can go. One with a place can be loaded afterwards. */
+  newIssuePlaces: { id: string; name: string }[];
   /* Why: Runs after an issue is made. An error here is an answer that gets lost. */
   afterCreate: (() => Promise<void> | void) | null;
   log: IssueProviderEvent[];
@@ -203,6 +206,7 @@ export function createFakeIssueProvider(
     pullLinks: [],
     createRequests: [],
     createdIssues: new Map(),
+    newIssuePlaces: [{ id: "place-1", name: "Place 1" }],
     afterCreate: null,
     log: [],
     connected: { connected: true },
@@ -372,16 +376,37 @@ export function createFakeIssueProvider(
       if (existing >= 0) provider.pullLinks.splice(existing, 1);
       provider.pullLinks.push({ externalId, pull });
     },
+    async places(cursor) {
+      fail("places");
+      const from = Number(cursor ?? 0);
+      const next = from + PLACES_PER_PAGE;
+      return {
+        items: provider.newIssuePlaces.slice(from, next),
+        next: next < provider.newIssuePlaces.length ? String(next) : null,
+      };
+    },
     async create(request) {
       provider.createRequests.push(request);
       fail("create");
       const made = provider.createdIssues.get(request.id);
       if (made) return made;
       if (request.checkSince !== undefined) return { kind: "missing" };
-      if (!provider.issues.has(request.sourceId))
+      const { place, sourceId, title, body } = request;
+      if (sourceId !== undefined && !provider.issues.has(sourceId))
         return { kind: "refused", reason: "The original issue is gone." };
+      const team = provider.newIssuePlaces.find(({ id }) => id === place);
+      if (place !== undefined && !team)
+        return { kind: "refused", reason: "The place for the new issue is gone." };
       const key = `FAKE-NEW-${provider.createdIssues.size + 1}`;
-      const issue = { kind: "created", key, url: `https://issues.example.test/${key}` } as const;
+      const issue = {
+        kind: "created",
+        externalId: `new-${request.id}`,
+        key,
+        url: `https://issues.example.test/${key}`,
+        ...(team ? { team } : {}),
+      } as const;
+      if (team)
+        provider.addIssue({ externalId: issue.externalId, key, title, description: body, team });
       provider.createdIssues.set(request.id, issue);
       await provider.afterCreate?.();
       return issue;

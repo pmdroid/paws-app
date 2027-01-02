@@ -143,9 +143,7 @@ export function createLinearAccessReads(
     },
     async projects(input, options) {
       const teams = await this.teams!(options);
-      const ids = teams
-        .filter(({ id, key }) => input.team === null || id === input.team || key === input.team)
-        .map(({ id }) => id);
+      const ids = teams.filter(inTeam(input.team)).map(({ id }) => id);
       if (!ids.length) return { items: [], next: null };
       const data = await client.query(
         `query PawsRoutingProjects($ids: [ID!]!, $after: String) {
@@ -190,6 +188,12 @@ export function createLinearAccessReads(
     },
   };
 }
+
+/* Invariant: `only` is the id or the key of the one team that this installation works for, or null. */
+export const inTeam =
+  (only: string | null) =>
+  ({ id, key }: { id: string; key: string }) =>
+    only === null || id === only || key === only;
 
 function child(value: unknown, key: string): Record<string, unknown> | null {
   return isRecord(value) && isRecord(value[key]) ? value[key] : null;

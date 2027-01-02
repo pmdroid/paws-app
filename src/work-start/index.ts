@@ -1,5 +1,6 @@
 export {
   IssueStartRefused,
+  linkNewIssueSteps,
   refreshWorkBlockers,
   refreshWorkFromIssue,
   startIssueWorkSteps,
@@ -11,6 +12,7 @@ export {
   actorRefusalSteps,
   approveWork,
   approveWorkSteps,
+  childRefusal,
   dismissWork,
   retryRacedWrite,
   reviseWork,
@@ -21,8 +23,16 @@ export {
   saveWorkSteps,
   startWork,
   startWorkSteps,
+  waitingChildrenSteps,
 } from "./start";
-export type { SaveWorkInput, StartActor, StartRefusal, StartWorkResult } from "./start";
+export type {
+  SaveAndStartResult,
+  SaveWorkInput,
+  StartActor,
+  StartRefusal,
+  StartWorkResult,
+} from "./start";
+export { waitNotice, type StartWait, type WaitNotice } from "./waits";
 export {
   createWorkRelationsRoute,
   handleWorkRequest,

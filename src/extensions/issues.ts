@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { isIssueSourceRateLimit, journalCaught, repositoryIdOf, untilAborted } from "../core";
+import { repositoryIdOf } from "../core";
 import {
   claimPluginIssueSteps,
   finishPluginIssueSteps,
@@ -8,19 +8,15 @@ import {
   sourceIssueOfItemSteps,
   type Db,
 } from "../db";
-import type { IssueAnswer, IssueCreateRequest, IssueCreateResult, IssueProvider } from "../plugins";
+import type { IssueAnswer, IssueCreateRequest, IssueProvider } from "../plugins";
+import { issueWords, sendNewIssue } from "../tracker-issues";
 import type { CreateIssue } from "./own";
 
 const DAILY = 20;
 const DAY_MS = 24 * 60 * 60_000;
-const HOUR_MS = 60 * 60_000;
-const CALL_MS = 30_000;
-const LOOK_AGAIN_MS = 30_000;
 /* Invariant: Longer than the three calls and the wait of one request together. */
 const LOCK_MS = 5 * 60_000;
 const KEY_CHARS = 200;
-const TITLE_CHARS = 200;
-const BODY_CHARS = 20_000;
 
 type Refusal = Extract<IssueAnswer, { kind: "refused" }>["why"];
 const refused = (why: Refusal, reason: string): IssueAnswer => ({ kind: "refused", why, reason });
@@ -29,9 +25,6 @@ const UNCERTAIN: IssueAnswer = {
   reason:
     "The tracker's answer got lost, and Paws can't find the issue. Look in the tracker. If it isn't there, ask again with a new key.",
 };
-
-const cut = (text: string, chars: number) =>
-  text.length <= chars ? text : `${text.slice(0, chars - 1).replace(/[\ud800-\udbff]$/, "")}…`;
 
 export function createPluginIssues(options: {
   store: Db;
@@ -43,27 +36,7 @@ export function createPluginIssues(options: {
 }): CreateIssue {
   const { store } = options;
   const now = options.now ?? Date.now;
-  const wait =
-    options.wait ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms).unref()));
   const running = new Map<string, Promise<IssueAnswer>>();
-
-  /* Invariant: `limited` made nothing. `lost` means that the tracker may have made the issue. */
-  async function ask(
-    provider: IssueProvider,
-    request: IssueCreateRequest,
-  ): Promise<IssueCreateResult | { kind: "limited" } | { kind: "lost" }> {
-    const signal = AbortSignal.timeout(CALL_MS);
-    try {
-      const result = await untilAborted(signal, () => provider.create!(request, { signal }));
-      if (result.kind === "created" && !(result.key && URL.canParse(result.url)))
-        throw new Error("The tracker named no issue.");
-      return result;
-    } catch (error) {
-      if (isIssueSourceRateLimit(error)) return { kind: "limited" };
-      journalCaught(error, `create plugin issue ${request.id}`);
-      return { kind: "lost" };
-    }
-  }
 
   /* Invariant: It runs on when the plugin's own time is over, so an issue that was made is also saved. */
   async function send(
@@ -73,32 +46,19 @@ export function createPluginIssues(options: {
   ): Promise<IssueAnswer> {
     const finish = (result: Parameters<typeof finishPluginIssueSteps>[2]) =>
       store.run((q) => finishPluginIssueSteps(q, request.id, result));
-    const check = { ...request, checkSince: (checkFrom ?? now()) - HOUR_MS };
-    let sure = checkFrom === null;
-    let result = await ask(provider, sure ? request : check);
-    for (const pause of sure ? [0, LOOK_AGAIN_MS] : [LOOK_AGAIN_MS]) {
-      if (result.kind !== "lost" && result.kind !== "missing") break;
-      sure = false;
-      if (pause) await wait(pause);
-      result = await ask(provider, check);
-    }
+    const result = await sendNewIssue(provider, request, checkFrom, options);
     if (result.kind === "created") {
       const { key, url } = result;
       await finish({ state: "created", issueKey: key, issueUrl: url, updatedAt: now() });
       return { kind: "created", key, url };
     }
-    if (result.kind === "lost" || result.kind === "missing") {
+    if (result.kind === "uncertain") {
       await finish({ state: "uncertain", updatedAt: now() });
       return UNCERTAIN;
     }
     // Invariant: After a lost answer the next ask looks for the issue first. Without one it sends again.
-    await finish({ lockedUntil: sure ? null : 0 });
-    return refused(
-      "unavailable",
-      result.kind === "limited"
-        ? "The tracker takes no more requests right now. Ask again later."
-        : result.reason,
-    );
+    await finish({ lockedUntil: result.sure ? null : 0 });
+    return refused("unavailable", result.reason);
   }
 
   return async (owner, place, issue) => {
@@ -175,8 +135,7 @@ export function createPluginIssues(options: {
       {
         id: requestId,
         sourceId: source.externalId,
-        title: cut(title, TITLE_CHARS),
-        body: cut(issue.body, BODY_CHARS),
+        ...issueWords(title, issue.body),
         workUrl: options.workUrl(itemId),
       },
       checkFrom,

@@ -11,6 +11,7 @@ import { createPortal } from "react-dom";
 import { journalCaught } from "../journal";
 import { AgentDefaultProvider, type DefaultProvider } from "./agent-provider";
 import { CodeHostSetupPart } from "./code-host-page";
+import { NewIssuePlace } from "./new-issue-place";
 import { ProbeCollections } from "./probe-collections";
 import { ProviderBilling } from "./provider-billing";
 import { PluginLog, PluginRemoval } from "./plugin-log";
@@ -969,6 +970,14 @@ export function PluginPage({
             }}
           />
           <CodeHostSetupPart id={id} setup={!head} />
+          {head && kind === "issue-provider" && plugin.canEdit && (
+            <NewIssuePlace
+              engine={engine}
+              source={name}
+              revision={data}
+              saved={() => run(() => load("form"))}
+            />
+          )}
           {head && plugin.repository && (
             <RepositoryValues
               engine={engine}

@@ -1,5 +1,5 @@
 import { and, asc, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
-import { DEFAULT_LEASE_MS, type Checkpoint, type CloseoutStepState } from "../core";
+import { DEFAULT_LEASE_MS, type CloseoutStepState } from "../core";
 import { redactAgentText } from "../runner-protocol";
 import { agentLabel } from "./agent-id";
 import type { Q, Steps } from "./db";
@@ -15,11 +15,11 @@ import { itemPhaseSourcesSteps, type ItemPhaseSources } from "./item-phase-sourc
 import { executionJobKey } from "./jobs";
 import { fixTriesSteps, type FixTries } from "./restart";
 import { listWaitsSteps, type WaitRecord } from "./wait-record";
+import { newIssueFact, type NewIssueFact } from "./work-issue";
 import type { WorkflowRunHead, WorkflowStepRow } from "./workflows";
 
 export type StatusItem = Readonly<{
   acceptedHead: string | null;
-  checkpoint: Checkpoint["phase"] | null;
   /* Invariant: The name of the agent that has the work now. */
   agent: string | null;
   /* Invariant: Whose work it is. Before anybody started it, that is the person who wrote or handed it over. */
@@ -55,6 +55,8 @@ export type StatusItem = Readonly<{
   tries: FixTries | null;
   /* Invariant: The work was split, and a sub-issue of it is not merged yet. */
   parts: boolean;
+  /* Invariant: The tracker issue that Paws makes before this work starts. Null once the work has it, or when nobody started the work. */
+  newIssue: NewIssueFact | null;
 }>;
 export type StatusItems = Readonly<{
   phases: ItemPhaseSources;
@@ -149,20 +151,25 @@ export function* statusItemsSteps(
   now: number,
 ): Steps<StatusItems> {
   const { workItem: i, workStart: w, workspaceUser: u, itemPullRequest: p } = q.t;
-  const { question, fixRecord, run, issueSplit: s } = q.t;
+  const { question, fixRecord, run, issueSplit: s, workIssue: n } = q.t;
   const ids = [...itemIds];
   const phases = yield* itemPhaseSourcesSteps(q, ids, now);
   const rows = yield* q.all(
     q.orm
       .select({
-        ...{ id: i.id, acceptedHead: i.acceptedHead, checkpoint: i.checkpoint },
+        ...{ id: i.id, acceptedHead: i.acceptedHead },
         ...{ owner: i.ownerUserId, proposedBy: w.proposedBy, draft: p.draft },
         ...{ pullNumber: p.pullNumber, agent: run.agent },
+        newIssue: {
+          ...{ state: n.state, label: n.label, reason: n.reason },
+          ...{ nextAt: n.nextAt, updatedAt: n.updatedAt, createdAt: n.createdAt },
+        },
       })
       .from(i)
       .leftJoin(w, eq(w.itemId, i.id))
       .leftJoin(p, eq(p.itemId, i.id))
       .leftJoin(run, eq(run.id, i.currentRunId))
+      .leftJoin(n, and(eq(n.itemId, i.id), eq(i.state, "proposed")))
       .where(inArray(i.id, ids)),
   );
   const starters = rows.flatMap(({ owner, proposedBy }) => owner ?? proposedBy ?? []);
@@ -218,13 +225,12 @@ export function* statusItemsSteps(
       ),
   );
   const split = new Set(splits.map(({ itemId }) => itemId));
-  const items = rows.map(({ id, acceptedHead, checkpoint, owner, proposedBy, draft, ...row }) => {
+  const items = rows.map(({ id, acceptedHead, owner, proposedBy, draft, ...row }) => {
     const publish = deliveries.get(`${PULL_EXECUTION}:${id}`)?.input as PullInput | undefined;
     const merge = deliveries.get(`${MERGE_EXECUTION}:${id}`);
     const starter = owner ?? proposedBy;
     const item: StatusItem = {
       acceptedHead,
-      checkpoint: (checkpoint as Checkpoint | null)?.phase ?? null,
       starter: starter === null ? null : { id: starter, name: names.get(starter) ?? null },
       agent: row.agent === null ? null : agentLabel(q, row.agent),
       pull: draft === null ? null : draft ? "draft" : "open",
@@ -237,6 +243,7 @@ export function* statusItemsSteps(
       rounds: (rounds.get(id) ?? []) as StatusItem["rounds"],
       tries: tries.get(id) ?? null,
       parts: split.has(id),
+      newIssue: newIssueFact(row.newIssue),
     };
     return [id, item] as const;
   });

@@ -46,6 +46,7 @@ import { createIssueStarts } from "./issue-starts";
 import { issueUpdateDeliverer } from "./issue-updates";
 import { projectOverviewReader } from "./project-overview";
 import { repositoryHintsReader, repositorySuggestionReader } from "./repository-suggestions";
+import { createNewIssuePlaces } from "../tracker-issues";
 import { refreshWorkFromIssue, startWorkFromIssue } from "../work-start";
 
 export type SourceWiringOptions = {
@@ -230,7 +231,15 @@ export async function createSourceWiring(options: SourceWiringOptions) {
     publicUrl: options.publicUrl,
     ...(options.webhookUrl ? { webhookUrl: options.webhookUrl } : {}),
     ...(options.local ? { local: options.local } : {}),
+    placeFacts: (workspaceId) => newIssuePlaces.facts(workspaceId),
     now,
+  });
+  const newIssuePlaces = createNewIssuePlaces({
+    store,
+    sources: allIssueSources,
+    active: issueSources.activeFor,
+    repositoryTracker: options.repositoryTracker,
+    repositorySources: issueIntake.repositorySources,
   });
   const trackerInstall = (workspaceId: string) => issueSources.activeFor(workspaceId, "linear");
   const issueStarts = createIssueStarts({
@@ -294,6 +303,7 @@ export async function createSourceWiring(options: SourceWiringOptions) {
     issueSources,
     linearPath,
     issueStarts,
+    newIssuePlaces,
     deliverIssueUpdate,
     sourceProjectOverview: projectOverviewReader((instance) => issueIntake.provider(instance)),
     sourceRepositoryHints: repositoryHintsReader((instance) => issueIntake.provider(instance)),

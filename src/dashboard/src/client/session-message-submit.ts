@@ -102,7 +102,14 @@ export function submitSessionMessage(event: SubmitEvent, reload: () => Promise<v
         );
       setSessionMessageDraft(itemId, null);
       if (area) area.value = "";
-      show(startFresh ? "Starting fresh" : response.status === 202 ? "Queued" : "Sent", false);
+      const waits =
+        typeof body === "object" && body && "waits" in body && typeof body.waits === "string"
+          ? body.waits
+          : null;
+      show(
+        waits ?? (startFresh ? "Starting fresh" : response.status === 202 ? "Queued" : "Sent"),
+        false,
+      );
     } catch (error) {
       journalCaught(error, "session-message.submit.fetch", null);
       show(error instanceof Error ? error.message : "The message was not sent. Try again.", false);

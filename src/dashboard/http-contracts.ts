@@ -815,6 +815,7 @@ const child = z.object({
   path: optional,
   state: item.shape.state.optional(),
   status: status.optional(),
+  flow: flow.optional(),
   questions: question.array().optional(),
 });
 const split = z.object({

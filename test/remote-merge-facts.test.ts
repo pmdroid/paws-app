@@ -8,7 +8,7 @@ import {
   recordConfirmedRemoteMerge,
   type ConfirmedRemoteMerge,
 } from "../src/db";
-import { seed } from "./pglite-fixtures";
+import { seed, workJobs } from "./pglite-fixtures";
 import { tempHome, withHomeStore } from "./helpers";
 import { tempStore } from "./pglite";
 
@@ -45,9 +45,8 @@ test.each(["cancelled", "merged"] as const)(
       expect(await getConfirmedRemoteMerge(db, id)).toEqual(fact());
       expect(await getWorkItem(db, id)).toEqual(before);
       expect((await getWorkItem(db, id))?.state).toBe(state);
-      const jobs = await db.run((q) => q.one(q.orm.select({ n: count() }).from(q.t.job)));
       const outbox = await db.run((q) => q.one(q.orm.select({ n: count() }).from(q.t.outbox)));
-      expect(jobs?.n).toBe(0);
+      expect(await workJobs(db)).toEqual([]);
       expect(outbox?.n).toBe(0);
     });
   },

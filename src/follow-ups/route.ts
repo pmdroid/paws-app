@@ -11,7 +11,7 @@ import {
 } from "../db";
 import { FOLLOW_UP_DISMISS_PATH, FOLLOW_UP_START_PATH } from "../dashboard";
 import { journalCaught } from "../journal";
-import { dismissWork, startWork, type StartWorkResult } from "../work-start";
+import { dismissWork, startWork, waitNotice, type StartWorkResult } from "../work-start";
 import { validWorkspaceCsrf } from "../workspace";
 
 export type FollowUpAccess = {
@@ -94,6 +94,7 @@ export function createFollowUpRoute(options: FollowUpRouteOptions) {
       identifier: result.item.key,
       state: result.item.state,
       started: result.start.startedAt !== null,
+      ...(result.ok && result.waits && { waits: waitNotice(result.waits).message }),
     });
   };
 }
@@ -107,4 +108,5 @@ const STATUS = {
   approval: 409,
   changed: 409,
   flow: 409,
+  issue: 409,
 } as const;

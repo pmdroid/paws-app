@@ -22,6 +22,13 @@ function waitsOf(run: IssueRun): string[] | null {
   return held.length ? held : null;
 }
 
+/* Why: For a list that only says that work waits, with the link to its run. */
+export function* waitingFlowSteps(q: Q, itemId: string) {
+  const flow = yield* itemFlowSteps(q, itemId);
+  /* Security: The steps of a run are only for who may see the run. Its page checks that. */
+  return flow?.waits ? { flow: { ...flow, waits: [] } } : {};
+}
+
 /* Security: For somebody who may see the item already. It says what the run waits for, and nothing of what it holds. */
 export function* itemFlowSteps(q: Q, itemId: string): Steps<ItemFlow | null> {
   const run = yield* newestFlowSteps<FlowShape>(q, itemId);

@@ -515,19 +515,31 @@ export type IssueRequestOptions = Readonly<{ signal?: AbortSignal }>;
 /* Invariant: `id` stays the same in every try for one issue, so a provider can find that issue again. */
 export type IssueCreateRequest = Readonly<{
   id: string;
-  /* Why: The issue that the work came from. The new one goes next to it and links back to it. */
-  sourceId: string;
   title: string;
   body: string;
   /* Why: The work's page in Paws, or null when Paws has no public address. */
   workUrl: string | null;
   /* Invariant: Set when an earlier try may have made the issue. It can't be older than this time. Look for it first. */
   checkSince?: number;
-}>;
+}> &
+  Readonly<
+    /* Why: The issue that the work came from. The new one goes next to it and links back to it. */
+    | { sourceId: string; place?: undefined }
+    /* Why: The id of one of the provider's `places`, for an issue that stands on its own. */
+    | { place: string; sourceId?: undefined }
+  >;
 
 /* Invariant: `refused` means that this try made no issue. `missing` answers a check that found none. A provider that can't tell throws. */
 export type IssueCreateResult = Readonly<
-  | { kind: "created"; key: string; url: string }
+  | {
+      kind: "created";
+      /* Invariant: The id that `load` and the events of this issue use. */
+      externalId: string;
+      key: string;
+      url: string;
+      team?: IssueScopeRef;
+      project?: IssueScopeRef;
+    }
   | { kind: "refused"; reason: string }
   | { kind: "missing" }
 >;
@@ -543,11 +555,21 @@ export interface IssueProvider {
     request: { eventId: string; occurredAtMs: number; finalAttempt: boolean },
   ): Promise<boolean>;
   load(externalId: string, options?: IssueRequestOptions): Promise<IssueProviderBrief | null>;
+  /* Why: A person names an issue by its key or its address. Gives the id that `load` takes, or null. Without it, `load` takes the text. */
+  named?(text: string): string | null;
   /* Invariant: Whether an issue that loads could still ask Paws for work, by the rule its own starts follow. Without it, every issue that loads could. */
   accepts?(issue: IssueProviderBrief, options?: IssueRequestOptions): Promise<boolean>;
   canReadTeam?(teamId: string, options?: IssueRequestOptions): Promise<boolean>;
   /* Invariant: A project can be shared across teams. Its id belongs to this installation. */
   projects?(
+    cursor: string | null,
+    options?: IssueRequestOptions,
+  ): Promise<{
+    items: { id: string; name: string }[];
+    next: string | null;
+  }>;
+  /* Invariant: Where `create` can put a new issue. A place keeps its id, and the id belongs to this installation. */
+  places?(
     cursor: string | null,
     options?: IssueRequestOptions,
   ): Promise<{

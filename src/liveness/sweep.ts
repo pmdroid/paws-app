@@ -33,6 +33,7 @@ import {
   questionRowByIdSteps,
   runPendingJobNowSteps,
   sharedWaitQuestionSteps,
+  startedWithoutRunSteps,
   updateWaitSteps,
 } from "../db";
 import { journalCaught } from "../journal";
@@ -248,7 +249,16 @@ export async function sweepLiveness(
       );
     }
   }
-  return { ...report, pickedUp };
+  const withoutRun = await store.run(startedWithoutRunSteps);
+  for (const { id, key } of withoutRun)
+    journalCaught(
+      new Error(`${key} has started and has no workflow run.`),
+      "liveness.run",
+      id,
+      undefined,
+      options.closeout?.journal,
+    );
+  return { ...report, pickedUp, withoutRun: withoutRun.map(({ key }) => key) };
 }
 
 export const LIVENESS_STATES = [

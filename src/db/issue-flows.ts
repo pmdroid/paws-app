@@ -17,6 +17,7 @@ import {
 } from "drizzle-orm";
 import { TERMINAL_WORK_ITEM_STATES } from "../core";
 import type { Q, Steps } from "./db";
+import { itemKeySql } from "./item-key";
 import { enqueueJobOnceSteps } from "./jobs";
 import { lockWorkflowRunSteps, workflowRunSteps, type WorkflowRunRow } from "./workflows";
 
@@ -134,6 +135,27 @@ export function* overlookedFlowsSteps(
       )
       .orderBy(asc(r.id))
       .limit(limit),
+  );
+}
+
+/* Invariant: Started work always has an open run until it ends. What this finds is a fault. */
+export function* startedWithoutRunSteps(q: Q): Steps<{ id: string; key: string }[]> {
+  const { workflowRun: r, workItem: w } = q.t;
+  const open = q.orm
+    .select({ one: sql`1` })
+    .from(r)
+    .where(and(eq(r.itemId, w.id), isNull(r.endedAt)));
+  return yield* q.all(
+    q.orm
+      .select({ id: w.id, key: itemKeySql(w) })
+      .from(w)
+      .where(
+        and(
+          notInArray(w.state, ["proposed", "planning", ...TERMINAL_WORK_ITEM_STATES]),
+          notExists(open),
+        ),
+      )
+      .orderBy(asc(w.id)),
   );
 }
 

@@ -312,7 +312,9 @@ describe("Postgres drizzle-kit migrations", () => {
     await withPglite(pgliteDir, async (client) => {
       const migration = join(PG_MIGRATIONS_FOLDER, "0103_finish_stale_command_deliveries.sql");
       await client.exec(await Bun.file(migration).text());
-      const result = await client.query("SELECT status FROM job ORDER BY id");
+      const result = await client.query(
+        "SELECT status FROM job WHERE queue LIKE 'core.command.deliver%' ORDER BY id",
+      );
       expect(result.rows).toEqual([{ status: "done" }, { status: "pending" }]);
     });
   });

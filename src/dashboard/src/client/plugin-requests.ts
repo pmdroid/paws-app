@@ -46,6 +46,15 @@ export const pluginPackagesRequest = (engine: string, method: string, body?: unk
     "Paws could not load the plugins.",
   );
 
+export const newIssuePlaceRequest = (engine: string, method: string, body?: unknown, query = "") =>
+  send(
+    engine,
+    `/api/settings/new-issue-place${query}`,
+    method,
+    body,
+    "Paws couldn’t load the places for new issues.",
+  );
+
 export const pluginLink = ({ id, label }: { id: string; label: string }) =>
   `<a href="${esc(pluginHref(id))}">${esc(label)}</a>`;
 

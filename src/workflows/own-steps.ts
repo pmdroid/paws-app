@@ -24,11 +24,12 @@ import {
 import { Anything } from "./definition";
 import { parseTime, validTimeZone } from "../core";
 import { Refused } from "../executions";
+import { waitNotice, type StartWait } from "../work-start";
 
 export type Plan = z.output<typeof Proposal.schema>;
 export type Did = Readonly<
   /* Invariant: With `repository`, a person can choose another one or connect this one. */
-  { work: string } | { refused: string; repository?: string }
+  { work: string; waits?: StartWait } | { refused: string; repository?: string }
 >;
 
 /* Why: The only parts that live in Paws itself, because each one waits for a person, starts work or keeps the result. */
@@ -57,10 +58,16 @@ const SAVES = {
 const STARTS = {
   running: { means: "working", line: "The work is being started" },
   started: { means: "result", line: "The work has started" },
+  waits: {
+    means: "result",
+    line: "The work is saved and waits to start",
+    detail: "{why}",
+    facts: { why: "text" },
+  },
   repository: NO_REPOSITORY,
 } as const satisfies StepStates;
 const handed = (paws: Says<{ repository: typeof NO_REPOSITORY }>, did: Did) => {
-  if ("work" in did) return { gives: did };
+  if ("work" in did) return { gives: { work: did.work } };
   const { refused: why, repository } = did;
   throw repository ? paws.problem("repository", { repository, why }) : new Refused(why);
 };
@@ -200,7 +207,7 @@ export const ownParts = (work: Work) =>
   ({
     triggers: {
       issue: trigger({
-        title: "An issue is handed to Paws",
+        title: "An issue or other work is handed to Paws",
         gives: WorkText,
         settings: z.strictObject({
           label: z.string().min(1).max(100).optional().meta({ title: "Only with this label" }),
@@ -271,9 +278,12 @@ export const ownParts = (work: Work) =>
         gives: Handed,
         states: STARTS,
         run: async (paws, { subject, takes: { proposal } }) => {
-          const did = handed(paws, await work.start(proposal.by, subject, proposal.value));
-          await paws.say("started", {});
-          return did;
+          const did = await work.start(proposal.by, subject, proposal.value);
+          const given = handed(paws, did);
+          if ("waits" in did && did.waits)
+            await paws.say("waits", { why: waitNotice(did.waits).message });
+          else await paws.say("started", {});
+          return given;
         },
       }),
       implement: step([], {

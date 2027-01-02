@@ -357,6 +357,7 @@ test("hot files come from conflict restarts in the last 7 days", async () => {
     expect(await hotFiles(db, NOW, ONCE)).toEqual([]);
     await exec(db, sql`DELETE FROM work_item_repository`);
     await exec(db, sql`DELETE FROM rebase_return`);
+    await exec(db, sql`DELETE FROM workflow_run`);
     await exec(db, sql`DELETE FROM work_item`);
     await conflicted(db, [PROVIDER, "src/index.ts"]);
     expect(await hotFiles(db, NOW, ONCE)).toEqual([

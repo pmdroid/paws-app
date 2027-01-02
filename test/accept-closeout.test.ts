@@ -13,7 +13,6 @@ import {
   insertQueuedItem,
   insertRun,
   joinMergeQueue,
-  listJobs,
   openPglite,
   postgresDb,
   setCurrentRun,
@@ -21,7 +20,7 @@ import {
   type Q,
 } from "../src/db";
 import { acceptCloseout } from "../src/loop";
-import { seed } from "./pglite-fixtures";
+import { seed, workJobs } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 
 const openStores: (() => Promise<void>)[] = [];
@@ -86,7 +85,7 @@ test("initial verification commits acceptance, checkpoint, a fresh queue place a
   expect(item.state).toBe("merge_queue");
   expect(item.checkpoint).toEqual({ phase: "merge_queue", baseSha: base, wipCommit: head });
   expect(await queueEntries(db)).toBe(0);
-  expect((await listJobs(db)).map((job) => [job.status, job.payload])).toEqual([
+  expect((await workJobs(db)).map((job) => [job.status, job.payload])).toEqual([
     ["pending", { itemId: "item", summary: "accepted", head }],
   ]);
 });
@@ -111,7 +110,7 @@ test("re-verification from the merge queue keeps its place and keys the job to t
   expect((await getWorkItem(db, "item"))?.state).toBe("merge_queue");
   expect((await getWorkItem(db, "item"))?.checkpoint?.wipCommit).toBe(head);
   expect(await queueEntries(db)).toBe(1);
-  expect((await listJobs(db)).map((job) => job.jobKey)).toEqual([`merge:item:${head}:reverify:7`]);
+  expect((await workJobs(db)).map((job) => job.jobKey)).toEqual([`merge:item:${head}:reverify:7`]);
 });
 
 test("the events of a review are saved with the acceptance or not at all, once", async () => {
@@ -144,12 +143,12 @@ test("replaying the same accepted candidate leaves one merge job", async () => {
   const expected = await verifying(db);
   await accept(db, expected);
   expect(await accept(db, expected)).toBeNull();
-  expect(await listJobs(db)).toHaveLength(1);
+  expect(await workJobs(db)).toHaveLength(1);
   const queued = await openStore();
   const fromQueue = await verifying(queued, "merge_queue");
   await accept(queued, fromQueue, { reverifyJobId: 7 });
   await accept(queued, fromQueue, { reverifyJobId: 7 });
-  expect(await listJobs(queued)).toHaveLength(1);
+  expect(await workJobs(queued)).toHaveLength(1);
 });
 
 test.each([
@@ -176,7 +175,7 @@ test.each([
   expect(await accept(db, expected)).toBeNull();
   expect(await getWorkItem(db, "item")).toEqual(before);
   expect(await queueEntries(db)).toBe(1);
-  expect(await listJobs(db)).toHaveLength(0);
+  expect(await workJobs(db)).toHaveLength(0);
 });
 
 test("a failure while writing the merge job rolls back the state, checkpoint and queue place", async () => {
@@ -198,7 +197,7 @@ test("a failure while writing the merge job rolls back the state, checkpoint and
   expect(String(error.cause)).toContain("injected");
   expect(await getWorkItem(db, "item")).toEqual(before);
   expect(await queueEntries(db)).toBe(1);
-  expect(await listJobs(db)).toHaveLength(0);
+  expect(await workJobs(db)).toHaveLength(0);
 });
 
 test("a reopened database finds the accepted candidate's merge job", async () => {
@@ -212,7 +211,7 @@ test("a reopened database finds the accepted candidate's merge job", async () =>
     const reopened = postgresDb(reopenedPg);
     expect((await getWorkItem(reopened, "item"))?.state).toBe("merge_queue");
     expect((await getWorkItem(reopened, "item"))?.checkpoint?.wipCommit).toBe(head);
-    expect((await listJobs(reopened)).map((job) => job.status)).toEqual(["pending"]);
+    expect((await workJobs(reopened)).map((job) => job.status)).toEqual(["pending"]);
     await reopenedPg.$client.close();
   } finally {
     rmSync(dir, { recursive: true, force: true });

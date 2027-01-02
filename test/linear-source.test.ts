@@ -19,6 +19,8 @@ import {
   type Db,
 } from "../src/db";
 import {
+  createFakeTracker,
+  createLinearIssueProvider,
   createLinearSource,
   linearSourceDefinition,
   linearSourceSettings,
@@ -37,12 +39,14 @@ import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
 import { waitFor } from "./wait-for";
 import { packagedPlugin } from "./packaged-plugin";
+import type { EpicSnapshot } from "../src/core";
 import type { IssueSource, JsonValue } from "../src/plugins";
 import { saveTrackerValues } from "./tracker-settings";
 import { wireSourceHost } from "./wire-sources";
 import { saveAndStartWork } from "../src/work-start";
 import { seed } from "./pglite-fixtures";
 import { answerQuestionPg, askPg } from "./questions";
+import { checkNewWorkIssue } from "./source-new-work";
 import { checkSourceFreshStart, setState } from "./source-fresh-start";
 
 const NOW = Date.parse("2026-12-21T12:00:00.000Z");
@@ -513,6 +517,67 @@ describe("Linear source access", () => {
       name: "Ada",
       email: "ada@example.com",
     });
+  });
+
+  test("new issues can go to every team, or only to the one that the settings name", async () => {
+    const linear = fakeLinear();
+    const viewer = { id: "app-user", app: true, organization: { id: "org" } };
+    const teams = ["ENG", "ART"].map((key) => ({ id: `id-${key}`, name: `Team ${key}`, key }));
+    const places = async (config: JsonValue) => {
+      const source = createLinearSource({
+        wait: async () => {},
+        fetch: (async (url: string, init?: RequestInit) =>
+          /PawsInstallation|PawsRepositoryTeams/.test(String(init?.body))
+            ? Response.json({
+                data: { viewer, teams: { nodes: teams, pageInfo: { hasNextPage: false } } },
+              })
+            : linear.fetch(url, init)) as typeof fetch,
+      });
+      const context = contextOf(config);
+      await source.start(context, { callbackUrl: CALLBACK, state: "state-1" });
+      await source.callback(context, { query: { code: "code-1" }, callbackUrl: CALLBACK });
+      return source.provider(context).places!(null);
+    };
+    const art = { id: "id-ART", name: "Team ART (ART)" };
+    expect(await places(CONFIG)).toEqual({
+      items: [{ id: "id-ENG", name: "Team ENG (ENG)" }, art],
+      next: null,
+    });
+    expect(await places({ ...CONFIG, team: "ART" })).toEqual({ items: [art], next: null });
+  });
+
+  test("work that begins in Paws gets its issue in the team, and starts from it", async () => {
+    const tracker = createFakeTracker();
+    let lost = false;
+    const provider = createLinearIssueProvider({
+      tracker: {
+        ...tracker,
+        async createIssue({ id, place, title, body }) {
+          const identifier = "ENG-8";
+          if (!tracker.epics.has(id)) {
+            const project = { ...{ projectId: null, projectName: null }, labels: [] };
+            tracker.epics.set(id, {
+              ...{ linearIssueId: id, identifier, title, description: body, subIssues: [] },
+              ...{ url: `https://linear.app/acme/issue/${identifier}`, teamId: place!, ...project },
+            } as unknown as EpicSnapshot);
+            if (lost) throw new Error("socket closed");
+          }
+          const url = `https://linear.app/acme/issue/${identifier}`;
+          return { kind: "created", externalId: id, key: identifier, url };
+        },
+      },
+      webhookSecret: async () => WEBHOOK_SECRET,
+      connection: async () => ({ connected: true }),
+    });
+    for (const text of ["eng-8", "https://linear.app/acme/issue/ENG-8/sort-the-list"])
+      expect(provider.named!(text)).toBe("ENG-8");
+    for (const text of ["ENG", "8", "https://example.test/issue/ENG-8"])
+      expect(provider.named!(text)).toBeNull();
+    const source = { instance: "linear", definition: linearSourceDefinition, provider };
+    const { key, issue } = await checkNewWorkIssue(source, "id-ENG", {
+      ...{ at: NOW, lose: () => (lost = true), count: () => tracker.epics.size },
+    });
+    expect([key, issue!.externalId]).toEqual(["ENG-8", tracker.epics.keys().next().value!]);
   });
 
   test("removing the app and changing team access tell core", async () => {

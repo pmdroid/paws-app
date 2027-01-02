@@ -11,7 +11,8 @@ const request = z
     continueChange: z.boolean().optional(),
   })
   .refine((body) => body.continueChange === undefined || body.startFresh === true);
-const sent = z.object({ ok: z.literal(true) });
+/* Invariant: `waits` says what the agent of a fresh start waits for. */
+const sent = z.object({ ok: z.literal(true), waits: z.string().optional() });
 export const messageContract = route({
   method: "POST",
   path: "/api/session/messages",

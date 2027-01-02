@@ -1,6 +1,7 @@
 import { expect, onTestFinished, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { tempStore } from "../../test/pglite";
+import { seed } from "../../test/pglite-fixtures";
 import { answerPg, askPg } from "../../test/questions";
 import { workspaceWithRunners, NOW } from "../../test/runner-slot-fixture";
 import { JOB_KIND, WAIT_INTERVAL, type DeadlineAction } from "../core";
@@ -15,6 +16,7 @@ import {
   listWaitsSteps,
   openQuestionRowSteps,
   recordWaitSteps,
+  type Q,
 } from "../db";
 import { questionEffects } from "../loop";
 import { sweepLiveness } from "./sweep";
@@ -69,6 +71,38 @@ test("a missing driver is reported until pickup is enabled for that state", asyn
   expect(await listJobs(db)).toMatchObject([
     { queue: JOB_KIND.schedulerTick, runAt: NOW + 2 * WAIT_INTERVAL },
   ]);
+});
+
+test("started work without an open workflow run is reported with its key", async () => {
+  const { db, queue } = await setup();
+  for (const id of ["lost", "ended", "asked", "over"]) await queue(id);
+  const state = (id: string, next: "proposed" | "merged") =>
+    seed(db, (q) => q.orm.update(q.t.workItem).set({ state: next }).where(eq(q.t.workItem.id, id)));
+  const runOf = (id: string) => (q: Q) => eq(q.t.workflowRun.itemId, id);
+  await seed(
+    db,
+    ...["lost", "asked", "over"].map(
+      (id) => (q: Q) => q.orm.delete(q.t.workflowRun).where(runOf(id)(q)),
+    ),
+    (q) =>
+      q.orm
+        .update(q.t.workflowRun)
+        .set({ closed: "stopped", endedAt: NOW })
+        .where(runOf("ended")(q)),
+  );
+  await state("asked", "proposed");
+  await state("over", "merged");
+  const faults: string[] = [];
+  const journal = (line: string) => void faults.push(line);
+  const { withoutRun } = await sweepLiveness(db, NOW, {
+    closeout: { journal, cancel: async () => {} },
+  });
+  const keys = await Promise.all(
+    ["lost", "ended"].map(async (id) => (await getWorkItem(db, id))!.key),
+  );
+  expect(withoutRun.toSorted()).toEqual(keys.toSorted());
+  for (const key of keys)
+    expect(faults.join("\n")).toContain(`${key} has started and has no workflow run.`);
 });
 
 test("look_at does not wake healthy work early and display clocks do not mask missing work", async () => {

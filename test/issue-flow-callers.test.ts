@@ -153,7 +153,8 @@ test("Start fresh gives new work that waits, and doesn't say that it started", a
       async () => ({ kind: "ready", content }) as never,
       fresh,
     );
-  expect(await again()).toEqual({ status: 200, error: null });
+  const waits = "The work waits for a yes in Paws before the agent starts.";
+  expect(await again()).toEqual({ status: 200, error: null, waits });
   const works = await world.items();
   expect(works.find(({ id }) => id !== first.id)?.state).toBe("proposed");
   const filed = await world.db.run((q) =>
@@ -204,7 +205,7 @@ describe("an outside request", () => {
     expect(answer).toMatchObject({
       status: "requested",
       state: "proposed",
-      message: "The issue waits for a yes in Paws before the agent starts.",
+      message: "The work waits for a yes in Paws before the agent starts.",
     });
     expect(answer.approvalUrl).toStartWith(`${ORIGIN}/dashboard/issues/A-1`);
     expect(await ask("two", { startRepositories: [REPOSITORY] })).toMatchObject({

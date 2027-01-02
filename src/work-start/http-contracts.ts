@@ -24,6 +24,7 @@ const started = z.object({
   key: text,
   created: z.boolean(),
   admission: z.enum(["queued", "accepted"]).optional(),
+  waits: z.object({ message: text, path: nullable }).optional(),
 });
 const flow = z.object({
   run: text,
@@ -45,6 +46,7 @@ const proposal = z.object({
   proposedAt: z.number(),
   proposedByName: nullable,
   flow: flow.optional(),
+  newIssue: z.object({ state: z.enum(["creating", "lost", "stopped"]), line: text }).optional(),
 });
 const retry = "Reload the dashboard and try again.";
 const inputText = z
@@ -63,6 +65,7 @@ const input = z.object(
   { error: "Send the New work form as JSON." },
 );
 const edit = z.unknown().optional();
+const wantedIssue = "Write the key or the address of the issue.";
 const missingItem = "Send the proposal to change.";
 const proposalInput = z.object({
   action: z
@@ -77,6 +80,14 @@ const proposalInput = z.object({
   acceptanceCriteria: edit,
   repository: edit,
   proposedPriority: edit,
+  /* Why: Only when Paws can't find the issue it may have made. Null has it make a new one. */
+  lostIssue: z
+    .string({ error: wantedIssue })
+    .trim()
+    .min(1, wantedIssue)
+    .max(500, wantedIssue)
+    .nullable()
+    .optional(),
 });
 const key = text.min(1).max(200);
 const relations = z.object({
@@ -233,6 +244,7 @@ export const workContracts = {
       200: started,
       201: started,
       ...failures,
+      409: errorBody.extend({ saved: text.optional() }),
       408: errorBody,
       413: errorBody,
       429: errorBody,

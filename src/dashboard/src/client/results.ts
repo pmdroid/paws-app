@@ -11,6 +11,7 @@ import { esc, safeHref, statePill } from "./format";
 import { codeHostLabel } from "./running-code-host";
 import { ciWaitLine } from "./closeout-activity";
 import { detailGlyph, detailLine } from "./issue-detail";
+import { flowHref, waitText } from "./issue-flow";
 import { MEANING, MERGE_STEP, statusLine } from "./meaning";
 import { routeHref } from "./route";
 import { statusGlyph } from "./ui/design-markup";
@@ -122,9 +123,16 @@ function followUpsCard(followUps: readonly StatusFollowUp[]): string {
   </section>`;
 }
 
-function followUpChoice(proposed: { itemId: string; version: number }): string {
-  const data = `data-follow-up-item="${esc(proposed.itemId)}" data-follow-up-version="${proposed.version}"`;
-  return `<span class="muted">Not started</span><span class="row"><button class="btn sm" type="button" data-action="follow-up-start" ${data}>Start</button><button class="btn sm ghost" type="button" data-action="follow-up-dismiss" ${data}>Dismiss</button></span>`;
+function followUpChoice({
+  itemId,
+  version,
+  flow,
+}: NonNullable<StatusFollowUp["proposed"]>): string {
+  const data = `data-follow-up-item="${esc(itemId)}" data-follow-up-version="${version}"`;
+  const go = flow
+    ? `<a href="${esc(flowHref(flow))}">${esc(waitText(flow))}</a>`
+    : `<button class="btn sm" type="button" data-action="follow-up-start" ${data}>Start</button>`;
+  return `<span class="muted">Not started</span><span class="row">${go}<button class="btn sm ghost" type="button" data-action="follow-up-dismiss" ${data}>Dismiss</button></span>`;
 }
 
 function followUpRow(entry: StatusFollowUp): string {

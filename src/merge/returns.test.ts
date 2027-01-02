@@ -11,7 +11,6 @@ import {
   getWorkItemSteps,
   insertQueuedItem,
   listFixRecords,
-  listJobs,
   markCloseoutAccepted,
   recordRebaseReturnSteps,
   fixRounds,
@@ -24,6 +23,7 @@ import {
 import { askSteps, findOpenQuestion, getQuestion } from "../questions";
 import { askMergeHelp, returnToAgent } from "./returns";
 import { tempStore } from "../../test/pglite";
+import { workJobs } from "../../test/pglite-fixtures";
 
 const rebaseReturns = (db: Db, itemId: string) =>
   db.run(function* (q) {
@@ -88,7 +88,7 @@ describe("merge returns", () => {
     expect(sent).toBe(true);
     expect((await getWorkItem(db, "eng-1"))?.state).toBe("queued");
     expect((await getWorkItem(db, "eng-1"))?.checkpoint?.phase).toBe("running");
-    expect((await listJobs(db)).map((job) => [job.queue, job.jobKey, job.payload])).toEqual([
+    expect((await workJobs(db)).map((job) => [job.queue, job.jobKey, job.payload])).toEqual([
       [
         JOB_KIND.resume,
         "rebase-conflict:eng-1:0:0",
@@ -110,7 +110,7 @@ describe("merge returns", () => {
     expect((await sendBack(db, 0)).sent).toBe(false);
     expect((await sendBack(db)).sent).toBe(true);
     expect((await sendBack(db)).sent).toBe(false);
-    expect(await listJobs(db)).toHaveLength(1);
+    expect(await workJobs(db)).toHaveLength(1);
   });
 
   test("a Linear user turn resets the budget", async () => {

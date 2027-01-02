@@ -10,6 +10,7 @@ export default [
   "repository-config",
   "runner-protocol",
   "settings",
+  "tracker-issues",
   "webhook-body",
   "work-start",
 ];

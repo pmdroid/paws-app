@@ -13,7 +13,6 @@ import {
   getWorkItem,
   insertQueuedItem,
   insertRun,
-  listJobs,
   markCloseoutAccepted,
   queueMergeSteps,
   recordItemPullRequest,
@@ -29,7 +28,7 @@ import { mergeAcceptedWork } from "../src/loop/accepted-work";
 import { sweepHandMerges } from "../src/loop/hand-merges";
 import { enqueueVerifiedMerge } from "../src/loop/merge-jobs";
 import { tempStore } from "./pglite";
-import { seed } from "./pglite-fixtures";
+import { seed, workJobs } from "./pglite-fixtures";
 
 const HEAD = "a".repeat(40);
 const BASE = "b".repeat(40);
@@ -61,7 +60,7 @@ async function itemIn(db: Db, state: WorkItemState, delivery: Delivery, id = "it
 }
 
 const jobsOf = async (db: Db, queue: string) =>
-  (await listJobs(db)).filter((job) => job.queue === queue);
+  (await workJobs(db)).filter((job) => job.queue === queue);
 
 type MergePath = {
   from: WorkItemState;
@@ -196,7 +195,7 @@ test("a local item that passes the final checks completes, and nothing on GitHub
     acceptedHead: HEAD,
     deliveredHead: null,
   });
-  expect(await listJobs(db)).toEqual([]);
+  expect(await workJobs(db)).toEqual([]);
   expect(await db.run((q) => endedCheckpointRefItemsSteps(q))).toEqual([]);
 });
 
@@ -278,5 +277,5 @@ test("the shared step refuses even when a caller forgot to ask", async () => {
   const job = { itemId: "item", jobKey: "merge:item", payload: {}, now: 10 };
   expect(await db.transaction((q) => queueMergeSteps(q, job))).toBeNull();
   expect(await db.transaction((q) => queueMergeSteps(q, { ...job, rearm: true }))).toBeNull();
-  expect(await listJobs(db)).toEqual([]);
+  expect(await workJobs(db)).toEqual([]);
 });

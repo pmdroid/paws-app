@@ -248,23 +248,46 @@ export async function runIssueProviderContract(
     await provider.linkPullRequest(fixture.issue.externalId, { ...pull, state: "merged" });
   });
 
+  async function newIssue(where: { sourceId: string } | { place: string }) {
+    const request = {
+      ...where,
+      id: crypto.randomUUID(),
+      title: "Contract issue",
+      body: "Made by the contract.",
+      workUrl: "https://paws.example.test/dashboard/issues/contract",
+    };
+    const checkSince = Date.now() - 60 * 60_000;
+    const made = await provider.create!(request);
+    if (made.kind !== "created") return { problem: `the answer is ${made.kind}` };
+    if (!made.externalId || !made.key || !URL.canParse(made.url))
+      return { problem: "the new issue has no id, key or address" };
+    const found = await provider.create!({ ...request, checkSince });
+    const same = (["externalId", "key", "url"] as const).every(
+      (field) => found.kind === "created" && found[field] === made[field],
+    );
+    return same ? { made } : { problem: `a check answers ${JSON.stringify(found)}` };
+  }
+
   if (provider.create)
     await check("a new issue is found again by its request", async () => {
-      const request = {
-        id: crypto.randomUUID(),
-        sourceId: fixture.issue.externalId,
-        title: "Contract issue",
-        body: "Made by the contract.",
-        workUrl: "https://paws.example.test/dashboard/issues/contract",
-      };
-      const checkSince = Date.now() - 60 * 60_000;
-      const made = await provider.create!(request);
-      if (made.kind !== "created") return `the answer is ${made.kind}`;
-      if (!made.key || !URL.canParse(made.url)) return "the new issue has no key or address";
-      const found = await provider.create!({ ...request, checkSince });
-      return found.kind === "created" && found.key === made.key && found.url === made.url
-        ? null
-        : `a check answers ${JSON.stringify(found)}`;
+      return (await newIssue({ sourceId: fixture.issue.externalId })).problem;
+    });
+
+  if (provider.create && provider.places)
+    await check("a new issue in a place loads and asks for no work", async () => {
+      let { items, next } = await provider.places!(null);
+      while (!items.length && next !== null) ({ items, next } = await provider.places!(next));
+      if (!items[0]) return "there is no place";
+      for (const { id, name } of items) {
+        const problem = nameProblem("a place id", id) ?? nameProblem("a place name", name);
+        if (problem) return problem;
+      }
+      const { made, problem } = await newIssue({ place: items[0].id });
+      if (!made) return problem;
+      const brief = await provider.load(made.externalId);
+      if (brief?.externalId !== made.externalId || brief.key !== made.key)
+        return `it loads as ${JSON.stringify(brief)}`;
+      return (await provider.accepts?.(brief)) ? "the new issue asks for work" : null;
     });
 
   await check("the closing keyword names the issue", async () => {

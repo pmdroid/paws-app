@@ -22,7 +22,6 @@ import {
   getWorkItem,
   insertQueuedItem,
   insertRunnerResultSteps,
-  listJobs,
   listRunnerOverview,
   markRunSteps,
   prepareShutdown,
@@ -56,7 +55,7 @@ import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src
 import { checksSender } from "./checks-sender";
 import { seedCandidate } from "./helpers";
 import { runnerFixtureInstance } from "./runner-instance-fixture";
-import { offerFixtureModels, seed } from "./pglite-fixtures";
+import { offerFixtureModels, seed, workJobs } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 
 const HOSTED = {
@@ -465,7 +464,7 @@ async function restartWithRunnerHolding(f: Fixture) {
     recoveryAttempts: 0,
   });
   expect(
-    (await listJobs(f.db)).filter(
+    (await workJobs(f.db)).filter(
       (job) => job.queue === "run.reverify" && job.status === "pending",
     ),
   ).toHaveLength(1);
@@ -654,14 +653,14 @@ test("a candidate whose runner lease expired survives repeated rechecks", async 
       state: "verifying",
       recoveryAttempts: 0,
     });
-    const open = (await listJobs(f.db)).filter((job) => job.status === "pending");
+    const open = (await workJobs(f.db)).filter((job) => job.status === "pending");
     expect(open.map((job) => job.queue)).toEqual(["execution.ended", "run.reverify"]);
     expect(open[1]!.payload).toMatchObject({ itemId: f.item.id, recheckHead: true });
     await f.restart();
     expect(await recoverOnStartup(f.db, later + 1_000)).toEqual([
       { type: "reverify", resumed: true },
     ]);
-    expect((await listJobs(f.db)).some((job) => job.queue === "run.resume")).toBe(false);
+    expect((await workJobs(f.db)).some((job) => job.queue === "run.resume")).toBe(false);
   } finally {
     await f.close();
   }

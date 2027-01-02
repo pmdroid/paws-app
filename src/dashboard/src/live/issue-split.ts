@@ -11,7 +11,14 @@ import {
   type WorkItemRecord,
 } from "../../../db";
 import { dashboardIssuePath } from "../../../dashboard-links";
-import type { StatusQuestion, StatusSplit, StatusSplitDraft, StatusSplitParent } from "../contract";
+import { waitingFlowSteps } from "../../../issue-flows";
+import type {
+  StatusItemFlow,
+  StatusQuestion,
+  StatusSplit,
+  StatusSplitDraft,
+  StatusSplitParent,
+} from "../contract";
 import { itemState, latestByIssue, publicId } from "./provider";
 import type { StatusesOf } from "./statuses";
 
@@ -43,16 +50,20 @@ export async function splitFor(
       const id = yield* splitPartIdForWorkSteps(q, item);
       if (id && !items.has(id)) items.set(id, item);
     }
+    const flows = new Map<string, { flow?: StatusItemFlow }>();
+    for (const { id } of parts) {
+      const child = items.get(id);
+      if (child?.state === "proposed") flows.set(id, yield* waitingFlowSteps(q, child.id));
+    }
     return {
       split,
       revision: splits.length,
       open: split.questionId !== null && open.has(split.questionId),
-      parts,
-      items,
+      ...{ parts, items, flows },
     };
   });
   if (read === null) return undefined;
-  const { split, revision, open, parts, items } = read;
+  const { split, revision, open, parts, items, flows } = read;
   const children = parts.flatMap((part) => {
     const child = items.get(part.id);
     return child === undefined ? [] : [publicId(child)];
@@ -88,6 +99,7 @@ export async function splitFor(
               path: dashboardIssuePath(publicId(child)),
               state: itemState(child.state),
               status: statuses.get(child.id)!,
+              ...flows.get(part.id),
               questions: questions.get(publicId(child)) ?? [],
             }),
       };

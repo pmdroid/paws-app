@@ -455,6 +455,12 @@ import {
   itemTransitionLogs,
   telemetryFacts,
 } from "./telemetry";
+import {
+  handleNewIssuePlace,
+  lostIssueAnswer,
+  newIssuesReader,
+  workIssueJobHandler,
+} from "./tracker-issues";
 import { handleVmHostRunnerRequest } from "./vm-hosts";
 import { sweepTemporaryFiles } from "./storage-cleanup";
 import {
@@ -899,6 +905,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     new Map(trackers.map(({ definition, label }) => [definition.name, label])),
     trackerSessionReader(trackers.map(({ definition }) => definition)),
     trackerWordsReader(trackers.map(({ definition }) => definition)),
+    newIssuesReader({
+      sources: new Set(
+        trackers
+          .filter((tracker) => tracker !== installedPlugins.repositoryTracker)
+          .map(({ definition }) => definition.name),
+      ),
+      byRepository: installedPlugins.repositoryTracker?.definition.name ?? null,
+    }),
   );
   const store = observeDb(providersStore, (ms, site) => {
     recordDuration("db.transaction", {}, ms);
@@ -1881,6 +1895,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     sourceProjectOverview,
     sourceRepositoryHints,
     issueStarts,
+    newIssuePlaces,
     sourceRepositorySuggestions,
     linearSource,
   } = await createSourceWiring({
@@ -2581,6 +2596,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         ...{ contextOf: workflows.contextOf, readNow: readWorkflowsNow, codeHost: codeHost?.label },
       }),
       issueStarts,
+      newIssuePlace: (request, principal) =>
+        handleNewIssuePlace(request, { store, places: newIssuePlaces, principal }),
+      lostIssue: lostIssueAnswer({
+        store,
+        places: newIssuePlaces,
+        provider: issueIntake.provider,
+        read: issueIntake.newIssue,
+      }),
       agentSettings: {
         pluginPackages: (request, context) =>
           handlePluginPackages(request, {
@@ -2659,7 +2682,15 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               ...ownVmPlugins,
               ...installedVms,
               ...agents.list(),
-              issueTracker,
+              issueTracker && {
+                ...issueTracker,
+                async settingsStatus(context) {
+                  const own = await issueTracker.settingsStatus?.(context);
+                  if (context.memberId !== undefined) return own ?? {};
+                  const place = await newIssuePlaces.facts(context.workspaceId);
+                  return { ...own, facts: [...(own?.facts ?? []), ...place] };
+                },
+              },
               ...trackerButtons(issueSources),
               codeHost ?? undefined,
               ...(exporter ? [{ ...exporter, ...costExportButtons(store, s3, exporter) }] : []),
@@ -3244,6 +3275,16 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         closeout: attached.closeoutMonitor(),
       });
       created.jobs.register(JOB_KIND.workSchedule, workScheduleJobHandler(store));
+      created.jobs.register(
+        JOB_KIND.workIssue,
+        workIssueJobHandler({
+          store,
+          places: newIssuePlaces,
+          provider: issueIntake.provider,
+          read: issueIntake.newIssue,
+          workUrl: pageOf,
+        }),
+      );
       created.jobs.register(
         "worktree.sweep",
         (_job, context) => attached.sweepWorktrees(context.signal),

@@ -89,20 +89,20 @@ Each step has a name of your choice and says with `use` what it does. A file has
 - `says` gives other words for what a step says about itself, up to 120 characters a line. It can only name states that the step has, such as `asking` of `paws/decision`, and use only their facts, such as `{ready}`. What a state means and who has to act stay as they are.
 - `optional: true` lets the run go on when the step fails. Without it, a failed step holds the run up until somebody presses **Retry**. After an optional step, `when: look.failed` runs a step only if `look` failed.
 
-| Step                                                                 | What it does                                                                                                          |
-| -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `paws/decision`                                                      | Asks a person. `choices` names the buttons, at least one.                                                             |
-| `paws/start-work`, `paws/save-work`                                  | Starts a coding agent with the plan, or saves the plan as work for later                                              |
-| `paws/report`                                                        | Keeps a text as the result of the run                                                                                 |
-| `paws/implement`, `paws/closeout`, `paws/pull-request`, `paws/merge` | Take an issue from the agent to the merge. Only a file [for issues](issue-flows.md) has them.                         |
-| `workflows/find-work`                                                | Looks for work that already covers the same                                                                           |
-| `workflows/investigate`                                              | Lets the helper look for the cause in the code. Its ways are `sure`, `unsure` and `missing`.                          |
-| `workflows/try`                                                      | Lets a coding agent try it on a [virtual machine](#virtual-machines)                                                  |
-| `workflows/plan`, `workflows/answer`                                 | Writes a plan for the coding agent, or an answer that a person can send                                               |
-| `workflows/route`                                                    | Goes different ways by the severity of a report                                                                       |
-| `workflows/failed-checks`, `workflows/review-findings`               | Counts what went wrong since the last run of a schedule                                                               |
-| `workflows/summary`                                                  | Puts the counts into one text                                                                                         |
-| `issue-match/check`                                                  | Says how sure a model is that a change does what [its issue](issue-flows.md#compare-a-change-with-its-issue) asks for |
+| Step                                                                 | What it does                                                                                                                   |
+| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `paws/decision`                                                      | Asks a person. `choices` names the buttons, at least one.                                                                      |
+| `paws/start-work`, `paws/save-work`                                  | Starts a coding agent with the plan, or saves the plan as work for later. That work takes [a flow of its own](issue-flows.md). |
+| `paws/report`                                                        | Keeps a text as the result of the run                                                                                          |
+| `paws/implement`, `paws/closeout`, `paws/pull-request`, `paws/merge` | Take an issue from the agent to the merge. Only a file [for issues](issue-flows.md) has them.                                  |
+| `workflows/find-work`                                                | Looks for work that already covers the same                                                                                    |
+| `workflows/investigate`                                              | Lets the helper look for the cause in the code. Its ways are `sure`, `unsure` and `missing`.                                   |
+| `workflows/try`                                                      | Lets a coding agent try it on a [virtual machine](#virtual-machines)                                                           |
+| `workflows/plan`, `workflows/answer`                                 | Writes a plan for the coding agent, or an answer that a person can send                                                        |
+| `workflows/route`                                                    | Goes different ways by the severity of a report                                                                                |
+| `workflows/failed-checks`, `workflows/review-findings`               | Counts what went wrong since the last run of a schedule                                                                        |
+| `workflows/summary`                                                  | Puts the counts into one text                                                                                                  |
+| `issue-match/check`                                                  | Says how sure a model is that a change does what [its issue](issue-flows.md#compare-a-change-with-its-issue) asks for          |
 
 Steps that write or look for something use the [background helper](configuration.md#background-helpers). An admin has to choose its provider first. It answers up to 100 questions of workflows a day.
 

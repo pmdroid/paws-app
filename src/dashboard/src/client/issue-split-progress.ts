@@ -8,6 +8,7 @@ import type {
 import { pruneTextDrafts } from "./draft-store";
 import { esc, plainTask, safeHref, utcClock } from "./format";
 import { detailGlyph } from "./issue-detail";
+import { flowHref, waitText } from "./issue-flow";
 import { closedQuestionNotices, trackQuestions, questionOptions } from "./issue-questions";
 import { MEANING, statusLine } from "./meaning";
 import type { GlyphState } from "./ui/design";
@@ -42,6 +43,7 @@ export type ChildProgressKind =
   | "checking"
   | "merging"
   | "waiting"
+  | "flow"
   | "failed"
   | "stopped"
   | "completed"
@@ -156,6 +158,7 @@ export function childProgress(split: StatusSplit, position: number): ChildProgre
       kind: "question",
       stages: stagesAt(state === "verifying" ? 1 : state === "merge_queue" ? 2 : 0, now),
     };
+  if (child.flow) return { ...own, kind: "flow", label: waitText(child.flow), stages: [] };
   switch (state) {
     case "queued":
     case "planning":
@@ -296,13 +299,18 @@ function childNote(split: StatusSplit, progress: ChildProgress): string {
 function childRow(split: StatusSplit, index: number): string {
   const progress = childProgress(split, index);
   const { child } = progress;
-  const target = child ? childTarget(child) : null;
+  // Why: Work that has not started has no page of its own. The run is where somebody lets it go on.
+  const target = child?.flow
+    ? { href: flowHref(child.flow), external: false }
+    : child
+      ? childTarget(child)
+      : null;
   const note = childNote(split, progress);
   const id = child
     ? `<code class="lin-id">${esc(child.identifier)}</code>`
     : `<code class="lin-id">${index + 1}</code>`;
   const open = target
-    ? `<span class="issue-family-jump">${target.external ? "Open in tracker ↗" : "Open issue →"}</span>`
+    ? `<span class="issue-family-jump">${target.external ? "Open in tracker ↗" : child!.flow ? "Open workflow →" : "Open issue →"}</span>`
     : "";
   const body = `<div class="issue-family-child-head">${detailGlyph(progress.glyph)}${id}<span class="issue-family-light">${esc(progress.label)}</span>${open}</div><b class="issue-family-child-title">${esc(progress.title)}</b>${stageList(progress)}${note ? `<p>${esc(note)}</p>` : ""}`;
   const attrs = `class="issue-family-child" data-split-child="${index}" data-child-progress="${progress.kind}"`;

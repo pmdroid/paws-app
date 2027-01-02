@@ -1,3 +1,4 @@
+import { eq } from "drizzle-orm";
 import type { Clock } from "../src/core";
 import {
   addWorkflowRunSteps,
@@ -33,7 +34,7 @@ export const BEFORE_PULL = WHOLE.replace(/ {2}land:\n(?: {4}.*\n)+/, "").replace
   "",
 );
 
-/* Invariant: Gives a piece of work that the agent already began on a flow, as if its issue had come with it. */
+/* Invariant: Gives a piece of work that the agent already began on a flow, as if its issue had come with it, in place of the run it has. */
 export async function withFlow(
   { db, clock }: { db: Db; clock: Pick<Clock, "now"> },
   id: string,
@@ -53,6 +54,7 @@ export async function withFlow(
       .onConflictDoNothing(),
   );
   const run = await db.transaction(function* (q) {
+    yield* q.exec(q.orm.delete(q.t.workflowRun).where(eq(q.t.workflowRun.itemId, id)));
     const at = {
       workspaceId,
       workflow: "ask-after",

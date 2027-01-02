@@ -12,7 +12,13 @@ import {
   type WorkItemRecord,
 } from "../db";
 import { dashboardIssuePath } from "../dashboard-links";
-import { saveWorkSteps, startWorkSteps, type StartRefusal } from "../work-start";
+import {
+  saveWorkSteps,
+  startWorkSteps,
+  waitNotice,
+  type StartRefusal,
+  type StartWait,
+} from "../work-start";
 import { jsonResponse } from "../webhook-body";
 import type { AppActor } from "./app-links";
 
@@ -49,6 +55,7 @@ const refusalStatus: Record<StartRefusal["reason"], number> = {
   approval: 409,
   changed: 409,
   flow: 409,
+  issue: 409,
 };
 
 export function createAppWork(options: {
@@ -61,12 +68,16 @@ export function createAppWork(options: {
 }) {
   const { store, origin } = options;
 
-  function body(item: WorkItemRecord) {
+  function body(item: WorkItemRecord, waits?: StartWait) {
+    const notice = waits && waitNotice(waits);
     return {
       item_id: item.id,
       key: item.key,
       status: item.state === "proposed" ? "not_started" : item.state,
       url: origin + dashboardIssuePath(item.id),
+      ...(notice && {
+        waits: { message: notice.message, url: notice.path && origin + notice.path },
+      }),
     };
   }
 
@@ -123,7 +134,7 @@ export function createAppWork(options: {
           expectedVersion: saved.start.version,
           now,
         });
-        return started.ok ? { ok: true as const, item: started.item } : started;
+        return started;
       });
     let result;
     try {
@@ -136,7 +147,7 @@ export function createAppWork(options: {
       return jsonResponse({ error: "A linked Paws account is required." }, 401);
     if (!result.ok)
       return jsonResponse({ error: result.refusal.message }, refusalStatus[result.refusal.reason]);
-    return jsonResponse(body(result.item));
+    return jsonResponse(body(result.item, "waits" in result ? result.waits : undefined));
   }
 
   async function status(itemId: string): Promise<Response> {

@@ -2,14 +2,18 @@
 
 When you hand an issue to Paws, it takes a flow: the steps from the issue to the merge. Without any setup an agent works on it, Closeout checks the change, Paws opens a pull request and merges it once everything passed.
 
-You can change that with files in your configuration repository, the repository that holds the workflows of your workspace. They work the same for Linear, Jira and GitHub Issues. Work that you write yourself under **New work** isn't an issue of a tracker, so it takes none of these files.
+You can change that with files in your configuration repository, the repository that holds the workflows of your workspace. They work the same for Linear, Jira and GitHub Issues.
+
+Work that doesn't start from an issue takes a flow too: work from **New work**, a schedule, a plugin's report, a connected app or a follow-up. With a tracker connected, it [gets an issue there](setup-without-an-issue-source.md#issues-for-work-that-begins-in-paws) first and takes that issue's flow. Follow-ups stay in Paws. Without one it has no label, no team and no project, so it takes `default.yaml`, or else the flow that is part of Paws. There is no way to start work without a flow.
+
+Started work always has a run of its flow. If one is missing, that is a fault: the work shows **Its workflow run is missing**, Paws writes it to its log with the key of the work, and it opens no pull request and merges nothing for it.
 
 ## Which flow an issue takes
 
 Paws looks in this order and takes the first one that fits:
 
 1. **A label.** A file that names a label takes the issues that have it.
-2. **`default.yaml`.** It takes every issue that no label sends elsewhere.
+2. **`default.yaml`.** It takes every issue that no label sends elsewhere, and work without an issue.
 3. **The flow that is part of Paws.** It is the same as the `default.yaml` below, so you need no file for it.
 
 A file in the folder of a team comes before one for every team, as long as the issue's repository belongs to that team.
@@ -27,7 +31,18 @@ Only a `default.yaml` can take issues without a label. When two flows fit equall
 
 With `repositories: [acme/shop]` a file works only for issues of these repositories. When it fits an issue of another one, nothing starts and the issue says why.
 
-The page of the issue shows its flow, why it took it and what it waits for. A label that changes later doesn't change the flow of an issue that already has one.
+When the flow of other work is refused, the work isn't lost: it stays in the backlog and says why. Start it again there once the files are right.
+
+The page of the issue or work shows its flow, why it took it and what it waits for. A label that changes later doesn't change the flow of an issue that already has one.
+
+## Sub-issues
+
+Every sub-issue takes a flow of its own, by its own labels, team and repository, and goes through all of its steps. That counts for the sub-issues in your tracker, for one that comes to work that already started, and for the parts that an agent [splits](closeout-policy.md) from its work. Parts stay in Paws and get no issue in your tracker, so they have no label.
+
+- They start together with their parent. One that waits for its own flow doesn't hold up the others.
+- All start or none. When the flow of one is refused, nothing starts and the reason names that sub-issue. Hand the parent over again once it's fixed.
+- When a part of a split is refused, no part exists yet. The parent asks about the split again and says why.
+- **Stop** on a parent that still waits closes its waiting sub-issues. Once they started, each ends on its own.
 
 ## The default for every issue
 
@@ -59,7 +74,7 @@ steps:
 | `paws/pull-request` | Opens the pull request and follows CI and comments                                           |
 | `paws/merge`        | Merges exactly the commit that passed, by your [rules for merging](configuration.md#merging) |
 
-A flow for issues has all four, once each and in this order. Each takes what the one before it gives, so nothing can stand in for Closeout. The run shows which of them the issue is at. A new commit opens the steps behind it again. Other steps can stand before `paws/implement`, after `paws/closeout`, after `paws/pull-request` and after `paws/merge`. A step after the merge runs only when something was merged. A step that changes something outside Paws always needs a person's yes. It can stand before or beside `paws/implement`. From `paws/implement` on the commit can still change, so there it has to come after the merge. Which agent works on an issue, and who reviews it, stays in [`paws.yaml`](configuration.md#choose-the-agents-in-pawsyaml).
+A flow for issues has all four, once each and in this order. Each takes what the one before it gives, so nothing can stand in for Closeout. The run shows which of them the issue is at. A new commit opens the steps behind it again. Other steps can stand before `paws/implement`, after `paws/closeout`, after `paws/pull-request` and after `paws/merge`. Work that ends without a change, such as an answer or a plan, skips the pull request and the merge. A step after the merge runs only when something was merged. A step that changes something outside Paws always needs a person's yes. It can stand before or beside `paws/implement`. From `paws/implement` on the commit can still change, so there it has to come after the merge. Which agent works on an issue, and who reviews it, stays in [`paws.yaml`](configuration.md#choose-the-agents-in-pawsyaml).
 
 ## Ask a person first
 
@@ -93,13 +108,13 @@ steps:
 
 To ask for every issue, call the file `default.yaml` and leave out `with: { label: ask first }`.
 
-While the issue waits, Paws puts a link to its page on the issue in your tracker. Everybody who can see the work and may start work in Paws can decide. With a file from the folder of a team, the people of the team and admins decide. They can also change the text that the agent gets. The issue can only move to another repository of that team.
+While the issue waits, Paws puts a link to its page on the issue in your tracker. Everybody who can see the work and may start work in Paws can decide. With a file from the folder of a team, the people of the team and admins decide. They can also change the text that the agent gets. The issue can only move to another repository of that team. Work without an issue waits the same way: Paws and the connected app say that it waits, not that it started, and link to the page where somebody decides.
 
 - **Start work** starts the agent. The costs stay with the person who handed the issue over.
-- **Not now** closes the work in Paws, with its sub-issues that wait too. **Stop** does the same. Hand the issue over again when you want it after all.
+- **Not now** closes the work in Paws, with its sub-issues that wait too. **Stop** does the same. Hand the issue over again, or start new work, when you want it after all.
 - When the text of the issue changes before somebody decided, Paws asks again with the new text.
 - When the issue is closed, the question goes away.
-- Sub-issues wait with their parent and start together with it. When the parent closed before anybody decided, a sub-issue takes a flow of its own.
+- Sub-issues wait with their parent and start together with it, each with a flow of its own. The yes for the parent doesn't count for them, so a sub-issue whose flow asks a person waits again, alone.
 
 **Start** in the dashboard and a request from a connected app can't go around the question. If the person who handed the issue over can't start work any more, the page says so, and somebody else hands it over again.
 
@@ -143,7 +158,7 @@ To ask before the merge instead, let the decision show `pr` and give `merge` the
 - When somebody merges the pull request on GitHub, the question goes away and the run goes on after the merge.
 - A draft that Paws opens early for [checks that run in CI](closeout-policy.md) doesn't wait. It stays a draft until the yes, and no step after `paws/pull-request` begins on it.
 - Closeout always starts right after the agent, so nothing can hold it up.
-- The question is only about the issue itself. Its sub-issues go on without it.
+- The question is only about the issue itself. Its sub-issues go on with their own flows.
 
 ## Compare a change with its issue
 

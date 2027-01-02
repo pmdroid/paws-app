@@ -1398,7 +1398,7 @@ async function readIssueScope(
       ? await listedRecords(store, visible, facts, now.getTime(), listChanged, {
           includeArchived: true,
         })
-      : visible.filter((record) => publicId(record) === only || record.id === only);
+      : visible.filter((record) => [publicId(record), record.pawsKey, record.id].includes(only));
   if (records.length === 0)
     return {
       scope: emptyScope(now, options.project),
@@ -1916,8 +1916,8 @@ function* flowsSteps(
   seen: ReturnType<typeof runsSeenBy>,
 ): Steps<Map<string, StatusItem["flow"]>> {
   const found = new Map<string, NonNullable<StatusItem["flow"]>>();
-  for (const { id, issue } of records) {
-    const flow = issue ? yield* itemFlowSteps(q, id) : null;
+  for (const { id } of records) {
+    const flow = yield* itemFlowSteps(q, id);
     if (flow) found.set(id, { ...flow, waits: flow.waits && [...flow.waits] });
   }
   if (seen === "all" || found.size === 0) return found;

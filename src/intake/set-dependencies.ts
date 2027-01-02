@@ -11,6 +11,7 @@ import {
   listDependencyBlockerItemsSteps,
   listItemBlockerNodesSteps,
   lockWorkRelationsSteps,
+  openFlowSteps,
   managedRelationsSteps,
   saveItemDependenciesSteps,
   setWorkGroupParentSteps,
@@ -22,6 +23,7 @@ import {
   type Q,
   type Steps,
 } from "../db";
+import { leaveFlowSteps } from "../issue-flows";
 import { blockingIssuesSteps } from "./readiness";
 
 const ACTIVE_STATES: ReadonlySet<WorkItemState> = new Set([...IN_FLIGHT_ITEM_STATES, "planning"]);
@@ -139,6 +141,11 @@ const visibleWith = (
 const native = (item: Pick<KeyedWorkItem, "linearIssueId" | "issueProvider">) =>
   item.linearIssueId === null && item.issueProvider === null;
 
+function* workWaitsSteps(q: Q, itemId: string): Steps<boolean> {
+  const item = yield* getWorkItemSteps(q, itemId);
+  return item?.state === "proposed" && (yield* openFlowSteps(q, itemId)) !== null;
+}
+
 function* relationsResultSteps(q: Q, input: SetWorkRelationsInput): Steps<SetWorkRelationsResult> {
   const wantedKeys = [...new Set(input.dependsOn)];
   const keys = [input.key, ...wantedKeys, ...(input.parentKey === null ? [] : [input.parentKey])];
@@ -215,6 +222,9 @@ function* relationsResultSteps(q: Q, input: SetWorkRelationsInput): Steps<SetWor
   if (!sameBlockers || !sameParent) {
     yield* saveItemDependenciesSteps(q, targetId, itemRefs(wantedIds));
     yield* setWorkGroupParentSteps(q, targetId, parentId);
+    // Invariant: A sub-issue waits together with its parent, so it can't start alone while the parent waits.
+    if (parentId !== null && !sameParent && (yield* workWaitsSteps(q, parentId)))
+      yield* leaveFlowSteps(q, targetId, input.now);
     yield* bumpWorkRelationsVersionSteps(q, targetId, input.now);
   }
   const blocking = yield* blockingIssuesSteps(q, targetId);

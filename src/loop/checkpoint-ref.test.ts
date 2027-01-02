@@ -7,10 +7,9 @@ import {
   bindWorkItemRepository,
   endedCheckpointRefItemsSteps,
   insertQueuedItem,
-  listJobs,
   type Db,
 } from "../db";
-import { seed, withoutForeignKeys } from "../../test/pglite-fixtures";
+import { seed, withoutForeignKeys, workJobs } from "../../test/pglite-fixtures";
 import { tempStore } from "../../test/pglite";
 import { deleteEndedCheckpointRef, sweepCheckpointRefs } from "./checkpoint-ref";
 
@@ -60,13 +59,13 @@ for (const state of ["completed", "merged", "cancelled"] as const)
       { repository: expect.objectContaining(REPOSITORY), ref: "refs/paws/checkpoints/paws/item" },
     ]);
     expect(await ended()).toEqual([]);
-    expect(await listJobs(db)).toEqual([]);
+    expect(await workJobs(db)).toEqual([]);
   });
 
 test("a Stop records the deletion without closeStoppedPull", async () => {
   const { db, item, ended } = await setup();
   await applyWorkItemEvent(db, item.id, "cancel", { now: 2 });
-  expect((await listJobs(db)).some((job) => job.queue === JOB_KIND.closeStoppedPull)).toBe(false);
+  expect((await workJobs(db)).some((job) => job.queue === JOB_KIND.closeStoppedPull)).toBe(false);
   expect(await ended()).toEqual([item.id]);
 });
 

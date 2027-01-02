@@ -1,9 +1,9 @@
 import { storedRow } from "./stored-row";
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, or, sql } from "drizzle-orm";
 import { repositoryIdSql } from "./repository-id";
 import type { WorkItemState } from "../core";
 import { type Q, type Steps } from "./db";
-import { itemKeySql } from "./item-key";
+import { itemGoesBy, itemKeySql } from "./item-key";
 
 export type KeyedWorkItem = {
   itemId: string;
@@ -31,6 +31,7 @@ export function* keyedWorkItemsSteps(
       .select({
         itemId: workItem.id,
         key,
+        firstKey: workItem.pawsKey,
         state: workItem.state,
         bound: sql<string | null>`lower(${repositoryIdSql(workItemRepository)})`,
         requested: workStart.repository,
@@ -43,13 +44,21 @@ export function* keyedWorkItemsSteps(
       .from(workStart)
       .innerJoin(workItem, eq(workItem.id, workStart.itemId))
       .leftJoin(workItemRepository, eq(workItemRepository.itemId, workItem.id))
-      .where(and(eq(workStart.workspaceId, workspaceId), inArray(key, [...keys])))
+      .where(
+        and(
+          eq(workStart.workspaceId, workspaceId),
+          or(...keys.map((wanted) => itemGoesBy(workItem, wanted))),
+        ),
+      )
       .orderBy(asc(workItem.createdAt), asc(workItem.id)),
   );
-  for (const { bound, requested, ...row } of rows)
-    found.set(row.key, {
+  for (const { bound, requested, firstKey, ...row } of rows) {
+    const item = {
       ...storedRow(workItem, row, row.itemId, ["state"]),
       repository: bound ?? requested?.toLowerCase() ?? null,
-    });
+    };
+    if (firstKey !== null) found.set(firstKey, item);
+    found.set(row.key, item);
+  }
   return found;
 }

@@ -7,12 +7,12 @@ import {
   getRun,
   getWorkItem,
   insertQueuedItem,
-  listJobs,
   listOutbox,
   saveCheckpoint,
   setJournalSink,
 } from "./index";
 import { tempStore } from "../../test/pglite";
+import { workJobs } from "../../test/pglite-fixtures";
 
 test("deferring a running item loses its run, moves it to recovering, and schedules a resume", async () => {
   const db = (await tempStore()).db;
@@ -31,7 +31,7 @@ test("deferring a running item loses its run, moves it to recovering, and schedu
   expect(lines).toContain("item item-1 deferred: retry 2 in 5000 ms");
   expect((await getWorkItem(db, "item-1"))?.state).toBe("recovering");
   expect((await getRun(db, run.id))?.status).toBe("lost");
-  expect((await listJobs(db)).filter((job) => job.queue === JOB_KIND.resume)).toMatchObject([
+  expect((await workJobs(db)).filter((job) => job.queue === JOB_KIND.resume)).toMatchObject([
     {
       status: "pending",
       runAt: 7_000,
@@ -63,7 +63,7 @@ test("deferring the same item version twice schedules one resume", async () => {
     ...input,
     retry: 2,
   });
-  expect((await listJobs(db)).filter((job) => job.queue === JOB_KIND.resume)).toHaveLength(1);
+  expect((await workJobs(db)).filter((job) => job.queue === JOB_KIND.resume)).toHaveLength(1);
   expect((await getWorkItem(db, "item-1"))?.state).toBe("recovering");
 });
 
@@ -91,7 +91,7 @@ test("deferring verification of a recorded candidate keeps it verifying and re-v
     checkpoint: { phase: "verifying", wipCommit: "head" },
   });
   expect((await getRun(db, run.id))?.status).toBe("lost");
-  const jobs = (await listJobs(db)).filter((job) => job.status === "pending");
+  const jobs = (await workJobs(db)).filter((job) => job.status === "pending");
   expect(jobs).toMatchObject([
     {
       queue: JOB_KIND.reverify,
@@ -109,7 +109,7 @@ test("deferring verification of a recorded candidate keeps it verifying and re-v
     now: 3_000,
   });
   expect(
-    (await listJobs(db))
+    (await workJobs(db))
       .filter((job) => job.queue === JOB_KIND.reverify)
       .map((job) => job.maxAttempts),
   ).toEqual([MAX_TRANSIENT_RETRIES - 1, 1]);
@@ -128,7 +128,7 @@ test("deferring verification without a recorded candidate falls back to a resume
     now: 2_000,
   });
   expect((await getWorkItem(db, "item-1"))?.state).toBe("recovering");
-  expect((await listJobs(db)).map((job) => job.queue)).toEqual([JOB_KIND.resume]);
+  expect((await workJobs(db)).map((job) => job.queue)).toEqual([JOB_KIND.resume]);
 });
 
 test("a Closeout fault re-verifies the same version once per faulted job and carries the faults", async () => {
@@ -154,7 +154,7 @@ test("a Closeout fault re-verifies the same version once per faulted job and car
   await fault(7, ["lost"], 2_500);
   await fault(8, ["lost", "lost again"], 3_000);
   expect((await getWorkItem(db, "item-1"))?.state).toBe("verifying");
-  expect((await listJobs(db)).filter((job) => job.queue === JOB_KIND.reverify)).toMatchObject([
+  expect((await workJobs(db)).filter((job) => job.queue === JOB_KIND.reverify)).toMatchObject([
     { runAt: 62_000, payload: { reason: "closeout_fault", closeoutFaults: { reasons: ["lost"] } } },
     {
       runAt: 63_000,

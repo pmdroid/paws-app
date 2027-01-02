@@ -1,4 +1,5 @@
 import { githubIssuesDefinition, githubIssuesTracker } from "./plugin-sources";
+import { checkNewWorkIssue } from "./source-new-work";
 import { checkSourceFollowUps, sourceCases } from "./source-follow-ups";
 import { checkSourceFreshStart, setState } from "./source-fresh-start";
 import { followUpMember } from "./follow-up-member";
@@ -17,7 +18,7 @@ import {
 } from "../src/plugins";
 import { CodeHostError } from "../src/core";
 import { tempHome } from "./helpers";
-import { issueAsker, issueClock, seedWork } from "./plugin-issue-fixture";
+import { issueAsker, issueClock, seedWork, sendTwice } from "./plugin-issue-fixture";
 import { wireSources } from "./wire-sources";
 import {
   applyWorkItemEvent,
@@ -86,7 +87,11 @@ function delivery(data: unknown = event, key = secret) {
   };
 }
 type NewIssue = {
+  id: number;
   number: number;
+  state: string;
+  labels: { name: string }[];
+  updated_at: string;
   title: string;
   body: string;
   created_at: string;
@@ -127,10 +132,11 @@ function fake() {
         if (newIssues.status !== 201) return { status: newIssues.status, body: {} };
         const sent = body as { title: string; body: string };
         newIssues.sent.push(sent);
+        const number = 100 + newIssues.rows.length;
+        const at = new Date(newIssues.at()).toISOString();
         const made = {
-          ...sent,
-          number: 100 + newIssues.rows.length,
-          created_at: new Date(newIssues.at()).toISOString(),
+          ...{ labels: [], ...sent, id: 1000 + number, number, state: "open" },
+          ...{ created_at: at, updated_at: at },
           user: { type: "Bot" },
           performed_via_github_app: { id: 9 },
         };
@@ -151,6 +157,8 @@ function fake() {
       if (method === "GET") {
         if (url === root) return ok(currentRepo);
         if (url === path) return ok(row);
+        const made = newIssues.rows.find(({ number }) => url === `${root}/issues/${number}`);
+        if (made) return ok(made);
         if (url === "/user/42") return ok(sender);
         if (url === root + "/collaborators/alex/permission") return ok(grant);
         if (url.startsWith(path + "/comments?")) return ok(comments);
@@ -241,6 +249,56 @@ test("a plugin's issue lands in the original one's repository, links back and no
   } finally {
     await close();
   }
+});
+test("a new issue in the repository has the key of its events, no label and nobody assigned, and is made once", async () => {
+  const { provider, newIssues, access } = fake();
+  const clock = issueClock(now);
+  newIssues.at = clock.now;
+  expect(await provider.places!(null)).toEqual({
+    ...{ items: [{ id: repository, name: repository }], next: null },
+  });
+  const made = await sendTwice(provider, repository, clock, {
+    lose: () => (newIssues.after = new Error("socket closed")),
+    keep: () => (newIssues.after = null),
+    count: () => newIssues.rows.length,
+  });
+  expect(made as object).toEqual({
+    ...{ kind: "created", externalId: "demo/tools#100", key: "GH-55-100" },
+    url: "https://github.com/demo/tools/issues/100",
+  });
+  expect(newIssues.sent).toEqual([
+    {
+      title: "Fix the shelf",
+      body: expect.stringMatching(
+        /^\[Work in Paws\]\(https:\/\/paws\.example\.test\/issues\/work\)\.\n\nIt is crooked\.\n\n<!-- paws-id: [\w-]{36} -->$/,
+      ),
+    },
+  ]);
+  const request = { id: crypto.randomUUID(), title: "Another", body: "", workUrl: null };
+  expect(await provider.create!({ ...request, place: "demo/api" })).toMatchObject({
+    kind: "refused",
+  });
+  access.enabled = false;
+  expect(await provider.create!({ ...request, place: repository })).toMatchObject({
+    kind: "refused",
+  });
+  expect(newIssues.sent).toHaveLength(1);
+});
+test("work that begins in Paws gets its issue in the repository, and starts from it", async () => {
+  const github = fake();
+  github.newIssues.at = () => now;
+  const { key } = await checkNewWorkIssue(github, repository, {
+    at: now,
+    lose: () => (github.newIssues.after = new Error("socket closed")),
+    count: () => github.newIssues.rows.length,
+  });
+  expect(key).toBe("GH-55-100");
+  const { named } = github.provider;
+  const address = "https://github.com/demo/tools/issues/100";
+  for (const text of ["100", "#100", "GH-55-100", "demo/tools#100", address, `${address}#note`])
+    expect(named!(text)).toBe("demo/tools#100");
+  for (const text of ["GH-56-100", "demo/api#100", "tools", "0", `${address}x`])
+    expect(named!(text)).toBeNull();
 });
 test("a lost answer from GitHub finds the issue, also when it shows up late, and never makes a second one", async () => {
   const { ask, newIssues, creates, clock, close } = await pluginIssues();
@@ -372,7 +430,7 @@ test("rejects wrong installations, app events, pull requests and unrelated label
   expect((await provider.health!()).map((r) => r.ok)).toEqual([false, false]);
 });
 test("rechecks the actor's immutable id, current write permission and repository at dispatch", async () => {
-  const { provider, currentRepo, grant, row } = fake();
+  const { provider, currentRepo, grant } = fake();
   const actor = { id: "42" };
   expect(await provider.resolveActor(actor)).toEqual({ id: "42", name: "alex", email: null });
   grant.user.id = 51;
@@ -380,11 +438,19 @@ test("rechecks the actor's immutable id, current write permission and repository
   grant.user.id = 42;
   grant.permission = "read";
   expect(await provider.resolveActor(actor)).toBeNull();
-  row.labels = [];
-  expect(await provider.load(externalId)).toBeNull();
   currentRepo.id = 58;
   await expect(provider.resolveActor(actor)).rejects.toThrow("binding");
   await expect(provider.setStatus("other/repo#7", "done")).rejects.toThrow("outside");
+});
+test("an open issue without the start label loads, and asks for no work", async () => {
+  const { provider, row } = fake();
+  expect(await provider.accepts!((await provider.load(externalId))!)).toBe(true);
+  row.labels = [{ name: "feature" }];
+  const loaded = (await provider.load(externalId))!;
+  expect(loaded).toMatchObject({ key: "GH-55-7", labels: ["feature"] });
+  expect(await provider.accepts!(loaded)).toBe(false);
+  row.state = "closed";
+  expect(await provider.load(externalId)).toBeNull();
 });
 test("disconnecting during the final issue read prevents closing it after merge", async () => {
   const { options, row, access, provider } = fake();
@@ -574,6 +640,13 @@ test("a replay with a new delivery header starts once, with the bound repository
       }),
     );
     expect(forged.status).toBe(401);
+    // Why: Somebody took the label off before Paws read the issue.
+    const labels = row.labels;
+    row.labels = [];
+    const before = { ...issue, updated_at: new Date(now - 1000).toISOString() };
+    expect(await send("label-gone", { ...event, issue: before })).toBe(200);
+    expect(starts).toHaveLength(0);
+    row.labels = labels;
     expect(await send("abc")).toBe(200);
     expect(await send("replay")).toBe(200);
     expect(starts).toHaveLength(1);

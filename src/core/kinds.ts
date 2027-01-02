@@ -16,6 +16,8 @@ export const JOB_KIND = {
   evidenceUpload: "evidence.upload",
   itemLimitsSaved: "item.limits_saved",
   workSchedule: "work.schedule",
+  /* Why: Makes the tracker issue of work that begins here, and then starts the work. */
+  workIssue: "work.issue",
   workLiveness: "work.liveness",
   runnerSetupCheck: "runner_setup.check",
   schedulerTick: "scheduler.tick",

@@ -24,7 +24,6 @@ import {
   getRun,
   getWorkItem,
   insertQueuedItem,
-  listJobs,
   listOutbox,
   markRun,
   prepareShutdown,
@@ -39,7 +38,7 @@ import {
   mergeExecutionSteps,
   sessionProgressRowSteps,
 } from "./index";
-import { seed } from "../../test/pglite-fixtures";
+import { seed, workJobs } from "../../test/pglite-fixtures";
 import { copyMigratedPglite, tempStore } from "../../test/pglite";
 import { beginMergeCall } from "../../test/merge-calls";
 
@@ -102,7 +101,7 @@ describe("restart recovery", () => {
     });
     expect((await getRun(db, run.id))?.status).toBe("active");
     expect(await listOutbox(db)).toHaveLength(0);
-    const resume = (await listJobs(db)).find((job) => job.queue === "run.resume");
+    const resume = (await workJobs(db)).find((job) => job.queue === "run.resume");
     expect(resume?.status).toBe("pending");
     expect(resume?.payload).toMatchObject({ freshSession: true, runId: run.id, checkpoint });
     expect(resume?.payload).not.toHaveProperty("handoff");
@@ -113,10 +112,10 @@ describe("restart recovery", () => {
       recoveryAttempts: 1,
     });
     expect((await getRun(db, run.id))?.status).toBe("ended");
-    expect((await listJobs(db)).find((job) => job.queue === "run.resume")?.status).toBe(
+    expect((await workJobs(db)).find((job) => job.queue === "run.resume")?.status).toBe(
       "cancelled",
     );
-    const request = (await listJobs(db)).find((job) => job.queue === "item.ask");
+    const request = (await workJobs(db)).find((job) => job.queue === "item.ask");
     expect(request?.payload).toMatchObject({
       itemId: item.id,
       kind: "agent",
@@ -134,7 +133,7 @@ describe("restart recovery", () => {
     expect(await recoverOnStartup(db, clock.now())).toEqual([{ type: "ask_restart" }]);
     await recoverOnStartup(db, clock.now() + 1);
     expect((await getWorkItem(db, item.id))?.state).toBe("recovering");
-    expect((await listJobs(db)).filter((job) => job.queue === "item.ask")).toMatchObject([
+    expect((await workJobs(db)).filter((job) => job.queue === "item.ask")).toMatchObject([
       {
         status: "pending",
         payload: { itemId: item.id, reason: "restart", options: ["Start again"] },
@@ -175,7 +174,7 @@ describe("restart recovery", () => {
       state: "recovering",
       recoveryAttempts: 1,
     });
-    const resume = (await listJobs(db)).find((job) => job.queue === "run.resume");
+    const resume = (await workJobs(db)).find((job) => job.queue === "run.resume");
     expect(resume?.status).toBe("pending");
     expect(resume?.payload).toMatchObject({
       itemId: item.id,
@@ -202,7 +201,7 @@ describe("restart recovery", () => {
       await beginImplementRun(db, item.id, clock.now(), checkpoint);
       await recoverOnStartup(db, clock.now());
       const pending = async () =>
-        (await listJobs(db)).filter(
+        (await workJobs(db)).filter(
           (job) => job.queue === JOB_KIND.resume && job.status === "pending",
         );
       const original = await pending();
@@ -256,7 +255,7 @@ describe("restart recovery", () => {
           waitingMs: 60 * 60_000,
         });
         expect((await getRun(db, run.id))?.status).toBe("active");
-        expect((await listJobs(db)).filter((job) => job.status === "pending")).toMatchObject([
+        expect((await workJobs(db)).filter((job) => job.status === "pending")).toMatchObject([
           { id },
         ]);
         expect((await claimNextJob(db, { now: clock.now(), queues: [queue] }))?.id).toBe(id);
@@ -289,7 +288,7 @@ describe("restart recovery", () => {
       await prepareShutdown(db, clock.now());
       await recoverOnStartup(db, clock.now());
       expect(
-        (await listJobs(db)).filter(
+        (await workJobs(db)).filter(
           (job) => job.queue === "run.resume" && job.status === "pending",
         ),
       ).toHaveLength(1);
@@ -307,7 +306,7 @@ describe("restart recovery", () => {
     clock.advance(60_000);
     await recoverOnStartup(db, clock.now());
     expect(
-      (await listJobs(db)).filter((job) => job.queue === "run.resume" && job.status === "pending"),
+      (await workJobs(db)).filter((job) => job.queue === "run.resume" && job.status === "pending"),
     ).toHaveLength(1);
   });
 
@@ -326,7 +325,7 @@ describe("restart recovery", () => {
       return { db, clock, item, runAt: clock.now() + 600_000 };
     }
     const pendingResumes = async (db: Awaited<ReturnType<typeof harness>>["db"]) =>
-      (await listJobs(db)).filter(
+      (await workJobs(db)).filter(
         (job) => job.queue === JOB_KIND.resume && job.status === "pending",
       );
 
@@ -379,7 +378,7 @@ describe("restart recovery", () => {
       recoveryAttempts: 0,
     });
     expect(
-      (await listJobs(db)).filter(
+      (await workJobs(db)).filter(
         (job) => job.queue === JOB_KIND.reverify && job.status === "pending",
       ),
     ).toHaveLength(1);
@@ -411,7 +410,7 @@ describe("restart recovery", () => {
       { type: "resume", freshSession: true, checkpoint },
     ]);
     expect(
-      (await listJobs(db)).some((job) => job.queue === "item.ask" && job.status === "pending"),
+      (await workJobs(db)).some((job) => job.queue === "item.ask" && job.status === "pending"),
     ).toBe(false);
 
     clock.advance(60_000);
@@ -444,7 +443,7 @@ describe("restart recovery", () => {
     });
     expect((await getRun(db, run.id))?.status).toBe("ended");
     expect((await getJob(db, merge))?.status).toBe("pending");
-    expect((await listJobs(db)).map((job) => job.queue)).toEqual(["github.merge"]);
+    expect((await workJobs(db)).map((job) => job.queue)).toEqual(["github.merge"]);
     expect(await listOutbox(db)).toHaveLength(0);
   });
 
@@ -519,7 +518,7 @@ describe("restart recovery", () => {
               expect(await getWorkItem(db, "keep")).toEqual(savedItem);
               expect(await mergeCallOf(db, "keep")).toEqual(savedMarker);
               expect(
-                (await listJobs(db)).filter(
+                (await workJobs(db)).filter(
                   (job) => (job.payload as { itemId?: string }).itemId === "keep",
                 ),
               ).toEqual([savedJob!]);
@@ -562,7 +561,7 @@ describe("restart recovery", () => {
     ]);
     expect((await getWorkItem(db, item.id))?.state).toBe("merge_queue");
     expect(
-      (await listJobs(db))
+      (await workJobs(db))
         .filter((job) => job.status === "pending")
         .map((job) => [job.queue, job.payload]),
     ).toEqual([
@@ -592,7 +591,7 @@ describe("restart recovery", () => {
     ]);
     expect((await getWorkItem(db, item.id))?.state).toBe("merge_queue");
     expect(
-      (await listJobs(db)).filter(
+      (await workJobs(db)).filter(
         (job) => job.queue === "run.reverify" && job.status === "pending",
       ),
     ).toHaveLength(0);
@@ -608,7 +607,7 @@ describe("restart recovery", () => {
     expect((await getWorkItem(db, item.id))?.state).toBe("awaiting_input");
     expect((await getWorkItem(db, item.id))?.recoveryAttempts).toBe(0);
     expect((await getRun(db, run.id))?.status).toBe("ended");
-    expect(await listJobs(db)).toEqual([]);
+    expect(await workJobs(db)).toEqual([]);
   });
 
   test("a restart leaves an answered item to its pending answer resume", async () => {
@@ -633,7 +632,7 @@ describe("restart recovery", () => {
       state: "running",
       recoveryAttempts: 0,
     });
-    expect((await listJobs(db)).map((job) => job.jobKey)).toEqual(["resume:answer:q-1"]);
+    expect((await workJobs(db)).map((job) => job.jobKey)).toEqual(["resume:answer:q-1"]);
   });
 
   test("illegal transitions do not change the row", async () => {
@@ -668,7 +667,7 @@ describe("restart recovery", () => {
     );
     expect(recovery).toEqual([{ type: "resume", freshSession: true, checkpoint }]);
     expect(await listOutbox(second)).toHaveLength(0);
-    expect((await listJobs(second)).filter((job) => job.queue === JOB_KIND.resume)).toHaveLength(1);
+    expect((await workJobs(second)).filter((job) => job.queue === JOB_KIND.resume)).toHaveLength(1);
   });
 });
 
@@ -845,7 +844,7 @@ describe("linear commands", () => {
     expect(merge).not.toBeNull();
     expect(merge !== null && (await completeJob(db, merge, clock.now()))).toBe(false);
     expect((await getItemPullRequest(db, "eng-2"))?.pullNumber).toBe(7);
-    expect((await listJobs(db)).some((job) => job.queue === JOB_KIND.closeStoppedPull)).toBe(false);
+    expect((await workJobs(db)).some((job) => job.queue === JOB_KIND.closeStoppedPull)).toBe(false);
 
     await submitCommand(db, bus, {
       type: "stop",
@@ -1034,7 +1033,7 @@ describe("linear commands", () => {
       requestedAt: clock.now(),
     });
     expect((await getWorkItem(db, "eng-4"))?.state).toBe("cancelled");
-    expect((await listJobs(db)).find((job) => job.queue === JOB_KIND.command)?.lastError).toBe(
+    expect((await workJobs(db)).find((job) => job.queue === JOB_KIND.command)?.lastError).toBe(
       "listener blew up",
     );
   });

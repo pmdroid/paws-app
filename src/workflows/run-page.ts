@@ -81,8 +81,8 @@ function buttonsOf({ definition: { steps } }: Run, id: string): WorkflowAsk["but
 }
 
 const GOES_ON =
-  "The end of the text. It is too long for this page, but the agent gets all of it. Read it in the tracker first.";
-/* Security: An issue can come from anybody, so whoever says yes to it must know that they don't see all of it. */
+  "The end of the text. It is too long for this page, but the agent gets all of it. Read the whole text first.";
+/* Security: Work can come from anybody, so whoever says yes to it must know that they don't see all of it. */
 const goesOn = ({ itemId, input }: Run, show: unknown) => {
   const { text } = input as { text?: string };
   const long = itemId !== null && text !== undefined && text.length >= MOST_TEXT;

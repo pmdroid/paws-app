@@ -125,7 +125,8 @@ export function createMcpStartRequest(reload: () => Promise<void>) {
         );
       if (target === itemId) {
         pending = null;
-        message = decision === "approve" ? "Start approved." : "Start request dismissed.";
+        const waits = record(body) && typeof body["waits"] === "string" ? ` ${body["waits"]}` : "";
+        message = decision === "approve" ? `Start approved.${waits}` : "Start request dismissed.";
       }
       busy = null;
       await reload();
