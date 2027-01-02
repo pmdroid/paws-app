@@ -48,7 +48,6 @@ import {
   createReviewCommandRunner,
   type CloseoutSessionEvent,
   type EarlierFinding,
-  type ReviewCommandOptions,
   type ReviewAgent,
   reviewInstructions,
   runReviewCommand,
@@ -975,7 +974,6 @@ async function reviewCommandTurn(input: {
   head: string;
   brief?: string;
   earlier?: readonly EarlierFinding[];
-  acceptance?: ReviewCommandOptions["acceptance"];
   worktree: string;
   executable: string;
   env: NodeJS.ProcessEnv;
@@ -1022,9 +1020,7 @@ async function reviewCommandTurn(input: {
       base: input.base,
       head: input.head,
       cwd: input.worktree,
-      acceptance: input.acceptance,
       instructions: reviewInstructions({
-        acceptance: input.acceptance,
         ...(input.brief ? { brief: input.brief } : {}),
         ...(input.earlier ? { earlier: input.earlier } : {}),
       }),
@@ -1050,14 +1046,7 @@ async function reviewCommandTurn(input: {
     ...input.redaction.record(finding, true),
     severity: finding.severity,
   }));
-  input.onText(
-    JSON.stringify({
-      findings,
-      ...(outcome.issueMatch
-        ? { issueMatch: input.redaction.record(outcome.issueMatch, "schema") }
-        : {}),
-    }),
-  );
+  input.onText(JSON.stringify({ findings }));
   return { ...ended, stopReason: "end_turn" };
 }
 
@@ -2448,7 +2437,7 @@ async function executeParsedCommand(
             )
         : command.type === "review" && command.reviewCommand
           ? async (input: RunAgentOptions): Promise<RunAgentResult> => {
-              const { base, brief, earlier, acceptance } = command.reviewCommand!;
+              const { base, brief, earlier } = command.reviewCommand!;
               const known = await invokeGit([
                 "-C",
                 worktree,
@@ -2499,7 +2488,6 @@ async function executeParsedCommand(
                 head: command.repository.baseSha,
                 ...(brief ? { brief } : {}),
                 ...(earlier ? { earlier } : {}),
-                acceptance,
                 worktree,
                 executable: providerCli(reviewer),
                 env: input.env ?? agentEnv,

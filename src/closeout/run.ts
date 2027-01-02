@@ -91,7 +91,6 @@ export type EvaluateInput = {
   retryBaseline?: readonly string[];
   bypasses?: readonly CloseoutBypass[];
   published?: () => Promise<readonly PublishedEvidence[]>;
-  acceptanceJudgement?: () => Promise<import("../core").AcceptanceJudgement>;
   approvals?: () => readonly PreviewApproval[] | Promise<readonly PreviewApproval[]>;
   fromCi?: readonly CiSource[];
   fromTurn?: readonly TurnPass[];
@@ -138,7 +137,6 @@ export type GateInput = {
   retryBaseline?: readonly string[];
   bypasses?: readonly CloseoutBypass[];
   published?: () => Promise<readonly PublishedEvidence[]>;
-  acceptanceJudgement?: () => Promise<import("../core").AcceptanceJudgement>;
   approvals?: () => readonly PreviewApproval[] | Promise<readonly PreviewApproval[]>;
   fromCi?: readonly CiSource[];
   fromTurn?: readonly TurnPass[];
@@ -672,7 +670,6 @@ async function loadReviewFindings(
       itemId: item.id,
       findings: record.findings,
       preExisting,
-      issueMatch: record.issueMatch,
     });
     reviewAttempts.set(item.id, record.attempt);
   }
@@ -686,13 +683,11 @@ async function pullRequestOf(input: EvaluateInput): Promise<{ pullRequest?: Pull
 
 async function publishedOf(input: EvaluateInput): Promise<{
   published?: readonly PublishedEvidence[];
-  acceptanceJudgement?: import("../core").AcceptanceJudgement;
   approvals?: readonly PreviewApproval[];
 }> {
   const published = await input.published?.();
   const approvals = await input.approvals?.();
   return {
-    acceptanceJudgement: await input.acceptanceJudgement?.(),
     ...(published ? { published } : {}),
     ...(approvals ? { approvals } : {}),
   };
@@ -1143,7 +1138,6 @@ async function addReviewEvidence(
         worktree: request.worktree,
         taskId: input.taskId,
         itemId: request.item.id,
-        issueMatch: request.item.issueMatch,
         base: request.base,
         head: request.head,
         policyDigest: request.policyDigest,
@@ -1170,9 +1164,6 @@ async function addReviewEvidence(
               ...(result.requestedThrough ? { requestedThrough: result.requestedThrough } : {}),
             },
             findings: result.findings,
-            ...(request.item.issueMatch !== "off" && result.issueMatch
-              ? { issueMatch: result.issueMatch }
-              : {}),
             artifacts: [],
           }),
       });
@@ -1257,7 +1248,6 @@ async function addReviewEvidence(
       findings,
     );
     reviewFindings.push({
-      issueMatch: added.record.issueMatch,
       itemId: item.id,
       findings,
       ...(preExisting.length > 0 ? { preExisting } : {}),
@@ -1418,16 +1408,6 @@ async function publishReviews(
         ...(found ? { findingSeverities: found.findings.map((finding) => finding.severity) } : {}),
         findingLocations: found?.findings.map(({ location: at }) => (scrub(at) === at ? at : null)),
         failOn: failOn.get(item.id) ?? null,
-        ...(found?.issueMatch
-          ? {
-              issueMatch: {
-                ...found.issueMatch,
-                block:
-                  required.ok &&
-                  required.items.some((r) => r.id === item.id && r.issueMatch === "block"),
-              },
-            }
-          : {}),
         preExisting: found ? preExistingIndexes(found) : null,
         code: item.code ?? null,
       },

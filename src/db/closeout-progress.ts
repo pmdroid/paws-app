@@ -89,7 +89,6 @@ export type CloseoutStepWrite = {
   durationMs?: number | null;
   tokens?: number | null;
   failOn?: "P0" | "P1" | "P2" | "P3" | null;
-  issueMatch?: import("../core").ReviewedMatch;
   preExisting?: readonly number[] | null;
   failedTests?: CloseoutFailedTests | null;
   testSelection?: CloseoutTestSelection | null;
@@ -334,7 +333,6 @@ export function* upsertCloseoutStepSteps(
           truncated: closeoutStep.truncated,
           durationMs: closeoutStep.durationMs,
           tokens: closeoutStep.tokens,
-          issueMatch: closeoutStep.issueMatch,
           reviewFailOn: closeoutStep.reviewFailOn,
           reviewPreExisting: closeoutStep.reviewPreExisting,
           outputKey: closeoutStep.outputKey,
@@ -395,7 +393,6 @@ export function* upsertCloseoutStepSteps(
     durationMs,
     tokens,
     reviewFailOn: failOn,
-    issueMatch: step.issueMatch ?? (rerun ? null : (kept?.issueMatch ?? null)),
     reviewPreExisting: preExisting,
     failedTests: step.failedTests ?? null,
     testSelection: step.testSelection ?? null,
@@ -872,7 +869,6 @@ function mapStep(row: StepRow): CloseoutStepRecord {
     durationMs: row.durationMs,
     tokens: row.tokens,
     failOn: row.reviewFailOn as CloseoutStepRecord["failOn"],
-    ...(row.issueMatch ? { issueMatch: row.issueMatch } : {}),
     preExisting: indexes(row.reviewPreExisting),
     ...(row.failedTests != null ? { failedTests: row.failedTests as CloseoutFailedTests } : {}),
     ...(row.testSelection != null

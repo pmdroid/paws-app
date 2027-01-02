@@ -293,7 +293,6 @@ export {
   renderWorkContext,
   type WorkContextInput,
 } from "./brief-template";
-export type { IssueMatch, PointAnswer, ReviewedMatch, AcceptanceJudgement } from "./issue-match";
 export { renderWorkBrief } from "./render-brief";
 
 export {

@@ -615,7 +615,6 @@ export interface StatusVerdict {
   policyDigest?: string | null;
   policyPath?: string | null;
   attempts?: StatusCloseoutAttempt[];
-  issueMatch?: StatusIssueMatch;
   reviews?: StatusReview[];
   skippedRules?: string[];
 }
@@ -655,20 +654,6 @@ export interface StatusFiledIssue {
   url: string | null;
 }
 
-export const ACCEPTANCE_PATH = "/api/review-findings/acceptance";
-export interface StatusIssueMatch {
-  itemId: string;
-  review: string;
-  points: {
-    id: string;
-    text: string;
-    verdict: "met" | "missing" | "settled" | "unclear" | "not_checked";
-    reason: string;
-    proof?: string;
-    choice?: { decision: "counts_as_met" | "not_needed"; by: string; at: string };
-  }[];
-  notAskedFor: { location: string; what: string }[];
-}
 export const FINDING_ISSUE_PATH = "/api/review-findings/issues";
 
 export const FOLLOW_UP_START_PATH = "/api/follow-ups/start";
@@ -3295,9 +3280,6 @@ function readVerdict(input: unknown, index: number): StatusVerdict {
             readAttempt(entry, `${path}.attempts[${attempt}]`),
           ),
         }),
-    ...(body.issueMatch === undefined
-      ? {}
-      : { issueMatch: readMatch(body.issueMatch, path + ".issueMatch") }),
     ...(body.reviews === undefined
       ? {}
       : {
@@ -3308,46 +3290,6 @@ function readVerdict(input: unknown, index: number): StatusVerdict {
     ...(body.skippedRules === undefined
       ? {}
       : { skippedRules: stringArray(body, "skippedRules", path) }),
-  };
-}
-
-function readMatch(input: unknown, path: string): StatusIssueMatch {
-  const body = object(input, path);
-  return {
-    itemId: text(body, "itemId", path),
-    review: text(body, "review", path),
-    points: array(body, "points", path).map((entry) => {
-      const p = object(entry, path);
-      const choice = p.choice === undefined ? undefined : object(p.choice, path);
-      return {
-        id: text(p, "id", path),
-        text: string(p, "text", path),
-        verdict: oneOf(
-          string(p, "verdict", path),
-          ["met", "missing", "settled", "unclear", "not_checked"] as const,
-          path,
-        ),
-        reason: string(p, "reason", path),
-        ...(p.proof !== undefined ? { proof: string(p, "proof", path) } : {}),
-        ...(choice
-          ? {
-              choice: {
-                decision: oneOf(
-                  string(choice, "decision", path),
-                  ["counts_as_met", "not_needed"] as const,
-                  path,
-                ),
-                by: string(choice, "by", path),
-                at: string(choice, "at", path),
-              },
-            }
-          : {}),
-      };
-    }),
-    notAskedFor: array(body, "notAskedFor", path).map((entry) => {
-      const p = object(entry, path);
-      return { location: string(p, "location", path), what: string(p, "what", path) };
-    }),
   };
 }
 

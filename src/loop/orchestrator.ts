@@ -587,10 +587,6 @@ import {
   workspaceKeyWaitLine,
   workspaceMemberSteps,
   lockWorkRelationsSteps,
-  acceptanceSnapshotSteps,
-  acceptanceJudgementSteps,
-  latestMatchSteps,
-  freezeAcceptance,
   workStartSteps,
   landedItemBlockersSteps,
   afterCommit,
@@ -5597,7 +5593,6 @@ export class Orchestrator {
       checkoutExclusions,
       candidate,
       published: () => publishedEvidence(this.store, item.id),
-      acceptanceJudgement: () => this.store.run((q) => acceptanceJudgementSteps(q, item.id)),
       approvals: () => this.store.run((q) => previewApprovalsSteps(q, item.id, itemPathId(item))),
       ...(fromCi.length > 0 ? { fromCi } : {}),
       ciFailureDetails: async (ci) => {
@@ -7521,7 +7516,6 @@ export class Orchestrator {
     await this.pullCloseoutEvidence(item);
     const publicUrl = this.options.evidence?.publicUrl ?? this.options.publicUrl ?? null;
     const open: OpenItems = {
-      match: await this.store.run((q) => latestMatchSteps(q, item.id)),
       findings: await openFindings(
         this.store,
         item,
@@ -11573,9 +11567,6 @@ export class Orchestrator {
       agentRunner: this.remoteAgentForItem(item.id),
       ...(this.options.home ? { home: this.options.home } : {}),
       launch: this.launchAgent.bind(this),
-      acceptance:
-        (await this.store.run((q) => acceptanceSnapshotSteps(q, item.id))) ??
-        freezeAcceptance(null),
       brief: await this.workContext(item),
       ...(decisions.length > 0 ? { decisions } : {}),
     };

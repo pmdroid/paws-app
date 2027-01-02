@@ -10,16 +10,13 @@ import type {
   PullRequestHook,
   UpdatePlanHook,
 } from "../acp";
-import type { AcceptanceSnapshot } from "../core";
 import type { AgentProfile, AgentProfiles } from "../config";
 import { runAgent } from "../acp";
 import type { Reviewer, ReviewRequest, ReviewResult } from "../closeout";
 import {
   FINDING_FORMAT,
   parseFindings as parseReviewFindings,
-  reviewAcceptance,
   reaskPrompt,
-  uncheckedMatch,
   reviewBriefWithDecisions,
   reviewInstructions,
   type Finding,
@@ -65,7 +62,6 @@ export type AcpAgentDeps = {
   reviewCommand?: string;
   brief?: string;
   decisions?: readonly string[];
-  acceptance?: AcceptanceSnapshot;
   signal?: AbortSignal;
   onCleanupFailure?: () => void | Promise<void>;
   agentRunner?: (options: RunAgentOptions) => Promise<RunAgentResult>;
@@ -82,10 +78,7 @@ export type ReviewQuestion = {
   profile?: AgentProfile;
   resume?: RunAgentOptions["resume"];
   reviewCommand?: RunAgentOptions["reviewCommand"];
-  /* Invariant: The answer is read with what the question was built from, also when the issue changed meanwhile. */
   kept: {
-    acceptance?: AcceptanceSnapshot;
-    decisions?: readonly string[];
     requestedThrough?: string;
   };
 };
@@ -113,7 +106,7 @@ export type ReviewTurns = {
 };
 
 export const createAcpReviewer = (deps: AcpAgentDeps): Reviewer =>
-  createReviewer(deps, async (request, profile, acceptance) => ({
+  createReviewer(deps, async (request, profile) => ({
     prompt: [
       ...(deps.reviewCommand
         ? [
@@ -121,7 +114,7 @@ export const createAcpReviewer = (deps: AcpAgentDeps): Reviewer =>
             `Review the changes from base ${request.base} to head ${request.head}: run \`git diff ${request.base}...${request.head}\`.`,
           ]
         : []),
-      instructionsFor(deps, request, acceptance),
+      instructionsFor(deps, request),
       request.prompt ?? "Review the change.",
       `Task ${request.taskId}, item ${request.itemId}.`,
       `Base ${request.base}, head ${request.head}.`,
@@ -131,33 +124,27 @@ export const createAcpReviewer = (deps: AcpAgentDeps): Reviewer =>
   }));
 
 export const createReviewCommandReviewer = (deps: AcpAgentDeps): Reviewer =>
-  createReviewer(deps, async (request, profile, acceptance) => {
+  createReviewer(deps, async (request, profile) => {
     const brief = reviewBriefWithDecisions(deps.brief, deps.decisions);
     return {
       prompt: [
         `Review ${request.base}..${request.head} with the agent's review command.`,
         "",
-        instructionsFor(deps, request, acceptance),
+        instructionsFor(deps, request),
       ].join("\n"),
       profile,
       reviewCommand: {
         base: request.base,
-        ...(acceptance ? { acceptance: reviewAcceptance(acceptance) } : {}),
         ...(brief ? { brief } : {}),
         ...(request.earlier?.length ? { earlier: request.earlier } : {}),
       },
     };
   });
 
-const instructionsFor = (
-  deps: AcpAgentDeps,
-  request: ReviewRequest,
-  acceptance: AcceptanceSnapshot | undefined,
-) =>
+const instructionsFor = (deps: AcpAgentDeps, request: ReviewRequest) =>
   reviewInstructions({
     brief: deps.brief,
     decisions: deps.decisions,
-    acceptance,
     earlier: request.earlier,
   });
 
@@ -166,7 +153,6 @@ function createReviewer(
   build: (
     request: ReviewRequest,
     profile: AgentProfile | undefined,
-    acceptance: AcceptanceSnapshot | undefined,
   ) => Promise<Omit<ReviewQuestion, "kept">>,
 ): Reviewer {
   const turns = deps.reviewTurns ?? localTurns(deps);
@@ -175,40 +161,35 @@ function createReviewer(
     async review(request): Promise<ReviewResult> {
       const question = async () => {
         await deps.checkReviewer?.();
-        const acceptance = request.issueMatch === "off" ? undefined : deps.acceptance;
         const profile = await named();
         const requestedThrough = deps.requestedThrough?.(profile);
         return {
-          ...(await build(request, profile, acceptance)),
+          ...(await build(request, profile)),
           kept: {
-            ...(acceptance ? { acceptance } : {}),
-            ...(deps.decisions?.length ? { decisions: deps.decisions } : {}),
             ...(requestedThrough ? { requestedThrough } : {}),
           },
         };
       };
       const first = await turns.take(request, "first", question, named);
       const { prompt, profile, reviewCommand, kept } = first.question;
-      const { acceptance, decisions } = kept;
-      const read = async ({ text, question: { kept: from } }: ReviewTurn, before?: Finding[]) => {
+      const read = async ({ text, question: { kept: from } }: ReviewTurn) => {
         try {
           if (reviewCommand && !text.trimStart().startsWith("{"))
             throw new Error("Invalid review findings: expected a review object");
           const { requestedThrough } = from;
           return {
             ...(requestedThrough ? { requestedThrough } : {}),
-            ...reviewAnswer(text, from.acceptance, from.decisions, before),
+            findings: parseFindings(text),
           };
         } catch (error) {
           await turns.unusable(request, (error as Error).message);
           throw error;
         }
       };
-      const parsed = parseReviewFindings(first.text, acceptance, decisions ?? []);
-      if (reviewCommand || (parsed.ok && (!acceptance || parsed.issueMatch)))
+      const parsed = parseReviewFindings(first.text);
+      if (reviewCommand || parsed.ok)
         return { ...first.identity, ...(await read(first)), ...measured(first) };
-      const reason = parsed.ok ? "The issue match was incomplete." : parsed.reason;
-      const followUp = reaskPrompt(reason, !!acceptance);
+      const followUp = reaskPrompt(parsed.reason);
       const resume = {
         sessionId: first.sessionId,
         replayPrompt: [prompt, "Your earlier reply:", first.text, followUp].join("\n\n"),
@@ -223,10 +204,9 @@ function createReviewer(
             : question(),
         named,
       );
-      const same = sameReviewer(profile, second.question.profile);
       return {
         ...second.identity,
-        ...(await read(second, same && parsed.ok ? parsed.findings : undefined)),
+        ...(await read(second)),
         ...measured(first, second),
       };
     },
@@ -321,25 +301,6 @@ export const refusedToolError = (tool: string | null | undefined, reason: string
   new Error(
     `The reviewer stopped after Paws refused its tool call \`${tool || "a tool"}\` (${reason}), so the change was not reviewed.`,
   );
-
-function reviewAnswer(
-  text: string,
-  acceptance?: AcceptanceSnapshot,
-  decisions: readonly string[] = [],
-  firstFindings?: Finding[],
-) {
-  const parsed = parseReviewFindings(text, acceptance, decisions);
-  if (!parsed.ok && !firstFindings) throw new Error(`Invalid review findings: ${parsed.reason}`);
-  return {
-    findings: firstFindings ?? (parsed.ok ? parsed.findings : []),
-    ...(acceptance
-      ? {
-          issueMatch:
-            parsed.ok && parsed.issueMatch ? parsed.issueMatch : uncheckedMatch(acceptance),
-        }
-      : {}),
-  };
-}
 
 export function parseFindings(text: string): Finding[] {
   const parsed = parseReviewFindings(text);

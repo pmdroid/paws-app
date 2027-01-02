@@ -35,8 +35,6 @@ test("the issue route retains all populated fields from the dashboard reader", a
     verdicts: [{ checks: [{ failedTests: { shown: [{ kind: "failed" }] } }] }],
     timeCost: { group: { vm: { rates: [{ hourlyMicros: 1 }] } } },
   });
-  const point = parsed.response.verdicts[0]?.issueMatch?.points[0];
-  expect(point?.choice?.decision).toBe("counts_as_met");
   const provider = { ...dashboard.fakeStatusProvider(), issue: () => detail };
   const response = await dashboard.handleStatusRequest(new Request(url), { provider });
   expect(response?.status).toBe(200);

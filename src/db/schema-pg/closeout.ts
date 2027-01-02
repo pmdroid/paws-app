@@ -78,7 +78,7 @@ export const closeoutStep = pgTable(
     laneWaitMs: integer("lane_wait_ms"),
     tokens: bigint({ mode: "number" }),
     reviewFailOn: text("review_fail_on"),
-    issueMatch: jsonb("issue_match").$type<import("../../core").ReviewedMatch>(),
+    issueMatch: jsonb("issue_match"),
     reviewPreExisting: text("review_pre_existing"),
     failedTests: jsonb("failed_tests"),
     testSelection: jsonb("test_selection"),

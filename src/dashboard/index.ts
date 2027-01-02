@@ -5,7 +5,6 @@ export type { LiveStatusOptions } from "./src/live/provider";
 export { itemReviews } from "./src/live/reviews";
 export {
   SESSION_VISIBILITY_PATH,
-  ACCEPTANCE_PATH,
   FINDING_ISSUE_PATH,
   FOLLOW_UP_DISMISS_PATH,
   FOLLOW_UP_START_PATH,

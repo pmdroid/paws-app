@@ -13,7 +13,6 @@ export const CLOSEOUT_GATE: Gate = "beforePR";
 export type ReviewFindings = {
   itemId: string;
   findings: Finding[];
-  issueMatch?: import("../core").IssueMatch;
   preExisting?: readonly Finding[];
 };
 

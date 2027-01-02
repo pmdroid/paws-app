@@ -1,4 +1,3 @@
-import { acceptPoint } from "./acceptance";
 import { send, readBody, ContractResponseError } from "../http-contract";
 import { findingContract as contract } from "./http-contracts";
 import {
@@ -29,7 +28,7 @@ import {
 import { repositoryIdOf } from "../core";
 import { journalCaught } from "../journal";
 import { saveFollowUpsSteps } from "../follow-ups";
-import { ACCEPTANCE_PATH, FINDING_ISSUE_PATH, type StatusReview } from "../dashboard";
+import { FINDING_ISSUE_PATH, type StatusReview } from "../dashboard";
 import { validWorkspaceCsrf } from "../workspace";
 import { findingIssueDescription, findingIssueTitle } from "./body";
 import { dashboardIssuePath } from "../dashboard-links";
@@ -59,8 +58,6 @@ export function createFindingIssueRoute(options: FindingIssueRouteOptions) {
     request: Request,
     access: FindingIssueAccess | undefined,
   ): Promise<Response | null> {
-    if (new URL(request.url).pathname === ACCEPTANCE_PATH)
-      return acceptPoint(options.db, request, access, now());
     if (new URL(request.url).pathname !== FINDING_ISSUE_PATH) return null;
     if (access === undefined) return send(contract, 401, { error: "Sign in to Paws." });
     if (request.method !== "POST")
