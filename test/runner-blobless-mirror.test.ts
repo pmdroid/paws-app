@@ -218,6 +218,29 @@ test.skipIf(!linux)(
 );
 
 test.skipIf(!linux)(
+  "a snapshot bundles when main has moved on to a .gitattributes the mirror never fetched",
+  async () => {
+    const f = await fixture();
+    await f.repositories.prepare(f.command);
+    const work = join(f.root, "work");
+    const inWork = (...args: string[]) => git(["-C", work, ...args], { env });
+    await git(["clone", "-q", f.origin, work], { env });
+    writeFileSync(join(work, ".gitattributes"), "*.json -diff\n");
+    await inWork("add", ".");
+    await inWork("commit", "-q", "-m", "attributes on a newer main");
+    await inWork("push", "-q", "origin", "main");
+    const attributes = (await inWork("rev-parse", "HEAD:.gitattributes")).trim();
+
+    const prepared = await f.repositories.prepare({ ...f.command, id: "cmd-2" });
+
+    expect(f.inMirror(["cat-file", "-e", attributes]).exitCode).not.toBe(0);
+    expect(f.lazyFetches()).toBe("");
+    expect(f.inMirror(["bundle", "list-heads", prepared.bundle]).exitCode).toBe(0);
+    rmSync(prepared.bundle, { force: true });
+  },
+);
+
+test.skipIf(!linux)(
   "a fresh mirror is a blobless partial clone that prefetches exactly the snapshot's blobs with the credential",
   async () => {
     const f = await fixture();
