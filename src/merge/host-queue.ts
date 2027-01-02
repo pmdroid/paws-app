@@ -1,5 +1,6 @@
 import type { ChangeState, HostMergeQueue, QueueEntry, QueueRefused } from "../plugins";
-import { decideMerge } from "./decide";
+import { ciWords, decisionWords } from "./ask-words";
+import { decideMerge, type UnreadPart } from "./decide";
 import { MERGES_UNKNOWN_RECHECK_MS, readState, withLogs } from "./host";
 import type { FailedCheck, Readiness, WaitingCiCheck } from "./readiness";
 import type { StateLane } from "./result";
@@ -11,11 +12,12 @@ export type QueueCache = {
 
 export type QueueMergeResult =
   | { outcome: "merged"; sha: string }
-  | { outcome: "no_queue" | "conflict"; message: string }
-  | { outcome: "review"; message: string; said: string; changesRequested?: true }
+  | { outcome: "no_queue" | "conflict" | "closed" }
+  /* Invariant: `said` quotes the code host. Without it, Paws knew of the review before it asked. */
+  | { outcome: "review"; said?: string; changesRequested?: true }
   | {
       outcome: "checks_pending";
-      message: string;
+      ci: Readiness;
       checks?: WaitingCiCheck[];
       missingChecks?: string[];
       noChecks?: true;
@@ -23,20 +25,17 @@ export type QueueMergeResult =
       ask?: true;
     }
   | { outcome: "queued"; position: number | null }
-  | { outcome: "ci_failed"; message: string; failedChecks: FailedCheck[]; readiness: Readiness }
+  | { outcome: "ci_failed"; failedChecks: FailedCheck[]; readiness: Readiness }
   | { outcome: "removed"; removal: Extract<QueueEntry, { state: "removed" }> }
-  | { outcome: "closed" | "unreadable" | "blocked" | "sha_moved"; message: string };
+  | { outcome: "unreadable"; unread: UnreadPart | "queue" }
+  | { outcome: "blocked" | "sha_moved"; message: string };
 
 const CANCELLED = { outcome: "blocked", message: "merge cancelled" } as const;
-const UNREAD = {
-  outcome: "unreadable",
-  message: "Could not read the GitHub merge queue.",
-} as const;
+const UNREAD = { outcome: "unreadable", unread: "queue" } as const;
 
 function settled(entry: QueueEntry): QueueMergeResult | null {
   if (entry.state === "merged") return { outcome: "merged", sha: entry.commit };
-  if (entry.state === "closed")
-    return { outcome: "closed", message: "The pull request was closed on GitHub." };
+  if (entry.state === "closed") return { outcome: "closed" };
   if (entry.state === "queued") return { outcome: "queued", position: entry.position };
   return null;
 }
@@ -66,11 +65,7 @@ export async function mergeThroughHostQueue(
   if (state?.rules.known) {
     const { branch } = state.change.base;
     options.cache?.set(branch, state.rules.value.queue);
-    if (!state.rules.value.queue)
-      return {
-        outcome: "no_queue",
-        message: `${branch} in ${change.repository} has no GitHub merge queue.`,
-      };
+    if (!state.rules.value.queue) return { outcome: "no_queue" };
     if (!queue)
       return {
         outcome: "blocked",
@@ -81,17 +76,16 @@ export async function mergeThroughHostQueue(
     const failed = await withLogs(lane, read);
     return {
       outcome: "ci_failed",
-      message: failed.message,
       failedChecks: failed.failedChecks ?? [],
       readiness: failed,
     };
   }
   if (readiness.outcome === "pending") {
-    const { message, checks, missingChecks, noChecks, pullRunDueAt } = readiness;
+    const { checks, missingChecks, noChecks, pullRunDueAt } = readiness;
     const { recheckAt = pullRunDueAt } = readiness;
     return {
       outcome: "checks_pending",
-      message,
+      ci: readiness,
       ...(checks ? { checks } : {}),
       ...(missingChecks ? { missingChecks } : {}),
       ...(noChecks ? { noChecks } : {}),
@@ -100,13 +94,9 @@ export async function mergeThroughHostQueue(
     };
   }
   if (readiness.outcome !== "ready" || !state || !queue)
-    return {
-      outcome:
-        readiness.outcome === "blocked" && readiness.why === "unreadable"
-          ? "unreadable"
-          : "blocked",
-      message: readiness.message,
-    };
+    return readiness.outcome === "blocked" && readiness.why === "unreadable"
+      ? { outcome: "unreadable", unread: "checks" }
+      : { outcome: "blocked", message: ciWords(readiness) };
   return enter(lane, state, queue, options.beforeEnqueue);
 }
 
@@ -119,22 +109,18 @@ async function enter(
   const publishedAt = (await lane.publishedAt?.(state.change.head.commit)) ?? null;
   const decision = decideMerge({ way: "queue", state, publishedAt, now: lane.now() });
   if (decision.outcome === "blocked") {
-    const { why, message } = decision;
+    const { why, changesRequested, unread = "checks" } = decision;
     if (why === "review")
-      return {
-        outcome: "review",
-        message,
-        said: message,
-        ...(state.review.known && state.review.value === "changes_requested"
-          ? { changesRequested: true }
-          : {}),
-      };
-    return { outcome: why === "conflict" || why === "unreadable" ? why : "blocked", message };
+      return { outcome: "review", ...(changesRequested ? { changesRequested } : {}) };
+    if (why === "conflict") return { outcome: why };
+    return why === "unreadable"
+      ? { outcome: why, unread }
+      : { outcome: "blocked", message: decisionWords(decision) };
   }
   if (decision.outcome !== "ready")
     return {
       outcome: "checks_pending",
-      message: decision.message,
+      ci: decision.ci,
       recheckAt: lane.now() + MERGES_UNKNOWN_RECHECK_MS,
     };
   if (await lane.isCancelled()) return CANCELLED;
@@ -143,41 +129,13 @@ async function enter(
   const signal = AbortSignal.any([lane.signal, call]);
   const entered = await queue.enter(decision.ready, { signal }).catch((error: unknown) => {
     if (lane.signal.aborted || !call.aborted) throw error;
-    return { known: false, reason: "GitHub didn't answer in time." } as const;
+    return { known: false } as const;
   });
-  /* Why: The queue's name is left out of the quote. No decision reads the text. */
-  if (!entered.known)
-    return {
-      outcome: "unreadable",
-      message: entered.reason.replace(/^GitHub didn't show the merge queue: /, ""),
-    };
+  if (!entered.known) return UNREAD;
   if (entered.value.state === "refused") return refused(entered.value);
   return settled(entered.value) ?? UNREAD;
 }
 
 function refused({ why, message, said }: QueueRefused): QueueMergeResult {
-  if (why !== "review") return { outcome: "blocked", message };
-  /* Why: This only quotes the code host in fewer words. What it refused is already known. */
-  const owners = /waiting on (code owners? review from .+?)\.?$/i.exec(said);
-  const wait = owners ? `Waiting for ${owners[1]}.` : `Waiting for a review: ${said}`;
-  return { outcome: "review", message: wait, said };
-}
-
-const ORDINALS = [
-  "First",
-  "Second",
-  "Third",
-  "Fourth",
-  "Fifth",
-  "Sixth",
-  "Seventh",
-  "Eighth",
-  "Ninth",
-  "Tenth",
-];
-
-export function githubQueueLine(repository: string, position: number | null): string {
-  return position === null || position < 1
-    ? `In the ${repository} GitHub merge queue.`
-    : `${ORDINALS[position - 1] ?? `Number ${position}`} in the ${repository} GitHub merge queue.`;
+  return why === "review" ? { outcome: "review", said } : { outcome: "blocked", message };
 }

@@ -147,6 +147,7 @@ import {
   riskCarryOverReason,
   repositoryIdOf,
   VERIFY_STAGE_PREFIX,
+  githubQueueLine,
   type ApprovalItem,
   WORK_ITEM_STATES,
 } from "../../../core";
@@ -2020,7 +2021,9 @@ function toItem(
       ? merging.get(record.id)
       : undefined;
   const githubQueue =
-    record.state === "merge_queue" ? githubQueueOf(mergeJob(record.id, jobs)) : undefined;
+    record.state === "merge_queue"
+      ? githubQueueOf(mergeJob(record.id, jobs), pullRepository(pr?.url) ?? repo ?? "")
+      : undefined;
   const blockers = blockersFrom(reads, record);
   const noControls = NO_CONTROL_STATES.includes(record.state) && !reads.blocked.has(record.id);
   const visualReviews = visualReviewsOf(reads, record);
@@ -2337,20 +2340,19 @@ export function visualReviewRounds(reviews: readonly VisualReviewRecord[]): numb
   });
 }
 
-function githubQueueOf(job: Job | undefined): StatusGitHubQueue | undefined {
+function githubQueueOf(job: Job | undefined, repository: string): StatusGitHubQueue | undefined {
   if (job === undefined || (job.status !== "pending" && job.status !== "running")) return undefined;
   const payload = job.payload;
   if (typeof payload !== "object" || payload === null) return undefined;
   const value = (payload as Record<string, unknown>).githubQueue;
   if (typeof value !== "object" || value === null) return undefined;
   const watch = value as Record<string, unknown>;
-  if (watch.queued !== true || typeof watch.line !== "string" || typeof watch.state !== "string")
-    return undefined;
+  if (watch.queued !== true || typeof watch.state !== "string") return undefined;
   const position =
     typeof watch.position === "number" && Number.isInteger(watch.position) && watch.position >= 1
       ? watch.position
       : null;
-  return { position, state: watch.state, line: watch.line };
+  return { position, state: watch.state, line: githubQueueLine(repository, position) };
 }
 
 async function runsFor(
@@ -3337,7 +3339,7 @@ async function mergeQueueFor(store: Db, input: MergeQueueInput) {
             : null
           : reason === "closeout"
             ? "Re-checking, keeps its place."
-            : (wait?.line ?? null));
+            : wait?.line || null);
     const ciWait = mergeStatuses.get(record.id)?.ciWait;
     waiting.push({
       ...(ciWait ? { ciWait } : {}),

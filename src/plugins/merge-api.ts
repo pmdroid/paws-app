@@ -48,7 +48,6 @@ export type Readiness = (
   /* Invariant: Only `unreadable` is asked again. The code host gave no answer, which says nothing about the change. */
   | { outcome: "blocked"; why: "unreadable" | "closed" | "cancelled"; checks?: undefined }
 ) & {
-  message: string;
   failedChecks?: FailedCheck[];
   failedRuns?: ReadonlyMap<string, CheckRun>;
   waitingChecks?: { name: string; url: string | null }[];
@@ -56,10 +55,16 @@ export type Readiness = (
   missingChecks?: string[];
   /* Why: No check reported and none is required, so nothing can be counted yet. */
   noChecks?: true;
+  /* Invariant: The names of the checks that aren't green yet. `beside` counts those that the merge doesn't wait for. */
+  waitingFor?: string[];
+  beside?: { skipped: number; failed: string[]; running: string[] };
+  /* Why: The code host answered and left this part out, which a later read shows. */
+  unshown?: "rules" | "behind" | "merges";
   unresolvedThreads?: number;
+  threads?: string[];
   passed?: PassedCheck[];
   main?: MainCi;
-  pullRunMissing?: true;
+  pullRunMissing?: { workflows: string[]; head: string };
   pullRunDueAt?: number;
   recheckAt?: number;
 };

@@ -27,7 +27,6 @@ export type CiQuestion = Readonly<{ state: ChangeState; publishedAt: number | nu
 export const UNREADABLE: Readiness = {
   outcome: "blocked",
   why: "unreadable",
-  message: "could not read GitHub CI and review threads",
 };
 
 const PULL_RUN_WAIT_MS = 10 * 60_000;
@@ -54,8 +53,7 @@ export function withoutOwnThreads(state: ChangeState, own: OwnComment | undefine
 /* Invariant: This says only whether CI and the threads allow a merge. `decideMerge` asks for everything else too. */
 export function readinessOf({ state, publishedAt, now }: CiQuestion): Readiness {
   const { change, checks, missingRuns, baseChecks, openThreads, rules } = state;
-  if (change.state !== "open")
-    return { outcome: "blocked", why: "closed", message: "pull request is no longer open" };
+  if (change.state !== "open") return { outcome: "blocked", why: "closed" };
   if (
     !checks.known ||
     !missingRuns.known ||
@@ -67,23 +65,23 @@ export function readinessOf({ state, publishedAt, now }: CiQuestion): Readiness 
   const all = checks.value;
   const required = new Set(rules.value.requiredChecks);
   const forWait = () => all.map((check) => waitingCheck(check, required));
-  const ci = judgeChecks(all, baseChecks.value, required, change.base.branch, publishedAt, now);
+  const ci = judgeChecks(all, baseChecks.value, required, publishedAt, now);
   if (ci.outcome === "ci_failed")
     return ci.waitingChecks ? { ...ci, checksForWait: forWait() } : ci;
   const missing = missingRuns.value;
   if (missing.length > 0) {
-    const waiting: Readiness = {
-      outcome: "pending",
-      message: ci.outcome === "pending" ? ci.message : `Waiting for checks: ${missing.join(", ")}.`,
-      checks: forWait(),
-    };
+    const waiting: Readiness = { outcome: "pending", checks: forWait() };
     const dueAt = Math.max(publishedAt ?? change.createdAt, change.createdAt) + PULL_RUN_WAIT_MS;
-    if (now < dueAt)
-      return { ...waiting, ...(ci.noChecks ? { noChecks: true } : {}), pullRunDueAt: dueAt };
+    if (now >= dueAt)
+      return {
+        ...waiting,
+        pullRunMissing: { workflows: [...missing], head: change.head.commit },
+      };
+    const { noChecks, waitingFor = [...missing], beside } = ci;
     return {
       ...waiting,
-      message: `CI didn't report: GitHub started no pull_request run of ${missing.join(", ")} for ${change.head.commit.slice(0, 7)} within 10 min. Push again or re-run CI.`,
-      pullRunMissing: true,
+      ...(noChecks ? { noChecks } : { waitingFor, ...(beside ? { beside } : {}) }),
+      pullRunDueAt: dueAt,
     };
   }
   if (ci.outcome !== "ready") return { ...ci, outcome: "pending", checks: forWait() };
@@ -97,18 +95,14 @@ export function readinessOf({ state, publishedAt, now }: CiQuestion): Readiness 
   if (open.length > 0)
     return {
       outcome: "pending",
-      message: `Waiting for ${open.length} unresolved review thread${open.length === 1 ? "" : "s"}: ${open.map((thread) => thread.url).join(" ")}`,
       unresolvedThreads: open.length,
+      threads: open.map((thread) => thread.url),
       checks: forWait(),
       passed,
       ...(main ? { main } : {}),
     };
   return {
     outcome: "ready",
-    message:
-      all.length === 0
-        ? ci.message
-        : `CI passed and all review threads are resolved.${notes(all, required)}`,
     passed,
     ...(main ? { main } : {}),
   };
@@ -118,7 +112,6 @@ function judgeChecks(
   all: readonly HostCheck[],
   baseChecks: readonly HostCheck[],
   required: ReadonlySet<string>,
-  baseBranch: string,
   publishedAt: number | null,
   now: number,
 ): Readiness {
@@ -136,9 +129,6 @@ function judgeChecks(
     const failedOnBase = new Set(names(baseChecks.filter(failing)));
     return {
       outcome: "ci_failed",
-      message: waitingChecks.length
-        ? `CI failed: ${names(failed).join(", ")}; waiting for ${names(waitingChecks).join(", ")} to finish (up to 20 min)`
-        : "CI failed on the candidate commit",
       ...(waitingChecks.length ? { waitingChecks } : {}),
       failedChecks: failed.map(({ name, url }) => ({
         name,
@@ -158,16 +148,11 @@ function judgeChecks(
       all.length === 0 && baseChecks.length === 0 && publishedAt !== null && publishedAt <= now
         ? publishedAt + NO_CI_WAIT_MS
         : null;
-    if (dueAt !== null && now >= dueAt)
-      return {
-        outcome: "ready",
-        message: `No CI on this repository: no checks on the candidate or on ${baseBranch}, and none required.`,
-      };
+    if (dueAt !== null && now >= dueAt) return { outcome: "ready" };
     return {
       outcome: "pending",
       missingChecks: ["any CI check"],
       noChecks: true,
-      message: "Waiting for CI on the candidate commit.",
       ...(dueAt === null ? {} : { recheckAt: dueAt }),
     };
   }
@@ -176,9 +161,10 @@ function judgeChecks(
     return {
       outcome: "pending",
       ...(unreported.length ? { missingChecks: unreported } : {}),
-      message: `Waiting for checks: ${[...waiting].sort().join(", ")}.${notes(all, required)}`,
+      waitingFor: [...waiting].sort(),
+      beside: besideOf(all, required),
     };
-  return { outcome: "ready", message: `CI passed.${notes(all, required)}` };
+  return { outcome: "ready" };
 }
 
 function optional(
@@ -191,22 +177,16 @@ function optional(
   return check.thirdParty && all.some((other) => !other.thirdParty);
 }
 
-function notes(all: readonly HostCheck[], required: ReadonlySet<string>): string {
-  const skipped = all.filter((check) => check.state === "skipped").length;
+function besideOf(
+  all: readonly HostCheck[],
+  required: ReadonlySet<string>,
+): NonNullable<Readiness["beside"]> {
   const notGreen = all.filter((check) => optional(check, required, all) && !green(check));
-  const failed = names(notGreen.filter(failing)).sort();
-  const running = names(notGreen.filter((check) => !failing(check))).sort();
-  return [
-    skipped > 0
-      ? ` ${skipped} skipped ${skipped === 1 ? "check counts" : "checks count"} as passed.`
-      : "",
-    failed.length > 0
-      ? ` ${failed.join(", ")} failed and ${failed.length === 1 ? "isn't" : "aren't"} required.`
-      : "",
-    running.length > 0
-      ? ` ${running.join(", ")} ${running.length === 1 ? "is" : "are"} still running and ${running.length === 1 ? "isn't" : "aren't"} required.`
-      : "",
-  ].join("");
+  return {
+    skipped: all.filter((check) => check.state === "skipped").length,
+    failed: names(notGreen.filter(failing)).sort(),
+    running: names(notGreen.filter((check) => !failing(check))).sort(),
+  };
 }
 
 function onlyCancelled(failed: readonly HostCheck[]): boolean {

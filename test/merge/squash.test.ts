@@ -157,11 +157,11 @@ describe("merge lane: read facts, rebase, squash with the expected head", () => 
       };
 
       const shared = await readPullFacts(input);
-      expect(shared).toMatchObject({ kind: "facts", apart: false, shared: ["file.txt"] });
+      expect(shared).toMatchObject({ kind: "facts", apart: false });
       expect(new Set(compared)).toEqual(new Set([`${head}...${main}`, `${main}...${head}`]));
 
       mainFiles = ["other.txt"];
-      expect(await readPullFacts(input)).toMatchObject({ kind: "facts", shared: [] });
+      expect(await readPullFacts(input)).toMatchObject({ kind: "facts", apart: true });
     } finally {
       await repo.cleanup();
     }
@@ -195,7 +195,7 @@ describe("merge lane: read facts, rebase, squash with the expected head", () => 
       const pending = await readPullFacts(input);
       expect(pending).toMatchObject({
         kind: "facts",
-        readiness: { outcome: "pending", message: "Waiting for checks: ci." },
+        readiness: { outcome: "pending", waitingFor: ["ci"] },
       });
       threads = true;
       const open = await readPullFacts(input);

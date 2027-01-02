@@ -30,12 +30,12 @@ describe("advanceMerge when the Closeout policy on main does not load", () => {
     const h = (harness = await mergeHarnessPg(await tempStore()));
     const item = await h.addItem("ENG-1");
     h.state.mainPolicy = BROKEN;
-    const message = `held: ${BROKEN.message} (${BROKEN.commit})`;
+    const line = `held: ${BROKEN.message} (${BROKEN.commit})`;
     expect(await h.pass("ENG-1")).toEqual({
       kind: "wait",
       reason: "policy",
       queued: true,
-      message,
+      line,
       base: item.base,
       head: item.accepted,
     });
@@ -43,8 +43,8 @@ describe("advanceMerge when the Closeout policy on main does not load", () => {
     expect(await reverifyJobs(h)).toEqual([]);
     expect(h.verified).toEqual([]);
     expect(h.github.merged).toEqual([]);
-    expect(h.state.policyHolds).toEqual([{ id: "ENG-1", repository: "acme/app", message }]);
-    expect(h.bodies("status")).toEqual([message]);
+    expect(h.state.policyHolds).toEqual([{ id: "ENG-1", repository: "acme/app", message: line }]);
+    expect(h.bodies("status")).toEqual([]);
   });
 
   test("a head behind main is neither rebased nor sent back while main's policy does not load", async () => {

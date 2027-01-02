@@ -10,7 +10,8 @@ import {
   type FakeWorkflows,
 } from "../../packages/plugin-github/src/github";
 import { FakeClock } from "../../src/core";
-import { readinessOf, type CiCheckState } from "../../src/merge/readiness";
+import { ciWords } from "../../src/merge/ask-words";
+import { readinessOf, type CiCheckState, type Readiness } from "../../src/merge/readiness";
 import { changeState, hostCheck, known } from "./change-state";
 import {
   head,
@@ -65,12 +66,14 @@ async function readOnce(
   return readMergeReadiness({ ...f.input, publishedAt: async () => publishedAt });
 }
 
+const worded = (ci: Readiness) => ({ ...ci, message: ciWords(ci) });
+
 async function readUntilReady({ input }: ReturnType<typeof fixture>) {
   const messages: string[] = [];
   for (;;) {
     const result = await readMergeReadiness(input);
     if (result.outcome !== "pending") return { result, messages };
-    if (messages.at(-1) !== result.message) messages.push(result.message);
+    if (messages.at(-1) !== ciWords(result)) messages.push(ciWords(result));
     await input.sleep(10_000);
   }
 }
@@ -93,7 +96,10 @@ test("a pending legacy status that branch protection requires keeps the pull req
     () => withChecks([run("build", "SUCCESS"), { context: "legacy", state: "PENDING" }]),
     { protection: ["legacy"] },
   );
-  expect(result).toMatchObject({ outcome: "pending", message: "Waiting for checks: legacy." });
+  expect(worded(result)).toMatchObject({
+    outcome: "pending",
+    message: "Waiting for checks: legacy.",
+  });
 });
 
 const actions = (name: string, conclusion: string | null): FakeCheckContext => ({
@@ -115,8 +121,6 @@ test("a pending third-party check that isn't required doesn't hold green Actions
   );
   expect(result).toMatchObject({
     outcome: "ready",
-    message:
-      "CI passed and all review threads are resolved. Cloudflare Pages is still running and isn't required.",
   });
   expect(result.passed?.map((check) => [check.name, check.conclusion])).toEqual([
     ["acme / test", "SUCCESS"],
@@ -130,7 +134,7 @@ test("a pending third-party check that branch protection requires holds the merg
     () => withChecks([actions("acme / test", "SUCCESS"), cloudflare(null)]),
     { rulesets: ["Cloudflare Pages"] },
   );
-  expect(result).toMatchObject({
+  expect(worded(result)).toMatchObject({
     outcome: "pending",
     message: "Waiting for checks: Cloudflare Pages.",
   });
@@ -140,11 +144,11 @@ test("a pending plain status that isn't required doesn't hold the merge", async 
   const result = await readOnce(() =>
     withChecks([actions("acme / test", "SUCCESS"), { context: "acme/preview", state: "PENDING" }]),
   );
-  expect(result).toMatchObject({
-    outcome: "ready",
-    message:
-      "CI passed and all review threads are resolved. acme/preview is still running and isn't required.",
-  });
+  expect(result.outcome).toBe("ready");
+  expect(result.passed?.map((check) => [check.name, check.conclusion])).toContainEqual([
+    "acme/preview",
+    "",
+  ]);
 });
 
 test("a failed third-party check that isn't required doesn't fail CI; a failed Actions check does", async () => {
@@ -155,11 +159,12 @@ test("a failed third-party check that isn't required doesn't fail CI; a failed A
       { context: "acme/preview", state: "ERROR" },
     ]),
   );
-  expect(optional).toMatchObject({
-    outcome: "ready",
-    message:
-      "CI passed and all review threads are resolved. Cloudflare Pages, acme/preview failed and aren't required.",
-  });
+  expect(optional.outcome).toBe("ready");
+  expect(optional.passed?.map((check) => [check.name, check.conclusion])).toEqual([
+    ["acme / test", "SUCCESS"],
+    ["Cloudflare Pages", "FAILURE"],
+    ["acme/preview", "FAILURE"],
+  ]);
   const required = await readOnce(
     () => withChecks([actions("acme / test", "SUCCESS"), cloudflare("FAILURE")]),
     { protection: ["Cloudflare Pages"] },
@@ -174,7 +179,7 @@ test("a failed third-party check that isn't required doesn't fail CI; a failed A
 
 test("a pending Actions check still waits, and names the optional check beside it", async () => {
   const result = await readOnce(() => withChecks([actions("acme / test", null), cloudflare(null)]));
-  expect(result).toMatchObject({
+  expect(worded(result)).toMatchObject({
     outcome: "pending",
     message:
       "Waiting for checks: acme / test. Cloudflare Pages is still running and isn't required.",
@@ -183,7 +188,7 @@ test("a pending Actions check still waits, and names the optional check beside i
 
 test("when a third-party app is the only CI and nothing is required, its checks keep holding the merge", async () => {
   const result = await readOnce(() => withChecks([cloudflare(null)]));
-  expect(result).toMatchObject({
+  expect(worded(result)).toMatchObject({
     outcome: "pending",
     message: "Waiting for checks: Cloudflare Pages.",
   });
@@ -196,11 +201,7 @@ test("a failed Actions check that required checks leave out doesn't fail CI", as
     () => withChecks([actions("build", "SUCCESS"), actions("safe_outputs", "FAILURE")]),
     { protection: ["build"] },
   );
-  expect(result).toMatchObject({
-    outcome: "ready",
-    message:
-      "CI passed and all review threads are resolved. safe_outputs failed and isn't required.",
-  });
+  expect(result.outcome).toBe("ready");
   const build = await readOnce(
     () => withChecks([actions("build", "FAILURE"), actions("safe_outputs", "FAILURE")]),
     { rulesets: ["build"] },
@@ -211,7 +212,7 @@ test("a failed Actions check that required checks leave out doesn't fail CI", as
     () => withChecks([actions("lint", "SUCCESS"), actions("safe_outputs", "FAILURE")]),
     { protection: ["build"] },
   );
-  expect(waiting).toMatchObject({
+  expect(worded(waiting)).toMatchObject({
     outcome: "pending",
     message: "Waiting for checks: build. safe_outputs failed and isn't required.",
   });
@@ -250,7 +251,7 @@ for (const source of ["protection", "rulesets"] as const) {
     const result = await readOnce(() => withChecks([run("build", "SUCCESS")]), {
       [source]: ["deploy preview"],
     });
-    expect(result).toMatchObject({
+    expect(worded(result)).toMatchObject({
       outcome: "pending",
       message: "Waiting for checks: deploy preview.",
     });
@@ -270,7 +271,10 @@ for (const conclusion of ["STALE", "ACTION_REQUIRED"]) {
     const result = await readOnce(() =>
       withChecks([run("build", "SUCCESS"), run("lint", conclusion)]),
     );
-    expect(result).toMatchObject({ outcome: "pending", message: "Waiting for checks: lint." });
+    expect(worded(result)).toMatchObject({
+      outcome: "pending",
+      message: "Waiting for checks: lint.",
+    });
   });
 }
 
@@ -350,14 +354,14 @@ const pathFilteredMain = () => [
 test("in a path-filtered monorepo, checks that ran only on main and checks skipped on the pull request do not block", async () => {
   const result = await readOnce(() => withChecks(pathFilteredPull(), pathFilteredMain()));
   expect(result.outcome).toBe("ready");
-  expect(result.message).toContain("40 skipped checks count as passed");
+  expect(result.passed?.filter((check) => check.conclusion === "SKIPPED")).toHaveLength(40);
 });
 
 test("in a path-filtered monorepo, a required check that has not reported keeps the merge waiting and is named", async () => {
   const result = await readOnce(() => withChecks(pathFilteredPull(), pathFilteredMain()), {
     protection: ["deploy"],
   });
-  expect(result).toMatchObject({
+  expect(worded(result)).toMatchObject({
     outcome: "pending",
     message: "Waiting for checks: deploy. 40 skipped checks count as passed.",
   });
@@ -380,17 +384,14 @@ test("NEUTRAL is green", async () => {
   const result = await readOnce(() =>
     withChecks([run("build", "SUCCESS"), run("lint", "NEUTRAL")]),
   );
-  expect(result).toMatchObject({
-    outcome: "ready",
-    message: "CI passed and all review threads are resolved. 1 skipped check counts as passed.",
-  });
+  expect(result.outcome).toBe("ready");
 });
 
 test("a check that is still running keeps the merge waiting, even when nothing is required", async () => {
   const result = await readOnce(() =>
     withChecks([run("build", "SUCCESS"), run("e2e", null)], pathFilteredMain()),
   );
-  expect(result).toMatchObject({ outcome: "pending", message: "Waiting for checks: e2e." });
+  expect(worded(result)).toMatchObject({ outcome: "pending", message: "Waiting for checks: e2e." });
 });
 
 function noCi(pushedAt: string | null, baseChecks: FakeCheckContext[] = []) {
@@ -422,14 +423,13 @@ test("no checks and none required is ready after five minutes without CI on main
   const result = await readOnce(() => noCi(new Date(Date.now() - 6 * 60_000).toISOString()));
   expect(result).toEqual({
     outcome: "ready",
-    message: "No CI on this repository: no checks on the candidate or on main, and none required.",
     passed: [],
   });
 });
 
 test("no checks and no required checks waits when pushed one minute ago", async () => {
   const result = await readOnce(() => noCi(new Date(Date.now() - 60_000).toISOString()));
-  expect(result).toMatchObject({
+  expect(worded(result)).toMatchObject({
     outcome: "pending",
     message: "Waiting for CI on the candidate commit.",
   });
@@ -439,7 +439,7 @@ test("no candidate checks still waits when the base head has a check", async () 
   const result = await readOnce(() =>
     noCi(new Date(Date.now() - 6 * 60_000).toISOString(), [run("acme / test", "SUCCESS")]),
   );
-  expect(result).toMatchObject({
+  expect(worded(result)).toMatchObject({
     outcome: "pending",
     message: "Waiting for CI on the candidate commit.",
   });
@@ -461,7 +461,7 @@ for (const [list, nodes] of unreadableLists)
         ...(side === "candidate" ? withChecks(nodes) : withChecks([], nodes)),
         publishedAt: Date.now() - 6 * 60_000,
       }));
-      expect(result).toEqual({
+      expect(worded(result)).toEqual({
         outcome: "blocked",
         why: "unreadable",
         message: "could not read GitHub CI and review threads",
@@ -481,7 +481,7 @@ for (const side of ["candidate", "base branch"] as const)
       if (second !== "page-2") contexts.pageInfo = { hasNextPage: true, endCursor: "page-2" };
       return response;
     });
-    expect(result).toEqual({
+    expect(worded(result)).toEqual({
       outcome: "blocked",
       why: "unreadable",
       message: "could not read GitHub CI and review threads",
@@ -492,12 +492,15 @@ test("no checks still waits for a required check", async () => {
   const result = await readOnce(() => noCi(new Date(Date.now() - 6 * 60_000).toISOString()), {
     protection: ["acme / test"],
   });
-  expect(result).toMatchObject({ outcome: "pending", message: "Waiting for checks: acme / test." });
+  expect(worded(result)).toMatchObject({
+    outcome: "pending",
+    message: "Waiting for checks: acme / test.",
+  });
 });
 
 test("no CI stays pending when push time is missing, invalid or in the future", async () => {
   for (const pushedAt of [null, "invalid", new Date(Date.now() + 60_000).toISOString()]) {
-    expect(await readOnce(() => noCi(pushedAt))).toEqual({
+    expect(worded(await readOnce(() => noCi(pushedAt)))).toEqual({
       outcome: "pending",
       checks: [],
       missingChecks: ["any CI check"],
@@ -529,7 +532,7 @@ test("the thread wait names each open thread's link", async () => {
     ];
     return response;
   });
-  expect(result).toMatchObject({
+  expect(worded(result)).toMatchObject({
     outcome: "pending",
     unresolvedThreads: 1,
     message: `Waiting for 1 unresolved review thread: ${url}`,
@@ -580,7 +583,7 @@ test("a failing check names the checks still running for the lane to wait", asyn
       logTail: null,
       logSource: null,
     });
-    expect(result).toMatchObject({
+    expect(worded(result)).toMatchObject({
       outcome: "ci_failed",
       message: "CI failed: build; waiting for lint to finish (up to 20 min)",
       waitingChecks: [{ name: "lint", url: "https://ci.example/lint" }],
@@ -741,7 +744,7 @@ test("unreadable required checks block instead of merging", async () => {
       },
     },
   });
-  expect(result).toEqual({
+  expect(worded(result)).toEqual({
     outcome: "blocked",
     why: "unreadable",
     message: "could not read GitHub CI and review threads",
@@ -808,7 +811,7 @@ for (const scenario of [
     });
     const result = await readMergeReadiness(f.input);
     expect(result.outcome).toBe("blocked");
-    expect(result.message).not.toContain("synthetic-token");
+    expect(ciWords(result)).not.toContain("synthetic-token");
     expect(f.sleeps()).toBe(2);
   });
 }
@@ -1076,7 +1079,10 @@ test("pull request triggers apply branch filters on the base", async () => {
     const files = { [ciPath]: `on:\n  push:\n  pull_request_target: ${filters}\n` };
     expect((await read([push], { files })).outcome).toBe(outcome);
   }
-  expect((await read([push], ciYml, new Date(Date.now() - 11 * 60_000))).pullRunMissing).toBe(true);
+  expect((await read([push], ciYml, new Date(Date.now() - 11 * 60_000))).pullRunMissing).toEqual({
+    workflows: [ciPath],
+    head,
+  });
 });
 
 test("CI configuration is cached per base and failed reads are retried", async () => {

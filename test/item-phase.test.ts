@@ -780,10 +780,10 @@ const PERSON: Partial<Record<WaitReason, string>> = {
   ...{ merge_plugin: "admin", github_missing: "admin" },
   ...{ code_host_missing: "admin", runner_setup: "admin" },
 };
-/* Invariant: The waits that a step words itself. Without the numbers that `ci`, `ahead`, a review and `check_hold` need, Paws does. */
+/* Invariant: The waits that a step words itself. Without the numbers that `ahead`, a review and `check_hold` need, the plain line stands in. */
 const OF_STEP: Partial<Record<WaitReason, string>> = {
   ...{ github_queue: "host_lane", review_unreadable: "unread", merge_outcome: "confirming" },
-  ...{ leaving_queue: "leaving", branch_update: "updating", rate_limit: "limit" },
+  ...{ leaving_queue: "leaving", branch_update: "updating", rate_limit: "limit", ci: "ci_wait" },
 };
 const SEES_ALL: StatusReads = {
   ...{ runnerNames: "all", issues: "all", accessDetail: true, runs: "all" },
@@ -834,8 +834,20 @@ test("each of the 58 reasons has its meaning, the step it holds and who has to a
   for (const reason of reasons) {
     const { code, line } = outsideOf(leaving.get(reason)!, { workflowWords: true });
     expect({ reason, line }).not.toMatchObject({ line: expect.stringContaining("Line of") });
-    if (code === reason) expect(line.toLowerCase()).toBe(WAIT_REASONS[reason].line.toLowerCase());
+    const ours = WAIT_REASONS[reason].line ?? PLAIN[PERSON[reason] ? "person" : "waiting"];
+    if (code === reason) expect(line.toLowerCase()).toBe(ours.toLowerCase());
   }
+  /* Invariant: No reason is ever empty, also for a reader without the words of the steps. Those get the plain line, which has one place. */
+  const unworded = reasons.filter((reason) => !WAIT_REASONS[reason].line);
+  expect<string[]>(unworded.toSorted()).toEqual([
+    ...["ahead", "branch_update", "check_hold", "ci", "github_queue", "github_review"],
+    ...["leaving_queue", "merge_outcome", "rate_limit", "review", "review_unreadable"],
+  ]);
+  const alone = await read({ ...SEES_ALL, accessDetail: false, words: () => null });
+  for (const reads of [found, alone])
+    for (const reason of reasons) expect(reads.get(reason)!.line).toMatch(/\w/);
+  for (const reason of unworded)
+    expect(alone.get(reason)!.line).toBe(PLAIN[PERSON[reason] ? "person" : "waiting"]);
   expect(found.get("start_request")!.step).toBeNull();
   const stepOf = (reason: WaitReason) => found.get(reason)!.step?.id;
   expect([stepOf("slot"), stepOf("offline"), stepOf("ci")]).toEqual([

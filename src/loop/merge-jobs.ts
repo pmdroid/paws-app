@@ -68,7 +68,10 @@ export async function waitForMergeTurn(
   job: Job,
   now: number,
   delayMs = MERGE_OWNER_POLL_MS,
-  wait?: "github_missing" | "github_unavailable" | { reason: MergeReason; line: string },
+  wait?:
+    | "github_missing"
+    | "github_unavailable"
+    | { reason: MergeReason; line: string | null; until?: number },
 ): Promise<"parked" | "lost"> {
   if (job.queue === JOB_KIND.reverify && typeof wait === "string")
     return (await store.transaction((q) =>
@@ -94,6 +97,7 @@ export async function waitForMergeTurn(
       const repository = yield* getWorkItemRepositorySteps(q, payload.itemId);
       yield* saveMergeWaitSteps(q, payload.itemId, wait.reason, wait.line, now, runAt, {
         repository: repository && repositoryIdOf(repository),
+        ...(wait.until === undefined ? {} : { until: wait.until }),
       });
     }
     return "parked";
@@ -117,14 +121,13 @@ export async function waitForGitHubRateLimit(
   resetAt: number,
   now: number,
 ): Promise<"parked" | "lost"> {
-  const clock = new Date(Math.max(resetAt, now)).toISOString().slice(11, 16);
-  const message = `Waiting for GitHub's API rate limit to reset at ${clock} UTC`;
   const runAt = githubRateLimitRunAt(resetAt, now, job.id);
   const { pushOutage: _, ...payload } = payloadRecord(job.payload);
   delete payload.ciWaitChecks;
   return waitForMergeTurn(store, { ...job, payload }, now, runAt - now, {
     reason: "rate_limit",
-    line: message,
+    line: null,
+    until: Math.max(resetAt, now),
   });
 }
 

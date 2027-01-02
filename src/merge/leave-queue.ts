@@ -23,15 +23,8 @@ import type { MergeContext } from "./orders";
 import type { MergeStep } from "./step";
 import { githubQueueWatch, retryDelay, type GitHubQueueWatch } from "./wait";
 
-const STILL_IN =
-  "GitHub still has the pull request in its merge queue. Paws takes it out before it goes on.";
-const NO_ANSWER =
-  "GitHub doesn't say whether the pull request left its merge queue. Paws asks again before it goes on.";
-
 /* Invariant: `queued` means that the code host may still merge it, also when it gave no answer. */
-export type LeftQueue =
-  | Exclude<QueueEntry, { state: "queued" }>
-  | { state: "queued"; message: string };
+export type LeftQueue = Exclude<QueueEntry, { state: "queued" }> | { state: "queued" };
 
 /* Security: A code host without a merge queue says nothing about a pull request that was seen in one. */
 async function askQueue(
@@ -46,19 +39,16 @@ async function askQueue(
     const host = hostOf(repository);
     if (host && !host.mergeQueue)
       return (await store.run((q) => maybeInHostQueueSteps(q, work, number)))
-        ? { state: "queued", message: NO_ANSWER }
+        ? { state: "queued" }
         : { state: "not_queued" };
     const call = { signal: signal ? AbortSignal.any([signal, limit]) : limit };
     const answer = await host?.mergeQueue?.[what]({ repository, number }, call);
-    if (answer?.known)
-      return answer.value.state === "queued"
-        ? { state: "queued", message: STILL_IN }
-        : answer.value;
+    if (answer?.known) return answer.value.state === "queued" ? { state: "queued" } : answer.value;
   } catch (error) {
     signal?.throwIfAborted();
     journalCaught(error, "merge.askQueue", work);
   }
-  return { state: "queued", message: NO_ANSWER };
+  return { state: "queued" };
 }
 
 /* Security: The only way out of the code host's merge queue. The work may go on only after an answer other than `queued`.
@@ -142,13 +132,11 @@ export async function hostPlace(
       if (!at) throw new Error("Paws doesn't know which pull request is in the merge queue.");
       const { repository, number } = at;
       const left = await leaveHostQueue(store, caps.hostOf, { work: item.id, repository, number });
-      if (left.state === "queued") {
-        const { message } = left;
+      if (left.state === "queued")
         return {
-          ...{ kind: "wait", reason: "leaving_queue", waitReason: "leaving_queue", message },
-          githubQueue: { ...watch, line: message },
+          ...{ kind: "wait", reason: "leaving_queue", waitReason: "leaving_queue" },
+          githubQueue: watch,
         };
-      }
       watch = undefined;
       return left.state === "merged" ? merged({ ...at, commit: left.commit }) : null;
     },

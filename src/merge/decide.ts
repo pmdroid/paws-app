@@ -1,4 +1,4 @@
-import type { ChangeState, HostCheck, Known, ReadyToMerge } from "../plugins";
+import type { ChangeState, HostCheck, Readiness, ReadyToMerge } from "../plugins";
 import { readinessOf } from "./readiness";
 
 export type MergeQuestion<Way extends "merge" | "queue"> = Readonly<{
@@ -20,22 +20,26 @@ export type MergeBlockedBy =
 
 export type MergeDecision<Way extends "merge" | "queue"> =
   | Readonly<{ outcome: "ready"; ready: ReadyToMerge<Way> }>
-  | Readonly<{ outcome: "pending"; message: string; waitingFor: readonly string[] }>
-  | Readonly<{ outcome: "ci_failed"; message: string; failed: readonly HostCheck[] }>
-  | Readonly<{ outcome: "blocked"; why: MergeBlockedBy; message: string }>;
+  | Readonly<{ outcome: "pending"; ci: Readiness; waitingFor: readonly string[] }>
+  | Readonly<{ outcome: "ci_failed"; ci: Readiness; failed: readonly HostCheck[] }>
+  | Readonly<{
+      outcome: "blocked";
+      why: MergeBlockedBy;
+      changesRequested?: true;
+      /* Invariant: Which part the code host didn't show, with `unreadable`. */
+      unread?: UnreadPart;
+    }>;
 
-function unreadPart(state: ChangeState): string | null {
-  const parts: Record<string, Known<unknown>> = {
-    "GitHub CI and review threads": state.checks,
-    "its workflow runs": state.missingRuns,
-    "the checks of its base branch": state.baseChecks,
-    "its review threads": state.openThreads,
-    "the rules of its base branch": state.rules,
-    "its reviews": state.review,
-    "whether its branch is behind": state.behindBase,
-  };
-  return Object.entries(parts).find(([, part]) => !part.known)?.[0] ?? null;
-}
+const PARTS = [
+  "checks",
+  "missingRuns",
+  "baseChecks",
+  "openThreads",
+  "rules",
+  "review",
+  "behindBase",
+] as const;
+export type UnreadPart = (typeof PARTS)[number];
 
 /* Invariant: This is the only place in Paws that makes a `ReadyToMerge`. Whatever isn't known stops the merge. */
 export function decideMerge<Way extends "merge" | "queue">({
@@ -45,27 +49,26 @@ export function decideMerge<Way extends "merge" | "queue">({
   now,
 }: MergeQuestion<Way>): MergeDecision<Way> {
   const { change, checks, missingRuns, review, merges, behindBase, rules } = state;
-  const blocked = (why: MergeBlockedBy, message: string) =>
-    ({ outcome: "blocked", why, message }) as const;
-  if (change.draft) return blocked("draft", "Pull request is still a draft.");
-  if (change.state !== "open") return blocked("closed", "pull request is no longer open");
-  const unread = unreadPart(state);
+  const blocked = (why: MergeBlockedBy) => ({ outcome: "blocked", why }) as const;
+  if (change.draft) return blocked("draft");
+  if (change.state !== "open") return blocked("closed");
+  const unread = PARTS.find((part) => !state[part].known);
   if (
-    unread !== null ||
+    unread ||
     !checks.known ||
     !missingRuns.known ||
     !review.known ||
     !behindBase.known ||
     !rules.known
   )
-    return blocked("unreadable", `could not read ${unread}`);
+    return { ...blocked("unreadable"), ...(unread ? { unread } : {}) };
 
   const ci = readinessOf({ state, publishedAt, now });
   if (ci.outcome === "ci_failed") {
     const failed = new Set(ci.failedChecks?.map((check) => check.name));
     return {
       outcome: "ci_failed",
-      message: ci.message,
+      ci,
       failed: checks.value.filter((check) => failed.has(check.name)),
     };
   }
@@ -77,7 +80,7 @@ export function decideMerge<Way extends "merge" | "queue">({
     );
     return {
       outcome: "pending",
-      message: ci.message,
+      ci,
       waitingFor: [
         ...new Set([
           ...rules.value.requiredChecks.filter((name) => !green.has(name)),
@@ -86,23 +89,14 @@ export function decideMerge<Way extends "merge" | "queue">({
       ],
     };
   }
-  if (ci.outcome !== "ready") return blocked("unreadable", ci.message);
-  if (review.value === "required")
-    return blocked("review", "Waiting for an approving review on the pull request.");
-  if (review.value === "changes_requested")
-    return blocked("review", "Changes were requested on the pull request.");
+  if (ci.outcome !== "ready") return blocked("unreadable");
+  if (review.value === "required") return blocked("review");
+  if (review.value === "changes_requested") return { ...blocked("review"), changesRequested: true };
   if (!merges.known)
-    return {
-      outcome: "pending",
-      message: "Waiting for GitHub to say whether the pull request merges.",
-      waitingFor: [],
-    };
-  if (merges.value === "conflict")
-    return blocked("conflict", "GitHub reports the pull request conflicts");
-  if (way === "merge" && rules.value.queue)
-    return blocked("queue_required", "Changes must be made through the merge queue.");
-  if (way === "merge" && rules.value.upToDate && behindBase.value)
-    return blocked("behind", "GitHub refused the merge: the branch is behind main");
+    return { outcome: "pending", ci: { outcome: "pending", unshown: "merges" }, waitingFor: [] };
+  if (merges.value === "conflict") return blocked("conflict");
+  if (way === "merge" && rules.value.queue) return blocked("queue_required");
+  if (way === "merge" && rules.value.upToDate && behindBase.value) return blocked("behind");
   return {
     outcome: "ready",
     ready: {

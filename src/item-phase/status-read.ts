@@ -35,6 +35,7 @@ import {
 import {
   detailedStatusOf,
   fixed,
+  PLAIN,
   statusOf,
   type Act,
   type DetailedStatus,
@@ -231,14 +232,17 @@ function waitSpeaks(
   const state = waitState(reason, fact, row?.detail ?? {}, work.facts, context.reads.codeHost);
   const own = ownSpeaks(context, work, state);
   const ofStep = rule === "step" || who === "outside";
-  const line = text ?? (full && row ? row.line : WAIT_REASONS[reason].line);
+  const means = rule === "person" ? "person" : "waiting";
+  const ours = WAIT_REASONS[reason].line;
+  /* Invariant: A wait without a line is the step's. When the step has no words for it, the plain line is the only one. */
+  const line = (ofStep ? ours : (text ?? (full && row ? row.line : ours))) || PLAIN[means];
   const said: Said = {
     code: own?.code ?? reason,
-    line: own?.line ?? sentence(ofStep ? WAIT_REASONS[reason].line : line),
+    line: own?.line ?? sentence(line),
     /* Security: The saved line can name a runner, an issue or a file. The one of its reason is always the same. */
     ...(own
       ? { outside: own.outside, outsideFile: own.outsideFile }
-      : { outside: sentence(WAIT_REASONS[reason].line) }),
+      : { outside: ours && sentence(ours) }),
     facts: { ...(fact ? { ...numbersOf(fact), why: fact.code } : {}), ...own?.facts },
     since: row?.since ?? null,
     until: typeof until === "number" ? until : null,

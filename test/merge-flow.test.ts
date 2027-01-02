@@ -51,7 +51,7 @@ test("no pull request before the yes, and then the merge of exactly this commit"
   expect(await flow.states()).toMatchObject({ closeout: "done", ok: "asking", pr: "open" });
   expect(await h.pass("ENG-1")).toMatchObject({
     reason: "flow",
-    message: expect.stringContaining("Waiting for a person to decide"),
+    line: expect.stringContaining("Waiting for a person to decide"),
   });
   expect(h.published).toEqual([]);
   expect(await flow.answer("ok", "go")).toEqual({ kind: "saved" });
@@ -269,7 +269,7 @@ test("an answer that comes before the job waits wakes it at once, and the wait s
   };
   expect(await (await park()).wait()).toBe(15 * 60_000);
   const waits = await h.db.run((q) => mergeWaitsSteps(q, ["ENG-1"]));
-  expect(waits.get("ENG-1")).toMatchObject({ reason: "flow", line: step.message });
+  expect(waits.get("ENG-1")).toMatchObject({ reason: "flow", line: step.line });
   const late = await park();
   await flow.answer("ok", "go");
   expect(await late.wait()).toBe(0);

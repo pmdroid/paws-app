@@ -105,7 +105,7 @@ describe("which checks count", () => {
     const late = decide(parts, 11);
     expect(late).toMatchObject({
       outcome: "pending",
-      message: expect.stringContaining("started no pull_request run of .github/workflows/ci.yml"),
+      ci: { pullRunMissing: { workflows: [".github/workflows/ci.yml"], head: HEAD } },
     });
   });
 

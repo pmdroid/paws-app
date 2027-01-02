@@ -1,6 +1,6 @@
 import { mergeWaitsSteps, clearWaitSteps } from "../db";
 import { journal, journalCaught } from "../journal";
-import { errorSummary, hostAddress, mergeQueueLine, sleep, type RepositoryBinding } from "../core";
+import { errorSummary, hostAddress, sleep, type RepositoryBinding } from "../core";
 import {
   askDeliverySteps,
   MERGE_EXECUTION,
@@ -14,7 +14,6 @@ import {
   joinMergeQueueSteps,
   laneCiFailureTimeSteps,
   leaveMergeQueueSteps,
-  markMergeQueueNotifiedSteps,
   mergeExecutionSteps,
   mergeQueuePositionSteps,
   mergeStopRequestedSteps,
@@ -49,15 +48,11 @@ import { actHere, ExecutionTaken } from "../executions";
 import type { ChangeRef, CodeHost } from "../plugins";
 import { LOOK_MS, PENDING_MERGE, pendingMergeOutcome, type HostOf } from "./call";
 import { readReview } from "./host";
-import {
-  githubQueueLine,
-  mergeThroughHostQueue,
-  type QueueCache,
-  type QueueMergeResult,
-} from "./host-queue";
+import { mergeThroughHostQueue, type QueueCache } from "./host-queue";
 import type { OwnComment, PullCi, PullMergeable, Readiness } from "./readiness";
 import type { StateLane } from "./result";
-import { ciFixHandoff, ciFixQuestion, ciFixRoundLine, type FailedCiCheck } from "./ci-fix";
+import { decisionWords } from "./ask-words";
+import { ciFixHandoff, ciFixQuestion, type FailedCiCheck } from "./ci-fix";
 import type { RebaseConflict } from "./budget";
 import { mergesAlongside } from "./batch";
 import {
@@ -70,7 +65,7 @@ import {
 } from "./returns";
 import type { HostPlace } from "./leave-queue";
 import type { MergeStep } from "./step";
-import { UNREADABLE_REVIEW, ciWaitVerification, githubQueueWatch, type MergeWait } from "./wait";
+import { ciWaitVerification, githubQueueWatch, type MergeWait } from "./wait";
 
 export const REBASE_CONFLICT_INSTRUCTION =
   "The pull request no longer rebases cleanly onto main. Paws already fetched main into origin/main in your checkout. First squash this branch to one commit: note its commit subjects and Co-authored-by trailers, run `git reset --soft $(git merge-base HEAD origin/main)`, and commit once with the pull request title as the subject, the original subjects in the body and each distinct trailer kept once. Then rebase it onto origin/main without fetching again and without a merge commit, resolve every conflict so the change still does what the issue asks, and run the checks again.";
@@ -93,8 +88,8 @@ export function reviewHold(
     if (!(yield* pullFeedbackPendingSteps(q, itemId)))
       return {
         kind: "wait",
-        message: "A comment on the Linear issue goes to the agent before this pull request merges.",
         fact: { code: "feedback" },
+        asks: { comment: true },
         queued: true,
         reason: "review",
       };
@@ -102,10 +97,8 @@ export function reviewHold(
     const checks = yield* pullReviewCheckWaitSteps(q, itemId);
     return {
       kind: "wait",
-      message: checks
-        ? `Waiting for review checks on ${checks.head.slice(0, 7)}: ${checks.names.join(", ")}.`
-        : "Requested changes go back to the agent before this pull request merges.",
       fact: { code: "feedback" },
+      ...(checks ? { asks: { checks: { head: checks.head, names: checks.names } } } : {}),
       queued: true,
       reason: "review",
     };
@@ -190,7 +183,6 @@ export async function observeHeldCi(
     }
     const collected = yield* collectCiFailureSteps(q, { item, caps }, pull.number, pull.head, {
       outcome: "ci_failed",
-      message: ci.message ?? "CI failed on the candidate commit",
       failedChecks: ci.failedChecks,
       checks: ci.checks,
       waitingChecks: ci.waitingChecks,
@@ -328,7 +320,7 @@ export function sendBack(
   admit: (q: Q, returns: number) => Steps<boolean>,
   handoff: string,
   report: {
-    thought: (attempt: number) => string;
+    thought?: string;
     record: (q: Q, jobId: number, attempt: number) => Steps<void>;
     failedChecks?: readonly FailedCiCheck[];
     pullNumber?: number | null;
@@ -346,10 +338,9 @@ export function sendBack(
     ...(report.pullNumber !== undefined ? { pullNumber: report.pullNumber } : {}),
     ...(report.conflict ? { conflict: { ...report.conflict, sessionId: caps.session(item) } } : {}),
     ...(caps.restart ? { restart: caps.restart } : {}),
-    announce: (q, running, attempt, key) =>
-      reason === "ci-failed"
-        ? caps.voice.status(q, running, report.thought(attempt), key)
-        : caps.voice.thought(q, running, report.thought(attempt), key),
+    *announce(q, running, _, key) {
+      if (report.thought !== undefined) yield* caps.voice.thought(q, running, report.thought, key);
+    },
   });
 }
 
@@ -422,7 +413,6 @@ export async function mergeQueueTurn(
     (await store.run((q) => mergeQueuePositionSteps(q, item.id, held))) === null
   )
     return {
-      message: UNREADABLE_REVIEW,
       waitReason: "review_unreadable",
       queued: true,
       reason: "review",
@@ -440,26 +430,11 @@ export async function mergeQueueTurn(
   );
   const place = await store.run((q) => mergeQueuePositionSteps(q, item.id, held));
   if (place === null) return undefined;
-  const nextId = place.nextItemId;
-  const next = nextId ? await store.run((q) => getWorkItemSteps(q, nextId)) : null;
-  const first = `${next?.key ?? "The task ahead"} merges first.`;
-  if (
-    place.notifiedPosition !== place.position &&
-    (place.position > 1 || place.notifiedPosition !== null)
-  ) {
-    const line = mergeQueueLine(place);
-    const body = place.nextItemId === null ? `${line}. Merging next.` : `${line}. ${first}`;
-    await store.run((q) =>
-      caps.voice.status(q, item, body, `${item.id}:merge-queue:${place.readyAt}:${place.position}`),
-    );
-    await store.run((q) => markMergeQueueNotifiedSteps(q, item.id, place.position));
-  }
   if (place.nextItemId === null) return undefined;
   if (await mergesAlongside({ store, item, caps }, place, pull, held)) return undefined;
   await observeHeldCi({ store, item, caps }, pull);
   if (await caps.stopped()) return undefined;
   return {
-    message: `${mergeQueueLine(place)}. ${first}`,
     fact: { code: "lane", ahead: place.position - 1 },
     queued: true,
     reason: "ahead",
@@ -487,17 +462,13 @@ async function reviewWait(
   });
   if (await caps.stopped()) return undefined;
   if (conflict) return conflict;
-  const body =
-    review === "required"
-      ? `Waiting for an approving review on pull request #${prNumber}. It joins the ${name} merge queue once approved.`
-      : `Changes were requested on pull request #${prNumber}. It joins the ${name} merge queue once approved.`;
   const notice = reviewWaitNotice(review, prNumber, pull.url, name);
   const key = await reviewWaitKey(store, item, caps, review, pull.head);
   caps.voice.afterPullRequest(item, notice, key);
   await observeHeldCi(merge, pull);
   if (await caps.stopped()) return undefined;
   const code = review === "required" ? "approval" : "changes_requested";
-  return { message: body, fact: { code, queue: true }, queued: true, reason: "review" };
+  return { fact: { code, queue: true }, queued: true, reason: "review" };
 }
 
 export async function reviewBeforeGit(
@@ -512,7 +483,6 @@ export async function reviewBeforeGit(
   if (review === "unreadable" && (await enqueues()))
     return {
       kind: "wait",
-      message: UNREADABLE_REVIEW,
       waitReason: "review_unreadable",
       queued: true,
       reason: "review",
@@ -554,7 +524,7 @@ export async function waitConflict(
       },
       REBASE_CONFLICT_INSTRUCTION,
       {
-        thought: () => REBASE_CONFLICT_THOUGHT,
+        thought: REBASE_CONFLICT_THOUGHT,
         conflict: { pullNumber: prNumber, head: read.head, base },
         record: (q, jobId) =>
           recordRebaseReturnSteps(q, {
@@ -723,45 +693,20 @@ export async function mergeThroughGitHubQueue(
   }
   switch (result.outcome) {
     case "no_queue":
-      await store.run((q) =>
-        caps.voice.status(
-          q,
-          item,
-          `${result.message} Paws merges the pull request itself when its CI is green.`,
-          `${item.id}:github-queue:none:${head}`,
-        ),
-      );
       return "no_queue";
     case "checks_pending":
     case "unreadable": {
       const { outcome: _outcome, ...wait } = result;
       return { kind: "wait", ...wait, head, reason: "ci", githubQueue: watch };
     }
-    case "queued": {
-      const line = githubQueueLine(name, result.position);
-      if (joined)
-        await store.run((q) =>
-          caps.voice.status(
-            q,
-            item,
-            `Added ${pull.url ?? `pull request #${pull.number}`} to the GitHub merge queue. ${line}`,
-            `${item.id}:github-queue:added:${head}`,
-          ),
-        );
-      else if (watch.position !== result.position)
-        await store.run((q) =>
-          caps.voice.status(q, item, line, `${item.id}:github-queue:${head}:${result.position}`),
-        );
-      await caps.voice.flush();
+    case "queued":
       return {
         kind: "wait",
-        message: line,
         fact: { code: "host_queue", position: result.position },
         head,
         reason: (result.position ?? 1) > 1 ? "ahead" : "ci",
-        githubQueue: { queued: true, position: result.position, state: "queued", line },
+        githubQueue: { queued: true, position: result.position, state: "queued" },
       };
-    }
     case "merged":
       return { kind: "merged" };
     case "ci_failed": {
@@ -770,7 +715,7 @@ export async function mergeThroughGitHubQueue(
         return {
           kind: "wait",
           reason: "ci",
-          message: ci.message,
+          ci,
           head,
           githubQueue: watch,
           ...(ci.checks ? { checks: ci.checks } : {}),
@@ -807,9 +752,23 @@ export async function mergeThroughGitHubQueue(
       );
     }
     case "conflict":
-      return githubQueueConflict(merge, published, `${result.message}.`);
+      return githubQueueConflict(
+        merge,
+        published,
+        `${decisionWords({ outcome: "blocked", why: "conflict" })}.`,
+      );
     case "review":
-      return waitForGitHubReview(merge, published, result);
+      return {
+        kind: "wait",
+        reason: "review",
+        fact: { code: result.changesRequested ? "changes_requested" : "approval", queue: true },
+        head,
+        githubQueue: { queued: false },
+        githubReview: {
+          link: pull.url ?? `pull request #${pull.number}`,
+          ...(result.said === undefined ? {} : { said: result.said }),
+        },
+      };
     case "closed":
       return askGitHubQueueRemoval(
         merge,
@@ -843,7 +802,7 @@ async function githubQueueConflict(
       },
       REBASE_CONFLICT_INSTRUCTION,
       {
-        thought: () => `${found} Sent it back to the agent to rebase.`,
+        thought: `${found} Sent it back to the agent to rebase.`,
         conflict: { pullNumber: pull.number, head, base },
         record: (q, jobId) =>
           recordRebaseReturnSteps(q, {
@@ -886,32 +845,6 @@ async function markMergeWait(
   }
 }
 
-async function waitForGitHubReview(
-  merge: MergeContext,
-  published: MergePull,
-  review: Extract<QueueMergeResult, { outcome: "review" }>,
-): Promise<MergeStep> {
-  const { store, item, caps } = merge;
-  const { repository, pull, head } = published;
-  const name = `${repository.owner}/${repository.repo}`;
-  const link = pull.url ?? `pull request #${pull.number}`;
-
-  const message = `${review.message} Paws adds ${link} to the ${name} GitHub merge queue once it is approved.`;
-  await store.run((q) =>
-    caps.voice.status(q, item, message, `${item.id}:github-queue:review:${head}`),
-  );
-  await caps.voice.flush();
-  return {
-    kind: "wait",
-    reason: "review",
-    message,
-    fact: { code: review.changesRequested ? "changes_requested" : "approval", queue: true },
-    head,
-    githubQueue: { queued: false },
-    githubReview: { link, said: review.said },
-  };
-}
-
 async function githubQueueCiFailed(
   merge: MergeContext,
   head: string,
@@ -937,7 +870,6 @@ async function githubQueueCiFailed(
       (_q, fixes) => syncSteps(() => fixes < limit),
       `${source}\n\n${ciFixHandoff(checks, running)}`,
       {
-        thought: (attempt) => ciFixRoundLine(checks, attempt, limit),
         record: (q, _, attempt) => ciRoundSteps(q, merge, head, failed, "agent", limit, attempt),
         failedChecks: checks,
         pullNumber: pull.number,

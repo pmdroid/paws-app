@@ -13,6 +13,7 @@ import {
   type RunnerVerdictsMissing,
   type Steps,
 } from "../db";
+import { PLAIN } from "./status";
 
 export const PHASE_KINDS = ["working", "waiting", "attention", "inactive", "unknown"] as const;
 export type PhaseKind = (typeof PHASE_KINDS)[number];
@@ -363,7 +364,7 @@ function statePhase(
   if (wait && (item.state === "verifying" || item.state === "merge_queue"))
     return {
       code: wait.reason,
-      text: fullDetail(audience) ? wait.line : WAIT_REASONS[wait.reason].line,
+      text: (fullDetail(audience) ? wait.line : WAIT_REASONS[wait.reason].line) || PLAIN.waiting,
       kind: "waiting",
       since: wait.since,
     };

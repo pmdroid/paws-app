@@ -46,7 +46,8 @@ import { journal, journalCaught } from "../journal";
 import type { UpdateBranchResult } from "../plugins";
 import { rerunItemCi } from "./ci-rerun";
 import { proveFailedCi } from "./ci-proof";
-import { ciFixHandoff, ciFixQuestion, ciFixRoundLine } from "./ci-fix";
+import { ciWords } from "./ask-words";
+import { ciFixHandoff, ciFixQuestion } from "./ci-fix";
 import {
   MERGE_DENIAL_LIMIT,
   RETRY_MERGE,
@@ -256,12 +257,7 @@ async function rerunCiForMerge(
   });
   if (await caps.stopped()) return { kind: "obsolete" };
   if (!result?.rerun) return null;
-  const message = proof
-    ? `Re-ran failed CI jobs on ${head.slice(0, 7)}${limit === undefined ? " once" : ""}: ${proven}.`
-    : `Re-ran cancelled CI jobs on ${head.slice(0, 7)}.`;
-  await store.run((q) => caps.voice.status(q, item, message, `${item.id}:ci-rerun:${head}`));
-  await caps.voice.flush();
-  return { kind: "wait", reason: "ci", message, base, head };
+  return { kind: "wait", reason: "ci", base, head };
 }
 
 const INFRASTRUCTURE_RERUNS = 2;
@@ -301,11 +297,7 @@ async function rerunInfrastructureFailure(
   });
   if (await caps.stopped()) return { kind: "obsolete" };
   if (!result?.rerun) return "restart";
-  const message = `Re-ran CI jobs that failed while setting up on ${head.slice(0, 7)}.`;
-  const key = `${item.id}:ci-infrastructure-rerun:${head}:${result.rerun.runIds.join(",")}`;
-  await store.run((q) => caps.voice.status(q, item, message, key));
-  await caps.voice.flush();
-  return { kind: "wait", reason: "ci", message, base, head };
+  return { kind: "wait", reason: "ci", base, head };
 }
 
 class RiskRulesMoved extends Error {}
@@ -329,7 +321,7 @@ export async function advanceMerge(
       reason: "policy",
       reread: true,
       queued: true,
-      message: RISK_RULES_MOVED,
+      line: RISK_RULES_MOVED,
     };
   }
 }
@@ -347,7 +339,7 @@ async function afterMove(
   return (
     back ?? {
       ...{ kind: "wait", reason: "policy", reread: true, queued: true },
-      message: `${message} Paws looks at this pull request again.`,
+      line: `${message} Paws looks at this pull request again.`,
     }
   );
 }
@@ -364,7 +356,7 @@ async function heldByFlow(
   const unknown = gate.at === "pull" ? await backToCloseout(merge, gate.head, jobId) : null;
   if (unknown) return unknown;
   const wait = await flowWait(merge, gate);
-  return { kind: "wait", ...(wait ?? { reason: "flow", queued: true, flow: gate, message }) };
+  return { kind: "wait", ...(wait ?? { reason: "flow", queued: true, flow: gate, line: message }) };
 }
 
 /* Security: Runs right before a merge call, in the transaction that starts its execution. */
@@ -677,7 +669,6 @@ async function advance(
       kind: "wait",
       reason: "review",
       queued: true,
-      message: "Checks passed. Waiting for a person to merge this pull request in GitHub.",
       fact: { code: "by_hand", number: pull.number },
       manualReview: {
         pullNumber: pull.number,
@@ -782,9 +773,9 @@ async function advance(
   if (step.kind === "unreadable") throw new Error(step.message);
   if (mergedPolicyError !== undefined) return returnForPolicy(merge, mergedPolicyError, ciFixLimit);
   if (configError !== undefined)
-    return holdForRepositoryConfig(merge, configError, { base: result?.base, head: result?.head });
+    return holdForRepositoryConfig(configError, { base: result?.base, head: result?.head });
   if (step.kind === "hold_policy" && mainPolicy && "ok" in mainPolicy)
-    return holdForMainPolicy(store, item, caps, queueName(repository), mainPolicy, {
+    return holdForMainPolicy(item, caps, queueName(repository), mainPolicy, {
       base: step.base,
       head: step.head,
     });
@@ -803,13 +794,9 @@ async function advance(
     return { kind: "returned" };
   }
   if (step.kind === "carry") {
-    await store.run((q) =>
-      voice.status(q, item, step.message, `${item.id}:branch-updated:${step.head}`),
-    );
-    await voice.flush();
-    const { message, base, head } = step;
+    const { base, head } = step;
     const fact = { code: "branch_updated", main: base.slice(0, 7) } as const;
-    return { kind: "wait", reason: "ci", message, fact, base, head };
+    return { kind: "wait", reason: "ci", fact, base, head };
   }
   if (step.kind === "wait") return step;
   if (step.kind === "ask_conflict") {
@@ -836,7 +823,7 @@ async function advance(
       },
       REBASE_CONFLICT_INSTRUCTION,
       {
-        thought: () => REBASE_CONFLICT_THOUGHT,
+        thought: REBASE_CONFLICT_THOUGHT,
         conflict: {
           pullNumber: pull.number,
           head: result?.head ?? published.head,
@@ -867,7 +854,6 @@ async function advance(
         (_q, fixes) => syncSteps(() => fixes < ciFixLimit),
         ciFixHandoff(checks, readiness.waitingChecks),
         {
-          thought: (attempt) => ciFixRoundLine(checks, attempt, ciFixLimit),
           record: (q, _, attempt) =>
             ciRoundSteps(q, merge, head, roundChecks, "agent", ciFixLimit, attempt),
           failedChecks: checks,
@@ -888,18 +874,10 @@ async function advance(
   if (late) return late;
   if (refusedForMergeQueue(result)) {
     requireBaseQueue(store, published, caps.now());
-    return {
-      kind: "wait",
-      reason: "ci",
-      message:
-        "GitHub merges this pull request only through its merge queue. Adding it there next.",
-      head: result?.head ?? published.head,
-    };
+    return { kind: "wait", reason: "ci", head: result?.head ?? published.head };
   }
-  if (refusedForPendingCheck(result) && result?.head !== undefined) {
-    const message = `GitHub refused the merge because a required check has not finished. Waiting for CI on ${result.head.slice(0, 7)}.`;
-    return { kind: "wait", reason: "ci", message, head: result.head };
-  }
+  if (refusedForPendingCheck(result) && result?.head !== undefined)
+    return { kind: "wait", reason: "ci", checkPending: true, head: result.head };
   const denials = (head: string) => store.run((q) => countMergeDenialsSteps(q, item.id, head));
   if (
     result?.outcome === "merge_denied" &&
@@ -968,7 +946,7 @@ async function githubQueuePolicy(
     return {
       kind: "wait",
       reason: "ci",
-      message: "Could not read main to check the merge result's Closeout policy. Trying again.",
+      unread: "main",
       head: published.head,
       ...(watch ? { githubQueue: watch } : {}),
     };
@@ -981,7 +959,7 @@ async function githubQueuePolicy(
     const still = await place.leave(pullPlace(published));
     if (still) return still;
     return {
-      ...(await holdForMainPolicy(merge.store, item, caps, repository, mainPolicy, {
+      ...(await holdForMainPolicy(item, caps, repository, mainPolicy, {
         head: published.head,
       })),
       githubQueue: { queued: false },
@@ -1003,7 +981,7 @@ async function githubQueuePolicy(
   if (still) return still;
   if (configError !== undefined)
     return {
-      ...(await holdForRepositoryConfig(merge, configError, { head: published.head })),
+      ...holdForRepositoryConfig(configError, { head: published.head }),
       githubQueue: { queued: false },
     };
   if (!broken) return undefined;
@@ -1011,37 +989,28 @@ async function githubQueuePolicy(
 }
 
 async function holdForMainPolicy(
-  store: Db,
   item: WorkItemRecord,
   caps: MergeCapabilities,
   repository: string,
   unreadable: MainPolicyUnreadable,
   candidate: { base?: string; head: string },
 ): Promise<Extract<MergeStep, { kind: "wait" }>> {
-  const message =
+  const line =
     (await caps.holdForPolicy?.(item, repository, unreadable)) ??
     `The Closeout policy on main doesn't load: ${unreadable.message}. Paws merges again once it's fixed.`;
-  await store.run((q) =>
-    caps.voice.status(q, item, message, `${item.id}:policy-unreadable:${message}`),
-  );
-  return { kind: "wait", reason: "policy", queued: true, message, ...candidate };
+  return { kind: "wait", reason: "policy", queued: true, line, ...candidate };
 }
 
-async function holdForRepositoryConfig(
-  { store, item, caps }: MergeContext,
+function holdForRepositoryConfig(
   error: string,
   candidate: { base?: string | undefined; head?: string | undefined },
-): Promise<Extract<MergeStep, { kind: "wait" }>> {
-  const message = `Paws can't parse this pull request's \`.agents/paws.yaml\`: ${error}. It merges once the file parses.`;
-  await store.run((q) =>
-    caps.voice.status(q, item, message, `${item.id}:repository-config:${message}`),
-  );
+): Extract<MergeStep, { kind: "wait" }> {
   return {
     kind: "wait",
     reason: "policy",
     waitReason: "repository_config",
     queued: true,
-    message,
+    line: `Paws can't parse this pull request's \`.agents/paws.yaml\`: ${error}. It merges once the file parses.`,
     ...(candidate.base ? { base: candidate.base } : {}),
     ...(candidate.head ? { head: candidate.head } : {}),
   };
@@ -1065,7 +1034,7 @@ async function returnForPolicy(
       (_q, fixes) => syncSteps(() => fixes < limit),
       handoff,
       {
-        thought: () => `${message}. Sent it back to the agent.`,
+        thought: `${message}. Sent it back to the agent.`,
         record: () => syncSteps(() => {}),
       },
     )
@@ -1347,13 +1316,7 @@ async function dependencyWait(
   read?: { blockers: readonly string[] | null },
 ): Promise<MergeStep | null> {
   const blockers = read ? read.blockers : await store.run((q) => caps.dependencyHold(q, item.id));
-  if (blockers === null) return null;
-  const what = blockers.length ? blockers.join(", ") : "a blocking issue";
-  const message = `${item.key}: waiting for ${what}`;
-  await store.run((q) =>
-    caps.voice.status(q, item, message, `${item.id}:merge-dependencies:${what}`),
-  );
-  return { kind: "wait", message, queued: true, reason: "dependencies" };
+  return blockers === null ? null : { kind: "wait", queued: true, reason: "dependencies" };
 }
 
 async function recheckChanged(
@@ -1470,20 +1433,11 @@ async function reverify(
   });
   if (job.inserted) emitJobReady(store);
   await store.run((q) => wakeMergesBehindSteps(q, caps.now()));
-  if (step.rebased)
-    await store.run((q) =>
-      caps.voice.status(
-        q,
-        item,
-        `Rebased onto main ${step.base.slice(0, 7)}, re-verifying.`,
-        `${item.id}:rebased:${step.head}`,
-      ),
-    );
 }
 
 function failure(turn: LaneTurn, step: SerialMergeStep): string {
   if (step.kind === "failed") return step.message;
   if (turn.kind === "stopped") return turn.result.message ?? turn.result.outcome;
-  if (turn.kind === "blocked" && turn.block === "ci_failed") return turn.pull.readiness.message;
+  if (turn.kind === "blocked" && turn.block === "ci_failed") return ciWords(turn.pull.readiness);
   return step.kind;
 }
