@@ -191,17 +191,22 @@ test("with stand-ins for Linear and GitHub, an issue still gets its VM from Boat
   const home = tempHome();
   const boat = fakeBoatAccount([]);
   const offline = online(boat);
-  const github = await standInGitHub(join(home, "github"));
+  const github = await standInGitHub(join(home, "github"), "1");
   const settings = { ...SETTINGS, PAWS_REAL_TAILSCALE_SECRET: TAILSCALE };
   try {
+    const stand = standInPaws(settings, join(home, "paws"));
     const paws = await openRealPaws({
-      ...standInPaws(settings, join(home, "paws")),
-      env: { PAWS_RUNNER_NETWORK_PORT: String(randomInt(20_000, 32_768)) },
+      ...stand,
+      env: {
+        ...stand.env,
+        PAWS_RUNNER_NETWORK_PORT: String(randomInt(20_000, 32_768)),
+        PAWS_WEBHOOK_PORT: String(randomInt(20_000, 32_768)),
+      },
       start,
     });
     try {
       await connectStandIn(paws, github.fields);
-      const { linear } = standInServices(paws, github.code);
+      const { linear } = standInServices(paws, github.live.code);
       await linear.start({ title: "Real test run 1", description: "case: finished 1" });
       const creates = () =>
         boat.requests.filter(({ method, path }) => method === "POST" && path === "/sandboxes");

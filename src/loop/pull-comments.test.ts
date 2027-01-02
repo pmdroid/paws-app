@@ -29,7 +29,6 @@ import {
   pendingPullComments,
   recordItemPullRequest,
   PULL_COMMENT_SETTLE_MS,
-  syncSteps,
   type Db,
 } from "../db";
 import { advanceMerge, type MergeCapabilities } from "../merge";
@@ -181,7 +180,7 @@ async function setup(threads = THREADS, start?: "dashboard" | "linear") {
       });
       return left === "left" ? "removed" : left;
     },
-    fixRoundLimit: () => syncSteps(() => limit),
+    fixAttemptLimit: async () => limit,
     closeoutFindings: async () => findings,
     session: (item) => item.sessionKey,
     flush: async () => {},

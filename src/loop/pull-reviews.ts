@@ -125,7 +125,7 @@ export type PullReviewCapabilities = {
   pullHead(item: WorkItemRecord, pullNumber: number): Promise<string | null>;
   threads(item: WorkItemRecord, pullNumber: number): Promise<OpenThreads>;
   pullConflict?(item: WorkItemRecord, pullNumber: number): Promise<PullConflict | null>;
-  fixRoundLimit(q: Q, item: WorkItemRecord, ci?: boolean): Steps<number>;
+  fixAttemptLimit(item: WorkItemRecord, reason: "ci" | "review"): Promise<number>;
   closeoutFindings(item: WorkItemRecord): Promise<readonly StoredReviewFinding[]>;
   session(item: WorkItemRecord): string | null;
   flush(): Promise<void>;
@@ -180,13 +180,13 @@ export async function handlePullReview(
   const findings = await caps.closeoutFindings(item);
   const head = await pullCiHead(store, item, review.pullNumber, caps.pullHead);
   if (head === "unreadable") return "wait";
+  const limit = await caps.fixAttemptLimit(item, "review");
   let armed = false;
   const step = await store.transaction(function* (q): Steps<PullReviewStep> {
     const current = yield* getWorkItemSteps(q, item.id);
     if (current === null || current.version !== item.version || current.state !== "merge_queue")
       return "wait";
     const rounds = yield* fixRoundsSteps(q, current.id);
-    const limit = yield* caps.fixRoundLimit(q, current);
     const comments = (yield* pendingPullCommentsSteps(q, current.id)).filter(
       (comment) => comment.pullNumber === review.pullNumber,
     );

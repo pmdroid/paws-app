@@ -15,6 +15,7 @@ export { MERGE_REVIEW_REASON, RETRY_MERGE, retriesMerge } from "./merge-denied";
 export {
   askMergeHelp,
   askMergeHelpSteps,
+  type MergeRestart,
   postMergeConflictSteps,
   rebaseBudgetForSteps,
   returnToAgent,

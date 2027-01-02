@@ -1,3 +1,4 @@
+import { fixtureRepositoryConfig } from "./fixture-agents";
 import { attachTestWork, postedTexts, type TestIssue } from "./start-work";
 import { execFile } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
@@ -68,7 +69,10 @@ test.each([false, true])(
     await commitPolicy(
       layout.bare,
       early ? POLICY.replace("    ci:", "    run_in: ci\n    ci:") : POLICY,
-      { ".agents/paws.yaml": "version: 1\nmerge:\n  ready_for_review: {mode: checks_passed}\n" },
+      {
+        ".agents/paws.yaml":
+          "version: 1\nlimits:\n  ci_fix_attempts: 5\nmerge:\n  ready_for_review: {mode: checks_passed}\n",
+      },
     );
     let draft = false;
     let ready = 0;
@@ -150,6 +154,11 @@ test.each([false, true])(
       retryBaseMs: 10,
       journal: (line) => journal.push(line),
       ciRecheckWait: { pollMs: 10, maxWaitMs: 60_000 },
+      // Why: A plugin finds its access in the database, so a read inside a transaction never ends.
+      async readRepositoryConfig(mirror, commit) {
+        await listWorkItems(db);
+        return fixtureRepositoryConfig(mirror, commit);
+      },
       githubForRepository: forGitHub(() => ({
         appId: "1",
         installationId: "2",
@@ -274,7 +283,7 @@ test.each([false, true])(
         detail,
       ).toBe(true);
       expect(journal, detail).toContain(
-        `item ENG-8 re-check at ${second.slice(0, 7)}: CI: \`test (0/2)\` failed. Sent back to the agent, fix 2 of 3.`,
+        `item ENG-8 re-check at ${second.slice(0, 7)}: CI: \`test (0/2)\` failed. Sent back to the agent, fix 2 of 5.`,
       );
       expect(ciAtCheck.length, detail).toBeGreaterThan(0);
       expect(ciAtCheck, detail).toEqual(ciAtCheck.map(() => `@${first}`));

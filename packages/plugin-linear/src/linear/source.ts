@@ -250,7 +250,6 @@ const RECONNECT = "reconnect";
 const WEBHOOK_SESSION = "webhook-session-at";
 const WEBHOOK_MISSED = "webhook-missed-at";
 const WEBHOOK_SEEN = "webhook-session";
-const WEBHOOK_SILENCE_MS = 60 * 60_000;
 const REFRESH_LOCK = "token-refresh";
 const REFRESH_LOCK_MS = 30_000;
 const REFRESH_POLL_MS = 1_000;
@@ -704,15 +703,14 @@ export function createLinearSource(options: LinearSourceOptions = {}) {
     return rows;
   }
 
-  /* Why: Two signs that Linear disabled the webhook: Paws found a session by polling that no webhook announced, or nothing arrived for an hour while work is open. */
+  /* Why: The one sign that Linear disabled the webhook: Paws found a session by polling that no webhook announced. */
   async function webhookHealth(
     context: IssueSourceContext,
   ): Promise<IssueProviderHealthRow | null> {
     if (!settingsOf(context).webhooks) return null;
     const { state, install } = context;
     const [session, missed] = [await state.get(WEBHOOK_SESSION), await state.get(WEBHOOK_MISSED)];
-    const { lastAt = null, openWork = false } =
-      (await context.host?.webhookDeliveries?.(install.instance)) ?? {};
+    const { lastAt = null } = (await context.host?.webhookDeliveries?.(install.instance)) ?? {};
     const row = { id: "linear-webhook-delivery", label: LABELS["linear-webhook-delivery"] };
     const warning = {
       ...row,
@@ -724,14 +722,6 @@ export function createLinearSource(options: LinearSourceOptions = {}) {
         ...warning,
         ok: false,
         detail: "Linear session webhooks aren't arriving; Paws is polling every minute",
-      };
-    if (lastAt !== null && openWork && context.now() - lastAt > WEBHOOK_SILENCE_MS)
-      return {
-        ...warning,
-        ok: true,
-        level: "warn",
-        detail:
-          "Linear may have disabled the Paws webhook: nothing arrived for over an hour while work is open",
       };
     return { ...row, ok: true, detail: "no sign Linear disabled the webhook" };
   }
@@ -947,14 +937,13 @@ export function createLinearSource(options: LinearSourceOptions = {}) {
           request.receivedAtMs,
           starts,
         );
-        if (connectionChanges.length > 0)
-          return { ...result, connectionChanges, events: [...result.events, ...starts] };
-        for (const event of result.events)
+        const events = [...result.events, ...starts];
+        for (const event of events)
           if (event.event === "start_requested") {
             await state.set(WEBHOOK_SESSION, request.receivedAtMs);
             await state.mapId(WEBHOOK_SEEN, event.eventId, "seen");
           }
-        return result;
+        return connectionChanges.length > 0 ? { ...result, connectionChanges, events } : result;
       },
       async poll(cursor, requestOptions) {
         const result = await base.poll(cursor, requestOptions);
@@ -964,6 +953,7 @@ export function createLinearSource(options: LinearSourceOptions = {}) {
             if (context.now() - event.occurredAtMs < WEBHOOK_GRACE_MS) continue;
             if ((await state.localId(WEBHOOK_SEEN, event.eventId)) !== null) continue;
             await state.set(WEBHOOK_MISSED, context.now());
+            await state.mapId(WEBHOOK_SEEN, event.eventId, "polled");
           }
         return result;
       },

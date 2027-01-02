@@ -24,7 +24,7 @@ import { askMergeHelpSteps, rebaseBudgetForSteps, returnToAgent } from "./return
 
 export type QueueConflictCapabilities = Pick<
   OrderCapabilities,
-  "ask" | "now" | "session" | "restart" | "readPull"
+  "ask" | "now" | "session" | "prepareRestart" | "readPull"
 > & {
   voice: Pick<OrderCapabilities["voice"], "thought" | "flush">;
 };
@@ -98,7 +98,7 @@ function returnConflict(
   owned: (q: Q) => Steps<boolean>,
 ): Promise<boolean> {
   return returnToAgent(store, {
-    itemId: item.id,
+    item,
     reason: "rebase-conflict",
     admit: function* (q) {
       return (
@@ -109,7 +109,7 @@ function returnConflict(
     now: caps.now(),
     keepPlace: true,
     conflict: { sessionId: caps.session(item), pullNumber, head, base: conflict.base },
-    ...(caps.restart ? { restart: caps.restart } : {}),
+    ...(caps.prepareRestart ? { prepareRestart: caps.prepareRestart } : {}),
     announce: (q, running, _, key) => caps.voice.thought(q, running, REBASE_CONFLICT_THOUGHT, key),
     record: (q, jobId) =>
       recordRebaseReturnSteps(q, {

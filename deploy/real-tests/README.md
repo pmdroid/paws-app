@@ -104,9 +104,23 @@ bun --env-file=/etc/paws-real/real.env run verify:real issue
 A new Paws gets an issue, makes a VM for it and starts the scripted agent there. Then it runs the checks, opens the pull request, merges it and deletes the VM. The whole Paws is thrown away afterwards.
 
 - **Real:** Paws and its database, the VM, the released runner on it, the Tailscale network, every Git transfer between Paws and the VM, and the checks.
-- **Stand-in:** Linear, GitHub and the agent. The GitHub stand-in keeps the repository on the test server and answers inside the test's own process. Its CI is always green, and it sends no webhooks.
+- **Stand-in:** Linear, GitHub and the agent. The GitHub stand-in keeps the repository on the test server and answers inside the test's own process. Like GitHub, it reports everything that happens in webhooks, Paws' own changes included, and runs the checks of a push unless the pull request conflicts with `main`.
 
-So a good run says nothing about Linear's and GitHub's own sign-in, webhooks, rules or limits. Only `linear finished` tests those.
+So a good run says nothing about Linear's and GitHub's own sign-in, webhook delivery, rules or limits. Only `linear finished` tests those.
+
+With the name of a case, the same run gets trouble around its pull request:
+
+```sh
+bun --env-file=/etc/paws-real/real.env run verify:real issue conflict
+```
+
+| Case           | What happens                                                        | With `-stuck` after the name             |
+| -------------- | ------------------------------------------------------------------- | ---------------------------------------- |
+| `conflict`     | `main` moves, so the draft conflicts and GitHub runs no checks.     | The agent can't resolve the conflict.    |
+| `comments`     | A member, a bot and a stranger comment. The stranger's is left out. | Comments keep coming after the last fix. |
+| `failed-check` | A check fails, and the agent gets its log.                          | The check stays red after the last fix.  |
+
+A case ends merged, and with `-stuck` as one question to a person. Every case also fails when Paws edits the pull request without changing it, or looks at it again and again. Ordinary CI plays all six without a VM, as `bun run verify:proof pull-request-conflict` and so on.
 
 ## Connect Linear and GitHub
 
