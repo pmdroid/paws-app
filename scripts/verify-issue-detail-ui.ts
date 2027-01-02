@@ -76,6 +76,7 @@ const server = Bun.serve({
       const data = structuredClone(checks.api![path]) as typeof detail;
       const check = data.verdicts.flatMap((v) => v.checks).find((c) => c.state === "running")!;
       data.generatedAt = new Date().toISOString();
+      check.command = "bun test";
       check.liveTail =
         Array.from({ length: 4096 }, (_, i) =>
           i === 720 ? "(fail) writes the archive" : "(pass) export " + i,
@@ -359,6 +360,11 @@ try {
     await expect(logs.locator(".attempt-bars > span").first()).toHaveClass("current");
     const runningCheck = logs.locator('[data-check-progress="running"] > summary');
     await expect(logs.locator("#issue-live-output")).toBeVisible();
+    await expect(logs.locator(".issue-live-log .output-command")).toHaveText("$ bun test");
+    await expect(page.locator(".work-evidence > .issue-checks").first()).toHaveCSS(
+      "border-top-width",
+      "0px",
+    );
     await runningCheck.click();
     await expect(logs.locator("#issue-live-output")).toHaveCount(0);
     await expect(logs.locator("#issue-closeout-body")).toBeVisible();
@@ -396,6 +402,7 @@ try {
     const failed = structuredClone(checks.api!["/api" + checks.path]) as typeof detail;
     const test = failed.verdicts.flatMap((v) => v.checks).find((c) => c.state === "running")!;
     test.state = "failed";
+    test.command = "bun run typecheck";
     delete test.liveTail;
     test.stdout = "PASS setup\n";
     test.stderr = "running\n".repeat(300) + "FAIL export\nExpected: csv\nReceived: json\n";
@@ -432,6 +439,8 @@ try {
     await attempts.selectOption("2");
     await expect(logs.locator(".attempt-bars > span").nth(1)).toHaveClass("current");
     const terminal = logs.locator(".check-terminal");
+    await expect(terminal.locator(".output-command + pre")).toBeVisible();
+    await expect(terminal.locator(".output-command")).toHaveText("$ bun run typecheck");
     const stdout = terminal.getByRole("button", { name: /^stdout/ });
     const stderr = terminal.getByRole("button", { name: /^stderr/ });
     await expect(stderr).toHaveAttribute("aria-pressed", "true");
@@ -442,6 +451,7 @@ try {
     const field = reader.locator(".reader-search");
     expect(await field.evaluate((element) => element.clientHeight)).toBeLessThanOrEqual(36);
     await stdout.press("Enter");
+    await expect(terminal.locator(".output-command")).toHaveText("$ bun run typecheck");
     await expect(terminal.locator("pre")).toHaveText("PASS setup");
     await search.fill("setup");
     await expect(reader.locator("mark")).toHaveText("setup");

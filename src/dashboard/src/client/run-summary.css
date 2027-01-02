@@ -30,9 +30,8 @@
   padding: 0;
 }
 .run-digest .issue-rail-usage {
-  border: 1px solid var(--g4);
   border-radius: 12px;
-  background: var(--g0);
+  background: var(--g1);
   overflow: clip;
 }
 .run-digest .issue-rail-usage > summary {
@@ -40,7 +39,7 @@
   padding: 16px 18px 13px;
 }
 .run-digest .issue-rail-usage > summary:hover {
-  background: var(--g1);
+  background: var(--g2);
 }
 .run-digest .issue-rail-usage > summary:focus-visible {
   outline-offset: -3px;
@@ -224,7 +223,7 @@
   line-height: 1.5;
 }
 .run-digest + .issue-run-meta {
-  border-block: var(--hair);
+  border-bottom: var(--hair);
 }
 @container run-summary (max-width:510px) {
   .run-digest .issue-rail-usage > summary {
@@ -379,7 +378,7 @@
 }
 #history-transitions {
   margin: 0;
-  border-block: var(--hair);
+  border-top: var(--hair);
   padding-block: var(--s-2);
 }
 #history-transitions > summary {

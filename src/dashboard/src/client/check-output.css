@@ -9,7 +9,6 @@
   flex-wrap: wrap;
   justify-content: space-between;
   padding: 6px 8px;
-  border-bottom: var(--hair);
   background: var(--g1);
 }
 .terminal-toolbar button {
@@ -66,6 +65,23 @@
   .terminal-toolbar small {
     display: none;
   }
+}
+.output-command {
+  display: block;
+  color: var(--g9);
+  font: 600 var(--t-meta) / 1.65 var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+:is(.check-terminal, .check-reader) > .output-command {
+  padding: 9px 10px 0;
+  background: var(--g0);
+}
+.check-terminal > .output-command {
+  padding-inline: var(--s-3);
+}
+.check-terminal > .output-command + .out {
+  padding-top: var(--s-1);
 }
 .check-reader {
   min-width: 0;

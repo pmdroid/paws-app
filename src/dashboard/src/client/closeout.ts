@@ -1,4 +1,10 @@
-import { checkOutput, preferredStream, outputLines, streamToolbar } from "./check-output";
+import {
+  checkOutput,
+  outputCommand,
+  preferredStream,
+  outputLines,
+  streamToolbar,
+} from "./check-output";
 import { RULECHECK_RESULT_ID, RULECHECK_RESULT_LABEL } from "../rulecheck-report";
 import { renderRecordedRulecheck } from "./rulecheck-result";
 import { journalCaught } from "../journal";
@@ -238,6 +244,11 @@ function attemptLabel(attempt: StatusCloseoutAttempt): string {
   return "failed";
 }
 
+export function checkCommand(check: StatusCheck) {
+  if (check.kind === "verify" || check.kind === "evidence") return "";
+  return check.kind === "review" ? "closeout review --independent" : check.command;
+}
+
 export function checkBody(
   verdict: StatusVerdict,
   attempt: StatusCloseoutAttempt,
@@ -297,14 +308,14 @@ export function checkBody(
         : "No output.";
   const anchor = checkAnchor(attempt.number, check.id, verdict.itemId);
   const detail = check.detail ? `<p class="closeout-check-reason">${esc(check.detail)}</p>` : "";
-  const command = check.kind === "review" ? "closeout review --independent" : check.command;
+  const command = checkCommand(check);
   const toolbar = streamToolbar(streams, selectedStream, data, wrap, !empty && !fullLog);
-  const terminal = `<div class="check-terminal" data-inactive-reader="${inactiveKey}:${!finished}">${toolbar}${output(verdict.itemId, attempt.number, check, streams[selectedStream], wrap, selectedStream, logStatus)}</div>`;
+  const terminal = `<div class="check-terminal" data-inactive-reader="${inactiveKey}:${!finished}">${toolbar}${output(verdict.itemId, attempt.number, check, streams[selectedStream], wrap, selectedStream, logStatus, inline ? command : "")}</div>`;
   const tools = fullLog || evidence ? `<div class="row">${fullLog}${evidence}</div>` : "";
   const renderedLog = inline
     ? terminal
     : `<details class="closeout-log" id="${anchor}-log"${finished ? "" : " data-live-log"}><summary>Logs${empty ? ` · ${logStatus}` : ""}</summary>${terminal}${tailOnly}${truncated}</details>`;
-  return `${detail}${command ? `<p class="mono check-command">$ ${esc(command)}</p>` : ""}${testSelectionLine(check.testSelection)}${failedTestList(check)}${renderedLog}${inline ? tailOnly + truncated : ""}${tools}${findings}${failed}`;
+  return `${detail}${!inline && command ? `<p class="mono check-command">$ ${esc(command)}</p>` : ""}${testSelectionLine(check.testSelection)}${failedTestList(check)}${renderedLog}${inline ? tailOnly + truncated : ""}${tools}${findings}${failed}`;
 }
 
 const FAILED_TESTS_SHOWN = 20;
@@ -402,15 +413,19 @@ function output(
   wrap: boolean,
   selected: "stdout" | "stderr",
   emptyMessage: string,
+  command: string,
 ): string {
-  if (!text) return `<p class="issue-meta">${emptyMessage}</p>`;
+  if (!text) return `${outputCommand(command)}<p class="issue-meta">${emptyMessage}</p>`;
   const key = logKey(itemId, attempt, check.id, selected);
   const live = check.state === "running";
   const failed = check.state === "failed";
   if (live || failed || outputLines(text) > 150) {
-    return checkOutput(key, text, selected, live, wrap, failed);
+    return checkOutput(key, text, selected, live, { wrap, failed, command });
   }
-  return outputBlock(ansiToHtml(text), wrap, ` aria-label="${selected}" data-log="${key}"`);
+  return (
+    outputCommand(command) +
+    outputBlock(ansiToHtml(text), wrap, ` aria-label="${selected}" data-log="${key}"`)
+  );
 }
 
 export function transcriptHref(runId: string, engineUrl: string | null): string {

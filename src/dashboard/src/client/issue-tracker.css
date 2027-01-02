@@ -10,6 +10,10 @@
   border-bottom: var(--hair);
   color: var(--g9);
 }
+.work-progress:has(+ .issue-pending) {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
 .work-progress[data-tone="attention"] {
   --phase-color: var(--wait-text);
 }
@@ -151,7 +155,17 @@
 .issue-layout .work-evidence .issue-checks {
   margin: 0;
   padding: 0;
+  border: 0;
+}
+.issue-layout
+  .work-evidence
+  .issue-fold:is(:last-child, :has(.check-terminal), :has(+ .issue-fold-note)) {
   border-bottom: 0;
+}
+.work-evidence .issue-folds > .issue-fold-note:not(:last-child) {
+  margin-block: 0;
+  padding-bottom: var(--s-2);
+  border-bottom: var(--hair);
 }
 .issue-layout .work-evidence .issue-checks h2 {
   margin: 0;
@@ -284,6 +298,8 @@
   align-items: flex-start;
   flex-wrap: wrap;
   column-gap: var(--s-4);
+}
+.work-evidence:not(:has(.issue-checks)) {
   border-bottom: var(--hair);
 }
 .work-evidence > :is(details[open], .issue-checks) {

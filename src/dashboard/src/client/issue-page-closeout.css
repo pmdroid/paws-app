@@ -42,9 +42,6 @@
   align-items: center;
   gap: var(--s-2);
   min-height: var(--row);
-  border-bottom: 1px solid var(--g3);
-}
-.issue-layout .issue-outcome-row:first-child {
   border-top: 1px solid var(--g3);
 }
 .issue-layout .issue-outcome-row small {
@@ -158,7 +155,7 @@
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
-.issue-layout .issue-fold pre {
+.issue-layout .issue-fold pre:not(:where(.check-terminal pre)) {
   margin: 0 0 var(--s-2);
   padding: var(--s-2) var(--s-3);
   border: 0;
@@ -284,7 +281,7 @@
 .issue-live-log strong {
   padding: var(--s-2) var(--s-3);
   font-size: var(--t-meta);
-  border-bottom: 1px solid var(--g3);
+  padding-bottom: 0;
 }
 .issue-layout .issue-live-log pre {
   padding: var(--s-2) var(--s-3);

@@ -68,13 +68,20 @@ export function testProgress(text: string) {
   return `<div class="check-counts"><progress aria-label="Tests completed" max="${total}" value="${count}"></progress><span>${count} of ${total} tests complete</span><b>${Math.floor((100 * count) / total)}%</b></div>`;
 }
 
+export function outputCommand(command: string) {
+  return command ? `<code class="output-command">$ ${esc(command)}</code>` : "";
+}
+
 export function checkOutput(
   key: string,
   text: string,
   name: string,
   live: boolean,
-  wrap = true,
-  failed = false,
+  {
+    wrap = true,
+    failed = false,
+    command = "",
+  }: { wrap?: boolean; failed?: boolean; command?: string } = {},
 ) {
   const button = (action: string, label: string, icon: string) =>
     `<button type="button" data-output="${action}" title="${label}" aria-label="${label}">${icon}</button>`;
@@ -84,7 +91,7 @@ export function checkOutput(
     : "";
   return `<div class="check-reader" data-reader="${esc(key)}" data-live="${live}" data-wrap="${wrap}" data-failed="${failed}">
    <div class="reader-controls"><span data-follow-status></span><button type="button" data-output="failure" aria-label="Jump to failure" title="Jump to failure" hidden>${issueIcon(LocateFixed)}Failure</button><div class="reader-search">${issueIcon(Search)}<input id="find-${encodeURIComponent(key)}" type="search" autocomplete="off" placeholder="Find in log" aria-label="Search ${esc(name)}"/><button type="button" data-output="clear" aria-label="Clear search" hidden>${issueIcon(X)}</button></div>${controls}</div>
-   <pre${compact ? " data-compact" : ""} tabindex="0" data-log="${esc(key)}" aria-label="${esc(name)}">${compact ? ansiToHtml(text) : esc(stripAnsi(text))}</pre>
+   ${outputCommand(command)}<pre${compact ? " data-compact" : ""} tabindex="0" data-log="${esc(key)}" aria-label="${esc(name)}">${compact ? ansiToHtml(text) : esc(stripAnsi(text))}</pre>
    <div class="reader-footer"><span data-range role="status"></span>${button("previous", "Previous lines", issueIcon(ArrowUp))}${button("next", "Next lines", issueIcon(ArrowDown))}<button type="button" data-output="latest">Latest ↓</button></div>
  </div>`;
 }

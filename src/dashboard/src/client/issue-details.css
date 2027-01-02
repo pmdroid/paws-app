@@ -17,6 +17,9 @@
   gap: 6px;
   align-items: center;
 }
+.issue-page .issue-results > [data-result-pull] + .results-card {
+  border-top: 0;
+}
 dialog#issue-details .issue-rail > section:first-child > h2:first-child {
   display: none;
 }

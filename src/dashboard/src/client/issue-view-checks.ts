@@ -15,6 +15,7 @@ import {
   attemptsOf,
   checkAnchor,
   checkBody,
+  checkCommand,
   checkFailed,
   checkKey,
   shownAttempt,
@@ -207,7 +208,7 @@ function foldOutput(
   const stdout = log?.status === "loaded" ? log.stdout : check.stdout;
   const live =
     check.state === "running" && check.liveTail
-      ? `<div class="issue-live-log"><strong>Live log · ${esc(label(check))}</strong>${testProgress(check.liveTail)}${checkOutput(key + "-live", check.liveTail, "Latest check output", true)}</div><p class="issue-fold-note">Latest runner output. Full log is available after this check finishes.</p>`
+      ? `<div class="issue-live-log"><strong>Live log · ${esc(label(check))}</strong>${testProgress(check.liveTail)}${checkOutput(key + "-live", check.liveTail, "Latest check output", true, { command: checkCommand(check) })}</div><p class="issue-fold-note">Latest runner output. Full log is available after this check finishes.</p>`
       : "";
   const body =
     live ||
