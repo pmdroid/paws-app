@@ -269,7 +269,12 @@ describe("second review round", () => {
 
   test("the first round has no earlier findings", () => {
     expect(earlierFindings([], scope, order)).toEqual([]);
-    expect(reviewInstructions({ earlier: [] })).not.toContain("# Earlier findings");
+    const instructions = reviewInstructions({ earlier: [] });
+    expect(instructions).not.toContain("# Earlier findings");
+    expect(instructions).not.toContain("comes back in a new place");
+    expect(instructions).toContain(
+      "When one flaw causes several findings, report each place it fails and say in each that they share one cause.",
+    );
   });
 
   test("the instructions list earlier findings and tell the reviewer not to repeat them", () => {
@@ -279,6 +284,7 @@ describe("second review round", () => {
         "# Earlier findings",
         "Earlier review rounds of this item reported these findings. An open finding was reported in the last round and the fixer has changed the code since. A fixed finding was not reported again in a later round.",
         "An earlier finding that a listed decision or the issue brief puts out of scope, or into another issue, is settled: do not report it again, even when the code still lacks it.",
+        "When an earlier finding comes back in a new place, the design behind it is wrong: name that flaw, and report every place in the change where it fails, in this round. Don't report only the first.",
         "Do not report an earlier finding again unless the problem is still present at this head. When any other open finding is still present, report it again with its current path:line. Report new problems as usual.",
         `- open, P0 at src/b.ts:8 (head ${EARLIER_HEAD.slice(0, 12)}): unchecked null at src/b.ts:8`,
         `- open, P2 at src/c.ts:5 (head ${EARLIER_HEAD.slice(0, 12)}): unchecked null at src/c.ts:5`,
