@@ -1,12 +1,8 @@
-import { JOB_KIND, OUTBOX_ACTIVITY, queueLine, RunnerModelUnavailable } from "../core";
+import { JOB_KIND, RunnerModelUnavailable } from "../core";
 import {
-  currentItemQueueWaitSteps,
-  enqueueOutboxOnceSteps,
-  getQueuePosition,
   getWorkItemSteps,
   hasOpenItemJobSteps,
   missingModelOptions,
-  usageLimitLine,
   type Db,
   type ItemRunnerVerdicts,
   type Q,
@@ -16,8 +12,6 @@ import {
 import type { ItemWait } from "../scheduler";
 import { askStoppedBlockersSteps } from "./stopped-blockers";
 import { queuedNoticeSteps } from "./fix-round-notice";
-import { questionSession } from "./item-reads";
-import { postSteps } from "./progress-posts";
 
 export type WaitNoteState = {
   readonly store: Db;
@@ -77,59 +71,22 @@ function* noteWaitSteps(
     )
       return;
   }
-  if (wait.kind === "runner" && wait.reminderKey && wait.noRunner) {
-    yield* postSteps(state, q, item, "thought", wait.noRunner, wait.reminderKey, {
-      whileQueued: true,
-    });
-  }
   state.waitFaces().set(wait.itemId, face);
 }
 
-export async function noteQueued(state: WaitNoteState, itemIds: readonly string[]): Promise<void> {
+/* Why: The status says what queued work waits for. Only the pull request gets a note of its own. */
+export async function noteQueued(
+  state: Pick<WaitNoteState, "store" | "now">,
+  itemIds: readonly string[],
+): Promise<void> {
   const now = state.now();
-  for (const id of itemIds) {
-    const item = await state.store.run((q) => getWorkItemSteps(q, id));
-    if (!item || item.state !== "queued" || item.cancelRequested) continue;
-    if (await state.store.run((q) => hasOpenItemJobSteps(q, JOB_KIND.start, item.id))) continue;
-    const name = item.key;
-    const wait = await state.store.run((q) => currentItemQueueWaitSteps(q, id));
-    const position = await getQueuePosition(state.store, item.id);
-    const queued = position?.waitingFor;
-    const reason =
-      wait && wait.slot?.code !== "free_runner"
-        ? { kind: "runner" as const, text: wait.line }
-        : queued?.kind === "slots"
-          ? null
-          : queued;
-    const line = reason
-      ? reason.kind === "quota"
-        ? usageLimitLine(reason.agentLabel ?? reason.agent ?? "The agent", reason.until ?? null)
-        : reason.text.replace(/\.$/, "")
-      : "Waiting for a free runner";
-    await state.store.transaction((q) => queuedNoticeSteps(q, item.id, now));
-    const sessionId = questionSession(item);
-    await state.store.transaction((q) =>
-      enqueueOutboxOnceSteps(q, {
-        target: OUTBOX_ACTIVITY.target,
-        op: OUTBOX_ACTIVITY.op,
-        orderingKey: sessionId,
-        idempotencyKey: `queued:${item.id}:${item.version}${reason ? `:${reason.kind}:${reason.text}` : ""}`,
-        payload: {
-          sessionId,
-          itemId: item.id,
-          kind: "thought",
-          body: wait?.capped
-            ? `Queued. ${line}.`
-            : reason
-              ? reason.kind === "quota"
-                ? `Queued. ${line}. Paws starts ${name} when the quota is back or a runner can take it.`
-                : `Queued. ${line}. Paws starts ${name} once a runner can take it.`
-              : `${position ? queueLine(position) : "Queued. Waiting for a free runner."} Paws starts ${name} when a slot frees.`,
-        },
-        now,
-      }),
-    );
-  }
+  for (const id of itemIds)
+    await state.store.transaction(function* (q) {
+      const item = yield* getWorkItemSteps(q, id);
+      if (!item || item.state !== "queued" || item.cancelRequested) return;
+      if (yield* hasOpenItemJobSteps(q, JOB_KIND.start, item.id)) return;
+      yield* queuedNoticeSteps(q, item.id, now);
+    });
 }
 
 function sortedWait(wait: ItemWait): ItemWait {

@@ -1068,14 +1068,7 @@ test("a refused create leaves no live VM, and its item says why it waits", async
   const db = await world();
   const driver = createFakeIssueVmDriver();
   const clock = Date.UTC(2026, 11, 14, 2);
-  const phases: string[] = [];
-  const sweep = createIssueVmSweep(db, {
-    drivers: { boat: driver },
-    now: () => clock,
-    *onPhase(q, itemId) {
-      if (yield* getWorkItemSteps(q, itemId)) phases.push(itemId);
-    },
-  });
+  const sweep = createIssueVmSweep(db, { drivers: { boat: driver }, now: () => clock });
   const input = {
     workspaceId: "ws",
     memberUserId: "owner",
@@ -1091,7 +1084,6 @@ test("a refused create leaves no live VM, and its item says why it waits", async
   await sweep();
   await sweep();
   expect(driver.calls.map(({ op }) => op)).toEqual(["create"]);
-  expect(phases).toEqual(["PAS-1"]);
   const latest = await db.run((q) => latestItemIssueVmSteps(q, "PAS-1"));
   expect(latest).toMatchObject({ state: "failed", deletedAt: clock });
   expect(hasLiveIssueVm(latest)).toBe(false);

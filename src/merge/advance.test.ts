@@ -64,7 +64,6 @@ function capabilities(overrides: Partial<MergeCapabilities> = {}) {
     completed: () => calls.push("completed"),
     voice: {
       thought: unused("thought"),
-      status: unused("status"),
       afterPullRequest: unused("afterPullRequest"),
       flush: async () => {},
     },

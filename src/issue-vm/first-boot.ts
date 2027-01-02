@@ -19,12 +19,7 @@ import type { VmLifecycleReporter, VmProviderPlugin, VmRunnerBootstrap, VmWords 
 import { RUNNER_ONLINE_MS } from "../runner-placement";
 import { workspaceId, workspaceSecret, workspaceTokenHash } from "../workspace";
 import { IssueVmCreateAbandonedError } from "./driver";
-import {
-  tellIssueVmPhaseSteps,
-  type IssueVmCall,
-  type IssueVmDriver,
-  type IssueVmPhaseObserver,
-} from "./lifecycle";
+import { type IssueVmCall, type IssueVmDriver } from "./lifecycle";
 import { createIssueVmProgressReporter } from "./provider-progress";
 import {
   confirmedIssueVmQuote,
@@ -82,7 +77,6 @@ type FirstBootOptions = {
   canCreate(): boolean;
   now?: () => number;
   wait?: (ms: number, signal: AbortSignal) => Promise<void>;
-  onPhase?: IssueVmPhaseObserver;
 };
 
 const TEN_MINUTES = 600_000;
@@ -200,7 +194,6 @@ export function createFirstBootIssueVmDriver(options: FirstBootOptions): IssueVm
           size,
         });
         yield* markIssueVmTokenMintedSteps(q, { id, now: at });
-        yield* tellIssueVmPhaseSteps(q, options.onPhase, vm, at);
         return {
           size,
           issuanceId: newIssuanceId,

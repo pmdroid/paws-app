@@ -307,7 +307,6 @@ export async function runCiFix(options: {
   config?: string;
   repositoryConfig?: string;
   mainFiles?: Record<string, string>;
-  liveLineMs?: number;
   filed?: { identifier: string; title: string; url: string | null; started: boolean };
   implement?: (
     run: number,
@@ -377,7 +376,6 @@ export async function runCiFix(options: {
     ...options.profiles,
     ...(options.publicUrl ? { publicUrl: options.publicUrl } : {}),
     ...(options.whileCiRuns ? { ciReadDebounceMs: 0 } : {}),
-    ...(options.liveLineMs ? { liveLineMs: options.liveLineMs } : {}),
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
     publicationGitExec,
     githubForRepository: forGitHub(() => ({
@@ -985,8 +983,6 @@ export function toolCall(
     ...(delayMs ? { delayMs } : {}),
   };
 }
-
-export const LIVE_LINE_MS = 1_500;
 
 export const SUGGESTED_P2: Finding = {
   severity: "P2",

@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import type { SessionPlanStep } from "../core";
 import { type Q, type Steps } from "./db";
 
@@ -15,7 +15,6 @@ export function* sessionFenceGenerationSteps(q: Q, sessionId: string): Steps<num
 
 export type SavedSessionProgress = {
   agentSteps?: readonly SessionPlanStep[];
-  phase?: string;
 };
 
 export function* saveSessionProgressSteps(
@@ -59,31 +58,4 @@ export function* sessionProgressRowSteps(
       .limit(1),
   );
   return row?.progress as SavedSessionProgress | undefined;
-}
-
-export function* sessionLinkQueuedSteps(
-  q: Q,
-  sessionId: string,
-  generation: number,
-  url: string,
-): Steps<boolean> {
-  const o = q.t.outbox;
-  const first = sql`(${o.payload} -> 'addedExternalUrls' -> 0 ->> 'url')`;
-  const row = yield* q.one(
-    q.orm
-      .select({ id: o.id })
-      .from(o)
-      .where(
-        and(
-          eq(o.target, "linear"),
-          eq(o.op, "linear.session.links"),
-          eq(o.orderingKey, sessionId),
-          eq(o.deliveryGeneration, generation),
-          inArray(o.status, ["pending", "sent"]),
-          sql`${first} = ${url}`,
-        ),
-      )
-      .limit(1),
-  );
-  return row !== undefined;
 }

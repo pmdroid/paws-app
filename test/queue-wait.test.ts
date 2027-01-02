@@ -194,18 +194,10 @@ test("a queued VM has a session wait without a slot position and the timeout use
       saveItemHolds(db, [{ itemId: item.id, reason: "slot", blockers: [line] }], clock.now());
     await hold(reason);
     await noteQueued(state, [item.id]);
-    const bodies = async (kind: string) =>
-      (await listOutbox(db))
-        .map((row) => row.payload as { kind?: string; body?: string })
-        .filter((payload) => payload.kind === kind)
-        .map((payload) => payload.body);
-    expect(await bodies("thought")).toContain(
-      "Queued. " + reason + ". Paws starts PAS-1 once a runner can take it.",
-    );
     await hold(starting);
     clock.advance(DAY);
     await noteQueued(state, [item.id]);
-    expect(await bodies("error")).toEqual([]);
+    expect(await listOutbox(db)).toEqual([]);
     expect((await queueQuestion(db, item.id, clock.now()))?.body).toContain(starting);
   } finally {
     await close();
@@ -235,17 +227,10 @@ test.each([true, false])(
       await queue("waiting");
       await paws.reconcileExecution();
       expect(Boolean(await getQueuePosition(db, "waiting"))).toBe(shared);
-      const updates = async () =>
-        (await listOutbox(db, "session-waiting")).map(
-          ({ payload }) => payload as { kind?: string; body?: string },
-        );
-      const current = await updates();
-      const reason = "Waiting for its owner to finish another task";
-      expect(current.find((row) => row.kind === "thought")?.body).toContain(reason);
       expect(await toldOutside(db, "waiting", clock.now())).toMatchObject({
         ...{ means: "waiting", line: "Its owner already runs the most tasks at once" },
       });
-      expect(JSON.stringify(current)).not.toMatch(/in line|slot|items? ahead/);
+      expect(await listOutbox(db, "session-waiting")).toEqual([]);
       clock.advance(DAY - 1);
       expect(await queueQuestion(db, "waiting", clock.now())).toBeNull();
       clock.advance(1);
@@ -263,7 +248,7 @@ test.each([true, false])(
   },
 );
 
-test("a ready item waiting for a runner slot is queued once in Linear and asks after a day", async () => {
+test("a ready item waiting for a runner slot asks after a day", async () => {
   const { db, close: closeDb } = await tempStore();
   const clock = new FakeClock(1_000);
   const orchestrator = new Orchestrator({
@@ -293,7 +278,7 @@ test("a ready item waiting for a runner slot is queued once in Linear and asks a
 
     await orchestrator.reconcileExecution();
     await orchestrator.reconcileExecution();
-    expect((await bodies("thought")).filter((body) => body.startsWith("Queued"))).toHaveLength(1);
+    expect(await bodies("thought")).toEqual([]);
 
     clock.advance(DAY - 1_000);
     await orchestrator.reconcileExecution();
@@ -330,7 +315,7 @@ test("a ready item waiting for a runner slot is queued once in Linear and asks a
   }
 });
 
-test("the queued thought shows the place in line, and the start timeout comes from settings", async () => {
+test("queued work has its place in line, and the start timeout comes from settings", async () => {
   const { db, close: closeDb } = await tempStore();
   const clock = new FakeClock(1_000);
   const pawsRoot = tempHome();
@@ -363,9 +348,7 @@ test("the queued thought shows the place in line, and the start timeout comes fr
         .map((payload) => payload.body ?? "");
 
     await orchestrator.reconcileExecution();
-    expect(await bodies("thought")).toContain(
-      "Queued, 2nd in line. 1 of 1 runner slot is busy. Paws starts PAS-1 when a slot frees.",
-    );
+    expect(await getQueuePosition(db, "waiting")).toMatchObject({ position: 2, busySlots: 1 });
 
     clock.advance(2 * HOUR - 1_000);
     await orchestrator.reconcileExecution();

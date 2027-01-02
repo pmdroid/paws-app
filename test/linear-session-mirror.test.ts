@@ -13,15 +13,11 @@ import {
   insertQueuedItem,
   itemTrackerSessionSteps,
   recordItemPullRequest,
-  insertIssueVmSteps,
   recordSessionActivitySteps,
-  sessionActivitySteps,
   sessionMirrorEventsSteps,
-  syncSteps,
   syncWorkspaceMember,
   type Db,
 } from "../src/db";
-import type { issueVm } from "../src/db/schema-pg";
 import { createExecutionControls } from "../src/execution-controls";
 import {
   createFakeTracker,
@@ -40,18 +36,7 @@ import {
 } from "../packages/plugin-linear/src/linear";
 import type { ProgressUpdate } from "../src/core";
 import type { PullCi } from "../packages/plugin-github/src/github";
-import {
-  activityDetail,
-  activityFromAcpEvent,
-  attachOrchestrator,
-  reportIssueVmPhaseSteps,
-} from "../src/loop";
-import {
-  post,
-  postPreparingSteps,
-  postWhileReporting,
-  type ProgressPostState,
-} from "../src/loop/progress-posts";
+import { activityDetail, attachOrchestrator } from "../src/loop";
 import { finishOpenedSessions } from "../src/loop/session-done";
 import {
   runSessionMirrorContract,
@@ -1345,120 +1330,6 @@ describe("the Linear plugin in Paws", () => {
       payload: { kind, body, itemId },
       now: NOW,
     });
-
-  function startingWork() {
-    let posting: Promise<void> | null = null;
-    const state: ProgressPostState = {
-      store: db,
-      options: {},
-      posts: [],
-      posting: { get: () => posting, set: (next) => void (posting = next) },
-      now,
-      flush: async () => {},
-      jobCurrentSteps: () => syncSteps(() => true),
-    };
-    const progress = async (itemId: string, key: string, text: string, temporary?: true) => {
-      const activity = activityFromAcpEvent({ type: "progress", text, temporary })!;
-      const item = (await getWorkItem(db, itemId))!;
-      await postWhileReporting(state, item, "thought", activity.body, key, activity);
-    };
-    const report = (itemId: string, wait: { wait: string } | null = null) =>
-      db.transaction((q) => reportIssueVmPhaseSteps(q, itemId, NOW, wait));
-    const requestVm = (itemId: string, at = NOW) =>
-      db.transaction((q) =>
-        insertIssueVmSteps(q, {
-          workspaceId: "ws",
-          memberUserId: "user-2",
-          itemId,
-          provider: "boat",
-          now: at,
-        }),
-      );
-    type VmChange = Partial<typeof issueVm.$inferInsert>;
-    const change = async (itemId: string, vmId: string, values: VmChange) => {
-      await seed(db, (q) => q.orm.update(q.t.issueVm).set(values).where(eq(q.t.issueVm.id, vmId)));
-      await report(itemId);
-    };
-    return { state, progress, report, requestVm, change };
-  }
-
-  test("the start of work is one line in Linear until the agent's first message", async () => {
-    const { mirror, tracker, send } = await paws();
-    const { state, progress, report, requestVm, change } = startingWork();
-    await mirror.sync();
-    await send(sessionCreated(), "delivery-created");
-    const { id } = await linearItem("starting", true);
-    await report(id, { wait: "Waiting for an issue VM: 5 of 5 are in use." });
-    const vmId = await requestVm(id);
-    await report(id);
-    await change(id, vmId, { providerVmId: "vm-1" });
-    await change(id, vmId, { packagesAt: NOW });
-    await change(id, vmId, { tokenMintedAt: NOW });
-    await change(id, vmId, { state: "awake", tokenMintedAt: null });
-    await seed(db, (q) =>
-      q.orm.insert(q.t.runner).values({
-        ...{ id: "vm-runner", workspaceId: "ws", ownerUserId: "user-2", name: "paws-vm-1" },
-        ...{ isolation: "issue_vm", status: "active", tokenHash: "fixture" },
-        ...{ createdAt: NOW, lastSeenAt: NOW },
-      }),
-    );
-    await change(id, vmId, { runnerId: "vm-runner" });
-    await beginImplementRun(db, id, NOW);
-    await report(id);
-    const item = (await getWorkItem(db, id))!;
-    await db.transaction((q) => postPreparingSteps(state, q, id, item.currentRunId!, "paws-vm-1"));
-    await progress(id, "start", "Starting on paws-vm-1 in pmdroid/paws-app.\n", true);
-    await progress(id, "agent", "Found the cause in the sorter.");
-    await post(state, item, "response", "The change is ready.", "result");
-    for (let i = 0; i < 2; i++) await mirror.deliver();
-
-    const steps = [
-      "Waiting for an issue VM: 5 of 5 are in use.",
-      "Requested an issue VM on boat.",
-      "boat is creating the issue VM.",
-      "Installing the repository's packages on the issue VM.",
-      "Installing the Paws runner on the issue VM.",
-      "Waiting for the issue VM's runner to connect.",
-      "The issue VM is online; waiting for the scheduler to start the agent.",
-      "The issue VM is ready; starting the agent.",
-      "Preparing the checkout and runtimes on paws-vm-1.",
-      "Starting on paws-vm-1 in pmdroid/paws-app.",
-    ];
-    const messages = ["Found the cause in the sorter.", "The change is ready."];
-    expect(tracker.progress.map((entry) => [entry.body, entry.ephemeral === true])).toEqual([
-      ...["Picked up this issue.", ...steps].map((body) => [body, true]),
-      ...messages.map((body) => [body, false]),
-    ]);
-    const kept = await db.run((q) =>
-      sessionActivitySteps(q, { itemId: id, sessionIds: [item.sessionId!] }),
-    );
-    expect(kept.map((entry) => entry.body)).toEqual([...steps, ...messages]);
-  });
-
-  test("a failed VM and a missing sign-in stay, and a second VM is one line again", async () => {
-    const { mirror, tracker, send } = await paws();
-    const { report, requestVm, change } = startingWork();
-    await mirror.sync();
-    await send(sessionCreated(), "delivery-created");
-    const item = await linearItem("failing");
-    const failed = await requestVm(item.id);
-    await report(item.id);
-    await change(item.id, failed, { state: "failed", failure: "No capacity", deletedAt: NOW });
-    await requestVm(item.id, NOW + 1);
-    await report(item.id);
-    await applyWorkItemEvent(db, item.id, "blocking_question");
-    const asker = { itemId: item.id, runId: null, sessionId: item.sessionId };
-    await askPg(db, asker, "agent", "Claude is signed out. Sign in again?", { now: NOW });
-    await mirror.deliver();
-    expect(tracker.progress.map((entry) => [entry.body, entry.ephemeral === true])).toEqual([
-      ["Picked up this issue.", true],
-      ["Requested an issue VM on boat.", true],
-      ["The issue VM failed: No capacity. Paws replaces it.", false],
-      ["Requested an issue VM on boat.", true],
-    ]);
-    expect(tracker.questions).toHaveLength(1);
-    expect(tracker.questions[0]).not.toHaveProperty("ephemeral");
-  });
 
   test("a reviewer's start is temporary, and what the reviewer writes is not", async () => {
     const { mirror, orchestrator } = await paws();

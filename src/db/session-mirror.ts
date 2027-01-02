@@ -209,7 +209,11 @@ export function* emitSessionMirrorEventSteps(
 ): Steps<boolean> {
   const item = yield* mirroredItemSteps(q, { itemId: event.itemId });
   if (item === null) return false;
-  return yield* insertEventSteps(q, item, { ...event, payload: event.payload ?? {} });
+  const payload = event.payload ?? {};
+  /* Invariant: The last status is saved before the closing answer and the end. It goes out apart, so a status that fails holds up neither. */
+  if (event.kind === "session_ended" || (event.kind === "response" && !("interim" in payload)))
+    yield* waitForStatusSteps(q, event.itemId, event.now, event.now);
+  return yield* insertEventSteps(q, item, { ...event, payload });
 }
 
 const ENDED_STATES: readonly string[] = ["completed", "merged", "cancelled", "failed"];

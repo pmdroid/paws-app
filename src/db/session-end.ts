@@ -36,13 +36,14 @@ export function* endSessionWithRunSteps(
       .limit(1),
   );
   if (said?.kind === "thought") {
+    const merged = end.to === "merged";
     const rest = closed ? "its other steps were stopped" : "its whole flow is over";
-    const how = end.to === "merged" ? `the change is merged, and ${rest}` : rest;
+    const how = [...(merged ? ["the change is merged"] : []), rest].join(", and ");
     yield* recordSessionActivitySteps(q, {
       ...{ sessionId: end.sessionId, itemId, kind: "response" },
       body: `${end.key} is finished: ${how}.`,
       sourceKey: `post:flow-over:${itemId}:${end.version}`,
-      about: end.to === "merged" ? "merged" : "closed",
+      about: merged ? "merged" : "closed",
       now,
     });
   }

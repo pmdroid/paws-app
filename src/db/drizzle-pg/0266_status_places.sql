@@ -48,7 +48,7 @@ DECLARE
 BEGIN
   IF TG_TABLE_NAME = 'work_item' THEN
     PERFORM status_changed(NEW.id);
-  ELSIF TG_TABLE_NAME IN ('workflow_run', 'question', 'wait_record') THEN
+  ELSIF TG_TABLE_NAME IN ('workflow_run', 'question', 'wait_record', 'issue_vm') THEN
     PERFORM status_changed(coalesce(NEW.item_id, OLD.item_id));
   ELSIF TG_TABLE_NAME IN ('workflow_step', 'workflow_step_said') THEN
     PERFORM status_changed(item_id) FROM workflow_run WHERE id = coalesce(NEW.run_id, OLD.run_id);
@@ -115,4 +115,13 @@ DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION status_source_change
 CREATE CONSTRAINT TRIGGER question_status_changed AFTER UPDATE ON question
 DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (
   (OLD.status, OLD.cancelled_at) IS DISTINCT FROM (NEW.status, NEW.cancelled_at)
+) EXECUTE FUNCTION status_source_changed();
+--> statement-breakpoint
+CREATE CONSTRAINT TRIGGER issue_vm_status_added AFTER INSERT ON issue_vm
+DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION status_source_changed();
+--> statement-breakpoint
+CREATE CONSTRAINT TRIGGER issue_vm_status_changed AFTER UPDATE ON issue_vm
+DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (
+  (OLD.item_id, OLD.state, OLD.operation, OLD.provider_progress, OLD.provider_vm_id, OLD.runner_id, OLD.token_minted_at, OLD.packages_at, OLD.failure, OLD.deleted_at) IS DISTINCT FROM
+  (NEW.item_id, NEW.state, NEW.operation, NEW.provider_progress, NEW.provider_vm_id, NEW.runner_id, NEW.token_minted_at, NEW.packages_at, NEW.failure, NEW.deleted_at)
 ) EXECUTE FUNCTION status_source_changed();

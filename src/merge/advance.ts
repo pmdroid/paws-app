@@ -185,7 +185,6 @@ export type MergeCapabilities = OrderCapabilities & {
   policyFixAttempts?(item: WorkItemRecord): Promise<number>;
   ciRerunLimit?(item: WorkItemRecord): Promise<number | undefined>;
   completed(): unknown;
-  announceMerged?(q: Q, item: WorkItemRecord): Steps<void>;
   keepLeftForLater?(q: Q, item: WorkItemRecord, drafts: SubIssueDraft[]): Steps<void>;
 };
 
@@ -394,7 +393,7 @@ async function advance(
   )
     return { kind: "obsolete" };
   if (confirmed) {
-    await completeMerged(store, item, caps, caps.announceMerged);
+    await completeMerged(store, item, caps);
     return { kind: "obsolete" };
   }
   const outside = await mergedOutsideLane(store, item, caps);
@@ -625,13 +624,6 @@ async function advance(
           beforeMergeCall: (expectedHead) =>
             act.begin(function* (q) {
               yield* mayMerge(q);
-              yield* voice.status(
-                q,
-                item,
-                "Merging",
-                `${item.id}:squash:${expectedHead}`,
-                "squash",
-              );
               yield* enqueueWorkspaceWebhookSteps(q, {
                 type: "pull_request.ready",
                 itemId: item.id,
@@ -1230,13 +1222,11 @@ async function completeMerged(
   store: Db,
   item: WorkItemRecord,
   caps: MergeCapabilities,
-  announce?: MergeCapabilities["announceMerged"],
 ): Promise<void> {
   const completed = await store.transaction((q) =>
     completeMergedItemSteps(q, {
       itemId: item.id,
       now: caps.now(),
-      announce,
       keepLeftForLater: caps.keepLeftForLater?.bind(caps),
     }),
   );

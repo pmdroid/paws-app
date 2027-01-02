@@ -70,6 +70,11 @@ export async function statusWorld(db: Db) {
     return { mirror, look };
   }
   const paws = await server();
+  const events = () =>
+    db.run((q) => {
+      const { sessionMirrorEvent: event } = q.t;
+      return q.all(q.orm.select().from(event).orderBy(event.id));
+    });
   const sent = () =>
     provider.sessionMirror.deliveries.filter(
       (event): event is StatusEvent => event.kind === "status",
@@ -106,12 +111,9 @@ export async function statusWorld(db: Db) {
       return row?.changed ?? 0;
     },
     remembered: () => db.run((q) => q.all(q.orm.select().from(q.t.statusSent))),
-    waiting: () =>
-      db
-        .run((q) => q.all(q.orm.select().from(q.t.sessionMirrorEvent)))
-        .then((rows) =>
-          rows.filter(({ kind, deliveredAt }) => kind === "status" && deliveredAt === null),
-        ),
+    events,
+    waiting: async () =>
+      (await events()).filter(({ kind, deliveredAt }) => kind === "status" && deliveredAt === null),
     change: (id: string) => applyWorkItemEvent(db, id, "blocking_question"),
   };
 }

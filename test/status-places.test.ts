@@ -1,6 +1,14 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { eq, sql } from "drizzle-orm";
-import { getWorkItem, recordWaitSteps, type Db, type Q, type Steps } from "../src/db";
+import {
+  getWorkItem,
+  insertIssueVmSteps,
+  putWorkspaceUser,
+  recordWaitSteps,
+  type Db,
+  type Q,
+  type Steps,
+} from "../src/db";
 import { createStatusLook } from "../src/outside-status";
 import { rows, tempStore } from "./pglite";
 import { seed } from "./pglite-fixtures";
@@ -28,6 +36,9 @@ describe("the number of a piece of work", () => {
 
   test("rises once with each change that can show, in its own transaction", async () => {
     const item = await w.work("one");
+    const member = await putWorkspaceUser(db, {
+      ...{ id: "pat", linearUserId: "linear-pat", name: "Pat", email: "pat@example.invalid" },
+    });
     const words = { definition: {}, input: {}, content: "c", trigger: "t", subject: "s" };
     const execution = {
       ...{ id: "e", workspaceId: "ws", kind: "step", key: "step:e", number: 1, input: {} },
@@ -78,6 +89,17 @@ describe("the number of a piece of work", () => {
         "what it says next",
         () => write((q) => q.orm.update(q.t.workflowStepSaid).set({ line: "2 of 2" })),
       ],
+      [
+        "its VM",
+        () =>
+          db.transaction((q) =>
+            insertIssueVmSteps(q, {
+              ...{ workspaceId: "ws", memberUserId: member, itemId: "one" },
+              ...{ provider: "boat", now: 1 },
+            }),
+          ),
+      ],
+      ["a stage of its VM", () => write((q) => q.orm.update(q.t.issueVm).set({ packagesAt: 2 }))],
     ];
     const raised: [string, number][] = [];
     for (const [name, change] of changes) raised.push([name, await raises(change)]);
@@ -89,6 +111,7 @@ describe("the number of a piece of work", () => {
           (q) => q.orm.update(q.t.workflowStepSaid).set({ saidAt: 2 }),
           (q) => q.orm.update(q.t.execution).set({ looksAt: 2 }),
           (q) => q.orm.update(q.t.workItem).set({ title: "Another title" }),
+          (q) => q.orm.update(q.t.issueVm).set({ answersSince: 3 }),
         ),
       ),
     ).toBe(0);

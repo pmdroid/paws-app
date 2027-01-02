@@ -343,7 +343,6 @@ import {
   attachOrchestrator,
   pluginSettings,
   refreshCloseoutPolicySummary,
-  reportIssueVmPhaseSteps,
   repositoryAtPath,
   closeClosedIssueTasks,
   closeOldVisualReviews,
@@ -1571,7 +1570,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     },
     setupVms,
     preparedSnapshots: (id) => snapshotJobs.get(id)?.prepared,
-    onPhase: reportIssueVmPhaseSteps,
     forgetNetworkMachine: network?.forgetMachine
       ? (vmId, provider) =>
           network.forgetMachine!({ vmId, provider, name: "paws-iv-" + vmId.toLowerCase() })
@@ -1807,7 +1805,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     drivers: issueVmDrivers,
     canPlace: (provider) =>
       setupVms.find(({ definition }) => definition.name === provider)?.canPlace(),
-    onPhase: reportIssueVmPhaseSteps,
   });
   const issueVmStage = { name: "issue VM lifecycle", stop: issueVmSweep.stop };
   const abortStage = {

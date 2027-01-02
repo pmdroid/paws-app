@@ -6,9 +6,7 @@ import { WAIT_REASONS, WORK_ITEM_STATES } from "../src/core";
 import { SHIPPED_FLOW } from "../src/issue-flows";
 import listed from "./words-by-state.json";
 
-/* Invariant: A number in words-by-state.json only goes down. Most of them still go: src/loop/session-progress.ts,
- * src/outside-requests/projection.ts and src/dashboard/src/client show the status of src/item-phase instead.
- */
+/* Invariant: A number in words-by-state.json only goes down. */
 const ROOT = join(import.meta.dir, "..");
 const GLOB = new Bun.Glob("{src,packages}/**/*.{ts,tsx}");
 
@@ -17,11 +15,11 @@ const WORDED = ["src/item-phase/", "src/workflows/own-steps.ts", "src/core/waits
 /* Why: A Closeout check has states of its own, and a fixture of the dashboard shows what Paws may send. */
 const OTHER = ["src/closeout-spec/", "src/dashboard/test/", "src/dashboard/dist/"];
 
-/* Invariant: The steps as a workflow names them, and as the plan in the tracker does until that plan goes. */
-const STEPS = [
-  ...Object.values(SHIPPED_FLOW.steps).flatMap(({ use }) => [use, use.slice("paws/".length)]),
-  ...["implementing", "fixing", "verifying", "publishing", "waiting_ci", "merging"],
-];
+/* Invariant: The steps as a workflow names them. */
+const STEPS = Object.values(SHIPPED_FLOW.steps).flatMap(({ use }) => [
+  use,
+  use.slice("paws/".length),
+]);
 const NAMES = new Set<string>([...WORK_ITEM_STATES, ...Object.keys(WAIT_REASONS), ...STEPS]);
 /* Why: A runner, a VM, a check, a plugin and a setting use these names too, so alone they say nothing about work. */
 const SHARED = new Set<string>([

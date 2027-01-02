@@ -114,6 +114,53 @@ describe("a status that fails", () => {
   });
 });
 
+describe("the end of the work", () => {
+  const close = () =>
+    db.transaction(function* (q) {
+      const said = { itemId: "one", now: w.at.now };
+      yield* emitSessionMirrorEventSteps(q, {
+        ...{ ...said, kind: "response", eventId: "closing", payload: { body: "Merged #7." } },
+      });
+      yield* emitSessionMirrorEventSteps(q, { ...said, kind: "session_ended", eventId: "end" });
+    });
+
+  const saved = async () => (await w.events()).map(({ kind }) => kind);
+
+  test("saves the final status, then the closing answer, then the end", async () => {
+    await w.work("one");
+    const before = (await saved()).length;
+    w.says.set("one", DONE);
+    await close();
+    expect((await saved()).slice(before)).toEqual(["status", "response", "session_ended"]);
+    await w.mirror.deliver();
+    expect(w.lines()).toEqual([SAYS.line, "Merged"]);
+  });
+
+  test("does not wait for a final status that fails", async () => {
+    await w.work("one");
+    const shown = w.kinds().length;
+    answerStatuses(() => {
+      throw new Error("The tracker refuses every status");
+    });
+    w.says.set("one", DONE);
+    await close();
+    await w.mirror.deliver();
+    expect(w.kinds().slice(shown).toSorted()).toEqual(["response", "session_ended", "status"]);
+    expect(await w.waiting()).toHaveLength(1);
+  });
+
+  test("leaves an answer in the middle of the work alone", async () => {
+    await w.work("one");
+    await db.transaction((q) =>
+      emitSessionMirrorEventSteps(q, {
+        ...{ itemId: "one", kind: "response", eventId: "r", now: w.at.now },
+        payload: { body: "Here is the plan.", interim: true },
+      }),
+    );
+    expect(await w.waiting()).toEqual([]);
+  });
+});
+
 describe("a send without an answer", () => {
   test("is followed by the newest status, and the last one goes out twice", async () => {
     answerStatuses((told) => {

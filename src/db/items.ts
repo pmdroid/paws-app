@@ -1494,7 +1494,6 @@ export async function failWorkItem(
 type CompleteMergedInput = {
   itemId: string;
   now: number;
-  announce?: (q: Q, item: WorkItemRecord) => Steps<void>;
   // Invariant: Remaining work is saved once in the merge transaction, regardless of its source.
   keepLeftForLater?: (q: Q, item: WorkItemRecord, drafts: SubIssueDraft[]) => Steps<void>;
 };
@@ -1550,7 +1549,6 @@ export function* completeMergedItemSteps(
   }
   const partId = yield* splitPartIdForWorkSteps(q, current);
   if (partId) yield* closeSplitParentSteps(q, partId, input.now);
-  if (input.announce) yield* input.announce(q, current);
   const merged = yield* applyWorkItemEventSteps(q, current.id, "merge_accepted", {
     now: input.now,
   });

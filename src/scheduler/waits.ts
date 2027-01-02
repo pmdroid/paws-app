@@ -22,9 +22,7 @@ export type ItemWait = {
   | {
       kind: "runner";
       position: number | null;
-      noRunner?: string;
       capped?: true;
-      reminderKey?: string;
       restart: Exclude<RestartReason, "follow_up" | "answer"> | null;
     }
   | { kind: "paused"; by: string | null }
@@ -122,7 +120,6 @@ export function* itemWaitsSteps(
           kind: "runner",
           position: position ?? null,
           ...(hold?.reason === "cap" ? { capped: true } : {}),
-          ...(noRunner ? { noRunner } : {}),
           restart: yield* restartReasonSteps(q, item.id),
         });
     }

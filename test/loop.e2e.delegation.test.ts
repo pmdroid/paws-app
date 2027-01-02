@@ -13,7 +13,7 @@ import { readFile, writeFile } from "node:fs/promises";
 
 import path from "node:path";
 
-import { expect, spyOn, test } from "bun:test";
+import { expect, test } from "bun:test";
 
 import { worktreePath } from "../src/acp";
 import type { FakeScript } from "../src/acp/testing/script";
@@ -41,7 +41,7 @@ import { agentList, toldOutside } from "./status-world";
 import { createEvidenceStore } from "../src/evidence";
 import { getQuestion } from "../src/questions";
 import { handleStatusRequest, parseIssueDetailResponse } from "../src/dashboard";
-import { createAcpReviewer, KEEPALIVE_MS, type AgentLaunch } from "../src/loop";
+import { createAcpReviewer, type AgentLaunch } from "../src/loop";
 import {
   CLOSEOUT_POLICY,
   emptyReview,
@@ -91,15 +91,6 @@ test.each([false, true, "cap"] as const)(
     let entered = "";
     let release = "";
     let finished = false;
-    const heartbeats: (() => void)[] = [];
-    const interval = globalThis.setInterval;
-    const intervalSpy = spyOn(globalThis, "setInterval").mockImplementation(((
-      handler: () => void,
-      delay?: number,
-    ) => {
-      if (delay === KEEPALIVE_MS) heartbeats.push(handler);
-      return interval(handler, delay);
-    }) as typeof setInterval);
     const orchestrator = attachTestWork({
       store: db,
       issues,
@@ -199,11 +190,7 @@ test.each([false, true, "cap"] as const)(
       const list = async () => agentList(db, (await itemOf(db, "ENG-302"))!);
       const repairs = { content: "Repair missing output", status: "inProgress" };
       const progressDeadline = performance.now() + 10_000;
-      while (
-        performance.now() < progressDeadline &&
-        (!(await postedTexts(db)).some((update) => /fix attempt 1 of 2/i.test(update.body)) ||
-          !Bun.deepEquals((await list())[0], repairs))
-      ) {
+      while (performance.now() < progressDeadline && !Bun.deepEquals((await list())[0], repairs)) {
         while ((await outbox.tick()).length > 0) await outbox.idle();
         await new Promise<void>((resolve) => setImmediate(resolve));
       }
@@ -213,15 +200,9 @@ test.each([false, true, "cap"] as const)(
       expect((await postedTexts(db)).map((update) => update.body)).not.toContain(
         "Write repaired output",
       );
-      expect(
-        (await postedTexts(db)).some((update) => /fix attempt 1 of 2/i.test(update.body)),
-      ).toBe(true);
       expect((await list())[0]).toEqual(repairs as never);
       const fixing = await toldOutside(db, (await itemOf(db, "ENG-302"))!.id, Date.now());
       expect(fixing).toMatchObject({ means: "working", line: "The agent starts" });
-      for (const heartbeat of heartbeats) heartbeat();
-      await orchestrator.flushPosts();
-      while ((await outbox.tick()).length > 0) await outbox.idle();
       const response = await handleStatusRequest(
         new Request("http://localhost/api/issues/ENG-302"),
         { store: db },
@@ -276,7 +257,6 @@ test.each([false, true, "cap"] as const)(
       expect(await stateOf(db, "ENG-302")).toBe("merge_queue");
       if (capped !== undefined) expect((await listWorkItems(db))[0]!.currentRunId).not.toBe(capped);
     } finally {
-      intervalSpy.mockRestore();
       finished = true;
       if (release) writeFileSync(release, "go");
       await running;
@@ -483,12 +463,6 @@ test("a frontend change without visual proof gets a fix round, publishes 16 scre
     await orchestrator.startIssue("page");
     await tickWithRestarts(jobs, orchestrator, db);
     expect(await stateOf(db, "ENG-303"), await debug(layout, db)).toBe("merge_queue");
-    const fixes = (await postedTexts(db)).filter((update) =>
-      update.body.startsWith("Fixing Closeout"),
-    );
-    expect(fixes.map((update) => update.body)).toEqual([
-      "Fixing Closeout findings for ENG-303, fix attempt 1 of 35.",
-    ]);
     expect(prompts.get("fix")).toContain("visual-proof (evidence): failed");
     expect(prompts.get("fix")).toContain('publish_artifact with checkId "visual-proof"');
     const item = (await listWorkItems(db)).find((entry) => entry.key === "ENG-303")!;
@@ -586,16 +560,6 @@ test("two dependent issues bound to a repository ask, verify and merge there one
     launch,
   });
 
-  const interval = globalThis.setInterval;
-  const keepAliveTicks: Array<() => void> = [];
-  const intervalSpy = spyOn(globalThis, "setInterval").mockImplementation(((
-    handler: (...args: unknown[]) => void,
-    delay?: number,
-    ...args: unknown[]
-  ) => {
-    if (delay === KEEPALIVE_MS) keepAliveTicks.push(() => handler(...args));
-    return interval(handler, delay, ...args);
-  }) as typeof setInterval);
   let delivered = false;
   let whileAsking = "";
   let stop = false;
@@ -605,11 +569,6 @@ test("two dependent issues bound to a repository ask, verify and merge there one
       const question = (await askedQuestions(db)).at(-1);
       if (question && !delivered) {
         delivered = true;
-        const publicUpdates = (await postedTexts(db)).length;
-        expect(keepAliveTicks.length).toBeGreaterThan(0);
-        for (const tick of keepAliveTicks) tick();
-        await outbox.idle();
-        expect(await postedTexts(db)).toHaveLength(publicUpdates);
         whileAsking = `${(await stateOf(db, "ENG-2")) ?? "missing"}/${(await stateOf(db, "ENG-3")) ?? "missing"}`;
         expect((await postedTexts(db)).some((update) => update.kind === "response")).toBe(false);
         await orchestrator.answerQuestion("yes");
@@ -693,15 +652,10 @@ test("two dependent issues bound to a repository ask, verify and merge there one
     for (const item of await listWorkItems(db)) {
       expect(await getWorkItemRepository(db, item.id)).toEqual(repository);
     }
-    const completedUpdates = (await postedTexts(db)).length;
-    for (const tick of keepAliveTicks) tick();
-    await outbox.idle();
-    expect(await postedTexts(db)).toHaveLength(completedUpdates);
     expect((await postedTexts(db)).some((update) => update.body.includes("Epic complete"))).toBe(
       false,
     );
   } finally {
-    intervalSpy.mockRestore();
     stop = true;
     await answerer;
     await close();

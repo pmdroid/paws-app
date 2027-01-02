@@ -13,7 +13,6 @@ import {
   enqueueOutboxOnce,
   getWorkItem,
   insertQueuedItem,
-  insertIssueVmSteps,
   sessionMirrorEventsSteps,
   sessionMirrorInboundSteps,
   syncWorkspaceMember,
@@ -21,7 +20,7 @@ import {
   pgSchema,
 } from "../src/db";
 import { createExecutionControls } from "../src/execution-controls";
-import { attachOrchestrator, reportIssueVmPhaseSteps } from "../src/loop";
+import { attachOrchestrator } from "../src/loop";
 import {
   createFakeIssueProvider,
   fakeIssueProviderDefinition,
@@ -325,8 +324,10 @@ describe("the session mirror contract", () => {
       events.map((event) => event.sequence).toSorted((a, b) => a - b),
     );
     expect([...provider.sessionMirror.sessions]).toEqual([[item.sessionId, "outside-session-1"]]);
-    expect((await stored(item.sessionId)).map((record) => record.outcome)).toEqual(
-      events.map(() => "delivered"),
+    const isStatus = ({ kind }: { kind: string }) => kind === "status";
+    const saved = (await stored(item.sessionId)).filter((record) => !isStatus(record));
+    expect(saved.map((record) => record.outcome)).toEqual(
+      events.filter((event) => !isStatus(event)).map(() => "delivered"),
     );
   });
 
@@ -520,7 +521,7 @@ describe("a failing mirror", () => {
       clock += 60 * 60_000;
       await mirror.deliver();
     }
-    const given = await stored(item.sessionId);
+    const given = (await stored(item.sessionId)).filter((record) => record.kind !== "status");
     expect(given.find((record) => record.kind === "question_opened")?.outcome).toBe("skipped");
     expect(given.map((record) => record.outcome)).toEqual(
       given.map((record) => (record.kind === "question_opened" ? "skipped" : "failed")),
@@ -1016,26 +1017,4 @@ describe("core names no Linear session in the mirror", () => {
     expect(/linear/i.test(mirror)).toBe(false);
     expect(mirror).toContain("sessionId");
   });
-});
-
-test("the states of an issue VM reach the mirror of work with no Linear session", async () => {
-  const { mirror } = await paws({ works: false });
-  await mirror.start();
-  const item = await sourcedItem("vm-item");
-  await db.transaction((q) =>
-    insertIssueVmSteps(q, {
-      workspaceId: "ws",
-      memberUserId: "user-2",
-      itemId: item.id,
-      provider: "boat",
-      now: clock,
-    }),
-  );
-  for (let i = 0; i < 2; i++)
-    await db.transaction((q) => reportIssueVmPhaseSteps(q, item.id, clock));
-  expect(
-    (await stored(item.sessionId)).flatMap((event) =>
-      event.kind === "thought" ? [event.payload["body"]] : [],
-    ),
-  ).toEqual(["Requested an issue VM on boat."]);
 });

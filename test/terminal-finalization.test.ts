@@ -21,10 +21,7 @@ import {
   markRun,
   recordConfirmedRemoteMerge,
   setCurrentRun,
-  type WorkItemRecord,
-  syncSteps,
   type Db,
-  type Q,
 } from "../src/db";
 import { tempHome } from "./helpers";
 import { copyMigratedPglite, tempStore } from "./pglite";
@@ -183,26 +180,12 @@ async function mergingTask(db: Db) {
   return { item: (await getWorkItem(db, item.id))!, run, jobId };
 }
 
-function announceMerge() {
-  const announced: string[] = [];
-  return {
-    announced,
-    announce: (_q: Q, item: WorkItemRecord) =>
-      syncSteps(() => {
-        announced.push(item.id);
-      }),
-  };
-}
-
 test("a confirmed merge commits its state, run, jobs and notice together and only once", async () => {
   const disk = await onDisk();
   const first = await disk.open();
   const db = first.db;
   const { item, run, jobId } = await mergingTask(db);
-  const { announced, announce } = announceMerge();
-  expect((await completeMergedItem(db, { itemId: item.id, now: 4, announce }))?.state).toBe(
-    "merged",
-  );
+  expect((await completeMergedItem(db, { itemId: item.id, now: 4 }))?.state).toBe("merged");
   await first.close();
   const reopened = await disk.open();
   closes.push(reopened.close);
@@ -216,8 +199,7 @@ test("a confirmed merge commits its state, run, jobs and notice together and onl
     idempotencyKey: `merged:${item.id}:0`,
     payload: { kind: "response", body: "Merged #7 into main at abc. ENG-1 is Done." },
   });
-  expect(await completeMergedItem(restored, { itemId: item.id, now: 5, announce })).toBeNull();
-  expect(announced).toEqual([item.id]);
+  expect(await completeMergedItem(restored, { itemId: item.id, now: 5 })).toBeNull();
   expect(await listOutbox(restored, "session")).toHaveLength(1);
 });
 
@@ -225,12 +207,9 @@ test("a fault in the merge notice leaves the task in the merge queue", async () 
   const db = await store();
   const { item, run, jobId } = await mergingTask(db);
   await breakOutbox(db);
-  const { announce } = announceMerge();
-  await expect(completeMergedItem(db, { itemId: item.id, now: 4, announce })).rejects.toMatchObject(
-    {
-      cause: { message: expect.stringContaining("injected fault") },
-    },
-  );
+  await expect(completeMergedItem(db, { itemId: item.id, now: 4 })).rejects.toMatchObject({
+    cause: { message: expect.stringContaining("injected fault") },
+  });
   expect((await getWorkItem(db, item.id))?.state).toBe("merge_queue");
   expect((await getRun(db, run.id))?.status).toBe("active");
   expect((await getJob(db, jobId))?.status).toBe("pending");
@@ -239,19 +218,17 @@ test("a fault in the merge notice leaves the task in the merge queue", async () 
 test("a merge result for a cancelled, superseded or unconfirmed task changes nothing", async () => {
   const db = await store();
   const { item } = await mergingTask(db);
-  const { announced, announce } = announceMerge();
   await applyWorkItemEvent(db, item.id, "restart");
   await applyWorkItemEvent(db, item.id, "dispatched");
-  expect(await completeMergedItem(db, { itemId: item.id, now: 4, announce })).toBeNull();
+  expect(await completeMergedItem(db, { itemId: item.id, now: 4 })).toBeNull();
   await applyWorkItemEvent(db, item.id, "cancel");
-  expect(await completeMergedItem(db, { itemId: item.id, now: 4, announce })).toBeNull();
+  expect(await completeMergedItem(db, { itemId: item.id, now: 4 })).toBeNull();
   const other = await insertQueuedItem(db, { id: "ENG-2" });
   await beginImplementRun(db, other.id, 5);
   await enterMergeQueue(db, other.id, { phase: "merge_queue" });
-  expect(await completeMergedItem(db, { itemId: other.id, now: 6, announce })).toBeNull();
+  expect(await completeMergedItem(db, { itemId: other.id, now: 6 })).toBeNull();
   expect((await getWorkItem(db, item.id))?.state).toBe("cancelled");
   expect((await getWorkItem(db, other.id))?.state).toBe("merge_queue");
-  expect(announced).toEqual([]);
 });
 
 test("a terminal failure after PR publication commits one ordered closed response", async () => {
