@@ -26,6 +26,7 @@ import {
   type IssueProviderEventRecord,
 } from "../db";
 import { journal, journalCaught } from "../journal";
+import { blockerKeyProblem } from "../plugins";
 import type {
   IssueConnectionChange,
   IssueProvider,
@@ -83,14 +84,16 @@ export type IssueReading = {
   projectLead: IssueWorkOwner | null;
 };
 
-export type IssueBlocker = { externalId: string; hold: BlockerHold | null };
+export type IssueBlocker = { externalId: string; key?: string; hold: BlockerHold | null };
 
 /* Invariant: The issues a source names as blockers, without the closed ones no label keeps. */
 export function issueBlockers(dependencies: readonly IssueDependency[]): IssueBlocker[] {
   return dependencies.flatMap((dependency) => {
     if (typeof dependency === "string") return [{ externalId: dependency, hold: null }];
     const hold = blockerLabelHold(workItemSourceLabels(dependency.labels));
-    return dependency.closed && hold === null ? [] : [{ externalId: dependency.externalId, hold }];
+    if (dependency.closed && hold === null) return [];
+    const key = blockerKeyProblem(dependency.key) === null ? dependency.key?.trim() : undefined;
+    return [{ externalId: dependency.externalId, ...(key ? { key } : {}), hold }];
   });
 }
 
