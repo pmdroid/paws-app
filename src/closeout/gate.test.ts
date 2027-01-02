@@ -83,7 +83,6 @@ describe("closeout gate", () => {
             id: "adversarial-review",
             gate: "beforePR",
             independence: { differentSession: true, differentModel: true },
-            issueMatch: "inform",
             parallel: false,
             failOn: "P1",
           },
@@ -1405,61 +1404,6 @@ test("a passing verify stage cannot override a failing required command", async 
     });
     expect(result.decision?.items.map((item) => item.state)).toEqual(["passed", "failed"]);
     expect(result.outcome).toBe("rejected");
-  } finally {
-    await repo.cleanup();
-  }
-});
-
-test("a missing point reaches the fix handoff and settling rejudges the stored review", async () => {
-  const repo = await originRepo({
-    ".agents/closeout.yaml": policy([{ ...reviewItem("review"), extra: ["issueMatch: block"] }]),
-    ".agents/skills/adversarial-review/SKILL.md": SKILL,
-  });
-  try {
-    const hash = "a".repeat(64);
-    let settled = false;
-    const input = {
-      worktree: repo.dir,
-      taskId: TASK,
-      base: repo.base,
-      head: repo.head,
-      candidate: candidate(),
-      pawsHome: repo.pawsHome,
-      acceptanceJudgement: async () => ({
-        hash,
-        points: [{ id: "p", text: "Retry after a timeout", settled }],
-      }),
-      reviewer: {
-        async review() {
-          return {
-            ...candidate(),
-            model: "gpt-other",
-            provider: "openai",
-            session: "review-session",
-            findings: [],
-            issueMatch: {
-              hash,
-              points: [
-                { id: "p", verdict: "missing" as const, reason: "The timeout aborts immediately." },
-              ],
-              notChecked: 0,
-              notAskedFor: [],
-            },
-          };
-        },
-      },
-    };
-    const result = await runCloseoutGate(input);
-    expect(result.handoff).toContain("Retry after a timeout");
-    expect(result.handoff).toContain("The timeout aborts immediately.");
-    settled = true;
-    expect((await decideCloseoutGate({ ...input, reviewer: throwingReviewer() })).outcome).toBe(
-      "accepted",
-    );
-    settled = false;
-    expect(
-      (await decideCloseoutGate({ ...input, reviewer: throwingReviewer() })).decision?.decision,
-    ).toBe("rejected");
   } finally {
     await repo.cleanup();
   }

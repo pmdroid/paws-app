@@ -7,7 +7,6 @@ import { systemClock, WORK_ITEM_STATES } from "../../src/core";
 import { useGitReader } from "../../src/closeout-spec";
 import type { AgentProfiles } from "../../src/config";
 import {
-  freezeAcceptance,
   JobLoop,
   OutboxDispatcher,
   listJobs,
@@ -89,10 +88,7 @@ items:
 const reviewInstruction = "LOCAL_REVIEW_SENTINEL: verify the complete issue acceptance criteria.";
 const issueBody = "ACCEPTANCE_SENTINEL: preserve archived rows when the team answers yes.";
 const token = "local-fake-token";
-const passedReview = JSON.stringify({
-  findings: [],
-  issueMatch: { hash: freezeAcceptance(null).hash, points: [], notAskedFor: [], notChecked: 0 },
-});
+const passedReview = JSON.stringify({ findings: [] });
 async function scenario(
   name: string,
   reviewerText = passedReview,

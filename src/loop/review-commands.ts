@@ -185,7 +185,7 @@ const asksOf = ({ command, turn }: RunnerAsk, named: AgentProfile | undefined) =
 function contextOf(
   review: NonNullable<ReviewQuestion["reviewCommand"]>,
 ): NonNullable<ReviewCommand["reviewCommand"]> {
-  const { base, acceptance } = review;
+  const { base } = review;
   const brief = review.brief?.trim().slice(0, REVIEW_BRIEF_LIMIT);
   const earlier = (review.earlier ?? [])
     .filter((entry) => /^[a-f0-9]{7,64}$/.test(entry.head) && entry.location.trim())
@@ -197,9 +197,6 @@ function contextOf(
     }));
   return {
     base,
-    ...(acceptance
-      ? { acceptance: { hash: acceptance.hash, scenarios: [...acceptance.scenarios] } }
-      : {}),
     ...(brief ? { brief } : {}),
     ...(earlier.length ? { earlier } : {}),
   };
