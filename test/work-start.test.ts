@@ -24,7 +24,9 @@ import {
   proposedWorkSteps,
   workScheduleSteps,
   workStartSteps,
+  WorkItemChangedError,
   type Db,
+  type Steps,
 } from "../src/db";
 import { FakeClock, JOB_KIND } from "../src/core";
 import { type WorkspacePrincipal } from "../src/workspace";
@@ -769,4 +771,26 @@ test("a write that lost a race for a unique row is tried once more", async () =>
     return tries;
   });
   expect(await again).toBe(2);
+});
+
+test("a start that lost a race for its item is tried once more, and any other error isn't", async () => {
+  const db = await openStore();
+  const attempts = async (error: Error) => {
+    let tries = 0;
+    // oxlint-disable-next-line require-yield
+    const result = await retryRacedWrite(db, function* (): Steps<string> {
+      if (++tries === 1) throw error;
+      return "retried";
+    }).catch((caught: Error) => caught.message);
+    return { tries, result };
+  };
+  const reworded = (error: Error) => Object.assign(error, { message: "Zzyzx" });
+  const changed = (event: "work_started" | "cancel") => new WorkItemChangedError("item", event);
+  expect(await attempts(reworded(changed("work_started")))).toEqual({
+    tries: 2,
+    result: "retried",
+  });
+  expect(await attempts(reworded(changed("cancel")))).toEqual({ tries: 1, result: "Zzyzx" });
+  for (const text of [changed("work_started").message, "duplicate key", "unique constraint"])
+    expect(await attempts(new Error(text))).toEqual({ tries: 1, result: text });
 });

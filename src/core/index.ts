@@ -261,7 +261,12 @@ export {
   setJournalItemSource,
   setJournalSink,
 } from "./journal";
-export { errorSummary, isTransientDatabaseError, withPostgresReason } from "./error-summary";
+export {
+  errorSummary,
+  isTransientDatabaseError,
+  isUniqueViolation,
+  withPostgresReason,
+} from "./error-summary";
 export { startPhaseClock } from "./start-phases";
 export {
   BUILT_IN_HIGH_RISK_GLOBS,
