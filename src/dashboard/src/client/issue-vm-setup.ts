@@ -97,6 +97,9 @@ const UPCOMING: Partial<Record<IssueVmStepId, string>> = {
   agent: "Agent started",
 };
 
+const providerSource = (attempt: StatusIssueVmAttempt) =>
+  `${issueVmProviderLabel(attempt)}${attempt.listed ? " (from .agents/paws.yaml)" : ""}`;
+
 function sentence(text: string): string {
   const trimmed = text.trim();
   return /[.!?…]$/.test(trimmed) ? trimmed : `${trimmed}.`;
@@ -240,7 +243,7 @@ export function issueVmSetupView(input: SetupInput): IssueVmSetupView | null {
     const [tone, label] = attemptTone(attempt, current);
     return {
       attempt: attempt.attempt,
-      provider: issueVmProviderLabel(attempt),
+      provider: providerSource(attempt),
       runner: attempt.runner,
       host: attempt.host,
       label,
@@ -595,7 +598,7 @@ export function issueVmPageView(input: PageInput): IssueVmPageView | null {
         ? "Connecting"
         : "Not connected";
   const facts: [string, string][] = [
-    ["Provider", provider || "Not chosen yet"],
+    ["Provider", latest ? providerSource(latest) : "Not chosen yet"],
     capacity
       ? [
           capacity.code === "workspace_limit" ? "Workspace capacity" : "Owner capacity",

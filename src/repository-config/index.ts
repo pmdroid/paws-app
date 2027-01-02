@@ -6,6 +6,7 @@ export {
   type RepositoryProbe,
   type RepositoryRoute,
   type RepositoryVm,
+  type RepositoryVmRead,
 } from "./parse";
 export {
   createRepositoryVmReader,

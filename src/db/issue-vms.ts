@@ -1207,6 +1207,7 @@ export function* itemIssueVmAttemptRowsSteps(
       .select({
         id: v.id,
         provider: v.provider,
+        spec: v.spec,
         state: v.state,
         operation: v.operation,
         createdAt: v.createdAt,
@@ -1240,6 +1241,7 @@ export type IssueVmAttemptRow = {
   id: string;
   attempt: number;
   provider: IssueVmProvider;
+  spec: IssueVmSpec | null;
   state: IssueVmState;
   operation: IssueVmOperation | null;
   createdAt: number;

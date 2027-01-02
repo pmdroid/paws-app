@@ -943,6 +943,7 @@ export type StatusIssueVmAttempt = {
   attempt: number;
   provider: string;
   providerLabel?: string;
+  listed?: true;
   state: IssueVmState;
   runner: string | null;
   host: string | null;
@@ -974,6 +975,7 @@ function readIssueVmAttempt(input: unknown, path: string): StatusIssueVmAttempt 
     attempt: count(body, "attempt", path),
     provider: string(body, "provider", path),
     ...readProviderLabel(body, path),
+    ...(body.listed === true ? { listed: true } : {}),
     state: oneOf(string(body, "state", path), ISSUE_VM_STATES, `${path}.state`),
     runner: nullableText(body, "runner", path),
     host: nullableText(body, "host", path),

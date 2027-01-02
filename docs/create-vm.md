@@ -40,6 +40,22 @@ Each item can run in its own issue VM. Paws tries a VM host with room for the VM
 
 Under **Workspace › Virtual machines › Cloud providers**, admins can use **Move up** and **Move down** to change the placement order. Changes apply immediately to new issue VMs and appear in the audit history. Existing VMs keep their provider.
 
+### Choose providers for a repository
+
+To choose where one repository's issue VMs run, list the providers in its `.agents/paws.yaml` on `main`:
+
+```yaml
+version: 1
+vm:
+  providers: [boat, host]
+```
+
+Paws tries them from left to right and creates no VM anywhere else. This example uses Boat first, and a VM host when Boat is on hold. List `host` to allow your VM hosts. The list can't turn on a provider: admins still decide under **Workspace › Virtual machines** which ones are on, and the monthly limits still apply.
+
+When no listed provider can take the item, it waits and says why for each one, for example that Boat isn't installed or is turned off. It doesn't move to another provider. When the requested size fits none of them, the item waits and names the largest size they offer. Hetzner Cloud can't install `vm.packages`, so a list with only `hetzner` and a file with packages also waits.
+
+If Paws can't read the file, or the file is invalid, new issue VMs for that repository wait until it can. An item that could belong to several repositories uses only the providers that all of them allow. Paws picks the repository first when they have none in common, when none of the common ones can take the item now, when one of the files can't be read, or when there are more than 8 repositories. A changed list applies to new VMs, and existing ones stay where they are. The issue page says when the provider came from this file.
+
 Paws picks the smallest catalog size that fits the repository's `vm.resources` in `.agents/paws.yaml`. For exe.dev issue VMs, exe.dev uses the team's default pool when one is configured. Two monthly limits hold cloud VMs: one for each member's own work and one for everyone together. Admins set both under **Workspace › Virtual machines**, and both are $50 until changed. Each member sees what they spent this month under **Settings › VM costs**. Paws starts or wakes a cloud VM only while both have room.
 
 Paws prepares its own boat snapshot, so a new Boat issue VM doesn't install the runner and the agents each time. After an update of Paws or a change of the installed agents, and only if a workspace used a Boat issue VM in the last 14 days, it creates one small VM in the background, installs that runner version and the programs of your installed agents, saves the VM as a boat snapshot, starts a second VM from it to check it, and deletes both. No runner token, tailnet identity or account is in the snapshot. Until it is ready, new VMs start from the newest older snapshot with the same runner version. Without one, or if it can't be used, they install the runner first, which takes a few minutes. If an agent can't be installed, Paws prepares a snapshot without agents and tries again after 6 hours. Paws keeps the newest two of its snapshots; their names start with `paws-runner-`. If boat's plan refuses saved snapshots, Paws tries again after a week; after any other failure, after 6 hours. The time of these two VMs is billed by boat and isn't part of the monthly limits. To turn this off, switch off **Prepare a snapshot for each Paws version** on the Boat page under Workspace › Plugins.

@@ -13,6 +13,8 @@ const VM_WAITS = {
   host_full: "new",
   too_large: "new",
   reading_requirements: "new",
+  unreadable_requirements: "new",
+  listed_providers: "new",
   creating: "starting",
   installing_agent: "starting",
   finishing: "starting",

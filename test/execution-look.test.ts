@@ -589,6 +589,33 @@ describe("limits and costs", () => {
     expect(await at.vms()).toEqual([]);
   });
 
+  test("a repository that allows other providers only, or has an unreadable file, makes no machine", async () => {
+    const at = await world();
+    at.wanted.repository = {
+      ...at.wanted.repository,
+      read: () => ({ packages: [], providers: ["other-cloud"] }),
+    };
+    const id = await at.start("a");
+    await at.pass();
+    expect((await at.read(id)).reason).toContain("other-cloud isn't installed");
+    at.wanted.repository = {
+      ...at.wanted.repository,
+      read: () => ({ packages: [], error: "`.agents/paws.yaml` could not be read" }),
+    };
+    await at.later(MINUTE);
+    await at.pass();
+    expect((await at.read(id)).reason).toContain("`.agents/paws.yaml` could not be read");
+    expect(await at.vms()).toEqual([]);
+
+    at.wanted.repository = {
+      ...at.wanted.repository,
+      read: () => ({ packages: [], providers: [PROVIDER] }),
+    };
+    await at.later(MINUTE);
+    await at.pass();
+    expect((await at.vmOf(id))?.spec?.providers).toEqual([PROVIDER]);
+  });
+
   test("the database refuses a second machine, also after the first was deleted", async () => {
     const at = await world();
     const id = await at.start("a");

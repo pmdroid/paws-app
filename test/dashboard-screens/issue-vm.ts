@@ -105,6 +105,31 @@ function phase(index: number) {
   return { now, api: detail(now, issueVm, index === 0 ? [] : [attempt(index)]) };
 }
 
+/* Why: The repository's .agents/paws.yaml names the providers, so the page says where the choice came from. */
+const LISTED_WAIT =
+  ".agents/paws.yaml allows only Boat. Boat isn't installed. An admin can change this under Workspace › Virtual machines";
+
+function listed(index: number) {
+  const { now } = phase(index);
+  const line = LINES[PHASES[index]!];
+  const since = iso(starts[index]!);
+  const issueVm: StatusIssueVm =
+    index === 0
+      ? {
+          ...{ provider: "unknown", state: "unknown", phase: "waiting", since, line },
+          detail: `Waiting for an issue VM: ${LISTED_WAIT}`,
+          wait: { code: "listed_providers" },
+          waitText: LISTED_WAIT,
+        }
+      : {
+          ...{ provider: "boat", providerLabel: "Boat", state: "creating", since, line },
+          ...{ phase: PHASES[index]!, detail: null },
+        };
+  const attempts =
+    index === 0 ? [] : [attempt(index, { provider: "boat", providerLabel: "Boat", listed: true })];
+  return { now, api: detail(now, issueVm, attempts) };
+}
+
 function failed() {
   // Invariant: The runner was enrolled at the Connect runner step and never connected within 2 minutes.
   const ended = starts[5]! + 120;
@@ -134,6 +159,8 @@ const READY = ".work-progress, [data-issue-vm-page]";
 const scenarios: [string, { now: string; api: Record<string, unknown> }][] = [
   ...PHASES.map((name, index) => [`vm${name}`, phase(index)] as [string, ReturnType<typeof phase>]),
   ["vmfailed", failed()],
+  ["vmlistedwaiting", listed(0)],
+  ["vmlistedpackages", listed(3)],
 ];
 const SIMPLE = new Set(["vmwaiting", "vmfailed"]);
 
